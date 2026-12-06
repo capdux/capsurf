@@ -6659,3 +6659,7 @@
 - **修改**：
   - `src/js/impl/html_forms_core_impl.cp`（`qjs_select_get_options` 改调 `__capsurf_getSelectOptionsCollection`）
   - `src/js/impl/canvas2d_impl.cp`（新增 `isCanvasRecordingEnabled` 与 `recordCanvasOp`，按 `globalThis.__CAP_RENDER_CONFIG.canvasRecording` 记录绘制指令）
+
+### Phase 1368 (2026-12-07)
+- **新增**：`src/js/impl/constants_impl.cp`（DOM 常量、`Function.prototype.toString` 原生伪装、`__CAP_RENDER_CONFIG`、`internals` 与 `DocumentFragment` 选择器挂载）
+- **修改**：`src/js/dom_binding.cp`（调用 `registerConstantsAndMasquerade`）、`src/js/shim/constants.js`（清空）、`src/js/shim/selector.js`（清空）、`src/js/runtime.js`（`21,744` B）、`src/js/runtime_source.cp`（2 chunks）

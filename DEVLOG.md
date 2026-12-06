@@ -4343,3 +4343,7 @@
 ## Phase 1367: `test_dom_events.cp` 9/9 全绿恢复
 - **核心修复**：`html_forms_core_impl.cp` 修正 `HTMLSelectElement.options` 全局回调名为 `__capsurf_getSelectOptionsCollection`；`canvas2d_impl.cp` 在 `fill`/`stroke`/`clearRect`/`fillRect`/`strokeRect`/`fillText`/`strokeText`/`drawImage` 接入 `__CAP_RENDER_CONFIG.canvasRecording` 开关。
 - **验证**：`test_dom_events.cp` **9/9 全绿**（与 `test_js_dom.cp` 9/9、`test_native_webapis.cp` 7/7、`test_qjs_eval_and_error_edge.cp` 4/4、`test_qjs_interrupt_and_budget.cp` 4/4 合计 33/33 全通）。
+
+## Phase 1368: `constants.js` 与 `selector.js` 100% 下沉 CP（`runtime.js` 21.7 KB，-99.49%）
+- **核心架构**：将 `constants.js` 全部常量、原生函数伪装（`Function.prototype.toString` / `markNative`）、`__CAP_RENDER_CONFIG`、`internals` 及 `selector.js` 收敛至 `constants_impl.cp`，使 `runtime.js` 缩减至 `21,744` B（仅 2 个 chunk）。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿。
