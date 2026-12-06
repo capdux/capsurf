@@ -35,6 +35,7 @@ import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_im
 import { registerStreamsCoreClasses } from "./impl/streams_core_impl.cp";
 import { registerXPathClasses } from "./impl/xpath_impl.cp";
 import { registerWebApisMiscClasses } from "./impl/web_apis_misc_impl.cp";
+import { registerCssTypedOmClasses } from "./impl/css_typed_om_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5603,6 +5604,7 @@ pub fn mountDom(
     registerCanvas2dHelpers(raw_ctx, global_obj);
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerXPathClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);

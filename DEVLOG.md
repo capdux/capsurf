@@ -4209,3 +4209,5 @@
   - `xpath_impl.cp` 上线，`src/js/shim/xpath.js` 彻底清零，`runtime.js` 跌破 3.50 MB（`3,494,404` B，累计瘦身 789,612 B）。
 - **Phase 1333B — 视口/导航/媒体/字幕杂项 Web API 下沉 CP 底座**:
   - `web_apis_misc_impl.cp` 上线，累计瘦身突破 803 KB（`3,480,720` B）。
+- **Phase 1334A — CSS Typed OM 与 4×4 `DOMMatrix` 全套接口下沉 CP 底座**:
+  - `css_typed_om_impl.cp` 单波削减 `window.js` 3,209 行（-114,709 B），`runtime.js` 跌破 3.40 MB（`3,366,011` B，累计瘦身 918,005 B）。

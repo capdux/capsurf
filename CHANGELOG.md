@@ -6450,3 +6450,6 @@
 - **Phase 1333B (Web APIs Misc + `VisualViewport`/`Navigation`/`VTTRegion`/`CookieChangeEvent` Native CP Sink)**:
   - `src/js/impl/web_apis_misc_impl.cp` (新增/接入): 原生实现 `TimeRanges`、`MediaError`、`ServiceWorkerContainer`、`ServiceWorkerRegistration`、`VisualViewport`（含 `visualViewport`）、`VTTRegion`、`NavigateEvent`、`Navigation`（含 `navigation`）、`CookieChangeEvent`。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 316 行；`runtime.js` 降至 `3,480,720` B（-13,684 B）。
+- **Phase 1334A (CSS Typed OM + `DOMMatrix` Native CP Sink)**:
+  - `src/js/impl/css_typed_om_impl.cp` (新增/接入): 原生实现 `DOMMatrix*`、`CSSStyleValue`/`CSSUnitValue`/`CSSMath*`/`CSSColor*`/`CSSTransform*`/`StylePropertyMap*` 全套 35+ WebIDL 类。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 3,209 行；`runtime.js` 降至 `3,366,011` B（-114,709 B）。
