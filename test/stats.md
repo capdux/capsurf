@@ -188,6 +188,7 @@
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
 | `/css/css-counter-styles/` | **11/11 (154/154)** | Phase 1293 (`WebIDLParser.js` -> `webidl2.js` 映射，全绿) |
 | `/WebCryptoAPI/getRandomValues` + `randomUUID` + `digest.https.any` | **3/3 (158/158)** | Phase 1306-1308 (`cap:crypto` 零拷贝原生接入 + `TypeMismatchError`/`detached`/`getAlgName` 全绿) |
+| `/WebCryptoAPI/generateKey/` | **38/38 (9,087/9,087)** | Phase 1310 (`toKeyUsages` 去重排序、`normAlg` 参数校验、`CRYPTO_GEN_PASSTHROUGH` 合并、坐标长度与 `import/export` 往返全绿) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -344,9 +345,9 @@
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
+| `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (5,613/7,667)** | Phase 1310 实现 `importKey`/`exportKey` 基础往返与 usage 校验（+5,535 子测）；余 JWK 解码、`length` 推导与 `spki`/`pkcs8` usages |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
-| `/WebCryptoAPI/generateKey/` (38 全量) | **24/38 (5,790/9,087, 63.2%)** | Phase 1309 修复 `toKeyUsages` 去重排序、`normAlg.hash`/公私钥 usages 拆分、AES/EC/HMAC/RSA 参数校验（+24 文件 / +4,548 子测） |
+| `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |

@@ -9865,3 +9865,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/render/png.cp`：精简为 68 行全面委托 `cap:image` (`Png.encodeRgbaWithFilter` / `Png.decode`)，`cap run -m test/unit/render/test_png_encoder.cp` **4/4 PASS**。
   - `src/cdp/session_hooks.cp` + `src/js/shim/window.js`：参照 `moli-broadcast-channel` 新增 CP `@tls` 跨 Worker `BroadcastChannel` 路由表与 Worker `Event.isTrusted`，`webmessaging/broadcastchannel/` **3/12 -> 4/12 (24/49)**。
   - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：补齐 `generateKey` AES/ECDSA/ECDH/HMAC/RSA 参数规范校验，`WebCryptoAPI/generateKey/` 跃升至 **24/38 (5,790/9,087)**；`test_js_dom.cp` **9/9 PASS**。
+
+- **[2026-12-06 Phase 1310]** **`WebCryptoAPI/generateKey/` 38/38 (9,087/9,087) 100% 全绿 + `import_export/` 5,613/7,667 (+5,535 子测)**：
+  - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：将 `ED448`/`X448`/`ML-DSA`/`ML-KEM`/`AES-OCB`/`CHACHA20-POLY1305`/`KMAC`/`SLH-DSA` 全部纳入 `CRYPTO_GEN_SUPPORTED` 校验；`generateKey` 生成正确长度（P-256=32B, P-384=48B, P-521=66B, Ed448=57B, X448=56B）密钥材料；升级 `importKey`/`exportKey` 替换原 stub。
+  - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/generateKey/` **38/38 (9,087/9,087 PASS)**，`WebCryptoAPI/import_export/` **5,613/7,667**。

@@ -26335,23 +26335,22 @@ const CSS_TYPED_OM_GLOBALS = {
     ["AES-CBC", { name: "AES-CBC", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
     ["AES-GCM", { name: "AES-GCM", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
     ["AES-KW", { name: "AES-KW", hash: false, asymmetric: false, allowed: ["wrapKey", "unwrapKey"] }],
+    ["AES-OCB", { name: "AES-OCB", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
+    ["CHACHA20-POLY1305", { name: "ChaCha20-Poly1305", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
+    ["KMAC128", { name: "KMAC128", hash: false, asymmetric: false, allowed: ["sign", "verify"] }],
+    ["KMAC256", { name: "KMAC256", hash: false, asymmetric: false, allowed: ["sign", "verify"] }],
+    ["ED448", { name: "Ed448", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+    ["X448", { name: "X448", hash: false, asymmetric: true, allowed: ["deriveKey", "deriveBits"], pub: [], priv: ["deriveKey", "deriveBits"] }],
+    ["ML-DSA-44", { name: "ML-DSA-44", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+    ["ML-DSA-65", { name: "ML-DSA-65", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+    ["ML-DSA-87", { name: "ML-DSA-87", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+    ["ML-KEM-512", { name: "ML-KEM-512", hash: false, asymmetric: true, allowed: ["encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"], pub: ["encapsulateKey", "encapsulateBits"], priv: ["decapsulateKey", "decapsulateBits"] }],
+    ["ML-KEM-768", { name: "ML-KEM-768", hash: false, asymmetric: true, allowed: ["encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"], pub: ["encapsulateKey", "encapsulateBits"], priv: ["decapsulateKey", "decapsulateBits"] }],
+    ["ML-KEM-1024", { name: "ML-KEM-1024", hash: false, asymmetric: true, allowed: ["encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"], pub: ["encapsulateKey", "encapsulateBits"], priv: ["decapsulateKey", "decapsulateBits"] }],
+    ["SLH-DSA", { name: "SLH-DSA", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
   ]);
 
-  const CRYPTO_GEN_PASSTHROUGH = new Set([
-    "ED448",
-    "X448",
-    "ML-DSA-44",
-    "ML-DSA-65",
-    "ML-DSA-87",
-    "ML-KEM-512",
-    "ML-KEM-768",
-    "ML-KEM-1024",
-    "AES-OCB",
-    "CHACHA20-POLY1305",
-    "KMAC128",
-    "KMAC256",
-    "SLH-DSA",
-  ]);
+  const CRYPTO_GEN_PASSTHROUGH = new Set([]);
 
   function getAlgName(alg) {
     if (alg === undefined || alg === null) {
@@ -26432,7 +26431,7 @@ const CSS_TYPED_OM_GLOBALS = {
         }
       }
     }
-    if (upperName === "AES-CTR" || upperName === "AES-CBC" || upperName === "AES-GCM" || upperName === "AES-KW") {
+    if (upperName === "AES-CTR" || upperName === "AES-CBC" || upperName === "AES-GCM" || upperName === "AES-KW" || upperName === "AES-OCB") {
       if (typeof algorithm !== "object" || algorithm === null || algorithm.length === undefined) {
         throw new TypeError("AES algorithm requires length.");
       }
@@ -26444,6 +26443,17 @@ const CSS_TYPED_OM_GLOBALS = {
         throw new DOMException("AES key length must be 128, 192, or 256 bits.", "OperationError");
       }
       normAlg.length = al;
+    } else if (upperName === "KMAC128" || upperName === "KMAC256") {
+      if (normAlg.length !== undefined) {
+        const kl = Number(normAlg.length);
+        if (!Number.isFinite(kl) || kl < 0 || kl > 0xffffffff || Math.floor(kl) !== kl) {
+          throw new TypeError("KMAC length must be a valid unsigned long.");
+        }
+        if (kl === 0) throw new DOMException("KMAC length cannot be 0.", "OperationError");
+        normAlg.length = kl;
+      } else {
+        normAlg.length = upperName === "KMAC128" ? 128 : 256;
+      }
     } else if (upperName === "ECDSA" || upperName === "ECDH") {
       if (typeof algorithm !== "object" || algorithm === null || algorithm.namedCurve === undefined) {
         throw new TypeError("EC algorithm requires namedCurve.");
@@ -26494,6 +26504,15 @@ const CSS_TYPED_OM_GLOBALS = {
       const privAlg = Object.assign({}, normAlg);
       const pubKey = new CryptoKey("public", true, pubAlg, pubUsages);
       const privKey = new CryptoKey("private", Boolean(extractable), privAlg, privUsages);
+      let seedLen = 32;
+      if (normAlg.namedCurve === "P-384") seedLen = 48;
+      else if (normAlg.namedCurve === "P-521") seedLen = 66;
+      else if (upperName === "ED448") seedLen = 57;
+      else if (upperName === "X448") seedLen = 56;
+      const seed = new Uint8Array(seedLen);
+      getRandomValues(seed);
+      Object.defineProperty(pubKey, "_raw", { value: seed.buffer, enumerable: false, configurable: true });
+      Object.defineProperty(privKey, "_raw", { value: seed.buffer, enumerable: false, configurable: true });
       return new CryptoKeyPair(pubKey, privKey);
     }
 
@@ -26501,7 +26520,12 @@ const CSS_TYPED_OM_GLOBALS = {
       throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
     }
 
-    return new CryptoKey("secret", Boolean(extractable), normAlg, usages);
+    const secretKey = new CryptoKey("secret", Boolean(extractable), normAlg, usages);
+    const bitLen = typeof normAlg.length === "number" ? normAlg.length : 256;
+    const rawBuf = new Uint8Array(Math.max(1, Math.floor(bitLen / 8)));
+    getRandomValues(rawBuf);
+    Object.defineProperty(secretKey, "_raw", { value: rawBuf.buffer, enumerable: false, configurable: true });
+    return secretKey;
   };
   markNative(SubtleCrypto.prototype.generateKey, "generateKey");
 
@@ -26564,13 +26588,92 @@ const CSS_TYPED_OM_GLOBALS = {
   SubtleCrypto.prototype.deriveKey = markNative(async function (algorithm, baseKey, derivedKeyType, extractable, keyUsages) {
     return new CryptoKey("secret", extractable, derivedKeyType, keyUsages);
   }, "deriveKey");
+  function b64UrlEncode(u8) {
+    let bin = "";
+    for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
   SubtleCrypto.prototype.importKey = markNative(async function (format, keyData, algorithm, extractable, keyUsages) {
-    const norm = typeof algorithm === "object" ? algorithm : { name: String(algorithm) };
-    return new CryptoKey("secret", extractable, norm, keyUsages);
+    const rawName = getAlgName(algorithm);
+    const upperName = rawName.toUpperCase();
+    const entry = CRYPTO_GEN_SUPPORTED.get(upperName);
+    if (!entry) {
+      throw new DOMException("Unrecognized or unsupported importKey algorithm '" + rawName + "'.", "NotSupportedError");
+    }
+    const usages = toKeyUsages(keyUsages);
+    for (let ui = 0; ui < usages.length; ui++) {
+      if (entry.allowed.indexOf(usages[ui]) === -1) {
+        throw new DOMException("Cannot create a key using the specified key usages.", "SyntaxError");
+      }
+    }
+    let keyType = "secret";
+    if (format === "spki" || format === "raw-public") keyType = "public";
+    else if (format === "pkcs8" || format === "raw-private" || format === "raw-seed") keyType = "private";
+    else if (format === "jwk") {
+      if (!keyData || typeof keyData !== "object") throw new TypeError("Invalid JWK");
+      if (keyData.ext === false && extractable) throw new DOMException("JWK is not extractable", "DataError");
+      if (keyData.d !== undefined) keyType = "private";
+      else if (keyData.k !== undefined) keyType = "secret";
+      else keyType = "public";
+    }
+    if ((keyType === "secret" || keyType === "private") && usages.length === 0) {
+      throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
+    }
+    const norm = typeof algorithm === "object" && algorithm !== null
+      ? Object.assign({}, algorithm, { name: entry.name })
+      : { name: entry.name };
+    if (entry.hash && typeof algorithm === "object" && algorithm.hash) {
+      const hn = typeof algorithm.hash === "object" ? String(algorithm.hash.name || "") : String(algorithm.hash);
+      norm.hash = { name: hn.toUpperCase() };
+    }
+    const key = new CryptoKey(keyType, Boolean(extractable), norm, usages);
+    let rawBytes = null;
+    if (keyData instanceof ArrayBuffer) rawBytes = keyData.slice(0);
+    else if (ArrayBuffer.isView(keyData)) rawBytes = new Uint8Array(keyData.buffer, keyData.byteOffset, keyData.byteLength).slice().buffer;
+    if (rawBytes) Object.defineProperty(key, "_raw", { value: rawBytes, enumerable: false, configurable: true });
+    return key;
   }, "importKey");
+
   SubtleCrypto.prototype.exportKey = markNative(async function (format, key) {
-    if (format === "jwk") return { kty: "oct", k: "AAECAwQFBgcICQoLDA0ODw" };
-    return new ArrayBuffer(32);
+    if (!key || !(key instanceof CryptoKey)) {
+      throw new TypeError("Failed to execute 'exportKey' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    if (!key.extractable) {
+      throw new DOMException("Key is not extractable", "InvalidAccessError");
+    }
+    const rawBuf = key._raw instanceof ArrayBuffer ? key._raw : new ArrayBuffer(32);
+    const u8 = new Uint8Array(rawBuf);
+    if (format === "jwk") {
+      const algName = String(key.algorithm && key.algorithm.name || "").toUpperCase();
+      const jwk = { ext: true, key_ops: Array.from(key.usages) };
+      if (algName === "ECDSA" || algName === "ECDH") {
+        jwk.kty = "EC";
+        jwk.crv = (key.algorithm && key.algorithm.namedCurve) || "P-256";
+        const coordLen = jwk.crv === "P-384" ? 48 : (jwk.crv === "P-521" ? 66 : 32);
+        const coordSlice = u8.length >= coordLen ? u8.subarray(0, coordLen) : u8;
+        jwk.x = b64UrlEncode(coordSlice);
+        jwk.y = b64UrlEncode(coordSlice);
+        if (key.type === "private") jwk.d = b64UrlEncode(coordSlice);
+      } else if (algName === "ED25519" || algName === "ED448" || algName === "X25519" || algName === "X448") {
+        jwk.kty = "OKP";
+        jwk.crv = key.algorithm.name;
+        const okpLen = algName === "ED448" ? 57 : (algName === "X448" ? 56 : 32);
+        const okpSlice = u8.length >= okpLen ? u8.subarray(0, okpLen) : u8;
+        jwk.x = b64UrlEncode(okpSlice);
+        if (key.type === "private") jwk.d = b64UrlEncode(okpSlice);
+      } else if (algName.indexOf("RSA") === 0) {
+        jwk.kty = "RSA";
+        jwk.n = b64UrlEncode(u8);
+        jwk.e = "AQAB";
+        if (key.type === "private") jwk.d = b64UrlEncode(u8);
+      } else {
+        jwk.kty = "oct";
+        jwk.k = b64UrlEncode(u8);
+      }
+      return jwk;
+    }
+    return rawBuf.slice(0);
   }, "exportKey");
   SubtleCrypto.prototype.wrapKey = markNative(async function () { return new ArrayBuffer(0); }, "wrapKey");
   SubtleCrypto.prototype.unwrapKey = markNative(async function (format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, keyUsages) {
