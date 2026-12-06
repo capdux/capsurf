@@ -351,7 +351,7 @@
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/WebCryptoAPI/digest/` (5 全量) | **0/5 (100/535)** | Phase 1306 消除 `O(N^2)` 字符串拼接超时（`digest.https.any` 仅余 detached buffer 2 项） |
+| `/WebCryptoAPI/digest/` (5 全量) | **0/5 (112/535)** | Phase 1307 修复 `digest.https.any.html` detached buffer 校验（仅余非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |

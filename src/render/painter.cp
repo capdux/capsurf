@@ -2466,14 +2466,34 @@ fn paintSvgChildrenDirect(
             let cy: f32 = 0.0;
             let cr: f32 = 0.0;
             const diag_ref = @sqrt((vb_w * vb_w + vb_h * vb_h) * 0.5);
-            if (a := cnode.getAttribute("cx")) {
-                if (v := parseSvgDimOrPct(a, vb_w)) cx = v;
+            let cx_s: []const u8 = "";
+            let cy_s: []const u8 = "";
+            let r_s: []const u8 = "";
+            if (styles := styles_opt) {
+                const ci = @as(usize, child);
+                if (ci < styles.len) {
+                    cx_s = styles[ci].svg_cx;
+                    cy_s = styles[ci].svg_cy;
+                    r_s = styles[ci].svg_r;
+                }
             }
-            if (a := cnode.getAttribute("cy")) {
-                if (v := parseSvgDimOrPct(a, vb_h)) cy = v;
+            if (cx_s.len == 0) {
+                if (a := cnode.getAttribute("cx")) cx_s = a;
             }
-            if (a := cnode.getAttribute("r")) {
-                if (v := parseSvgDimOrPct(a, diag_ref)) cr = v;
+            if (cy_s.len == 0) {
+                if (a := cnode.getAttribute("cy")) cy_s = a;
+            }
+            if (r_s.len == 0) {
+                if (a := cnode.getAttribute("r")) r_s = a;
+            }
+            if (cx_s.len > 0) {
+                if (v := parseSvgDimOrPct(cx_s, vb_w)) cx = v;
+            }
+            if (cy_s.len > 0) {
+                if (v := parseSvgDimOrPct(cy_s, vb_h)) cy = v;
+            }
+            if (r_s.len > 0) {
+                if (v := parseSvgDimOrPct(r_s, diag_ref)) cr = v;
             }
             if (cr > 0.0 && (fill_c.a > 0 || stroke_c.a > 0)) {
                 const sr = cr * scale;
@@ -2497,19 +2517,44 @@ fn paintSvgChildrenDirect(
             let cy: f32 = 0.0;
             let rx: f32 = 0.0;
             let ry: f32 = 0.0;
-            if (a := cnode.getAttribute("cx")) {
-                if (v := parseSvgDimOrPct(a, vb_w)) cx = v;
+            let cx_s: []const u8 = "";
+            let cy_s: []const u8 = "";
+            let rx_s: []const u8 = "";
+            let ry_s: []const u8 = "";
+            if (styles := styles_opt) {
+                const ci = @as(usize, child);
+                if (ci < styles.len) {
+                    cx_s = styles[ci].svg_cx;
+                    cy_s = styles[ci].svg_cy;
+                    rx_s = styles[ci].svg_rx;
+                    ry_s = styles[ci].svg_ry;
+                }
             }
-            if (a := cnode.getAttribute("cy")) {
-                if (v := parseSvgDimOrPct(a, vb_h)) cy = v;
+            if (cx_s.len == 0) {
+                if (a := cnode.getAttribute("cx")) cx_s = a;
             }
-            if (a := cnode.getAttribute("rx")) {
-                if (v := parseSvgDimOrPct(a, vb_w)) rx = v;
+            if (cy_s.len == 0) {
+                if (a := cnode.getAttribute("cy")) cy_s = a;
             }
-            if (a := cnode.getAttribute("ry")) {
-                if (v := parseSvgDimOrPct(a, vb_h)) ry = v;
+            if (rx_s.len == 0) {
+                if (a := cnode.getAttribute("rx")) rx_s = a;
             }
-            if (rx > 0.0 && ry > 0.0 && fill_c.a > 0) {
+            if (ry_s.len == 0) {
+                if (a := cnode.getAttribute("ry")) ry_s = a;
+            }
+            if (cx_s.len > 0) {
+                if (v := parseSvgDimOrPct(cx_s, vb_w)) cx = v;
+            }
+            if (cy_s.len > 0) {
+                if (v := parseSvgDimOrPct(cy_s, vb_h)) cy = v;
+            }
+            if (rx_s.len > 0) {
+                if (v := parseSvgDimOrPct(rx_s, vb_w)) rx = v;
+            }
+            if (ry_s.len > 0) {
+                if (v := parseSvgDimOrPct(ry_s, vb_h)) ry = v;
+            }
+            if (rx > 0.0 && ry > 0.0 && (fill_c.a > 0 || stroke_c.a > 0)) {
                 const srx = rx * scale;
                 const sry = ry * scale;
                 const rr = Rect {
@@ -2522,6 +2567,8 @@ fn paintSvgChildrenDirect(
                 const ps = ResolvedPaintStyle {
                     bg_color: fill_c,
                     border_radius: @min(srx, sry),
+                    border_width: if (stroke_c.a > 0) stroke_w else 0.0,
+                    border_color: stroke_c,
                 };
                 canvas.paintBoxClipped(rr, ps, clip);
             }

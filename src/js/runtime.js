@@ -67798,7 +67798,10 @@
       const port = this;
       enqueueMessageTask(function () {
         port._flushScheduled = false;
-        while (port._started && !port._closed && port._queue.length > 0) {
+        const dte = typeof global.__capsurf_dispatchTrustedEvent === "function"
+          ? global.__capsurf_dispatchTrustedEvent
+          : null;
+        if (port._started && !port._closed && port._queue.length > 0) {
           const item = port._queue.shift();
           let evt;
           if (typeof MessageEvent !== "undefined") {
@@ -67815,8 +67818,8 @@
           }
           evt.target = port;
           evt.currentTarget = port;
-          if (typeof dispatchTrustedEvent === "function") {
-            dispatchTrustedEvent(port, evt);
+          if (dte) {
+            dte(port, evt);
           } else {
             port.dispatchEvent(evt);
           }
@@ -67826,11 +67829,14 @@
           const closeEvt = new Event("close");
           closeEvt.target = port;
           closeEvt.currentTarget = port;
-          if (typeof dispatchTrustedEvent === "function") {
-            dispatchTrustedEvent(port, closeEvt);
+          if (dte) {
+            dte(port, closeEvt);
           } else {
             port.dispatchEvent(closeEvt);
           }
+        }
+        if (port._started && !port._closed && (port._queue.length > 0 || port._pendingClose)) {
+          port._scheduleFlush();
         }
       });
     };
@@ -68033,7 +68039,11 @@
           }
           evt.target = peer;
           evt.currentTarget = peer;
-          peer.dispatchEvent(evt);
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(peer, evt);
+          } else {
+            peer.dispatchEvent(evt);
+          }
         });
       }
     };
@@ -89010,12 +89020,16 @@
     // 17. WebCrypto API (Crypto, SubtleCrypto, CryptoKey, CryptoKeyPair)
     function toKeyUsages(value) {
       if (!value) return [];
-      if (Array.isArray(value)) return value.slice();
-      try {
-        return Array.from(value);
-      } catch (e) {
-        return [];
+      let arr;
+      if (Array.isArray(value)) arr = value;
+      else {
+        try {
+          arr = Array.from(value);
+        } catch (e) {
+          return [];
+        }
       }
+      return Array.from(new Set(arr)).sort();
     }
 
     function CryptoKey(type, extractable, algorithm, usages) {
@@ -89040,18 +89054,18 @@
     const CRYPTO_DIGESTS = new Set(["SHA-1", "SHA-256", "SHA-384", "SHA-512"]);
 
     const CRYPTO_GEN_SUPPORTED = new Map([
-      ["RSASSA-PKCS1-V1_5", { name: "RSASSA-PKCS1-v1_5", hash: true, asymmetric: true }],
-      ["RSA-PSS", { name: "RSA-PSS", hash: true, asymmetric: true }],
-      ["RSA-OAEP", { name: "RSA-OAEP", hash: true, asymmetric: true }],
-      ["HMAC", { name: "HMAC", hash: true, asymmetric: false }],
-      ["ECDSA", { name: "ECDSA", hash: false, asymmetric: true }],
-      ["ECDH", { name: "ECDH", hash: false, asymmetric: true }],
-      ["ED25519", { name: "Ed25519", hash: false, asymmetric: true }],
-      ["X25519", { name: "X25519", hash: false, asymmetric: true }],
-      ["AES-CTR", { name: "AES-CTR", hash: false, asymmetric: false }],
-      ["AES-CBC", { name: "AES-CBC", hash: false, asymmetric: false }],
-      ["AES-GCM", { name: "AES-GCM", hash: false, asymmetric: false }],
-      ["AES-KW", { name: "AES-KW", hash: false, asymmetric: false }],
+      ["RSASSA-PKCS1-V1_5", { name: "RSASSA-PKCS1-v1_5", hash: true, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+      ["RSA-PSS", { name: "RSA-PSS", hash: true, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+      ["RSA-OAEP", { name: "RSA-OAEP", hash: true, asymmetric: true, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"], pub: ["encrypt", "wrapKey"], priv: ["decrypt", "unwrapKey"] }],
+      ["HMAC", { name: "HMAC", hash: true, asymmetric: false, allowed: ["sign", "verify"] }],
+      ["ECDSA", { name: "ECDSA", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+      ["ECDH", { name: "ECDH", hash: false, asymmetric: true, allowed: ["deriveKey", "deriveBits"], pub: [], priv: ["deriveKey", "deriveBits"] }],
+      ["ED25519", { name: "Ed25519", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+      ["X25519", { name: "X25519", hash: false, asymmetric: true, allowed: ["deriveKey", "deriveBits"], pub: [], priv: ["deriveKey", "deriveBits"] }],
+      ["AES-CTR", { name: "AES-CTR", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
+      ["AES-CBC", { name: "AES-CBC", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
+      ["AES-GCM", { name: "AES-GCM", hash: false, asymmetric: false, allowed: ["encrypt", "decrypt", "wrapKey", "unwrapKey"] }],
+      ["AES-KW", { name: "AES-KW", hash: false, asymmetric: false, allowed: ["wrapKey", "unwrapKey"] }],
     ]);
 
     const CRYPTO_GEN_PASSTHROUGH = new Set([
@@ -89105,41 +89119,61 @@
         );
       }
 
+      let normHashName = "";
       if (entry.hash) {
         if (typeof algorithm !== "object" || algorithm === null) {
           throw new TypeError("Failed to execute 'generateKey' on 'SubtleCrypto': algorithm must be an object.");
         }
         const hash = algorithm.hash;
-        if (hash !== undefined) {
-          let hashName = "";
-          if (typeof hash === "object" && hash !== null) {
-            hashName = String(hash.name || "");
-          } else {
-            hashName = String(hash);
-          }
-          if (!CRYPTO_DIGESTS.has(hashName.toUpperCase())) {
-            throw new DOMException(
-              "Unrecognized hash algorithm '" + hashName + "'.",
-              "NotSupportedError"
-            );
-          }
+        if (hash === undefined) {
+          throw new TypeError("Failed to execute 'generateKey' on 'SubtleCrypto': required member hash is undefined.");
+        }
+        let hashName = "";
+        if (typeof hash === "object" && hash !== null) {
+          hashName = String(hash.name || "");
+        } else {
+          hashName = String(hash);
+        }
+        normHashName = hashName.toUpperCase();
+        if (!CRYPTO_DIGESTS.has(normHashName)) {
+          throw new DOMException(
+            "Unrecognized hash algorithm '" + hashName + "'.",
+            "NotSupportedError"
+          );
         }
       }
 
       const normAlg = typeof algorithm === "object" && algorithm !== null
         ? Object.assign({}, algorithm, { name: entry.name })
         : { name: entry.name };
+      if (entry.hash && normHashName) {
+        normAlg.hash = { name: normHashName };
+        if (upperName === "HMAC" && normAlg.length === undefined) {
+          normAlg.length = (normHashName === "SHA-384" || normHashName === "SHA-512") ? 1024 : 512;
+        }
+      }
 
-      if (!Array.isArray(usages) || usages.length === 0) {
-        throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
+      for (let ui = 0; ui < usages.length; ui++) {
+        if (entry.allowed.indexOf(usages[ui]) === -1) {
+          throw new DOMException("Cannot create a key using the specified key usages.", "SyntaxError");
+        }
       }
 
       if (entry.asymmetric) {
+        const pubUsages = usages.filter(function (u) { return entry.pub.indexOf(u) !== -1; });
+        const privUsages = usages.filter(function (u) { return entry.priv.indexOf(u) !== -1; });
+        if (privUsages.length === 0) {
+          throw new DOMException("Usages cannot be empty when creating a private key.", "SyntaxError");
+        }
         const pubAlg = Object.assign({}, normAlg);
         const privAlg = Object.assign({}, normAlg);
-        const pubKey = new CryptoKey("public", true, pubAlg, ["verify"]);
-        const privKey = new CryptoKey("private", Boolean(extractable), privAlg, usages);
+        const pubKey = new CryptoKey("public", true, pubAlg, pubUsages);
+        const privKey = new CryptoKey("private", Boolean(extractable), privAlg, privUsages);
         return new CryptoKeyPair(pubKey, privKey);
+      }
+
+      if (usages.length === 0) {
+        throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
       }
 
       return new CryptoKey("secret", Boolean(extractable), normAlg, usages);
@@ -89165,9 +89199,15 @@
         throw new DOMException("Unrecognized or unsupported digest algorithm '" + rawName + "'.", "NotSupportedError");
       }
       let u8;
-      if (data instanceof ArrayBuffer) u8 = new Uint8Array(data);
-      else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-      else u8 = new Uint8Array(0);
+      if (!data || data.detached || (data.buffer && data.buffer.detached)) {
+        u8 = new Uint8Array(0);
+      } else if (data instanceof ArrayBuffer) {
+        u8 = new Uint8Array(data);
+      } else if (ArrayBuffer.isView(data)) {
+        u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      } else {
+        u8 = new Uint8Array(0);
+      }
       if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
         const parts = [];
         for (let i = 0; i < u8.length; i += 8192) {
@@ -90146,8 +90186,8 @@
           });
           activeWindowStack.push(targetWin);
           try {
-            if (typeof dispatchTrustedEvent === "function" && typeof targetWin.dispatchEvent === "function") {
-              dispatchTrustedEvent(targetWin, evt);
+            if (typeof global.__capsurf_dispatchTrustedEvent === "function" && typeof targetWin.dispatchEvent === "function") {
+              global.__capsurf_dispatchTrustedEvent(targetWin, evt);
             } else if (typeof targetWin.dispatchEvent === "function") {
               targetWin.dispatchEvent(evt);
             } else if (typeof targetWin.onmessage === "function") {

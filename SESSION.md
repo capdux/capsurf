@@ -9847,3 +9847,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/window.js` + `src/eval/wpt_native_runner.cp`：`getRandomValues` 对 `DataView`/`Float16|32|64Array` 抛 `TypeMismatchError` 并补齐 `assert_throws_quotaexceedederror`；`digest` 改 8KB 分块消除 `O(N^2)` 超时（**100/535**）；`generateKey` 空 `usages` 抛 `SyntaxError`。
   - `src/js/shim/element/{custom-element,html-classes,element}.js`：`CustomElementRegistry.getName` 非函数校验、`HTMLElement` 非法构造校验、`precustomized` 不误标 `_preDefinition`。
   - 验证：`cpc fix`/`cpc brief` PASS，`svg/` **36/65**，`WebCryptoAPI/getRandomValues` **39/39**，`WebCryptoAPI/randomUUID` **3/3**。
+
+- **[2026-12-06 Phase 1307]** **`webmessaging/MessageEvent` 4/5 (13/14) + `WebCryptoAPI/digest` 112/535 + SVG CSS 几何属性**：
+  - `src/js/shim/window.js`：`MessagePort._scheduleFlush` 改单条消费 + 重调度、`MessagePort`/`BroadcastChannel`/`dispatchPostMessage` 改用 `global.__capsurf_dispatchTrustedEvent`；`digest` 增加 `detached` 防护；`toKeyUsages` 去重排序、`generateKey` 增加算法合法 `usages` 校验、`normAlg.hash` 规范化与非对称公/私钥拆分。
+  - `src/css/cascade.cp` + `src/render/painter.cp`：新增 `PROP_SVG_CX`..`PROP_SVG_RY` (`137..141`)，`ComputedStyle` 保存 `svg_cx`/`cy`/`r`/`rx`/`ry`，`<circle>`/`<ellipse>` 优先读取样式几何属性并恢复 `<ellipse>` `stroke` 渲染。
+  - 验证：`cpc fix`/`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`webmessaging/MessageEvent` **4/5 (13/14)**，`WebCryptoAPI/digest` **112/535**，`svg/` **35/65**。
+- **[2026-12-06 架构决策]** 用户拍板 **A 方案**：全面吸收 Moli 资产与架构，建立「WebIDL → QuickJS-CP 代码生成器 + `cap:*` 原生库下沉 + JS shim 最小化」全局重构路线。

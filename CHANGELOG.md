@@ -6290,3 +6290,7 @@
 ## [Phase 1306] WebCryptoAPI getRandomValues/randomUUID (42/42) + svg 36/65 + custom-elements
 - `src/render/painter.cp`, `src/js/shim/window.js`, `src/js/shim/element/{custom-element,html-classes,element}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime{,_source.cp}`: SVG `<circle>`/`<ellipse>` `parseSvgDimOrPct` + `url(#pattern)` 透明回退、`getRandomValues` `TypeMismatchError` + `assert_throws_quotaexceedederror`、`digest` 分块拼接、`generateKey` 空 `usages` 校验、`getName`/`HTMLElement`/`precustomized` 修复。
 - `test/stats.md`: 新增 `WebCryptoAPI/getRandomValues + randomUUID` (**2/2, 42/42**)，更新 `/svg/geometry/` (**7/22**)、`/svg/coordinate-systems/` (**7/15**)、`/WebCryptoAPI/digest/` (**100/535**)。
+
+## [Phase 1307] WebMessaging MessageEvent 4/5 (13/14) + WebCryptoAPI digest 112/535 + SVG CSS 几何属性
+- `src/js/shim/window.js`, `src/css/cascade.cp`, `src/render/painter.cp`, `src/js/runtime{,_source.cp}`: `MessagePort._scheduleFlush` 单条消费解除 `infinite_loop` 阻塞、统一走 `global.__capsurf_dispatchTrustedEvent`；`digest` detached buffer 防护；`generateKey` usages/hash 规范化；`cascade.cp` 新增 `PROP_SVG_CX..RY` (`137..141`) 支持 `<circle>`/`<ellipse>` CSS 几何属性。
+- `test/stats.md`: 更新 `/WebCryptoAPI/digest/` (**112/535**)。

@@ -2032,7 +2032,12 @@ pub const PROP_SCROLLBAR_WIDTH: usize = 133;
 pub const PROP_SCROLLBAR_GUTTER: usize = 134;
 pub const PROP_SCROLLBAR_COLOR: usize = 135;
 pub const PROP_TAB_SIZE: usize = 136;
-pub const TOTAL_PROP_SLOTS: usize = 137;
+pub const PROP_SVG_CX: usize = 137;
+pub const PROP_SVG_CY: usize = 138;
+pub const PROP_SVG_R: usize = 139;
+pub const PROP_SVG_RX: usize = 140;
+pub const PROP_SVG_RY: usize = 141;
+pub const TOTAL_PROP_SLOTS: usize = 142;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3464,6 +3469,11 @@ pub struct ComputedStyle {
     has_placeholder_color: bool = false;
     has_fill_current_color: bool = false,
     has_fill_none: bool = false,
+    svg_cx: []const u8 = "",
+    svg_cy: []const u8 = "",
+    svg_r: []const u8 = "",
+    svg_rx: []const u8 = "",
+    svg_ry: []const u8 = "",
     opacity: f32 = 1.0;
     z_index: i32 = 0;
     has_z_index: bool = false;
@@ -8120,6 +8130,36 @@ pub struct ComputedStyle {
                     _.has_fill_current_color = false;
                     _.has_fill_none = false;
                 }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "cx")) {
+            if (_.tryClaimSlot(PROP_SVG_CX, weight)) {
+                _.svg_cx = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "cy")) {
+            if (_.tryClaimSlot(PROP_SVG_CY, weight)) {
+                _.svg_cy = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "r")) {
+            if (_.tryClaimSlot(PROP_SVG_R, weight)) {
+                _.svg_r = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "rx")) {
+            if (_.tryClaimSlot(PROP_SVG_RX, weight)) {
+                _.svg_rx = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "ry")) {
+            if (_.tryClaimSlot(PROP_SVG_RY, weight)) {
+                _.svg_ry = std.mem.trim(u8, val, " \t\r\n");
             }
             return;
         }
