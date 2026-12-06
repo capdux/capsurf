@@ -1408,6 +1408,19 @@ pub struct AXTree {
         return null;
     }
 
+    fn resolveAttrUrl(*_, raw_url: []const u8): []const u8 {
+        if (_.root_url.len == 0) return raw_url;
+        const remain = TEXT_POOL_SIZE - _.text_pool_len;
+        if (remain < 256) return raw_url;
+        const start = _.text_pool_len;
+        const res = resolveUrl(raw_url, _.root_url, _.text_pool[start..]);
+        if (res.len > 0) {
+            _.text_pool_len += res.len;
+            return _.text_pool[start .. start + res.len];
+        }
+        return raw_url;
+    }
+
     fn populateProperties(*_, doc: *const Document, ax_idx: usize, node: *const NodeData, role: []const u8) {
         let node_ref = &_.nodes[ax_idx];
 
@@ -1446,23 +1459,11 @@ pub struct AXTree {
 
         if (std.mem.eql(u8, role, "link") || std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area")) {
             if (href := node.getAttribute("href")) {
-                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", href)));
+                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", _.resolveAttrUrl(href))));
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
             if (src := node.getAttribute("src")) {
-                let resolved = src;
-                if (_.root_url.len > 0) {
-                    const remain = TEXT_POOL_SIZE - _.text_pool_len;
-                    if (remain >= 256) {
-                        const start = _.text_pool_len;
-                        const res = resolveUrl(src, _.root_url, _.text_pool[start..]);
-                        if (res.len > 0) {
-                            _.text_pool_len += res.len;
-                            resolved = _.text_pool[start .. start + res.len];
-                        }
-                    }
-                }
-                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", resolved)));
+                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", _.resolveAttrUrl(src))));
             }
         }
 
@@ -1749,19 +1750,24 @@ pub struct AXTree {
             const aria_hidden = inherited_aria_hidden || self_aria_hidden;
             let self_no_box = isNoBox(&node);
             let self_vis_hidden = false;
+            let self_vis_visible = false;
             if (node.inline_style.len > 0) {
                 self_vis_hidden = inlineStyleVisibilityHidden(node.inline_style);
+                self_vis_visible = inlineStyleVisibilityVisible(node.inline_style);
             }
             if (st := _.getNodeStyle(dom_id)) {
                 if (st.display.is_keyword && st.display.keyword == DisplayKeyword.None) {
                     self_no_box = true;
                 }
-                if (st.visibility == Visibility.Hidden) {
+                if (st.visibility == Visibility.Hidden || st.visibility == Visibility.Collapse) {
                     self_vis_hidden = true;
+                    self_vis_visible = false;
+                } else if (st.visibility == Visibility.Visible && !self_vis_hidden) {
+                    self_vis_visible = true;
                 }
             }
 
-            const vis_hidden = inherited_vis_hidden || self_vis_hidden;
+            const vis_hidden = if (self_vis_hidden) true else if (self_vis_visible) false else inherited_vis_hidden;
 
             const node_hidden = self_no_box || aria_hidden || vis_hidden;
 

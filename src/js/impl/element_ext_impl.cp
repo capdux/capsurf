@@ -92,6 +92,7 @@ struct ElementExtState {
     element_attr_list_wm: JSValue;
     element_display_none_wm: JSValue;
     pointer_captures_wm: JSValue;
+    style_proxy_wm: JSValue;
     active_checkable_clicks_ws: JSValue;
 
     wm_get: JSValue;
@@ -142,6 +143,7 @@ struct ElementExtState {
         JS_FreeValueRT(rt, s.element_attr_list_wm);
         JS_FreeValueRT(rt, s.element_display_none_wm);
         JS_FreeValueRT(rt, s.pointer_captures_wm);
+        JS_FreeValueRT(rt, s.style_proxy_wm);
         JS_FreeValueRT(rt, s.active_checkable_clicks_ws);
         JS_FreeValueRT(rt, s.wm_get);
         JS_FreeValueRT(rt, s.wm_set);
@@ -192,6 +194,7 @@ struct ElementExtState {
         JS_MarkValue(rt, s.element_attr_list_wm, mark_func);
         JS_MarkValue(rt, s.element_display_none_wm, mark_func);
         JS_MarkValue(rt, s.pointer_captures_wm, mark_func);
+        JS_MarkValue(rt, s.style_proxy_wm, mark_func);
         JS_MarkValue(rt, s.active_checkable_clicks_ws, mark_func);
         JS_MarkValue(rt, s.wm_get, mark_func);
         JS_MarkValue(rt, s.wm_set, mark_func);
@@ -1973,12 +1976,23 @@ fn extIsRelListElement(ctx: *JSContext, el: JSValue, is_link_out: *bool): bool {
 @c fn qjs_element_get_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const cached = JS_GetPropertyStr(ctx, this_val, "_styleProxy");
-    if (extIsTruthy(ctx, cached)) return cached;
-    JS_FreeValue(ctx, cached);
+    if (st := getExtState(ctx)) {
+        if (this_val.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, st.wm_get)) {
+            let gargs: [1]JSValue = [this_val];
+            const cached = unsafe { JS_Call(ctx, st.wm_get, st.style_proxy_wm, 1, @ptrCast(&gargs[0])) };
+            if (extIsTruthy(ctx, cached)) return cached;
+            JS_FreeValue(ctx, cached);
+        }
+    }
     const sp = extCallGlobal1(ctx, "__capsurf_createStyleProxy", this_val);
     if (jsIsException(sp)) return sp;
-    * = JS_SetPropertyStr(ctx, this_val, "_styleProxy", JS_DupValue(ctx, sp));
+    if (st := getExtState(ctx)) {
+        if (this_val.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, st.wm_set)) {
+            let sargs: [2]JSValue = [this_val, sp];
+            const r = unsafe { JS_Call(ctx, st.wm_set, st.style_proxy_wm, 2, @ptrCast(&sargs[0])) };
+            JS_FreeValue(ctx, r);
+        }
+    }
     return sp;
 }
 
@@ -6376,6 +6390,7 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
             element_attr_list_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             element_display_none_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             pointer_captures_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
+            style_proxy_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             active_checkable_clicks_ws: if (JS_IsFunction(ctx, ws_ctor)) unsafe { JS_CallConstructor(ctx, ws_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
 
             wm_get: JS_GetPropertyStr(ctx, wm_proto, "get"),

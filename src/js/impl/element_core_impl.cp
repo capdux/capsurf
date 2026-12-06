@@ -342,13 +342,62 @@ fn ensureAttrsSynced(ctx: *JSContext, el: JSValue) {
     }
 }
 
+fn ecGetOrCreateGlobalWeakMap(ctx: *JSContext, prop_name: [*c]const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const existing = JS_GetPropertyStr(ctx, global, prop_name);
+    if (!jsIsException(existing) && existing.tag == JS_TAG_OBJECT) return existing;
+    if (jsIsException(existing)) clearPendingException(ctx) else JS_FreeValue(ctx, existing);
+    const wm_ctor = JS_GetPropertyStr(ctx, global, "WeakMap");
+    defer JS_FreeValue(ctx, wm_ctor);
+    if (!JS_IsFunction(ctx, wm_ctor)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(wm)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    * = JS_DefinePropertyValueStr(ctx, global, prop_name, JS_DupValue(ctx, wm), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    return wm;
+}
+
+fn ecWeakMapGet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue): JSValue {
+    if (el.tag != JS_TAG_OBJECT) return jsUndefined();
+    const wm = ecGetOrCreateGlobalWeakMap(ctx, prop_name);
+    defer JS_FreeValue(ctx, wm);
+    if (wm.tag != JS_TAG_OBJECT) return jsUndefined();
+    const get_fn = JS_GetPropertyStr(ctx, wm, "get");
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsUndefined();
+    let args: [1]JSValue = [el];
+    const r = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return r;
+}
+
+fn ecWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    const wm = ecGetOrCreateGlobalWeakMap(ctx, prop_name);
+    defer JS_FreeValue(ctx, wm);
+    if (wm.tag != JS_TAG_OBJECT) return;
+    const set_fn = JS_GetPropertyStr(ctx, wm, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    if (!JS_IsFunction(ctx, set_fn)) return;
+    let args: [2]JSValue = [el, val];
+    const r = unsafe { JS_Call(ctx, set_fn, wm, 2, @ptrCast(&args[0])) };
+    if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+}
+
 fn clearAriaOrPopoverExplicit(ctx: *JSContext, el: JSValue, key_lower: []const u8) {
     if (std.mem.eql(u8, key_lower, "popovertarget")) {
-        const setting = JS_GetPropertyStr(ctx, el, "_settingPopoverTarget");
+        const setting = ecWeakMapGet(ctx, "__capsurf_settingPopoverTargetMap", el);
         const is_setting = JS_ToBool(ctx, setting) > 0;
         JS_FreeValue(ctx, setting);
         if (!is_setting) {
-            * = JS_SetPropertyStr(ctx, el, "_popoverTargetExplicit", jsNull());
+            ecWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", el, jsNull());
         }
     }
     if (hasPrefix(key_lower, "aria-")) {

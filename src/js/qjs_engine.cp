@@ -153,6 +153,7 @@ pub @c {
     fn JS_SetPrototype(ctx: *JSContext, obj: JSValue, proto_val: JSValue): i32;
     fn JS_SetConstructor(ctx: *JSContext, func_obj: JSValue, proto: JSValue): i32;
     fn JS_SetConstructorBit(ctx: *JSContext, func_obj: JSValue, val: bool): bool;
+    fn JS_SetIsHTMLDDA(ctx: *JSContext, obj: JSValue);
     fn JS_Throw(ctx: *JSContext, obj: JSValue): JSValue;
     fn JS_CallConstructor(ctx: *JSContext, func_obj: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
 }

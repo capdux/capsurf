@@ -43,6 +43,7 @@ import {
     jsNewString,
     defineMethod,
 } from "../qjs_engine.cp";
+import { parseAttrExpr, evaluateCssAttr } from "../../css/attr_evaluator.cp";
 
 // =========================================================================
 // 1. Basic ASCII & String Helpers
@@ -2361,6 +2362,78 @@ fn substituteVarsWithCascade(
     return res;
 }
 
+fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []const u8 {
+    let has_attr = false;
+    let scan: usize = 0;
+    while (scan + 5 <= val.len) : (scan += 1) {
+        if (std.ascii.eqlIgnoreCase(val[scan .. scan + 5], "attr(") && (scan == 0 || !ccIsIdentChar(val[scan - 1]))) {
+            has_attr = true;
+            break;
+        }
+    }
+    if (!has_attr) return val;
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < val.len) {
+        let found: usize? = null;
+        let k = i;
+        while (k + 5 <= val.len) : (k += 1) {
+            if (std.ascii.eqlIgnoreCase(val[k .. k + 5], "attr(") && (k == 0 || !ccIsIdentChar(val[k - 1]))) {
+                found = k;
+                break;
+            }
+        }
+        if (found == null) {
+            out.appendSlice(cctx.alloc, val[i..]) catch {};
+            break;
+        }
+        const idx = found.?;
+        out.appendSlice(cctx.alloc, val[i..idx]) catch {};
+        let depth: i32 = 1;
+        let j: usize = idx + 5;
+        let in_quote: u8 = 0;
+        while (j < val.len && depth > 0) {
+            const c = val[j];
+            if (in_quote != 0) {
+                if (c == in_quote && j > 0 && val[j - 1] != '\\') in_quote = 0;
+            } else if (c == '"' || c == '\'') {
+                in_quote = c;
+            } else if (c == '(') {
+                depth += 1;
+            } else if (c == ')') {
+                depth -= 1;
+            }
+            j += 1;
+        }
+        if (depth == 0 && j > idx + 5) {
+            const expr = val[idx..j];
+            const parsed = parseAttrExpr(expr);
+            if (parsed.is_valid) {
+                let attr_val: ([]const u8)? = null;
+                if (parsed.attr_name.len > 0) {
+                    const j_an = jsNewString(cctx.ctx, parsed.attr_name);
+                    defer JS_FreeValue(cctx.ctx, j_an);
+                    const attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
+                    defer JS_FreeValue(cctx.ctx, attr_js);
+                    if (attr_js.tag == JS_TAG_STRING) {
+                        attr_val = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js);
+                    }
+                }
+                const repl = evaluateCssAttr(expr, attr_val);
+                out.appendSlice(cctx.alloc, repl) catch {};
+            } else {
+                out.appendSlice(cctx.alloc, expr) catch {};
+            }
+            i = j;
+        } else {
+            out.appendSlice(cctx.alloc, val[idx..j]) catch {};
+            i = j;
+        }
+    }
+    return out.items;
+}
+
 fn resolvePropCascade(
     cctx: CascadeCtx,
     el: JSValue,
@@ -2419,7 +2492,7 @@ fn resolvePropCascade(
     }
 
     const d = d_opt.?;
-    let val = d.value;
+    let val = ccResolveAttrExpressions(cctx, el, d.value);
     if (hasVarOrEnvCall(val)) {
         const owner_p: ([]const u8)? = if (is_custom) prop else null;
         const sub_opt = substituteVarsWithCascade(cctx, el, val, cascade, visited, cyclic_set, owner_p);

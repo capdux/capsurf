@@ -30,6 +30,7 @@ import {
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
     JS_SetPrototype,
+    JS_SetIsHTMLDDA,
     JS_Call,
     JS_CallConstructor,
     JS_ToCStringLen2,
@@ -2848,6 +2849,9 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
     const px = JS_CallConstructor(ctx, proxy_ctor, 2, &pargs);
     JS_FreeValue(ctx, base);
     JS_FreeValue(ctx, handler);
+    if (!jsIsException(px)) {
+        unsafe { JS_SetIsHTMLDDA(ctx, px); }
+    }
     return px;
 }
 

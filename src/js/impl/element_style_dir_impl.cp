@@ -49,6 +49,7 @@ import {
     JS_ToFloat64,
     JS_GetException,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     jsInt,
     jsFloat,
@@ -199,6 +200,55 @@ fn wmSet(ctx: *JSContext, state: *ElementStyleDirState, key: JSValue, val: JSVal
         return;
     }
     JS_FreeValue(ctx, res);
+}
+
+fn sdGetOrCreateStyleBaseUrlMap(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const existing = JS_GetPropertyStr(ctx, global, "__capsurf_styleAttrBaseURLMap");
+    if (!jsIsException(existing) && isTruthyObj(existing)) return existing;
+    if (jsIsException(existing)) sdClearExc(ctx) else JS_FreeValue(ctx, existing);
+    const wm_ctor = JS_GetPropertyStr(ctx, global, "WeakMap");
+    defer JS_FreeValue(ctx, wm_ctor);
+    if (!JS_IsFunction(ctx, wm_ctor)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(wm)) {
+        sdClearExc(ctx);
+        return jsUndefined();
+    }
+    * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_styleAttrBaseURLMap", JS_DupValue(ctx, wm), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    return wm;
+}
+
+fn sdGetStyleAttrBaseURL(ctx: *JSContext, el: JSValue): JSValue {
+    if (!isTruthyObj(el)) return jsUndefined();
+    const wm = sdGetOrCreateStyleBaseUrlMap(ctx);
+    defer JS_FreeValue(ctx, wm);
+    if (!isTruthyObj(wm)) return jsUndefined();
+    const get_fn = JS_GetPropertyStr(ctx, wm, "get");
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsUndefined();
+    let args: [1]JSValue = [el];
+    const r = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        sdClearExc(ctx);
+        return jsUndefined();
+    }
+    return r;
+}
+
+fn sdSetStyleAttrBaseURL(ctx: *JSContext, el: JSValue, val: JSValue) {
+    if (!isTruthyObj(el)) return;
+    const wm = sdGetOrCreateStyleBaseUrlMap(ctx);
+    defer JS_FreeValue(ctx, wm);
+    if (!isTruthyObj(wm)) return;
+    const set_fn = JS_GetPropertyStr(ctx, wm, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    if (!JS_IsFunction(ctx, set_fn)) return;
+    let args: [2]JSValue = [el, val];
+    const r = unsafe { JS_Call(ctx, set_fn, wm, 2, @ptrCast(&args[0])) };
+    if (jsIsException(r)) sdClearExc(ctx) else JS_FreeValue(ctx, r);
 }
 
 fn getStyleBaseURL(ctx: *JSContext, el: JSValue): JSValue {
@@ -629,7 +679,8 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
         defer JS_FreeValue(ctx, val_str);
         if (isTruthyObj(element)) {
             const base_url = getStyleBaseURL(ctx, element);
-            * = JS_SetPropertyStr(ctx, element, "_styleAttrBaseURL", base_url);
+            sdSetStyleAttrBaseURL(ctx, element, base_url);
+            JS_FreeValue(ctx, base_url);
         }
         let fargs: [1]JSValue = [val_str];
         const formatted = callGlobalHelper(ctx, "__capsurf_style_format", 1, &fargs);
@@ -885,12 +936,13 @@ fn appendCamelToKebab(buf: []u8, pos_in: usize, s: []const u8, strip_leading_das
     const state = getStyleDirState(ctx) ?? return jsUndefined();
 
     if (isTruthyObj(element)) {
-        const cur_base = JS_GetPropertyStr(ctx, element, "_styleAttrBaseURL");
+        const cur_base = sdGetStyleAttrBaseURL(ctx, element);
         const has_base = !jsIsException(cur_base) && JS_ToBool(ctx, cur_base) > 0;
         if (jsIsException(cur_base)) sdClearExc(ctx) else JS_FreeValue(ctx, cur_base);
         if (!has_base) {
             const base_url = getStyleBaseURL(ctx, element);
-            * = JS_SetPropertyStr(ctx, element, "_styleAttrBaseURL", base_url);
+            sdSetStyleAttrBaseURL(ctx, element, base_url);
+            JS_FreeValue(ctx, base_url);
         }
     }
 

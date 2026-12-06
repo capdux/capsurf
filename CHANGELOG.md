@@ -6785,3 +6785,13 @@
   - `src/js/dom_binding.cp`（新增 `cloneCrossDocSubtree`/`adoptCrossDocChild`，根治跨文档 `NodeId` 碰撞）
   - `src/net/{mock_fixtures,http_loader}.cp`（`/response-shapes/page.html` 与 `/response-shapes/redirect`）
   - `src/cdp/session_hooks.cp`（`MAX_WORKER_SLOTS = 1`）
+
+### Phase 1387 (2026-12-07)
+- **修改**：
+  - `src/js/dom_binding.cp`（`collectDocCssInto` 过滤非文档树连接的 `<style>`/`<link>`）
+  - `src/cdp/accessibility.cp`（`visibility:visible` 恢复子树可访问性 + `resolveAttrUrl` 解析 `href`）
+  - `src/js/impl/cssom_cascade_impl.cp`（`ccResolveAttrExpressions` 展开 `attr(... type(<url>))`）
+  - `src/js/impl/{element_ext,element_style_dir,window_css_rawmap,element_core,html_input,html_forms_extra}_impl.cp`（4 项元素私有状态迁入 `WeakMap`）
+  - `src/js/qjs_engine.cp` & `src/js/impl/index_doc_ext_impl.cp`（绑定 `JS_SetIsHTMLDDA` 修复 `document.all`）
+  - `src/js/impl/fragment_shadow_impl.cp`（`qjs_document_fragment_ctor` 异常回退修复 `createContextualFragment`）
+  - `test/e2e/harness.ts`（`Page.click` 检查 `_activationHandled` 避免 `<label>` 二次翻转）

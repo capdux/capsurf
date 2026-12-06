@@ -2088,21 +2088,25 @@ export class Page {
             } catch (e) {}
           }
           let clickPrevented = false;
+          let activationHandled = false;
           const MouseCls = (globalThis as any).MouseEvent || (globalThis as any).__NativeEvent || Event;
           if (typeof (globalThis as any).__capsurf_dispatchTrustedEvent === "function") {
             const trustedEv = new MouseCls("click", { bubbles: true, cancelable: true, composed: true });
             (globalThis as any).__capsurf_dispatchTrustedEvent(el, trustedEv);
             if (trustedEv.defaultPrevented) clickPrevented = true;
+            if ((trustedEv as any)._activationHandled) activationHandled = true;
           } else {
             try {
               const ev = new MouseCls("click", { bubbles: true, cancelable: true, composed: true });
               el.dispatchEvent?.(ev);
               if (ev.defaultPrevented) clickPrevented = true;
+              if ((ev as any)._activationHandled) activationHandled = true;
             } catch (e) {
               el.click?.();
+              activationHandled = true;
             }
           }
-          if (!clickPrevented) {
+          if (!clickPrevented && !activationHandled) {
             if (typeof (globalThis as any).__capsurf_activate_clicked_element === "function") {
               (globalThis as any).__capsurf_activate_clicked_element(el, true, 0, 0, 1);
             } else {

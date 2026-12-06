@@ -497,14 +497,26 @@ fn fsGetKidsArrayCopy(ctx: *JSContext, node: JSValue): JSValue {
 
     const node_ctor = JS_GetPropertyStr(ctx, global, "Node");
     defer JS_FreeValue(ctx, node_ctor);
+    let node_init_ok = false;
     if (JS_IsFunction(ctx, node_ctor)) {
         let dummy: [1]JSValue = [jsUndefined()];
         const call_res = unsafe { JS_Call(ctx, node_ctor, obj, 0, @ptrCast(&dummy[0])) };
         if (jsIsException(call_res)) {
-            JS_FreeValue(ctx, obj);
-            return call_res;
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, call_res);
+            node_init_ok = true;
         }
-        JS_FreeValue(ctx, call_res);
+    }
+    if (!node_init_ok) {
+        const et_ctor = JS_GetPropertyStr(ctx, global, "EventTarget");
+        if (JS_IsFunction(ctx, et_ctor)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const er = unsafe { JS_Call(ctx, et_ctor, obj, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(er)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, er);
+        }
+        JS_FreeValue(ctx, et_ctor);
+        * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
     }
 
     * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(DOCUMENT_FRAGMENT_NODE));

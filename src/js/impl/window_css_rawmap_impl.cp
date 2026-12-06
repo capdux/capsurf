@@ -535,6 +535,24 @@ fn rwGetStrProp(ctx_raw: *JSContext!, alloc: std.mem.Allocator, obj: JSValue, na
     return rwToAllocStr(ctx, alloc, val);
 }
 
+fn rwGetStyleAttrBaseURL(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, el: JSValue): ([]const u8)? {
+    if (!rwIsValidObj(el)) return null;
+    const wm = rwGetPropStr(ctx, global_obj, "__capsurf_styleAttrBaseURLMap");
+    defer JS_FreeValue(ctx, wm);
+    if (!rwIsValidObj(wm)) return null;
+    const get_fn = rwGetPropStr(ctx, wm, "get");
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return null;
+    let args: [1]JSValue = [el];
+    const val = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&args[0])) };
+    if (jsIsException(val)) {
+        rwClearEx(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, val);
+    return rwToAllocStr(ctx, alloc, val);
+}
+
 fn rwGetIntProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8, fallback: i32): i32 {
     const val = rwGetPropStr(ctx, obj, name);
     defer JS_FreeValue(ctx, val);
@@ -1146,7 +1164,7 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
 
     let base: []const u8 = "";
     if (rwIsValidObj(el)) {
-        if (b0 := rwGetStrProp(ctx, alloc, el, "_styleAttrBaseURL")) {
+        if (b0 := rwGetStyleAttrBaseURL(ctx, alloc, global_obj, el)) {
             if (b0.len > 0) base = b0;
         }
         if (base.len == 0) {

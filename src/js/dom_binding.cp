@@ -1801,6 +1801,7 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
     while (snid < doc.nodes.items.len) : (snid += 1) {
         const sn = &doc.nodes.items[snid];
         if (sn.node_type != NodeType.Element) continue;
+        if (!doc.isConnectedNode(@as(NodeId, @intCast(snid)))) continue;
         if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
             if (sn.text_content.len > 0) {
                 const copy_len = @min(sn.text_content.len, css_buf.len - css_len);

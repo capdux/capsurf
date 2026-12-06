@@ -4444,3 +4444,10 @@
 ## Phase 1386: 跨文档 `NodeId` 碰撞根治 (`adoptCrossDocChild`) & Worker Fixture 补全
 - **核心排障**：`qjs_template_inner_html_set` 在 `inert_doc` 中创建的节点直接插入主文档 `DocumentFragment` 时，`resolveOrCreateNativeChild` 未检查 `child_el.dom_ctx.doc != dom_ctx.doc` 导致主文档同 `NodeId` 节点被覆写。引入 `cloneCrossDocSubtree` 与 `adoptCrossDocChild` 完成跨文档子树剥离与深拷贝迁移。
 - **验证**：`cpc brief -n 8` 4 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。
+
+## Phase 1387: 9 大 E2E 套件全绿验收（AXTree、`document.all`、WeakMap 私有态、`<label>` 激活、`attr()`）
+- **核心排障**：
+  - **旧进程端口复用**：宿主机 `19230` 残留旧 `bin/main` 进程导致多套件误测旧二进制，清理后 `dedicated-worker` (22/22)、`keyboard-scroll` (7/7)、`post-message-origin` (2/2) 直接全绿。
+  - **Element 自有属性洁净化与 `[[IsHTMLDDA]]`**：将 `_styleProxy`/`_styleAttrBaseURL`/`_popoverTargetExplicit`/`_settingPopoverTarget` 全部迁入 `WeakMap`，并为 `document.all` 绑定 QuickJS `JS_SetIsHTMLDDA`。
+  - **AXTree 与 CSS `attr()` 级联**：修复 `visibility:visible` 覆盖继承隐藏与相对 `href` 解析；在 `resolvePropCascade` 补全 `attr()` 展开。
+- **验证**：`cpc brief -n 8` 12 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_traversal_range.cp` PASS；`bin/main` 重建通过；9 大目标 E2E 套件全部全绿，`--smoke` 3/3 PASS。

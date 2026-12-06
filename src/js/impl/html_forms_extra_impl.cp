@@ -48,6 +48,7 @@ import {
     JS_GetException,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_ENUMERABLE,
     jsInt,
     jsFloat,
@@ -2870,10 +2871,59 @@ fn feCheckIsButtonInstance(ctx: *JSContext, val: JSValue): bool {
     return JS_IsInstanceOf(ctx, val, st.button_ctor) > 0;
 }
 
+fn feGetOrCreateGlobalWeakMap(ctx: *JSContext, prop_name: [*c]const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const existing = unsafe { JS_GetPropertyStr(ctx, global, prop_name) };
+    if (!jsIsException(existing) && existing.tag == JS_TAG_OBJECT) return existing;
+    if (jsIsException(existing)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, existing);
+    const wm_ctor = unsafe { JS_GetPropertyStr(ctx, global, "WeakMap") };
+    defer JS_FreeValue(ctx, wm_ctor);
+    if (!JS_IsFunction(ctx, wm_ctor)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(wm)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global, prop_name, JS_DupValue(ctx, wm), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    return wm;
+}
+
+fn feWeakMapGet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue): JSValue {
+    if (el.tag != JS_TAG_OBJECT) return jsUndefined();
+    const wm = feGetOrCreateGlobalWeakMap(ctx, prop_name);
+    defer JS_FreeValue(ctx, wm);
+    if (wm.tag != JS_TAG_OBJECT) return jsUndefined();
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, wm, "get") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsUndefined();
+    let args: [1]JSValue = [el];
+    const r = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    return r;
+}
+
+fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    const wm = feGetOrCreateGlobalWeakMap(ctx, prop_name);
+    defer JS_FreeValue(ctx, wm);
+    if (wm.tag != JS_TAG_OBJECT) return;
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, wm, "set") };
+    defer JS_FreeValue(ctx, set_fn);
+    if (!JS_IsFunction(ctx, set_fn)) return;
+    let args: [2]JSValue = [el, val];
+    const r = unsafe { JS_Call(ctx, set_fn, wm, 2, @ptrCast(&args[0])) };
+    if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+}
+
 @c fn qjs_btn_get_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!feCheckIsButtonInstance(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const explicit = unsafe { JS_GetPropertyStr(ctx, this_val, "_popoverTargetExplicit") };
+    const explicit = feWeakMapGet(ctx, "__capsurf_popoverTargetExplicitMap", this_val);
     if (!jsIsUndefined(explicit) && !jsIsNull(explicit)) {
         const r1 = feCallMethod0(ctx, this_val, "getRootNode");
         const r2 = feCallMethod0(ctx, explicit, "getRootNode");
@@ -2915,12 +2965,10 @@ fn feCheckIsButtonInstance(ctx: *JSContext, val: JSValue): bool {
     if (!feCheckIsButtonInstance(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (jsIsNull(v) || jsIsUndefined(v)) {
-        unsafe {
-            * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetExplicit", jsNull());
-            * = JS_SetPropertyStr(ctx, this_val, "_settingPopoverTarget", jsBool(true));
-        }
+        feWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, jsNull());
+        feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
         feRemoveAttr(ctx, this_val, "popovertarget");
-        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_settingPopoverTarget", jsBool(false)); }
+        feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(false));
         return jsUndefined();
     }
     const g = JS_GetGlobalObject(ctx);
@@ -2932,14 +2980,12 @@ fn feCheckIsButtonInstance(ctx: *JSContext, val: JSValue): bool {
     if (is_el_fn && !is_inst) {
         return webidlThrowTypeError(ctx, "Failed to set the 'popoverTargetElement' property on 'HTMLButtonElement': parameter 1 is not of type 'Element'.");
     }
-    unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetExplicit", JS_DupValue(ctx, v));
-        * = JS_SetPropertyStr(ctx, this_val, "_settingPopoverTarget", jsBool(true));
-    }
+    feWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, v);
+    feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
     const empty = jsNewString(ctx, "");
     feSetAttr(ctx, this_val, "popovertarget", empty);
     JS_FreeValue(ctx, empty);
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_settingPopoverTarget", jsBool(false)); }
+    feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(false));
     return jsUndefined();
 }
 
