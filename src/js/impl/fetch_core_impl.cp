@@ -1606,11 +1606,35 @@ fn fcExecuteHttpFetch(
         return fcRejectTypeError(ctx, "Request constructor is not available");
     }
 
+    const alloc = std.heap.c_allocator;
     const input_val = unsafe { argv[0] };
     const init_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    let ctor_args: [2]JSValue = [input_val, init_val];
+    let resolved_input_val = jsUndefined();
+    let owns_resolved_input = false;
+    if (input_val.tag == JS_TAG_STRING && this_val.tag == JS_TAG_OBJECT) {
+        const this_loc = unsafe { JS_GetPropertyStr(ctx, this_val, "location") };
+        if (this_loc.tag == JS_TAG_OBJECT) {
+            const base_href = fcGetPropStrDup(ctx, this_loc, "href", alloc);
+            if (base_href.len > 0) {
+                const raw_s = fcJsStrDup(ctx, input_val, alloc);
+                if (std.mem.indexOf(u8, raw_s, "://") == null) {
+                    if (abs_u := fcResolveUrl(ctx, raw_s, base_href, alloc)) {
+                        resolved_input_val = jsNewString(ctx, abs_u);
+                        owns_resolved_input = true;
+                        fcFreeSlice(alloc, abs_u);
+                    }
+                }
+                fcFreeSlice(alloc, raw_s);
+            }
+            fcFreeSlice(alloc, base_href);
+        }
+        JS_FreeValue(ctx, this_loc);
+    }
+    const ctor_input = if (owns_resolved_input) resolved_input_val else input_val;
+    let ctor_args: [2]JSValue = [ctor_input, init_val];
     const ctor_argc: i32 = if (argc >= 2 && !jsIsUndefined(init_val)) 2 else 1;
     const req_obj = unsafe { JS_CallConstructor(ctx, req_ctor, ctor_argc, @ptrCast(&ctor_args[0])) };
+    if (owns_resolved_input) JS_FreeValue(ctx, resolved_input_val);
     JS_FreeValue(ctx, req_ctor);
     if (jsIsException(req_obj)) {
         const exc = JS_GetException(ctx);
@@ -1628,7 +1652,6 @@ fn fcExecuteHttpFetch(
     JS_FreeValue(ctx, sig_val);
 
     // 3. Extract Request fields
-    const alloc = std.heap.c_allocator;
     const url_s = fcGetPropStrDup(ctx, req_obj, "url", alloc);
     defer fcFreeSlice(alloc, url_s);
     const method_raw = fcGetPropStrDup(ctx, req_obj, "method", alloc);

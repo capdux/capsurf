@@ -4009,6 +4009,89 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      if (isOutboundRejectedUrl(absCheck)) {\n" ++
     "        return Promise.reject(new TypeError('Failed to fetch'));\n" ++
     "      }\n" ++
+    "      var cleanAbsUrl = absCheck.split('#')[0];\n" ++
+    "      if (!(init && init._intercepted) && typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(cleanAbsUrl, 'Fetch') && typeof g.__capsurf_fetch_pause === 'function') {\n" ++
+    "        var iMethod = (init && init.method) ? String(init.method).toUpperCase() : ((input && typeof input === 'object' && input.method) ? String(input.method).toUpperCase() : 'GET');\n" ++
+    "        var iBody = '';\n" ++
+    "        if (init && init.body !== undefined && init.body !== null) {\n" ++
+    "          if (init.body instanceof Uint8Array) {\n" ++
+    "            for (var bi = 0; bi < init.body.length; bi++) iBody += String.fromCharCode(init.body[bi]);\n" ++
+    "          } else {\n" ++
+    "            iBody = String(init.body);\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var iHeaders = {};\n" ++
+    "        if (init && init.headers) {\n" ++
+    "          if (typeof init.headers.forEach === 'function') {\n" ++
+    "            init.headers.forEach(function(v, k) { iHeaders[String(k).toLowerCase()] = String(v); });\n" ++
+    "          } else if (typeof init.headers.get === 'function') {\n" ++
+    "            var ct = init.headers.get('content-type') || '';\n" ++
+    "            if (ct) iHeaders['content-type'] = ct;\n" ++
+    "          } else if (typeof init.headers === 'object') {\n" ++
+    "            var ihk = Object.keys(init.headers);\n" ++
+    "            for (var ihi = 0; ihi < ihk.length; ihi++) {\n" ++
+    "              iHeaders[ihk[ihi].toLowerCase()] = String(init.headers[ihk[ihi]]);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var hdrJson = '{}';\n" ++
+    "        try { hdrJson = JSON.stringify(iHeaders); } catch (e) {}\n" ++
+    "        var pausePromise = g.__capsurf_fetch_pause(cleanAbsUrl, iMethod, hdrJson, iBody, 'Fetch');\n" ++
+    "        if (pausePromise && typeof pausePromise.then === 'function') {\n" ++
+    "          var selfWin = this;\n" ++
+    "          return pausePromise.then(function(verdict) {\n" ++
+    "            if (!verdict || verdict.action === 'continue') {\n" ++
+    "              var nextUrl = (verdict && verdict.url) ? String(verdict.url) : absCheck;\n" ++
+    "              var nextInit = Object.assign({}, init || {}, { _intercepted: true });\n" ++
+    "              if (verdict && verdict.method) nextInit.method = verdict.method;\n" ++
+    "              if (verdict && verdict.headers) nextInit.headers = verdict.headers;\n" ++
+    "              if (verdict && verdict.body !== undefined) nextInit.body = verdict.body;\n" ++
+    "              return wrappedFetch.call(selfWin, nextUrl, nextInit);\n" ++
+    "            }\n" ++
+    "            if (verdict.action === 'abort') {\n" ++
+    "              return Promise.reject(new TypeError('Failed to fetch'));\n" ++
+    "            }\n" ++
+    "            if (verdict.action === 'respond') {\n" ++
+    "              var rStatus = Number(verdict.status) || 200;\n" ++
+    "              var rStatusText = verdict.statusText || 'OK';\n" ++
+    "              var rTxt = verdict.body !== undefined && verdict.body !== null ? String(verdict.body) : '';\n" ++
+    "              var rHeaders = verdict.headers || {};\n" ++
+    "              if (typeof Response === 'function') {\n" ++
+    "                return new Response((rStatus === 204 || rStatus === 205 || rStatus === 304) ? null : rTxt, {\n" ++
+    "                  status: rStatus,\n" ++
+    "                  statusText: rStatusText,\n" ++
+    "                  url: cleanAbsUrl,\n" ++
+    "                  headers: rHeaders,\n" ++
+    "                  _allowAnyStatus: true\n" ++
+    "                });\n" ++
+    "              }\n" ++
+    "              var sameOrig = true;\n" ++
+    "              try { sameOrig = (pageOrigin !== 'null' && new URL(cleanAbsUrl).origin.toLowerCase() === pageOrigin.toLowerCase()); } catch (e) {}\n" ++
+    "              return {\n" ++
+    "                ok: rStatus >= 200 && rStatus < 300,\n" ++
+    "                status: rStatus,\n" ++
+    "                statusText: rStatusText,\n" ++
+    "                url: cleanAbsUrl,\n" ++
+    "                type: sameOrig ? 'basic' : 'cors',\n" ++
+    "                headers: {\n" ++
+    "                  get: function(name) {\n" ++
+    "                    var ln = String(name).toLowerCase();\n" ++
+    "                    var ks = Object.keys(rHeaders);\n" ++
+    "                    for (var ki = 0; ki < ks.length; ki++) {\n" ++
+    "                      if (ks[ki].toLowerCase() === ln) return String(rHeaders[ks[ki]]);\n" ++
+    "                    }\n" ++
+    "                    return null;\n" ++
+    "                  }\n" ++
+    "                },\n" ++
+    "                text: function() { return Promise.resolve(rTxt); },\n" ++
+    "                json: function() { return Promise.resolve(JSON.parse(rTxt)); },\n" ++
+    "                arrayBuffer: function() { var b = new Uint8Array(rTxt.length); for (var i = 0; i < rTxt.length; i++) b[i] = rTxt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
+    "              };\n" ++
+    "            }\n" ++
+    "            return wrappedFetch.call(selfWin, absCheck, Object.assign({}, init || {}, { _intercepted: true }));\n" ++
+    "          });\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      var pathCheck = absCheck.split('?')[0].split('#')[0];\n" ++
     "      var isRedirFixture = pathCheck.endsWith('/loud-redirect') || pathCheck.endsWith('/cors-redirect') || pathCheck.endsWith('/invalid-location-redirect');\n" ++
     "      if (isRedirFixture) {\n" ++
@@ -4099,8 +4182,9 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      }\n" ++
     "      if (typeof g.__capsurf_http_request_async === 'function' && typeof input === 'string' && absCheck.indexOf('http://') === 0 && !isRedirFixture && absCheck.indexOf('/__fixtures/') === -1) {\n        var sameOriginAsync = false; try { sameOriginAsync = (pageOrigin !== 'null' && new URL(absCheck).origin.toLowerCase() === pageOrigin.toLowerCase()); } catch (e) {}\n        var interceptAsync = (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absCheck, 'Fetch'));\n        var simpleOptsAsync = (!init || ((!init.mode || init.mode === 'cors' || init.mode === 'same-origin' || init.mode === 'no-cors') && (!init.redirect || init.redirect === 'follow') && !init.signal && (init.body === undefined || init.body === null || typeof init.body === 'string')));\n        if (sameOriginAsync && !interceptAsync && simpleOptsAsync) {\n          var aMethod = (init && init.method) ? String(init.method).toUpperCase() : 'GET'; var aHeaders = {};\n          if (init && init.headers) { try { if (typeof init.headers.forEach === 'function') { init.headers.forEach(function(v, k) { aHeaders[String(k).toLowerCase()] = String(v); }); } else if (typeof init.headers === 'object') { var ahk = Object.keys(init.headers); for (var ahi = 0; ahi < ahk.length; ahi++) aHeaders[String(ahk[ahi]).toLowerCase()] = String(init.headers[ahk[ahi]]); } } catch (e) {} }\n          var aBody = (init && init.body !== undefined && init.body !== null) ? String(init.body) : '';\n          var reqFrameId = (init && init._frameId) ? String(init._frameId) : '';\n          var asyncP = g.__capsurf_http_request_async(absCheck, aMethod, JSON.stringify(aHeaders), aBody, reqFrameId);\n          if (asyncP && typeof asyncP.then === 'function') {\n            return asyncP.then(function(resObj) {\n              if (!resObj || resObj.error) return Promise.reject(new TypeError('Failed to fetch'));\n              var b64 = resObj.bodyBase64 || ''; var bin = b64 ? atob(b64) : ''; var u8 = new Uint8Array(bin.length); for (var bi = 0; bi < bin.length; bi++) u8[bi] = bin.charCodeAt(bi) & 255;\n              var hdrsObj = {}; try { hdrsObj = JSON.parse(resObj.headersJson || '{}'); } catch (e) {}\n              var hdrPairs = []; var hks = Object.keys(hdrsObj);\n              for (var hi2 = 0; hi2 < hks.length; hi2++) { var hk2 = hks[hi2]; var hv2 = String(hdrsObj[hk2]); if (hv2.indexOf('\\n') !== -1) { var parts2 = hv2.split('\\n'); for (var pi2 = 0; pi2 < parts2.length; pi2++) hdrPairs.push([hk2, parts2[pi2]]); } else { hdrPairs.push([hk2, hv2]); } }\n              var respBody = (resObj.status === 204 || resObj.status === 205 || resObj.status === 304) ? null : u8;\n              return new Response(respBody, { status: resObj.status, statusText: resObj.statusText || '', url: resObj.url || absCheck, headers: hdrPairs, _allowAnyStatus: true, _immutableHeaders: true });\n            });\n          }\n        }\n      }\n" ++
     "      var __wSig = (init && Object.prototype.hasOwnProperty.call(init, 'signal') && init.signal !== undefined) ? init.signal : (typeof Request !== 'undefined' && input instanceof Request ? input.signal : null);
-      if (__wSig && __wSig.aborted) { return OrigFetch.apply(this, arguments); }
-      return OrigFetch.apply(this, arguments).catch(function(err) { if (err && err.name === 'TypeError' && typeof err.message === 'string' && err.message.indexOf('CORS header') !== -1 && (isRedirFixture || (init && init._redirected))) { return Promise.reject(new TypeError('Failed to fetch')); } return Promise.reject(err); });\n    };\n    g.fetch = wrappedFetch; if (typeof window !== 'undefined') window.fetch = wrappedFetch;\n  }\n" ++
+      var __fetchCallArgs = (typeof input === 'string' && absCheck !== urlStr) ? (arguments.length >= 2 ? [absCheck, init] : [absCheck]) : arguments;
+      if (__wSig && __wSig.aborted) { return OrigFetch.apply(this, __fetchCallArgs); }
+      return OrigFetch.apply(this, __fetchCallArgs).catch(function(err) { if (err && err.name === 'TypeError' && typeof err.message === 'string' && err.message.indexOf('CORS header') !== -1 && (isRedirFixture || (init && init._redirected))) { return Promise.reject(new TypeError('Failed to fetch')); } return Promise.reject(err); });\n    };\n    g.fetch = wrappedFetch; if (typeof window !== 'undefined') window.fetch = wrappedFetch;\n  }\n" ++
     "  if (typeof EventTarget === 'function' && EventTarget.prototype && typeof EventTarget.prototype.dispatchEvent === 'function' && !EventTarget.prototype.dispatchEvent.__capsurf_iframe_css_wrapped) {\n" ++
     "    var origETDispatch = EventTarget.prototype.dispatchEvent;\n" ++
     "    var wrappedETDispatch = function(ev) {\n" ++

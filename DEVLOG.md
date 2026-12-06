@@ -4465,3 +4465,9 @@
   - **IDL 属性反射递归 & `forceAsync`**：`html_reflect_impl.cp` 与 `html_classes_batch2_impl.cp` 通过 `elementNative*Attr` 绕开 JS 属性派发，并对接 `force_async_scripts` WeakSet，`script-element-idl` (3/3) 全绿。
   - **动态 `<script>` 统一执行与 CSP**：清除 `wkfWrappedAppendChildFn` 旁路并补全 `isModule` CSP 门禁，`script-nomodule` (2/2) 全绿，`script-gate` 跃升至 18/20。
 - **验证**：`cpc brief -n 8` 9 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1390: `browser-context-iframe` (1/1)、`fetch-interception` (8/8) 与 `script-gate` (20/20) 全绿验收
+- **核心排障**：
+  - **主页面 `Fetch` 拦截断链 & 相对 URL base**：主页面 `wrappedFetch` 此前未调用 `__capsurf_fetch_pause` 且将未解析的相对字符串传给 `OrigFetch`；补全 `__capsurf_fetch_pause` 与 `absCheck` 传参后，`fetch-interception` (8/8) 与 `browser-context-iframe` (1/1) 全部全绿。
+  - **静态缺失图片 `onerror` 事件**：`session.cp` 在 `window.load` 前对缺失 fixture `<img src>` 派发 `error` 事件后，`script-gate` 全部 20 项用例 100% 全绿。
+- **验证**：`cpc brief -n 8` 3 文件 PASS，`test_native_webapis.cp` 7/7、`test_dom_events.cp` 9/9；`bin/main` 全量重编通过，`29/29` 目标 E2E 全绿，`--smoke` 3/3 PASS。

@@ -6812,3 +6812,9 @@
   - `src/js/impl/html_classes_batch2_impl.cp`（`__capsurf_getImageResolvedDimensions` 回退、原生属性反射、`force_async_scripts` 对接）
   - `src/js/impl/{element_core,html_reflect}_impl.cp`（`elementNative*Attr` 消除 `setAttribute` 覆写递归）
   - `src/js/impl/{window_kbd_focus,node_dom_core}_impl.cp` & `src/cdp/session_hooks.cp`（统一动态 `<script>` 路径与 `isModule` CSP 门禁）
+
+### Phase 1390 (2026-12-07)
+- **修改**：
+  - `src/cdp/session_hooks.cp`（`wrappedFetch` 主页面 `Fetch.requestPaused` 拦截 + `absCheck` 传参）
+  - `src/js/impl/fetch_core_impl.cp`（`qjs_fetch` 基于 `this_val.location.href` 解析相对 URL）
+  - `src/cdp/session.cp`（静态缺失 `<img src>` 派发 `error` 事件）

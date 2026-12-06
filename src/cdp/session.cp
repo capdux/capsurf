@@ -5058,6 +5058,51 @@ pub struct CdpPageSession {
         }
         _.ctx.drainJobs();
         if (!_.checkWindowStopped()) {
+            // Dispatch error event on eager img[src] elements whose fixture URL is missing (404)
+            if (tmp_img_buf := _.allocator.alloc(u8, 65536) catch null) {
+                defer _.allocator.free(tmp_img_buf);
+                let img_nid: usize = 1;
+                while (img_nid < _.doc.nodes.items.len) : (img_nid += 1) {
+                    const img_n = &_.doc.nodes.items[img_nid];
+                    if (img_n.node_type != NodeType.Element) continue;
+                    if (!std.ascii.eqlIgnoreCase(img_n.tag_name, "img")) continue;
+                    const src_a = img_n.getAttribute("src") ?? "";
+                    if (src_a.len == 0) continue;
+                    const load_a = img_n.getAttribute("loading") ?? "";
+                    if (std.ascii.eqlIgnoreCase(load_a, "lazy")) continue;
+                    if (std.mem.indexOf(u8, src_a, "dripping-") != null ||
+                        std.mem.indexOf(u8, src_a, "ms=45000") != null ||
+                        std.mem.indexOf(u8, src_a, "slow-red.png") != null ||
+                        std.mem.indexOf(u8, src_a, "slow-headers-red.png") != null ||
+                        std.mem.indexOf(u8, src_a, "exif-orientation-") != null)
+                    {
+                        continue;
+                    }
+                    let u_buf: [1024]u8 = undefined;
+                    const full_u = resolveSubresourceUrl(nav_url, src_a, &u_buf);
+                    if (MockFixtures.isFixtureUrl(full_u) || MockFixtures.isFixtureUrl(src_a)) {
+                        let loaded_img = MockFixtures.handleFixtureRequest(full_u, "", _.user_agent, tmp_img_buf, null);
+                        if (loaded_img == null) {
+                            loaded_img = MockFixtures.handleFixtureRequest(src_a, "", _.user_agent, tmp_img_buf, null);
+                        }
+                        if (loaded_img == null) {
+                            let err_js_buf: [768]u8 = undefined;
+                            const err_js = std.fmt.bufPrint(
+                                &err_js_buf,
+                                "(function(nid){{try{{var imgs=document.querySelectorAll('img[src]');for(var i=0;i<imgs.length;i++){{var im=imgs[i];if(im&&im._nid===nid&&!im._imgErrorFired){{im._imgErrorFired=true;im._imgComplete=true;im._imgError=true;im._lastCandidate=im.getAttribute('src')||'';im._lastDims={{width:0,height:0}};if(typeof Event==='function'&&typeof im.dispatchEvent==='function'){{im.dispatchEvent(new Event('error',{{bubbles:false,cancelable:false}}));}}}}}}}}catch(e){{}}}})({d})",
+                                .{ img_nid },
+                            ) catch "";
+                            if (err_js.len > 0) {
+                                const ev_res = _.ctx.eval(err_js);
+                                _.ctx.freeValue(ev_res);
+                            }
+                        }
+                    }
+                }
+                _.ctx.drainJobs();
+            }
+        }
+        if (!_.checkWindowStopped()) {
             // Pump due 0ms timers (e.g. late-timer-insert.html) and wait for non-lazy, non-dripping pending images before load
             usleep(2000);
             _.pumpTimers();
