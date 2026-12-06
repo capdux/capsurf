@@ -4237,3 +4237,5 @@
   - `node_core_impl.cp` 通过 `qjs_patch_node_core` 显式接收原生 `Element.prototype` 方法与 `textContent`/`firstChild`/`nextSibling` 描述符，确保动态 `<script>` 注入与 Arena DOM 同步无损；`runtime.js` 降至 `2,504,646` B（累计瘦身 1,779,370 B）。
 - **Phase 1340B — CSSOM 规则与样式表类体系下沉 CP 底座**:
   - `cssom_rules_impl.cp` 上线，`cssom.js` 删减 3,030 行，`runtime.js` 降至 `2,381,658` B（累计瘦身 1,902,358 B）。
+- **Phase 1341A — 22 个 HTML 元素类（Batch 1 & Batch 2）下沉 CP 底座**:
+  - `html_classes_batch1_impl.cp` 与 `html_classes_batch2_impl.cp` 上线，`html-classes.js` 删减 1,451 行，`runtime.js` 降至 `2,320,570` B（累计瘦身 1,963,446 B）。

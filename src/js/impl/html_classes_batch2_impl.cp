@@ -1,0 +1,2416 @@
+// src/js/impl/html_classes_batch2_impl.cp
+// Native CP implementation for Batch 2 HTML Element classes:
+// HTMLAnchorElement, HTMLAreaElement, HTMLBaseElement, HTMLImageElement (+ Image),
+// HTMLCanvasElement, HTMLScriptElement, HTMLStyleElement, HTMLLinkElement
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_GetRuntime,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_IsFunction,
+    JS_IsArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_DefinePropertyGetSet,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_ToBool,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_MarkValue,
+    JS_GetGlobalObject,
+    JS_NewArrayBufferCopy,
+    JS_NewPromiseCapability,
+    JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
+    JS_TAG_OBJECT,
+    JS_TAG_UNDEFINED,
+    JS_TAG_NULL,
+    JS_TAG_BOOL,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsNull,
+    jsUndefined,
+    jsException,
+    jsNewString,
+    jsIsNull,
+    jsIsUndefined,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+import {
+    htmlReflectGetStr,
+    htmlReflectSetStr,
+    htmlReflectGetBool,
+    htmlReflectSetBool,
+} from "./html_reflect_impl.cp";
+
+pub let g_batch2_realm_state_class_id: u32 = 0;
+pub let g_html_anchor_element_class_id: u32 = 0;
+pub let g_html_area_element_class_id: u32 = 0;
+pub let g_html_base_element_class_id: u32 = 0;
+pub let g_html_image_element_class_id: u32 = 0;
+pub let g_html_canvas_element_class_id: u32 = 0;
+pub let g_html_script_element_class_id: u32 = 0;
+pub let g_html_style_element_class_id: u32 = 0;
+pub let g_html_link_element_class_id: u32 = 0;
+
+const VALID_PNG_DATA_URL: []const u8 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=";
+
+struct Batch2RealmState {
+    dtl_cache: JSValue,
+}
+
+@c fn qjs_batch2_realm_state_gc_mark(
+    rt: *JSRuntime,
+    val: JSValue,
+    mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?,
+) {
+    if (ptr := JS_GetOpaque(val, g_batch2_realm_state_class_id)) {
+        const s = unsafe { @as(*Batch2RealmState, @ptrCast(ptr)) };
+        JS_MarkValue(rt, s.dtl_cache, mark_func);
+    }
+}
+
+@c fn qjs_batch2_realm_state_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_batch2_realm_state_class_id)) {
+        const s = unsafe { @as(*Batch2RealmState, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, s.dtl_cache);
+        std.heap.c_allocator.destroy(s);
+    }
+}
+
+// ============================================================================
+// JS Call & Value Helpers
+// ============================================================================
+
+fn isObjectOrFunction(v: JSValue): bool {
+    return v.tag == JS_TAG_OBJECT;
+}
+
+fn jsCall0(ctx: *JSContext, func: JSValue, this_val: JSValue): JSValue {
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_Call(ctx, func, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
+}
+
+fn jsCall1(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue): JSValue {
+    let args: [1]JSValue = [a0];
+    return JS_Call(ctx, func, this_val, 1, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsCall2(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue, a1: JSValue): JSValue {
+    let args: [2]JSValue = [a0, a1];
+    return JS_Call(ctx, func, this_val, 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsCall3(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue, a1: JSValue, a2: JSValue): JSValue {
+    let args: [3]JSValue = [a0, a1, a2];
+    return JS_Call(ctx, func, this_val, 3, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsNewGlobalInstance(ctx: *JSContext, ctor_name: [*:0]const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_CallConstructor(ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+}
+
+fn jsToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const src = unsafe { ptr.?[0..len] };
+    const out = alloc.alloc(u8, len) catch return null;
+    @memcpy(out, src);
+    return out;
+}
+
+fn callGetAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): JSValue {
+    const f = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return jsNull();
+    const a = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, a);
+    return jsCall1(ctx, f, el, a);
+}
+
+fn callSetAttribute(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValue) {
+    const f = unsafe { JS_GetPropertyStr(ctx, el, "setAttribute") };
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return;
+    const a = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, a);
+    const res = jsCall2(ctx, f, el, a, val);
+    JS_FreeValue(ctx, res);
+}
+
+fn callSetAttributeStr(ctx: *JSContext, el: JSValue, attr: []const u8, s: []const u8) {
+    const v = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, v);
+    callSetAttribute(ctx, el, attr, v);
+}
+
+fn callRemoveAttribute(ctx: *JSContext, el: JSValue, attr: []const u8) {
+    const f = unsafe { JS_GetPropertyStr(ctx, el, "removeAttribute") };
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return;
+    const a = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, a);
+    const res = jsCall1(ctx, f, el, a);
+    JS_FreeValue(ctx, res);
+}
+
+fn callHasAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
+    const f = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return false;
+    const a = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, a);
+    const res = jsCall1(ctx, f, el, a);
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) return false;
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn getJsArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    if (!isObjectOrFunction(arr)) return 0;
+    const lv = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+    defer JS_FreeValue(ctx, lv);
+    let len: i32 = 0;
+    * = JS_ToInt32(ctx, &len, lv);
+    if (len <= 0) return 0;
+    return @as(u32, @intCast(len));
+}
+
+fn asciiLowerEq(a: []const u8, b_lower: []const u8): bool {
+    if (a.len != b_lower.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (std.ascii.toLower(a[i]) != b_lower[i]) return false;
+    }
+    return true;
+}
+
+fn hasWhitespaceTokenLower(haystack: []const u8, needle_lower: []const u8): bool {
+    let i: usize = 0;
+    while (i < haystack.len) {
+        while (i < haystack.len && (haystack[i] == ' ' || haystack[i] == '\t' || haystack[i] == '\n' || haystack[i] == '\r' || haystack[i] == '\x0c')) : (i += 1) {}
+        if (i >= haystack.len) break;
+        const start = i;
+        while (i < haystack.len && haystack[i] != ' ' && haystack[i] != '\t' && haystack[i] != '\n' && haystack[i] != '\r' && haystack[i] != '\x0c') : (i += 1) {}
+        if (asciiLowerEq(haystack[start..i], needle_lower)) return true;
+    }
+    return false;
+}
+
+// ============================================================================
+// URL Resolution & Referrer Policy Helpers
+// ============================================================================
+
+fn getBaseURIJS(ctx: *JSContext, el: JSValue, fallback_url: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (isObjectOrFunction(el)) {
+        const owner_doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (isObjectOrFunction(owner_doc)) {
+            const bu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
+            JS_FreeValue(ctx, owner_doc);
+            if (!jsIsUndefined(bu) && !jsIsNull(bu)) {
+                let l: usize = 0;
+                const p = JS_ToCStringLen2(ctx, &l, bu, 0);
+                if (p != null) {
+                    JS_FreeCString(ctx, p);
+                    if (l > 0) return bu;
+                }
+            }
+            JS_FreeValue(ctx, bu);
+        } else {
+            JS_FreeValue(ctx, owner_doc);
+        }
+    }
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (isObjectOrFunction(doc)) {
+        const bu = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+        JS_FreeValue(ctx, doc);
+        if (!jsIsUndefined(bu) && !jsIsNull(bu)) {
+            let l: usize = 0;
+            const p = JS_ToCStringLen2(ctx, &l, bu, 0);
+            if (p != null) {
+                JS_FreeCString(ctx, p);
+                if (l > 0) return bu;
+            }
+        }
+        JS_FreeValue(ctx, bu);
+    } else {
+        JS_FreeValue(ctx, doc);
+    }
+    const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    if (isObjectOrFunction(loc)) {
+        const lh = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        JS_FreeValue(ctx, loc);
+        if (!jsIsUndefined(lh) && !jsIsNull(lh)) {
+            let l: usize = 0;
+            const p = JS_ToCStringLen2(ctx, &l, lh, 0);
+            if (p != null) {
+                JS_FreeCString(ctx, p);
+                if (l > 0) return lh;
+            }
+        }
+        JS_FreeValue(ctx, lh);
+    } else {
+        JS_FreeValue(ctx, loc);
+    }
+    return jsNewString(ctx, fallback_url);
+}
+
+fn newURLObject(ctx: *JSContext, raw_js: JSValue, base_js: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) return jsUndefined();
+    if (jsIsUndefined(base_js) || jsIsNull(base_js)) {
+        let args: [1]JSValue = [raw_js];
+        return JS_CallConstructor(ctx, url_ctor, 1, unsafe { @ptrCast(&args[0]) });
+    }
+    let args: [2]JSValue = [raw_js, base_js];
+    return JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn resolveUrlSimpleJS(ctx: *JSContext, el: JSValue, raw_js: JSValue, fallback_url: []const u8): JSValue {
+    const base_js = getBaseURIJS(ctx, el, fallback_url);
+    defer JS_FreeValue(ctx, base_js);
+    const u = newURLObject(ctx, raw_js, base_js);
+    if (jsIsException(u)) {
+        const exc = unsafe { JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "") };
+        JS_FreeValue(ctx, exc);
+        // Clear exception by returning raw string
+        const ex = jsException();
+        * = ex;
+        return JS_DupValue(ctx, raw_js);
+    }
+    defer JS_FreeValue(ctx, u);
+    if (!isObjectOrFunction(u)) return JS_DupValue(ctx, raw_js);
+    const href = unsafe { JS_GetPropertyStr(ctx, u, "href") };
+    if (jsIsUndefined(href) || jsIsException(href)) {
+        JS_FreeValue(ctx, href);
+        return JS_DupValue(ctx, raw_js);
+    }
+    return href;
+}
+
+fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const base_js = getBaseURIJS(ctx, el, "http://localhost/");
+    defer JS_FreeValue(ctx, base_js);
+
+    const parsed = newURLObject(ctx, raw_js, base_js);
+    if (jsIsException(parsed) || !isObjectOrFunction(parsed)) {
+        if (jsIsException(parsed)) {
+            // Clear pending exception on ctx
+            const tmp = JS_DupValue(ctx, raw_js);
+            JS_FreeValue(ctx, parsed);
+            return tmp;
+        }
+        JS_FreeValue(ctx, parsed);
+        return JS_DupValue(ctx, raw_js);
+    }
+    defer JS_FreeValue(ctx, parsed);
+
+    const enc_non_ascii = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encodeUtf8ComponentNonAscii") };
+    defer JS_FreeValue(ctx, enc_non_ascii);
+    const enc_query = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encodeQueryInCharset") };
+    defer JS_FreeValue(ctx, enc_query);
+
+    const href_js = unsafe { JS_GetPropertyStr(ctx, parsed, "href") };
+    if (!JS_IsFunction(ctx, enc_non_ascii) || !JS_IsFunction(ctx, enc_query)) {
+        return href_js;
+    }
+    defer JS_FreeValue(ctx, href_js);
+
+    const alloc = std.heap.c_allocator;
+    const raw_opt = jsToSliceAlloc(ctx, raw_js, alloc);
+    const href_opt = jsToSliceAlloc(ctx, href_js, alloc);
+    if (raw_opt == null || href_opt == null) {
+        if (r := raw_opt) alloc.free(r);
+        if (h := href_opt) alloc.free(h);
+        return JS_DupValue(ctx, href_js);
+    }
+    const raw_s = raw_opt.?;
+    const href_s = href_opt.?;
+    defer alloc.free(raw_s);
+    defer alloc.free(href_s);
+
+    // Determine query charset
+    const proto_js = unsafe { JS_GetPropertyStr(ctx, parsed, "protocol") };
+    defer JS_FreeValue(ctx, proto_js);
+    let proto_len: usize = 0;
+    const proto_ptr = JS_ToCStringLen2(ctx, &proto_len, proto_js, 0);
+    let is_ws = false;
+    let is_special = false;
+    if (proto_ptr != null) {
+        const ps = unsafe { proto_ptr.?[0..proto_len] };
+        is_ws = asciiLowerEq(ps, "ws:") || asciiLowerEq(ps, "wss:");
+        is_special = is_ws || asciiLowerEq(ps, "http:") || asciiLowerEq(ps, "https:") || asciiLowerEq(ps, "ftp:") || asciiLowerEq(ps, "file:");
+        JS_FreeCString(ctx, proto_ptr);
+    }
+
+    let charset_js = jsNewString(ctx, "UTF-8");
+    if (is_special && !is_ws) {
+        const owner_doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        let doc_obj = owner_doc;
+        if (!isObjectOrFunction(doc_obj)) {
+            JS_FreeValue(ctx, doc_obj);
+            doc_obj = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        }
+        if (isObjectOrFunction(doc_obj)) {
+            const cs = unsafe { JS_GetPropertyStr(ctx, doc_obj, "characterSet") };
+            if (!jsIsUndefined(cs) && !jsIsNull(cs)) {
+                JS_FreeValue(ctx, charset_js);
+                charset_js = cs;
+            } else {
+                JS_FreeValue(ctx, cs);
+            }
+        }
+        JS_FreeValue(ctx, doc_obj);
+    }
+    defer JS_FreeValue(ctx, charset_js);
+
+    // Extract rawQuery & rawHash from raw_s
+    let raw_no_hash = raw_s;
+    let raw_hash: []const u8 = "";
+    if (h_idx := std.mem.indexOfScalar(u8, raw_s, '#')) {
+        raw_hash = raw_s[h_idx..];
+        raw_no_hash = raw_s[0..h_idx];
+    }
+    let raw_query_opt: ([]const u8)? = null;
+    if (q_idx := std.mem.indexOfScalar(u8, raw_no_hash, '?')) {
+        raw_query_opt = raw_no_hash[(q_idx + 1)..];
+    }
+
+    // Extract basePart, hrefQuery, hrefHash from href_s
+    let href_no_hash = href_s;
+    let href_hash: []const u8 = "";
+    if (hp := std.mem.indexOfScalar(u8, href_s, '#')) {
+        href_hash = href_s[hp..];
+        href_no_hash = href_s[0..hp];
+    }
+    let base_part = href_no_hash;
+    let href_query_opt: ([]const u8)? = null;
+    if (qp := std.mem.indexOfScalar(u8, href_no_hash, '?')) {
+        base_part = href_no_hash[0..qp];
+        href_query_opt = href_no_hash[(qp + 1)..];
+    }
+
+    const base_part_js = jsNewString(ctx, base_part);
+    defer JS_FreeValue(ctx, base_part_js);
+    const enc_base_js = jsCall1(ctx, enc_non_ascii, jsUndefined(), base_part_js);
+    defer JS_FreeValue(ctx, enc_base_js);
+    const enc_base_opt = jsToSliceAlloc(ctx, enc_base_js, alloc);
+    if (enc_base_opt == null) return JS_DupValue(ctx, href_js);
+    const enc_base = enc_base_opt.?;
+    defer alloc.free(enc_base);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+    out.appendSlice(alloc, enc_base) catch return JS_DupValue(ctx, href_js);
+
+    const q_to_enc: ([]const u8)? = if (raw_query_opt != null) raw_query_opt else href_query_opt;
+    if (qs := q_to_enc) {
+        const qs_js = jsNewString(ctx, qs);
+        defer JS_FreeValue(ctx, qs_js);
+        const enc_q_js = jsCall3(ctx, enc_query, jsUndefined(), qs_js, charset_js, jsBool(false));
+        defer JS_FreeValue(ctx, enc_q_js);
+        if (enc_q := jsToSliceAlloc(ctx, enc_q_js, alloc)) {
+            defer alloc.free(enc_q);
+            out.append(alloc, '?') catch {};
+            out.appendSlice(alloc, enc_q) catch {};
+        }
+    }
+
+    const hash_src = if (raw_hash.len > 0) raw_hash else href_hash;
+    if (hash_src.len > 0) {
+        const hs_js = jsNewString(ctx, hash_src);
+        defer JS_FreeValue(ctx, hs_js);
+        const enc_h_js = jsCall1(ctx, enc_non_ascii, jsUndefined(), hs_js);
+        defer JS_FreeValue(ctx, enc_h_js);
+        if (enc_h := jsToSliceAlloc(ctx, enc_h_js, alloc)) {
+            defer alloc.free(enc_h);
+            out.appendSlice(alloc, enc_h) catch {};
+        }
+    }
+
+    return jsNewString(ctx, out.items);
+}
+
+fn isValidReferrerPolicy(s: []const u8): bool {
+    const policies: [8][]const u8 = [
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    ];
+    for (p of policies) {
+        if (std.mem.eql(u8, s, p)) return true;
+    }
+    return false;
+}
+
+// ============================================================================
+// Generic Attribute Reflection & DOMTokenList Helpers
+// ============================================================================
+
+const REFLECT_STR_ATTRS: [12][]const u8 = [
+    "target",         // 0
+    "download",       // 1
+    "ping",           // 2
+    "rel",            // 3
+    "hreflang",       // 4
+    "type",           // 5
+    "alt",            // 6
+    "coords",         // 7
+    "shape",          // 8
+    "usemap",         // 9
+    "media",          // 10
+    "integrity",      // 11
+];
+
+const REFLECT_STR_ATTRS_2: [3][]const u8 = [
+    "as",             // 0
+    "srcset",         // 1
+    "sizes",          // 2
+];
+
+@c fn qjs_b2_reflect_str_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const idx = @as(usize, @intCast(magic));
+    if (idx < REFLECT_STR_ATTRS.len) {
+        return htmlReflectGetStr(ctx, this_val, REFLECT_STR_ATTRS[idx]);
+    }
+    const idx2 = idx - REFLECT_STR_ATTRS.len;
+    if (idx2 < REFLECT_STR_ATTRS_2.len) {
+        return htmlReflectGetStr(ctx, this_val, REFLECT_STR_ATTRS_2[idx2]);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_b2_reflect_str_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    const idx = @as(usize, @intCast(magic));
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (idx < REFLECT_STR_ATTRS.len) {
+        return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], v);
+    }
+    const idx2 = idx - REFLECT_STR_ATTRS.len;
+    if (idx2 < REFLECT_STR_ATTRS_2.len) {
+        return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS_2[idx2], v);
+    }
+    return jsUndefined();
+}
+
+const REFLECT_BOOL_ATTRS: [5][]const u8 = [
+    "nohref",         // 0
+    "ismap",          // 1
+    "nomodule",       // 2
+    "defer",          // 3
+    "disabled",       // 4
+];
+
+@c fn qjs_b2_reflect_bool_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    return htmlReflectGetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx]);
+}
+
+@c fn qjs_b2_reflect_bool_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx], v);
+}
+
+fn defineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+@c fn qjs_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "crossorigin");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNull();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsNewString(ctx, "anonymous");
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (asciiLowerEq(s, "use-credentials")) {
+        return jsNewString(ctx, "use-credentials");
+    }
+    return jsNewString(ctx, "anonymous");
+}
+
+@c fn qjs_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        callRemoveAttribute(ctx, this_val, "crossorigin");
+    } else {
+        callSetAttribute(ctx, this_val, "crossorigin", v);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "referrerpolicy");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    const alloc = std.heap.c_allocator;
+    let lower = alloc.alloc(u8, len) catch return jsNewString(ctx, "");
+    defer alloc.free(lower);
+    let i: usize = 0;
+    while (i < len) : (i += 1) {
+        lower[i] = std.ascii.toLower(s[i]);
+    }
+    if (isValidReferrerPolicy(lower)) {
+        return jsNewString(ctx, lower);
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "referrerpolicy", v);
+}
+
+// ============================================================================
+// DOMTokenList Property Helper (relList, sizes, blocking)
+// ============================================================================
+
+const DTL_ATTRS: [3][]const u8 = [
+    "rel",      // 0
+    "sizes",    // 1
+    "blocking", // 2
+];
+
+const DTL_SLOT_NAMES: [3]cstring = [
+    "_dtl_relList",
+    "_dtl_sizes",
+    "_dtl_blocking",
+];
+
+@c fn qjs_dtl_cb_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= DTL_ATTRS.len) return jsNewString(ctx, "");
+    const el = unsafe { func_data[0] };
+    return htmlReflectGetStr(ctx, el, DTL_ATTRS[idx]);
+}
+
+@c fn qjs_dtl_cb_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= DTL_ATTRS.len) return jsUndefined();
+    const el = unsafe { func_data[0] };
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, el, DTL_ATTRS[idx], v);
+}
+
+@c fn qjs_dtl_prop_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= DTL_SLOT_NAMES.len) return jsUndefined();
+    const slot_name = DTL_SLOT_NAMES[idx];
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, slot_name.ptr) };
+    if (!jsIsUndefined(cached) && !jsIsNull(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const dtl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMTokenList") };
+    defer JS_FreeValue(ctx, dtl_ctor);
+    if (!JS_IsFunction(ctx, dtl_ctor)) return jsUndefined();
+
+    let fd: [1]JSValue = [this_val];
+    const getter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_get, "get", 0, magic, 1, @ptrCast(&fd[0])) };
+    defer JS_FreeValue(ctx, getter_fn);
+    const setter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_set, "set", 1, magic, 1, @ptrCast(&fd[0])) };
+    defer JS_FreeValue(ctx, setter_fn);
+
+    let sup_set = jsNull();
+    if (idx == 0 || idx == 2) {
+        const set_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Set") };
+        defer JS_FreeValue(ctx, set_ctor);
+        if (JS_IsFunction(ctx, set_ctor)) {
+            const arr = JS_NewArray(ctx);
+            if (idx == 0) {
+                * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "noopener"));
+                * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "noreferrer"));
+                * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "opener"));
+            } else {
+                * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "render"));
+            }
+            let sargs: [1]JSValue = [arr];
+            sup_set = JS_CallConstructor(ctx, set_ctor, 1, unsafe { @ptrCast(&sargs[0]) });
+            JS_FreeValue(ctx, arr);
+        }
+    }
+    defer JS_FreeValue(ctx, sup_set);
+
+    let dargs: [3]JSValue = [getter_fn, setter_fn, sup_set];
+    const dtl = JS_CallConstructor(ctx, dtl_ctor, 3, unsafe { @ptrCast(&dargs[0]) });
+    if (jsIsException(dtl)) return dtl;
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, slot_name.ptr, JS_DupValue(ctx, dtl)); }
+    return dtl;
+}
+
+@c fn qjs_dtl_prop_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= DTL_ATTRS.len) return jsUndefined();
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, DTL_ATTRS[idx], v);
+}
+
+fn defineAttrTokenList(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, dtl_idx: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_get, js_name, 0, dtl_idx, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_set, js_name, 1, dtl_idx, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+// ============================================================================
+// Hyperlink URL Decomposition (HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement)
+// ============================================================================
+
+const URL_DECOMP_PROPS: [10]cstring = [
+    "origin",   // 0
+    "protocol", // 1
+    "username", // 2
+    "password", // 3
+    "host",     // 4
+    "hostname", // 5
+    "port",     // 6
+    "pathname", // 7
+    "search",   // 8
+    "hash",     // 9
+];
+
+@c fn qjs_hyperlink_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "href");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveHyperlinkHrefWithCharset(ctx, this_val, raw);
+}
+
+@c fn qjs_hyperlink_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "href", v);
+}
+
+@c fn qjs_hyperlink_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return unsafe { JS_GetPropertyStr(ctx, this_val, "href") };
+}
+
+@c fn qjs_hyperlink_part_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic));
+    if (idx >= URL_DECOMP_PROPS.len) return jsNewString(ctx, "");
+
+    const raw = callGetAttribute(ctx, this_val, "href");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        if (idx == 1) return jsNewString(ctx, ":");
+        return jsNewString(ctx, "");
+    }
+
+    const resolved = unsafe { JS_GetPropertyStr(ctx, this_val, "href") };
+    defer JS_FreeValue(ctx, resolved);
+
+    if (idx == 8 || idx == 9) {
+        const alloc = std.heap.c_allocator;
+        if (rs := jsToSliceAlloc(ctx, resolved, alloc)) {
+            defer alloc.free(rs);
+            if (idx == 8) {
+                const no_hash = if (hi := std.mem.indexOfScalar(u8, rs, '#')) rs[0..hi] else rs;
+                if (qi := std.mem.indexOfScalar(u8, no_hash, '?')) {
+                    if (qi + 1 < no_hash.len) return jsNewString(ctx, no_hash[qi..]);
+                }
+                return jsNewString(ctx, "");
+            } else {
+                if (hi := std.mem.indexOfScalar(u8, rs, '#')) {
+                    if (hi + 1 < rs.len) return jsNewString(ctx, rs[hi..]);
+                }
+                return jsNewString(ctx, "");
+            }
+        }
+    }
+
+    const u = newURLObject(ctx, resolved, jsUndefined());
+    if (jsIsException(u) || !isObjectOrFunction(u)) {
+        JS_FreeValue(ctx, u);
+        if (idx == 1) return jsNewString(ctx, ":");
+        if (idx == 0) return jsNewString(ctx, "null");
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, u);
+    const prop_val = unsafe { JS_GetPropertyStr(ctx, u, URL_DECOMP_PROPS[idx]) };
+    if (jsIsException(prop_val) || jsIsUndefined(prop_val)) {
+        JS_FreeValue(ctx, prop_val);
+        return jsNewString(ctx, "");
+    }
+    return prop_val;
+}
+
+@c fn qjs_hyperlink_part_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic));
+    if (idx == 0 || idx >= URL_DECOMP_PROPS.len) return jsUndefined(); // origin is readonly
+    const raw = callGetAttribute(ctx, this_val, "href");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsUndefined();
+
+    const cur_href = unsafe { JS_GetPropertyStr(ctx, this_val, "href") };
+    defer JS_FreeValue(ctx, cur_href);
+    const u = newURLObject(ctx, cur_href, jsUndefined());
+    if (jsIsException(u) || !isObjectOrFunction(u)) {
+        JS_FreeValue(ctx, u);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, u);
+
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, u, URL_DECOMP_PROPS[idx], JS_DupValue(ctx, v)); }
+    const next_href = unsafe { JS_GetPropertyStr(ctx, u, "href") };
+    defer JS_FreeValue(ctx, next_href);
+    if (!jsIsException(next_href) && !jsIsUndefined(next_href)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "href", JS_DupValue(ctx, next_href)); }
+    }
+    return jsUndefined();
+}
+
+fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
+    webidlDefineGetterSetter(ctx, proto, "href", qjs_hyperlink_href_get, qjs_hyperlink_href_set);
+    let dummy: [1]JSValue = [jsUndefined()];
+    let i: usize = 0;
+    while (i < URL_DECOMP_PROPS.len) : (i += 1) {
+        const pname = URL_DECOMP_PROPS[i].ptr;
+        const atom = unsafe { JS_NewAtom(ctx, pname) };
+        const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_get, pname, 0, @as(i32, @intCast(i)), 0, @ptrCast(&dummy[0])) };
+        const s = if (i == 0) jsUndefined() else unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_set, pname, 1, @as(i32, @intCast(i)), 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, atom);
+    }
+    webidlDefineMethod(ctx, proto, "toString", qjs_hyperlink_tostring, 0);
+}
+
+// ============================================================================
+// Anchor & Base & Script & Style & Link Specific Accessors
+// ============================================================================
+
+@c fn qjs_anchor_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tc = unsafe { JS_GetPropertyStr(ctx, this_val, "textContent") };
+    if (jsIsNull(tc) || jsIsUndefined(tc)) {
+        JS_FreeValue(ctx, tc);
+        return jsNewString(ctx, "");
+    }
+    return tc;
+}
+
+@c fn qjs_anchor_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "textContent", jsNewString(ctx, s)); }
+    return jsUndefined();
+}
+
+@c fn qjs_base_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let doc_url = jsUndefined();
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (isObjectOrFunction(doc)) {
+        const u = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
+        if (!jsIsUndefined(u) && !jsIsNull(u)) {
+            doc_url = u;
+        } else {
+            JS_FreeValue(ctx, u);
+            const loc = unsafe { JS_GetPropertyStr(ctx, doc, "location") };
+            if (isObjectOrFunction(loc)) {
+                doc_url = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            }
+            JS_FreeValue(ctx, loc);
+        }
+    }
+    JS_FreeValue(ctx, doc);
+    if (jsIsUndefined(doc_url) || jsIsNull(doc_url)) {
+        doc_url = jsNewString(ctx, "about:blank");
+    }
+    defer JS_FreeValue(ctx, doc_url);
+
+    const raw = callGetAttribute(ctx, this_val, "href");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        return JS_DupValue(ctx, doc_url);
+    }
+    const alloc = std.heap.c_allocator;
+    if (rs := jsToSliceAlloc(ctx, raw, alloc)) {
+        defer alloc.free(rs);
+        const trimmed = std.mem.trim(u8, rs, " \t\n\r\x0c");
+        if (trimmed.len == 0) return JS_DupValue(ctx, doc_url);
+        const tr_js = jsNewString(ctx, trimmed);
+        defer JS_FreeValue(ctx, tr_js);
+        const u = newURLObject(ctx, tr_js, doc_url);
+        if (!jsIsException(u) && isObjectOrFunction(u)) {
+            defer JS_FreeValue(ctx, u);
+            const h = unsafe { JS_GetPropertyStr(ctx, u, "href") };
+            if (!jsIsUndefined(h) && !jsIsException(h)) return h;
+            JS_FreeValue(ctx, h);
+        } else {
+            JS_FreeValue(ctx, u);
+        }
+    }
+    return JS_DupValue(ctx, raw);
+}
+
+@c fn qjs_base_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "href", v);
+}
+
+// ============================================================================
+// HTMLImageElement & Image Constructor
+// ============================================================================
+
+fn parsePngDimensions(bytes: []const u8): struct { ok: bool, w: u32, h: u32 } {
+    if (bytes.len >= 24 &&
+        bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47 &&
+        bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a &&
+        bytes[12] == 0x49 && bytes[13] == 0x48 && bytes[14] == 0x44 && bytes[15] == 0x52) {
+        const w = (@as(u32, bytes[16]) << 24) | (@as(u32, bytes[17]) << 16) | (@as(u32, bytes[18]) << 8) | @as(u32, bytes[19]);
+        const h = (@as(u32, bytes[20]) << 24) | (@as(u32, bytes[21]) << 16) | (@as(u32, bytes[22]) << 8) | @as(u32, bytes[23]);
+        return .{ ok: true, w: w, h: h };
+    }
+    return .{ ok: false, w: 0, h: 0 };
+}
+
+fn decodeBase64Prefix(b64: []const u8, out: []u8): usize {
+    let tbl: [256]u8 = undefined;
+    let k: usize = 0;
+    while (k < 256) : (k += 1) tbl[k] = 255;
+    const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let ai: u8 = 0;
+    while (ai < 64) : (ai += 1) tbl[alpha[ai]] = ai;
+
+    let p: usize = 0;
+    let buf: u32 = 0;
+    let bits: u5 = 0;
+    for (ch of b64) {
+        if (ch == '=') break;
+        const v = tbl[ch];
+        if (v == 255) continue;
+        buf = (buf << 6) | @as(u32, v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (p < out.len) {
+                out[p] = @as(u8, @truncate(buf >> bits));
+                p += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    return p;
+}
+
+fn asciiContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i..(i + needle.len)], needle)) return true;
+    }
+    return false;
+}
+
+fn sniffDataUrlImageDims(url: []const u8): struct { ok: bool, w: u32, h: u32 } {
+    if (!std.mem.startsWith(u8, url, "data:")) return .{ ok: false, w: 0, h: 0 };
+    const comma = std.mem.indexOfScalar(u8, url, ',') orelse return .{ ok: false, w: 0, h: 0 };
+    const meta = url[5..comma];
+    const raw = url[(comma + 1)..];
+    if (asciiContainsIgnoreCase(meta, "image/png") || asciiContainsIgnoreCase(meta, ";base64")) {
+        let decoded: [48]u8 = undefined;
+        const n = decodeBase64Prefix(raw[0..@min(raw.len, 64)], decoded[0..]);
+        const pd = parsePngDimensions(decoded[0..n]);
+        if (pd.ok) return .{ ok: true, w: pd.w, h: pd.h };
+    }
+    return .{ ok: false, w: 0, h: 0 };
+}
+
+fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 } {
+    const ld = unsafe { JS_GetPropertyStr(ctx, img, "_lastDims") };
+    defer JS_FreeValue(ctx, ld);
+    if (isObjectOrFunction(ld)) {
+        const wv = unsafe { JS_GetPropertyStr(ctx, ld, "width") };
+        const hv = unsafe { JS_GetPropertyStr(ctx, ld, "height") };
+        defer JS_FreeValue(ctx, wv);
+        defer JS_FreeValue(ctx, hv);
+        let w: i32 = 0;
+        let h: i32 = 0;
+        * = JS_ToInt32(ctx, &w, wv);
+        * = JS_ToInt32(ctx, &h, hv);
+        if (w > 0 || h > 0) return .{ w: w, h: h };
+    }
+    const raw_src = callGetAttribute(ctx, img, "src");
+    defer JS_FreeValue(ctx, raw_src);
+    if (!jsIsNull(raw_src) && !jsIsUndefined(raw_src)) {
+        const alloc = std.heap.c_allocator;
+        if (s := jsToSliceAlloc(ctx, raw_src, alloc)) {
+            defer alloc.free(s);
+            const sd = sniffDataUrlImageDims(s);
+            if (sd.ok) return .{ w: @as(i32, @intCast(sd.w)), h: @as(i32, @intCast(sd.h)) };
+        }
+    }
+    return .{ w: 0, h: 0 };
+}
+
+@c fn qjs_img_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveUrlSimpleJS(ctx, this_val, raw, "http://localhost/");
+}
+
+@c fn qjs_img_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    const js_s = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, js_s);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lastCandidate", jsUndefined()); }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lastDims", jsUndefined()); }
+    callSetAttribute(ctx, this_val, "src", js_s);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const loader = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad") };
+    defer JS_FreeValue(ctx, loader);
+    if (JS_IsFunction(ctx, loader)) {
+        const res = jsCall3(ctx, loader, jsUndefined(), this_val, js_s, jsBool(true));
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_img_srcset_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    * = htmlReflectSetStr(ctx, this_val, "srcset", v);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const loader = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad") };
+    defer JS_FreeValue(ctx, loader);
+    if (JS_IsFunction(ctx, loader)) {
+        const cur = unsafe { JS_GetPropertyStr(ctx, this_val, "currentSrc") };
+        defer JS_FreeValue(ctx, cur);
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, cur, 0);
+        if (ptr != null) {
+            JS_FreeCString(ctx, ptr);
+            if (len > 0) {
+                const res = jsCall3(ctx, loader, jsUndefined(), this_val, cur, jsBool(true));
+                JS_FreeValue(ctx, res);
+                return jsUndefined();
+            }
+        }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_imgComplete", jsBool(true)); }
+    return jsUndefined();
+}
+
+@c fn qjs_img_current_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sel_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_selectImageSource") };
+    defer JS_FreeValue(ctx, sel_fn);
+    if (JS_IsFunction(ctx, sel_fn)) {
+        const cand = jsCall1(ctx, sel_fn, jsUndefined(), this_val);
+        defer JS_FreeValue(ctx, cand);
+        if (!jsIsNull(cand) && !jsIsUndefined(cand)) {
+            return resolveUrlSimpleJS(ctx, this_val, cand, "http://localhost/");
+        }
+        return jsNewString(ctx, "");
+    }
+    return qjs_img_src_get(ctx, this_val, 0, argv);
+}
+
+@c fn qjs_img_natural_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = getImageResolvedDims(ctx, this_val);
+    return jsInt(if (d.w > 0) d.w else 0);
+}
+
+@c fn qjs_img_natural_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = getImageResolvedDims(ctx, this_val);
+    return jsInt(if (d.h > 0) d.h else 0);
+}
+
+@c fn qjs_img_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr = callGetAttribute(ctx, this_val, "width");
+    defer JS_FreeValue(ctx, attr);
+    if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
+        let f: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &f, attr);
+        if (std.math.isNan(f) || f == 0.0) return jsInt(0);
+        return jsFloat(f);
+    }
+    return qjs_img_natural_width_get(ctx, this_val, 0, argv);
+}
+
+@c fn qjs_img_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "width", v);
+}
+
+@c fn qjs_img_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr = callGetAttribute(ctx, this_val, "height");
+    defer JS_FreeValue(ctx, attr);
+    if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
+        let f: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &f, attr);
+        if (std.math.isNan(f) || f == 0.0) return jsInt(0);
+        return jsFloat(f);
+    }
+    return qjs_img_natural_height_get(ctx, this_val, 0, argv);
+}
+
+@c fn qjs_img_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "height", v);
+}
+
+@c fn qjs_img_complete_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!callHasAttribute(ctx, this_val, "srcset")) {
+        const src = callGetAttribute(ctx, this_val, "src");
+        defer JS_FreeValue(ctx, src);
+        if (jsIsNull(src) || jsIsUndefined(src)) return jsBool(true);
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, src, 0);
+        if (p != null) {
+            JS_FreeCString(ctx, p);
+            if (l == 0) return jsBool(true);
+        }
+    }
+    const ic = unsafe { JS_GetPropertyStr(ctx, this_val, "_imgComplete") };
+    defer JS_FreeValue(ctx, ic);
+    if (!jsIsUndefined(ic)) {
+        return jsBool(JS_ToBool(ctx, ic) > 0);
+    }
+    return jsBool(true);
+}
+
+@c fn qjs_img_decoding_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "decoding");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "auto");
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, v, 0);
+    if (p == null) return jsNewString(ctx, "auto");
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p.?[0..l] };
+    if (asciiLowerEq(s, "sync")) return jsNewString(ctx, "sync");
+    if (asciiLowerEq(s, "async")) return jsNewString(ctx, "async");
+    return jsNewString(ctx, "auto");
+}
+
+@c fn qjs_img_decoding_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "decoding", v);
+}
+
+@c fn qjs_img_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "loading");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "eager");
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, v, 0);
+    if (p == null) return jsNewString(ctx, "eager");
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p.?[0..l] };
+    if (asciiLowerEq(s, "lazy")) return jsNewString(ctx, "lazy");
+    return jsNewString(ctx, "eager");
+}
+
+@c fn qjs_img_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "loading", v);
+}
+
+@c fn qjs_img_decode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+
+    let resolvers: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolvers[0]) });
+    if (jsIsException(promise)) return promise;
+    const resolve_fn = resolvers[0];
+    const reject_fn = resolvers[1];
+    defer JS_FreeValue(ctx, resolve_fn);
+    defer JS_FreeValue(ctx, reject_fn);
+
+    const cur = qjs_img_current_src_get(ctx, this_val, 0, argv);
+    defer JS_FreeValue(ctx, cur);
+    let cur_len: usize = 0;
+    const cur_ptr = JS_ToCStringLen2(ctx, &cur_len, cur, 0);
+    if (cur_ptr != null) {
+        JS_FreeCString(ctx, cur_ptr);
+    }
+    if (cur_len == 0) {
+        const derr = webidlThrowDOMException(ctx, "The source image cannot be decoded.", "EncodingError");
+        * = derr;
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const de_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
+        defer JS_FreeValue(ctx, de_ctor);
+        let err_obj = jsUndefined();
+        if (JS_IsFunction(ctx, de_ctor)) {
+            let eargs: [2]JSValue = [jsNewString(ctx, "The source image cannot be decoded."), jsNewString(ctx, "EncodingError")];
+            err_obj = JS_CallConstructor(ctx, de_ctor, 2, unsafe { @ptrCast(&eargs[0]) });
+            JS_FreeValue(ctx, eargs[0]);
+            JS_FreeValue(ctx, eargs[1]);
+        }
+        const rres = jsCall1(ctx, reject_fn, jsUndefined(), err_obj);
+        JS_FreeValue(ctx, err_obj);
+        JS_FreeValue(ctx, rres);
+        return promise;
+    }
+
+    const ic = unsafe { JS_GetPropertyStr(ctx, this_val, "_imgComplete") };
+    const is_incomplete = ic.tag == JS_TAG_BOOL && JS_ToBool(ctx, ic) == 0;
+    JS_FreeValue(ctx, ic);
+    if (is_incomplete) {
+        let waiters = unsafe { JS_GetPropertyStr(ctx, this_val, "_decodeWaiters") };
+        if (!JS_IsArray(waiters)) {
+            JS_FreeValue(ctx, waiters);
+            waiters = JS_NewArray(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_decodeWaiters", JS_DupValue(ctx, waiters)); }
+        }
+        const wobj = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, wobj, "resolve", JS_DupValue(ctx, resolve_fn)); }
+        unsafe { * = JS_SetPropertyStr(ctx, wobj, "reject", JS_DupValue(ctx, reject_fn)); }
+        const wlen = getJsArrayLen(ctx, waiters);
+        * = JS_SetPropertyUint32(ctx, waiters, wlen, wobj);
+        JS_FreeValue(ctx, waiters);
+        return promise;
+    }
+
+    const ie = unsafe { JS_GetPropertyStr(ctx, this_val, "_imgError") };
+    const has_err = JS_ToBool(ctx, ie) > 0;
+    JS_FreeValue(ctx, ie);
+    const dims = getImageResolvedDims(ctx, this_val);
+    if (!has_err && dims.w > 0 && dims.h > 0) {
+        const rres = jsCall1(ctx, resolve_fn, jsUndefined(), jsUndefined());
+        JS_FreeValue(ctx, rres);
+        return promise;
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const de_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
+    defer JS_FreeValue(ctx, de_ctor);
+    let err_obj = jsUndefined();
+    if (JS_IsFunction(ctx, de_ctor)) {
+        let eargs: [2]JSValue = [jsNewString(ctx, "The source image cannot be decoded."), jsNewString(ctx, "EncodingError")];
+        err_obj = JS_CallConstructor(ctx, de_ctor, 2, unsafe { @ptrCast(&eargs[0]) });
+        JS_FreeValue(ctx, eargs[0]);
+        JS_FreeValue(ctx, eargs[1]);
+    }
+    const rres = jsCall1(ctx, reject_fn, jsUndefined(), err_obj);
+    JS_FreeValue(ctx, err_obj);
+    JS_FreeValue(ctx, rres);
+    return promise;
+}
+
+@c fn qjs_image_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+
+    let img = jsUndefined();
+    if (isObjectOrFunction(doc)) {
+        const ce = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+        defer JS_FreeValue(ctx, ce);
+        if (JS_IsFunction(ctx, ce)) {
+            const tag = jsNewString(ctx, "img");
+            defer JS_FreeValue(ctx, tag);
+            img = jsCall1(ctx, ce, doc, tag);
+        }
+    }
+    if (jsIsUndefined(img) || jsIsException(img)) {
+        if (!jsIsException(img)) {
+            img = JS_NewObjectClass(ctx, g_html_image_element_class_id);
+        } else {
+            return img;
+        }
+    }
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
+        unsafe { * = JS_SetPropertyStr(ctx, img, "width", JS_DupValue(ctx, argv[0])); }
+    }
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+        unsafe { * = JS_SetPropertyStr(ctx, img, "height", JS_DupValue(ctx, argv[1])); }
+    }
+    return img;
+}
+
+// ============================================================================
+// HTMLCanvasElement
+// ============================================================================
+
+@c fn qjs_canvas_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr = callGetAttribute(ctx, this_val, "width");
+    defer JS_FreeValue(ctx, attr);
+    if (jsIsNull(attr) || jsIsUndefined(attr)) return jsInt(300);
+    let len: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &len, attr, 0);
+    if (p != null) {
+        JS_FreeCString(ctx, p);
+        if (len == 0) return jsInt(300);
+    }
+    let f: f64 = 300.0;
+    * = JS_ToFloat64(ctx, &f, attr);
+    if (std.math.isNan(f)) return jsInt(0);
+    return jsFloat(f);
+}
+
+@c fn qjs_canvas_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    * = htmlReflectSetStr(ctx, this_val, "width", v);
+    const ctx2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    defer JS_FreeValue(ctx, ctx2d);
+    if (isObjectOrFunction(ctx2d)) {
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmap", jsNull()); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmapWidth", jsInt(0)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmapHeight", jsInt(0)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_originClean", jsBool(true)); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_canvas_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr = callGetAttribute(ctx, this_val, "height");
+    defer JS_FreeValue(ctx, attr);
+    if (jsIsNull(attr) || jsIsUndefined(attr)) return jsInt(150);
+    let len: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &len, attr, 0);
+    if (p != null) {
+        JS_FreeCString(ctx, p);
+        if (len == 0) return jsInt(150);
+    }
+    let f: f64 = 150.0;
+    * = JS_ToFloat64(ctx, &f, attr);
+    if (std.math.isNan(f)) return jsInt(0);
+    return jsFloat(f);
+}
+
+@c fn qjs_canvas_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    * = htmlReflectSetStr(ctx, this_val, "height", v);
+    const ctx2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    defer JS_FreeValue(ctx, ctx2d);
+    if (isObjectOrFunction(ctx2d)) {
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmap", jsNull()); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmapWidth", jsInt(0)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_bitmapHeight", jsInt(0)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ctx2d, "_originClean", jsBool(true)); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_canvas_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const t_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, t_val, 0);
+    if (ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (!asciiLowerEq(s, "2d")) {
+        return jsNull();
+    }
+    const existing = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const factory = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createCanvasRenderingContext2D") };
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) return jsNull();
+    const ctx2d = jsCall1(ctx, factory, jsUndefined(), this_val);
+    if (!jsIsException(ctx2d) && isObjectOrFunction(ctx2d)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctx2d", JS_DupValue(ctx, ctx2d)); }
+    }
+    return ctx2d;
+}
+
+@c fn qjs_canvas_to_data_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const wv = qjs_canvas_width_get(ctx, this_val, 0, argv);
+    const hv = qjs_canvas_height_get(ctx, this_val, 0, argv);
+    defer JS_FreeValue(ctx, wv);
+    defer JS_FreeValue(ctx, hv);
+    let w: i32 = 300;
+    let h: i32 = 150;
+    * = JS_ToInt32(ctx, &w, wv);
+    * = JS_ToInt32(ctx, &h, hv);
+    if (w <= 0 || h <= 0) return jsNewString(ctx, "data:,");
+
+    const ctx2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    defer JS_FreeValue(ctx, ctx2d);
+    if (isObjectOrFunction(ctx2d)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const enc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encode_png_base64") };
+        defer JS_FreeValue(ctx, enc);
+        const bm = unsafe { JS_GetPropertyStr(ctx, ctx2d, "_bitmap") };
+        defer JS_FreeValue(ctx, bm);
+        if (JS_IsFunction(ctx, enc) && !jsIsNull(bm) && !jsIsUndefined(bm)) {
+            return jsCall3(ctx, enc, jsUndefined(), jsInt(w), jsInt(h), bm);
+        }
+    }
+    return jsNewString(ctx, VALID_PNG_DATA_URL);
+}
+
+@c fn qjs_canvas_to_blob_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const cb = unsafe { func_data[0] };
+    const data_url_js = unsafe { func_data[1] };
+
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, data_url_js, 0);
+    if (ptr == null) {
+        const res = jsCall1(ctx, cb, jsUndefined(), jsNull());
+        JS_FreeValue(ctx, res);
+        return jsUndefined();
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const du = unsafe { ptr.?[0..len] };
+    if (std.mem.eql(u8, du, "data:,")) {
+        const res = jsCall1(ctx, cb, jsUndefined(), jsNull());
+        JS_FreeValue(ctx, res);
+        return jsUndefined();
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const blob_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Blob") };
+    defer JS_FreeValue(ctx, blob_ctor);
+    if (!JS_IsFunction(ctx, blob_ctor)) {
+        const res = jsCall1(ctx, cb, jsUndefined(), jsNull());
+        JS_FreeValue(ctx, res);
+        return jsUndefined();
+    }
+
+    const comma = std.mem.indexOfScalar(u8, du, ',');
+    const b64 = if (ci := comma) du[(ci + 1)..] else "";
+    const alloc = std.heap.c_allocator;
+    const max_bytes = (b64.len * 3) / 4 + 4;
+    const buf = alloc.alloc(u8, max_bytes) catch {
+        const err_res = jsCall1(ctx, cb, jsUndefined(), jsNull());
+        JS_FreeValue(ctx, err_res);
+        return jsUndefined();
+    };
+    defer alloc.free(buf);
+    const n = decodeBase64Prefix(b64, buf);
+
+    const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(buf.ptr), n) };
+    defer JS_FreeValue(ctx, ab);
+    const parts = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, parts);
+    * = JS_SetPropertyUint32(ctx, parts, 0, JS_DupValue(ctx, ab));
+    const opts = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, opts);
+    unsafe { * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, "image/png")); }
+    let bargs: [2]JSValue = [parts, opts];
+    const blob = JS_CallConstructor(ctx, blob_ctor, 2, unsafe { @ptrCast(&bargs[0]) });
+    defer JS_FreeValue(ctx, blob);
+    const cb_res = jsCall1(ctx, cb, jsUndefined(), blob);
+    JS_FreeValue(ctx, cb_res);
+    return jsUndefined();
+}
+
+@c fn qjs_canvas_to_blob(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
+    }
+    const du = qjs_canvas_to_data_url(ctx, this_val, 0, argv);
+    if (jsIsException(du)) return du;
+    defer JS_FreeValue(ctx, du);
+
+    let fd: [2]JSValue = [cb, du];
+    const runner = unsafe { JS_NewCFunctionData2(ctx, qjs_canvas_to_blob_cb, "toBlobCb", 0, 0, 2, @ptrCast(&fd[0])) };
+    defer JS_FreeValue(ctx, runner);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const st = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
+    defer JS_FreeValue(ctx, st);
+    if (JS_IsFunction(ctx, st)) {
+        const res = jsCall2(ctx, st, jsUndefined(), runner, jsInt(0));
+        JS_FreeValue(ctx, res);
+    } else {
+        const res = jsCall0(ctx, runner, jsUndefined());
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_canvas_transfer_control(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const oc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "OffscreenCanvas") };
+    defer JS_FreeValue(ctx, oc_ctor);
+    if (!JS_IsFunction(ctx, oc_ctor)) {
+        return webidlThrowDOMException(ctx, "OffscreenCanvas is not supported", "NotSupportedError");
+    }
+    const wv = qjs_canvas_width_get(ctx, this_val, 0, argv);
+    const hv = qjs_canvas_height_get(ctx, this_val, 0, argv);
+    let args: [2]JSValue = [wv, hv];
+    const oc = JS_CallConstructor(ctx, oc_ctor, 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, wv);
+    JS_FreeValue(ctx, hv);
+    if (!jsIsException(oc) && isObjectOrFunction(oc)) {
+        unsafe { * = JS_SetPropertyStr(ctx, oc, "__backingCanvas", JS_DupValue(ctx, this_val)); }
+    }
+    return oc;
+}
+
+// ============================================================================
+// HTMLScriptElement
+// ============================================================================
+
+@c fn qjs_script_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveUrlSimpleJS(ctx, this_val, raw, "http://localhost/");
+}
+
+@c fn qjs_script_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "src", v);
+}
+
+@c fn qjs_script_async_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const fa = unsafe { JS_GetPropertyStr(ctx, this_val, "_forceAsync") };
+    const is_fa = JS_ToBool(ctx, fa) > 0;
+    JS_FreeValue(ctx, fa);
+    if (is_fa) return jsBool(true);
+    return jsBool(callHasAttribute(ctx, this_val, "async"));
+}
+
+@c fn qjs_script_async_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_forceAsync", jsBool(false)); }
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, "async", v);
+}
+
+@c fn qjs_script_supports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'supports' on 'HTMLScriptElement': 1 argument required, but only 0 present.");
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsBool(false);
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return jsBool(std.mem.eql(u8, s, "classic") || std.mem.eql(u8, s, "module") || std.mem.eql(u8, s, "importmap"));
+}
+
+// ============================================================================
+// HTMLStyleElement & HTMLLinkElement (sheet & disabled)
+// ============================================================================
+
+fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
+    if (!isObjectOrFunction(el)) return jsNull();
+    const conn = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
+    const is_conn = JS_ToBool(ctx, conn) > 0;
+    JS_FreeValue(ctx, conn);
+    if (!is_conn) {
+        unsafe { * = JS_SetPropertyStr(ctx, el, "_sheet", jsNull()); }
+        return jsNull();
+    }
+
+    const raw_type = callGetAttribute(ctx, el, "type");
+    defer JS_FreeValue(ctx, raw_type);
+    if (!jsIsNull(raw_type) && !jsIsUndefined(raw_type)) {
+        const alloc = std.heap.c_allocator;
+        if (ts := jsToSliceAlloc(ctx, raw_type, alloc)) {
+            defer alloc.free(ts);
+            const trimmed = std.mem.trim(u8, ts, " \t\n\r\x0c");
+            if (trimmed.len > 0 && !asciiLowerEq(trimmed, "text/css")) {
+                unsafe { * = JS_SetPropertyStr(ctx, el, "_sheet", jsNull()); }
+                return jsNull();
+            }
+        }
+    }
+
+    const existing = unsafe { JS_GetPropertyStr(ctx, el, "_sheet") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let sheet = jsNull();
+    const factory = unsafe { JS_GetPropertyStr(ctx, g, "getOrCreateStyleSheet") };
+    defer JS_FreeValue(ctx, factory);
+    if (JS_IsFunction(ctx, factory)) {
+        sheet = jsCall1(ctx, factory, jsUndefined(), el);
+    } else {
+        const css_ctor = unsafe { JS_GetPropertyStr(ctx, g, "CSSStyleSheet") };
+        defer JS_FreeValue(ctx, css_ctor);
+        if (JS_IsFunction(ctx, css_ctor)) {
+            let sargs: [1]JSValue = [el];
+            sheet = JS_CallConstructor(ctx, css_ctor, 1, unsafe { @ptrCast(&sargs[0]) });
+        }
+    }
+    if (!jsIsException(sheet) && isObjectOrFunction(sheet)) {
+        unsafe { * = JS_SetPropertyStr(ctx, el, "_sheet", JS_DupValue(ctx, sheet)); }
+        return sheet;
+    }
+    JS_FreeValue(ctx, sheet);
+    return jsNull();
+}
+
+@c fn qjs_style_sheet_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return getSheetForElement(ctx, this_val);
+}
+
+@c fn qjs_style_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const s = getSheetForElement(ctx, this_val);
+    defer JS_FreeValue(ctx, s);
+    if (!isObjectOrFunction(s)) return jsBool(false);
+    const dv = unsafe { JS_GetPropertyStr(ctx, s, "disabled") };
+    defer JS_FreeValue(ctx, dv);
+    return jsBool(JS_ToBool(ctx, dv) > 0);
+}
+
+@c fn qjs_style_disabled_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const s = getSheetForElement(ctx, this_val);
+    defer JS_FreeValue(ctx, s);
+    if (isObjectOrFunction(s)) {
+        const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+        unsafe { * = JS_SetPropertyStr(ctx, s, "disabled", jsBool(JS_ToBool(ctx, v) > 0)); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_link_sheet_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (callHasAttribute(ctx, this_val, "disabled")) return jsNull();
+    const rel = callGetAttribute(ctx, this_val, "rel");
+    defer JS_FreeValue(ctx, rel);
+    if (jsIsNull(rel) || jsIsUndefined(rel)) return jsNull();
+    const alloc = std.heap.c_allocator;
+    if (rs := jsToSliceAlloc(ctx, rel, alloc)) {
+        defer alloc.free(rs);
+        if (hasWhitespaceTokenLower(rs, "stylesheet")) {
+            return getSheetForElement(ctx, this_val);
+        }
+    }
+    return jsNull();
+}
+
+@c fn qjs_link_disabled_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const bool_val = JS_ToBool(ctx, v) > 0;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    if (bool_val) {
+        callSetAttributeStr(ctx, this_val, "disabled", "");
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_explicitlyEnabled", jsBool(false)); }
+        const sh = unsafe { JS_GetPropertyStr(ctx, this_val, "_sheet") };
+        if (isObjectOrFunction(sh)) {
+            const detach = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_detachStyleSheet") };
+            if (JS_IsFunction(ctx, detach)) {
+                const res = jsCall1(ctx, detach, jsUndefined(), sh);
+                JS_FreeValue(ctx, res);
+            }
+            JS_FreeValue(ctx, detach);
+            unsafe { * = JS_SetPropertyStr(ctx, sh, "_ownerNode", jsNull()); }
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull()); }
+        }
+        JS_FreeValue(ctx, sh);
+        const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncAdoptedAndInvalidate") };
+        if (JS_IsFunction(ctx, sync_fn)) {
+            const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+            const res = jsCall1(ctx, sync_fn, jsUndefined(), od);
+            JS_FreeValue(ctx, res);
+            JS_FreeValue(ctx, od);
+        }
+        JS_FreeValue(ctx, sync_fn);
+    } else {
+        if (!callHasAttribute(ctx, this_val, "disabled")) return jsUndefined();
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_explicitlyEnabled", jsBool(true)); }
+        callRemoveAttribute(ctx, this_val, "disabled");
+        const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncAdoptedAndInvalidate") };
+        if (JS_IsFunction(ctx, sync_fn)) {
+            const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+            const res = jsCall1(ctx, sync_fn, jsUndefined(), od);
+            JS_FreeValue(ctx, res);
+            JS_FreeValue(ctx, od);
+        }
+        JS_FreeValue(ctx, sync_fn);
+        const conn = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
+        const is_conn = JS_ToBool(ctx, conn) > 0;
+        JS_FreeValue(ctx, conn);
+        if (is_conn) {
+            const load_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerLinkLoad") };
+            if (JS_IsFunction(ctx, load_fn)) {
+                const res = jsCall1(ctx, load_fn, jsUndefined(), this_val);
+                JS_FreeValue(ctx, res);
+            }
+            JS_FreeValue(ctx, load_fn);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_link_fetch_priority_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "fetchpriority");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "auto");
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, v, 0);
+    if (p == null) return jsNewString(ctx, "auto");
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p.?[0..l] };
+    if (asciiLowerEq(s, "high")) return jsNewString(ctx, "high");
+    if (asciiLowerEq(s, "low")) return jsNewString(ctx, "low");
+    return jsNewString(ctx, "auto");
+}
+
+@c fn qjs_link_fetch_priority_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "fetchpriority", v);
+}
+
+// ============================================================================
+// Class Constructor & Registration Helper
+// ============================================================================
+
+@c fn qjs_html_batch2_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn initBatch2Class(
+    ctx: *JSContext,
+    rt: *JSRuntime,
+    global_obj: JSValue,
+    cid: *u32,
+    name: [*:0]const u8,
+    name_slice: []const u8,
+    html_el_ctor: JSValue,
+    html_el_proto: JSValue,
+): JSValue {
+    if (cid.* == 0) {
+        * = JS_NewClassID(rt, cid);
+    }
+    let class_def = JSClassDef {
+        class_name: name,
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, cid.*, &class_def);
+    webidlRegisterDescriptor(cid.*, 0, name_slice);
+
+    const proto = JS_NewObject(ctx);
+    if (isObjectOrFunction(html_el_proto)) {
+        * = JS_SetPrototype(ctx, proto, html_el_proto);
+    }
+    webidlDefineToStringTag(ctx, proto, name_slice);
+
+    JS_SetClassProto(ctx, cid.*, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_html_batch2_ctor, name, 0, JS_CFUNC_constructor, 0) };
+    if (isObjectOrFunction(html_el_ctor)) {
+        * = JS_SetPrototype(ctx, ctor, html_el_ctor);
+    }
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name, JS_DupValue(ctx, ctor), JS_PROP_C_W_E); }
+    const win = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (isObjectOrFunction(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, name, ctor, JS_PROP_C_W_E); }
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+    JS_FreeValue(ctx, win);
+    return proto;
+}
+
+fn isImgDisplayNone(ctx: *JSContext, el: JSValue): bool {
+    let cur = JS_DupValue(ctx, el);
+    while (isObjectOrFunction(cur)) {
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, cur, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const st = unsafe { JS_GetPropertyStr(ctx, cur, "style") };
+        if (isObjectOrFunction(st)) {
+            const disp = unsafe { JS_GetPropertyStr(ctx, st, "display") };
+            let dlen: usize = 0;
+            const dptr = JS_ToCStringLen2(ctx, &dlen, disp, 0);
+            const is_none = if (dptr != null) std.mem.eql(u8, unsafe { dptr.?[0..dlen] }, "none") else false;
+            if (dptr != null) JS_FreeCString(ctx, dptr);
+            JS_FreeValue(ctx, disp);
+            if (is_none) {
+                JS_FreeValue(ctx, st);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, st);
+        const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn makeDOMRectJS(ctx: *JSContext, x: f64, y: f64, w: f64, h: f64): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const dr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMRect") };
+    defer JS_FreeValue(ctx, dr_ctor);
+    if (JS_IsFunction(ctx, dr_ctor)) {
+        let args: [4]JSValue = [jsFloat(x), jsFloat(y), jsFloat(w), jsFloat(h)];
+        const inst = JS_CallConstructor(ctx, dr_ctor, 4, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+        JS_FreeValue(ctx, args[2]);
+        JS_FreeValue(ctx, args[3]);
+        return inst;
+    }
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "x", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, obj, "y", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, obj, "left", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, obj, "top", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, obj, "width", jsFloat(w));
+        * = JS_SetPropertyStr(ctx, obj, "height", jsFloat(h));
+        * = JS_SetPropertyStr(ctx, obj, "right", jsFloat(x + w));
+        * = JS_SetPropertyStr(ctx, obj, "bottom", jsFloat(y + h));
+    }
+    return obj;
+}
+
+fn stylePropNonAuto(ctx: *JSContext, el: JSValue, prop: [*:0]const u8): bool {
+    const st = unsafe { JS_GetPropertyStr(ctx, el, "style") };
+    defer JS_FreeValue(ctx, st);
+    if (!isObjectOrFunction(st)) return false;
+    const v = unsafe { JS_GetPropertyStr(ctx, st, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return s.len > 0 && !std.mem.eql(u8, s, "auto");
+}
+
+@c fn qjs_img_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (isImgDisplayNone(ctx, this_val)) {
+        return makeDOMRectJS(ctx, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let r = jsUndefined();
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    if (isObjectOrFunction(el_ctor)) {
+        const el_proto = unsafe { JS_GetPropertyStr(ctx, el_ctor, "prototype") };
+        if (isObjectOrFunction(el_proto)) {
+            const gbr = unsafe { JS_GetPropertyStr(ctx, el_proto, "getBoundingClientRect") };
+            if (JS_IsFunction(ctx, gbr)) {
+                r = jsCall0(ctx, gbr, this_val);
+            }
+            JS_FreeValue(ctx, gbr);
+        }
+        JS_FreeValue(ctx, el_proto);
+    }
+    JS_FreeValue(ctx, el_ctor);
+    if (jsIsException(r)) return r;
+    defer JS_FreeValue(ctx, r);
+
+    let x: f64 = 0.0;
+    let y: f64 = 0.0;
+    let w: f64 = 0.0;
+    let h: f64 = 0.0;
+    if (isObjectOrFunction(r)) {
+        const xv = unsafe { JS_GetPropertyStr(ctx, r, "x") };
+        const yv = unsafe { JS_GetPropertyStr(ctx, r, "y") };
+        const wv = unsafe { JS_GetPropertyStr(ctx, r, "width") };
+        const hv = unsafe { JS_GetPropertyStr(ctx, r, "height") };
+        * = JS_ToFloat64(ctx, &x, xv);
+        * = JS_ToFloat64(ctx, &y, yv);
+        * = JS_ToFloat64(ctx, &w, wv);
+        * = JS_ToFloat64(ctx, &h, hv);
+        JS_FreeValue(ctx, xv);
+        JS_FreeValue(ctx, yv);
+        JS_FreeValue(ctx, wv);
+        JS_FreeValue(ctx, hv);
+        if (std.math.isNan(x)) x = 0.0;
+        if (std.math.isNan(y)) y = 0.0;
+        if (std.math.isNan(w)) w = 0.0;
+        if (std.math.isNan(h)) h = 0.0;
+    }
+
+    const has_style_w = stylePropNonAuto(ctx, this_val, "width");
+    const has_style_h = stylePropNonAuto(ctx, this_val, "height");
+    const has_attr_w = callHasAttribute(ctx, this_val, "width");
+    const has_attr_h = callHasAttribute(ctx, this_val, "height");
+
+    const dims = getImageResolvedDims(ctx, this_val);
+    const nw = @as(f64, @floatFromInt(dims.w));
+    const nh = @as(f64, @floatFromInt(dims.h));
+
+    let has_srcset_or_picture = callHasAttribute(ctx, this_val, "srcset");
+    if (!has_srcset_or_picture) {
+        const parent = unsafe { JS_GetPropertyStr(ctx, this_val, "parentElement") };
+        if (isObjectOrFunction(parent)) {
+            const ptag = unsafe { JS_GetPropertyStr(ctx, parent, "tagName") };
+            let ptlen: usize = 0;
+            const ptptr = JS_ToCStringLen2(ctx, &ptlen, ptag, 0);
+            const is_pic = if (ptptr != null) asciiLowerEq(unsafe { ptptr.?[0..ptlen] }, "picture") else false;
+            if (ptptr != null) JS_FreeCString(ctx, ptptr);
+            JS_FreeValue(ctx, ptag);
+            if (is_pic) {
+                const kids = unsafe { JS_GetPropertyStr(ctx, parent, "children") };
+                if (isObjectOrFunction(kids)) {
+                    const klen = getJsArrayLen(ctx, kids);
+                    let ki: u32 = 0;
+                    while (ki < klen) : (ki += 1) {
+                        const child = JS_GetPropertyUint32(ctx, kids, ki);
+                        defer JS_FreeValue(ctx, child);
+                        // Compare object pointer equality via tag check? In QJS JS_IsStrictEqual or tag check:
+                        const ctag = unsafe { JS_GetPropertyStr(ctx, child, "tagName") };
+                        let clen: usize = 0;
+                        const cptr = JS_ToCStringLen2(ctx, &clen, ctag, 0);
+                        const is_img = if (cptr != null) asciiLowerEq(unsafe { cptr.?[0..clen] }, "img") else false;
+                        const is_src = if (cptr != null) asciiLowerEq(unsafe { cptr.?[0..clen] }, "source") else false;
+                        if (cptr != null) JS_FreeCString(ctx, cptr);
+                        JS_FreeValue(ctx, ctag);
+                        if (is_img) break;
+                        if (is_src) {
+                            has_srcset_or_picture = true;
+                            break;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, kids);
+            }
+        }
+        JS_FreeValue(ctx, parent);
+    }
+
+    if (!has_style_w) {
+        if (has_attr_w) {
+            if (w == 0.0) {
+                const awv = callGetAttribute(ctx, this_val, "width");
+                defer JS_FreeValue(ctx, awv);
+                let aw: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &aw, awv) == 0 && !std.math.isNan(aw) && aw >= 0.0) w = aw;
+            }
+        } else if ((w == 0.0 || has_srcset_or_picture) && nw > 0.0) {
+            w = nw;
+        }
+    } else if (w == 0.0 && nw > 0.0) {
+        w = nw;
+    }
+
+    if (!has_style_h) {
+        if (has_attr_h) {
+            if (h == 0.0) {
+                const ahv = callGetAttribute(ctx, this_val, "height");
+                defer JS_FreeValue(ctx, ahv);
+                let ah: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &ah, ahv) == 0 && !std.math.isNan(ah) && ah >= 0.0) h = ah;
+            }
+        } else if ((h == 0.0 || has_srcset_or_picture) && nh > 0.0) {
+            h = nh;
+        }
+    } else if (h == 0.0 && nh > 0.0) {
+        h = nh;
+    }
+
+    return makeDOMRectJS(ctx, x, y, w, h);
+}
+
+// ============================================================================
+// Public Entry Point
+// ============================================================================
+
+fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 0. Realm state with gc_mark & finalizer
+    if (g_batch2_realm_state_class_id == 0) {
+        * = JS_NewClassID(rt, &g_batch2_realm_state_class_id);
+    }
+    let state_def = JSClassDef {
+        class_name: "__CapsurfBatch2RealmState",
+        finalizer: qjs_batch2_realm_state_finalizer,
+        gc_mark: qjs_batch2_realm_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_batch2_realm_state_class_id, &state_def);
+    const rs = std.heap.c_allocator.create(Batch2RealmState) catch null;
+    if (state_ptr := rs) {
+        state_ptr.* = Batch2RealmState {
+            dtl_cache: jsNewGlobalInstance(ctx, "WeakMap"),
+        };
+        const holder = JS_NewObjectClass(ctx, g_batch2_realm_state_class_id);
+        if (!jsIsUndefined(holder) && !jsIsException(holder)) {
+            * = unsafe { JS_SetOpaque(holder, @ptrCast(state_ptr)) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_batch2_realm_state", holder, 0); }
+        } else {
+            JS_FreeValue(ctx, state_ptr.dtl_cache);
+            std.heap.c_allocator.destroy(state_ptr);
+        }
+    }
+
+    // Resolve HTMLElement & HTMLElement.prototype
+    const html_el_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el_ctor);
+    let html_el_proto = jsUndefined();
+    if (!jsIsUndefined(html_el_ctor) && !jsIsNull(html_el_ctor)) {
+        html_el_proto = unsafe { JS_GetPropertyStr(ctx, html_el_ctor, "prototype") };
+    } else {
+        const el_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Element") };
+        if (!jsIsUndefined(el_ctor) && !jsIsNull(el_ctor)) {
+            html_el_proto = unsafe { JS_GetPropertyStr(ctx, el_ctor, "prototype") };
+        }
+        JS_FreeValue(ctx, el_ctor);
+    }
+    defer JS_FreeValue(ctx, html_el_proto);
+
+    // 1. HTMLAnchorElement
+    const a_proto = initBatch2Class(ctx, rt, global_obj, &g_html_anchor_element_class_id, "HTMLAnchorElement", "HTMLAnchorElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, a_proto);
+    installHyperlinkDecomposition(ctx, a_proto);
+    defineReflectStr(ctx, a_proto, "target", 0);
+    defineReflectStr(ctx, a_proto, "download", 1);
+    defineReflectStr(ctx, a_proto, "ping", 2);
+    defineReflectStr(ctx, a_proto, "rel", 3);
+    defineAttrTokenList(ctx, a_proto, "relList", 0);
+    defineReflectStr(ctx, a_proto, "hreflang", 4);
+    defineReflectStr(ctx, a_proto, "type", 5);
+    webidlDefineGetterSetter(ctx, a_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
+    webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+
+    // 2. HTMLAreaElement
+    const area_proto = initBatch2Class(ctx, rt, global_obj, &g_html_area_element_class_id, "HTMLAreaElement", "HTMLAreaElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, area_proto);
+    installHyperlinkDecomposition(ctx, area_proto);
+    defineReflectStr(ctx, area_proto, "alt", 6);
+    defineReflectStr(ctx, area_proto, "coords", 7);
+    defineReflectStr(ctx, area_proto, "shape", 8);
+    defineReflectStr(ctx, area_proto, "target", 0);
+    defineReflectStr(ctx, area_proto, "download", 1);
+    defineReflectStr(ctx, area_proto, "ping", 2);
+    defineReflectStr(ctx, area_proto, "rel", 3);
+    defineAttrTokenList(ctx, area_proto, "relList", 0);
+    webidlDefineGetterSetter(ctx, area_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+    defineReflectBool(ctx, area_proto, "noHref", 0);
+
+    // 3. HTMLBaseElement
+    const base_proto = initBatch2Class(ctx, rt, global_obj, &g_html_base_element_class_id, "HTMLBaseElement", "HTMLBaseElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, base_proto);
+    webidlDefineGetterSetter(ctx, base_proto, "href", qjs_base_href_get, qjs_base_href_set);
+    defineReflectStr(ctx, base_proto, "target", 0);
+
+    // 4. HTMLImageElement & Image constructor
+    const img_proto = initBatch2Class(ctx, rt, global_obj, &g_html_image_element_class_id, "HTMLImageElement", "HTMLImageElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, img_proto);
+    defineReflectStr(ctx, img_proto, "alt", 6);
+    webidlDefineGetterSetter(ctx, img_proto, "src", qjs_img_src_get, qjs_img_src_set);
+    defineReflectStr(ctx, img_proto, "srcset", 13);
+    // Override srcset setter to trigger image load
+    {
+        const ss_atom = unsafe { JS_NewAtom(ctx, "srcset") };
+        defer JS_FreeAtom(ctx, ss_atom);
+        let dummy_ss: [1]JSValue = [jsUndefined()];
+        const ss_g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, "srcset", 0, 13, 0, @ptrCast(&dummy_ss[0])) };
+        const ss_s = unsafe { JS_NewCFunction2(ctx, qjs_img_srcset_set, "srcset", 1, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, img_proto, ss_atom, ss_g, ss_s, JS_PROP_C_W_E);
+    }
+    defineReflectStr(ctx, img_proto, "sizes", 14);
+    webidlDefineGetterSetter(ctx, img_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
+    defineReflectStr(ctx, img_proto, "useMap", 9);
+    defineReflectBool(ctx, img_proto, "isMap", 1);
+    webidlDefineGetterSetter(ctx, img_proto, "width", qjs_img_width_get, qjs_img_width_set);
+    webidlDefineGetterSetter(ctx, img_proto, "height", qjs_img_height_get, qjs_img_height_set);
+    webidlDefineGetterSetter(ctx, img_proto, "naturalWidth", qjs_img_natural_width_get, null);
+    webidlDefineGetterSetter(ctx, img_proto, "naturalHeight", qjs_img_natural_height_get, null);
+    webidlDefineGetterSetter(ctx, img_proto, "complete", qjs_img_complete_get, null);
+    webidlDefineGetterSetter(ctx, img_proto, "currentSrc", qjs_img_current_src_get, null);
+    webidlDefineGetterSetter(ctx, img_proto, "decoding", qjs_img_decoding_get, qjs_img_decoding_set);
+    webidlDefineGetterSetter(ctx, img_proto, "loading", qjs_img_loading_get, qjs_img_loading_set);
+    webidlDefineGetterSetter(ctx, img_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+    webidlDefineMethod(ctx, img_proto, "decode", qjs_img_decode, 0);
+    webidlDefineMethod(ctx, img_proto, "getBoundingClientRect", qjs_img_get_bounding_client_rect, 0);
+
+    const image_ctor = unsafe { JS_NewCFunction2(ctx, qjs_image_ctor, "Image", 0, JS_CFUNC_constructor, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, image_ctor, "prototype", JS_DupValue(ctx, img_proto), 0); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Image", JS_DupValue(ctx, image_ctor), JS_PROP_C_W_E); }
+    const win_img = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (isObjectOrFunction(win_img)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win_img, "Image", image_ctor, JS_PROP_C_W_E); }
+    } else {
+        JS_FreeValue(ctx, image_ctor);
+    }
+    JS_FreeValue(ctx, win_img);
+
+    // 5. HTMLCanvasElement
+    const canvas_proto = initBatch2Class(ctx, rt, global_obj, &g_html_canvas_element_class_id, "HTMLCanvasElement", "HTMLCanvasElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, canvas_proto);
+    webidlDefineGetterSetter(ctx, canvas_proto, "width", qjs_canvas_width_get, qjs_canvas_width_set);
+    webidlDefineGetterSetter(ctx, canvas_proto, "height", qjs_canvas_height_get, qjs_canvas_height_set);
+    webidlDefineMethod(ctx, canvas_proto, "getContext", qjs_canvas_get_context, 1);
+    webidlDefineMethod(ctx, canvas_proto, "toDataURL", qjs_canvas_to_data_url, 0);
+    webidlDefineMethod(ctx, canvas_proto, "toBlob", qjs_canvas_to_blob, 1);
+    webidlDefineMethod(ctx, canvas_proto, "transferControlToOffscreen", qjs_canvas_transfer_control, 0);
+
+    // 6. HTMLScriptElement
+    const script_proto = initBatch2Class(ctx, rt, global_obj, &g_html_script_element_class_id, "HTMLScriptElement", "HTMLScriptElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, script_proto);
+    webidlDefineGetterSetter(ctx, script_proto, "src", qjs_script_src_get, qjs_script_src_set);
+    defineReflectStr(ctx, script_proto, "type", 5);
+    defineReflectBool(ctx, script_proto, "noModule", 2);
+    webidlDefineGetterSetter(ctx, script_proto, "async", qjs_script_async_get, qjs_script_async_set);
+    defineReflectBool(ctx, script_proto, "defer", 3);
+    webidlDefineGetterSetter(ctx, script_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
+    webidlDefineGetterSetter(ctx, script_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
+    defineReflectStr(ctx, script_proto, "integrity", 11);
+    webidlDefineGetterSetter(ctx, script_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+    defineAttrTokenList(ctx, script_proto, "blocking", 2);
+    const script_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLScriptElement") };
+    defer JS_FreeValue(ctx, script_ctor);
+    if (isObjectOrFunction(script_ctor)) {
+        webidlDefineMethod(ctx, script_ctor, "supports", qjs_script_supports, 1);
+    }
+
+    // 7. HTMLStyleElement
+    const style_proto = initBatch2Class(ctx, rt, global_obj, &g_html_style_element_class_id, "HTMLStyleElement", "HTMLStyleElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, style_proto);
+    webidlDefineGetterSetter(ctx, style_proto, "disabled", qjs_style_disabled_get, qjs_style_disabled_set);
+    defineReflectStr(ctx, style_proto, "media", 10);
+    defineReflectStr(ctx, style_proto, "type", 5);
+    webidlDefineGetterSetter(ctx, style_proto, "sheet", qjs_style_sheet_get, null);
+    defineAttrTokenList(ctx, style_proto, "blocking", 2);
+
+    // 8. HTMLLinkElement
+    const link_proto = initBatch2Class(ctx, rt, global_obj, &g_html_link_element_class_id, "HTMLLinkElement", "HTMLLinkElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, link_proto);
+    installHyperlinkDecomposition(ctx, link_proto);
+    webidlDefineGetterSetter(ctx, link_proto, "disabled", qjs_reflect_bool_disabled_get, qjs_link_disabled_set);
+    webidlDefineGetterSetter(ctx, link_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
+    defineReflectStr(ctx, link_proto, "rel", 3);
+    defineAttrTokenList(ctx, link_proto, "relList", 0);
+    defineReflectStr(ctx, link_proto, "media", 10);
+    defineReflectStr(ctx, link_proto, "hreflang", 4);
+    defineReflectStr(ctx, link_proto, "type", 5);
+    defineReflectStr(ctx, link_proto, "as", 12);
+    webidlDefineGetterSetter(ctx, link_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+    defineAttrTokenList(ctx, link_proto, "sizes", 1);
+    webidlDefineGetterSetter(ctx, link_proto, "sheet", qjs_link_sheet_get, null);
+    defineAttrTokenList(ctx, link_proto, "blocking", 2);
+    webidlDefineGetterSetter(ctx, link_proto, "fetchPriority", qjs_link_fetch_priority_get, qjs_link_fetch_priority_set);
+}
+
+@c fn qjs_reflect_bool_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return htmlReflectGetBool(ctx, this_val, "disabled");
+}
+
+@c fn qjs_register_html_classes_batch2(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    registerHtmlClassesBatch2Impl(ctx, rt, g);
+    return jsUndefined();
+}
+
+pub fn registerHtmlClassesBatch2(ctx: *JSContext, global: JSValue) {
+    webidlDefineMethod(ctx, global, "__capsurf_register_html_classes_batch2", qjs_register_html_classes_batch2, 0);
+}

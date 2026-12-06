@@ -6493,3 +6493,6 @@
 - **Phase 1340B (`MediaList`/`CSSRule*`/`CSSStyleSheet`/`StyleSheetList` Native CP Sink)**:
   - `src/js/impl/cssom_rules_impl.cp` (新增/接入): 原生实现 `MediaList`、`CSSRuleList`、`CSSRule`（含 `Style`/`Import`/`Media`/`Supports`/`Keyframes`/`Keyframe`/`FontFace`/`Namespace`/`Property`/`Layer*` 等全部子类）、`StyleSheet`、`CSSStyleSheet`、`StyleSheetList`。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 3,030 行；`runtime.js` 降至 `2,381,658` B（-122,988 B）。
+- **Phase 1341A (22 `HTML*Element` Classes Native CP Sink — Batch 1 & Batch 2)**:
+  - `src/js/impl/html_classes_batch1_impl.cp` & `src/js/impl/html_classes_batch2_impl.cp` (新增/接入): 原生实现 Table/List/Meter/Progress/Quote/Mod/Time 与 Anchor/Area/Base/Image/Canvas/Script/Style/Link 共 22 个 HTML 元素类。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 1,451 行；`runtime.js` 降至 `2,320,570` B（-61,088 B）。
