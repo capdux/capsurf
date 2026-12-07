@@ -684,6 +684,7 @@ struct BoxBuilderCtx {
     allocator: std.mem.Allocator,
     doc: *const Document,
     styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool = [],
     tree: BoxTree,
 
     fn flushInlineRun(
@@ -1240,7 +1241,12 @@ struct BoxBuilderCtx {
         }
 
         const cv = bb_getComputedValues(_.styles, dom_node);
-        const resolved_style = resolveLayoutStyle(cv);
+        let resolved_style = resolveLayoutStyle(cv);
+        const dom_idx: usize = @as(usize, dom_node);
+        if (dom_idx < _.table_caption_flags.len && _.table_caption_flags[dom_idx] && resolved_style.display == .Block) {
+            resolved_style.display = .TableCaption;
+            resolved_style.taffy_style.display = .TableCaption;
+        }
 
         if (resolved_style.display == .None) {
             return;
@@ -1376,10 +1382,20 @@ pub fn buildBoxTree(
     doc: *const Document,
     styles: []const stylo.ComputedValues,
 ): BoxTree! {
+    return buildBoxTreeWithCaptionFlags(allocator, doc, styles, []);
+}
+
+pub fn buildBoxTreeWithCaptionFlags(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool,
+): BoxTree! {
     let ctx = BoxBuilderCtx{
         allocator: allocator,
         doc: doc,
         styles: styles,
+        table_caption_flags: table_caption_flags,
         tree: BoxTree.init(allocator)?,
     };
     errdefer ctx.tree.deinit();

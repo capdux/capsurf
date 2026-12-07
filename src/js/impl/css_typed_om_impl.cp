@@ -194,6 +194,12 @@ fn formatJsNumber(val: f64, buf: []u8): []const u8 {
     return res;
 }
 
+fn defineIndexProp(ctx: *JSContext, obj: JSValue, idx: u32, val: JSValue, flags: i32): i32 {
+    const atom = JS_ValueToAtom(ctx, jsInt(@as(i32, @intCast(idx))));
+    defer JS_FreeAtom(ctx, atom);
+    return unsafe { JS_DefinePropertyValue(ctx, obj, atom, val, flags) };
+}
+
 fn callToString(ctx: *JSContext, val: JSValue): ([]u8)? {
     if (val.tag == JS_TAG_STRING) {
         return jsValToOwnedStr(ctx, val);
@@ -1770,7 +1776,7 @@ fn makeNumericArrayInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     * = JS_SetOpaque(obj, d);
     let i: u32 = 0;
     while (i < items.len) : (i += 1) {
-        * = unsafe { JS_DefinePropertyValue(ctx, obj, i, JS_DupValue(ctx, items[i]), JS_PROP_ENUMERABLE) };
+        * = defineIndexProp(ctx, obj, i, JS_DupValue(ctx, items[i]), JS_PROP_ENUMERABLE);
     }
     preventExtensionsObj(ctx, obj);
     return obj;
@@ -4294,7 +4300,7 @@ fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     * = JS_SetOpaque(obj, d);
     let i: u32 = 0;
     while (i < items.len) : (i += 1) {
-        * = unsafe { JS_DefinePropertyValue(ctx, obj, i, JS_DupValue(ctx, items[i]), JS_PROP_C_W_E) };
+        * = defineIndexProp(ctx, obj, i, JS_DupValue(ctx, items[i]), JS_PROP_C_W_E);
     }
     return obj;
 }
@@ -5247,6 +5253,21 @@ fn unwrapTransformTarget(ctx: *JSContext, val: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn getTransformValuePtr(ctx: *JSContext, val: JSValue): (*CssTransformValueData)? {
+    if (val.tag != JS_TAG_OBJECT) return null;
+    if (ptr := JS_GetOpaque(val, g_css_transform_value_class_id)) {
+        return unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+    }
+    const raw = unsafe { JS_GetPropertyStr(ctx, val, "__capsurf_tv_raw") };
+    defer JS_FreeValue(ctx, raw);
+    if (!jsIsUndefined(raw) && !jsIsException(raw)) {
+        if (ptr := JS_GetOpaque(raw, g_css_transform_value_class_id)) {
+            return unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+        }
+    }
+    return null;
+}
+
 @c fn qjs_tv_proxy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
@@ -5294,7 +5315,7 @@ fn unwrapTransformTarget(ctx: *JSContext, val: JSValue): JSValue {
         if (idx < d.items.len) {
             JS_FreeValue(ctx, d.items[idx]);
             d.items[idx] = JS_DupValue(ctx, value);
-            * = unsafe { JS_DefinePropertyValue(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E) };
+            * = defineIndexProp(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E);
             return jsBool(true);
         } else if (idx == d.items.len) {
             const alloc = std.heap.c_allocator;
@@ -5304,7 +5325,7 @@ fn unwrapTransformTarget(ctx: *JSContext, val: JSValue): JSValue {
             new_arr[d.items.len] = JS_DupValue(ctx, value);
             if (d.items.len > 0) alloc.free(d.items);
             d.items = new_arr;
-            * = unsafe { JS_DefinePropertyValue(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E) };
+            * = defineIndexProp(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E);
             return jsBool(true);
         }
         return webidlThrowTypeError(ctx, "Index out of range");
@@ -5360,7 +5381,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
     * = JS_SetOpaque(obj, d);
     let idx: u32 = 0;
     while (idx < items.len) : (idx += 1) {
-        * = unsafe { JS_DefinePropertyValue(ctx, obj, idx, JS_DupValue(ctx, items[idx]), JS_PROP_C_W_E) };
+        * = defineIndexProp(ctx, obj, idx, JS_DupValue(ctx, items[idx]), JS_PROP_C_W_E);
     }
     const handler = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, handler);
@@ -5396,13 +5417,13 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(@intCast(d.items.len));
 }
 
 @c fn qjs_transform_value_get_is2d(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     for (it of d.items) {
         const v = unsafe { JS_GetPropertyStr(ctx, it, "is2D") };
         const b = jsToBool(ctx, v);
@@ -5414,7 +5435,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_to_matrix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     let cur = DomMatrixData { values: identity4x4(), is2D: true };
     for (it of d.items) {
         const to_m = unsafe { JS_GetPropertyStr(ctx, it, "toMatrix") };
@@ -5433,7 +5454,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     let out = std.ArrayListUnmanaged(u8).empty; defer out.deinit(alloc);
     let i: usize = 0;
@@ -5447,7 +5468,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const arr = JS_NewArray(ctx);
     let i: u32 = 0;
     while (i < d.items.len) : (i += 1) * = JS_SetPropertyUint32(ctx, arr, i, JS_DupValue(ctx, d.items[i]));
@@ -5463,7 +5484,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const arr = JS_NewArray(ctx);
     let i: u32 = 0;
     while (i < d.items.len) : (i += 1) {
@@ -5484,7 +5505,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 
 @c fn qjs_transform_value_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const arr = JS_NewArray(ctx);
     let i: u32 = 0;
     while (i < d.items.len) : (i += 1) * = JS_SetPropertyUint32(ctx, arr, i, jsInt(@intCast(i)));
@@ -5499,7 +5520,7 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
 }
 
 @c fn qjs_transform_value_for_each(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const d = unsafe { @as(*CssTransformValueData, @ptrCast(JS_GetOpaque(this_val, g_css_transform_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1 || !JS_IsFunction(ctx, unsafe { argv[0] })) return webidlThrowTypeError(ctx, "Callback is not a function");
     const cb = unsafe { argv[0] };
     const this_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();

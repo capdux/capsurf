@@ -66,6 +66,7 @@ import {
     defineMethod,
 } from "../qjs_engine.cp";
 import {
+    webidlEnsureClassId,
     webidlRegisterDescriptor,
     webidlDefineMethod,
     webidlDefineGetterSetter,
@@ -2574,9 +2575,7 @@ fn installCssStyleDeclarationProperty(ctx: *JSContext, target_obj: JSValue) {
 }
 
 pub fn registerCssStyleDeclClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
-    if (g_css_style_decl_class_id == 0) {
-        * = JS_NewClassID(rt, &g_css_style_decl_class_id);
-    }
+    webidlEnsureClassId(rt, &g_css_style_decl_class_id);
     let def = JSClassDef{
         class_name: "CSSStyleDeclaration",
         finalizer: qjs_css_style_decl_finalizer,
@@ -2587,9 +2586,7 @@ pub fn registerCssStyleDeclClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     * = JS_NewClass(rt, g_css_style_decl_class_id, &def);
     webidlRegisterDescriptor(g_css_style_decl_class_id, 0, "CSSStyleDeclaration");
 
-    if (g_rule_style_decl_class_id == 0) {
-        * = JS_NewClassID(rt, &g_rule_style_decl_class_id);
-    }
+    webidlEnsureClassId(rt, &g_rule_style_decl_class_id);
     let rdef = JSClassDef{
         class_name: "CSSStyleDeclaration",
         finalizer: qjs_rule_decl_finalizer,

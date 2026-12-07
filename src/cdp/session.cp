@@ -3171,7 +3171,8 @@ pub struct CdpPageSession {
         defer _.allocator.free(code_buf);
         let code_len: usize = 0;
         const fetch_res = _.fetchSubresourceWithFetchHook(item.url, nav_url, "Script", "*/*", code_buf) catch HttpLoaderResult{ status_code: 0 };
-        _.pumpTimers();
+        _.pumpFetchVerdicts();
+        _.pumpAsyncHttpFetches();
         if (_.checkWindowStopped()) return false;
         if (fetch_res.status_code >= 200 && fetch_res.status_code < 300 && fetch_res.html.len > 0) {
             const body_len = @min(fetch_res.html.len, code_buf.len);

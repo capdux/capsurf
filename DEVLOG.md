@@ -4565,3 +4565,8 @@
   - **4 线程并发 `class_id` 越界与 `realloc` 崩溃根治**：通过 `std.atomic.Value(u32)` 自旋锁统一分配全局 `class_id` 并修复 11 个文件 24 处被 `if (class_id == 0)` 误包裹的 `JS_NewClass`，彻底消除 `JS_NewClass1` 堆损坏。
   - **直连 CDP 大幅跃升至 95.9%**：新增 15 批 8/8 全绿（累计 **35 批** 8/8 全绿：`batch3`/`6`/`11`/`14`/`15`/`16`/`22`/`26`/`27`/`29`/`30`/`31`/`33`/`37`/`45`），`batch2`/`batch5`/`batch20`/`batch35`/`batch36` 均达 7/8。
 - **验证**：11 套原生单元测试全绿；`bin/main` 编译通过（387.27s），`bun test` **9 套件 100% 转绿**（`container-queries` 2/2、`flex-wrap-stretch-fit` 2/2、`intrinsic-sizing` 4/4、`navigator-user-agent-data` 3/3、`svg-anchor-xlink-href` 1/1、`terminal-selection-after-navigation` 1/1、`svg-ratio-sizing` 1/1、`same-document-origin` 2/2、`svg-shape-client-rect` 1/1）。
+
+## Phase 1406: 71 个纯 Demo E2E 套件 100% CP 直连化（`batch48..59`），42 批 8/8 全绿，总实测 427/463 PASS
+- **核心推进**：
+  - 承接 `src/` 修复使 `batch4`、`batch5`、`batch20`、`batch21`、`batch23`、`batch25` 晋级 8/8 100% 全绿（`batch1..47` 达 `360/368 = 97.8%`）。
+  - 双子智能体并行流水线将全库剩余 71 个纯 DOM/CSS/Layout/JS/CDP `test/e2e/demo/*.e2e.test.ts` 套件 1:1 迁移为 4 线程直连内核 CP 测试（`batch48..59`），全量通过 `cpc fix` + `cpc brief -n 8` 4 门禁并完成并发实测，结果实时写入 `test/stats.md`（`batch52` 8/8 100% 全绿，`batch51`/`batch55` 7/8，`batch48`/`49`/`53`/`58` 6/8，累计 `58/59` 批 **427/463 PASS**）。

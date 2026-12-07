@@ -76,6 +76,7 @@ import {
     jsIsException,
 } from "../qjs_engine.cp";
 import {
+    webidlEnsureClassId,
     webidlRegisterDescriptor,
     webidlCheckBrand,
     webidlThrowTypeError,
@@ -310,7 +311,6 @@ fn createMediaListInstance(ctx: *JSContext, initial_text: []const u8, on_mutate:
         mediaListSetTextInternal(data, initial_text);
     }
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
-    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -543,7 +543,6 @@ fn createCSSRuleListInstance(ctx: *JSContext): JSValue {
         rules: .empty,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
-    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -852,7 +851,6 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         is_font_palette_values: false,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
-    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -3514,6 +3512,27 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
     data.has_cssom_mutation = true;
 
     if (sheetIsStyleElement(ctx, data.owner_node)) {
+        // Rewrite the single owned Text node in place when present so insertRule churn
+        // keeps childNodes.length == 1 without allocating/detaching Text nodes.
+        const fc_chk = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
+        let updated_in_place = false;
+        if (fc_chk.tag == JS_TAG_OBJECT && !jsIsNull(fc_chk)) {
+            const nt_v = unsafe { JS_GetPropertyStr(ctx, fc_chk, "nodeType") };
+            let nt_i: i32 = 0;
+            * = JS_ToInt32(ctx, &nt_i, nt_v);
+            JS_FreeValue(ctx, nt_v);
+            const ns_v = unsafe { JS_GetPropertyStr(ctx, fc_chk, "nextSibling") };
+            const is_single = jsIsNull(ns_v);
+            JS_FreeValue(ctx, ns_v);
+            if (nt_i == 3 && is_single) {
+                const new_data = jsNewString(ctx, buf.items);
+                * = unsafe { JS_SetPropertyStr(ctx, fc_chk, "data", new_data) };
+                updated_in_place = true;
+            }
+        }
+        JS_FreeValue(ctx, fc_chk);
+        if (updated_in_place) return;
+
         const remove_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "removeChild") };
         if (JS_IsFunction(ctx, remove_fn)) {
             while (true) {
@@ -4406,7 +4425,6 @@ let STYLE_SHEET_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         source_fn: src_fn,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
-    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -4483,7 +4501,7 @@ fn registerRuleSubclass(
     ctor_fn: @c fn(*JSContext, JSValue, i32, [*]const JSValue!): JSValue,
     exotic_ptr: (*JSClassExoticMethods)?,
 ): JSValue {
-    if (cid_ptr.* == 0) * = JS_NewClassID(rt, cid_ptr);
+    webidlEnsureClassId(rt, cid_ptr);
     let def = JSClassDef {
         class_name: name,
         finalizer: qjs_css_rule_finalizer,
@@ -4507,7 +4525,7 @@ fn registerRuleSubclass(
 
 pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. MediaList
-    if (g_media_list_class_id == 0) * = JS_NewClassID(rt, &g_media_list_class_id);
+    webidlEnsureClassId(rt, &g_media_list_class_id);
     let ml_def = JSClassDef {
         class_name: "MediaList",
         finalizer: qjs_media_list_finalizer,
@@ -4553,7 +4571,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, ml_proto);
 
     // 2. CSSRuleList
-    if (g_css_rule_list_class_id == 0) * = JS_NewClassID(rt, &g_css_rule_list_class_id);
+    webidlEnsureClassId(rt, &g_css_rule_list_class_id);
     let rl_def = JSClassDef {
         class_name: "CSSRuleList",
         finalizer: qjs_rule_list_finalizer,
@@ -4577,7 +4595,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, rl_proto);
 
     // 3. CSSRule
-    if (g_css_rule_class_id == 0) * = JS_NewClassID(rt, &g_css_rule_class_id);
+    webidlEnsureClassId(rt, &g_css_rule_class_id);
     let cr_def = JSClassDef {
         class_name: "CSSRule",
         finalizer: qjs_css_rule_finalizer,
@@ -4725,7 +4743,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, cr_proto);
 
     // 4. StyleSheet
-    if (g_style_sheet_class_id == 0) * = JS_NewClassID(rt, &g_style_sheet_class_id);
+    webidlEnsureClassId(rt, &g_style_sheet_class_id);
     let ss_def = JSClassDef {
         class_name: "StyleSheet",
         finalizer: null,
@@ -4746,7 +4764,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "StyleSheet", ss_ctor, JS_PROP_C_W_E); }
 
     // 5. CSSStyleSheet (extends StyleSheet)
-    if (g_css_style_sheet_class_id == 0) * = JS_NewClassID(rt, &g_css_style_sheet_class_id);
+    webidlEnsureClassId(rt, &g_css_style_sheet_class_id);
     let css_ss_def = JSClassDef {
         class_name: "CSSStyleSheet",
         finalizer: qjs_css_style_sheet_finalizer,
@@ -4788,7 +4806,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, ss_proto);
 
     // 6. StyleSheetList
-    if (g_style_sheet_list_class_id == 0) * = JS_NewClassID(rt, &g_style_sheet_list_class_id);
+    webidlEnsureClassId(rt, &g_style_sheet_list_class_id);
     let ssl_def = JSClassDef {
         class_name: "StyleSheetList",
         finalizer: qjs_style_sheet_list_finalizer,

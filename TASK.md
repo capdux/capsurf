@@ -547,3 +547,75 @@ EOF
 文字光栅化：通过 @c 引入单头文件库 stb_truetype.h（仅 1 个 .h 文件，Public Domain 协议），加载一个内置无衬线字体（如 Inter.ttf 或系统字体），将文本节点的字符串渲染到对应坐标上。
 
 编码输出 PNG：利用内置的 cap:pack（zlib 压缩）配合 50 行标准 PNG Chunk 封装代码（或 stb_image_write.h），直接将 pixels 输出为 PNG 字节流并经 Base64 编码后通过 CDP Page.captureScreenshot 返回！
+
+# Moli 无头浏览器
+
+- Moli 是一款面向 AI 智能体、可用于生产环境的无头浏览器。它采用按需布局与渲染的设计，兼顾完整的浏览器运行时与轻量的资源占用。（与我们目标高度一致。）
+- Moli 支持 --dump semantic_tree_text 或 --dump markdown 命令，直接输出紧凑的、模型友好的语义树。
+  （这部分我们没有,需要吸收进来.）
+- Moli 可以帮助AI 智能体抓取和提取网页、搜索网络，以及自动化各类浏览器任务。
+  （而这些恰恰时我们CapSurf项目的目标!）
+- Moli 还支持通过 CLI、CDP、WebDriver Classic 或 WebDriver BiDi 来使用它。
+  （我们的capSuf实现了一部分, 还未完全实现）
+
+## Moli 是一个独立的浏览器内核，而不是对 Chromium 的封装。它基于 Rust 构建，有自己的一套所有权和生命周期规则，核心依赖包括：
+
+- libcurl——网络传输与多请求运行时
+- html5ever——HTML 解析（我们使用的也是这个库）
+- rusty_v8 / V8——JavaScript 执行（我们使用的是Quickjs）
+- Servo/Stylo——选择器、层叠与样式计算（我们使用的也是这个库的cp版本）
+- Taffy + Parley——盒模型与文本布局（我们自己实现的， 可以对比吸收Moli实现，查漏补缺，完善我们CapSuf的实现）
+- AnyRender/Vello CPU、usvg 以及 Rust 图像生态——软件渲染（这个我们是如何实现的？ 需要吸收到cp吗？）
+
+## Web 标准
+
+在目前用于验证 Moli 智能体浏览器功能范围的 WPT 测试集合中，一次完整运行有 161.2 万项测试通过。
+
+## 说明文件
+
+moli的详细说明参见其项目根目录的`README.md`文件。
+
+## 任务
+
+1. 将 https://github.com/lexmount/moli.git clone 到 当前项目的 _ref/ 目录。
+2. 这个无头浏览器比 Kitesurf成熟/稳定, rust 开发的，与cp天然亲和，相关功能、模块可丝滑吸收到cp中。
+3. 认真、仔细分析 moli无头浏览器代码，评估哪些资产可以吸收到我们的CapSuf中来。哪些可以沉淀到cp的lib或安装包中，供引用。
+4. 需分析 moli 依赖的库，cp 的lib 和 安装包中是否存在，如不存在，是否需要吸收，如存在，是否需要合并增强。
+5. cp内置大量库：源代码目录`/data/dev/cp/lib`，文档`/data/dev/cp/cp_agent_lib_ref.md`，cp开发需优先使用这些内置库。除了内置库，cp有大量可安装包：源代码目录`/data/dev/cp/packages`，文档`/data/dev/cp/cp_agent_pkg_ref.md`。使用cp开发通用能力前，先跑 cap search <关键词> → cap info <pkg> --api → cap add<pkg>，彻底杜绝重复造轮子。
+6. 有关cp的修改，你不能直接修改，需提单给cp agy来完成。
+7. 目前我们的CapSuf还很薄弱，远远没有达到生产可用级别，还有很多兼容性测试没有通过，急切需要从moli中吸收成熟的功能和实现方式，转换为我们的cp语言和体系，内存消耗更低， 性能更强。
+
+cap:css 的 ElementView + ComputedValues 提纯合入；
+
+3. CP 生态新增 parley 富文本行排版库（补齐 IFC 行内盒、断行与字体回退，与 cap:css + taffy 组成完整三件套）。
+
+1. 为什么「Stylo 三大核心骨架(Servo Stylo 的「DOM 级联 + 属性继承 + ComputedValues 计算值」引擎) + 现有资产融合」是黄金方案
+   从 Stylo 吸收的不是几十万行 Gecko 绑定，而是它最精髓的 3 个核心引擎骨架（按规范洁净室用纯 CP 实现，保持 CP 许可证纯净）：
+1. Cascade + RuleTree 共享前缀树引擎：
+   • 完整对齐 CSS Cascade Level 5 优先级（Origin × !important × @layer × @scope × Specificity × Source Order）；
+   • 原生支持 initial / inherit / unset / revert / revert-layer；
+   • 相同匹配规则链的 DOM 节点共享 RuleNode，百万级节点场景内存与计算量大幅下降。
+1. 属性继承 + 不可变分组架构（Inherited / Reset Structs）：
+   • 按 Stylo 标准把 ComputedValues 拆为 Inherited 组（Font、InheritedText、InheritedBox、InheritedTable、InheritedSvg）与 Reset
+   组（Box、Position、Margin、Padding、Border、Background、Effects、Table）；
+   • 子节点未覆盖继承属性时直接复用父组指针/句柄，零重复拷贝。
+1. ComputedValues 统一计算上下文（StyleContext）：
+   • 统一封装 root_font_size、parent_font_size、viewport、container、writing_mode，一次性完成相对单位（em/rem/vw/vh/cqw）、逻辑属性映射（inline-start
+   → 物理边）与 currentColor 解析。
+
+在此骨架之上，把我们打磨的 src/css/matcher.cp（1,607 行，抽象 ElementView + Bloom Filter 快速剪枝）与 src/css/cascade.cp（6,943 行，沉淀的上百个 WPT
+边角细节）整体融入 /data/dev/cp/lib/css/，再对照 _ref/moli/moli-layout/src/style.rs 逐项查漏补缺。
+
+目前全部 CP 底层基建（taffy 11.5k 行 + parley 10.0k 行 + cap:css/stylo 4.1k 行 +
+cap:gfx/cap:doc/cap:image）均已正式入库、发版并全绿验证。接下来您希望推进哪一项：
+
+    1. 将 CapSurf 现有 src/css/matcher.cp + src/css/cascade.cp 剩余长尾 WPT 资产继续融入 cap:css/stylo 并切通主链路；
+    2. 还是基于 taffy + parley 立即将 moli-layout 的剩余浏览器层模块（inline/stacking/replaced/form）移植进 CapSurf 逐步替代旧 src/layout/layout.cp？
+
+下一步（Stage 4 切换方案）
+
+已排查全仓调用点：仅 6 个文件导入了旧
+src/layout/layout.cp（main.cp、painter.cp、pdf.cp、dom_binding.cp、session.cp、wpt_native_runner.cp），且全部只依赖 { LayoutTree, Rect } 两个符号。
+
+下一步我将直接把 src/layout/layout.cp 的内部布局管线切换接入新 Moli 引擎（保留旧 LayoutTree / Rect 全部兼容接口与有价值方法），并执行 bin_dev 编译 + -
+-smoke + WPT 回归验证。是否立即执行 Stage 4 切换？

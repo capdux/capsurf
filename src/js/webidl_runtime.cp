@@ -4,7 +4,9 @@
 
 import {
     JSContext,
+    JSRuntime,
     JSValue,
+    JS_NewClassID,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
@@ -52,9 +54,23 @@ pub struct ClassDescriptor {
 }
 
 const MAX_WEBIDL_CLASSES: usize = 1024;
+let g_webidl_class_id_lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
 let g_webidl_desc_lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
 let g_class_descs: [MAX_WEBIDL_CLASSES]ClassDescriptor = [ClassDescriptor { class_id: 0, parent_id: 0, name: "" }; MAX_WEBIDL_CLASSES];
 let g_class_desc_count: usize = 0;
+
+pub fn webidlEnsureClassId(rt: *JSRuntime, cid_ptr: *u32) {
+    if (@atomicLoad(u32, cid_ptr, .acquire) != 0) return;
+    while (g_webidl_class_id_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+        std.atomic.spinLoopHint();
+    }
+    defer g_webidl_class_id_lock.store(0, .release);
+    if (cid_ptr.* == 0) {
+        let tmp: u32 = 0;
+        * = JS_NewClassID(rt, &tmp);
+        @atomicStore(u32, cid_ptr, tmp, .release);
+    }
+}
 
 pub fn webidlRegisterDescriptor(class_id: u32, parent_id: u32, name: []const u8) {
     while (g_webidl_desc_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {

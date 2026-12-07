@@ -851,17 +851,17 @@
 
 ## 十、纯 CP 4 线程直连内核 CDP E2E 实测总表（2026-12-07 持续更新）
 
-> 说明：全库共 **392** 个 `.e2e.test.ts` 黑盒套件；现已建成 **47 批共 376 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..47}.cp`）。
+> 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **59 批共 471 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..59}.cp`）。
 
-### 10.1 已实跑直连 CDP 批次汇总（`46 / 47` 批已实跑，Phase 1402–1404）
-- **`batch1`–`batch23` + `batch25`–`batch47`（46 批 × 8 = 368 套件，不含按子用例计数的 `batch24`）**：**353 / 368 PASS（95.9%）**，其中 **35 批 8/8 100% 全绿（已全过不再重测）**：
+### 10.1 已实跑直连 CDP 批次汇总（`58 / 59` 批已实跑，Phase 1402–1406）
+- **`batch1`–`batch23` + `batch25`–`batch59`（57 批 × 8 + `batch59` × 7 = 463 套件，不含按子用例计数的 `batch24`）**：**427 / 463 PASS（92.2%）**，其中 **42 批 8/8 100% 全绿（已全过不再重测）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
-  - `batch2`: **7/8 PASS** (`range-contextual-fragment`/`options-collection-interface`/`inline-span-white-space`/`web-animations-paused` 已修过，仅余 `domparser-adoption-handle-privacy`) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4`: **6/8 PASS** | `batch5`: **7/8 PASS** (`iframe-srcdoc-opaque-identity` 已修过，仅余 `inline-metrics-abspos-sr-only`) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
+  - `batch2`: **7/8 PASS** (`range-contextual-fragment`/`options-collection-interface`/`inline-span-white-space`/`web-animations-paused` 已修过，仅余 `domparser-adoption-handle-privacy`) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4` (**已全过不再重测**): **8/8 PASS** (`text-content-memory` 与 `inline-metrics-regressions` 已修过) | `batch5` (**已全过不再重测**): **8/8 PASS** (`iframe-srcdoc-opaque-identity` 与 `inline-metrics-abspos-sr-only` 已修过) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
   - `batch11` (**已全过不再重测**): **8/8 PASS** (`2.97s`, `flex-wrap-stretch-fit` 已修过) | `batch12` (**已全过不再重测**): **8/8 PASS** (`5.39s`) | `batch13` (**已全过不再重测**): **8/8 PASS** (`2.07s`) | `batch14` (**已全过不再重测**): **8/8 PASS** (`2.95s`)
   - `batch15` (**已全过不再重测**): **8/8 PASS** (`3.18s`, `window-global-scope` 已修过) | `batch16` (**已全过不再重测**): **8/8 PASS** (`4.46s`) | `batch17` (**已全过不再重测**): **8/8 PASS** (`3.09s`) | `batch18` (**已全过不再重测**): **8/8 PASS** (`1.93s`)
-  - `batch19` (**已全过不再重测**): **8/8 PASS** (`2.70s`) | `batch20`: **7/8 PASS** (`2.06s`, `same-document-origin` 已修过，仅余 `table-caption-sizing`) | `batch21`: **7/8 PASS** (`1.58s`) | `batch22` (**已全过不再重测**): **8/8 PASS** (`1.94s`, `navigator-user-agent-data` 已修过)
-  - `batch23`: **7/8 PASS** (`12.39s`) | `batch25`: **7/8 PASS** (`6.38s`, `link-media-scope` 新过，仅余 `cssom-rule-interfaces`)
+  - `batch19` (**已全过不再重测**): **8/8 PASS** (`2.70s`) | `batch20` (**已全过不再重测**): **8/8 PASS** (`2.24s`, `same-document-origin` 与 `table-caption-sizing` 已修过) | `batch21` (**已全过不再重测**): **8/8 PASS** (`1.50s`, `current-script-microtask` 已修过) | `batch22` (**已全过不再重测**): **8/8 PASS** (`1.94s`, `navigator-user-agent-data` 已修过)
+  - `batch23` (**已全过不再重测**): **8/8 PASS** (`12.34s`, PASS: `img-src-change`, `img-data-url-load`, `img-dimensions`, `awaited-eval-message-channel`, `label-activation-trust`, `navigate-window-frames`, `label-svg-content-activation`, `awaited-eval-no-deadline`) | `batch25` (**已全过不再重测**): **8/8 PASS** (`6.54s`, `link-media-scope` 与 `cssom-rule-interfaces` 已修过)
   - `batch26` (**已全过不再重测**): **8/8 PASS** (`470.26s`, PASS: `history-shim-probe`, `onhashchange-probe`, `link-onload-media`, `timer-wheel`, `timer-wheel-foreign-clear`, `fixed-position-scroll`, `fixed-position-viewport`, `target-dom-reclaim`)
   - `batch27` (**已全过不再重测**): **8/8 PASS** (`35.37s`, `collection-named-shadowing` 与 `computed-style-used-values` 已修过)
   - `batch28` (**已全过不再重测**): **8/8 PASS** (`2.26s`, `stylo-layout-misc-values` 已修过)
@@ -884,6 +884,18 @@
   - `batch45` (**已全过不再重测**): **8/8 PASS** (`1.60s`, PASS: `classic-seed-walk`, `inserted-script`, `lazy-coalesce`, `inserted-script-module`, `module-registry`, `modulepreload-integrity`, `classic-computed-import`, `opaque-image-render`)
   - `batch46` (**已全过不再重测**): **8/8 PASS** (`1.16s`, PASS: `boa-import-meta-url`, `bridge-fn-liveness`, `iframe-referrer`, `opaque-sheet-text`, `module-query-variant`, `boa-ctx-reentry`, `bridge-heal-at-entry`, `script-gate`)
   - `batch47` (**已全过不再重测**): **8/8 PASS** (`1.15s`, PASS: `evaluate-native-throw`, `static-node-list-item`, `no-set-immediate`, `collection-named-shadowing`, `alert-non-throwing`, `document-created-legacy-members`, `computed-custom-property`, `computed-style-cache`)
+  - `batch48`: **6/8 PASS** (`1.04s`, PASS: `html-instanceof-demo`, `dom-eval-demo`, `css-computed-style-demo`, `dom-primitives-demo`, `css-inline-style-demo`, `matchmedia-demo`; FAIL: `style-media-attr-demo`, `style-property-demo`)
+  - `batch49`: **6/8 PASS** (`1.40s`, PASS: `cssom-stub-demo`, `cssom-atrule-mirror`, `forms-instanceof-demo`, `fixed-in-fixed-demo`, `cssom-roundtrip-probe`, `forms-misc-demo`; FAIL: `event-handler-hydration`, `grid-min-content-floor-demo`)
+  - `batch50`: **2/8 PASS** (`2.11s`, PASS: `vertical-scroll-demo`, `transition-settles-demo`; FAIL: `range-live-mutation-demo`, `selection-api`, `shadow-dir-directionality`, `window-computed-style-probe`, `scrollintoview-demo`, `shadow-scroll-ownership`)
+  - `batch51`: **7/8 PASS** (`3.37s`, PASS: `auto-navigate-demo`, `bmp-emoji-fonts`, `canvas-2d-paint-demo`, `canvas-aspect-ratio-hack`, `canvas-detached-append`, `ce-upgrade-pipeline`, `clock-floor-stamp-demo`; FAIL: `canvas-2d-draw-demo`)
+  - `batch52` (**已全过不再重测**): **8/8 PASS** (`1.92s`, PASS: `css-getstylesheettext-demo`, `css-matched-styles-demo`, `css-ua-styles-demo`, `css-inherited-styles-demo`, `defer-shim-abort-timeout`, `conic-gradient`, `css-external-sheets-demo`, `css-stylesheet-added-demo`)
+  - `batch53`: **6/8 PASS** (`4.58s`, PASS: `document-fonts-ready`, `dynamic-behavior-demo`, `dynamic-import-bake-demo`, `element-scroll-demo`, `forms-activation-demo`, `forms-dir-auto-value`; FAIL: `dom-mutation-events-demo`, `dom-innerhtml-rebuild-demo`)
+  - `batch54`: **5/8 PASS** (`7.18s`, PASS: `forms-formdata-demo`, `forms-input-demo`, `forms-radio-demo`, `forms-select-cdp-demo`, `forms-select-demo`; FAIL: `forms-form-demo`, `forms-range-demo`, `forms-realworld-demo`)
+  - `batch55`: **7/8 PASS** (`1.90s`, PASS: `forms-select-dropdown-demo`, `forms-selection-paint-demo`, `forms-step-numeric-demo`, `forms-textarea-bidi`, `forms-textarea-default-paint`, `forms-validation-demo`, `forms-value-repaint-demo`; FAIL: `forms-selection-demo`)
+  - `batch56`: **5/8 PASS** (`6.83s`, PASS: `hello`, `inline-bidi-direction`, `inline-bidi-isolation`, `location-mutate-probe`, `module-init-shim-demo`; FAIL: `images-demo`, `mc-conformance`, `mouse-events-demo`)
+  - `batch57`: **4/8 PASS** (`10.93s`, PASS: `mutation-settle-probe`, `oopif-prespawn`, `oopif-quads-paint`, `oopif-rerender`; FAIL: `mouse-move-debounce-probe`, `oopif-elements-panel`, `perf-timing-demo`, `picture-srcset-demo`)
+  - `batch58`: **6/8 PASS** (`3.11s`, PASS: `puppeteer-eval`, `pushstate-refetch-demo`, `runtime-compile-script-demo`, `screencast-placeholder-demo`, `screencast-viewport-demo`, `screencast-wheel-coalescing`; FAIL: `print-media-emulation-probe`, `screencast-pipeline-order`)
+  - `batch59`: **5/7 PASS** (`4.12s`, PASS: `screenshot-demo`, `selection-paint-bridge`, `skip-speculative-raster`, `top-level-await-fetch-probe`, `unforgeable-location-demo`; FAIL: `text-input-caret-font`, `webrtc-stub-demo`)
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
 ### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）

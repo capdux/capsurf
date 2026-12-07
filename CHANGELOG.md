@@ -6934,3 +6934,10 @@
   - `src/js/impl/{animations,animations_css,canvas2d,collections_node,css_typed_om,element_core,element_ext,encoding,history_location,index_doc_ext,navigator,node_core,range,selection,url,window_core_env,window_css_typed_om}_impl.cp`、`src/js/dom_binding.cp`、`src/cdp/{session,session_hooks}.cp`
   - `src/layout/{layout,taffy_driver,style_bridge,inline_text,projection,moli_adapter}.cp`
   - `test/e2e/cp/test_direct_cdp_e2e_batch{2,3,6,14,15,16,27,34,35,36,45}.cp`、`test/stats.md`（直连 CDP 达 `353/368 = 95.9%`，含 35 批 8/8 全绿；`bun test` 新转绿 9 套件）
+
+### Phase 1406 (2026-12-08)
+- **修改**：
+  - `src/cdp/session.cp`、`src/js/impl/{animations_css,animations,css_typed_om,cssom_rules,cssom_style_decl,node_core}_impl.cp`、`src/js/webidl_runtime.cp`、`src/layout/{box_builder,inline_text,moli_adapter,taffy_driver}.cp`
+  - `TASK.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `58/59` 批直连 CDP 实测 `427 / 463 PASS (92.2%)`，42 批 8/8 全绿）
+- **新增**：
+  - `test/e2e/cp/test_direct_cdp_e2e_batch48..59.cp` 及配套 `batch58/batch58_helpers.cp` 等（12 批共 95 个 1:1 复刻的 4 线程直连内核 CDP `demo` 套件，覆盖全库全部纯 DOM/CSS/Layout/JS/CDP `demo/*.e2e.test.ts`）

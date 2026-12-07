@@ -1767,20 +1767,18 @@ fn dispatchAnimationPlaybackEvent(
     if (jsIsUndefined(ev)) return;
     defer JS_FreeValue(ctx, ev);
 
-    // Invoke onfinish/oncancel/onremove handler if set
-    if (JS_IsFunction(ctx, handler)) {
-        let h_args: [1]JSValue = [ev];
-        const h_res = unsafe { JS_Call(ctx, handler, anim_obj, 1, @ptrCast(&h_args[0])) };
-        if (jsIsException(h_res)) clearPendingException(ctx) else JS_FreeValue(ctx, h_res);
-    }
-
-    // Dispatch via EventTarget.dispatchEvent
+    // Dispatch via EventTarget.dispatchEvent (which also invokes onfinish/oncancel/onremove);
+    // only invoke handler directly as a fallback if dispatchEvent is unavailable.
     const disp = unsafe { JS_GetPropertyStr(ctx, anim_obj, "dispatchEvent") };
     defer JS_FreeValue(ctx, disp);
     if (JS_IsFunction(ctx, disp)) {
         let d_args: [1]JSValue = [ev];
         const d_res = unsafe { JS_Call(ctx, disp, anim_obj, 1, @ptrCast(&d_args[0])) };
         if (jsIsException(d_res)) clearPendingException(ctx) else JS_FreeValue(ctx, d_res);
+    } else if (JS_IsFunction(ctx, handler)) {
+        let h_args: [1]JSValue = [ev];
+        const h_res = unsafe { JS_Call(ctx, handler, anim_obj, 1, @ptrCast(&h_args[0])) };
+        if (jsIsException(h_res)) clearPendingException(ctx) else JS_FreeValue(ctx, h_res);
     }
 }
 

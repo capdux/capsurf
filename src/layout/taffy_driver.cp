@@ -22,6 +22,7 @@ import {
     BoxKind,
     NULL_BOX_ID,
     buildBoxTree,
+    buildBoxTreeWithCaptionFlags,
 } from "./box_builder.cp";
 import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
@@ -239,6 +240,7 @@ pub struct MoliGridItemPlacement {
     is_monospace: bool = false,
     x_height_ratio: f32 = 0.50,
     is_flow_root: bool = false,
+    is_table_caption: bool = false,
     tab_size: f32 = 8.0,
     tab_size_is_length: bool = false,
     width_calc: MoliCalcDim = MoliCalcDim{},
@@ -2192,6 +2194,16 @@ fn td_applyIfcChildVerticalAlign(
             const c_tid = child_taffy_ids[ci];
             if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                 let c_style = c_style_val;
+                if (va_kind == .Top) {
+                    c_style.align_self = .FlexStart;
+                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    continue;
+                }
+                if (va_kind == .Bottom) {
+                    c_style.align_self = .FlexEnd;
+                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    continue;
+                }
                 let shift: f32 = 0.0;
                 const c_font_sz: f32 = if (c_node.style.font_size > 0.0) c_node.style.font_size else 16.0;
                 if (va_kind == .Length) {
@@ -2482,6 +2494,15 @@ fn td_buildTaffySubtree(
             if (gp_val.max_height_calc.has_calc) {
                 style.max_size.height = taffy.Dimension.length(gp_val.max_height_calc.resolve(ph));
             }
+        }
+    }
+
+    // CSS 2.1 §10.5: A percentage height on an in-flow box whose containing block has an
+    // indefinite height (`parent_avail_h == null`, e.g. `height: auto` with `min-height`)
+    // computes to `auto`.
+    if (parent_avail_h == null && style.position != .Absolute && style.position != .Fixed) {
+        if (style.size.height.kind == .Percent) {
+            style.size.height = taffy.Dimension.auto();
         }
     }
 
@@ -3619,7 +3640,7 @@ fn td_projectSubtree(
     const has_xform: bool = node.style.transform_2d != null;
     const xform_m: [6]f32 = td_extractTransformMatrix(&node.style);
 
-    if (node.style.display == .Inline && node.kind != .Replaced && !node.is_anonymous && box_h > 0.0) {
+    if (node.style.display == .Inline && node.kind != .Replaced && !node.is_anonymous && !node.style.out_of_flow && box_h > 0.0) {
         const fs: f32 = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
         const content_h: f32 = @round(fs * (17.0 / 16.0)) + @round(fs * (5.0 / 16.0));
         const min_inline_h = content_h + t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom;
@@ -4015,7 +4036,16 @@ pub fn computeMoliLayoutWithGridTracks(
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
 
     // Step 1: Build normalized BoxTree.
-    let box_tree = buildBoxTree(allocator, doc, styles)?;
+    let caption_flags = std.ArrayListUnmanaged(bool).empty;
+    defer caption_flags.deinit(allocator);
+    if (grid_placements.len > 0) {
+        caption_flags.resize(allocator, grid_placements.len)?;
+        let cfi: usize = 0;
+        while (cfi < grid_placements.len) : (cfi += 1) {
+            caption_flags.items[cfi] = grid_placements[cfi].is_table_caption;
+        }
+    }
+    let box_tree = buildBoxTreeWithCaptionFlags(allocator, doc, styles, caption_flags.items)?;
     defer box_tree.deinit();
     * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 

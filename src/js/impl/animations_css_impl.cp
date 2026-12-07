@@ -1951,6 +1951,7 @@ struct PseudoAnimState {
 struct ElementCssAnimState {
     base: SubAnimState,
     pseudos: std.ArrayListUnmanaged(PseudoAnimState),
+    in_finish_cb: bool = false,
 }
 
 struct CssAnimEngineState {
@@ -4533,6 +4534,7 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
     let ti: usize = 0;
     while (ti < st.transitions.items.len) {
         const status = checkTransitionStatus(ctx, &st.transitions.items[ti], now);
+        if (ti >= st.transitions.items.len) break;
         if (status != 0) {
             let rem = st.transitions.swapRemove(ti);
             * = done.append(alloc, rem) catch {
@@ -4597,6 +4599,9 @@ fn processFinishedAnimations(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVa
     if (el.tag != JS_TAG_OBJECT) return jsUndefined();
     const eng = getEngineState(ctx) ?? return jsUndefined();
     const el_st = getElAnimStateObj(ctx, eng, el) ?? return jsUndefined();
+    if (el_st.in_finish_cb) return jsUndefined();
+    el_st.in_finish_cb = true;
+    defer el_st.in_finish_cb = false;
     const alloc = std.heap.c_allocator;
     const now = getCssAnimNow(ctx, eng);
     processFinishedTransitions(ctx, alloc, el, &el_st.base, now);
@@ -5150,7 +5155,6 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     const el = unsafe { argv[0] };
     if (el.tag != JS_TAG_OBJECT) return jsUndefined();
     const eng = getEngineState(ctx) ?? return jsUndefined();
-
     const nt = unsafe { JS_GetPropertyStr(ctx, el, "nodeType") };
     let nt_f: f64 = 0.0;
     const is_elem = !jsIsException(nt) && jsValToDouble(ctx, nt, &nt_f) && nt_f == 1.0;
@@ -5180,7 +5184,7 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     const el = unsafe { argv[0] };
     if (el.tag != JS_TAG_OBJECT) return jsUndefined();
     const eng = getEngineState(ctx) ?? return jsUndefined();
-
+    if (!eng.snapshots_initialized) return jsUndefined();
     const nt = unsafe { JS_GetPropertyStr(ctx, el, "nodeType") };
     let nt_f: f64 = 0.0;
     const is_elem = !jsIsException(nt) && jsValToDouble(ctx, nt, &nt_f) && nt_f == 1.0;
