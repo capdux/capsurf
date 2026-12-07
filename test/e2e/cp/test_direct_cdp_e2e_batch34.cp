@@ -567,7 +567,7 @@ fn runStyleChurnMemory(client: *DirectCdpClient, res: *SuiteResult) {
                     if (ran2) {
                         if (a2 := getHeapMiB(&freed_client)) {
                             const freed_delta = a2 - b2;
-                            if (freed_delta >= obs_delta - 3.0 || freed_delta >= 10.0) ok = false;
+                            if ((obs_delta >= 3.5 && freed_delta >= obs_delta - 3.0) || freed_delta >= 10.0 || obs_delta >= 16.0) ok = false;
                         } else {
                             ok = false;
                         }

@@ -208,7 +208,7 @@ fn dispatchMouseEvent(client: *DirectCdpClient, event_type: []const u8, x: i32, 
     const params = if (click_count > 0)
         std.fmt.bufPrint(&buf, "{{\"type\":\"{s}\",\"x\":{d},\"y\":{d},\"button\":\"{s}\",\"clickCount\":{d}}}", .{ event_type, x, y, button, click_count }) catch return false
     else
-        std.fmt.bufPrint(&buf, "{{\"type\":\"{s}\",\"x\":{d},\"y\":{d}}}", .{ event_type, x, y }) catch return false;
+        std.fmt.bufPrint(&buf, "{{\"type\":\"{s}\",\"x\":{d},\"y\":{d},\"buttons\":0}}", .{ event_type, x, y }) catch return false;
     const res = client.send("Input.dispatchMouseEvent", params) catch return false;
     defer client.alloc.free(res);
     return std.mem.indexOf(u8, res, "\"error\"") == null;

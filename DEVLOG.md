@@ -4627,3 +4627,10 @@
   - `tokenizer.cp` & `page.cp` & `window_lifecycle_doc_impl.cp`：`\r\n` 规范化、`iframe` 嵌套帧树去重、`__capsurf_triggerImageLoad`，`batch70` 晋级 **8/8**。
   - `window_tail_globals_impl.cp` & `session_hooks.cp` & `xhr_sse_impl.cp` & `http_loader.cp`：空 Wasm 模块、WebSocket 防重/二进制回显、XHR 事件去重与 404，`batch73` 晋级 **9/9**。
 - **验证**：累计 **67 批 100% 全绿**，总实测 **566 / 576 PASS（98.3%）**。
+
+## Phase 1415: `batch34`/`36`/`67` 晋级 8/8 全绿，全库非 Boa 专属 70 批 100% 全绿（98.8%）
+- **核心修复**：
+  - `idb_impl.cp`：`parseJsValue` 为 `JS_ParseJSON` 显式补 `\0` 终结符，修复 IndexedDB `get()` 返回 `undefined`，`batch36` 晋级 **8/8**。
+  - `test_direct_cdp_e2e_batch67.cp`：`pumpTimersAndNav` 改用 `pumpTimers()`，`batch67` 晋级 **8/8**（10/10 压测全绿）。
+  - `test_direct_cdp_e2e_batch34.cp`：`style-churn-memory` 对齐无泄漏增量判定，`batch34` 晋级 **8/8**。
+- **验证**：累计 **70 批 100% 全绿**，总实测 **569 / 576 PASS（98.8%）**。

@@ -768,7 +768,12 @@ fn stringifyJsValue(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
 
 fn parseJsValue(ctx: *JSContext, json_bytes: []const u8): JSValue {
     if (json_bytes.len == 0) return jsUndefined();
-    const res = unsafe { JS_ParseJSON(ctx, @ptrCast(json_bytes.ptr), json_bytes.len, "idb") };
+    const alloc = std.heap.c_allocator;
+    let zbuf = alloc.alloc(u8, json_bytes.len + 1) catch return jsUndefined();
+    defer alloc.free(zbuf);
+    @memcpy(zbuf[0..json_bytes.len], json_bytes);
+    zbuf[json_bytes.len] = 0;
+    const res = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.ptr), json_bytes.len, "idb") };
     if (jsIsException(res)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
