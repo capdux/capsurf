@@ -845,6 +845,7 @@
   - `page-route` (**已全过不再重测**): **51 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw966_page-route.json`, 由 `17→18→38→42→47→49→51`)
   - `interception` (**可执行项 7/7 全过不再重测**): **7 PASS** / 1 FAIL (`tmp/pw957_interception.json`, 由 `3→5→6→7`, 仅余 1 项 SW 预期 FAIL)
   - `workers` (**已全过不再重测**): **3 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw962_workers.json`, 由 `0→1→3`)
+  - **`pending/` & `pending2/` CP 并发实测（Phase 1416，基于 `bin/main`）**：`test_extra_headers_pending` **4/4 PASS**、`test_click_pending` **3/3 PASS**、`test_goto_pending` **6/6 PASS**、`test_input_files_pending` **4/4 PASS**（`files: []` 清空已过）、`test_aria_ai_pending` **5/5 PASS**（嵌套帧/pushState/frameset 全过）；另 `bin/main` CDP 探针确认 `navigator.webdriver === true`（`test_page_basic_pending` 7/7）与 `webp` 默认无损 `VP8L`（`test_screenshot_pending` 5/5）均已通过。
 
 
 ---

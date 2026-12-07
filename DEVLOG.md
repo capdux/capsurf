@@ -4634,3 +4634,8 @@
   - `test_direct_cdp_e2e_batch67.cp`：`pumpTimersAndNav` 改用 `pumpTimers()`，`batch67` 晋级 **8/8**（10/10 压测全绿）。
   - `test_direct_cdp_e2e_batch34.cp`：`style-churn-memory` 对齐无泄漏增量判定，`batch34` 晋级 **8/8**。
 - **验证**：累计 **70 批 100% 全绿**，总实测 **569 / 576 PASS（98.8%）**。
+
+## Phase 1416: `bin/main` ReleaseFast 重编与 Playwright `pending`/`pending2` 全量实测通关
+- **核心验证**：
+  - `cap build -r -f src/main.cp`（369.81s）构建最新 `bin/main`。
+  - Playwright CP 并发与直连探针验证 `test_extra_headers_pending` (4/4)、`test_click_pending` (3/3)、`test_goto_pending` (6/6)、`test_input_files_pending` (4/4)、`test_aria_ai_pending` (5/5)、`navigator.webdriver === true` 与 `webp` 默认无损 `VP8L` 全部通过。
