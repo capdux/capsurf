@@ -6941,3 +6941,9 @@
   - `TASK.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `58/59` 批直连 CDP 实测 `427 / 463 PASS (92.2%)`，42 批 8/8 全绿）
 - **新增**：
   - `test/e2e/cp/test_direct_cdp_e2e_batch48..59.cp` 及配套 `batch58/batch58_helpers.cp` 等（12 批共 95 个 1:1 复刻的 4 线程直连内核 CDP `demo` 套件，覆盖全库全部纯 DOM/CSS/Layout/JS/CDP `demo/*.e2e.test.ts`）
+
+### Phase 1407 (2026-12-08)
+- **修改**：
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `65/66` 批直连 CDP 实测 `480 / 519 PASS (92.5%)`，46 批 8/8 全绿）
+- **新增**：
+  - `test/e2e/cp/test_direct_cdp_e2e_batch60..66.cp`（7 批共 56 个 1:1 复刻的 4 线程直连内核 CDP 顶层 E2E 套件）

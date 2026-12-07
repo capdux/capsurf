@@ -851,10 +851,10 @@
 
 ## 十、纯 CP 4 线程直连内核 CDP E2E 实测总表（2026-12-07 持续更新）
 
-> 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **59 批共 471 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..59}.cp`）。
+> 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **66 批共 527 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..66}.cp`）。
 
-### 10.1 已实跑直连 CDP 批次汇总（`58 / 59` 批已实跑，Phase 1402–1406）
-- **`batch1`–`batch23` + `batch25`–`batch59`（57 批 × 8 + `batch59` × 7 = 463 套件，不含按子用例计数的 `batch24`）**：**427 / 463 PASS（92.2%）**，其中 **42 批 8/8 100% 全绿（已全过不再重测）**：
+### 10.1 已实跑直连 CDP 批次汇总（`65 / 66` 批已实跑，Phase 1402–1407）
+- **`batch1`–`batch23` + `batch25`–`batch66`（64 批 × 8 + `batch59` × 7 = 519 套件，不含按子用例计数的 `batch24`）**：**480 / 519 PASS（92.5%）**，其中 **46 批 8/8 100% 全绿（已全过不再重测）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
   - `batch2`: **7/8 PASS** (`range-contextual-fragment`/`options-collection-interface`/`inline-span-white-space`/`web-animations-paused` 已修过，仅余 `domparser-adoption-handle-privacy`) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4` (**已全过不再重测**): **8/8 PASS** (`text-content-memory` 与 `inline-metrics-regressions` 已修过) | `batch5` (**已全过不再重测**): **8/8 PASS** (`iframe-srcdoc-opaque-identity` 与 `inline-metrics-abspos-sr-only` 已修过) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
@@ -896,6 +896,13 @@
   - `batch57`: **4/8 PASS** (`10.93s`, PASS: `mutation-settle-probe`, `oopif-prespawn`, `oopif-quads-paint`, `oopif-rerender`; FAIL: `mouse-move-debounce-probe`, `oopif-elements-panel`, `perf-timing-demo`, `picture-srcset-demo`)
   - `batch58`: **6/8 PASS** (`3.11s`, PASS: `puppeteer-eval`, `pushstate-refetch-demo`, `runtime-compile-script-demo`, `screencast-placeholder-demo`, `screencast-viewport-demo`, `screencast-wheel-coalescing`; FAIL: `print-media-emulation-probe`, `screencast-pipeline-order`)
   - `batch59`: **5/7 PASS** (`4.12s`, PASS: `screenshot-demo`, `selection-paint-bridge`, `skip-speculative-raster`, `top-level-await-fetch-probe`, `unforgeable-location-demo`; FAIL: `text-input-caret-font`, `webrtc-stub-demo`)
+  - `batch60` (**已全过不再重测**): **8/8 PASS** (`4.67s`, PASS: `accept-encoding`, `author-webfont`, `author-webfont-custody`, `blank-page-fetch`, `browser-close`, `browser-context`, `browser-context-iframe`, `cdp-upgrade-origin`)
+  - `batch61`: **7/8 PASS** (`4.06s`, PASS: `cookie-private-suffix`, `cookie-samesite-redirect`, `corp-classic-script`, `cors-bypass-matrix`, `cors-stylesheets`, `cross-origin-font-cors`, `cross-origin-redirect-shell`; FAIL: `cookie-redirect-domain`)
+  - `batch62` (**已全过不再重测**): **8/8 PASS** (`3.82s`, PASS: `dripping-image-body`, `engine-memory-accounting`, `engine-routes`, `fetch-cache-mode-cors`, `fetch-interception`, `fetch-slot-order`, `fixture-script-escaping`, `font-face-unicode-range-gating`)
+  - `batch63`: **7/8 PASS** (`6.22s`, PASS: `forbidden-request-headers`, `frame-policy`, `gateway-font-shaping`, `header-intrinsic-tamper`, `iframe-samesite`, `inserted-script-cors`, `interception-abandoned-park`; FAIL: `idl-conformance`)
+  - `batch64` (**已全过不再重测**): **8/8 PASS** (`5.37s`, PASS: `isolate-wall-cap`, `large-script-bundles`, `local-tracing`, `navigate-isolate-death`, `navigate-window-cookies`, `navigation-fidelity`, `no-cors-opaque`, `oversize-body-streams`)
+  - `batch65`: **7/8 PASS** (`17.86s`, PASS: `oversize-document`, `pseudo-text-font-arrival`, `resource-type-not-page-settable`, `script-redirect-policy`, `sealed-outbound-identity`, `session-deadlines`, `trusted-fetch-intrinsic`; FAIL: `screencast-partial-image`)
+  - `batch66` (**已全过不再重测**): **8/8 PASS** (`1.98s`, PASS: `cdp-scene-host`, `cdp-scene-stream`, `trusted-fetch-metadata`, `tty-nav-params-page-initiated`, `unload-cookie-origin`, `wasm-crash-surface`, `wasm-panic-unwind`, `websocket-outbound`)
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
 ### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）
