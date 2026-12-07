@@ -419,15 +419,19 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
     // 6. Promise.resolve(document.fonts)
     if (has_doc) {
         const fonts = unsafe { JS_GetPropertyStr(ctx, doc, "fonts") };
-        if (!jsIsUndefined(fonts) && !jsIsNull(fonts)) {
-            const prom = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
-            if (wldIsObj(prom)) {
-                const pr = wldCallMethod1(ctx, prom, "resolve", fonts);
-                JS_FreeValue(ctx, pr);
+        if (jsIsException(fonts)) {
+            wldClearExc(ctx);
+        } else {
+            if (!jsIsUndefined(fonts) && !jsIsNull(fonts)) {
+                const prom = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+                if (wldIsObj(prom)) {
+                    const pr = wldCallMethod1(ctx, prom, "resolve", fonts);
+                    JS_FreeValue(ctx, pr);
+                }
+                JS_FreeValue(ctx, prom);
             }
-            JS_FreeValue(ctx, prom);
+            JS_FreeValue(ctx, fonts);
         }
-        JS_FreeValue(ctx, fonts);
     }
 
     // 7. body onload attribute & upgradeElement(document.body)
@@ -1252,9 +1256,9 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
                 return jsNull();
             }
             if (wldIsObj(dt)) {
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val)); }
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val)); }
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "previousSibling", jsNull()); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "previousSibling", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                 let ns_data: [1]JSValue = [this_val];
                 const ns_g = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_dt_next_sibling_get, "get nextSibling", 0, 0, 1, @ptrCast(&ns_data[0])) };
                 const ns_atom = JS_NewAtom(ctx, "nextSibling");
@@ -1311,9 +1315,9 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
                 return jsNull();
             }
             if (wldIsObj(dt)) {
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val)); }
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val)); }
-                unsafe { * = JS_SetPropertyStr(ctx, dt, "previousSibling", jsNull()); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, dt, "previousSibling", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                 let ns_data: [1]JSValue = [this_val];
                 const ns_g = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_dt_next_sibling_get, "get nextSibling", 0, 0, 1, @ptrCast(&ns_data[0])) };
                 const ns_atom = JS_NewAtom(ctx, "nextSibling");

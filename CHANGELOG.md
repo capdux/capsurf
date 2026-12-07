@@ -6846,3 +6846,10 @@
   - `src/js/impl/html_image_iframe_impl.cp`（HTTP(S) 慢速图片去重本地定时器延迟）
   - `src/js/impl/fetch_core_impl.cp`（`final_url` 私网重定向拦截）
   - `src/layout/taffy_driver.cp`（`parent_cb_w` 包含块 `content-box` 百分比外边距基准）
+
+### Phase 1394 (2026-12-07)
+- **修改**：
+  - `src/js/impl/{window_lifecycle_doc,index_doc_ext,fonts}_impl.cp`（`JS_DefinePropertyValueStr` 根除 `DocumentType` `no setter` 挂起异常 + `fonts` 异常清理）
+  - `src/js/impl/{element_ext,html_input}_impl.cp` & `src/js/dom_binding.cp`（`extHasComplexPseudo` 补 `:checked` + 原生 `checked_state` 同步）
+  - `src/js/impl/element_core_impl.cp`（`scrollIntoViewInternal` 祖先 `overflow` 容器滚动）
+  - `src/js/impl/{html_forms_core,index_boot}_impl.cp`（`<select>` 原型链恢复 `HTMLSelectElement.prototype`）

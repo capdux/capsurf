@@ -1931,6 +1931,16 @@ fn computeScrollAxis(pos_in_view: f64, elem_size: f64, view_size: f64, cur_scrol
     return cur_scroll;
 }
 
+fn isScrollOverflowValue(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "auto") ||
+        std.ascii.eqlIgnoreCase(s, "scroll") ||
+        std.ascii.eqlIgnoreCase(s, "hidden");
+}
+
+fn isSameJsObj(a: JSValue, b: JSValue): bool {
+    return a.tag == JS_TAG_OBJECT && b.tag == JS_TAG_OBJECT && a.u.uint64 == b.u.uint64;
+}
+
 fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inline_align: []const u8, only_if_needed: bool) {
     if (el.tag != JS_TAG_OBJECT) return;
     const global = JS_GetGlobalObject(ctx);
@@ -1960,19 +1970,124 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
     const r_left = getPropFloatOrZero(ctx, r, "left");
     const r_width = getPropFloatOrZero(ctx, r, "width");
     const r_height = getPropFloatOrZero(ctx, r, "height");
-    const r_bottom = getPropFloatOrZero(ctx, r, "bottom");
-    const r_right = getPropFloatOrZero(ctx, r, "right");
     JS_FreeValue(ctx, r);
 
-    if (only_if_needed && r_top >= 0.0 && r_bottom <= vh && r_left >= 0.0 && r_right <= vw) {
+    let ty = r_top;
+    let tx = r_left;
+
+    let doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetPropertyStr(ctx, global, "document");
+    }
+    defer JS_FreeValue(ctx, doc);
+    const doc_body = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "body") else jsNull();
+    defer JS_FreeValue(ctx, doc_body);
+    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsNull();
+    defer JS_FreeValue(ctx, doc_el);
+
+    const gcs_fn = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs_fn);
+    const alloc = std.heap.c_allocator;
+
+    let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 256) : (depth += 1) {
+        if (isSameJsObj(cur, doc_body) || isSameJsObj(cur, doc_el)) {
+            break;
+        }
+        let scroll_x_css = false;
+        let scroll_y_css = false;
+        if (JS_IsFunction(ctx, gcs_fn)) {
+            let args: [1]JSValue = [cur];
+            const cs = unsafe { JS_Call(ctx, gcs_fn, global, 1, @ptrCast(&args[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                const ox_v = JS_GetPropertyStr(ctx, cs, "overflowX");
+                if (ox := jsValToAllocSlice(ctx, ox_v, alloc)) {
+                    scroll_x_css = isScrollOverflowValue(ox);
+                    alloc.free(ox);
+                }
+                JS_FreeValue(ctx, ox_v);
+
+                const oy_v = JS_GetPropertyStr(ctx, cs, "overflowY");
+                if (oy := jsValToAllocSlice(ctx, oy_v, alloc)) {
+                    scroll_y_css = isScrollOverflowValue(oy);
+                    alloc.free(oy);
+                }
+                JS_FreeValue(ctx, oy_v);
+            } else {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+
+        const cur_sh = getPropFloatOrZero(ctx, cur, "scrollHeight");
+        const cur_ch = getPropFloatOrZero(ctx, cur, "clientHeight");
+        const cur_sw = getPropFloatOrZero(ctx, cur, "scrollWidth");
+        const cur_cw = getPropFloatOrZero(ctx, cur, "clientWidth");
+        const can_scroll_y = scroll_y_css && cur_sh > cur_ch;
+        const can_scroll_x = scroll_x_css && cur_sw > cur_cw;
+
+        if (can_scroll_y || can_scroll_x) {
+            const cr = callMethod0(ctx, cur, "getBoundingClientRect");
+            if (!jsIsException(cr) && cr.tag == JS_TAG_OBJECT) {
+                const cr_top = getPropFloatOrZero(ctx, cr, "top");
+                const cr_left = getPropFloatOrZero(ctx, cr, "left");
+                if (can_scroll_y && cur_ch > 0.0) {
+                    const cur_st = getPropFloatOrZero(ctx, cur, "scrollTop");
+                    const rel_top = ty - cr_top;
+                    const in_view_y = rel_top >= 0.0 && (rel_top + r_height) <= cur_ch;
+                    if (!(only_if_needed && in_view_y)) {
+                        let new_st = computeScrollAxis(rel_top + cur_st, r_height, cur_ch, cur_st, block);
+                        const max_st = cur_sh - cur_ch;
+                        if (new_st < 0.0) new_st = 0.0;
+                        if (new_st > max_st) new_st = max_st;
+                        const rounded_st = @round(new_st);
+                        const delta_y = rounded_st - cur_st;
+                        if (delta_y != 0.0) {
+                            * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsFloat(rounded_st));
+                            ty -= delta_y;
+                        }
+                    }
+                }
+                if (can_scroll_x && cur_cw > 0.0) {
+                    const cur_sl = getPropFloatOrZero(ctx, cur, "scrollLeft");
+                    const rel_left = tx - cr_left;
+                    const in_view_x = rel_left >= 0.0 && (rel_left + r_width) <= cur_cw;
+                    if (!(only_if_needed && in_view_x)) {
+                        let new_sl = computeScrollAxis(rel_left + cur_sl, r_width, cur_cw, cur_sl, inline_align);
+                        const max_sl = cur_sw - cur_cw;
+                        if (new_sl < 0.0) new_sl = 0.0;
+                        if (new_sl > max_sl) new_sl = max_sl;
+                        const rounded_sl = @round(new_sl);
+                        const delta_x = rounded_sl - cur_sl;
+                        if (delta_x != 0.0) {
+                            * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsFloat(rounded_sl));
+                            tx -= delta_x;
+                        }
+                    }
+                }
+            } else {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, cr);
+        }
+
+        const next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+
+    if (only_if_needed && ty >= 0.0 && (ty + r_height) <= vh && tx >= 0.0 && (tx + r_width) <= vw) {
         return;
     }
 
     if (win.tag == JS_TAG_OBJECT) {
         const cur_wx = getPropFloatOrZero(ctx, win, "scrollX");
         const cur_wy = getPropFloatOrZero(ctx, win, "scrollY");
-        const new_wx = computeScrollAxis(r_left + cur_wx, r_width, vw, cur_wx, inline_align);
-        const new_wy = computeScrollAxis(r_top + cur_wy, r_height, vh, cur_wy, block);
+        const new_wx = computeScrollAxis(tx + cur_wx, r_width, vw, cur_wx, inline_align);
+        const new_wy = computeScrollAxis(ty + cur_wy, r_height, vh, cur_wy, block);
         const fx = if (new_wx < 0.0) 0.0 else @round(new_wx);
         const fy = if (new_wy < 0.0) 0.0 else @round(new_wy);
         const res = callMethod2(ctx, win, "scrollTo", jsFloat(fx), jsFloat(fy));

@@ -4175,8 +4175,8 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     * = JS_SetPropertyStr(ctx, dt, "name", jsNewString(ctx, qn_s));
     * = JS_SetPropertyStr(ctx, dt, "publicId", jsNewString(ctx, pid_s));
     * = JS_SetPropertyStr(ctx, dt, "systemId", jsNewString(ctx, sid_s));
-    * = JS_SetPropertyStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc));
-    * = JS_SetPropertyStr(ctx, dt, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     if (qn_s.len > 0) arena.free(qn_s);
     if (pid_s.len > 0) arena.free(pid_s);

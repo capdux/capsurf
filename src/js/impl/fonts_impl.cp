@@ -1461,6 +1461,10 @@ fn syncFontsFromDocumentStyles(ctx: *JSContext, font_face_set: JSValue) {
 
     if (style_els.tag != JS_TAG_OBJECT) return;
     const len_val = unsafe { JS_GetPropertyStr(ctx, style_els, "length") };
+    if (jsIsException(len_val)) {
+        clearPendingException(ctx);
+        return;
+    }
     let slen: i32 = 0;
     * = JS_ToInt32(ctx, &slen, len_val);
     JS_FreeValue(ctx, len_val);

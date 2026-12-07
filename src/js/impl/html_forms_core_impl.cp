@@ -4557,10 +4557,11 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     if (JS_IsFunction(ctx, proxy_ctor)) {
         const shandler = JS_NewObject(ctx);
         webidlDefineMethod(ctx, shandler, "get", qjs_select_proxy_get, 3);
-        let sp_args: [2]JSValue = [sel_proto, shandler];
+        let sp_args: [2]JSValue = [html_el_proto, shandler];
         const sproxy = JS_CallConstructor(ctx, proxy_ctor, 2, unsafe { @ptrCast(&sp_args[0]) });
         JS_FreeValue(ctx, shandler);
         if (!jsIsException(sproxy) && fcIsObj(sproxy)) {
+            * = JS_SetPrototype(ctx, sel_proto, sproxy);
             fcSetProp(ctx, global_obj, "__capsurf_selectIndexedPropsProxy", sproxy);
         } else {
             JS_FreeValue(ctx, sproxy);

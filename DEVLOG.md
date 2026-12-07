@@ -4490,3 +4490,9 @@
   - **私网重定向校验 & 包含块 content-box 基准**：`fetch_core_impl.cp` 对 `final_url` 执行 `privateNetworkRefusal` 后 `private-network` 3/3 全绿；`taffy_driver.cp` 传递包含块 `content-box` 宽度 `parent_cb_w` 后 `percent-margin-basis` 1/1 全绿。
   - **无引用 `Image` 慢速加载去重延迟**：消除本地 `delay_ms` 与服务端 `?ms=` 双重叠加后，`detached-node-reclaim` 升至 6/7 PASS。
 - **验证**：`cpc brief -n 8` 7 文件 PASS，4 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1394: `classic-computed-import` (4/4)、`import-map` (3/3)、`parser-script-lifecycle` (7/7)、`checkbox-remove-attribute-ns` (1/1)、`children-options-sameobject` (1/1) 全绿验收
+- **核心排障**：
+  - **`TypeError: no setter for property` 幽灵异常根治**：`qjs_wld_doc_doctype_get` 用 `JS_SetPropertyStr` 给 `DocumentType` 只读原型属性赋值产生挂起异常，跨 `syncFontsFromDocumentStyles` 污染后续 `import()` 与模块执行；改用 `JS_DefinePropertyValueStr` 后一举打通 `classic-computed-import` (4/4)、`import-map` (3/3) 与 `parser-script-lifecycle` (7/7)。
+  - **`HTMLSelectElement` 原型链与 `:checked` 同步**：调整 `sproxy` 至 `HTMLSelectElement.prototype` 之下修复 `instanceof`，同步 `checked_state` 至原生 DOM 后 `checkbox-remove-attribute-ns` (1/1) 与 `children-options-sameobject` (1/1) 全绿。
+- **验证**：`cpc brief -n 8` 9 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9，`bin/main` 重建通过，`--smoke` 3/3 PASS。

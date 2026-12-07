@@ -1532,6 +1532,18 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
     return htmlReflectSetStr(ctx, this_val, "value", v);
 }
 
+fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_set_checked_state") };
+    defer JS_FreeValue(ctx, fn_v);
+    if (JS_IsFunction(ctx, fn_v)) {
+        let args: [2]JSValue = [el, jsBool(b)];
+        const res = unsafe { JS_Call(ctx, fn_v, g, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, res);
+    }
+}
+
 @c fn qjs_input_get_checked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1546,6 +1558,7 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
     const b = JS_ToBool(ctx, v) > 0;
     setPropStrVal(ctx, this_val, "_checkedDirty", jsBool(true));
     setPropStrVal(ctx, this_val, "_checked", jsBool(b));
+    syncNativeCheckedState(ctx, this_val, b);
 
     let type_buf: [32]u8 = [0; 32];
     const is_radio = std.mem.eql(u8, getInputTypeStr(ctx, this_val, type_buf[0..]), "radio");
@@ -1600,6 +1613,7 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
                     if (same_form) {
                         setPropStrVal(ctx, r, "_checkedDirty", jsBool(true));
                         setPropStrVal(ctx, r, "_checked", jsBool(false));
+                        syncNativeCheckedState(ctx, r, false);
                     }
                 }
             }

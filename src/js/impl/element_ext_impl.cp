@@ -2678,10 +2678,11 @@ fn extMatchStandaloneDir(s: []const u8): ([]const u8)? {
 }
 
 fn extHasComplexPseudo(s: []const u8): bool {
-    const names: [17][]const u8 = [
+    const names: [21][]const u8 = [
         "is", "where", "has", "not", "scope", "defined", "state", "dir",
         "valid", "invalid", "first-child", "last-child", "only-child",
         "first-of-type", "last-of-type", "only-of-type", "nth-",
+        "checked", "indeterminate", "enabled", "disabled",
     ];
     let i: usize = 0;
     while (i < s.len) : (i += 1) {

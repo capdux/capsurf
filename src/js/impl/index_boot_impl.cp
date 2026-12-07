@@ -2594,14 +2594,7 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
     }
 
     if (std.mem.eql(u8, tag, "select")) {
-        const proxy = JS_GetPropertyStr(ctx, gt, "__capsurf_selectIndexedPropsProxy");
-        if (ibIsObj(proxy)) {
-            unsafe { * = JS_SetPrototype(ctx, el, proxy); }
-            JS_FreeValue(ctx, proxy);
-        } else {
-            JS_FreeValue(ctx, proxy);
-            ibSetProtoFromCtorName(ctx, gt, el, "HTMLSelectElement", "HTMLElement");
-        }
+        ibSetProtoFromCtorName(ctx, gt, el, "HTMLSelectElement", "HTMLElement");
         return JS_DupValue(ctx, el);
     }
     if (std.mem.eql(u8, tag, "form")) {
