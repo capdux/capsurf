@@ -970,6 +970,11 @@ pub fn computeMoliProjectedBoxes(
             column_gap_pct: cs.column_gap_pct,
             row_gap_calc: gap_calcs.row_calc,
             column_gap_calc: gap_calcs.col_calc,
+            margin_left_calc: ma_extractCalcDim(cs.margin_left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            margin_right_calc: ma_extractCalcDim(cs.margin_right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            webfont: cs.webfont,
         };
     }
 

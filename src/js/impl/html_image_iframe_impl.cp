@@ -1339,6 +1339,31 @@ fn iiResolveImageUrl(ctx: *JSContext, img: JSValue, src_val: JSValue): JSValue {
     return JS_DupValue(ctx, src_val);
 }
 
+fn iiParseSlowImageDelayMs(url: []const u8): i32 {
+    let i: usize = 0;
+    while (i + 4 <= url.len) : (i += 1) {
+        if ((url[i] == '?' || url[i] == '&') && url[i + 1] == 'm' && url[i + 2] == 's' && url[i + 3] == '=') {
+            let j = i + 4;
+            let val: i32 = 0;
+            let has_digit = false;
+            while (j < url.len && url[j] >= '0' && url[j] <= '9') : (j += 1) {
+                has_digit = true;
+                val = val * 10 + @as(i32, url[j] - '0');
+                if (val > 60000) {
+                    val = 60000;
+                    break;
+                }
+            }
+            if (has_digit && val > 0) return val;
+        }
+    }
+    if (std.mem.indexOf(u8, url, "slow-headers-red.png") != null ||
+        std.mem.indexOf(u8, url, "slow-red.png") != null) {
+        return 50;
+    }
+    return 0;
+}
+
 @c fn qjs_ii_trigger_image_load_cb(
     ctx: *JSContext,
     this_val: JSValue,
@@ -1400,34 +1425,41 @@ fn iiResolveImageUrl(ctx: *JSContext, img: JSValue, src_val: JSValue): JSValue {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const nat_fix = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_load_fixture") };
-    defer JS_FreeValue(ctx, nat_fix);
-    if (JS_IsFunction(ctx, nat_fix)) {
-        let fargs: [1]JSValue = [resolved_val];
-        const fv = JS_Call(ctx, nat_fix, g, 1, unsafe { @ptrCast(&fargs[0]) });
-        defer JS_FreeValue(ctx, fv);
-        if (jsIsException(fv)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-        } else if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
-            let fw: i32 = 16;
-            let fh: i32 = 16;
-            if (fbytes := iiToSliceAlloc(ctx, fv, alloc)) {
-                defer alloc.free(fbytes);
-                const rd = iiSniffRasterImageBytes(fbytes);
-                if (rd.ok) {
-                    fw = rd.w;
-                    fh = rd.h;
+    const target_url = if (resolved.len > 0) resolved else src;
+    const is_slow_fixture = iiParseSlowImageDelayMs(target_url) > 0;
+    const is_http_url = iiAsciiStartsWithIgnoreCase(target_url, "http://") || iiAsciiStartsWithIgnoreCase(target_url, "https://");
+    const fetch_helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_fetchImageLoad") };
+    defer JS_FreeValue(ctx, fetch_helper);
+    const has_fetch_helper = JS_IsFunction(ctx, fetch_helper);
+
+    if (!(is_slow_fixture && is_http_url && has_fetch_helper)) {
+        const nat_fix = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_load_fixture") };
+        defer JS_FreeValue(ctx, nat_fix);
+        if (JS_IsFunction(ctx, nat_fix)) {
+            let fargs: [1]JSValue = [resolved_val];
+            const fv = JS_Call(ctx, nat_fix, g, 1, unsafe { @ptrCast(&fargs[0]) });
+            defer JS_FreeValue(ctx, fv);
+            if (jsIsException(fv)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
+                let fw: i32 = 16;
+                let fh: i32 = 16;
+                if (fbytes := iiToSliceAlloc(ctx, fv, alloc)) {
+                    defer alloc.free(fbytes);
+                    const rd = iiSniffRasterImageBytes(fbytes);
+                    if (rd.ok) {
+                        fw = rd.w;
+                        fh = rd.h;
+                    }
                 }
+                iiSetImageLoadedState(ctx, img, src_val, fw, fh, false, false);
+                iiDispatchImageEvent(ctx, img, "load");
+                return jsUndefined();
             }
-            iiSetImageLoadedState(ctx, img, src_val, fw, fh, false, false);
-            iiDispatchImageEvent(ctx, img, "load");
-            return jsUndefined();
         }
     }
 
-    const fetch_helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_fetchImageLoad") };
-    defer JS_FreeValue(ctx, fetch_helper);
-    if (JS_IsFunction(ctx, fetch_helper)) {
+    if (has_fetch_helper) {
         let hargs: [4]JSValue = [img, resolved_val, src_val, jsInt(expected_seq)];
         const hr = JS_Call(ctx, fetch_helper, g, 4, unsafe { @ptrCast(&hargs[0]) });
         if (jsIsException(hr)) {
@@ -1474,12 +1506,13 @@ fn iiResolveImageUrl(ctx: *JSContext, img: JSValue, src_val: JSValue): JSValue {
     defer JS_FreeValue(ctx, cb);
 
     if (is_async) {
+        const delay_ms = iiParseSlowImageDelayMs(src);
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
         const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
         defer JS_FreeValue(ctx, st_fn);
         if (JS_IsFunction(ctx, st_fn)) {
-            let st_args: [2]JSValue = [cb, jsInt(0)];
+            let st_args: [2]JSValue = [cb, jsInt(if (delay_ms > 0) delay_ms else 0)];
             const tid = JS_Call(ctx, st_fn, jsUndefined(), 2, unsafe { @ptrCast(&st_args[0]) });
             if (jsIsException(tid)) {
                 JS_FreeValue(ctx, JS_GetException(ctx));

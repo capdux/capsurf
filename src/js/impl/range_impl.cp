@@ -1860,6 +1860,111 @@ fn isDisplayNone(ctx: *JSContext, node: JSValue): bool {
     return false;
 }
 
+struct RangeTextSliceMetrics {
+    prefix_w: f64 = 0.0,
+    slice_w: f64 = 0.0,
+}
+
+fn getElementFontSizePx(ctx: *JSContext, elem: JSValue): f64 {
+    if (!jsIsObj(elem)) return 16.0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gcs = jsGetProp(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return 16.0;
+    let args: [1]JSValue = [elem];
+    const cs = jsClearException(ctx, JS_Call(ctx, gcs, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
+    defer JS_FreeValue(ctx, cs);
+    if (!jsIsObj(cs)) return 16.0;
+    const fs = jsGetProp(ctx, cs, "fontSize");
+    defer JS_FreeValue(ctx, fs);
+    if (fs.tag != JS_TAG_STRING) return 16.0;
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, fs, 0);
+    if (cstr == null) return 16.0;
+    defer JS_FreeCString(ctx, cstr);
+    let slice = std.mem.trim(u8, unsafe { cstr.?[0..len] }, " \t\r\n");
+    if (slice.len >= 2 && (slice[slice.len - 2] == 'p' || slice[slice.len - 2] == 'P') && (slice[slice.len - 1] == 'x' || slice[slice.len - 1] == 'X')) {
+        slice = slice[0..(slice.len - 2)];
+    }
+    const parsed = std.fmt.parseFloat(f64, slice) catch return 16.0;
+    if (parsed > 0.0) return parsed;
+    return 16.0;
+}
+
+fn utf8SeqLen(b0: u8): usize {
+    if (b0 < 0x80) return 1;
+    if ((b0 & 0xE0) == 0xC0) return 2;
+    if ((b0 & 0xF0) == 0xE0) return 3;
+    if ((b0 & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+fn decodeUtf8Cp(bytes: []const u8, idx: usize, seq_len: usize): u32 {
+    if (seq_len == 1) return @as(u32, bytes[idx]);
+    if (seq_len == 2 && idx + 1 < bytes.len) {
+        return (@as(u32, bytes[idx] & 0x1F) << 6) | @as(u32, bytes[idx + 1] & 0x3F);
+    }
+    if (seq_len == 3 && idx + 2 < bytes.len) {
+        return (@as(u32, bytes[idx] & 0x0F) << 12) | (@as(u32, bytes[idx + 1] & 0x3F) << 6) | @as(u32, bytes[idx + 2] & 0x3F);
+    }
+    if (seq_len == 4 && idx + 3 < bytes.len) {
+        return (@as(u32, bytes[idx] & 0x07) << 18) | (@as(u32, bytes[idx + 1] & 0x3F) << 12) | (@as(u32, bytes[idx + 2] & 0x3F) << 6) | @as(u32, bytes[idx + 3] & 0x3F);
+    }
+    return @as(u32, bytes[idx]);
+}
+
+fn isRangeEmojiCp(cp: u32): bool {
+    if (cp >= 0x1F300 && cp <= 0x1FAFF) return true;
+    if (cp >= 0x2600 && cp <= 0x27BF) return true;
+    return false;
+}
+
+fn isRangeCjkCp(cp: u32): bool {
+    if (cp >= 0x1100 && cp <= 0x11FF) return true;
+    if (cp >= 0x2E80 && cp <= 0x9FFF) return true;
+    if (cp >= 0xAC00 && cp <= 0xD7AF) return true;
+    if (cp >= 0xF900 && cp <= 0xFAFF) return true;
+    if (cp >= 0xFE10 && cp <= 0xFE1F) return true;
+    if (cp >= 0xFE30 && cp <= 0xFE6F) return true;
+    if (cp >= 0xFF00 && cp <= 0xFFEF) return true;
+    if (cp >= 0x20000 && cp <= 0x2FA1F) return true;
+    return false;
+}
+
+fn measureRangeTextSliceMetrics(ctx: *JSContext, txt: JSValue, start_u16: u32, end_u16: u32, font_size: f64): RangeTextSliceMetrics {
+    let out = RangeTextSliceMetrics{};
+    if (txt.tag != JS_TAG_STRING || end_u16 <= start_u16) return out;
+    let blen: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &blen, txt, 0);
+    if (cstr == null) return out;
+    defer JS_FreeCString(ctx, cstr);
+    const bytes = unsafe { cstr.?[0..blen] };
+
+    let i: usize = 0;
+    let u16_pos: u32 = 0;
+    while (i < bytes.len && u16_pos < end_u16) {
+        const slen = utf8SeqLen(bytes[i]);
+        const step_bytes = if (i + slen <= bytes.len) slen else 1;
+        const cp = decodeUtf8Cp(bytes, i, step_bytes);
+        const u16_step: u32 = if (cp > 0xFFFF) 2 else 1;
+        let adv: f64 = font_size * 0.5;
+        if (isRangeEmojiCp(cp)) {
+            adv = font_size * 1.25;
+        } else if (isRangeCjkCp(cp)) {
+            adv = font_size * 1.0;
+        }
+        if (u16_pos < start_u16) {
+            out.prefix_w += adv;
+        } else if (u16_pos < end_u16) {
+            out.slice_w += adv;
+        }
+        u16_pos += u16_step;
+        i += step_bytes;
+    }
+    return out;
+}
+
 fn collectClientRectsWalk(ctx: *JSContext, node: JSValue, data: *const RangeData, rects: JSValue, rect_count: *u32) {
     if (!jsIsObj(node)) return;
     const nt = getNodeType(ctx, node);
@@ -1914,9 +2019,13 @@ fn collectClientRectsWalk(ctx: *JSContext, node: JSValue, data: *const RangeData
                 JS_FreeValue(ctx, yv);
                 JS_FreeValue(ctx, hv);
 
-                const rx = base_x + 2.0 + @as(f64, @floatFromInt(s)) * 8.0;
+                const p_elem = getParentNode(ctx, node);
+                const font_size = getElementFontSizePx(ctx, p_elem);
+                JS_FreeValue(ctx, p_elem);
+                const tm = measureRangeTextSliceMetrics(ctx, txt, s, e, font_size);
+                const rx = base_x + 2.0 + tm.prefix_w;
                 const ry = base_y + 2.0;
-                const rw = @as(f64, @floatFromInt(e - s)) * 8.0;
+                const rw = tm.slice_w;
                 const rh = if (base_h >= 10.0) base_h else 12.0;
                 const mr = makeDOMRect(ctx, rx, ry, rw, rh);
                 * = JS_SetPropertyUint32(ctx, rects, rect_count.*, mr);
@@ -2008,6 +2117,9 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 
     if (!data.collapsed) {
         collectClientRectsWalk(ctx, root, data, rects, &rect_count);
+        if (rect_count == 0 && isInclusiveAncestorNode(ctx, data.start_container, data.end_container)) {
+            collectClientRectsWalk(ctx, data.start_container, data, rects, &rect_count);
+        }
     }
     if (rect_count == 0 && getNodeType(ctx, data.start_container) == 1) {
         const r = callGetBoundingClientRect(ctx, data.start_container);

@@ -5,6 +5,7 @@
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
 import * as parley from "parley";
+import { WebfontStyleMetrics } from "../css/font_face.cp";
 
 // ============================================================================
 // Constants
@@ -488,6 +489,7 @@ pub struct ParleyTextStyle {
     text_decoration_style: stylo.TextDecorationStyleKind = .Solid,
     text_decoration_color: stylo.RgbaColor = BLACK_COLOR,
     synthetic_bold: bool = false,
+    webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
 
     static fn default(): ParleyTextStyle {
         return ParleyTextStyle{};

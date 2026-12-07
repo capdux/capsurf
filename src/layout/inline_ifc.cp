@@ -616,7 +616,10 @@ pub fn measureCodepointAdvance(cp: u32, style: *const ParleyTextStyle, is_monosp
     const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
     let adv: f32 = 0.0;
 
-    if (cls == .Emoji) {
+    const wf_r = style.webfont.advanceRatioForCodepoint(cp);
+    if (wf_r > 0.0) {
+        adv = font_size * wf_r;
+    } else if (cls == .Emoji) {
         adv = font_size * 1.25;
     } else if (cls == .Cjk) {
         adv = font_size;

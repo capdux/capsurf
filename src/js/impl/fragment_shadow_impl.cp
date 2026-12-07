@@ -2509,6 +2509,65 @@ fn getHtmlImplNative(ctx: *JSContext, node: JSValue, options: JSValue): JSValue 
     return getHtmlImplNative(ctx, node, opts);
 }
 
+fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): JSValue {
+    if (target_id.len == 0) return jsNull();
+    let cur = JS_GetPropertyStr(ctx, parent, "firstChild");
+    let guard: u32 = 0;
+    while (guard < 100000) : (guard += 1) {
+        if (jsIsException(cur)) {
+            fsClearException(ctx);
+            JS_FreeValue(ctx, cur);
+            return jsNull();
+        }
+        if (!fsIsNode(ctx, cur)) {
+            JS_FreeValue(ctx, cur);
+            return jsNull();
+        }
+        const nt = fsGetIntProp(ctx, cur, "nodeType", 0);
+        if (nt == 1) {
+            const id_val = JS_GetPropertyStr(ctx, cur, "id");
+            if (!jsIsException(id_val)) {
+                let id_len: usize = 0;
+                const id_ptr = JS_ToCStringLen2(ctx, &id_len, id_val, 0);
+                if (id_ptr != null) {
+                    const id_s = unsafe { id_ptr.?[0..id_len] };
+                    const matched = std.mem.eql(u8, id_s, target_id);
+                    JS_FreeCString(ctx, id_ptr);
+                    if (matched) {
+                        JS_FreeValue(ctx, id_val);
+                        return cur;
+                    }
+                }
+            } else {
+                fsClearException(ctx);
+            }
+            JS_FreeValue(ctx, id_val);
+            const child_hit = fsFindElementById(ctx, cur, target_id);
+            if (fsIsNode(ctx, child_hit)) {
+                JS_FreeValue(ctx, cur);
+                return child_hit;
+            }
+            JS_FreeValue(ctx, child_hit);
+        }
+        const nxt = JS_GetPropertyStr(ctx, cur, "nextSibling");
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+@c fn qjs_sr_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return jsNull();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const id_s = unsafe { ptr.?[0..len] };
+    return fsFindElementById(ctx, this_val, id_s);
+}
+
 @c fn qjs_sr_get_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const opts = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -2617,6 +2676,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, sr_proto, "elementFromPoint", qjs_sr_element_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "elementsFromPoint", qjs_sr_elements_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 1);
+    webidlDefineMethod(ctx, sr_proto, "getElementById", qjs_sr_get_element_by_id, 1);
 
     const adopt_fn = JS_GetPropertyStr(ctx, global, "__capsurf_defineAdoptedStyleSheets");
     if (JS_IsFunction(ctx, adopt_fn)) {

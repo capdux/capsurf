@@ -817,12 +817,20 @@ pub struct HttpLoader {
                     fix_raw_hdrs = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n";
                 }
             }
+            const fix_ct = MockFixtures.getContentType(target_url);
+            if (fix_ct.len > 0) {
+                fix_raw_hdrs = std.fmt.allocPrint(
+                    session.allocator,
+                    "{s}Content-Type: {s}\r\n",
+                    .{ fix_raw_hdrs, fix_ct },
+                ) catch fix_raw_hdrs;
+            }
             const res_final_url = if (dupe_final_url) (session.allocator.dupe(u8, target_url) catch target_url) else target_url;
             return HttpLoaderResult{
                 status_code: st_code,
                 final_url: res_final_url,
                 html: fixture_res,
-                content_type: MockFixtures.getContentType(target_url),
+                content_type: fix_ct,
                 content_disposition: MockFixtures.getContentDisposition(target_url),
                 raw_headers: fix_raw_hdrs,
                 raw_body: fixture_res,

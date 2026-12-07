@@ -6827,3 +6827,12 @@
   - `src/js/impl/{html_classes_batch2,html_image_iframe}_impl.cp`（SVG data URL 尺寸解析 + `__capsurf_triggerImageLoad` 异步图片加载）
   - `src/js/impl/{html_classes_batch3,html_media_track,index_doc_ext,node_dom_core}_impl.cp`（`<template>` `.content` 迁移与 `__capsurf_processSubtreeTemplates`）
   - `src/js/impl/{node_core,window_kbd_focus}_impl.cp`（`detachChildInternal` 触发 `__capsurf_syncNamedGlobals` + 移除静态占坑）
+
+### Phase 1392 (2026-12-07)
+- **修改**：
+  - `src/js/impl/fragment_shadow_impl.cp`（`ShadowRoot.prototype.getElementById`）
+  - `src/net/http_loader.cp`（`tryServeFixture` `raw_headers` 补全 `Content-Type`）
+  - `src/layout/{taffy_driver,moli_adapter,style_bridge,inline_ifc}.cp`（`is_root_box` 免扣滚动条宽度、`MoliCalcDim.resolveSigned` 接入外边距、`ParleyTextStyle.webfont` 透传）
+  - `src/js/impl/fetch_core_impl.cp`（`privateNetworkRefusal` 拦截与 `no-cors` 失败 reject）
+  - `src/js/impl/range_impl.cp`（Unicode 码点级 `Range` 文本宽度估算）
+  - `src/js/impl/html_image_iframe_impl.cp`（慢速 `?ms=` 图片异步加载）

@@ -9,6 +9,7 @@
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
 import { Document, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { WebfontStyleMetrics } from "../css/font_face.cp";
 import {
     LayoutDisplay,
     LayoutPosition,
@@ -191,6 +192,11 @@ pub struct MoliCalcDim {
         const v = _.px + _.pct_ratio * basis;
         return if (std.math.isFinite(v) && v > 0.0) v else 0.0;
     }
+
+    fn resolveSigned(basis: f32): f32 {
+        const v = _.px + _.pct_ratio * basis;
+        return if (std.math.isFinite(v)) v else 0.0;
+    }
 }
 
 /// Optional per-DOM-node grid placement and intrinsic sizing metadata passed from `moli_adapter.cp`
@@ -242,6 +248,11 @@ pub struct MoliGridItemPlacement {
     column_gap_pct: f32 = -1.0,
     row_gap_calc: MoliCalcDim = MoliCalcDim{},
     column_gap_calc: MoliCalcDim = MoliCalcDim{},
+    margin_left_calc: MoliCalcDim = MoliCalcDim{},
+    margin_right_calc: MoliCalcDim = MoliCalcDim{},
+    margin_top_calc: MoliCalcDim = MoliCalcDim{},
+    margin_bottom_calc: MoliCalcDim = MoliCalcDim{},
+    webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -1007,6 +1018,7 @@ fn td_measureLeafText(
             const gp = ctx.grid_placements[gp_idx];
             ps.tab_size = gp.tab_size;
             ps.tab_size_is_length = gp.tab_size_is_length;
+            ps.webfont = gp.webfont;
         }
     }
     return measureInlineText(text, &ps, max_w_opt, 0);
@@ -2052,6 +2064,20 @@ fn td_buildTaffySubtree(
         }
         if (gp_val.max_width_calc.has_calc && std.math.isFinite(parent_avail_w)) {
             style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(parent_avail_w));
+        }
+        if (std.math.isFinite(parent_avail_w)) {
+            if (gp_val.margin_left_calc.has_calc) {
+                style.margin.left = taffy.LengthPercentageAuto.length(gp_val.margin_left_calc.resolveSigned(parent_avail_w));
+            }
+            if (gp_val.margin_right_calc.has_calc) {
+                style.margin.right = taffy.LengthPercentageAuto.length(gp_val.margin_right_calc.resolveSigned(parent_avail_w));
+            }
+            if (gp_val.margin_top_calc.has_calc) {
+                style.margin.top = taffy.LengthPercentageAuto.length(gp_val.margin_top_calc.resolveSigned(parent_avail_w));
+            }
+            if (gp_val.margin_bottom_calc.has_calc) {
+                style.margin.bottom = taffy.LengthPercentageAuto.length(gp_val.margin_bottom_calc.resolveSigned(parent_avail_w));
+            }
         }
         if (ph := parent_avail_h) {
             if (gp_val.height_calc.has_calc) {
@@ -3195,37 +3221,14 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             const pb_w = lbox.padding_box.width;
             const pb_h = lbox.padding_box.height;
             const is_root_box = (lbox.parent == NULL_BOX);
+            if (is_root_box) continue;
             let has_vbar: bool = false;
-            if (is_root_box) {
-                if (ov_y != .Hidden && ov_y != .Clip) {
-                    has_vbar = (ov_y == .Scroll) || gutter_stable || (lbox.scroll.scroll_height > ctx.viewport_h + 0.5);
-                }
-            } else {
-                has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || lbox.scroll.scroll_height > pb_h + 0.5));
-            }
+            has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || lbox.scroll.scroll_height > pb_h + 0.5));
             const sb_w: f32 = if (has_vbar) thickness else 0.0;
             let has_hbar: bool = false;
-            if (!is_root_box) {
-                has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5);
-            }
+            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5);
             const sb_h: f32 = if (has_hbar) thickness else 0.0;
-            if (is_root_box && sb_w > 0.0 && lbox.border_box.width >= ctx.viewport_w - 0.5) {
-                lbox.border_box.width = @max(0.0, lbox.border_box.width - sb_w);
-                lbox.padding_box.width = @max(0.0, lbox.padding_box.width - sb_w);
-                lbox.content_box.width = @max(0.0, lbox.content_box.width - sb_w);
-                let bi: usize = si + 1;
-                while (bi < total) : (bi += 1) {
-                    const cbox = &layout_tree.boxes.items[bi];
-                    if (cbox.dom_node != NULL_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
-                        const dn = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
-                        if ((dn.hasTag("html") || dn.hasTag("body")) && cbox.border_box.width >= ctx.viewport_w - 0.5) {
-                            cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
-                            cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
-                            cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
-                        }
-                    }
-                }
-            } else if (!is_root_box && (sb_w > 0.0 || sb_h > 0.0)) {
+            if (sb_w > 0.0 || sb_h > 0.0) {
                 let bi: usize = si + 1;
                 while (bi < total) : (bi += 1) {
                     const cbox = &layout_tree.boxes.items[bi];

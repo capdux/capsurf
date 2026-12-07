@@ -4477,3 +4477,9 @@
   - **异步图片加载与 SVG data URL 嗅探**：实现 `globalThis.__capsurf_triggerImageLoad` 与 `iiSniffRasterImageBytes`（PNG/GIF/WebP/JPEG/SVG），并在 `sniffDataUrlImageDims` 补全 `image/svg+xml`，使 `img-data-url-load` (1/1) 与 `img-dimensions` (1/1) 全绿。
   - **节点移除同步命名全局**：`node_core_impl.cp` `detachChildInternal` 移除已连接元素后补调 `__capsurf_syncNamedGlobals` 并停用 `wkfStampNamedGlobals` 静态占坑，`named-global-live` 7/7 全绿。
 - **验证**：`cpc brief -n 8` 10 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1392: `root-element-metrics` (7/7)、`iframe-legacy-charset` (1/1)、`template-content-parse` (1/1)、`img-src-change` (1/1) 全绿验收
+- **核心排障**：
+  - **Fixture `Content-Type` 缺失 & `ShadowRoot.getElementById`**：`tryServeFixture` 未将 `MockFixtures.getContentType` 写入 `raw_headers` 导致 `euckr-child.html` 回落 UTF-8；`ShadowRoot.prototype` 补齐 `getElementById` 后 `template-content-parse` (1/1) 与 `iframe-legacy-charset` (1/1) 全绿。
+  - **根盒模型视口宽度 & 慢速图片时序**：`td_refreshAllScrollMetrics` 对 `is_root_box` 免扣 15px 滚动条宽度后 `root-element-metrics` (7/7) 全绿；慢速 `?ms=` 图片走异步加载后 `img-src-change` (1/1) 全绿。
+- **验证**：`cpc brief -n 8` 9 文件 PASS，5 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。

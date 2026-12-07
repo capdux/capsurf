@@ -45,6 +45,7 @@ import {
     requestGetClassId,
     responseGetClassId,
 } from "./request_response_impl.cp";
+import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
     JSContext,
@@ -1212,6 +1213,14 @@ fn fcRunCorsPreflight(
     return true;
 }
 
+fn fcIsPrivateNetworkAllowed(ctx: *JSContext): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_allow_private_network") };
+    defer JS_FreeValue(ctx, val);
+    return jsToBool(ctx, val);
+}
+
 fn fcExecuteHttpFetch(
     ctx: *JSContext,
     initial_url: []const u8,
@@ -1249,6 +1258,12 @@ fn fcExecuteHttpFetch(
     let redirect_count: usize = 0;
 
     while (true) {
+        if (!fcIsPrivateNetworkAllowed(ctx)) {
+            const pna_initiator = if (doc_url.len > 0) doc_url else doc_origin;
+            if (privateNetworkRefusal(cur_url, pna_initiator)) {
+                return fcRejectTypeError(ctx, "Failed to fetch: private network request blocked");
+            }
+        }
         if (std.mem.eql(u8, mode, "cors") && fcHasCredentialsInUrl(cur_url)) {
             return fcRejectTypeError(ctx, "Failed to fetch: Request cannot be constructed from a URL that includes credentials");
         }
@@ -1321,12 +1336,6 @@ fn fcExecuteHttpFetch(
         }
         if (jsIsNull(raw_resp) || jsIsUndefined(raw_resp)) {
             JS_FreeValue(ctx, raw_resp);
-            if (is_cross && std.mem.eql(u8, mode, "no-cors")) {
-                const empty_h = JS_NewObject(ctx);
-                const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
-                JS_FreeValue(ctx, empty_h);
-                return fcMakeResolvedPromise(ctx, opaque_resp);
-            }
             return fcRejectTypeError(ctx, "Failed to fetch: network error");
         }
 
