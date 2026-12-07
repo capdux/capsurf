@@ -2234,6 +2234,14 @@ fn feScheduleSelectEvents(ctx: *JSContext, el: JSValue, range_changed: bool) {
     }
 }
 
+@c fn qjs_schedule_input_select_events(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc >= 1) {
+        feScheduleSelectEvents(ctx, unsafe { argv[0] }, true);
+    }
+    return jsUndefined();
+}
+
 fn feToUint32Js(ctx: *JSContext, v: JSValue): u32 {
     let f: f64 = 0.0;
     * = JS_ToFloat64(ctx, &f, v);
@@ -3138,6 +3146,7 @@ pub fn registerHtmlFormsExtra(ctx: *JSContext, global: JSValue) {
 
     // Selection global helpers
     webidlDefineMethod(ctx, global, "installSelectionMixin", qjs_install_selection_mixin, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_scheduleInputSelectEvents", qjs_schedule_input_select_events, 1);
     webidlDefineMethod(ctx, global, "getValueRaw", qjs_get_value_raw, 1);
     webidlDefineMethod(ctx, global, "setValueRaw", qjs_set_value_raw, 2);
     webidlDefineMethod(ctx, global, "notifyControlValueMutation", qjs_notify_control_value_mutation, 2);

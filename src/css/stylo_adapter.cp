@@ -3,6 +3,7 @@
 // Zero anyopaque, Pure CP
 
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
+import { MediaQueryList, MediaEnv, MediaType } from "cap:css";
 import * as stylo from "cap:css/stylo";
 
 fn sa_getDoc(ctx: usize): *const Document! {
@@ -183,6 +184,18 @@ pub fn resolveDocumentStyles(
         const node = doc.nodes.items[ni];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
             if (isInsideShadowRoot(doc, @as(NodeId, @intCast(ni)))) continue;
+            if (media_raw := node.getAttribute("media")) {
+                const m_trim = std.mem.trim(u8, media_raw, " \t\r\n");
+                if (m_trim.len > 0) {
+                    const mql = MediaQueryList.parse(m_trim) catch continue;
+                    const env = MediaEnv{
+                        media_type: MediaType.screen,
+                        width: @as(f64, vw),
+                        height: @as(f64, vh),
+                    };
+                    if (!mql.evaluate(env)) continue;
+                }
+            }
             style_buf.clearRetainingCapacity();
             let child = node.first_child;
             while (child != NULL_NODE && @as(usize, child) < node_count) {

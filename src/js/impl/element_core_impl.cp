@@ -831,6 +831,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             }
         }
     }
+    if ((std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc")) && isElementConnected(ctx, this_val)) {
+        if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
+            defer alloc.free(tag_l);
+            if (std.mem.eql(u8, tag_l, "iframe") || (std.mem.eql(u8, tag_l, "frame") && std.mem.eql(u8, key, "src"))) {
+                callGlobal3(ctx, "__capsurf_on_iframe_attr_changed", this_val, key_js, val_js);
+            }
+        }
+    }
 
     return jsUndefined();
 }

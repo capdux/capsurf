@@ -2920,7 +2920,7 @@ fn dtlLinkMediaMatches(ctx: *JSContext, global: JSValue, link_el: JSValue): bool
     if (dtlIsObj(on)) {
         let tbuf: [64]u8 = undefined;
         const tag = tbuf[0..dtlGetTagLower(ctx, on, &tbuf)];
-        if (std.mem.eql(u8, tag, "link")) {
+        if (std.mem.eql(u8, tag, "link") || std.mem.eql(u8, tag, "style")) {
             const global = JS_GetGlobalObject(ctx);
             defer JS_FreeValue(ctx, global);
             if (!dtlLinkMediaMatches(ctx, global, on)) {

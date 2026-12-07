@@ -4580,3 +4580,11 @@
 - **核心推进**：
   - 通过进程内 POSIX socket (`bind(port=0)` + `getsockname`) 线程级临时 HTTP 服务与 `MockFixtures`/`DirectCdpClient`，完成 `batch67..73` 共 57 个套件的 1:1 转换与 `cpc fix` + `cpc brief -n 8` 4 门禁验收。
   - 至此全库 392 顶层 + 172 demo 套件（除 Boa/V8 桥接专属外）已 100% 完成 CP 4 线程直连内核化，累计 `72/73` 批实测 **523 / 576 PASS（90.8%）**，含 **46 批 8/8 100% 全绿**。
+
+## Phase 1409: 动态 `iframe.src`、`<style media>`、选区事件与非 JS `<script>` 根因修复，`batch55`/`batch72` 晋级 8/8 全绿
+- **核心修复**：
+  - `html_image_iframe_impl.cp` + `element_core_impl.cp`：`qjs_element_set_attribute` 对已连接 `iframe`/`frame` 的 `src`/`srcdoc` 变更触发子帧导航与 `_contentWindow` 水合，`batch72` 晋级 **8/8 (100%)**。
+  - `stylo_adapter.cp` + `dom_binding.cp` + `dom_binding_tail_impl.cp` + `window_css_rawmap_impl.cp`：统一为 `<style>` 与 `@scope` 接入动态 `(vw, vh)` `media` 属性求值，`batch48` 晋级 **7/8**。
+  - `html_forms_extra_impl.cp`：注册全局 `__capsurf_scheduleInputSelectEvents`，`batch55` 晋级 **8/8 (100%)**。
+  - `session.cp`：`isExecutableScriptType` 过滤 `application/json` 等非可执行脚本类型。
+- **验证**：累计 **48 批 8/8 全绿**，总实测 **526 / 576 PASS（91.3%）**。

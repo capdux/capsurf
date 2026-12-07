@@ -806,6 +806,31 @@ pub struct HttpLoader {
                 ) catch "Access-Control-Allow-Origin: *\r\n";
             } else if (std.mem.indexOf(u8, target_url, "/policy-script.js") != null) {
                 fix_raw_hdrs = "Access-Control-Allow-Origin: *\r\n";
+            } else if (std.mem.indexOf(u8, target_url, "/set-cookie") != null) {
+                let req_orig: []const u8 = "*";
+                if (std.mem.startsWith(u8, initiator_url, "http://") || std.mem.startsWith(u8, initiator_url, "https://")) {
+                    const scheme_end = (std.mem.indexOf(u8, initiator_url, "://") orelse 0) + 3;
+                    const slash_idx = std.mem.indexOfScalarPos(u8, initiator_url, scheme_end, '/') orelse initiator_url.len;
+                    req_orig = initiator_url[0..slash_idx];
+                }
+                if (raw_v := MockFixtures.extractQueryParam(target_url, "v")) {
+                    let dec_buf: [1024]u8 = undefined;
+                    const sc_val = MockFixtures.decodeUri(raw_v, &dec_buf);
+                    if (sc_val.len > 0) {
+                        fix_raw_hdrs = std.fmt.allocPrint(
+                            session.allocator,
+                            "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\nSet-Cookie: {s}\r\n",
+                            .{ req_orig, sc_val },
+                        ) catch "Access-Control-Allow-Origin: *\r\n";
+                    }
+                }
+                if (fix_raw_hdrs.len == 0) {
+                    fix_raw_hdrs = std.fmt.allocPrint(
+                        session.allocator,
+                        "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\n",
+                        .{ req_orig },
+                    ) catch "Access-Control-Allow-Origin: *\r\n";
+                }
             } else if (std.mem.indexOf(u8, target_url, "/allow-headers") != null) {
                 if (raw_allow := MockFixtures.extractQueryParam(target_url, "allow")) {
                     let dec_buf: [1024]u8 = undefined;

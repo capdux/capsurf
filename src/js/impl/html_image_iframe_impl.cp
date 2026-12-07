@@ -3833,6 +3833,83 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     return jsUndefined();
 }
 
+@c fn qjs_ii_on_iframe_attr_changed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const iframe_el = unsafe { argv[0] };
+    if (!iiIsObjectOrFunction(iframe_el)) return jsUndefined();
+
+    const sup = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_suppressSetAttrNav") };
+    const is_suppressed = iiIsTruthy(ctx, sup);
+    JS_FreeValue(ctx, sup);
+    if (is_suppressed) return jsUndefined();
+
+    const conn = unsafe { JS_GetPropertyStr(ctx, iframe_el, "isConnected") };
+    const is_conn = iiIsTruthy(ctx, conn);
+    JS_FreeValue(ctx, conn);
+    if (!is_conn) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const key_s = iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsUndefined();
+    defer alloc.free(key_s);
+
+    if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {
+        const val_v = if (argc >= 3) JS_DupValue(ctx, unsafe { argv[2] }) else iiGetAttribute(ctx, iframe_el, "srcdoc");
+        defer JS_FreeValue(ctx, val_v);
+        iiHandleIframeSrcdocNavigation(ctx, iframe_el, val_v);
+        return jsUndefined();
+    }
+
+    if (!std.ascii.eqlIgnoreCase(key_s, "src")) return jsUndefined();
+    if (iiHasAttribute(ctx, iframe_el, "srcdoc")) return jsUndefined();
+
+    if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
+        defer alloc.free(loading_s);
+        if (std.ascii.eqlIgnoreCase(loading_s, "lazy")) return jsUndefined();
+    }
+
+    const raw_src = if (argc >= 3)
+        (iiToSliceAlloc(ctx, unsafe { argv[2] }, alloc) orelse return jsUndefined())
+    else
+        (iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse return jsUndefined());
+    defer alloc.free(raw_src);
+
+    const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
+    if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "about:blank") || iiAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {
+        const ab = jsNewString(ctx, "about:blank");
+        iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
+        JS_FreeValue(ctx, ab);
+        return jsUndefined();
+    }
+
+    let base_v = jsUndefined();
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
+    if (iiIsObjectOrFunction(owner_doc)) {
+        const dbu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
+        if (!jsIsNull(dbu) && !jsIsUndefined(dbu) && iiIsTruthy(ctx, dbu)) {
+            base_v = dbu;
+        } else {
+            JS_FreeValue(ctx, dbu);
+        }
+    }
+    JS_FreeValue(ctx, owner_doc);
+    if (jsIsUndefined(base_v)) {
+        base_v = iiResolveBaseHref(ctx, "about:blank");
+    }
+    defer JS_FreeValue(ctx, base_v);
+
+    const raw_v = iiJsNewStringSlice(ctx, raw_src);
+    defer JS_FreeValue(ctx, raw_v);
+    let resolved_v = iiResolveUrlWithBase(ctx, raw_v, base_v);
+    if (jsIsException(resolved_v)) {
+        JS_FreeValue(ctx, resolved_v);
+        resolved_v = jsNewString(ctx, "about:blank");
+    }
+    iiHandleIframeNavigation(ctx, iframe_el, resolved_v, jsUndefined());
+    JS_FreeValue(ctx, resolved_v);
+    return jsUndefined();
+}
+
 @c fn qjs_ii_on_iframe_disconnected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
@@ -4035,7 +4112,9 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     defer alloc.free(s);
     const js_s = iiJsNewStringSlice(ctx, s);
     defer JS_FreeValue(ctx, js_s);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_suppressSetAttrNav", jsBool(true)); }
     iiSetAttribute(ctx, this_val, "srcdoc", js_s);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_suppressSetAttrNav", jsBool(false)); }
 
     const conn = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
     const is_conn = iiIsTruthy(ctx, conn);
@@ -4516,6 +4595,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_fire_iframe_load", qjs_ii_fire_iframe_load, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getOrCreateIframeWindow", qjs_ii_get_or_create_iframe_window, 2);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_connected", qjs_ii_on_iframe_connected, 2);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_attr_changed", qjs_ii_on_iframe_attr_changed, 3);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_disconnected", qjs_ii_on_iframe_disconnected, 1);
 
     // 3. Hook Element.prototype.innerHTML for dynamically inserted iframes/frames

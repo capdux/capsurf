@@ -6953,3 +6953,8 @@
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `72/73` 批直连 CDP 实测 `523 / 576 PASS (90.8%)`，46 批 8/8 全绿）
 - **新增**：
   - `test/e2e/cp/test_direct_cdp_e2e_batch67..73.cp`（7 批共 57 个 1:1 复刻的 4 线程直连内核 CDP 套件，全面覆盖剩余顶层 HTTP 套件与全部 47 个 HTTP/demo 套件）
+
+### Phase 1409 (2026-12-08)
+- **修改**：
+  - `src/cdp/session.cp`、`src/css/stylo_adapter.cp`、`src/js/dom_binding.cp`、`src/js/impl/{dom_binding_tail,element_core,html_forms_extra,html_image_iframe,window_css_rawmap}_impl.cp`、`src/net/{http_loader,mock_fixtures}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`batch55`、`batch72` 晋级 8/8 全绿，`batch48` 晋级 7/8，累计 48 批 8/8 全绿，**526 / 576 PASS**）

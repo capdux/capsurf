@@ -958,6 +958,10 @@ pub struct MockFixtures {
             return "";
         }
 
+        if (std.mem.indexOf(u8, url, "/set-cookie") != null) {
+            return "ok";
+        }
+
         if (std.mem.indexOf(u8, url, "/oversize-doc.html") != null) {
             const small_doc = "<html><body>small</body></html>";
             const len = @min(small_doc.len, out_buf.len);

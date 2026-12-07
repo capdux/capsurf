@@ -1429,14 +1429,14 @@ fn docHasContainerQuery(doc: *const Document): bool {
     return false;
 }
 
-fn linkMediaMatchesScreen(media_raw: []const u8): bool {
+fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     const trimmed = std.mem.trim(u8, media_raw, " \t\r\n");
     if (trimmed.len == 0) return true;
     const mql = MediaQueryList.parse(trimmed) catch return false;
     const env = MediaEnv {
         media_type: MediaType.screen,
-        width: 1280.0,
-        height: 720.0,
+        width: vw,
+        height: vh,
     };
     return mql.evaluate(env);
 }
@@ -1923,7 +1923,7 @@ fn directShadowRoot(doc: *const Document, nid: NodeId): NodeId {
     return NULL_NODE;
 }
 
-fn collectShadowRootCssInto(doc: *const Document, sr_nid: NodeId, css_buf: []u8): usize {
+fn collectShadowRootCssInto(doc: *const Document, sr_nid: NodeId, css_buf: []u8, vw: f64, vh: f64): usize {
     let css_len: usize = 0;
     let snid: usize = 1;
     while (snid < doc.nodes.items.len) : (snid += 1) {
@@ -1931,6 +1931,8 @@ fn collectShadowRootCssInto(doc: *const Document, sr_nid: NodeId, css_buf: []u8)
         if (sn.node_type != NodeType.Element) continue;
         if (!std.ascii.eqlIgnoreCase(sn.tag_name, "style")) continue;
         if (directShadowRoot(doc, @as(NodeId, @intCast(snid))) != sr_nid) continue;
+        const media_attr = sn.getAttribute("media") ?? "";
+        if (!linkMediaMatchesScreen(media_attr, vw, vh)) continue;
         if (sn.text_content.len > 0) {
             const copy_len = @min(sn.text_content.len, css_buf.len - css_len);
             @memcpy(css_buf[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
@@ -1953,7 +1955,7 @@ fn collectShadowRootCssInto(doc: *const Document, sr_nid: NodeId, css_buf: []u8)
     return css_len;
 }
 
-fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32) {
+fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32, vh: f32) {
     const count = doc.nodes.items.len;
     if (count == 0 || styles.len < count) return;
     let has_shadow = false;
@@ -1979,7 +1981,7 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32)
         const srn = &doc.nodes.items[sr_idx];
         if (srn.node_type != NodeType.Document || !std.mem.eql(u8, srn.tag_name, "#shadow-root")) continue;
         const sr_nid: NodeId = @intCast(sr_idx);
-        const sr_css_len = collectShadowRootCssInto(doc, sr_nid, sr_css_buf);
+        const sr_css_len = collectShadowRootCssInto(doc, sr_nid, sr_css_buf, @as(f64, vw), @as(f64, vh));
         if (sr_css_len == 0) continue;
         StyleSheet.parseInto(sr_sheet_ptr, sr_css_buf[0..sr_css_len], vw, false);
         Cascade.computeStyles(doc, sr_sheet_ptr, sr_styles, 16.0);
@@ -1992,7 +1994,7 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32)
     }
 }
 
-fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: []u8): usize {
+fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: []u8, vw: f64, vh: f64): usize {
     let css_len: usize = 0;
     let snid: usize = 0;
     while (snid < doc.nodes.items.len) : (snid += 1) {
@@ -2001,6 +2003,8 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
         if (!doc.isConnectedNode(@as(NodeId, @intCast(snid)))) continue;
         if (directShadowRoot(doc, @as(NodeId, @intCast(snid))) != NULL_NODE) continue;
         if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+            const media_attr = sn.getAttribute("media") ?? "";
+            if (!linkMediaMatchesScreen(media_attr, vw, vh)) continue;
             if (sn.text_content.len > 0) {
                 const copy_len = @min(sn.text_content.len, css_buf.len - css_len);
                 @memcpy(css_buf[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
@@ -2031,7 +2035,7 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
                 }
                 if (is_sheet) {
                     const media_attr = sn.getAttribute("media") ?? "";
-                    if (linkMediaMatchesScreen(media_attr)) {
+                    if (linkMediaMatchesScreen(media_attr, vw, vh)) {
                         if (href := sn.getAttribute("href")) {
                             let link_buf: [65536]u8 = undefined;
                             let res_opt: ([]const u8)? = null;
@@ -2308,7 +2312,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         defer if (!css_buf_transferred && css_buf != null) std.heap.page_allocator.free(css_buf.?);
         let css_len: usize = 0;
         if (css_buf != null) {
-            css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?);
+            css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?, @as(f64, lt.viewport_width), @as(f64, lt.viewport_height));
             css_len = appendExternalCss(css_buf.?, css_len, dom_ctx.external_css);
             css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
         }
@@ -2367,7 +2371,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
 
         let styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
         Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
-        applyShadowRootStyles(doc, styles, lt.viewport_width);
+        applyShadowRootStyles(doc, styles, lt.viewport_width, lt.viewport_height);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
@@ -2425,20 +2429,22 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     const css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return null;
     let css_buf_transferred = false;
     defer if (!css_buf_transferred) std.heap.page_allocator.free(css_buf);
-    let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf);
+    let vw: f32 = 1280.0;
+    let vh: f32 = 720.0;
+    if (lt := dom_ctx.layout) {
+        vw = lt.viewport_width;
+        vh = lt.viewport_height;
+    }
+    let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf, @as(f64, vw), @as(f64, vh));
     css_len = appendExternalCss(css_buf, css_len, dom_ctx.external_css);
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
-    let vw: f32 = 1280.0;
-    if (lt := dom_ctx.layout) {
-        vw = lt.viewport_width;
-    }
     let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return null;
     defer std.heap.c_allocator.destroy(sheet_ptr);
     StyleSheet.parseInto(sheet_ptr, full_css, vw, false);
     const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
-    applyShadowRootStyles(doc, styles, vw);
+    applyShadowRootStyles(doc, styles, vw, vh);
     if (lt := dom_ctx.layout) {
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;

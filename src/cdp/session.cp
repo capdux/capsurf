@@ -3203,6 +3203,28 @@ pub struct CdpPageSession {
         return !_.checkWindowStopped();
     }
 
+    static fn isExecutableScriptType(type_raw: []const u8): bool {
+    const semi = std.mem.indexOfScalar(u8, type_raw, ';') orelse type_raw.len;
+    const essence = std.mem.trim(u8, type_raw[0..semi], " \t\r\n\x0c");
+    if (essence.len == 0) return true;
+    return std.ascii.eqlIgnoreCase(essence, "text/javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/x-javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/x-ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/x-javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/x-ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.0") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.1") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.2") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.3") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.4") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript1.5") ||
+        std.ascii.eqlIgnoreCase(essence, "text/jscript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/livescript");
+}
+
     pub fn executeClassicScript(*_, code: []const u8, script_url: []const u8, script_nid: usize, has_src: bool) {
         if (_.script_execution_disabled) return;
         let cs_buf: [280]u8 = undefined;
@@ -4897,9 +4919,13 @@ pub struct CdpPageSession {
                 const cur_script_idx = script_idx;
                 script_idx += 1;
                 const has_nomodule = n.hasAttribute("nomodule");
-                const type_attr = n.getAttribute("type") ?? "";
+                const type_attr_raw = n.getAttribute("type") ?? "";
+                const type_attr = std.mem.trim(u8, type_attr_raw, " \t\r\n\x0c");
                 const is_module = std.ascii.eqlIgnoreCase(type_attr, "module");
                 const is_importmap = std.ascii.eqlIgnoreCase(type_attr, "importmap");
+                if (!is_module && !is_importmap && !isExecutableScriptType(type_attr_raw)) {
+                    continue;
+                }
                 if (has_nomodule && !is_module && !is_importmap) {
                     continue;
                 }

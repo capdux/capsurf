@@ -2102,10 +2102,33 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
 // 8. collectElementOwnDeclarations
 // =========================================================================
 
-fn rwScanScopeCssNode(c: *JSContext, a: std.mem.Allocator, nd: JSValue, out_list: *std.ArrayListUnmanaged([]const u8)) {
+fn rwStyleNodeMediaMatches(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, sn: JSValue): bool {
+    const media_raw = rwTrim(rwGetAttribute(ctx, alloc, sn, "media") ?? "");
+    if (media_raw.len == 0) return true;
+    let start: usize = 0;
+    let mi: usize = 0;
+    while (mi <= media_raw.len) : (mi += 1) {
+        if (mi == media_raw.len || media_raw[mi] == ',') {
+            const mq = rwToLowerAlloc(alloc, rwTrim(media_raw[start..mi]));
+            start = mi + 1;
+            if (mq.len == 0) continue;
+            if (std.mem.eql(u8, mq, "print") || std.mem.eql(u8, mq, "only print") || std.mem.eql(u8, mq, "speech") || std.mem.eql(u8, mq, "not screen") || std.mem.eql(u8, mq, "not all")) continue;
+            if (rwIndexOf(mq, "print") != null && !rwStartsWith(mq, "not print") && rwIndexOf(mq, "screen") == null && rwIndexOf(mq, "all") == null) continue;
+            if (rwEvaluateMediaQuery(ctx, global_obj, mq)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSValue, out_list: *std.ArrayListUnmanaged([]const u8)) {
     if (!rwIsValidObj(nd)) return;
     const tg = rwGetTagLower(c, a, nd);
     if (std.mem.eql(u8, tg, "style")) {
+        if (!rwStyleNodeMediaMatches(c, g, a, nd)) {
+            return;
+        }
         const sh = rwGetPropStr(c, nd, "_sheet");
         defer JS_FreeValue(c, sh);
         const sh_dis = rwIsValidObj(sh) && rwGetBoolProp(c, sh, "disabled", false);
@@ -2130,7 +2153,7 @@ fn rwScanScopeCssNode(c: *JSContext, a: std.mem.Allocator, nd: JSValue, out_list
         }
     } else if (std.mem.eql(u8, tg, "link")) {
         const rel_s = rwGetAttribute(c, a, nd, "rel") ?? "";
-        if (rwHasRelStylesheet(rel_s)) {
+        if (rwHasRelStylesheet(rel_s) && rwStyleNodeMediaMatches(c, g, a, nd)) {
             const sh = rwGetPropStr(c, nd, "sheet");
             defer JS_FreeValue(c, sh);
             if (rwIsValidObj(sh) && !rwGetBoolProp(c, sh, "disabled", false)) {
@@ -2150,7 +2173,7 @@ fn rwScanScopeCssNode(c: *JSContext, a: std.mem.Allocator, nd: JSValue, out_list
         let ci: u32 = 0;
         while (ci < clen) : (ci += 1) {
             const child = JS_GetPropertyUint32(c, cnodes, ci);
-            rwScanScopeCssNode(c, a, child, out_list);
+            rwScanScopeCssNode(c, g, a, child, out_list);
             JS_FreeValue(c, child);
         }
     }
@@ -2162,13 +2185,13 @@ fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.m
     let texts: std.ArrayListUnmanaged([]const u8) = .empty;
 
     if (rwGetIntProp(ctx, sc, "nodeType", 0) == 11) {
-        rwScanScopeCssNode(ctx, alloc, sc, &texts);
+        rwScanScopeCssNode(ctx, global_obj, alloc, sc, &texts);
     } else {
         const hd = rwGetPropStr(ctx, sc, "head");
-        if (rwIsValidObj(hd)) rwScanScopeCssNode(ctx, alloc, hd, &texts);
+        if (rwIsValidObj(hd)) rwScanScopeCssNode(ctx, global_obj, alloc, hd, &texts);
         JS_FreeValue(ctx, hd);
         const bd = rwGetPropStr(ctx, sc, "body");
-        if (rwIsValidObj(bd)) rwScanScopeCssNode(ctx, alloc, bd, &texts);
+        if (rwIsValidObj(bd)) rwScanScopeCssNode(ctx, global_obj, alloc, bd, &texts);
         JS_FreeValue(ctx, bd);
     }
 
@@ -2480,26 +2503,7 @@ fn collectElementOwnDeclarationsImpl(
         defer JS_FreeValue(ctx, sn);
         if (!rwIsValidObj(sn)) continue;
 
-        const media_raw = rwTrim(rwGetAttribute(ctx, alloc, sn, "media") ?? "");
-        if (media_raw.len > 0) {
-            let media_ok = false;
-            let start: usize = 0;
-            let mi: usize = 0;
-            while (mi <= media_raw.len) : (mi += 1) {
-                if (mi == media_raw.len || media_raw[mi] == ',') {
-                    const mq = rwToLowerAlloc(alloc, rwTrim(media_raw[start..mi]));
-                    start = mi + 1;
-                    if (mq.len == 0) continue;
-                    if (std.mem.eql(u8, mq, "print") || std.mem.eql(u8, mq, "only print") || std.mem.eql(u8, mq, "speech") || std.mem.eql(u8, mq, "not screen") || std.mem.eql(u8, mq, "not all")) continue;
-                    if (rwIndexOf(mq, "print") != null && !rwStartsWith(mq, "not print") && rwIndexOf(mq, "screen") == null && rwIndexOf(mq, "all") == null) continue;
-                    if (rwEvaluateMediaQuery(ctx, global_obj, mq)) {
-                        media_ok = true;
-                        break;
-                    }
-                }
-            }
-            if (!media_ok) continue;
-        }
+        if (!rwStyleNodeMediaMatches(ctx, global_obj, alloc, sn)) continue;
 
         const sn_tag = rwGetTagLower(ctx, alloc, sn);
         let text: []const u8 = "";
