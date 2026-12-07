@@ -10887,6 +10887,8 @@ pub struct Cascade {
             if (node.node_type != NodeType.Element) {
                 if (node.node_type == NodeType.Document && std.mem.eql(u8, node.tag_name, "#shadow-root") && node.parent != NULL_NODE && @as(usize, node.parent) < nid) {
                     style.initForNode(node, &out_styles[@as(usize, node.parent)]);
+                } else if (node.node_type == NodeType.Text && node.parent != NULL_NODE && @as(usize, node.parent) < nid) {
+                    style.webfont = out_styles[@as(usize, node.parent)].webfont;
                 }
                 out_styles[nid] = style;
                 continue;
@@ -11543,6 +11545,12 @@ pub struct Cascade {
         }
         let dir_nid: usize = 1;
         while (dir_nid < total && dir_nid < out_styles.len) : (dir_nid += 1) {
+            const dir_node = &doc.nodes.items[dir_nid];
+            if (dir_node.node_type == NodeType.Text && !out_styles[dir_nid].webfont.loaded && dir_node.parent != NULL_NODE && @as(usize, dir_node.parent) < out_styles.len) {
+                let wf_st = out_styles[dir_nid];
+                wf_st.webfont = out_styles[@as(usize, dir_node.parent)].webfont;
+                out_styles[dir_nid] = wf_st;
+            }
             if (!out_styles[dir_nid].has_explicit_direction) {
                 let cur = doc.resolveFlatTreeParent(@intCast(dir_nid));
                 let hops: usize = 0;

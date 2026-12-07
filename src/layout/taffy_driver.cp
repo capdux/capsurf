@@ -8,7 +8,7 @@
 
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
-import { Document, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { WebfontStyleMetrics } from "../css/font_face.cp";
 import {
     LayoutDisplay,
@@ -253,6 +253,7 @@ pub struct MoliGridItemPlacement {
     margin_top_calc: MoliCalcDim = MoliCalcDim{},
     margin_bottom_calc: MoliCalcDim = MoliCalcDim{},
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
+    line_clamp: u32 = 0,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -1019,9 +1020,33 @@ fn td_measureLeafText(
             ps.tab_size = gp.tab_size;
             ps.tab_size_is_length = gp.tab_size_is_length;
             ps.webfont = gp.webfont;
+            if (!ps.webfont.loaded && gp_idx < ctx.doc.nodes.items.len && ctx.doc.nodes.items[gp_idx].node_type == NodeType.Text) {
+                const parent_dom = ctx.doc.nodes.items[gp_idx].parent;
+                if (parent_dom != NULL_NODE && @as(usize, parent_dom) < ctx.grid_placements.len) {
+                    ps.webfont = ctx.grid_placements[@as(usize, parent_dom)].webfont;
+                }
+            }
         }
     }
-    return measureInlineText(text, &ps, max_w_opt, 0);
+    let line_clamp: u32 = 0;
+    let anc_box: u32 = node.parent;
+    let steps: u32 = 0;
+    while (anc_box != NULL_BOX_ID && steps < 256) : (steps += 1) {
+        const b_idx: usize = @as(usize, anc_box);
+        if (b_idx >= ctx.box_tree.nodes.items.len) break;
+        const b = &ctx.box_tree.nodes.items[b_idx];
+        if (b.style.display != .Inline) {
+            const anc_dom = if (b.dom_node != NULL_NODE) b.dom_node else b.owner_dom_node;
+            if (anc_dom != NULL_NODE) {
+                if (@as(usize, anc_dom) < ctx.grid_placements.len) {
+                    line_clamp = ctx.grid_placements[@as(usize, anc_dom)].line_clamp;
+                }
+                break;
+            }
+        }
+        anc_box = b.parent;
+    }
+    return measureInlineText(text, &ps, max_w_opt, line_clamp);
 }
 
 fn td_nodeIsCollapsibleWs(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
@@ -1036,7 +1061,7 @@ fn td_isLeafInlineContent(node: *const BoxNode): bool {
     if (node.kind == .Text || node.kind == .GeneratedContent || node.kind == .Replaced || node.kind == .ListMarker) {
         return true;
     }
-    return node.establishes_ifc || node.style.display != .Inline;
+    return node.style.display != .Inline;
 }
 
 fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool, skip_collapsible_ws: bool): u32 {
@@ -1090,7 +1115,7 @@ fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool
         const p_idx: usize = @as(usize, b.parent);
         if (p_idx >= total) return NULL_BOX_ID;
         const p = &ctx.box_tree.nodes.items[p_idx];
-        if (p.establishes_ifc || p.style.display != .Inline) {
+        if (p.style.display != .Inline) {
             return NULL_BOX_ID;
         }
         cur = b.parent;
@@ -2004,6 +2029,20 @@ fn td_buildTaffySubtree(
     let has_gp: bool = false;
     let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
     if (node.dom_node != NULL_NODE) {
+        if (node.kind == .TableCell || node.style.display == .TableCell) {
+            if (cs_raw := ctx.doc.getAttribute(node.dom_node, "colspan")) {
+                const cs = td_parseUintAttr(cs_raw);
+                if (cs >= 1) {
+                    style.colspan = @as(u16, @intCast(if (cs > 1000) @as(u32, 1000) else cs));
+                }
+            }
+            if (rs_raw := ctx.doc.getAttribute(node.dom_node, "rowspan")) {
+                const rs = td_parseUintAttr(rs_raw);
+                if (rs >= 1) {
+                    style.rowspan = @as(u16, @intCast(if (rs > 1000) @as(u32, 1000) else rs));
+                }
+            }
+        }
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
             has_gp = true;

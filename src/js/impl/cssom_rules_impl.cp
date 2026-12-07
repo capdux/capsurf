@@ -2015,12 +2015,15 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     ruleListClear(ctx, data.rules_list);
     setOptSlice(&data.last_parsed_text, text);
 
+    const stripped = crStripCommentsAlloc(std.heap.c_allocator, text);
+    defer std.heap.c_allocator.free(stripped);
+
     const split_fn = getGlobalHelperFn(ctx, "__capsurf_splitStylesheetRules");
     const construct_fn = getGlobalHelperFn(ctx, "__capsurf_constructRule");
     if (!jsIsUndefined(split_fn) && !jsIsUndefined(construct_fn)) {
         defer JS_FreeValue(ctx, split_fn);
         defer JS_FreeValue(ctx, construct_fn);
-        let s_args: [1]JSValue = [jsNewString(ctx, text)];
+        let s_args: [1]JSValue = [jsNewString(ctx, stripped)];
         defer JS_FreeValue(ctx, s_args[0]);
         const chunks = JS_Call(ctx, split_fn, jsUndefined(), 1, unsafe { @ptrCast(&s_args[0]) });
         if (!jsIsException(chunks) && JS_IsArray(chunks)) {
@@ -2053,14 +2056,14 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     let pos: usize = 0;
     let start: usize = 0;
     let depth: i32 = 0;
-    while (pos < text.len) : (pos += 1) {
-        const ch = text[pos];
+    while (pos < stripped.len) : (pos += 1) {
+        const ch = stripped[pos];
         if (ch == '{') {
             depth += 1;
         } else if (ch == '}') {
             if (depth > 0) depth -= 1;
             if (depth == 0) {
-                const seg = trimAscii(text[start..(pos + 1)]);
+                const seg = trimAscii(stripped[start..(pos + 1)]);
                 if (seg.len > 0) {
                     const seg_js = jsNewString(ctx, seg);
                     const rule = parseAndConstructRule(ctx, seg_js, sheet_val, jsNull(), jsUndefined());

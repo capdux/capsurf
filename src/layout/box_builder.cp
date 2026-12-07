@@ -755,9 +755,10 @@ struct BoxBuilderCtx {
         if (!has_block) {
             if (has_inline) {
                 _.tree.attachChildrenSlice(parent_box, children);
+                const is_inline_flow = parent_display.isInlineFlow();
                 if (*p := _.tree.getBoxMut(parent_box)) {
-                    p.establishes_ifc = true;
-                    p.formatting_context = .Inline;
+                    p.establishes_ifc = !is_inline_flow;
+                    p.formatting_context = if (is_inline_flow) .None else .Inline;
                 }
                 return;
             }

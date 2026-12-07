@@ -975,6 +975,7 @@ pub fn computeMoliProjectedBoxes(
             margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             webfont: cs.webfont,
+            line_clamp: if (cs.is_line_clamped && cs.webkit_line_clamp > 0) cs.webkit_line_clamp else 0,
         };
     }
 

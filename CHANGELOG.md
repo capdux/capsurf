@@ -6866,3 +6866,10 @@
   - `src/js/impl/cssom_rules_impl.cp`、`src/net/mock_fixtures.cp`、`src/cdp/session.cp`（`_reparseText`、`<link>` 规则解析、`/cors-sheet-redirect.css` 与跨域重定向 `origin_clean`）
   - `src/js/impl/{element_scroll_geom,element_core}_impl.cp`（滚动容器 `@ceil` 边界对齐）
   - `src/layout/taffy_driver.cp`（`TableCell` `colspan`/`rowspan` 透传，随 Phase 1397 并行修改合并提交）
+
+### Phase 1397 (2026-12-07)
+- **修改**：
+  - `src/css/cascade.cp`（`NodeType.Text` 继承父元素 `webfont`）
+  - `src/layout/box_builder.cp`（`display: inline` 行内流不再建立独立 IFC）
+  - `src/layout/{moli_adapter,taffy_driver}.cp`（`line_clamp` 透传、`#text` `webfont` 父回退、`display != .Inline` IFC 边界、`TableCell` `colspan`/`rowspan`）
+  - `src/js/impl/cssom_rules_impl.cp`（`sheetReparseText` 剥离 CSS 注释）

@@ -4509,3 +4509,10 @@
   - **外部 `<link>` CSSOM 与重定向透明度**：补全 `_reparseText`、`_preloadedCssText` 解析与跨域重定向 `origin_clean = false` 追踪后，`cors-stylesheets` 跃升至 6/7。
   - **表格 `colspan`/`rowspan` 透传**：`taffy_driver.cp` 映射 DOM `colspan`/`rowspan` 后 `multiColumn` 精准对齐 Chrome。
 - **验证**：`cpc brief -n 8` 7 文件 PASS，`test_js_dom.cp` 9/9、`test_native_webapis.cp` 7/7、`test_layout.cp` 3/3；`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1397: Webfont 5 套件、`cors-stylesheets` (7/7) 与 `webkit-box-line-clamp` (1/1) 全绿验收
+- **核心排障**：
+  - **`#text` 节点 `webfont` 继承断链**：`cascade.cp` 对 `NodeType.Text` 继承父元素 `webfont` 且 `taffy_driver.cp` 增加父回退后，`author-webfont` (2/2)、`gateway-font-shaping` (2/2)、`font-face-unicode-range-gating` (3/3)、`pseudo-text-font-arrival` (1/1) 全部 100% 全绿。
+  - **行内元素 IFC 边界 & `line_clamp` 桥接**：`box_builder.cp` 禁止 `display: inline` 建独立 IFC 后跨 span 边界空白对齐 `22px`；`taffy_driver.cp` 桥接 `webkit_line_clamp` 后 `webkit-box-line-clamp` (1/1) 全绿。
+  - **CSSOM 注释剥离**：`sheetReparseText` 调用 `crStripCommentsAlloc` 后，`cors-stylesheets` (7/7) 全绿。
+- **验证**：`cpc brief -n 8` 5 文件 PASS，3 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
