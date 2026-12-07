@@ -646,6 +646,9 @@ pub fn registerAbortClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue
 
     const as_ctor = unsafe { JS_NewCFunction2(ctx, qjs_abortsignal_ctor, "AbortSignal", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, as_ctor, as_proto);
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor))) {
+        * = JS_SetPrototype(ctx, as_ctor, et_ctor);
+    }
     webidlDefineMethod(ctx, as_ctor, "abort", qjs_abortsignal_abort, 0);
     webidlDefineMethod(ctx, as_ctor, "timeout", qjs_abortsignal_timeout, 1);
     webidlDefineMethod(ctx, as_ctor, "any", qjs_abortsignal_any, 1);

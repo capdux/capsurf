@@ -60,6 +60,7 @@ pub struct EmulationHandler {
             session.layout.viewport_width = clamped.width;
             session.layout.viewport_height = clamped.height;
             if (dctx := session.dom_ctx) {
+                dctx.emulated_media_print = session.emulated_media_print;
                 dctx.layout_dirty = true;
             }
 
@@ -100,6 +101,7 @@ pub struct EmulationHandler {
             session.device_scale_factor = 1.0;
             session.is_mobile = false;
             if (dctx := session.dom_ctx) {
+                dctx.emulated_media_print = session.emulated_media_print;
                 dctx.layout_dirty = true;
             }
             if (session.has_document) {
@@ -133,6 +135,7 @@ pub struct EmulationHandler {
                     std.mem.indexOf(u8, raw_features, "\"dark\"") != null;
             }
             if (dctx := session.dom_ctx) {
+                dctx.emulated_media_print = session.emulated_media_print;
                 dctx.layout_dirty = true;
             }
             session.applyEmulatedMediaToJs();

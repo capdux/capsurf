@@ -2716,7 +2716,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
     static fn pumpScreencastFrameForSession(client_fd: i32, sess: *CdpPageSession, now_ms: i64): bool! {
         if (!sess.has_document) return false;
         if (!sess.screencast_handler.canSendFrame()) return false;
-        if (!sess.screencast_handler.isIntervalElapsed(now_ms)) return false;
+        const has_dirty_render = if (dctx := sess.dom_ctx) dctx.layout_dirty else false;
+        if (!has_dirty_render && !sess.screencast_handler.isIntervalElapsed(now_ms)) return false;
 
         let raf_buf: [128]u8 = [0; 128];
         const raf_js = std.fmt.bufPrint(

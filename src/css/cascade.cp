@@ -9690,6 +9690,7 @@ pub struct StyleSheet {
     page_margin: PageMarginRule = PageMarginRule{};
     viewport_w: f32 = 800.0;
     viewport_h: f32 = 600.0;
+    is_print: bool = false;
 
     fn findCounterStyle(name: []const u8): CssCounterStyleRule? {
         let i: usize = 0;
@@ -9740,6 +9741,10 @@ pub struct StyleSheet {
     }
 
     static fn evalMediaPrelude(r: *const CssRule, viewport_w: f32, is_dark: bool): bool {
+        return StyleSheet.evalMediaPreludeWithMedia(r, viewport_w, is_dark, false);
+    }
+
+    static fn evalMediaPreludeWithMedia(r: *const CssRule, viewport_w: f32, is_dark: bool, is_print: bool): bool {
         let cond = std.mem.trim(u8, r.prelude, " \t\r\n");
         if (cond.len >= 6 && std.ascii.startsWithIgnoreCase(cond, "@media")) {
             if (cond.len == 6 || cssIsWs(cond[6]) || cond[6] == '(') {
@@ -9749,7 +9754,7 @@ pub struct StyleSheet {
         if (cond.len == 0) return true;
         if (mql := MediaQueryList.parse(cond) catch null) {
             const env = MediaEnv {
-                media_type: MediaType.screen,
+                media_type: if (is_print) MediaType.print else MediaType.screen,
                 width: @as(f64, viewport_w),
                 height: if (viewport_w == 800.0) @as(f64, 600.0) else @as(f64, 720.0),
                 color_scheme: if (is_dark) .dark else .light,
@@ -9808,7 +9813,7 @@ pub struct StyleSheet {
             if (nr.kind == CssRuleKind.Supports) {
                 matched = StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes);
             } else if (nr.kind == CssRuleKind.Media) {
-                matched = StyleSheet.evalMediaPrelude(nr, viewport_w, is_dark);
+                matched = StyleSheet.evalMediaPreludeWithMedia(nr, viewport_w, is_dark, sheet.is_print);
             }
             if (matched && sheet.rule_count < MAX_SHEET_RULES) {
                 let synth_buf: [2048]u8 = [0; 2048];
@@ -9982,7 +9987,7 @@ pub struct StyleSheet {
                     const sub_layer = StyleSheet.registerLayer(sheet, current_layer, lname);
                     StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1, sub_layer);
                 } else if (nr.kind == CssRuleKind.Media) {
-                    if (StyleSheet.evalMediaPrelude(nr, viewport_w, is_dark)) {
+                    if (StyleSheet.evalMediaPreludeWithMedia(nr, viewport_w, is_dark, sheet.is_print)) {
                         StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1, current_layer);
                     }
                 } else if (nr.kind == CssRuleKind.Supports) {
@@ -10019,6 +10024,11 @@ pub struct StyleSheet {
     }
 
     static fn parseInto(sheet: *StyleSheet, css_text: []const u8, viewport_w: f32, is_dark: bool) {
+        StyleSheet.parseIntoWithMedia(sheet, css_text, viewport_w, is_dark, false);
+    }
+
+    static fn parseIntoWithMedia(sheet: *StyleSheet, css_text: []const u8, viewport_w: f32, is_dark: bool, is_print: bool) {
+        sheet.is_print = is_print;
         sheet.rule_count = 0;
         sheet.container_rule_count = 0;
         sheet.font_face_count = 0;
@@ -10087,7 +10097,7 @@ pub struct StyleSheet {
                     }
                 }
             } else if (r.kind == CssRuleKind.Media) {
-                if (StyleSheet.evalMediaPrelude(r, viewport_w, is_dark)) {
+                if (StyleSheet.evalMediaPreludeWithMedia(r, viewport_w, is_dark, sheet.is_print)) {
                     StyleSheet.appendNestedRulesWithNs(sheet, r.nested_body, ns_slice, viewport_w, is_dark, 0, -1);
                 }
             } else if (r.kind == CssRuleKind.Supports) {

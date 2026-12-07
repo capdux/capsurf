@@ -626,7 +626,8 @@ fn pumpScreencastStep(client: *DirectCdpClient, ack: bool, now_ms: i64): ([]cons
     const sess = client.session;
     if (!sess.has_document) return null;
     if (!sess.screencast_handler.canSendFrame()) return null;
-    if (!sess.screencast_handler.isIntervalElapsed(now_ms)) return null;
+    const has_dirty_render = if (dctx := sess.dom_ctx) dctx.layout_dirty else false;
+    if (!has_dirty_render && !sess.screencast_handler.isIntervalElapsed(now_ms)) return null;
 
     let raf_buf: [128]u8 = [0; 128];
     const raf_js = std.fmt.bufPrint(
@@ -637,8 +638,8 @@ fn pumpScreencastStep(client: *DirectCdpClient, ack: bool, now_ms: i64): ([]cons
     if (raf_js.len > 0) {
         const rv = sess.ctx.eval(raf_js);
         sess.ctx.freeValue(rv);
-        sess.ctx.drainJobs();
     }
+    sess.pumpTimers();
 
     let sx: f32 = 0.0;
     let sy: f32 = 0.0;
@@ -739,7 +740,7 @@ fn runScreencastPipelineOrder(client: *DirectCdpClient, res: *SuiteResult) {
             let ticks: usize = 0;
             while (ticks < 20) : (ticks += 1) {
                 * = usleep(20_000);
-                client.session.ctx.drainJobs();
+                client.session.pumpTimers();
                 if (png := pumpScreencastStep(client, false, nowMs())) {
                     client.session.allocator.free(png);
                     cnt += 1;
@@ -811,7 +812,7 @@ fn runScreencastPipelineOrder(client: *DirectCdpClient, res: *SuiteResult) {
             let ticks: usize = 0;
             while (ticks < 35 && shade_cnt < 64) : (ticks += 1) {
                 * = usleep(20_000);
-                client.session.ctx.drainJobs();
+                client.session.pumpTimers();
                 if (png := pumpScreencastStep(client, true, nowMs())) {
                     if (rgb := samplePngRgb(client.alloc, png, 200, 150)) {
                         shades[shade_cnt] = rgb.r;
@@ -958,7 +959,7 @@ fn runScreencastPipelineOrder(client: *DirectCdpClient, res: *SuiteResult) {
             let ticks: usize = 0;
             while (ticks < 10) : (ticks += 1) {
                 * = usleep(20_000);
-                client.session.ctx.drainJobs();
+                client.session.pumpTimers();
                 if (png := pumpScreencastStep(client, true, nowMs())) {
                     client.session.allocator.free(png);
                     heavy_frames += 1;
@@ -972,7 +973,7 @@ fn runScreencastPipelineOrder(client: *DirectCdpClient, res: *SuiteResult) {
             let ticks: usize = 0;
             while (ticks < 10) : (ticks += 1) {
                 * = usleep(20_000);
-                client.session.ctx.drainJobs();
+                client.session.pumpTimers();
                 if (png := pumpScreencastStep(client, true, nowMs())) {
                     client.session.allocator.free(png);
                     light_frames += 1;

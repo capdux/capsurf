@@ -1103,6 +1103,9 @@ pub struct DomHandler {
         if (std.mem.eql(u8, req.method, "DOM.querySelector")) {
             const sel = extractJsonString(req.params_raw, "selector") ?? "";
             const matched_id = session.querySelector(sel);
+            if (matched_id != NULL_NODE) {
+                session.markDomSubtreeKnown(matched_id, 1, true);
+            }
             const res = std.fmt.bufPrint(
                 out_buf,
                 "{{\"nodeId\":{d}}}",
@@ -1124,6 +1127,9 @@ pub struct DomHandler {
 
             let i: usize = 0;
             while (i < count) : (i += 1) {
+                if (node_ids[i] != NULL_NODE) {
+                    session.markDomSubtreeKnown(node_ids[i], 1, true);
+                }
                 if (i > 0) {
                     str_buf[offset] = ',';
                     offset += 1;

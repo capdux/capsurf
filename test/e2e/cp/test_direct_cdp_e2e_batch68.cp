@@ -16,6 +16,7 @@ import { CdpRequest, CdpEvent, MAX_CDP_EVENTS, extractJsonString } from "../../.
 import { CdpDispatcher } from "../../../src/cdp/dispatch.cp";
 import { performPendingNavigation } from "../../../src/cdp/page.cp";
 import { InterceptVerdict } from "../../../src/cdp/fetch.cp";
+import { setGlobalWbaConfig } from "../../../src/eval/web_bot_auth.cp";
 
 @c {
     struct Timespec {
@@ -247,6 +248,12 @@ fn clickSelector(client: *DirectCdpClient, selector_expr: []const u8): bool {
 // ---------------------------------------------------------------------------
 
 fn runWebBotAuth(client: *DirectCdpClient, res: *SuiteResult) {
+    setGlobalWbaConfig(
+        "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"7pzqD9n5DowPqQg1YpyAUxtlBeilLiLt3HqAIrdcl3c\",\"d\":\"IJvUpx56CeH9lJfzqbwqROWL9mu-i-TlEB3-_in1GjI\"}",
+        "https://wba-test.kitesurf.invalid/.well-known/http-message-signatures-directory",
+    );
+    defer setGlobalWbaConfig("", "");
+
     let ok = client.setViewport(800, 600);
 
     // Case 1 & 2: document + subresource fetch signed & share per-authority signature, page cannot forge

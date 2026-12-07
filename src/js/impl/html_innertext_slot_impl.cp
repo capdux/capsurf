@@ -787,6 +787,15 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const mark_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_markHtmlEventHandlerHydrated") };
+    defer JS_FreeValue(ctx, mark_fn);
+    if (JS_IsFunction(ctx, mark_fn)) {
+        const prop_js = unsafe { JS_NewStringLen(ctx, prop, prop_slice.len) };
+        defer JS_FreeValue(ctx, prop_js);
+        const mr = itsCall2(ctx, mark_fn, g, this_val, prop_js);
+        if (jsIsException(mr)) itsClearException(ctx);
+        JS_FreeValue(ctx, mr);
+    }
     const set_slot = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_setEventHandlerSlot") };
     defer JS_FreeValue(ctx, set_slot);
     if (JS_IsFunction(ctx, set_slot)) {
@@ -876,6 +885,15 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const mark_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_markHtmlEventHandlerHydrated") };
+    defer JS_FreeValue(ctx, mark_fn);
+    if (JS_IsFunction(ctx, mark_fn)) {
+        const prop_js = unsafe { JS_NewStringLen(ctx, prop, prop_slice.len) };
+        defer JS_FreeValue(ctx, prop_js);
+        const mr = itsCall2(ctx, mark_fn, g, this_val, prop_js);
+        if (jsIsException(mr)) itsClearException(ctx);
+        JS_FreeValue(ctx, mr);
+    }
     const set_slot = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_setEventHandlerSlot") };
     defer JS_FreeValue(ctx, set_slot);
     if (JS_IsFunction(ctx, set_slot)) {
@@ -3239,6 +3257,28 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     const html_proto = JS_NewObjectProto(ctx, el_proto);
     JS_SetConstructor(ctx, html_ctor, html_proto);
     webidlDefineToStringTag(ctx, html_proto, "HTMLElement");
+
+    // Copy Element.prototype.style descriptor onto HTMLElement.prototype as own accessor
+    const obj_ctor = JS_GetPropertyStr(ctx, global_obj, "Object");
+    const gopd = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
+    const def_prop = JS_GetPropertyStr(ctx, obj_ctor, "defineProperty");
+    if (JS_IsFunction(ctx, gopd) && JS_IsFunction(ctx, def_prop)) {
+        const style_k = jsNewString(ctx, "style");
+        let ga: [2]JSValue = [el_proto, style_k];
+        const style_desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&ga[0])) };
+        if (!jsIsException(style_desc) && itsIsObject(style_desc)) {
+            let da: [3]JSValue = [html_proto, style_k, style_desc];
+            const dr = unsafe { JS_Call(ctx, def_prop, obj_ctor, 3, @ptrCast(&da[0])) };
+            if (jsIsException(dr)) itsClearException(ctx) else JS_FreeValue(ctx, dr);
+        } else if (jsIsException(style_desc)) {
+            itsClearException(ctx);
+        }
+        JS_FreeValue(ctx, style_desc);
+        JS_FreeValue(ctx, style_k);
+    }
+    JS_FreeValue(ctx, def_prop);
+    JS_FreeValue(ctx, gopd);
+    JS_FreeValue(ctx, obj_ctor);
 
     // Define HTMLElement._upgradeTarget
     const ut_get = JS_NewCFunction2(ctx, qjs_its_upgrade_target_get, "get _upgradeTarget", 0, JS_CFUNC_generic, 0);

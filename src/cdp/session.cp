@@ -3124,7 +3124,7 @@ pub struct CdpPageSession {
         if (jsIsException(compiled)) {
             const exc = _.ctx.getException();
             _.pushExceptionEvent(exc);
-            let exc_str_buf: [256]u8 = undefined;
+            let exc_str_buf: [1024]u8 = undefined;
             const exc_len = _.formatCdpException(exc, &exc_str_buf);
             std.debug.print("[MODULE_COMPILE_ERR] {s}\n", .{exc_str_buf[0..exc_len]});
             _.ctx.freeValue(exc);
@@ -3836,7 +3836,7 @@ pub struct CdpPageSession {
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
         defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
         if (sheet_ptr != null) {
-            StyleSheet.parseInto(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme);
+            StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme, _.emulated_media_print);
             const count = @max(@as(usize, 1), _.doc.nodeCount());
             let styles = _.allocator.alloc(ComputedStyle, count) catch null;
             defer if (styles != null) _.allocator.free(styles.?);
@@ -4306,6 +4306,7 @@ pub struct CdpPageSession {
                 m.console_count += 1;
             }
         }
+        m.emulated_media_print = _.emulated_media_print;
         _.dom_ctx = m;
         _.url = nav_url;
         _.syncTargetState();

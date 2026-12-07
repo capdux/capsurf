@@ -111,6 +111,18 @@ pub struct WbaCache {
     }
 }
 
+let g_wba_lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
+
+fn wbaLock() {
+    while (g_wba_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+        std.atomic.spinLoopHint();
+    }
+}
+
+fn wbaUnlock() {
+    g_wba_lock.store(0, .release);
+}
+
 let g_wba_jwk_buf: [1024]u8 = [0; 1024];
 let g_wba_jwk_len: usize = 0;
 let g_wba_agent_buf: [256]u8 = [0; 256];
@@ -118,6 +130,8 @@ let g_wba_agent_len: usize = 0;
 let g_wba_cache: WbaCache = WbaCache{};
 
 pub fn setGlobalWbaConfig(jwk: []const u8, agent: []const u8) {
+    wbaLock();
+    defer wbaUnlock();
     const jlen = @min(jwk.len, g_wba_jwk_buf.len);
     if (jlen > 0) @memcpy(g_wba_jwk_buf[0..jlen], jwk[0..jlen]);
     g_wba_jwk_len = jlen;
@@ -290,6 +304,8 @@ pub fn wbaHeadersFor(
 }
 
 pub fn wbaHeadersForUrl(url: []const u8, out: *WbaHeaders): bool {
+    wbaLock();
+    defer wbaUnlock();
     const env = getGlobalWbaEnv();
     if (env.jwk.len == 0 || env.signature_agent.len == 0) return false;
     const auth = extractAuthorityFromUrl(url);

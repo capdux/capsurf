@@ -3094,7 +3094,6 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     // Build Node constructor & preserve existing native Node.prototype if present
     const et_ctor = JS_GetPropertyStr(ctx, global, "EventTarget");
     const et_proto = if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) JS_GetPropertyStr(ctx, et_ctor, "prototype") else jsUndefined();
-    JS_FreeValue(ctx, et_ctor);
 
     const existing_node_ctor = JS_GetPropertyStr(ctx, global, "Node");
     const existing_node_proto = if (existing_node_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, existing_node_ctor)) JS_GetPropertyStr(ctx, existing_node_ctor, "prototype") else jsUndefined();
@@ -3108,6 +3107,10 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
 
     const node_ctor = JS_NewCFunction2(ctx, qjs_ndc_node_ctor, "Node", 0, JS_CFUNC_constructor_or_func, 0);
     * = JS_SetConstructor(ctx, node_ctor, node_proto);
+    if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, node_ctor, et_ctor);
+    }
+    JS_FreeValue(ctx, et_ctor);
 
     // Node Type & Document Position constants
     setNodeConst(ctx, node_ctor, node_proto, "ELEMENT_NODE", ELEMENT_NODE);
@@ -3152,11 +3155,42 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     const move_before_fn = JS_NewCFunction2(ctx, qjs_ndc_move_before, "moveBefore", 2, JS_CFUNC_generic, 0);
     markNativeVal(ctx, move_before_fn, "moveBefore");
     if (has_el_proto) {
+        if (el_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, el_ctor)) {
+            * = JS_SetPrototype(ctx, el_ctor, node_ctor);
+        }
         * = JS_SetPropertyStr(ctx, el_proto, "moveBefore", JS_DupValue(ctx, move_before_fn));
         * = JS_SetPropertyStr(ctx, global, "__capsurf_moveBeforeFn", JS_DupValue(ctx, move_before_fn));
 
+        if (JS_IsFunction(ctx, gopd)) {
+            const def_prop_nt = JS_GetPropertyStr(ctx, obj_ctor, "defineProperty");
+            if (JS_IsFunction(ctx, def_prop_nt)) {
+                const np_names: [2][]const u8 = ["nodeType", "parentNode"];
+                for (np_n of np_names) {
+                    const k_str = jsNewString(ctx, np_n);
+                    let na: [2]JSValue = [node_proto, k_str];
+                    const ndesc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&na[0])) };
+                    const has_own = !jsIsException(ndesc) && ndesc.tag == JS_TAG_OBJECT;
+                    if (jsIsException(ndesc)) clearExc(ctx);
+                    JS_FreeValue(ctx, ndesc);
+                    if (!has_own) {
+                        let ga: [2]JSValue = [el_proto, k_str];
+                        const edesc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&ga[0])) };
+                        if (!jsIsException(edesc) && edesc.tag == JS_TAG_OBJECT) {
+                            let da: [3]JSValue = [node_proto, k_str, edesc];
+                            const dr = unsafe { JS_Call(ctx, def_prop_nt, obj_ctor, 3, @ptrCast(&da[0])) };
+                            if (jsIsException(dr)) clearExc(ctx) else JS_FreeValue(ctx, dr);
+                        } else if (jsIsException(edesc)) clearExc(ctx);
+                        JS_FreeValue(ctx, edesc);
+                    }
+                    JS_FreeValue(ctx, k_str);
+                }
+            }
+            JS_FreeValue(ctx, def_prop_nt);
+        }
+
         const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
         if (doc_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, doc_ctor)) {
+            * = JS_SetPrototype(ctx, doc_ctor, node_ctor);
             const dp = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
             if (dp.tag == JS_TAG_OBJECT) * = JS_SetPropertyStr(ctx, dp, "moveBefore", JS_DupValue(ctx, move_before_fn));
             JS_FreeValue(ctx, dp);

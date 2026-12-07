@@ -400,6 +400,7 @@ pub struct JsDomContext {
     cached_styles: ([]ComputedStyle)? = null,
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
+    emulated_media_print: bool = false,
     paint_prepares: u64 = 0,
     cookie_jar: (*CookieJar)? = null,
     extra_headers: []const u8 = "",
@@ -2319,7 +2320,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
         defer std.heap.c_allocator.destroy(sheet_ptr);
-        StyleSheet.parseInto(sheet_ptr, full_css, lt.viewport_width, false);
+        StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
 
         let anim_nids: [64]u32 = [0; 64];
         let anim_orig_styles: [64][]const u8 = [""; 64];
@@ -2441,7 +2442,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     const full_css = css_buf[0..css_len];
     let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return null;
     defer std.heap.c_allocator.destroy(sheet_ptr);
-    StyleSheet.parseInto(sheet_ptr, full_css, vw, false);
+    StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, vw, false, dom_ctx.emulated_media_print);
     const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     applyShadowRootStyles(doc, styles, vw, vh);
@@ -4328,6 +4329,13 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return jsUndefined();
 }
 
+@c fn js_node_set_node_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc >= 1 && jsIsObject(this_val)) {
+        * = JS_DefinePropertyValueStr(ctx, this_val, "nodeType", JS_DupValue(ctx, unsafe { argv[0] }), 3);
+    }
+    return jsUndefined();
+}
+
 @c fn js_element_get_node_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = ctx;
     * = argc;
@@ -5990,6 +5998,45 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     return jsInt(@as(i32, @intCast(executed)));
 }
 
+fn alignWebIdlCtorPrototypes(ctx: *JSContext, global: JSValue) {
+    const et_ctor = JS_GetPropertyStr(ctx, global, "EventTarget");
+    const node_ctor = JS_GetPropertyStr(ctx, global, "Node");
+    const el_ctor = JS_GetPropertyStr(ctx, global, "Element");
+    const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
+    const html_ctor = JS_GetPropertyStr(ctx, global, "HTMLElement");
+    const ev_ctor = JS_GetPropertyStr(ctx, global, "Event");
+    const ce_ctor = JS_GetPropertyStr(ctx, global, "CustomEvent");
+    const as_ctor = JS_GetPropertyStr(ctx, global, "AbortSignal");
+
+    if (JS_IsFunction(ctx, node_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, node_ctor, et_ctor);
+    }
+    if (JS_IsFunction(ctx, el_ctor) && JS_IsFunction(ctx, node_ctor)) {
+        * = JS_SetPrototype(ctx, el_ctor, node_ctor);
+    }
+    if (JS_IsFunction(ctx, doc_ctor) && JS_IsFunction(ctx, node_ctor)) {
+        * = JS_SetPrototype(ctx, doc_ctor, node_ctor);
+    }
+    if (JS_IsFunction(ctx, html_ctor) && JS_IsFunction(ctx, el_ctor)) {
+        * = JS_SetPrototype(ctx, html_ctor, el_ctor);
+    }
+    if (JS_IsFunction(ctx, ce_ctor) && JS_IsFunction(ctx, ev_ctor)) {
+        * = JS_SetPrototype(ctx, ce_ctor, ev_ctor);
+    }
+    if (JS_IsFunction(ctx, as_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, as_ctor, et_ctor);
+    }
+
+    JS_FreeValue(ctx, et_ctor);
+    JS_FreeValue(ctx, node_ctor);
+    JS_FreeValue(ctx, el_ctor);
+    JS_FreeValue(ctx, doc_ctor);
+    JS_FreeValue(ctx, html_ctor);
+    JS_FreeValue(ctx, ev_ctor);
+    JS_FreeValue(ctx, ce_ctor);
+    JS_FreeValue(ctx, as_ctor);
+}
+
 pub fn mountDom(
     ctx: *JsContext,
     doc: *Document,
@@ -6050,7 +6097,7 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, el_proto, "id", js_element_get_id, js_element_set_id);
     defineGetterSetter(raw_ctx, el_proto, "className", js_element_get_class_name, js_element_set_class_name);
     defineGetterSetter(raw_ctx, el_proto, "tagName", js_element_get_tag_name, null);
-    defineGetterSetter(raw_ctx, el_proto, "nodeType", js_element_get_node_type, null);
+    defineGetterSetter(raw_ctx, el_proto, "nodeType", js_element_get_node_type, js_node_set_node_type);
     defineGetterSetter(raw_ctx, el_proto, "nodeValue", js_element_get_node_value, js_element_set_node_value);
     defineGetterSetter(raw_ctx, el_proto, "textContent", js_element_get_text_content, js_element_set_text_content);
     defineGetterSetter(raw_ctx, el_proto, "innerHTML", js_element_get_inner_html, js_element_set_inner_html);
@@ -6409,6 +6456,7 @@ pub fn mountDom(
     registerDomBindingTail(raw_ctx, global_obj);
 
     mountNativeWebApis(ctx) catch {};
+    alignWebIdlCtorPrototypes(raw_ctx, global_obj);
 
     if (lt := layout) {
         if (lt.viewport_width > 0.0 && lt.viewport_height > 0.0) {

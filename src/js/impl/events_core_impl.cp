@@ -4379,7 +4379,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineConstant(ctx, event_ctor, event_proto, "CAPTURING_PHASE", PHASE_CAPTURING);
     webidlDefineConstant(ctx, event_ctor, event_proto, "AT_TARGET", PHASE_AT_TARGET);
     webidlDefineConstant(ctx, event_ctor, event_proto, "BUBBLING_PHASE", PHASE_BUBBLING);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Event", event_ctor, JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Event", JS_DupValue(ctx, event_ctor), JS_PROP_C_W_E); }
 
     // 4. Register CustomEvent
     registerInternalClass(rt, &g_customevent_class_id, "CustomEvent", qjs_customevent_finalizer, qjs_customevent_gc_mark);
@@ -4395,6 +4395,8 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const ce_ctor = unsafe { JS_NewCFunction2(ctx, qjs_customevent_ctor, "CustomEvent", 1, JS_CFUNC_generic, 0) };
     * = JS_SetConstructorBit(ctx, ce_ctor, true);
     * = JS_SetConstructor(ctx, ce_ctor, ce_proto);
+    * = JS_SetPrototype(ctx, ce_ctor, event_ctor);
+    JS_FreeValue(ctx, event_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CustomEvent", ce_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ce_proto);
     JS_FreeValue(ctx, event_proto);

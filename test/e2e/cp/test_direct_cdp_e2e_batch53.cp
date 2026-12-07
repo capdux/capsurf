@@ -15,6 +15,8 @@ import { DirectCdpClient } from "./direct_cdp.cp";
 import { CdpRequest, CdpEvent, MAX_CDP_EVENTS } from "../../../src/cdp/types.cp";
 import { CdpDispatcher } from "../../../src/cdp/dispatch.cp";
 import { performPendingNavigation } from "../../../src/cdp/page.cp";
+import { drainDomMutationEvents, ByteSlice } from "../../../src/cdp/dom.cp";
+import { CdpPageSession } from "../../../src/cdp/session.cp";
 
 @c {
     struct Timespec {
@@ -257,6 +259,34 @@ struct EventJournal {
     }
 }
 
+fn flushDomMutationsToJournal(session: *CdpPageSession, journal: *EventJournal) {
+    let msgs = std.ArrayListUnmanaged(ByteSlice).empty;
+    const c_alloc = std.heap.c_allocator;
+    defer {
+        for (m of msgs.items) {
+            c_alloc.free(m);
+        }
+        msgs.deinit(c_alloc);
+    }
+    drainDomMutationEvents(session, &msgs);
+    for (m of msgs.items) {
+        if (m_idx := std.mem.indexOf(u8, m, "\"method\":\"")) {
+            const m_start = m_idx + "\"method\":\"".len;
+            if (m_end := std.mem.indexOfScalarPos(u8, m, m_start, '"')) {
+                const m_val = m[m_start..m_end];
+                let p_slice: []const u8 = "{}";
+                if (p_idx := std.mem.indexOf(u8, m, "\"params\":")) {
+                    const start = p_idx + "\"params\":".len;
+                    if (start < m.len && m[m.len - 1] == '}') {
+                        p_slice = m[start .. m.len - 1];
+                    }
+                }
+                journal.push(m_val, p_slice);
+            }
+        }
+    }
+}
+
 fn sendWithJournal(client: *DirectCdpClient, journal: *EventJournal, method: []const u8, params_json: []const u8): ([]u8)! {
     const id = client.next_id;
     client.next_id += 1;
@@ -274,6 +304,7 @@ fn sendWithJournal(client: *DirectCdpClient, journal: *EventJournal, method: []c
     while (i < evt_cnt) : (i += 1) {
         journal.push(out_evts[i].method, out_evts[i].params_json);
     }
+    flushDomMutationsToJournal(client.session, journal);
     if (!resp.isOk()) {
         return error.CdpCommandFailed;
     }
@@ -471,8 +502,8 @@ fn runDomInnerhtmlRebuildDemo(client: *DirectCdpClient, res: *SuiteResult) {
         while (polls < 300) : (polls += 1) {
             if (journal.findEvent("DOM.setChildNodes", parent_needle) != null) break;
             * = usleep(10_000);
-            const ping = evalWithJournal(client, &journal, "0") catch null;
-            if (r := ping) client.alloc.free(r);
+            client.session.pumpTimers();
+            flushDomMutationsToJournal(client.session, &journal);
         }
 
         const has_count_upd = journal.findEvent("DOM.childNodeCountUpdated", node_needle) != null;

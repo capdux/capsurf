@@ -4597,3 +4597,12 @@
   - `network.cp` + `http_loader.cp`：`Network.getCookies` `urls` 过滤与 `/set-cookie` `setFromHeader`，`batch61` 晋级 **8/8**。
   - `css_typed_om_impl.cp` & `session_hooks.cp`：`CSSTransformValue` 解析（`css-typed-om` 转绿）与 `document._currentScript` 同步（`inserted-script-bake` 转绿）；`batch2` 与 `batch65` 亦晋级 **8/8**。
 - **验证**：累计 **54 批 8/8 全绿**，总实测 **532 / 576 PASS（92.4%）**。
+
+## Phase 1411: `batch49`/`58`/`63`/`68` 晋级 8/8 全绿，累计 58 批 8/8 全绿（93.4%）
+- **核心修复**：
+  - `html_innertext_slot_impl.cp` & `taffy/src/grid.cp`：修复事件处理器水合标记与网格块轴 `min-content` 行高扩展，`batch49` 晋级 **8/8**。
+  - `dom_binding.cp` + `abort/events_core/node_dom_core/html_innertext_slot_impl.cp`：对齐 WebIDL 构造器原型继承链与核心描述符，`batch63` 晋级 **8/8**。
+  - `web_bot_auth.cp`：`wbaLock` 线程安全锁，`batch68` 晋级 **8/8**。
+  - `cascade.cp` + `emulation.cp` + `server.cp` + `page.cp`：`print` 媒体仿真全链路接入与 `screencast` `layout_dirty` 立即出帧，`batch58` 晋级 **8/8**。
+  - `dom.cp`：`DOM.querySelector`/`All` 标记 `markDomSubtreeKnown`（`dom-innerhtml-rebuild-demo` 转绿）。
+- **验证**：累计 **58 批 8/8 全绿**，总实测 **538 / 576 PASS（93.4%）**。

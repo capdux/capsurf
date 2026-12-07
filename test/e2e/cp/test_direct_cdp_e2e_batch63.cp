@@ -687,7 +687,7 @@ fn runHeaderIntrinsicTamper(alloc: std.mem.Allocator, res: *SuiteResult) {
 fn runIdlConformance(client: *DirectCdpClient, res: *SuiteResult) {
     let ok = client.setContent("<!doctype html><html><body><p id=\"status\">init</p></body></html>");
     if (ok) {
-        ok = client.evalTrue(
+        const probe_res = client.eval(
             "(() => {\n" ++
             "  function describe(holder, key) {\n" ++
             "    if (holder === null || (typeof holder !== 'object' && typeof holder !== 'function')) return { k: '-' };\n" ++
@@ -713,33 +713,44 @@ fn runIdlConformance(client: *DirectCdpClient, res: *SuiteResult) {
             "    { name: 'AbortController', parent: null, attrs: ['signal'], ops: ['abort'] },\n" ++
             "    { name: 'AbortSignal', parent: 'EventTarget', attrs: ['aborted', 'reason'], ops: [] },\n" ++
             "  ];\n" ++
+            "  const errs = [];\n" ++
             "  for (const spec of specs) {\n" ++
             "    const C = globalThis[spec.name];\n" ++
-            "    if (typeof C !== 'function' || C.name !== spec.name) return false;\n" ++
+            "    if (typeof C !== 'function' || C.name !== spec.name) { errs.push(spec.name + ':ctor'); continue; }\n" ++
             "    const P = C.prototype;\n" ++
-            "    if (!P || typeof P !== 'object') return false;\n" ++
+            "    if (!P || typeof P !== 'object') { errs.push(spec.name + ':proto'); continue; }\n" ++
             "    const parent = spec.parent ? globalThis[spec.parent] : undefined;\n" ++
             "    if (spec.parent) {\n" ++
-            "      if (!parent || Object.getPrototypeOf(C) !== parent) return false;\n" ++
-            "      if (Object.getPrototypeOf(P) !== parent.prototype) return false;\n" ++
+            "      if (!parent || Object.getPrototypeOf(C) !== parent) errs.push(spec.name + ':protoC');\n" ++
+            "      if (Object.getPrototypeOf(P) !== parent.prototype) errs.push(spec.name + ':protoP');\n" ++
             "    } else {\n" ++
-            "      if (Object.getPrototypeOf(C) !== Function.prototype) return false;\n" ++
-            "      if (Object.getPrototypeOf(P) !== Object.prototype) return false;\n" ++
+            "      if (Object.getPrototypeOf(C) !== Function.prototype) errs.push(spec.name + ':protoCFn');\n" ++
+            "      if (Object.getPrototypeOf(P) !== Object.prototype) errs.push(spec.name + ':protoPObj');\n" ++
             "    }\n" ++
             "    for (const a of spec.attrs) {\n" ++
             "      const d = describe(P, a);\n" ++
-            "      if (d.k !== 'a' || !d.g) return false;\n" ++
+            "      if (d.k !== 'a' || !d.g) errs.push(spec.name + '.' + a + ':' + d.k);\n" ++
             "    }\n" ++
             "    for (const op of spec.ops) {\n" ++
             "      const d = describe(P, op);\n" ++
-            "      if (d.k !== 'd' || d.t !== 'function') return false;\n" ++
+            "      if (d.k !== 'd' || d.t !== 'function') errs.push(spec.name + '.' + op + ':' + d.k);\n" ++
             "    }\n" ++
             "  }\n" ++
-            "  if (typeof URLSearchParams.prototype[Symbol.iterator] !== 'function') return false;\n" ++
-            "  if (typeof Headers.prototype[Symbol.iterator] !== 'function') return false;\n" ++
-            "  return typeof globalThis.fetch === 'function' && typeof globalThis.Request === 'function' && typeof globalThis.Response === 'function';\n" ++
+            "  if (typeof URLSearchParams.prototype[Symbol.iterator] !== 'function') errs.push('spIter');\n" ++
+            "  if (typeof Headers.prototype[Symbol.iterator] !== 'function') errs.push('hdrIter');\n" ++
+            "  if (typeof globalThis.fetch !== 'function' || typeof globalThis.Request !== 'function' || typeof globalThis.Response !== 'function') errs.push('fetch');\n" ++
+            "  return errs.length === 0 ? 'OK' : errs.join(',');\n" ++
             "})()",
-        );
+        ) catch "";
+        if (probe_res.len == 0) {
+            ok = false;
+        } else {
+            defer client.alloc.free(probe_res);
+            ok = std.mem.indexOf(u8, probe_res, "\"value\":\"OK\"") != null;
+            if (!ok) {
+                std.debug.print("IDL_DIAG: {s}\n", .{probe_res});
+            }
+        }
     }
     recordCase(res, "idl-conformance", ok);
 }
