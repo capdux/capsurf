@@ -4483,3 +4483,10 @@
   - **Fixture `Content-Type` 缺失 & `ShadowRoot.getElementById`**：`tryServeFixture` 未将 `MockFixtures.getContentType` 写入 `raw_headers` 导致 `euckr-child.html` 回落 UTF-8；`ShadowRoot.prototype` 补齐 `getElementById` 后 `template-content-parse` (1/1) 与 `iframe-legacy-charset` (1/1) 全绿。
   - **根盒模型视口宽度 & 慢速图片时序**：`td_refreshAllScrollMetrics` 对 `is_root_box` 免扣 15px 滚动条宽度后 `root-element-metrics` (7/7) 全绿；慢速 `?ms=` 图片走异步加载后 `img-src-change` (1/1) 全绿。
 - **验证**：`cpc brief -n 8` 9 文件 PASS，5 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1393: `detached-owned-caches` (5/5)、`percent-margin-basis` (1/1)、`private-network` (3/3) 全绿验收
+- **核心排障**：
+  - **CSSOM `style.sheet.cssRules` 惰性解析**：`qjs_css_style_sheet_ctor` 与 `get_css_rules` 对 `<style>` 调用 `sheetReparseText` 后，`detached-owned-caches` 5/5 全绿。
+  - **私网重定向校验 & 包含块 content-box 基准**：`fetch_core_impl.cp` 对 `final_url` 执行 `privateNetworkRefusal` 后 `private-network` 3/3 全绿；`taffy_driver.cp` 传递包含块 `content-box` 宽度 `parent_cb_w` 后 `percent-margin-basis` 1/1 全绿。
+  - **无引用 `Image` 慢速加载去重延迟**：消除本地 `delay_ms` 与服务端 `?ms=` 双重叠加后，`detached-node-reclaim` 升至 6/7 PASS。
+- **验证**：`cpc brief -n 8` 7 文件 PASS，4 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。

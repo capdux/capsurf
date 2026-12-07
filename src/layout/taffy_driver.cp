@@ -1890,6 +1890,7 @@ fn td_buildTaffySubtree(
     ctx: *TaffyDriverCtx,
     box_id: u32,
     parent_avail_w: f32,
+    parent_cb_w: f32,
     parent_avail_h: f32?,
     parent_grid_cols: u32,
     parent_grid_rows: u32,
@@ -2065,18 +2066,19 @@ fn td_buildTaffySubtree(
         if (gp_val.max_width_calc.has_calc && std.math.isFinite(parent_avail_w)) {
             style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(parent_avail_w));
         }
-        if (std.math.isFinite(parent_avail_w)) {
+        const margin_cb_w = if (std.math.isFinite(parent_cb_w)) parent_cb_w else parent_avail_w;
+        if (std.math.isFinite(margin_cb_w)) {
             if (gp_val.margin_left_calc.has_calc) {
-                style.margin.left = taffy.LengthPercentageAuto.length(gp_val.margin_left_calc.resolveSigned(parent_avail_w));
+                style.margin.left = taffy.LengthPercentageAuto.length(gp_val.margin_left_calc.resolveSigned(margin_cb_w));
             }
             if (gp_val.margin_right_calc.has_calc) {
-                style.margin.right = taffy.LengthPercentageAuto.length(gp_val.margin_right_calc.resolveSigned(parent_avail_w));
+                style.margin.right = taffy.LengthPercentageAuto.length(gp_val.margin_right_calc.resolveSigned(margin_cb_w));
             }
             if (gp_val.margin_top_calc.has_calc) {
-                style.margin.top = taffy.LengthPercentageAuto.length(gp_val.margin_top_calc.resolveSigned(parent_avail_w));
+                style.margin.top = taffy.LengthPercentageAuto.length(gp_val.margin_top_calc.resolveSigned(margin_cb_w));
             }
             if (gp_val.margin_bottom_calc.has_calc) {
-                style.margin.bottom = taffy.LengthPercentageAuto.length(gp_val.margin_bottom_calc.resolveSigned(parent_avail_w));
+                style.margin.bottom = taffy.LengthPercentageAuto.length(gp_val.margin_bottom_calc.resolveSigned(margin_cb_w));
             }
         }
         if (ph := parent_avail_h) {
@@ -2117,6 +2119,26 @@ fn td_buildTaffySubtree(
     }
 
     const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
+    let cur_cb_w = parent_cb_w;
+    if (std.math.isFinite(parent_cb_w)) {
+        const pad_l = style.padding.left.resolveOrZero(parent_cb_w);
+        const pad_r = style.padding.right.resolveOrZero(parent_cb_w);
+        const bdr_l = style.border.left.resolveOrZero(parent_cb_w);
+        const bdr_r = style.border.right.resolveOrZero(parent_cb_w);
+        if (w := style.size.width.resolve(parent_cb_w)) {
+            if (std.math.isFinite(w) && w >= 0.0) {
+                cur_cb_w = if (style.box_sizing == .BorderBox) @max(0.0, w - pad_l - pad_r - bdr_l - bdr_r) else w;
+            } else {
+                const mar_l = style.margin.left.resolveOrZero(parent_cb_w);
+                const mar_r = style.margin.right.resolveOrZero(parent_cb_w);
+                cur_cb_w = @max(0.0, parent_cb_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r);
+            }
+        } else {
+            const mar_l = style.margin.left.resolveOrZero(parent_cb_w);
+            const mar_r = style.margin.right.resolveOrZero(parent_cb_w);
+            cur_cb_w = @max(0.0, parent_cb_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r);
+        }
+    }
     const cur_avail_h = td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h);
     const cur_is_flex = node.style.display.isFlexContainer();
     const cur_flex_is_row = style.flex_direction == .Row || style.flex_direction == .RowReverse;
@@ -2144,6 +2166,7 @@ fn td_buildTaffySubtree(
                 ctx,
                 child_id,
                 cur_avail_w,
+                cur_cb_w,
                 cur_avail_h,
                 child_grid_cols,
                 child_grid_rows,
@@ -3345,7 +3368,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

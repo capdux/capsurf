@@ -1377,6 +1377,16 @@ fn fcExecuteHttpFetch(
                     const resp_url_raw = fcGetPropStrDup(ctx, meta, "url", alloc);
                     const final_url = if (resp_url_raw.len > 0) resp_url_raw else fcAllocCopy(alloc, cur_url);
                     if (resp_url_raw.len > 0) {} else fcFreeSlice(alloc, resp_url_raw);
+                    if (!fcIsPrivateNetworkAllowed(ctx)) {
+                        const pna_initiator = if (doc_url.len > 0) doc_url else doc_origin;
+                        if (privateNetworkRefusal(final_url, pna_initiator)) {
+                            JS_FreeValue(ctx, b64_val);
+                            JS_FreeValue(ctx, meta);
+                            fcFreeSlice(alloc, st_text);
+                            fcFreeSlice(alloc, final_url);
+                            return fcRejectTypeError(ctx, "Failed to fetch: private network request blocked");
+                        }
+                    }
                     const final_is_cross = if (doc_origin.len == 0 || std.mem.eql(u8, doc_origin, "null")) true else isCrossOrigin(if (doc_url.len > 0) doc_url else doc_origin, final_url);
 
                     const redir_val = unsafe { JS_GetPropertyStr(ctx, meta, "redirected") };

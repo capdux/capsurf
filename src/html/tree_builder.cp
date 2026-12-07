@@ -988,6 +988,7 @@ pub struct TreeBuilder {
             .InBody => _.processInBody(tok),
             .Text => _.processText(tok),
             .InTable => _.processInTable(tok),
+            .InCaption => _.processInCaption(tok),
             .InTableBody => _.processInTableBody(tok),
             .InColumnGroup => _.processInColumnGroup(tok),
             .InRow => _.processInRow(tok),
@@ -1564,6 +1565,35 @@ pub struct TreeBuilder {
         const res = _.processInBody(tok);
         _.foster_parenting = false;
         return res;
+    }
+
+    fn processInCaption(*_, tok: Token): NextTokenizerState {
+        switch (tok) {
+            .Tag => |tag_tok| {
+                const is_end_caption = tag_tok.kind == TagKind.End && tag_tok.tag == HtmlTag.Caption;
+                const is_implicit_close = (tag_tok.kind == TagKind.Start && (tag_tok.tag == HtmlTag.Caption ||
+                    tag_tok.tag == HtmlTag.Col || tag_tok.tag == HtmlTag.Colgroup ||
+                    tag_tok.tag == HtmlTag.Tbody || tag_tok.tag == HtmlTag.Tfoot ||
+                    tag_tok.tag == HtmlTag.Thead || tag_tok.tag == HtmlTag.Tr ||
+                    tag_tok.tag == HtmlTag.Td || tag_tok.tag == HtmlTag.Th)) ||
+                    (tag_tok.kind == TagKind.End && tag_tok.tag == HtmlTag.Table);
+                if (is_end_caption || is_implicit_close) {
+                    if (!_.inTableScope(HtmlTag.Caption)) {
+                        return NextTokenizerState.Data;
+                    }
+                    _.generateImpliedEndTags(HtmlTag.Unknown);
+                    _.popUntil(HtmlTag.Caption);
+                    _.clearActiveFormattingToMarker();
+                    _.mode = InsertionMode.InTable;
+                    if (is_end_caption) {
+                        return NextTokenizerState.Data;
+                    }
+                    return _.processInTable(tok);
+                }
+            },
+            * => {},
+        }
+        return _.processInBody(tok);
     }
 
     fn processInTableBody(*_, tok: Token): NextTokenizerState {

@@ -1506,9 +1506,22 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     defer JS_FreeValue(ctx, cb);
 
     if (is_async) {
-        const delay_ms = iiParseSlowImageDelayMs(src);
+        let delay_ms = iiParseSlowImageDelayMs(src);
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
+        const resolved_val = iiResolveImageUrl(ctx, img, src_val);
+        defer JS_FreeValue(ctx, resolved_val);
+        const resolved = iiToSliceAlloc(ctx, resolved_val, alloc) orelse "";
+        defer if (resolved.len > 0) alloc.free(resolved);
+        const target_url = if (resolved.len > 0) resolved else src;
+        const is_http_url = iiAsciiStartsWithIgnoreCase(target_url, "http://") || iiAsciiStartsWithIgnoreCase(target_url, "https://");
+        if (is_http_url) {
+            const fetch_helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_fetchImageLoad") };
+            defer JS_FreeValue(ctx, fetch_helper);
+            if (JS_IsFunction(ctx, fetch_helper)) {
+                delay_ms = 0;
+            }
+        }
         const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
         defer JS_FreeValue(ctx, st_fn);
         if (JS_IsFunction(ctx, st_fn)) {

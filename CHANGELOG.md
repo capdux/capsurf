@@ -6836,3 +6836,13 @@
   - `src/js/impl/fetch_core_impl.cp`（`privateNetworkRefusal` 拦截与 `no-cors` 失败 reject）
   - `src/js/impl/range_impl.cp`（Unicode 码点级 `Range` 文本宽度估算）
   - `src/js/impl/html_image_iframe_impl.cp`（慢速 `?ms=` 图片异步加载）
+
+### Phase 1393 (2026-12-07)
+- **修改**：
+  - `src/html/tree_builder.cp`（新增 `processInCaption` 与 `.InCaption` 分支）
+  - `src/js/impl/cssom_rules_impl.cp`（`<style>` `sheetReparseText` 惰性解析 + `sheetNotifyRemirror` 文本子节点同步）
+  - `src/js/impl/node_core_impl.cp`（`qjs_element_set_text_content` 无观察者零分配路径）
+  - `src/js/dom_binding.cp`（`createJsElement` 弱缓存命中已连接节点回迁强缓存）
+  - `src/js/impl/html_image_iframe_impl.cp`（HTTP(S) 慢速图片去重本地定时器延迟）
+  - `src/js/impl/fetch_core_impl.cp`（`final_url` 私网重定向拦截）
+  - `src/layout/taffy_driver.cp`（`parent_cb_w` 包含块 `content-box` 百分比外边距基准）

@@ -1953,6 +1953,42 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
     * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_cascadeCssText", jsNewString(ctx, buf.items)) };
     * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_hasCssomMutation", jsBool(true)) };
 
+    if (sheetIsStyleElement(ctx, data.owner_node)) {
+        const fc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
+        defer JS_FreeValue(ctx, fc);
+        let fc_nt: i32 = 0;
+        if (fc.tag == JS_TAG_OBJECT && !jsIsNull(fc)) {
+            const nt_v = unsafe { JS_GetPropertyStr(ctx, fc, "nodeType") };
+            * = JS_ToInt32(ctx, &fc_nt, nt_v);
+            JS_FreeValue(ctx, nt_v);
+        }
+        if (fc_nt == 3) {
+            * = unsafe { JS_SetPropertyStr(ctx, fc, "data", jsNewString(ctx, buf.items)) };
+        } else if ((fc.tag != JS_TAG_OBJECT || jsIsNull(fc)) && buf.items.len > 0) {
+            const global = JS_GetGlobalObject(ctx);
+            const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
+            let targs: [1]JSValue = [jsNewString(ctx, buf.items)];
+            const text_node = if (JS_IsFunction(ctx, text_ctor)) unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&targs[0])) } else jsNull();
+            JS_FreeValue(ctx, targs[0]);
+            JS_FreeValue(ctx, text_ctor);
+            JS_FreeValue(ctx, global);
+            if (text_node.tag == JS_TAG_OBJECT && !jsIsNull(text_node)) {
+                const append_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "appendChild") };
+                if (JS_IsFunction(ctx, append_fn)) {
+                    let aargs: [1]JSValue = [text_node];
+                    const r = unsafe { JS_Call(ctx, append_fn, data.owner_node, 1, @ptrCast(&aargs[0])) };
+                    if (jsIsException(r)) {
+                        const ex = JS_GetException(ctx);
+                        JS_FreeValue(ctx, ex);
+                    }
+                    JS_FreeValue(ctx, r);
+                }
+                JS_FreeValue(ctx, append_fn);
+            }
+            JS_FreeValue(ctx, text_node);
+        }
+    }
+
     const sync_fn = getGlobalHelperFn(ctx, "__capsurf_syncAdoptedAndInvalidate");
     if (!jsIsUndefined(sync_fn)) {
         defer JS_FreeValue(ctx, sync_fn);
@@ -2037,6 +2073,21 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
         }
     }
     sheetNotifyRemirror(ctx, sheet_val, data);
+}
+
+fn sheetIsStyleElement(ctx: *JSContext, el: JSValue): bool {
+    if (el.tag != JS_TAG_OBJECT || jsIsNull(el)) return false;
+    let tag_v = unsafe { JS_GetPropertyStr(ctx, el, "localName") };
+    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+    }
+    defer JS_FreeValue(ctx, tag_v);
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, tag_v, 0);
+    if (p == null) return false;
+    defer JS_FreeCString(ctx, p);
+    return std.ascii.eqlIgnoreCase(unsafe { p.?[0..l] }, "style");
 }
 
 fn sheetIsLinkElement(ctx: *JSContext, el: JSValue): bool {
@@ -2220,6 +2271,17 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     sheetRefreshOriginClean(ctx, obj, data);
+    if (!data.constructed && sheetIsStyleElement(ctx, data.owner_node)) {
+        const tc_val = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "textContent") };
+        if (jsIsException(tc_val)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else if (tc_s := jsValToSliceAlloc(ctx, tc_val)) {
+            defer std.heap.c_allocator.free(tc_s);
+            sheetReparseText(ctx, obj, data, tc_s);
+        }
+        JS_FreeValue(ctx, tc_val);
+    }
     return obj;
 }
 
@@ -2302,6 +2364,17 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     sheetRefreshOriginClean(ctx, this_val, data);
     if (!data.origin_clean) {
         return createCSSRuleListInstance(ctx);
+    }
+    if (!data.constructed && data.last_parsed_text == null && sheetIsStyleElement(ctx, data.owner_node)) {
+        const tc_val = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "textContent") };
+        if (jsIsException(tc_val)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else if (tc_s := jsValToSliceAlloc(ctx, tc_val)) {
+            defer std.heap.c_allocator.free(tc_s);
+            sheetReparseText(ctx, this_val, data, tc_s);
+        }
+        JS_FreeValue(ctx, tc_val);
     }
     return JS_DupValue(ctx, data.rules_list);
 }

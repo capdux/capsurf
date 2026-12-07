@@ -2959,6 +2959,19 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     const old_kids_arr = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, old_kids_arr);
     const old_len = getArrayLength(ctx, old_kids_arr);
+
+    let s = getNodeCoreState(ctx);
+    let has_observers = false;
+    if (st := s) {
+        has_observers = st.active_observers.items.len > 0;
+    }
+    const global_for_hook = JS_GetGlobalObject(ctx);
+    const iter_hook_val = JS_GetPropertyStr(ctx, global_for_hook, "__capsurf_onNodeRemovedForIterators");
+    const has_iter_hook = JS_IsFunction(ctx, iter_hook_val);
+    JS_FreeValue(ctx, iter_hook_val);
+    JS_FreeValue(ctx, global_for_hook);
+    const need_mutation_record = has_observers || (old_len > 0 && has_iter_hook);
+
     let old_kids: std.ArrayListUnmanaged(JSValue) = .empty;
     defer {
         for (k of old_kids.items) JS_FreeValue(ctx, k);
@@ -2970,16 +2983,19 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
         if (k.tag == JS_TAG_OBJECT) {
             * = JS_SetPropertyStr(ctx, k, "parentNode", jsNull());
         }
-        old_kids.append(alloc, k) catch {
+        if (need_mutation_record) {
+            old_kids.append(alloc, k) catch {
+                JS_FreeValue(ctx, k);
+            };
+        } else {
             JS_FreeValue(ctx, k);
-        };
+        }
     }
 
     const val_str = jsStringOrEmpty(ctx, unsafe { argv[0] }, alloc);
     defer alloc.free(val_str);
     const val_js = jsNewString(ctx, val_str);
 
-    let s = getNodeCoreState(ctx);
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
         let args: [1]JSValue = [val_js];
         const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, this_val, 1, @ptrCast(&args[0])) };
@@ -3016,7 +3032,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     }
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
 
-    if (old_kids.items.len > 0 || new_text.tag == JS_TAG_OBJECT) {
+    if (need_mutation_record && (old_kids.items.len > 0 || new_text.tag == JS_TAG_OBJECT)) {
         const rec = createMutationRecord(ctx, "childList", this_val);
         if (rec.tag == JS_TAG_OBJECT) {
             if (mr := getMutationRecordData(ctx, rec)) {
@@ -3026,6 +3042,8 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
             notifyMutation(ctx, rec);
         }
         JS_FreeValue(ctx, rec);
+    } else if (old_len > 0 || new_text.tag == JS_TAG_OBJECT) {
+        bumpGlobalEpoch(ctx, "__treeSeq");
     }
     return jsUndefined();
 }
