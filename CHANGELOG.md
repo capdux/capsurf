@@ -6926,3 +6926,11 @@
   - `test/e2e/cp/direct_cdp.cp`（冲刷 `performPendingNavigation`）、`test/e2e/cp/test_direct_cdp_e2e_batch{26,31}.cp`
 - **新增**：
   - `test/e2e/cp/test_direct_cdp_e2e_batch33..47.cp`（累计 47 批共 376 个 1:1 复刻的 4 线程直连内核 CDP 套件，覆盖全库全部 316 个可直连复刻的顶层 `.e2e.test.ts`）
+
+### Phase 1405 (2026-12-08)
+- **修改**：
+  - `src/js/qjs_engine.cp`、`src/js/webidl_runtime.cp`（`std.atomic.Value(u32)` 自旋锁全局唯一 `class_id` 分配、`MAX_WEBIDL_CLASSES = 1024`）
+  - `src/js/impl/{cssom_style_decl,dom_parser,fragment_shadow,geo_audio,html_forms_core,html_image_iframe,html_innertext_slot,locks_ws,node_dom_core,timers_raf,window_css_gcs}_impl.cp`（24 处 `JS_NewClass` 移出 `if (class_id == 0)` 分支）
+  - `src/js/impl/{animations,animations_css,canvas2d,collections_node,css_typed_om,element_core,element_ext,encoding,history_location,index_doc_ext,navigator,node_core,range,selection,url,window_core_env,window_css_typed_om}_impl.cp`、`src/js/dom_binding.cp`、`src/cdp/{session,session_hooks}.cp`
+  - `src/layout/{layout,taffy_driver,style_bridge,inline_text,projection,moli_adapter}.cp`
+  - `test/e2e/cp/test_direct_cdp_e2e_batch{2,3,6,14,15,16,27,34,35,36,45}.cp`、`test/stats.md`（直连 CDP 达 `353/368 = 95.9%`，含 35 批 8/8 全绿；`bun test` 新转绿 9 套件）

@@ -2742,8 +2742,14 @@ fn pj_walkProjectBox(
     let child_has_parent_clip = cur_has_parent_clip;
     let child_scrollport = parent_state.nearest_scrollport;
 
+    // Root (`html`) and propagated `body` overflow propagate to the viewport scrollport;
+    // do not treat them as nested scrollports or double-apply scroll offsets.
+    const is_root_or_propagated_body = (box_id == tree.root_box) ||
+        (node.parent == tree.root_box && node.scroll.scroll_top == 0.0 && node.scroll.scroll_left == 0.0 &&
+        pj_styleIndexForBox(styles, tree.boxes.items[@as(usize, tree.root_box)]) != null);
+
     const clips_any = overflowClipsAxis(ov_x) || overflowClipsAxis(ov_y) || node.clipsAnyOverflow();
-    if (clips_any && box_id != tree.root_box) {
+    if (clips_any && box_id != tree.root_box && !is_root_or_propagated_body) {
         const scrollport_local = sb_res.scrollportRect(node.padding_box, is_rtl);
         const vp_scrollport = pj_mapRectByTransform(cur_transform, scrollport_local);
         const next_clip = pj_intersectOptionalClip(cur_clip, vp_scrollport);
@@ -2776,7 +2782,8 @@ fn pj_walkProjectBox(
     };
 
     // Apply scroll container offset to descendants.
-    if (box_id != tree.root_box) {
+    let child_cb_rect = vp_content;
+    if (box_id != tree.root_box && !is_root_or_propagated_body) {
         const sx = pj_sanitizeF32(node.scroll.scroll_left);
         const sy = pj_sanitizeF32(node.scroll.scroll_top);
         if (is_scroller || sx != 0.0 || sy != 0.0) {
@@ -2785,6 +2792,13 @@ fn pj_walkProjectBox(
             const scroll_t = LayoutTransform2D.translation(neg_sx, neg_sy);
             child_transform = child_transform.concatenate(scroll_t);
             child_paint = establishPropertySpace(child_paint, scroll_t, SubpixelPropagation.both(), grid);
+            child_cb_rect = LayoutRect{
+                x: vp_content.x - sx,
+                y: vp_content.y - sy,
+                width: pj_maxF32(vp_content.width, scroll_w),
+                height: pj_maxF32(vp_content.height, scroll_h),
+                visible: vp_content.visible,
+            };
         }
     }
 
@@ -2802,7 +2816,7 @@ fn pj_walkProjectBox(
         parent_clip_index: child_parent_clip_idx,
         has_parent_clip: child_has_parent_clip,
         nearest_scrollport: child_scrollport,
-        containing_block_rect: vp_content,
+        containing_block_rect: child_cb_rect,
         in_fixed_subtree: child_fixed_subtree,
     };
 

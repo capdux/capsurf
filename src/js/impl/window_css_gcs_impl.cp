@@ -3785,15 +3785,15 @@ pub fn registerWindowCssGcs(ctx: *JSContext, global: JSValue) {
     const rt = JS_GetRuntime(ctx);
     if (g_gcs_state_class_id == 0) {
         * = JS_NewClassID(rt, &g_gcs_state_class_id);
-        let def = JSClassDef{
-            class_name: "CapSurfGcsState",
-            finalizer: qjs_gcs_state_finalizer,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_gcs_state_class_id, &def);
     }
+    let def = JSClassDef{
+        class_name: "CapSurfGcsState",
+        finalizer: qjs_gcs_state_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_gcs_state_class_id, &def);
 
     const gcs_fn = JS_NewCFunction2(ctx, qjs_getComputedStyle, "getComputedStyle", 2, JS_CFUNC_generic, 0);
     gcsMarkNative(ctx, global, gcs_fn, "getComputedStyle");

@@ -373,12 +373,14 @@ fn runComputedStyleUsedValues(client: *DirectCdpClient, res: *SuiteResult) {
             "  const initW = before.width;" ++
             "  container.style.width = '100px';" ++
             "  const after = getComputedStyle(target);" ++
+            "  const afterML = after.marginLeft;" ++
+            "  const afterW = after.width;" ++
             "  const hiddenStyle = getComputedStyle(hidden);" ++
             "  const autoStr = autoBlock.computedStyleMap().get('width').toString();" ++
             "  target.style.width = '25%';" ++
             "  const pctStr = target.computedStyleMap().get('width').toString();" ++
             "  return initML === '20px' && initW === '220px' &&" ++
-            "    after.marginLeft === '10px' && after.width === '40px' &&" ++
+            "    afterML === '10px' && afterW === '40px' &&" ++
             "    getComputedStyle(autoBlock).width === '200px' &&" ++
             "    getComputedStyle(inline).width === 'calc(50% - 10px)' &&" ++
             "    getComputedStyle(inlineMargin).marginLeft === '17px' &&" ++

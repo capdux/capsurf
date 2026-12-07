@@ -456,7 +456,8 @@ fn computeCommonAncestor(ctx: *JSContext, start_c: JSValue, end_c: JSValue): JSV
 }
 
 fn jsStringSlice(ctx: *JSContext, s_val: JSValue, start: u32, end_opt: u32?): JSValue {
-    const slice_fn = jsGetProp(ctx, s_val, "slice");
+    if (s_val.tag != JS_TAG_STRING && !jsIsObj(s_val)) return jsNewString(ctx, "");
+    const slice_fn = jsClearException(ctx, unsafe { JS_GetPropertyStr(ctx, s_val, "slice") });
     defer JS_FreeValue(ctx, slice_fn);
     if (!JS_IsFunction(ctx, slice_fn)) return jsNewString(ctx, "");
     if (end_val := end_opt) {
@@ -1543,7 +1544,7 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
     let doc = jsNull();
     if (jsIsObj(node)) {
         const od = jsGetProp(ctx, node, "ownerDocument");
-        if (jsIsObj(od)) {
+        if (jsIsObj(od) && getNodeType(ctx, od) == 9) {
             doc = od;
         } else {
             JS_FreeValue(ctx, od);

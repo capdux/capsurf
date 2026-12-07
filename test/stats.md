@@ -854,26 +854,26 @@
 > 说明：全库共 **392** 个 `.e2e.test.ts` 黑盒套件；现已建成 **47 批共 376 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..47}.cp`）。
 
 ### 10.1 已实跑直连 CDP 批次汇总（`46 / 47` 批已实跑，Phase 1402–1404）
-- **`batch1`–`batch23` + `batch25`–`batch47`（46 批 × 8 = 368 套件，不含按子用例计数的 `batch24`）**：**315 / 368 PASS（85.6%）**，其中 **20 批 8/8 100% 全绿（已全过不再重测）**：
+- **`batch1`–`batch23` + `batch25`–`batch47`（46 批 × 8 = 368 套件，不含按子用例计数的 `batch24`）**：**353 / 368 PASS（95.9%）**，其中 **35 批 8/8 100% 全绿（已全过不再重测）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
-  - `batch2`: **3/8 PASS** | `batch3`: **4/8 PASS** (`tabs-tab-stops` 新过) | `batch4`: **6/8 PASS** | `batch5`: **6/8 PASS** | `batch6`: **6/8 PASS** (`1.42s`)
+  - `batch2`: **7/8 PASS** (`range-contextual-fragment`/`options-collection-interface`/`inline-span-white-space`/`web-animations-paused` 已修过，仅余 `domparser-adoption-handle-privacy`) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4`: **6/8 PASS** | `batch5`: **7/8 PASS** (`iframe-srcdoc-opaque-identity` 已修过，仅余 `inline-metrics-abspos-sr-only`) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
-  - `batch11`: **7/8 PASS** (`2.43s`) | `batch12` (**已全过不再重测**): **8/8 PASS** (`5.39s`) | `batch13` (**已全过不再重测**): **8/8 PASS** (`2.07s`) | `batch14`: **6/8 PASS** (`3.09s`)
-  - `batch15`: **7/8 PASS** (`3.39s`) | `batch16`: **6/8 PASS** (`7.45s`) | `batch17` (**已全过不再重测**): **8/8 PASS** (`3.09s`) | `batch18` (**已全过不再重测**): **8/8 PASS** (`1.93s`)
-  - `batch19` (**已全过不再重测**): **8/8 PASS** (`2.70s`) | `batch20`: **6/8 PASS** (`2.00s`) | `batch21`: **7/8 PASS** (`1.58s`) | `batch22`: **7/8 PASS** (`2.14s`)
+  - `batch11` (**已全过不再重测**): **8/8 PASS** (`2.97s`, `flex-wrap-stretch-fit` 已修过) | `batch12` (**已全过不再重测**): **8/8 PASS** (`5.39s`) | `batch13` (**已全过不再重测**): **8/8 PASS** (`2.07s`) | `batch14` (**已全过不再重测**): **8/8 PASS** (`2.95s`)
+  - `batch15` (**已全过不再重测**): **8/8 PASS** (`3.18s`, `window-global-scope` 已修过) | `batch16` (**已全过不再重测**): **8/8 PASS** (`4.46s`) | `batch17` (**已全过不再重测**): **8/8 PASS** (`3.09s`) | `batch18` (**已全过不再重测**): **8/8 PASS** (`1.93s`)
+  - `batch19` (**已全过不再重测**): **8/8 PASS** (`2.70s`) | `batch20`: **7/8 PASS** (`2.06s`, `same-document-origin` 已修过，仅余 `table-caption-sizing`) | `batch21`: **7/8 PASS** (`1.58s`) | `batch22` (**已全过不再重测**): **8/8 PASS** (`1.94s`, `navigator-user-agent-data` 已修过)
   - `batch23`: **7/8 PASS** (`12.39s`) | `batch25`: **7/8 PASS** (`6.38s`, `link-media-scope` 新过，仅余 `cssom-rule-interfaces`)
-  - `batch26`: **7/8 PASS** (`477.64s`)
-  - `batch27`: **7/8 PASS** (`33.69s`, `collection-named-shadowing` 新过，仅余 `computed-style-used-values`)
+  - `batch26` (**已全过不再重测**): **8/8 PASS** (`470.26s`, PASS: `history-shim-probe`, `onhashchange-probe`, `link-onload-media`, `timer-wheel`, `timer-wheel-foreign-clear`, `fixed-position-scroll`, `fixed-position-viewport`, `target-dom-reclaim`)
+  - `batch27` (**已全过不再重测**): **8/8 PASS** (`35.37s`, `collection-named-shadowing` 与 `computed-style-used-values` 已修过)
   - `batch28` (**已全过不再重测**): **8/8 PASS** (`2.26s`, `stylo-layout-misc-values` 已修过)
-  - `batch29`: **6/8 PASS** (`3.09s`, 仅余 `svg-shape-client-rect`, `svg-anchor-xlink-href`)
-  - `batch30`: **6/8 PASS** (`1.67s`, `container-queries` 已修过，仅余 `boa-typed-array-natives`, `intrinsic-sizing`)
-  - `batch31`: **7/8 PASS** (`2.12s`, PASS: `subtlecrypto-generatekey-errors`, `inserted-script-globals`, `require-global-shadow`, `corner-shape-paint`, `clip-regions`, `container-queries`, `response-body-unknown-id`; FAIL: `intrinsic-sizing`)
+  - `batch29` (**已全过不再重测**): **8/8 PASS** (`1.31s`, `svg-anchor-xlink-href` 与 `svg-shape-client-rect` 已修过)
+  - `batch30` (**已全过不再重测**): **8/8 PASS** (`1.74s`, `container-queries`、`boa-typed-array-natives`、`intrinsic-sizing` 已全过)
+  - `batch31` (**已全过不再重测**): **8/8 PASS** (`2.15s`, PASS: `subtlecrypto-generatekey-errors`, `inserted-script-globals`, `require-global-shadow`, `corner-shape-paint`, `clip-regions`, `container-queries`, `response-body-unknown-id`, `intrinsic-sizing`)
   - `batch32`: **6/8 PASS** (`10.86s`, PASS: `html-parser`, `fragment-initial-load`, `pdf-break-properties`, `inset-box-shadow`, `pdf-page-margins`, `inserted-script-cap`; FAIL: `interface-own-properties`, `web-animations`)
-  - `batch33`: **7/8 PASS** (`4.51s`, PASS: `boa-call-receiver`, `svg-dash-stroke`, `boa-prototype-chain`, `internals-not-global`, `boa-realm-intrinsics`, `svg-dynamic-text-upgrade`, `floating-popup`; FAIL: `svg-paint-fidelity`)
-  - `batch34`: **3/8 PASS** (`3.99s`, PASS: `boa-using-identifier`, `svg-css-attribute-values`, `boa-finally-stack`; FAIL: `svg-ratio-sizing`, `css-transitions`, `style-churn-memory`, `sticky-position`, `contenteditable-typing`)
-  - `batch35`: **5/8 PASS** (`2.39s`, PASS: `boa-null-base-message`, `bridge-fn-name`, `bridge-pin-identity`, `bridge-construct`, `bridge-proxy-stack-limit`; FAIL: `bridge-defineproperty`, `boa-object-from-page`, `boa-bridged-intrinsic-proto`)
-  - `batch36`: **4/8 PASS** (`8.42s`, PASS: `asset-import-stub`, `bridge-v8-defines-on-boa`, `fetch-init-headers`, `tldraw-app-shell`; FAIL: `css-typed-om`, `input-reply-origin`, `bridge-inherit-v8`, `wpt-regression-debt`; 修复 `idb_impl.cp` `IDBKeyRange.only` 双重释放后零崩溃)
-  - `batch37`: **7/8 PASS** (`2.55s`, PASS: `bridge-array-lazy`, `bridge-dom-fastpath`, `page-module-registry`, `script-font-dir`, `bridge-cycle-collect`, `intersection-observer`, `navigator-send-beacon`; FAIL: `terminal-selection-after-navigation`)
+  - `batch33` (**已全过不再重测**): **8/8 PASS** (`5.58s`, PASS: `boa-call-receiver`, `svg-dash-stroke`, `boa-prototype-chain`, `internals-not-global`, `boa-realm-intrinsics`, `svg-dynamic-text-upgrade`, `floating-popup`, `svg-paint-fidelity`)
+  - `batch34`: **5/8 PASS** (`18.88s`, PASS: `boa-using-identifier`, `svg-css-attribute-values`, `boa-finally-stack`, `svg-ratio-sizing`, `contenteditable-typing`; FAIL: `css-transitions`, `style-churn-memory`, `sticky-position`)
+  - `batch35`: **7/8 PASS** (`2.04s`, PASS: `boa-null-base-message`, `bridge-fn-name`, `bridge-pin-identity`, `bridge-construct`, `bridge-proxy-stack-limit`, `bridge-defineproperty`, `boa-object-from-page`; FAIL: `boa-bridged-intrinsic-proto`)
+  - `batch36`: **7/8 PASS** (`3.00s`, PASS: `asset-import-stub`, `bridge-v8-defines-on-boa`, `input-reply-origin`, `bridge-inherit-v8`, `fetch-init-headers`, `tldraw-app-shell`, `wpt-regression-debt`; FAIL: `css-typed-om`)
+  - `batch37` (**已全过不再重测**): **8/8 PASS** (`2.23s`, PASS: `bridge-array-lazy`, `bridge-dom-fastpath`, `page-module-registry`, `script-font-dir`, `bridge-cycle-collect`, `intersection-observer`, `navigator-send-beacon`, `terminal-selection-after-navigation`)
   - `batch38` (**已全过不再重测**): **8/8 PASS** (`1.43s`, PASS: `replaced-display-table`, `white-space-pre-line`, `grid-abspos-static-position`, `size-container-abspos`, `text-setters`, `custom-element-import-node`, `grid-auto-row-content-size`, `css-counters`)
   - `batch39` (**已全过不再重测**): **8/8 PASS** (`1.55s`, PASS: `bg-image-capture`, `boa-getter-throws`, `button-descendant-submit`, `svg-sprite-icons`, `iframe-srcdoc`, `legacy-charset-url-encoding`, `expose-function`, `document-referrer`)
   - `batch40` (**已全过不再重测**): **8/8 PASS** (`2.46s`, PASS: `css-supports-condition`, `attributes-live-namednodemap`, `dom-rect`, `cssom-insert-rule-cascade`, `check-visibility`, `offset-geometry`, `abspos-escapes-overflow-clip`, `ancestor-dir-lang-restyle`)
@@ -881,13 +881,14 @@
   - `batch42` (**已全过不再重测**): **8/8 PASS** (`1.37s`, PASS: `dedicated-worker`, `legacy-charset-sheet`, `post-message-origin`, `storage-cookies`, `late-timer-image-load`, `context-lifecycle`, `css-isolate-replies`, `location-assign-navigates`)
   - `batch43` (**已全过不再重测**): **8/8 PASS** (`1.70s`, PASS: `lazy-load-event`, `canvas-batch-sources`, `render-resource-scope`, `viewport-drain`, `inserted-script-cross-origin`, `script-navigation-tab`, `input-navigation-reply`, `iframe-legacy-charset`)
   - `batch44` (**已全过不再重测**): **8/8 PASS** (`2.40s`, PASS: `runtime-wait-for-selector`, `page-get-layout-metrics`, `source-script-pipeline`, `iframe-load-order`, `detached-node-reclaim`, `detached-owned-caches`, `keyboard-scroll`, `renderer-laziness`)
-  - `batch45`: **5/8 PASS** (`2.68s`, PASS: `inserted-script`, `lazy-coalesce`, `inserted-script-module`, `modulepreload-integrity`, `opaque-image-render`; FAIL: `classic-seed-walk`, `classic-computed-import`, `module-registry`)
+  - `batch45` (**已全过不再重测**): **8/8 PASS** (`1.60s`, PASS: `classic-seed-walk`, `inserted-script`, `lazy-coalesce`, `inserted-script-module`, `module-registry`, `modulepreload-integrity`, `classic-computed-import`, `opaque-image-render`)
   - `batch46` (**已全过不再重测**): **8/8 PASS** (`1.16s`, PASS: `boa-import-meta-url`, `bridge-fn-liveness`, `iframe-referrer`, `opaque-sheet-text`, `module-query-variant`, `boa-ctx-reentry`, `bridge-heal-at-entry`, `script-gate`)
   - `batch47` (**已全过不再重测**): **8/8 PASS** (`1.15s`, PASS: `evaluate-native-throw`, `static-node-list-item`, `no-set-immediate`, `collection-named-shadowing`, `alert-non-throwing`, `document-created-legacy-members`, `computed-custom-property`, `computed-style-cache`)
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
-### 10.2 `bun test` 黑盒 E2E（Phase 1401–1404 最新 `bin/main` 新转绿 25 套件）
+### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）
 - **Phase 1401 (`a9ff4bf2`)**：`exec-command` (1/1)、`domexception-binding-shape` (2/2)、`dommatrix-transform-string` (2/2)、`event-own-properties` (1/1)、`iframe-load-order` (10/10)、`page-wrapped-create-element` (2/2)、`opaque-image-render` (6/6)、`script-inserted-text-fonts` (1/1)、`table-collapsed-border-spans` (1/1)、`session-outbound` (7/7)、`shadow-dom` (2/2)、`webfont-link` (1/1)。
 - **Phase 1402 (`b861e2c4`)**：`css-supports-condition` (2/2)、`inline-box-baseline-shift` (5/5)、`inline-svg-vertical-align` (2/2)、`inline-wasm-bake` (2/2)、`kitesurf-page-ops` (3/3)、`text-setters` (1/1)、`written-script-order` (7/7)。
 - **Phase 1403 (`80650b2d`)**：`canvas-natural-size` (1/1)、`cssom-counter-style-rule` (1/1)。
-- **Phase 1404**：`collection-named-shadowing` (1/1)、`cross-origin-redirect-shell` (3/3)、`link-media-scope` (1/1)、`tabs-tab-stops` (4/4)；另 `inline-positioning-regressions` 提升至 **6/7 PASS**。
+- **Phase 1404 (`0c46b744`)**：`collection-named-shadowing` (1/1)、`cross-origin-redirect-shell` (3/3)、`link-media-scope` (1/1)、`tabs-tab-stops` (4/4)；另 `inline-positioning-regressions` 提升至 **6/7 PASS**。
+- **Phase 1405**：`container-queries` (2/2)、`flex-wrap-stretch-fit` (2/2)、`intrinsic-sizing` (4/4)、`navigator-user-agent-data` (3/3)、`svg-anchor-xlink-href` (1/1)、`terminal-selection-after-navigation` (1/1)、`svg-ratio-sizing` (1/1)、`same-document-origin` (2/2)、`svg-shape-client-rect` (1/1)。

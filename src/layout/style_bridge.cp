@@ -574,7 +574,7 @@ pub fn styloToParleyStyle(cv: *const stylo.ComputedValues): ParleyTextStyle {
     const font_size: f32 = if (cv.inherited_font.font_size_px > 0.0) cv.inherited_font.font_size_px else 16.0;
     const line_height_is_normal: bool = cv.inherited_font.line_height_is_normal;
     const raw_lh: f32 = cv.inherited_font.line_height_px;
-    const line_height_px: f32 = if (raw_lh > 0.0) raw_lh else font_size * 1.2;
+    const line_height_px: f32 = if (!line_height_is_normal && raw_lh > 0.0) raw_lh else font_size * 1.2;
     const parley_lh: parley.LineHeight = if (line_height_is_normal)
         parley.LineHeight.NORMAL
     else

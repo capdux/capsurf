@@ -3210,15 +3210,15 @@ fn itsInstallHyperlinkDecompositionImpl(ctx: *JSContext, proto: JSValue) {
 fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_html_its_realm_state_class_id == 0) {
         * = JS_NewClassID(rt, &g_html_its_realm_state_class_id);
-        let state_def = JSClassDef{
-            class_name: "__CapsurfHtmlItsRealmState",
-            finalizer: qjs_its_realm_state_finalizer,
-            gc_mark: qjs_its_realm_state_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_html_its_realm_state_class_id, &state_def);
     }
+    let state_def = JSClassDef{
+        class_name: "__CapsurfHtmlItsRealmState",
+        finalizer: qjs_its_realm_state_finalizer,
+        gc_mark: qjs_its_realm_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_html_its_realm_state_class_id, &state_def);
 
     const alloc = std.heap.c_allocator;
     let state = alloc.create(HtmlItsRealmState) catch return;

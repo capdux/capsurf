@@ -5,6 +5,7 @@
 // - Document.prototype.implementation wrapper (createHTMLDocument, createDocument, createDocumentType)
 // - markAllShimBuiltinsNative & __capsurf_install_index_tail dispatch
 
+import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -61,6 +62,7 @@ import {
     jsToBool,
 } from "../qjs_engine.cp";
 
+import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import {
     webidlThrowTypeError,
     webidlThrowDOMException,
@@ -2616,45 +2618,8 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
 
 @c fn qjs_de_doc_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
-    const global = unsafe { func_data[0] };
-    const rc_impl = deGetGlobalOrFallback(ctx, global, "replaceChildrenImpl");
-    if (JS_IsFunction(ctx, rc_impl)) {
-        const arr = JS_NewArray(ctx);
-        let i: i32 = 0;
-        while (i < argc) : (i += 1) {
-            * = JS_SetPropertyUint32(ctx, arr, @as(u32, i), JS_DupValue(ctx, unsafe { argv[i] }));
-        }
-        let args: [2]JSValue = [this_val, arr];
-        const r = JS_Call(ctx, rc_impl, jsUndefined(), 2, &args);
-        JS_FreeValue(ctx, arr);
-        JS_FreeValue(ctx, rc_impl);
-        return r;
-    }
-    JS_FreeValue(ctx, rc_impl);
-
-    const rm = JS_GetPropertyStr(ctx, this_val, "removeChild");
-    defer JS_FreeValue(ctx, rm);
-    if (JS_IsFunction(ctx, rm)) {
-        let guard: i32 = 0;
-        while (guard < 4096) : (guard += 1) {
-            const fc = JS_GetPropertyStr(ctx, this_val, "firstChild");
-            if (!jsToBool(ctx, fc)) {
-                JS_FreeValue(ctx, fc);
-                break;
-            }
-            let rargs: [1]JSValue = [fc];
-            const rr = JS_Call(ctx, rm, this_val, 1, &rargs);
-            JS_FreeValue(ctx, fc);
-            if (jsIsException(rr)) return rr;
-            JS_FreeValue(ctx, rr);
-        }
-    }
-    const ap = JS_GetPropertyStr(ctx, this_val, "append");
-    defer JS_FreeValue(ctx, ap);
-    if (JS_IsFunction(ctx, ap)) {
-        return JS_Call(ctx, ap, this_val, argc, argv);
-    }
-    return jsUndefined();
+    * = func_data;
+    return replaceChildrenOnParent(ctx, this_val, argc, argv);
 }
 
 // ============================================================================

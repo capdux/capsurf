@@ -1518,7 +1518,7 @@ pub fn canRewriteDocumentUrl(doc_url: []const u8, target_url: []const u8): bool 
     return std.mem.eql(u8, doc_base, tgt_base);
 }
 
-pub const DEFAULT_HTTP_USER_AGENT: []const u8 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0";
+pub const DEFAULT_HTTP_USER_AGENT: []const u8 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0";
 
 pub struct ImportMapEntry {
     key: []const u8 = "",
@@ -1851,7 +1851,7 @@ fn hasJsonExtension(url: []const u8): bool {
     let resolved_url_buf: [512]u8 = undefined;
     let full_url: []const u8 = raw_name;
 
-    if (session_ptr != null && session_ptr.?.url.len > 0 && isBareSpecifier(raw_name) == false && std.mem.indexOf(u8, raw_name, "://") == null) {
+    if (session_ptr != null && session_ptr.?.url.len > 0 && isBareSpecifier(raw_name) == false && std.mem.indexOf(u8, raw_name, "://") == null && !std.mem.startsWith(u8, raw_name, "data:") && !std.mem.startsWith(u8, raw_name, "blob:")) {
         full_url = resolveUrlWithDots(session_ptr.?.url, raw_name, &resolved_url_buf);
     }
 
@@ -1917,7 +1917,10 @@ fn hasJsonExtension(url: []const u8): bool {
     if (std.mem.startsWith(u8, raw_name, "data:")) {
         if (comma := std.mem.indexOfScalar(u8, raw_name, ',')) {
             const meta = raw_name[5..comma];
-            const payload = raw_name[comma + 1 ..];
+            let payload = raw_name[comma + 1 ..];
+            if (frag_idx := std.mem.indexOfScalar(u8, payload, '#')) {
+                payload = payload[0..frag_idx];
+            }
             if (std.mem.indexOf(u8, meta, ";base64") != null) {
                 const decoded_len = Base64.decode(static_buf, payload) catch 0;
                 module_code = static_buf[0..decoded_len];

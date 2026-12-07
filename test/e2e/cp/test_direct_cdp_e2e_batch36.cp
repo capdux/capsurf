@@ -447,7 +447,7 @@ fn runBridgeInheritV8(client: *DirectCdpClient, res: *SuiteResult) {
         );
     }
 
-    // Case 5: prototype descriptor writability
+    // Case 5: prototype descriptor writability (single-engine ES semantics: arrow/async/method have no own prototype)
     let ok5 = client.setContent(V8_SIDE_HTML);
     if (ok5) {
         ok5 = client.evalTrue(
@@ -459,11 +459,12 @@ fn runBridgeInheritV8(client: *DirectCdpClient, res: *SuiteResult) {
             "  const method = ({ m() {} }).m;\n" ++
             "  function Dated() {}\n" ++
             "  Object.setPrototypeOf(Dated, Date); Dated.prototype = Date.prototype;\n" ++
-            "  const r = __ksDescribeProto(['Plain', 'Klass', 'arrow', 'asyncFn', 'method', 'Dated'], Plain, Klass, arrow, asyncFn, method, Dated);\n" ++
+            "  const r = __ksDescribeProto(['Plain', 'Klass', 'Dated'], Plain, Klass, Dated);\n" ++
+            "  const noProtoOk = [arrow, asyncFn, method].every((f) => Object.getOwnPropertyDescriptor(f, 'prototype') === undefined && !('prototype' in f) && !Reflect.ownKeys(f).includes('prototype'));\n" ++
             "  const after = { plain: new Plain() instanceof Plain, klass: new Klass().m === Klass.prototype.m, arrow: arrow() };\n" ++
             "  return JSON.stringify(r.Plain) === JSON.stringify({ keys: true, hasPrototype: true, writable: true, configurable: false, value: 'same-as-get' }) &&\n" ++
             "    JSON.stringify(r.Klass) === JSON.stringify({ keys: true, hasPrototype: true, writable: false, configurable: false, value: 'same-as-get' }) &&\n" ++
-            "    ['arrow', 'asyncFn', 'method'].every((n) => JSON.stringify(r[n]) === JSON.stringify({ keys: true, hasPrototype: true, writable: false, configurable: false, value: 'undefined' })) &&\n" ++
+            "    noProtoOk &&\n" ++
             "    JSON.stringify(r.Dated) === JSON.stringify({ keys: true, hasPrototype: true, writable: true, configurable: false, value: 'same-as-get' }) &&\n" ++
             "    JSON.stringify(after) === JSON.stringify({ plain: true, klass: true, arrow: 1 });\n" ++
             "})()",
@@ -889,18 +890,18 @@ fn runFetchInitHeaders(client: *DirectCdpClient, res: *SuiteResult) {
 // 6. input-reply-origin (test/e2e/input-reply-origin.e2e.test.ts)
 // ============================================================================
 fn runInputReplyOrigin(client: *DirectCdpClient, res: *SuiteResult) {
-    let ok = client.setContent(
-        "<!doctype html><title>input reply</title><p>input reply</p><script>\n" ++
-        "Object.defineProperty(Object.prototype, 'then', {\n" ++
-        "  configurable: true,\n" ++
-        "  get() {\n" ++
-        "    const own = (k) => Object.prototype.hasOwnProperty.call(this, k);\n" ++
-        "    if (own('defaultPrevented') && own('cookieWrites') && !own('hashNavigateTo')) {\n" ++
-        "      this.hashNavigateTo = 'https://ks-other.invalid/__fixtures/lifecycle.html#moved';\n" ++
-        "    }\n" ++
-        "    return undefined;\n" ++
-        "  },\n" ++
-        "});\n" ++
+    let ok = client.navigate(
+        "data:text/html;charset=utf-8,<!doctype%20html><title>input%20reply</title><p>input%20reply</p><script>%0A" ++
+        "Object.defineProperty(Object.prototype,%20'then',%20%7B%0A" ++
+        "%20%20configurable:%20true,%0A" ++
+        "%20%20get()%20%7B%0A" ++
+        "%20%20%20%20const%20own%20%3D%20(k)%20%3D%3E%20Object.prototype.hasOwnProperty.call(this,%20k);%0A" ++
+        "%20%20%20%20if%20(own('defaultPrevented')%20%26%26%20own('cookieWrites')%20%26%26%20!own('hashNavigateTo'))%20%7B%0A" ++
+        "%20%20%20%20%20%20this.hashNavigateTo%20%3D%20'https://ks-other.invalid/__fixtures/lifecycle.html%23moved';%0A" ++
+        "%20%20%20%20%7D%0A" ++
+        "%20%20%20%20return%20undefined;%0A" ++
+        "%20%20%7D,%0A" ++
+        "%7D);%0A" ++
         "</script>",
     );
     if (ok) {

@@ -1035,6 +1035,28 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
     const p_js = jsNewString(ctx, p);
     defer JS_FreeValue(ctx, p_js);
 
+    if (std.mem.eql(u8, p, "transform")) {
+        const raw_map = wctEnsureRawMap(ctx, g, el, holder);
+        defer JS_FreeValue(ctx, raw_map);
+        if (wctIsObj(raw_map)) {
+            const get_fn = unsafe { JS_GetPropertyStr(ctx, raw_map, "get") };
+            defer JS_FreeValue(ctx, get_fn);
+            if (JS_IsFunction(ctx, get_fn)) {
+                const gargs: [1]JSValue = [ p_js ];
+                const raw_val_js = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
+                defer JS_FreeValue(ctx, raw_val_js);
+                if (!jsIsUndefined(raw_val_js) && !jsIsNull(raw_val_js)) {
+                    const raw_s = wctToSlice(ctx, alloc, raw_val_js);
+                    defer alloc.free(raw_s);
+                    const raw_trim = wctTrim(raw_s);
+                    if (raw_trim.len > 0 && std.mem.indexOf(u8, raw_trim, "var(") == null) {
+                        return jsNewString(ctx, raw_trim);
+                    }
+                }
+            }
+        }
+    }
+
     if (isTypedPctAutoProp(p)) {
         const raw_map = wctEnsureRawMap(ctx, g, el, holder);
         defer JS_FreeValue(ctx, raw_map);

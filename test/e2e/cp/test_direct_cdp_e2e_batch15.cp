@@ -83,8 +83,15 @@ fn extractJsonString(json: []const u8, key: []const u8): ([]const u8)? {
 fn extractJsonNumber(json: []const u8, key: []const u8): (f64)? {
     let pat_buf: [128]u8 = undefined;
     const pat = std.fmt.bufPrint(&pat_buf, "\"{s}\":", .{key}) catch return null;
-    const pos = std.mem.indexOf(u8, json, pat) orelse return null;
-    let i = pos + pat.len;
+    let pos_opt = std.mem.indexOf(u8, json, pat);
+    let pat_len = pat.len;
+    if (pos_opt == null) {
+        const esc_pat = std.fmt.bufPrint(&pat_buf, "\\\"{s}\\\":", .{key}) catch return null;
+        pos_opt = std.mem.indexOf(u8, json, esc_pat);
+        pat_len = esc_pat.len;
+    }
+    const pos = pos_opt orelse return null;
+    let i = pos + pat_len;
     while (i < json.len && (json[i] == ' ' || json[i] == '\t')) : (i += 1) {}
     if (i >= json.len) return null;
     const start = i;

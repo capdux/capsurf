@@ -28,6 +28,7 @@ import {
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_CFUNC_generic,
     JS_NewStringLen,
@@ -1954,6 +1955,8 @@ struct ElementCssAnimState {
 
 struct CssAnimEngineState {
     state_weak_map: JSValue,
+    native_transition_event_ctor: JSValue,
+    native_animation_event_ctor: JSValue,
     registered_animations: std.ArrayListUnmanaged(JSValue),
     active_elements: std.ArrayListUnmanaged(JSValue),
     pending_elements: std.ArrayListUnmanaged(JSValue),
@@ -2049,6 +2052,8 @@ fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JS
         const data = unsafe { @as(*CssAnimEngineState, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
         JS_FreeValueRT(rt, data.state_weak_map);
+        JS_FreeValueRT(rt, data.native_transition_event_ctor);
+        JS_FreeValueRT(rt, data.native_animation_event_ctor);
         for (a of data.registered_animations.items) JS_FreeValueRT(rt, a);
         data.registered_animations.deinit(alloc);
         for (e of data.active_elements.items) JS_FreeValueRT(rt, e);
@@ -2063,6 +2068,8 @@ fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JS
     if (ptr := JS_GetOpaque(val, g_css_anim_engine_state_class_id)) {
         const data = unsafe { @as(*CssAnimEngineState, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.state_weak_map, mark_func);
+        JS_MarkValue(rt, data.native_transition_event_ctor, mark_func);
+        JS_MarkValue(rt, data.native_animation_event_ctor, mark_func);
         for (a of data.registered_animations.items) JS_MarkValue(rt, a, mark_func);
         for (e of data.active_elements.items) JS_MarkValue(rt, e, mark_func);
         for (p of data.pending_elements.items) JS_MarkValue(rt, p, mark_func);
@@ -2324,10 +2331,20 @@ fn dispatchCssTrustedEvent(ctx: *JSContext, el: JSValue, ev: JSValue) {
 }
 
 fn fireTransitionEvent(ctx: *JSContext, el: JSValue, ev_type: []const u8, prop_name: []const u8, elapsed_sec: f64) {
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "TransitionEvent") };
-    defer JS_FreeValue(ctx, ctor);
+    let ctor = jsUndefined();
+    let free_ctor = false;
+    if (eng := getEngineState(ctx)) {
+        if (JS_IsFunction(ctx, eng.native_transition_event_ctor)) {
+            ctor = eng.native_transition_event_ctor;
+        }
+    }
+    if (!JS_IsFunction(ctx, ctor)) {
+        const global = JS_GetGlobalObject(ctx);
+        ctor = unsafe { JS_GetPropertyStr(ctx, global, "TransitionEvent") };
+        JS_FreeValue(ctx, global);
+        free_ctor = true;
+    }
+    defer if (free_ctor) JS_FreeValue(ctx, ctor);
     if (!JS_IsFunction(ctx, ctor)) return;
 
     const init_obj = JS_NewObject(ctx);
@@ -2351,10 +2368,20 @@ fn fireTransitionEvent(ctx: *JSContext, el: JSValue, ev_type: []const u8, prop_n
 }
 
 fn fireAnimationEvent(ctx: *JSContext, el: JSValue, ev_type: []const u8, anim_name: []const u8, elapsed_sec: f64) {
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "AnimationEvent") };
-    defer JS_FreeValue(ctx, ctor);
+    let ctor = jsUndefined();
+    let free_ctor = false;
+    if (eng := getEngineState(ctx)) {
+        if (JS_IsFunction(ctx, eng.native_animation_event_ctor)) {
+            ctor = eng.native_animation_event_ctor;
+        }
+    }
+    if (!JS_IsFunction(ctx, ctor)) {
+        const global = JS_GetGlobalObject(ctx);
+        ctor = unsafe { JS_GetPropertyStr(ctx, global, "AnimationEvent") };
+        JS_FreeValue(ctx, global);
+        free_ctor = true;
+    }
+    defer if (free_ctor) JS_FreeValue(ctx, ctor);
     if (!JS_IsFunction(ctx, ctor)) return;
 
     const init_obj = JS_NewObject(ctx);
@@ -4533,6 +4560,64 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
     }
 }
 
+fn processFinishedAnimations(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, st: *SubAnimState) {
+    if (st.animations.items.len == 0) return;
+    let ai: usize = 0;
+    while (ai < st.animations.items.len) : (ai += 1) {
+        let ar = &st.animations.items[ai];
+        if (ar.finished) continue;
+        if (ar.anim.tag == JS_TAG_OBJECT) {
+            const ps = unsafe { JS_GetPropertyStr(ctx, ar.anim, "playState") };
+            if (jsIsException(ps)) {
+                clearPendingException(ctx);
+                continue;
+            }
+            defer JS_FreeValue(ctx, ps);
+            if (ps_s := jsValToDupeStr(ctx, ps, alloc)) {
+                defer freeSlice(alloc, ps_s);
+                if (std.mem.eql(u8, ps_s, "finished")) {
+                    ar.finished = true;
+                    const end_elapsed = if (std.math.isFinite(ar.iterations) && ar.iterations >= 0.0)
+                        @max(0.0, ar.duration_ms * ar.iterations) / 1000.0
+                    else
+                        0.0;
+                    fireAnimationEvent(ctx, el, "animationend", ar.name, end_elapsed);
+                }
+            }
+        }
+    }
+}
+
+@c fn qjs_css_anim_onfinish_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const el = unsafe { func_data[0] };
+    if (el.tag != JS_TAG_OBJECT) return jsUndefined();
+    const eng = getEngineState(ctx) ?? return jsUndefined();
+    const el_st = getElAnimStateObj(ctx, eng, el) ?? return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const now = getCssAnimNow(ctx, eng);
+    processFinishedTransitions(ctx, alloc, el, &el_st.base, now);
+    processFinishedAnimations(ctx, alloc, el, &el_st.base);
+    for (*ps of el_st.pseudos.items) {
+        processFinishedTransitions(ctx, alloc, el, &ps.state, now);
+        processFinishedAnimations(ctx, alloc, el, &ps.state);
+    }
+    if (el_st.base.transitions.items.len == 0 && el_st.base.animations.items.len == 0 && el_st.pseudos.items.len == 0) {
+        removeActiveElement(ctx, eng, el);
+    }
+    return jsUndefined();
+}
+
+fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
+    if (anim_obj.tag != JS_TAG_OBJECT || el.tag != JS_TAG_OBJECT) return;
+    let fdata: [1]JSValue = [el];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_css_anim_onfinish_cb, "onCssAnimFinish", 0, 0, 1, @ptrCast(&fdata[0])) };
+    * = unsafe { JS_SetPropertyStr(ctx, anim_obj, "onfinish", cb) };
+}
+
 @c fn qjs_sync_css_transitions_and_animations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -4572,6 +4657,7 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
 
     // Finish completed transitions before checking removals/retargeting
     processFinishedTransitions(ctx, alloc, el, st, now);
+    processFinishedAnimations(ctx, alloc, el, st);
 
     // Cancel removed transitions
     if (st.transitions.items.len > 0) {
@@ -4588,13 +4674,12 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
             }
             if (matched_spec == null || matched_spec.?.duration_ms <= 0.0) {
                 let removed = st.transitions.swapRemove(ti);
+                const cancel_elapsed = @max(0.0, @min(removed.duration_ms, (now - removed.start_time) - removed.delay_ms)) / 1000.0;
                 if (removed.anim.tag == JS_TAG_OBJECT) {
                     callAnimMethodZero(ctx, removed.anim, "cancel");
                     unregisterAnimInEngine(ctx, removed.anim);
-                } else {
-                    const cancel_elapsed = @max(0.0, @min(removed.duration_ms, (now - removed.start_time) - removed.delay_ms)) / 1000.0;
-                    fireTransitionEvent(ctx, el, "transitioncancel", removed.prop, cancel_elapsed);
                 }
+                fireTransitionEvent(ctx, el, "transitioncancel", removed.prop, cancel_elapsed);
                 freeTransitionRecord(JS_GetRuntime(ctx), alloc, &removed);
             } else {
                 ti += 1;
@@ -4665,13 +4750,12 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
                         start_from = retargeted;
                     }
                     let old_tr = st.transitions.swapRemove(ex_i);
+                    const ce = @max(0.0, @min(old_tr.duration_ms, (now - old_tr.start_time) - old_tr.delay_ms)) / 1000.0;
                     if (old_tr.anim.tag == JS_TAG_OBJECT) {
                         callAnimMethodZero(ctx, old_tr.anim, "cancel");
                         unregisterAnimInEngine(ctx, old_tr.anim);
-                    } else {
-                        const ce = @max(0.0, @min(old_tr.duration_ms, (now - old_tr.start_time) - old_tr.delay_ms)) / 1000.0;
-                        fireTransitionEvent(ctx, el, "transitioncancel", prop, ce);
                     }
+                    fireTransitionEvent(ctx, el, "transitioncancel", prop, ce);
                     freeTransitionRecord(JS_GetRuntime(ctx), alloc, &old_tr);
                     break;
                 }
@@ -4701,6 +4785,7 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
             JS_FreeValue(ctx, kf_arr);
             const tr_anim = createCssTransitionObj(ctx, tr_eff, prop);
             JS_FreeValue(ctx, tr_eff);
+            attachCssAnimFinishHook(ctx, tr_anim, el);
             callAnimMethodZero(ctx, tr_anim, "play");
 
             * = st.transitions.append(alloc, TransitionRecord{
@@ -4772,6 +4857,7 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
             JS_FreeValue(ctx, kf_arr);
             const css_anim = createCssAnimationObj(ctx, css_eff, sp.name);
             JS_FreeValue(ctx, css_eff);
+            attachCssAnimFinishHook(ctx, css_anim, el);
 
             if (std.mem.eql(u8, sp.play_state, "paused")) {
                 callAnimMethodZero(ctx, css_anim, "pause");
@@ -4833,11 +4919,12 @@ fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSV
         }
         if (!active) {
             let rem = st.animations.swapRemove(ai);
+            const ce = @max(0.0, (now - rem.start_time) - rem.delay_ms) / 1000.0;
             if (rem.anim.tag == JS_TAG_OBJECT) {
                 callAnimMethodZero(ctx, rem.anim, "cancel");
                 unregisterAnimInEngine(ctx, rem.anim);
-            } else if (!rem.finished) {
-                const ce = @max(0.0, (now - rem.start_time) - rem.delay_ms) / 1000.0;
+            }
+            if (!rem.finished) {
                 fireAnimationEvent(ctx, el, "animationcancel", rem.name, ce);
             }
             freeCssAnimRecord(JS_GetRuntime(ctx), alloc, &rem);
@@ -5571,9 +5658,13 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
     JS_FreeValue(ctx, wm_ctor);
 
     const alloc = std.heap.c_allocator;
+    const nat_tr_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "TransitionEvent") };
+    const nat_an_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "AnimationEvent") };
     if (eng_ptr := alloc.create(CssAnimEngineState) catch null) {
         eng_ptr.* = CssAnimEngineState{
             state_weak_map: wm_val,
+            native_transition_event_ctor: nat_tr_ctor,
+            native_animation_event_ctor: nat_an_ctor,
             registered_animations: std.ArrayListUnmanaged(JSValue).empty,
             active_elements: std.ArrayListUnmanaged(JSValue).empty,
             pending_elements: std.ArrayListUnmanaged(JSValue).empty,
@@ -5588,6 +5679,8 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
         * = JS_SetOpaque(holder, eng_ptr);
         * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_css_anim_engine_state", holder, JS_PROP_CONFIGURABLE) };
     } else {
+        JS_FreeValue(ctx, nat_tr_ctor);
+        JS_FreeValue(ctx, nat_an_ctor);
         JS_FreeValue(ctx, wm_val);
     }
 

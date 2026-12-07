@@ -1515,8 +1515,8 @@ fn wceSetPropOnNavigators(ctx: *JSContext, global: JSValue, nav_obj: JSValue, pr
     const raw_ua = if (jsToBool(ctx, ua_arg)) wceToSlice(ctx, alloc, ua_arg) else "";
 
     if (raw_ua.len == 0) {
-        const def_ua = jsNewString(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0");
-        const def_ver = jsNewString(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0");
+        const def_ua = jsNewString(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0");
+        const def_ver = jsNewString(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0");
         defer JS_FreeValue(ctx, def_ua);
         defer JS_FreeValue(ctx, def_ver);
         wceSetPropOnNavigators(ctx, global, nav_obj, "userAgent", def_ua);
@@ -1678,8 +1678,8 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
 
     unsafe {
         * = JS_SetPropertyStr(ctx, nav_obj, "locks", locks_val);
-        * = JS_SetPropertyStr(ctx, nav_obj, "userAgent", jsNewString(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0"));
-        * = JS_SetPropertyStr(ctx, nav_obj, "appVersion", jsNewString(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0"));
+        * = JS_SetPropertyStr(ctx, nav_obj, "userAgent", jsNewString(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0"));
+        * = JS_SetPropertyStr(ctx, nav_obj, "appVersion", jsNewString(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0"));
         * = JS_SetPropertyStr(ctx, nav_obj, "platform", jsNewString(ctx, "Linux x86_64"));
         * = JS_SetPropertyStr(ctx, nav_obj, "appName", jsNewString(ctx, "Netscape"));
         * = JS_SetPropertyStr(ctx, nav_obj, "appCodeName", jsNewString(ctx, "Mozilla"));

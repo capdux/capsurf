@@ -971,12 +971,20 @@ fn setSelectOptionsLength(ctx: *JSContext, select: JSValue, val: JSValue): JSVal
             JS_FreeValue(ctx, o);
         }
     } else if (target > cur) {
-        const doc = unsafe { JS_GetPropertyStr(ctx, select, "ownerDocument") };
+        let doc = unsafe { JS_GetPropertyStr(ctx, select, "ownerDocument") };
+        let create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
+        if (!JS_IsFunction(ctx, create_fn)) {
+            JS_FreeValue(ctx, create_fn);
+            JS_FreeValue(ctx, doc);
+            const g = JS_GetGlobalObject(ctx);
+            doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            JS_FreeValue(ctx, g);
+            create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
+        }
         defer JS_FreeValue(ctx, doc);
+        defer JS_FreeValue(ctx, create_fn);
         const append_fn = unsafe { JS_GetPropertyStr(ctx, select, "appendChild") };
         defer JS_FreeValue(ctx, append_fn);
-        const create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
-        defer JS_FreeValue(ctx, create_fn);
 
         let i: u32 = cur;
         while (i < target) : (i += 1) {
@@ -1054,12 +1062,20 @@ fn setSelectOptionAt(ctx: *JSContext, select: JSValue, idx: u32, val: JSValue): 
         }
         JS_FreeValue(ctx, o);
     } else {
-        const doc = unsafe { JS_GetPropertyStr(ctx, select, "ownerDocument") };
+        let doc = unsafe { JS_GetPropertyStr(ctx, select, "ownerDocument") };
+        let create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
+        if (!JS_IsFunction(ctx, create_fn)) {
+            JS_FreeValue(ctx, create_fn);
+            JS_FreeValue(ctx, doc);
+            const g = JS_GetGlobalObject(ctx);
+            doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            JS_FreeValue(ctx, g);
+            create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
+        }
         defer JS_FreeValue(ctx, doc);
+        defer JS_FreeValue(ctx, create_fn);
         const append_fn = unsafe { JS_GetPropertyStr(ctx, select, "appendChild") };
         defer JS_FreeValue(ctx, append_fn);
-        const create_fn = if (!jsIsNull(doc) && !jsIsUndefined(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "createElement") } else jsUndefined();
-        defer JS_FreeValue(ctx, create_fn);
 
         let i: u32 = cur;
         while (i < idx) : (i += 1) {
@@ -2069,7 +2085,7 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     * = JS_SetPrototype(ctx, hoc_proto, hc_proto);
     webidlDefineGetterSetter(ctx, hoc_proto, "length", qjs_hc_get_length, qjs_hoc_set_length);
     webidlDefineGetterSetter(ctx, hoc_proto, "selectedIndex", qjs_hoc_get_selected_index, qjs_hoc_set_selected_index);
-    webidlDefineMethod(ctx, hoc_proto, "add", qjs_hoc_add, 2);
+    webidlDefineMethod(ctx, hoc_proto, "add", qjs_hoc_add, 1);
     webidlDefineMethod(ctx, hoc_proto, "remove", qjs_hoc_remove, 1);
     webidlDefineToStringTag(ctx, hoc_proto, "HTMLOptionsCollection");
 

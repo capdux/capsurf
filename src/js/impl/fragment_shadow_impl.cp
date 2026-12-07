@@ -151,15 +151,15 @@ fn registerClassDef(
 ) {
     if (class_id.* == 0) {
         * = JS_NewClassID(rt, class_id);
-        let def = JSClassDef{
-            class_name: name,
-            finalizer: finalizer,
-            gc_mark: gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, class_id.*, &def);
     }
+    let def = JSClassDef{
+        class_name: name,
+        finalizer: finalizer,
+        gc_mark: gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, class_id.*, &def);
 }
 
 fn fsStrictEq(a: JSValue, b: JSValue): bool {
@@ -1088,6 +1088,10 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
 
 @c fn qjs_parent_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     return replaceChildrenImpl(ctx, this_val, argc, argv);
+}
+
+pub fn replaceChildrenOnParent(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return replaceChildrenImpl(ctx, parent, argc, argv);
 }
 
 fn fsCollectFragmentMatches(

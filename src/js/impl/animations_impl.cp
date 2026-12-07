@@ -28,6 +28,7 @@ import {
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_constructor,
+    JS_CFUNC_generic,
     JS_NewStringLen,
     JS_ToCStringLen2,
     JS_FreeCString,
@@ -86,6 +87,8 @@ pub fn getAnimationClassId(): u32 {
 
 let g_timeline_base_ms: f64 = 0.0;
 let g_timeline_base_init: bool = false;
+let g_timeline_turn_now_ms: f64 = 0.0;
+let g_timeline_has_turn_now: bool = false;
 
 // ---------------------------------------------------------------------------
 // Shared Helpers
@@ -98,6 +101,62 @@ fn getTimelineNowMs(): f64 {
         g_timeline_base_init = true;
     }
     return now - g_timeline_base_ms;
+}
+
+@c fn qjs_reset_timeline_turn_now(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    g_timeline_has_turn_now = false;
+    return jsUndefined();
+}
+
+fn scheduleTimelineMicrotask(ctx: *JSContext, cb: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const qmt = unsafe { JS_GetPropertyStr(ctx, global, "queueMicrotask") };
+    if (JS_IsFunction(ctx, qmt)) {
+        let args: [1]JSValue = [cb];
+        const res = unsafe { JS_Call(ctx, qmt, global, 1, @ptrCast(&args[0])) };
+        if (jsIsException(res)) clearPendingException(ctx) else JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, qmt);
+        return;
+    }
+    JS_FreeValue(ctx, qmt);
+    const prom = unsafe { JS_GetPropertyStr(ctx, global, "Promise") };
+    defer JS_FreeValue(ctx, prom);
+    if (prom.tag == JS_TAG_OBJECT) {
+        const res_fn = unsafe { JS_GetPropertyStr(ctx, prom, "resolve") };
+        defer JS_FreeValue(ctx, res_fn);
+        if (JS_IsFunction(ctx, res_fn)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const p_obj = unsafe { JS_Call(ctx, res_fn, prom, 0, @ptrCast(&dummy[0])) };
+            if (!jsIsException(p_obj)) {
+                defer JS_FreeValue(ctx, p_obj);
+                const then_fn = unsafe { JS_GetPropertyStr(ctx, p_obj, "then") };
+                defer JS_FreeValue(ctx, then_fn);
+                if (JS_IsFunction(ctx, then_fn)) {
+                    let targs: [1]JSValue = [cb];
+                    const tres = unsafe { JS_Call(ctx, then_fn, p_obj, 1, @ptrCast(&targs[0])) };
+                    if (jsIsException(tres)) clearPendingException(ctx) else JS_FreeValue(ctx, tres);
+                }
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    }
+}
+
+fn getSampledTimelineNowMs(ctx: *JSContext): f64 {
+    if (!g_timeline_has_turn_now) {
+        g_timeline_turn_now_ms = getTimelineNowMs();
+        g_timeline_has_turn_now = true;
+        const cb = unsafe { JS_NewCFunction2(ctx, qjs_reset_timeline_turn_now, "resetTimelineTurnNow", 0, JS_CFUNC_generic, 0) };
+        scheduleTimelineMicrotask(ctx, cb);
+        JS_FreeValue(ctx, cb);
+    }
+    return g_timeline_turn_now_ms;
 }
 
 fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
@@ -401,11 +460,11 @@ fn evalCubicBezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64): f64 {
     let hi: f64 = 1.0;
     let t: f64 = x;
     let iter: usize = 0;
-    while (iter < 16) : (iter += 1) {
+    while (iter < 48) : (iter += 1) {
         const mt = 1.0 - t;
         const bx = 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t;
         const diff = bx - x;
-        if (@abs(diff) < 1.0e-7) break;
+        if (@abs(diff) < 1.0e-12) break;
         if (diff < 0.0) lo = t else hi = t;
         t = 0.5 * (lo + hi);
     }
@@ -515,7 +574,7 @@ struct DocumentTimelineData {
     const ptr = webidlCheckBrand(ctx, this_val, g_doc_timeline_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*DocumentTimelineData, @ptrCast(ptr.?)) };
-    return jsFloat(getTimelineNowMs() - data.origin_time);
+    return jsFloat(getSampledTimelineNowMs(ctx) - data.origin_time);
 }
 
 fn createDefaultDocumentTimeline(ctx: *JSContext): JSValue {

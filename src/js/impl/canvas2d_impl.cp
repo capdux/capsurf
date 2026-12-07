@@ -15,6 +15,7 @@ import {
     strokePath,
 } from "cap:gfx";
 import { PngCodec } from "../../render/png.cp";
+import { decodePngRgba } from "../../render/image_codec.cp";
 import {
     JSRuntime,
     JSContext,
@@ -1640,6 +1641,8 @@ struct CanvasRenderingContext2DNative {
     bitmap_height: u32;
     origin_clean: bool;
     ops_val: JSValue;
+    ops_queued: u32 = 0;
+    ops_sent: u32 = 0;
 }
 
 let g_empty_u8: [0]u8 = [];
@@ -1657,6 +1660,7 @@ fn isCanvasRecordingEnabled(ctx: *JSContext): bool {
 }
 
 fn recordCanvasOp(ctx: *JSContext, c: *CanvasRenderingContext2DNative, op_name: []const u8, args: []const f64) {
+    c.ops_queued += 1;
     if (!isCanvasRecordingEnabled(ctx)) return;
     const len_v = unsafe { JS_GetPropertyStr(ctx, c.ops_val, "length") };
     defer JS_FreeValue(ctx, len_v);
@@ -2767,6 +2771,67 @@ fn isImageTaintingCanvas(ctx: *JSContext, image: JSValue): bool {
     return isCrossOriginImageSrc(ctx, image);
 }
 
+fn blitRgbaToCanvas(
+    ctx: *JSContext,
+    c: *CanvasRenderingContext2DNative,
+    src_pix: []const u8,
+    src_bw: u32,
+    src_bh: u32,
+    argc: i32,
+    argv: [*]const JSValue!,
+) {
+    if (src_bw == 0 || src_bh == 0) return;
+    const src_w: f64 = @floatFromInt(src_bw);
+    const src_h: f64 = @floatFromInt(src_bh);
+
+    let sx: f64 = 0.0; let sy: f64 = 0.0; let sw: f64 = src_w; let sh: f64 = src_h;
+    let dx: f64 = 0.0; let dy: f64 = 0.0; let dw: f64 = src_w; let dh: f64 = src_h;
+    if (argc == 3) {
+        dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+        dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    } else if (argc == 5) {
+        dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+        dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+        dw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+        dh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
+    } else if (argc >= 9) {
+        sx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+        sy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+        sw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+        sh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
+        dx = toNumberF64(ctx, getArg(argc, argv, 5), 0.0);
+        dy = toNumberF64(ctx, getArg(argc, argv, 6), 0.0);
+        dw = toNumberF64(ctx, getArg(argc, argv, 7), 0.0);
+        dh = toNumberF64(ctx, getArg(argc, argv, 8), 0.0);
+    } else {
+        return;
+    }
+    if (dw <= 0.0 || dh <= 0.0 || sw <= 0.0 || sh <= 0.0) return;
+
+    let dst_pix = ensureCtxBitmap(ctx, c) orelse return;
+    const bw: i32 = @intCast(c.bitmap_width);
+    const bh: i32 = @intCast(c.bitmap_height);
+    const x0 = @max(0, @as(i32, @intFromFloat(@floor(dx))));
+    const y0 = @max(0, @as(i32, @intFromFloat(@floor(dy))));
+    const x1 = @min(bw, @as(i32, @intFromFloat(@ceil(dx + dw))));
+    const y1 = @min(bh, @as(i32, @intFromFloat(@ceil(dy + dh))));
+    let py = y0;
+    while (py < y1) : (py += 1) {
+        const sample_y = @min(@as(i32, @intCast(src_bh)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sy + ((@as(f64, @floatFromInt(py)) - dy) * sh) / dh)))));
+        let px = x0;
+        while (px < x1) : (px += 1) {
+            const sample_x = @min(@as(i32, @intCast(src_bw)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sx + ((@as(f64, @floatFromInt(px)) - dx) * sw) / dw)))));
+            const s_idx: usize = (@as(usize, @intCast(sample_y)) * @as(usize, src_bw) + @as(usize, @intCast(sample_x))) * 4;
+            const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
+            if (s_idx + 3 >= src_pix.len || d_idx + 3 >= dst_pix.len) continue;
+            dst_pix[d_idx] = src_pix[s_idx];
+            dst_pix[d_idx + 1] = src_pix[s_idx + 1];
+            dst_pix[d_idx + 2] = src_pix[s_idx + 2];
+            dst_pix[d_idx + 3] = src_pix[s_idx + 3];
+        }
+    }
+}
+
 @c fn qjs_ctx2d_draw_image(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3 arguments required.");
@@ -2788,33 +2853,6 @@ fn isImageTaintingCanvas(ctx: *JSContext, image: JSValue): bool {
             return jsUndefined();
         }
         if (src_c.bitmap_width == 0 || src_c.bitmap_height == 0 || jsIsUndefined(src_c.bitmap_val)) return jsUndefined();
-        const src_w: f64 = @floatFromInt(src_c.bitmap_width);
-        const src_h: f64 = @floatFromInt(src_c.bitmap_height);
-
-        let sx: f64 = 0.0; let sy: f64 = 0.0; let sw: f64 = src_w; let sh: f64 = src_h;
-        let dx: f64 = 0.0; let dy: f64 = 0.0; let dw: f64 = src_w; let dh: f64 = src_h;
-        if (argc == 3) {
-            dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
-            dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
-        } else if (argc == 5) {
-            dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
-            dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
-            dw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
-            dh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
-        } else if (argc >= 9) {
-            sx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
-            sy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
-            sw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
-            sh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
-            dx = toNumberF64(ctx, getArg(argc, argv, 5), 0.0);
-            dy = toNumberF64(ctx, getArg(argc, argv, 6), 0.0);
-            dw = toNumberF64(ctx, getArg(argc, argv, 7), 0.0);
-            dh = toNumberF64(ctx, getArg(argc, argv, 8), 0.0);
-        } else {
-            return jsUndefined();
-        }
-        if (dw <= 0.0 || dh <= 0.0 || sw <= 0.0 || sh <= 0.0) return jsUndefined();
-
         let src_offset: usize = 0; let src_len: usize = 0; let src_bpe: usize = 0;
         const src_ab = JS_GetTypedArrayBuffer(ctx, src_c.bitmap_val, &src_offset, &src_len, &src_bpe);
         if (jsIsException(src_ab)) {
@@ -2826,26 +2864,31 @@ fn isImageTaintingCanvas(ctx: *JSContext, image: JSValue): bool {
         const src_ptr_opt = JS_GetArrayBuffer(ctx, &src_full_len, src_ab);
         if (src_ptr_opt == null) return jsUndefined();
         const src_pix = unsafe { src_ptr_opt.?[src_offset .. src_offset + src_len] };
-
-        let dst_pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
-        const bw: i32 = @intCast(c.bitmap_width);
-        const bh: i32 = @intCast(c.bitmap_height);
-        const x0 = @max(0, @as(i32, @intFromFloat(@floor(dx))));
-        const y0 = @max(0, @as(i32, @intFromFloat(@floor(dy))));
-        const x1 = @min(bw, @as(i32, @intFromFloat(@ceil(dx + dw))));
-        const y1 = @min(bh, @as(i32, @intFromFloat(@ceil(dy + dh))));
-        let py = y0;
-        while (py < y1) : (py += 1) {
-            const sample_y = @min(@as(i32, @intCast(src_c.bitmap_height)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sy + ((@as(f64, @floatFromInt(py)) - dy) * sh) / dh)))));
-            let px = x0;
-            while (px < x1) : (px += 1) {
-                const sample_x = @min(@as(i32, @intCast(src_c.bitmap_width)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sx + ((@as(f64, @floatFromInt(px)) - dx) * sw) / dw)))));
-                const s_idx: usize = (@as(usize, @intCast(sample_y)) * @as(usize, src_c.bitmap_width) + @as(usize, @intCast(sample_x))) * 4;
-                const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
-                dst_pix[d_idx] = src_pix[s_idx];
-                dst_pix[d_idx + 1] = src_pix[s_idx + 1];
-                dst_pix[d_idx + 2] = src_pix[s_idx + 2];
-                dst_pix[d_idx + 3] = src_pix[s_idx + 3];
+        blitRgbaToCanvas(ctx, c, src_pix, src_c.bitmap_width, src_c.bitmap_height, argc, argv);
+    } else {
+        const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
+        defer JS_FreeValue(ctx, src_v);
+        let src_len: usize = 0;
+        const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
+        if (src_ptr != null) {
+            defer JS_FreeCString(ctx, src_ptr);
+            const src_s = unsafe { src_ptr.?[0..src_len] };
+            if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
+                const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
+                if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                    if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                        defer std.heap.c_allocator.free(dec_buf);
+                        let dec_ok = true;
+                        std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                            dec_ok = false;
+                        };
+                        if (dec_ok) {
+                            if (decoded := decodePngRgba(dec_buf)) {
+                                blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2960,8 +3003,27 @@ fn isImageTaintingCanvas(ctx: *JSContext, image: JSValue): bool {
     return createImageDataObject(ctx, uw, uh, data_val, "srgb");
 }
 
+@c fn qjs_ctx2d_get_ks_dbg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    let is_conn = false;
+    if (c.canvas_val.tag == JS_TAG_OBJECT) {
+        const cv = unsafe { JS_GetPropertyStr(ctx, c.canvas_val, "isConnected") };
+        is_conn = jsToBool(ctx, cv);
+        JS_FreeValue(ctx, cv);
+    }
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "last", jsNewString(ctx, if (is_conn) "connected" else "detached"));
+        * = JS_SetPropertyStr(ctx, obj, "opsSent", jsInt(@intCast(c.ops_sent)));
+    }
+    return obj;
+}
+
 @c fn qjs_ctx2d_get_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    c.ops_sent += c.ops_queued;
+    c.ops_queued = 0;
     let is_clean = c.origin_clean;
     if (is_clean) {
         const oc_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_originClean") };
@@ -3676,6 +3738,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, ctx_proto, "__getRecordingOps", qjs_ctx2d_get_recording_ops, 0);
     webidlDefineMethod(ctx, ctx_proto, "__clearRecordingOps", qjs_ctx2d_clear_recording_ops, 0);
     webidlDefineMethod(ctx, ctx_proto, "__opsCount", qjs_ctx2d_ops_count, 0);
+    webidlDefineGetterSetter(ctx, ctx_proto, "__ksDbg", qjs_ctx2d_get_ks_dbg, null);
     webidlDefineToStringTag(ctx, ctx_proto, "CanvasRenderingContext2D");
     JS_SetClassProto(ctx, g_ctx2d_class_id, JS_DupValue(ctx, ctx_proto));
     const ctx_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ctx2d_ctor, "CanvasRenderingContext2D", 0, JS_CFUNC_constructor, 0) };

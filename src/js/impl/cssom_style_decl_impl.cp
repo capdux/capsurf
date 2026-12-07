@@ -2576,28 +2576,28 @@ fn installCssStyleDeclarationProperty(ctx: *JSContext, target_obj: JSValue) {
 pub fn registerCssStyleDeclClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_css_style_decl_class_id == 0) {
         * = JS_NewClassID(rt, &g_css_style_decl_class_id);
-        let def = JSClassDef{
-            class_name: "CSSStyleDeclaration",
-            finalizer: qjs_css_style_decl_finalizer,
-            gc_mark: qjs_css_style_decl_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_css_style_decl_class_id, &def);
-        webidlRegisterDescriptor(g_css_style_decl_class_id, 0, "CSSStyleDeclaration");
     }
+    let def = JSClassDef{
+        class_name: "CSSStyleDeclaration",
+        finalizer: qjs_css_style_decl_finalizer,
+        gc_mark: qjs_css_style_decl_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_css_style_decl_class_id, &def);
+    webidlRegisterDescriptor(g_css_style_decl_class_id, 0, "CSSStyleDeclaration");
 
     if (g_rule_style_decl_class_id == 0) {
         * = JS_NewClassID(rt, &g_rule_style_decl_class_id);
-        let rdef = JSClassDef{
-            class_name: "CSSStyleDeclaration",
-            finalizer: qjs_rule_decl_finalizer,
-            gc_mark: qjs_rule_decl_gc_mark,
-            call_fn: null,
-            exotic: unsafe { @ptrCast(&RULE_DECL_EXOTIC) },
-        };
-        * = JS_NewClass(rt, g_rule_style_decl_class_id, &rdef);
     }
+    let rdef = JSClassDef{
+        class_name: "CSSStyleDeclaration",
+        finalizer: qjs_rule_decl_finalizer,
+        gc_mark: qjs_rule_decl_gc_mark,
+        call_fn: null,
+        exotic: unsafe { @ptrCast(&RULE_DECL_EXOTIC) },
+    };
+    * = JS_NewClass(rt, g_rule_style_decl_class_id, &rdef);
 
     const proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, proto, "item", qjs_css_style_decl_proto_item, 1);

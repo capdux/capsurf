@@ -51,11 +51,16 @@ pub struct ClassDescriptor {
     name: []const u8,
 }
 
-const MAX_WEBIDL_CLASSES: usize = 512;
+const MAX_WEBIDL_CLASSES: usize = 1024;
+let g_webidl_desc_lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
 let g_class_descs: [MAX_WEBIDL_CLASSES]ClassDescriptor = [ClassDescriptor { class_id: 0, parent_id: 0, name: "" }; MAX_WEBIDL_CLASSES];
 let g_class_desc_count: usize = 0;
 
 pub fn webidlRegisterDescriptor(class_id: u32, parent_id: u32, name: []const u8) {
+    while (g_webidl_desc_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+        std.atomic.spinLoopHint();
+    }
+    defer g_webidl_desc_lock.store(0, .release);
     let i: usize = 0;
     while (i < g_class_desc_count) : (i += 1) {
         if (g_class_descs[i].class_id == class_id) {
@@ -102,15 +107,20 @@ pub fn webidlCheckBrand(ctx: *JSContext, val: JSValue, expected_cid: u32): *!? {
     if (ptr := JS_GetOpaque(val, expected_cid)) {
         return ptr;
     }
+    while (g_webidl_desc_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+        std.atomic.spinLoopHint();
+    }
     let i: usize = 0;
     while (i < g_class_desc_count) : (i += 1) {
         const cid = g_class_descs[i].class_id;
         if (cid != 0 && cid != expected_cid && webidlIsSubtype(cid, expected_cid)) {
             if (ptr := JS_GetOpaque(val, cid)) {
+                g_webidl_desc_lock.store(0, .release);
                 return ptr;
             }
         }
     }
+    g_webidl_desc_lock.store(0, .release);
     * = webidlThrowTypeError(ctx, "Illegal invocation");
     return null;
 }

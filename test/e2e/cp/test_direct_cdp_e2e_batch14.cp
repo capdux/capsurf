@@ -185,11 +185,21 @@ fn extractJsonString(json: []const u8, key: []const u8): ([]const u8)? {
     return null;
 }
 
-fn extractJsonInt(json: []const u8, key: []const u8): (i64)? {
+fn findJsonKeyColon(json: []const u8, key: []const u8): (usize)? {
     let pat_buf: [128]u8 = undefined;
     const pat = std.fmt.bufPrint(&pat_buf, "\"{s}\":", .{key}) catch return null;
-    const pos = std.mem.indexOf(u8, json, pat) orelse return null;
-    let i = pos + pat.len;
+    if (pos := std.mem.indexOf(u8, json, pat)) {
+        return pos + pat.len;
+    }
+    const esc_pat = std.fmt.bufPrint(&pat_buf, "\\\"{s}\\\":", .{key}) catch return null;
+    if (pos := std.mem.indexOf(u8, json, esc_pat)) {
+        return pos + esc_pat.len;
+    }
+    return null;
+}
+
+fn extractJsonInt(json: []const u8, key: []const u8): (i64)? {
+    let i = findJsonKeyColon(json, key) orelse return null;
     while (i < json.len && (json[i] == ' ' || json[i] == '\t')) : (i += 1) {}
     if (i >= json.len) return null;
     const start = i;
@@ -200,10 +210,7 @@ fn extractJsonInt(json: []const u8, key: []const u8): (i64)? {
 }
 
 fn extractJsonNumber(json: []const u8, key: []const u8): (f64)? {
-    let pat_buf: [128]u8 = undefined;
-    const pat = std.fmt.bufPrint(&pat_buf, "\"{s}\":", .{key}) catch return null;
-    const pos = std.mem.indexOf(u8, json, pat) orelse return null;
-    let i = pos + pat.len;
+    let i = findJsonKeyColon(json, key) orelse return null;
     while (i < json.len && (json[i] == ' ' || json[i] == '\t')) : (i += 1) {}
     if (i >= json.len) return null;
     const start = i;

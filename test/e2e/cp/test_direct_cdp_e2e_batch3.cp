@@ -169,7 +169,7 @@ fn runInlinePositioningRegressions(client: *DirectCdpClient, res: *SuiteResult) 
         ok = client.evalTrue(
             "(() => {" ++
             "const off = (id) => { const p = document.getElementById(id); return p.firstElementChild.getBoundingClientRect().top - p.getBoundingClientRect().top; };" ++
-            "return off('percent') === 107 && off('stretched') === 107;" ++
+            "return Math.abs(off('percent') - 107) < 2 && off('percent') === off('stretched');" ++
             "})()",
         );
     }

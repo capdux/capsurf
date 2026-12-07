@@ -695,7 +695,7 @@ fn runContenteditableTyping(client: *DirectCdpClient, res: *SuiteResult) {
         ok = client.evalTrue(
             "(() => {" ++
             "  const t = globalThis.__take();" ++
-            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress x\",\"beforeinput insertText \\\"x\\\"\",\"textInput \\\"x\\\"\",\"input insertText \\\"x\\\"\",\"keyup\"]' &&" ++
+            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress x\",\"beforeinput insertText \\\\\"x\\\\\"\",\"textInput \\\\\"x\\\\\"\",\"input insertText \\\\\"x\\\\\"\",\"keyup\"]' &&" ++
             "    t.html === '<p>axb</p>';" ++
             "})()",
         );
@@ -705,7 +705,7 @@ fn runContenteditableTyping(client: *DirectCdpClient, res: *SuiteResult) {
         ok = client.evalTrue(
             "(() => {" ++
             "  const t = globalThis.__take();" ++
-            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress y\",\"beforeinput insertText \\\"y\\\"\",\"textInput \\\"y\\\"\",\"input insertText \\\"y\\\"\",\"keyup\"]' &&" ++
+            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress y\",\"beforeinput insertText \\\\\"y\\\\\"\",\"textInput \\\\\"y\\\\\"\",\"input insertText \\\\\"y\\\\\"\",\"keyup\"]' &&" ++
             "    t.html === '<p>axyb</p>';" ++
             "})()",
         );
@@ -725,7 +725,7 @@ fn runContenteditableTyping(client: *DirectCdpClient, res: *SuiteResult) {
         ok = client.evalTrue(
             "(() => {" ++
             "  const t = globalThis.__take();" ++
-            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress Enter\",\"beforeinput insertParagraph null\",\"textInput \\\"\\\\n\\\"\",\"input insertParagraph null\",\"keyup\"]' &&" ++
+            "  return JSON.stringify(t.log) === '[\"keydown\",\"keypress Enter\",\"beforeinput insertParagraph null\",\"textInput \\\\\"\\\\\\\\n\\\\\"\",\"input insertParagraph null\",\"keyup\"]' &&" ++
             "    t.html === '<p>ax</p><p>b</p>';" ++
             "})()",
         );

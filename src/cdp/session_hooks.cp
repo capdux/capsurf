@@ -3979,6 +3979,14 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      return __OrigFunction.apply(null, arguments);\n" ++
     "    };\n" ++
     "    __WrappedFunction.prototype = __OrigFunction.prototype;\n" ++
+    "    try {\n" ++
+    "      Object.defineProperty(__OrigFunction.prototype, 'constructor', {\n" ++
+    "        value: __WrappedFunction,\n" ++
+    "        writable: true,\n" ++
+    "        enumerable: false,\n" ++
+    "        configurable: true\n" ++
+    "      });\n" ++
+    "    } catch (e) {}\n" ++
     "    __WrappedFunction.__iframe_var_wrapped = true;\n" ++
     "    try { Object.defineProperty(__WrappedFunction, 'name', { value: 'Function', configurable: true }); } catch (e) {}\n" ++
     "    try { Object.defineProperty(__WrappedFunction, '__capsurf_native_name', { value: 'Function', configurable: true }); } catch (e) {}\n" ++
@@ -4883,12 +4891,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      var gatedPin = g.__capsurf_script_gate('dyn_import', docOrigin, '', absU, '', pin, '1');\n" ++
     "      if (gatedPin === null || gatedPin === undefined) return Promise.reject(new TypeError('Failed integrity check for module: ' + absU));\n" ++
     "    }\n" ++
-    "    return loadModuleGraph(absU, Object.create(null)).then(function(res) {\n" ++
+    "    if (!g.__capsurf_dyn_module_cache) g.__capsurf_dyn_module_cache = Object.create(null);\n" ++
+    "    return loadModuleGraph(absU, g.__capsurf_dyn_module_cache).then(function(res) {\n" ++
     "      if (!res || !res.ok) return Promise.reject(new TypeError('Failed to fetch module: ' + absU));\n" ++
     "      return res.exports || {};\n" ++
     "    });\n" ++
     "  };\n" ++
-    "  function decodeDataScriptUrl(src) { var comma = src.indexOf(','); if (comma === -1) return ''; var meta = src.slice(5, comma); var payload = src.slice(comma + 1); if (/;base64/i.test(meta)) { try { return atob(payload); } catch (e) { return ''; } } try { return decodeURIComponent(payload); } catch (e) { return payload; } }\n" ++
+    "  function decodeDataScriptUrl(src) { var hash = src.indexOf('#'); var clean = (hash !== -1) ? src.slice(0, hash) : src; var comma = clean.indexOf(','); if (comma === -1) return ''; var meta = clean.slice(5, comma); var payload = clean.slice(comma + 1); if (/;base64/i.test(meta)) { try { return atob(payload); } catch (e) { return ''; } } try { return decodeURIComponent(payload); } catch (e) { return payload; } }\n" ++
     "  function evalClassicCode(node, code, isNativeBake) {\n" ++
     "    var doc = node.ownerDocument || g.document; var prevScript = doc ? doc._currentScript : null; if (doc) doc._currentScript = node;\n" ++
     "    var hadCap = Object.prototype.hasOwnProperty.call(Error, 'captureStackTrace'); var prevCap = Error.captureStackTrace;\n" ++
@@ -4955,12 +4964,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      transformed = transformed.replace(/^\\s*import\\s*\\{([^}]*)\\}\\s*from\\s*['\"]([^'\"]+)['\"]\\s*;?/gm, function(_, names, spec) {\n" ++
     "        var parts = names.split(','); var decls = [];\n" ++
     "        for (var j = 0; j < parts.length; j++) { var nm = parts[j].trim(); if (nm) decls.push('var ' + nm + ' = __deps[' + JSON.stringify(spec) + '][' + JSON.stringify(nm) + '];'); }\n" ++
-    "        return decls.join(' ');\n" ++
+    "        return decls.join(' ') + '\\n';\n" ++
     "      });\n" ++
     "      transformed = transformed.replace(/^\\s*import\\s*['\"]([^'\"]+)['\"]\\s*;?/gm, '');\n" ++
-    "      transformed = transformed.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, 'const $1 = __exports.$1 =');\n" ++
-    "      transformed = transformed.replace(/^\\s*export\\s+let\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, 'let $1 = __exports.$1 =');\n" ++
-    "      transformed = transformed.replace(/^\\s*export\\s+var\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, 'var $1 = __exports.$1 =');\n" ++
+    "      transformed = transformed.replace(/(^|;\\s*)export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, '$1const $2 = __exports.$2 =');\n" ++
+    "      transformed = transformed.replace(/(^|;\\s*)export\\s+let\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, '$1let $2 = __exports.$2 =');\n" ++
+    "      transformed = transformed.replace(/(^|;\\s*)export\\s+var\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, '$1var $2 = __exports.$2 =');\n" ++
+    "      transformed = transformed.replace(/(^|;\\s*)export\\s+class\\s+([A-Za-z_$][\\w$]*)/gm, '$1const $2 = __exports.$2 = class $2');\n" ++
     "      transformed = transformed.replace(/\\bimport\\s*\\(/g, '__dynImport(');\n" ++
     "      var fn;\n" ++
     "      try { fn = new Function('__deps', '__dynImport', 'return (async function(){\\n' + preamble + transformed + '\\nreturn __exports;\\n})();'); }\n" ++

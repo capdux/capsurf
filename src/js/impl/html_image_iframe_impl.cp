@@ -2275,11 +2275,21 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  ];
             \\  var pageGlobal = typeof window !== "undefined" ? window : globalThis;
             \\  var markNativeFn = globalThis.__capsurf_markNative || function (fn, name) { return fn; };
+            \\  var BOUND_WINDOW_METHODS = {
+            \\    setTimeout: 1, clearTimeout: 1, setInterval: 1, clearInterval: 1,
+            \\    requestAnimationFrame: 1, cancelAnimationFrame: 1,
+            \\    queueMicrotask: 1, btoa: 1, atob: 1,
+            \\    getComputedStyle: 1, matchMedia: 1, structuredClone: 1, fetch: 1
+            \\  };
             \\  for (var i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
             \\    var key = FRAME_WINDOW_GLOBALS[i];
             \\    if (key === "Element") continue;
             \\    if (win[key] === undefined && pageGlobal[key] !== undefined) {
-            \\      win[key] = pageGlobal[key];
+            \\      if (BOUND_WINDOW_METHODS[key] && typeof pageGlobal[key] === "function") {
+            \\        win[key] = markNativeFn(pageGlobal[key].bind(pageGlobal), key);
+            \\      } else {
+            \\        win[key] = pageGlobal[key];
+            \\      }
             \\    }
             \\  }
             \\  if (typeof pageGlobal.Uint8Array === "function" && (!win.Uint8Array || win.Uint8Array === pageGlobal.Uint8Array)) {
@@ -4258,10 +4268,10 @@ fn iiInitHtmlElementSubclass(
 ): JSValue {
     if (cid_ptr.* == 0) {
         * = unsafe { JS_NewClassID(rt, cid_ptr) };
-        const def = JSClassDef{ class_name: cls_name, finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = JS_NewClass(rt, cid_ptr.*, &def);
-        webidlRegisterDescriptor(cid_ptr.*, 0, tag_name);
     }
+    const def = JSClassDef{ class_name: cls_name, finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, cid_ptr.*, &def);
+    webidlRegisterDescriptor(cid_ptr.*, 0, tag_name);
 
     const proto = JS_NewObject(ctx);
     if (iiIsObjectOrFunction(html_el_proto)) {
@@ -4371,15 +4381,15 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     // 1. Initialize Realm State (for WeakMap iframeLocationMap)
     if (g_ii_realm_state_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_ii_realm_state_class_id) };
-        const sdef = JSClassDef{
-            class_name: "ImageIframeRealmState",
-            finalizer: qjs_ii_realm_state_finalizer,
-            gc_mark: qjs_ii_realm_state_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_ii_realm_state_class_id, &sdef);
     }
+    const sdef = JSClassDef{
+        class_name: "ImageIframeRealmState",
+        finalizer: qjs_ii_realm_state_finalizer,
+        gc_mark: qjs_ii_realm_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_ii_realm_state_class_id, &sdef);
 
     const existing_holder = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_ii_realm_state") };
     if (!iiIsObjectOrFunction(existing_holder)) {

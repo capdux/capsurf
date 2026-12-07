@@ -5083,6 +5083,16 @@ pub struct LayoutTree {
             }
             _.boxes.append(_.allocator, lbox)?;
         }
+
+        let si: usize = 0;
+        while (si < total) : (si += 1) {
+            if (si < doc.nodes.items.len && doc.nodes.items[si].isElement() && doc.nodes.items[si].hasTag("svg")) {
+                const sbox = &_.boxes.items[si];
+                const final_content_x = sbox.rect.x + sbox.border_left + sbox.padding_left;
+                const final_content_y = sbox.rect.y + sbox.border_top + sbox.padding_top;
+                _.layoutSvgContainer(doc, styles, @intCast(si), final_content_x, final_content_y);
+            }
+        }
     }
 
     /// Primary entry point: computes screen coordinates for all nodes in `doc` into `tree.boxes`.

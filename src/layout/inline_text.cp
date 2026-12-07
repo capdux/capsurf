@@ -621,13 +621,14 @@ pub fn measureInlineText(
     }
 
     const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
-    const metrics = parley.FontMetrics.fallback(font_size);
+    const nat_ascent: f32 = @round(font_size * (17.0 / 16.0));
+    const nat_descent: f32 = @round(font_size * (5.0 / 16.0));
     const line_height: f32 = if (style.line_height_px > 0.0)
         style.line_height_px
     else
-        metrics.line_height;
-    const half_leading: f32 = (line_height - (metrics.ascent + metrics.descent)) * 0.5;
-    const baseline_in_line: f32 = half_leading + metrics.ascent;
+        nat_ascent + nat_descent;
+    const half_leading: f32 = (line_height - (nat_ascent + nat_descent)) * 0.5;
+    const baseline_in_line: f32 = half_leading + nat_ascent;
 
     const allow_wrap: bool = style.text_wrap_mode == .Wrap
         && style.white_space != .NoWrap

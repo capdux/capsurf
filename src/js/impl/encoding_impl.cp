@@ -71,6 +71,10 @@ pub let g_bytelength_qs_class_id: u32 = 0;
 pub let g_textencoderstream_class_id: u32 = 0;
 pub let g_textdecoderstream_class_id: u32 = 0;
 
+@c {
+    fn JS_IsDataView(val: JSValue): bool;
+}
+
 struct CodePair {
     key: u16,
     cp: u16,
@@ -320,22 +324,48 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
                 @memcpy(input_bytes, unsafe { ab_ptr[0..ab_len] });
             }
         } else {
+            const ab_exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, ab_exc);
             let off: usize = 0;
             let blen: usize = 0;
             let bpe: usize = 0;
             const view_ab = JS_GetTypedArrayBuffer(ctx, arg0, &off, &blen, &bpe);
-            if (jsIsException(view_ab)) {
+            if (!jsIsException(view_ab)) {
+                defer JS_FreeValue(ctx, view_ab);
+                let full_len: usize = 0;
+                if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
+                    if (off + blen <= full_len && blen > 0) {
+                        input_bytes = alloc.alloc(u8, blen) catch return jsException();
+                        free_input = true;
+                        @memcpy(input_bytes, unsafe { full_ptr[off .. off + blen] });
+                    }
+                }
+            } else {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
-                return webidlThrowTypeError(ctx, "Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
-            }
-            defer JS_FreeValue(ctx, view_ab);
-            let full_len: usize = 0;
-            if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
-                if (off + blen <= full_len && blen > 0) {
-                    input_bytes = alloc.alloc(u8, blen) catch return jsException();
-                    free_input = true;
-                    @memcpy(input_bytes, unsafe { full_ptr[off .. off + blen] });
+                if (JS_IsDataView(arg0)) {
+                    const buf_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "buffer") };
+                    defer JS_FreeValue(ctx, buf_prop);
+                    const off_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteOffset") };
+                    defer JS_FreeValue(ctx, off_prop);
+                    const len_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteLength") };
+                    defer JS_FreeValue(ctx, len_prop);
+                    let boff: f64 = 0.0;
+                    let blen2: f64 = 0.0;
+                    * = JS_ToFloat64(ctx, &boff, off_prop);
+                    * = JS_ToFloat64(ctx, &blen2, len_prop);
+                    let full_len: usize = 0;
+                    if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, buf_prop)) {
+                        const uoff = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else @as(usize, 0);
+                        const ulen = if (blen2 >= 0.0) @as(usize, @intFromFloat(blen2)) else @as(usize, 0);
+                        if (uoff + ulen <= full_len && ulen > 0) {
+                            input_bytes = alloc.alloc(u8, ulen) catch return jsException();
+                            free_input = true;
+                            @memcpy(input_bytes, unsafe { full_ptr[uoff .. uoff + ulen] });
+                        }
+                    }
+                } else {
+                    return webidlThrowTypeError(ctx, "Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
                 }
             }
         }
@@ -1415,6 +1445,8 @@ struct TextDecoderStreamData {
         if (JS_GetArrayBuffer(ctx, &ab_sz, chunk) != null) {
             is_buf = true;
         } else {
+            const ab_exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, ab_exc);
             let bo: usize = 0; let bl: usize = 0; let bpe: usize = 0;
             const ab = JS_GetTypedArrayBuffer(ctx, chunk, &bo, &bl, &bpe);
             if (!jsIsException(ab)) {
@@ -1423,6 +1455,9 @@ struct TextDecoderStreamData {
             } else {
                 const ex = JS_GetException(ctx);
                 JS_FreeValue(ctx, ex);
+                if (JS_IsDataView(chunk)) {
+                    is_buf = true;
+                }
             }
         }
     }

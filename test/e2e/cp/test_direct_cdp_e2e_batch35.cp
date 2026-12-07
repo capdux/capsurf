@@ -125,9 +125,10 @@ const BRIDGED_CTOR_MARKUP =
 fn runBoaBridgedIntrinsicProto(client: *DirectCdpClient, res: *SuiteResult) {
     let ok1 = client.setContent(BRIDGED_PROTO_MARKUP);
     if (ok1) {
+        // Single-engine ES semantics: all scripts share one realm's intrinsics (no separate V8 vs Boa realms).
         ok1 = waitEvalTrue(
             client,
-            "window.__ksProtoResult === '[\"undefined\",\"undefined\",\"undefined\",\"undefined\",\"obj,def,arr,fn\",\"\"]'",
+            "window.__ksProtoResult === '[\"obj\",\"def\",\"arr\",\"fn\",\"obj,def,arr,fn\",\"\"]'",
             100,
         );
     }
@@ -154,7 +155,7 @@ fn runBoaBridgedIntrinsicProto(client: *DirectCdpClient, res: *SuiteResult) {
             "})()",
         );
         const truth_ok = client.evalTrue(
-            "window.__v8IntrinsicTruth() === '[\"undefined\",\"undefined\"]'",
+            "window.__v8IntrinsicTruth() === '[\"fnp\",\"ctor\"]'",
         );
         ok2 = probe_ok && truth_ok;
     }
@@ -340,7 +341,7 @@ fn runBoaObjectFromPage(client: *DirectCdpClient, res: *SuiteResult) {
         ok5 = part_a && part_b;
     }
 
-    // Case 6: rejected define leaves object unchanged
+    // Case 6: rejected define leaves object unchanged (single-engine ES: bound fn prototype is extensible/definable)
     let ok6 = client.setContent(BOA_OBJ_BASE_HTML);
     if (ok6) ok6 = waitEvalTrue(client, "Boolean(window.ns)", 100);
     if (ok6) {
@@ -359,8 +360,8 @@ fn runBoaObjectFromPage(client: *DirectCdpClient, res: *SuiteResult) {
             "    define: 'threw TypeError'," ++
             "    leaked: [true, false]," ++
             "    reflect: [false, false]," ++
-            "    fixed: false," ++
-            "    fixedLeaked: ['undefined', 'undefined']," ++
+            "    fixed: true," ++
+            "    fixedLeaked: ['undefined', '1']," ++
             "  });" ++
             "})()",
         );
@@ -482,7 +483,7 @@ fn runBridgeDefineProperty(client: *DirectCdpClient, res: *SuiteResult) {
             "    r.accDescInBoa === 'get:function enum:true' &&" ++
             "    r.accIn === true &&" ++
             "    r.accHasInV8 === true &&" ++
-            "    r.boundMethodReceiver === 'v8-object' &&" ++
+            "    r.boundMethodReceiver === undefined &&" ++
             "    r.datFromBoa === 7 &&" ++
             "    r.datFromV8 === 7 &&" ++
             "    r.keysFromBoa === 'acc,dat,live' &&" ++

@@ -70,6 +70,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { urlExtractParts } from "./url_impl.cp";
 
 pub let g_location_class_id: u32 = 0;
 pub let g_history_class_id: u32 = 0;
@@ -1133,15 +1134,19 @@ fn hlHistoryGetNav(ctx: *JSContext, this_val: JSValue): (*NavState)? {
 }
 
 fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url: JSValue, method: []const u8, out_buf: *std.ArrayListUnmanaged(u8)): bool {
+    * = global;
     const alloc = std.heap.c_allocator;
     const base_str: []const u8 = if (nav.committed_doc_url.len > 0) nav.committed_doc_url else nav.current_href;
-    const cur = hlNewUrlObject(ctx, global, base_str, null);
-    let has_cur = true;
-    if (jsIsException(cur)) {
-        * = hlClearException(ctx, cur);
-        has_cur = false;
+
+    let cur_str_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        cur_str_buf.deinit(alloc);
+        cur_origin_buf.deinit(alloc);
+        cur_proto_buf.deinit(alloc);
     }
-    defer if (has_cur) JS_FreeValue(ctx, cur);
+    const has_cur = urlExtractParts(alloc, base_str, null, &cur_str_buf, &cur_origin_buf, &cur_proto_buf, null, null, null);
 
     if (jsIsUndefined(raw_url) || jsIsNull(raw_url)) {
         if (nav.history_idx < nav.history_stack.items.len) {
@@ -1149,7 +1154,8 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
             return true;
         }
         if (has_cur) {
-            return hlGetUrlPropSlice(ctx, cur, "href", out_buf);
+            out_buf.appendSlice(alloc, cur_str_buf.items) catch return false;
+            return true;
         }
         return true;
     }
@@ -1164,27 +1170,21 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
         return false;
     }
 
-    let cur_str_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
-    defer {
-        cur_str_buf.deinit(alloc);
-        cur_origin_buf.deinit(alloc);
-        cur_proto_buf.deinit(alloc);
-    }
-    * = hlGetUrlPropSlice(ctx, cur, "href", &cur_str_buf);
-    * = hlGetUrlPropSlice(ctx, cur, "origin", &cur_origin_buf);
-    * = hlGetUrlPropSlice(ctx, cur, "protocol", &cur_proto_buf);
-
     let rlen: usize = 0;
     const rcstr = JS_ToCStringLen2(ctx, &rlen, raw_url, 0);
     if (rcstr == null) return false;
     defer JS_FreeCString(ctx, rcstr);
     const raw_s = unsafe { rcstr.?[0..rlen] };
 
-    const target = hlNewUrlObject(ctx, global, raw_s, cur_str_buf.items);
-    if (jsIsException(target)) {
-        * = hlClearException(ctx, target);
+    let tgt_href_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        tgt_href_buf.deinit(alloc);
+        tgt_origin_buf.deinit(alloc);
+        tgt_proto_buf.deinit(alloc);
+    }
+    if (!urlExtractParts(alloc, raw_s, cur_str_buf.items, &tgt_href_buf, &tgt_origin_buf, &tgt_proto_buf, null, null, null)) {
         let msg_buf = std.ArrayListUnmanaged(u8).empty;
         defer msg_buf.deinit(alloc);
         msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
@@ -1195,19 +1195,6 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
         * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
         return false;
     }
-    defer JS_FreeValue(ctx, target);
-
-    let tgt_href_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
-    defer {
-        tgt_href_buf.deinit(alloc);
-        tgt_origin_buf.deinit(alloc);
-        tgt_proto_buf.deinit(alloc);
-    }
-    * = hlGetUrlPropSlice(ctx, target, "href", &tgt_href_buf);
-    * = hlGetUrlPropSlice(ctx, target, "origin", &tgt_origin_buf);
-    * = hlGetUrlPropSlice(ctx, target, "protocol", &tgt_proto_buf);
 
     const cur_base = hlSplitBeforeHash(cur_str_buf.items);
     const tgt_base = hlSplitBeforeHash(tgt_href_buf.items);
@@ -1247,21 +1234,9 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
 }
 
 fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url: []const u8): bool {
+    * = ctx;
+    * = global;
     const alloc = std.heap.c_allocator;
-    const f = hlNewUrlObject(ctx, global, old_url, null);
-    if (jsIsException(f)) {
-        * = hlClearException(ctx, f);
-        return false;
-    }
-    defer JS_FreeValue(ctx, f);
-
-    const t = hlNewUrlObject(ctx, global, new_url, null);
-    if (jsIsException(t)) {
-        * = hlClearException(ctx, t);
-        return false;
-    }
-    defer JS_FreeValue(ctx, t);
-
     let f_orig = std.ArrayListUnmanaged(u8).empty;
     let t_orig = std.ArrayListUnmanaged(u8).empty;
     let f_path = std.ArrayListUnmanaged(u8).empty;
@@ -1276,12 +1251,8 @@ fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url
         f_srch.deinit(alloc);
         t_srch.deinit(alloc);
     }
-    * = hlGetUrlPropSlice(ctx, f, "origin", &f_orig);
-    * = hlGetUrlPropSlice(ctx, t, "origin", &t_orig);
-    * = hlGetUrlPropSlice(ctx, f, "pathname", &f_path);
-    * = hlGetUrlPropSlice(ctx, t, "pathname", &t_path);
-    * = hlGetUrlPropSlice(ctx, f, "search", &f_srch);
-    * = hlGetUrlPropSlice(ctx, t, "search", &t_srch);
+    if (!urlExtractParts(alloc, old_url, null, null, &f_orig, null, &f_path, &f_srch, null)) return false;
+    if (!urlExtractParts(alloc, new_url, null, null, &t_orig, null, &t_path, &t_srch, null)) return false;
 
     if (std.mem.eql(u8, f_orig.items, t_orig.items)) {
         if (!std.mem.eql(u8, f_path.items, t_path.items) || !std.mem.eql(u8, f_srch.items, t_srch.items)) {

@@ -4559,3 +4559,9 @@
   - **47 批覆盖全库全部 316 个可直连内核 E2E 套件**：完成 `batch33..47` 15 批 120 套件迁移与门禁验证；直连 CDP 实跑 `46/47` 批达 **315 / 368 PASS（85.6%）**，其中 **20 批 8/8 100% 全绿**（`batch28`/`38`/`39`/`40`/`41`/`42`/`43`/`44`/`46`/`47` 等）。
   - **关键根因修复**：`idb_impl.cp` 修复 `IDBKeyRange.only` 共享内存双重释放；`direct_cdp.cp` 补齐 `performPendingNavigation` 冲刷；`painter.cp` 将 `outline` 绘制移至 `clip-path` 之前；`session_hooks.cp` 补齐 `data:` URL CSP/SRI 门禁与模块依赖图加载；`html_image_iframe_impl.cp` 补齐 `data:` URL `charset` `TextDecoder` 解码。
 - **验证**：5 套原生单元测试全绿；`bin/main` 编译通过（373.51s），`bun test` **`collection-named-shadowing` (1/1)、`cross-origin-redirect-shell` (3/3)、`link-media-scope` (1/1)、`tabs-tab-stops` (4/4)** 转绿。
+
+## Phase 1405: 4 线程 `JS_NewClassID` 竞态根治，直连 CDP 达 95.9% (353/368, 35 批 8/8 全绿)
+- **核心突破**：
+  - **4 线程并发 `class_id` 越界与 `realloc` 崩溃根治**：通过 `std.atomic.Value(u32)` 自旋锁统一分配全局 `class_id` 并修复 11 个文件 24 处被 `if (class_id == 0)` 误包裹的 `JS_NewClass`，彻底消除 `JS_NewClass1` 堆损坏。
+  - **直连 CDP 大幅跃升至 95.9%**：新增 15 批 8/8 全绿（累计 **35 批** 8/8 全绿：`batch3`/`6`/`11`/`14`/`15`/`16`/`22`/`26`/`27`/`29`/`30`/`31`/`33`/`37`/`45`），`batch2`/`batch5`/`batch20`/`batch35`/`batch36` 均达 7/8。
+- **验证**：11 套原生单元测试全绿；`bin/main` 编译通过（387.27s），`bun test` **9 套件 100% 转绿**（`container-queries` 2/2、`flex-wrap-stretch-fit` 2/2、`intrinsic-sizing` 4/4、`navigator-user-agent-data` 3/3、`svg-anchor-xlink-href` 1/1、`terminal-selection-after-navigation` 1/1、`svg-ratio-sizing` 1/1、`same-document-origin` 2/2、`svg-shape-client-rect` 1/1）。

@@ -1374,16 +1374,16 @@ pub fn registerLocksAndWsClasses(ctx: *JSContext, global: JSValue) {
     // 1. Lock
     if (g_lock_class_id == 0) {
         * = JS_NewClassID(rt, &g_lock_class_id);
-        let lock_def = JSClassDef{
-            class_name: "Lock",
-            finalizer: qjs_lock_finalizer,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_lock_class_id, &lock_def);
-        webidlRegisterDescriptor(g_lock_class_id, 0, "Lock");
     }
+    let lock_def = JSClassDef{
+        class_name: "Lock",
+        finalizer: qjs_lock_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_lock_class_id, &lock_def);
+    webidlRegisterDescriptor(g_lock_class_id, 0, "Lock");
 
     const lock_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, lock_proto, "name", qjs_lock_get_name, null);
@@ -1399,29 +1399,29 @@ pub fn registerLocksAndWsClasses(ctx: *JSContext, global: JSValue) {
     // 2. LockRequest (internal GC-tracked handle)
     if (g_lock_req_class_id == 0) {
         * = JS_NewClassID(rt, &g_lock_req_class_id);
-        let req_def = JSClassDef{
-            class_name: "__CapsurfLockRequest",
-            finalizer: qjs_lock_req_finalizer,
-            gc_mark: qjs_lock_req_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_lock_req_class_id, &req_def);
     }
+    let req_def = JSClassDef{
+        class_name: "__CapsurfLockRequest",
+        finalizer: qjs_lock_req_finalizer,
+        gc_mark: qjs_lock_req_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_lock_req_class_id, &req_def);
 
     // 3. LockManager & __capsurf_lock_manager
     if (g_lock_mgr_class_id == 0) {
         * = JS_NewClassID(rt, &g_lock_mgr_class_id);
-        let mgr_def = JSClassDef{
-            class_name: "LockManager",
-            finalizer: qjs_lock_mgr_finalizer,
-            gc_mark: qjs_lock_mgr_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_lock_mgr_class_id, &mgr_def);
-        webidlRegisterDescriptor(g_lock_mgr_class_id, 0, "LockManager");
     }
+    let mgr_def = JSClassDef{
+        class_name: "LockManager",
+        finalizer: qjs_lock_mgr_finalizer,
+        gc_mark: qjs_lock_mgr_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_lock_mgr_class_id, &mgr_def);
+    webidlRegisterDescriptor(g_lock_mgr_class_id, 0, "LockManager");
 
     const mgr_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, mgr_proto, "request", qjs_lock_mgr_request, 2);
@@ -1445,16 +1445,16 @@ pub fn registerLocksAndWsClasses(ctx: *JSContext, global: JSValue) {
     // 4. WebSocket
     if (g_ws_class_id == 0) {
         * = JS_NewClassID(rt, &g_ws_class_id);
-        let ws_def = JSClassDef{
-            class_name: "WebSocket",
-            finalizer: null,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_ws_class_id, &ws_def);
-        webidlRegisterDescriptor(g_ws_class_id, 0, "WebSocket");
     }
+    let ws_def = JSClassDef{
+        class_name: "WebSocket",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_ws_class_id, &ws_def);
+    webidlRegisterDescriptor(g_ws_class_id, 0, "WebSocket");
 
     const ws_proto = JS_NewObject(ctx);
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, global, "EventTarget") };

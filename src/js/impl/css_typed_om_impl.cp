@@ -227,7 +227,45 @@ fn attachArrayIterator(ctx: *JSContext, proto: JSValue) {
         defer JS_FreeAtom(ctx, sym_atom);
         const arr_iter = unsafe { JS_GetProperty(ctx, arr_proto, sym_atom) };
         * = unsafe { JS_DefinePropertyValue(ctx, proto, sym_atom, arr_iter, JS_PROP_C_W_E) };
+
+        const method_names: [4][]const u8 = ["entries", "keys", "values", "forEach"];
+        for (mname of method_names) {
+            const mfn = unsafe { JS_GetPropertyStr(ctx, arr_proto, @ptrCast(mname.ptr)) };
+            if (!jsIsUndefined(mfn)) {
+                * = unsafe { JS_DefinePropertyValueStr(ctx, proto, @ptrCast(mname.ptr), mfn, JS_PROP_C_W_E) };
+            } else {
+                JS_FreeValue(ctx, mfn);
+            }
+        }
     }
+}
+
+fn preventExtensionsObj(ctx: *JSContext, obj: JSValue) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const pe_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "preventExtensions") };
+    defer JS_FreeValue(ctx, pe_fn);
+    if (JS_IsFunction(ctx, pe_fn)) {
+        let args: [1]JSValue = [obj];
+        const res = unsafe { JS_Call(ctx, pe_fn, obj_ctor, 1, @ptrCast(&args[0])) };
+        if (jsIsException(res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, res);
+        }
+    }
+}
+
+fn newProxyObj(ctx: *JSContext, target: JSValue, handler: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const proxy_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Proxy") };
+    defer JS_FreeValue(ctx, proxy_ctor);
+    let args: [2]JSValue = [target, handler];
+    return unsafe { JS_CallConstructor(ctx, proxy_ctor, 2, @ptrCast(&args[0])) };
 }
 
 fn defineSymbolIterator(ctx: *JSContext, proto: JSValue, func: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue)) {
@@ -1734,6 +1772,7 @@ fn makeNumericArrayInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     while (i < items.len) : (i += 1) {
         * = unsafe { JS_DefinePropertyValue(ctx, obj, i, JS_DupValue(ctx, items[i]), JS_PROP_ENUMERABLE) };
     }
+    preventExtensionsObj(ctx, obj);
     return obj;
 }
 
@@ -1863,6 +1902,7 @@ fn makeMathVariadicInstance(ctx: *JSContext, cid: u32, op: []const u8, items: []
         return obj;
     }
     * = JS_SetOpaque(obj, d);
+    preventExtensionsObj(ctx, obj);
     return obj;
 }
 
@@ -1888,6 +1928,7 @@ fn makeMathUnaryInstance(ctx: *JSContext, cid: u32, op: []const u8, val: JSValue
         return obj;
     }
     * = JS_SetOpaque(obj, d);
+    preventExtensionsObj(ctx, obj);
     return obj;
 }
 
@@ -1938,19 +1979,8 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
 // CSSStyleValue methods
 
 @c fn qjs_css_style_value_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
-    let css_text: []u8 = dupStr("");
-    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
-        freeStr(css_text);
-        css_text = jsValToOwnedStr(ctx, unsafe { argv[0] }) orelse return jsException();
-    }
-    defer freeStr(css_text);
-    let assoc: ([]u8)? = null;
-    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) {
-        assoc = jsValToOwnedStr(ctx, unsafe { argv[1] });
-    }
-    defer if (a := assoc) freeStr(a);
-    return makeStyleValueInstance(ctx, g_css_style_value_class_id, css_text, assoc);
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_css_style_value_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3750,6 +3780,50 @@ fn colorAlphaNumber(ctx: *JSContext, val: JSValue): JSValue {
     return makeUnitValueInstance(ctx, f, "number");
 }
 
+@c fn qjs_color_channels_proxy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsBool(false);
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const value = unsafe { argv[2] };
+    if (prop.tag == JS_TAG_INT) {
+        let idx: i32 = 0;
+        * = JS_ToInt32(ctx, &idx, prop);
+        if (idx >= 0) {
+            const cp = colorPercent(ctx, value, "channel");
+            if (jsIsException(cp)) return cp;
+            * = JS_SetPropertyUint32(ctx, target, @intCast(idx), cp);
+            return jsBool(true);
+        }
+    } else if (prop.tag == JS_TAG_STRING) {
+        const ps = jsValToOwnedStr(ctx, prop) orelse return jsException();
+        defer freeStr(ps);
+        let all_digits = ps.len > 0;
+        for (c of ps) {
+            if (c < '0' || c > '9') { all_digits = false; break; }
+        }
+        if (all_digits) {
+            const idx = std.fmt.parseInt(u32, ps, 10) catch 0;
+            const cp = colorPercent(ctx, value, "channel");
+            if (jsIsException(cp)) return cp;
+            * = JS_SetPropertyUint32(ctx, target, idx, cp);
+            return jsBool(true);
+        }
+    }
+    const g = JS_GetGlobalObject(ctx); defer JS_FreeValue(ctx, g);
+    const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") }; defer JS_FreeValue(ctx, refl);
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, refl, "set") }; defer JS_FreeValue(ctx, set_fn);
+    let rargs: [3]JSValue = [target, prop, value];
+    return unsafe { JS_Call(ctx, set_fn, refl, 3, @ptrCast(&rargs[0])) };
+}
+
+fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
+    const handler = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, handler);
+    webidlDefineMethod(ctx, handler, "set", qjs_color_channels_proxy_set, 4);
+    return newProxyObj(ctx, arr, handler);
+}
+
 @c fn qjs_css_color_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
     if (argc < 2) return webidlThrowTypeError(ctx, "CSSColor requires colorSpace and channels");
@@ -3769,18 +3843,24 @@ fn colorAlphaNumber(ctx: *JSContext, val: JSValue): JSValue {
         JS_FreeValue(ctx, cs);
         return webidlThrowTypeError(ctx, "channels must be a sequence");
     }
-    const ch_arr = JS_NewArray(ctx);
+    const ch_raw = JS_NewArray(ctx);
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, ch_arg, i);
         const cp = colorPercent(ctx, el, "channel");
         JS_FreeValue(ctx, el);
         if (jsIsException(cp)) {
-            JS_FreeValue(ctx, ch_arr);
+            JS_FreeValue(ctx, ch_raw);
             JS_FreeValue(ctx, cs);
             return cp;
         }
-        * = JS_SetPropertyUint32(ctx, ch_arr, i, cp);
+        * = JS_SetPropertyUint32(ctx, ch_raw, i, cp);
+    }
+    const ch_arr = wrapColorChannelsProxy(ctx, ch_raw);
+    JS_FreeValue(ctx, ch_raw);
+    if (jsIsException(ch_arr)) {
+        JS_FreeValue(ctx, cs);
+        return ch_arr;
     }
     const alpha_arg = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) unsafe { argv[2] } else jsInt(1);
     const alpha = colorAlphaNumber(ctx, alpha_arg);
@@ -3802,6 +3882,7 @@ fn colorAlphaNumber(ctx: *JSContext, val: JSValue): JSValue {
         return obj;
     }
     * = JS_SetOpaque(obj, d);
+    preventExtensionsObj(ctx, obj);
     return obj;
 }
 
@@ -3822,16 +3903,22 @@ fn colorAlphaNumber(ctx: *JSContext, val: JSValue): JSValue {
     let len_i: i32 = -1;
     * = JS_ToInt32(ctx, &len_i, len_v);
     if (len_i < 0) return webidlThrowTypeError(ctx, "channels must be a sequence");
-    const ch_arr = JS_NewArray(ctx);
+    const alloc = std.heap.c_allocator;
+    let list = std.ArrayListUnmanaged(JSValue).empty;
+    defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, ch_arg, i);
         const cp = colorPercent(ctx, el, "channel");
         JS_FreeValue(ctx, el);
-        if (jsIsException(cp)) { JS_FreeValue(ctx, ch_arr); return cp; }
-        * = JS_SetPropertyUint32(ctx, ch_arr, i, cp);
+        if (jsIsException(cp)) return cp;
+        list.append(alloc, cp) catch return jsException();
     }
-    JS_FreeValue(ctx, d.channels); d.channels = ch_arr;
+    * = unsafe { JS_SetPropertyStr(ctx, d.channels, "length", jsInt(len_i)) };
+    i = 0;
+    while (i < @as(u32, @intCast(len_i))) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, d.channels, i, JS_DupValue(ctx, list.items[i]));
+    }
     return jsUndefined();
 }
 @c fn qjs_css_color_get_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; const d = unsafe { @as(*CssColorData, @ptrCast(JS_GetOpaque(this_val, g_css_color_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) }; return JS_DupValue(ctx, d.alpha); }
@@ -4500,6 +4587,22 @@ fn numericInUnit(ctx: *JSContext, val: JSValue, unit: []const u8): f64? {
     return ev.value / info.factor;
 }
 
+struct TransformTerm {
+    str: []u8;
+    unit: []const u8;
+}
+
+fn transformTermUnitKey(val: JSValue): []const u8 {
+    if (ptr := JS_GetOpaque(val, g_css_unit_value_class_id)) {
+        const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) };
+        const cu = canonicalUnitName(d.unit);
+        if (std.mem.eql(u8, cu, "number")) return "";
+        if (std.mem.eql(u8, cu, "percent")) return "%";
+        return cu;
+    }
+    return "~";
+}
+
 fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     if (ptr := JS_GetOpaque(val, g_css_unit_value_class_id)) {
         const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) };
@@ -4515,6 +4618,50 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         out.appendSlice(alloc, nstr) catch return null;
         out.appendSlice(alloc, suffix) catch return null;
         return out.toOwnedSlice(alloc) catch null;
+    }
+    const is_sum = JS_GetOpaque(val, g_css_math_sum_class_id) != null;
+    const is_prod = JS_GetOpaque(val, g_css_math_product_class_id) != null;
+    if (is_sum || is_prod) {
+        const ptr = if (is_sum) JS_GetOpaque(val, g_css_math_sum_class_id).? else JS_GetOpaque(val, g_css_math_product_class_id).?;
+        const d = unsafe { @as(*CssMathVariadicData, @ptrCast(ptr)) };
+        if (arr_ptr := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
+            const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(arr_ptr)) };
+            const alloc = std.heap.c_allocator;
+            let terms = std.ArrayListUnmanaged(TransformTerm).empty;
+            defer {
+                for (t of terms.items) freeStr(t.str);
+                terms.deinit(alloc);
+            }
+            for (item of arr.items) {
+                const s = serializeTransformNumeric(ctx, item) orelse return null;
+                const uk = transformTermUnitKey(item);
+                terms.append(alloc, TransformTerm{ str: s, unit: uk }) catch {
+                    freeStr(s);
+                    return null;
+                };
+            }
+            // Stable insertion sort by canonical unit key ("" < "em" < "px" < "~")
+            let i: usize = 1;
+            while (i < terms.items.len) : (i += 1) {
+                const key = terms.items[i];
+                let j: usize = i;
+                while (j > 0 && std.mem.order(u8, terms.items[j - 1].unit, key.unit) == .gt) : (j -= 1) {
+                    terms.items[j] = terms.items[j - 1];
+                }
+                terms.items[j] = key;
+            }
+            let out = std.ArrayListUnmanaged(u8).empty;
+            defer out.deinit(alloc);
+            out.appendSlice(alloc, "calc(") catch return null;
+            const sep: []const u8 = if (is_sum) " + " else " * ";
+            let k: usize = 0;
+            while (k < terms.items.len) : (k += 1) {
+                if (k > 0) out.appendSlice(alloc, sep) catch return null;
+                out.appendSlice(alloc, terms.items[k].str) catch return null;
+            }
+            out.appendSlice(alloc, ")") catch return null;
+            return out.toOwnedSlice(alloc) catch null;
+        }
     }
     return callToString(ctx, val);
 }
@@ -5089,6 +5236,115 @@ fn isTransformCompObj(val: JSValue): bool {
         JS_GetOpaque(val, g_css_transform_comp_class_id) != null;
 }
 
+fn unwrapTransformTarget(ctx: *JSContext, val: JSValue): JSValue {
+    if (val.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (JS_GetOpaque(val, g_css_transform_value_class_id) != null) return val;
+    const raw = unsafe { JS_GetPropertyStr(ctx, val, "__capsurf_tv_raw") };
+    if (!jsIsUndefined(raw) && !jsIsException(raw) && JS_GetOpaque(raw, g_css_transform_value_class_id) != null) {
+        return raw;
+    }
+    JS_FreeValue(ctx, raw);
+    return jsUndefined();
+}
+
+@c fn qjs_tv_proxy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    if (prop.tag == JS_TAG_STRING) {
+        const ps = jsValToOwnedStr(ctx, prop) orelse return jsException();
+        defer freeStr(ps);
+        if (std.mem.eql(u8, ps, "__capsurf_tv_raw")) return JS_DupValue(ctx, target);
+        if (std.mem.eql(u8, ps, "_components")) return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx); defer JS_FreeValue(ctx, g);
+    const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") }; defer JS_FreeValue(ctx, refl);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, refl, "get") }; defer JS_FreeValue(ctx, get_fn);
+    let rargs: [3]JSValue = [target, prop, target];
+    return unsafe { JS_Call(ctx, get_fn, refl, 3, @ptrCast(&rargs[0])) };
+}
+
+@c fn qjs_tv_proxy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsBool(false);
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const value = unsafe { argv[2] };
+    const ptr = JS_GetOpaque(target, g_css_transform_value_class_id) orelse return jsBool(false);
+    const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+    let idx_opt: u32? = null;
+    if (prop.tag == JS_TAG_INT) {
+        let pidx: i32 = 0;
+        * = JS_ToInt32(ctx, &pidx, prop);
+        if (pidx >= 0) idx_opt = @intCast(pidx);
+    } else if (prop.tag == JS_TAG_STRING) {
+        const ps = jsValToOwnedStr(ctx, prop) orelse return jsException();
+        defer freeStr(ps);
+        let all_digits = ps.len > 0;
+        for (c of ps) {
+            if (c < '0' || c > '9') { all_digits = false; break; }
+        }
+        if (all_digits) {
+            idx_opt = std.fmt.parseInt(u32, ps, 10) catch null;
+        }
+    }
+    if (idx := idx_opt) {
+        if (!isTransformCompObj(value)) return webidlThrowTypeError(ctx, "Value must be a CSSTransformComponent");
+        if (idx < d.items.len) {
+            JS_FreeValue(ctx, d.items[idx]);
+            d.items[idx] = JS_DupValue(ctx, value);
+            * = unsafe { JS_DefinePropertyValue(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E) };
+            return jsBool(true);
+        } else if (idx == d.items.len) {
+            const alloc = std.heap.c_allocator;
+            let new_arr = alloc.alloc(JSValue, d.items.len + 1) catch return jsException();
+            let i: usize = 0;
+            while (i < d.items.len) : (i += 1) new_arr[i] = d.items[i];
+            new_arr[d.items.len] = JS_DupValue(ctx, value);
+            if (d.items.len > 0) alloc.free(d.items);
+            d.items = new_arr;
+            * = unsafe { JS_DefinePropertyValue(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E) };
+            return jsBool(true);
+        }
+        return webidlThrowTypeError(ctx, "Index out of range");
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_tv_proxy_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsBool(false);
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    if (prop.tag == JS_TAG_STRING) {
+        const ps = jsValToOwnedStr(ctx, prop) orelse return jsException();
+        defer freeStr(ps);
+        if (std.mem.eql(u8, ps, "__capsurf_tv_raw") || std.mem.eql(u8, ps, "_components")) return jsBool(false);
+    }
+    const g = JS_GetGlobalObject(ctx); defer JS_FreeValue(ctx, g);
+    const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") }; defer JS_FreeValue(ctx, refl);
+    const has_fn = unsafe { JS_GetPropertyStr(ctx, refl, "has") }; defer JS_FreeValue(ctx, has_fn);
+    let rargs: [2]JSValue = [target, prop];
+    return unsafe { JS_Call(ctx, has_fn, refl, 2, @ptrCast(&rargs[0])) };
+}
+
+@c fn qjs_tv_proxy_own_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return JS_NewArray(ctx);
+    const target = unsafe { argv[0] };
+    const ptr = JS_GetOpaque(target, g_css_transform_value_class_id) orelse return JS_NewArray(ctx);
+    const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+    const arr = JS_NewArray(ctx);
+    let i: u32 = 0;
+    while (i < d.items.len) : (i += 1) {
+        let ibuf: [16]u8 = undefined;
+        const istr = std.fmt.bufPrint(&ibuf, "{d}", .{i}) catch "0";
+        * = JS_SetPropertyUint32(ctx, arr, i, jsNewString(ctx, istr));
+    }
+    return arr;
+}
+
 fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     let d = alloc.create(CssTransformValueData) catch return jsException();
@@ -5106,7 +5362,15 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
     while (idx < items.len) : (idx += 1) {
         * = unsafe { JS_DefinePropertyValue(ctx, obj, idx, JS_DupValue(ctx, items[idx]), JS_PROP_C_W_E) };
     }
-    return obj;
+    const handler = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, handler);
+    webidlDefineMethod(ctx, handler, "get", qjs_tv_proxy_get, 3);
+    webidlDefineMethod(ctx, handler, "set", qjs_tv_proxy_set, 4);
+    webidlDefineMethod(ctx, handler, "has", qjs_tv_proxy_has, 2);
+    webidlDefineMethod(ctx, handler, "ownKeys", qjs_tv_proxy_own_keys, 1);
+    const proxy = newProxyObj(ctx, obj, handler);
+    JS_FreeValue(ctx, obj);
+    return proxy;
 }
 
 @c fn qjs_transform_value_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5383,7 +5647,7 @@ fn splitTopLevelCommas(text: []const u8, alloc: std.mem.Allocator): std.ArrayLis
     return out;
 }
 
-fn setAssociatedProperty(val: JSValue, prop: []const u8) {
+fn setAssociatedProperty(ctx: *JSContext, val: JSValue, prop: []const u8) {
     if (ptr := JS_GetOpaque(val, g_css_style_value_class_id)) {
         const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) };
         freeStr(d.associated_property); d.associated_property = dupStr(prop); d.has_assoc = true; return;
@@ -5404,9 +5668,14 @@ fn setAssociatedProperty(val: JSValue, prop: []const u8) {
         const d = unsafe { @as(*CssUnparsedData, @ptrCast(ptr)) };
         freeStr(d.associated_property); d.associated_property = dupStr(prop); d.has_assoc = true; return;
     }
-    if (ptr := JS_GetOpaque(val, g_css_transform_value_class_id)) {
-        const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
-        freeStr(d.associated_property); d.associated_property = dupStr(prop); d.has_assoc = true; return;
+    const tv_raw = unwrapTransformTarget(ctx, val);
+    if (!jsIsUndefined(tv_raw)) {
+        if (ptr := JS_GetOpaque(tv_raw, g_css_transform_value_class_id)) {
+            const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+            freeStr(d.associated_property); d.associated_property = dupStr(prop); d.has_assoc = true;
+        }
+        if (tv_raw.u.uint64 != val.u.uint64) JS_FreeValue(ctx, tv_raw);
+        return;
     }
     let vptr: *!? = JS_GetOpaque(val, g_css_math_sum_class_id);
     if (vptr == null) vptr = JS_GetOpaque(val, g_css_math_product_class_id);
@@ -5428,13 +5697,21 @@ fn setAssociatedProperty(val: JSValue, prop: []const u8) {
     }
 }
 
-fn getAssociatedProperty(val: JSValue): ([]const u8)? {
+fn getAssociatedProperty(ctx: *JSContext, val: JSValue): ([]const u8)? {
     if (ptr := JS_GetOpaque(val, g_css_style_value_class_id)) { const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
     if (ptr := JS_GetOpaque(val, g_css_image_value_class_id)) { const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
     if (ptr := JS_GetOpaque(val, g_css_keyword_value_class_id)) { const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
     if (ptr := JS_GetOpaque(val, g_css_unit_value_class_id)) { const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
     if (ptr := JS_GetOpaque(val, g_css_unparsed_value_class_id)) { const d = unsafe { @as(*CssUnparsedData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
-    if (ptr := JS_GetOpaque(val, g_css_transform_value_class_id)) { const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) }; return if (d.has_assoc) d.associated_property else null; }
+    const tv_raw = unwrapTransformTarget(ctx, val);
+    if (!jsIsUndefined(tv_raw)) {
+        const res = if (ptr := JS_GetOpaque(tv_raw, g_css_transform_value_class_id)) gap_blk: {
+            const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+            break :gap_blk if (d.has_assoc) d.associated_property else null;
+        } else null;
+        if (tv_raw.u.uint64 != val.u.uint64) JS_FreeValue(ctx, tv_raw);
+        return res;
+    }
     let vptr: *!? = JS_GetOpaque(val, g_css_math_sum_class_id);
     if (vptr == null) vptr = JS_GetOpaque(val, g_css_math_product_class_id);
     if (vptr == null) vptr = JS_GetOpaque(val, g_css_math_min_class_id);
@@ -5447,9 +5724,9 @@ fn getAssociatedProperty(val: JSValue): ([]const u8)? {
     return null;
 }
 
-fn isAnyCssStyleValue(val: JSValue): bool {
+fn isAnyCssStyleValue(ctx: *JSContext, val: JSValue): bool {
     if (val.tag != JS_TAG_OBJECT) return false;
-    return JS_GetOpaque(val, g_css_style_value_class_id) != null ||
+    if (JS_GetOpaque(val, g_css_style_value_class_id) != null ||
         JS_GetOpaque(val, g_css_image_value_class_id) != null ||
         JS_GetOpaque(val, g_css_keyword_value_class_id) != null ||
         JS_GetOpaque(val, g_css_numeric_value_class_id) != null ||
@@ -5472,7 +5749,193 @@ fn isAnyCssStyleValue(val: JSValue): bool {
         JS_GetOpaque(val, g_css_oklch_class_id) != null ||
         JS_GetOpaque(val, g_css_color_class_id) != null ||
         JS_GetOpaque(val, g_css_unparsed_value_class_id) != null ||
-        JS_GetOpaque(val, g_css_transform_value_class_id) != null;
+        JS_GetOpaque(val, g_css_transform_value_class_id) != null)
+    {
+        return true;
+    }
+    const tv_raw = unwrapTransformTarget(ctx, val);
+    if (!jsIsUndefined(tv_raw)) {
+        if (tv_raw.u.uint64 != val.u.uint64) JS_FreeValue(ctx, tv_raw);
+        return true;
+    }
+    return false;
+}
+
+fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
+    if (ptr := JS_GetOpaque(val, g_css_translate_class_id)) {
+        const d = unsafe { @as(*CssTranslateData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssTranslateData) catch return jsException();
+        nd.* = CssTranslateData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z) };
+        const obj = JS_NewObjectClass(ctx, g_css_translate_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_rotate_class_id)) {
+        const d = unsafe { @as(*CssRotateData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssRotateData) catch return jsException();
+        nd.* = CssRotateData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z), angle: cloneCssStyleValue(ctx, d.angle) };
+        const obj = JS_NewObjectClass(ctx, g_css_rotate_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_scale_class_id)) {
+        const d = unsafe { @as(*CssScaleData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssScaleData) catch return jsException();
+        nd.* = CssScaleData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z) };
+        const obj = JS_NewObjectClass(ctx, g_css_scale_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_skew_class_id)) {
+        const d = unsafe { @as(*CssSkewData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssSkewData) catch return jsException();
+        nd.* = CssSkewData { ax: cloneCssStyleValue(ctx, d.ax), ay: cloneCssStyleValue(ctx, d.ay) };
+        const obj = JS_NewObjectClass(ctx, g_css_skew_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_skew_x_class_id)) {
+        const d = unsafe { @as(*CssSkew1Data, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssSkew1Data) catch return jsException();
+        nd.* = CssSkew1Data { a: cloneCssStyleValue(ctx, d.a) };
+        const obj = JS_NewObjectClass(ctx, g_css_skew_x_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_skew_y_class_id)) {
+        const d = unsafe { @as(*CssSkew1Data, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssSkew1Data) catch return jsException();
+        nd.* = CssSkew1Data { a: cloneCssStyleValue(ctx, d.a) };
+        const obj = JS_NewObjectClass(ctx, g_css_skew_y_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_perspective_class_id)) {
+        const d = unsafe { @as(*CssPerspectiveData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let nd = alloc.create(CssPerspectiveData) catch return jsException();
+        nd.* = CssPerspectiveData { length: cloneCssStyleValue(ctx, d.length) };
+        const obj = JS_NewObjectClass(ctx, g_css_perspective_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    if (ptr := JS_GetOpaque(val, g_css_matrix_comp_class_id)) {
+        const d = unsafe { @as(*CssMatrixCompData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        const m_clone = if (mp := tryGetMatrixPtr(d.matrix)) makeMatrixInstance(ctx, g_dommatrix_class_id, mp.values, mp.is2D) else JS_DupValue(ctx, d.matrix);
+        let nd = alloc.create(CssMatrixCompData) catch return jsException();
+        nd.* = CssMatrixCompData { is2D: d.is2D, matrix: m_clone };
+        const obj = JS_NewObjectClass(ctx, g_css_matrix_comp_class_id);
+        * = JS_SetOpaque(obj, nd);
+        return obj;
+    }
+    return JS_DupValue(ctx, val);
+}
+
+fn cloneCssStyleValue(ctx: *JSContext, val: JSValue): JSValue {
+    if (val.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, val);
+    if (ptr := JS_GetOpaque(val, g_css_unit_value_class_id)) {
+        const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) };
+        return makeUnitValueInstance(ctx, d.value, d.unit);
+    }
+    if (ptr := JS_GetOpaque(val, g_css_keyword_value_class_id)) {
+        const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) };
+        return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, d.css_text, null);
+    }
+    if (ptr := JS_GetOpaque(val, g_css_style_value_class_id)) {
+        const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) };
+        return makeStyleValueInstance(ctx, g_css_style_value_class_id, d.css_text, null);
+    }
+    if (ptr := JS_GetOpaque(val, g_css_image_value_class_id)) {
+        const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr)) };
+        return makeStyleValueInstance(ctx, g_css_image_value_class_id, d.css_text, null);
+    }
+    const var_cids: [4]u32 = [g_css_math_sum_class_id, g_css_math_product_class_id, g_css_math_min_class_id, g_css_math_max_class_id];
+    for (vcid of var_cids) {
+        if (ptr := JS_GetOpaque(val, vcid)) {
+            const d = unsafe { @as(*CssMathVariadicData, @ptrCast(ptr)) };
+            if (aptr := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
+                const ad = unsafe { @as(*CssNumericArrayData, @ptrCast(aptr)) };
+                const alloc = std.heap.c_allocator;
+                let list = std.ArrayListUnmanaged(JSValue).empty;
+                defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
+                for (it of ad.items) list.append(alloc, cloneCssStyleValue(ctx, it)) catch return jsException();
+                return makeMathVariadicInstance(ctx, vcid, d.operator, list.items, vcid == g_css_math_product_class_id);
+            }
+        }
+    }
+    const un_cids: [2]u32 = [g_css_math_negate_class_id, g_css_math_invert_class_id];
+    for (ucid of un_cids) {
+        if (ptr := JS_GetOpaque(val, ucid)) {
+            const d = unsafe { @as(*CssMathUnaryData, @ptrCast(ptr)) };
+            const cv = cloneCssStyleValue(ctx, d.value_obj);
+            defer JS_FreeValue(ctx, cv);
+            return makeMathUnaryInstance(ctx, ucid, d.operator, cv);
+        }
+    }
+    if (ptr := JS_GetOpaque(val, g_css_math_clamp_class_id)) {
+        const d = unsafe { @as(*CssMathClampData, @ptrCast(ptr)) };
+        const lo = cloneCssStyleValue(ctx, d.lower_obj); defer JS_FreeValue(ctx, lo);
+        const mi = cloneCssStyleValue(ctx, d.value_obj); defer JS_FreeValue(ctx, mi);
+        const up = cloneCssStyleValue(ctx, d.upper_obj); defer JS_FreeValue(ctx, up);
+        return makeMathClampInstance(ctx, lo, mi, up);
+    }
+    if (ptr := JS_GetOpaque(val, g_css_unparsed_value_class_id)) {
+        const d = unsafe { @as(*CssUnparsedData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let list = std.ArrayListUnmanaged(JSValue).empty;
+        defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
+        for (it of d.items) list.append(alloc, cloneCssStyleValue(ctx, it)) catch return jsException();
+        return makeUnparsedInstance(ctx, list.items);
+    }
+    if (ptr := JS_GetOpaque(val, g_css_color_class_id)) {
+        const d = unsafe { @as(*CssColorData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        const len_v = unsafe { JS_GetPropertyStr(ctx, d.channels, "length") };
+        defer JS_FreeValue(ctx, len_v);
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, len_v);
+        const ch_raw = JS_NewArray(ctx);
+        let i: u32 = 0;
+        while (i < @as(u32, @intCast(len_i))) : (i += 1) {
+            const el = JS_GetPropertyUint32(ctx, d.channels, i);
+            const cel = cloneCssStyleValue(ctx, el);
+            JS_FreeValue(ctx, el);
+            * = JS_SetPropertyUint32(ctx, ch_raw, i, cel);
+        }
+        const ch_arr = wrapColorChannelsProxy(ctx, ch_raw);
+        JS_FreeValue(ctx, ch_raw);
+        let nd = alloc.create(CssColorData) catch return jsException();
+        nd.* = CssColorData {
+            color_space: cloneCssStyleValue(ctx, d.color_space),
+            channels: ch_arr,
+            alpha: cloneCssStyleValue(ctx, d.alpha),
+        };
+        const obj = JS_NewObjectClass(ctx, g_css_color_class_id);
+        * = JS_SetOpaque(obj, nd);
+        preventExtensionsObj(ctx, obj);
+        return obj;
+    }
+    const tv_raw = unwrapTransformTarget(ctx, val);
+    if (!jsIsUndefined(tv_raw)) {
+        const res = if (ptr := JS_GetOpaque(tv_raw, g_css_transform_value_class_id)) ctv_blk: {
+            const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
+            const alloc = std.heap.c_allocator;
+            let list = std.ArrayListUnmanaged(JSValue).empty;
+            defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
+            for (it of d.items) list.append(alloc, cloneTransformComponent(ctx, it)) catch break :ctv_blk JS_DupValue(ctx, val);
+            break :ctv_blk makeTransformValueInstance(ctx, list.items);
+        } else JS_DupValue(ctx, val);
+        if (tv_raw.u.uint64 != val.u.uint64) JS_FreeValue(ctx, tv_raw);
+        return res;
+    }
+    return JS_DupValue(ctx, val);
 }
 
 fn isKeywordIdent(s: []const u8): bool {
@@ -5494,7 +5957,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
         defer JS_FreeValue(ctx, sv);
         let items: [1]JSValue = [sv];
         const u = makeUnparsedInstance(ctx, items[0..1]);
-        setAssociatedProperty(u, prop);
+        setAssociatedProperty(ctx, u, prop);
         return u;
     }
 
@@ -5529,7 +5992,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
                     defer JS_FreeValue(ctx, vobj);
                     let uitems: [1]JSValue = [vobj];
                     const u = makeUnparsedInstance(ctx, uitems[0..1]);
-                    setAssociatedProperty(u, prop);
+                    setAssociatedProperty(ctx, u, prop);
                     return u;
                 }
                 freeStr(vd.variable); JS_FreeValue(ctx, vd.fallback); alloc.destroy(vd);
@@ -5541,7 +6004,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
 
     if (lit := parseNumericLiteral(text)) {
         const uv = makeUnitValueInstance(ctx, lit.val, lit.unit);
-        setAssociatedProperty(uv, prop);
+        setAssociatedProperty(ctx, uv, prop);
         return uv;
     }
 
@@ -5549,7 +6012,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
         const first = trimAscii(text[0..comma]);
         if (lit := parseNumericLiteral(first)) {
             const uv = makeUnitValueInstance(ctx, lit.val, lit.unit);
-            setAssociatedProperty(uv, prop);
+            setAssociatedProperty(ctx, uv, prop);
             return uv;
         }
     }
@@ -5752,7 +6215,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
         for (p of parts.items) {
             const rv = reifyValue(ctx, prop, p);
             if (!jsIsUndefined(rv)) {
-                setAssociatedProperty(rv, prop);
+                setAssociatedProperty(ctx, rv, prop);
                 * = JS_SetPropertyUint32(ctx, arr, i, rv);
                 i += 1;
             }
@@ -5760,7 +6223,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
     } else {
         const rv = reifyValue(ctx, prop, text);
         if (!jsIsUndefined(rv)) {
-            setAssociatedProperty(rv, prop);
+            setAssociatedProperty(ctx, rv, prop);
             * = JS_SetPropertyUint32(ctx, arr, 0, rv);
         }
     }
@@ -5788,7 +6251,9 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
         while (idx < d.assoc.items.len) : (idx += 1) {
             if (std.mem.eql(u8, d.assoc.items[idx].prop, prop)) {
                 if (std.mem.eql(u8, d.assoc.items[idx].decl_val, cur_text)) {
-                    return JS_DupValue(ctx, d.assoc.items[idx].val);
+                    const out_clone = cloneCssStyleValue(ctx, d.assoc.items[idx].val);
+                    setAssociatedProperty(ctx, out_clone, prop);
+                    return out_clone;
                 }
                 freeStr(d.assoc.items[idx].prop);
                 freeStr(d.assoc.items[idx].decl_val);
@@ -5989,10 +6454,10 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
-        if (v.tag != JS_TAG_STRING && !isAnyCssStyleValue(v)) {
+        if (v.tag != JS_TAG_STRING && !isAnyCssStyleValue(ctx, v)) {
             return webidlThrowTypeError(ctx, "Expected one CSSStyleValue or string");
         }
-        if (ap := getAssociatedProperty(v)) {
+        if (ap := getAssociatedProperty(ctx, v)) {
             if (!std.mem.eql(u8, ap, prop)) return webidlThrowTypeError(ctx, "CSSStyleValue is associated with another property");
         }
         if (i > 1) text_out.appendSlice(alloc, ", ") catch return jsException();
@@ -6001,6 +6466,12 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         text_out.appendSlice(alloc, s) catch return jsException();
     }
     if (hasTopLevelSemicolon(text_out.items)) return webidlThrowTypeError(ctx, "Invalid property value");
+    if (!std.mem.startsWith(u8, prop, "--")) {
+        const first_v = unsafe { argv[1] };
+        if (first_v.tag == JS_TAG_OBJECT && isNumericValueObj(first_v) && std.mem.eql(u8, prop, "direction")) {
+            return webidlThrowTypeError(ctx, "Invalid property value for direction");
+        }
+    }
 
     const decl = callGetDeclaration(ctx, d);
     if (jsIsException(decl)) return decl;
@@ -6030,9 +6501,9 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
             break;
         }
     }
-    if (argc == 2 && isAnyCssStyleValue(unsafe { argv[1] })) {
-        const cloned = JS_DupValue(ctx, unsafe { argv[1] });
-        setAssociatedProperty(cloned, prop);
+    if (argc == 2 && isAnyCssStyleValue(ctx, unsafe { argv[1] })) {
+        const cloned = cloneCssStyleValue(ctx, unsafe { argv[1] });
+        setAssociatedProperty(ctx, cloned, prop);
         d.assoc.append(alloc, AssocEntry { prop: dupStr(prop), decl_val: written, val: cloned }) catch {
             freeStr(written); JS_FreeValue(ctx, cloned);
         };
@@ -6065,7 +6536,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
-        if (v.tag != JS_TAG_STRING && !isAnyCssStyleValue(v)) return webidlThrowTypeError(ctx, "Expected CSSStyleValue or string");
+        if (v.tag != JS_TAG_STRING && !isAnyCssStyleValue(ctx, v)) return webidlThrowTypeError(ctx, "Expected CSSStyleValue or string");
         if (text_out.items.len > 0) text_out.appendSlice(alloc, ", ") catch return jsException();
         const s = callToString(ctx, v) orelse return jsException(); defer freeStr(s);
         text_out.appendSlice(alloc, s) catch return jsException();
@@ -6142,10 +6613,10 @@ fn regClass(
     finalizer: (@c fn(rt: *JSRuntime, val: JSValue))?,
     gc_mark: (@c fn(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?))?,
 ) {
-    * = JS_NewClassID(rt, cid);
+    const assigned_cid = JS_NewClassID(rt, cid);
     let def = JSClassDef { class_name: name, finalizer: finalizer, gc_mark: gc_mark, call_fn: null, exotic: null };
-    * = JS_NewClass(rt, cid.*, &def);
-    webidlRegisterDescriptor(cid.*, parent_cid, slice_name);
+    * = JS_NewClass(rt, assigned_cid, &def);
+    webidlRegisterDescriptor(assigned_cid, parent_cid, slice_name);
 }
 
 pub fn registerCssTypedOmClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
@@ -6360,6 +6831,8 @@ pub fn registerCssTypedOmClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     JS_SetClassProto(ctx, g_css_unit_value_class_id, JS_DupValue(ctx, uv_proto));
     const uv_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_unit_value_ctor, "CSSUnitValue", 2, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, uv_ctor, uv_proto);
+    webidlDefineMethod(ctx, uv_ctor, "parse", qjs_css_style_value_parse, 2);
+    webidlDefineMethod(ctx, uv_ctor, "parseAll", qjs_css_style_value_parse_all, 2);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CSSUnitValue", uv_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, uv_proto);
 
@@ -6396,6 +6869,8 @@ pub fn registerCssTypedOmClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     JS_SetClassProto(ctx, g_css_math_sum_class_id, JS_DupValue(ctx, msum_proto));
     const msum_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_math_sum_ctor, "CSSMathSum", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, msum_ctor, msum_proto);
+    webidlDefineMethod(ctx, msum_ctor, "parse", qjs_css_style_value_parse, 2);
+    webidlDefineMethod(ctx, msum_ctor, "parseAll", qjs_css_style_value_parse_all, 2);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CSSMathSum", msum_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, msum_proto);
 
@@ -6713,15 +7188,13 @@ pub fn registerCssTypedOmClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, tv_proto, "is2D", qjs_transform_value_get_is2d, null);
     webidlDefineMethod(ctx, tv_proto, "toMatrix", qjs_transform_value_to_matrix, 0);
     webidlDefineMethod(ctx, tv_proto, "toString", qjs_transform_value_to_string, 0);
-    webidlDefineMethod(ctx, tv_proto, "values", qjs_transform_value_values, 0);
-    webidlDefineMethod(ctx, tv_proto, "entries", qjs_transform_value_entries, 0);
-    webidlDefineMethod(ctx, tv_proto, "keys", qjs_transform_value_keys, 0);
-    webidlDefineMethod(ctx, tv_proto, "forEach", qjs_transform_value_for_each, 1);
-    defineSymbolIterator(ctx, tv_proto, qjs_transform_value_values);
+    attachArrayIterator(ctx, tv_proto);
     webidlDefineToStringTag(ctx, tv_proto, "CSSTransformValue");
     JS_SetClassProto(ctx, g_css_transform_value_class_id, JS_DupValue(ctx, tv_proto));
     const tv_ctor = unsafe { JS_NewCFunction2(ctx, qjs_transform_value_ctor, "CSSTransformValue", 1, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, tv_ctor, tv_proto);
+    webidlDefineMethod(ctx, tv_ctor, "parse", qjs_css_style_value_parse, 2);
+    webidlDefineMethod(ctx, tv_ctor, "parseAll", qjs_css_style_value_parse_all, 2);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CSSTransformValue", tv_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, tv_proto);
     JS_FreeValue(ctx, sv_proto);
@@ -6736,7 +7209,14 @@ pub fn registerCssTypedOmClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, spmro_proto, "keys", qjs_spm_keys, 0);
     webidlDefineMethod(ctx, spmro_proto, "values", qjs_spm_values, 0);
     webidlDefineMethod(ctx, spmro_proto, "forEach", qjs_spm_for_each, 1);
-    defineSymbolIterator(ctx, spmro_proto, qjs_spm_entries);
+    {
+        const g = JS_GetGlobalObject(ctx); defer JS_FreeValue(ctx, g);
+        const sym_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") }; defer JS_FreeValue(ctx, sym_ctor);
+        const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") }; defer JS_FreeValue(ctx, sym_iter);
+        const sym_atom = JS_ValueToAtom(ctx, sym_iter); defer JS_FreeAtom(ctx, sym_atom);
+        const entries_fn = unsafe { JS_GetPropertyStr(ctx, spmro_proto, "entries") };
+        * = unsafe { JS_DefinePropertyValue(ctx, spmro_proto, sym_atom, entries_fn, JS_PROP_C_W_E) };
+    }
     webidlDefineToStringTag(ctx, spmro_proto, "StylePropertyMapReadOnly");
     JS_SetClassProto(ctx, g_style_prop_map_ro_class_id, JS_DupValue(ctx, spmro_proto));
     const spmro_ctor = unsafe { JS_NewCFunction2(ctx, qjs_spm_ro_ctor, "StylePropertyMapReadOnly", 1, JS_CFUNC_constructor, 0) };

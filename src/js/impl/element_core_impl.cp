@@ -2017,6 +2017,19 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
         if (isSameJsObj(cur, doc_body) || isSameJsObj(cur, doc_el)) {
             break;
         }
+        let is_svg_root = false;
+        const cur_ln = JS_GetPropertyStr(ctx, cur, "localName");
+        if (ln_s := jsValToAllocSlice(ctx, cur_ln, alloc)) {
+            is_svg_root = std.ascii.eqlIgnoreCase(ln_s, "svg");
+            alloc.free(ln_s);
+        }
+        JS_FreeValue(ctx, cur_ln);
+        if (is_svg_root) {
+            const next = JS_GetPropertyStr(ctx, cur, "parentElement");
+            JS_FreeValue(ctx, cur);
+            cur = next;
+            continue;
+        }
         let scroll_x_css = false;
         let scroll_y_css = false;
         if (JS_IsFunction(ctx, gcs_fn)) {

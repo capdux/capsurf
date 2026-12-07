@@ -2412,10 +2412,12 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
             }
         }
     }
-    if (dom_ctx.layout != null && (dom_ctx.layout_dirty || (dom_ctx.paint_prepares == 0 && docHasContainerQuery(dom_ctx.doc)))) {
-        ensureLayoutUpToDate(dom_ctx);
-        if (cs := dom_ctx.cached_styles) {
-            if (cs.len >= need_len) return cs;
+    if (lt := dom_ctx.layout) {
+        if (dom_ctx.layout_dirty || lt.boxes.items.len < need_len || (dom_ctx.paint_prepares == 0 && docHasContainerQuery(dom_ctx.doc))) {
+            ensureLayoutUpToDate(dom_ctx);
+            if (cs := dom_ctx.cached_styles) {
+                if (cs.len >= need_len) return cs;
+            }
         }
     }
     const doc = dom_ctx.doc;
@@ -4980,7 +4982,18 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     const title_nid = findFirstTitleInTree(dom_ctx.doc, dom_ctx.doc.root_element);
     if (title_nid != NULL_NODE) {
         const raw = getNodeText(dom_ctx.doc, title_nid);
-        let title_buf: [1024]u8 = [0; 1024];
+        if (raw.len == 0) return jsNewString(ctx, "");
+        let stack_buf: [1024]u8 = undefined;
+        let heap_buf: ([]u8)? = null;
+        let title_buf: []u8 = stack_buf[0..];
+        if (raw.len > stack_buf.len) {
+            const hb = std.heap.c_allocator.alloc(u8, raw.len) catch return jsNewString(ctx, "");
+            heap_buf = hb;
+            title_buf = hb;
+        }
+        defer {
+            if (hb := heap_buf) std.heap.c_allocator.free(hb);
+        }
         let tlen: usize = 0;
         let in_ws = true;
         let ri: usize = 0;

@@ -213,14 +213,14 @@ struct NavigatorData {
     * = argc;
     * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
-    return newJsStr(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0");
+    return newJsStr(ctx, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0");
 }
 
 @c fn qjs_navigator_get_app_version(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
-    return newJsStr(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CapSurf/1.0.0");
+    return newJsStr(ctx, "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0");
 }
 
 @c fn qjs_navigator_get_platform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -697,6 +697,13 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
         }
     }
 
+    if (s != null && s.?.children_wm.tag == JS_TAG_OBJECT) {
+        const wk = wmGet(ctx, s.?, s.?.children_wm, node);
+        if (JS_IsArray(wk)) {
+            return wk;
+        }
+        JS_FreeValue(ctx, wk);
+    }
     let kids = JS_GetPropertyStr(ctx, node, "_children");
     if (JS_IsArray(kids)) {
         return kids;

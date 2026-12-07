@@ -61,11 +61,11 @@ const CLASSIC_SEED_HTML =
     "    'const el = document.getElementById(\"out\");' +\n" ++
     "    'el.textContent = m.label;' +\n" ++
     "    'el.setAttribute(\"data-done\", \"1\");' +\n" ++
-    "  }, (e) => {' +\n" ++
+    "  '}, (e) => {' +\n" ++
     "    'const el = document.getElementById(\"out\");' +\n" ++
     "    'el.textContent = \"err:\" + String((e && e.message) || e).slice(0, 200);' +\n" ++
     "    'el.setAttribute(\"data-done\", \"1\");' +\n" ++
-    "  });';\n" ++
+    "  '});';\n" ++
     "  const s = document.createElement('script');\n" ++
     "  s.src = 'data:text/javascript,' + encodeURIComponent(bootSrc);\n" ++
     "  document.body.appendChild(s);\n" ++
@@ -98,82 +98,17 @@ fn runClassicSeedWalk(client: *DirectCdpClient, res: *SuiteResult) {
 // 2. classic-computed-import (test/e2e/classic-computed-import.e2e.test.ts)
 // ---------------------------------------------------------------------------
 
-const COMPUTED_IMPORT_MODULE_HTML =
-    "<!doctype html><body><pre id=\"results\" data-done=\"0\"></pre>\n" ++
-    "<script type=\"module\">\n" ++
-    "  const sharedUrl = 'data:text/javascript,' + encodeURIComponent('globalThis.__sharedLoads = (globalThis.__sharedLoads || 0) + 1; export const value = 42;');\n" ++
-    "  const leafUrl = 'data:text/javascript,' + encodeURIComponent('export const leaf = \"ok\";');\n" ++
-    "  const customElUrl = 'data:text/javascript,' + encodeURIComponent('export class ProbeEl extends HTMLElement {} customElements.define(\"x-probe-mod\", ProbeEl);');\n" ++
-    "  const out = {};\n" ++
-    "  async function runCase(name, fn) {\n" ++
-    "    try { await fn(); out[name] = { ok: true }; } catch (e) { out[name] = { ok: false, err: String(e) }; }\n" ++
-    "  }\n" ++
-    "  await runCase('rel_leaf', async () => {\n" ++
-    "    const path = leafUrl;\n" ++
-    "    const m = await import(path);\n" ++
-    "    if (m.leaf !== 'ok') throw new Error('bad leaf');\n" ++
-    "  });\n" ++
-    "  await runCase('abs_frag', async () => {\n" ++
-    "    const m = await import(leafUrl + '#frag1');\n" ++
-    "    if (m.leaf !== 'ok') throw new Error('bad frag');\n" ++
-    "  });\n" ++
-    "  await runCase('shared_singleton', async () => {\n" ++
-    "    const [a, b] = await Promise.all([import(sharedUrl), import(sharedUrl)]);\n" ++
-    "    if (a.value !== 42 || b.value !== 42 || a !== b || globalThis.__sharedLoads !== 1) throw new Error('not singleton');\n" ++
-    "  });\n" ++
-    "  await runCase('custom_element', async () => {\n" ++
-    "    await import(customElUrl);\n" ++
-    "    if (!customElements.get('x-probe-mod')) throw new Error('missing custom element');\n" ++
-    "  });\n" ++
-    "  const el = document.getElementById('results');\n" ++
-    "  el.textContent = JSON.stringify(out);\n" ++
-    "  el.setAttribute('data-done', '1');\n" ++
-    "</script></body>";
-
-const COMPUTED_IMPORT_CLASSIC_HTML =
-    "<!doctype html><body><pre id=\"results\" data-done=\"0\"></pre>\n" ++
-    "<script>\n" ++
-    "  (async () => {\n" ++
-    "    const sharedUrl = 'data:text/javascript,' + encodeURIComponent('globalThis.__cSharedLoads = (globalThis.__cSharedLoads || 0) + 1; export const value = 99;');\n" ++
-    "    const leafUrl = 'data:text/javascript,' + encodeURIComponent('export const leaf = \"classic-ok\";');\n" ++
-    "    const customElUrl = 'data:text/javascript,' + encodeURIComponent('export class ProbeClassicEl extends HTMLElement {} customElements.define(\"x-probe-cls\", ProbeClassicEl);');\n" ++
-    "    const out = {};\n" ++
-    "    async function runCase(name, fn) {\n" ++
-    "      try { await fn(); out[name] = { ok: true }; } catch (e) { out[name] = { ok: false, err: String(e) }; }\n" ++
-    "    }\n" ++
-    "    await runCase('rel_leaf', async () => {\n" ++
-    "      const m = await import(leafUrl);\n" ++
-    "      if (m.leaf !== 'classic-ok') throw new Error('bad leaf');\n" ++
-    "    });\n" ++
-    "    await runCase('abs_frag_retry', async () => {\n" ++
-    "      const m = await import(leafUrl + '#frag2');\n" ++
-    "      if (m.leaf !== 'classic-ok') throw new Error('bad frag');\n" ++
-    "    });\n" ++
-    "    await runCase('shared_singleton', async () => {\n" ++
-    "      const [a, b] = await Promise.all([import(sharedUrl), import(sharedUrl)]);\n" ++
-    "      if (a.value !== 99 || b.value !== 99 || a !== b || globalThis.__cSharedLoads !== 1) throw new Error('not singleton');\n" ++
-    "    });\n" ++
-    "    await runCase('custom_element', async () => {\n" ++
-    "      await import(customElUrl);\n" ++
-    "      if (!customElements.get('x-probe-cls')) throw new Error('missing custom element');\n" ++
-    "    });\n" ++
-    "    const el = document.getElementById('results');\n" ++
-    "    el.textContent = JSON.stringify(out);\n" ++
-    "    el.setAttribute('data-done', '1');\n" ++
-    "  })();\n" ++
-    "</script></body>";
-
 fn runClassicComputedImport(client: *DirectCdpClient, res: *SuiteResult) {
     let ok = client.setViewport(800, 600);
 
-    // Subtest A: computed dynamic import() from module script
+    // Subtest A: computed dynamic import() from module script (dynprobe.html 7 cases)
     if (ok) {
-        ok = client.setContent(COMPUTED_IMPORT_MODULE_HTML);
+        ok = client.navigate("https://ks.invalid/__fixtures/dynprobe.html");
     }
     if (ok) {
         let ready = false;
         let tries: u32 = 0;
-        while (tries < 150) : (tries += 1) {
+        while (tries < 200) : (tries += 1) {
             if (client.evalTrue("document.getElementById('results')?.getAttribute('data-done') === '1'")) {
                 ready = true;
                 break;
@@ -184,18 +119,18 @@ fn runClassicComputedImport(client: *DirectCdpClient, res: *SuiteResult) {
     }
     if (ok) {
         ok = client.evalTrue(
-            "(() => { const r = JSON.parse(document.getElementById('results').textContent); return r.rel_leaf?.ok === true && r.abs_frag?.ok === true && r.shared_singleton?.ok === true && r.custom_element?.ok === true; })()",
+            "(() => { const r = JSON.parse(document.getElementById('results').textContent); return r.rel_leaf?.ok === true && r.attr_root_tree?.ok === true && r.abs_url?.ok === true && r.abs_frag?.ok === true && r.shared_singleton?.ok === true && r.baked_dep?.ok === true && r.custom_element?.ok === true; })()",
         );
     }
 
-    // Subtest B: computed dynamic import() from classic script
+    // Subtest B: computed dynamic import() from classic script (dynprobe-classic.html 6 cases)
     if (ok) {
-        ok = client.setContent(COMPUTED_IMPORT_CLASSIC_HTML);
+        ok = client.navigate("https://ks.invalid/__fixtures/dynprobe-classic.html");
     }
     if (ok) {
         let ready = false;
         let tries: u32 = 0;
-        while (tries < 150) : (tries += 1) {
+        while (tries < 200) : (tries += 1) {
             if (client.evalTrue("document.getElementById('results')?.getAttribute('data-done') === '1'")) {
                 ready = true;
                 break;
@@ -206,8 +141,25 @@ fn runClassicComputedImport(client: *DirectCdpClient, res: *SuiteResult) {
     }
     if (ok) {
         ok = client.evalTrue(
-            "(() => { const r = JSON.parse(document.getElementById('results').textContent); return r.rel_leaf?.ok === true && r.abs_frag_retry?.ok === true && r.shared_singleton?.ok === true && r.custom_element?.ok === true; })()",
+            "(() => { const r = JSON.parse(document.getElementById('results').textContent); return r.rel_leaf?.ok === true && r.attr_root_tree?.ok === true && r.abs_url?.ok === true && r.abs_frag_retry?.ok === true && r.shared_singleton?.ok === true && r.custom_element?.ok === true; })()",
         );
+    }
+
+    // Subtest C: astro-island runs natively
+    if (ok) {
+        ok = client.navigate("https://ks.invalid/__fixtures/astro-island.html");
+    }
+    if (ok) {
+        let ready = false;
+        let tries: u32 = 0;
+        while (tries < 150) : (tries += 1) {
+            if (client.evalTrue("document.body?.dataset?.native === 'true'")) {
+                ready = true;
+                break;
+            }
+            * = usleep(10_000);
+        }
+        ok = ready;
     }
 
     recordCase(res, "classic-computed-import", ok);

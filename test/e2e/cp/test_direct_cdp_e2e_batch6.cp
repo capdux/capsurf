@@ -602,28 +602,7 @@ fn runCssCounters(client: *DirectCdpClient, res: *SuiteResult) {
 
 // 8. current-script-microtask
 fn runCurrentScriptMicrotask(client: *DirectCdpClient, res: *SuiteResult) {
-    let ok = client.setContent(
-        "<!doctype html><html>" ++
-        "<head><meta charset=\"utf-8\" /><title>kitesurf currentScript microtask fixture</title></head>" ++
-        "<body>" ++
-        "<script async src=\"data:text/javascript," ++
-        "/*cs-micro-a*/(function(){" ++
-        "var out=(globalThis.__csOut=globalThis.__csOut||{});" ++
-        "function describe(el){if(!el)return null;return{src:el.getAttribute?el.getAttribute('src'):null,isScriptEl:typeof HTMLScriptElement==='function'&&el instanceof HTMLScriptElement};}" ++
-        "out.syncRead=describe(document.currentScript);" ++
-        "Promise.resolve().then(function(){out.microtaskRead=describe(document.currentScript);});" ++
-        "var resolveGate;globalThis.__csGate=new Promise(function(r){resolveGate=r;});globalThis.__csOpenGate=resolveGate;" ++
-        "globalThis.__csGate.then(function(){}).then(function(){}).then(function(){}).then(function(){}).then(function(){out.deepRead=describe(document.currentScript);});" ++
-        "setTimeout(function(){out.macrotaskRead=describe(document.currentScript);document.title='CSMICRO:'+JSON.stringify(out);},0);" ++
-        "})();\"></script>" ++
-        "<script async src=\"data:text/javascript," ++
-        "/*cs-micro-b*/(function(){" ++
-        "var out=(globalThis.__csOut=globalThis.__csOut||{});" ++
-        "out.bSyncRead=document.currentScript?document.currentScript.getAttribute('src'):null;" ++
-        "if(globalThis.__csOpenGate)globalThis.__csOpenGate();" ++
-        "})();\"></script>" ++
-        "</body></html>",
-    );
+    let ok = client.navigate("http://127.0.0.1:8787/__fixtures/cs-microtask.html");
     if (ok) {
         ok = client.evalTrue(
             "(async function(){" ++

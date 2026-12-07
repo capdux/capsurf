@@ -1,6 +1,7 @@
 // src/js/impl/element_ext_impl.cp
 // Native CP implementation for Element.prototype extensions (migrated from src/js/shim/element/element.js)
 
+import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -66,6 +67,7 @@ import {
     jsIsNull,
     jsIsException,
 } from "../qjs_engine.cp";
+import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import { webidlDefineMethod, webidlThrowTypeError, webidlThrowDOMException } from "../webidl_runtime.cp";
 
 let g_ext_state_class_id: u32 = 0;
@@ -1347,12 +1349,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 @c fn qjs_element_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const arr = extMakeArgArray(ctx, argc, argv);
-    defer JS_FreeValue(ctx, arr);
-    const res = extCallGlobal2(ctx, "replaceChildrenImpl", this_val, arr);
-    if (jsIsException(res)) return res;
-    JS_FreeValue(ctx, res);
-    return jsUndefined();
+    return replaceChildrenOnParent(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_iframe_content_window_guard(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4134,7 +4131,8 @@ fn extIsSvgShapeTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "path") ||
         std.mem.eql(u8, tag, "text") ||
         std.mem.eql(u8, tag, "use") ||
-        std.mem.eql(u8, tag, "g");
+        std.mem.eql(u8, tag, "g") ||
+        std.mem.eql(u8, tag, "a");
 }
 
 fn extSvgPointsBBox(s: []const u8): SvgBBox {

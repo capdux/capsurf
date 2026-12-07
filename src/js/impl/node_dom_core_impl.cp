@@ -1144,6 +1144,15 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
             const g_chk = JS_GetGlobalObject(ctx);
             const h_ins = JS_GetPropertyStr(ctx, g_chk, "__capsurf_handle_inserted_script");
             const has_ins_hook = JS_IsFunction(ctx, h_ins);
+            if (has_ins_hook) {
+                let hargs: [1]JSValue = [node];
+                const hres = JS_Call(ctx, h_ins, g_chk, 1, unsafe { @ptrCast(&hargs[0]) });
+                if (jsIsException(hres)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    JS_FreeValue(ctx, hres);
+                }
+            }
             JS_FreeValue(ctx, h_ins);
             JS_FreeValue(ctx, g_chk);
             if (has_ins_hook) return;
@@ -2962,15 +2971,15 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     const rt = JS_GetRuntime(ctx);
     if (g_node_dom_core_state_class_id == 0) {
         * = JS_NewClassID(rt, &g_node_dom_core_state_class_id);
-        const def = JSClassDef {
-            class_name: "__CapsurfNodeDomCoreState",
-            finalizer: qjs_ndc_state_finalizer,
-            gc_mark: qjs_ndc_state_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_node_dom_core_state_class_id, &def);
     }
+    const def = JSClassDef {
+        class_name: "__CapsurfNodeDomCoreState",
+        finalizer: qjs_ndc_state_finalizer,
+        gc_mark: qjs_ndc_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_node_dom_core_state_class_id, &def);
 
     // Create/reuse __parsedNodeRegistry WeakSet
     let pnr = JS_GetPropertyStr(ctx, global, "__parsedNodeRegistry");

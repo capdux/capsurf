@@ -79,7 +79,6 @@ pub @c {
     fn JS_SetContextOpaque(ctx: *JSContext, opaque_ptr: *!?);
     fn JS_GetContextOpaque(ctx: *JSContext): *!?;
 
-    fn JS_NewClassID(rt: *JSRuntime, pclass_id: *u32): u32;
     fn JS_NewClass(rt: *JSRuntime, class_id: u32, class_def: *const JSClassDef): i32;
     fn JS_NewObjectClass(ctx: *JSContext, class_id: u32): JSValue;
     fn JS_SetClassProto(ctx: *JSContext, class_id: u32, proto: JSValue);
@@ -251,6 +250,23 @@ pub fn jsJsonStringify(ctx: *JSContext, val: JSValue): []const u8 {
     }
     JS_FreeValue(ctx, jval);
     return "";
+}
+
+let g_class_id_lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
+let g_next_class_id: u32 = 256;
+
+/// Thread-safe global JSClassID allocator across concurrent JSRuntime instances.
+pub fn JS_NewClassID(rt: *JSRuntime, pclass_id: *u32): u32 {
+    * = rt;
+    while (g_class_id_lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+        std.atomic.spinLoopHint();
+    }
+    defer g_class_id_lock.store(0, .release);
+    if (pclass_id.* == 0) {
+        pclass_id.* = g_next_class_id;
+        g_next_class_id += 1;
+    }
+    return pclass_id.*;
 }
 
 pub fn defineMethod(

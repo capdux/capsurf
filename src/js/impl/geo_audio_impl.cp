@@ -508,16 +508,16 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
     // 1. GeolocationPositionError
     if (g_geo_pos_err_class_id == 0) {
         * = JS_NewClassID(rt, &g_geo_pos_err_class_id);
-        let err_def = JSClassDef{
-            class_name: "GeolocationPositionError",
-            finalizer: null,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_geo_pos_err_class_id, &err_def);
-        webidlRegisterDescriptor(g_geo_pos_err_class_id, 0, "GeolocationPositionError");
     }
+    let err_def = JSClassDef{
+        class_name: "GeolocationPositionError",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_geo_pos_err_class_id, &err_def);
+    webidlRegisterDescriptor(g_geo_pos_err_class_id, 0, "GeolocationPositionError");
 
     const err_proto = JS_NewObject(ctx);
     webidlDefineToStringTag(ctx, err_proto, "GeolocationPositionError");
@@ -534,16 +534,16 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
     // 2. Geolocation & __capsurf_geolocation_instance
     if (g_geolocation_class_id == 0) {
         * = JS_NewClassID(rt, &g_geolocation_class_id);
-        let geo_def = JSClassDef{
-            class_name: "Geolocation",
-            finalizer: qjs_geolocation_finalizer,
-            gc_mark: qjs_geolocation_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_geolocation_class_id, &geo_def);
-        webidlRegisterDescriptor(g_geolocation_class_id, 0, "Geolocation");
     }
+    let geo_def = JSClassDef{
+        class_name: "Geolocation",
+        finalizer: qjs_geolocation_finalizer,
+        gc_mark: qjs_geolocation_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_geolocation_class_id, &geo_def);
+    webidlRegisterDescriptor(g_geolocation_class_id, 0, "Geolocation");
 
     const geo_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, geo_proto, "getCurrentPosition", qjs_geo_get_current_position, 1);
@@ -568,16 +568,16 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
     // 3. AudioContext & webkitAudioContext
     if (g_audio_ctx_class_id == 0) {
         * = JS_NewClassID(rt, &g_audio_ctx_class_id);
-        let audio_def = JSClassDef{
-            class_name: "AudioContext",
-            finalizer: null,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_audio_ctx_class_id, &audio_def);
-        webidlRegisterDescriptor(g_audio_ctx_class_id, 0, "AudioContext");
     }
+    let audio_def = JSClassDef{
+        class_name: "AudioContext",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_audio_ctx_class_id, &audio_def);
+    webidlRegisterDescriptor(g_audio_ctx_class_id, 0, "AudioContext");
 
     const audio_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, audio_proto, "createGain", qjs_audio_ctx_create_gain, 0);

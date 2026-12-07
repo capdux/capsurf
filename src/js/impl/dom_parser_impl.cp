@@ -1954,16 +1954,16 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
 pub fn registerDomParserAndSerializer(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_domparser_class_id == 0) {
         * = JS_NewClassID(rt, &g_domparser_class_id);
-        let dp_def = JSClassDef {
-            class_name: "DOMParser",
-            finalizer: qjs_domparser_finalizer,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_domparser_class_id, &dp_def);
-        webidlRegisterDescriptor(g_domparser_class_id, 0, "DOMParser");
     }
+    let dp_def = JSClassDef {
+        class_name: "DOMParser",
+        finalizer: qjs_domparser_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_domparser_class_id, &dp_def);
+    webidlRegisterDescriptor(g_domparser_class_id, 0, "DOMParser");
 
     const dp_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, dp_proto, "parseFromString", qjs_domparser_parse_from_string, 2);
@@ -1975,16 +1975,16 @@ pub fn registerDomParserAndSerializer(ctx: *JSContext, rt: *JSRuntime, global_ob
 
     if (g_xmlserializer_class_id == 0) {
         * = JS_NewClassID(rt, &g_xmlserializer_class_id);
-        let xs_def = JSClassDef {
-            class_name: "XMLSerializer",
-            finalizer: qjs_xmlserializer_finalizer,
-            gc_mark: null,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_xmlserializer_class_id, &xs_def);
-        webidlRegisterDescriptor(g_xmlserializer_class_id, 0, "XMLSerializer");
     }
+    let xs_def = JSClassDef {
+        class_name: "XMLSerializer",
+        finalizer: qjs_xmlserializer_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_xmlserializer_class_id, &xs_def);
+    webidlRegisterDescriptor(g_xmlserializer_class_id, 0, "XMLSerializer");
 
     const xs_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, xs_proto, "serializeToString", qjs_xmlserializer_serialize_to_string, 1);

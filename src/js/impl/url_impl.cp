@@ -2910,3 +2910,72 @@ pub fn registerURLClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "URL", url_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, url_proto);
 }
+
+pub fn urlExtractParts(
+    alloc: std.mem.Allocator,
+    input: []const u8,
+    base: ([]const u8)?,
+    out_href: (*std.ArrayListUnmanaged(u8))?,
+    out_origin: (*std.ArrayListUnmanaged(u8))?,
+    out_proto: (*std.ArrayListUnmanaged(u8))?,
+    out_path: (*std.ArrayListUnmanaged(u8))?,
+    out_search: (*std.ArrayListUnmanaged(u8))?,
+    out_hash: (*std.ArrayListUnmanaged(u8))?,
+): bool {
+    let base_parsed_owned = ParsedURL{
+        protocol: dupSlice(alloc, ""),
+        username: dupSlice(alloc, ""),
+        password: dupSlice(alloc, ""),
+        host: dupSlice(alloc, ""),
+        hostname: dupSlice(alloc, ""),
+        port: dupSlice(alloc, ""),
+        pathname: dupSlice(alloc, ""),
+        search: dupSlice(alloc, ""),
+        hash: dupSlice(alloc, ""),
+        origin: dupSlice(alloc, ""),
+        href: dupSlice(alloc, ""),
+    };
+    defer freeParsedURL(alloc, &base_parsed_owned);
+    let base_ptr: (*const ParsedURL)? = null;
+
+    if (b := base) {
+        if (bp := parseUrlString(alloc, b, null)) {
+            freeParsedURL(alloc, &base_parsed_owned);
+            base_parsed_owned = bp;
+            base_ptr = &base_parsed_owned;
+        } else {
+            return false;
+        }
+    }
+
+    const parsed_opt = parseUrlString(alloc, input, base_ptr);
+    if (parsed_opt == null) return false;
+    let parsed = parsed_opt.?;
+    defer freeParsedURL(alloc, &parsed);
+
+    if (oh := out_href) {
+        oh.clearRetainingCapacity();
+        oh.appendSlice(alloc, parsed.href) catch return false;
+    }
+    if (oo := out_origin) {
+        oo.clearRetainingCapacity();
+        oo.appendSlice(alloc, parsed.origin) catch return false;
+    }
+    if (op := out_proto) {
+        op.clearRetainingCapacity();
+        op.appendSlice(alloc, parsed.protocol) catch return false;
+    }
+    if (opa := out_path) {
+        opa.clearRetainingCapacity();
+        opa.appendSlice(alloc, parsed.pathname) catch return false;
+    }
+    if (os := out_search) {
+        os.clearRetainingCapacity();
+        os.appendSlice(alloc, parsed.search) catch return false;
+    }
+    if (oha := out_hash) {
+        oha.clearRetainingCapacity();
+        oha.appendSlice(alloc, parsed.hash) catch return false;
+    }
+    return true;
+}

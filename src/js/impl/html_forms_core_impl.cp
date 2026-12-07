@@ -4333,40 +4333,40 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 fn ensureClassIds(rt: *JSRuntime) {
     if (g_forms_core_realm_state_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_forms_core_realm_state_class_id) };
-        let def = JSClassDef{
-            class_name: "FormsCoreRealmState",
-            finalizer: qjs_forms_core_realm_state_finalizer,
-            gc_mark: qjs_forms_core_realm_state_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = unsafe { JS_NewClass(rt, g_forms_core_realm_state_class_id, &def) };
     }
+    let def_state = JSClassDef{
+        class_name: "FormsCoreRealmState",
+        finalizer: qjs_forms_core_realm_state_finalizer,
+        gc_mark: qjs_forms_core_realm_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = unsafe { JS_NewClass(rt, g_forms_core_realm_state_class_id, &def_state) };
     if (g_html_form_element_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_html_form_element_class_id) };
-        let def = JSClassDef{ class_name: "HTMLFormElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = unsafe { JS_NewClass(rt, g_html_form_element_class_id, &def) };
     }
+    let def_form = JSClassDef{ class_name: "HTMLFormElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = unsafe { JS_NewClass(rt, g_html_form_element_class_id, &def_form) };
     if (g_html_option_element_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_html_option_element_class_id) };
-        let def = JSClassDef{ class_name: "HTMLOptionElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = unsafe { JS_NewClass(rt, g_html_option_element_class_id, &def) };
     }
+    let def_opt = JSClassDef{ class_name: "HTMLOptionElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = unsafe { JS_NewClass(rt, g_html_option_element_class_id, &def_opt) };
     if (g_html_optgroup_element_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_html_optgroup_element_class_id) };
-        let def = JSClassDef{ class_name: "HTMLOptGroupElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = unsafe { JS_NewClass(rt, g_html_optgroup_element_class_id, &def) };
     }
+    let def_og = JSClassDef{ class_name: "HTMLOptGroupElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = unsafe { JS_NewClass(rt, g_html_optgroup_element_class_id, &def_og) };
     if (g_html_select_element_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_html_select_element_class_id) };
-        let def = JSClassDef{ class_name: "HTMLSelectElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = unsafe { JS_NewClass(rt, g_html_select_element_class_id, &def) };
     }
+    let def_sel = JSClassDef{ class_name: "HTMLSelectElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = unsafe { JS_NewClass(rt, g_html_select_element_class_id, &def_sel) };
     if (g_html_textarea_element_class_id == 0) {
         * = unsafe { JS_NewClassID(rt, &g_html_textarea_element_class_id) };
-        let def = JSClassDef{ class_name: "HTMLTextAreaElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
-        * = unsafe { JS_NewClass(rt, g_html_textarea_element_class_id, &def) };
     }
+    let def_ta = JSClassDef{ class_name: "HTMLTextAreaElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = unsafe { JS_NewClass(rt, g_html_textarea_element_class_id, &def_ta) };
 }
 
 fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {

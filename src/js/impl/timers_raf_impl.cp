@@ -1159,15 +1159,15 @@ pub fn registerTimersAndRaf(ctx: *JSContext, global: JSValue) {
     const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
     if (g_timers_raf_state_class_id == 0) {
         * = JS_NewClassID(rt, &g_timers_raf_state_class_id);
-        let state_def = JSClassDef{
-            class_name: "CapsurfTimersRafState",
-            finalizer: qjs_timers_raf_state_finalizer,
-            gc_mark: qjs_timers_raf_state_gc_mark,
-            call_fn: null,
-            exotic: null,
-        };
-        * = JS_NewClass(rt, g_timers_raf_state_class_id, &state_def);
     }
+    let state_def = JSClassDef{
+        class_name: "CapsurfTimersRafState",
+        finalizer: qjs_timers_raf_state_finalizer,
+        gc_mark: qjs_timers_raf_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_timers_raf_state_class_id, &state_def);
 
     if (getState(ctx) == null) {
         const holder = JS_NewObjectClass(ctx, g_timers_raf_state_class_id);

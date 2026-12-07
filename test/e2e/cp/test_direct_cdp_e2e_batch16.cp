@@ -354,8 +354,14 @@ fn runElementMeasurement(client: *DirectCdpClient, res: *SuiteResult) {
         "</script>";
     let ok3a = client.setViewport(600, 300) && client.setContent(anim_html);
     if (ok3a) {
-        * = usleep(1_200_000);
-        ok3a = client.evalTrue("Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200");
+        ok3a = client.evalTrue(
+            "(async () => {" ++
+            "  for (let i = 0; i < 100 && !(Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200); i++) {" ++
+            "    await new Promise(r => setTimeout(r, 20));" ++
+            "  }" ++
+            "  return Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200;" ++
+            "})()",
+        );
     }
 
     const trans_html =
@@ -371,8 +377,14 @@ fn runElementMeasurement(client: *DirectCdpClient, res: *SuiteResult) {
         "</script>";
     let ok3b = client.setViewport(600, 300) && client.setContent(trans_html);
     if (ok3b) {
-        * = usleep(1_500_000);
-        ok3b = client.evalTrue("Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200");
+        ok3b = client.evalTrue(
+            "(async () => {" ++
+            "  for (let i = 0; i < 120 && !(Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200); i++) {" ++
+            "    await new Promise(r => setTimeout(r, 20));" ++
+            "  }" ++
+            "  return Array.isArray(window.__ro) && window.__ro[window.__ro.length - 1] === 200;" ++
+            "})()",
+        );
     }
 
     // Case 4: clientTop/clientLeft are the top/left border widths
