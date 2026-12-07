@@ -6900,3 +6900,11 @@
 - **新增**：
   - `test/e2e/cp/direct_cdp.cp`（纯 CP 直连内核 `DirectCdpClient`）
   - `test/e2e/cp/test_direct_cdp_e2e{,_batch2,_batch3}.cp`（4 线程直连内核 CDP 测试套件）
+
+### Phase 1402 (2026-12-07)
+- **修改**：
+  - `src/cdp/{network,runtime,session_hooks}.cp` & `src/js/dom_binding.cp`（`@tls` 线程局部变量化，解锁 4 线程并发直连内核 CDP）
+  - `src/layout/{taffy_driver,moli_adapter,inline_ifc,inline_text,taffy_pass}.cp`（`td_applyIfcChildVerticalAlign`、`td_resolveOutOfFlowBox` 尺寸约束、`tab_size` 与 `white-space: pre` 测量）
+  - `src/js/impl/{cssom_props,element_style_dir,cssom_rules,html_innertext_slot,window_page_ops,window_tail_globals,window_core_env,html_image_iframe,fetch_core}_impl.cp` & `src/net/mock_fixtures.cp`
+- **新增/更新**：
+  - `test/e2e/cp/direct_cdp.cp` & `test/e2e/cp/test_direct_cdp_e2e{,_batch2..21}.cp`（21 批共 168 个 1:1 复刻的 4 线程直连内核 CDP 套件）

@@ -10,6 +10,8 @@ import {
     JSContext,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
     JS_TAG_STRING,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
@@ -290,22 +292,38 @@ fn poIsNoUserValueType(t: []const u8): bool {
     const str_fn = unsafe { JS_GetPropertyStr(ctx, json_obj, "stringify") };
     defer JS_FreeValue(ctx, str_fn);
 
-    let pargs: [1]JSValue = [unsafe { argv[0] }];
-    const params = unsafe { JS_Call(ctx, parse_fn, json_obj, 1, @ptrCast(&pargs[0])) };
-    if (jsIsException(params)) {
-        poClearExc(ctx);
-        return poMakeErrorJson(ctx, "bad nodeId");
+    let params = jsUndefined();
+    const arg0 = unsafe { argv[0] };
+    if (poIsObj(arg0)) {
+        params = JS_DupValue(ctx, arg0);
+    } else {
+        let pargs: [1]JSValue = [arg0];
+        params = unsafe { JS_Call(ctx, parse_fn, json_obj, 1, @ptrCast(&pargs[0])) };
+        if (jsIsException(params)) {
+            poClearExc(ctx);
+            return poMakeErrorJson(ctx, "bad nodeId");
+        }
     }
     defer JS_FreeValue(ctx, params);
 
     const p_inner = unsafe { JS_GetPropertyStr(ctx, params, "params") };
-    const inner = if (poIsObj(p_inner)) p_inner else JS_DupValue(ctx, params);
-    JS_FreeValue(ctx, p_inner);
+    let inner = jsUndefined();
+    if (poIsObj(p_inner)) {
+        inner = p_inner;
+    } else {
+        JS_FreeValue(ctx, p_inner);
+        inner = JS_DupValue(ctx, params);
+    }
     defer JS_FreeValue(ctx, inner);
 
     const nid_v = unsafe { JS_GetPropertyStr(ctx, inner, "nodeId") };
     let nid: i32 = 0;
-    const is_num = nid_v.tag == 0 && JS_ToInt32(ctx, &nid, nid_v) == 0 && nid > 0;
+    let is_num = false;
+    if (nid_v.tag == JS_TAG_INT || nid_v.tag == JS_TAG_FLOAT64) {
+        if (JS_ToInt32(ctx, &nid, nid_v) == 0 && nid > 0) {
+            is_num = true;
+        }
+    }
     JS_FreeValue(ctx, nid_v);
     if (!is_num) return poMakeErrorJson(ctx, "bad nodeId");
 

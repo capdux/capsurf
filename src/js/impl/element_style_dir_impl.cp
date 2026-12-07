@@ -809,13 +809,20 @@ fn appendCamelToKebab(buf: []u8, pos_in: usize, s: []const u8, strip_leading_das
             kbuf[j] = pfx[j];
         }
         klen = appendCamelToKebab(kbuf[0..], pfx.len, p[6..], true);
+    } else if (hasPrefixStr(p, "Moz")) {
+        const pfx = "-moz-";
+        let j: usize = 0;
+        while (j < pfx.len) : (j += 1) {
+            kbuf[j] = pfx[j];
+        }
+        klen = appendCamelToKebab(kbuf[0..], pfx.len, p[3..], true);
     } else {
         klen = appendCamelToKebab(kbuf[0..], 0, p, false);
     }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const sup_fn = JS_GetPropertyStr(ctx, global, "__isCssPropertySupported");
+    const sup_fn = JS_GetPropertyStr(ctx, global, "__capsurf_isCssPropertySupported");
     defer JS_FreeValue(ctx, sup_fn);
     if (!JS_IsFunction(ctx, sup_fn)) return jsBool(false);
     const kjs = jsNewString(ctx, kbuf[0..klen]);

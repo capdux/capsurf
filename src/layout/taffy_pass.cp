@@ -929,6 +929,12 @@ pub fn resolveDefinitePercentageBasis(
 /// - `min_content`: width of the longest unbreakable word/grapheme cluster
 ///   (unless `white-space: nowrap` or `pre`, in which case min_content == max_content).
 /// - `max_content`: width of the longest explicit line split on `\n`.
+fn tp_effectiveTabSize(style: *const ParleyTextStyle): f32 {
+    if (style.tab_size_is_length) return -style.tab_size;
+    if (style.tab_size > 0.0) return style.tab_size;
+    return 8.0;
+}
+
 fn tp_measureTextIntrinsicWidths(
     text: []const u8,
     parley_style: *const ParleyTextStyle,
@@ -951,7 +957,8 @@ fn tp_measureTextIntrinsicWidths(
         if (at_end || is_nl) {
             const line = text[line_start..i];
             if (line.len > 0) {
-                const lw = measureTextSliceWidth(line, parley_style, 0.0, 8.0, false);
+                const eff_tab = tp_effectiveTabSize(parley_style);
+                const lw = measureTextSliceWidth(line, parley_style, 0.0, eff_tab, false);
                 if (lw > max_line_w) {
                     max_line_w = lw;
                 }
@@ -967,7 +974,7 @@ fn tp_measureTextIntrinsicWidths(
                         const w_end: bool = j == line.len || tp_isAsciiSpace(line[j]);
                         if (w_end) {
                             if (j > w_start) {
-                                const word_w = measureTextSliceWidth(line[w_start..j], parley_style, 0.0, 8.0, false);
+                                const word_w = measureTextSliceWidth(line[w_start..j], parley_style, 0.0, eff_tab, false);
                                 if (word_w > max_word_w) {
                                     max_word_w = word_w;
                                 }
@@ -1004,7 +1011,7 @@ fn tp_measureReplacedIntrinsicWidths(
         base_h = 21.0;
     } else if (tp_eqlIgnoreCaseAscii(tag, "button")) {
         const text_w = if (node.text_slice.len > 0)
-            measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, 8.0, false)
+            measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, tp_effectiveTabSize(&node.style.parley_style), false)
         else
             0.0;
         base_w = tp_maxF32(text_w + 12.0, 24.0);
@@ -1136,13 +1143,13 @@ fn tp_computeBoxIntrinsicWidthsRec(
         const text_pair = tp_measureTextIntrinsicWidths(
             node.text_slice,
             &node.style.parley_style,
-            .Normal,
+            node.style.parley_style.white_space,
         );
         return tp_applyBoxSizingAndWidthClamps(text_pair, node, available_height);
     }
     if (node.kind == .ListMarker) {
         const marker_w = if (node.text_slice.len > 0)
-            measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, 8.0, false)
+            measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, tp_effectiveTabSize(&node.style.parley_style), false)
         else
             node.style.font_size * 0.6;
         return tp_applyBoxSizingAndWidthClamps(IntrinsicSizePair.fixed(marker_w), node, available_height);
@@ -1409,7 +1416,7 @@ pub fn computeBoxIntrinsicHeight(
         if (node.text_slice.len == 0) {
             return vert_bp;
         }
-        const single_w = measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, 8.0, false);
+        const single_w = measureTextSliceWidth(node.text_slice, &node.style.parley_style, 0.0, tp_effectiveTabSize(&node.style.parley_style), false);
         if (inner_w <= 0.0 || single_w <= inner_w) {
             return line_h + vert_bp;
         }

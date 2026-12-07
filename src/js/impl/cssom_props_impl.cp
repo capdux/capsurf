@@ -2653,6 +2653,7 @@ const CSS_UNIT_NAMES: [63][:0]const u8 = [
 pub fn registerCssomPropsHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     * = rt;
     defineMethod(ctx, global_obj, "__capsurf_isCssPropertySupported", qjs_isCssPropertySupported, 1);
+    defineMethod(ctx, global_obj, "__isCssPropertySupported", qjs_isCssPropertySupported, 1);
     defineMethod(ctx, global_obj, "__capsurf_isValidColor", qjs_isValidColor, 1);
     defineMethod(ctx, global_obj, "__capsurf_evalSupportsCondition", qjs_evalSupportsCondition, 1);
     defineMethod(ctx, global_obj, "__capsurf_splitCssDeclarations", qjs_splitCssDeclarations, 1);

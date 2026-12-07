@@ -20,9 +20,9 @@ pub struct StoredResponseBody {
 }
 
 const MAX_STORED_BODIES: usize = 256;
-let g_stored_bodies: [MAX_STORED_BODIES]StoredResponseBody = [StoredResponseBody{}; MAX_STORED_BODIES];
-let g_stored_body_cursor: usize = 0;
-let g_doc_req_seq: u64 = 0;
+@tls let g_stored_bodies: [MAX_STORED_BODIES]StoredResponseBody = [StoredResponseBody{}; MAX_STORED_BODIES];
+@tls let g_stored_body_cursor: usize = 0;
+@tls let g_doc_req_seq: u64 = 0;
 
 pub struct CachedDocEntry {
     used: bool = false,
@@ -37,8 +37,8 @@ pub struct CachedDocEntry {
 }
 
 const MAX_CACHED_DOCS: usize = 16;
-let g_cached_docs: [MAX_CACHED_DOCS]CachedDocEntry = [CachedDocEntry{}; MAX_CACHED_DOCS];
-let g_cached_doc_cursor: usize = 0;
+@tls let g_cached_docs: [MAX_CACHED_DOCS]CachedDocEntry = [CachedDocEntry{}; MAX_CACHED_DOCS];
+@tls let g_cached_doc_cursor: usize = 0;
 
 pub fn recordCachedDoc(
     url: []const u8,
@@ -320,8 +320,8 @@ pub struct PendingFetchBody {
 }
 
 const MAX_PENDING_FETCH_BODIES: usize = 32;
-let g_pending_fetch_bodies: [MAX_PENDING_FETCH_BODIES]PendingFetchBody = [PendingFetchBody{}; MAX_PENDING_FETCH_BODIES];
-let g_pending_fetch_cursor: usize = 0;
+@tls let g_pending_fetch_bodies: [MAX_PENDING_FETCH_BODIES]PendingFetchBody = [PendingFetchBody{}; MAX_PENDING_FETCH_BODIES];
+@tls let g_pending_fetch_cursor: usize = 0;
 
 fn dupePendingSlice(src: []const u8): []u8 {
     if (src.len == 0) return [];

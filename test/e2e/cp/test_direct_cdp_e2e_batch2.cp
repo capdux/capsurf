@@ -81,7 +81,7 @@ fn runOptionsCollectionInterface(client: *DirectCdpClient, res: *SuiteResult) {
     recordCase(res, "options-collection-interface", ok);
 }
 
-// 3. range-contextual-fragment: customElement & scripts
+// 3. range-contextual-fragment: full 1:1 port
 fn runRangeContextualFragment(client: *DirectCdpClient, res: *SuiteResult) {
     let ok = client.setContent(
         "<table><tbody id=tb></tbody></table><div id=d>text</div><template id=tpl></template><svg id=sv></svg>",
@@ -97,6 +97,10 @@ fn runRangeContextualFragment(client: *DirectCdpClient, res: *SuiteResult) {
             "function firstName(fragment) {" ++
             "  return fragment.firstChild ? fragment.firstChild.nodeName : null;" ++
             "}" ++
+            "var tpl = document.getElementById('tpl');" ++
+            "var tplFrag = fragmentAt(tpl, '<b>x</b>');" ++
+            "var tplOk = tplFrag.childNodes.length === 1 && firstName(tplFrag) === 'B' && " ++
+            "  firstName(fragmentAt(tpl, '<tr><td>x</td></tr>')) === 'TR';" ++
             "var constructed = 0;" ++
             "customElements.define('x-probe', class extends HTMLElement {" ++
             "  constructor() { super(); constructed++; }" ++
@@ -105,13 +109,89 @@ fn runRangeContextualFragment(client: *DirectCdpClient, res: *SuiteResult) {
             "var created = constructed;" ++
             "var ceFrag = fragmentAt(probe, '<i>c</i>');" ++
             "var ceOk = created === 1 && constructed === 1 && firstName(ceFrag) === 'I';" ++
+            "var tb = document.getElementById('tb');" ++
+            "var hooked = [];" ++
+            "function hookMethod(obj, name) {" ++
+            "  var owner = obj;" ++
+            "  while (owner && !Object.prototype.hasOwnProperty.call(owner, name)) {" ++
+            "    owner = Object.getPrototypeOf(owner);" ++
+            "  }" ++
+            "  var orig = owner[name];" ++
+            "  owner[name] = function () {" ++
+            "    hooked.push(name);" ++
+            "    return orig.apply(this, arguments);" ++
+            "  };" ++
+            "  return function () { owner[name] = orig; };" ++
+            "}" ++
+            "var unhooks = [" ++
+            "  hookMethod(document.createDocumentFragment(), 'querySelectorAll')," ++
+            "  hookMethod(document.body, 'getAttribute')," ++
+            "  hookMethod(document, 'getElementById')" ++
+            "];" ++
+            "var origCreateElementNS = document.createElementNS;" ++
+            "var origCreateFragment = document.createDocumentFragment;" ++
+            "var innerHTMLDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');" ++
+            "document.createElementNS = function () {" ++
+            "  hooked.push('createElementNS');" ++
+            "  return origCreateElementNS.apply(this, arguments);" ++
+            "};" ++
+            "document.createDocumentFragment = function () {" ++
+            "  hooked.push('createDocumentFragment');" ++
+            "  return origCreateFragment.apply(this, arguments);" ++
+            "};" ++
+            "Object.defineProperty(Element.prototype, 'innerHTML', {" ++
+            "  configurable: true," ++
+            "  get: innerHTMLDesc.get," ++
+            "  set: function (v) { hooked.push('innerHTML'); innerHTMLDesc.set.call(this, v); }" ++
+            "});" ++
+            "var hookFirst = null;" ++
+            "try {" ++
+            "  hookFirst = firstName(fragmentAt(tb, '<tr id=hk><td>h</td></tr>'));" ++
+            "} finally {" ++
+            "  unhooks.forEach(function (unhook) { unhook(); });" ++
+            "  document.createElementNS = origCreateElementNS;" ++
+            "  document.createDocumentFragment = origCreateFragment;" ++
+            "  Object.defineProperty(Element.prototype, 'innerHTML', innerHTMLDesc);" ++
+            "}" ++
+            "var hooksOk = hooked.length === 0 && hookFirst === 'TR';" ++
+            "var idFrag = fragmentAt(document.body, '<p id=cfp>x</p>');" ++
+            "var idTarget = idFrag.firstChild;" ++
+            "document.body.appendChild(idFrag);" ++
+            "var namedGlobalOk = window.cfp === idTarget;" ++
+            "var demands = 0;" ++
+            "var ksInternals = globalThis[Symbol.for('kitesurf.internals')];" ++
+            "var origDemand = ksInternals ? ksInternals.demandFontOutlines : undefined;" ++
+            "if (ksInternals) {" ++
+            "  ksInternals.demandFontOutlines = function () {" ++
+            "    demands++;" ++
+            "    return origDemand ? origDemand.apply(this, arguments) : undefined;" ++
+            "  };" ++
+            "}" ++
+            "try {" ++
+            "  fragmentAt(document.body, '<svg><text x=0 y=10>Hi</text></svg>');" ++
+            "  fragmentAt(document.getElementById('sv'), '<text x=0 y=10>Hi</text>');" ++
+            "  fragmentAt(document.body, '<p>no svg text</p>');" ++
+            "} finally {" ++
+            "  if (ksInternals) ksInternals.demandFontOutlines = origDemand;" ++
+            "}" ++
+            "var fontDemandOk = !ksInternals || demands === 2;" ++
+            "var tbodyOk = fragmentAt(document.getElementById('tb'), '<tr><td>x</td></tr>').firstChild.nodeName === 'TR';" ++
+            "var divOk = fragmentAt(document.getElementById('d'), '<tr><td>x</td></tr>').firstChild.nodeName === '#text';" ++
+            "var textOk = fragmentAt(document.getElementById('d').firstChild, '<b>t</b>').firstChild.nodeName === 'B';" ++
+            "var docStartOk = fragmentAt(document, '<p>a</p>').firstChild.nodeName === 'P';" ++
+            "var htmlStartOk = fragmentAt(document.documentElement, '<p>a</p>').firstChild.nodeName === 'P';" ++
+            "var frag = fragmentAt(document.body, '<i>1</i>2');" ++
+            "var shapeOk = (frag instanceof DocumentFragment) && frag.ownerDocument === document && " ++
+            "  frag.childNodes.length === 2 && Range.prototype.createContextualFragment.length === 1;" ++
+            "var nullOk = fragmentAt(document.body, null).textContent === 'null';" ++
             "document.body.appendChild(fragmentAt(document.body, '<script>window.__fragRan = 1</' + 'script>'));" ++
             "var div = document.createElement('div');" ++
             "div.innerHTML = '<script>window.__innerRan = 1</' + 'script>';" ++
             "document.body.appendChild(div);" ++
             "await new Promise(function(r){ setTimeout(r, 50); });" ++
             "var scriptsOk = window.__fragRan === 1 && window.__innerRan === undefined;" ++
-            "return ceOk && scriptsOk;" ++
+            "return tplOk && ceOk && hooksOk && namedGlobalOk && fontDemandOk && " ++
+            "  tbodyOk && divOk && textOk && docStartOk && htmlStartOk && shapeOk && nullOk && scriptsOk;" ++
             "})()",
         );
     }
@@ -178,7 +258,39 @@ fn runInlineBoxBaselineShift(client: *DirectCdpClient, res: *SuiteResult) {
         );
     }
 
-    recordCase(res, "inline-box-baseline-shift", ok1 && ok2 && ok3);
+    let ok4 = client.setContent(
+        "<body style=\"margin:0;font:16px/20px sans-serif\"><div id=\"d\">x<span id=\"b\" style=\"display:inline-block;width:10px;height:40px;vertical-align:-10px\"></span></div>",
+    );
+    if (ok4) {
+        ok4 = client.evalTrue(
+            "(function(){" ++
+            "const d = document.getElementById('d').getBoundingClientRect();" ++
+            "const b = document.getElementById('b').getBoundingClientRect();" ++
+            "return d.height === 40 && (b.top - d.top) === 0;" ++
+            "})()",
+        );
+    }
+
+    let ok5 = client.setContent(
+        "<body style=\"margin:0;font:20px/30px sans-serif\"><div>" ++
+        "<span id=\"ref\" style=\"display:inline-block;width:10px;height:10px\"></span>" ++
+        "<span id=\"b\" style=\"display:inline-block;width:10px;height:10px\"></span>" ++
+        "</div>",
+    );
+    if (ok5) {
+        ok5 = client.evalTrue(
+            "(function(){" ++
+            "const top = (id) => document.getElementById(id).getBoundingClientRect().top;" ++
+            "const before = top('ref') - top('b');" ++
+            "const b = document.getElementById('b');" ++
+            "b.style.verticalAlign = '6px';" ++
+            "const after = top('ref') - top('b');" ++
+            "return before === 0 && after === 6;" ++
+            "})()",
+        );
+    }
+
+    recordCase(res, "inline-box-baseline-shift", ok1 && ok2 && ok3 && ok4 && ok5);
 }
 
 // 5. inline-svg-vertical-align (lines 1-50)

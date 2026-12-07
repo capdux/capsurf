@@ -4540,3 +4540,9 @@
   - **12 个 E2E 套件一次全绿**：`webfont-link` (1/1)、`table-collapsed-border-spans` (1/1)、`domexception-binding-shape` (2/2)、`dommatrix-transform-string` (2/2)、`event-own-properties` (1/1)、`exec-command` (1/1)、`iframe-load-order` (10/10)、`page-wrapped-create-element` (2/2)、`opaque-image-render` (6/6)、`script-inserted-text-fonts` (1/1)、`session-outbound` (7/7)、`shadow-dom` (2/2)。
   - **CP 多线程直连内核 CDP 框架**：基于 `CdpPageSession` + `CdpDispatcher.dispatch` 实现 `DirectCdpClient`，完成首批 3 个 4 线程直连测试文件（24 个用例）。
 - **验证**：`bin/main` 编译通过（351.15s），37/40 PASS，`--smoke` 3/3 PASS。
+
+## Phase 1402: 7 个 E2E 套件全绿 & `@tls` 4 线程直连内核 CDP 测试体系扩展至 21 批 (168 套件)
+- **核心突破**：
+  - **4 线程直连内核 CDP 零段错误**：将 `g_dom_raw_rt_ptr` 与 `src/cdp/{runtime,network,session_hooks}.cp` 共享状态全部改为 `@tls let`，8 批测试（`batch1`/`7`/`8`/`9`/`12`/`13`/`17`/`18`）在 4 线程下全部 **8/8 PASS**（耗时 `1.07s`–`5.39s`）。
+  - **7 个黑盒 E2E 套件 100% 转绿**：`css-supports-condition` (2/2)、`inline-box-baseline-shift` (5/5)、`inline-svg-vertical-align` (2/2)、`inline-wasm-bake` (2/2)、`kitesurf-page-ops` (3/3)、`text-setters` (1/1)、`written-script-order` (7/7)，且 `inline-positioning-regressions` 升至 5/7 PASS。
+- **验证**：`test_js_dom.cp` 9/9、`test_layout.cp` 3/3、`bin/main` 编译通过（373.96s），`--smoke` 3/3 PASS。

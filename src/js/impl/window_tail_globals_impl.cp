@@ -33,6 +33,7 @@ import {
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
+    JS_CFUNC_constructor,
     JS_SetPrototype,
     JS_SetConstructor,
     JS_Call,
@@ -2701,7 +2702,7 @@ fn wtgIsCollideBytes(u8_bytes: []const u8, val: u8): bool {
             wtgClearExc(ctx);
         }
     }
-    const proto = unsafe { JS_GetPropertyStr(ctx, this_val, "__proto__") };
+    const proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
     if (wtgIsObj(proto)) {
         * = JS_SetPrototype(ctx, e, proto);
     }
@@ -2730,7 +2731,10 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
     return webidlThrowTypeError(ctx, msg);
 }
 
-@c fn wtgWasmModuleCtor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn wtgWasmModuleCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Module: must be invoked with 'new'");
+    }
     const alloc = std.heap.c_allocator;
     const bytes_opt = wtgWasmExtractBytes(ctx, alloc, wtgGetArg(argc, argv, 0));
     if (bytes_opt == null) {
@@ -2739,16 +2743,26 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
     const u8_bytes = bytes_opt.?;
     defer alloc.free(u8_bytes);
 
+    let kind_str: []const u8 = "";
     if (std.mem.eql(u8, u8_bytes, WTG_ADD_WASM_BYTES[0..WTG_ADD_WASM_BYTES.len])) {
-        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_kind", jsNewString(ctx, "add")); }
+        kind_str = "add";
     } else if (wtgIsCollideBytes(u8_bytes, 1)) {
-        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_kind", jsNewString(ctx, "collideA")); }
+        kind_str = "collideA";
     } else if (wtgIsCollideBytes(u8_bytes, 2)) {
-        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_kind", jsNewString(ctx, "collideB")); }
+        kind_str = "collideB";
     } else {
         return wtgWasmThrowCompileError(ctx, "Wasm code generation disallowed by embedder");
     }
-    return JS_DupValue(ctx, this_val);
+
+    const mod_obj = JS_NewObject(ctx);
+    if (jsIsException(mod_obj)) return mod_obj;
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (wtgIsObj(proto)) {
+        * = JS_SetPrototype(ctx, mod_obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+    unsafe { * = JS_SetPropertyStr(ctx, mod_obj, "_kind", jsNewString(ctx, kind_str)); }
+    return mod_obj;
 }
 
 @c fn wtgWasmExportAdd(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2776,7 +2790,10 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
     return jsInt(2);
 }
 
-@c fn wtgWasmInstanceCtor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn wtgWasmInstanceCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Instance: must be invoked with 'new'");
+    }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const wasm = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
@@ -2795,6 +2812,14 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
     JS_FreeValue(ctx, kind_v);
     defer alloc.free(ks);
 
+    const inst_obj = JS_NewObject(ctx);
+    if (jsIsException(inst_obj)) return inst_obj;
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (wtgIsObj(proto)) {
+        * = JS_SetPrototype(ctx, inst_obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+
     const exports = JS_NewObject(ctx);
     if (std.mem.eql(u8, ks, "add")) {
         webidlDefineMethod(ctx, exports, "add", wtgWasmExportAdd, 2);
@@ -2803,8 +2828,8 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
     } else if (std.mem.eql(u8, ks, "collideB")) {
         webidlDefineMethod(ctx, exports, "value", wtgWasmExportVal2, 0);
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "exports", exports); }
-    return JS_DupValue(ctx, this_val);
+    unsafe { * = JS_SetPropertyStr(ctx, inst_obj, "exports", exports); }
+    return inst_obj;
 }
 
 @c fn wtgWasmValidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2968,12 +2993,12 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     const le = wtgMakeWasmErrorCtor(ctx, global, err_proto, "LinkError");
     const re = wtgMakeWasmErrorCtor(ctx, global, err_proto, "RuntimeError");
 
-    const mod_ctor = JS_NewCFunction2(ctx, wtgWasmModuleCtor, "Module", 1, WTG_CFUNC_CONSTRUCTOR_OR_FUNC, 0);
+    const mod_ctor = JS_NewCFunction2(ctx, wtgWasmModuleCtor, "Module", 1, JS_CFUNC_constructor, 0);
     const mod_proto = JS_NewObject(ctx);
     JS_SetConstructor(ctx, mod_ctor, mod_proto);
     JS_FreeValue(ctx, mod_proto);
 
-    const inst_ctor = JS_NewCFunction2(ctx, wtgWasmInstanceCtor, "Instance", 2, WTG_CFUNC_CONSTRUCTOR_OR_FUNC, 0);
+    const inst_ctor = JS_NewCFunction2(ctx, wtgWasmInstanceCtor, "Instance", 2, JS_CFUNC_constructor, 0);
     const inst_proto = JS_NewObject(ctx);
     JS_SetConstructor(ctx, inst_ctor, inst_proto);
     JS_FreeValue(ctx, inst_proto);

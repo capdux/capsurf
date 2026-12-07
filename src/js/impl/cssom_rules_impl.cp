@@ -120,6 +120,9 @@ pub let g_css_namespace_rule_class_id: u32 = 0;
 pub let g_css_property_rule_class_id: u32 = 0;
 pub let g_css_layer_block_rule_class_id: u32 = 0;
 pub let g_css_layer_statement_rule_class_id: u32 = 0;
+pub let g_css_page_rule_class_id: u32 = 0;
+pub let g_css_margin_rule_class_id: u32 = 0;
+pub let g_css_counter_style_rule_class_id: u32 = 0;
 pub let g_style_sheet_class_id: u32 = 0;
 pub let g_css_style_sheet_class_id: u32 = 0;
 pub let g_style_sheet_list_class_id: u32 = 0;
@@ -698,6 +701,16 @@ struct CSSRuleData {
     syntax: ([]u8)?;
     initial_value: ([]u8)?;
     inherits: bool;
+    cs_system: ([]u8)?;
+    cs_symbols: ([]u8)?;
+    cs_additive_symbols: ([]u8)?;
+    cs_negative: ([]u8)?;
+    cs_prefix: ([]u8)?;
+    cs_suffix: ([]u8)?;
+    cs_range: ([]u8)?;
+    cs_pad: ([]u8)?;
+    cs_speak_as: ([]u8)?;
+    cs_fallback: ([]u8)?;
 }
 
 fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
@@ -725,6 +738,16 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.prefix);
         freeOptSliceAlloc(data.syntax);
         freeOptSliceAlloc(data.initial_value);
+        freeOptSliceAlloc(data.cs_system);
+        freeOptSliceAlloc(data.cs_symbols);
+        freeOptSliceAlloc(data.cs_additive_symbols);
+        freeOptSliceAlloc(data.cs_negative);
+        freeOptSliceAlloc(data.cs_prefix);
+        freeOptSliceAlloc(data.cs_suffix);
+        freeOptSliceAlloc(data.cs_range);
+        freeOptSliceAlloc(data.cs_pad);
+        freeOptSliceAlloc(data.cs_speak_as);
+        freeOptSliceAlloc(data.cs_fallback);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -746,7 +769,7 @@ fn markCSSRuleData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(*JSRuntime, *JSGC
 }
 
 fn getCSSRuleOpaque(val: JSValue): *!? {
-    const cids: [14]u32 = [
+    const cids: [17]u32 = [
         g_css_rule_class_id,
         g_css_grouping_rule_class_id,
         g_css_condition_rule_class_id,
@@ -761,6 +784,9 @@ fn getCSSRuleOpaque(val: JSValue): *!? {
         g_css_property_rule_class_id,
         g_css_layer_block_rule_class_id,
         g_css_layer_statement_rule_class_id,
+        g_css_page_rule_class_id,
+        g_css_margin_rule_class_id,
+        g_css_counter_style_rule_class_id,
     ];
     for (cid of cids) {
         if (cid != 0) {
@@ -810,6 +836,16 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         syntax: null,
         initial_value: null,
         inherits: false,
+        cs_system: null,
+        cs_symbols: null,
+        cs_additive_symbols: null,
+        cs_negative: null,
+        cs_prefix: null,
+        cs_suffix: null,
+        cs_range: null,
+        cs_pad: null,
+        cs_speak_as: null,
+        cs_fallback: null,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
@@ -820,6 +856,12 @@ fn ruleNotifyMutate(ctx: *JSContext, data: *const CSSRuleData) {
     if (JS_IsFunction(ctx, data.on_mutate)) {
         const res = callZeroArgFn(ctx, data.on_mutate, jsUndefined());
         JS_FreeValue(ctx, res);
+    }
+    if (data.parent_style_sheet.tag == JS_TAG_OBJECT && !jsIsNull(data.parent_style_sheet)) {
+        if (sp := JS_GetOpaque(data.parent_style_sheet, g_css_style_sheet_class_id)) {
+            let sdata = unsafe { @as(*CSSStyleSheetData, @ptrCast(sp)) };
+            sheetNotifyRemirror(ctx, data.parent_style_sheet, sdata);
+        }
     }
 }
 
@@ -968,6 +1010,81 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         buf.appendSlice(alloc, "url(\"") catch {};
         buf.appendSlice(alloc, getOptSliceOrEmpty(data.namespace_uri)) catch {};
         buf.appendSlice(alloc, "\");") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_PAGE_RULE) {
+        buf.appendSlice(alloc, "@page") catch {};
+        const sel = getOptSliceOrEmpty(data.selector_text);
+        if (sel.len > 0) {
+            buf.appendSlice(alloc, " ") catch {};
+            buf.appendSlice(alloc, sel) catch {};
+        }
+        buf.appendSlice(alloc, " {") catch {};
+        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer decl_buf.deinit(alloc);
+        serializeStyleDeclToBuf(ctx, data.style, &decl_buf);
+        const decl_trimmed = trimAscii(decl_buf.items);
+        let rules_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer rules_buf.deinit(alloc);
+        serializeCssRuleListToBuf(ctx, data.css_rules, &rules_buf);
+        const rules_trimmed = trimAscii(rules_buf.items);
+        if (decl_trimmed.len > 0) {
+            buf.appendSlice(alloc, " ") catch {};
+            buf.appendSlice(alloc, decl_trimmed) catch {};
+        }
+        if (rules_trimmed.len > 0) {
+            buf.appendSlice(alloc, " ") catch {};
+            buf.appendSlice(alloc, rules_trimmed) catch {};
+        }
+        buf.appendSlice(alloc, " }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_MARGIN_RULE) {
+        buf.appendSlice(alloc, "@") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(alloc, " {") catch {};
+        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer decl_buf.deinit(alloc);
+        serializeStyleDeclToBuf(ctx, data.style, &decl_buf);
+        const decl_trimmed = trimAscii(decl_buf.items);
+        if (decl_trimmed.len > 0) {
+            buf.appendSlice(alloc, " ") catch {};
+            buf.appendSlice(alloc, decl_trimmed) catch {};
+        }
+        buf.appendSlice(alloc, " }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_COUNTER_STYLE_RULE) {
+        buf.appendSlice(alloc, "@counter-style ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(alloc, " {") catch {};
+        let has_any = false;
+        const ks: [10][]const u8 = [
+            "system", "symbols", "additive-symbols", "negative", "prefix",
+            "suffix", "range", "pad", "speak-as", "fallback",
+        ];
+        const vs: [10]([]u8)? = [
+            data.cs_system, data.cs_symbols, data.cs_additive_symbols, data.cs_negative, data.cs_prefix,
+            data.cs_suffix, data.cs_range, data.cs_pad, data.cs_speak_as, data.cs_fallback,
+        ];
+        let pi: usize = 0;
+        while (pi < 10) : (pi += 1) {
+            if (val := vs[pi]) {
+                if (val.len > 0) {
+                    buf.appendSlice(alloc, " ") catch {};
+                    buf.appendSlice(alloc, ks[pi]) catch {};
+                    buf.appendSlice(alloc, ": ") catch {};
+                    buf.appendSlice(alloc, val) catch {};
+                    buf.appendSlice(alloc, ";") catch {};
+                    has_any = true;
+                }
+            }
+        }
+        if (has_any) {
+            buf.appendSlice(alloc, " }") catch {};
+        } else {
+            buf.appendSlice(alloc, " }") catch {};
+        }
         return jsNewString(ctx, buf.items);
     }
     return jsNewString(ctx, "");
@@ -1126,6 +1243,27 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             rdata.on_mutate = JS_DupValue(ctx, on_mutate);
         }
         return rule;
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@counter-style")) {
+        return crParseCounterStyleRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@page")) {
+        return crParsePageRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (trimmed.len > 1 && trimmed[0] == '@') {
+        const open_b = std.mem.indexOfScalar(u8, trimmed, '{');
+        const semi_b = std.mem.indexOfScalar(u8, trimmed, ';');
+        const hdr_end = if (open_b != null && (semi_b == null || open_b.? < semi_b.?)) open_b.? else if (semi_b != null) semi_b.? else trimmed.len;
+        const at_name_raw = trimAscii(trimmed[1..hdr_end]);
+        const at_name = crUnescapeIdentAlloc(std.heap.c_allocator, at_name_raw);
+        defer freeSliceAlloc(at_name);
+        if (crIsValidMarginRuleName(at_name)) {
+            return webidlThrowDOMException(ctx, "Margin rule only allowed inside @page.", "SyntaxError");
+        }
+        return webidlThrowDOMException(ctx, "Unsupported @-rule.", "SyntaxError");
     }
 
     const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
@@ -1855,6 +1993,896 @@ fn normalizeKeyframeKey(s: []const u8): ([]u8)? {
 }
 
 // ============================================================================
+// 3.14 CSSPageRule, CSSMarginRule, CSSCounterStyleRule Helpers & Methods
+// ============================================================================
+
+fn crIsHexDigit(c: u8): bool {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+fn crHexVal(c: u8): u32 {
+    if (c >= '0' && c <= '9') return @as(u32, c - '0');
+    if (c >= 'a' && c <= 'f') return @as(u32, c - 'a' + 10);
+    return @as(u32, c - 'A' + 10);
+}
+
+fn crAppendUtf8(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), cp_in: u32) {
+    let cp = cp_in;
+    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        cp = 0xFFFD;
+    }
+    let tmp: [4]u8 = [0; 4];
+    const n = std.unicode.utf8Encode(@as(u21, @intCast(cp)), &tmp) catch 0;
+    if (n > 0) {
+        buf.appendSlice(alloc, tmp[0..n]) catch {};
+    }
+}
+
+fn crUnescapeIdentAlloc(alloc: std.mem.Allocator, raw: []const u8): []u8 {
+    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '\\') {
+            i += 1;
+            if (i >= raw.len) {
+                crAppendUtf8(alloc, &buf, 0xFFFD);
+                break;
+            }
+            if (crIsHexDigit(raw[i])) {
+                let cp: u32 = 0;
+                let digits: usize = 0;
+                while (i < raw.len && digits < 6 && crIsHexDigit(raw[i])) : (digits += 1) {
+                    cp = cp * 16 + crHexVal(raw[i]);
+                    i += 1;
+                }
+                if (i < raw.len && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) {
+                    i += 1;
+                }
+                crAppendUtf8(alloc, &buf, cp);
+            } else {
+                buf.append(alloc, raw[i]) catch {};
+                i += 1;
+            }
+        } else {
+            buf.append(alloc, raw[i]) catch {};
+            i += 1;
+        }
+    }
+    return buf.toOwnedSlice(alloc) catch {
+        return alloc.alloc(u8, 0) catch unreachable;
+    };
+}
+
+fn crStartsWithAtKeyword(s: []const u8, kw: []const u8): bool {
+    if (s.len < kw.len) return false;
+    if (!std.ascii.startsWithIgnoreCase(s, kw)) return false;
+    if (s.len == kw.len) return true;
+    const next = s[kw.len];
+    return next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '{' || next == ':';
+}
+
+fn crFindMatchingBrace(s: []const u8, open_pos: usize): (usize)? {
+    let i = open_pos;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < s.len) {
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '{') {
+            depth += 1;
+        } else if (ch == '}') {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
+}
+
+fn crIsValidMarginRuleName(name: []const u8): bool {
+    const names: [16][]const u8 = [
+        "top-left-corner", "top-left", "top-center", "top-right", "top-right-corner",
+        "bottom-left-corner", "bottom-left", "bottom-center", "bottom-right", "bottom-right-corner",
+        "left-top", "left-middle", "left-bottom",
+        "right-top", "right-middle", "right-bottom",
+    ];
+    for (n of names) {
+        if (std.ascii.eqlIgnoreCase(name, n)) return true;
+    }
+    return false;
+}
+
+fn crIsValidPagePseudo(pseudo: []const u8): ([]const u8)? {
+    if (std.ascii.eqlIgnoreCase(pseudo, "left")) return "left";
+    if (std.ascii.eqlIgnoreCase(pseudo, "right")) return "right";
+    if (std.ascii.eqlIgnoreCase(pseudo, "first")) return "first";
+    if (std.ascii.eqlIgnoreCase(pseudo, "blank")) return "blank";
+    return null;
+}
+
+fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const trimmed = trimAscii(raw);
+    if (trimmed.len == 0) {
+        return dupSliceAlloc("");
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+
+    let i: usize = 0;
+    let comp_start: usize = 0;
+    let comp_count: usize = 0;
+    while (i <= trimmed.len) : (i += 1) {
+        const at_end = (i == trimmed.len);
+        if (!at_end && trimmed[i] == '\\' && i + 1 < trimmed.len) {
+            i += 1;
+            continue;
+        }
+        if (at_end || trimmed[i] == ',') {
+            const comp = trimAscii(trimmed[comp_start..i]);
+            if (comp.len == 0) {
+                out.deinit(alloc);
+                return null;
+            }
+            // Validate single <page-selector>: optional <ident-token> followed by zero or more :pseudo
+            let p: usize = 0;
+            // Check no internal unescaped whitespace
+            while (p < comp.len) : (p += 1) {
+                if (comp[p] == '\\' && p + 1 < comp.len) {
+                    p += 1;
+                    continue;
+                }
+                if (comp[p] == ' ' || comp[p] == '\t' || comp[p] == '\n' || comp[p] == '\r') {
+                    out.deinit(alloc);
+                    return null;
+                }
+            }
+            // Split into name part (before first ':') and pseudo parts
+            let first_colon: usize = comp.len;
+            p = 0;
+            while (p < comp.len) : (p += 1) {
+                if (comp[p] == '\\' && p + 1 < comp.len) {
+                    p += 1;
+                    continue;
+                }
+                if (comp[p] == ':') {
+                    first_colon = p;
+                    break;
+                }
+            }
+            const name_part = comp[0..first_colon];
+            if (name_part.len > 0) {
+                if (name_part.len >= 2 && name_part[0] == '-' && name_part[1] == '-') {
+                    out.deinit(alloc);
+                    return null;
+                }
+            }
+            if (comp_count > 0) out.appendSlice(alloc, ", ") catch {};
+            if (name_part.len > 0) {
+                out.appendSlice(alloc, name_part) catch {};
+            }
+            let cur = first_colon;
+            while (cur < comp.len) {
+                if (comp[cur] != ':') {
+                    out.deinit(alloc);
+                    return null;
+                }
+                cur += 1;
+                const pstart = cur;
+                while (cur < comp.len && comp[cur] != ':') : (cur += 1) {}
+                const pseudo_raw = comp[pstart..cur];
+                const canon_pseudo = crIsValidPagePseudo(pseudo_raw) orelse {
+                    out.deinit(alloc);
+                    return null;
+                };
+                out.append(alloc, ':') catch {};
+                out.appendSlice(alloc, canon_pseudo) catch {};
+            }
+            comp_count += 1;
+            comp_start = i + 1;
+        }
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
+fn crMakeMarginRule(
+    ctx: *JSContext,
+    margin_name_lower: []const u8,
+    decl_text: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+): JSValue {
+    const rule = createCSSRuleInstance(ctx, g_css_margin_rule_class_id, CSS_MARGIN_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_margin_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        setOptSlice(&rdata.name, margin_name_lower);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+
+        const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
+        if (!jsIsUndefined(make_decl)) {
+            defer JS_FreeValue(ctx, make_decl);
+            let args: [4]JSValue = [
+                jsNewString(ctx, decl_text),
+                jsNewString(ctx, "margin"),
+                jsNull(),
+                on_mutate,
+            ];
+            rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        } else {
+            const obj = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, decl_text));
+            rdata.style = obj;
+        }
+    }
+    return rule;
+}
+
+fn crParseMarginRuleFromText(
+    ctx: *JSContext,
+    raw: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+): (JSValue)? {
+    const trimmed = trimAscii(raw);
+    if (trimmed.len < 3 || trimmed[0] != '@') return null;
+    const open_b = std.mem.indexOfScalar(u8, trimmed, '{') orelse return null;
+    const close_b = crFindMatchingBrace(trimmed, open_b) orelse return null;
+    if (trimAscii(trimmed[(close_b + 1)..]).len != 0) return null;
+    const hdr_raw = trimAscii(trimmed[1..open_b]);
+    const hdr_unesc = crUnescapeIdentAlloc(std.heap.c_allocator, hdr_raw);
+    defer freeSliceAlloc(hdr_unesc);
+    if (!crIsValidMarginRuleName(hdr_unesc)) return null;
+    let lower = std.heap.c_allocator.alloc(u8, hdr_unesc.len) catch return null;
+    defer std.heap.c_allocator.free(lower);
+    let idx: usize = 0;
+    while (idx < hdr_unesc.len) : (idx += 1) lower[idx] = std.ascii.toLower(hdr_unesc[idx]);
+    const body = trimAscii(trimmed[(open_b + 1)..close_b]);
+    return crMakeMarginRule(ctx, lower, body, parent_sheet, parent_rule, on_mutate);
+}
+
+fn crParsePageRule(
+    ctx: *JSContext,
+    trimmed: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+): JSValue {
+    const alloc = std.heap.c_allocator;
+    const open_b = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @page rule.", "SyntaxError");
+    };
+    // Find unescaped '{'
+    let actual_open: usize = 5;
+    let found_open = false;
+    while (actual_open < trimmed.len) : (actual_open += 1) {
+        if (trimmed[actual_open] == '\\' && actual_open + 1 < trimmed.len) {
+            actual_open += 1;
+            continue;
+        }
+        if (trimmed[actual_open] == '{') {
+            found_open = true;
+            break;
+        }
+    }
+    if (!found_open) {
+        return webidlThrowDOMException(ctx, "Invalid @page rule.", "SyntaxError");
+    }
+    * = open_b;
+    const close_b = crFindMatchingBrace(trimmed, actual_open) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @page rule.", "SyntaxError");
+    };
+    if (trimAscii(trimmed[(close_b + 1)..]).len != 0) {
+        return webidlThrowDOMException(ctx, "Invalid @page rule.", "SyntaxError");
+    }
+
+    const sel_raw = trimAscii(trimmed[5..actual_open]);
+    const sel_canon = crCanonicalizePageSelectorListAlloc(alloc, sel_raw) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @page selector.", "SyntaxError");
+    };
+    defer alloc.free(sel_canon);
+
+    const rule = createCSSRuleInstance(ctx, g_css_page_rule_class_id, CSS_PAGE_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_page_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.css_rules = createCSSRuleListInstance(ctx);
+        setOptSlice(&rdata.selector_text, sel_canon);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+
+        const body = trimmed[(actual_open + 1)..close_b];
+        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer decl_buf.deinit(alloc);
+
+        // Walk body: separate declarations from nested @-rules
+        let pos: usize = 0;
+        let stmt_start: usize = 0;
+        let quote: u8 = 0;
+        while (pos < body.len) : (pos += 1) {
+            const ch = body[pos];
+            if (quote != 0) {
+                if (ch == '\\' && pos + 1 < body.len) {
+                    pos += 1;
+                    continue;
+                }
+                if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '\\' && pos + 1 < body.len) {
+                pos += 1;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                quote = ch;
+            } else if (ch == ';') {
+                const seg = trimAscii(body[stmt_start..pos]);
+                if (seg.len > 0 && seg[0] != '@') {
+                    decl_buf.appendSlice(alloc, seg) catch {};
+                    decl_buf.appendSlice(alloc, "; ") catch {};
+                }
+                stmt_start = pos + 1;
+            } else if (ch == '{') {
+                const end_b = crFindMatchingBrace(body, pos) orelse body.len - 1;
+                const seg = trimAscii(body[stmt_start..(end_b + 1)]);
+                if (seg.len > 0 && seg[0] == '@') {
+                    if (mrule := crParseMarginRuleFromText(ctx, seg, parent_sheet, rule, on_mutate)) {
+                        if (!jsIsException(mrule)) {
+                            ruleListAppendRule(ctx, rdata.css_rules, mrule);
+                        }
+                        JS_FreeValue(ctx, mrule);
+                    }
+                }
+                pos = end_b;
+                stmt_start = end_b + 1;
+            }
+        }
+        const tail = trimAscii(body[stmt_start..]);
+        if (tail.len > 0 && tail[0] != '@') {
+            decl_buf.appendSlice(alloc, tail) catch {};
+        }
+
+        const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
+        if (!jsIsUndefined(make_decl)) {
+            defer JS_FreeValue(ctx, make_decl);
+            let args: [4]JSValue = [
+                jsNewString(ctx, decl_buf.items),
+                jsNewString(ctx, "page"),
+                jsNull(),
+                on_mutate,
+            ];
+            rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        } else {
+            const obj = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, decl_buf.items));
+            rdata.style = obj;
+        }
+    }
+    return rule;
+}
+
+fn crIsReservedCounterName(name: []const u8): bool {
+    const reserved: [7][]const u8 = [ "none", "initial", "inherit", "unset", "revert", "revert-layer", "default" ];
+    for (r of reserved) {
+        if (std.ascii.eqlIgnoreCase(name, r)) return true;
+    }
+    return false;
+}
+
+fn crParseCounterStyleNameAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+    let i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        if (t[i] == '\\' && i + 1 < t.len) {
+            i += 1;
+            continue;
+        }
+        if (t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r' ||
+            t[i] == '{' || t[i] == '}' || t[i] == ';' || t[i] == ':' || t[i] == ',' ||
+            t[i] == '"' || t[i] == '\'') {
+            return null;
+        }
+    }
+    const unesc = crUnescapeIdentAlloc(alloc, t);
+    if (unesc.len == 0 || crIsReservedCounterName(unesc)) {
+        alloc.free(unesc);
+        return null;
+    }
+    return unesc;
+}
+
+fn crCounterSystemFamily(val: []const u8): i32 {
+    const t = trimAscii(val);
+    if (t.len == 0) return 0;
+    if (std.ascii.eqlIgnoreCase(t, "cyclic")) return 1;
+    if (std.ascii.eqlIgnoreCase(t, "numeric")) return 2;
+    if (std.ascii.eqlIgnoreCase(t, "alphabetic")) return 3;
+    if (std.ascii.eqlIgnoreCase(t, "symbolic")) return 4;
+    if (std.ascii.eqlIgnoreCase(t, "additive")) return 5;
+    if (std.ascii.eqlIgnoreCase(t, "fixed")) return 6;
+    if (std.ascii.startsWithIgnoreCase(t, "fixed")) {
+        const rest = trimAscii(t[5..]);
+        if (rest.len > 0) {
+            * = std.fmt.parseInt(i32, rest, 10) catch return 0;
+            return 6;
+        }
+    }
+    if (std.ascii.startsWithIgnoreCase(t, "extends")) {
+        const rest = trimAscii(t[7..]);
+        if (rest.len > 0 && std.mem.indexOfAny(u8, rest, " \t\n\r") == null) {
+            if (!crIsReservedCounterName(rest)) return 7;
+        }
+    }
+    return 0;
+}
+
+fn crCanonicalizeCounterSymbolSingleAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+    if (t[0] == '"' || t[0] == '\'') {
+        const q = t[0];
+        let i: usize = 1;
+        while (i < t.len) : (i += 1) {
+            if (t[i] == '\\' && i + 1 < t.len) {
+                i += 1;
+                continue;
+            }
+            if (t[i] == q) break;
+        }
+        if (i >= t.len || trimAscii(t[(i + 1)..]).len != 0) return null;
+        let out: std.ArrayListUnmanaged(u8) = .empty;
+        out.append(alloc, '"') catch return null;
+        out.appendSlice(alloc, t[1..i]) catch { out.deinit(alloc); return null; };
+        out.append(alloc, '"') catch { out.deinit(alloc); return null; };
+        return out.toOwnedSlice(alloc) catch null;
+    }
+    // Single ident / escaped token
+    let i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        if (t[i] == '\\' && i + 1 < t.len) {
+            i += 1;
+            continue;
+        }
+        if (t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r') {
+            return null;
+        }
+    }
+    return crUnescapeIdentAlloc(alloc, t);
+}
+
+fn crSplitTopWhitespaceTokensAlloc(alloc: std.mem.Allocator, raw: []const u8): std.ArrayListUnmanaged([]const u8) {
+    let tokens: std.ArrayListUnmanaged([]const u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        while (i < raw.len && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) : (i += 1) {}
+        if (i >= raw.len) break;
+        const start = i;
+        if (raw[i] == '"' || raw[i] == '\'') {
+            const q = raw[i];
+            i += 1;
+            while (i < raw.len) : (i += 1) {
+                if (raw[i] == '\\' && i + 1 < raw.len) { i += 1; continue; }
+                if (raw[i] == q) { i += 1; break; }
+            }
+        } else {
+            while (i < raw.len && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r') : (i += 1) {
+                if (raw[i] == '\\' && i + 1 < raw.len) i += 1;
+            }
+        }
+        tokens.append(alloc, raw[start..i]) catch {};
+    }
+    return tokens;
+}
+
+fn crCanonicalizePadOrAdditivePairAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    let toks = crSplitTopWhitespaceTokensAlloc(alloc, raw);
+    defer toks.deinit(alloc);
+    if (toks.items.len != 2) return null;
+    let int_tok: []const u8 = "";
+    let sym_tok: []const u8 = "";
+    if (n0 := std.fmt.parseInt(i32, toks.items[0], 10) catch null) {
+        if (n0 < 0) return null;
+        int_tok = toks.items[0];
+        sym_tok = toks.items[1];
+    } else if (n1 := std.fmt.parseInt(i32, toks.items[1], 10) catch null) {
+        if (n1 < 0) return null;
+        int_tok = toks.items[1];
+        sym_tok = toks.items[0];
+    } else {
+        return null;
+    }
+    const sym_canon = crCanonicalizeCounterSymbolSingleAlloc(alloc, sym_tok) orelse return null;
+    defer alloc.free(sym_canon);
+    return std.fmt.allocPrint(alloc, "{s} {s}", .{ int_tok, sym_canon }) catch null;
+}
+
+fn crCanonicalizeAdditiveSymbolsAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+    let i: usize = 0;
+    let start: usize = 0;
+    let quote: u8 = 0;
+    let count: usize = 0;
+    while (i <= t.len) : (i += 1) {
+        const at_end = (i == t.len);
+        if (!at_end && quote != 0) {
+            if (t[i] == '\\' && i + 1 < t.len) { i += 1; continue; }
+            if (t[i] == quote) quote = 0;
+            continue;
+        }
+        if (!at_end && t[i] == '\\' && i + 1 < t.len) { i += 1; continue; }
+        if (!at_end && (t[i] == '"' || t[i] == '\'')) { quote = t[i]; continue; }
+        if (at_end || t[i] == ',') {
+            const item = trimAscii(t[start..i]);
+            const pair = crCanonicalizePadOrAdditivePairAlloc(alloc, item) orelse {
+                out.deinit(alloc);
+                return null;
+            };
+            defer alloc.free(pair);
+            if (count > 0) out.appendSlice(alloc, ", ") catch {};
+            out.appendSlice(alloc, pair) catch {};
+            count += 1;
+            start = i + 1;
+        }
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
+fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: []const u8, is_setter: bool) {
+    const alloc = std.heap.c_allocator;
+    const t = trimAscii(val_raw);
+    if (std.mem.eql(u8, key_lower, "system")) {
+        const new_fam = crCounterSystemFamily(t);
+        if (new_fam == 0) return;
+        if (is_setter) {
+            if (cur := data.cs_system) {
+                const cur_fam = crCounterSystemFamily(cur);
+                if (cur_fam != 0 && cur_fam != new_fam) return;
+            }
+        }
+        setOptSlice(&data.cs_system, t);
+    } else if (std.mem.eql(u8, key_lower, "symbols")) {
+        if (t.len == 0) return;
+        setOptSlice(&data.cs_symbols, t);
+    } else if (std.mem.eql(u8, key_lower, "additive-symbols")) {
+        if (canon := crCanonicalizeAdditiveSymbolsAlloc(alloc, t)) {
+            defer alloc.free(canon);
+            setOptSlice(&data.cs_additive_symbols, canon);
+        }
+    } else if (std.mem.eql(u8, key_lower, "negative")) {
+        let toks = crSplitTopWhitespaceTokensAlloc(alloc, t);
+        defer toks.deinit(alloc);
+        if (toks.items.len < 1 || toks.items.len > 2) return;
+        setOptSlice(&data.cs_negative, t);
+    } else if (std.mem.eql(u8, key_lower, "prefix")) {
+        if (canon := crCanonicalizeCounterSymbolSingleAlloc(alloc, t)) {
+            defer alloc.free(canon);
+            setOptSlice(&data.cs_prefix, canon);
+        }
+    } else if (std.mem.eql(u8, key_lower, "suffix")) {
+        if (canon := crCanonicalizeCounterSymbolSingleAlloc(alloc, t)) {
+            defer alloc.free(canon);
+            setOptSlice(&data.cs_suffix, canon);
+        }
+    } else if (std.mem.eql(u8, key_lower, "range")) {
+        if (t.len == 0) return;
+        setOptSlice(&data.cs_range, t);
+    } else if (std.mem.eql(u8, key_lower, "pad")) {
+        if (canon := crCanonicalizePadOrAdditivePairAlloc(alloc, t)) {
+            defer alloc.free(canon);
+            setOptSlice(&data.cs_pad, canon);
+        }
+    } else if (std.mem.eql(u8, key_lower, "speak-as")) {
+        if (t.len == 0) return;
+        setOptSlice(&data.cs_speak_as, t);
+    } else if (std.mem.eql(u8, key_lower, "fallback")) {
+        if (canon := crParseCounterStyleNameAlloc(alloc, t)) {
+            defer alloc.free(canon);
+            setOptSlice(&data.cs_fallback, canon);
+        }
+    }
+}
+
+fn crParseCounterStyleRule(
+    ctx: *JSContext,
+    trimmed: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+): JSValue {
+    const alloc = std.heap.c_allocator;
+    const open_b = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style rule.", "SyntaxError");
+    };
+    const close_b = crFindMatchingBrace(trimmed, open_b) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style rule.", "SyntaxError");
+    };
+    if (trimAscii(trimmed[(close_b + 1)..]).len != 0) {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style rule.", "SyntaxError");
+    }
+
+    const raw_name = trimAscii(trimmed[14..open_b]);
+    // Reject dangling escape before '{' (e.g. "dangling\\ ")
+    if (trimmed[open_b - 1] == '\\') {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style name.", "SyntaxError");
+    }
+    const name_canon = crParseCounterStyleNameAlloc(alloc, raw_name) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style name.", "SyntaxError");
+    };
+    defer alloc.free(name_canon);
+
+    const body = trimmed[(open_b + 1)..close_b];
+    // Reject dangling escape escaping ';' or '}' inside body
+    {
+        let bi: usize = 0;
+        let bq: u8 = 0;
+        while (bi < body.len) : (bi += 1) {
+            const ch = body[bi];
+            if (bq != 0) {
+                if (ch == '\\' && bi + 1 < body.len) { bi += 1; continue; }
+                if (ch == bq) bq = 0;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { bq = ch; continue; }
+            if (ch == '\\') {
+                if (bi + 1 >= body.len || body[bi + 1] == ';' || body[bi + 1] == '}') {
+                    return webidlThrowDOMException(ctx, "Invalid @counter-style descriptor escape.", "SyntaxError");
+                }
+                bi += 1;
+            }
+        }
+    }
+
+    const rule = createCSSRuleInstance(ctx, g_css_counter_style_rule_class_id, CSS_COUNTER_STYLE_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_counter_style_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        setOptSlice(&rdata.name, name_canon);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+
+        let pos: usize = 0;
+        let start: usize = 0;
+        let quote: u8 = 0;
+        while (pos <= body.len) : (pos += 1) {
+            const at_end = (pos == body.len);
+            if (!at_end && quote != 0) {
+                if (body[pos] == '\\' && pos + 1 < body.len) { pos += 1; continue; }
+                if (body[pos] == quote) quote = 0;
+                continue;
+            }
+            if (!at_end && body[pos] == '\\' && pos + 1 < body.len) { pos += 1; continue; }
+            if (!at_end && (body[pos] == '"' || body[pos] == '\'')) { quote = body[pos]; continue; }
+            if (at_end || body[pos] == ';') {
+                const decl = trimAscii(body[start..pos]);
+                if (decl.len > 0) {
+                    if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                        const k_raw = trimAscii(decl[0..colon]);
+                        const v_raw = trimAscii(decl[(colon + 1)..]);
+                        const k_low = alloc.alloc(u8, k_raw.len) catch null;
+                        if (k_low != null) {
+                            let kl = k_low.?;
+                            defer alloc.free(kl);
+                            let ki: usize = 0;
+                            while (ki < k_raw.len) : (ki += 1) kl[ki] = std.ascii.toLower(k_raw[ki]);
+                            crApplyCounterDescriptor(rdata, kl, v_raw, false);
+                        }
+                    }
+                }
+                start = pos + 1;
+            }
+        }
+    }
+    return rule;
+}
+
+// --- CSSPageRule ---
+
+@c fn qjs_css_page_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_css_page_rule_get_selector_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_page_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.selector_text));
+}
+
+@c fn qjs_css_page_rule_set_selector_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_page_rule_class_id) orelse return jsException();
+    let data = unsafe { @as(*CSSRuleData, @ptrCast(ptr)) };
+    if (argc < 1) return jsUndefined();
+    const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
+    defer freeSliceAlloc(s);
+    const canon = crCanonicalizePageSelectorListAlloc(std.heap.c_allocator, s) orelse return jsUndefined();
+    defer std.heap.c_allocator.free(canon);
+    setOptSlice(&data.selector_text, canon);
+    ruleNotifyMutate(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_css_page_rule_get_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_page_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.style);
+}
+
+@c fn qjs_css_page_rule_set_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_page_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    if (argc >= 1 && !jsIsNull(data.style) && !jsIsUndefined(data.style)) {
+        * = JS_SetPropertyStr(ctx, data.style, "cssText", JS_DupValue(ctx, unsafe { argv[0] }));
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_css_page_rule_insert_rule(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_page_rule_class_id) orelse return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertRule' on 'CSSPageRule': 1 argument required, but only 0 present.");
+    }
+    let data = unsafe { @as(*CSSRuleData, @ptrCast(ptr)) };
+    if (jsIsUndefined(data.css_rules)) {
+        data.css_rules = createCSSRuleListInstance(ctx);
+    }
+    let rl = ruleListGetData(data.css_rules) orelse return webidlThrowDOMException(ctx, "Rule not allowed inside @page.", "HierarchyRequestError");
+
+    let idx: u32 = 0;
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+        * = JS_ToUint32(ctx, &idx, unsafe { argv[1] });
+    }
+    const uidx = @as(usize, @intCast(idx));
+    if (uidx > rl.rules.items.len) {
+        return webidlThrowDOMException(ctx, "Index out of bounds", "IndexSizeError");
+    }
+
+    const raw = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
+    defer freeSliceAlloc(raw);
+    const mrule = crParseMarginRuleFromText(ctx, raw, data.parent_style_sheet, this_val, data.on_mutate) orelse {
+        return webidlThrowDOMException(ctx, "Failed to parse margin rule.", "SyntaxError");
+    };
+    if (jsIsException(mrule)) return mrule;
+
+    rl.rules.insert(std.heap.c_allocator, uidx, mrule) catch {
+        JS_FreeValue(ctx, mrule);
+        return jsException();
+    };
+    ruleNotifyMutate(ctx, data);
+    return jsInt(@as(i32, @intCast(uidx)));
+}
+
+// --- CSSMarginRule ---
+
+@c fn qjs_css_margin_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_css_margin_rule_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_margin_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.name));
+}
+
+@c fn qjs_css_margin_rule_get_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_margin_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.style);
+}
+
+@c fn qjs_css_margin_rule_set_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_margin_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    if (argc >= 1 && !jsIsNull(data.style) && !jsIsUndefined(data.style)) {
+        * = JS_SetPropertyStr(ctx, data.style, "cssText", JS_DupValue(ctx, unsafe { argv[0] }));
+    }
+    return jsUndefined();
+}
+
+// --- CSSCounterStyleRule ---
+
+@c fn qjs_css_counter_style_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_css_counter_style_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_counter_style_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.name));
+}
+
+@c fn qjs_css_counter_style_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_counter_style_rule_class_id) orelse return jsException();
+    let data = unsafe { @as(*CSSRuleData, @ptrCast(ptr)) };
+    if (argc < 1) return jsUndefined();
+    const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
+    defer freeSliceAlloc(s);
+    const canon = crParseCounterStyleNameAlloc(std.heap.c_allocator, s) orelse return jsUndefined();
+    defer std.heap.c_allocator.free(canon);
+    setOptSlice(&data.name, canon);
+    ruleNotifyMutate(ctx, data);
+    return jsUndefined();
+}
+
+fn csRuleGetField(ctx: *JSContext, this_val: JSValue, field_idx: i32): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_counter_style_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    if (field_idx == 0) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_system));
+    if (field_idx == 1) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_symbols));
+    if (field_idx == 2) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_additive_symbols));
+    if (field_idx == 3) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_negative));
+    if (field_idx == 4) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_prefix));
+    if (field_idx == 5) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_suffix));
+    if (field_idx == 6) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_range));
+    if (field_idx == 7) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_pad));
+    if (field_idx == 8) return jsNewString(ctx, getOptSliceOrEmpty(data.cs_speak_as));
+    return jsNewString(ctx, getOptSliceOrEmpty(data.cs_fallback));
+}
+
+fn csRuleSetField(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, key_lower: []const u8): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_counter_style_rule_class_id) orelse return jsException();
+    let data = unsafe { @as(*CSSRuleData, @ptrCast(ptr)) };
+    if (argc < 1) return jsUndefined();
+    const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
+    defer freeSliceAlloc(s);
+    crApplyCounterDescriptor(data, key_lower, s, true);
+    ruleNotifyMutate(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_css_counter_style_get_system(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 0); }
+@c fn qjs_css_counter_style_set_system(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "system"); }
+@c fn qjs_css_counter_style_get_symbols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 1); }
+@c fn qjs_css_counter_style_set_symbols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "symbols"); }
+@c fn qjs_css_counter_style_get_additive_symbols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 2); }
+@c fn qjs_css_counter_style_set_additive_symbols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "additive-symbols"); }
+@c fn qjs_css_counter_style_get_negative(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 3); }
+@c fn qjs_css_counter_style_set_negative(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "negative"); }
+@c fn qjs_css_counter_style_get_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 4); }
+@c fn qjs_css_counter_style_set_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "prefix"); }
+@c fn qjs_css_counter_style_get_suffix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 5); }
+@c fn qjs_css_counter_style_set_suffix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "suffix"); }
+@c fn qjs_css_counter_style_get_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 6); }
+@c fn qjs_css_counter_style_set_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "range"); }
+@c fn qjs_css_counter_style_get_pad(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 7); }
+@c fn qjs_css_counter_style_set_pad(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "pad"); }
+@c fn qjs_css_counter_style_get_speak_as(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 8); }
+@c fn qjs_css_counter_style_set_speak_as(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "speak-as"); }
+@c fn qjs_css_counter_style_get_fallback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return csRuleGetField(ctx, this_val, 9); }
+@c fn qjs_css_counter_style_set_fallback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return csRuleSetField(ctx, this_val, argc, argv, "fallback"); }
+
+// ============================================================================
 // 4. StyleSheet & CSSStyleSheet
 // ============================================================================
 
@@ -1979,13 +3007,34 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
         }
         JS_FreeValue(ctx, remove_fn);
         if (buf.items.len > 0) {
-            const global = JS_GetGlobalObject(ctx);
-            const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
-            let targs: [1]JSValue = [jsNewString(ctx, buf.items)];
-            const text_node = if (JS_IsFunction(ctx, text_ctor)) unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&targs[0])) } else jsNull();
-            JS_FreeValue(ctx, targs[0]);
-            JS_FreeValue(ctx, text_ctor);
-            JS_FreeValue(ctx, global);
+            const text_arg = jsNewString(ctx, buf.items);
+            let text_node = jsNull();
+            const owner_doc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument") };
+            if (owner_doc.tag == JS_TAG_OBJECT && !jsIsNull(owner_doc)) {
+                const ctn_fn = unsafe { JS_GetPropertyStr(ctx, owner_doc, "createTextNode") };
+                if (JS_IsFunction(ctx, ctn_fn)) {
+                    let cargs: [1]JSValue = [text_arg];
+                    text_node = unsafe { JS_Call(ctx, ctn_fn, owner_doc, 1, @ptrCast(&cargs[0])) };
+                    if (jsIsException(text_node)) {
+                        const ex = JS_GetException(ctx);
+                        JS_FreeValue(ctx, ex);
+                        JS_FreeValue(ctx, text_node);
+                        text_node = jsNull();
+                    }
+                }
+                JS_FreeValue(ctx, ctn_fn);
+            }
+            JS_FreeValue(ctx, owner_doc);
+            if (text_node.tag != JS_TAG_OBJECT || jsIsNull(text_node)) {
+                JS_FreeValue(ctx, text_node);
+                const global = JS_GetGlobalObject(ctx);
+                const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
+                let targs: [1]JSValue = [text_arg];
+                text_node = if (JS_IsFunction(ctx, text_ctor)) unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&targs[0])) } else jsNull();
+                JS_FreeValue(ctx, text_ctor);
+                JS_FreeValue(ctx, global);
+            }
+            JS_FreeValue(ctx, text_arg);
             if (text_node.tag == JS_TAG_OBJECT && !jsIsNull(text_node)) {
                 const append_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "appendChild") };
                 if (JS_IsFunction(ctx, append_fn)) {
@@ -2064,13 +3113,28 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
         if (!jsIsUndefined(construct_fn)) JS_FreeValue(ctx, construct_fn);
     }
 
-    // Native fallback: split top-level brace blocks
+    // Native fallback: split top-level brace blocks & at-rule statements (respecting strings & escapes)
     let pos: usize = 0;
     let start: usize = 0;
     let depth: i32 = 0;
+    let quote: u8 = 0;
     while (pos < stripped.len) : (pos += 1) {
         const ch = stripped[pos];
-        if (ch == '{') {
+        if (quote != 0) {
+            if (ch == '\\' && pos + 1 < stripped.len) {
+                pos += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && pos + 1 < stripped.len) {
+            pos += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '{') {
             depth += 1;
         } else if (ch == '}') {
             if (depth > 0) depth -= 1;
@@ -2080,13 +3144,29 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                     const seg_js = jsNewString(ctx, seg);
                     const rule = parseAndConstructRule(ctx, seg_js, sheet_val, jsNull(), jsUndefined());
                     JS_FreeValue(ctx, seg_js);
-                    if (!jsIsException(rule) && !jsIsNull(rule) && !jsIsUndefined(rule)) {
+                    if (jsIsException(rule)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else if (!jsIsNull(rule) && !jsIsUndefined(rule)) {
                         ruleListAppendRule(ctx, data.rules_list, rule);
                     }
                     JS_FreeValue(ctx, rule);
                 }
                 start = pos + 1;
             }
+        } else if (ch == ';' && depth == 0) {
+            const seg = trimAscii(stripped[start..(pos + 1)]);
+            if (seg.len > 1) {
+                const seg_js = jsNewString(ctx, seg);
+                const rule = parseAndConstructRule(ctx, seg_js, sheet_val, jsNull(), jsUndefined());
+                JS_FreeValue(ctx, seg_js);
+                if (jsIsException(rule)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else if (!jsIsNull(rule) && !jsIsUndefined(rule)) {
+                    ruleListAppendRule(ctx, data.rules_list, rule);
+                }
+                JS_FreeValue(ctx, rule);
+            }
+            start = pos + 1;
         }
     }
     sheetNotifyRemirror(ctx, sheet_val, data);
@@ -2962,6 +4042,14 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     const lbr_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_layer_block_rule_class_id, g_css_grouping_rule_class_id, gr_proto, "CSSLayerBlockRule", "CSSLayerBlockRule", qjs_css_layer_block_rule_ctor, null);
     webidlDefineGetterSetter(ctx, lbr_proto, "name", qjs_css_layer_block_rule_get_name, null);
     JS_FreeValue(ctx, lbr_proto);
+
+    // 3.6b CSSPageRule (extends CSSGroupingRule)
+    const page_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_page_rule_class_id, g_css_grouping_rule_class_id, gr_proto, "CSSPageRule", "CSSPageRule", qjs_css_page_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, page_proto, "selectorText", qjs_css_page_rule_get_selector_text, qjs_css_page_rule_set_selector_text);
+    webidlDefineGetterSetter(ctx, page_proto, "style", qjs_css_page_rule_get_style, qjs_css_page_rule_set_style);
+    webidlDefineMethod(ctx, page_proto, "insertRule", qjs_css_page_rule_insert_rule, 2);
+    JS_FreeValue(ctx, page_proto);
+
     JS_FreeValue(ctx, gr_proto);
 
     // 3.7 CSSImportRule (extends CSSRule)
@@ -3012,6 +4100,27 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     const lsr_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_layer_statement_rule_class_id, g_css_rule_class_id, cr_proto, "CSSLayerStatementRule", "CSSLayerStatementRule", qjs_css_layer_statement_rule_ctor, null);
     webidlDefineGetterSetter(ctx, lsr_proto, "nameList", qjs_css_layer_statement_rule_get_name_list, null);
     JS_FreeValue(ctx, lsr_proto);
+
+    // 3.14 CSSMarginRule (extends CSSRule)
+    const margin_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_margin_rule_class_id, g_css_rule_class_id, cr_proto, "CSSMarginRule", "CSSMarginRule", qjs_css_margin_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, margin_proto, "name", qjs_css_margin_rule_get_name, null);
+    webidlDefineGetterSetter(ctx, margin_proto, "style", qjs_css_margin_rule_get_style, qjs_css_margin_rule_set_style);
+    JS_FreeValue(ctx, margin_proto);
+
+    // 3.15 CSSCounterStyleRule (extends CSSRule)
+    const cs_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_counter_style_rule_class_id, g_css_rule_class_id, cr_proto, "CSSCounterStyleRule", "CSSCounterStyleRule", qjs_css_counter_style_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, cs_proto, "name", qjs_css_counter_style_get_name, qjs_css_counter_style_set_name);
+    webidlDefineGetterSetter(ctx, cs_proto, "system", qjs_css_counter_style_get_system, qjs_css_counter_style_set_system);
+    webidlDefineGetterSetter(ctx, cs_proto, "symbols", qjs_css_counter_style_get_symbols, qjs_css_counter_style_set_symbols);
+    webidlDefineGetterSetter(ctx, cs_proto, "additiveSymbols", qjs_css_counter_style_get_additive_symbols, qjs_css_counter_style_set_additive_symbols);
+    webidlDefineGetterSetter(ctx, cs_proto, "negative", qjs_css_counter_style_get_negative, qjs_css_counter_style_set_negative);
+    webidlDefineGetterSetter(ctx, cs_proto, "prefix", qjs_css_counter_style_get_prefix, qjs_css_counter_style_set_prefix);
+    webidlDefineGetterSetter(ctx, cs_proto, "suffix", qjs_css_counter_style_get_suffix, qjs_css_counter_style_set_suffix);
+    webidlDefineGetterSetter(ctx, cs_proto, "range", qjs_css_counter_style_get_range, qjs_css_counter_style_set_range);
+    webidlDefineGetterSetter(ctx, cs_proto, "pad", qjs_css_counter_style_get_pad, qjs_css_counter_style_set_pad);
+    webidlDefineGetterSetter(ctx, cs_proto, "speakAs", qjs_css_counter_style_get_speak_as, qjs_css_counter_style_set_speak_as);
+    webidlDefineGetterSetter(ctx, cs_proto, "fallback", qjs_css_counter_style_get_fallback, qjs_css_counter_style_set_fallback);
+    JS_FreeValue(ctx, cs_proto);
 
     JS_FreeValue(ctx, cr_proto);
 

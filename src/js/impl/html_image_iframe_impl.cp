@@ -1889,7 +1889,15 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    get href() { return current; },
             \\    set href(v) { resolveAndNavigate(v); },
             \\    get origin() {
-            \\      if (iframeEl && iframeEl._opaqueSandbox) return "null";
+            \\      if (iframeEl) {
+            \\        if (iframeEl._opaqueSandbox) return "null";
+            \\        try {
+            \\          if (iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
+            \\            var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\            if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) return "null";
+            \\          }
+            \\        } catch (e) {}
+            \\      }
             \\      try { return new URL(current).origin; } catch (e) { return "null"; }
             \\    },
             \\    toString: function () { return current; },
@@ -3020,7 +3028,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  Object.defineProperty(contentWindow, "origin", {
             \\    enumerable: true, configurable: true,
             \\    get: function () {
-            \\      if (iframeEl._opaqueSandbox) return "null";
+            \\      if (iframeEl && iframeEl._opaqueSandbox) return "null";
+            \\      try {
+            \\        if (iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
+            \\          var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\          if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) return "null";
+            \\        }
+            \\      } catch (e) {}
             \\      try { return (contentWindow.location && contentWindow.location.origin) || "null"; } catch (e) { return "null"; }
             \\    }
             \\  });
@@ -3093,7 +3107,16 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (arguments.length >= 2) return fn(contentWindow, message, targetOrigin);
             \\      return fn(contentWindow, message);
             \\    }
-            \\    var msgOrig = (g.location && g.location.origin) ? String(g.location.origin) : "*";
+            \\    var isOpaque = Boolean(iframeEl && iframeEl._opaqueSandbox);
+            \\    if (!isOpaque) {
+            \\      try {
+            \\        if (iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
+            \\          var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\          if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) isOpaque = true;
+            \\        }
+            \\      } catch (e) {}
+            \\    }
+            \\    var msgOrig = isOpaque ? "null" : ((g.location && g.location.origin) ? String(g.location.origin) : "*");
             \\    var srcWin = contentWindow.parent || g.window || g;
             \\    var deliver = function () {
             \\      var EvCtor = (typeof MessageEvent === "function") ? MessageEvent : Event;

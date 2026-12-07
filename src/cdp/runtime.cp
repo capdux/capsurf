@@ -25,8 +25,8 @@ struct ObjCtxEntry {
     exec_ctx_id: i64 = 0,
 }
 
-let obj_ctx_entries: [MAX_OBJ_CTX_ENTRIES]ObjCtxEntry = [ObjCtxEntry{}; MAX_OBJ_CTX_ENTRIES];
-let obj_ctx_cursor: usize = 0;
+@tls let obj_ctx_entries: [MAX_OBJ_CTX_ENTRIES]ObjCtxEntry = [ObjCtxEntry{}; MAX_OBJ_CTX_ENTRIES];
+@tls let obj_ctx_cursor: usize = 0;
 
 fn recordObjectContextFromJson(session_key: usize, json_str: []const u8, exec_ctx_id: i64) {
     if (exec_ctx_id <= 1) return;

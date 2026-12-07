@@ -1412,14 +1412,6 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
         return 0;
     }
 
-    if (st.is_cross && std.mem.eql(u8, st.mode, "no-cors")) {
-        const empty_h = JS_NewObject(ctx);
-        const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
-        JS_FreeValue(ctx, empty_h);
-        fcResolveFetchState(ctx, st, opaque_resp);
-        return 0;
-    }
-
     if (raw_resp.tag != JS_TAG_STRING) {
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid host response");
         return 0;
@@ -1608,6 +1600,20 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                     }
                 }
 
+                if ((st.is_cross || final_is_cross) && std.mem.eql(u8, st.mode, "no-cors")) {
+                    fcFreeHeaderEntries(alloc, &resp_hdrs);
+                    JS_FreeValue(ctx, resp_hdrs_obj);
+                    JS_FreeValue(ctx, b64_val);
+                    JS_FreeValue(ctx, meta);
+                    fcFreeSlice(alloc, st_text);
+                    fcFreeSlice(alloc, final_url);
+                    const empty_h = JS_NewObject(ctx);
+                    const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
+                    JS_FreeValue(ctx, empty_h);
+                    fcResolveFetchState(ctx, st, opaque_resp);
+                    return 0;
+                }
+
                 // CORS response check
                 if (final_is_cross && std.mem.eql(u8, st.mode, "cors")) {
                     const acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
@@ -1676,6 +1682,13 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
 
     if (!is_json_meta) {
         if (st.is_cross) {
+            if (std.mem.eql(u8, st.mode, "no-cors")) {
+                const empty_h = JS_NewObject(ctx);
+                const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
+                JS_FreeValue(ctx, empty_h);
+                fcResolveFetchState(ctx, st, opaque_resp);
+                return 0;
+            }
             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing");
             return 0;
         }

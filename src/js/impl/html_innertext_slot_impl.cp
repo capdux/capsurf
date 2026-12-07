@@ -423,7 +423,13 @@ fn itsGetChildrenArray(ctx: *JSContext, node: JSValue): JSValue {
 }
 
 fn itsGetDocumentObj(ctx: *JSContext, doc_opt: JSValue): JSValue {
-    if (itsIsTruthy(ctx, doc_opt)) return JS_DupValue(ctx, doc_opt);
+    if (itsIsTruthy(ctx, doc_opt)) {
+        if (itsGetNodeType(ctx, doc_opt) == 9) return JS_DupValue(ctx, doc_opt);
+        const ce = unsafe { JS_GetPropertyStr(ctx, doc_opt, "createElement") };
+        const has_ce = JS_IsFunction(ctx, ce);
+        JS_FreeValue(ctx, ce);
+        if (has_ce) return JS_DupValue(ctx, doc_opt);
+    }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };

@@ -733,7 +733,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     // Text extra
     cv.text_extra.unicode_bidi = ma_mapUnicodeBidi(cs.unicode_bidi);
     cv.text_extra.vertical_align = ma_mapVerticalAlign(cs.vertical_align_kind);
-    cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
+    cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(cs.resolvedLineHeight(), font_px, root_font_px, viewport_w, viewport_h);
     let deco_bits: u8 = stylo.TEXT_DECORATION_NONE;
     if (cs.text_decoration_underline) {
         deco_bits = deco_bits | stylo.TEXT_DECORATION_UNDERLINE;
@@ -963,6 +963,7 @@ pub fn computeMoliProjectedBoxes(
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),
+            x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot(),
             tab_size: cs.tab_size,
             tab_size_is_length: cs.tab_size_is_length,

@@ -638,7 +638,8 @@ pub fn measureInlineText(
         || style.overflow_wrap == .Anywhere
         || style.word_break == .BreakAll;
     const preserve_trailing_space: bool = style.white_space == .Pre
-        || style.white_space == .PreWrap;
+        || style.white_space == .PreWrap
+        || style.white_space_collapse == .Preserve;
 
     // Pass 1: Compute intrinsic min-content and max-content widths across explicit lines.
     let max_content_w: f32 = 0.0;

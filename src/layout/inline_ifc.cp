@@ -1483,11 +1483,13 @@ fn ifc_effectiveMonospace(span_idx: u32, spans: []const InlineBoxSpan): bool {
     return false;
 }
 
-fn ifc_effectiveTabSize(span_idx: u32, spans: []const InlineBoxSpan): f32 {
+fn ifc_effectiveTabSize(span_idx: u32, spans: []const InlineBoxSpan, container_style: *const ParleyTextStyle): f32 {
     if (span_idx != IFC_NO_SPAN) {
         const idx: usize = @as(usize, span_idx);
         if (idx < spans.len && spans[idx].tab_size != 0.0) return spans[idx].tab_size;
     }
+    if (container_style.tab_size_is_length) return -container_style.tab_size;
+    if (container_style.tab_size > 0.0) return container_style.tab_size;
     return IFC_DEFAULT_TAB_SIZE;
 }
 
@@ -2914,8 +2916,8 @@ pub fn computeIfcIntrinsicWidths(
                 }
             },
             .Tab => {
-                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans);
-                const tab_w = advanceTabStop(cur_min_run, tab_size, tok.width);
+                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans, container_style);
+                const tab_w = advanceTabStop(cur_min_run + pending_open_chrome, tab_size, tok.width);
                 if (allows_wrap) {
                     if (cur_min_run > out.min_content) out.min_content = cur_min_run;
                     cur_min_run = 0.0;
@@ -2975,7 +2977,7 @@ pub fn computeIfcIntrinsicWidths(
                 }
             },
             .Tab => {
-                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans);
+                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans, container_style);
                 const tab_w = advanceTabStop(cur_line_w, tab_size, tok.width);
                 cur_line_w += tab_w;
                 if (tok.is_collapsible) {
@@ -3797,7 +3799,7 @@ pub fn layoutInlineFormattingContext(
             }
 
             if (tok.kind == .Tab) {
-                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans);
+                const tab_size = ifc_effectiveTabSize(tok.span_idx, spans, container_style);
                 const tab_w = advanceTabStop(pen_x - slot_x, tab_size, tok.width);
                 if (allows_wrap && line_has_content && (pen_x - slot_x) + tab_w > slot_w + IFC_FIT_TOLERANCE) {
                     break;

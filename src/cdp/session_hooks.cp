@@ -33,8 +33,8 @@ struct LearnedScriptEntry {
     prefetched_body_len: usize = 0,
 }
 
-let g_learned_scripts: [32]LearnedScriptEntry = [LearnedScriptEntry{}; 32];
-let g_learned_script_count: usize = 0;
+@tls let g_learned_scripts: [32]LearnedScriptEntry = [LearnedScriptEntry{}; 32];
+@tls let g_learned_script_count: usize = 0;
 
 pub fn clearLearnedScripts() {
     let i: usize = 0;
@@ -298,8 +298,8 @@ fn resolveSessionForCtx(ctx: *JSContext): (*void)? {
 }
 
 pub type HttpGetHookFn = *const fn (session_ptr: *void, url: []const u8, out_buf: []u8): i64;
-let g_http_get_hook: (HttpGetHookFn)? = null;
-let g_http_session_ptr: (*void)? = null;
+@tls let g_http_get_hook: (HttpGetHookFn)? = null;
+@tls let g_http_session_ptr: (*void)? = null;
 
 pub fn registerHttpGetHook(session_ptr: *void, hook: HttpGetHookFn) {
     g_http_session_ptr = session_ptr;
@@ -307,14 +307,14 @@ pub fn registerHttpGetHook(session_ptr: *void, hook: HttpGetHookFn) {
 }
 
 pub type HttpGetWithTypeHookFn = *const fn (session_ptr: *void, url: []const u8, rtype: []const u8, out_buf: []u8): i64;
-let g_http_get_with_type_hook: (HttpGetWithTypeHookFn)? = null;
+@tls let g_http_get_with_type_hook: (HttpGetWithTypeHookFn)? = null;
 
 pub fn registerHttpGetWithTypeHook(hook: HttpGetWithTypeHookFn) {
     g_http_get_with_type_hook = hook;
 }
 
 pub type HttpRequestHookFn = *const fn (session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64;
-let g_http_req_hook: (HttpRequestHookFn)? = null;
+@tls let g_http_req_hook: (HttpRequestHookFn)? = null;
 
 pub fn registerHttpRequestHook(hook: HttpRequestHookFn) {
     g_http_req_hook = hook;
@@ -330,14 +330,14 @@ pub type HttpRequestAsyncHookFn = *const fn (
     resolve_fn: JSValue,
     reject_fn: JSValue,
 ): bool;
-let g_http_req_async_hook: (HttpRequestAsyncHookFn)? = null;
+@tls let g_http_req_async_hook: (HttpRequestAsyncHookFn)? = null;
 
 pub fn registerHttpRequestAsyncHook(hook: HttpRequestAsyncHookFn) {
     g_http_req_async_hook = hook;
 }
 
 pub type SyncXhrHookFn = *const fn (session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64;
-let g_sync_xhr_hook: (SyncXhrHookFn)? = null;
+@tls let g_sync_xhr_hook: (SyncXhrHookFn)? = null;
 
 pub fn registerSyncXhrHook(hook: SyncXhrHookFn) {
     g_sync_xhr_hook = hook;
@@ -348,8 +348,8 @@ pub fn registerSyncXhrHook(hook: SyncXhrHookFn) {
 }
 
 pub type ShouldInterceptHookFn = *const fn (session_ptr: *void, url: []const u8, rtype: []const u8): bool;
-let g_should_intercept_hook: (ShouldInterceptHookFn)? = null;
-let g_should_intercept_session_ptr: (*void)? = null;
+@tls let g_should_intercept_hook: (ShouldInterceptHookFn)? = null;
+@tls let g_should_intercept_session_ptr: (*void)? = null;
 
 pub fn registerShouldInterceptHook(session_ptr: *void, hook: ShouldInterceptHookFn) {
     g_should_intercept_session_ptr = session_ptr;
@@ -367,8 +367,8 @@ pub type FetchPauseHookFn = *const fn (
     resolve_fn: JSValue,
     reject_fn: JSValue,
 ): bool;
-let g_fetch_pause_hook: (FetchPauseHookFn)? = null;
-let g_fetch_pause_session_ptr: (*void)? = null;
+@tls let g_fetch_pause_hook: (FetchPauseHookFn)? = null;
+@tls let g_fetch_pause_session_ptr: (*void)? = null;
 
 pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     g_fetch_pause_session_ptr = session_ptr;
@@ -803,8 +803,8 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
 }
 
 pub type DialogHookFn = *const fn (session_ptr: *void, dlg_type: []const u8, message: []const u8, default_prompt: []const u8, accepted_out: *bool, prompt_buf: []u8, prompt_len_out: *usize): bool;
-let g_dialog_hook: (DialogHookFn)? = null;
-let g_dialog_session_ptr: (*void)? = null;
+@tls let g_dialog_hook: (DialogHookFn)? = null;
+@tls let g_dialog_session_ptr: (*void)? = null;
 
 pub fn registerDialogHook(session_ptr: *void, hook: DialogHookFn) {
     g_dialog_session_ptr = session_ptr;
@@ -1444,8 +1444,8 @@ pub struct CacheStorageEntry {
 }
 
 const MAX_CACHE_ENTRIES: usize = 64;
-let g_cache_entries: [MAX_CACHE_ENTRIES]CacheStorageEntry = [CacheStorageEntry{}; MAX_CACHE_ENTRIES];
-let g_cache_cursor: usize = 0;
+@tls let g_cache_entries: [MAX_CACHE_ENTRIES]CacheStorageEntry = [CacheStorageEntry{}; MAX_CACHE_ENTRIES];
+@tls let g_cache_cursor: usize = 0;
 
 @c fn js_capsurf_cache_put(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -1670,8 +1670,8 @@ const MAX_WORKER_SLOTS: usize = 1;
 const MAX_WORKER_UPSTREAM: usize = 64;
 
 pub type WorkerContextHookFn = *const fn (server_ptr: *void, dom_ctx_ptr: (*void)?, out_pool: *(*DedicatedWorkerPool)?, out_registry: *(*TargetRegistry)?): bool;
-let g_worker_ctx_hook: (WorkerContextHookFn)? = null;
-let g_worker_server_ptr: (*void)? = null;
+@tls let g_worker_ctx_hook: (WorkerContextHookFn)? = null;
+@tls let g_worker_server_ptr: (*void)? = null;
 
 pub fn registerWorkerContextHook(server_ptr: *void, hook: WorkerContextHookFn) {
     g_worker_server_ptr = server_ptr;

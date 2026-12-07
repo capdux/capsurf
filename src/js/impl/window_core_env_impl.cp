@@ -1816,6 +1816,47 @@ fn wceWrapIsoMicroCb(ctx: *JSContext, cb: JSValue): JSValue {
     return unsafe { JS_NewCFunctionData2(ctx, wceIsoMicroCbFn, "", 1, 0, 1, @ptrCast(&data[0])) };
 }
 
+@c fn wceWinMicroCbFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const cb = unsafe { func_data[0] };
+    const active_win = unsafe { func_data[1] };
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+    defer JS_FreeValue(ctx, stk);
+    let pushed = false;
+    if (JS_IsArray(stk) && wceIsObj(active_win)) {
+        const push_fn = unsafe { JS_GetPropertyStr(ctx, stk, "push") };
+        if (JS_IsFunction(ctx, push_fn)) {
+            const pr = wceCall1(ctx, push_fn, stk, active_win);
+            JS_FreeValue(ctx, pr);
+            pushed = true;
+        }
+        JS_FreeValue(ctx, push_fn);
+    }
+
+    const res = wceCall1(ctx, cb, this_val, v);
+
+    if (pushed) {
+        const pop_fn = unsafe { JS_GetPropertyStr(ctx, stk, "pop") };
+        if (JS_IsFunction(ctx, pop_fn)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const pop_r = unsafe { JS_Call(ctx, pop_fn, stk, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(pop_r)) wceClearExc(ctx) else JS_FreeValue(ctx, pop_r);
+        }
+        JS_FreeValue(ctx, pop_fn);
+    }
+    return res;
+}
+
+fn wceWrapWinMicroCb(ctx: *JSContext, cb: JSValue, active_win: JSValue): JSValue {
+    if (!JS_IsFunction(ctx, cb) || !wceIsObj(active_win)) return JS_DupValue(ctx, cb);
+    let data: [2]JSValue = [cb, active_win];
+    return unsafe { JS_NewCFunctionData2(ctx, wceWinMicroCbFn, "", 1, 0, 2, @ptrCast(&data[0])) };
+}
+
 @c fn wcePromiseThenWrapperFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const orig_then = unsafe { func_data[0] };
@@ -1835,12 +1876,31 @@ fn wceWrapIsoMicroCb(ctx: *JSContext, cb: JSValue): JSValue {
     const is_iso = jsToBool(ctx, iso_v);
     JS_FreeValue(ctx, iso_v);
 
-    if (!is_iso) {
+    let active_win = jsUndefined();
+    const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+    if (JS_IsArray(stk)) {
+        const slen = wceGetArrayLen(ctx, stk);
+        if (slen > 0) {
+            active_win = JS_GetPropertyUint32(ctx, stk, @as(u32, @intCast(slen - 1)));
+        }
+    }
+    JS_FreeValue(ctx, stk);
+    defer JS_FreeValue(ctx, active_win);
+
+    if (!is_iso && !wceIsObj(active_win)) {
         return wceCall2(ctx, orig_then, this_val, on_fulfilled, on_rejected);
     }
 
-    const w_ful = wceWrapIsoMicroCb(ctx, on_fulfilled);
-    const w_rej = wceWrapIsoMicroCb(ctx, on_rejected);
+    let w_ful = if (is_iso) wceWrapIsoMicroCb(ctx, on_fulfilled) else JS_DupValue(ctx, on_fulfilled);
+    let w_rej = if (is_iso) wceWrapIsoMicroCb(ctx, on_rejected) else JS_DupValue(ctx, on_rejected);
+    if (wceIsObj(active_win)) {
+        const wf2 = wceWrapWinMicroCb(ctx, w_ful, active_win);
+        const wr2 = wceWrapWinMicroCb(ctx, w_rej, active_win);
+        JS_FreeValue(ctx, w_ful);
+        JS_FreeValue(ctx, w_rej);
+        w_ful = wf2;
+        w_rej = wr2;
+    }
     defer JS_FreeValue(ctx, w_ful);
     defer JS_FreeValue(ctx, w_rej);
     return wceCall2(ctx, orig_then, this_val, w_ful, w_rej);

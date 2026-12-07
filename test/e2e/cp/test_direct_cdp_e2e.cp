@@ -1,7 +1,21 @@
 // test/e2e/cp/test_direct_cdp_e2e.cp
-// Pure CP Multi-Threaded Direct-to-Kernel CDP E2E Test Suite (4 worker threads)
+// Pure CP Direct-to-Kernel CDP E2E Test Suite (4-thread concurrent)
 
 import { DirectCdpClient } from "./direct_cdp.cp";
+
+@c {
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+    fn clock_gettime(clk_id: i32, tp: *Timespec): i32;
+}
+
+fn nowMs(): i64 {
+    let ts = Timespec{ tv_sec: 0, tv_nsec: 0 };
+    * = clock_gettime(1, *ts);
+    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
+}
 
 pub struct SuiteResult {
     passed: u32 = 0,
@@ -266,25 +280,24 @@ pub fn main() {
     let r3 = SuiteResult{};
     let r4 = SuiteResult{};
 
-    let th1: std.Thread? = null;
-    let th2: std.Thread? = null;
-    let th3: std.Thread? = null;
-    let th4: std.Thread? = null;
+    const t0: i64 = nowMs();
+    const cfg = std.Thread.SpawnConfig{ stack_size: 32 * 1024 * 1024 };
 
-    th1 = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, worker1, .{&r1}) catch null;
-    th2 = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, worker2, .{&r2}) catch null;
-    th3 = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, worker3, .{&r3}) catch null;
-    th4 = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, worker4, .{&r4}) catch null;
+    const th1 = std.Thread.spawn(cfg, worker1, .{&r1}) catch null;
+    const th2 = std.Thread.spawn(cfg, worker2, .{&r2}) catch null;
+    const th3 = std.Thread.spawn(cfg, worker3, .{&r3}) catch null;
+    const th4 = std.Thread.spawn(cfg, worker4, .{&r4}) catch null;
 
     if (t := th1) t.join();
     if (t := th2) t.join();
     if (t := th3) t.join();
     if (t := th4) t.join();
 
+    const elapsed_ms: i64 = nowMs() - t0;
     const total_passed = r1.passed + r2.passed + r3.passed + r4.passed;
     const total_failed = r1.failed + r2.failed + r3.failed + r4.failed;
-    std.debug.print("Direct CDP E2E Summary: {d} passed, {d} failed\n", .{ total_passed, total_failed });
-    if (total_failed > 0) {
+    std.debug.print("Direct CDP E2E Summary (4 threads): {d} passed, {d} failed in {d}ms\n", .{ total_passed, total_failed, elapsed_ms });
+    if (total_failed > 0 || total_passed != 8) {
         std.process.exit(1);
     }
 }

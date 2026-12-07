@@ -5666,7 +5666,7 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     return jsUndefined();
 }
 
-let g_dom_raw_rt_ptr: *!? = null;
+@tls let g_dom_raw_rt_ptr: *!? = null;
 
 @c fn js_capsurf_register_event_subclasses(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;

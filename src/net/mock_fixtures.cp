@@ -1480,12 +1480,40 @@ pub struct MockFixtures {
             if (raw_tag := MockFixtures.extractQueryParam(url, "tag")) {
                 tag = MockFixtures.decodeUri(raw_tag, &tag_buf);
             }
-            const res = std.fmt.bufPrint(
-                out_buf,
+            let next: []const u8 = "";
+            let next_buf: [128]u8 = undefined;
+            if (raw_next := MockFixtures.extractQueryParam(url, "next")) {
+                next = MockFixtures.decodeUri(raw_next, &next_buf);
+            }
+            let inline_val: []const u8 = "";
+            let inline_buf: [128]u8 = undefined;
+            if (raw_inline := MockFixtures.extractQueryParam(url, "inline")) {
+                inline_val = MockFixtures.decodeUri(raw_inline, &inline_buf);
+            }
+            let pos: usize = 0;
+            const head_s = std.fmt.bufPrint(
+                out_buf[pos..],
                 "globalThis.__written = (globalThis.__written || []).concat([\"{s}\"]);\n",
                 .{ tag },
             ) catch return null;
-            return res;
+            pos += head_s.len;
+            if (next.len > 0) {
+                const next_s = std.fmt.bufPrint(
+                    out_buf[pos..],
+                    "document.write('<script src=\"/__fixtures/written-script.js?tag={s}\"><\\/script>');\n",
+                    .{ next },
+                ) catch return null;
+                pos += next_s.len;
+            }
+            if (inline_val.len > 0) {
+                const inl_s = std.fmt.bufPrint(
+                    out_buf[pos..],
+                    "document.write('<script>globalThis.__written = (globalThis.__written || []).concat([\"{s}\"]);<\\/script>');\nglobalThis.__written = (globalThis.__written || []).concat([\"{s}-after\"]);\n",
+                    .{ inline_val, tag },
+                ) catch return null;
+                pos += inl_s.len;
+            }
+            return out_buf[0..pos];
         }
 
         // 2.15. /no-acao-secret.json

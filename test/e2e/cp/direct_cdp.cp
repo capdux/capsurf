@@ -5,6 +5,10 @@ import { CdpPageSession } from "../../../src/cdp/session.cp";
 import { CdpRequest, CdpEvent, MAX_CDP_EVENTS } from "../../../src/cdp/types.cp";
 import { CdpDispatcher } from "../../../src/cdp/dispatch.cp";
 
+@c {
+    fn usleep(usec: u32): i32;
+}
+
 const DIRECT_CDP_OUT_BUF_SIZE: usize = 262144;
 const DIRECT_CDP_PROMISE_MAX_POLLS: usize = 5000;
 
@@ -97,7 +101,7 @@ pub struct DirectCdpClient {
                     let res_len: usize = 0;
                     const st = _.session.tryResolveParkedPromiseSlot(slot, true, _.out_buf, &res_len);
                     if (st == 0) {
-                        std.Thread.sleep(1_000_000);
+                        * = usleep(1000);
                         continue;
                     }
                     _.session.freeParkedPromiseSlot(slot);
