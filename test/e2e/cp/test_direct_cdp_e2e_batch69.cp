@@ -14,6 +14,7 @@
 import { DirectCdpClient } from "./direct_cdp.cp";
 import { CdpRequest, CdpEvent, MAX_CDP_EVENTS, extractJsonInt } from "../../../src/cdp/types.cp";
 import { CdpDispatcher } from "../../../src/cdp/dispatch.cp";
+import { drainDomMutationEvents, ByteSlice } from "../../../src/cdp/dom.cp";
 import { performPendingNavigation } from "../../../src/cdp/page.cp";
 
 @c {
@@ -73,6 +74,43 @@ fn drainScriptEvents(
     let script_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
     const sc_cnt = client.session.pollScriptEvents(&script_evts);
     collectEvents(client, &script_evts, sc_cnt, evt_methods, evt_params, evt_total);
+
+    let con_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+    const con_cnt = client.session.pollConsoleEvents(&con_evts);
+    collectEvents(client, &con_evts, con_cnt, evt_methods, evt_params, evt_total);
+
+    if (client.session.dom_document_sent) {
+        let dom_msgs = std.ArrayListUnmanaged(ByteSlice).empty;
+        defer {
+            let mi: usize = 0;
+            while (mi < dom_msgs.items.len) : (mi += 1) {
+                std.heap.c_allocator.free(dom_msgs.items[mi]);
+            }
+            dom_msgs.deinit(std.heap.c_allocator);
+        }
+        drainDomMutationEvents(client.session, &dom_msgs);
+        let mi: usize = 0;
+        while (mi < dom_msgs.items.len) : (mi += 1) {
+            const msg = dom_msgs.items[mi];
+            if (evt_total.* < 128) {
+                if (m_start := std.mem.indexOf(u8, msg, "\"method\":\"")) {
+                    const m_rest = msg[m_start + 10 ..];
+                    if (m_end := std.mem.indexOfScalar(u8, m_rest, '"')) {
+                        const method_s = m_rest[0..m_end];
+                        let params_s: []const u8 = "{}";
+                        if (p_start := std.mem.indexOf(u8, msg, "\"params\":")) {
+                            if (msg.len > p_start + 9 && msg[msg.len - 1] == '}') {
+                                params_s = msg[p_start + 9 .. msg.len - 1];
+                            }
+                        }
+                        evt_methods[evt_total.*] = client.alloc.dupe(u8, method_s) catch "";
+                        evt_params[evt_total.*] = client.alloc.dupe(u8, params_s) catch "";
+                        evt_total.* += 1;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn freeEvents(
@@ -106,6 +144,7 @@ fn pumpTimersAndNav(
     evt_total: *usize,
 ) {
     * = usleep(sleep_us);
+    client.session.pumpTimers();
     client.session.ctx.drainJobs();
     drainScriptEvents(client, evt_methods, evt_params, evt_total);
     let nav_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
@@ -305,7 +344,7 @@ fn runDevtoolsElementsLiveUpdateDemo(client: *DirectCdpClient, res: *SuiteResult
             return;
         };
         defer client.alloc.free(doc);
-        ok = extractJsonInt(doc, "\"nodeId\":") != null;
+        ok = extractJsonInt(doc, "nodeId") != null;
     }
     if (ok) {
         resetEvents(client.alloc, &evt_methods, &evt_params, &evt_total);
@@ -405,7 +444,7 @@ fn runDevtoolsElementsLiveUpdateDemo(client: *DirectCdpClient, res: *SuiteResult
                 return;
             };
             defer client.alloc.free(doc2);
-            if (root_id := extractJsonInt(doc2, "\"nodeId\":")) {
+            if (root_id := extractJsonInt(doc2, "nodeId")) {
                 let qbuf: [128]u8 = undefined;
                 const qparams = std.fmt.bufPrint(&qbuf, "{{\"nodeId\":{d},\"selector\":\"p.x\"}}", .{root_id}) catch "";
                 const qres = sendWithEvents(client, "DOM.querySelector", qparams, &evt_methods, &evt_params, &evt_total) catch {
@@ -413,7 +452,7 @@ fn runDevtoolsElementsLiveUpdateDemo(client: *DirectCdpClient, res: *SuiteResult
                     return;
                 };
                 defer client.alloc.free(qres);
-                if (nid := extractJsonInt(qres, "\"nodeId\":")) {
+                if (nid := extractJsonInt(qres, "nodeId")) {
                     let mbuf: [128]u8 = undefined;
                     const mparams = std.fmt.bufPrint(&mbuf, "{{\"nodeId\":{d}}}", .{nid}) catch "";
                     const mres = sendWithEvents(client, "CSS.getMatchedStylesForNode", mparams, &evt_methods, &evt_params, &evt_total) catch {

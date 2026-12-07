@@ -1106,7 +1106,24 @@ pub struct MockFixtures {
                 query_str = url[q_idx..];
             }
             const m_str: []const u8 = if (ctx := req_ctx) (if (ctx.method.len > 0) ctx.method else "GET") else "GET";
-            const ctype_str: []const u8 = if (std.ascii.eqlIgnoreCase(m_str, "POST") && req_body.len > 0) "application/x-www-form-urlencoded" else "";
+            let ctype_buf: [256]u8 = [0; 256];
+            let ctype_str: []const u8 = "";
+            if (std.ascii.eqlIgnoreCase(m_str, "POST") && req_body.len > 0) {
+                if (std.mem.startsWith(u8, req_body, "--") && std.mem.indexOf(u8, req_body, "Content-Disposition: form-data;") != null) {
+                    if (eol := std.mem.indexOfScalar(u8, req_body, '\n')) {
+                        const raw_b = std.mem.trim(u8, req_body[2..eol], "\r");
+                        if (raw_b.len > 0) {
+                            ctype_str = std.fmt.bufPrint(&ctype_buf, "multipart/form-data; boundary={s}", .{raw_b}) catch "multipart/form-data";
+                        } else {
+                            ctype_str = "multipart/form-data";
+                        }
+                    } else {
+                        ctype_str = "multipart/form-data";
+                    }
+                } else {
+                    ctype_str = "application/x-www-form-urlencoded";
+                }
+            }
             const res = std.fmt.bufPrint(
                 out_buf,
                 "<!doctype html><html><head><meta charset=\"utf-8\"><title>form-echo</title></head><body><div id=\"method\">{s}</div><div id=\"ctype\">{s}</div><div id=\"body\">{s}</div><div id=\"query\">{s}</div></body></html>",

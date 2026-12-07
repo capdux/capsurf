@@ -6968,3 +6968,8 @@
 - **修改**：
   - `src/cdp/{dom,emulation,page,server,session}.cp`、`src/css/cascade.cp`、`src/eval/web_bot_auth.cp`、`src/js/dom_binding.cp`、`src/js/impl/{abort,events_core,html_innertext_slot,node_dom_core}_impl.cp`（另 `/data/dev/cp/packages/taffy/src/grid.cp` 同步修复）
   - `test/e2e/cp/test_direct_cdp_e2e_batch{53,58,63,68}.cp`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（新增 4 批 8/8 全绿：`batch49`/`58`/`63`/`68`，累计 **58 批 8/8 全绿**，**538 / 576 PASS**）
+
+### Phase 1412 (2026-12-08)
+- **修改**：
+  - `src/cdp/{input,session}.cp`、`src/js/impl/{html_forms_extra,html_input,window_hit_pointer}_impl.cp`、`src/net/mock_fixtures.cp`、`src/render/painter.cp`
+  - `test/e2e/cp/test_direct_cdp_e2e_batch69.cp`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（新增 3 批 100% 全绿：`batch53` 8/8、`batch59` 7/7、`batch69` 8/8，累计 **61 批 100% 全绿**，**544 / 576 PASS**）

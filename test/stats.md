@@ -853,8 +853,8 @@
 
 > 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **73 批共 584 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..73}.cp`）。
 
-### 10.1 已实跑直连 CDP 批次汇总（`72 / 73` 批已实跑，Phase 1402–1411）
-- **`batch1`–`batch23` + `batch25`–`batch73`（71 批 × 8 + `batch59` × 7 + `batch73` × 9 = 576 套件，不含按子用例计数的 `batch24`）**：**538 / 576 PASS（93.4%）**，其中 **58 批 8/8 100% 全绿（已全过不再重测）**：
+### 10.1 已实跑直连 CDP 批次汇总（`72 / 73` 批已实跑，Phase 1402–1412）
+- **`batch1`–`batch23` + `batch25`–`batch73`（71 批 × 8 + `batch59` × 7 + `batch73` × 9 = 576 套件，不含按子用例计数的 `batch24`）**：**544 / 576 PASS（94.4%）**，其中 **61 批 100% 全绿（已全过不再重测）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
   - `batch2` (**已全过不再重测**): **8/8 PASS** (`domparser-adoption-handle-privacy` 修正 `host.textContent === 'hihi'` 后全绿) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4` (**已全过不再重测**): **8/8 PASS** (`text-content-memory` 与 `inline-metrics-regressions` 已修过) | `batch5` (**已全过不再重测**): **8/8 PASS** (`iframe-srcdoc-opaque-identity` 与 `inline-metrics-abspos-sr-only` 已修过) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
@@ -889,13 +889,13 @@
   - `batch50`: **2/8 PASS** (`2.11s`, PASS: `vertical-scroll-demo`, `transition-settles-demo`; FAIL: `range-live-mutation-demo`, `selection-api`, `shadow-dir-directionality`, `window-computed-style-probe`, `scrollintoview-demo`, `shadow-scroll-ownership`)
   - `batch51` (**已全过不再重测**): **8/8 PASS** (`3.25s`, PASS: `auto-navigate-demo`, `bmp-emoji-fonts`, `canvas-2d-draw-demo`, `canvas-2d-paint-demo`, `canvas-aspect-ratio-hack`, `canvas-detached-append`, `ce-upgrade-pipeline`, `clock-floor-stamp-demo`)
   - `batch52` (**已全过不再重测**): **8/8 PASS** (`1.92s`, PASS: `css-getstylesheettext-demo`, `css-matched-styles-demo`, `css-ua-styles-demo`, `css-inherited-styles-demo`, `defer-shim-abort-timeout`, `conic-gradient`, `css-external-sheets-demo`, `css-stylesheet-added-demo`)
-  - `batch53`: **6/8 PASS** (`4.58s`, PASS: `document-fonts-ready`, `dynamic-behavior-demo`, `dynamic-import-bake-demo`, `element-scroll-demo`, `forms-activation-demo`, `forms-dir-auto-value`; FAIL: `dom-mutation-events-demo`, `dom-innerhtml-rebuild-demo`)
+  - `batch53` (**已全过不再重测**): **8/8 PASS** (`1.90s`, PASS: `document-fonts-ready`, `dom-innerhtml-rebuild-demo`, `dom-mutation-events-demo`, `dynamic-behavior-demo`, `dynamic-import-bake-demo`, `element-scroll-demo`, `forms-activation-demo`, `forms-dir-auto-value`)
   - `batch54`: **5/8 PASS** (`7.18s`, PASS: `forms-formdata-demo`, `forms-input-demo`, `forms-radio-demo`, `forms-select-cdp-demo`, `forms-select-demo`; FAIL: `forms-form-demo`, `forms-range-demo`, `forms-realworld-demo`)
   - `batch55` (**已全过不再重测**): **8/8 PASS** (`1.74s`, PASS: `forms-select-dropdown-demo`, `forms-selection-demo`, `forms-selection-paint-demo`, `forms-step-numeric-demo`, `forms-textarea-bidi`, `forms-textarea-default-paint`, `forms-validation-demo`, `forms-value-repaint-demo`)
   - `batch56`: **5/8 PASS** (`6.83s`, PASS: `hello`, `inline-bidi-direction`, `inline-bidi-isolation`, `location-mutate-probe`, `module-init-shim-demo`; FAIL: `images-demo`, `mc-conformance`, `mouse-events-demo`)
   - `batch57`: **4/8 PASS** (`10.93s`, PASS: `mutation-settle-probe`, `oopif-prespawn`, `oopif-quads-paint`, `oopif-rerender`; FAIL: `mouse-move-debounce-probe`, `oopif-elements-panel`, `perf-timing-demo`, `picture-srcset-demo`)
   - `batch58` (**已全过不再重测**): **8/8 PASS** (`14.18s`, PASS: `print-media-emulation-probe`, `puppeteer-eval`, `pushstate-refetch-demo`, `runtime-compile-script-demo`, `screencast-pipeline-order`, `screencast-placeholder-demo`, `screencast-viewport-demo`, `screencast-wheel-coalescing`)
-  - `batch59`: **5/7 PASS** (`4.12s`, PASS: `screenshot-demo`, `selection-paint-bridge`, `skip-speculative-raster`, `top-level-await-fetch-probe`, `unforgeable-location-demo`; FAIL: `text-input-caret-font`, `webrtc-stub-demo`)
+  - `batch59` (**已全过不再重测**): **7/7 PASS** (`4.40s`, PASS: `screenshot-demo`, `selection-paint-bridge`, `skip-speculative-raster`, `text-input-caret-font`, `top-level-await-fetch-probe`, `unforgeable-location-demo`, `webrtc-stub-demo`)
   - `batch60` (**已全过不再重测**): **8/8 PASS** (`4.67s`, PASS: `accept-encoding`, `author-webfont`, `author-webfont-custody`, `blank-page-fetch`, `browser-close`, `browser-context`, `browser-context-iframe`, `cdp-upgrade-origin`)
   - `batch61` (**已全过不再重测**): **8/8 PASS** (`cookie-redirect-domain` 修复 `Network.getCookies` `urls` 过滤与 `/set-cookie` `setFromHeader` 后全绿)
   - `batch62` (**已全过不再重测**): **8/8 PASS** (`3.82s`, PASS: `dripping-image-body`, `engine-memory-accounting`, `engine-routes`, `fetch-cache-mode-cors`, `fetch-interception`, `fetch-slot-order`, `fixture-script-escaping`, `font-face-unicode-range-gating`)
@@ -905,7 +905,7 @@
   - `batch66` (**已全过不再重测**): **8/8 PASS** (`1.98s`, PASS: `cdp-scene-host`, `cdp-scene-stream`, `trusted-fetch-metadata`, `tty-nav-params-page-initiated`, `unload-cookie-origin`, `wasm-crash-surface`, `wasm-panic-unwind`, `websocket-outbound`)
   - `batch67`: **7/8 PASS** (`inserted-script-bake` 同步 `globalThis.document._currentScript` 后转绿；余 `scene-stream-idle-frames`)
   - `batch68` (**已全过不再重测**): **8/8 PASS** (`2.03s`, PASS: `web-bot-auth`, `written-script-order`, `absolute-path-import-demo`, `absolute-path-transitive-demo`, `click-selector-demo`, `cookie-passthrough-demo`, `cookies-demo`, `cross-origin-nav-demo`)
-  - `batch69`: **6/8 PASS** (`1.08s`, PASS: `defer-shim-nested-modinit-demo`, `dom-mutate2-demo`, `entity-parse-demo`, `event-listener-fixes-demo`, `external-scripts-demo`, `font-face-demo`; FAIL: `devtools-elements-live-update-demo`, `forms-file-input-demo`)
+  - `batch69` (**已全过不再重测**): **8/8 PASS** (`1.57s`, PASS: `defer-shim-nested-modinit-demo`, `devtools-elements-live-update-demo`, `dom-mutate2-demo`, `entity-parse-demo`, `event-listener-fixes-demo`, `external-scripts-demo`, `font-face-demo`, `forms-file-input-demo`)
   - `batch70`: **4/8 PASS** (`5.60s`, PASS: `iframe-bitmap-paint`, `iframe-content-document-demo`, `iframe-dynamic-cdp-demo`, `iframe-frame-tree-demo`; FAIL: `forms-post-submit-demo`, `hit-test-demo`, `iframe-nested-frame-tree`, `img-load-events-demo`)
   - `batch71` (**已全过不再重测**): **8/8 PASS** (`2.49s`, PASS: `img-srcset-reload-complete`, `keyboard-demo`, `lifecycle-demo`, `mjs-import-demo`, `modules-demo`, `navigate-style-script-order`, `network-event-shape-probe`, `network-extra-headers-demo`)
   - `batch72` (**已全过不再重测**): **8/8 PASS** (`2.54s`, PASS: `network-stylesheet-headers-demo`, `offscreen-canvas-demo`, `oopif-detach-teardown`, `oopif-heap-usage`, `oopif-late-spawn`, `oopif-postmessage`, `oopif-runtime-evaluate`, `oopif-worker-budget`)

@@ -8,6 +8,7 @@ import { NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
 import { HttpLoader } from "../net/http_loader.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { jsIsException } from "../js/qjs_engine.cp";
+import { getHostNowMs } from "../eval/host_clock.cp";
 
 pub enum MouseEventType {
     MousePressed,
@@ -322,6 +323,7 @@ fn dispatchKeyJs(session: *CdpPageSession, type_str_js: []const u8, escaped_key:
 
 pub fn applyInputText(session: *CdpPageSession, text: []const u8, key: []const u8, modifiers: i64, is_select_all: bool) {
     if (text.len == 0 && key.len == 0) return;
+    session.caret_blink_epoch_ms = getHostNowMs();
 
     // Filter and escape text and key
     let clean_buf: [1024]u8 = [0; 1024];

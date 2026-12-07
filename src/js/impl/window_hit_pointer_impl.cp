@@ -322,6 +322,18 @@ fn whpNewDOMException(ctx: *JSContext, global: JSValue, msg: []const u8, name: [
     return webidlThrowDOMException(ctx, msg, name);
 }
 
+fn whpNewInstance(ctx: *JSContext, new_target: JSValue): JSValue {
+    const obj = JS_NewObject(ctx);
+    if (JS_IsFunction(ctx, new_target)) {
+        const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+        if (whpIsObj(proto)) {
+            * = JS_SetPrototype(ctx, obj, proto);
+        }
+        JS_FreeValue(ctx, proto);
+    }
+    return obj;
+}
+
 fn whpInheritEventTarget(ctx: *JSContext, global: JSValue, ctor: JSValue): JSValue {
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, global, "EventTarget") };
     defer JS_FreeValue(ctx, et_ctor);
@@ -3190,10 +3202,11 @@ fn whpMakeStubId(ctx: *JSContext): JSValue {
 }
 
 // MediaStreamTrack
-@c fn whpMediaStreamTrackCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpMediaStreamTrackCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    whpCallEventTargetInit(ctx, global, this_val);
+    whpCallEventTargetInit(ctx, global, obj);
     const kind_arg = whpGetArg(argc, argv, 0);
     let kind_v = jsNewString(ctx, "video");
     if (jsToBool(ctx, kind_arg)) {
@@ -3205,17 +3218,17 @@ fn whpMakeStubId(ctx: *JSContext): JSValue {
         arena.deinit();
     }
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "kind", kind_v);
-        * = JS_SetPropertyStr(ctx, this_val, "id", whpMakeStubId(ctx));
-        * = JS_SetPropertyStr(ctx, this_val, "label", jsNewString(ctx, ""));
-        * = JS_SetPropertyStr(ctx, this_val, "enabled", jsBool(true));
-        * = JS_SetPropertyStr(ctx, this_val, "muted", jsBool(false));
-        * = JS_SetPropertyStr(ctx, this_val, "readyState", jsNewString(ctx, "live"));
-        * = JS_SetPropertyStr(ctx, this_val, "onended", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onmute", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onunmute", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "kind", kind_v);
+        * = JS_SetPropertyStr(ctx, obj, "id", whpMakeStubId(ctx));
+        * = JS_SetPropertyStr(ctx, obj, "label", jsNewString(ctx, ""));
+        * = JS_SetPropertyStr(ctx, obj, "enabled", jsBool(true));
+        * = JS_SetPropertyStr(ctx, obj, "muted", jsBool(false));
+        * = JS_SetPropertyStr(ctx, obj, "readyState", jsNewString(ctx, "live"));
+        * = JS_SetPropertyStr(ctx, obj, "onended", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onmute", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onunmute", jsNull());
     }
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpMstStopFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3275,13 +3288,14 @@ fn whpMakeStubId(ctx: *JSContext): JSValue {
 }
 
 // MediaStream
-@c fn whpMediaStreamCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpMediaStreamCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    whpCallEventTargetInit(ctx, global, this_val);
+    whpCallEventTargetInit(ctx, global, obj);
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "id", whpMakeStubId(ctx));
-        * = JS_SetPropertyStr(ctx, this_val, "active", jsBool(true));
+        * = JS_SetPropertyStr(ctx, obj, "id", whpMakeStubId(ctx));
+        * = JS_SetPropertyStr(ctx, obj, "active", jsBool(true));
     }
 
     let tracks = JS_NewArray(ctx);
@@ -3306,8 +3320,8 @@ fn whpMakeStubId(ctx: *JSContext): JSValue {
         }
         JS_FreeValue(ctx, gt);
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_tracks", tracks); }
-    return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_tracks", tracks); }
+    return obj;
 }
 
 @c fn whpMsGetTracksFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3478,7 +3492,8 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
 }
 
 // RTCSessionDescription
-@c fn whpRtcSdpCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcSdpCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const o = whpGetArg(argc, argv, 0);
     let type_v = jsNewString(ctx, "");
     let sdp_v = jsNewString(ctx, "");
@@ -3500,10 +3515,10 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
         arena.deinit();
     }
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "type", type_v);
-        * = JS_SetPropertyStr(ctx, this_val, "sdp", sdp_v);
+        * = JS_SetPropertyStr(ctx, obj, "type", type_v);
+        * = JS_SetPropertyStr(ctx, obj, "sdp", sdp_v);
     }
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpRtcSdpToJsonFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3518,7 +3533,8 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
 }
 
 // RTCIceCandidate
-@c fn whpRtcIceCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcIceCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const o = whpGetArg(argc, argv, 0);
     let cand_v = jsNewString(ctx, "");
     let mid_v = jsNull();
@@ -3558,12 +3574,12 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
         }
     }
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "candidate", cand_v);
-        * = JS_SetPropertyStr(ctx, this_val, "sdpMid", mid_v);
-        * = JS_SetPropertyStr(ctx, this_val, "sdpMLineIndex", mline_v);
-        * = JS_SetPropertyStr(ctx, this_val, "usernameFragment", ufrag_v);
+        * = JS_SetPropertyStr(ctx, obj, "candidate", cand_v);
+        * = JS_SetPropertyStr(ctx, obj, "sdpMid", mid_v);
+        * = JS_SetPropertyStr(ctx, obj, "sdpMLineIndex", mline_v);
+        * = JS_SetPropertyStr(ctx, obj, "usernameFragment", ufrag_v);
     }
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpRtcIceToJsonFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3658,57 +3674,61 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
 }
 
 // RTCErrorEvent, RTCPeerConnectionIceEvent, RTCDataChannelEvent, RTCTrackEvent
-@c fn whpRtcErrorEventCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcErrorEventCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const ev_type = whpGetArg(argc, argv, 0);
     const ev_init = whpGetArg(argc, argv, 1);
-    whpCallEventInit(ctx, global, this_val, ev_type, ev_init);
+    whpCallEventInit(ctx, global, obj, ev_type, ev_init);
     let err_v = jsNull();
     if (whpIsObj(ev_init)) {
         const v = unsafe { JS_GetPropertyStr(ctx, ev_init, "error") };
         if (jsToBool(ctx, v)) err_v = v else JS_FreeValue(ctx, v);
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "error", err_v); }
-    return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "error", err_v); }
+    return obj;
 }
 
-@c fn whpRtcIceEventCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcIceEventCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const ev_type = whpGetArg(argc, argv, 0);
     const ev_init = whpGetArg(argc, argv, 1);
-    whpCallEventInit(ctx, global, this_val, ev_type, ev_init);
+    whpCallEventInit(ctx, global, obj, ev_type, ev_init);
     let cand_v = jsNull();
     if (whpIsObj(ev_init)) {
         const v = unsafe { JS_GetPropertyStr(ctx, ev_init, "candidate") };
         if (jsToBool(ctx, v)) cand_v = v else JS_FreeValue(ctx, v);
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "candidate", cand_v); }
-    return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "candidate", cand_v); }
+    return obj;
 }
 
-@c fn whpRtcDcEventCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcDcEventCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const ev_type = whpGetArg(argc, argv, 0);
     const ev_init = whpGetArg(argc, argv, 1);
-    whpCallEventInit(ctx, global, this_val, ev_type, ev_init);
+    whpCallEventInit(ctx, global, obj, ev_type, ev_init);
     let ch_v = jsNull();
     if (whpIsObj(ev_init)) {
         const v = unsafe { JS_GetPropertyStr(ctx, ev_init, "channel") };
         if (jsToBool(ctx, v)) ch_v = v else JS_FreeValue(ctx, v);
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "channel", ch_v); }
-    return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "channel", ch_v); }
+    return obj;
 }
 
-@c fn whpRtcTrackEventCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcTrackEventCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const ev_type = whpGetArg(argc, argv, 0);
     const ev_init = whpGetArg(argc, argv, 1);
-    whpCallEventInit(ctx, global, this_val, ev_type, ev_init);
+    whpCallEventInit(ctx, global, obj, ev_type, ev_init);
     let recv_v = jsNull();
     let trk_v = jsNull();
     let strms_v = JS_NewArray(ctx);
@@ -3729,12 +3749,12 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
         if (jsToBool(ctx, tr)) trans_v = tr else JS_FreeValue(ctx, tr);
     }
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "receiver", recv_v);
-        * = JS_SetPropertyStr(ctx, this_val, "track", trk_v);
-        * = JS_SetPropertyStr(ctx, this_val, "streams", strms_v);
-        * = JS_SetPropertyStr(ctx, this_val, "transceiver", trans_v);
+        * = JS_SetPropertyStr(ctx, obj, "receiver", recv_v);
+        * = JS_SetPropertyStr(ctx, obj, "track", trk_v);
+        * = JS_SetPropertyStr(ctx, obj, "streams", strms_v);
+        * = JS_SetPropertyStr(ctx, obj, "transceiver", trans_v);
     }
-    return jsUndefined();
+    return obj;
 }
 
 // RTCDataChannel
@@ -3768,10 +3788,11 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     return jsUndefined();
 }
 
-@c fn whpRtcDcCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcDcCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    whpCallEventTargetInit(ctx, global, this_val);
+    whpCallEventTargetInit(ctx, global, obj);
 
     const lbl_arg = whpGetArg(argc, argv, 0);
     const opts = whpGetArg(argc, argv, 1);
@@ -3793,23 +3814,23 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     }
 
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "label", lbl_v);
-        * = JS_SetPropertyStr(ctx, this_val, "ordered", jsBool(ordered));
-        * = JS_SetPropertyStr(ctx, this_val, "readyState", jsNewString(ctx, "connecting"));
-        * = JS_SetPropertyStr(ctx, this_val, "bufferedAmount", jsInt(0));
-        * = JS_SetPropertyStr(ctx, this_val, "bufferedAmountLowThreshold", jsInt(0));
-        * = JS_SetPropertyStr(ctx, this_val, "binaryType", jsNewString(ctx, "arraybuffer"));
-        * = JS_SetPropertyStr(ctx, this_val, "onopen", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onclose", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onerror", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onmessage", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "label", lbl_v);
+        * = JS_SetPropertyStr(ctx, obj, "ordered", jsBool(ordered));
+        * = JS_SetPropertyStr(ctx, obj, "readyState", jsNewString(ctx, "connecting"));
+        * = JS_SetPropertyStr(ctx, obj, "bufferedAmount", jsInt(0));
+        * = JS_SetPropertyStr(ctx, obj, "bufferedAmountLowThreshold", jsInt(0));
+        * = JS_SetPropertyStr(ctx, obj, "binaryType", jsNewString(ctx, "arraybuffer"));
+        * = JS_SetPropertyStr(ctx, obj, "onopen", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onclose", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onerror", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onmessage", jsNull());
     }
 
-    let tdata: [1]JSValue = [ this_val ];
+    let tdata: [1]JSValue = [ obj ];
     const cb = unsafe { JS_NewCFunctionData2(ctx, whpRtcDcOpenTimer, "", 0, 0, 1, @ptrCast(&tdata[0])) };
     whpSetTimeout0(ctx, global, cb);
     JS_FreeValue(ctx, cb);
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpRtcDcSendFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3887,36 +3908,37 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     return jsUndefined();
 }
 
-@c fn whpRtcPcCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpRtcPcCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    const obj = whpNewInstance(ctx, new_target);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    whpCallEventTargetInit(ctx, global, this_val);
+    whpCallEventTargetInit(ctx, global, obj);
 
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "connectionState", jsNewString(ctx, "new"));
-        * = JS_SetPropertyStr(ctx, this_val, "iceConnectionState", jsNewString(ctx, "new"));
-        * = JS_SetPropertyStr(ctx, this_val, "signalingState", jsNewString(ctx, "stable"));
-        * = JS_SetPropertyStr(ctx, this_val, "iceGatheringState", jsNewString(ctx, "new"));
-        * = JS_SetPropertyStr(ctx, this_val, "localDescription", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "remoteDescription", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onconnectionstatechange", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "oniceconnectionstatechange", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onsignalingstatechange", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onicegatheringstatechange", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onicecandidate", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "ondatachannel", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "ontrack", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onnegotiationneeded", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "_senders", JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, obj, "connectionState", jsNewString(ctx, "new"));
+        * = JS_SetPropertyStr(ctx, obj, "iceConnectionState", jsNewString(ctx, "new"));
+        * = JS_SetPropertyStr(ctx, obj, "signalingState", jsNewString(ctx, "stable"));
+        * = JS_SetPropertyStr(ctx, obj, "iceGatheringState", jsNewString(ctx, "new"));
+        * = JS_SetPropertyStr(ctx, obj, "localDescription", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "remoteDescription", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onconnectionstatechange", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "oniceconnectionstatechange", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onsignalingstatechange", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onicegatheringstatechange", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onicecandidate", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "ondatachannel", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "ontrack", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onnegotiationneeded", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "_senders", JS_NewArray(ctx));
     }
 
-    let tdata: [1]JSValue = [ this_val ];
+    let tdata: [1]JSValue = [ obj ];
     const cb = unsafe { JS_NewCFunctionData2(ctx, whpRtcPcFailTimer, "", 0, 0, 1, @ptrCast(&tdata[0])) };
     whpSetTimeout0(ctx, global, cb);
     JS_FreeValue(ctx, cb);
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpRtcPcSetRemoteDescFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

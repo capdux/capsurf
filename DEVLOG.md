@@ -4606,3 +4606,10 @@
   - `cascade.cp` + `emulation.cp` + `server.cp` + `page.cp`：`print` 媒体仿真全链路接入与 `screencast` `layout_dirty` 立即出帧，`batch58` 晋级 **8/8**。
   - `dom.cp`：`DOM.querySelector`/`All` 标记 `markDomSubtreeKnown`（`dom-innerhtml-rebuild-demo` 转绿）。
 - **验证**：累计 **58 批 8/8 全绿**，总实测 **538 / 576 PASS（93.4%）**。
+
+## Phase 1412: `batch53`/`59`/`69` 全部晋级 100% 全绿，累计 61 批全绿（94.4%）
+- **核心修复**：
+  - `html_input_impl.cp` & `mock_fixtures.cp` & `batch69.cp`：`file` 清空与 `multipart/form-data` boundary 回显、直连事件冲刷，`batch69` 晋级 **8/8**。
+  - `html_forms_extra_impl.cp` & `painter.cp` & `window_hit_pointer_impl.cp`：`textarea._valueDirty`、输入重置光标闪烁相位、`whpNewInstance` 修复 10 个 WebRTC/MediaStream 构造器，`batch59` 晋级 **7/7**。
+  - `session.cp`：`markDocumentObserved` 保留同文档已知节点，`batch53` 晋级 **8/8**。
+- **验证**：累计 **61 批 100% 全绿**，总实测 **544 / 576 PASS（94.4%）**。

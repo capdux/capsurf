@@ -438,8 +438,9 @@ pub struct ScreenshotOptions {
     clip_h: u32 = 0;
     viewport_scroll_x: f32 = 0.0;
     viewport_scroll_y: f32 = 0.0;
-    capture_beyond_viewport: bool = false;
-    doc_url: []const u8 = "";
+    capture_beyond_viewport: bool = false,
+    doc_url: []const u8 = "",
+    caret_blink_epoch_ms: u64 = 0,
 }
 
 @tls let g_capture_beyond_viewport: bool = false;
@@ -4402,7 +4403,9 @@ fn countUtf8Cols(s: []const u8): usize {
         if (ce_val := node.getAttribute("contenteditable")) {
             is_contenteditable = !std.ascii.eqlIgnoreCase(ce_val, "false");
         }
-        const caret_blink_on = ((getHostNowMs() / 500) % 2) == 0;
+        const now_ms = getHostNowMs();
+        const blink_elapsed = if (now_ms >= opts.caret_blink_epoch_ms) (now_ms - opts.caret_blink_epoch_ms) else 0;
+        const caret_blink_on = ((blink_elapsed / 500) % 2) == 0;
         if (node_id == opts.focused_node && (is_form_text || is_contenteditable) && caret_blink_on) {
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);

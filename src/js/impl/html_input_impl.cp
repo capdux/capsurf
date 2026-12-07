@@ -1318,15 +1318,7 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
         }
         setPropStrVal(ctx, el, "_valueDirty", jsBool(true));
         setPropStrVal(ctx, el, "_value", jsNewString(ctx, ""));
-        const fl = unsafe { JS_GetPropertyStr(ctx, el, "_fileList") };
-        defer JS_FreeValue(ctx, fl);
-        if (isObjectOrFunction(fl)) {
-            const files_arr = unsafe { JS_GetPropertyStr(ctx, fl, "_files") };
-            defer JS_FreeValue(ctx, files_arr);
-            if (JS_IsArray(files_arr)) {
-                setPropStrVal(ctx, files_arr, "length", jsInt(0));
-            }
-        }
+        setPropStrVal(ctx, el, "_fileList", jsNull());
         return jsUndefined();
     }
 

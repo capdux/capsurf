@@ -2058,7 +2058,10 @@ fn feSetValueRaw(ctx: *JSContext, el: JSValue, new_val: JSValue) {
         }
         return;
     }
-    unsafe { * = JS_SetPropertyStr(ctx, el, "_value", jsNewString(ctx, raw)); }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, el, "_valueDirty", jsBool(true));
+        * = JS_SetPropertyStr(ctx, el, "_value", jsNewString(ctx, raw));
+    }
 }
 
 @c fn qjs_get_value_raw(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

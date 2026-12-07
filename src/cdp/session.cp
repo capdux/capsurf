@@ -28,6 +28,7 @@ import { DebuggerState, makeCompiledScriptMeta, emitScriptParsedEvent } from "./
 import { ProfilerState } from "./profiler.cp";
 import { ScreencastHandler } from "./screencast.cp";
 import { ResourceStore } from "./resource_store.cp";
+import { getHostNowMs } from "../eval/host_clock.cp";
 import { KitesurfFacade } from "./kitesurf_facade.cp";
 import { getPermissionStore } from "./permission_store.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
@@ -2385,6 +2386,7 @@ pub struct CdpPageSession {
 
     // Focus & Scroll state
     focused_node: NodeId = NULL_NODE,
+    caret_blink_epoch_ms: u64 = 0,
     range_drag_node: NodeId = NULL_NODE,
     range_drag_changed: bool = false,
     scroll_x: f32 = 0.0,
@@ -5781,7 +5783,9 @@ pub struct CdpPageSession {
     }
 
     pub fn markDocumentObserved(*_, depth: i64) {
-        _.known_dom_nodes.clearRetainingCapacity();
+        if (!_.dom_document_sent) {
+            _.known_dom_nodes.clearRetainingCapacity();
+        }
         if (_.doc.root_element != NULL_NODE) {
             _.markDomSubtreeKnown(_.doc.root_element, depth, true);
         }
@@ -8010,6 +8014,9 @@ pub struct CdpPageSession {
             _.ctx.freeValue(val);
         }
 
+        if (focused_node != NULL_NODE && focused_node != _.focused_node) {
+            _.caret_blink_epoch_ms = getHostNowMs();
+        }
         _.focused_node = focused_node;
         _.doc.focused_node = focused_node;
 
@@ -8408,6 +8415,7 @@ pub struct CdpPageSession {
             viewport_scroll_x: _.scroll_x,
             viewport_scroll_y: _.scroll_y,
             doc_url: _.url,
+            caret_blink_epoch_ms: _.caret_blink_epoch_ms,
         };
 
         const final_out_w = if (clip_w > 0 && clip_h > 0) clip_w else vw;
@@ -10028,7 +10036,7 @@ pub struct CdpPageSession {
         }
     }
 
-    fn pollConsoleEvents(*_, out_events: []CdpEvent): usize {
+    pub fn pollConsoleEvents(*_, out_events: []CdpEvent): usize {
         if (dom := _.dom_ctx) {
             if (dom.console_count == 0) return 0;
 
