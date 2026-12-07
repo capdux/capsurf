@@ -3459,6 +3459,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
+            \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
             \\    var fixtureHtml = globalThis.__capsurf_native_load_fixture(resolvedUrl);
             \\    if (fixtureHtml !== null && fixtureHtml !== undefined) {
@@ -3519,7 +3520,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  } else {
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
-            \\      var fetchInit = { _resourceType: "document", _isNavigation: true, mode: "navigate" };
+            \\      var fetchInit = { _resourceType: "document", _isNavigation: true };
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
             \\      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
             \\      if (navOpts && navOpts.headers) fetchInit.headers = navOpts.headers;

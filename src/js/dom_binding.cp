@@ -661,6 +661,84 @@ fn jsIsObject(v: JSValue): bool {
     return v.tag == -1;
 }
 
+fn incrementWrappersRevivedPending(ctx: *JSContext, global_obj: JSValue, delta: i32) {
+    if (delta <= 0) return;
+    let cur: i32 = 0;
+    const prev_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers_revived_pending");
+    * = JS_ToInt32(ctx, &cur, prev_val);
+    JS_FreeValue(ctx, prev_val);
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_wrappers_revived_pending", jsInt(cur + delta));
+}
+
+fn reviveSubtreeFromWeakCache(ctx: *JSContext, dom_ctx: *JsDomContext, root_nid: NodeId) {
+    if (root_nid == NULL_NODE || @as(usize, root_nid) >= dom_ctx.doc.nodes.items.len) return;
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const weak_cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_weak_wrappers");
+    if (!jsIsObject(weak_cache)) {
+        JS_FreeValue(ctx, weak_cache);
+        return;
+    }
+    defer JS_FreeValue(ctx, weak_cache);
+    let cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    if (!jsIsObject(cache)) {
+        JS_FreeValue(ctx, cache);
+        cache = JS_NewObject(ctx);
+        * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_wrappers", JS_DupValue(ctx, cache), 1);
+    }
+    defer JS_FreeValue(ctx, cache);
+
+    let stack = std.ArrayListUnmanaged(NodeId).empty;
+    defer stack.deinit(std.heap.c_allocator);
+    stack.append(std.heap.c_allocator, root_nid) catch return;
+
+    let revived_count: i32 = 0;
+    const doc_ptr = unsafe { @intFromPtr(dom_ctx) };
+    while (stack.items.len > 0) {
+        const nid = stack.pop().?;
+        if (nid == NULL_NODE || @as(usize, nid) >= dom_ctx.doc.nodes.items.len) continue;
+
+        let key_buf: [64]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buf, "w{d}:{d}", .{ doc_ptr, nid }) catch "";
+        if (key.len > 0) {
+            let key_z: [65]u8 = undefined;
+            @memcpy(key_z[0..key.len], key);
+            key_z[key.len] = 0;
+            const wref = JS_GetPropertyStr(ctx, weak_cache, unsafe { @ptrCast(&key_z) });
+            if (jsIsObject(wref)) {
+                const deref_fn = JS_GetPropertyStr(ctx, wref, "deref");
+                if (JS_IsFunction(ctx, deref_fn)) {
+                    let dummy_args: [1]JSValue = [jsUndefined()];
+                    const target = JS_Call(ctx, deref_fn, wref, 0, unsafe { @ptrCast(&dummy_args) });
+                    if (jsIsObject(target)) {
+                        * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&key_z) }, JS_DupValue(ctx, target));
+                        const key_atom = JS_NewAtom(ctx, unsafe { @ptrCast(&key_z) });
+                        * = JS_DeleteProperty(ctx, weak_cache, key_atom, 0);
+                        JS_FreeAtom(ctx, key_atom);
+                        const dp_atom = JS_NewAtom(ctx, "_detachedParent");
+                        * = JS_DeleteProperty(ctx, target, dp_atom, 0);
+                        JS_FreeAtom(ctx, dp_atom);
+                        revived_count += 1;
+                    }
+                    JS_FreeValue(ctx, target);
+                }
+                JS_FreeValue(ctx, deref_fn);
+            }
+            JS_FreeValue(ctx, wref);
+        }
+
+        let child = dom_ctx.doc.nodes.items[@as(usize, nid)].first_child;
+        while (child != NULL_NODE && @as(usize, child) < dom_ctx.doc.nodes.items.len) {
+            stack.append(std.heap.c_allocator, child) catch break;
+            child = dom_ctx.doc.nodes.items[@as(usize, child)].next_sibling;
+        }
+    }
+
+    if (revived_count > 0) {
+        incrementWrappersRevivedPending(ctx, global_obj, revived_count);
+    }
+}
+
 pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId): JSValue {
     if (node_id == NULL_NODE) {
         return jsNull();
@@ -706,6 +784,7 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
                             const dp_atom = JS_NewAtom(ctx, "_detachedParent");
                             * = JS_DeleteProperty(ctx, target, dp_atom, 0);
                             JS_FreeAtom(ctx, dp_atom);
+                            incrementWrappersRevivedPending(ctx, global_obj, 1);
                         }
                         JS_FreeValue(ctx, wref);
                         JS_FreeValue(ctx, weak_cache);
@@ -1157,6 +1236,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         dom_ctx.recordChildRemoved(old_parent, child_nid);
     }
     dom_ctx.doc.appendChild(parent_nid, child_nid);
+    if (dom_ctx.doc.isConnectedNode(parent_nid)) {
+        reviveSubtreeFromWeakCache(ctx, dom_ctx, child_nid);
+    }
     const prev_id = dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
     dom_ctx.recordChildInserted(parent_nid, prev_id, child_nid);
     dom_ctx.layout_dirty = true;
@@ -1183,6 +1265,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         dom_ctx.recordChildRemoved(old_parent, child_nid);
     }
     dom_ctx.doc.insertBefore(parent_nid, child_nid, ref_nid);
+    if (dom_ctx.doc.isConnectedNode(parent_nid)) {
+        reviveSubtreeFromWeakCache(ctx, dom_ctx, child_nid);
+    }
     const prev_id = dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
     dom_ctx.recordChildInserted(parent_nid, prev_id, child_nid);
     dom_ctx.layout_dirty = true;
@@ -1223,6 +1308,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         }
     }
     el.dom_ctx.doc.appendChild(el.node_id, child_nid);
+    if (el.dom_ctx.doc.isConnectedNode(el.node_id)) {
+        reviveSubtreeFromWeakCache(ctx, el.dom_ctx, child_nid);
+    }
     let prev_id: NodeId = NULL_NODE;
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
         prev_id = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
@@ -1257,6 +1345,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         }
     }
     el.dom_ctx.doc.insertBefore(el.node_id, child_nid, ref_node_id);
+    if (el.dom_ctx.doc.isConnectedNode(el.node_id)) {
+        reviveSubtreeFromWeakCache(ctx, el.dom_ctx, child_nid);
+    }
     let prev_id: NodeId = NULL_NODE;
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
         prev_id = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;

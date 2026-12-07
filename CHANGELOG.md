@@ -6879,3 +6879,8 @@
   - `src/js/impl/{node_core,node_dom_core}_impl.cp` & `src/js/dom_binding.cp`（`inert_doc` `appendChild` 跨文档隔离 + `scrollWidth`/`scrollHeight` `@ceil`）
   - `src/cdp/{kitesurf_facade,scene_stream}.cp`（`ackFrame` 序列范围校验）
   - `src/layout/{taffy_driver,style_bridge,taffy_bridge}.cp` & `cap_modules/taffy/src/{style,table}.cp`（`td_measureTaffyNode` 动态测量 + `CaptionSide.Bottom`）
+
+### Phase 1399 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_image_iframe_impl.cp`（同源 iframe 响应字符集解码与上报）
+  - `src/js/impl/{cssom_rules,dom_binding_tail,element_ext}_impl.cp`、`src/js/dom_binding.cp`、`src/css/stylo_adapter.cp`（CSSOM 文本镜像与释放节点属性/表单状态清理）

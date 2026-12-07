@@ -101,7 +101,10 @@ fn sa_isFocused(ctx: usize, el: stylo.ElementHandle): bool {
 }
 
 fn sa_isChecked(ctx: usize, el: stylo.ElementHandle): bool {
-    return sa_getAttr(ctx, el, "checked") != null;
+    const doc = sa_getDoc(ctx);
+    const idx: usize = @as(usize, el);
+    if (el == NULL_NODE || idx >= unsafe { doc.nodes.items.len }) return false;
+    return unsafe { doc.nodes.items[idx].isChecked() };
 }
 
 fn sa_isDisabled(ctx: usize, el: stylo.ElementHandle): bool {

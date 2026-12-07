@@ -1956,17 +1956,29 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
     * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_hasCssomMutation", jsBool(true)) };
 
     if (sheetIsStyleElement(ctx, data.owner_node)) {
-        const fc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
-        defer JS_FreeValue(ctx, fc);
-        let fc_nt: i32 = 0;
-        if (fc.tag == JS_TAG_OBJECT && !jsIsNull(fc)) {
-            const nt_v = unsafe { JS_GetPropertyStr(ctx, fc, "nodeType") };
-            * = JS_ToInt32(ctx, &fc_nt, nt_v);
-            JS_FreeValue(ctx, nt_v);
+        const remove_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "removeChild") };
+        if (JS_IsFunction(ctx, remove_fn)) {
+            while (true) {
+                const fc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
+                if (fc.tag != JS_TAG_OBJECT || jsIsNull(fc)) {
+                    JS_FreeValue(ctx, fc);
+                    break;
+                }
+                let rargs: [1]JSValue = [fc];
+                const rr = unsafe { JS_Call(ctx, remove_fn, data.owner_node, 1, @ptrCast(&rargs[0])) };
+                if (jsIsException(rr)) {
+                    const ex = JS_GetException(ctx);
+                    JS_FreeValue(ctx, ex);
+                    JS_FreeValue(ctx, rr);
+                    JS_FreeValue(ctx, fc);
+                    break;
+                }
+                JS_FreeValue(ctx, rr);
+                JS_FreeValue(ctx, fc);
+            }
         }
-        if (fc_nt == 3) {
-            * = unsafe { JS_SetPropertyStr(ctx, fc, "data", jsNewString(ctx, buf.items)) };
-        } else if ((fc.tag != JS_TAG_OBJECT || jsIsNull(fc)) && buf.items.len > 0) {
+        JS_FreeValue(ctx, remove_fn);
+        if (buf.items.len > 0) {
             const global = JS_GetGlobalObject(ctx);
             const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
             let targs: [1]JSValue = [jsNewString(ctx, buf.items)];

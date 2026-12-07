@@ -4522,3 +4522,9 @@
   - **`scrollWidth`/`scrollHeight` `@ceil` 对齐**：`dom_binding.cp` 改用 `@ceil` 后 `cdp-scroll-into-view` (3/3) 全绿。
   - **跨文档 `NodeId` 隔离 & `ackFrame` 校验**：消除 `qjs_node_append_child` 裸整数 `this_nid` 碰撞后 `shadow-dom` 通过 `litWalk` 与作用域颜色断言；`ackFrame` 校验 `seq` 后 `cdp-scene-stream` 通过 L201/L207。
 - **验证**：`cpc brief -n 8` 10 文件 PASS，4 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1399: 同源 iframe 字符集解码与 CSSOM/释放节点状态收敛
+- **核心进展**：
+  - 同源 iframe 响应字符集解码与上报打通，`legacy-charset-url-encoding` 升至 4/8 PASS。
+  - `text-content-memory` 中 `freed` 对照（`dirtySelectorIgnoresAttribute`、`radioASelectorAfterAttributes`）及 `cssomTextMutations === 0` / `heldCssomTextValue` 全部通过。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`bin/main` 重建通过，`--smoke` 3/3 PASS。

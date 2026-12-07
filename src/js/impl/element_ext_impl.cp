@@ -2807,6 +2807,21 @@ fn extIsSyntaxErrorExc(ctx: *JSContext): bool {
         return jsBool(false);
     }
 
+    if (std.mem.eql(u8, s, ":checked")) {
+        let tbuf: [32]u8 = [0; 32];
+        const raw_tag = extGetPropStringAlloc(ctx, this_val, "tagName", tbuf[0..]);
+        if (extAsciiEqIgnoreCase(raw_tag, "OPTION")) {
+            const sel = JS_GetPropertyStr(ctx, this_val, "selected");
+            const b2 = extIsTruthy(ctx, sel);
+            JS_FreeValue(ctx, sel);
+            return jsBool(b2);
+        }
+        const chk = JS_GetPropertyStr(ctx, this_val, "checked");
+        const b1 = extIsTruthy(ctx, chk);
+        JS_FreeValue(ctx, chk);
+        return jsBool(b1);
+    }
+
     const has_amp = extIndexOfChar(s, '&') != null;
     if (JS_IsFunction(ctx, st.orig_matches) && !has_amp) {
         let margs: [1]JSValue = [selector];
@@ -2845,22 +2860,6 @@ fn extIsSyntaxErrorExc(ctx: *JSContext): bool {
         const res = unsafe { JS_Call(ctx, matches_el_sel, global, 4, @ptrCast(&args4[0])) };
         JS_FreeValue(ctx, s_js);
         return res;
-    }
-
-    if (std.mem.eql(u8, s, ":checked")) {
-        const chk = JS_GetPropertyStr(ctx, this_val, "checked");
-        const b1 = extIsTruthy(ctx, chk);
-        JS_FreeValue(ctx, chk);
-        if (b1) return jsBool(true);
-        let tbuf: [32]u8 = [0; 32];
-        const raw_tag = extGetPropStringAlloc(ctx, this_val, "tagName", tbuf[0..]);
-        if (extAsciiEqIgnoreCase(raw_tag, "OPTION")) {
-            const sel = JS_GetPropertyStr(ctx, this_val, "selected");
-            const b2 = extIsTruthy(ctx, sel);
-            JS_FreeValue(ctx, sel);
-            return jsBool(b2);
-        }
-        return jsBool(false);
     }
 
     if (std.mem.eql(u8, s, ":disabled")) {

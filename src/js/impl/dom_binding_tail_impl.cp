@@ -4895,6 +4895,18 @@ fn dtlIsFetchableImgUrl(u: []const u8): bool {
     return jsUndefined();
 }
 
+fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_v = JS_GetPropertyStr(ctx, g, "__capsurf_set_checked_state");
+    defer JS_FreeValue(ctx, fn_v);
+    if (JS_IsFunction(ctx, fn_v)) {
+        let args: [2]JSValue = [el, jsBool(b)];
+        const r = JS_Call(ctx, fn_v, g, 2, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, r);
+    }
+}
+
 @c fn dtlWrappedSetAttribute(
     ctx: *JSContext,
     this_val: JSValue,
@@ -5000,6 +5012,7 @@ fn dtlIsFetchableImgUrl(u: []const u8): bool {
             if (should_sync) {
                 * = JS_SetPropertyStr(ctx, this_val, "_checkedDirty", jsBool(false));
                 * = JS_SetPropertyStr(ctx, this_val, "_uncheckedByRadioAttr", jsBool(false));
+                dtlSyncCheckedState(ctx, this_val, true);
                 const itype = dtlGetAttrSlice(ctx, alloc, this_val, "type");
                 const rname = dtlGetAttrSlice(ctx, alloc, this_val, "name");
                 defer if (itype.len > 0) alloc.free(itype);
@@ -5052,6 +5065,7 @@ fn dtlIsFetchableImgUrl(u: []const u8): bool {
                                             JS_FreeValue(ctx, rcd);
                                             * = JS_SetPropertyStr(ctx, rr, "_checkedDirty", jsBool(true));
                                             * = JS_SetPropertyStr(ctx, rr, "_checked", jsBool(false));
+                                            dtlSyncCheckedState(ctx, rr, false);
                                         }
                                     }
                                     JS_FreeValue(ctx, rr);
