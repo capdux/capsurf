@@ -1389,7 +1389,16 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
         }
     }
 
+    let added_no_redirect = false;
+    if (std.mem.eql(u8, st.redirect_mode, "manual") || std.mem.eql(u8, st.redirect_mode, "error")) {
+        if (fcFindHeader(st.headers_list.items, "__capsurf_no_redirect") == null) {
+            fcSetOrUpdateHeader(alloc, &st.headers_list, "__capsurf_no_redirect", "1");
+            added_no_redirect = true;
+        }
+    }
+
     const hdrs_json = fcStringifyHeadersJson(ctx, st.headers_list.items, alloc);
+    if (added_no_redirect) fcRemoveHeader(alloc, &st.headers_list, "__capsurf_no_redirect");
     if (added_cl) fcRemoveHeader(alloc, &st.headers_list, "content-length");
     if (added_cache_cc) fcRemoveHeader(alloc, &st.headers_list, "cache-control");
     if (added_cache_pragma) fcRemoveHeader(alloc, &st.headers_list, "pragma");

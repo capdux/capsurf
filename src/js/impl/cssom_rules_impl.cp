@@ -2625,8 +2625,17 @@ fn crParseCounterStyleRule(
     }
 
     const raw_name = trimAscii(trimmed[14..open_b]);
-    // Reject dangling escape before '{' (e.g. "dangling\\ ")
-    if (trimmed[open_b - 1] == '\\') {
+    // Reject empty name or dangling odd trailing backslashes (e.g. "dangling\\ ")
+    if (raw_name.len == 0) {
+        return webidlThrowDOMException(ctx, "Invalid @counter-style name.", "SyntaxError");
+    }
+    let bs_count: usize = 0;
+    let bi_name: usize = raw_name.len;
+    while (bi_name > 0 && raw_name[bi_name - 1] == '\\') {
+        bs_count += 1;
+        bi_name -= 1;
+    }
+    if ((bs_count % 2) == 1) {
         return webidlThrowDOMException(ctx, "Invalid @counter-style name.", "SyntaxError");
     }
     const name_canon = crParseCounterStyleNameAlloc(alloc, raw_name) orelse {

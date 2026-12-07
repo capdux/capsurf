@@ -2569,6 +2569,17 @@ fn td_buildTaffySubtree(
                             }
                         }
                     }
+                } else if (ic_node.kind == .Replaced && !ic_node.style.position.isOutOfFlow()) {
+                    const ic_tid = ctx.box_to_taffy.items[@as(usize, ic_id)];
+                    if (ic_tid != NULL_TAFFY_NODE) {
+                        if (ic_style_val := ctx.taffy_tree.style(ic_tid) catch null) {
+                            let ic_style = ic_style_val;
+                            if (ic_style.flex_shrink != 0.0) {
+                                ic_style.flex_shrink = 0.0;
+                                ctx.taffy_tree.setStyle(ic_tid, ic_style)?;
+                            }
+                        }
+                    }
                 }
                 ic_id = ic_node.next_sibling;
             }

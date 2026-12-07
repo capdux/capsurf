@@ -6908,3 +6908,11 @@
   - `src/js/impl/{cssom_props,element_style_dir,cssom_rules,html_innertext_slot,window_page_ops,window_tail_globals,window_core_env,html_image_iframe,fetch_core}_impl.cp` & `src/net/mock_fixtures.cp`
 - **新增/更新**：
   - `test/e2e/cp/direct_cdp.cp` & `test/e2e/cp/test_direct_cdp_e2e{,_batch2..21}.cp`（21 批共 168 个 1:1 复刻的 4 线程直连内核 CDP 套件）
+
+### Phase 1403 (2026-12-07)
+- **修改**：
+  - `src/layout/taffy_driver.cp`（`!ifc_nowrap` 下 `Replaced` 子节点 `flex_shrink = 0.0`）
+  - `src/js/impl/cssom_rules_impl.cp`（`crParseCounterStyleRule` `raw_name` 末尾悬空反斜杠校验）
+  - `src/js/impl/fetch_core_impl.cp`、`src/net/http_loader.cp`、`src/cdp/{session,page}.cp`（`__capsurf_no_redirect` 跳过 3xx 自动跟随）
+- **新增**：
+  - `test/e2e/cp/test_direct_cdp_e2e_batch22..32.cp`（累计 32 批共 256 个 1:1 复刻的 4 线程直连内核 CDP 套件）

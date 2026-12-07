@@ -4546,3 +4546,10 @@
   - **4 线程直连内核 CDP 零段错误**：将 `g_dom_raw_rt_ptr` 与 `src/cdp/{runtime,network,session_hooks}.cp` 共享状态全部改为 `@tls let`，8 批测试（`batch1`/`7`/`8`/`9`/`12`/`13`/`17`/`18`）在 4 线程下全部 **8/8 PASS**（耗时 `1.07s`–`5.39s`）。
   - **7 个黑盒 E2E 套件 100% 转绿**：`css-supports-condition` (2/2)、`inline-box-baseline-shift` (5/5)、`inline-svg-vertical-align` (2/2)、`inline-wasm-bake` (2/2)、`kitesurf-page-ops` (3/3)、`text-setters` (1/1)、`written-script-order` (7/7)，且 `inline-positioning-regressions` 升至 5/7 PASS。
 - **验证**：`test_js_dom.cp` 9/9、`test_layout.cp` 3/3、`bin/main` 编译通过（373.96s），`--smoke` 3/3 PASS。
+
+## Phase 1403: `canvas-natural-size` & `cssom-counter-style-rule` 转绿 & 直连 CDP 扩展至 32 批 (256 套件)
+- **核心排障**：
+  - `taffy_driver.cp` 在 `!ifc_nowrap` 分支将 `Replaced` 子节点 `flex_shrink` 置为 `0.0`，解决 `<canvas>` 在窄容器内被 flex 压缩的问题，`canvas-natural-size` 1/1 全绿。
+  - `cssom_rules_impl.cp` 修复 `crParseCounterStyleRule` 悬空反斜杠检查目标为 `raw_name` 末尾，`cssom-counter-style-rule` 1/1 全绿。
+  - 4 线程直连内核 CDP 套件库扩展至 `batch32`（累计 32 批 256 套件）。
+- **验证**：`test_native_webapis.cp` 7/7、`test_layout.cp` 3/3、`bin/main` 编译通过（367.83s），`--smoke` 3/3 PASS。

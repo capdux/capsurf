@@ -3754,7 +3754,7 @@ pub fn buildAsyncNavHttpRequest(
                 }
                 const val = active_eh[v_start..p];
                 if (p < active_eh.len && active_eh[p] == '"') p += 1;
-                if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth")) continue;
+                if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
                 if (key.len > 0 && extra_len + key.len + val.len + 4 < extra_buf.len) {
                     const h_line = std.fmt.bufPrint(extra_buf[extra_len..], "{s}: {s}\r\n", .{ key, val }) catch break;
                     extra_len += h_line.len;

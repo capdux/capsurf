@@ -621,7 +621,7 @@ pub struct HttpLoader {
                 }
                 const val = trimmed_eh[v_start..p];
                 if (p < trimmed_eh.len && trimmed_eh[p] == '"') p += 1;
-                if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth")) continue;
+                if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
                 if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + key.len + val.len + 4 <= buf.len) {
                     const h_line = std.fmt.bufPrint(buf[pos..], "{s}: {s}\r\n", .{ key, val }) catch break;
                     pos += h_line.len;
@@ -634,7 +634,7 @@ pub struct HttpLoader {
                 if (line.len == 0) continue;
                 if (colon := std.mem.indexOfScalar(u8, line, ':')) {
                     const key = std.mem.trim(u8, line[0..colon], " \t");
-                    if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth")) continue;
+                    if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
                     if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + line.len + 2 <= buf.len) {
                         @memcpy(buf[pos .. pos + line.len], line);
                         pos += line.len;
@@ -681,7 +681,8 @@ pub struct HttpLoader {
                 if (std.ascii.eqlIgnoreCase(name, "cookie") ||
                     std.ascii.eqlIgnoreCase(name, "host") ||
                     std.ascii.eqlIgnoreCase(name, "content-length") ||
-                    std.ascii.eqlIgnoreCase(name, "__capsurf_keep_auth"))
+                    std.ascii.eqlIgnoreCase(name, "__capsurf_keep_auth") ||
+                    std.ascii.eqlIgnoreCase(name, "__capsurf_no_redirect"))
                 {
                     continue;
                 }
@@ -1106,6 +1107,8 @@ pub struct HttpLoader {
             };
         }
 
+        const no_redirect: bool = redirect_depth == 0 && HttpLoader.containsIgnoreCase(session.extra_headers, "__capsurf_no_redirect");
+
         // 2.4. Follow mock redirect endpoints per-hop (Fetch §http-redirect-fetch)
         if (HttpLoader.isMockRedirectUrl(url)) {
             if (std.mem.indexOf(u8, url, "/loud-redirect") != null) {
@@ -1113,6 +1116,19 @@ pub struct HttpLoader {
             }
             let next_buf: [1024]u8 = undefined;
             if (next_slice := HttpLoader.resolveMockRedirectTarget(url, &next_buf)) {
+                if (no_redirect) {
+                    let raw_hdr_buf: [2048]u8 = undefined;
+                    const raw_hdrs = std.fmt.bufPrint(&raw_hdr_buf, "Location: {s}\r\n", .{next_slice}) catch "Location: /\r\n";
+                    const dup_hdrs = session.allocator.dupe(u8, raw_hdrs) catch raw_hdrs;
+                    return HttpLoaderResult{
+                        status_code: 302,
+                        status_text: "Found",
+                        final_url: url,
+                        html: "",
+                        content_type: "text/plain",
+                        raw_headers: dup_hdrs,
+                    };
+                }
                 const next_url = session.allocator.dupe(u8, next_slice) catch return error.OutOfMemory;
                 const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
                 const next_strip = eff_strip_credentials || cross_origin;
@@ -1273,7 +1289,7 @@ pub struct HttpLoader {
                             }
                         }
                     }
-                    if (duped_headers.len > 0 && redirect_depth < 20 && (status_c == 301 || status_c == 302 || status_c == 303 || status_c == 307 || status_c == 308)) {
+                    if (!no_redirect && duped_headers.len > 0 && redirect_depth < 20 && (status_c == 301 || status_c == 302 || status_c == 303 || status_c == 307 || status_c == 308)) {
                         let loc_it = std.mem.splitScalar(u8, duped_headers, '\n');
                         while (raw_line := loc_it.next()) {
                             const line = std.mem.trim(u8, raw_line, "\r");
@@ -1506,7 +1522,7 @@ pub struct HttpLoader {
                     }
                     const val = trimmed_eh[v_start..p];
                     if (p < trimmed_eh.len && trimmed_eh[p] == '"') p += 1;
-                    if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth")) continue;
+                    if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
                     const is_cl = std.ascii.eqlIgnoreCase(key, "content-length");
                     if (is_cl && has_content_length) continue;
                     if (key.len > 0 && !HttpLoader.hasHeaderIgnoreCase(fetch_headers, key) && req_pos + key.len + val.len + 4 < req_buf.len) {
@@ -1674,7 +1690,7 @@ pub struct HttpLoader {
         }
 
         // Handle HTTP Redirects (301, 302, 303, 307, 308)
-        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+        if (!no_redirect && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)) {
             let loc_it = std.mem.splitSequence(u8, headers_part, "\r\n");
             while (line := loc_it.next()) {
                 if (std.mem.startsWith(u8, line, "Location:") || std.mem.startsWith(u8, line, "location:")) {

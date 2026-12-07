@@ -646,6 +646,7 @@ pub struct PendingAsyncHttpSlot {
     method_buf: [16]u8 = [0; 16],
     method_len: usize = 0,
     redirect_count: u8 = 0,
+    no_redirect: bool = false,
     recv_buf: ([]u8)? = null,
     recv_len: usize = 0,
     resolve_fn: JSValue = JSValue{ .u = .{ .uint64 = 0 }, .tag = 0 },
@@ -805,6 +806,7 @@ fn sessionHttpRequestAsyncHook(
                         if (m_n > 0) @memcpy(slot.method_buf[0..m_n], method[0..m_n]);
                         slot.method_len = m_n;
                         slot.redirect_count = 0;
+                        slot.no_redirect = false;
                         slot.recv_buf = null;
                         slot.recv_len = 0;
                         slot.resolve_fn = resolve_fn;
@@ -875,6 +877,7 @@ fn sessionHttpRequestAsyncHook(
     let has_custom_accept = false;
     let has_custom_referer = false;
     let has_custom_cl = false;
+    let has_no_redirect = false;
 
     const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
     if (trimmed_hj.len >= 2 && trimmed_hj[0] == '{') {
@@ -920,6 +923,10 @@ fn sessionHttpRequestAsyncHook(
                 }
             }
             if (std.ascii.eqlIgnoreCase(eff_key, "host") || std.ascii.eqlIgnoreCase(eff_key, "connection")) continue;
+            if (std.ascii.eqlIgnoreCase(eff_key, "__capsurf_no_redirect")) {
+                has_no_redirect = true;
+                continue;
+            }
             if (std.ascii.eqlIgnoreCase(eff_key, "user-agent")) {
                 if (has_custom_ua) continue;
                 has_custom_ua = true;
@@ -1106,6 +1113,7 @@ fn sessionHttpRequestAsyncHook(
     if (m_n > 0) @memcpy(slot.method_buf[0..m_n], method[0..m_n]);
     slot.method_len = m_n;
     slot.redirect_count = 0;
+    slot.no_redirect = has_no_redirect;
     slot.recv_buf = rbuf;
     slot.recv_len = 0;
     slot.resolve_fn = resolve_fn;
@@ -9268,7 +9276,7 @@ pub struct CdpPageSession {
             defer if (extra_hdrs_json.len > 2) _.allocator.free(extra_hdrs_json);
             const mime_type = extractAsyncMime(raw_hdrs);
 
-            if ((status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308) && slot.redirect_count < 8) {
+            if (!slot.no_redirect && (status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308) && slot.redirect_count < 8) {
                 let loc_val: []const u8 = "";
                 let loc_it = std.mem.splitSequence(u8, raw_hdrs, "\r\n");
                 while (hline := loc_it.next()) {
