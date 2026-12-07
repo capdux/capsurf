@@ -1667,7 +1667,7 @@ pub struct LayoutTree {
                     height: svg_h,
                     visible: true,
                 };
-            } else if (cnode.hasTag("g")) {
+            } else if (cnode.hasTag("g") || cnode.hasTag("a")) {
                 _.layoutSvgChildren(doc, styles, child, content_x, content_y, offset_x, offset_y, min_x, min_y, scale, svg_w, svg_h, clip_to_svg, cur_tx, cur_ty);
                 let has_bounds = false;
                 let g_min_x: f32 = 0.0;

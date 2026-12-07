@@ -829,6 +829,47 @@ fn serializeComputedTransform(cctx: CmCtx, val_s: []const u8, computed_decl: JSV
 // 5. evalLinkMediaMatchesScreen & Dynamic Link/Shadow Overrides
 // =========================================================================
 
+let cm_empty_u8_slice: [0]u8 = [];
+
+fn cmDecodeDataTextCssAlloc(alloc: std.mem.Allocator, href: []const u8): []u8 {
+    const comma_idx = std.mem.indexOfScalar(u8, href, ',') orelse return cm_empty_u8_slice[0..0];
+    const payload = href[comma_idx + 1 ..];
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let di: usize = 0;
+    while (di < payload.len) : (di += 1) {
+        if (payload[di] == '%' && di + 2 < payload.len) {
+            const hi = std.fmt.charToDigit(payload[di + 1], 16) catch null;
+            const lo = std.fmt.charToDigit(payload[di + 2], 16) catch null;
+            if (hi != null && lo != null) {
+                out.append(alloc, (hi.? << 4) | lo.?) catch return cm_empty_u8_slice[0..0];
+                di += 2;
+                continue;
+            }
+        }
+        out.append(alloc, payload[di]) catch return cm_empty_u8_slice[0..0];
+    }
+    return out.toOwnedSlice(alloc) catch return cm_empty_u8_slice[0..0];
+}
+
+fn cmGetLinkDataCssAlloc(cctx: CmCtx, link: JSValue, get_attr: JSValue): []const u8 {
+    const ctx = cctx.ctx;
+    const alloc = cctx.alloc;
+    const j_href_s = jsNewString(ctx, "href");
+    defer JS_FreeValue(ctx, j_href_s);
+    let href_args: [1]JSValue = [j_href_s];
+    const href_val = JS_Call(ctx, get_attr, link, 1, unsafe { @ptrCast(&href_args[0]) });
+    if (jsIsException(href_val)) {
+        cmClearException(ctx);
+        return "";
+    }
+    defer JS_FreeValue(ctx, href_val);
+    const href_str = cmTrim(cmJsToStr(cctx, href_val));
+    if (cmStartsWithIgnoreCase(href_str, "data:text/css")) {
+        return cmDecodeDataTextCssAlloc(alloc, href_str);
+    }
+    return "";
+}
+
 fn evalLinkMediaMatchesScreen(alloc: std.mem.Allocator, media_attr: []const u8): bool {
     const raw = cmToLowerAlloc(alloc, cmTrim(media_attr));
     if (raw.len == 0 || std.mem.eql(u8, raw, "all") || std.mem.eql(u8, raw, "screen")) return true;
@@ -1257,7 +1298,8 @@ fn getDynamicLinkOverrides(cctx: CmCtx, element: JSValue): std.StringHashMapUnma
             if (jsIsException(lr)) cmClearException(cctx.ctx) else JS_FreeValue(cctx.ctx, lr);
         }
 
-        const raw_css = cmGetPropStrAlloc(cctx, sheet, "_cascadeCssText") ?? "";
+        const raw_css_prop = cmGetPropStrAlloc(cctx, sheet, "_cascadeCssText") ?? "";
+        const raw_css = if (raw_css_prop.len > 0) raw_css_prop else cmGetLinkDataCssAlloc(cctx, link, get_attr);
         if (raw_css.len == 0) continue;
         const clean_css = cmStripCssComments(cctx.alloc, raw_css);
         const chunks = cmSplitStylesheetRules(cctx.alloc, clean_css);

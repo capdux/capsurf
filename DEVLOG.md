@@ -4553,3 +4553,9 @@
   - `cssom_rules_impl.cp` 修复 `crParseCounterStyleRule` 悬空反斜杠检查目标为 `raw_name` 末尾，`cssom-counter-style-rule` 1/1 全绿。
   - 4 线程直连内核 CDP 套件库扩展至 `batch32`（累计 32 批 256 套件）。
 - **验证**：`test_native_webapis.cp` 7/7、`test_layout.cp` 3/3、`bin/main` 编译通过（367.83s），`--smoke` 3/3 PASS。
+
+## Phase 1404: 全量 316 个可直连 E2E 套件覆盖（47 批），20 批 8/8 全绿，直连通过率 85.6% (315/368)
+- **核心突破**：
+  - **47 批覆盖全库全部 316 个可直连内核 E2E 套件**：完成 `batch33..47` 15 批 120 套件迁移与门禁验证；直连 CDP 实跑 `46/47` 批达 **315 / 368 PASS（85.6%）**，其中 **20 批 8/8 100% 全绿**（`batch28`/`38`/`39`/`40`/`41`/`42`/`43`/`44`/`46`/`47` 等）。
+  - **关键根因修复**：`idb_impl.cp` 修复 `IDBKeyRange.only` 共享内存双重释放；`direct_cdp.cp` 补齐 `performPendingNavigation` 冲刷；`painter.cp` 将 `outline` 绘制移至 `clip-path` 之前；`session_hooks.cp` 补齐 `data:` URL CSP/SRI 门禁与模块依赖图加载；`html_image_iframe_impl.cp` 补齐 `data:` URL `charset` `TextDecoder` 解码。
+- **验证**：5 套原生单元测试全绿；`bin/main` 编译通过（373.51s），`bun test` **`collection-named-shadowing` (1/1)、`cross-origin-redirect-shell` (3/3)、`link-media-scope` (1/1)、`tabs-tab-stops` (4/4)** 转绿。

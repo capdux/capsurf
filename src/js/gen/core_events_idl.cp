@@ -32,6 +32,7 @@ import {
     webidlThrowTypeError,
     webidlDefineMethod,
     webidlDefineGetterSetter,
+    webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 
 pub let g_domexception_class_id: u32 = 0;
@@ -79,15 +80,16 @@ pub fn register_domexception_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     if (g_domexception_class_id == 0) {
         * = JS_NewClassID(rt, &g_domexception_class_id);
     }
-    let class_def = JSClassDef { class_name: "DOMException" };
+    let class_def = JSClassDef { class_name: "DOMException", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_domexception_class_id, &class_def);
     webidlRegisterDescriptor(g_domexception_class_id, 0, "DOMException");
     const proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, proto, "name", qjs_domexception_get_name, null);
     webidlDefineGetterSetter(ctx, proto, "message", qjs_domexception_get_message, null);
     webidlDefineGetterSetter(ctx, proto, "code", qjs_domexception_get_code, null);
+    webidlDefineToStringTag(ctx, proto, "DOMException");
     JS_SetClassProto(ctx, g_domexception_class_id, JS_DupValue(ctx, proto));
-    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_domexception_ctor, "DOMException", 0, 1, 0) };
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_domexception_ctor, "DOMException", 0, 2, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "DOMException", ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, proto);
@@ -196,7 +198,7 @@ pub fn register_event_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) 
     if (g_event_class_id == 0) {
         * = JS_NewClassID(rt, &g_event_class_id);
     }
-    let class_def = JSClassDef { class_name: "Event" };
+    let class_def = JSClassDef { class_name: "Event", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_event_class_id, &class_def);
     webidlRegisterDescriptor(g_event_class_id, 0, "Event");
     const proto = JS_NewObject(ctx);
@@ -210,8 +212,9 @@ pub fn register_event_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) 
     webidlDefineMethod(ctx, proto, "stopPropagation", qjs_event_stopPropagation, 0);
     webidlDefineMethod(ctx, proto, "stopImmediatePropagation", qjs_event_stopImmediatePropagation, 0);
     webidlDefineMethod(ctx, proto, "preventDefault", qjs_event_preventDefault, 0);
+    webidlDefineToStringTag(ctx, proto, "Event");
     JS_SetClassProto(ctx, g_event_class_id, JS_DupValue(ctx, proto));
-    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_event_ctor, "Event", 1, 1, 0) };
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_event_ctor, "Event", 1, 2, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Event", ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, proto);
@@ -239,7 +242,7 @@ pub fn register_customevent_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     if (g_customevent_class_id == 0) {
         * = JS_NewClassID(rt, &g_customevent_class_id);
     }
-    let class_def = JSClassDef { class_name: "CustomEvent" };
+    let class_def = JSClassDef { class_name: "CustomEvent", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_customevent_class_id, &class_def);
     webidlRegisterDescriptor(g_customevent_class_id, g_event_class_id, "CustomEvent");
     const proto = JS_NewObject(ctx);
@@ -253,8 +256,9 @@ pub fn register_customevent_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     }
     JS_FreeValue(ctx, p_ctor);
     webidlDefineGetterSetter(ctx, proto, "detail", qjs_customevent_get_detail, null);
+    webidlDefineToStringTag(ctx, proto, "CustomEvent");
     JS_SetClassProto(ctx, g_customevent_class_id, JS_DupValue(ctx, proto));
-    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_customevent_ctor, "CustomEvent", 1, 1, 0) };
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_customevent_ctor, "CustomEvent", 1, 2, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CustomEvent", ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, proto);
@@ -300,15 +304,16 @@ pub fn register_eventtarget_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     if (g_eventtarget_class_id == 0) {
         * = JS_NewClassID(rt, &g_eventtarget_class_id);
     }
-    let class_def = JSClassDef { class_name: "EventTarget" };
+    let class_def = JSClassDef { class_name: "EventTarget", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_eventtarget_class_id, &class_def);
     webidlRegisterDescriptor(g_eventtarget_class_id, 0, "EventTarget");
     const proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, proto, "addEventListener", qjs_eventtarget_addEventListener, 2);
     webidlDefineMethod(ctx, proto, "removeEventListener", qjs_eventtarget_removeEventListener, 2);
     webidlDefineMethod(ctx, proto, "dispatchEvent", qjs_eventtarget_dispatchEvent, 1);
+    webidlDefineToStringTag(ctx, proto, "EventTarget");
     JS_SetClassProto(ctx, g_eventtarget_class_id, JS_DupValue(ctx, proto));
-    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_eventtarget_ctor, "EventTarget", 0, 1, 0) };
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_eventtarget_ctor, "EventTarget", 0, 2, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "EventTarget", ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, proto);

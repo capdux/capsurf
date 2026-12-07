@@ -1297,6 +1297,23 @@ pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, targ
         const ok_s = "1";
         return JS_NewStringLen(ctx, ok_s.ptr, ok_s.len);
     }
+    if (std.mem.eql(u8, mode, "external_csp")) {
+        let pi: usize = 0;
+        while (pi < pcount) : (pi += 1) {
+            if (!isExternalScriptAllowed(&policies[pi], doc_origin, target, nonce, false, false)) {
+                return jsNull();
+            }
+        }
+        const ok_s = "1";
+        return JS_NewStringLen(ctx, ok_s.ptr, ok_s.len);
+    }
+    if (std.mem.eql(u8, mode, "sri")) {
+        if (integrity.len > 0 && !verifySriIntegrity(integrity, target)) {
+            return jsNull();
+        }
+        const ok_s = "1";
+        return JS_NewStringLen(ctx, ok_s.ptr, ok_s.len);
+    }
 
     const is_parser_mode = std.mem.eql(u8, mode, "parser_external");
     const is_worker_mode = std.mem.eql(u8, mode, "worker");
@@ -4897,8 +4914,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (visited[absUrl]) return Promise.resolve({ ok: true, exports: visited[absUrl] });\n" ++
     "    if (!visited.__inflight) visited.__inflight = Object.create(null);\n" ++
     "    if (visited.__inflight[absUrl]) return visited.__inflight[absUrl];\n" ++
-    "    if (typeof g.__capsurf_fixture_fetch !== 'function') return Promise.resolve({ ok: false, reason: 'no-bridge' });\n" ++
-    "    var raw = g.__capsurf_fixture_fetch(absUrl, getSessionExtraHeadersJson());\n" ++
+    "    var raw = null;\n" ++
+    "    if (absUrl.indexOf('data:') === 0) {\n" ++
+    "      raw = decodeDataScriptUrl(absUrl);\n" ++
+    "    } else {\n" ++
+    "      if (typeof g.__capsurf_fixture_fetch !== 'function') return Promise.resolve({ ok: false, reason: 'no-bridge' });\n" ++
+    "      raw = g.__capsurf_fixture_fetch(absUrl, getSessionExtraHeadersJson());\n" ++
+    "    }\n" ++
     "    if (raw === null || raw === undefined) return Promise.resolve({ ok: false, reason: '404' });\n" ++
     "    var code = String(raw);\n" ++
     "    var preloadPin = getModulePreloadPin(absUrl);\n" ++
@@ -4984,8 +5006,8 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    }\n" ++
     "    if (insertedExtCount >= INSERTED_SCRIPT_CAP) { if (typeof console !== 'undefined' && console.warn) console.warn('[ks-inserted-script] budget: skipping ' + rawSrc); return; }\n" ++
     "    insertedExtCount += 1;\n" ++
-    "    if (rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
-    "    var absUrl = resolveUrlAbs(rawSrc);\n" ++
+    "    if (!isModule && rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { if (typeof g.__capsurf_script_gate === 'function') { if (docCsp.length > 0) { var cspOk = g.__capsurf_script_gate('external_csp', docOrigin, docCsp, rawSrc, nonceAttr, '', '0'); if (cspOk === null || cspOk === undefined) { dispatchCspViolation(node, rawSrc, 'script-src-elem', 'script-src', docCsp, ''); fireScriptEvent(node, 'error'); return; } } if (integrityAttr.length > 0) { var sriOk = g.__capsurf_script_gate('sri', docOrigin, '', decoded, '', integrityAttr, '1'); if (sriOk === null || sriOk === undefined) { fireScriptEvent(node, 'error'); return; } } } evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
+    "    var absUrl = (rawSrc.indexOf('data:') === 0) ? rawSrc : resolveUrlAbs(rawSrc);\n" ++
     "    if (isModule) {\n" ++
     "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
     "        var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
@@ -4995,7 +5017,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "          return;\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      if (absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
+    "      if (absUrl.indexOf('data:') !== 0 && absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
     "        if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script') && typeof g.fetch === 'function') {\n" ++
     "          g.fetch(absUrl, { _resourceType: 'script' }).then(function(res) {\n" ++
     "            if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++

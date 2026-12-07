@@ -3421,15 +3421,72 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    } catch (e) {}
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
-            \\  function decodeDataUrlText(urlStr) {
+            \\  function decodeDataUrlInfo(urlStr) {
             \\    var commaIdx = urlStr.indexOf(",");
-            \\    if (commaIdx === -1) return "";
+            \\    if (commaIdx === -1) return { html: "", charset: null, mimeType: null };
             \\    var meta = urlStr.slice(5, commaIdx);
             \\    var payload = urlStr.slice(commaIdx + 1);
-            \\    if (/;base64/i.test(meta)) {
-            \\      try { return typeof atob === "function" ? atob(payload) : payload; } catch (e) { return payload; }
+            \\    var mimePart = meta.split(";")[0].trim().toLowerCase();
+            \\    var dataMime = mimePart || "text/plain";
+            \\    var rawCs = (typeof globalThis.__capsurf_extractCharsetFromContentType === "function")
+            \\      ? globalThis.__capsurf_extractCharsetFromContentType(meta)
+            \\      : null;
+            \\    if (!rawCs) {
+            \\      var cm = meta.match(/;\s*charset\s*=\s*(?:"([^"]*)"|([^;,\s]+))/i);
+            \\      if (cm) rawCs = (cm[1] || cm[2] || "").trim();
             \\    }
-            \\    try { return decodeURIComponent(payload); } catch (e) { return payload; }
+            \\    var resolveEnc = typeof globalThis.__capsurf_resolveEncodingLabel === "function"
+            \\      ? globalThis.__capsurf_resolveEncodingLabel
+            \\      : (typeof globalThis.resolveEncodingLabel === "function" ? globalThis.resolveEncodingLabel : null);
+            \\    var dataCharset = (rawCs && resolveEnc) ? (resolveEnc(rawCs) || rawCs) : (rawCs || null);
+            \\    var bytes = null;
+            \\    if (/;base64/i.test(meta)) {
+            \\      try {
+            \\        var binStr = typeof atob === "function" ? atob(payload) : payload;
+            \\        bytes = new Uint8Array(binStr.length);
+            \\        for (var bi = 0; bi < binStr.length; bi++) bytes[bi] = binStr.charCodeAt(bi) & 255;
+            \\      } catch (e) {
+            \\        return { html: payload, charset: dataCharset, mimeType: dataMime };
+            \\      }
+            \\    } else if (dataCharset && typeof TextDecoder === "function") {
+            \\      var arr = [];
+            \\      for (var pi = 0; pi < payload.length; pi++) {
+            \\        if (payload.charCodeAt(pi) === 37 && pi + 2 < payload.length) {
+            \\          var h2 = payload.slice(pi + 1, pi + 3);
+            \\          if (/^[0-9a-fA-F]{2}$/.test(h2)) {
+            \\            arr.push(parseInt(h2, 16));
+            \\            pi += 2;
+            \\            continue;
+            \\          }
+            \\        }
+            \\        var cc = payload.charCodeAt(pi);
+            \\        if (cc < 128) {
+            \\          arr.push(cc);
+            \\        } else {
+            \\          var encUtf8 = typeof TextEncoder === "function" ? new TextEncoder().encode(payload.charAt(pi)) : [cc & 255];
+            \\          for (var ei = 0; ei < encUtf8.length; ei++) arr.push(encUtf8[ei]);
+            \\        }
+            \\      }
+            \\      bytes = new Uint8Array(arr);
+            \\    } else {
+            \\      try { return { html: decodeURIComponent(payload), charset: dataCharset, mimeType: dataMime }; } catch (e) {
+            \\        return { html: payload, charset: dataCharset, mimeType: dataMime };
+            \\      }
+            \\    }
+            \\    var txt = "";
+            \\    var decodeCs = dataCharset || "utf-8";
+            \\    if (typeof TextDecoder === "function") {
+            \\      try {
+            \\        txt = new TextDecoder(decodeCs).decode(bytes);
+            \\      } catch (e) {
+            \\        try { txt = new TextDecoder("utf-8").decode(bytes); } catch (e2) {
+            \\          for (var bi2 = 0; bi2 < bytes.length; bi2++) txt += String.fromCharCode(bytes[bi2]);
+            \\        }
+            \\      }
+            \\    } else {
+            \\      for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
+            \\    }
+            \\    return { html: txt, charset: dataCharset, mimeType: dataMime };
             \\  }
             \\  var isJavascriptUrl = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
             \\  if (!resolvedUrl || isJavascriptUrl || resolvedUrl === "about:blank" || resolvedUrl.startsWith("about:blank?") || resolvedUrl.startsWith("about:blank#")) {
@@ -3450,10 +3507,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    return;
             \\  }
             \\  if (resolvedUrl.startsWith("data:")) {
-            \\    var dhtml = decodeDataUrlText(resolvedUrl);
+            \\    var dinfo = decodeDataUrlInfo(resolvedUrl);
             \\    Promise.resolve().then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, dhtml)).then(function () {
+            \\      var dopts = (dinfo.charset || dinfo.mimeType) ? { charset: dinfo.charset, mimeType: dinfo.mimeType } : undefined;
+            \\      Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, dinfo.html, dopts)).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });

@@ -2560,8 +2560,21 @@ fn getAnchorHref(ctx: *JSContext, el: JSValue): JSValue {
         let xargs: [1]JSValue = [xhref];
         const xres = unsafe { JS_Call(ctx, get_attr, el, 1, @ptrCast(&xargs[0])) };
         JS_FreeValue(ctx, xhref);
-        if (!jsIsException(xres)) return xres;
-        clearPendingException(ctx);
+        if (!jsIsException(xres) && !jsIsNull(xres) && !jsIsUndefined(xres)) return xres;
+        if (jsIsException(xres)) clearPendingException(ctx) else JS_FreeValue(ctx, xres);
+
+        const get_attr_ns = getPropStr(ctx, el, "getAttributeNS");
+        defer JS_FreeValue(ctx, get_attr_ns);
+        if (JS_IsFunction(ctx, get_attr_ns)) {
+            const xns = newJsStr(ctx, "http://www.w3.org/1999/xlink");
+            const xlocal = newJsStr(ctx, "href");
+            let ns_args: [2]JSValue = [xns, xlocal];
+            const ns_res = unsafe { JS_Call(ctx, get_attr_ns, el, 2, @ptrCast(&ns_args[0])) };
+            JS_FreeValue(ctx, xns);
+            JS_FreeValue(ctx, xlocal);
+            if (!jsIsException(ns_res)) return ns_res;
+            clearPendingException(ctx);
+        }
     }
     return jsNull();
 }

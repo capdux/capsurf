@@ -123,6 +123,7 @@ pub let g_css_layer_statement_rule_class_id: u32 = 0;
 pub let g_css_page_rule_class_id: u32 = 0;
 pub let g_css_margin_rule_class_id: u32 = 0;
 pub let g_css_counter_style_rule_class_id: u32 = 0;
+pub let g_css_font_palette_values_rule_class_id: u32 = 0;
 pub let g_style_sheet_class_id: u32 = 0;
 pub let g_css_style_sheet_class_id: u32 = 0;
 pub let g_style_sheet_list_class_id: u32 = 0;
@@ -445,7 +446,7 @@ let MEDIA_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
     defer freeSliceAlloc(s);
     const trimmed = trimAscii(s);
-    if (trimmed.len == 0) return jsUndefined();
+    if (!crValidateSelector(trimmed)) return jsUndefined();
     for (existing of data.items.items) {
         if (std.mem.eql(u8, existing, trimmed)) return jsUndefined();
     }
@@ -711,6 +712,7 @@ struct CSSRuleData {
     cs_pad: ([]u8)?;
     cs_speak_as: ([]u8)?;
     cs_fallback: ([]u8)?;
+    is_font_palette_values: bool;
 }
 
 fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
@@ -769,7 +771,7 @@ fn markCSSRuleData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(*JSRuntime, *JSGC
 }
 
 fn getCSSRuleOpaque(val: JSValue): *!? {
-    const cids: [17]u32 = [
+    const cids: [18]u32 = [
         g_css_rule_class_id,
         g_css_grouping_rule_class_id,
         g_css_condition_rule_class_id,
@@ -787,6 +789,7 @@ fn getCSSRuleOpaque(val: JSValue): *!? {
         g_css_page_rule_class_id,
         g_css_margin_rule_class_id,
         g_css_counter_style_rule_class_id,
+        g_css_font_palette_values_rule_class_id,
     ];
     for (cid of cids) {
         if (cid != 0) {
@@ -846,6 +849,7 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         cs_pad: null,
         cs_speak_as: null,
         cs_fallback: null,
+        is_font_palette_values: false,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
@@ -863,6 +867,17 @@ fn ruleNotifyMutate(ctx: *JSContext, data: *const CSSRuleData) {
             sheetNotifyRemirror(ctx, data.parent_style_sheet, sdata);
         }
     }
+}
+
+@c fn qjs_cr_notify_rule_mutate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const rule_val = unsafe { argv[0] };
+    if (rp := getCSSRuleOpaque(rule_val)) {
+        const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+        ruleNotifyMutate(ctx, rdata);
+    }
+    return jsUndefined();
 }
 
 fn getOptSliceOrEmpty(opt: ([]u8)?): []const u8 {
@@ -1087,6 +1102,12 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         }
         return jsNewString(ctx, buf.items);
     }
+    if (data.is_font_palette_values) {
+        buf.appendSlice(alloc, "@font-palette-values ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(alloc, " { }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
     return jsNewString(ctx, "");
 }
 
@@ -1153,6 +1174,416 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     return JS_DupValue(ctx, data.css_rules);
 }
 
+fn crValidateSelector(sel: []const u8): bool {
+    const s = trimAscii(sel);
+    if (s.len == 0) return false;
+
+    let i: usize = 0;
+    let paren_depth: i32 = 0;
+    let bracket_depth: i32 = 0;
+    let quote: u8 = 0;
+    let seen_pseudo_el = false;
+    let after_pseudo_el = false;
+    let expect_compound = true;
+
+    while (i < s.len) {
+        const ch = s[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 2;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            i += 1;
+            continue;
+        }
+        if (ch == '\\') {
+            if (i + 1 >= s.len) return false;
+            if (after_pseudo_el && paren_depth == 0 && bracket_depth == 0) return false;
+            expect_compound = false;
+            i += 2;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            expect_compound = false;
+            i += 1;
+            continue;
+        }
+        if (ch == '[') {
+            if (after_pseudo_el && paren_depth == 0 && bracket_depth == 0) return false;
+            bracket_depth += 1;
+            expect_compound = false;
+            i += 1;
+            continue;
+        }
+        if (ch == ']') {
+            if (bracket_depth <= 0) return false;
+            bracket_depth -= 1;
+            i += 1;
+            continue;
+        }
+        if (ch == '(') {
+            paren_depth += 1;
+            after_pseudo_el = false;
+            expect_compound = false;
+            i += 1;
+            continue;
+        }
+        if (ch == ')') {
+            if (paren_depth <= 0) return false;
+            paren_depth -= 1;
+            i += 1;
+            continue;
+        }
+        if (bracket_depth > 0 || paren_depth > 0) {
+            i += 1;
+            continue;
+        }
+
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+            seen_pseudo_el = false;
+            after_pseudo_el = false;
+            i += 1;
+            continue;
+        }
+        if (ch == ',' || ch == '>' || ch == '+' || ch == '~') {
+            if (expect_compound) return false;
+            expect_compound = true;
+            seen_pseudo_el = false;
+            after_pseudo_el = false;
+            i += 1;
+            continue;
+        }
+        if (ch == ':') {
+            if (i + 1 < s.len && s[i + 1] == ':') {
+                if (seen_pseudo_el) return false;
+                seen_pseudo_el = true;
+                after_pseudo_el = false;
+                expect_compound = false;
+                i += 2;
+                // Consume pseudo-element identifier
+                if (i >= s.len) return false;
+                while (i < s.len) {
+                    const c = s[i];
+                    if (c == '\\' && i + 1 < s.len) {
+                        i += 2;
+                        continue;
+                    }
+                    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if (i < s.len && s[i] == '(') {
+                    continue;
+                }
+                after_pseudo_el = true;
+                continue;
+            }
+            expect_compound = false;
+            i += 1;
+            continue;
+        }
+        if (ch == '{' || ch == '}' || ch == ';') {
+            return false;
+        }
+        if (after_pseudo_el) {
+            return false;
+        }
+        expect_compound = false;
+        i += 1;
+    }
+
+    if (quote != 0 || paren_depth != 0 || bracket_depth != 0 || expect_compound) return false;
+    return true;
+}
+
+fn crParseRuleListBody(
+    ctx: *JSContext,
+    body: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+    rules_list: JSValue,
+) {
+    let pos: usize = 0;
+    let start: usize = 0;
+    let depth: i32 = 0;
+    let paren_depth: i32 = 0;
+    let quote: u8 = 0;
+    while (pos < body.len) : (pos += 1) {
+        const ch = body[pos];
+        if (quote != 0) {
+            if (ch == '\\' && pos + 1 < body.len) {
+                pos += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && pos + 1 < body.len) {
+            pos += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '(') {
+            paren_depth += 1;
+        } else if (ch == ')') {
+            if (paren_depth > 0) paren_depth -= 1;
+        } else if (ch == '{') {
+            depth += 1;
+        } else if (ch == '}') {
+            if (depth > 0) depth -= 1;
+            if (depth == 0) {
+                const seg = trimAscii(body[start..(pos + 1)]);
+                if (seg.len > 0) {
+                    const seg_js = jsNewString(ctx, seg);
+                    const child = parseAndConstructRule(ctx, seg_js, parent_sheet, parent_rule, on_mutate);
+                    JS_FreeValue(ctx, seg_js);
+                    if (jsIsException(child)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else if (!jsIsNull(child) && !jsIsUndefined(child)) {
+                        ruleListAppendRule(ctx, rules_list, child);
+                    }
+                    JS_FreeValue(ctx, child);
+                }
+                start = pos + 1;
+            }
+        } else if (ch == ';' && depth == 0 && paren_depth == 0) {
+            const seg = trimAscii(body[start..(pos + 1)]);
+            if (seg.len > 1) {
+                const seg_js = jsNewString(ctx, seg);
+                const child = parseAndConstructRule(ctx, seg_js, parent_sheet, parent_rule, on_mutate);
+                JS_FreeValue(ctx, seg_js);
+                if (jsIsException(child)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else if (!jsIsNull(child) && !jsIsUndefined(child)) {
+                    ruleListAppendRule(ctx, rules_list, child);
+                }
+                JS_FreeValue(ctx, child);
+            }
+            start = pos + 1;
+        }
+    }
+}
+
+fn crFindMatchingParen(s: []const u8, open_pos: usize): (usize)? {
+    let i = open_pos;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < s.len) {
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
+}
+
+fn crUnquoteTrim(s_in: []const u8): []const u8 {
+    const s = trimAscii(s_in);
+    if (s.len >= 2 && ((s[0] == '"' && s[s.len - 1] == '"') || (s[0] == '\'' && s[s.len - 1] == '\''))) {
+        return s[1..(s.len - 1)];
+    }
+    return s;
+}
+
+fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    let rest = trimAscii(trimmed[7..]);
+    if (rest.len > 0 && rest[rest.len - 1] == ';') {
+        rest = trimAscii(rest[0..(rest.len - 1)]);
+    }
+    if (rest.len == 0) return webidlThrowDOMException(ctx, "Invalid @import rule.", "SyntaxError");
+
+    let href_slice: []const u8 = "";
+    if (std.ascii.startsWithIgnoreCase(rest, "url(")) {
+        const close_p = crFindMatchingParen(rest, 3) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
+        };
+        href_slice = crUnquoteTrim(rest[4..close_p]);
+        rest = trimAscii(rest[(close_p + 1)..]);
+    } else if (rest[0] == '"' || rest[0] == '\'') {
+        const q = rest[0];
+        let i: usize = 1;
+        let found_end: (usize)? = null;
+        while (i < rest.len) : (i += 1) {
+            if (rest[i] == '\\' && i + 1 < rest.len) {
+                i += 1;
+                continue;
+            }
+            if (rest[i] == q) {
+                found_end = i;
+                break;
+            }
+        }
+        const end_q = found_end orelse return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
+        href_slice = rest[1..end_q];
+        rest = trimAscii(rest[(end_q + 1)..]);
+    } else {
+        return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
+    }
+
+    let has_layer = false;
+    let layer_slice: []const u8 = "";
+    if (std.ascii.startsWithIgnoreCase(rest, "layer(")) {
+        const close_p = crFindMatchingParen(rest, 5) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @import layer.", "SyntaxError");
+        };
+        has_layer = true;
+        layer_slice = trimAscii(rest[6..close_p]);
+        rest = trimAscii(rest[(close_p + 1)..]);
+    } else if (std.ascii.startsWithIgnoreCase(rest, "layer")) {
+        if (rest.len == 5 || rest[5] == ' ' || rest[5] == '\t' || rest[5] == '\n' || rest[5] == '\r') {
+            has_layer = true;
+            layer_slice = "";
+            rest = trimAscii(rest[5..]);
+        }
+    }
+
+    let has_supports = false;
+    let supports_slice: []const u8 = "";
+    if (std.ascii.startsWithIgnoreCase(rest, "supports(")) {
+        const close_p = crFindMatchingParen(rest, 8) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @import supports.", "SyntaxError");
+        };
+        has_supports = true;
+        supports_slice = trimAscii(rest[9..close_p]);
+        rest = trimAscii(rest[(close_p + 1)..]);
+    }
+
+    const media_text = trimAscii(rest);
+    const rule = createCSSRuleInstance(ctx, g_css_import_rule_class_id, CSS_IMPORT_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_import_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        setOptSlice(&rdata.href, href_slice);
+        if (has_layer) setOptSlice(&rdata.layer_name, layer_slice);
+        if (has_supports) setOptSlice(&rdata.supports_text, supports_slice);
+        rdata.media = createMediaListInstance(ctx, media_text, on_mutate);
+        rdata.style_sheet = jsNull();
+    }
+    return rule;
+}
+
+fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
+    };
+    const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
+    };
+    * = close_brace;
+    const raw_name = trimAscii(trimmed[20..open_brace]);
+    if (!std.mem.startsWith(u8, raw_name, "--") || raw_name.len <= 2) {
+        return webidlThrowDOMException(ctx, "Invalid @font-palette-values name.", "SyntaxError");
+    }
+    const rule = createCSSRuleInstance(ctx, g_css_font_palette_values_rule_class_id, 0);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_font_palette_values_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        rdata.is_font_palette_values = true;
+        setOptSlice(&rdata.name, raw_name);
+    }
+    return rule;
+}
+
+fn crParseKeyframesBody(ctx: *JSContext, kf_rule: JSValue, kf_data: *CSSRuleData, body: []const u8) {
+    let pos: usize = 0;
+    let start: usize = 0;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    while (pos < body.len) : (pos += 1) {
+        const ch = body[pos];
+        if (quote != 0) {
+            if (ch == '\\' && pos + 1 < body.len) {
+                pos += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && pos + 1 < body.len) {
+            pos += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '{') {
+            depth += 1;
+        } else if (ch == '}') {
+            if (depth > 0) depth -= 1;
+            if (depth == 0) {
+                const seg = trimAscii(body[start..(pos + 1)]);
+                if (seg.len > 0) {
+                    if (ob := std.mem.indexOfScalar(u8, seg, '{')) {
+                        if (cb := std.mem.lastIndexOfScalar(u8, seg, '}')) {
+                            if (cb >= ob) {
+                                const key_raw = trimAscii(seg[0..ob]);
+                                if (norm_key := normalizeKeyframeKey(key_raw)) {
+                                    defer freeSliceAlloc(norm_key);
+                                    const decl_text = trimAscii(seg[(ob + 1)..cb]);
+                                    const kf = createCSSRuleInstance(ctx, g_css_keyframe_rule_class_id, CSS_KEYFRAME_RULE);
+                                    if (!jsIsException(kf)) {
+                                        if (kp := JS_GetOpaque(kf, g_css_keyframe_rule_class_id)) {
+                                            let kdata = unsafe { @as(*CSSRuleData, @ptrCast(kp)) };
+                                            kdata.parent_rule = JS_DupValue(ctx, kf_rule);
+                                            kdata.parent_style_sheet = JS_DupValue(ctx, kf_data.parent_style_sheet);
+                                            kdata.on_mutate = JS_DupValue(ctx, kf_data.on_mutate);
+                                            setOptSlice(&kdata.key_text, norm_key);
+
+                                            const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
+                                            if (!jsIsUndefined(make_decl)) {
+                                                defer JS_FreeValue(ctx, make_decl);
+                                                let args: [4]JSValue = [jsNewString(ctx, decl_text), jsNewString(ctx, "keyframe"), kf, kf_data.on_mutate];
+                                                kdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+                                                JS_FreeValue(ctx, args[0]);
+                                                JS_FreeValue(ctx, args[1]);
+                                            } else {
+                                                const obj = JS_NewObject(ctx);
+                                                * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, decl_text));
+                                                kdata.style = obj;
+                                            }
+                                        }
+                                        ruleListAppendRule(ctx, kf_data.css_rules, kf);
+                                        JS_FreeValue(ctx, kf);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                start = pos + 1;
+            }
+        }
+    }
+}
+
 fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
     const parse_fn = getGlobalHelperFn(ctx, "__capsurf_parseSingleRuleOrThrow");
     const construct_fn = getGlobalHelperFn(ctx, "__capsurf_constructRule");
@@ -1178,11 +1609,23 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     }
 
-    if (std.ascii.startsWithIgnoreCase(trimmed, "@media")) {
+    if (crStartsWithAtKeyword(trimmed, "@import")) {
+        return crParseImportRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@font-palette-values")) {
+        return crParseFontPaletteValuesRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@media")) {
         const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
             return webidlThrowDOMException(ctx, "Invalid @media rule.", "SyntaxError");
         };
+        const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @media rule.", "SyntaxError");
+        };
         const cond = trimAscii(trimmed[6..open_brace]);
+        const body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
         const rule = createCSSRuleInstance(ctx, g_css_media_rule_class_id, CSS_MEDIA_RULE);
         if (jsIsException(rule)) return rule;
         if (p := JS_GetOpaque(rule, g_css_media_rule_class_id)) {
@@ -1193,15 +1636,20 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             rdata.media = createMediaListInstance(ctx, cond, on_mutate);
             setOptSlice(&rdata.condition_text, cond);
             rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+            crParseRuleListBody(ctx, body, parent_sheet, rule, on_mutate, rdata.css_rules);
         }
         return rule;
     }
 
-    if (std.ascii.startsWithIgnoreCase(trimmed, "@supports")) {
+    if (crStartsWithAtKeyword(trimmed, "@supports")) {
         const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
             return webidlThrowDOMException(ctx, "Invalid @supports rule.", "SyntaxError");
         };
+        const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @supports rule.", "SyntaxError");
+        };
         const cond = trimAscii(trimmed[9..open_brace]);
+        const body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
         const rule = createCSSRuleInstance(ctx, g_css_supports_rule_class_id, CSS_SUPPORTS_RULE);
         if (jsIsException(rule)) return rule;
         if (p := JS_GetOpaque(rule, g_css_supports_rule_class_id)) {
@@ -1211,15 +1659,20 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             rdata.css_rules = createCSSRuleListInstance(ctx);
             setOptSlice(&rdata.condition_text, cond);
             rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+            crParseRuleListBody(ctx, body, parent_sheet, rule, on_mutate, rdata.css_rules);
         }
         return rule;
     }
 
-    if (std.ascii.startsWithIgnoreCase(trimmed, "@keyframes")) {
+    if (crStartsWithAtKeyword(trimmed, "@keyframes")) {
         const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
             return webidlThrowDOMException(ctx, "Invalid @keyframes rule.", "SyntaxError");
         };
+        const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @keyframes rule.", "SyntaxError");
+        };
         const kf_name = trimAscii(trimmed[10..open_brace]);
+        const body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
         const rule = createCSSRuleInstance(ctx, g_css_keyframes_rule_class_id, CSS_KEYFRAMES_RULE);
         if (jsIsException(rule)) return rule;
         if (p := JS_GetOpaque(rule, g_css_keyframes_rule_class_id)) {
@@ -1229,11 +1682,19 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             rdata.css_rules = createCSSRuleListInstance(ctx);
             setOptSlice(&rdata.name, kf_name);
             rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+            crParseKeyframesBody(ctx, rule, rdata, body);
         }
         return rule;
     }
 
-    if (std.ascii.startsWithIgnoreCase(trimmed, "@font-face")) {
+    if (crStartsWithAtKeyword(trimmed, "@font-face")) {
+        const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+            return webidlThrowDOMException(ctx, "Invalid @font-face rule.", "SyntaxError");
+        };
+        const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @font-face rule.", "SyntaxError");
+        };
+        const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
         const rule = createCSSRuleInstance(ctx, g_css_font_face_rule_class_id, CSS_FONT_FACE_RULE);
         if (jsIsException(rule)) return rule;
         if (p := JS_GetOpaque(rule, g_css_font_face_rule_class_id)) {
@@ -1241,6 +1702,24 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             rdata.parent_rule = JS_DupValue(ctx, parent_rule);
             rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
             rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+
+            const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
+            if (!jsIsUndefined(make_decl)) {
+                defer JS_FreeValue(ctx, make_decl);
+                let args: [4]JSValue = [
+                    jsNewString(ctx, decl_text),
+                    jsNewString(ctx, "font-face"),
+                    rule,
+                    on_mutate,
+                ];
+                rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+            } else {
+                const obj = JS_NewObject(ctx);
+                * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, decl_text));
+                rdata.style = obj;
+            }
         }
         return rule;
     }
@@ -1269,15 +1748,15 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     };
-    const close_brace = std.mem.lastIndexOfScalar(u8, trimmed, '}') orelse {
+    const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     };
     if (close_brace < open_brace) {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     }
     const sel = trimAscii(trimmed[0..open_brace]);
-    if (sel.len == 0) {
-        return webidlThrowDOMException(ctx, "Empty selector.", "SyntaxError");
+    if (!crValidateSelector(sel)) {
+        return webidlThrowDOMException(ctx, "Failed to parse CSS selector.", "SyntaxError");
     }
     const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
     const rule = createCSSRuleInstance(ctx, g_css_style_rule_class_id, CSS_STYLE_RULE);
@@ -1296,7 +1775,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             let args: [4]JSValue = [
                 jsNewString(ctx, decl_text),
                 jsNull(),
-                jsNull(),
+                rule,
                 on_mutate,
             ];
             rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
@@ -1334,6 +1813,13 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     if (jsIsException(rule)) return rule;
     if (jsIsNull(rule) || jsIsUndefined(rule)) {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule", "SyntaxError");
+    }
+    if (rp := getCSSRuleOpaque(rule)) {
+        const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+        if (rdata.rule_type == CSS_IMPORT_RULE || rdata.rule_type == CSS_NAMESPACE_RULE || rdata.rule_type == CSS_CHARSET_RULE) {
+            JS_FreeValue(ctx, rule);
+            return webidlThrowDOMException(ctx, "Rule not allowed inside a grouping rule", "HierarchyRequestError");
+        }
     }
 
     rl.rules.insert(std.heap.c_allocator, uidx, rule) catch {
@@ -1476,7 +1962,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
     defer freeSliceAlloc(s);
     const trimmed = trimAscii(s);
-    if (trimmed.len == 0) return jsUndefined();
+    if (!crValidateSelector(trimmed)) return jsUndefined();
 
     const canon_fn = getGlobalHelperFn(ctx, "__capsurf_canonicalizeSelector");
     if (!jsIsUndefined(canon_fn)) {
@@ -1756,7 +2242,7 @@ fn normalizeKeyframeKey(s: []const u8): ([]u8)? {
         const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
         if (!jsIsUndefined(make_decl)) {
             defer JS_FreeValue(ctx, make_decl);
-            let args: [4]JSValue = [jsNewString(ctx, decl_text), jsNewString(ctx, "keyframe"), jsNull(), data.on_mutate];
+            let args: [4]JSValue = [jsNewString(ctx, decl_text), jsNewString(ctx, "keyframe"), kf, data.on_mutate];
             kdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
             JS_FreeValue(ctx, args[0]);
             JS_FreeValue(ctx, args[1]);
@@ -2219,7 +2705,7 @@ fn crMakeMarginRule(
             let args: [4]JSValue = [
                 jsNewString(ctx, decl_text),
                 jsNewString(ctx, "margin"),
-                jsNull(),
+                rule,
                 on_mutate,
             ];
             rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
@@ -2316,6 +2802,7 @@ fn crParsePageRule(
         // Walk body: separate declarations from nested @-rules
         let pos: usize = 0;
         let stmt_start: usize = 0;
+        let paren_depth: i32 = 0;
         let quote: u8 = 0;
         while (pos < body.len) : (pos += 1) {
             const ch = body[pos];
@@ -2333,7 +2820,11 @@ fn crParsePageRule(
             }
             if (ch == '"' || ch == '\'') {
                 quote = ch;
-            } else if (ch == ';') {
+            } else if (ch == '(') {
+                paren_depth += 1;
+            } else if (ch == ')') {
+                if (paren_depth > 0) paren_depth -= 1;
+            } else if (ch == ';' && paren_depth == 0) {
                 const seg = trimAscii(body[stmt_start..pos]);
                 if (seg.len > 0 && seg[0] != '@') {
                     decl_buf.appendSlice(alloc, seg) catch {};
@@ -2366,7 +2857,7 @@ fn crParsePageRule(
             let args: [4]JSValue = [
                 jsNewString(ctx, decl_buf.items),
                 jsNewString(ctx, "page"),
-                jsNull(),
+                rule,
                 on_mutate,
             ];
             rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
@@ -2817,6 +3308,36 @@ fn crParseCounterStyleRule(
     return jsUndefined();
 }
 
+@c fn qjs_css_font_palette_values_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return createCSSRuleInstance(ctx, g_css_font_palette_values_rule_class_id, 0);
+}
+
+@c fn qjs_css_font_palette_values_rule_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.name));
+}
+
+@c fn qjs_css_font_palette_values_rule_get_font_family(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_css_font_palette_values_rule_get_base_palette(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_css_font_palette_values_rule_get_override_colors(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    return jsNewString(ctx, "");
+}
+
 // --- CSSCounterStyleRule ---
 
 @c fn qjs_css_counter_style_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2911,6 +3432,7 @@ struct CSSStyleSheetData {
     disabled: bool;
     constructed: bool;
     origin_clean: bool;
+    has_cssom_mutation: bool;
 }
 
 fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
@@ -2989,8 +3511,7 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
         }
     }
     setOptSlice(&data.cascade_css_text, buf.items);
-    * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_cascadeCssText", jsNewString(ctx, buf.items)) };
-    * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_hasCssomMutation", jsBool(true)) };
+    data.has_cssom_mutation = true;
 
     if (sheetIsStyleElement(ctx, data.owner_node)) {
         const remove_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "removeChild") };
@@ -3126,6 +3647,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     let pos: usize = 0;
     let start: usize = 0;
     let depth: i32 = 0;
+    let paren_depth: i32 = 0;
     let quote: u8 = 0;
     while (pos < stripped.len) : (pos += 1) {
         const ch = stripped[pos];
@@ -3143,6 +3665,10 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
+        } else if (ch == '(') {
+            paren_depth += 1;
+        } else if (ch == ')') {
+            if (paren_depth > 0) paren_depth -= 1;
         } else if (ch == '{') {
             depth += 1;
         } else if (ch == '}') {
@@ -3162,7 +3688,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                 }
                 start = pos + 1;
             }
-        } else if (ch == ';' && depth == 0) {
+        } else if (ch == ';' && depth == 0 && paren_depth == 0) {
             const seg = trimAscii(stripped[start..(pos + 1)]);
             if (seg.len > 1) {
                 const seg_js = jsNewString(ctx, seg);
@@ -3240,13 +3766,6 @@ fn sheetGetDocOriginUrl(ctx: *JSContext, owner: JSValue): ([]u8)? {
 
 fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     let clean = data.origin_clean;
-    const oc_prop = unsafe { JS_GetPropertyStr(ctx, sheet_val, "_originClean") };
-    const has_oc_prop = !jsIsUndefined(oc_prop) && !jsIsNull(oc_prop);
-    const oc_prop_val = if (has_oc_prop) jsToBool(ctx, oc_prop) else true;
-    JS_FreeValue(ctx, oc_prop);
-    if (has_oc_prop && !oc_prop_val) {
-        clean = false;
-    }
 
     if (sheetIsLinkElement(ctx, data.owner_node)) {
         let has_co = false;
@@ -3298,7 +3817,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
                     }
                     JS_FreeValue(ctx, ha);
                 }
-                if (!has_co || (has_oc_prop && !oc_prop_val)) {
+                if (!has_co) {
                     clean = false;
                 }
             }
@@ -3307,10 +3826,56 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
 
     if (!clean) {
         data.origin_clean = false;
-        * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_originClean", jsBool(false)) };
-    } else if (!has_oc_prop) {
-        * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_originClean", jsBool(true)) };
     }
+}
+
+@c fn qjs_css_style_sheet_get_cascade_css_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsNewString(ctx, "");
+    const data = unsafe { @as(*const CSSStyleSheetData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.cascade_css_text));
+}
+
+@c fn qjs_css_style_sheet_set_cascade_css_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsUndefined();
+    let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    if (argc < 1) {
+        setOptSlice(&data.cascade_css_text, "");
+        return jsUndefined();
+    }
+    if (s := jsValToSliceAlloc(ctx, unsafe { argv[0] })) {
+        defer freeSliceAlloc(s);
+        setOptSlice(&data.cascade_css_text, s);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_css_style_sheet_get_has_cssom_mutation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = argc; * = argv;
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsBool(false);
+    const data = unsafe { @as(*const CSSStyleSheetData, @ptrCast(ptr)) };
+    return jsBool(data.has_cssom_mutation);
+}
+
+@c fn qjs_css_style_sheet_set_has_cssom_mutation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsUndefined();
+    let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    data.has_cssom_mutation = if (argc >= 1) jsToBool(ctx, unsafe { argv[0] }) else false;
+    return jsUndefined();
+}
+
+@c fn qjs_css_style_sheet_get_origin_clean(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = argc; * = argv;
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsBool(true);
+    const data = unsafe { @as(*const CSSStyleSheetData, @ptrCast(ptr)) };
+    return jsBool(data.origin_clean);
+}
+
+@c fn qjs_css_style_sheet_set_origin_clean(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsUndefined();
+    let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    data.origin_clean = if (argc >= 1) jsToBool(ctx, unsafe { argv[0] }) else true;
+    return jsUndefined();
 }
 
 @c fn qjs_css_style_sheet_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3397,9 +3962,9 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         disabled: init_disabled,
         constructed: is_constructed,
         origin_clean: true,
+        has_cssom_mutation: false,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
-    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     sheetRefreshOriginClean(ctx, obj, data);
     if (!data.constructed && sheetIsStyleElement(ctx, data.owner_node)) {
         const tc_val = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "textContent") };
@@ -3960,7 +4525,25 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, ml_proto, "appendMedium", qjs_media_list_append_medium, 1);
     webidlDefineMethod(ctx, ml_proto, "deleteMedium", qjs_media_list_delete_medium, 1);
     webidlDefineMethod(ctx, ml_proto, "toString", qjs_media_list_get_media_text, 0);
-    defineSymbolIterator(ctx, ml_proto, qjs_media_list_iterator);
+    // WebIDL iterable / array-like: reuse Array.prototype.values for Symbol.iterator
+    const ml_arr_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Array") };
+    const ml_arr_proto = unsafe { JS_GetPropertyStr(ctx, ml_arr_ctor, "prototype") };
+    const ml_sym_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Symbol") };
+    const ml_sym_iter = unsafe { JS_GetPropertyStr(ctx, ml_sym_ctor, "iterator") };
+    const ml_iter_atom = JS_ValueToAtom(ctx, ml_sym_iter);
+    if (!jsIsUndefined(ml_arr_proto) && ml_iter_atom != 0) {
+        const arr_iter = unsafe { JS_GetProperty(ctx, ml_arr_proto, ml_iter_atom) };
+        if (!jsIsUndefined(arr_iter)) {
+            * = unsafe { JS_DefinePropertyValue(ctx, ml_proto, ml_iter_atom, arr_iter, JS_PROP_C_W_E) };
+        } else {
+            JS_FreeValue(ctx, arr_iter);
+        }
+    }
+    if (ml_iter_atom != 0) JS_FreeAtom(ctx, ml_iter_atom);
+    JS_FreeValue(ctx, ml_sym_iter);
+    JS_FreeValue(ctx, ml_sym_ctor);
+    JS_FreeValue(ctx, ml_arr_proto);
+    JS_FreeValue(ctx, ml_arr_ctor);
     webidlDefineToStringTag(ctx, ml_proto, "MediaList");
 
     JS_SetClassProto(ctx, g_media_list_class_id, JS_DupValue(ctx, ml_proto));
@@ -4131,6 +4714,14 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, cs_proto, "fallback", qjs_css_counter_style_get_fallback, qjs_css_counter_style_set_fallback);
     JS_FreeValue(ctx, cs_proto);
 
+    // 3.16 CSSFontPaletteValuesRule (extends CSSRule)
+    const fpv_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_font_palette_values_rule_class_id, g_css_rule_class_id, cr_proto, "CSSFontPaletteValuesRule", "CSSFontPaletteValuesRule", qjs_css_font_palette_values_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, fpv_proto, "name", qjs_css_font_palette_values_rule_get_name, null);
+    webidlDefineGetterSetter(ctx, fpv_proto, "fontFamily", qjs_css_font_palette_values_rule_get_font_family, null);
+    webidlDefineGetterSetter(ctx, fpv_proto, "basePalette", qjs_css_font_palette_values_rule_get_base_palette, null);
+    webidlDefineGetterSetter(ctx, fpv_proto, "overrideColors", qjs_css_font_palette_values_rule_get_override_colors, null);
+    JS_FreeValue(ctx, fpv_proto);
+
     JS_FreeValue(ctx, cr_proto);
 
     // 4. StyleSheet
@@ -4184,6 +4775,9 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, css_ss_proto, "replaceSync", qjs_css_style_sheet_replace_sync, 1);
     webidlDefineMethod(ctx, css_ss_proto, "replace", qjs_css_style_sheet_replace, 1);
     webidlDefineMethod(ctx, css_ss_proto, "_reparseText", qjs_css_style_sheet_reparse_text, 1);
+    webidlDefineGetterSetter(ctx, css_ss_proto, "_cascadeCssText", qjs_css_style_sheet_get_cascade_css_text, qjs_css_style_sheet_set_cascade_css_text);
+    webidlDefineGetterSetter(ctx, css_ss_proto, "_hasCssomMutation", qjs_css_style_sheet_get_has_cssom_mutation, qjs_css_style_sheet_set_has_cssom_mutation);
+    webidlDefineGetterSetter(ctx, css_ss_proto, "_originClean", qjs_css_style_sheet_get_origin_clean, qjs_css_style_sheet_set_origin_clean);
     webidlDefineToStringTag(ctx, css_ss_proto, "CSSStyleSheet");
 
     JS_SetClassProto(ctx, g_css_style_sheet_class_id, JS_DupValue(ctx, css_ss_proto));
@@ -4226,6 +4820,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, global_obj, "getOrCreateStyleSheetList", qjs_cr_get_or_create_stylesheet_list, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_defineAdoptedStyleSheets", qjs_cr_define_adopted_stylesheets, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_stylesheet_lists", qjs_cr_install_stylesheet_lists, 0);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_notifyRuleMutate", qjs_cr_notify_rule_mutate, 1);
 }
 
 // ============================================================================

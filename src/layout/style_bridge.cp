@@ -489,6 +489,7 @@ pub struct ParleyTextStyle {
     text_decoration_style: stylo.TextDecorationStyleKind = .Solid,
     text_decoration_color: stylo.RgbaColor = BLACK_COLOR,
     synthetic_bold: bool = false,
+    is_monospace: bool = false,
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
 
     static fn default(): ParleyTextStyle {

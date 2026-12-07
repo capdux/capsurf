@@ -729,50 +729,70 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
         const el = JS_GetPropertyUint32(ctx, list, @as(u32, @intCast(i)));
         if (!jsIsNull(el) && !jsIsUndefined(el)) {
             if (id_s := getElIdAlloc(ctx, el)) {
-                let dup = false;
-                for (sk of seen_keys.items) {
-                    if (std.mem.eql(u8, sk, id_s)) {
-                        dup = true;
-                        break;
-                    }
-                }
-                if (!dup) {
-                    const atom = newAtomFromSlice(ctx, id_s);
-                    if (atom != 0) {
-                        unsafe {
-                            tab[count] = JSPropertyEnum { is_enumerable: false, atom: atom };
-                        }
-                        count += 1;
-                        seen_keys.append(std.heap.c_allocator, id_s) catch freeSliceAlloc(id_s);
-                    } else {
-                        freeSliceAlloc(id_s);
-                    }
+                let is_proto = false;
+                if (cid == g_html_options_collection_class_id) {
+                    is_proto = isHocProtoProp(id_s);
                 } else {
-                    freeSliceAlloc(id_s);
+                    is_proto = isHcProtoProp(id_s);
                 }
-            }
-            if (isHtmlNsElement(ctx, el)) {
-                if (nm_s := getElNameAlloc(ctx, el)) {
+                if (is_proto) {
+                    freeSliceAlloc(id_s);
+                } else {
                     let dup = false;
                     for (sk of seen_keys.items) {
-                        if (std.mem.eql(u8, sk, nm_s)) {
+                        if (std.mem.eql(u8, sk, id_s)) {
                             dup = true;
                             break;
                         }
                     }
                     if (!dup) {
-                        const atom = newAtomFromSlice(ctx, nm_s);
+                        const atom = newAtomFromSlice(ctx, id_s);
                         if (atom != 0) {
                             unsafe {
                                 tab[count] = JSPropertyEnum { is_enumerable: false, atom: atom };
                             }
                             count += 1;
-                            seen_keys.append(std.heap.c_allocator, nm_s) catch freeSliceAlloc(nm_s);
+                            seen_keys.append(std.heap.c_allocator, id_s) catch freeSliceAlloc(id_s);
+                        } else {
+                            freeSliceAlloc(id_s);
+                        }
+                    } else {
+                        freeSliceAlloc(id_s);
+                    }
+                }
+            }
+            if (isHtmlNsElement(ctx, el)) {
+                if (nm_s := getElNameAlloc(ctx, el)) {
+                    let is_proto = false;
+                    if (cid == g_html_options_collection_class_id) {
+                        is_proto = isHocProtoProp(nm_s);
+                    } else {
+                        is_proto = isHcProtoProp(nm_s);
+                    }
+                    if (is_proto) {
+                        freeSliceAlloc(nm_s);
+                    } else {
+                        let dup = false;
+                        for (sk of seen_keys.items) {
+                            if (std.mem.eql(u8, sk, nm_s)) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            const atom = newAtomFromSlice(ctx, nm_s);
+                            if (atom != 0) {
+                                unsafe {
+                                    tab[count] = JSPropertyEnum { is_enumerable: false, atom: atom };
+                                }
+                                count += 1;
+                                seen_keys.append(std.heap.c_allocator, nm_s) catch freeSliceAlloc(nm_s);
+                            } else {
+                                freeSliceAlloc(nm_s);
+                            }
                         } else {
                             freeSliceAlloc(nm_s);
                         }
-                    } else {
-                        freeSliceAlloc(nm_s);
                     }
                 }
             }
@@ -787,10 +807,47 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     return 0;
 }
 
+@c fn qjs_hc_delete_property(ctx: *JSContext, obj: JSValue, prop: u32): i32 {
+    let cid: u32 = 0;
+    const ptr = getCollectionDataAndId(obj, &cid);
+    if (ptr == null) return 1;
+    const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
+
+    let len: usize = 0;
+    const cstr = JS_AtomToCStringLen(ctx, &len, prop);
+    if (cstr == null) return 1;
+    defer JS_FreeCString(ctx, cstr);
+    const s = unsafe { cstr.?[0..len] };
+
+    if (cid == g_html_options_collection_class_id) {
+        if (isHocProtoProp(s)) return 1;
+    } else {
+        if (isHcProtoProp(s)) return 1;
+    }
+
+    const list = evalCollectionList(ctx, data, cid);
+    if (jsIsException(list)) return -1;
+    defer JS_FreeValue(ctx, list);
+    const list_len = getListLength(ctx, list);
+
+    if (idx := parseArrayIndexSlice(s)) {
+        if (idx < @as(usize, list_len)) return 0;
+        return 1;
+    }
+
+    const named = hcNamedLookup(ctx, data, cid, list, s);
+    if (jsIsException(named)) return -1;
+    if (!jsIsNull(named)) {
+        JS_FreeValue(ctx, named);
+        return 0;
+    }
+    return 1;
+}
+
 let HC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     get_own_property: qjs_hc_get_own_property,
     get_own_property_names: qjs_hc_get_own_property_names,
-    delete_property: null,
+    delete_property: unsafe { @ptrCast(@constCast(&qjs_hc_delete_property)) },
     define_own_property: null,
     has_property: null,
     get_property: null,
@@ -1058,7 +1115,7 @@ fn setSelectOptionAt(ctx: *JSContext, select: JSValue, idx: u32, val: JSValue): 
 let HOC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     get_own_property: qjs_hc_get_own_property,
     get_own_property_names: qjs_hc_get_own_property_names,
-    delete_property: null,
+    delete_property: unsafe { @ptrCast(@constCast(&qjs_hc_delete_property)) },
     define_own_property: null,
     has_property: null,
     get_property: null,

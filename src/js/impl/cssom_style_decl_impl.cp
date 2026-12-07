@@ -1303,6 +1303,14 @@ fn ruleNotify(ctx: *JSContext, data: *const RuleStyleDeclData) {
     if (JS_IsFunction(ctx, data.on_mutate)) {
         const res = callZeroArgFn(ctx, data.on_mutate, jsUndefined());
         JS_FreeValue(ctx, res);
+    } else if (data.parent_rule.tag == JS_TAG_OBJECT && !jsIsNull(data.parent_rule) && global_obj.tag == JS_TAG_OBJECT) {
+        const notify_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_notifyRuleMutate");
+        if (JS_IsFunction(ctx, notify_fn)) {
+            let n_args: [1]JSValue = [data.parent_rule];
+            const n_res = JS_Call(ctx, notify_fn, jsUndefined(), 1, unsafe { @ptrCast(&n_args[0]) });
+            JS_FreeValue(ctx, n_res);
+        }
+        JS_FreeValue(ctx, notify_fn);
     }
 }
 
@@ -2473,6 +2481,7 @@ let RULE_DECL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods{
     const initial_text = if (argc >= 1) (jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "") else "";
     const ctx_str_in = if (argc >= 2) (jsValToAllocStr(ctx, alloc, unsafe { argv[1] }) ?? "") else "";
     const ctx_str = if (ctx_str_in.len > 0) ctx_str_in else "style";
+    const parent_rule = if (argc >= 3) unsafe { argv[2] } else jsNull();
     const on_mutate = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
 
     const obj = JS_NewObjectClass(ctx, g_rule_style_decl_class_id);
@@ -2508,7 +2517,7 @@ let RULE_DECL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods{
         decl_seq: 0,
         context: dupSliceAlloc(ctx_str),
         on_mutate: JS_DupValue(ctx, on_mutate),
-        parent_rule: jsNull(),
+        parent_rule: JS_DupValue(ctx, parent_rule),
         extra_props: JS_NewObject(ctx),
         proto_obj: proto,
         sym_iterator_atom: JS_ValueToAtom(ctx, sym_iter),

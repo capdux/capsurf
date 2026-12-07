@@ -2034,7 +2034,33 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
                     if (linkMediaMatchesScreen(media_attr)) {
                         if (href := sn.getAttribute("href")) {
                             let link_buf: [65536]u8 = undefined;
-                            let res_opt = MockFixtures.handleFixtureRequest(href, "", "", &link_buf, cookie_jar);
+                            let res_opt: ([]const u8)? = null;
+                            const href_trim = std.mem.trim(u8, href, " \t\r\n");
+                            if (std.ascii.startsWithIgnoreCase(href_trim, "data:text/css")) {
+                                if (comma_idx := std.mem.indexOfScalar(u8, href_trim, ',')) {
+                                    const payload = href_trim[comma_idx + 1 ..];
+                                    let out_len: usize = 0;
+                                    let di: usize = 0;
+                                    while (di < payload.len && out_len < link_buf.len) : (di += 1) {
+                                        if (payload[di] == '%' && di + 2 < payload.len) {
+                                            const hi = std.fmt.charToDigit(payload[di + 1], 16) catch null;
+                                            const lo = std.fmt.charToDigit(payload[di + 2], 16) catch null;
+                                            if (hi != null && lo != null) {
+                                                link_buf[out_len] = (hi.? << 4) | lo.?;
+                                                out_len += 1;
+                                                di += 2;
+                                                continue;
+                                            }
+                                        }
+                                        link_buf[out_len] = payload[di];
+                                        out_len += 1;
+                                    }
+                                    res_opt = link_buf[0..out_len];
+                                }
+                            }
+                            if (res_opt == null) {
+                                res_opt = MockFixtures.handleFixtureRequest(href, "", "", &link_buf, cookie_jar);
+                            }
                             if (res_opt == null) {
                                 let bin_href_buf: [512]u8 = undefined;
                                 const bin_href = std.fmt.bufPrint(&bin_href_buf, "{s}.bin", .{ href }) catch "";
@@ -2354,8 +2380,15 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                     let bi: usize = 0;
                     while (bi < count) : (bi += 1) {
                         const br = lt.getBoundingClientRect(@as(u32, @intCast(bi)));
-                        box_w.?[bi] = br.width;
-                        box_h.?[bi] = br.height;
+                        let cw = br.width;
+                        let ch = br.height;
+                        if (bi < lt.boxes.items.len) {
+                            const lbox = &lt.boxes.items[bi];
+                            cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
+                            ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+                        }
+                        box_w.?[bi] = cw;
+                        box_h.?[bi] = ch;
                     }
                     Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
                     lt.computeLayout(doc, styles) catch {};
@@ -2379,7 +2412,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
             }
         }
     }
-    if (dom_ctx.layout != null && dom_ctx.layout_dirty) {
+    if (dom_ctx.layout != null && (dom_ctx.layout_dirty || (dom_ctx.paint_prepares == 0 && docHasContainerQuery(dom_ctx.doc)))) {
         ensureLayoutUpToDate(dom_ctx);
         if (cs := dom_ctx.cached_styles) {
             if (cs.len >= need_len) return cs;
@@ -2490,6 +2523,11 @@ fn formatCssLengthOrAuto(out_buf: []u8, len: *const LengthPercentageOrAuto, pare
         if (len.intrinsic == IntrinsicSizeKeyword.Stretch) return "stretch";
         if (len.intrinsic == IntrinsicSizeKeyword.Content) return "content";
         return "auto";
+    }
+    if (len.is_calc) {
+        if (std.mem.indexOfScalar(u8, len.calc_expr, '%') != null) {
+            return len.calc_expr;
+        }
     }
     if (!len.is_calc && len.length.unit == CssUnit.Percent) {
         const pct: f32 = @floatCast(len.length.value);
@@ -2664,6 +2702,40 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     return out_buf[0..out_len];
 }
 
+fn isReplacedElementTag(tag_name: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(tag_name, "img") ||
+        std.ascii.eqlIgnoreCase(tag_name, "svg") ||
+        std.ascii.eqlIgnoreCase(tag_name, "video") ||
+        std.ascii.eqlIgnoreCase(tag_name, "canvas") ||
+        std.ascii.eqlIgnoreCase(tag_name, "iframe") ||
+        std.ascii.eqlIgnoreCase(tag_name, "embed") ||
+        std.ascii.eqlIgnoreCase(tag_name, "object") ||
+        std.ascii.eqlIgnoreCase(tag_name, "input") ||
+        std.ascii.eqlIgnoreCase(tag_name, "textarea") ||
+        std.ascii.eqlIgnoreCase(tag_name, "select") ||
+        std.ascii.eqlIgnoreCase(tag_name, "button") ||
+        std.ascii.eqlIgnoreCase(tag_name, "meter") ||
+        std.ascii.eqlIgnoreCase(tag_name, "progress") ||
+        std.ascii.eqlIgnoreCase(tag_name, "audio");
+}
+
+fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: usize, st: *const ComputedStyle): bool {
+    if (st.position == CssPosition.Absolute || st.position == CssPosition.Fixed) return false;
+    let cur = doc.nodes.items[nid_u].parent;
+    while (cur != NULL_NODE) {
+        const p_u = @as(usize, cur);
+        if (p_u >= styles.len) break;
+        const pst = &styles[p_u];
+        if (pst.display.is_keyword && pst.display.keyword == DisplayKeyword.Contents) {
+            cur = doc.nodes.items[p_u].parent;
+            continue;
+        }
+        return !pst.display.is_keyword &&
+            (pst.display.pair.inside == DisplayInside.Flex || pst.display.pair.inside == DisplayInside.Grid);
+    }
+    return false;
+}
+
 @c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -2765,27 +2837,51 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     }
 
     // Box dimensions
+    const is_inline_flow = !st.display.is_keyword &&
+        st.display.pair.outside == DisplayOutside.Inline &&
+        st.display.pair.inside == DisplayInside.Flow;
+    const is_out_of_flow = st.position == CssPosition.Absolute || st.position == CssPosition.Fixed;
+    const is_non_replaced_inline = is_inline_flow &&
+        st.float_mode == FloatMode.None &&
+        !is_out_of_flow &&
+        !isReplacedElementTag(doc.nodes.items[nid_u].tag_name);
+    const is_table_internal = !st.display.is_keyword && (
+        st.display.pair.inside == DisplayInside.TableRow ||
+        st.display.pair.inside == DisplayInside.TableRowGroup ||
+        st.display.pair.inside == DisplayInside.TableHeaderGroup ||
+        st.display.pair.inside == DisplayInside.TableFooterGroup ||
+        st.display.pair.inside == DisplayInside.TableColumn ||
+        st.display.pair.inside == DisplayInside.TableColumnGroup ||
+        st.display.pair.inside == DisplayInside.TableCell
+    );
+
     if (std.mem.eql(u8, prop, "width")) {
-        if (has_box) {
+        if (has_box && !is_non_replaced_inline) {
             const w = if (st.box_sizing == BoxSizing.BorderBox) box_val.rect.width else box_val.content_width;
             return jsNewString(ctx, formatCssPxVal(&out_buf, w));
         }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.width, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "height")) {
-        if (has_box) {
+        if (has_box && !is_non_replaced_inline) {
             const h = if (st.box_sizing == BoxSizing.BorderBox) box_val.rect.height else box_val.content_height;
             return jsNewString(ctx, formatCssPxVal(&out_buf, h));
         }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.height, vh, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "min-width")) {
+        if (st.min_width.is_auto && !isFlexOrGridItem(doc, styles, nid_u, st)) {
+            return jsNewString(ctx, "0px");
+        }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_width, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "max-width")) {
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.max_width, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "min-height")) {
+        if (st.min_height.is_auto && !isFlexOrGridItem(doc, styles, nid_u, st)) {
+            return jsNewString(ctx, "0px");
+        }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_height, vh, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "max-height")) {
@@ -2794,19 +2890,19 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
 
     // Margins
     if (std.mem.eql(u8, prop, "margin-top")) {
-        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_top));
+        if (has_box && !is_non_replaced_inline && !is_table_internal) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_top));
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_top, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "margin-right")) {
-        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_right));
+        if (has_box && !is_non_replaced_inline && !is_table_internal) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_right));
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_right, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "margin-bottom")) {
-        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_bottom));
+        if (has_box && !is_non_replaced_inline && !is_table_internal) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_bottom));
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_bottom, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "margin-left")) {
-        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_left));
+        if (has_box && !is_non_replaced_inline && !is_table_internal) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_left));
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_left, vw, st.font_size_px, vw, vh));
     }
 

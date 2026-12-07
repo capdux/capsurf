@@ -963,6 +963,7 @@ pub fn computeMoliProjectedBoxes(
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),
+            is_monospace: cs.hasFontFamily("monospace"),
             x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot(),
             tab_size: cs.tab_size,

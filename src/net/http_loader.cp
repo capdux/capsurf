@@ -442,7 +442,12 @@ pub struct HttpLoader {
     }
 
     static fn resolveRelativeUrl(base_url: []const u8, target: []const u8, out_buf: []u8): []const u8 {
-        if (std.mem.startsWith(u8, target, "http://") || std.mem.startsWith(u8, target, "https://")) {
+        if (std.mem.startsWith(u8, target, "http://") ||
+            std.mem.startsWith(u8, target, "https://") ||
+            std.mem.startsWith(u8, target, "data:") ||
+            std.mem.startsWith(u8, target, "about:") ||
+            std.mem.startsWith(u8, target, "blob:"))
+        {
             const n = @min(target.len, out_buf.len);
             @memcpy(out_buf[0..n], target[0..n]);
             return out_buf[0..n];

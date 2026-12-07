@@ -3927,6 +3927,12 @@ fn paintNodeRecursive(
         }
     }
 
+    // Paint outline BEFORE clip-path layer is pushed so it survives a clip-path
+    // that hides everything else, while legacy `clip: rect(...)` (box_outer_clip) still clips it.
+    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
+        canvas.paintOutlineClipped(r, paint_style, box_outer_clip);
+    }
+
     let pushed_clip_shape = false;
     defer if (pushed_clip_shape) canvas.popClipShape();
     if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
@@ -3937,11 +3943,6 @@ fn paintNodeRecursive(
         }
         canvas.pushClipShape(resolved_shape);
         pushed_clip_shape = true;
-    }
-
-    // Paint outline AFTER clip-path layer is pushed so clip-path clips outline as required by CSS Masking
-    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
-        canvas.paintOutlineClipped(r, paint_style, active_clip);
     }
 
     let effective_paint_style = paint_style;

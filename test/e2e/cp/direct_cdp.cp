@@ -4,6 +4,7 @@
 import { CdpPageSession } from "../../../src/cdp/session.cp";
 import { CdpRequest, CdpEvent, MAX_CDP_EVENTS } from "../../../src/cdp/types.cp";
 import { CdpDispatcher } from "../../../src/cdp/dispatch.cp";
+import { performPendingNavigation } from "../../../src/cdp/page.cp";
 
 @c {
     fn usleep(usec: u32): i32;
@@ -105,6 +106,9 @@ pub struct DirectCdpClient {
                         continue;
                     }
                     _.session.freeParkedPromiseSlot(slot);
+                    let nav_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                    let nav_evt_cnt: usize = 0;
+                    * = performPendingNavigation(_.session, &nav_evts, &nav_evt_cnt);
                     if (st == 1) {
                         return _.alloc.dupe(u8, _.out_buf[0..res_len]);
                     }
@@ -115,6 +119,10 @@ pub struct DirectCdpClient {
             }
             return error.CdpPromiseMissingSlot;
         }
+
+        let nav_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+        let nav_evt_cnt: usize = 0;
+        * = performPendingNavigation(_.session, &nav_evts, &nav_evt_cnt);
 
         return _.alloc.dupe(u8, resp.result_json);
     }

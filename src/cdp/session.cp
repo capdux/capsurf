@@ -18,7 +18,7 @@ import { CookieJar, CookieEntry } from "../net/cookies.cp";
 import { CdpBoxModel, CdpEvent, extractJsonInt, normalizeExceptionMessage, unescapeJsonString } from "./types.cp";
 import { FetchState, FetchHandler, InterceptVerdict, httpStatusText } from "./fetch.cp";
 import { ScreenshotOptions, CanvasBitmap, SelectionSpan, FormControlValue, ScrollOffset, renderDocumentToPng, renderDocumentToRgba } from "../render/painter.cp";
-import { CssColor } from "cap:css";
+import { CssColor, MediaQueryList, MediaEnv, MediaType } from "cap:css";
 import { Base64 } from "cap:encoding";
 import { uncompress } from "cap:pack";
 import { recordResponseBody, recordResponseBodyForSession, recordPendingFetchBody, recordPendingFetchBodyForSession, recordPendingFetchMeta, recordPendingFetchMetaForSession, recordPendingFetchMetaWithRedirects, recordPendingFetchMetaWithRedirectsForSession, recordPendingFetchFailed, recordPendingFetchFailedWithError, recordPendingFetchFailedWithErrorForSession, consumePendingFetchBody, consumePendingFetchBodyForSession, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
@@ -3710,7 +3710,22 @@ pub struct CdpPageSession {
                     }
                 } else if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "link")) {
                     const rel_attr = sn.getAttribute("rel") ?? "";
-                    if (std.ascii.eqlIgnoreCase(rel_attr, "stylesheet")) {
+                    const media_attr = sn.getAttribute("media") ?? "";
+                    let media_ok = true;
+                    const m_trimmed = std.mem.trim(u8, media_attr, " \t\r\n");
+                    if (m_trimmed.len > 0) {
+                        if (mql := MediaQueryList.parse(m_trimmed) catch null) {
+                            const menv = MediaEnv {
+                                media_type: if (_.emulated_media_print) MediaType.print else MediaType.screen,
+                                width: _.viewport_width,
+                                height: _.viewport_height,
+                            };
+                            media_ok = mql.evaluate(menv);
+                        } else {
+                            media_ok = false;
+                        }
+                    }
+                    if (media_ok && std.ascii.eqlIgnoreCase(rel_attr, "stylesheet")) {
                         if (href_attr := sn.getAttribute("href")) {
                             if (href_attr.len > 0) {
                                 let full_href_buf: [1024]u8 = undefined;
@@ -3802,6 +3817,32 @@ pub struct CdpPageSession {
             if (styles != null) {
                 Cascade.computeStyles(&_.doc, sheet_ptr.?, styles.?, 16.0);
                 _.layout.computeLayout(&_.doc, styles.?) catch {};
+                if (sheet_ptr.?.container_rule_count > 0) {
+                    let box_w = _.allocator.alloc(f32, count) catch null;
+                    let box_h = _.allocator.alloc(f32, count) catch null;
+                    defer if (box_w != null) _.allocator.free(box_w.?);
+                    defer if (box_h != null) _.allocator.free(box_h.?);
+                    if (box_w != null && box_h != null) {
+                        let cq_pass: usize = 0;
+                        while (cq_pass < 3) : (cq_pass += 1) {
+                            let bi: usize = 0;
+                            while (bi < count) : (bi += 1) {
+                                const br = _.layout.getBoundingClientRect(@as(u32, @intCast(bi)));
+                                let cw = br.width;
+                                let ch = br.height;
+                                if (bi < _.layout.boxes.items.len) {
+                                    const lbox = &_.layout.boxes.items[bi];
+                                    cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
+                                    ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+                                }
+                                box_w.?[bi] = cw;
+                                box_h.?[bi] = ch;
+                            }
+                            Cascade.computeStylesWithContainers(&_.doc, sheet_ptr.?, styles.?, box_w.?, box_h.?, 16.0);
+                            _.layout.computeLayout(&_.doc, styles.?) catch {};
+                        }
+                    }
+                }
                 _.paint_prepares += 1;
             }
         }

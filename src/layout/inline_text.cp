@@ -542,7 +542,7 @@ fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
     } else if (it_isCjkCodepoint(code)) {
         adv = font_size;
     } else {
-        adv = parley.fallbackAdvanceForCodepoint(code, font_size, false);
+        adv = parley.fallbackAdvanceForCodepoint(code, font_size, style.is_monospace);
     }
     if (style.synthetic_bold && code != ' ' && code != '\t' && code != 0x00A0) {
         adv *= 1.04;

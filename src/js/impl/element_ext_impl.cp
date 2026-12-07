@@ -4137,6 +4137,175 @@ fn extIsSvgShapeTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "g");
 }
 
+fn extSvgPointsBBox(s: []const u8): SvgBBox {
+    let has_any = false;
+    let min_x: f64 = 0.0;
+    let min_y: f64 = 0.0;
+    let max_x: f64 = 0.0;
+    let max_y: f64 = 0.0;
+    let it = std.mem.tokenizeAny(u8, s, " ,\t\n\r\x0c");
+    while (tx := it.next()) {
+        const ty = it.next() orelse break;
+        const x = extParseFloatPrefix(tx);
+        const y = extParseFloatPrefix(ty);
+        if (!has_any) {
+            has_any = true;
+            min_x = x;
+            min_y = y;
+            max_x = x;
+            max_y = y;
+        } else {
+            if (x < min_x) min_x = x;
+            if (y < min_y) min_y = y;
+            if (x > max_x) max_x = x;
+            if (y > max_y) max_y = y;
+        }
+    }
+    return SvgBBox{ valid: has_any, x1: min_x, y1: min_y, x2: max_x, y2: max_y };
+}
+
+fn extSvgPathNextNum(s: []const u8, pos: *usize): f64? {
+    let i = pos.*;
+    while (i < s.len && (s[i] == ' ' || s[i] == ',' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == 0x0c)) : (i += 1) {}
+    if (i >= s.len) {
+        pos.* = i;
+        return null;
+    }
+    const start = i;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digit = false;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        has_digit = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+            has_digit = true;
+        }
+    }
+    if (!has_digit) {
+        pos.* = start;
+        return null;
+    }
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        let ei = i + 1;
+        if (ei < s.len && (s[ei] == '+' || s[ei] == '-')) ei += 1;
+        let exp_d = false;
+        while (ei < s.len && s[ei] >= '0' && s[ei] <= '9') : (ei += 1) {
+            exp_d = true;
+        }
+        if (exp_d) i = ei;
+    }
+    pos.* = i;
+    return std.fmt.parseFloat(f64, s[start..i]) catch null;
+}
+
+fn extSvgPathIncludePt(has_any: *bool, min_x: *f64, min_y: *f64, max_x: *f64, max_y: *f64, x: f64, y: f64) {
+    if (!has_any.*) {
+        has_any.* = true;
+        min_x.* = x;
+        min_y.* = y;
+        max_x.* = x;
+        max_y.* = y;
+    } else {
+        if (x < min_x.*) min_x.* = x;
+        if (y < min_y.*) min_y.* = y;
+        if (x > max_x.*) max_x.* = x;
+        if (y > max_y.*) max_y.* = y;
+    }
+}
+
+fn extSvgPathBBox(s: []const u8): SvgBBox {
+    let has_any = false;
+    let min_x: f64 = 0.0;
+    let min_y: f64 = 0.0;
+    let max_x: f64 = 0.0;
+    let max_y: f64 = 0.0;
+    let cx: f64 = 0.0;
+    let cy: f64 = 0.0;
+    let sx: f64 = 0.0;
+    let sy: f64 = 0.0;
+    let cmd: u8 = 0;
+    let pos: usize = 0;
+
+    while (pos < s.len) {
+        while (pos < s.len && (s[pos] == ' ' || s[pos] == ',' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == 0x0c)) : (pos += 1) {}
+        if (pos >= s.len) break;
+        const ch = s[pos];
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+            cmd = ch;
+            pos += 1;
+            if (cmd == 'Z' || cmd == 'z') {
+                cx = sx;
+                cy = sy;
+                continue;
+            }
+        } else if (cmd == 0) {
+            break;
+        }
+
+        if (cmd == 'M' || cmd == 'm' || cmd == 'L' || cmd == 'l' || cmd == 'T' || cmd == 't') {
+            const x = extSvgPathNextNum(s, &pos) orelse break;
+            const y = extSvgPathNextNum(s, &pos) orelse break;
+            const nx = if (cmd == 'm' || cmd == 'l' || cmd == 't') cx + x else x;
+            const ny = if (cmd == 'm' || cmd == 'l' || cmd == 't') cy + y else y;
+            cx = nx;
+            cy = ny;
+            if (cmd == 'M' || cmd == 'm') {
+                sx = cx;
+                sy = cy;
+                cmd = if (cmd == 'm') 'l' else 'L';
+            }
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else if (cmd == 'H' || cmd == 'h') {
+            const x = extSvgPathNextNum(s, &pos) orelse break;
+            cx = if (cmd == 'h') cx + x else x;
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else if (cmd == 'V' || cmd == 'v') {
+            const y = extSvgPathNextNum(s, &pos) orelse break;
+            cy = if (cmd == 'v') cy + y else y;
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else if (cmd == 'C' || cmd == 'c') {
+            const x1 = extSvgPathNextNum(s, &pos) orelse break;
+            const y1 = extSvgPathNextNum(s, &pos) orelse break;
+            const x2 = extSvgPathNextNum(s, &pos) orelse break;
+            const y2 = extSvgPathNextNum(s, &pos) orelse break;
+            const x = extSvgPathNextNum(s, &pos) orelse break;
+            const y = extSvgPathNextNum(s, &pos) orelse break;
+            const is_rel = (cmd == 'c');
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, if (is_rel) cx + x1 else x1, if (is_rel) cy + y1 else y1);
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, if (is_rel) cx + x2 else x2, if (is_rel) cy + y2 else y2);
+            cx = if (is_rel) cx + x else x;
+            cy = if (is_rel) cy + y else y;
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else if (cmd == 'S' || cmd == 's' || cmd == 'Q' || cmd == 'q') {
+            const x1 = extSvgPathNextNum(s, &pos) orelse break;
+            const y1 = extSvgPathNextNum(s, &pos) orelse break;
+            const x = extSvgPathNextNum(s, &pos) orelse break;
+            const y = extSvgPathNextNum(s, &pos) orelse break;
+            const is_rel = (cmd == 's' || cmd == 'q');
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, if (is_rel) cx + x1 else x1, if (is_rel) cy + y1 else y1);
+            cx = if (is_rel) cx + x else x;
+            cy = if (is_rel) cy + y else y;
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else if (cmd == 'A' || cmd == 'a') {
+            * = extSvgPathNextNum(s, &pos) orelse break;
+            * = extSvgPathNextNum(s, &pos) orelse break;
+            * = extSvgPathNextNum(s, &pos) orelse break;
+            * = extSvgPathNextNum(s, &pos) orelse break;
+            * = extSvgPathNextNum(s, &pos) orelse break;
+            const x = extSvgPathNextNum(s, &pos) orelse break;
+            const y = extSvgPathNextNum(s, &pos) orelse break;
+            cx = if (cmd == 'a') cx + x else x;
+            cy = if (cmd == 'a') cy + y else y;
+            extSvgPathIncludePt(&has_any, &min_x, &min_y, &max_x, &max_y, cx, cy);
+        } else {
+            break;
+        }
+    }
+    return SvgBBox{ valid: has_any, x1: min_x, y1: min_y, x2: max_x, y2: max_y };
+}
+
 fn extSvgLocalBBox(ctx: *JSContext, el: JSValue, depth: u32): SvgBBox {
     if (depth > 32 || el.tag != JS_TAG_OBJECT) return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
     let tbuf: [32]u8 = [0; 32];
@@ -4175,7 +4344,17 @@ fn extSvgLocalBBox(ctx: *JSContext, el: JSValue, depth: u32): SvgBBox {
             y2: if (y1 > y2) y1 else y2,
         };
     }
-    if (std.mem.eql(u8, tag, "g")) {
+    if (std.mem.eql(u8, tag, "polygon") || std.mem.eql(u8, tag, "polyline")) {
+        const pts = extSvgGetAttrAlloc(ctx, el, "points") orelse return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
+        defer std.heap.c_allocator.free(pts);
+        return extSvgPointsBBox(pts);
+    }
+    if (std.mem.eql(u8, tag, "path")) {
+        const d_attr = extSvgGetAttrAlloc(ctx, el, "d") orelse return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
+        defer std.heap.c_allocator.free(d_attr);
+        return extSvgPathBBox(d_attr);
+    }
+    if (std.mem.eql(u8, tag, "g") || std.mem.eql(u8, tag, "a")) {
         let has_any = false;
         let min_x: f64 = 0.0;
         let min_y: f64 = 0.0;
@@ -4257,6 +4436,14 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const sx = extGetCssPxProp(ctx, sr, "x");
     const sy = extGetCssPxProp(ctx, sr, "y");
     return extMakeDomRect(ctx, sx + acc_tx + bbox.x1, sy + acc_ty + bbox.y1, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1);
+}
+
+@c fn qjs_svg_get_bbox(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const bbox = extSvgLocalBBox(ctx, this_val, 0);
+    if (!bbox.valid) return extMakeDomRect(ctx, 0.0, 0.0, 0.0, 0.0);
+    return extMakeDomRect(ctx, bbox.x1, bbox.y1, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1);
 }
 
 @c fn qjs_element_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6337,6 +6524,16 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     } else {
         JS_FreeValue(ctx, base_de);
     }
+
+    const svg_gfx_ctor = JS_GetPropertyStr(ctx, global, "SVGGraphicsElement");
+    if (JS_IsFunction(ctx, svg_gfx_ctor) || svg_gfx_ctor.tag == JS_TAG_OBJECT) {
+        const svg_gfx_proto = JS_GetPropertyStr(ctx, svg_gfx_ctor, "prototype");
+        if (svg_gfx_proto.tag == JS_TAG_OBJECT) {
+            webidlDefineMethod(ctx, svg_gfx_proto, "getBBox", qjs_svg_get_bbox, 0);
+        }
+        JS_FreeValue(ctx, svg_gfx_proto);
+    }
+    JS_FreeValue(ctx, svg_gfx_ctor);
 
     return jsUndefined();
 }

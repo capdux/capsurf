@@ -2824,7 +2824,7 @@ fn ugEvalBasicShapeComputedWithCtx(
             if (up == 'Z') {
                 cx = sx;
                 cy = sy;
-                out.append(uctx.alloc, "Z") catch {};
+                out.append(uctx.alloc, if (cmd == 'z') "z" else "Z") catch {};
                 cmd = 0;
                 continue;
             }
@@ -2839,43 +2839,46 @@ fn ugEvalBasicShapeComputedWithCtx(
                     if (first) {
                         sx = cx;
                         sy = cy;
-                        out.append(uctx.alloc, "M") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                        out.append(uctx.alloc, if (rel) "m" else "M") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                         first = false;
                         cmd = if (rel) 'l' else 'L';
                     } else {
-                        out.append(uctx.alloc, "L") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                        out.append(uctx.alloc, if (rel) "l" else "L") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                     }
                 }
             } else if (up == 'L' || up == 'T') {
-                const op_s: []const u8 = if (up == 'L') "L" else "T";
+                const op_s: []const u8 = if (cmd == 'l') "l" else if (cmd == 'L') "L" else if (cmd == 't') "t" else "T";
                 while (is_num(toks, ti)) {
                     const x = next_n(toks, &ti);
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
                     out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'H') {
+                const op_s: []const u8 = if (rel) "h" else "H";
                 while (is_num(toks, ti)) {
                     const x = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
-                    out.append(uctx.alloc, "H") catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, op_s) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
                 }
             } else if (up == 'V') {
+                const op_s: []const u8 = if (rel) "v" else "V";
                 while (is_num(toks, ti)) {
                     const y = next_n(toks, &ti);
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, "V") catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.append(uctx.alloc, op_s) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'C') {
+                const op_s: []const u8 = if (rel) "c" else "C";
                 while (is_num(toks, ti)) {
                     const x1 = next_n(toks, &ti);
                     const y1 = next_n(toks, &ti);
@@ -2883,38 +2886,33 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y2 = next_n(toks, &ti);
                     const x = next_n(toks, &ti);
                     const y = next_n(toks, &ti);
-                    const ax1 = if (rel) (cx + x1) else x1;
-                    const ay1 = if (rel) (cy + y1) else y1;
-                    const ax2 = if (rel) (cx + x2) else x2;
-                    const ay2 = if (rel) (cy + y2) else y2;
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, "C") catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax2)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay2)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.append(uctx.alloc, op_s) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x2)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y2)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'S' || up == 'Q') {
-                const op_s: []const u8 = if (up == 'S') "S" else "Q";
+                const op_s: []const u8 = if (cmd == 's') "s" else if (cmd == 'S') "S" else if (cmd == 'q') "q" else "Q";
                 while (is_num(toks, ti)) {
                     const x1 = next_n(toks, &ti);
                     const y1 = next_n(toks, &ti);
                     const x = next_n(toks, &ti);
                     const y = next_n(toks, &ti);
-                    const ax1 = if (rel) (cx + x1) else x1;
-                    const ay1 = if (rel) (cy + y1) else y1;
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
                     out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'A') {
+                const op_s: []const u8 = if (rel) "a" else "A";
                 while (is_num(toks, ti)) {
                     const rx = next_n(toks, &ti);
                     const ry = next_n(toks, &ti);
@@ -2925,14 +2923,14 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, "A") catch {};
+                    out.append(uctx.alloc, op_s) catch {};
                     out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rx)) catch {};
                     out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ry)) catch {};
                     out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rot)) catch {};
                     out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, large)) catch {};
                     out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, sweep)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else {
                 break;

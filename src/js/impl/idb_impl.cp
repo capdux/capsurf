@@ -682,6 +682,17 @@ fn cloneKeyRange(alloc: std.mem.Allocator, src: IDBKeyRange): IDBKeyRange! {
     };
 }
 
+fn makeOnlyKeyRange(alloc: std.mem.Allocator, k: IDBKey): IDBKeyRange! {
+    k.validate()?;
+    const k_upper = k.clone(alloc)?;
+    return IDBKeyRange {
+        lower: k,
+        upper: k_upper,
+        lower_open: false,
+        upper_open: false,
+    };
+}
+
 fn freeKeyRange(alloc: std.mem.Allocator, r: *IDBKeyRange) {
     if (lo := r.lower) {
         let mut_l = lo;
@@ -706,7 +717,7 @@ fn jsToIdbKeyRange(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): (ID
         }
     }
     let k = jsToIdbKey(ctx, alloc, val)?;
-    const res = IDBKeyRange.only(k) catch |e| {
+    const res = makeOnlyKeyRange(alloc, k) catch |e| {
         k.deinit(alloc);
         return e;
     };
@@ -809,7 +820,7 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
     let key = jsToIdbKey(ctx, alloc, unsafe { argv[0] }) catch |e| {
         return throwIdbError(ctx, e, "The parameter is not a valid key.");
     };
-    const r = IDBKeyRange.only(key) catch |e| {
+    const r = makeOnlyKeyRange(alloc, key) catch |e| {
         key.deinit(alloc);
         return throwIdbError(ctx, e, "Invalid key for IDBKeyRange.only");
     };

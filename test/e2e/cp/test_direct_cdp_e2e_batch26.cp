@@ -645,11 +645,11 @@ fn runTargetDomReclaim(client: *DirectCdpClient, res: *SuiteResult) {
 
     if (ok) {
         let extra1 = DirectCdpClient.init(client.alloc) catch null;
-        defer if (e1 := *extra1) e1.deinit();
+        defer if (*e1 := extra1) e1.deinit();
         let extra2 = DirectCdpClient.init(client.alloc) catch null;
-        defer if (e2 := *extra2) e2.deinit();
+        defer if (*e2 := extra2) e2.deinit();
         let extra3 = DirectCdpClient.init(client.alloc) catch null;
-        defer if (e3 := *extra3) e3.deinit();
+        defer if (*e3 := extra3) e3.deinit();
 
         if (extra1 == null || extra2 == null || extra3 == null) {
             ok = false;

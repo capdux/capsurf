@@ -26,6 +26,7 @@ import {
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_NewStringLen,
     JS_ToCStringLen2,
@@ -1573,6 +1574,7 @@ struct AnimationData {
     onfinish: JSValue,
     oncancel: JSValue,
     onremove: JSValue,
+    timer_gen: u64,
 }
 
 @c fn qjs_animation_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -1724,6 +1726,7 @@ fn dispatchAnimationPlaybackEvent(
 }
 
 fn finishAnimationInternal(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData) {
+    d.timer_gen +%= 1;
     const end_time = getAnimationEffectEndTime(d);
     const target_time: f64 = if (d.playback_rate < 0.0) 0.0 else if (std.math.isFinite(end_time)) end_time else 0.0;
     setAnimationPlayState(d, "finished");
@@ -1746,6 +1749,63 @@ fn finishAnimationInternal(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData
     let tt: f64 = 0.0;
     const has_tt = getTimelineCurrentTime(ctx, d.timeline, &tt);
     dispatchAnimationPlaybackEvent(ctx, anim_obj, d.onfinish, "finish", true, d.hold_time, has_tt, tt);
+}
+
+@c fn qjs_animation_auto_finish_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const anim_obj = unsafe { func_data[0] };
+    const gen_val = unsafe { func_data[1] };
+    let expected_gen_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &expected_gen_f, gen_val) < 0) return jsUndefined();
+    const ptr = JS_GetOpaque(anim_obj, g_animation_class_id) orelse return jsUndefined();
+    const d = unsafe { @as(*AnimationData, @ptrCast(ptr)) };
+    if (@as(u64, @intFromFloat(expected_gen_f)) != d.timer_gen) return jsUndefined();
+    if (!std.mem.eql(u8, d.play_state, "running")) return jsUndefined();
+    scheduleAnimationFinishTimer(ctx, anim_obj, d);
+    return jsUndefined();
+}
+
+fn scheduleAnimationFinishTimer(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData) {
+    d.timer_gen +%= 1;
+    if (!std.mem.eql(u8, d.play_state, "running") || !d.has_start_time || d.playback_rate == 0.0) return;
+
+    let tl_time: f64 = 0.0;
+    if (!getTimelineCurrentTime(ctx, d.timeline, &tl_time)) return;
+    const elapsed = (tl_time - d.start_time) * d.playback_rate;
+    const end_time = getAnimationEffectEndTime(d);
+
+    let remaining_ms: f64 = 0.0;
+    if (d.playback_rate > 0.0) {
+        if (!std.math.isFinite(end_time)) return;
+        remaining_ms = (end_time - elapsed) / d.playback_rate;
+    } else {
+        remaining_ms = (0.0 - elapsed) / d.playback_rate;
+    }
+
+    if (remaining_ms <= 0.0) {
+        finishAnimationInternal(ctx, anim_obj, d);
+        return;
+    }
+
+    let delay_ms = @ceil(remaining_ms);
+    if (delay_ms < 1.0) delay_ms = 1.0;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const st_fn = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+    defer JS_FreeValue(ctx, st_fn);
+    if (!JS_IsFunction(ctx, st_fn)) return;
+
+    let fdata: [2]JSValue = [anim_obj, jsFloat(@as(f64, @floatFromInt(d.timer_gen)))];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_animation_auto_finish_cb, "animFinish", 0, 0, 2, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, cb);
+    let st_args: [2]JSValue = [cb, jsFloat(delay_ms)];
+    const tid = unsafe { JS_Call(ctx, st_fn, global, 2, @ptrCast(&st_args[0])) };
+    if (jsIsException(tid)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, tid);
+    }
 }
 
 @c fn qjs_animation_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1819,6 +1879,7 @@ fn finishAnimationInternal(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData
         onfinish: jsNull(),
         oncancel: jsNull(),
         onremove: jsNull(),
+        timer_gen: 0,
     };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
 
@@ -1872,6 +1933,7 @@ fn finishAnimationInternal(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData
         }
     }
     attachEffectToAnimation(ctx, this_val, d, val);
+    scheduleAnimationFinishTimer(ctx, this_val, d);
     bumpDomEpoch(ctx);
     return jsUndefined();
 }
@@ -1971,6 +2033,7 @@ fn finishAnimationInternal(ctx: *JSContext, anim_obj: JSValue, d: *AnimationData
         d.hold_time = t;
     }
     bumpDomEpoch(ctx);
+    scheduleAnimationFinishTimer(ctx, this_val, d);
     return jsUndefined();
 }
 
@@ -2017,6 +2080,7 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
     let rate: f64 = 1.0;
     if (!webidlToDouble(ctx, unsafe { argv[0] }, &rate)) return jsException();
     if (!updatePlaybackRateInternal(ctx, d, rate)) return jsException();
+    scheduleAnimationFinishTimer(ctx, this_val, d);
     return jsUndefined();
 }
 
@@ -2145,6 +2209,7 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
         JS_FreeValue(ctx, res_fn);
     }
     bumpDomEpoch(ctx);
+    scheduleAnimationFinishTimer(ctx, this_val, d);
     return jsUndefined();
 }
 
@@ -2175,6 +2240,7 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
         setAnimationPlayState(d, "paused");
     }
     d.pending = false;
+    d.timer_gen +%= 1;
     bumpDomEpoch(ctx);
     return jsUndefined();
 }
@@ -2199,6 +2265,7 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
 
     setAnimationPlayState(d, "idle");
     d.pending = false;
+    d.timer_gen +%= 1;
     d.has_hold_time = false;
     d.hold_time = 0.0;
     d.has_start_time = false;
@@ -2244,6 +2311,7 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
     let rate: f64 = 1.0;
     if (!webidlToDouble(ctx, unsafe { argv[0] }, &rate)) return jsException();
     if (!updatePlaybackRateInternal(ctx, d, rate)) return jsException();
+    scheduleAnimationFinishTimer(ctx, this_val, d);
     return jsUndefined();
 }
 

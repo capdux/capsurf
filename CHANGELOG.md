@@ -6916,3 +6916,13 @@
   - `src/js/impl/fetch_core_impl.cp`、`src/net/http_loader.cp`、`src/cdp/{session,page}.cp`（`__capsurf_no_redirect` 跳过 3xx 自动跟随）
 - **新增**：
   - `test/e2e/cp/test_direct_cdp_e2e_batch22..32.cp`（累计 32 批共 256 个 1:1 复刻的 4 线程直连内核 CDP 套件）
+
+### Phase 1404 (2026-12-07)
+- **修改**：
+  - `GEMINI.md`、`test/stats.md`（固化所有测试结果写入 `test/stats.md`、已全过不再重测；记录 `batch1..47` 实跑结果 `315 / 368 = 85.6%`，含 20 批 8/8 全绿）
+  - `src/layout/{style_bridge,moli_adapter,inline_text,taffy_driver,inline_ifc,taffy_pass,layout}.cp`（`tabs-tab-stops`、浮动相对偏移、容器查询尺寸）
+  - `src/cdp/{session,page,session_hooks}.cp`、`src/net/http_loader.cp`、`src/render/painter.cp`
+  - `src/js/dom_binding.cp`、`src/js/impl/{collections_node,cssom_computed,cssom_rules,cssom_style_decl,element_ext,events_core,fetch_core,html_image_iframe,idb,window_css_used_geom,animations}_impl.cp`
+  - `test/e2e/cp/direct_cdp.cp`（冲刷 `performPendingNavigation`）、`test/e2e/cp/test_direct_cdp_e2e_batch{26,31}.cp`
+- **新增**：
+  - `test/e2e/cp/test_direct_cdp_e2e_batch33..47.cp`（累计 47 批共 376 个 1:1 复刻的 4 线程直连内核 CDP 套件，覆盖全库全部 316 个可直连复刻的顶层 `.e2e.test.ts`）

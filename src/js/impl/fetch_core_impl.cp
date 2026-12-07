@@ -567,7 +567,7 @@ fn fcExtractHeadersFromJS(ctx: *JSContext, hdrs_val: JSValue, alloc: std.mem.All
 fn fcHeadersListToJSObject(ctx: *JSContext, list: []const FetchHeaderEntry): JSValue {
     const obj = JS_NewObject(ctx);
     for (entry of list) {
-        if (entry.name.len == 0 || entry.name[0] == '_') continue;
+        if (entry.name.len == 0 || (entry.name[0] == '_' && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_no_redirect"))) continue;
         const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
         @memcpy(c_key[0..entry.name.len], entry.name);
         const v_js = jsNewString(ctx, entry.value);

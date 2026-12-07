@@ -541,36 +541,26 @@ fn runResponseBodyUnknownId(client: *DirectCdpClient, res: *SuiteResult) {
     let doc_req_id_buf: [128]u8 = undefined;
     let doc_req_id_len: usize = 0;
     if (ok) {
-        let params_buf: [512]u8 = undefined;
-        const params = std.fmt.bufPrint(
-            &params_buf,
-            "{{\"frameId\":\"{s}\",\"html\":\"<p>kept</p>\"}}",
-            .{client.session.frame_id},
-        ) catch "";
-        if (params.len == 0) {
+        evt_cnt = 0;
+        const req2 = CdpRequest{
+            id: 2,
+            method: "Page.navigate",
+            params_raw: "{\"url\":\"data:text/html;charset=utf-8,%3Cp%3Ekept%3C%2Fp%3E\"}",
+        };
+        const resp2 = CdpDispatcher.dispatch(client.session, req2, client.out_buf, &out_evts, &evt_cnt);
+        if (!resp2.isOk()) {
             ok = false;
         } else {
-            evt_cnt = 0;
-            const req2 = CdpRequest{
-                id: 2,
-                method: "Page.setDocumentContent",
-                params_raw: params,
-            };
-            const resp2 = CdpDispatcher.dispatch(client.session, req2, client.out_buf, &out_evts, &evt_cnt);
-            if (!resp2.isOk()) {
-                ok = false;
-            } else {
-                let ei: usize = 0;
-                while (ei < evt_cnt) : (ei += 1) {
-                    if (std.mem.eql(u8, out_evts[ei].method, "Network.responseReceived") &&
-                        std.mem.indexOf(u8, out_evts[ei].params_json, "\"type\":\"Document\"") != null)
-                    {
-                        if (rid := extractJsonString(out_evts[ei].params_json, "requestId")) {
-                            if (rid.len <= doc_req_id_buf.len) {
-                                std.mem.copyForwards(u8, doc_req_id_buf[0..rid.len], rid);
-                                doc_req_id_len = rid.len;
-                                break;
-                            }
+            let ei: usize = 0;
+            while (ei < evt_cnt) : (ei += 1) {
+                if (std.mem.eql(u8, out_evts[ei].method, "Network.responseReceived") &&
+                    std.mem.indexOf(u8, out_evts[ei].params_json, "\"type\":\"Document\"") != null)
+                {
+                    if (rid := extractJsonString(out_evts[ei].params_json, "requestId")) {
+                        if (rid.len <= doc_req_id_buf.len) {
+                            std.mem.copyForwards(u8, doc_req_id_buf[0..rid.len], rid);
+                            doc_req_id_len = rid.len;
+                            break;
                         }
                     }
                 }

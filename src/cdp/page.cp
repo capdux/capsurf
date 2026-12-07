@@ -1356,6 +1356,7 @@ pub struct PageHandler {
             }
             const owner_sid = if (req.session_id.len > 0) req.session_id else session.target_id;
             * = session.screencast_handler.startScreencast(req.params_raw, owner_sid);
+            session.renderer_active = true;
             if (session.has_document) {
                 let drv_buf: [160]u8 = [0; 160];
                 const drv_js = std.fmt.bufPrint(

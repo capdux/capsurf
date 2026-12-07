@@ -1475,12 +1475,12 @@ fn ifc_effectiveMetrics(
     return root_metrics;
 }
 
-fn ifc_effectiveMonospace(span_idx: u32, spans: []const InlineBoxSpan): bool {
+fn ifc_effectiveMonospace(span_idx: u32, spans: []const InlineBoxSpan, container_style: *const ParleyTextStyle): bool {
     if (span_idx != IFC_NO_SPAN) {
         const idx: usize = @as(usize, span_idx);
         if (idx < spans.len) return spans[idx].is_monospace;
     }
-    return false;
+    return container_style.is_monospace;
 }
 
 fn ifc_effectiveTabSize(span_idx: u32, spans: []const InlineBoxSpan, container_style: *const ParleyTextStyle): f32 {
@@ -1531,7 +1531,7 @@ fn ifc_tokenizeItems(
         const item_idx: u32 = @as(u32, @intCast(item_i));
         const style = ifc_effectiveStyle(item.span_idx, spans, container_style);
         const metrics = ifc_effectiveMetrics(item.span_idx, spans, root_metrics);
-        const is_mono = ifc_effectiveMonospace(item.span_idx, spans);
+        const is_mono = ifc_effectiveMonospace(item.span_idx, spans, container_style);
         const preserve_spaces = ifc_stylePreservesSpaces(style);
         const preserve_newlines = ifc_stylePreservesNewlines(style);
         const break_all: bool = style.word_break == .BreakAll || style.overflow_wrap == .Anywhere;
