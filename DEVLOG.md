@@ -4516,3 +4516,9 @@
   - **行内元素 IFC 边界 & `line_clamp` 桥接**：`box_builder.cp` 禁止 `display: inline` 建独立 IFC 后跨 span 边界空白对齐 `22px`；`taffy_driver.cp` 桥接 `webkit_line_clamp` 后 `webkit-box-line-clamp` (1/1) 全绿。
   - **CSSOM 注释剥离**：`sheetReparseText` 调用 `crStripCommentsAlloc` 后，`cors-stylesheets` (7/7) 全绿。
 - **验证**：`cpc brief -n 8` 5 文件 PASS，3 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1398: `cdp-scroll-into-view` (3/3)、`shadow-dom` `litWalk`/样式封装与 `cdp-scene-stream` credit 校验突破
+- **核心排障**：
+  - **`scrollWidth`/`scrollHeight` `@ceil` 对齐**：`dom_binding.cp` 改用 `@ceil` 后 `cdp-scroll-into-view` (3/3) 全绿。
+  - **跨文档 `NodeId` 隔离 & `ackFrame` 校验**：消除 `qjs_node_append_child` 裸整数 `this_nid` 碰撞后 `shadow-dom` 通过 `litWalk` 与作用域颜色断言；`ackFrame` 校验 `seq` 后 `cdp-scene-stream` 通过 L201/L207。
+- **验证**：`cpc brief -n 8` 10 文件 PASS，4 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。

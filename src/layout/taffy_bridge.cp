@@ -511,6 +511,7 @@ pub struct TaffyLayoutBridge {
         t_style.direction = mapDirection(cs.direction);
         t_style.table_layout = mapTableLayout(cs.table_layout);
         t_style.border_collapse = mapBorderCollapse(cs.border_collapse);
+        t_style.caption_side = if (cs.caption_side == .Bottom) .Bottom else .Top;
         t_style.border_spacing_h = cs.border_spacing_h;
         t_style.border_spacing_v = cs.border_spacing_v;
         t_style.colspan = parseSpanAttr(node, "colspan");

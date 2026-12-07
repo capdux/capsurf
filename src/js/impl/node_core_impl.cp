@@ -1769,16 +1769,23 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
 
     arrayPush(ctx, append_kids, child);
 
+    let native_handled = false;
     let s = getNodeCoreState(ctx);
     if (s != null && JS_IsFunction(ctx, s.?.native_el_append_child)) {
         let args: [1]JSValue = [child];
         const r = unsafe { JS_Call(ctx, s.?.native_el_append_child, this_val, 1, @ptrCast(&args[0])) };
-        if (jsIsException(r)) clearPendingException(ctx);
+        if (jsIsException(r)) {
+            clearPendingException(ctx);
+        } else if (!jsIsUndefined(r) && !jsIsNull(r)) {
+            native_handled = true;
+        }
         JS_FreeValue(ctx, r);
     }
-    const this_nid = getNodeId(ctx, this_val);
-    if (this_nid > 0 && parent_nt == DOCUMENT_FRAGMENT_NODE) {
-        callGlobal2(ctx, "__capsurf_node_append_child", jsInt(this_nid), child);
+    if (!native_handled && parent_nt == DOCUMENT_FRAGMENT_NODE) {
+        const this_nid = getNodeId(ctx, this_val);
+        if (this_nid > 0) {
+            callGlobal2(ctx, "__capsurf_node_append_child", this_val, child);
+        }
     }
 
     const rec = createMutationRecord(ctx, "childList", this_val);

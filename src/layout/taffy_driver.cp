@@ -264,6 +264,12 @@ pub struct MoliGridUsedTracks {
     row_count: u8 = 0,
 }
 
+struct TextMeasureEntry {
+    box_id: u32,
+    text: []const u8,
+    has_trailing_collapsible_space: bool,
+}
+
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
 struct TaffyDriverCtx {
     allocator: std.mem.Allocator,
@@ -275,6 +281,7 @@ struct TaffyDriverCtx {
     taffy_tree: taffy.TaffyTree,
     box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
     box_baseline: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
+    text_entries: std.ArrayListUnmanaged(TextMeasureEntry) = std.ArrayListUnmanaged(TextMeasureEntry).empty,
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
@@ -284,6 +291,10 @@ struct TaffyDriverCtx {
         _.taffy_tree.deinit();
         _.box_to_taffy.deinit(_.allocator);
         _.box_baseline.deinit(_.allocator);
+        for (entry of _.text_entries.items) {
+            _.allocator.free(entry.text);
+        }
+        _.text_entries.deinit(_.allocator);
         _.owned_grid.deinit(_.allocator);
     }
 }
@@ -1143,18 +1154,16 @@ fn td_prevInIfcEndsWithWhitespace(ctx: *const TaffyDriverCtx, box_id: u32): bool
     return last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r' || last_b == 0x0C;
 }
 
-/// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
-/// width/height into `style.size` when `Auto` to prevent zero-height collapse.
+/// Prepares dynamic text measurement context for a `BoxKind.Text` or `BoxKind.GeneratedContent`
+/// leaf box instead of hardcoding a fixed single-width size into `style.size`.
 fn td_applyTextLeafMeasurement(
     ctx: *TaffyDriverCtx,
     box_id: u32,
     node: *const BoxNode,
-    style: *taffy.Style,
-    avail_w: f32,
-)! {
+): taffy.MeasureContext?! {
     const raw_text = node.text_slice;
     if (raw_text.len == 0) {
-        return;
+        return null;
     }
 
     // Normalize whitespace/text-transform when computed style is available.
@@ -1173,7 +1182,7 @@ fn td_applyTextLeafMeasurement(
             && td_isWhitespaceOnly(raw_text)
             && (td_isAtIfcStart(ctx, box_id) || at_ifc_end || td_prevInIfcEndsWithWhitespace(ctx, box_id)))
         {
-            return;
+            return null;
         }
         const norm_slice = normalizeWhitespace(ctx.allocator, raw_text, cv.inherited_text.white_space, cv.text_extra.text_transform)?;
         if (norm_slice.len > 0) {
@@ -1196,39 +1205,92 @@ fn td_applyTextLeafMeasurement(
     }
 
     if (text_to_measure.len == 0) {
-        return;
+        return null;
     }
 
-    let max_w_opt: f32? = null;
-    if (std.math.isFinite(avail_w) && avail_w > 0.0) {
-        max_w_opt = avail_w;
-    }
-
-    let measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text_to_measure, max_w_opt);
     const has_trailing_collapsible_space = node.kind == .Text
         && is_collapsible_ws
         && text_to_measure.len > 0
         && text_to_measure[text_to_measure.len - 1] == ' '
         && !at_ifc_end;
-    if (has_trailing_collapsible_space) {
+
+    const dup_text = ctx.allocator.dupe(u8, text_to_measure)?;
+    const entry_idx = ctx.text_entries.items.len;
+    ctx.text_entries.append(ctx.allocator, TextMeasureEntry{
+        box_id: box_id,
+        text: dup_text,
+        has_trailing_collapsible_space: has_trailing_collapsible_space,
+    })?;
+
+    return taffy.MeasureContext{
+        user_data: unsafe { @intFromPtr(ctx) },
+        tag: @as(u32, @intCast(entry_idx)),
+        flags: 0,
+    };
+}
+
+/// Dynamic Taffy leaf `MeasureFn` callback for text/generated-content leaf nodes.
+fn td_measureTaffyNode(
+    known_width: f32?,
+    known_height: f32?,
+    avail_width: taffy.AvailableSpace,
+    avail_height: taffy.AvailableSpace,
+    node_id: taffy.NodeId,
+    context: taffy.MeasureContext?,
+): taffy.Size<f32> {
+    * = known_height;
+    * = avail_height;
+    * = node_id;
+    const TSize = taffy.Size;
+    let mc = taffy.MeasureContext{};
+    if (c := context) {
+        mc = c;
+    } else {
+        return TSize<f32>{ width: 0.0, height: 0.0 };
+    }
+    if (mc.user_data == 0) {
+        return TSize<f32>{ width: 0.0, height: 0.0 };
+    }
+    const ctx: *TaffyDriverCtx = unsafe { @ptrFromInt(mc.user_data) };
+    const entry_idx: usize = @as(usize, mc.tag);
+    if (entry_idx >= ctx.text_entries.items.len) {
+        return TSize<f32>{ width: 0.0, height: 0.0 };
+    }
+    const entry = ctx.text_entries.items[entry_idx];
+    const box_idx: usize = @as(usize, entry.box_id);
+    if (box_idx >= ctx.box_tree.nodes.items.len) {
+        return TSize<f32>{ width: 0.0, height: 0.0 };
+    }
+    const node = &ctx.box_tree.nodes.items[box_idx];
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+
+    let max_w_opt: f32? = null;
+    if (kw := known_width) {
+        max_w_opt = if (kw >= 0.0) kw else 0.0;
+    } else if (avail_width.kind == .Definite) {
+        max_w_opt = if (avail_width.value >= 0.0) avail_width.value else 0.0;
+    } else if (avail_width.kind == .MinContent) {
+        max_w_opt = 0.0;
+    } else {
+        max_w_opt = null;
+    }
+
+    let measured = TextMeasureResult{};
+    if (entry.has_trailing_collapsible_space) {
         let pre_node = node.*;
         pre_node.style.parley_style.white_space = if (node.style.parley_style.white_space == .NoWrap) .Pre else .PreWrap;
-        measured = td_measureLeafText(ctx, owner_dom, &pre_node, text_to_measure, max_w_opt);
+        measured = td_measureLeafText(ctx, owner_dom, &pre_node, entry.text, max_w_opt);
+    } else {
+        measured = td_measureLeafText(ctx, owner_dom, node, entry.text, max_w_opt);
     }
 
     ctx.stats.inline_runs += 1;
-    if (measured.line_count > 0) {
-        ctx.box_baseline.items[@as(usize, box_id)] = measured.first_baseline;
+    if (measured.line_count > 0 && box_idx < ctx.box_baseline.items.len) {
+        ctx.box_baseline.items[box_idx] = measured.first_baseline;
     }
-
-    if (style.size.width.isAuto()) {
-        const w = if (measured.width > 0.0) measured.width else 0.0;
-        style.size.width = taffy.Dimension.length(w);
-    }
-    if (style.size.height.isAuto()) {
-        const h = if (measured.height > 0.0) measured.height else 0.0;
-        style.size.height = taffy.Dimension.length(h);
-    }
+    const w = if (measured.width > 0.0) measured.width else 0.0;
+    const h = if (measured.height > 0.0) measured.height else 0.0;
+    return TSize<f32>{ width: w, height: h };
 }
 
 /// Measures a `BoxKind.ListMarker` leaf box using `formatAndMeasureListMarker`.
@@ -1820,7 +1882,7 @@ fn td_measureContentSize(
     const TSize = taffy.Size;
     const TAvail = taffy.AvailableSpace;
     const avail = TSize<TAvail>{ width: w_avail, height: h_avail };
-    ctx.taffy_tree.computeLayout(tid, avail)?;
+    ctx.taffy_tree.computeLayoutWithMeasure(tid, avail, td_measureTaffyNode, null)?;
     const lay = ctx.taffy_tree.layout(tid)?;
     const res: [2]f32 = [lay.size.width, lay.size.height];
     return res;
@@ -2471,8 +2533,9 @@ fn td_buildTaffySubtree(
     }
 
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
+    let text_measure_ctx: taffy.MeasureContext? = null;
     if (node.kind == .Text || node.kind == .GeneratedContent) {
-        td_applyTextLeafMeasurement(ctx, box_id, node, &style, cur_avail_w)?;
+        text_measure_ctx = td_applyTextLeafMeasurement(ctx, box_id, node)?;
     } else if (node.kind == .ListMarker) {
         td_applyListMarkerMeasurement(ctx, box_id, node, &style);
     } else if (node.kind == .Replaced) {
@@ -2502,6 +2565,12 @@ fn td_buildTaffySubtree(
         ctx.taffy_tree.newLeaf(style)?
     else
         ctx.taffy_tree.newWithChildren(style, child_taffy_ids.items)?;
+
+    if (child_taffy_ids.items.len == 0) {
+        if (mc := text_measure_ctx) {
+            ctx.taffy_tree.setNodeContext(tid, mc)?;
+        }
+    }
 
     if (has_gp && node.kind != .Replaced) {
         td_applyIntrinsicSizing(ctx, tid, &style, gp_val, cur_avail_w)?;
@@ -3506,7 +3575,7 @@ pub fn computeMoliLayoutWithGridTracks(
         width: TAvail.definite(eff_vw),
         height: TAvail.definite(eff_vh),
     };
-    ctx.taffy_tree.computeLayout(root_taffy, root_avail)?;
+    ctx.taffy_tree.computeLayoutWithMeasure(root_taffy, root_avail, td_measureTaffyNode, null)?;
 
     // Step 4: Project Taffy results into MoliLayoutTree with positioning, stacking & transforms.
     const initial_cb = ContainingBlockState{

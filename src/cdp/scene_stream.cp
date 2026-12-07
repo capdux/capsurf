@@ -260,6 +260,7 @@ pub struct SceneStreamManager {
     }
 
     fn ackFrame(*_, target_id: []const u8, seq: u32, painted: bool): bool {
+        if (seq == 0) return false;
         let stream_opt = _.getStream(target_id);
         if (stream_opt == null) {
             stream_opt = _.getPrimaryStream();
@@ -267,9 +268,10 @@ pub struct SceneStreamManager {
         if (stream_opt == null) return false;
 
         let stream = stream_opt.?;
-        if (seq > stream.last_acked_seq) {
-            stream.last_acked_seq = seq;
+        if (seq <= stream.last_acked_seq || seq > stream.current_seq) {
+            return false;
         }
+        stream.last_acked_seq = seq;
         if (stream.in_flight > 0) {
             stream.in_flight -= 1;
         }

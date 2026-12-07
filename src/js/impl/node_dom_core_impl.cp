@@ -2070,15 +2070,21 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
         }
     } else {
         arrayPush(ctx, children, node);
+        let native_handled = false;
         if (s := st) {
             if (JS_IsFunction(ctx, s.native_append_child)) {
                 let aargs: [1]JSValue = [node];
                 const ar = unsafe { JS_Call(ctx, s.native_append_child, this_val, 1, @ptrCast(&aargs[0])) };
-                if (jsIsException(ar)) clearExc(ctx) else JS_FreeValue(ctx, ar);
+                if (jsIsException(ar)) {
+                    clearExc(ctx);
+                } else {
+                    if (!jsIsUndefined(ar) && !jsIsNull(ar)) native_handled = true;
+                    JS_FreeValue(ctx, ar);
+                }
             }
         }
-        if (this_nid > 0 && getNodeType(ctx, this_val) == DOCUMENT_FRAGMENT_NODE) {
-            const r = callGlobal2(ctx, "__capsurf_node_append_child", jsInt(this_nid), node);
+        if (!native_handled && this_nid > 0 && getNodeType(ctx, this_val) == DOCUMENT_FRAGMENT_NODE) {
+            const r = callGlobal2(ctx, "__capsurf_node_append_child", this_val, node);
             JS_FreeValue(ctx, r);
         }
     }

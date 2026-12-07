@@ -6873,3 +6873,9 @@
   - `src/layout/box_builder.cp`（`display: inline` 行内流不再建立独立 IFC）
   - `src/layout/{moli_adapter,taffy_driver}.cp`（`line_clamp` 透传、`#text` `webfont` 父回退、`display != .Inline` IFC 边界、`TableCell` `colspan`/`rowspan`）
   - `src/js/impl/cssom_rules_impl.cp`（`sheetReparseText` 剥离 CSS 注释）
+
+### Phase 1398 (2026-12-07)
+- **修改**：
+  - `src/js/impl/{node_core,node_dom_core}_impl.cp` & `src/js/dom_binding.cp`（`inert_doc` `appendChild` 跨文档隔离 + `scrollWidth`/`scrollHeight` `@ceil`）
+  - `src/cdp/{kitesurf_facade,scene_stream}.cp`（`ackFrame` 序列范围校验）
+  - `src/layout/{taffy_driver,style_bridge,taffy_bridge}.cp` & `cap_modules/taffy/src/{style,table}.cp`（`td_measureTaffyNode` 动态测量 + `CaptionSide.Bottom`）

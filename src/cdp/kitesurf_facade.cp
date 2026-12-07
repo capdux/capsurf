@@ -220,12 +220,13 @@ pub struct KitesurfFacade {
 
         if (std.mem.eql(u8, method, "Kitesurf.sceneFrameAck") ||
             std.mem.eql(u8, method, "CapSurf.sceneFrameAck")) {
-            let ack_seq: u32 = 0;
             if (si := extractJsonInt(params_json, "seq")) {
-                if (si >= 0) ack_seq = @as(u32, @intCast(si));
+                if (si > 0) {
+                    const ack_seq = @as(u32, @intCast(si));
+                    const painted = extractJsonBool(params_json, "painted") ?? true;
+                    * = _.stream_mgr.ackFrame(session.target_id, ack_seq, painted);
+                }
             }
-            const painted = extractJsonBool(params_json, "painted") ?? true;
-            * = _.stream_mgr.ackFrame(session.target_id, ack_seq, painted);
             let ok_res = "{}";
             @memcpy(out_buf[0..ok_res.len], ok_res);
             return out_buf[0..ok_res.len];
