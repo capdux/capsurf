@@ -851,10 +851,10 @@
 
 ## 十、纯 CP 4 线程直连内核 CDP E2E 实测总表（2026-12-07 持续更新）
 
-> 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **66 批共 527 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..66}.cp`）。
+> 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **73 批共 584 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..73}.cp`）。
 
-### 10.1 已实跑直连 CDP 批次汇总（`65 / 66` 批已实跑，Phase 1402–1407）
-- **`batch1`–`batch23` + `batch25`–`batch66`（64 批 × 8 + `batch59` × 7 = 519 套件，不含按子用例计数的 `batch24`）**：**480 / 519 PASS（92.5%）**，其中 **46 批 8/8 100% 全绿（已全过不再重测）**：
+### 10.1 已实跑直连 CDP 批次汇总（`72 / 73` 批已实跑，Phase 1402–1408）
+- **`batch1`–`batch23` + `batch25`–`batch73`（71 批 × 8 + `batch59` × 7 + `batch73` × 9 = 576 套件，不含按子用例计数的 `batch24`）**：**523 / 576 PASS（90.8%）**，其中 **46 批 8/8 100% 全绿（已全过不再重测）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
   - `batch2`: **7/8 PASS** (`range-contextual-fragment`/`options-collection-interface`/`inline-span-white-space`/`web-animations-paused` 已修过，仅余 `domparser-adoption-handle-privacy`) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4` (**已全过不再重测**): **8/8 PASS** (`text-content-memory` 与 `inline-metrics-regressions` 已修过) | `batch5` (**已全过不再重测**): **8/8 PASS** (`iframe-srcdoc-opaque-identity` 与 `inline-metrics-abspos-sr-only` 已修过) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
@@ -903,6 +903,13 @@
   - `batch64` (**已全过不再重测**): **8/8 PASS** (`5.37s`, PASS: `isolate-wall-cap`, `large-script-bundles`, `local-tracing`, `navigate-isolate-death`, `navigate-window-cookies`, `navigation-fidelity`, `no-cors-opaque`, `oversize-body-streams`)
   - `batch65`: **7/8 PASS** (`17.86s`, PASS: `oversize-document`, `pseudo-text-font-arrival`, `resource-type-not-page-settable`, `script-redirect-policy`, `sealed-outbound-identity`, `session-deadlines`, `trusted-fetch-intrinsic`; FAIL: `screencast-partial-image`)
   - `batch66` (**已全过不再重测**): **8/8 PASS** (`1.98s`, PASS: `cdp-scene-host`, `cdp-scene-stream`, `trusted-fetch-metadata`, `tty-nav-params-page-initiated`, `unload-cookie-origin`, `wasm-crash-surface`, `wasm-panic-unwind`, `websocket-outbound`)
+  - `batch67`: **7/8 PASS** (`7.66s`, PASS: `loaded-worker-env`, `oopif-document-kind`, `private-network`, `scene-stream-idle-frames`, `scene-stream-partials`, `session-outbound`, `slow-document-headers`; FAIL: `inserted-script-bake`)
+  - `batch68`: **7/8 PASS** (`2.00s`, PASS: `written-script-order`, `absolute-path-import-demo`, `absolute-path-transitive-demo`, `click-selector-demo`, `cookie-passthrough-demo`, `cookies-demo`, `cross-origin-nav-demo`; FAIL: `web-bot-auth`)
+  - `batch69`: **6/8 PASS** (`1.08s`, PASS: `defer-shim-nested-modinit-demo`, `dom-mutate2-demo`, `entity-parse-demo`, `event-listener-fixes-demo`, `external-scripts-demo`, `font-face-demo`; FAIL: `devtools-elements-live-update-demo`, `forms-file-input-demo`)
+  - `batch70`: **4/8 PASS** (`5.60s`, PASS: `iframe-bitmap-paint`, `iframe-content-document-demo`, `iframe-dynamic-cdp-demo`, `iframe-frame-tree-demo`; FAIL: `forms-post-submit-demo`, `hit-test-demo`, `iframe-nested-frame-tree`, `img-load-events-demo`)
+  - `batch71`: **7/8 PASS** (`2.67s`, PASS: `keyboard-demo`, `lifecycle-demo`, `mjs-import-demo`, `modules-demo`, `navigate-style-script-order`, `network-event-shape-probe`, `network-extra-headers-demo`; FAIL: `img-srcset-reload-complete`)
+  - `batch72`: **7/8 PASS** (`2.62s`, PASS: `network-stylesheet-headers-demo`, `offscreen-canvas-demo`, `oopif-detach-teardown`, `oopif-heap-usage`, `oopif-postmessage`, `oopif-runtime-evaluate`, `oopif-worker-budget`; FAIL: `oopif-late-spawn`)
+  - `batch73`: **5/9 PASS** (`6.58s`, PASS: `script-execution-probe`, `svg-document-render`, `svg-overflow-clip`, `svg-sprite-sidebar`, `tla-import-iife-fix-probe`; FAIL: `page-script-demo`, `wasm-bake-demo`, `ws-boot-demo`, `xhr-boot-demo`)
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
 ### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）

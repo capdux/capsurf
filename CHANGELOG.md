@@ -6947,3 +6947,9 @@
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `65/66` 批直连 CDP 实测 `480 / 519 PASS (92.5%)`，46 批 8/8 全绿）
 - **新增**：
   - `test/e2e/cp/test_direct_cdp_e2e_batch60..66.cp`（7 批共 56 个 1:1 复刻的 4 线程直连内核 CDP 顶层 E2E 套件）
+
+### Phase 1408 (2026-12-08)
+- **修改**：
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（更新至 `72/73` 批直连 CDP 实测 `523 / 576 PASS (90.8%)`，46 批 8/8 全绿）
+- **新增**：
+  - `test/e2e/cp/test_direct_cdp_e2e_batch67..73.cp`（7 批共 57 个 1:1 复刻的 4 线程直连内核 CDP 套件，全面覆盖剩余顶层 HTTP 套件与全部 47 个 HTTP/demo 套件）

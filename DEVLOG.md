@@ -4575,3 +4575,8 @@
 - **核心推进**：
   - 7 批共 56 个顶层 `test/e2e/*.e2e.test.ts` 套件全部通过 `cpc fix` + `cpc brief -n 8` 4 门禁并完成 4 线程并发实测。
   - `batch60` (8/8)、`batch62` (8/8)、`batch64` (8/8)、`batch66` (8/8) 全部 100% 通关，`batch61`/`63`/`65` 均达 7/8，累计 **46 批 8/8 全绿**，总实测达 **480 / 519 PASS（92.5%）**。
+
+## Phase 1408: 剩余顶层 HTTP 与全部 47 个 HTTP/demo 套件 100% CP 直连化（`batch67..73`），总实测 523/576 PASS
+- **核心推进**：
+  - 通过进程内 POSIX socket (`bind(port=0)` + `getsockname`) 线程级临时 HTTP 服务与 `MockFixtures`/`DirectCdpClient`，完成 `batch67..73` 共 57 个套件的 1:1 转换与 `cpc fix` + `cpc brief -n 8` 4 门禁验收。
+  - 至此全库 392 顶层 + 172 demo 套件（除 Boa/V8 桥接专属外）已 100% 完成 CP 4 线程直连内核化，累计 `72/73` 批实测 **523 / 576 PASS（90.8%）**，含 **46 批 8/8 100% 全绿**。
