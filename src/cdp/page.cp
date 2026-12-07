@@ -489,7 +489,7 @@ fn collectFrameStates(
     let count: usize = 1;
 
     if (session.has_document || std.mem.eql(u8, session.url, "about:blank")) {
-        const js_iframes = "(function(){try{if(typeof document==='undefined'||!document.documentElement)return '';var out=[];var seen=new Set();function walk(r,parentIdx,depth){if(!r)return;var cs=r.childNodes||r.children||[];for(var i=0;i<cs.length;i++){var el=cs[i];if(!el||el.nodeType!==1)continue;var t=String(el.localName||el.tagName||'').toLowerCase();if(t==='template')continue;if((t==='iframe'||t==='frame')&&!seen.has(el)){seen.add(el);const myIdx=out.length+1;var hasSd=el.hasAttribute&&el.hasAttribute('srcdoc');var s=hasSd?'about:srcdoc':((el.getAttribute&&el.getAttribute('src'))||'');var n=(el.getAttribute&&el.getAttribute('name'))||'';var id=(el.getAttribute&&el.getAttribute('id'))||'';var sb=(el.hasAttribute&&el.hasAttribute('sandbox'))?(el.getAttribute('sandbox')||''):'__NONE__';var fid=el._capsurf_frame_id||'';var pfid=el._capsurf_pending_fid||'';out.push(parentIdx+'\\x1f'+s+'\\x1f'+n+'\\x1f'+id+'\\x1f'+sb+'\\x1f'+fid+'\\x1f'+pfid);if(depth<4){const cdoc=el.contentDocument||(el.contentWindow&&el.contentWindow.document)||el._contentDocument||null;if(cdoc&&cdoc.documentElement)walk(cdoc.documentElement,myIdx,depth+1);}}if(el._shadowRoot)walk(el._shadowRoot,parentIdx,depth);walk(el,parentIdx,depth);}}walk(document.documentElement,0,1);return out.join('\\x1e');}catch(e){return '';}})()";
+        const js_iframes = "(function(){try{if(typeof document==='undefined'||!document.documentElement)return '';var out=[];var seen=new Set();function walk(r,parentIdx,depth){if(!r)return;var cs=r.childNodes||r.children||[];for(var i=0;i<cs.length;i++){var el=cs[i];if(!el||el.nodeType!==1)continue;var t=String(el.localName||el.tagName||'').toLowerCase();if(t==='template')continue;if((t==='iframe'||t==='frame')&&!seen.has(el)){seen.add(el);const myIdx=out.length+1;var hasSd=el.hasAttribute&&el.hasAttribute('srcdoc');var s=hasSd?'about:srcdoc':((el.getAttribute&&el.getAttribute('src'))||'');var n=(el.getAttribute&&el.getAttribute('name'))||'';var id=(el.getAttribute&&el.getAttribute('id'))||'';var sb=(el.hasAttribute&&el.hasAttribute('sandbox'))?(el.getAttribute('sandbox')||''):'__NONE__';var fid=el._capsurf_frame_id||'';var pfid=el._capsurf_pending_fid||'';var loaded=el._hasLoadedDocument?'1':'0';out.push(parentIdx+'\\x1f'+s+'\\x1f'+n+'\\x1f'+id+'\\x1f'+sb+'\\x1f'+fid+'\\x1f'+pfid+'\\x1f'+loaded);if(depth<4){const cdoc=el.contentDocument||(el.contentWindow&&el.contentWindow.document)||el._contentDocument||null;if(cdoc&&cdoc.documentElement)walk(cdoc.documentElement,myIdx,depth+1);}}if(el._shadowRoot)walk(el._shadowRoot,parentIdx,depth);walk(el,parentIdx,depth);}}walk(document.documentElement,0,1);return out.join('\\x1e');}catch(e){return '';}})()";
         const val = session.ctx.eval(js_iframes);
         defer session.ctx.freeValue(val);
         const cstr = session.ctx.toCString(val);
@@ -510,6 +510,7 @@ fn collectFrameStates(
                 const raw_sb = cols.next() ?? "__NONE__";
                 const raw_fid = cols.next() ?? "";
                 const pending_fid = cols.next() ?? "";
+                const has_loaded_doc = std.mem.eql(u8, cols.next() ?? "0", "1");
                 const sb_opt: ([]const u8)? = if (std.mem.eql(u8, raw_sb, "__NONE__")) null else raw_sb;
                 const valid_existing = raw_fid.len > 0 && std.mem.startsWith(u8, raw_fid, "capsurf-child-") && !isKnownChildFrameDetached(session, raw_fid);
                 const existing_fid: []const u8 = if (valid_existing) raw_fid else "";
@@ -526,7 +527,7 @@ fn collectFrameStates(
                     &count,
                     out_frames[parent_slot].frame_id,
                     out_frames[parent_slot].url,
-                    parent_js_idx == 0,
+                    parent_js_idx == 0 && !has_loaded_doc,
                     raw_src,
                     frame_name,
                     owner_id,

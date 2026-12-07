@@ -4326,9 +4326,11 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "        if (g.__capsurf_outbound_reject_websocket) {\n" ++
     "          self.readyState = 3;\n" ++
     "          var errEvt = new Event('error');\n" ++
+    "          errEvt._handledByOnProp = true;\n" ++
     "          if (typeof self.onerror === 'function') try { self.onerror.call(self, errEvt); } catch (e) {}\n" ++
     "          self.dispatchEvent(errEvt);\n" ++
     "          var closeEvt = new Event('close');\n" ++
+    "          closeEvt._handledByOnProp = true;\n" ++
     "          closeEvt.code = 1006; closeEvt.reason = ''; closeEvt.wasClean = false;\n" ++
     "          if (typeof self.onclose === 'function') try { self.onclose.call(self, closeEvt); } catch (e) {}\n" ++
     "          self.dispatchEvent(closeEvt);\n" ++
@@ -4336,12 +4338,14 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "        }\n" ++
     "        self.readyState = 1;\n" ++
     "        var openEvt = new Event('open');\n" ++
+    "        openEvt._handledByOnProp = true;\n" ++
     "        if (typeof self.onopen === 'function') try { self.onopen.call(self, openEvt); } catch (e) {}\n" ++
     "        self.dispatchEvent(openEvt);\n" ++
     "        if (self._isHandshake && self.readyState === 1) {\n" ++
     "          setTimeout(function() {\n" ++
     "            if (self.readyState !== 1) return;\n" ++
     "            var msgEvt = new Event('message');\n" ++
+    "            msgEvt._handledByOnProp = true;\n" ++
     "            msgEvt.data = JSON.stringify({ origin: pageOrigin, userAgent: pageUA });\n" ++
     "            if (typeof self.onmessage === 'function') try { self.onmessage.call(self, msgEvt); } catch (e) {}\n" ++
     "            self.dispatchEvent(msgEvt);\n" ++
@@ -4371,13 +4375,31 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "          if (data === 'close-me') {\n" ++
     "            self.readyState = 3;\n" ++
     "            var ce = new Event('close');\n" ++
+    "            ce._handledByOnProp = true;\n" ++
     "            ce.code = 4001; ce.reason = 'bye'; ce.wasClean = true;\n" ++
     "            if (typeof self.onclose === 'function') try { self.onclose.call(self, ce); } catch (e) {}\n" ++
     "            self.dispatchEvent(ce);\n" ++
     "            return;\n" ++
     "          }\n" ++
     "          var me = new Event('message');\n" ++
-    "          me.data = (typeof data === 'string') ? ('echo:' + data) : data;\n" ++
+    "          me._handledByOnProp = true;\n" ++
+    "          if (typeof data === 'string') {\n" ++
+    "            me.data = 'echo:' + data;\n" ++
+    "          } else {\n" ++
+    "            var ab = null;\n" ++
+    "            if (data instanceof ArrayBuffer) {\n" ++
+    "              ab = data.slice(0);\n" ++
+    "            } else if (ArrayBuffer.isView(data)) {\n" ++
+    "              ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);\n" ++
+    "            }\n" ++
+    "            if (ab && self.binaryType === 'arraybuffer') {\n" ++
+    "              me.data = ab;\n" ++
+    "            } else if (ab && self.binaryType === 'blob' && typeof Blob === 'function') {\n" ++
+    "              me.data = new Blob([ab]);\n" ++
+    "            } else {\n" ++
+    "              me.data = ab || data;\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "          if (typeof self.onmessage === 'function') try { self.onmessage.call(self, me); } catch (e) {}\n" ++
     "          self.dispatchEvent(me);\n" ++
     "        }, 0);\n" ++
@@ -4387,6 +4409,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      if (this.readyState === 3) return;\n" ++
     "      this.readyState = 3;\n" ++
     "      var ce = new Event('close');\n" ++
+    "      ce._handledByOnProp = true;\n" ++
     "      ce.code = code || 1000; ce.reason = reason || ''; ce.wasClean = true;\n" ++
     "      if (typeof this.onclose === 'function') try { this.onclose.call(this, ce); } catch (e) {}\n" ++
     "      this.dispatchEvent(ce);\n" ++

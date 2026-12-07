@@ -4620,3 +4620,10 @@
   - `html_forms_aux_impl.cp` & `dom_binding_tail_impl.cp` & `input.cp`：`faIsFormListed`、range `accent-color: auto` 回退滑块伪元素、移除键盘输入对 `defaultValue` 的污染，`batch54` 晋级 **8/8**。
   - `batch32` 复测 **8/8** 全绿、`batch34` 复测升至 **7/8**。
 - **验证**：累计 **64 批 100% 全绿**，总实测 **554 / 576 PASS（96.2%）**。
+
+## Phase 1414: `batch57`/`70`/`73` 全部晋级 100% 全绿（67 批全绿），总实测突破 98.3% (566/576)
+- **核心修复**：
+  - `performance_impl.cp` & `input.cp` & `dom_binding_tail_impl.cp`：`timeOrigin` setter、`mouseMoved` 合批防抖、`<picture><source>` 重选源，`batch57` 晋级 **8/8**。
+  - `tokenizer.cp` & `page.cp` & `window_lifecycle_doc_impl.cp`：`\r\n` 规范化、`iframe` 嵌套帧树去重、`__capsurf_triggerImageLoad`，`batch70` 晋级 **8/8**。
+  - `window_tail_globals_impl.cp` & `session_hooks.cp` & `xhr_sse_impl.cp` & `http_loader.cp`：空 Wasm 模块、WebSocket 防重/二进制回显、XHR 事件去重与 404，`batch73` 晋级 **9/9**。
+- **验证**：累计 **67 批 100% 全绿**，总实测 **566 / 576 PASS（98.3%）**。

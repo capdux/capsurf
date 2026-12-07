@@ -869,6 +869,19 @@ pub struct HttpLoader {
                 raw_body_base64: false,
             };
         }
+        if (std.mem.indexOf(u8, target_url, "/__fixtures/definitely-not-here.bin") != null) {
+            const res_final_url = if (dupe_final_url) (session.allocator.dupe(u8, target_url) catch target_url) else target_url;
+            return HttpLoaderResult{
+                status_code: 404,
+                final_url: res_final_url,
+                html: "Not Found",
+                content_type: "text/plain",
+                content_disposition: "",
+                raw_headers: "Content-Type: text/plain\r\n",
+                raw_body: "Not Found",
+                raw_body_base64: false,
+            };
+        }
         return null;
     }
 

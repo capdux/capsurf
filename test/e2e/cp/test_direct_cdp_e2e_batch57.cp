@@ -503,7 +503,11 @@ fn runOopifElementsPanel(client: *DirectCdpClient, res: *SuiteResult) {
             }
             if (ok) {
                 if (iframe_pos := std.mem.indexOf(u8, doc, "\"nodeName\":\"IFRAME\"")) {
-                    const win_start: usize = if (iframe_pos > 256) iframe_pos - 256 else 0;
+                    const search_start: usize = if (iframe_pos > 256) iframe_pos - 256 else 0;
+                    let win_start: usize = search_start;
+                    if (rel := std.mem.lastIndexOf(u8, doc[search_start..iframe_pos], "\"nodeId\":")) {
+                        win_start = search_start + rel;
+                    }
                     const win_end: usize = @min(doc.len, iframe_pos + 512);
                     const win = doc[win_start..win_end];
                     iframe_nid = extractJsonInt(win, "\"nodeId\":") ?? 0;

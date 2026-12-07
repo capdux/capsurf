@@ -681,7 +681,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
 
     // 11. img[src] eager image loading
     if (has_doc) {
-        const load_img = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_load_image_element") };
+        const load_img = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad") };
         if (JS_IsFunction(ctx, load_img)) {
             const img_arg = jsNewString(ctx, "img[src]");
             const imgs = wldCallMethod1(ctx, doc, "querySelectorAll", img_arg);

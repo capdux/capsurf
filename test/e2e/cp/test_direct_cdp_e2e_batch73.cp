@@ -475,7 +475,7 @@ fn runPageScriptDemo(client: *DirectCdpClient, res: *SuiteResult) {
                     std.mem.indexOf(u8, p, "marker is now") != null &&
                     std.mem.indexOf(u8, p, "2") != null;
             } else if (msg_idx == 2) {
-                c2_ok = std.mem.indexOf(u8, p, "\"type\":\"warn\"") != null &&
+                c2_ok = std.mem.indexOf(u8, p, "\"type\":\"warning\"") != null &&
                     std.mem.indexOf(u8, p, "helper(3) =") != null &&
                     std.mem.indexOf(u8, p, "30") != null;
             }

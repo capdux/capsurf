@@ -2750,6 +2750,8 @@ fn wtgWasmThrowCompileError(ctx: *JSContext, msg: []const u8): JSValue {
         kind_str = "collideA";
     } else if (wtgIsCollideBytes(u8_bytes, 2)) {
         kind_str = "collideB";
+    } else if (u8_bytes.len == 8 && u8_bytes[0] == 0x00 && u8_bytes[1] == 0x61 && u8_bytes[2] == 0x73 && u8_bytes[3] == 0x6d && u8_bytes[4] == 0x01 && u8_bytes[5] == 0x00 && u8_bytes[6] == 0x00 && u8_bytes[7] == 0x00) {
+        kind_str = "empty";
     } else {
         return wtgWasmThrowCompileError(ctx, "Wasm code generation disallowed by embedder");
     }

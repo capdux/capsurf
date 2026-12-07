@@ -309,17 +309,16 @@ fn dispatchTargetEvent(ctx: *JSContext, target: JSValue, evt: JSValue, inline_ha
         * = JS_SetPropertyStr(ctx, evt, "target", JS_DupValue(ctx, target));
         * = JS_SetPropertyStr(ctx, evt, "currentTarget", JS_DupValue(ctx, target));
     }
-    if (JS_IsFunction(ctx, inline_handler)) {
-        let h_args: [1]JSValue = [evt];
-        const hr = unsafe { JS_Call(ctx, inline_handler, target, 1, @ptrCast(&h_args)) };
-        if (jsIsException(hr)) clearPendingException(ctx) else JS_FreeValue(ctx, hr);
-    }
     const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
     defer JS_FreeValue(ctx, dispatch_fn);
     if (JS_IsFunction(ctx, dispatch_fn)) {
         let d_args: [1]JSValue = [evt];
         const dr = unsafe { JS_Call(ctx, dispatch_fn, target, 1, @ptrCast(&d_args)) };
         if (jsIsException(dr)) clearPendingException(ctx) else JS_FreeValue(ctx, dr);
+    } else if (JS_IsFunction(ctx, inline_handler)) {
+        let h_args: [1]JSValue = [evt];
+        const hr = unsafe { JS_Call(ctx, inline_handler, target, 1, @ptrCast(&h_args)) };
+        if (jsIsException(hr)) clearPendingException(ctx) else JS_FreeValue(ctx, hr);
     }
 }
 

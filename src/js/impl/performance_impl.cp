@@ -1679,6 +1679,14 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
     return jsException();
 }
 
+@c fn qjs_perf_set_time_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowError(ctx, "TypeError", "Illegal invocation");
+    const val = getArg(argc, argv, 0);
+    const rc = unsafe { JS_DefinePropertyValueStr(ctx, this_val, "timeOrigin", JS_DupValue(ctx, val), JS_PROP_C_W_E) };
+    if (rc < 0) return jsException();
+    return jsUndefined();
+}
+
 @c fn qjs_perf_get_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (d := getPerfPtr(ctx, this_val)) return JS_DupValue(ctx, d.timing);
@@ -2208,7 +2216,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
         * = JS_SetPrototype(ctx, perf_proto, et_proto);
     }
-    webidlDefineGetterSetter(ctx, perf_proto, "timeOrigin", qjs_perf_get_time_origin, null);
+    webidlDefineGetterSetter(ctx, perf_proto, "timeOrigin", qjs_perf_get_time_origin, qjs_perf_set_time_origin);
     webidlDefineGetterSetter(ctx, perf_proto, "timing", qjs_perf_get_timing, null);
     webidlDefineGetterSetter(ctx, perf_proto, "navigation", qjs_perf_get_navigation, null);
     webidlDefineMethod(ctx, perf_proto, "now", qjs_perf_now, 0);

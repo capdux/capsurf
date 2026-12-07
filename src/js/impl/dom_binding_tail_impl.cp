@@ -5005,6 +5005,49 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
                 }
             }
         }
+    } else if (std.mem.eql(u8, tag, "source")) {
+        const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
+        defer if (ln_raw.len > 0) alloc.free(ln_raw);
+        if (dtlAsciiLowerEql(ln_raw, "srcset") || dtlAsciiLowerEql(ln_raw, "src") || dtlAsciiLowerEql(ln_raw, "type") || dtlAsciiLowerEql(ln_raw, "media")) {
+            const pic = JS_GetPropertyStr(ctx, this_val, "parentElement");
+            defer JS_FreeValue(ctx, pic);
+            if (dtlIsObj(pic)) {
+                let pbuf: [64]u8 = undefined;
+                const ptag = pbuf[0..dtlGetTagLower(ctx, pic, &pbuf)];
+                if (std.mem.eql(u8, ptag, "picture")) {
+                    const kids = JS_GetPropertyStr(ctx, pic, "children");
+                    defer JS_FreeValue(ctx, kids);
+                    if (dtlIsObj(kids)) {
+                        const lv = JS_GetPropertyStr(ctx, kids, "length");
+                        let klen: i32 = 0;
+                        if (dtlIsNum(lv)) * = JS_ToInt32(ctx, &klen, lv);
+                        JS_FreeValue(ctx, lv);
+                        const global = JS_GetGlobalObject(ctx);
+                        const trig = JS_GetPropertyStr(ctx, global, "__capsurf_triggerImageLoad");
+                        if (JS_IsFunction(ctx, trig)) {
+                            let ki: i32 = 0;
+                            while (ki < klen) : (ki += 1) {
+                                const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+                                if (dtlIsObj(child)) {
+                                    let cbuf: [64]u8 = undefined;
+                                    const ctag = cbuf[0..dtlGetTagLower(ctx, child, &cbuf)];
+                                    if (std.mem.eql(u8, ctag, "img")) {
+                                        const cur = JS_GetPropertyStr(ctx, child, "currentSrc");
+                                        let targs: [3]JSValue = [child, cur, jsBool(true)];
+                                        const tr = JS_Call(ctx, trig, global, 3, unsafe { @ptrCast(&targs[0]) });
+                                        if (jsIsException(tr)) dtlClearExc(ctx) else JS_FreeValue(ctx, tr);
+                                        JS_FreeValue(ctx, cur);
+                                    }
+                                }
+                                JS_FreeValue(ctx, child);
+                            }
+                        }
+                        JS_FreeValue(ctx, trig);
+                        JS_FreeValue(ctx, global);
+                    }
+                }
+            }
+        }
     } else if (std.mem.eql(u8, tag, "input")) {
         const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
         defer if (ln_raw.len > 0) alloc.free(ln_raw);

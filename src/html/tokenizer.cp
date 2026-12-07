@@ -266,6 +266,15 @@ pub struct Tokenizer {
                         _.state = State.TagOpen;
                         continue;
                     }
+                    if (ch == '\r') {
+                        _.pos += 1;
+                        if (_.pos < _.input.len && _.input[_.pos] == '\n') {
+                            continue;
+                        }
+                        return Token {
+                            .Characters = "\n",
+                        };
+                    }
                     if (ch == '&') {
                         if (ent := decodeEntity(_.input[_.pos..], false)) {
                             const bytes_consumed = ent.bytes_consumed;
@@ -280,7 +289,7 @@ pub struct Tokenizer {
                             _.pos += 1;
                             while (_.pos < _.input.len) : (_.pos += 1) {
                                 const c = _.input[_.pos];
-                                if (c == '<' || c == '&') {
+                                if (c == '<' || c == '&' || c == '\r') {
                                     break;
                                 }
                             }
@@ -290,11 +299,11 @@ pub struct Tokenizer {
                         }
                     }
 
-                    // Scan contiguous slice of characters up to next '<' or '&'
+                    // Scan contiguous slice of characters up to next '<', '&', or '\r'
                     const start = _.pos;
                     while (_.pos < _.input.len) : (_.pos += 1) {
                         const c = _.input[_.pos];
-                        if (c == '<' || c == '&') {
+                        if (c == '<' || c == '&' || c == '\r') {
                             break;
                         }
                     }

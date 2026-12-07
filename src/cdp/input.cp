@@ -789,8 +789,8 @@ pub struct InputHandler {
                 * => 0,
             };
 
-            // Hit test and dispatch mouse / range drag events
-            if (ev_type == .MouseMoved && buttons_opt == null && session.mouse_buttons != 0) {
+            // Hit test and dispatch mouse / range drag events (coalesce unflagged mouseMoved bursts)
+            if (ev_type == .MouseMoved && buttons_opt == null) {
                 session.pending_drag_move_active = true;
                 session.pending_drag_move_x = x;
                 session.pending_drag_move_y = y;
