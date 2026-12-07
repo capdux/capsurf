@@ -480,10 +480,73 @@ pub struct LineClampReservation {
     should_clamp: bool = false,
 }
 
+fn it_isCjkCodepoint(code: u32): bool {
+    return (code >= 0x2E80 && code <= 0x2EFF)
+        || (code >= 0x3000 && code <= 0x303F)
+        || (code >= 0x3040 && code <= 0x309F)
+        || (code >= 0x30A0 && code <= 0x30FF)
+        || (code >= 0x3100 && code <= 0x312F)
+        || (code >= 0x3130 && code <= 0x318F)
+        || (code >= 0x3400 && code <= 0x4DBF)
+        || (code >= 0x4E00 && code <= 0x9FFF)
+        || (code >= 0xAC00 && code <= 0xD7AF)
+        || (code >= 0xF900 && code <= 0xFAFF)
+        || (code >= 0xFE30 && code <= 0xFE4F)
+        || (code >= 0xFF01 && code <= 0xFF60)
+        || (code >= 0xFFE0 && code <= 0xFFE6)
+        || (code >= 0x20000 && code <= 0x2FA1F);
+}
+
+fn it_isEmojiCodepoint(code: u32): bool {
+    return (code >= 0x1F300 && code <= 0x1F5FF)
+        || (code >= 0x1F600 && code <= 0x1F64F)
+        || (code >= 0x1F680 && code <= 0x1F6FF)
+        || (code >= 0x1F700 && code <= 0x1F77F)
+        || (code >= 0x1F900 && code <= 0x1F9FF)
+        || (code >= 0x1FA00 && code <= 0x1FAFF)
+        || (code >= 0x2600 && code <= 0x26FF)
+        || (code >= 0x2700 && code <= 0x27BF)
+        || (code >= 0x1F1E6 && code <= 0x1F1FF);
+}
+
+fn it_isCombiningOrControl(code: u32): bool {
+    if ((code >= 0x0300 && code <= 0x036F)
+        || (code >= 0x1AB0 && code <= 0x1AFF)
+        || (code >= 0x1DC0 && code <= 0x1DFF)
+        || (code >= 0x20D0 && code <= 0x20FF)
+        || (code >= 0xFE00 && code <= 0xFE0F)
+        || (code >= 0xFE20 && code <= 0xFE2F)
+        || (code >= 0xE0100 && code <= 0xE01EF)) return true;
+    if ((code >= 0x202A && code <= 0x202E)
+        || (code >= 0x2066 && code <= 0x2069)
+        || code == 0x200E
+        || code == 0x200F
+        || code == 0x061C) return true;
+    return code == 0x200B
+        || code == 0x200C
+        || code == 0x200D
+        || code == 0xFEFF
+        || code == 0x00AD;
+}
+
 fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
     if (code == '\n' || code == '\r') return 0.0;
+    if (it_isCombiningOrControl(code)) return 0.0;
     const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
-    let adv: f32 = parley.fallbackAdvanceForCodepoint(code, font_size, false);
+    let adv: f32 = 0.0;
+    const wf_r = style.webfont.advanceRatioForCodepoint(code);
+    if (wf_r > 0.0) {
+        adv = font_size * wf_r;
+    } else if (it_isEmojiCodepoint(code)) {
+        adv = font_size * 1.25;
+    } else if (it_isCjkCodepoint(code)) {
+        adv = font_size;
+    } else {
+        adv = parley.fallbackAdvanceForCodepoint(code, font_size, false);
+    }
+    if (style.synthetic_bold && code != ' ' && code != '\t' && code != 0x00A0) {
+        adv *= 1.04;
+    }
     adv += style.letter_spacing;
     if (code == 0x20 || code == 0x09 || code == 0x00A0) {
         adv += style.word_spacing;

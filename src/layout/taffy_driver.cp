@@ -1024,21 +1024,98 @@ fn td_measureLeafText(
     return measureInlineText(text, &ps, max_w_opt, 0);
 }
 
-fn td_isAtIfcStart(ctx: *const TaffyDriverCtx, box_id: u32): bool {
+fn td_nodeIsCollapsibleWs(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+    if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
+        return td_isCollapsibleWhiteSpace(cv.inherited_text.white_space);
+    }
+    return true;
+}
+
+fn td_isLeafInlineContent(node: *const BoxNode): bool {
+    if (node.kind == .Text || node.kind == .GeneratedContent || node.kind == .Replaced || node.kind == .ListMarker) {
+        return true;
+    }
+    return node.establishes_ifc || node.style.display != .Inline;
+}
+
+fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool, skip_collapsible_ws: bool): u32 {
+    const total = ctx.box_tree.nodes.items.len;
     let cur: u32 = box_id;
     let steps: u32 = 0;
-    while (cur != NULL_BOX_ID && steps < 64) : (steps += 1) {
+    while (cur != NULL_BOX_ID && steps < 512) : (steps += 1) {
         const idx: usize = @as(usize, cur);
-        if (idx >= ctx.box_tree.nodes.items.len) return false;
+        if (idx >= total) return NULL_BOX_ID;
         const b = &ctx.box_tree.nodes.items[idx];
-        if (b.prev_sibling != NULL_BOX_ID) return false;
-        if (b.parent == NULL_BOX_ID) return true;
+        let container: u32 = b.parent;
+        let sib: u32 = if (forward) b.next_sibling else b.prev_sibling;
+        while (steps < 512) : (steps += 1) {
+            if (sib == NULL_BOX_ID) {
+                if (container == b.parent || container == NULL_BOX_ID || @as(usize, container) >= total) {
+                    break;
+                }
+                const c_node = &ctx.box_tree.nodes.items[@as(usize, container)];
+                sib = if (forward) c_node.next_sibling else c_node.prev_sibling;
+                container = c_node.parent;
+                continue;
+            }
+            const s_idx: usize = @as(usize, sib);
+            if (s_idx >= total) break;
+            const s = &ctx.box_tree.nodes.items[s_idx];
+            if (!s.isOutOfFlow()) {
+                if (td_isLeafInlineContent(s)) {
+                    if (s.kind == .Text) {
+                        if (s.text_slice.len > 0) {
+                            if (skip_collapsible_ws && td_isWhitespaceOnly(s.text_slice) && td_nodeIsCollapsibleWs(ctx, s)) {
+                                // Collapsible whitespace-only node does not count as content boundary.
+                            } else {
+                                return sib;
+                            }
+                        }
+                    } else {
+                        return sib;
+                    }
+                } else {
+                    const child = if (forward) s.first_child else s.last_child;
+                    if (child != NULL_BOX_ID) {
+                        container = sib;
+                        sib = child;
+                        continue;
+                    }
+                }
+            }
+            sib = if (forward) s.next_sibling else s.prev_sibling;
+        }
+        if (b.parent == NULL_BOX_ID) return NULL_BOX_ID;
         const p_idx: usize = @as(usize, b.parent);
-        if (p_idx >= ctx.box_tree.nodes.items.len) return false;
-        if (ctx.box_tree.nodes.items[p_idx].establishes_ifc) return true;
+        if (p_idx >= total) return NULL_BOX_ID;
+        const p = &ctx.box_tree.nodes.items[p_idx];
+        if (p.establishes_ifc || p.style.display != .Inline) {
+            return NULL_BOX_ID;
+        }
         cur = b.parent;
     }
-    return false;
+    return NULL_BOX_ID;
+}
+
+fn td_isAtIfcStart(ctx: *const TaffyDriverCtx, box_id: u32): bool {
+    return td_findAdjacentIfcLeaf(ctx, box_id, false, true) == NULL_BOX_ID;
+}
+
+fn td_isAtIfcEnd(ctx: *const TaffyDriverCtx, box_id: u32): bool {
+    return td_findAdjacentIfcLeaf(ctx, box_id, true, true) == NULL_BOX_ID;
+}
+
+fn td_prevInIfcEndsWithWhitespace(ctx: *const TaffyDriverCtx, box_id: u32): bool {
+    const prev_id = td_findAdjacentIfcLeaf(ctx, box_id, false, false);
+    if (prev_id == NULL_BOX_ID) return false;
+    const idx: usize = @as(usize, prev_id);
+    if (idx >= ctx.box_tree.nodes.items.len) return false;
+    const pnode = &ctx.box_tree.nodes.items[idx];
+    if (pnode.kind != .Text || pnode.text_slice.len == 0) return false;
+    if (!td_nodeIsCollapsibleWs(ctx, pnode)) return false;
+    const last_b = pnode.text_slice[pnode.text_slice.len - 1];
+    return last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r' || last_b == 0x0C;
 }
 
 /// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
@@ -1061,13 +1138,15 @@ fn td_applyTextLeafMeasurement(
 
     let text_to_measure: []const u8 = raw_text;
     let is_collapsible_ws = false;
+    let at_ifc_end = false;
     const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
     if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
         is_collapsible_ws = td_isCollapsibleWhiteSpace(cv.inherited_text.white_space);
+        at_ifc_end = td_isAtIfcEnd(ctx, box_id);
         if (node.kind == .Text
             && is_collapsible_ws
             && td_isWhitespaceOnly(raw_text)
-            && (node.prev_sibling == NULL_BOX_ID || node.next_sibling == NULL_BOX_ID))
+            && (td_isAtIfcStart(ctx, box_id) || at_ifc_end || td_prevInIfcEndsWithWhitespace(ctx, box_id)))
         {
             return;
         }
@@ -1076,7 +1155,12 @@ fn td_applyTextLeafMeasurement(
             owned_norm.appendSlice(ctx.allocator, norm_slice)?;
             ctx.allocator.free(norm_slice);
             text_to_measure = owned_norm.items;
-            if (node.kind == .Text && is_collapsible_ws && text_to_measure.len > 0 && text_to_measure[0] == ' ' && td_isAtIfcStart(ctx, box_id)) {
+            if (node.kind == .Text
+                && is_collapsible_ws
+                && text_to_measure.len > 0
+                && text_to_measure[0] == ' '
+                && (td_isAtIfcStart(ctx, box_id) || td_prevInIfcEndsWithWhitespace(ctx, box_id)))
+            {
                 text_to_measure = text_to_measure[1..];
             }
         } else {
@@ -1096,9 +1180,14 @@ fn td_applyTextLeafMeasurement(
     }
 
     let measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text_to_measure, max_w_opt);
-    if (measured.width == 0.0 && node.kind == .Text && text_to_measure.len == 1 && text_to_measure[0] == ' ' && node.prev_sibling != NULL_BOX_ID && node.next_sibling != NULL_BOX_ID) {
+    const has_trailing_collapsible_space = node.kind == .Text
+        && is_collapsible_ws
+        && text_to_measure.len > 0
+        && text_to_measure[text_to_measure.len - 1] == ' '
+        && !at_ifc_end;
+    if (has_trailing_collapsible_space) {
         let pre_node = node.*;
-        pre_node.style.parley_style.white_space = .Pre;
+        pre_node.style.parley_style.white_space = if (node.style.parley_style.white_space == .NoWrap) .Pre else .PreWrap;
         measured = td_measureLeafText(ctx, owner_dom, &pre_node, text_to_measure, max_w_opt);
     }
 
@@ -2806,50 +2895,50 @@ fn td_projectSubtree(
             abs_y = res.abs_y;
             box_w = res.box_w;
             box_h = res.box_h;
-            if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
-                const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
-                const p_cb = p_lbox.content_box;
-                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
-                    const t_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
-                    const p_style_opt: taffy.Style? = if (parent_tid != NULL_TAFFY_NODE)
-                        (ctx.taffy_tree.style(parent_tid) catch null)
-                    else if (pnode := parent_node_opt)
-                        pnode.style.taffy_style
-                    else
-                        null;
-                    if (t_style.grid_column.start.kind == .Auto && t_style.grid_column.end.kind == .Auto
-                        && t_style.grid_area.len == 0
-                        && cv.position.left.kind == .Auto && cv.position.right.kind == .Auto)
-                    {
-                        const p_ji = if (ps := p_style_opt) ps.justify_items else null;
-                        const is_rtl = if (ps := p_style_opt) (ps.direction == .Rtl) else false;
-                        abs_x = td_alignGridStaticPos(
-                            p_cb.x,
-                            p_cb.width,
-                            box_w,
-                            t_layout.margin.left,
-                            t_layout.margin.right,
-                            t_style.justify_self,
-                            p_ji,
-                            is_rtl,
-                        );
-                    }
-                    if (t_style.grid_row.start.kind == .Auto && t_style.grid_row.end.kind == .Auto
-                        && t_style.grid_area.len == 0
-                        && cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto)
-                    {
-                        const p_ai = if (ps := p_style_opt) ps.align_items else null;
-                        abs_y = td_alignGridStaticPos(
-                            p_cb.y,
-                            p_cb.height,
-                            box_h,
-                            t_layout.margin.top,
-                            t_layout.margin.bottom,
-                            t_style.align_self,
-                            p_ai,
-                            false,
-                        );
-                    }
+        }
+        if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+            const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+            const p_cb = p_lbox.content_box;
+            if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                const t_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                const p_style_opt: taffy.Style? = if (parent_tid != NULL_TAFFY_NODE)
+                    (ctx.taffy_tree.style(parent_tid) catch null)
+                else if (pnode := parent_node_opt)
+                    pnode.style.taffy_style
+                else
+                    null;
+                if (t_style.grid_column.start.kind == .Auto && t_style.grid_column.end.kind == .Auto
+                    && t_style.grid_area.len == 0
+                    && cv.position.left.kind == .Auto && cv.position.right.kind == .Auto)
+                {
+                    const p_ji = if (ps := p_style_opt) ps.justify_items else null;
+                    const is_rtl = if (ps := p_style_opt) (ps.direction == .Rtl) else false;
+                    abs_x = td_alignGridStaticPos(
+                        p_cb.x,
+                        p_cb.width,
+                        box_w,
+                        t_layout.margin.left,
+                        t_layout.margin.right,
+                        t_style.justify_self,
+                        p_ji,
+                        is_rtl,
+                    );
+                }
+                if (t_style.grid_row.start.kind == .Auto && t_style.grid_row.end.kind == .Auto
+                    && t_style.grid_area.len == 0
+                    && cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto)
+                {
+                    const p_ai = if (ps := p_style_opt) ps.align_items else null;
+                    abs_y = td_alignGridStaticPos(
+                        p_cb.y,
+                        p_cb.height,
+                        box_h,
+                        t_layout.margin.top,
+                        t_layout.margin.bottom,
+                        t_style.align_self,
+                        p_ai,
+                        false,
+                    );
                 }
             }
         }
@@ -2984,6 +3073,7 @@ fn td_projectSubtree(
     lbox.has_transform = has_xform;
     lbox.transform_matrix = xform_m;
     lbox.is_out_of_flow = node.style.out_of_flow;
+    lbox.is_fixed = (node.style.position == .Fixed);
     lbox.clips_overflow = node.style.clipsDescendantPaint(containment_eligible);
     lbox.scroll.overflow_x_clips = td_overflowClipsAxis(node.style.overflow_x);
     lbox.scroll.overflow_y_clips = td_overflowClipsAxis(node.style.overflow_y);
@@ -3255,7 +3345,7 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                 let bi: usize = si + 1;
                 while (bi < total) : (bi += 1) {
                     const cbox = &layout_tree.boxes.items[bi];
-                    if (cbox.parent == box_id) {
+                    if (cbox.parent == box_id && !cbox.is_fixed) {
                         let shrunk = false;
                         if (sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
                             cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);

@@ -3870,16 +3870,29 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
         defer JS_FreeValue(ctx, c2d);
         if (c2d.tag != JS_TAG_OBJECT) continue;
 
-        const bm_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmap") };
-        const bw_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapWidth") };
-        const bh_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapHeight") };
-        defer JS_FreeValue(ctx, bm_v);
-        defer JS_FreeValue(ctx, bw_v);
-        defer JS_FreeValue(ctx, bh_v);
+        let bm_v: JSValue = jsNull();
         let bw: i32 = 0;
         let bh: i32 = 0;
-        * = JS_ToInt32(ctx, &bw, bw_v);
-        * = JS_ToInt32(ctx, &bh, bh_v);
+        let got_native: bool = false;
+        if (ptr := JS_GetOpaque(c2d, g_ctx2d_class_id)) {
+            const native = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(ptr)) };
+            if (!jsIsNull(native.bitmap_val) && !jsIsUndefined(native.bitmap_val) && native.bitmap_width > 0 && native.bitmap_height > 0) {
+                bm_v = JS_DupValue(ctx, native.bitmap_val);
+                bw = @as(i32, @intCast(native.bitmap_width));
+                bh = @as(i32, @intCast(native.bitmap_height));
+                got_native = true;
+            }
+        }
+        if (!got_native) {
+            bm_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmap") };
+            const bw_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapWidth") };
+            const bh_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapHeight") };
+            defer JS_FreeValue(ctx, bw_v);
+            defer JS_FreeValue(ctx, bh_v);
+            * = JS_ToInt32(ctx, &bw, bw_v);
+            * = JS_ToInt32(ctx, &bh, bh_v);
+        }
+        defer JS_FreeValue(ctx, bm_v);
         if (bw <= 0 || bh <= 0 || bm_v.tag != JS_TAG_OBJECT) continue;
 
         const need: usize = @as(usize, @intCast(bw)) * @as(usize, @intCast(bh)) * 4;

@@ -6853,3 +6853,9 @@
   - `src/js/impl/{element_ext,html_input}_impl.cp` & `src/js/dom_binding.cp`（`extHasComplexPseudo` 补 `:checked` + 原生 `checked_state` 同步）
   - `src/js/impl/element_core_impl.cp`（`scrollIntoViewInternal` 祖先 `overflow` 容器滚动）
   - `src/js/impl/{html_forms_core,index_boot}_impl.cp`（`<select>` 原型链恢复 `HTMLSelectElement.prototype`）
+
+### Phase 1395 (2026-12-07)
+- **修改**：
+  - `src/layout/inline_text.cp`（`it_codepointAdvance` 补齐 `webfont`、`synthetic_bold`、`Emoji`/`CJK`/零宽字符步进）
+  - `src/js/impl/canvas2d_impl.cp`（`qjs_get_canvas_bitmaps` 读取原生 `bitmap_val`）
+  - `src/layout/{taffy_driver,layout_model}.cp`（Grid abspos 静态位置对齐、`is_fixed` 免滚动条扣减与溢出统计、IFC 空白边界）

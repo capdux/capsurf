@@ -463,6 +463,7 @@ pub struct LayoutBoxNode {
     has_transform: bool = false;
     transform_matrix: [6]f32 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     is_out_of_flow: bool = false;
+    is_fixed: bool = false;
     clips_overflow: bool = false;
     baseline_offset: f32 = -1.0;
 
@@ -902,17 +903,19 @@ pub struct MoliLayoutTree {
         let guard: u32 = 0;
         while (_.isValidBox(child) && guard < 65536) : (guard += 1) {
             const cnode = _.boxes.items[@as(usize, child)];
-            const cr = cnode.border_box.right();
-            const cb = cnode.border_box.bottom();
-            if (cr > max_right.*) {
-                max_right.* = cr;
-            }
-            if (cb > max_bottom.*) {
-                max_bottom.* = cb;
-            }
-            // Do not bleed descendants out of a nested box that clips its own overflow.
-            if (!cnode.clipsAnyOverflow()) {
-                _.accumulateSubtreeOverflow(child, max_right, max_bottom, depth + 1);
+            if (!cnode.is_fixed) {
+                const cr = cnode.border_box.right();
+                const cb = cnode.border_box.bottom();
+                if (cr > max_right.*) {
+                    max_right.* = cr;
+                }
+                if (cb > max_bottom.*) {
+                    max_bottom.* = cb;
+                }
+                // Do not bleed descendants out of a nested box that clips its own overflow.
+                if (!cnode.clipsAnyOverflow()) {
+                    _.accumulateSubtreeOverflow(child, max_right, max_bottom, depth + 1);
+                }
             }
             const next = cnode.next_sibling;
             if (next == child) {

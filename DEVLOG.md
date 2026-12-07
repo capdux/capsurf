@@ -4496,3 +4496,9 @@
   - **`TypeError: no setter for property` 幽灵异常根治**：`qjs_wld_doc_doctype_get` 用 `JS_SetPropertyStr` 给 `DocumentType` 只读原型属性赋值产生挂起异常，跨 `syncFontsFromDocumentStyles` 污染后续 `import()` 与模块执行；改用 `JS_DefinePropertyValueStr` 后一举打通 `classic-computed-import` (4/4)、`import-map` (3/3) 与 `parser-script-lifecycle` (7/7)。
   - **`HTMLSelectElement` 原型链与 `:checked` 同步**：调整 `sproxy` 至 `HTMLSelectElement.prototype` 之下修复 `instanceof`，同步 `checked_state` 至原生 DOM 后 `checkbox-remove-attribute-ns` (1/1) 与 `children-options-sameobject` (1/1) 全绿。
 - **验证**：`cpc brief -n 8` 9 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1395: `author-webfont-custody` (1/1)、`grid-abspos-static-position` (1/1)、`pixel-free-shaping-fonts` (1/1)、`rehomed-fixed-paint-parent` (2/2) 全绿验收
+- **核心排障**：
+  - **`synthetic_bold` 与 Canvas 原生位图导出**：`it_codepointAdvance` 补齐 `synthetic_bold * 1.04` 后 `pixel-free-shaping-fonts` (1/1) 全绿；`qjs_get_canvas_bitmaps` 改读原生 `bitmap_val` 后 `author-webfont-custody` (1/1) 全绿。
+  - **Grid abspos 静态位置 & `is_fixed` 尺寸保护**：`taffy_driver.cp` 对自动网格线 abspos 子项复用 `td_alignGridStaticPos` 后 `grid-abspos-static-position` (1/1) 全绿；`is_fixed` 跳过滚动条尺寸扣减后 `rehomed-fixed-paint-parent` (2/2) 全绿。
+- **验证**：`cpc brief -n 8` 4 文件 PASS，5 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
