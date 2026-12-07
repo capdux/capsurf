@@ -2547,7 +2547,15 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         }
         const doc = if (owner_doc.tag == JS_TAG_OBJECT) owner_doc else JS_GetPropertyStr(ctx, global, "document");
         defer if (!jsSameObject(doc, owner_doc)) JS_FreeValue(ctx, doc);
-        let frag = callMethod0(ctx, doc, "createDocumentFragment");
+        const native_cdf = JS_GetPropertyStr(ctx, global, "__capsurf_native_createDocumentFragment");
+        defer JS_FreeValue(ctx, native_cdf);
+        let frag = jsUndefined();
+        if (JS_IsFunction(ctx, native_cdf)) {
+            let dummy_cdf: [1]JSValue = [jsUndefined()];
+            frag = unsafe { JS_Call(ctx, native_cdf, doc, 0, @ptrCast(&dummy_cdf[0])) };
+        } else {
+            frag = callMethod0(ctx, doc, "createDocumentFragment");
+        }
         if (frag.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, frag);
             const ctor = JS_GetPropertyStr(ctx, global, "DocumentFragment");

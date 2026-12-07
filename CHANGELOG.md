@@ -6890,3 +6890,13 @@
   - `src/js/impl/html_forms_core_impl.cp`（`fcSyncOptionSelectedAttr` 统一同步 `option.defaultSelected` 与单选 `select` 选中状态）
   - `src/js/impl/fetch_core_impl.cp` & `src/net/mock_fixtures.cp`（异步 fetch 中止回调骨架与 `content-length` 补全）
   - `src/js/impl/element_core_impl.cp` & `src/cdp/{scene_stream,session}.cp`（ShadowRoot 原生挂载与 `SceneStreamManager.resetOnNavigation`）
+
+### Phase 1401 (2026-12-07)
+- **修改**：
+  - `src/layout/{taffy_driver,moli_adapter}.cp`（单 inline 子元素 IFC 转换 + `TableRowGroup` 映射 `Contents`）
+  - `src/css/stylo_adapter.cp` & `src/js/dom_binding.cp`（Shadow DOM `<style>` 作用域隔离 + 前导 PI 注释构建）
+  - `src/dom/dom.cp` & `src/html/tree_builder.cp`（`Document.leading_comments`）
+  - `src/js/impl/{core_events,css_typed_om,events_core,editing_modelcontext,range,canvas2d,request_response,fetch_core,node_core,element_ext,fragment_shadow,html_innertext_slot,html_classes_batch3,html_media_track}_impl.cp` & `src/cdp/session.cp`
+- **新增**：
+  - `test/e2e/cp/direct_cdp.cp`（纯 CP 直连内核 `DirectCdpClient`）
+  - `test/e2e/cp/test_direct_cdp_e2e{,_batch2,_batch3}.cp`（4 线程直连内核 CDP 测试套件）

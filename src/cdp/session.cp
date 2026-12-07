@@ -634,6 +634,8 @@ pub struct PendingAsyncHttpSlot {
     active: bool = false,
     is_sse: bool = false,
     is_event_source: bool = false,
+    is_delayed_fixture: bool = false,
+    delay_until_ms: i64 = 0,
     fd: i32 = -1,
     net_id_buf: [64]u8 = [0; 64],
     net_id_len: usize = 0,
@@ -772,6 +774,49 @@ fn sessionHttpRequestAsyncHook(
     reject_fn: JSValue,
 ): bool {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    if (MockFixtures.isFixtureUrl(url)) {
+        if (std.mem.indexOf(u8, url, "slow-headers-red.png") != null || std.mem.indexOf(u8, url, "slow-red.png") != null) {
+            if (ms_str := MockFixtures.extractQueryParam(url, "ms")) {
+                const delay_ms = std.fmt.parseInt(i64, ms_str, 10) catch 0;
+                if (delay_ms > 0) {
+                    let free_idx: (usize)? = null;
+                    let si: usize = 0;
+                    while (si < sess.pending_async_http.len) : (si += 1) {
+                        if (!sess.pending_async_http[si].active) {
+                            free_idx = si;
+                            break;
+                        }
+                    }
+                    if (idx := free_idx) {
+                        let slot = &sess.pending_async_http[idx];
+                        slot.is_sse = false;
+                        slot.is_event_source = false;
+                        slot.is_delayed_fixture = true;
+                        slot.delay_until_ms = getMilliTimestamp() + delay_ms;
+                        slot.fd = -1;
+                        slot.net_id_len = 0;
+                        const fid_n = @min(frame_id.len, slot.frame_id_buf.len);
+                        if (fid_n > 0) @memcpy(slot.frame_id_buf[0..fid_n], frame_id[0..fid_n]);
+                        slot.frame_id_len = fid_n;
+                        const u_n = @min(url.len, slot.url_buf.len);
+                        @memcpy(slot.url_buf[0..u_n], url[0..u_n]);
+                        slot.url_len = u_n;
+                        const m_n = @min(method.len, slot.method_buf.len);
+                        if (m_n > 0) @memcpy(slot.method_buf[0..m_n], method[0..m_n]);
+                        slot.method_len = m_n;
+                        slot.redirect_count = 0;
+                        slot.recv_buf = null;
+                        slot.recv_len = 0;
+                        slot.resolve_fn = resolve_fn;
+                        slot.reject_fn = reject_fn;
+                        slot.active = true;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
     const parsed_opt = HttpLoader.parseHttpUrl(url);
     if (parsed_opt == null) return false;
     const parsed = parsed_opt.?;
@@ -918,7 +963,7 @@ fn sessionHttpRequestAsyncHook(
         const refh = std.fmt.bufPrint(req_buf[rpos..], "Referer: {s}\r\n", .{sess.url}) catch "";
         rpos += refh.len;
     }
-    if (!has_custom_cl && post_data.len > 0) {
+    if (!has_custom_cl && (post_data.len > 0 || std.ascii.eqlIgnoreCase(method, "POST"))) {
         const clh = std.fmt.bufPrint(req_buf[rpos..], "Content-Length: {d}\r\n", .{post_data.len}) catch {
             * = std.c.close(sock_fd);
             return false;
@@ -9048,7 +9093,41 @@ pub struct CdpPageSession {
         let i: usize = 0;
         while (i < _.pending_async_http.len) : (i += 1) {
             let slot = &_.pending_async_http[i];
-            if (!slot.active || slot.fd < 0) continue;
+            if (!slot.active) continue;
+            if (slot.is_delayed_fixture) {
+                if (getMilliTimestamp() < slot.delay_until_ms) continue;
+                const buf = std.heap.c_allocator.alloc(u8, 2097152) catch {
+                    JS_FreeValue(raw_ctx, slot.resolve_fn);
+                    JS_FreeValue(raw_ctx, slot.reject_fn);
+                    slot.resolve_fn = jsUndefined();
+                    slot.reject_fn = jsUndefined();
+                    slot.is_delayed_fixture = false;
+                    slot.active = false;
+                    continue;
+                };
+                defer std.heap.c_allocator.free(buf);
+                const n = sessionHttpRequestHook(unsafe { @ptrCast(_) }, slot.url(), slot.method(), "", "", "", buf);
+                if (n >= 0) {
+                    const j_str = JS_NewStringLen(raw_ctx, buf.ptr, @as(usize, @intCast(n)));
+                    let call_args: [1]JSValue = [j_str];
+                    const cres = JS_Call(raw_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
+                    JS_FreeValue(raw_ctx, cres);
+                    JS_FreeValue(raw_ctx, j_str);
+                } else {
+                    let call_args: [1]JSValue = [jsUndefined()];
+                    const cres = JS_Call(raw_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
+                    JS_FreeValue(raw_ctx, cres);
+                }
+                JS_FreeValue(raw_ctx, slot.resolve_fn);
+                JS_FreeValue(raw_ctx, slot.reject_fn);
+                slot.resolve_fn = jsUndefined();
+                slot.reject_fn = jsUndefined();
+                slot.is_delayed_fixture = false;
+                slot.active = false;
+                resolved_any = true;
+                continue;
+            }
+            if (slot.fd < 0) continue;
             if (slot.recv_buf == null) continue;
 
             let finished = false;

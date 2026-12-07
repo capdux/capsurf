@@ -3282,6 +3282,26 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
 // Registration
 // ---------------------------------------------------------------------------
 
+pub fn rrRequestGetBodyBytes(ctx: *JSContext, req_obj: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    const ptr = JS_GetOpaque(req_obj, g_request_class_id);
+    if (ptr == null) return null;
+    const data = unsafe { @as(*RequestData, @ptrCast(ptr.?)) };
+    if (jsIsNull(data.body_val) || jsIsUndefined(data.body_val)) return null;
+    if (data.body_val.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const cstr = JS_ToCStringLen2(ctx, &len, data.body_val, 0);
+        if (cstr == null) return null;
+        defer JS_FreeCString(ctx, cstr);
+        const out = alloc.alloc(u8, len) catch return null;
+        if (len > 0) @memcpy(out, unsafe { cstr.?[0..len] });
+        return out;
+    }
+    if (bytes := webidlExtractBytes(ctx, data.body_val, alloc)) {
+        return bytes;
+    }
+    return null;
+}
+
 pub fn registerRequestResponseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     * = headersGetClassId();
 

@@ -10,6 +10,7 @@ import {
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_TAG_INT,
     JS_TAG_FLOAT64,
     JS_NewClassID,
@@ -806,7 +807,6 @@ fn isSupportedEditingCommand(cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "forwarddelete")) return true;
     if (std.mem.eql(u8, cmd, "selectall")) return true;
     if (std.mem.eql(u8, cmd, "removeformat")) return true;
-    if (std.mem.eql(u8, cmd, "copy")) return true;
     if (std.mem.eql(u8, cmd, "unlink")) return true;
     return false;
 }
@@ -1048,10 +1048,22 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
     return false;
 }
 
+fn getJsStrLen(ctx: *JSContext, val: JSValue): i32 {
+    if (val.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+        if (ptr != null) {
+            JS_FreeCString(ctx, ptr);
+            return @as(i32, @intCast(len));
+        }
+    }
+    return getPropInt(ctx, val, "length", 0);
+}
+
 fn getNodeTextLen(ctx: *JSContext, node: JSValue): i32 {
     const data_v = getPropCStr(ctx, node, "data");
     if (!jsIsUndefined(data_v) && !jsIsNull(data_v) && jsToBool(ctx, data_v)) {
-        const len_v = getPropInt(ctx, data_v, "length", 0);
+        const len_v = getJsStrLen(ctx, data_v);
         JS_FreeValue(ctx, data_v);
         return len_v;
     }
@@ -1059,7 +1071,7 @@ fn getNodeTextLen(ctx: *JSContext, node: JSValue): i32 {
 
     const tc_v = getPropCStr(ctx, node, "textContent");
     if (!jsIsUndefined(tc_v) && !jsIsNull(tc_v) && jsToBool(ctx, tc_v)) {
-        const len_v = getPropInt(ctx, tc_v, "length", 0);
+        const len_v = getJsStrLen(ctx, tc_v);
         JS_FreeValue(ctx, tc_v);
         return len_v;
     }
@@ -1156,7 +1168,7 @@ fn walkRangeTextNodes(ctx: *JSContext, node: JSValue, w: *WalkCtx) {
 
     if (kids.items.len == 0 && nt == 1 && w.started) {
         const tc_v = getPropCStr(ctx, node, "textContent");
-        const tc_len = getPropInt(ctx, tc_v, "length", 0);
+        const tc_len = getJsStrLen(ctx, tc_v);
         JS_FreeValue(ctx, tc_v);
         if (tc_len > 0) {
             w.out.append(alloc, JS_DupValue(ctx, node)) catch {};

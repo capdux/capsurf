@@ -139,6 +139,12 @@ fn ma_mapDisplay(d: Display): stylo.DisplayKind {
     if (d.pair.inside == DisplayInside.Table) return stylo.DisplayKind.Table;
     if (d.pair.inside == DisplayInside.TableRow) return stylo.DisplayKind.TableRow;
     if (d.pair.inside == DisplayInside.TableCell) return stylo.DisplayKind.TableCell;
+    if (d.pair.inside == DisplayInside.TableRowGroup || d.pair.inside == DisplayInside.TableHeaderGroup || d.pair.inside == DisplayInside.TableFooterGroup) {
+        return stylo.DisplayKind.Contents;
+    }
+    if (d.pair.inside == DisplayInside.TableColumn || d.pair.inside == DisplayInside.TableColumnGroup) {
+        return stylo.DisplayKind.None;
+    }
     return stylo.DisplayKind.Block;
 }
 

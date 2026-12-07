@@ -1910,6 +1910,88 @@ fn evalSupportsNodeTri(
     return jsNull();
 }
 
+fn directShadowRoot(doc: *const Document, nid: NodeId): NodeId {
+    let cur = nid;
+    const total = doc.nodes.items.len;
+    while (cur != NULL_NODE && @as(usize, cur) < total) {
+        const cn = &doc.nodes.items[@as(usize, cur)];
+        if (cn.node_type == NodeType.Document && std.mem.eql(u8, cn.tag_name, "#shadow-root")) {
+            return cur;
+        }
+        cur = cn.parent;
+    }
+    return NULL_NODE;
+}
+
+fn collectShadowRootCssInto(doc: *const Document, sr_nid: NodeId, css_buf: []u8): usize {
+    let css_len: usize = 0;
+    let snid: usize = 1;
+    while (snid < doc.nodes.items.len) : (snid += 1) {
+        const sn = &doc.nodes.items[snid];
+        if (sn.node_type != NodeType.Element) continue;
+        if (!std.ascii.eqlIgnoreCase(sn.tag_name, "style")) continue;
+        if (directShadowRoot(doc, @as(NodeId, @intCast(snid))) != sr_nid) continue;
+        if (sn.text_content.len > 0) {
+            const copy_len = @min(sn.text_content.len, css_buf.len - css_len);
+            @memcpy(css_buf[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
+            css_len += copy_len;
+        }
+        let child = sn.first_child;
+        while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) : (child = doc.nodes.items[@as(usize, child)].next_sibling) {
+            const scn = &doc.nodes.items[@as(usize, child)];
+            if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
+                const copy_len = @min(scn.text_content.len, css_buf.len - css_len);
+                @memcpy(css_buf[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
+                css_len += copy_len;
+            }
+        }
+        if (css_len < css_buf.len) {
+            css_buf[css_len] = '\n';
+            css_len += 1;
+        }
+    }
+    return css_len;
+}
+
+fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32) {
+    const count = doc.nodes.items.len;
+    if (count == 0 || styles.len < count) return;
+    let has_shadow = false;
+    let chk: usize = 1;
+    while (chk < count) : (chk += 1) {
+        const cn = &doc.nodes.items[chk];
+        if (cn.node_type == NodeType.Document && std.mem.eql(u8, cn.tag_name, "#shadow-root")) {
+            has_shadow = true;
+            break;
+        }
+    }
+    if (!has_shadow) return;
+
+    const sr_css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return;
+    defer std.heap.page_allocator.free(sr_css_buf);
+    const sr_styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
+    defer std.heap.page_allocator.free(sr_styles);
+    let sr_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
+    defer std.heap.c_allocator.destroy(sr_sheet_ptr);
+
+    let sr_idx: usize = 1;
+    while (sr_idx < count) : (sr_idx += 1) {
+        const srn = &doc.nodes.items[sr_idx];
+        if (srn.node_type != NodeType.Document || !std.mem.eql(u8, srn.tag_name, "#shadow-root")) continue;
+        const sr_nid: NodeId = @intCast(sr_idx);
+        const sr_css_len = collectShadowRootCssInto(doc, sr_nid, sr_css_buf);
+        if (sr_css_len == 0) continue;
+        StyleSheet.parseInto(sr_sheet_ptr, sr_css_buf[0..sr_css_len], vw, false);
+        Cascade.computeStyles(doc, sr_sheet_ptr, sr_styles, 16.0);
+        let ni: usize = 1;
+        while (ni < count) : (ni += 1) {
+            if (directShadowRoot(doc, @as(NodeId, @intCast(ni))) == sr_nid) {
+                styles[ni] = sr_styles[ni];
+            }
+        }
+    }
+}
+
 fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: []u8): usize {
     let css_len: usize = 0;
     let snid: usize = 0;
@@ -1917,6 +1999,7 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
         const sn = &doc.nodes.items[snid];
         if (sn.node_type != NodeType.Element) continue;
         if (!doc.isConnectedNode(@as(NodeId, @intCast(snid)))) continue;
+        if (directShadowRoot(doc, @as(NodeId, @intCast(snid))) != NULL_NODE) continue;
         if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
             if (sn.text_content.len > 0) {
                 const copy_len = @min(sn.text_content.len, css_buf.len - css_len);
@@ -2258,6 +2341,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
 
         let styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
         Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
+        applyShadowRootStyles(doc, styles, lt.viewport_width);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
@@ -2319,6 +2403,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     StyleSheet.parseInto(sheet_ptr, full_css, vw, false);
     const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
+    applyShadowRootStyles(doc, styles, vw);
     if (lt := dom_ctx.layout) {
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
@@ -4995,6 +5080,25 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
         * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", dt_info);
     } else {
         * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", jsNull());
+    }
+    if (new_doc.leading_comments.items.len > 0) {
+        const kids = JS_NewArray(ctx);
+        let idx: u32 = 0;
+        for (cid of new_doc.leading_comments.items) {
+            const c_val = createJsElement(ctx, new_ctx, cid);
+            * = JS_SetPropertyStr(ctx, c_val, "ownerDocument", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyStr(ctx, c_val, "parentNode", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyUint32(ctx, kids, idx, c_val);
+            idx += 1;
+        }
+        if (new_doc.root_element != NULL_NODE) {
+            const r_val = createJsElement(ctx, new_ctx, new_doc.root_element);
+            * = JS_SetPropertyStr(ctx, r_val, "ownerDocument", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyStr(ctx, r_val, "parentNode", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyUint32(ctx, kids, idx, r_val);
+            idx += 1;
+        }
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "_children", kids, 3);
     }
 
     if (argc >= 2 && unsafe { argv[1] }.tag != JS_TAG_NULL && unsafe { argv[1] }.tag != JS_TAG_UNDEFINED) {

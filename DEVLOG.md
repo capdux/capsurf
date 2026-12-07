@@ -4534,3 +4534,9 @@
   - `html_forms_core_impl.cp` 抽出 `fcSyncOptionSelectedAttr` 统一处理 `defaultSelected`、`setAttribute("selected")` 与 `removeAttribute("selected")`，`select-default-submit` 3/3 全部通过。
   - `fetch_core_impl.cp` 建立 `FetchAsyncState` 与 `abort` 监听骨架；`scene_stream.cp` 新增 `resetOnNavigation` 重置帧流信用计数。
 - **验证**：`cpc brief -n 8` 6 文件 PASS，3 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1401: 12 个 E2E 套件 100% 转绿 & 纯 CP 多线程直连内核 CDP 测试框架落地
+- **核心突破**：
+  - **12 个 E2E 套件一次全绿**：`webfont-link` (1/1)、`table-collapsed-border-spans` (1/1)、`domexception-binding-shape` (2/2)、`dommatrix-transform-string` (2/2)、`event-own-properties` (1/1)、`exec-command` (1/1)、`iframe-load-order` (10/10)、`page-wrapped-create-element` (2/2)、`opaque-image-render` (6/6)、`script-inserted-text-fonts` (1/1)、`session-outbound` (7/7)、`shadow-dom` (2/2)。
+  - **CP 多线程直连内核 CDP 框架**：基于 `CdpPageSession` + `CdpDispatcher.dispatch` 实现 `DirectCdpClient`，完成首批 3 个 4 线程直连测试文件（24 个用例）。
+- **验证**：`bin/main` 编译通过（351.15s），37/40 PASS，`--smoke` 3/3 PASS。

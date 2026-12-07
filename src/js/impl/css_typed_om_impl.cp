@@ -575,69 +575,6 @@ fn parseMatrixString(raw: []const u8): DomMatrixData? {
                 next[k] = v;
             }
             next2d = false;
-        } else if (std.mem.eql(u8, fn_lower, "translate") && (argc == 1 || argc == 2)) {
-            const tx = parseAbsLengthPx(args[0]) orelse return null;
-            const ty = if (argc == 2) (parseAbsLengthPx(args[1]) orelse return null) else 0.0;
-            next[12] = tx; next[13] = ty;
-        } else if (std.mem.eql(u8, fn_lower, "translatex") && argc == 1) {
-            const tx = parseAbsLengthPx(args[0]) orelse return null;
-            next[12] = tx;
-        } else if (std.mem.eql(u8, fn_lower, "translatey") && argc == 1) {
-            const ty = parseAbsLengthPx(args[0]) orelse return null;
-            next[13] = ty;
-        } else if (std.mem.eql(u8, fn_lower, "translatez") && argc == 1) {
-            const tz = parseAbsLengthPx(args[0]) orelse return null;
-            next[14] = tz;
-            next2d = false;
-        } else if (std.mem.eql(u8, fn_lower, "translate3d") && argc == 3) {
-            const tx = parseAbsLengthPx(args[0]) orelse return null;
-            const ty = parseAbsLengthPx(args[1]) orelse return null;
-            const tz = parseAbsLengthPx(args[2]) orelse return null;
-            next[12] = tx; next[13] = ty; next[14] = tz;
-            next2d = false;
-        } else if (std.mem.eql(u8, fn_lower, "scale") && (argc == 1 || argc == 2)) {
-            const sx = parseFloatToken(args[0]) orelse return null;
-            const sy = if (argc == 2) (parseFloatToken(args[1]) orelse return null) else sx;
-            if (!std.math.isFinite(sx) || !std.math.isFinite(sy)) return null;
-            next[0] = sx; next[5] = sy;
-        } else if (std.mem.eql(u8, fn_lower, "scalex") && argc == 1) {
-            const sx = parseFloatToken(args[0]) orelse return null;
-            if (!std.math.isFinite(sx)) return null;
-            next[0] = sx;
-        } else if (std.mem.eql(u8, fn_lower, "scaley") && argc == 1) {
-            const sy = parseFloatToken(args[0]) orelse return null;
-            if (!std.math.isFinite(sy)) return null;
-            next[5] = sy;
-        } else if (std.mem.eql(u8, fn_lower, "scalez") && argc == 1) {
-            const sz = parseFloatToken(args[0]) orelse return null;
-            if (!std.math.isFinite(sz)) return null;
-            next[10] = sz;
-            next2d = false;
-        } else if (std.mem.eql(u8, fn_lower, "scale3d") && argc == 3) {
-            const sx = parseFloatToken(args[0]) orelse return null;
-            const sy = parseFloatToken(args[1]) orelse return null;
-            const sz = parseFloatToken(args[2]) orelse return null;
-            if (!std.math.isFinite(sx) || !std.math.isFinite(sy) || !std.math.isFinite(sz)) return null;
-            next[0] = sx; next[5] = sy; next[10] = sz;
-            next2d = false;
-        } else if ((std.mem.eql(u8, fn_lower, "rotate") || std.mem.eql(u8, fn_lower, "rotatez")) && argc == 1) {
-            const deg = parseAngleDeg(args[0]) orelse return null;
-            const rad = deg * std.math.pi / 180.0;
-            const c = @cos(rad);
-            const s = @sin(rad);
-            next[0] = c; next[1] = s; next[4] = -s; next[5] = c;
-            if (std.mem.eql(u8, fn_lower, "rotatez")) next2d = false;
-        } else if (std.mem.eql(u8, fn_lower, "skew") && (argc == 1 || argc == 2)) {
-            const ax = parseAngleDeg(args[0]) orelse return null;
-            const ay = if (argc == 2) (parseAngleDeg(args[1]) orelse return null) else 0.0;
-            next[1] = @tan(ay * std.math.pi / 180.0);
-            next[4] = @tan(ax * std.math.pi / 180.0);
-        } else if (std.mem.eql(u8, fn_lower, "skewx") && argc == 1) {
-            const ax = parseAngleDeg(args[0]) orelse return null;
-            next[4] = @tan(ax * std.math.pi / 180.0);
-        } else if (std.mem.eql(u8, fn_lower, "skewy") && argc == 1) {
-            const ay = parseAngleDeg(args[0]) orelse return null;
-            next[1] = @tan(ay * std.math.pi / 180.0);
         } else {
             return null;
         }

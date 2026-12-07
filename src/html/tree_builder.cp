@@ -735,6 +735,8 @@ pub struct TreeBuilder {
             _.doc.appendChild(_.currentNode(), cid);
         } else if (_.doc.root_element != NULL_NODE) {
             _.doc.appendChild(_.doc.root_element, cid);
+        } else {
+            _.doc.leading_comments.append(_.doc.allocator, cid) catch {};
         }
     }
 

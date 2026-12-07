@@ -2112,6 +2112,25 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
             root = jsGetProp(ctx, doc, "documentElement");
         }
     }
+    if (!jsIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = jsNull();
+        const gdoc = jsGetProp(ctx, global, "document");
+        if (jsIsObj(gdoc)) {
+            const gbody = jsGetProp(ctx, gdoc, "body");
+            if (jsIsObj(gbody)) {
+                root = gbody;
+            } else {
+                JS_FreeValue(ctx, gbody);
+                root = jsGetProp(ctx, gdoc, "documentElement");
+            }
+        }
+        JS_FreeValue(ctx, gdoc);
+    }
+    if (!jsIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = computeCommonAncestor(ctx, data.start_container, data.end_container);
+    }
     defer JS_FreeValue(ctx, root);
     if (!jsIsObj(root)) return rects;
 

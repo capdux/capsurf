@@ -764,6 +764,7 @@ pub struct Document {
     str_arena: StringArena = StringArena{};
     nodes: std.ArrayListUnmanaged(NodeData) = std.ArrayListUnmanaged(NodeData).empty;
     damaged_nodes: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+    leading_comments: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
     id_map: std.StringHashMapUnmanaged(IdEntry) = std.StringHashMapUnmanaged(IdEntry).empty;
     paint_damage_marked: bool = false;
     mutation_seq: u32 = 1;
@@ -802,6 +803,7 @@ pub struct Document {
         _.id_map.deinit(_.allocator);
         _.nodes.deinit(_.allocator);
         _.damaged_nodes.deinit(_.allocator);
+        _.leading_comments.deinit(_.allocator);
         _.str_arena.deinit(_.allocator);
     }
 

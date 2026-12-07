@@ -16,6 +16,7 @@ import {
     JS_GetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_CFUNC_generic,
     JS_CFUNC_constructor,
     JS_NewError,
     JS_NewStringLen,
@@ -25,9 +26,12 @@ import {
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_ENUMERABLE,
     JS_PROP_C_W_E,
     jsInt,
+    jsBool,
     jsUndefined,
     jsException,
     jsIsUndefined,
@@ -40,6 +44,22 @@ import {
 } from "../webidl_runtime.cp";
 
 pub let g_domexception_class_id: u32 = 0;
+
+@c {
+    fn JS_IsError(val: JSValue): bool;
+}
+
+@c fn qjs_error_is_error_with_domexception(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    const arg = unsafe { argv[0] };
+    if (JS_IsError(arg)) return jsBool(true);
+    if (g_domexception_class_id != 0) {
+        if (JS_GetOpaque(arg, g_domexception_class_id) != null) return jsBool(true);
+    }
+    return jsBool(false);
+}
 
 struct DomExceptionData {
     name: []u8,
@@ -241,6 +261,8 @@ pub fn registerNativeDomException(ctx: *JSContext, rt: *JSRuntime, global_obj: J
             * = JS_SetPrototype(ctx, proto, err_proto);
         }
         JS_FreeValue(ctx, err_proto);
+        const is_err_fn = unsafe { JS_NewCFunction2(ctx, qjs_error_is_error_with_domexception, "isError", 1, JS_CFUNC_generic, 0) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, err_ctor, "isError", is_err_fn, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
     }
     JS_FreeValue(ctx, err_ctor);
 

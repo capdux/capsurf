@@ -2999,11 +2999,19 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 
     let frag = jsUndefined();
     if (isObjectOrFunction(doc)) {
-        const cdf = unsafe { JS_GetPropertyStr(ctx, doc, "createDocumentFragment") };
-        if (JS_IsFunction(ctx, cdf)) {
-            frag = jsCall0(ctx, cdf, doc);
+        const g_cdf = JS_GetGlobalObject(ctx);
+        const native_cdf = unsafe { JS_GetPropertyStr(ctx, g_cdf, "__capsurf_native_createDocumentFragment") };
+        if (JS_IsFunction(ctx, native_cdf)) {
+            frag = jsCall0(ctx, native_cdf, doc);
+        } else {
+            const cdf = unsafe { JS_GetPropertyStr(ctx, doc, "createDocumentFragment") };
+            if (JS_IsFunction(ctx, cdf)) {
+                frag = jsCall0(ctx, cdf, doc);
+            }
+            JS_FreeValue(ctx, cdf);
         }
-        JS_FreeValue(ctx, cdf);
+        JS_FreeValue(ctx, native_cdf);
+        JS_FreeValue(ctx, g_cdf);
     }
     if (!isObjectOrFunction(frag)) {
         JS_FreeValue(ctx, frag);

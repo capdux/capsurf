@@ -1889,11 +1889,17 @@ fn hmtInitTemplateContent(ctx: *JSContext, template: JSValue): JSValue {
 
     let frag = jsUndefined();
     if (hmtIsObj(doc)) {
-        const cdf = unsafe { JS_GetPropertyStr(ctx, doc, "createDocumentFragment") };
-        if (JS_IsFunction(ctx, cdf)) {
-            frag = hmtCall0(ctx, cdf, doc);
+        const native_cdf = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_createDocumentFragment") };
+        if (JS_IsFunction(ctx, native_cdf)) {
+            frag = hmtCall0(ctx, native_cdf, doc);
+        } else {
+            const cdf = unsafe { JS_GetPropertyStr(ctx, doc, "createDocumentFragment") };
+            if (JS_IsFunction(ctx, cdf)) {
+                frag = hmtCall0(ctx, cdf, doc);
+            }
+            JS_FreeValue(ctx, cdf);
         }
-        JS_FreeValue(ctx, cdf);
+        JS_FreeValue(ctx, native_cdf);
     }
     if (jsIsUndefined(frag)) {
         const df_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentFragment") };

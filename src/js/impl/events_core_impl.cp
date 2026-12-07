@@ -4257,6 +4257,29 @@ fn defGlobalAndGt(ctx: *JSContext, global_obj: JSValue, gt: JSValue, name: [*c]c
     JS_FreeValue(ctx, val);
 }
 
+fn defineNonEnumGetterSetter(
+    ctx: *JSContext,
+    obj: JSValue,
+    name: []const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    setter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue)?,
+) {
+    let name_buf: [128]u8 = [0; 128];
+    const nlen = @min(name.len, name_buf.len - 1);
+    @memcpy(name_buf[0..nlen], name[0..nlen]);
+    name_buf[nlen] = 0;
+
+    const atom = unsafe { JS_NewAtom(ctx, @ptrCast(&name_buf)) };
+    defer JS_FreeAtom(ctx, atom);
+
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, @ptrCast(&name_buf), 0, JS_CFUNC_generic, 0) };
+    let s_fn = jsUndefined();
+    if (s := setter) {
+        s_fn = unsafe { JS_NewCFunction2(ctx, s, @ptrCast(&name_buf), 1, JS_CFUNC_generic, 0) };
+    }
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_CONFIGURABLE);
+}
+
 pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. Register internal helper classes
     registerInternalClass(rt, &g_events_core_state_class_id, "__CapsurfEventsCoreState", qjs_events_core_state_finalizer, qjs_events_core_state_gc_mark);
@@ -4320,15 +4343,15 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, event_proto, "defaultPrevented", qjs_event_get_default_prevented, null);
     webidlDefineGetterSetter(ctx, event_proto, "returnValue", qjs_event_get_return_value, qjs_event_set_return_value);
     webidlDefineGetterSetter(ctx, event_proto, "cancelBubble", qjs_event_get_cancel_bubble, qjs_event_set_cancel_bubble);
-    webidlDefineGetterSetter(ctx, event_proto, "_stopped", qjs_event_get_stopped, qjs_event_set_stopped);
-    webidlDefineGetterSetter(ctx, event_proto, "_immediateStopped", qjs_event_get_imm_stopped, qjs_event_set_imm_stopped);
-    webidlDefineGetterSetter(ctx, event_proto, "_canceled", qjs_event_get_canceled, qjs_event_set_canceled);
-    webidlDefineGetterSetter(ctx, event_proto, "_isDispatching", qjs_event_get_is_dispatching, qjs_event_set_is_dispatching);
-    webidlDefineGetterSetter(ctx, event_proto, "_isTrusted", qjs_event_get_is_trusted, qjs_event_set_is_trusted);
-    webidlDefineGetterSetter(ctx, event_proto, "_type", qjs_event_get_type, null);
-    webidlDefineGetterSetter(ctx, event_proto, "_path", qjs_event_get_path, qjs_event_set_path);
-    webidlDefineGetterSetter(ctx, event_proto, "_dispatched", qjs_event_get_dispatched, qjs_event_set_dispatched);
-    webidlDefineGetterSetter(ctx, event_proto, "_initialized", qjs_event_get_initialized, qjs_event_set_initialized);
+    defineNonEnumGetterSetter(ctx, event_proto, "_stopped", qjs_event_get_stopped, qjs_event_set_stopped);
+    defineNonEnumGetterSetter(ctx, event_proto, "_immediateStopped", qjs_event_get_imm_stopped, qjs_event_set_imm_stopped);
+    defineNonEnumGetterSetter(ctx, event_proto, "_canceled", qjs_event_get_canceled, qjs_event_set_canceled);
+    defineNonEnumGetterSetter(ctx, event_proto, "_isDispatching", qjs_event_get_is_dispatching, qjs_event_set_is_dispatching);
+    defineNonEnumGetterSetter(ctx, event_proto, "_isTrusted", qjs_event_get_is_trusted, qjs_event_set_is_trusted);
+    defineNonEnumGetterSetter(ctx, event_proto, "_type", qjs_event_get_type, null);
+    defineNonEnumGetterSetter(ctx, event_proto, "_path", qjs_event_get_path, qjs_event_set_path);
+    defineNonEnumGetterSetter(ctx, event_proto, "_dispatched", qjs_event_get_dispatched, qjs_event_set_dispatched);
+    defineNonEnumGetterSetter(ctx, event_proto, "_initialized", qjs_event_get_initialized, qjs_event_set_initialized);
     webidlDefineMethod(ctx, event_proto, "stopPropagation", qjs_event_stop_propagation, 0);
     webidlDefineMethod(ctx, event_proto, "stopImmediatePropagation", qjs_event_stop_immediate_propagation, 0);
     webidlDefineMethod(ctx, event_proto, "preventDefault", qjs_event_prevent_default, 0);

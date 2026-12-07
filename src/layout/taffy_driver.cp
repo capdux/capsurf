@@ -2340,6 +2340,7 @@ fn td_buildTaffySubtree(
     let child_is_br = std.ArrayListUnmanaged(bool).empty;
     defer child_is_br.deinit(ctx.allocator);
     let has_br_child: bool = false;
+    let has_inline_el_child: bool = false;
     const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
@@ -2375,6 +2376,9 @@ fn td_buildTaffySubtree(
                 if (is_br) {
                     has_br_child = true;
                 }
+                if (!c_node.style.out_of_flow && c_node.kind != .Text && c_node.style.display.isInlineLevel()) {
+                    has_inline_el_child = true;
+                }
                 const c_ord: i32 = if (is_flex_or_grid && !c_node.style.position.isOutOfFlow()) c_node.style.order else 0;
                 child_taffy_ids.append(ctx.allocator, c_tid)?;
                 child_orders.append(ctx.allocator, c_ord)?;
@@ -2405,7 +2409,7 @@ fn td_buildTaffySubtree(
     }
 
     if (style.display == .Block
-        && ((node.establishes_ifc && child_taffy_ids.items.len > 1)
+        && ((node.establishes_ifc && (child_taffy_ids.items.len > 1 || has_inline_el_child))
             || ((before_text.len > 0 || after_text.len > 0)
                 && (node.establishes_ifc || node.style.display == .InlineBlock || child_taffy_ids.items.len > 1))))
     {

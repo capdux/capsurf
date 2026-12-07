@@ -948,12 +948,20 @@ fn itsCreateRenderedTextFragmentImpl(ctx: *JSContext, str_val: JSValue, doc_val:
     defer JS_FreeValue(ctx, d);
 
     let frag = jsUndefined();
-    const create_frag_fn = if (itsIsObject(d)) unsafe { JS_GetPropertyStr(ctx, d, "createDocumentFragment") } else jsUndefined();
-    defer JS_FreeValue(ctx, create_frag_fn);
-    if (JS_IsFunction(ctx, create_frag_fn)) {
-        frag = itsCall0(ctx, create_frag_fn, d);
+    const g_cdf = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_cdf);
+    const native_cdf = unsafe { JS_GetPropertyStr(ctx, g_cdf, "__capsurf_native_createDocumentFragment") };
+    defer JS_FreeValue(ctx, native_cdf);
+    if (itsIsObject(d) && JS_IsFunction(ctx, native_cdf)) {
+        frag = itsCall0(ctx, native_cdf, d);
     } else {
-        frag = itsNewGlobal0(ctx, "DocumentFragment");
+        const create_frag_fn = if (itsIsObject(d)) unsafe { JS_GetPropertyStr(ctx, d, "createDocumentFragment") } else jsUndefined();
+        defer JS_FreeValue(ctx, create_frag_fn);
+        if (JS_IsFunction(ctx, create_frag_fn)) {
+            frag = itsCall0(ctx, create_frag_fn, d);
+        } else {
+            frag = itsNewGlobal0(ctx, "DocumentFragment");
+        }
     }
     if (jsIsException(frag)) return frag;
 

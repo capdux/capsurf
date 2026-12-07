@@ -104,6 +104,7 @@ import {
     webidlDefineMethod,
     webidlExtractBytes,
 } from "../webidl_runtime.cp";
+import { rrRequestGetBodyBytes } from "./request_response_impl.cp";
 
 @c {
     fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
@@ -2010,13 +2011,19 @@ fn fcExecuteHttpFetch(
     // 6. Extract body bytes (if any)
     let body_bytes: []u8 = g_empty_u8[0..0];
     defer fcFreeSlice(alloc, body_bytes);
-    const body_prop = unsafe { JS_GetPropertyStr(ctx, req_obj, "_body") };
-    if (!jsIsNull(body_prop) && !jsIsUndefined(body_prop)) {
-        if (extracted := webidlExtractBytes(ctx, body_prop, alloc)) {
-            body_bytes = extracted;
+    if (req_body := rrRequestGetBodyBytes(ctx, req_obj, alloc)) {
+        body_bytes = req_body;
+    } else {
+        const body_prop = unsafe { JS_GetPropertyStr(ctx, req_obj, "_body") };
+        if (!jsIsNull(body_prop) && !jsIsUndefined(body_prop)) {
+            if (body_prop.tag == JS_TAG_STRING) {
+                body_bytes = fcJsStrDup(ctx, body_prop, alloc);
+            } else if (extracted := webidlExtractBytes(ctx, body_prop, alloc)) {
+                body_bytes = extracted;
+            }
         }
+        JS_FreeValue(ctx, body_prop);
     }
-    JS_FreeValue(ctx, body_prop);
 
     const mime_s = fcFindHeader(req_headers.items, "content-type") ?? "";
     const loc_info = fcGetWindowLocation(ctx, this_val, alloc);

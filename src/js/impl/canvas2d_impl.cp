@@ -2647,17 +2647,133 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
 
 // --- Image Drawing ---
 
+fn extractHttpOriginSlice(url: []const u8): []const u8 {
+    const sep = std.mem.indexOf(u8, url, "://") orelse return "";
+    const scheme = url[0..sep];
+    if (!std.ascii.eqlIgnoreCase(scheme, "http") && !std.ascii.eqlIgnoreCase(scheme, "https")) {
+        return "";
+    }
+    let i: usize = sep + 3;
+    while (i < url.len) : (i += 1) {
+        const ch = url[i];
+        if (ch == '/' || ch == '?' || ch == '#') break;
+    }
+    return url[0..i];
+}
+
+fn isSafeDataOrBlobUrl(url: []const u8): bool {
+    if (url.len >= 5 && std.ascii.eqlIgnoreCase(url[0..5], "data:")) return true;
+    if (url.len >= 5 && std.ascii.eqlIgnoreCase(url[0..5], "blob:")) return true;
+    if (url.len >= 6 && std.ascii.eqlIgnoreCase(url[0..6], "about:")) return true;
+    return false;
+}
+
+fn isCrossOriginImageSrc(ctx: *JSContext, image: JSValue): bool {
+    const co_v = unsafe { JS_GetPropertyStr(ctx, image, "crossOrigin") };
+    if (co_v.tag == JS_TAG_STRING) {
+        if (co_s := jsValToOwnedString(ctx, co_v)) {
+            const is_cors = std.ascii.eqlIgnoreCase(co_s, "anonymous") || std.ascii.eqlIgnoreCase(co_s, "use-credentials");
+            freeOwnedSlice(co_s);
+            if (is_cors) {
+                JS_FreeValue(ctx, co_v);
+                return false;
+            }
+        }
+    }
+    JS_FreeValue(ctx, co_v);
+
+    let src_opt: ([]u8)? = null;
+    const csrc_v = unsafe { JS_GetPropertyStr(ctx, image, "currentSrc") };
+    if (csrc_v.tag == JS_TAG_STRING) {
+        if (s := jsValToOwnedString(ctx, csrc_v)) {
+            if (s.len > 0) {
+                src_opt = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    JS_FreeValue(ctx, csrc_v);
+    if (src_opt == null) {
+        const rsrc_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
+        if (rsrc_v.tag == JS_TAG_STRING) {
+            if (s := jsValToOwnedString(ctx, rsrc_v)) {
+                if (s.len > 0) {
+                    src_opt = s;
+                } else {
+                    freeOwnedSlice(s);
+                }
+            }
+        }
+        JS_FreeValue(ctx, rsrc_v);
+    }
+    const src = src_opt orelse return false;
+    defer freeOwnedSlice(src);
+
+    if (isSafeDataOrBlobUrl(src)) return false;
+
+    const src_origin = extractHttpOriginSlice(src);
+    let proto_rel_host: []const u8 = "";
+    if (src_origin.len == 0) {
+        if (src.len >= 2 && src[0] == '/' && src[1] == '/') {
+            let j: usize = 2;
+            while (j < src.len) : (j += 1) {
+                const ch = src[j];
+                if (ch == '/' || ch == '?' || ch == '#') break;
+            }
+            proto_rel_host = src[2..j];
+        } else {
+            return false;
+        }
+    }
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag != JS_TAG_OBJECT) return false;
+
+    if (proto_rel_host.len > 0) {
+        const host_v = unsafe { JS_GetPropertyStr(ctx, loc, "host") };
+        defer JS_FreeValue(ctx, host_v);
+        if (host_v.tag == JS_TAG_STRING) {
+            if (page_host := jsValToOwnedString(ctx, host_v)) {
+                defer freeOwnedSlice(page_host);
+                return !std.ascii.eqlIgnoreCase(proto_rel_host, page_host);
+            }
+        }
+        return false;
+    }
+
+    const orig_v = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+    defer JS_FreeValue(ctx, orig_v);
+    if (orig_v.tag == JS_TAG_STRING) {
+        if (page_orig := jsValToOwnedString(ctx, orig_v)) {
+            defer freeOwnedSlice(page_orig);
+            if (std.mem.eql(u8, page_orig, "null")) return true;
+            if (page_orig.len > 0) {
+                return !std.ascii.eqlIgnoreCase(src_origin, page_orig);
+            }
+        }
+    }
+    return false;
+}
+
+fn isImageTaintingCanvas(ctx: *JSContext, image: JSValue): bool {
+    const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
+    const is_withheld = jsToBool(ctx, withheld);
+    JS_FreeValue(ctx, withheld);
+    if (is_withheld) return true;
+    return isCrossOriginImageSrc(ctx, image);
+}
+
 @c fn qjs_ctx2d_draw_image(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3 arguments required.");
     const image = getArg(argc, argv, 0);
     if (image.tag != JS_TAG_OBJECT) return jsUndefined();
 
-    // Check __capsurf_opaque_withheld
-    const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
-    const is_withheld = jsToBool(ctx, withheld);
-    JS_FreeValue(ctx, withheld);
-    if (is_withheld) {
+    if (isImageTaintingCanvas(ctx, image)) {
         c.origin_clean = false;
         return jsUndefined();
     }
@@ -2846,7 +2962,15 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
 
 @c fn qjs_ctx2d_get_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (!c.origin_clean) {
+    let is_clean = c.origin_clean;
+    if (is_clean) {
+        const oc_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_originClean") };
+        if (!jsIsUndefined(oc_v) && !jsIsNull(oc_v) && !jsToBool(ctx, oc_v)) {
+            is_clean = false;
+        }
+        JS_FreeValue(ctx, oc_v);
+    }
+    if (!is_clean) {
         return webidlThrowDOMException(ctx, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.", "SecurityError");
     }
     if (argc < 4) return webidlThrowTypeError(ctx, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': 4 arguments required.");

@@ -361,7 +361,15 @@ fn fsCreateTextNode(ctx: *JSContext, doc: JSValue, text_val: JSValue): JSValue {
 }
 
 fn fsCreateDocumentFragment(ctx: *JSContext, doc: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
     if (doc.tag == JS_TAG_OBJECT) {
+        const native_cdf = JS_GetPropertyStr(ctx, global, "__capsurf_native_createDocumentFragment");
+        defer JS_FreeValue(ctx, native_cdf);
+        if (JS_IsFunction(ctx, native_cdf)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            return unsafe { JS_Call(ctx, native_cdf, doc, 0, @ptrCast(&dummy[0])) };
+        }
         const create_fn = JS_GetPropertyStr(ctx, doc, "createDocumentFragment");
         defer JS_FreeValue(ctx, create_fn);
         if (JS_IsFunction(ctx, create_fn)) {
@@ -369,8 +377,6 @@ fn fsCreateDocumentFragment(ctx: *JSContext, doc: JSValue): JSValue {
             return unsafe { JS_Call(ctx, create_fn, doc, 0, @ptrCast(&dummy[0])) };
         }
     }
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
     const df_ctor = JS_GetPropertyStr(ctx, global, "DocumentFragment");
     defer JS_FreeValue(ctx, df_ctor);
     if (JS_IsFunction(ctx, df_ctor)) {

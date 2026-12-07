@@ -132,6 +132,19 @@ pub fn makeDocumentElementView(doc: *const Document): stylo.ElementView {
     };
 }
 
+fn isInsideShadowRoot(doc: *const Document, nid: NodeId): bool {
+    let cur = nid;
+    const total = doc.nodes.items.len;
+    while (cur != NULL_NODE && @as(usize, cur) < total) {
+        const cn = &doc.nodes.items[@as(usize, cur)];
+        if (cn.node_type == NodeType.Document && std.mem.eql(u8, cn.tag_name, "#shadow-root")) {
+            return true;
+        }
+        cur = cn.parent;
+    }
+    return false;
+}
+
 const UA_DEFAULT_CSS: []const u8 =
     "html, body, div, p, section, main, article, header, footer, nav, aside, ul, ol, li, h1, h2, h3, h4, h5, h6 { display: block; }\n" ++
     "head, style, script, meta, link, title { display: none; }\n";
@@ -169,6 +182,7 @@ pub fn resolveDocumentStyles(
     while (ni < node_count) : (ni += 1) {
         const node = doc.nodes.items[ni];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+            if (isInsideShadowRoot(doc, @as(NodeId, @intCast(ni)))) continue;
             style_buf.clearRetainingCapacity();
             let child = node.first_child;
             while (child != NULL_NODE && @as(usize, child) < node_count) {
