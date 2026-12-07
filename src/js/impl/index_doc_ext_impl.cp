@@ -4978,7 +4978,7 @@ fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSVal
         JS_FreeValue(ctx, eval_xp);
     }
 
-    const pst = deGetGlobalOrFallback(ctx, global, "processSubtreeTemplates");
+    const pst = deGetGlobalOrFallback(ctx, global, "__capsurf_processSubtreeTemplates");
     if (JS_IsFunction(ctx, pst)) {
         let pargs: [1]JSValue = [gdoc];
         JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, pst, jsUndefined(), 1, &pargs)));

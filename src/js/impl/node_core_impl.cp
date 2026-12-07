@@ -1585,6 +1585,9 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
         callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
     }
     markDocumentIdDirty(ctx, parent);
+    if (was_connected && getNodeType(ctx, child) == ELEMENT_NODE) {
+        callGlobal0(ctx, "__capsurf_syncNamedGlobals");
+    }
     return JS_DupValue(ctx, child);
 }
 

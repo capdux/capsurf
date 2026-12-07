@@ -2582,6 +2582,13 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         }
         JS_FreeValue(ctx, get_def);
         JS_FreeValue(ctx, upgrade_fn);
+        const pst_fn = JS_GetPropertyStr(ctx, g, "__capsurf_processSubtreeTemplates");
+        if (JS_IsFunction(ctx, pst_fn)) {
+            let pargs: [1]JSValue = [this_val];
+            const pr = unsafe { JS_Call(ctx, pst_fn, g, 1, @ptrCast(&pargs[0])) };
+            if (jsIsException(pr)) clearExc(ctx) else JS_FreeValue(ctx, pr);
+        }
+        JS_FreeValue(ctx, pst_fn);
     }
 
     if (std.mem.eql(u8, ctx_tag, "style")) {

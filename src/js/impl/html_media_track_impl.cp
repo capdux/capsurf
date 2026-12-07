@@ -1946,45 +1946,31 @@ fn hmtInitTemplateContent(ctx: *JSContext, template: JSValue): JSValue {
     }
     JS_FreeValue(ctx, js_children);
 
-    // Move native CP children if any
-    const nat_first = unsafe { JS_GetPropertyStr(ctx, g, "nativeElementFirstChild") };
-    const nat_next = unsafe { JS_GetPropertyStr(ctx, g, "nativeElementNextSibling") };
-    const nat_rem = unsafe { JS_GetPropertyStr(ctx, g, "nativeElementRemoveChild") };
-    if (JS_IsFunction(ctx, nat_first)) {
-        const native_kids = JS_NewArray(ctx);
-        let nk_idx: u32 = 0;
-        let c = hmtCall0(ctx, nat_first, template);
-        if (jsIsException(c)) {
-            hmtClearException(ctx);
-            JS_FreeValue(ctx, c);
-            c = jsNull();
-        }
-        while (JS_ToBool(ctx, c) > 0) {
-            * = JS_SetPropertyUint32(ctx, native_kids, nk_idx, JS_DupValue(ctx, c));
-            nk_idx += 1;
-            let next = jsNull();
-            if (JS_IsFunction(ctx, nat_next)) {
-                next = hmtCall0(ctx, nat_next, c);
-                if (jsIsException(next)) {
-                    hmtClearException(ctx);
-                    JS_FreeValue(ctx, next);
-                    next = jsNull();
-                }
+    // Move remaining children (native CP or DOM children) via standard firstChild/removeChild
+    const rem_fn = unsafe { JS_GetPropertyStr(ctx, template, "removeChild") };
+    defer JS_FreeValue(ctx, rem_fn);
+    if (JS_IsFunction(ctx, rem_fn)) {
+        let guard: u32 = 0;
+        while (guard < 100000) : (guard += 1) {
+            const c = unsafe { JS_GetPropertyStr(ctx, template, "firstChild") };
+            if (jsIsException(c)) {
+                hmtClearException(ctx);
+                JS_FreeValue(ctx, c);
+                break;
             }
-            JS_FreeValue(ctx, c);
-            c = next;
-        }
-        JS_FreeValue(ctx, c);
-
-        let i: u32 = 0;
-        while (i < nk_idx) : (i += 1) {
-            const k = JS_GetPropertyUint32(ctx, native_kids, i);
-            if (JS_IsFunction(ctx, nat_rem)) {
-                const rr = hmtCall1(ctx, nat_rem, template, k);
-                if (jsIsException(rr)) hmtClearException(ctx);
+            if (!hmtIsObj(c)) {
+                JS_FreeValue(ctx, c);
+                break;
+            }
+            const rr = hmtCall1(ctx, rem_fn, template, c);
+            if (jsIsException(rr)) {
+                hmtClearException(ctx);
                 JS_FreeValue(ctx, rr);
+                JS_FreeValue(ctx, c);
+                break;
             }
-            const up = hmtUpgradeElementIfAvail(ctx, k);
+            JS_FreeValue(ctx, rr);
+            const up = hmtUpgradeElementIfAvail(ctx, c);
             if (hmtIsObj(up)) {
                 unsafe { * = JS_SetPropertyStr(ctx, up, "_ownerFragment", JS_DupValue(ctx, frag)); }
                 if (JS_IsFunction(ctx, append_fn)) {
@@ -1994,13 +1980,9 @@ fn hmtInitTemplateContent(ctx: *JSContext, template: JSValue): JSValue {
                 }
             }
             JS_FreeValue(ctx, up);
-            JS_FreeValue(ctx, k);
+            JS_FreeValue(ctx, c);
         }
-        JS_FreeValue(ctx, native_kids);
     }
-    JS_FreeValue(ctx, nat_first);
-    JS_FreeValue(ctx, nat_next);
-    JS_FreeValue(ctx, nat_rem);
 
     unsafe { * = JS_SetPropertyStr(ctx, template, "_children", JS_NewArray(ctx)); }
     return frag;

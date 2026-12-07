@@ -6818,3 +6818,12 @@
   - `src/cdp/session_hooks.cp`（`wrappedFetch` 主页面 `Fetch.requestPaused` 拦截 + `absCheck` 传参）
   - `src/js/impl/fetch_core_impl.cp`（`qjs_fetch` 基于 `this_val.location.href` 解析相对 URL）
   - `src/cdp/session.cp`（静态缺失 `<img src>` 派发 `error` 事件）
+
+### Phase 1391 (2026-12-07)
+- **新增**：
+  - `src/js/impl/euckr_table.cp`（WHATWG EUC-KR / CP949 17,048 条目 BMP 查找表 `EUC_KR_LUT`）
+- **修改**：
+  - `src/js/impl/encoding_impl.cp`（新增 `DecoderKind.EucKr` 解码支持）
+  - `src/js/impl/{html_classes_batch2,html_image_iframe}_impl.cp`（SVG data URL 尺寸解析 + `__capsurf_triggerImageLoad` 异步图片加载）
+  - `src/js/impl/{html_classes_batch3,html_media_track,index_doc_ext,node_dom_core}_impl.cp`（`<template>` `.content` 迁移与 `__capsurf_processSubtreeTemplates`）
+  - `src/js/impl/{node_core,window_kbd_focus}_impl.cp`（`detachChildInternal` 触发 `__capsurf_syncNamedGlobals` + 移除静态占坑）

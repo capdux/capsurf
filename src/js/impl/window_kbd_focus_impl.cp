@@ -883,14 +883,11 @@ fn wkfIsJsMime(ct: []const u8): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    wkfStampFragmentChildren(ctx, global, child);
-
     let cargs: [1]JSValue = [child];
     const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, &cargs) };
     if (jsIsException(res)) return res;
 
     if (wkfIsObj(child) && wkfNodeIsConnected(ctx, global, this_val)) {
-        wkfStampNamedGlobals(ctx, global, child);
         const tag = wkfGetTagLower(ctx, alloc, child);
         defer alloc.free(tag);
         if (wkfEql(tag, "iframe") || wkfEql(tag, "frame")) {
@@ -953,15 +950,10 @@ fn wkfIsJsMime(ct: []const u8): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    wkfStampFragmentChildren(ctx, global, new_child);
-
     let cargs: [2]JSValue = [new_child, ref_child];
     const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, &cargs) };
     if (jsIsException(res)) return res;
 
-    if (wkfIsObj(new_child) && wkfNodeIsConnected(ctx, global, this_val)) {
-        wkfStampNamedGlobals(ctx, global, new_child);
-    }
     return res;
 }
 

@@ -3046,64 +3046,46 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
     }
     JS_FreeValue(ctx, js_kids);
 
-    // Move native CP children
-    const n_fc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementFirstChild") };
-    const n_ns = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementNextSibling") };
-    const n_rc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementRemoveChild") };
-    defer {
-        JS_FreeValue(ctx, n_fc);
-        JS_FreeValue(ctx, n_ns);
-        JS_FreeValue(ctx, n_rc);
-    }
-    if (JS_IsFunction(ctx, n_fc)) {
-        const native_kids = JS_NewArray(ctx);
-        defer JS_FreeValue(ctx, native_kids);
-        let nlen: u32 = 0;
-        let c = jsCall0(ctx, n_fc, template);
-        if (jsIsException(c)) {
-            const exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, exc);
-            c = jsNull();
-        }
-        while (isObjectOrFunction(c)) {
-            * = JS_SetPropertyUint32(ctx, native_kids, nlen, JS_DupValue(ctx, c));
-            nlen += 1;
-            let next = jsNull();
-            if (JS_IsFunction(ctx, n_ns)) {
-                next = jsCall0(ctx, n_ns, c);
-                if (jsIsException(next)) {
-                    const exc = JS_GetException(ctx);
-                    JS_FreeValue(ctx, exc);
-                    next = jsNull();
-                }
+    // Move remaining children (native CP or DOM children) via standard firstChild/removeChild
+    const rem_fn = unsafe { JS_GetPropertyStr(ctx, template, "removeChild") };
+    defer JS_FreeValue(ctx, rem_fn);
+    if (JS_IsFunction(ctx, rem_fn)) {
+        let guard: u32 = 0;
+        while (guard < 100000) : (guard += 1) {
+            const c = unsafe { JS_GetPropertyStr(ctx, template, "firstChild") };
+            if (jsIsException(c)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, c);
+                break;
             }
-            JS_FreeValue(ctx, c);
-            c = next;
-        }
-        JS_FreeValue(ctx, c);
-
-        let ni: u32 = 0;
-        while (ni < nlen) : (ni += 1) {
-            const k = JS_GetPropertyUint32(ctx, native_kids, ni);
-            if (JS_IsFunction(ctx, n_rc)) {
-                const rr = jsCall1(ctx, n_rc, template, k);
-                if (jsIsException(rr)) {
-                    const exc = JS_GetException(ctx);
-                    JS_FreeValue(ctx, exc);
-                } else {
-                    JS_FreeValue(ctx, rr);
-                }
+            if (!isObjectOrFunction(c)) {
+                JS_FreeValue(ctx, c);
+                break;
             }
-            const up = upgradeElementIfAvail(ctx, k);
+            const rr = jsCall1(ctx, rem_fn, template, c);
+            if (jsIsException(rr)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, rr);
+                JS_FreeValue(ctx, c);
+                break;
+            }
+            JS_FreeValue(ctx, rr);
+            const up = upgradeElementIfAvail(ctx, c);
             if (isObjectOrFunction(up)) {
                 unsafe { * = JS_SetPropertyStr(ctx, up, "_ownerFragment", JS_DupValue(ctx, frag)); }
                 if (JS_IsFunction(ctx, append_fn)) {
                     const ar = jsCall1(ctx, append_fn, frag, up);
+                    if (jsIsException(ar)) {
+                        const exc = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc);
+                    }
                     JS_FreeValue(ctx, ar);
                 }
             }
             JS_FreeValue(ctx, up);
-            JS_FreeValue(ctx, k);
+            JS_FreeValue(ctx, c);
         }
     }
     return frag;

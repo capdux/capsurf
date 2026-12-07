@@ -1093,6 +1093,157 @@ fn asciiContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     return false;
 }
 
+fn b2AsciiStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.ascii.eqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn b2AsciiEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
+    if (s.len < suffix.len) return false;
+    return std.ascii.eqlIgnoreCase(s[(s.len - suffix.len)..], suffix);
+}
+
+fn b2IsBase64Char(c: u8): bool {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+}
+
+fn b2DecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    let tbl: [256]u8 = undefined;
+    let k: usize = 0;
+    while (k < 256) : (k += 1) tbl[k] = 0;
+    const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let ai: u8 = 0;
+    while (ai < 64) : (ai += 1) tbl[alpha[ai]] = ai;
+
+    let clean_len: usize = 0;
+    for (ch of b64) {
+        if (b2IsBase64Char(ch)) clean_len += 1;
+    }
+    if (clean_len == 0) return null;
+    const max_out = (clean_len * 3) / 4 + 4;
+    let out = alloc.alloc(u8, max_out) catch return null;
+    let p: usize = 0;
+    let buf: u32 = 0;
+    let bits: u5 = 0;
+    for (ch of b64) {
+        if (ch == '=') break;
+        if (!b2IsBase64Char(ch)) continue;
+        buf = (buf << 6) | @as(u32, tbl[ch]);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[p] = @as(u8, @truncate(buf >> bits));
+            p += 1;
+        }
+    }
+    const res = alloc.alloc(u8, p) catch {
+        alloc.free(out);
+        return null;
+    };
+    @memcpy(res, out[0..p]);
+    alloc.free(out);
+    return res;
+}
+
+fn b2HexVal(c: u8): u8? {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return null;
+}
+
+fn b2DecodeUriComponentAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    let out = alloc.alloc(u8, s.len) catch return null;
+    let p: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '%' && i + 2 < s.len) {
+            if (hi := b2HexVal(s[i + 1])) {
+                if (lo := b2HexVal(s[i + 2])) {
+                    out[p] = @as(u8, @intCast((hi << 4) | lo));
+                    p += 1;
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out[p] = s[i];
+        p += 1;
+        i += 1;
+    }
+    const res = alloc.alloc(u8, p) catch {
+        alloc.free(out);
+        return null;
+    };
+    @memcpy(res, out[0..p]);
+    alloc.free(out);
+    return res;
+}
+
+fn b2FindSvgOpenTag(svg: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i + 4 <= svg.len) : (i += 1) {
+        if (svg[i] == '<' && b2AsciiStartsWithIgnoreCase(svg[(i + 1)..], "svg")) {
+            const after = if (i + 4 < svg.len) svg[i + 4] else ' ';
+            if (after <= 32 || after == '>' || after == '/') {
+                let j = i + 4;
+                while (j < svg.len && svg[j] != '>') : (j += 1) {}
+                if (j < svg.len) {
+                    return svg[i..(j + 1)];
+                }
+            }
+        }
+    }
+    return null;
+}
+
+fn b2IsWordChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+fn b2ExtractSvgAttrValue(tag: []const u8, attr_name: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i + attr_name.len <= tag.len) : (i += 1) {
+        if (b2AsciiStartsWithIgnoreCase(tag[i..], attr_name)) {
+            if (i > 0 && b2IsWordChar(tag[i - 1])) continue;
+            let j = i + attr_name.len;
+            while (j < tag.len && tag[j] <= 32) : (j += 1) {}
+            if (j >= tag.len || tag[j] != '=') continue;
+            j += 1;
+            while (j < tag.len && tag[j] <= 32) : (j += 1) {}
+            if (j >= tag.len) return null;
+            const q = tag[j];
+            if (q == '"' || q == '\'') {
+                j += 1;
+                const start = j;
+                while (j < tag.len && tag[j] != q) : (j += 1) {}
+                return std.mem.trim(u8, tag[start..j], " \t\r\n");
+            } else {
+                const start = j;
+                while (j < tag.len && tag[j] > 32 && tag[j] != '>') : (j += 1) {}
+                return std.mem.trim(u8, tag[start..j], " \t\r\n");
+            }
+        }
+    }
+    return null;
+}
+
+fn b2ParsePxFloat(s: []const u8): f64? {
+    let t = std.mem.trim(u8, s, " \t\r\n");
+    if (b2AsciiEndsWithIgnoreCase(t, "px")) {
+        t = std.mem.trim(u8, t[0..(t.len - 2)], " \t\r\n");
+    }
+    if (t.len == 0) return null;
+    const v = std.fmt.parseFloat(f64, t) catch return null;
+    if (std.math.isNan(v) || std.math.isInf(v)) return null;
+    return v;
+}
+
+fn b2RoundPositive(v: f64): u32 {
+    if (v <= 0.0) return 0;
+    return @as(u32, @intFromFloat(@round(v)));
+}
+
 fn sniffDataUrlImageDims(url: []const u8): struct { ok: bool, w: u32, h: u32 } {
     if (!std.mem.startsWith(u8, url, "data:")) return .{ ok: false, w: 0, h: 0 };
     const comma = std.mem.indexOfScalar(u8, url, ',') orelse return .{ ok: false, w: 0, h: 0 };
@@ -1103,6 +1254,100 @@ fn sniffDataUrlImageDims(url: []const u8): struct { ok: bool, w: u32, h: u32 } {
         const n = decodeBase64Prefix(raw[0..@min(raw.len, 64)], decoded[0..]);
         const pd = parsePngDimensions(decoded[0..n]);
         if (pd.ok) return .{ ok: true, w: pd.w, h: pd.h };
+    }
+    if (asciiContainsIgnoreCase(meta, "image/svg+xml")) {
+        const alloc = std.heap.c_allocator;
+        let owned_svg: ([]u8)? = null;
+        defer {
+            if (sv := owned_svg) alloc.free(sv);
+        }
+        let svg_text: []const u8 = raw;
+        if (asciiContainsIgnoreCase(meta, ";base64")) {
+            if (dec_bytes := b2DecodeBase64ToBytes(raw, alloc)) {
+                owned_svg = dec_bytes;
+                svg_text = dec_bytes;
+            } else {
+                return .{ ok: false, w: 0, h: 0 };
+            }
+        } else {
+            if (dec_str := b2DecodeUriComponentAlloc(raw, alloc)) {
+                owned_svg = dec_str;
+                svg_text = dec_str;
+            }
+        }
+
+        const svg_tag = b2FindSvgOpenTag(svg_text) orelse {
+            return .{ ok: false, w: 0, h: 0 };
+        };
+
+        let has_w = false;
+        let w_attr: f64 = 0.0;
+        if (ws := b2ExtractSvgAttrValue(svg_tag, "width")) {
+            if (wv := b2ParsePxFloat(ws)) {
+                if (wv > 0.0) {
+                    has_w = true;
+                    w_attr = wv;
+                }
+            }
+        }
+        let has_h = false;
+        let h_attr: f64 = 0.0;
+        if (hs := b2ExtractSvgAttrValue(svg_tag, "height")) {
+            if (hv := b2ParsePxFloat(hs)) {
+                if (hv > 0.0) {
+                    has_h = true;
+                    h_attr = hv;
+                }
+            }
+        }
+        let has_vb = false;
+        let vb_w: f64 = 0.0;
+        let vb_h: f64 = 0.0;
+        if (vbs := b2ExtractSvgAttrValue(svg_tag, "viewBox")) {
+            let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+            let nc: usize = 0;
+            let vi: usize = 0;
+            while (vi < vbs.len && nc < 4) {
+                while (vi < vbs.len && (vbs[vi] <= 32 || vbs[vi] == ',')) : (vi += 1) {}
+                if (vi >= vbs.len) break;
+                const ns = vi;
+                while (vi < vbs.len && vbs[vi] > 32 && vbs[vi] != ',') : (vi += 1) {}
+                if (nv := std.fmt.parseFloat(f64, vbs[ns..vi]) catch null) {
+                    nums[nc] = nv;
+                    nc += 1;
+                } else {
+                    break;
+                }
+            }
+            if (nc == 4 && nums[2] > 0.0 && nums[3] > 0.0) {
+                has_vb = true;
+                vb_w = nums[2];
+                vb_h = nums[3];
+            }
+        }
+
+        if (has_w && has_h) {
+            return .{ ok: true, w: b2RoundPositive(w_attr), h: b2RoundPositive(h_attr) };
+        }
+        if (has_w && has_vb) {
+            return .{ ok: true, w: b2RoundPositive(w_attr), h: b2RoundPositive((w_attr * vb_h) / vb_w) };
+        }
+        if (has_h && has_vb) {
+            return .{ ok: true, w: b2RoundPositive((h_attr * vb_w) / vb_h), h: b2RoundPositive(h_attr) };
+        }
+        if (has_w) {
+            return .{ ok: true, w: b2RoundPositive(w_attr), h: 150 };
+        }
+        if (has_h) {
+            return .{ ok: true, w: 300, h: b2RoundPositive(h_attr) };
+        }
+        if (has_vb) {
+            if (vb_w * 150.0 >= vb_h * 300.0) {
+                return .{ ok: true, w: 300, h: b2RoundPositive((300.0 * vb_h) / vb_w) };
+            }
+            return .{ ok: true, w: b2RoundPositive((150.0 * vb_w) / vb_h), h: 150 };
+        }
+        return .{ ok: true, w: 300, h: 150 };
     }
     return .{ ok: false, w: 0, h: 0 };
 }

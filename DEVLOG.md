@@ -4471,3 +4471,9 @@
   - **主页面 `Fetch` 拦截断链 & 相对 URL base**：主页面 `wrappedFetch` 此前未调用 `__capsurf_fetch_pause` 且将未解析的相对字符串传给 `OrigFetch`；补全 `__capsurf_fetch_pause` 与 `absCheck` 传参后，`fetch-interception` (8/8) 与 `browser-context-iframe` (1/1) 全部全绿。
   - **静态缺失图片 `onerror` 事件**：`session.cp` 在 `window.load` 前对缺失 fixture `<img src>` 派发 `error` 事件后，`script-gate` 全部 20 项用例 100% 全绿。
 - **验证**：`cpc brief -n 8` 3 文件 PASS，`test_native_webapis.cp` 7/7、`test_dom_events.cp` 9/9；`bin/main` 全量重编通过，`29/29` 目标 E2E 全绿，`--smoke` 3/3 PASS。
+
+## Phase 1391: `named-global-live` (7/7)、`img-dimensions` (1/1) 与 `img-data-url-load` (1/1) 全绿验收
+- **核心排障**：
+  - **异步图片加载与 SVG data URL 嗅探**：实现 `globalThis.__capsurf_triggerImageLoad` 与 `iiSniffRasterImageBytes`（PNG/GIF/WebP/JPEG/SVG），并在 `sniffDataUrlImageDims` 补全 `image/svg+xml`，使 `img-data-url-load` (1/1) 与 `img-dimensions` (1/1) 全绿。
+  - **节点移除同步命名全局**：`node_core_impl.cp` `detachChildInternal` 移除已连接元素后补调 `__capsurf_syncNamedGlobals` 并停用 `wkfStampNamedGlobals` 静态占坑，`named-global-live` 7/7 全绿。
+- **验证**：`cpc brief -n 8` 10 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。
