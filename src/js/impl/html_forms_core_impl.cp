@@ -3033,12 +3033,47 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     return jsUndefined();
 }
 
+fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
+    const ost = getOptionState(ctx, this_val);
+    if (!fcGetPropBool(ctx, ost, "dirty")) {
+        fcSetProp(ctx, ost, "selected", jsBool(is_set));
+        const owner = findOwnerSelect(ctx, this_val);
+        if (fcIsObj(owner) && !fcGetPropBool(ctx, owner, "multiple")) {
+            const sst = getSelectState(ctx, owner);
+            fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
+            JS_FreeValue(ctx, sst);
+            if (is_set) {
+                const opts = unsafe { JS_GetPropertyStr(ctx, owner, "options") };
+                const len = fcGetPropU32(ctx, opts, "length");
+                let i: u32 = 0;
+                while (i < len) : (i += 1) {
+                    const o = JS_GetPropertyUint32(ctx, opts, i);
+                    if (!fcIsSameElement(ctx, o, this_val)) {
+                        const o_st = getOptionState(ctx, o);
+                        fcSetProp(ctx, o_st, "selected", jsBool(false));
+                        JS_FreeValue(ctx, o_st);
+                    }
+                    JS_FreeValue(ctx, o);
+                }
+                JS_FreeValue(ctx, opts);
+            }
+        }
+        JS_FreeValue(ctx, owner);
+    }
+    JS_FreeValue(ctx, ost);
+}
+
 @c fn qjs_option_get_default_selected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     return htmlReflectGetBool(ctx, this_val, "selected");
 }
 @c fn qjs_option_set_default_selected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    return htmlReflectSetBool(ctx, this_val, "selected", fcArgAt(argc, argv, 0));
+    const arg0 = fcArgAt(argc, argv, 0);
+    const res = htmlReflectSetBool(ctx, this_val, "selected", arg0);
+    if (!jsIsException(res)) {
+        fcSyncOptionSelectedAttr(ctx, this_val, JS_ToBool(ctx, arg0) > 0);
+    }
+    return res;
 }
 
 @c fn qjs_option_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3105,31 +3140,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     if (ns := fcJsValToAlloc(ctx, name_v)) {
         defer std.heap.c_allocator.free(ns);
         if (fcAsciiEqIgnoreCase(ns, "selected")) {
-            const ost = getOptionState(ctx, this_val);
-            if (!fcGetPropBool(ctx, ost, "dirty")) {
-                fcSetProp(ctx, ost, "selected", jsBool(true));
-                const owner = findOwnerSelect(ctx, this_val);
-                if (fcIsObj(owner) && !fcGetPropBool(ctx, owner, "multiple")) {
-                    const sst = getSelectState(ctx, owner);
-                    fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
-                    JS_FreeValue(ctx, sst);
-                    const opts = unsafe { JS_GetPropertyStr(ctx, owner, "options") };
-                    const len = fcGetPropU32(ctx, opts, "length");
-                    let i: u32 = 0;
-                    while (i < len) : (i += 1) {
-                        const o = JS_GetPropertyUint32(ctx, opts, i);
-                        if (!fcIsSameElement(ctx, o, this_val)) {
-                            const o_st = getOptionState(ctx, o);
-                            fcSetProp(ctx, o_st, "selected", jsBool(false));
-                            JS_FreeValue(ctx, o_st);
-                        }
-                        JS_FreeValue(ctx, o);
-                    }
-                    JS_FreeValue(ctx, opts);
-                }
-                JS_FreeValue(ctx, owner);
-            }
-            JS_FreeValue(ctx, ost);
+            fcSyncOptionSelectedAttr(ctx, this_val, true);
         }
     }
     return jsUndefined();
@@ -3146,18 +3157,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     if (ns := fcJsValToAlloc(ctx, name_v)) {
         defer std.heap.c_allocator.free(ns);
         if (fcAsciiEqIgnoreCase(ns, "selected")) {
-            const ost = getOptionState(ctx, this_val);
-            if (!fcGetPropBool(ctx, ost, "dirty")) {
-                fcSetProp(ctx, ost, "selected", jsBool(false));
-                const owner = findOwnerSelect(ctx, this_val);
-                if (fcIsObj(owner) && !fcGetPropBool(ctx, owner, "multiple")) {
-                    const sst = getSelectState(ctx, owner);
-                    fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
-                    JS_FreeValue(ctx, sst);
-                }
-                JS_FreeValue(ctx, owner);
-            }
-            JS_FreeValue(ctx, ost);
+            fcSyncOptionSelectedAttr(ctx, this_val, false);
         }
     }
     return jsUndefined();

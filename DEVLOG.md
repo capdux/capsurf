@@ -4528,3 +4528,9 @@
   - 同源 iframe 响应字符集解码与上报打通，`legacy-charset-url-encoding` 升至 4/8 PASS。
   - `text-content-memory` 中 `freed` 对照（`dirtySelectorIgnoresAttribute`、`radioASelectorAfterAttributes`）及 `cssomTextMutations === 0` / `heldCssomTextValue` 全部通过。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1400: `select-default-submit` (3/3) 全绿与异步 Fetch/Shadow/SceneStream 推进
+- **核心排障**：
+  - `html_forms_core_impl.cp` 抽出 `fcSyncOptionSelectedAttr` 统一处理 `defaultSelected`、`setAttribute("selected")` 与 `removeAttribute("selected")`，`select-default-submit` 3/3 全部通过。
+  - `fetch_core_impl.cp` 建立 `FetchAsyncState` 与 `abort` 监听骨架；`scene_stream.cp` 新增 `resetOnNavigation` 重置帧流信用计数。
+- **验证**：`cpc brief -n 8` 6 文件 PASS，3 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。

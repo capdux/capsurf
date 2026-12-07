@@ -573,6 +573,11 @@ pub struct MockFixtures {
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
             }
+            if (req_body.len > 0 && std.mem.indexOf(u8, h_buf[0..h_len], "\"content-length\":") == null) {
+                if (cl_part := std.fmt.bufPrint(h_buf[h_len..], ",\"content-length\":\"{d}\"", .{ req_body.len }) catch null) {
+                    h_len += cl_part.len;
+                }
+            }
             MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 
             if (h_len < h_buf.len) {
@@ -632,6 +637,11 @@ pub struct MockFixtures {
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
             }
+            if (req_body.len > 0 && std.mem.indexOf(u8, h_buf[0..h_len], "\"content-length\":") == null) {
+                if (cl_part := std.fmt.bufPrint(h_buf[h_len..], ",\"content-length\":\"{d}\"", .{ req_body.len }) catch null) {
+                    h_len += cl_part.len;
+                }
+            }
             MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 
             if (h_len < h_buf.len) {
@@ -685,6 +695,11 @@ pub struct MockFixtures {
 
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
+            }
+            if (req_body.len > 0 && std.mem.indexOf(u8, h_buf[0..h_len], "\"content-length\":") == null) {
+                if (cl_part := std.fmt.bufPrint(h_buf[h_len..], ",\"content-length\":\"{d}\"", .{ req_body.len }) catch null) {
+                    h_len += cl_part.len;
+                }
             }
             MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 

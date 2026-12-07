@@ -3508,7 +3508,7 @@ pub struct CdpPageSession {
         _.dedicated_workers.terminateAllWorkers(w_reg);
         _.renderer_active = false;
         _.frames_rendered = 0;
-        _.facade.stream_mgr.markNeedFullFrame();
+        _.facade.stream_mgr.resetOnNavigation();
         if (_.has_document) {
             _.saveCurrentOriginStorage();
         }
@@ -7572,7 +7572,7 @@ pub struct CdpPageSession {
             _.markSubtreeLive(_.doc.root_element, keep, &stack);
         }
 
-        const js_sweep = "(function(){var sc=globalThis.__capsurf_wrappers||{};var wc=globalThis.__capsurf_weak_wrappers||{};var rv=0,rc=0,wk=Object.keys(wc);for(var i=0;i<wk.length;i++){var k=wk[i],wr=wc[k],t=(wr&&typeof wr.deref==='function')?wr.deref():undefined;if(t===undefined){delete wc[k];rc++;}else if(t.isConnected){if(t._detachedParent)delete t._detachedParent;sc[k]=t;delete wc[k];rv++;}}var live=[],sk=Object.keys(sc);for(var i=0;i<sk.length;i++){var w=sc[sk[i]];if(w&&typeof w._nid==='number'&&w._nid>0)live.push(w._nid);}wk=Object.keys(wc);for(var i=0;i<wk.length;i++){var wr=wc[wk[i]],t=(wr&&typeof wr.deref==='function')?wr.deref():undefined;if(t&&typeof t._nid==='number'&&t._nid>0)live.push(t._nid);}return rv+','+rc+'|'+live.join(',');})()";
+        const js_sweep = "(function(){var sc=globalThis.__capsurf_wrappers||{};var wc=globalThis.__capsurf_weak_wrappers||{};var rv=globalThis.__capsurf_wrappers_revived_pending|0,rc=0;globalThis.__capsurf_wrappers_revived_pending=0;var wk=Object.keys(wc);for(var i=0;i<wk.length;i++){var k=wk[i],wr=wc[k],t=(wr&&typeof wr.deref==='function')?wr.deref():undefined;if(t===undefined){delete wc[k];rc++;}else if(t.isConnected){if(t._detachedParent)delete t._detachedParent;sc[k]=t;delete wc[k];rv++;}}var live=[],sk=Object.keys(sc);for(var i=0;i<sk.length;i++){var w=sc[sk[i]];if(w&&typeof w._nid==='number'&&w._nid>0)live.push(w._nid);}wk=Object.keys(wc);for(var i=0;i<wk.length;i++){var wr=wc[wk[i]],t=(wr&&typeof wr.deref==='function')?wr.deref():undefined;if(t&&typeof t._nid==='number'&&t._nid>0)live.push(t._nid);}return rv+','+rc+'|'+live.join(',');})()";
         const sv = _.ctx.eval(js_sweep);
         if (!jsIsException(sv)) {
             const s_str = _.ctx.toCString(sv);

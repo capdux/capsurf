@@ -345,6 +345,22 @@ pub struct SceneStreamManager {
         }
     }
 
+    fn resetOnNavigation(*_) {
+        let i: usize = 0;
+        while (i < MAX_STREAMS) : (i += 1) {
+            if (_.streams[i].active) {
+                _.streams[i].in_flight = 0;
+                _.streams[i].in_flight_resources = 0;
+                _.streams[i].need_full_frame = true;
+                _.streams[i].has_last_frame = false;
+                _.streams[i].last_frame_hash = 0;
+                _.streams[i].last_frame_sent_ms = 0;
+                _.streams[i].last_rects_hash = 0;
+                _.streams[i].freeLastRgba();
+            }
+        }
+    }
+
     static fn buildPartialEnvelope(
         seq: u32,
         base_seq: u32,

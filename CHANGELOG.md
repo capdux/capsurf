@@ -6884,3 +6884,9 @@
 - **修改**：
   - `src/js/impl/html_image_iframe_impl.cp`（同源 iframe 响应字符集解码与上报）
   - `src/js/impl/{cssom_rules,dom_binding_tail,element_ext}_impl.cp`、`src/js/dom_binding.cp`、`src/css/stylo_adapter.cp`（CSSOM 文本镜像与释放节点属性/表单状态清理）
+
+### Phase 1400 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_forms_core_impl.cp`（`fcSyncOptionSelectedAttr` 统一同步 `option.defaultSelected` 与单选 `select` 选中状态）
+  - `src/js/impl/fetch_core_impl.cp` & `src/net/mock_fixtures.cp`（异步 fetch 中止回调骨架与 `content-length` 补全）
+  - `src/js/impl/element_core_impl.cp` & `src/cdp/{scene_stream,session}.cp`（ShadowRoot 原生挂载与 `SceneStreamManager.resetOnNavigation`）

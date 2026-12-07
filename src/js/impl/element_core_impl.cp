@@ -258,6 +258,27 @@ fn callGlobal2(ctx: *JSContext, name: [*:0]const u8, a0: JSValue, a1: JSValue) {
     JS_FreeValue(ctx, res);
 }
 
+fn attachShadowNative(ctx: *JSContext, host: JSValue, shadow: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = JS_GetPropertyStr(ctx, global, "__capsurf_attach_shadow_native");
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return;
+    let args: [2]JSValue = [host, shadow];
+    const shadow_nid_val = unsafe { JS_Call(ctx, fn_val, global, 2, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, shadow_nid_val);
+    if (jsIsException(shadow_nid_val)) {
+        clearPendingException(ctx);
+        return;
+    }
+    if (shadow_nid_val.tag == JS_TAG_INT || shadow_nid_val.tag == JS_TAG_FLOAT64) {
+        let nid_i: i32 = 0;
+        if (JS_ToInt32(ctx, unsafe { &nid_i }, shadow_nid_val) == 0 && nid_i > 0) {
+            * = JS_SetPropertyStr(ctx, shadow, "_nid", JS_DupValue(ctx, shadow_nid_val));
+        }
+    }
+}
+
 fn callGlobal3(ctx: *JSContext, name: [*:0]const u8, a0: JSValue, a1: JSValue, a2: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -2448,6 +2469,18 @@ fn isValidShadowHostName(local_name: []const u8): bool {
                 fc = JS_GetPropertyStr(ctx, existing_sr, "firstChild");
             }
             JS_FreeValue(ctx, fc);
+            const cur_nid_v = JS_GetPropertyStr(ctx, existing_sr, "_nid");
+            let has_nid = false;
+            if (cur_nid_v.tag == JS_TAG_INT || cur_nid_v.tag == JS_TAG_FLOAT64) {
+                let cur_nid_i: i32 = 0;
+                if (JS_ToInt32(ctx, unsafe { &cur_nid_i }, cur_nid_v) == 0 && cur_nid_i > 0) {
+                    has_nid = true;
+                }
+            }
+            JS_FreeValue(ctx, cur_nid_v);
+            if (!has_nid) {
+                attachShadowNative(ctx, this_val, existing_sr);
+            }
             return existing_sr;
         }
         JS_FreeValue(ctx, existing_sr);
@@ -2488,6 +2521,7 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     const s_res = unsafe { JS_Call(ctx, core.wm_set, core.shadow_root_wm, 2, @ptrCast(&wm_set_args[0])) };
     JS_FreeValue(ctx, s_res);
     * = JS_DefinePropertyValueStr(ctx, this_val, "_shadowRoot", JS_DupValue(ctx, shadow), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    attachShadowNative(ctx, this_val, shadow);
     return shadow;
 }
 
