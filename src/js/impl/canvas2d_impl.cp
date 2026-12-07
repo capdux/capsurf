@@ -2454,29 +2454,61 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
     if (grad_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_gradient_class_id)) {
         const grad = unsafe { @as(*CanvasGradientNative, @ptrCast(grad_ptr)) };
         const x0_g = grad.coords[0];
+        const y0_g = grad.coords[1];
         const x1_g = grad.coords[3];
+        const y1_g = grad.coords[4];
         const dx_g = x1_g - x0_g;
+        const dy_g = y1_g - y0_g;
+        const len_sq = dx_g * dx_g + dy_g * dy_g;
         let py = y0;
         while (py < y1) : (py += 1) {
             let px = x0;
             while (px < x1) : (px += 1) {
-                let t = if (dx_g != 0.0) (@as(f64, @floatFromInt(px)) - x0_g) / dx_g else 0.0;
+                const px_f = @as(f64, @floatFromInt(px));
+                const py_f = @as(f64, @floatFromInt(py));
+                let t = if (len_sq > 0.0) ((px_f - x0_g) * dx_g + (py_f - y0_g) * dy_g) / len_sq else 0.0;
                 t = @max(0.0, @min(1.0, t));
                 let r: u8 = 0; let g: u8 = 0; let b: u8 = 0; let a: f64 = 1.0;
                 if (grad.stops.items.len > 0) {
-                    const s0 = grad.stops.items[0];
-                    r = s0.r; g = s0.g; b = s0.b; a = s0.a;
+                    let lo = grad.stops.items[0];
+                    let hi = grad.stops.items[0];
+                    let has_lo = false;
+                    let has_hi = false;
+                    let min_s = grad.stops.items[0];
+                    let max_s = grad.stops.items[0];
                     for (st of grad.stops.items) {
-                        if (t >= st.offset) {
-                            r = st.r; g = st.g; b = st.b; a = st.a;
+                        if (st.offset < min_s.offset) min_s = st;
+                        if (st.offset > max_s.offset) max_s = st;
+                        if (st.offset <= t) {
+                            if (!has_lo || st.offset >= lo.offset) {
+                                lo = st;
+                                has_lo = true;
+                            }
                         }
+                        if (st.offset >= t) {
+                            if (!has_hi || st.offset <= hi.offset) {
+                                hi = st;
+                                has_hi = true;
+                            }
+                        }
+                    }
+                    if (!has_lo) lo = min_s;
+                    if (!has_hi) hi = max_s;
+                    if (hi.offset <= lo.offset) {
+                        r = lo.r; g = lo.g; b = lo.b; a = lo.a;
+                    } else {
+                        const frac = (t - lo.offset) / (hi.offset - lo.offset);
+                        r = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.r)) + frac * (@as(f64, @floatFromInt(hi.r)) - @as(f64, @floatFromInt(lo.r))))));
+                        g = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.g)) + frac * (@as(f64, @floatFromInt(hi.g)) - @as(f64, @floatFromInt(lo.g))))));
+                        b = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.b)) + frac * (@as(f64, @floatFromInt(hi.b)) - @as(f64, @floatFromInt(lo.b))))));
+                        a = lo.a + frac * (hi.a - lo.a);
                     }
                 }
                 const idx = (py * bw + px) * 4;
                 pix[idx] = r;
                 pix[idx + 1] = g;
                 pix[idx + 2] = b;
-                pix[idx + 3] = @intFromFloat(@max(0.0, @min(255.0, @round(a * c.state.global_alpha * 255.0))));
+                pix[idx + 3] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(a * c.state.global_alpha * 255.0)))));
             }
         }
         const grad_args: [4]f64 = [x, y, w, h];
@@ -3750,6 +3782,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     registerOffscreenCanvasClasses(ctx, rt, global_obj, ctx_ctor);
     webidlDefineMethod(ctx, global_obj, "__capsurf_encode_png_base64", qjs_canvas2d_encode_png_data_url, 3);
     webidlDefineMethod(ctx, global_obj, "__capsurf_get_canvas_bitmaps", qjs_get_canvas_bitmaps, 0);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_canvas2d_get_bitmap", qjs_canvas2d_get_bitmap, 1);
 }
 
 @c fn qjs_offscreen_ctx2d_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4009,6 +4042,18 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = argc;
     * = argv;
     return JS_NewObject(ctx);
+}
+
+@c fn qjs_canvas2d_get_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    const c2d = unsafe { argv[0] };
+    if (ptr := JS_GetOpaque(c2d, g_ctx2d_class_id)) {
+        let native = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(ptr)) };
+        * = ensureCtxBitmap(ctx, native) orelse return jsNull();
+        return JS_DupValue(ctx, native.bitmap_val);
+    }
+    return jsNull();
 }
 
 @c fn qjs_get_canvas_bitmaps(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

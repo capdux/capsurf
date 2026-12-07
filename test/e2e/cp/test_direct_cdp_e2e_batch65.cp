@@ -48,7 +48,7 @@ fn recordCase(res: *SuiteResult, name: []const u8, ok: bool) {
 
 fn pumpTimersAndNav(client: *DirectCdpClient, sleep_us: u32) {
     * = usleep(sleep_us);
-    client.session.ctx.drainJobs();
+    client.session.pumpTimers();
     let nav_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
     let nav_evt_cnt: usize = 0;
     * = performPendingNavigation(client.session, &nav_evts, &nav_evt_cnt);

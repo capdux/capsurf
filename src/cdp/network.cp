@@ -4,7 +4,7 @@
 
 import { CdpRequest, CdpResponse, extractJsonString, extractJsonInt, extractJsonBool } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
-import { CookieEntry, entryToCdp, parseUrlParts } from "../net/cookies.cp";
+import { CookieEntry, entryToCdp, parseUrlParts, domainMatches, pathMatches } from "../net/cookies.cp";
 import { markFreshExtraHeaders, RedirectHop } from "../net/http_loader.cp";
 
 pub struct StoredResponseBody {
@@ -810,7 +810,45 @@ pub struct NetworkHandler {
             return CdpResponse.ok(req.id, "{}");
         }
 
-        // 4. Cookie retrieval: real integration with session.cookie_jar
+fn extractUrlsParam(params_raw: []const u8, out_urls: *[16][]const u8): usize {
+    const key_pos = std.mem.indexOf(u8, params_raw, "\"urls\"") orelse return 0;
+    let p = key_pos + 6;
+    while (p < params_raw.len && (params_raw[p] == ' ' || params_raw[p] == ':' || params_raw[p] == '\t' || params_raw[p] == '\r' || params_raw[p] == '\n')) : (p += 1) {}
+    if (p >= params_raw.len || params_raw[p] != '[') return 0;
+    p += 1;
+    let count: usize = 0;
+    while (p < params_raw.len && count < out_urls.len) {
+        while (p < params_raw.len && (params_raw[p] == ' ' || params_raw[p] == ',' || params_raw[p] == '\t' || params_raw[p] == '\r' || params_raw[p] == '\n')) : (p += 1) {}
+        if (p >= params_raw.len || params_raw[p] == ']') break;
+        if (params_raw[p] != '"') break;
+        p += 1;
+        const start = p;
+        while (p < params_raw.len && params_raw[p] != '"') : (p += 1) {
+            if (params_raw[p] == '\\' && p + 1 < params_raw.len) p += 1;
+        }
+        if (p >= params_raw.len) break;
+        out_urls[count] = params_raw[start..p];
+        count += 1;
+        p += 1;
+    }
+    return count;
+}
+
+fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
+    if (urls.len == 0) return true;
+    for (u of urls) {
+        if (parts := parseUrlParts(u)) {
+            const host_ok = if (ck.host_only) std.ascii.eqlIgnoreCase(ck.host, parts.host) else domainMatches(ck.host, parts.host);
+            if (!host_ok) continue;
+            if (ck.secure && !parts.trustworthy) continue;
+            if (!pathMatches(ck.path, parts.path)) continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+// 4. Cookie retrieval: real integration with session.cookie_jar
         if (std.mem.eql(u8, req.method, "Network.getCookies") ||
             std.mem.eql(u8, req.method, "Network.getAllCookies") ||
             std.mem.eql(u8, req.method, "Storage.getCookies")) {
@@ -824,6 +862,13 @@ pub struct NetworkHandler {
                 return CdpResponse.ok(req.id, "{\"cookies\":[]}");
             }
 
+            let url_slices: [16][]const u8 = ["" ; 16];
+            let url_count: usize = 0;
+            if (std.mem.eql(u8, req.method, "Network.getCookies")) {
+                url_count = extractUrlsParam(req.params_raw, &url_slices);
+            }
+            const filter_urls = url_slices[0..url_count];
+
             let cursor: usize = 0;
             const prefix = "{\"cookies\":[";
             @memcpy(out_buf[cursor .. cursor + prefix.len], prefix);
@@ -832,6 +877,7 @@ pub struct NetworkHandler {
             let first: bool = true;
             let i: usize = 0;
             while (i < cookies.len) : (i += 1) {
+                if (!cookieMatchesAnyUrl(&cookies[i], filter_urls)) continue;
                 const cdp_ck = entryToCdp(&cookies[i]);
                 if (!first) {
                     if (cursor < out_buf.len) {

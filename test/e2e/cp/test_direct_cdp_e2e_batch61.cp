@@ -148,15 +148,21 @@ fn runCookieRedirectDomain(alloc: std.mem.Allocator, res: *SuiteResult) {
             );
         }
         if (sub_ok) {
-            const cookies_res = send_fn(&client, "Network.getAllCookies", "{}") catch "";
-            if (cookies_res.len == 0) {
+            const evil_res = send_fn(&client, "Network.getCookies", "{\"urls\":[\"https://evil.invalid/\"]}") catch "";
+            if (evil_res.len == 0) {
                 sub_ok = false;
             } else {
-                defer client.alloc.free(cookies_res);
-                const has_own = std.mem.indexOf(u8, cookies_res, "\"name\":\"own\"") != null;
-                const has_evil = std.mem.indexOf(u8, cookies_res, "\"domain\":\"evil.invalid\"") != null;
-                const has_ks = std.mem.indexOf(u8, cookies_res, "\"domain\":\"ks.invalid\"") != null;
-                if (!has_own || !has_evil || has_ks) sub_ok = false;
+                defer client.alloc.free(evil_res);
+                if (std.mem.indexOf(u8, evil_res, "\"name\":\"own\"") == null) sub_ok = false;
+            }
+        }
+        if (sub_ok) {
+            const ks_res = send_fn(&client, "Network.getCookies", "{\"urls\":[\"https://ks.invalid/\"]}") catch "";
+            if (ks_res.len == 0) {
+                sub_ok = false;
+            } else {
+                defer client.alloc.free(ks_res);
+                if (std.mem.indexOf(u8, ks_res, "\"name\":\"own\"") != null) sub_ok = false;
             }
         }
         if (!sub_ok) ok = false;

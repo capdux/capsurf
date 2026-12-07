@@ -1842,7 +1842,17 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
         defer JS_FreeValue(ctx, g);
         const enc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encode_png_base64") };
         defer JS_FreeValue(ctx, enc);
-        const bm = unsafe { JS_GetPropertyStr(ctx, ctx2d, "_bitmap") };
+        let bm = unsafe { JS_GetPropertyStr(ctx, ctx2d, "_bitmap") };
+        if (jsIsNull(bm) || jsIsUndefined(bm)) {
+            JS_FreeValue(ctx, bm);
+            const get_bm = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_canvas2d_get_bitmap") };
+            defer JS_FreeValue(ctx, get_bm);
+            if (JS_IsFunction(ctx, get_bm)) {
+                bm = jsCall1(ctx, get_bm, jsUndefined(), ctx2d);
+            } else {
+                bm = jsNull();
+            }
+        }
         defer JS_FreeValue(ctx, bm);
         if (JS_IsFunction(ctx, enc) && !jsIsNull(bm) && !jsIsUndefined(bm)) {
             return jsCall3(ctx, enc, jsUndefined(), jsInt(w), jsInt(h), bm);

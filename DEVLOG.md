@@ -4588,3 +4588,12 @@
   - `html_forms_extra_impl.cp`：注册全局 `__capsurf_scheduleInputSelectEvents`，`batch55` 晋级 **8/8 (100%)**。
   - `session.cp`：`isExecutableScriptType` 过滤 `application/json` 等非可执行脚本类型。
 - **验证**：累计 **48 批 8/8 全绿**，总实测 **526 / 576 PASS（91.3%）**。
+
+## Phase 1410: 6 批次晋级 8/8 全绿（`batch2`/`48`/`51`/`61`/`65`/`71`），累计 54 批 8/8 全绿（92.4%）
+- **核心修复**：
+  - `css_style_decl_impl.cp`：`border` 17 个长属性折叠回简写，`batch48` 晋级 **8/8**。
+  - `canvas2d_impl.cp` + `html_classes_batch2_impl.cp`：渐变二维线性插值与 `toDataURL` 原生位图回退，`batch51` 晋级 **8/8**。
+  - `dom_binding_tail_impl.cp` + `html_image_iframe_impl.cp`：`_imgError` 与可拉取 scheme 校验，`batch71` 晋级 **8/8**。
+  - `network.cp` + `http_loader.cp`：`Network.getCookies` `urls` 过滤与 `/set-cookie` `setFromHeader`，`batch61` 晋级 **8/8**。
+  - `css_typed_om_impl.cp` & `session_hooks.cp`：`CSSTransformValue` 解析（`css-typed-om` 转绿）与 `document._currentScript` 同步（`inserted-script-bake` 转绿）；`batch2` 与 `batch65` 亦晋级 **8/8**。
+- **验证**：累计 **54 批 8/8 全绿**，总实测 **532 / 576 PASS（92.4%）**。

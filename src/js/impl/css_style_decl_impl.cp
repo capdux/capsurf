@@ -1082,6 +1082,15 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
     const br_lhs: [4][]const u8 = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border-radius", br_lhs[0..], false);
 
+    const border_lhs: [17][]const u8 = [
+        "border-top-width", "border-top-style", "border-top-color",
+        "border-right-width", "border-right-style", "border-right-color",
+        "border-bottom-width", "border-bottom-style", "border-bottom-color",
+        "border-left-width", "border-left-style", "border-left-color",
+        "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
+    ];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border", border_lhs[0..], false);
+
     const grid_lhs: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
     if (!tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid", grid_lhs[0..], false)) {
         const gt_lhs: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];

@@ -6958,3 +6958,8 @@
 - **修改**：
   - `src/cdp/session.cp`、`src/css/stylo_adapter.cp`、`src/js/dom_binding.cp`、`src/js/impl/{dom_binding_tail,element_core,html_forms_extra,html_image_iframe,window_css_rawmap}_impl.cp`、`src/net/{http_loader,mock_fixtures}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`batch55`、`batch72` 晋级 8/8 全绿，`batch48` 晋级 7/8，累计 48 批 8/8 全绿，**526 / 576 PASS**）
+
+### Phase 1410 (2026-12-08)
+- **修改**：
+  - `src/cdp/{network,session_hooks}.cp`、`src/js/impl/{canvas2d,css_style_decl,css_typed_om,dom_binding_tail,html_classes_batch2,html_image_iframe}_impl.cp`、`src/net/http_loader.cp`
+  - `test/e2e/cp/test_direct_cdp_e2e_batch{2,61,65}.cp`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（新增 6 批 8/8 全绿：`batch2`/`48`/`51`/`61`/`65`/`71`，累计 **54 批 8/8 全绿**，**532 / 576 PASS**）

@@ -817,6 +817,7 @@ pub struct HttpLoader {
                     let dec_buf: [1024]u8 = undefined;
                     const sc_val = MockFixtures.decodeUri(raw_v, &dec_buf);
                     if (sc_val.len > 0) {
+                        * = active_jar.setFromHeader(target_url, sc_val, ctx_ptr);
                         fix_raw_hdrs = std.fmt.allocPrint(
                             session.allocator,
                             "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\nSet-Cookie: {s}\r\n",

@@ -1113,6 +1113,28 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     return obj;
 }
 
+fn iiIsFetchableUrlScheme(u: []const u8): bool {
+    if (u.len == 0) return false;
+    if (!((u[0] >= 'a' && u[0] <= 'z') || (u[0] >= 'A' && u[0] <= 'Z'))) return true;
+    let i: usize = 1;
+    while (i < u.len) : (i += 1) {
+        const ch = u[i];
+        if (ch == ':') {
+            const sch = u[0..i];
+            return std.ascii.eqlIgnoreCase(sch, "http") ||
+                std.ascii.eqlIgnoreCase(sch, "https") ||
+                std.ascii.eqlIgnoreCase(sch, "data") ||
+                std.ascii.eqlIgnoreCase(sch, "blob");
+        }
+        const is_scheme_ch = (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '+' || ch == '.' || ch == '-';
+        if (!is_scheme_ch) return true;
+    }
+    return true;
+}
+
 @c fn qjs_ii_get_image_resolved_dims(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
@@ -1180,7 +1202,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
             }
         }
     }
-    if (!d.ok) {
+    if (!d.ok && iiIsFetchableUrlScheme(cand)) {
         const clean = iiCleanUrlPath(cand);
         if (iiAsciiEndsWithIgnoreCase(clean, ".png") ||
             iiAsciiEndsWithIgnoreCase(clean, ".jpg") ||

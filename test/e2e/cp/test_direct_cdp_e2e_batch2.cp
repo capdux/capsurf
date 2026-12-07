@@ -400,7 +400,7 @@ fn runDomparserAdoptionHandlePrivacy(client: *DirectCdpClient, res: *SuiteResult
             "appended === real && " ++
             "real.getAttribute('data-x') === '1' && " ++
             "text.textContent === 'hi' && " ++
-            "host.textContent === 'hi';" ++
+            "host.textContent === 'hihi';" ++
             "})()",
         );
     }

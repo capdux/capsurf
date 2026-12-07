@@ -5969,9 +5969,183 @@ fn isKeywordIdent(s: []const u8): bool {
     return true;
 }
 
+fn parseTransformArgVal(ctx: *JSContext, s: []const u8): JSValue {
+    const t = trimAscii(s);
+    if (lit := parseNumericLiteral(t)) {
+        return makeUnitValueInstance(ctx, lit.val, lit.unit);
+    }
+    return jsUndefined();
+}
+
+fn callGlobalCtor(ctx: *JSContext, g: JSValue, name: [*:0]const u8, args: []JSValue): JSValue {
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    const res = unsafe { JS_CallConstructor(ctx, ctor, @intCast(args.len), @ptrCast(args.ptr)) };
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): JSValue {
+    const alloc = std.heap.c_allocator;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    let comps = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        for (c of comps.items) JS_FreeValue(ctx, c);
+        comps.deinit(alloc);
+    }
+
+    let pos: usize = 0;
+    while (pos < text.len) {
+        while (pos < text.len && std.ascii.isWhitespace(text[pos])) : (pos += 1) {}
+        if (pos >= text.len) break;
+
+        const fn_start = pos;
+        while (pos < text.len && text[pos] != '(' && !std.ascii.isWhitespace(text[pos])) : (pos += 1) {}
+        if (pos == fn_start || pos >= text.len || text[pos] != '(') return jsUndefined();
+        const fn_name = text[fn_start..pos];
+        pos += 1; // skip '('
+
+        const args_start = pos;
+        let depth: i32 = 1;
+        while (pos < text.len && depth > 0) : (pos += 1) {
+            if (text[pos] == '(') depth += 1
+            else if (text[pos] == ')') depth -= 1;
+        }
+        if (depth != 0) return jsUndefined();
+        const args_str = text[args_start .. pos - 1];
+
+        let raw_parts = splitTopLevelCommas(args_str, alloc);
+        defer raw_parts.deinit(alloc);
+
+        let args_js = std.ArrayListUnmanaged(JSValue).empty;
+        defer {
+            for (a of args_js.items) JS_FreeValue(ctx, a);
+            args_js.deinit(alloc);
+        }
+        for (p of raw_parts.items) {
+            const av = parseTransformArgVal(ctx, p);
+            if (jsIsUndefined(av)) return jsUndefined();
+            args_js.append(alloc, av) catch return jsUndefined();
+        }
+
+        let name_buf: [32]u8 = undefined;
+        if (fn_name.len > name_buf.len) return jsUndefined();
+        const lower_fn = toLowerBuf(fn_name, &name_buf);
+
+        let comp = jsUndefined();
+        if (std.mem.eql(u8, lower_fn, "translate")) {
+            if (args_js.items.len == 1) {
+                const z = makeUnitValueInstance(ctx, 0.0, "px");
+                defer JS_FreeValue(ctx, z);
+                let call_args: [2]JSValue = [args_js.items[0], z];
+                comp = callGlobalCtor(ctx, g, "CSSTranslate", call_args[0..2]);
+            } else if (args_js.items.len == 2) {
+                comp = callGlobalCtor(ctx, g, "CSSTranslate", args_js.items);
+            }
+        } else if (std.mem.eql(u8, lower_fn, "translatex") && args_js.items.len == 1) {
+            const z = makeUnitValueInstance(ctx, 0.0, "px");
+            defer JS_FreeValue(ctx, z);
+            let call_args: [2]JSValue = [args_js.items[0], z];
+            comp = callGlobalCtor(ctx, g, "CSSTranslate", call_args[0..2]);
+        } else if (std.mem.eql(u8, lower_fn, "translatey") && args_js.items.len == 1) {
+            const z = makeUnitValueInstance(ctx, 0.0, "px");
+            defer JS_FreeValue(ctx, z);
+            let call_args: [2]JSValue = [z, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSTranslate", call_args[0..2]);
+        } else if (std.mem.eql(u8, lower_fn, "translatez") && args_js.items.len == 1) {
+            const z = makeUnitValueInstance(ctx, 0.0, "px");
+            defer JS_FreeValue(ctx, z);
+            let call_args: [3]JSValue = [z, z, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSTranslate", call_args[0..3]);
+        } else if (std.mem.eql(u8, lower_fn, "translate3d") && args_js.items.len == 3) {
+            comp = callGlobalCtor(ctx, g, "CSSTranslate", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "rotate") && args_js.items.len == 1) {
+            comp = callGlobalCtor(ctx, g, "CSSRotate", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "rotate3d") && args_js.items.len == 4) {
+            comp = callGlobalCtor(ctx, g, "CSSRotate", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "scale")) {
+            if (args_js.items.len == 1) {
+                let call_args: [2]JSValue = [args_js.items[0], args_js.items[0]];
+                comp = callGlobalCtor(ctx, g, "CSSScale", call_args[0..2]);
+            } else if (args_js.items.len == 2) {
+                comp = callGlobalCtor(ctx, g, "CSSScale", args_js.items);
+            }
+        } else if (std.mem.eql(u8, lower_fn, "scalex") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            let call_args: [2]JSValue = [args_js.items[0], one];
+            comp = callGlobalCtor(ctx, g, "CSSScale", call_args[0..2]);
+        } else if (std.mem.eql(u8, lower_fn, "scaley") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            let call_args: [2]JSValue = [one, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSScale", call_args[0..2]);
+        } else if (std.mem.eql(u8, lower_fn, "scalez") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            let call_args: [3]JSValue = [one, one, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSScale", call_args[0..3]);
+        } else if (std.mem.eql(u8, lower_fn, "scale3d") && args_js.items.len == 3) {
+            comp = callGlobalCtor(ctx, g, "CSSScale", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "skew")) {
+            if (args_js.items.len == 1) {
+                const z = makeUnitValueInstance(ctx, 0.0, "deg");
+                defer JS_FreeValue(ctx, z);
+                let call_args: [2]JSValue = [args_js.items[0], z];
+                comp = callGlobalCtor(ctx, g, "CSSSkew", call_args[0..2]);
+            } else if (args_js.items.len == 2) {
+                comp = callGlobalCtor(ctx, g, "CSSSkew", args_js.items);
+            }
+        } else if (std.mem.eql(u8, lower_fn, "skewx") && args_js.items.len == 1) {
+            comp = callGlobalCtor(ctx, g, "CSSSkewX", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "skewy") && args_js.items.len == 1) {
+            comp = callGlobalCtor(ctx, g, "CSSSkewY", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "perspective") && args_js.items.len == 1) {
+            comp = callGlobalCtor(ctx, g, "CSSPerspective", args_js.items);
+        } else if ((std.mem.eql(u8, lower_fn, "matrix") && args_js.items.len == 6) ||
+                   (std.mem.eql(u8, lower_fn, "matrix3d") && args_js.items.len == 16)) {
+            const jarr = JS_NewArray(ctx);
+            let mi: u32 = 0;
+            for (av of args_js.items) {
+                const v_prop = unsafe { JS_GetPropertyStr(ctx, av, "value") };
+                * = JS_SetPropertyUint32(ctx, jarr, mi, v_prop);
+                mi += 1;
+            }
+            let mat_args: [1]JSValue = [jarr];
+            const mat = callGlobalCtor(ctx, g, "DOMMatrix", mat_args[0..1]);
+            JS_FreeValue(ctx, jarr);
+            if (!jsIsUndefined(mat)) {
+                let mc_args: [1]JSValue = [mat];
+                comp = callGlobalCtor(ctx, g, "CSSMatrixComponent", mc_args[0..1]);
+                JS_FreeValue(ctx, mat);
+            }
+        }
+
+        if (jsIsUndefined(comp)) return jsUndefined();
+        comps.append(alloc, comp) catch {
+            JS_FreeValue(ctx, comp);
+            return jsUndefined();
+        };
+    }
+
+    if (comps.items.len == 0) return jsUndefined();
+    const tv = makeTransformValueInstance(ctx, comps.items);
+    if (!jsIsException(tv)) setAssociatedProperty(ctx, tv, prop);
+    return tv;
+}
+
 fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue {
     const text = trimAscii(css_text);
     if (text.len == 0) return jsUndefined();
+
+    if (std.mem.eql(u8, prop, "transform") && !std.ascii.eqlIgnoreCase(text, "none")) {
+        const tv = parseTransformCssValue(ctx, prop, text);
+        if (!jsIsUndefined(tv)) return tv;
+    }
 
     if (std.mem.startsWith(u8, prop, "--")) {
         const sv = jsNewString(ctx, text);

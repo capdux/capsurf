@@ -4865,11 +4865,14 @@ fn dtlIsFetchableImgUrl(u: []const u8): bool {
 
     * = JS_SetPropertyStr(ctx, el, "_imgComplete", jsBool(true));
     if (is_error) {
+        * = JS_SetPropertyStr(ctx, el, "_imgError", jsBool(true));
         * = JS_SetPropertyStr(ctx, el, "_lastCandidate", JS_DupValue(ctx, cand_v));
         const dims = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, dims, "width", jsInt(0));
         * = JS_SetPropertyStr(ctx, dims, "height", jsInt(0));
         * = JS_SetPropertyStr(ctx, el, "_lastDims", dims);
+    } else {
+        * = JS_SetPropertyStr(ctx, el, "_imgError", jsBool(false));
     }
 
     const global = JS_GetGlobalObject(ctx);

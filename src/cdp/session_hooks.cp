@@ -4900,6 +4900,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "  function decodeDataScriptUrl(src) { var hash = src.indexOf('#'); var clean = (hash !== -1) ? src.slice(0, hash) : src; var comma = clean.indexOf(','); if (comma === -1) return ''; var meta = clean.slice(5, comma); var payload = clean.slice(comma + 1); if (/;base64/i.test(meta)) { try { return atob(payload); } catch (e) { return ''; } } try { return decodeURIComponent(payload); } catch (e) { return payload; } }\n" ++
     "  function evalClassicCode(node, code, isNativeBake) {\n" ++
     "    var doc = node.ownerDocument || g.document; var prevScript = doc ? doc._currentScript : null; if (doc) doc._currentScript = node;\n" ++
+    "    var gDoc = g.document; var prevGScript = (gDoc && gDoc !== doc) ? gDoc._currentScript : null; if (gDoc && gDoc !== doc) gDoc._currentScript = node;\n" ++
     "    var hadCap = Object.prototype.hasOwnProperty.call(Error, 'captureStackTrace'); var prevCap = Error.captureStackTrace;\n" ++
     "    if (isNativeBake) { Error.captureStackTrace = function() {}; } else { try { delete Error.captureStackTrace; } catch (e) { Error.captureStackTrace = undefined; } }\n" ++
     "    var execCode = code; if (execCode.indexOf('import(') !== -1) execCode = execCode.replace(/\\bimport\\s*\\(/g, 'globalThis.__capsurf_dyn_import(');\n" ++
@@ -4917,6 +4918,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    } finally {\n" ++
     "      if (hadCap) Error.captureStackTrace = prevCap; else { try { delete Error.captureStackTrace; } catch (e) { Error.captureStackTrace = undefined; } }\n" ++
     "      if (doc && doc._currentScript === node) doc._currentScript = prevScript;\n" ++
+    "      if (gDoc && gDoc !== doc && gDoc._currentScript === node) gDoc._currentScript = prevGScript;\n" ++
     "    }\n" ++
     "  }\n" ++
     "  function loadModuleGraph(absUrl, visited) {\n" ++
