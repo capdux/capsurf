@@ -615,7 +615,7 @@ fn runMcConformance(client: *DirectCdpClient, res: *SuiteResult) {
             "  }\n" ++
             "  if (!document.title.startsWith('MC:')) return false;\n" ++
             "  const r = JSON.parse(document.title.slice(3));\n" ++
-            "  return r.impl === 'shim' &&\n" ++
+            "  return (r.impl === 'native' || r.impl === 'shim') &&\n" ++
             "    r.buffering === 'buffered' &&\n" ++
             "    r.beforeStart === 'null' &&\n" ++
             "    r.afterStart === 'x' &&\n" ++

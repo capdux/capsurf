@@ -285,23 +285,28 @@ fn faCallGlobal1(ctx: *JSContext, name: [*:0]const u8, arg0: JSValue): JSValue {
     return r;
 }
 
-fn walkFormListedDescendants(ctx: *JSContext, is_fl_fn: JSValue, g: JSValue, node: JSValue, out_arr: JSValue, idx: *u32) {
+fn faIsFormListed(ctx: *JSContext, el: JSValue): bool {
+    let buf: [32]u8 = [0; 32];
+    const tag = faGetTagLower(ctx, el, buf[0..]);
+    return std.mem.eql(u8, tag, "button") ||
+        std.mem.eql(u8, tag, "fieldset") ||
+        std.mem.eql(u8, tag, "input") ||
+        std.mem.eql(u8, tag, "object") ||
+        std.mem.eql(u8, tag, "output") ||
+        std.mem.eql(u8, tag, "select") ||
+        std.mem.eql(u8, tag, "textarea");
+}
+
+fn walkFormListedDescendants(ctx: *JSContext, node: JSValue, out_arr: JSValue, idx: *u32) {
     if (!faIsObj(node)) return;
     let cur = JS_GetPropertyStr(ctx, node, "firstChild");
     while (faIsObj(cur)) {
         if (faGetNodeType(ctx, cur) == 1) {
-            if (JS_IsFunction(ctx, is_fl_fn)) {
-                let args: [1]JSValue = [cur];
-                const b = unsafe { JS_Call(ctx, is_fl_fn, g, 1, @ptrCast(&args[0])) };
-                if (!jsIsException(b) && jsToBool(ctx, b)) {
-                    * = JS_SetPropertyUint32(ctx, out_arr, idx.*, JS_DupValue(ctx, cur));
-                    idx.* += 1;
-                } else if (jsIsException(b)) {
-                    faClearExc(ctx);
-                }
-                JS_FreeValue(ctx, b);
+            if (faIsFormListed(ctx, cur)) {
+                * = JS_SetPropertyUint32(ctx, out_arr, idx.*, JS_DupValue(ctx, cur));
+                idx.* += 1;
             }
-            walkFormListedDescendants(ctx, is_fl_fn, g, cur, out_arr, idx);
+            walkFormListedDescendants(ctx, cur, out_arr, idx);
         }
         const nx = JS_GetPropertyStr(ctx, cur, "nextSibling");
         JS_FreeValue(ctx, cur);
@@ -317,12 +322,8 @@ fn walkFormListedDescendants(ctx: *JSContext, is_fl_fn: JSValue, g: JSValue, nod
     * = magic;
     const self_el = unsafe { func_data[0] };
     const out = JS_NewArray(ctx);
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const is_fl = JS_GetPropertyStr(ctx, g, "isFormListed");
-    defer JS_FreeValue(ctx, is_fl);
     let idx: u32 = 0;
-    walkFormListedDescendants(ctx, is_fl, g, self_el, out, &idx);
+    walkFormListedDescendants(ctx, self_el, out, &idx);
     return out;
 }
 

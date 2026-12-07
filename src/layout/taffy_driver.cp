@@ -1839,10 +1839,17 @@ fn td_applyReplacedMeasurement(
         eff_max_w = parent_avail_w;
     }
 
+    const use_attr_hints = td_eqlIgnoreCaseAscii(tag, "img")
+        || td_eqlIgnoreCaseAscii(tag, "canvas")
+        || td_eqlIgnoreCaseAscii(tag, "video")
+        || td_eqlIgnoreCaseAscii(tag, "iframe");
+    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto()) (css_w ?? attr_w) else css_w;
+    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto()) (css_h ?? attr_h) else css_h;
+
     const concrete = computeReplacedConcreteSize(
         intrinsic,
-        css_w,
-        css_h,
+        eff_css_w,
+        eff_css_h,
         node.style.preferred_aspect_ratio,
         min_w,
         eff_max_w,

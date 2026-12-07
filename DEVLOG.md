@@ -4613,3 +4613,10 @@
   - `html_forms_extra_impl.cp` & `painter.cp` & `window_hit_pointer_impl.cp`：`textarea._valueDirty`、输入重置光标闪烁相位、`whpNewInstance` 修复 10 个 WebRTC/MediaStream 构造器，`batch59` 晋级 **7/7**。
   - `session.cp`：`markDocumentObserved` 保留同文档已知节点，`batch53` 晋级 **8/8**。
 - **验证**：累计 **61 批 100% 全绿**，总实测 **544 / 576 PASS（94.4%）**。
+
+## Phase 1413: `batch32`/`54`/`56` 晋级 8/8 全绿（64 批全绿），总实测突破 96.2% (554/576)
+- **核心修复**：
+  - `taffy_driver.cp` & `input.cp`：替换元素 `auto` 尺寸回退 HTML `width`/`height`、`Input.dispatchMouseEvent` 支持 `type: "click"`、`batch56` 晋级 **8/8**。
+  - `html_forms_aux_impl.cp` & `dom_binding_tail_impl.cp` & `input.cp`：`faIsFormListed`、range `accent-color: auto` 回退滑块伪元素、移除键盘输入对 `defaultValue` 的污染，`batch54` 晋级 **8/8**。
+  - `batch32` 复测 **8/8** 全绿、`batch34` 复测升至 **7/8**。
+- **验证**：累计 **64 批 100% 全绿**，总实测 **554 / 576 PASS（96.2%）**。

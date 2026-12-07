@@ -2510,7 +2510,8 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
     const alloc = std.heap.c_allocator;
     const direct = dtlCsGetPropValue(ctx, alloc, cs, "accent-color");
     defer if (direct.len > 0) alloc.free(direct);
-    if (dtlTrimAscii(direct).len > 0) {
+    const direct_t = dtlTrimAscii(direct);
+    if (direct_t.len > 0 && !dtlAsciiLowerEql(direct_t, "auto")) {
         const nc = dtlNormColor(alloc, direct);
         defer if (nc.len > 0) alloc.free(nc);
         return jsNewString(ctx, nc);
@@ -2523,7 +2524,8 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
         if (!jsIsException(pcs)) {
             const pv = dtlCsGetPropValue(ctx, alloc, pcs, "accent-color");
             JS_FreeValue(ctx, pcs);
-            if (dtlTrimAscii(pv).len > 0) {
+            const pv_t = dtlTrimAscii(pv);
+            if (pv_t.len > 0 && !dtlAsciiLowerEql(pv_t, "auto")) {
                 const nc = dtlNormColor(alloc, pv);
                 alloc.free(pv);
                 JS_FreeValue(ctx, p);

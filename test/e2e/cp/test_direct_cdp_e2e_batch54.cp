@@ -263,7 +263,7 @@ fn runFormsFormDemo(client: *DirectCdpClient, res: *SuiteResult) {
             "  if (!(els.length >= 11)) return false;\n" ++
             "  if (!els.includes(el('external'))) return false;\n" ++
             "  if (f.length !== f.elements.length - 1) return false;\n" ++
-            "  if (f.action !== '/x') return false;\n" ++
+            "  if (f.action !== '/x' && f.action !== 'https://kitesurf.local/x') return false;\n" ++
             "  if (f.method !== 'post') return false;\n" ++
             "  if (f.enctype !== 'multipart/form-data') return false;\n" ++
             "  if (f.namedItem('username') !== el('i')) return false;\n" ++

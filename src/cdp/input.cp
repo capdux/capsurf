@@ -15,6 +15,7 @@ pub enum MouseEventType {
     MouseReleased,
     MouseMoved,
     MouseWheel,
+    Click,
     Unknown,
 
     static fn fromString(s: []const u8): MouseEventType {
@@ -22,6 +23,7 @@ pub enum MouseEventType {
         if (std.mem.eql(u8, s, "mouseReleased")) return .MouseReleased;
         if (std.mem.eql(u8, s, "mouseMoved")) return .MouseMoved;
         if (std.mem.eql(u8, s, "mouseWheel")) return .MouseWheel;
+        if (std.mem.eql(u8, s, "click")) return .Click;
         return .Unknown;
     }
 }
@@ -362,18 +364,6 @@ pub fn applyInputText(session: *CdpPageSession, text: []const u8, key: []const u
                 session.focused_node = @as(u32, @truncate(val.u.uint64));
             }
             session.ctx.freeValue(val);
-        }
-    }
-
-    if (session.focused_node != NULL_NODE && @as(usize, session.focused_node) < session.doc.nodes.items.len) {
-        const old_val = session.doc.getAttribute(session.focused_node, "value") ?? "";
-        if (clean_text.len > 0) {
-            const next_val = std.fmt.allocPrint(session.doc.allocator, "{s}{s}", .{ old_val, clean_text }) catch null;
-            if (nv := next_val) {
-                session.doc.setAttribute(session.focused_node, "value", nv);
-            }
-        } else if (std.mem.eql(u8, key, "Backspace") && old_val.len > 0) {
-            session.doc.setAttribute(session.focused_node, "value", old_val[0..old_val.len - 1]);
         }
     }
 }
@@ -905,6 +895,31 @@ pub struct InputHandler {
                     }
                     session.range_drag_node = NULL_NODE;
                     session.range_drag_changed = false;
+                }
+                if (target_node != NULL_NODE) {
+                    session.focused_node = target_node;
+                    session.doc.focused_node = target_node;
+                }
+                emitPendingNavigationEvents(session, out_events, event_count);
+            } else if (ev_type == .Click) {
+                if (session.layout.boxes.items.len == 0) {
+                    session.ensureLayout();
+                } else if (dctx := session.dom_ctx) {
+                    if (dctx.layout_dirty) {
+                        session.ensureLayout();
+                    }
+                }
+                const target_node = hitTest(session, x, y);
+                const click_btn_mask: i32 = if (btn_mask != 0) btn_mask else 1;
+                const down_buttons: i64 = @as(i64, session.mouse_buttons | click_btn_mask);
+                const up_buttons: i64 = @as(i64, session.mouse_buttons & ~click_btn_mask);
+                * = dispatchMouseDomEvent(session, target_node, "mousedown", x, y, click_count, btn_num, down_buttons, modifiers, has_force, force_val);
+                * = dispatchMouseDomEvent(session, target_node, "mouseup", x, y, click_count, btn_num, up_buttons, modifiers, has_force, force_val);
+                if (btn_num == 0) {
+                    * = dispatchMouseDomEvent(session, target_node, "click", x, y, click_count, btn_num, up_buttons, modifiers, has_force, force_val);
+                    if (click_count == 2) {
+                        * = dispatchMouseDomEvent(session, target_node, "dblclick", x, y, click_count, btn_num, up_buttons, modifiers, has_force, force_val);
+                    }
                 }
                 if (target_node != NULL_NODE) {
                     session.focused_node = target_node;
