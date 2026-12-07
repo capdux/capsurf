@@ -2042,7 +2042,11 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
                         const max_st = cur_sh - cur_ch;
                         if (new_st < 0.0) new_st = 0.0;
                         if (new_st > max_st) new_st = max_st;
-                        const rounded_st = @round(new_st);
+                        let rounded_st = @round(new_st);
+                        if (rel_top + r_height - (rounded_st - cur_st) > cur_ch) {
+                            rounded_st = @ceil(new_st);
+                            if (rounded_st > max_st) rounded_st = max_st;
+                        }
                         const delta_y = rounded_st - cur_st;
                         if (delta_y != 0.0) {
                             * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsFloat(rounded_st));
@@ -2059,7 +2063,11 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
                         const max_sl = cur_sw - cur_cw;
                         if (new_sl < 0.0) new_sl = 0.0;
                         if (new_sl > max_sl) new_sl = max_sl;
-                        const rounded_sl = @round(new_sl);
+                        let rounded_sl = @round(new_sl);
+                        if (rel_left + r_width - (rounded_sl - cur_sl) > cur_cw) {
+                            rounded_sl = @ceil(new_sl);
+                            if (rounded_sl > max_sl) rounded_sl = max_sl;
+                        }
                         const delta_x = rounded_sl - cur_sl;
                         if (delta_x != 0.0) {
                             * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsFloat(rounded_sl));

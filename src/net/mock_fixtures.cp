@@ -756,7 +756,7 @@ pub struct MockFixtures {
             }
         }
 
-        if (std.mem.indexOf(u8, url, "/cors-sheet-acao.css") != null || std.mem.indexOf(u8, url, "/cors-sheet-bare.css") != null) {
+        if (std.mem.indexOf(u8, url, "/cors-sheet-acao.css") != null || std.mem.indexOf(u8, url, "/cors-sheet-bare.css") != null || std.mem.indexOf(u8, url, "/cors-sheet-redirect.css") != null) {
             if (content := MockFixtures.readPageFile("cors-sheet-echo-origin.css", out_buf)) {
                 return content;
             }

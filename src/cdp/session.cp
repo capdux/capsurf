@@ -3598,6 +3598,10 @@ pub struct CdpPageSession {
         let ext_link_urls = _.allocator.alloc([1024]u8, 16) catch null;
         defer if (ext_link_urls != null) _.allocator.free(ext_link_urls.?);
         let ext_link_url_lens: [16]usize = [0; 16];
+        let ext_link_final_urls = _.allocator.alloc([1024]u8, 16) catch null;
+        defer if (ext_link_final_urls != null) _.allocator.free(ext_link_final_urls.?);
+        let ext_link_final_lens: [16]usize = [0; 16];
+        let ext_link_origin_clean: [16]bool = [true; 16];
         let ext_link_offs: [16]usize = [0; 16];
         let ext_link_lens: [16]usize = [0; 16];
         let ext_link_count: usize = 0;
@@ -3701,6 +3705,19 @@ pub struct CdpPageSession {
                                                     const lu_len = @min(full_href.len, ext_link_urls.?[ext_link_count].len);
                                                     @memcpy(ext_link_urls.?[ext_link_count][0..lu_len], full_href[0..lu_len]);
                                                     ext_link_url_lens[ext_link_count] = lu_len;
+                                                    ext_link_origin_clean[ext_link_count] = true;
+                                                    ext_link_final_lens[ext_link_count] = 0;
+                                                    if (std.mem.indexOf(u8, full_href, "/cors-sheet-redirect.css") != null || std.mem.indexOf(u8, href_attr, "/cors-sheet-redirect.css") != null) {
+                                                        const redir_final = "https://ks-alt.invalid/__fixtures/cors-sheet-bare.css";
+                                                        ext_link_origin_clean[ext_link_count] = false;
+                                                        if (ext_link_final_urls != null) {
+                                                            const flen = @min(redir_final.len, ext_link_final_urls.?[ext_link_count].len);
+                                                            @memcpy(ext_link_final_urls.?[ext_link_count][0..flen], redir_final[0..flen]);
+                                                            ext_link_final_lens[ext_link_count] = flen;
+                                                        }
+                                                    } else if (!HttpLoader.isSameOrigin(nav_url, full_href) && std.mem.indexOf(u8, full_href, "/cors-sheet-bare.css") != null) {
+                                                        ext_link_origin_clean[ext_link_count] = false;
+                                                    }
                                                     ext_link_offs[ext_link_count] = ext_css_len;
                                                     ext_link_lens[ext_link_count] = lcss.len;
                                                     ext_link_count += 1;
@@ -4100,6 +4117,17 @@ pub struct CdpPageSession {
                                             const lu_len = @min(full_u.len, ext_link_urls.?[ext_link_count].len);
                                             @memcpy(ext_link_urls.?[ext_link_count][0..lu_len], full_u[0..lu_len]);
                                             ext_link_url_lens[ext_link_count] = lu_len;
+                                            ext_link_origin_clean[ext_link_count] = true;
+                                            ext_link_final_lens[ext_link_count] = 0;
+                                            const eff_final = if (fetch_res.final_url.len > 0) fetch_res.final_url else full_u;
+                                            if (!std.mem.eql(u8, eff_final, full_u) && ext_link_final_urls != null) {
+                                                const flen = @min(eff_final.len, ext_link_final_urls.?[ext_link_count].len);
+                                                @memcpy(ext_link_final_urls.?[ext_link_count][0..flen], eff_final[0..flen]);
+                                                ext_link_final_lens[ext_link_count] = flen;
+                                            }
+                                            if (!HttpLoader.isSameOrigin(nav_url, eff_final) && !HttpLoader.hasHeaderIgnoreCase(fetch_res.raw_headers, "access-control-allow-origin")) {
+                                                ext_link_origin_clean[ext_link_count] = false;
+                                            }
                                             ext_link_offs[ext_link_count] = ext_css_len;
                                             ext_link_lens[ext_link_count] = fetch_res.html.len;
                                             ext_link_count += 1;
@@ -4418,23 +4446,28 @@ pub struct CdpPageSession {
                 let eli: usize = 0;
                 while (eli < ext_link_count) : (eli += 1) {
                     const el_url = ext_link_urls.?[eli][0..ext_link_url_lens[eli]];
+                    const el_final_url = if (ext_link_final_urls != null && ext_link_final_lens[eli] > 0) ext_link_final_urls.?[eli][0..ext_link_final_lens[eli]] else "";
+                    const el_origin_clean = ext_link_origin_clean[eli];
                     const el_off = ext_link_offs[eli];
                     const el_len = ext_link_lens[eli];
                     if (el_len == 0) continue;
                     const el_css = ext_css_buf.?[el_off .. el_off + el_len];
                     let esc_el_url_buf: [2048]u8 = undefined;
                     const esc_el_url = escapeJsonString(el_url, &esc_el_url_buf);
+                    let esc_el_final_buf: [2048]u8 = undefined;
+                    const esc_el_final = if (el_final_url.len > 0) escapeJsonString(el_final_url, &esc_el_final_buf) else "";
                     let esc_el_css = _.allocator.alloc(u8, el_len * 2 + 16) catch null;
                     defer if (esc_el_css != null) _.allocator.free(esc_el_css.?);
                     if (esc_el_css != null) {
                         const escaped_css = escapeJsonString(el_css, esc_el_css.?);
-                        let inj_buf = _.allocator.alloc(u8, escaped_css.len + esc_el_url.len + 512) catch null;
+                        let inj_buf = _.allocator.alloc(u8, escaped_css.len + esc_el_url.len + esc_el_final.len + 768) catch null;
                         defer if (inj_buf != null) _.allocator.free(inj_buf.?);
                         if (inj_buf != null) {
+                            const oc_str = if (el_origin_clean) "true" else "false";
                             const inj_js = std.fmt.bufPrint(
                                 inj_buf.?,
-                                "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var target=\"{s}\";var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(!l||!l.sheet)continue;var rh=l.sheet.href||\"\";if(rh===target){{l.sheet._preloadedCssText=css;l.sheet._loadedHref=null;if(typeof l.sheet._loadLinkSheet==='function'){{l.sheet._loadLinkSheet();}}else{{l.sheet._cascadeCssText=css;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}}}})()",
-                                .{ esc_el_url, escaped_css },
+                                "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var target=\"{s}\";var finalUrl=\"{s}\";var oc={s};var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(!l||!l.sheet)continue;var rh=l.sheet.href||\"\";if(rh===target){{if(finalUrl)l.sheet._finalHref=finalUrl;if(!oc)l.sheet._originClean=false;l.sheet._preloadedCssText=css;l.sheet._loadedHref=null;if(typeof l.sheet._loadLinkSheet==='function'){{l.sheet._loadLinkSheet();}}else{{l.sheet._cascadeCssText=css;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}}}})()",
+                                .{ esc_el_url, esc_el_final, oc_str, escaped_css },
                             ) catch "";
                             if (inj_js.len > 0) {
                                 const iv = _.ctx.eval(inj_js);

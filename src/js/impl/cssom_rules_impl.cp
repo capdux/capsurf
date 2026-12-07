@@ -1869,6 +1869,7 @@ struct CSSStyleSheetData {
     base_url: ([]u8)?;
     last_parsed_text: ([]u8)?;
     loaded_href: ([]u8)?;
+    final_url: ([]u8)?;
     cascade_css_text: ([]u8)?;
     disabled: bool;
     constructed: bool;
@@ -1888,6 +1889,7 @@ fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.base_url);
         freeOptSliceAlloc(data.last_parsed_text);
         freeOptSliceAlloc(data.loaded_href);
+        freeOptSliceAlloc(data.final_url);
         freeOptSliceAlloc(data.cascade_css_text);
         std.heap.c_allocator.destroy(data);
     }
@@ -2143,34 +2145,57 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     }
 
     if (sheetIsLinkElement(ctx, data.owner_node)) {
+        let has_co = false;
+        let checked_co = false;
         const href_v = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "href") };
         defer JS_FreeValue(ctx, href_v);
-        if (href_v.tag == JS_TAG_STRING) {
-            if (href_s := jsValToSliceAlloc(ctx, href_v)) {
-                defer freeSliceAlloc(href_s);
-                if (std.mem.startsWith(u8, href_s, "http://") || std.mem.startsWith(u8, href_s, "https://")) {
-                    if (doc_url := sheetGetDocOriginUrl(ctx, data.owner_node)) {
-                        defer freeSliceAlloc(doc_url);
-                        if (isCrossOrigin(doc_url, href_s)) {
-                            let has_co = false;
-                            const ha = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "hasAttribute") };
-                            if (JS_IsFunction(ctx, ha)) {
-                                let args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
-                                const r = unsafe { JS_Call(ctx, ha, data.owner_node, 1, @ptrCast(&args[0])) };
-                                JS_FreeValue(ctx, args[0]);
-                                if (jsIsException(r)) {
-                                    JS_FreeValue(ctx, JS_GetException(ctx));
-                                } else {
-                                    has_co = jsToBool(ctx, r);
-                                    JS_FreeValue(ctx, r);
-                                }
-                            }
-                            JS_FreeValue(ctx, ha);
-                            if (!has_co || (has_oc_prop && !oc_prop_val)) {
-                                clean = false;
-                            }
+        const final_href_v = unsafe { JS_GetPropertyStr(ctx, sheet_val, "_finalHref") };
+        defer JS_FreeValue(ctx, final_href_v);
+        if (doc_url := sheetGetDocOriginUrl(ctx, data.owner_node)) {
+            defer freeSliceAlloc(doc_url);
+            let is_cross = false;
+            if (href_v.tag == JS_TAG_STRING) {
+                if (href_s := jsValToSliceAlloc(ctx, href_v)) {
+                    defer freeSliceAlloc(href_s);
+                    if ((std.mem.startsWith(u8, href_s, "http://") || std.mem.startsWith(u8, href_s, "https://")) && isCrossOrigin(doc_url, href_s)) {
+                        is_cross = true;
+                    }
+                }
+            }
+            if (!is_cross && final_href_v.tag == JS_TAG_STRING) {
+                if (fhref_s := jsValToSliceAlloc(ctx, final_href_v)) {
+                    defer freeSliceAlloc(fhref_s);
+                    if ((std.mem.startsWith(u8, fhref_s, "http://") || std.mem.startsWith(u8, fhref_s, "https://")) && isCrossOrigin(doc_url, fhref_s)) {
+                        is_cross = true;
+                    }
+                }
+            }
+            if (!is_cross) {
+                if (fu := data.final_url) {
+                    if ((std.mem.startsWith(u8, fu, "http://") || std.mem.startsWith(u8, fu, "https://")) && isCrossOrigin(doc_url, fu)) {
+                        is_cross = true;
+                    }
+                }
+            }
+            if (is_cross) {
+                if (!checked_co) {
+                    checked_co = true;
+                    const ha = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "hasAttribute") };
+                    if (JS_IsFunction(ctx, ha)) {
+                        let args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
+                        const r = unsafe { JS_Call(ctx, ha, data.owner_node, 1, @ptrCast(&args[0])) };
+                        JS_FreeValue(ctx, args[0]);
+                        if (jsIsException(r)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        } else {
+                            has_co = jsToBool(ctx, r);
+                            JS_FreeValue(ctx, r);
                         }
                     }
+                    JS_FreeValue(ctx, ha);
+                }
+                if (!has_co || (has_oc_prop && !oc_prop_val)) {
+                    clean = false;
                 }
             }
         }
@@ -2263,6 +2288,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         base_url: null,
         last_parsed_text: null,
         loaded_href: null,
+        final_url: null,
         cascade_css_text: dupSliceAlloc(""),
         disabled: init_disabled,
         constructed: is_constructed,
@@ -2375,6 +2401,35 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
             sheetReparseText(ctx, this_val, data, tc_s);
         }
         JS_FreeValue(ctx, tc_val);
+    } else if (!data.constructed && data.last_parsed_text == null && sheetIsLinkElement(ctx, data.owner_node)) {
+        const pre_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_preloadedCssText") };
+        let parsed_link = false;
+        if (jsIsException(pre_val)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (pre_val.tag == JS_TAG_STRING) {
+            if (pre_s := jsValToSliceAlloc(ctx, pre_val)) {
+                defer freeSliceAlloc(pre_s);
+                if (pre_s.len > 0) {
+                    sheetReparseText(ctx, this_val, data, pre_s);
+                    parsed_link = true;
+                }
+            }
+        }
+        JS_FreeValue(ctx, pre_val);
+        if (!parsed_link) {
+            const cas_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_cascadeCssText") };
+            if (jsIsException(cas_val)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (cas_val.tag == JS_TAG_STRING) {
+                if (cas_s := jsValToSliceAlloc(ctx, cas_val)) {
+                    defer freeSliceAlloc(cas_s);
+                    if (cas_s.len > 0) {
+                        sheetReparseText(ctx, this_val, data, cas_s);
+                    }
+                }
+            }
+            JS_FreeValue(ctx, cas_val);
+        }
     }
     return JS_DupValue(ctx, data.rules_list);
 }
@@ -2475,6 +2530,15 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     if (jsIsException(ins_res)) return ins_res;
     JS_FreeValue(ctx, ins_res);
     return jsInt(-1);
+}
+
+@c fn qjs_css_style_sheet_reparse_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_style_sheet_class_id) orelse return jsException();
+    let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    const text = if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] })) jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException() else dupSliceAlloc("");
+    defer freeSliceAlloc(text);
+    sheetReparseText(ctx, this_val, data, text);
+    return jsUndefined();
 }
 
 @c fn qjs_css_style_sheet_replace_sync(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2986,6 +3050,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, css_ss_proto, "addRule", qjs_css_style_sheet_add_rule, 3);
     webidlDefineMethod(ctx, css_ss_proto, "replaceSync", qjs_css_style_sheet_replace_sync, 1);
     webidlDefineMethod(ctx, css_ss_proto, "replace", qjs_css_style_sheet_replace, 1);
+    webidlDefineMethod(ctx, css_ss_proto, "_reparseText", qjs_css_style_sheet_reparse_text, 1);
     webidlDefineToStringTag(ctx, css_ss_proto, "CSSStyleSheet");
 
     JS_SetClassProto(ctx, g_css_style_sheet_class_id, JS_DupValue(ctx, css_ss_proto));

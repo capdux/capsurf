@@ -4348,7 +4348,8 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\(function() {
         \\  if (typeof globalThis.__capsurf_fetchImageLoad === "function") return;
         \\  globalThis.__capsurf_fetchImageLoad = function(img, resolvedSrc, rawSrc, seq) {
-        \\    if (typeof fetch !== "function") {
+        \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
+        \\    if (typeof nativeFetch !== "function") {
         \\      img._imgComplete = true;
         \\      img._imgError = true;
         \\      img._lastCandidate = rawSrc;
@@ -4356,7 +4357,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img.dispatchEvent(new Event("error"));
         \\      return;
         \\    }
-        \\    fetch(resolvedSrc).then(function(resp) {
+        \\    nativeFetch(resolvedSrc).then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
         \\      if (!resp || !resp.ok) throw new Error("http");
         \\      return resp.arrayBuffer();

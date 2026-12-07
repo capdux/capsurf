@@ -1827,8 +1827,8 @@ fn sgComputeElementScrollExtents(ctx: *JSContext, el: JSValue): JSValue {
     sgWalkElementScroll(ctx, &st, gcs_pair.gcs, gcs_pair.win, el, false, 0.0, false, 0.0, true);
 
     const res = JS_NewObject(ctx);
-    * = JS_SetPropertyStr(ctx, res, "width", jsFloat(sgMathRound(st.max_right)));
-    * = JS_SetPropertyStr(ctx, res, "height", jsFloat(sgMathRound(st.max_bottom)));
+    * = JS_SetPropertyStr(ctx, res, "width", jsFloat(@ceil(st.max_right)));
+    * = JS_SetPropertyStr(ctx, res, "height", jsFloat(@ceil(st.max_bottom)));
     return res;
 }
 

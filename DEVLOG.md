@@ -4502,3 +4502,10 @@
   - **`synthetic_bold` 与 Canvas 原生位图导出**：`it_codepointAdvance` 补齐 `synthetic_bold * 1.04` 后 `pixel-free-shaping-fonts` (1/1) 全绿；`qjs_get_canvas_bitmaps` 改读原生 `bitmap_val` 后 `author-webfont-custody` (1/1) 全绿。
   - **Grid abspos 静态位置 & `is_fixed` 尺寸保护**：`taffy_driver.cp` 对自动网格线 abspos 子项复用 `td_alignGridStaticPos` 后 `grid-abspos-static-position` (1/1) 全绿；`is_fixed` 跳过滚动条尺寸扣减后 `rehomed-fixed-paint-parent` (2/2) 全绿。
 - **验证**：`cpc brief -n 8` 4 文件 PASS，5 大单测全绿，`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1396: `trusted-fetch-intrinsic` (2/2)、`cors-stylesheets` (6/7) & `table-caption-sizing` `multiColumn` 对齐
+- **核心排障**：
+  - **图片加载器防 `fetch` 劫持**：`__capsurf_fetchImageLoad` 切换为 `__capsurf_native_fetch` 后 `trusted-fetch-intrinsic` (2/2) 全绿。
+  - **外部 `<link>` CSSOM 与重定向透明度**：补全 `_reparseText`、`_preloadedCssText` 解析与跨域重定向 `origin_clean = false` 追踪后，`cors-stylesheets` 跃升至 6/7。
+  - **表格 `colspan`/`rowspan` 透传**：`taffy_driver.cp` 映射 DOM `colspan`/`rowspan` 后 `multiColumn` 精准对齐 Chrome。
+- **验证**：`cpc brief -n 8` 7 文件 PASS，`test_js_dom.cp` 9/9、`test_native_webapis.cp` 7/7、`test_layout.cp` 3/3；`bin/main` 重建通过，`--smoke` 3/3 PASS。

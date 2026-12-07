@@ -6859,3 +6859,10 @@
   - `src/layout/inline_text.cp`（`it_codepointAdvance` 补齐 `webfont`、`synthetic_bold`、`Emoji`/`CJK`/零宽字符步进）
   - `src/js/impl/canvas2d_impl.cp`（`qjs_get_canvas_bitmaps` 读取原生 `bitmap_val`）
   - `src/layout/{taffy_driver,layout_model}.cp`（Grid abspos 静态位置对齐、`is_fixed` 免滚动条扣减与溢出统计、IFC 空白边界）
+
+### Phase 1396 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_image_iframe_impl.cp`（`__capsurf_fetchImageLoad` 使用 `__capsurf_native_fetch`）
+  - `src/js/impl/cssom_rules_impl.cp`、`src/net/mock_fixtures.cp`、`src/cdp/session.cp`（`_reparseText`、`<link>` 规则解析、`/cors-sheet-redirect.css` 与跨域重定向 `origin_clean`）
+  - `src/js/impl/{element_scroll_geom,element_core}_impl.cp`（滚动容器 `@ceil` 边界对齐）
+  - `src/layout/taffy_driver.cp`（`TableCell` `colspan`/`rowspan` 透传，随 Phase 1397 并行修改合并提交）
