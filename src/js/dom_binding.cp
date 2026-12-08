@@ -9,6 +9,7 @@ import { registerCssomHelpers } from "./impl/cssom_impl.cp";
 import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import { register_html_reflect_all, register_htmlfontelement_idl, register_htmldetailselement_idl } from "./gen/html_reflect_idl.cp";
 import { registerEncodingClasses } from "./impl/encoding_impl.cp";
+import { registerCompressionClasses } from "./impl/compression_impl.cp";
 import { registerCryptoClasses } from "./impl/crypto_impl.cp";
 import { registerCollectionClasses } from "./impl/collections_impl.cp";
 import { registerURLClasses } from "./impl/url_impl.cp";
@@ -4912,7 +4913,17 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     defer std.heap.page_allocator.free(tag_str);
     const tag_dup = dom_ctx.doc.allocString(tag_str) catch tag_str;
     const new_id = dom_ctx.doc.createElement(tag_dup) catch return jsNull();
-    return createJsElement(ctx, dom_ctx, new_id);
+    const el = createJsElement(ctx, dom_ctx, new_id);
+    if (el.tag == JS_TAG_OBJECT) {
+        const g = JS_GetGlobalObject(ctx);
+        const gdoc = JS_GetPropertyStr(ctx, g, "document");
+        if (this_val.u.uint64 != gdoc.u.uint64) {
+            * = JS_DefinePropertyValueStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val), 3);
+        }
+        JS_FreeValue(ctx, gdoc);
+        JS_FreeValue(ctx, g);
+    }
+    return el;
 }
 
 @c fn js_document_create_document_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4943,7 +4954,17 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
         const node = &dom_ctx.doc.nodes.items[i];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "body")) {
-            return createJsElement(ctx, dom_ctx, @intCast(i));
+            const body_el = createJsElement(ctx, dom_ctx, @intCast(i));
+            if (body_el.tag == JS_TAG_OBJECT) {
+                const g = JS_GetGlobalObject(ctx);
+                const gdoc = JS_GetPropertyStr(ctx, g, "document");
+                if (this_val.u.uint64 != gdoc.u.uint64) {
+                    * = JS_DefinePropertyValueStr(ctx, body_el, "ownerDocument", JS_DupValue(ctx, this_val), 3);
+                }
+                JS_FreeValue(ctx, gdoc);
+                JS_FreeValue(ctx, g);
+            }
+            return body_el;
         }
     }
     i = 1;
@@ -6374,6 +6395,7 @@ pub fn mountDom(
     registerGeoAudioClasses(raw_ctx, global_obj);
     registerTimersAndRaf(raw_ctx, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCompressionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerURLClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

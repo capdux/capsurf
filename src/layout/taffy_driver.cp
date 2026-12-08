@@ -275,6 +275,13 @@ struct TextMeasureEntry {
     has_trailing_collapsible_space: bool,
 }
 
+struct ClearedPctHeight {
+    tid: taffy.NodeId,
+    pct: f32,
+    stretched_box_id: u32,
+    is_max_height: bool = false,
+}
+
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
 struct TaffyDriverCtx {
     allocator: std.mem.Allocator,
@@ -289,6 +296,7 @@ struct TaffyDriverCtx {
     box_baseline: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
     box_va_shift: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
     text_entries: std.ArrayListUnmanaged(TextMeasureEntry) = std.ArrayListUnmanaged(TextMeasureEntry).empty,
+    cleared_pct_heights: std.ArrayListUnmanaged(ClearedPctHeight) = std.ArrayListUnmanaged(ClearedPctHeight).empty,
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
@@ -304,6 +312,7 @@ struct TaffyDriverCtx {
             _.allocator.free(entry.text);
         }
         _.text_entries.deinit(_.allocator);
+        _.cleared_pct_heights.deinit(_.allocator);
         _.owned_grid.deinit(_.allocator);
     }
 }
@@ -1845,8 +1854,10 @@ fn td_applyReplacedMeasurement(
         || td_eqlIgnoreCaseAscii(tag, "canvas")
         || td_eqlIgnoreCaseAscii(tag, "video")
         || td_eqlIgnoreCaseAscii(tag, "iframe");
-    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic) (css_w ?? attr_w) else css_w;
-    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic) (css_h ?? attr_h) else css_h;
+    const derive_w_from_h = style.size.width.isAuto() && !style.size.height.isAuto() && eff_pref_ratio != null;
+    const derive_h_from_w = style.size.height.isAuto() && !style.size.width.isAuto() && eff_pref_ratio != null;
+    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h) (css_w ?? attr_w) else css_w;
+    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w) (css_h ?? attr_h) else css_h;
 
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -2273,6 +2284,9 @@ fn td_buildTaffySubtree(
     parent_flex_is_row: bool,
     parent_is_rtl: bool,
     parent_justify_items: MoliAlignKind,
+    is_stretched_item: bool,
+    is_definite_col_flex_item: bool,
+    parent_stretched_box_id: u32,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -2511,10 +2525,22 @@ fn td_buildTaffySubtree(
 
     // CSS 2.1 §10.5: A percentage height on an in-flow box whose containing block has an
     // indefinite height (`parent_avail_h == null`, e.g. `height: auto` with `min-height`)
-    // computes to `auto`.
+    // computes to `auto` on Pass 1. If its containing block is a stretched flex/grid item,
+    // record it so Pass 2 can resolve the percentage against the stretched height (CSS Flexbox §9.8).
+    let cleared_pct_val: f32? = null;
+    let cleared_max_pct_val: f32? = null;
     if (parent_avail_h == null && style.position != .Absolute && style.position != .Fixed) {
         if (style.size.height.kind == .Percent) {
+            if (parent_stretched_box_id != NULL_BOX_ID) {
+                cleared_pct_val = style.size.height.value;
+            }
             style.size.height = taffy.Dimension.auto();
+        }
+        if (style.max_size.height.kind == .Percent) {
+            if (parent_stretched_box_id != NULL_BOX_ID) {
+                cleared_max_pct_val = style.max_size.height.value;
+            }
+            style.max_size.height = taffy.Dimension.auto();
         }
     }
 
@@ -2563,9 +2589,25 @@ fn td_buildTaffySubtree(
             cur_cb_w = @max(0.0, parent_cb_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r);
         }
     }
-    const cur_avail_h = td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h);
+    let cur_avail_h = td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h);
+    if (cur_avail_h == null && is_stretched_item) {
+        if (ph := parent_avail_h) {
+            if (std.math.isFinite(ph)) {
+                const m_basis = if (std.math.isFinite(parent_avail_w)) parent_avail_w else 0.0;
+                const mt = style.margin.top.resolveOrZero(m_basis);
+                const mb = style.margin.bottom.resolveOrZero(m_basis);
+                const pb_h: f32 = if (style.box_sizing == .ContentBox)
+                    (style.padding.top.resolveOrZero(m_basis) + style.padding.bottom.resolveOrZero(m_basis)
+                        + style.border.top.resolveOrZero(m_basis) + style.border.bottom.resolveOrZero(m_basis))
+                else
+                    0.0;
+                cur_avail_h = @max(0.0, ph - mt - mb - pb_h);
+            }
+        }
+    }
     const cur_is_flex = node.style.display.isFlexContainer();
     const cur_flex_is_row = style.flex_direction == .Row || style.flex_direction == .RowReverse;
+    const child_stretched_parent_box_id: u32 = if (is_stretched_item || is_definite_col_flex_item) box_id else NULL_BOX_ID;
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
@@ -2598,6 +2640,35 @@ fn td_buildTaffySubtree(
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
+            let child_is_stretched = false;
+            let child_is_def_col = false;
+            if (!c_node.style.position.isOutOfFlow()
+                && c_node.kind != .Replaced
+                && c_node.style.taffy_style.size.height.isAuto()
+                && !c_node.style.taffy_style.margin.top.isAuto()
+                && !c_node.style.taffy_style.margin.bottom.isAuto())
+            {
+                const c_align = c_node.style.taffy_style.align_self;
+                const eff_stretch = (c_align == .Stretch)
+                    || (c_align == .Auto && (style.align_items == null || style.align_items == .Stretch));
+                if (eff_stretch) {
+                    if (cur_is_flex && cur_flex_is_row) {
+                        if (style.flex_wrap == .NoWrap) {
+                            child_is_stretched = true;
+                        } else if (cur_avail_h == null) {
+                            child_is_def_col = true;
+                        }
+                    } else if (node.style.display.isGridContainer()) {
+                        child_is_stretched = true;
+                    }
+                }
+                if (cur_is_flex && !cur_flex_is_row && cur_avail_h != null) {
+                    const c_ts = c_node.style.taffy_style;
+                    if (c_ts.flex_grow > 0.0 || c_ts.flex_shrink > 0.0 || !c_ts.flex_basis.isAuto()) {
+                        child_is_def_col = true;
+                    }
+                }
+            }
             const c_tid = td_buildTaffySubtree(
                 ctx,
                 child_id,
@@ -2612,6 +2683,9 @@ fn td_buildTaffySubtree(
                 cur_flex_is_row,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
                 if (has_gp) gp_val.justify_items_kind else .Normal,
+                child_is_stretched,
+                child_is_def_col,
+                child_stretched_parent_box_id,
                 depth + 1,
             )?;
             // `position: fixed` boxes are out-of-flow and laid out independently against their
@@ -3014,6 +3088,27 @@ fn td_buildTaffySubtree(
             style.flex_shrink = 0.0;
         }
         ctx.taffy_tree.setStyle(tid, style)?;
+    }
+
+    if (cpct := cleared_pct_val) {
+        if (parent_stretched_box_id != NULL_BOX_ID) {
+            ctx.cleared_pct_heights.append(ctx.allocator, ClearedPctHeight{
+                tid: tid,
+                pct: cpct,
+                stretched_box_id: parent_stretched_box_id,
+                is_max_height: false,
+            })?;
+        }
+    }
+    if (mpct := cleared_max_pct_val) {
+        if (parent_stretched_box_id != NULL_BOX_ID) {
+            ctx.cleared_pct_heights.append(ctx.allocator, ClearedPctHeight{
+                tid: tid,
+                pct: mpct,
+                stretched_box_id: parent_stretched_box_id,
+                is_max_height: true,
+            })?;
+        }
     }
 
     ctx.box_to_taffy.items[@as(usize, box_id)] = tid;
@@ -3981,14 +4076,17 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                 while (bi < total) : (bi += 1) {
                     const cbox = &layout_tree.boxes.items[bi];
                     if (cbox.parent == box_id && !cbox.is_fixed) {
+                        const c_cv = td_getComputedValues(ctx.styles, cbox.dom_node);
+                        const allow_shrink_w = if (ccv := c_cv) (ccv.box.width.kind != .Px) else true;
+                        const allow_shrink_h = if (ccv := c_cv) (ccv.box.height.kind != .Px) else true;
                         let shrunk = false;
-                        if (sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
+                        if (allow_shrink_w && sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
                             cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
                             cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
                             cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
                             shrunk = true;
                         }
-                        if (sb_h > 0.0 && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
+                        if (allow_shrink_h && sb_h > 0.0 && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
                             cbox.border_box.height = @max(0.0, cbox.border_box.height - sb_h);
                             cbox.padding_box.height = @max(0.0, cbox.padding_box.height - sb_h);
                             cbox.content_box.height = @max(0.0, cbox.content_box.height - sb_h);
@@ -4106,7 +4204,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, false, false, NULL_BOX_ID, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;
@@ -4116,6 +4214,66 @@ pub fn computeMoliLayoutWithGridTracks(
         height: TAvail.definite(eff_vh),
     };
     ctx.taffy_tree.computeLayoutWithMeasure(root_taffy, root_avail, td_measureTaffyNode, null)?;
+
+    // Second pass for:
+    // (a) `flex-direction: column; flex-wrap: wrap` with `height: auto` and definite `max-height`;
+    // (b) percentage-height children of stretched flex/grid items in indefinite-height containers.
+    let needs_relayout = false;
+    for (tid of ctx.box_to_taffy.items) {
+        if (tid == NULL_TAFFY_NODE) continue;
+        const st = ctx.taffy_tree.style(tid) catch continue;
+        if (st.display == .Flex
+            && (st.flex_direction == .Column || st.flex_direction == .ColumnReverse)
+            && st.flex_wrap != .NoWrap
+            && st.size.height.isAuto()
+            && st.max_size.height.kind == .Length
+            && ctx.taffy_tree.childCount(tid) > 1)
+        {
+            const lay = ctx.taffy_tree.layout(tid) catch continue;
+            const inset_h: f32 = if (st.box_sizing == .ContentBox)
+                lay.border.top + lay.border.bottom + lay.padding.top + lay.padding.bottom
+            else
+                0.0;
+            if (lay.size.height - inset_h >= st.max_size.height.value - 0.01) {
+                let mut_st = st;
+                mut_st.size.height = st.max_size.height;
+                ctx.taffy_tree.setStyle(tid, mut_st)?;
+                needs_relayout = true;
+            }
+        }
+    }
+    if (ctx.cleared_pct_heights.items.len > 0) {
+        for (cph of ctx.cleared_pct_heights.items) {
+            if (@as(usize, cph.stretched_box_id) < ctx.box_to_taffy.items.len) {
+                const anc_tid = ctx.box_to_taffy.items[@as(usize, cph.stretched_box_id)];
+                if (anc_tid != NULL_TAFFY_NODE) {
+                    const anc_lay = ctx.taffy_tree.layout(anc_tid) catch continue;
+                    const anc_st = ctx.taffy_tree.style(anc_tid) catch continue;
+                    if (anc_st.size.height.isAuto()) {
+                        const inset_h: f32 = if (anc_st.box_sizing == .ContentBox)
+                            anc_lay.border.top + anc_lay.border.bottom + anc_lay.padding.top + anc_lay.padding.bottom
+                        else
+                            0.0;
+                        let mut_anc = anc_st;
+                        mut_anc.size.height = taffy.Dimension.length(@max(0.0, anc_lay.size.height - inset_h));
+                        ctx.taffy_tree.setStyle(anc_tid, mut_anc)?;
+                    }
+                    const child_st = ctx.taffy_tree.style(cph.tid) catch continue;
+                    let mut_child = child_st;
+                    if (cph.is_max_height) {
+                        mut_child.max_size.height = taffy.Dimension.percent(cph.pct);
+                    } else {
+                        mut_child.size.height = taffy.Dimension.percent(cph.pct);
+                    }
+                    ctx.taffy_tree.setStyle(cph.tid, mut_child)?;
+                    needs_relayout = true;
+                }
+            }
+        }
+    }
+    if (needs_relayout) {
+        ctx.taffy_tree.computeLayoutWithMeasure(root_taffy, root_avail, td_measureTaffyNode, null)?;
+    }
 
     // Step 4: Project Taffy results into MoliLayoutTree with positioning, stacking & transforms.
     const initial_cb = ContainingBlockState{

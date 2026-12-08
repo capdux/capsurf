@@ -3456,6 +3456,73 @@ fn hasScopePseudo(s: []const u8): bool {
     return jsUndefined();
 }
 
+@c fn qjs_parsed_element_get_str_attr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const name: []const u8 = if (magic == 0) "action" else if (magic == 1) "method" else "target";
+    const k = jsNewString(ctx, name);
+    defer JS_FreeValue(ctx, k);
+    const v = callMethod1(ctx, this_val, "getAttribute", k);
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNewString(ctx, "");
+    }
+    return v;
+}
+
+@c fn qjs_parsed_element_set_str_attr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = func_data;
+    const name: []const u8 = if (magic == 0) "action" else if (magic == 1) "method" else "target";
+    const k = jsNewString(ctx, name);
+    defer JS_FreeValue(ctx, k);
+    const val = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
+    const r = callMethod2(ctx, this_val, "setAttribute", k, val);
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_parsed_element_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let cur = JS_GetPropertyStr(ctx, this_val, "parentNode");
+    let guard: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && guard < 128) : (guard += 1) {
+        const tag_v = JS_GetPropertyStr(ctx, cur, "tagName");
+        if (tag_v.tag == JS_TAG_STRING) {
+            const alloc = std.heap.c_allocator;
+            if (ts := jsValToOwnedSlice(ctx, alloc, tag_v) catch null) {
+                const is_form = eqlIgnoreCase(ts, "FORM");
+                alloc.free(ts);
+                if (is_form) {
+                    JS_FreeValue(ctx, tag_v);
+                    return cur;
+                }
+            }
+        }
+        JS_FreeValue(ctx, tag_v);
+        const next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+@c fn qjs_parsed_element_submit(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sf = JS_GetPropertyStr(ctx, g, "__capsurf_submitForm");
+    defer JS_FreeValue(ctx, sf);
+    if (JS_IsFunction(ctx, sf)) {
+        const sub = if (argc >= 1) unsafe { argv[0] } else jsNull();
+        let args: [2]JSValue = [this_val, sub];
+        const r = JS_Call(ctx, sf, g, 2, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_parsed_element_get_bool_attr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5237,6 +5304,10 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pe_proto, "isConnected", qjs_parsed_element_get_is_connected, null);
     webidlDefineGetterSetter(ctx, pe_proto, "sheet", qjs_parsed_element_get_sheet, null);
     webidlDefineGetterSetter(ctx, pe_proto, "type", qjs_parsed_element_get_type, qjs_parsed_element_set_type);
+    defineMagicGetterSetter(ctx, pe_proto, "action", 0, qjs_parsed_element_get_str_attr, qjs_parsed_element_set_str_attr);
+    defineMagicGetterSetter(ctx, pe_proto, "method", 1, qjs_parsed_element_get_str_attr, qjs_parsed_element_set_str_attr);
+    defineMagicGetterSetter(ctx, pe_proto, "target", 2, qjs_parsed_element_get_str_attr, qjs_parsed_element_set_str_attr);
+    webidlDefineGetterSetter(ctx, pe_proto, "form", qjs_parsed_element_get_form, null);
     defineMagicGetterSetter(ctx, pe_proto, "disabled", 0, qjs_parsed_element_get_bool_attr, qjs_parsed_element_set_bool_attr);
     defineMagicGetterSetter(ctx, pe_proto, "multiple", 1, qjs_parsed_element_get_bool_attr, qjs_parsed_element_set_bool_attr);
     webidlDefineGetterSetter(ctx, pe_proto, "checked", qjs_parsed_element_get_checked, qjs_parsed_element_set_checked);
@@ -5281,6 +5352,8 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     defineMagicMethod(ctx, pe_proto, "click", 0, 0, qjs_delegate_html_element_method);
     defineMagicMethod(ctx, pe_proto, "focus", 0, 1, qjs_delegate_html_element_method);
     defineMagicMethod(ctx, pe_proto, "blur", 0, 2, qjs_delegate_html_element_method);
+    webidlDefineMethod(ctx, pe_proto, "submit", qjs_parsed_element_submit, 0);
+    webidlDefineMethod(ctx, pe_proto, "requestSubmit", qjs_parsed_element_submit, 1);
     webidlDefineMethod(ctx, pe_proto, "getRootNode", qjs_parsed_element_get_root_node, 0);
     webidlDefineMethod(ctx, pe_proto, "contains", qjs_parsed_element_contains, 1);
     webidlDefineMethod(ctx, pe_proto, "scrollIntoView", qjs_noop, 0);

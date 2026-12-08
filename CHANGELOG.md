@@ -7013,3 +7013,9 @@
 - **修改**：
   - `src/render/painter.cp`、`src/css/cascade.cp`、`src/js/webidl_runtime.cp`、`src/js/impl/{animations_css,crypto,cssom_cascade,cssom_norm,cssom_rules,node_dom_core,range,selection,streams_core,window_css_used_p2,window_tail_globals}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/WebCryptoAPI/sign_verify/` **3/9 (680/813)**、`/streams/readable-byte-streams/` **6/10 (183/248)**、`/css/css-display/` **46/52**、`/css/css-cascade/` **75/90 (723/767)**、`/selection/shadow-dom/` **16/19 (48/58)**）
+
+### Phase 1421 (2026-12-08)
+- **修改**：
+  - `src/eval/wpt_native_runner.cp`、`src/net/cors.cp`、`src/layout/taffy_driver.cp`、`src/css/{cascade,ua_stylesheet}.cp`、`src/js/dom_binding.cp`
+  - `src/js/impl/{compression,fetch_core,html_forms_core,html_image_iframe,html_shim_parser,window_kbd_focus,window_tail_globals,xhr_sse}_impl.cp`
+  - `test/unit/net/test_cors_headers.cp`、`test/stats.md`、`GEMINI.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/wasm/jsapi/memory/` **11/11**、`/import-maps/` **17/17**、`/fetch/origin/` **1/1**、`/compression/` **16/19**、`/css/css-flexbox/` **249/261**）

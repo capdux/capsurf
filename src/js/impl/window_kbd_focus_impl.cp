@@ -1841,7 +1841,11 @@ fn wkfFindAssociatedForm(ctx: *JSContext, global: JSValue, el: JSValue): JSValue
 }
 
 fn wkfSubmitForm(ctx: *JSContext, global: JSValue, form: JSValue, submitter: JSValue) {
-    const sf = wkfGetStrProp(ctx, global, "submitForm");
+    let sf = wkfGetStrProp(ctx, global, "__capsurf_submitForm");
+    if (!JS_IsFunction(ctx, sf)) {
+        JS_FreeValue(ctx, sf);
+        sf = wkfGetStrProp(ctx, global, "submitForm");
+    }
     if (JS_IsFunction(ctx, sf)) {
         let args: [2]JSValue = [form, submitter];
         const res = unsafe { JS_Call(ctx, sf, global, 2, &args) };

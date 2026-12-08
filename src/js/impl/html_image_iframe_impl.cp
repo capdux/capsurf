@@ -2289,7 +2289,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "Worker", "SharedWorker", "ErrorEvent",
             \\    "getComputedStyle", "CSS", "matchMedia",
             \\    "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
-            \\    "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "EventTarget", "MutationObserver", "ResizeObserver",
+            \\    "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "CompressionStream", "DecompressionStream", "EventTarget", "MutationObserver", "ResizeObserver",
             \\    "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
             \\    "CountQueuingStrategy", "ByteLengthQueuingStrategy",
             \\    "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
@@ -2578,7 +2578,6 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      addEventListener: gg.addEventListener, removeEventListener: gg.removeEventListener
             \\    };
             \\    try { Object.defineProperty(gg, "document", { value: doc, writable: false, configurable: true, enumerable: true }); } catch (e) {}
-            \\    try { gg.location = win.location; } catch (e) {}
             \\    try { gg.self = win; } catch (e) {}
             \\    try { gg.parent = win.parent; } catch (e) {}
             \\    try { gg.top = win.top; } catch (e) {}
@@ -2588,7 +2587,6 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    try { gg.removeEventListener = win.removeEventListener.bind(win); } catch (e) {}
             \\    try { return fn(); } finally {
             \\      try { Object.defineProperty(gg, "document", { value: saved.document, writable: false, configurable: true, enumerable: true }); } catch (e) {}
-            \\      try { gg.location = saved.location; } catch (e) {}
             \\      try { gg.self = saved.self; } catch (e) {}
             \\      try { gg.parent = saved.parent; } catch (e) {}
             \\      try { gg.top = saved.top; } catch (e) {}
@@ -3739,10 +3737,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\      if (typeof setTimeout === "function") {
             \\        setTimeout(function () {
-            \\          if (iframeEl._navSeq !== seq) return;
+            \\          if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
             \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\        }, 0);
-            \\      } else {
+            \\      } else if (iframeEl.isConnected) {
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      }
             \\    });

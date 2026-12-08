@@ -12,6 +12,7 @@
 
 import {
     JSContext,
+    JSRuntime,
     JSValue,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
@@ -28,6 +29,14 @@ import {
     JS_DefinePropertyGetSet,
     JS_NewAtom,
     JS_FreeAtom,
+    JSClassDef,
+    JSGCObjectHeader,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObjectClass,
+    JS_SetOpaque,
+    JS_GetOpaque,
+    JS_SetClassProto,
     JS_NewObject,
     JS_NewArray,
     JS_NewCFunction2,
@@ -43,6 +52,8 @@ import {
     JS_ToFloat64,
     JS_ToInt32,
     JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
     JS_DupValue,
     JS_GetException,
     JS_Throw,
@@ -73,8 +84,10 @@ import {
 
 import {
     webidlDefineMethod,
+    webidlDefineGetterSetter,
     webidlDefineToStringTag,
     webidlThrowTypeError,
+    webidlThrowRangeError,
 } from "../webidl_runtime.cp";
 
 @c {
@@ -83,6 +96,19 @@ import {
     fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+    fn JS_GetRuntime(ctx: *JSContext): *JSRuntime;
+    fn JS_GetOpaque2(ctx: *JSContext, obj: JSValue, class_id: u32): *!?;
+    fn JS_GetClassProto(ctx: *JSContext, class_id: u32): JSValue;
+    fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
+    fn JS_NewArrayBuffer(
+        ctx: *JSContext,
+        buf: [*]u8!,
+        len: usize,
+        max_len: usize,
+        realloc_func: (@c fn(rt: *JSRuntime, opaque: *!?, ptr: *!?, size: usize): *!?)?,
+        opaque: *!?,
+        is_shared: bool,
+    ): JSValue;
 }
 
 const WTG_CFUNC_CONSTRUCTOR_OR_FUNC: i32 = 4;
@@ -3356,44 +3382,433 @@ fn installTestDriverInternal(ctx: *JSContext, global: JSValue) {
     return unsafe { JS_CallConstructor(ctx, ab_ctor, 1, @ptrCast(&args[0])) };
 }
 
-@c fn wtgWasmMemoryCtor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+const WASM_PAGE_SIZE: usize = 65536;
+const WASM_MAX_PAGES: u32 = 65536;
+
+pub let g_wasm_mem_class_id: u32 = 0;
+
+struct WasmMemoryBacking {
+    ptr: [*]u8!?;
+    cap: usize;
+    refcount: u32;
+}
+
+struct WasmMemoryData {
+    backing: *WasmMemoryBacking;
+    pages: u32;
+    max_pages: u32;
+    has_max: bool;
+    shared: bool;
+    is_resizable: bool;
+    buffer: JSValue;
+}
+
+fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
+    if (backing.refcount > 0) {
+        backing.refcount -= 1;
+    }
+    if (backing.refcount == 0) {
+        if (p := backing.ptr) {
+            std.heap.c_allocator.free(unsafe { p[0..backing.cap] });
+            backing.ptr = null;
+        }
+        std.heap.c_allocator.destroy(backing);
+    }
+}
+
+@c fn wtgWasmBufRealloc(rt: *JSRuntime, opaque: *!?, ptr: *!?, size: usize): *!? {
+    * = rt;
+    * = ptr;
+    if (opaque == null) return null;
+    let backing = unsafe { @as(*WasmMemoryBacking, @ptrCast(opaque.?)) };
+    if (size == 0) {
+        wtgWasmReleaseBacking(backing);
+        return null;
+    }
+    if (size > backing.cap) return null;
+    if (p := backing.ptr) {
+        return unsafe { @ptrCast(p) };
+    }
+    return null;
+}
+
+@c fn wtgWasmMemFinalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_wasm_mem_class_id)) {
+        const data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.buffer);
+        wtgWasmReleaseBacking(data.backing);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn wtgWasmMemGcMark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_wasm_mem_class_id)) {
+        const data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.buffer, mark_func);
+    }
+}
+
+fn wtgToEnforceRangeU32(ctx: *JSContext, val: JSValue): u32? {
+    let d: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &d, val) } < 0) return null;
+    if (std.math.isNan(d) || !std.math.isFinite(d)) {
+        * = webidlThrowTypeError(ctx, "Value must be a finite number");
+        return null;
+    }
+    const t = @trunc(d);
+    if (t < 0.0 || t > 4294967295.0) {
+        * = webidlThrowTypeError(ctx, "Value is outside the [0, 4294967295] range");
+        return null;
+    }
+    return @as(u32, @intFromFloat(t));
+}
+
+fn wtgWasmEnsureBackingCap(backing: *WasmMemoryBacking, min_cap: usize): bool {
+    const need = if (min_cap == 0) @as(usize, 1) else min_cap;
+    if (backing.ptr != null && backing.cap >= need) return true;
+    const new_slice = std.heap.c_allocator.alloc(u8, need) catch return false;
+    @memset(new_slice, 0);
+    if (old_p := backing.ptr) {
+        const copy_len = if (backing.cap < need) backing.cap else need;
+        if (copy_len > 0) {
+            unsafe { @memcpy(new_slice[0..copy_len], old_p[0..copy_len]); }
+        }
+        std.heap.c_allocator.free(unsafe { old_p[0..backing.cap] });
+    }
+    backing.ptr = new_slice.ptr;
+    backing.cap = need;
+    return true;
+}
+
+@c fn wtgWasmBufferRejectTransfer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "WebAssembly.Memory buffer cannot be transferred or detached");
+}
+
+@c fn wtgWasmBufferResizeData(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]const JSValue!,
+): JSValue {
+    * = magic;
+    const mem_val = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque2(ctx, mem_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    let data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
+
+    const arg0 = wtgGetArg(argc, argv, 0);
+    let new_len_f: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &new_len_f, arg0) } < 0) return jsException();
+    if (std.math.isNan(new_len_f) || new_len_f < 0.0 || !std.math.isFinite(new_len_f)) {
+        return webidlThrowRangeError(ctx, "Invalid array buffer length");
+    }
+    const new_len_trunc = @trunc(new_len_f);
+    const cur_bytes: f64 = @as(f64, @floatFromInt(data.pages)) * @as(f64, @floatFromInt(WASM_PAGE_SIZE));
+    const max_pages = if (data.has_max) data.max_pages else WASM_MAX_PAGES;
+    const max_bytes: f64 = @as(f64, @floatFromInt(max_pages)) * @as(f64, @floatFromInt(WASM_PAGE_SIZE));
+    if (new_len_trunc < cur_bytes || new_len_trunc > max_bytes) {
+        return webidlThrowRangeError(ctx, "Invalid array buffer length");
+    }
+    const new_bytes_u64: u64 = @intFromFloat(new_len_trunc);
+    if (new_bytes_u64 % @as(u64, WASM_PAGE_SIZE) != 0) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Memory buffer can only grow by page multiples");
+    }
+    const new_pages: u32 = @as(u32, @intCast(new_bytes_u64 / @as(u64, WASM_PAGE_SIZE)));
+
+    if (!data.shared) {
+        if (!wtgWasmEnsureBackingCap(data.backing, @as(usize, new_bytes_u64))) {
+            return webidlThrowRangeError(ctx, "Out of memory");
+        }
+    }
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const desc = wtgGetArg(argc, argv, 0);
-    let init_pages: f64 = 0.0;
-    let is_shared = false;
-    if (wtgIsObj(desc)) {
-        const iv = unsafe { JS_GetPropertyStr(ctx, desc, "initial") };
-        if (iv.tag == JS_TAG_INT || iv.tag == JS_TAG_FLOAT64) {
-            * = JS_ToFloat64(ctx, &init_pages, iv);
-        }
-        JS_FreeValue(ctx, iv);
-        const sv = unsafe { JS_GetPropertyStr(ctx, desc, "shared") };
-        is_shared = jsToBool(ctx, sv);
-        JS_FreeValue(ctx, sv);
+    const ab_ctor = if (data.shared)
+        unsafe { JS_GetPropertyStr(ctx, global, "SharedArrayBuffer") }
+    else
+        unsafe { JS_GetPropertyStr(ctx, global, "ArrayBuffer") };
+    defer JS_FreeValue(ctx, ab_ctor);
+    const ab_proto = unsafe { JS_GetPropertyStr(ctx, ab_ctor, "prototype") };
+    defer JS_FreeValue(ctx, ab_proto);
+    const proto_fn = if (data.shared)
+        unsafe { JS_GetPropertyStr(ctx, ab_proto, "grow") }
+    else
+        unsafe { JS_GetPropertyStr(ctx, ab_proto, "resize") };
+    defer JS_FreeValue(ctx, proto_fn);
+
+    let call_args: [1]JSValue = [ jsFloat(new_len_trunc) ];
+    const res = unsafe { JS_Call(ctx, proto_fn, this_val, 1, @ptrCast(&call_args[0])) };
+    if (jsIsException(res)) return res;
+    data.pages = new_pages;
+    return res;
+}
+
+fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData): JSValue {
+    const byte_len: usize = @as(usize, data.pages) * WASM_PAGE_SIZE;
+    const max_pages: u32 = if (data.has_max) data.max_pages else WASM_MAX_PAGES;
+    const max_len: usize = if (data.is_resizable) @as(usize, max_pages) * WASM_PAGE_SIZE else 0;
+
+    if (!wtgWasmEnsureBackingCap(data.backing, if (data.shared) @as(usize, max_pages) * WASM_PAGE_SIZE else byte_len)) {
+        return webidlThrowRangeError(ctx, "Out of memory");
     }
 
-    let ctor = unsafe { JS_GetPropertyStr(ctx, global, "ArrayBuffer") };
-    if (is_shared) {
-        const sab = unsafe { JS_GetPropertyStr(ctx, global, "SharedArrayBuffer") };
-        if (JS_IsFunction(ctx, sab)) {
-            JS_FreeValue(ctx, ctor);
-            ctor = sab;
+    data.backing.refcount += 1;
+    const raw_ptr = data.backing.ptr.?;
+    const opaque_ptr: *!? = unsafe { @ptrCast(data.backing) };
+    const buf = unsafe { JS_NewArrayBuffer(ctx, raw_ptr, byte_len, max_len, wtgWasmBufRealloc, opaque_ptr, data.shared) };
+    if (jsIsException(buf)) {
+        wtgWasmReleaseBacking(data.backing);
+        return buf;
+    }
+
+    if (data.is_resizable) {
+        let fdata: [1]JSValue = [ mem_obj ];
+        if (data.shared) {
+            const r_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmBufferResizeData, "grow", 1, 0, 1, @ptrCast(&fdata[0])) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "grow", r_fn, JS_PROP_CONFIGURABLE); }
         } else {
-            JS_FreeValue(ctx, sab);
+            const r_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmBufferResizeData, "resize", 1, 0, 1, @ptrCast(&fdata[0])) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "resize", r_fn, JS_PROP_CONFIGURABLE); }
         }
     }
-    defer JS_FreeValue(ctx, ctor);
 
-    const b_args: [1]JSValue = [ jsFloat(init_pages * 65536.0) ];
-    const buf = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&b_args[0])) };
-    if (jsIsException(buf)) return buf;
-    unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "__cp_non_transferable", jsBool(true), 0); }
+    if (!data.shared) {
+        const t1 = JS_NewCFunction2(ctx, wtgWasmBufferRejectTransfer, "transfer", 0, JS_CFUNC_generic, 0);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "transfer", t1, JS_PROP_CONFIGURABLE); }
+        const t2 = JS_NewCFunction2(ctx, wtgWasmBufferRejectTransfer, "transferToFixedLength", 0, JS_CFUNC_generic, 0);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "transferToFixedLength", t2, JS_PROP_CONFIGURABLE); }
+    } else {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+        defer JS_FreeValue(ctx, obj_ctor);
+        const freeze_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "freeze") };
+        defer JS_FreeValue(ctx, freeze_fn);
+        if (JS_IsFunction(ctx, freeze_fn)) {
+            let f_args: [1]JSValue = [ buf ];
+            const fr = unsafe { JS_Call(ctx, freeze_fn, obj_ctor, 1, @ptrCast(&f_args[0])) };
+            JS_FreeValue(ctx, fr);
+        }
+    }
+
+    return buf;
+}
+
+@c fn wtgWasmMemoryCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': 1 argument required, but only 0 present.");
+    }
+    const desc = wtgGetArg(argc, argv, 0);
+    if (!wtgIsObj(desc)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': descriptor must be an object");
+    }
+
+    // 1. initial
+    let has_initial = false;
+    let initial_pages: u32 = 0;
+    const iv = unsafe { JS_GetPropertyStr(ctx, desc, "initial") };
+    if (jsIsException(iv)) return iv;
+    if (!jsIsUndefined(iv)) {
+        has_initial = true;
+        const parsed = wtgToEnforceRangeU32(ctx, iv);
+        JS_FreeValue(ctx, iv);
+        if (parsed == null) return jsException();
+        initial_pages = parsed.?;
+    } else {
+        JS_FreeValue(ctx, iv);
+    }
+
+    // 2. maximum
+    let has_max = false;
+    let max_pages: u32 = 0;
+    const mv = unsafe { JS_GetPropertyStr(ctx, desc, "maximum") };
+    if (jsIsException(mv)) return mv;
+    if (!jsIsUndefined(mv)) {
+        has_max = true;
+        const parsed = wtgToEnforceRangeU32(ctx, mv);
+        JS_FreeValue(ctx, mv);
+        if (parsed == null) return jsException();
+        max_pages = parsed.?;
+    } else {
+        JS_FreeValue(ctx, mv);
+    }
+
+    // 3. minimum
+    let has_min = false;
+    let min_pages: u32 = 0;
+    const minv = unsafe { JS_GetPropertyStr(ctx, desc, "minimum") };
+    if (jsIsException(minv)) return minv;
+    if (!jsIsUndefined(minv)) {
+        has_min = true;
+        const parsed = wtgToEnforceRangeU32(ctx, minv);
+        JS_FreeValue(ctx, minv);
+        if (parsed == null) return jsException();
+        min_pages = parsed.?;
+    } else {
+        JS_FreeValue(ctx, minv);
+    }
+
+    // 4. shared
+    const sv = unsafe { JS_GetPropertyStr(ctx, desc, "shared") };
+    if (jsIsException(sv)) return sv;
+    const is_shared = jsToBool(ctx, sv);
+    JS_FreeValue(ctx, sv);
+
+    if (has_initial && has_min) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': Cannot specify both 'initial' and 'minimum'");
+    }
+    if (!has_initial && !has_min) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': 'initial' or 'minimum' is required");
+    }
+
+    const pages = if (has_initial) initial_pages else min_pages;
+    if (is_shared && !has_max) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': 'maximum' is required for shared memory");
+    }
+    if (has_max && pages > max_pages) {
+        return webidlThrowRangeError(ctx, "Failed to construct 'WebAssembly.Memory': initial size exceeds maximum");
+    }
+    if (pages > WASM_MAX_PAGES || (has_max && max_pages > WASM_MAX_PAGES)) {
+        return webidlThrowRangeError(ctx, "Failed to construct 'WebAssembly.Memory': size exceeds maximum");
+    }
+
+    const alloc = std.heap.c_allocator;
+    let backing = alloc.create(WasmMemoryBacking) catch return webidlThrowRangeError(ctx, "Out of memory");
+    backing.* = WasmMemoryBacking{ ptr: null, cap: 0, refcount: 1 };
+
+    let data = alloc.create(WasmMemoryData) catch {
+        wtgWasmReleaseBacking(backing);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    data.* = WasmMemoryData{
+        backing: backing,
+        pages: pages,
+        max_pages: max_pages,
+        has_max: has_max,
+        shared: is_shared,
+        is_resizable: false,
+        buffer: jsUndefined(),
+    };
+
+    const obj = JS_NewObjectClass(ctx, g_wasm_mem_class_id);
+    if (jsIsException(obj)) {
+        wtgWasmReleaseBacking(backing);
+        alloc.destroy(data);
+        return obj;
+    }
+
+    const buf = wtgWasmCreateBuffer(ctx, obj, data);
+    if (jsIsException(buf)) {
+        wtgWasmReleaseBacking(backing);
+        alloc.destroy(data);
+        JS_FreeValue(ctx, obj);
+        return buf;
+    }
+    data.buffer = buf;
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn wtgWasmMemoryGetBuffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.buffer);
+}
+
+@c fn wtgWasmMemoryGrow(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    let data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
+
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'grow' on 'WebAssembly.Memory': 1 argument required");
+    }
+    const delta_opt = wtgToEnforceRangeU32(ctx, wtgGetArg(argc, argv, 0));
+    if (delta_opt == null) return jsException();
+    const delta = delta_opt.?;
+
+    const old_pages = data.pages;
+    const max_limit = if (data.has_max) data.max_pages else WASM_MAX_PAGES;
+    if (delta > max_limit || old_pages > max_limit - delta) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Memory.grow(): Maximum memory size exceeded");
+    }
+    const new_pages = old_pages + delta;
+
+    if (!data.shared) {
+        JS_DetachArrayBuffer(ctx, data.buffer);
+        JS_FreeValue(ctx, data.buffer);
+        data.buffer = jsUndefined();
+    } else {
+        JS_FreeValue(ctx, data.buffer);
+        data.buffer = jsUndefined();
+    }
+
+    data.pages = new_pages;
+    const new_buf = wtgWasmCreateBuffer(ctx, this_val, data);
+    if (jsIsException(new_buf)) return new_buf;
+    data.buffer = new_buf;
+    return jsFloat(@as(f64, @floatFromInt(old_pages)));
+}
+
+@c fn wtgWasmMemoryType(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
 
     const out = JS_NewObject(ctx);
-    unsafe { * = JS_SetPropertyStr(ctx, out, "buffer", buf); }
+    unsafe { * = JS_SetPropertyStr(ctx, out, "minimum", jsFloat(@as(f64, @floatFromInt(data.pages)))); }
+    if (data.has_max) {
+        unsafe { * = JS_SetPropertyStr(ctx, out, "maximum", jsFloat(@as(f64, @floatFromInt(data.max_pages)))); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, out, "shared", jsBool(data.shared)); }
     return out;
+}
+
+@c fn wtgWasmMemoryToFixedLengthBuffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    let data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
+    if (!data.is_resizable) {
+        return JS_DupValue(ctx, data.buffer);
+    }
+    data.is_resizable = false;
+    if (!data.shared) {
+        JS_DetachArrayBuffer(ctx, data.buffer);
+    }
+    JS_FreeValue(ctx, data.buffer);
+    data.buffer = jsUndefined();
+    const new_buf = wtgWasmCreateBuffer(ctx, this_val, data);
+    if (jsIsException(new_buf)) return new_buf;
+    data.buffer = new_buf;
+    return JS_DupValue(ctx, data.buffer);
+}
+
+@c fn wtgWasmMemoryToResizableBuffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_mem_class_id);
+    if (ptr == null) return jsException();
+    let data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr.?)) };
+    if (data.is_resizable) {
+        return JS_DupValue(ctx, data.buffer);
+    }
+    data.is_resizable = true;
+    if (!data.shared) {
+        JS_DetachArrayBuffer(ctx, data.buffer);
+    }
+    JS_FreeValue(ctx, data.buffer);
+    data.buffer = jsUndefined();
+    const new_buf = wtgWasmCreateBuffer(ctx, this_val, data);
+    if (jsIsException(new_buf)) return new_buf;
+    data.buffer = new_buf;
+    return JS_DupValue(ctx, data.buffer);
 }
 
 fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
@@ -3428,7 +3843,31 @@ fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
     const has_mem = JS_IsFunction(ctx, cur_mem);
     JS_FreeValue(ctx, cur_mem);
     if (!has_mem) {
-        const mem_ctor = JS_NewCFunction2(ctx, wtgWasmMemoryCtor, "Memory", 1, WTG_CFUNC_CONSTRUCTOR_OR_FUNC, 0);
+        const rt = JS_GetRuntime(ctx);
+        if (g_wasm_mem_class_id == 0) {
+            * = JS_NewClassID(rt, &g_wasm_mem_class_id);
+        }
+        let mem_def = JSClassDef{
+            class_name: "WebAssembly.Memory",
+            finalizer: wtgWasmMemFinalizer,
+            gc_mark: wtgWasmMemGcMark,
+            call_fn: null,
+            exotic: null,
+        };
+        * = JS_NewClass(rt, g_wasm_mem_class_id, &mem_def);
+
+        const mem_proto = JS_NewObject(ctx);
+        webidlDefineGetterSetter(ctx, mem_proto, "buffer", wtgWasmMemoryGetBuffer, null);
+        webidlDefineMethod(ctx, mem_proto, "grow", wtgWasmMemoryGrow, 1);
+        webidlDefineMethod(ctx, mem_proto, "type", wtgWasmMemoryType, 0);
+        webidlDefineMethod(ctx, mem_proto, "toFixedLengthBuffer", wtgWasmMemoryToFixedLengthBuffer, 0);
+        webidlDefineMethod(ctx, mem_proto, "toResizableBuffer", wtgWasmMemoryToResizableBuffer, 0);
+        webidlDefineToStringTag(ctx, mem_proto, "WebAssembly.Memory");
+        JS_SetClassProto(ctx, g_wasm_mem_class_id, JS_DupValue(ctx, mem_proto));
+
+        const mem_ctor = JS_NewCFunction2(ctx, wtgWasmMemoryCtor, "Memory", 1, JS_CFUNC_constructor, 0);
+        JS_SetConstructor(ctx, mem_ctor, mem_proto);
+        JS_FreeValue(ctx, mem_proto);
         unsafe { * = JS_SetPropertyStr(ctx, wasm_obj, "Memory", mem_ctor); }
     }
 }

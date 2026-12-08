@@ -3923,6 +3923,8 @@ pub struct ComputedStyle {
             },
             .Table => {
                 _.display = Display.table();
+                _.border_spacing_h = 2.0;
+                _.border_spacing_v = 2.0;
             },
             .Thead => {
                 _.display = Display.tableHeaderGroup();
@@ -4187,8 +4189,10 @@ pub struct ComputedStyle {
             }
             _.border_collapse = p.border_collapse;
             _.parent_border_collapse = p.border_collapse;
-            _.border_spacing_h = p.border_spacing_h;
-            _.border_spacing_v = p.border_spacing_v;
+            if (tag != .Table) {
+                _.border_spacing_h = p.border_spacing_h;
+                _.border_spacing_v = p.border_spacing_v;
+            }
             _.caption_side = p.caption_side;
             let dst_cpi: usize = 0;
             let cpi: usize = 0;

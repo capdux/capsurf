@@ -1348,6 +1348,31 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
 
     // 4. Pick submission encoding from accept-charset or document.characterSet
     let doc = unsafe { JS_GetPropertyStr(ctx, form, "ownerDocument") };
+    {
+        let has_ifr = false;
+        if (fcIsObj(doc)) {
+            const chk_ifr = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+            has_ifr = fcIsObj(chk_ifr);
+            JS_FreeValue(ctx, chk_ifr);
+        }
+        if (!has_ifr) {
+            let cur = JS_DupValue(ctx, form);
+            let g_i: usize = 0;
+            while (fcIsObj(cur) && g_i < 128) : (g_i += 1) {
+                const nt = fcGetPropI32(ctx, cur, "nodeType", 0);
+                if (nt == 9) {
+                    JS_FreeValue(ctx, doc);
+                    doc = cur;
+                    cur = jsUndefined();
+                    break;
+                }
+                const pn = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+                JS_FreeValue(ctx, cur);
+                cur = pn;
+            }
+            JS_FreeValue(ctx, cur);
+        }
+    }
     if (!fcIsObj(doc)) {
         JS_FreeValue(ctx, doc);
         doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -1511,7 +1536,17 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             JS_FreeValue(ctx, frames);
         }
     } else if ((ft_trimmed.len == 0 || std.mem.eql(u8, ft_trimmed, "_self")) && fcIsObj(doc) && has_nav_iframe) {
-        const ifr = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+        let ifr = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+        if (!fcIsObj(ifr)) {
+            JS_FreeValue(ctx, ifr);
+            const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+            if (fcIsObj(dv)) {
+                ifr = unsafe { JS_GetPropertyStr(ctx, dv, "frameElement") };
+            } else {
+                ifr = jsUndefined();
+            }
+            JS_FreeValue(ctx, dv);
+        }
         if (fcIsObj(ifr)) {
             target_iframe = ifr;
         } else {

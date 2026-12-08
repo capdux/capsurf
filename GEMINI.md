@@ -555,3 +555,7 @@
 - **E2E 全量结果写入 `test/stats.md` & 禁重测固化（2026-12-07 用户固化规则）**：
   - 所有 E2E（含纯 CP 4 线程直连内核 CDP `test/e2e/cp/test_direct_cdp_e2e*.cp` 与 `bun test`）实测结果**必须及时写入 `test/stats.md`**，保持通过率与失败清单实时可查；
   - 已在 `test/stats.md` 登记为 **100% PASS（全绿）** 的批次/套件**禁止重复测试**，聚焦未通过与未测波次（仅在修改共享核心引擎代码后做必要的 `--smoke` 或受影响回归验证）。
+- **3 小时工程提效固化规则（2026-12-09 审计新增）**：
+  - **禁止并发子智能体同时重编 `wpt_native_cli` / `bin/main`**：两路子智能体并行修改源码时，必须隔离所编辑文件（严禁同时修改 `src/eval/wpt_native_runner.cp` 等共享入口），子智能体仅执行 `cpc fix`、`cpc brief -n 8` 与单测，由**主智能体在两路汇合后统一执行 1 次全量编译与 WPT 复测**，彻底消除并发编译冲突与重复 300s+ 构建开销。
+  - **重型测试 `systemd-run` 隔离 + 即时清理**：大内存或批量 WPT/PW 测试统一用 `systemd-run --scope --slice=agy.slice -p MemoryMax=16G -p TasksMax=128 --unit=<name> ...; RC=$?; systemctl stop <name>.scope 2>/dev/null || true; exit $RC` 包裹防服务器卡死；同时确保 `test/*/cp/` 均指向单进程 `/data/dev/capsurf/bin/main`（严禁残留不存在的 `bin_dev/main` 导致回退多进程 Chrome 触及 `TasksMax=128` 线程上限）。
+  - **`cap test -m` 过滤与栈大小铁律**：`cap test -m <dir> --filter <name>` 必须显式加 `--filter`（直接传文件路径会触发全目录发现）；已知挂起项（如 `test_dom_api_extensions.cp`）改用 `cap run -m` 执行；测试闭包内大结构体数组（如 `[32]ComputedStyle`）一律改为堆分配并拆至顶层函数，避免 `64MB` 协程栈溢出 `SIGSEGV`。

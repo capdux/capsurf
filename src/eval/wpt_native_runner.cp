@@ -15,12 +15,18 @@ import {
     JSModuleDef,
     JSValue,
     JS_Eval,
+    JS_EvalFunction,
+    JS_DupValue,
     JS_FreeValue,
+    JS_GetException,
+    JS_GetImportMeta,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
+    JS_SetModuleLoaderFunc,
     JS_ToInt32,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_generic,
     JS_NewStringLen,
     JS_ToCStringLen2,
@@ -32,15 +38,103 @@ import {
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
 import { CookieJar } from "../net/cookies.cp";
+import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
 import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
 
 @c {
     "unistd.h",
     fn usleep(usec: u32): i32;
+    fn js_strdup(ctx: *JSContext, str: [*c]const u8): [*c]u8;
+    fn JS_ThrowTypeError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
 }
 
 @tls let g_wpt_fixture_root: []const u8 = "";
 @tls let g_wpt_fixture_rel: []const u8 = "";
+@tls let g_wpt_doc_base_url: [1024]u8 = [0; 1024];
+@tls let g_wpt_doc_base_url_len: usize = 0;
+@tls let g_wpt_doc_origin: [256]u8 = [0; 256];
+@tls let g_wpt_doc_origin_len: usize = 0;
+
+struct WptImEntry {
+    key: []u8,
+    val: []u8,
+}
+
+struct WptImScope {
+    prefix: []u8,
+    entries: std.ArrayListUnmanaged(WptImEntry),
+}
+
+@tls let g_wpt_im_imports: std.ArrayListUnmanaged(WptImEntry) = .empty;
+@tls let g_wpt_im_scopes: std.ArrayListUnmanaged(WptImScope) = .empty;
+@tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
+@tls let g_wpt_csp_count: usize = 0;
+
+struct WptHttpStashEntry {
+    key: []u8,
+    origins: std.ArrayListUnmanaged([]u8),
+}
+
+@tls let g_wpt_http_stash: std.ArrayListUnmanaged(WptHttpStashEntry) = .empty;
+
+fn wptResetHttpStash() {
+    const alloc = std.heap.c_allocator;
+    for (*entry of g_wpt_http_stash.items) {
+        alloc.free(entry.key);
+        for (o of entry.origins.items) {
+            alloc.free(o);
+        }
+        entry.origins.deinit(alloc);
+    }
+    g_wpt_http_stash.deinit(alloc);
+    g_wpt_http_stash = .empty;
+}
+
+fn wptResetImportMapAndCsp() {
+    const alloc = std.heap.c_allocator;
+    for (entry of g_wpt_im_imports.items) {
+        alloc.free(entry.key);
+        alloc.free(entry.val);
+    }
+    g_wpt_im_imports.deinit(alloc);
+    g_wpt_im_imports = .empty;
+    for (*sc of g_wpt_im_scopes.items) {
+        alloc.free(sc.prefix);
+        for (entry of sc.entries.items) {
+            alloc.free(entry.key);
+            alloc.free(entry.val);
+        }
+        sc.entries.deinit(alloc);
+    }
+    g_wpt_im_scopes.deinit(alloc);
+    g_wpt_im_scopes = .empty;
+    g_wpt_csp_count = 0;
+    g_wpt_doc_base_url_len = 0;
+    g_wpt_doc_origin_len = 0;
+    wptResetHttpStash();
+}
+
+fn wptSetDocBaseUrl(url: []const u8) {
+    const n = @min(url.len, g_wpt_doc_base_url.len);
+    if (n > 0) @memcpy(g_wpt_doc_base_url[0..n], url[0..n]);
+    g_wpt_doc_base_url_len = n;
+    g_wpt_doc_origin_len = 0;
+    if (scheme_i := std.mem.indexOf(u8, url, "://")) {
+        const after = url[scheme_i + 3 ..];
+        const end_i = std.mem.indexOfScalar(u8, after, '/') ?? after.len;
+        const orig_len = @min(scheme_i + 3 + end_i, g_wpt_doc_origin.len);
+        @memcpy(g_wpt_doc_origin[0..orig_len], url[0..orig_len]);
+        g_wpt_doc_origin_len = orig_len;
+    }
+}
+
+fn wptDocBaseUrl(): []const u8 {
+    return g_wpt_doc_base_url[0..g_wpt_doc_base_url_len];
+}
+
+fn wptDocOrigin(): []const u8 {
+    return g_wpt_doc_origin[0..g_wpt_doc_origin_len];
+}
 
 fn wptEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
     if (s.len < suffix.len) return false;
@@ -142,6 +236,9 @@ fn wptIsBinaryResource(path: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
     defer alloc.free(rel_resolved);
+    if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
+        return jsNull();
+    }
     if (wptIsBinaryResource(rel_resolved)) {
         return JS_NewStringLen(raw_ctx, "".ptr, 0);
     }
@@ -2522,12 +2619,532 @@ fn wptIsModuleScriptType(script_type: []const u8): bool {
     return std.ascii.eqlIgnoreCase(std.mem.trim(u8, script_type, " \t\r\n"), "module");
 }
 
+fn wptIsImportMapScriptType(script_type: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(std.mem.trim(u8, script_type, " \t\r\n"), "importmap");
+}
+
+fn wptIsBareSpecifier(spec: []const u8): bool {
+    if (spec.len == 0) return true;
+    if (spec[0] == '/') return false;
+    if (std.mem.startsWith(u8, spec, "./") || std.mem.startsWith(u8, spec, "../")) return false;
+    if (std.mem.eql(u8, spec, ".") || std.mem.eql(u8, spec, "..")) return false;
+    if (std.mem.indexOf(u8, spec, "://") != null) return false;
+    if (std.mem.startsWith(u8, spec, "data:") || std.mem.startsWith(u8, spec, "blob:")) return false;
+    return true;
+}
+
+fn wptResolveUrlWithDots(base_url: []const u8, rel: []const u8, out_buf: []u8): []const u8 {
+    if (std.mem.indexOf(u8, rel, "://") != null || std.mem.startsWith(u8, rel, "data:") || std.mem.startsWith(u8, rel, "blob:")) {
+        const n = @min(rel.len, out_buf.len);
+        @memcpy(out_buf[0..n], rel[0..n]);
+        return out_buf[0..n];
+    }
+    let origin: []const u8 = "http://web-platform.test:8000";
+    let base_path: []const u8 = "/";
+    if (scheme_i := std.mem.indexOf(u8, base_url, "://")) {
+        const after = base_url[scheme_i + 3 ..];
+        if (slash_i := std.mem.indexOfScalar(u8, after, '/')) {
+            origin = base_url[0 .. scheme_i + 3 + slash_i];
+            base_path = after[slash_i..];
+        } else {
+            origin = base_url;
+            base_path = "/";
+        }
+    }
+    if (q_i := std.mem.indexOfScalar(u8, base_path, '?')) base_path = base_path[0..q_i];
+    if (h_i := std.mem.indexOfScalar(u8, base_path, '#')) base_path = base_path[0..h_i];
+
+    let rel_path = rel;
+    let rel_suffix: []const u8 = "";
+    if (q_i := std.mem.indexOfScalar(u8, rel, '?')) {
+        rel_path = rel[0..q_i];
+        rel_suffix = rel[q_i..];
+    } else if (h_i := std.mem.indexOfScalar(u8, rel, '#')) {
+        rel_path = rel[0..h_i];
+        rel_suffix = rel[h_i..];
+    }
+
+    let combined_buf: [2048]u8 = undefined;
+    let combined_len: usize = 0;
+    if (rel_path.len > 0 && rel_path[0] == '/') {
+        const n = @min(rel_path.len, combined_buf.len);
+        @memcpy(combined_buf[0..n], rel_path[0..n]);
+        combined_len = n;
+    } else {
+        const last_slash = std.mem.lastIndexOfScalar(u8, base_path, '/') ?? 0;
+        const dir_len = @min(last_slash + 1, combined_buf.len);
+        @memcpy(combined_buf[0..dir_len], base_path[0..dir_len]);
+        combined_len = dir_len;
+        const rem = @min(rel_path.len, combined_buf.len - combined_len);
+        @memcpy(combined_buf[combined_len .. combined_len + rem], rel_path[0..rem]);
+        combined_len += rem;
+    }
+    const combined = combined_buf[0..combined_len];
+    let segs: [64][]const u8 = undefined;
+    let seg_count: usize = 0;
+    let trailing_slash = combined.len > 0 && combined[combined.len - 1] == '/';
+    let it = std.mem.splitScalar(u8, combined, '/');
+    while (seg := it.next()) {
+        if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
+        if (std.mem.eql(u8, seg, "..")) {
+            if (seg_count > 0) seg_count -= 1;
+            continue;
+        }
+        if (seg_count < segs.len) {
+            segs[seg_count] = seg;
+            seg_count += 1;
+        }
+    }
+    let pos: usize = 0;
+    const on = @min(origin.len, out_buf.len);
+    @memcpy(out_buf[0..on], origin[0..on]);
+    pos = on;
+    if (seg_count == 0) {
+        if (pos < out_buf.len) {
+            out_buf[pos] = '/';
+            pos += 1;
+        }
+    } else {
+        let si: usize = 0;
+        while (si < seg_count) : (si += 1) {
+            if (pos < out_buf.len) {
+                out_buf[pos] = '/';
+                pos += 1;
+            }
+            const sn = @min(segs[si].len, out_buf.len - pos);
+            @memcpy(out_buf[pos .. pos + sn], segs[si][0..sn]);
+            pos += sn;
+        }
+        if (trailing_slash && pos < out_buf.len) {
+            out_buf[pos] = '/';
+            pos += 1;
+        }
+    }
+    const sufn = @min(rel_suffix.len, out_buf.len - pos);
+    if (sufn > 0) {
+        @memcpy(out_buf[pos .. pos + sufn], rel_suffix[0..sufn]);
+        pos += sufn;
+    }
+    return out_buf[0..pos];
+}
+
+fn wptAddImportMapEntry(entries: *std.ArrayListUnmanaged(WptImEntry), key: []const u8, val: []const u8) {
+    const alloc = std.heap.c_allocator;
+    for (e of entries.items) {
+        if (std.mem.eql(u8, e.key, key)) return;
+    }
+    const k_dup = alloc.dupe(u8, key) catch return;
+    const v_dup = alloc.dupe(u8, val) catch {
+        alloc.free(k_dup);
+        return;
+    };
+    entries.append(alloc, WptImEntry{ key: k_dup, val: v_dup }) catch {
+        alloc.free(k_dup);
+        alloc.free(v_dup);
+    };
+}
+
+fn wptAddScopeImportMapEntry(scope_prefix: []const u8, key: []const u8, val: []const u8) {
+    const alloc = std.heap.c_allocator;
+    for (*sc of g_wpt_im_scopes.items) {
+        if (std.mem.eql(u8, sc.prefix, scope_prefix)) {
+            wptAddImportMapEntry(&sc.entries, key, val);
+            return;
+        }
+    }
+    const p_dup = alloc.dupe(u8, scope_prefix) catch return;
+    let new_scope = WptImScope{
+        prefix: p_dup,
+        entries: .empty,
+    };
+    wptAddImportMapEntry(&new_scope.entries, key, val);
+    g_wpt_im_scopes.append(alloc, new_scope) catch {
+        alloc.free(p_dup);
+    };
+}
+
+fn wptEscapeJsonString(src: []const u8, out: []u8): []const u8 {
+    let pos: usize = 0;
+    for (c of src) {
+        if (pos + 6 >= out.len) break;
+        if (c == '"' || c == '\\') {
+            out[pos] = '\\';
+            out[pos + 1] = c;
+            pos += 2;
+        } else if (c == '\n') {
+            out[pos] = '\\';
+            out[pos + 1] = 'n';
+            pos += 2;
+        } else if (c == '\r') {
+            out[pos] = '\\';
+            out[pos + 1] = 'r';
+            pos += 2;
+        } else if (c == '\t') {
+            out[pos] = '\\';
+            out[pos + 1] = 't';
+            pos += 2;
+        } else if (c < 0x20) {
+            out[pos] = ' ';
+            pos += 1;
+        } else {
+            out[pos] = c;
+            pos += 1;
+        }
+    }
+    return out[0..pos];
+}
+
+fn wptProcessImportMap(raw_ctx: *JSContext, raw_json: []const u8, base_url: []const u8) {
+    const alloc = std.heap.c_allocator;
+    let raw_esc = alloc.alloc(u8, raw_json.len * 2 + 16) catch return;
+    defer alloc.free(raw_esc);
+    const esc_json = wptEscapeJsonString(raw_json, raw_esc);
+    let base_buf: [2048]u8 = undefined;
+    const esc_base = wptEscapeJsonString(base_url, &base_buf);
+    let script_buf = alloc.alloc(u8, esc_json.len + esc_base.len + 2048) catch return;
+    defer alloc.free(script_buf);
+    const js = std.fmt.bufPrint(
+        script_buf,
+        "(function(){{try{{var obj=JSON.parse(\"{s}\");if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';var base=\"{s}\";var out=[];var normKey=function(k){{if(/^(?:\\/|\\.\\.?\\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(k)){{try{{return new URL(k,base).href;}}catch(e){{return null;}}}}return k;}};if(obj.imports&&typeof obj.imports==='object'&&!Array.isArray(obj.imports)){{var ks=Object.keys(obj.imports);for(var i=0;i<ks.length;i++){{var k=ks[i];var v=obj.imports[k];if(typeof v!=='string')continue;var nk=normKey(k);if(!nk)continue;var nv=null;try{{nv=new URL(v,base).href;}}catch(e){{continue;}}if(nk.endsWith('/')&&!nv.endsWith('/'))continue;out.push('I\\t'+nk+'\\t'+nv);}}}}if(obj.scopes&&typeof obj.scopes==='object'&&!Array.isArray(obj.scopes)){{var sks=Object.keys(obj.scopes);for(var si=0;si<sks.length;si++){{var sk=sks[si];var sm=obj.scopes[sk];if(!sm||typeof sm!=='object'||Array.isArray(sm))continue;var nsk=null;try{{nsk=new URL(sk,base).href;}}catch(e){{continue;}}var ks2=Object.keys(sm);for(var j=0;j<ks2.length;j++){{var k2=ks2[j];var v2=sm[k2];if(typeof v2!=='string')continue;var nk2=normKey(k2);if(!nk2)continue;var nv2=null;try{{nv2=new URL(v2,base).href;}}catch(e){{continue;}}if(nk2.endsWith('/')&&!nv2.endsWith('/'))continue;out.push('S\\t'+nsk+'\\t'+nk2+'\\t'+nv2);}}}}}}return out.join('\\n');}}catch(e){{return '';}}}})()",
+        .{ esc_json, esc_base },
+    ) catch return;
+
+    let zbuf = alloc.alloc(u8, js.len + 1) catch return;
+    defer alloc.free(zbuf);
+    @memcpy(zbuf[0..js.len], js);
+    zbuf[js.len] = 0;
+    const res_v = JS_Eval(raw_ctx, zbuf[0..js.len].ptr, js.len, "<importmap>", 0);
+    defer JS_FreeValue(raw_ctx, res_v);
+    if (jsIsException(res_v)) {
+        const exc = JS_GetException(raw_ctx);
+        JS_FreeValue(raw_ctx, exc);
+        return;
+    }
+    let res_len: usize = 0;
+    const res_ptr = JS_ToCStringLen2(raw_ctx, &res_len, res_v, 0);
+    if (res_ptr == null) return;
+    defer JS_FreeCString(raw_ctx, res_ptr);
+    const res_s = unsafe { res_ptr.?[0..res_len] };
+    if (res_s.len == 0) return;
+
+    let lines = std.mem.splitScalar(u8, res_s, '\n');
+    while (line := lines.next()) {
+        if (line.len < 3) continue;
+        if (line[0] == 'I' && line[1] == '\t') {
+            const rest = line[2..];
+            if (tab := std.mem.indexOfScalar(u8, rest, '\t')) {
+                const k = rest[0..tab];
+                const v = rest[tab + 1 ..];
+                if (k.len > 0 && v.len > 0) wptAddImportMapEntry(&g_wpt_im_imports, k, v);
+            }
+        } else if (line[0] == 'S' && line[1] == '\t') {
+            const rest = line[2..];
+            if (tab1 := std.mem.indexOfScalar(u8, rest, '\t')) {
+                const sc = rest[0..tab1];
+                const rest2 = rest[tab1 + 1 ..];
+                if (tab2 := std.mem.indexOfScalar(u8, rest2, '\t')) {
+                    const k = rest2[0..tab2];
+                    const v = rest2[tab2 + 1 ..];
+                    if (sc.len > 0 && k.len > 0 && v.len > 0) wptAddScopeImportMapEntry(sc, k, v);
+                }
+            }
+        }
+    }
+}
+
+fn wptMatchImportEntries(entries: []const WptImEntry, spec: []const u8, norm_url: []const u8, out_buf: []u8): ([]const u8)? {
+    for (e of entries) {
+        if (std.mem.eql(u8, e.key, spec) || (norm_url.len > 0 && std.mem.eql(u8, e.key, norm_url))) {
+            const n = @min(e.val.len, out_buf.len);
+            @memcpy(out_buf[0..n], e.val[0..n]);
+            return out_buf[0..n];
+        }
+    }
+    let best_len: usize = 0;
+    let best_val: []const u8 = "";
+    let best_suf: []const u8 = "";
+    for (e of entries) {
+        if (e.key.len == 0 || e.key[e.key.len - 1] != '/') continue;
+        if (std.mem.startsWith(u8, spec, e.key) && e.key.len > best_len) {
+            best_len = e.key.len;
+            best_val = e.val;
+            best_suf = spec[e.key.len..];
+        } else if (norm_url.len > 0 && std.mem.startsWith(u8, norm_url, e.key) && e.key.len > best_len) {
+            best_len = e.key.len;
+            best_val = e.val;
+            best_suf = norm_url[e.key.len..];
+        }
+    }
+    if (best_len > 0) {
+        let pos: usize = 0;
+        const vn = @min(best_val.len, out_buf.len);
+        @memcpy(out_buf[0..vn], best_val[0..vn]);
+        pos = vn;
+        const sn = @min(best_suf.len, out_buf.len - pos);
+        @memcpy(out_buf[pos .. pos + sn], best_suf[0..sn]);
+        pos += sn;
+        return out_buf[0..pos];
+    }
+    return null;
+}
+
+fn wptResolveModuleSpecifier(spec: []const u8, base_url: []const u8, out_buf: []u8): []const u8 {
+    let norm_buf: [1024]u8 = undefined;
+    let norm_url: []const u8 = "";
+    if (!wptIsBareSpecifier(spec)) {
+        norm_url = wptResolveUrlWithDots(base_url, spec, &norm_buf);
+    }
+
+    // Check scopes from longest matching prefix to shortest
+    let used_len: usize = 1000000;
+    while (true) {
+        let best_idx: usize? = null;
+        let best_len: usize = 0;
+        let si: usize = 0;
+        while (si < g_wpt_im_scopes.items.len) : (si += 1) {
+            const p = g_wpt_im_scopes.items[si].prefix;
+            if (p.len >= used_len) continue;
+            const matches = std.mem.eql(u8, base_url, p) ||
+                (p.len > 0 && p[p.len - 1] == '/' && std.mem.startsWith(u8, base_url, p));
+            if (matches && p.len > best_len) {
+                best_len = p.len;
+                best_idx = si;
+            }
+        }
+        if (bi := best_idx) {
+            if (hit := wptMatchImportEntries(g_wpt_im_scopes.items[bi].entries.items, spec, norm_url, out_buf)) {
+                return hit;
+            }
+            used_len = best_len;
+        } else {
+            break;
+        }
+    }
+
+    if (hit := wptMatchImportEntries(g_wpt_im_imports.items, spec, norm_url, out_buf)) {
+        return hit;
+    }
+
+    if (norm_url.len > 0) {
+        const n = @min(norm_url.len, out_buf.len);
+        @memcpy(out_buf[0..n], norm_url[0..n]);
+        return out_buf[0..n];
+    }
+    const n = @min(spec.len, out_buf.len);
+    @memcpy(out_buf[0..n], spec[0..n]);
+    return out_buf[0..n];
+}
+
+@c fn wptNativeImportMetaResolve(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "import.meta.resolve requires 1 argument");
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+    if (sptr == null) return JS_ThrowTypeError(ctx, "Invalid specifier");
+    defer JS_FreeCString(ctx, sptr);
+    const spec = unsafe { sptr.?[0..slen] };
+
+    let blen: usize = 0;
+    const bptr = JS_ToCStringLen2(ctx, &blen, unsafe { func_data[0] }, 0);
+    let base_url: []const u8 = wptDocBaseUrl();
+    if (bptr != null) {
+        const bs = unsafe { bptr.?[0..blen] };
+        if (bs.len > 0) base_url = bs;
+    }
+    defer if (bptr != null) JS_FreeCString(ctx, bptr);
+
+    let out_buf: [1024]u8 = undefined;
+    const resolved = wptResolveModuleSpecifier(spec, base_url, &out_buf);
+    if (wptIsBareSpecifier(resolved)) {
+        return JS_ThrowTypeError(ctx, "Bare module specifier requires an import map");
+    }
+    return JS_NewStringLen(ctx, resolved.ptr, resolved.len);
+}
+
+fn wptSetModuleImportMeta(ctx: *JSContext, m: *JSModuleDef, full_url: []const u8) {
+    const meta_obj = JS_GetImportMeta(ctx, m);
+    if (!jsIsException(meta_obj)) {
+        const url_val = JS_NewStringLen(ctx, full_url.ptr, full_url.len);
+        * = JS_SetPropertyStr(ctx, meta_obj, "url", JS_DupValue(ctx, url_val));
+    let fdata: [1]JSValue = [url_val];
+    const resolve_fn = JS_NewCFunctionData2(ctx, wptNativeImportMetaResolve, "resolve", 1, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+    * = JS_SetPropertyStr(ctx, meta_obj, "resolve", resolve_fn);
+        JS_FreeValue(ctx, url_val);
+        JS_FreeValue(ctx, meta_obj);
+    }
+}
+
+@c fn wptNativeModuleNormalize(ctx: *JSContext, module_base_name: [*c]const u8, module_name: [*c]const u8, opaque_ptr: *!?): [*c]u8 {
+    * = opaque_ptr;
+    if (module_name == null) return js_strdup(ctx, "");
+    const raw_name = std.mem.span(module_name);
+    if (raw_name.len == 0) return js_strdup(ctx, module_name);
+    let base_url = wptDocBaseUrl();
+    if (module_base_name != null) {
+        const bn = std.mem.span(module_base_name);
+        if (std.mem.indexOf(u8, bn, "://") != null) {
+            base_url = bn;
+        }
+    }
+    let out_buf: [1024]u8 = undefined;
+    const resolved = wptResolveModuleSpecifier(raw_name, base_url, &out_buf);
+    if (resolved.len < out_buf.len) {
+        out_buf[resolved.len] = 0;
+        return js_strdup(ctx, unsafe { @ptrCast(&out_buf[0]) });
+    }
+    return js_strdup(ctx, module_name);
+}
+
+fn wptStripWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
+    const wpt_hosts: [12][]const u8 = [
+        "http://web-platform.test:8000",
+        "http://web-platform.test:8001",
+        "https://web-platform.test:8443",
+        "https://web-platform.test:8444",
+        "http://www1.web-platform.test:8000",
+        "http://www1.web-platform.test:8001",
+        "https://www1.web-platform.test:8443",
+        "https://www1.web-platform.test:8444",
+        "http://www2.web-platform.test:8000",
+        "http://www2.web-platform.test:8001",
+        "https://www2.web-platform.test:8443",
+        "https://www2.web-platform.test:8444",
+    ];
+    for (p of wpt_hosts) {
+        if (std.mem.startsWith(u8, raw_url, p)) {
+            return raw_url[p.len..];
+        }
+    }
+    if (std.mem.indexOf(u8, raw_url, "://") != null) return null;
+    return raw_url;
+}
+
+fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
+    let out: std.ArrayList(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < body.len) {
+        if (i + 3 < body.len && body[i] == '{' && body[i + 1] == '{') {
+            if (rel_end := std.mem.indexOf(u8, body[i + 2 ..], "}}")) {
+                if (rel_end <= 64) {
+                    const key = body[i + 2 .. i + 2 + rel_end];
+                    if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
+                        let repl: ([]const u8)? = null;
+                        if (std.mem.eql(u8, key, "hosts[alt][]")) {
+                            repl = "not-web-platform.test";
+                        } else if (std.mem.eql(u8, key, "hosts[][www]") || std.mem.eql(u8, key, "hosts[][www1]") || std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
+                            repl = "www1.web-platform.test";
+                        } else if (std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]")) {
+                            repl = "www1.not-web-platform.test";
+                        } else if (std.mem.eql(u8, key, "hosts[][www2]") || std.mem.eql(u8, key, "domains[www2]")) {
+                            repl = "www2.web-platform.test";
+                        } else if (std.mem.eql(u8, key, "hosts[alt][www2]")) {
+                            repl = "www2.not-web-platform.test";
+                        } else if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
+                            std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
+                            std.mem.eql(u8, key, "location[hostname]"))
+                        {
+                            repl = "web-platform.test";
+                        } else if (std.mem.eql(u8, key, "ports[http][0]") || std.mem.eql(u8, key, "location[port]")) {
+                            repl = "8000";
+                        } else if (std.mem.eql(u8, key, "ports[http][1]")) {
+                            repl = "8001";
+                        } else if (std.mem.eql(u8, key, "ports[https][0]")) {
+                            repl = "8443";
+                        } else if (std.mem.eql(u8, key, "ports[https][1]")) {
+                            repl = "8444";
+                        } else if (std.mem.eql(u8, key, "location[server]")) {
+                            repl = "http://web-platform.test:8000";
+                        } else if (std.mem.eql(u8, key, "location[host]")) {
+                            repl = "web-platform.test:8000";
+                        } else if (std.mem.eql(u8, key, "location[scheme]")) {
+                            repl = "http";
+                        }
+                        if (r := repl) {
+                            out.appendSlice(alloc, r) catch {
+                                out.deinit(alloc);
+                                return null;
+                            };
+                            i += 4 + rel_end;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.append(alloc, body[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(alloc);
+        return null;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body: []const u8): ([]u8)? {
+    const clean_url = wptStripQueryAndHash(raw_url);
+    const is_sub = std.mem.indexOf(u8, clean_url, ".sub.") != null || std.mem.indexOf(u8, raw_url, "pipe=sub") != null;
+    if (!is_sub) return null;
+
+    let cur_buf: ([]u8)? = wptSubstSubVarsAlloc(alloc, raw_body);
+    let cur: []const u8 = raw_body;
+    if (cb := cur_buf) {
+        cur = cb;
+    }
+
+    if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
+        const after_q = raw_url[q_idx + 1 ..];
+        const query = if (h_idx := std.mem.indexOfScalar(u8, after_q, '#')) after_q[0..h_idx] else after_q;
+        let q_it = std.mem.splitScalar(u8, query, '&');
+        while (pair := q_it.next()) {
+            if (eq_idx := std.mem.indexOfScalar(u8, pair, '=')) {
+                const qk = pair[0..eq_idx];
+                const qv = pair[eq_idx + 1 ..];
+                let pat_buf: [128]u8 = [0; 128];
+                if (qk.len + 9 <= pat_buf.len) {
+                    const pat = std.fmt.bufPrint(&pat_buf, "{{{{GET[{s}]}}}}", .{qk}) catch "";
+                    if (pat.len > 0 && std.mem.indexOf(u8, cur, pat) != null) {
+                        if (rep := std.mem.replaceOwned(u8, alloc, cur, pat, qv) catch null) {
+                            if (old := cur_buf) alloc.free(old);
+                            cur_buf = rep;
+                            cur = rep;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return cur_buf;
+}
+
 @c fn wptNativeModuleLoader(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?): (*JSModuleDef)? {
     * = opaque_ptr;
     if (g_wpt_fixture_root.len == 0) return null;
     const raw_name = std.mem.span(module_name);
     if (raw_name.len == 0) return null;
-    let rel = wptStripQueryAndHash(raw_name);
+
+    if (g_wpt_csp_count > 0 && std.mem.indexOf(u8, raw_name, "://") != null) {
+        let pi: usize = 0;
+        while (pi < g_wpt_csp_count) : (pi += 1) {
+            if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), raw_name, "", false, false)) {
+                return null;
+            }
+        }
+    }
+
+    const path_opt = wptStripWptOriginPrefix(raw_name);
+    if (path_opt == null) return null;
+    const path_after_origin = path_opt.?;
+    let rel = wptStripQueryAndHash(path_after_origin);
     while (rel.len > 0 && rel[0] == '/') {
         rel = rel[1..];
     }
@@ -2535,8 +3152,13 @@ fn wptIsModuleScriptType(script_type: []const u8): bool {
     const allocator = std.heap.page_allocator;
     const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch return null;
     defer allocator.free(full_path);
-    const code = wptReadFileAlloc(allocator, full_path) catch return null;
-    defer allocator.free(code);
+    const raw_code = wptReadFileAlloc(allocator, full_path) catch return null;
+    defer allocator.free(raw_code);
+    let code: []const u8 = raw_code;
+    let sub_code: ([]u8)? = wptApplySubVarsAlloc(allocator, raw_name, raw_code);
+    if (sc := sub_code) code = sc;
+    defer if (sc := sub_code) allocator.free(sc);
+
     let zbuf = allocator.alloc(u8, code.len + 1) catch return null;
     defer allocator.free(zbuf);
     @memcpy(zbuf[0..code.len], code);
@@ -2547,8 +3169,255 @@ fn wptIsModuleScriptType(script_type: []const u8): bool {
     }
     const ptr_val = @as(usize, @intCast(val.u.uint64));
     const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+    wptSetModuleImportMeta(raw_ctx, m, raw_name);
     JS_FreeValue(raw_ctx, val);
     return m;
+}
+
+fn wptUrlDecodeAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)! {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(alloc);
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '%' && i + 2 < s.len) {
+            const hi = std.fmt.charToDigit(s[i + 1], 16) catch null;
+            const lo = std.fmt.charToDigit(s[i + 2], 16) catch null;
+            if (hi != null && lo != null) {
+                out.append(alloc, (hi.? << 4) | lo.?)?;
+                i += 3;
+                continue;
+            }
+        } else if (s[i] == '+') {
+            out.append(alloc, ' ')?;
+            i += 1;
+            continue;
+        }
+        out.append(alloc, s[i])?;
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn wptQueryParamAlloc(alloc: std.mem.Allocator, query: []const u8, key: []const u8): ([]u8)? {
+    let it = std.mem.splitScalar(u8, query, '&');
+    while (part := it.next()) {
+        if (eq := std.mem.indexOfScalar(u8, part, '=')) {
+            if (std.mem.eql(u8, part[0..eq], key)) {
+                return wptUrlDecodeAlloc(alloc, part[eq + 1 ..]) catch null;
+            }
+        } else if (std.mem.eql(u8, part, key)) {
+            return alloc.alloc(u8, 0) catch null;
+        }
+    }
+    return null;
+}
+
+fn wptHasQueryFlag(query: []const u8, key: []const u8): bool {
+    let it = std.mem.splitScalar(u8, query, '&');
+    while (part := it.next()) {
+        const k = if (eq := std.mem.indexOfScalar(u8, part, '=')) part[0..eq] else part;
+        if (std.mem.eql(u8, k, key)) return true;
+    }
+    return false;
+}
+
+fn wptExtractJsonHeaderField(headers_json: []const u8, target_name: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i < headers_json.len) {
+        if (headers_json[i] != '"') {
+            i += 1;
+            continue;
+        }
+        const k_start = i + 1;
+        let k_end = k_start;
+        while (k_end < headers_json.len && headers_json[k_end] != '"') : (k_end += 1) {
+            if (headers_json[k_end] == '\\' && k_end + 1 < headers_json.len) k_end += 1;
+        }
+        if (k_end >= headers_json.len) break;
+        const k_slice = headers_json[k_start..k_end];
+        let j = k_end + 1;
+        while (j < headers_json.len && (headers_json[j] == ' ' || headers_json[j] == ':' || headers_json[j] == '\t')) : (j += 1) {}
+        if (j < headers_json.len && headers_json[j] == '"') {
+            const v_start = j + 1;
+            let v_end = v_start;
+            while (v_end < headers_json.len && headers_json[v_end] != '"') : (v_end += 1) {
+                if (headers_json[v_end] == '\\' && v_end + 1 < headers_json.len) v_end += 1;
+            }
+            if (v_end < headers_json.len) {
+                if (std.ascii.eqlIgnoreCase(k_slice, target_name)) {
+                    return headers_json[v_start..v_end];
+                }
+                i = v_end + 1;
+                continue;
+            }
+        }
+        i = k_end + 1;
+    }
+    return null;
+}
+
+fn wptMakeHttpMetaJson(
+    raw_ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    status: u16,
+    status_text: []const u8,
+    final_url: []const u8,
+    headers_kv_json: []const u8,
+    body: []const u8,
+): JSValue {
+    const enc_len = std.base64.standard.Encoder.calcSize(body.len);
+    const b64_buf = alloc.alloc(u8, enc_len) catch return jsNull();
+    defer alloc.free(b64_buf);
+    const b64 = std.base64.standard.Encoder.encode(b64_buf, body);
+
+    let url_esc_buf: [2048]u8 = undefined;
+    const esc_url = wptEscapeJsonString(final_url, &url_esc_buf);
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    defer out.deinit(alloc);
+    const prefix = std.fmt.allocPrint(
+        alloc,
+        "{{\"status\":{d},\"statusText\":\"{s}\",\"url\":\"{s}\",\"redirected\":false,\"headers\":{{{s}}},\"bodyBase64\":\"",
+        .{ status, status_text, esc_url, headers_kv_json },
+    ) catch return jsNull();
+    defer alloc.free(prefix);
+    out.appendSlice(alloc, prefix) catch return jsNull();
+    out.appendSlice(alloc, b64) catch return jsNull();
+    out.appendSlice(alloc, "\"}") catch return jsNull();
+    return JS_NewStringLen(raw_ctx, out.items.ptr, out.items.len);
+}
+
+@c fn wptNativeHttpRequest(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsNull();
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = unsafe { u_ptr.?[0..u_len] };
+
+    let h_len: usize = 0;
+    let h_ptr: ([*]const u8)? = null;
+    let headers_json: []const u8 = "{}";
+    if (argc >= 5) {
+        h_ptr = JS_ToCStringLen2(raw_ctx, &h_len, unsafe { argv[4] }, 0);
+        if (h_ptr != null) headers_json = unsafe { h_ptr.?[0..h_len] };
+    }
+    defer if (h_ptr != null) JS_FreeCString(raw_ctx, h_ptr);
+
+    const alloc = std.heap.c_allocator;
+    const path_no_q = wptStripQueryAndHash(raw_url);
+    let query: []const u8 = "";
+    if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
+        const after = raw_url[q_idx + 1 ..];
+        query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/fetch/origin/resources/redirect-and-stash.py")) {
+        const stash_opt = wptQueryParamAlloc(alloc, query, "stash");
+        if (stash_opt == null) return jsNull();
+        const stash_key = stash_opt.?;
+        defer alloc.free(stash_key);
+
+        if (wptHasQueryFlag(query, "dump")) {
+            let json_buf = std.ArrayListUnmanaged(u8).empty;
+            defer json_buf.deinit(alloc);
+            let found = false;
+            for (entry of g_wpt_http_stash.items) {
+                if (std.mem.eql(u8, entry.key, stash_key)) {
+                    found = true;
+                    json_buf.append(alloc, '[') catch {};
+                    let oi: usize = 0;
+                    while (oi < entry.origins.items.len) : (oi += 1) {
+                        if (oi > 0) json_buf.append(alloc, ',') catch {};
+                        let esc_buf: [512]u8 = undefined;
+                        const esc_o = wptEscapeJsonString(entry.origins.items[oi], &esc_buf);
+                        json_buf.append(alloc, '"') catch {};
+                        json_buf.appendSlice(alloc, esc_o) catch {};
+                        json_buf.append(alloc, '"') catch {};
+                    }
+                    json_buf.append(alloc, ']') catch {};
+                    break;
+                }
+            }
+            if (!found) json_buf.appendSlice(alloc, "null") catch {};
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", json_buf.items);
+        }
+
+        const origin_hdr = wptExtractJsonHeaderField(headers_json, "origin") ?? "no Origin header";
+        const orig_dup = alloc.dupe(u8, origin_hdr) catch return jsNull();
+        let found_idx: usize? = null;
+        let si: usize = 0;
+        while (si < g_wpt_http_stash.items.len) : (si += 1) {
+            if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, stash_key)) {
+                found_idx = si;
+                break;
+            }
+        }
+        if (fi := found_idx) {
+            g_wpt_http_stash.items[fi].origins.append(alloc, orig_dup) catch alloc.free(orig_dup);
+        } else {
+            const k_dup = alloc.dupe(u8, stash_key) catch {
+                alloc.free(orig_dup);
+                return jsNull();
+            };
+            let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
+            new_e.origins.append(alloc, orig_dup) catch {};
+            g_wpt_http_stash.append(alloc, new_e) catch {};
+        }
+
+        if (loc := wptQueryParamAlloc(alloc, query, "location")) {
+            defer alloc.free(loc);
+            let loc_buf = std.ArrayListUnmanaged(u8).empty;
+            defer loc_buf.deinit(alloc);
+            loc_buf.appendSlice(alloc, loc) catch {};
+            if (wptHasQueryFlag(query, "dummyJS")) {
+                loc_buf.appendSlice(alloc, "&dummyJS") catch {};
+            }
+            let loc_esc_buf: [2048]u8 = undefined;
+            const esc_loc = wptEscapeJsonString(loc_buf.items, &loc_esc_buf);
+            let hdr_buf: [2200]u8 = undefined;
+            const hdr_json = std.fmt.bufPrint(&hdr_buf, "\"location\":\"{s}\",\"access-control-allow-origin\":\"*\"", .{esc_loc}) catch "";
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 308, "Permanent Redirect", raw_url, hdr_json, "");
+        }
+
+        if (wptHasQueryFlag(query, "dummyJS")) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/javascript\",\"access-control-allow-origin\":\"*\"", "console.log('dummy JS')");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", "<meta charset=utf-8>\n<body><script>parent.postMessage('loaded','*')</script></body>");
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/fetch/origin/resources/referrer-policy.py")) {
+        let hdr_buf: [512]u8 = undefined;
+        let hdr_json: []const u8 = "\"content-type\":\"text/html\"";
+        if (rp := wptQueryParamAlloc(alloc, query, "referrerPolicy")) {
+            defer alloc.free(rp);
+            let rp_esc_buf: [256]u8 = undefined;
+            const esc_rp = wptEscapeJsonString(rp, &rp_esc_buf);
+            hdr_json = std.fmt.bufPrint(&hdr_buf, "\"content-type\":\"text/html\",\"referrer-policy\":\"{s}\"", .{esc_rp}) catch hdr_json;
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "<meta charset=utf-8>\n<body><script>parent.postMessage('action','*')</script></body>");
+    }
+
+    // Fallback to static WPT fixture file
+    if (g_wpt_fixture_root.len == 0) return jsNull();
+    const path_opt = wptStripWptOriginPrefix(path_no_q);
+    if (path_opt == null) return jsNull();
+    const path_after = path_opt.?;
+    let rel = path_after;
+    while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+    if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel) catch return jsNull();
+    defer alloc.free(full_path);
+    const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
+    defer alloc.free(content);
+    let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
+    defer if (sb := sub_buf) alloc.free(sb);
+    let body: []const u8 = content;
+    if (sb := sub_buf) {
+        body = sb;
+    }
+    return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body);
 }
 
 fn wptIsExecutableScriptType(script_type: []const u8): bool {
@@ -2748,76 +3617,6 @@ pub struct WptNativeRunner {
 
     fn runHtmlTest(allocator: std.mem.Allocator, name: []const u8, html: []const u8): WptFileReport! {
         return _.runHtmlTestWithRoot(allocator, "", name, html);
-    }
-
-    fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
-        let out: std.ArrayList(u8) = .empty;
-        let i: usize = 0;
-        let changed = false;
-        while (i < body.len) {
-            if (i + 3 < body.len && body[i] == '{' && body[i + 1] == '{') {
-                if (rel_end := std.mem.indexOf(u8, body[i + 2 ..], "}}")) {
-                    if (rel_end <= 64) {
-                        const key = body[i + 2 .. i + 2 + rel_end];
-                        if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
-                            let repl: ([]const u8)? = null;
-                            if (std.mem.eql(u8, key, "hosts[alt][]")) {
-                                repl = "not-web-platform.test";
-                            } else if (std.mem.eql(u8, key, "hosts[][www]") || std.mem.eql(u8, key, "hosts[][www1]") || std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
-                                repl = "www1.web-platform.test";
-                            } else if (std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]")) {
-                                repl = "www1.not-web-platform.test";
-                            } else if (std.mem.eql(u8, key, "hosts[][www2]") || std.mem.eql(u8, key, "domains[www2]")) {
-                                repl = "www2.web-platform.test";
-                            } else if (std.mem.eql(u8, key, "hosts[alt][www2]")) {
-                                repl = "www2.not-web-platform.test";
-                            } else if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
-                                std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
-                                std.mem.eql(u8, key, "location[hostname]"))
-                            {
-                                repl = "web-platform.test";
-                            } else if (std.mem.eql(u8, key, "ports[http][0]") || std.mem.eql(u8, key, "location[port]")) {
-                                repl = "8000";
-                            } else if (std.mem.eql(u8, key, "ports[http][1]")) {
-                                repl = "8001";
-                            } else if (std.mem.eql(u8, key, "ports[https][0]")) {
-                                repl = "8443";
-                            } else if (std.mem.eql(u8, key, "ports[https][1]")) {
-                                repl = "8444";
-                            } else if (std.mem.eql(u8, key, "location[server]")) {
-                                repl = "http://web-platform.test:8000";
-                            } else if (std.mem.eql(u8, key, "location[host]")) {
-                                repl = "web-platform.test:8000";
-                            } else if (std.mem.eql(u8, key, "location[scheme]")) {
-                                repl = "http";
-                            }
-                            if (r := repl) {
-                                out.appendSlice(alloc, r) catch {
-                                    out.deinit(alloc);
-                                    return null;
-                                };
-                                i += 4 + rel_end;
-                                changed = true;
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-            out.append(alloc, body[i]) catch {
-                out.deinit(alloc);
-                return null;
-            };
-            i += 1;
-        }
-        if (!changed) {
-            out.deinit(alloc);
-            return null;
-        }
-        return out.toOwnedSlice(alloc) catch {
-            out.deinit(alloc);
-            return null;
-        };
     }
 
     fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
@@ -3128,7 +3927,7 @@ pub struct WptNativeRunner {
 
         let rt = JsRuntime.init(_.mem_limit_bytes, _.reduction_limit)?;
         defer rt.deinit();
-        rt.setModuleLoader(wptNativeModuleLoader, null);
+        JS_SetModuleLoaderFunc(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, wptNativeModuleLoader, null);
 
         let ctx = rt.createContext()?;
         defer ctx.deinit();
@@ -3144,6 +3943,8 @@ pub struct WptNativeRunner {
             dc.cookie_jar = &wpt_jar;
         }
 
+        wptResetImportMapAndCsp();
+        defer wptResetImportMapAndCsp();
         g_wpt_fixture_root = wpt_root;
         g_wpt_fixture_rel = name;
         defer {
@@ -3157,6 +3958,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
             const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
+            const http_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeHttpRequest, "__capsurf_http_request", 5, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
             let base_buf = std.ArrayListUnmanaged(u8).empty;
             defer base_buf.deinit(allocator);
             let trimmed_name = name;
@@ -3166,8 +3969,28 @@ pub struct WptNativeRunner {
             const base_origin = if (std.mem.indexOf(u8, trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
             base_buf.appendSlice(allocator, base_origin)?;
             base_buf.appendSlice(allocator, trimmed_name)?;
+            wptSetDocBaseUrl(base_buf.items);
             const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
+        }
+
+        // Collect <meta http-equiv="Content-Security-Policy"> policies
+        {
+            const total_nodes = doc.nodeCount();
+            let mi: usize = 1;
+            while (mi < total_nodes && g_wpt_csp_count < g_wpt_csp_policies.len) : (mi += 1) {
+                const mn = &doc.nodes.items[mi];
+                if (mn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(mn.tag_name, "meta")) {
+                    if (he := doc.getAttribute(@as(NodeId, @intCast(mi)), "http-equiv")) {
+                        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-security-policy")) {
+                            if (c_attr := doc.getAttribute(@as(NodeId, @intCast(mi)), "content")) {
+                                g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
+                                g_wpt_csp_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 1. Inject built-in testharness.js shim
@@ -3248,9 +4071,29 @@ pub struct WptNativeRunner {
         while (idx < script_nodes.items.len) : (idx += 1) {
             const sid = script_nodes.items[idx];
             let is_module = false;
+            let is_importmap = false;
             if (type_attr := doc.getAttribute(sid, "type")) {
-                if (!wptIsExecutableScriptType(type_attr)) continue;
+                is_importmap = wptIsImportMapScriptType(type_attr);
+                if (!is_importmap && !wptIsExecutableScriptType(type_attr)) continue;
                 is_module = wptIsModuleScriptType(type_attr);
+            }
+            const nonce_attr = doc.getAttribute(sid, "nonce") ?? "";
+            if (is_importmap) {
+                if (doc.getAttribute(sid, "src") != null) continue;
+                wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
+                const im_code = std.mem.trim(u8, script_buf.items, " \t\r\n");
+                if (im_code.len == 0) continue;
+                let csp_ok = true;
+                let pi: usize = 0;
+                while (pi < g_wpt_csp_count) : (pi += 1) {
+                    if (!isInlineScriptAllowed(&g_wpt_csp_policies[pi], nonce_attr, script_buf.items)) {
+                        csp_ok = false;
+                        break;
+                    }
+                }
+                if (!csp_ok) continue;
+                wptProcessImportMap(ctx.raw_ctx, im_code, wptDocBaseUrl());
+                continue;
             }
             let ext_code: ([]u8)? = null;
             defer {
@@ -3275,44 +4118,48 @@ pub struct WptNativeRunner {
                 const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
                 if (src_trimmed.len > 0) {
                     if (wptIsBuiltinHarnessSrc(src_trimmed) || wpt_root.len == 0) continue;
+                    let target_url_buf: [1024]u8 = undefined;
+                    const target_url = wptResolveUrlWithDots(wptDocBaseUrl(), src_trimmed, &target_url_buf);
+                    if (g_wpt_csp_count > 0) {
+                        let csp_ok = true;
+                        let pi: usize = 0;
+                        while (pi < g_wpt_csp_count) : (pi += 1) {
+                            if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_attr, false, true)) {
+                                csp_ok = false;
+                                break;
+                            }
+                        }
+                        if (!csp_ok) continue;
+                    }
                     const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
                     defer allocator.free(resolved);
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
                     code_to_eval = loaded;
-                    if (std.mem.indexOf(u8, src_trimmed, ".sub.") != null || std.mem.indexOf(u8, src_trimmed, "pipe=sub") != null) {
-                        if (subst := wptSubstSubVarsAlloc(allocator, loaded)) {
-                            sub_ext_code = subst;
-                            code_to_eval = subst;
-                        }
-                        if (q_idx := std.mem.indexOfScalar(u8, src_trimmed, '?')) {
-                            const query = src_trimmed[q_idx + 1 ..];
-                            let q_it = std.mem.splitScalar(u8, query, '&');
-                            while (pair := q_it.next()) {
-                                if (eq_idx := std.mem.indexOfScalar(u8, pair, '=')) {
-                                    const qk = pair[0..eq_idx];
-                                    const qv = pair[eq_idx + 1 ..];
-                                    let pat_buf: [128]u8 = [0; 128];
-                                    if (qk.len + 9 <= pat_buf.len) {
-                                        const pat = std.fmt.bufPrint(&pat_buf, "{{{{GET[{s}]}}}}", .{qk}) catch "";
-                                        if (pat.len > 0 && std.mem.indexOf(u8, code_to_eval, pat) != null) {
-                                            if (rep := std.mem.replaceOwned(u8, allocator, code_to_eval, pat, qv) catch null) {
-                                                if (old := sub_ext_code) allocator.free(old);
-                                                sub_ext_code = rep;
-                                                code_to_eval = rep;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if (subst := wptApplySubVarsAlloc(allocator, src_trimmed, loaded)) {
+                        sub_ext_code = subst;
+                        code_to_eval = subst;
                     }
-                    rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
+                    rel_src_path = allocator.dupe(u8, target_url) catch null;
+                    if (rel_src_path == null) {
+                        rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
+                    }
                 }
             }
             if (code_to_eval.len == 0) {
                 wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
                 code_to_eval = script_buf.items;
+                if (g_wpt_csp_count > 0) {
+                    let csp_ok = true;
+                    let pi: usize = 0;
+                    while (pi < g_wpt_csp_count) : (pi += 1) {
+                        if (!isInlineScriptAllowed(&g_wpt_csp_policies[pi], nonce_attr, code_to_eval)) {
+                            csp_ok = false;
+                            break;
+                        }
+                    }
+                    if (!csp_ok) continue;
+                }
             }
             const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");
             if (trimmed.len == 0) continue;
@@ -3327,10 +4174,11 @@ pub struct WptNativeRunner {
                 }
             }
             if (is_module) {
-                let mod_fname = name;
+                let mod_fname = wptDocBaseUrl();
                 if (rp := rel_src_path) {
                     mod_fname = rp;
                 }
+                if (mod_fname.len == 0) mod_fname = name;
                 if (mod_fname.len == 0) mod_fname = "<wpt-module>";
                 let fname_z = allocator.alloc(u8, mod_fname.len + 1)?;
                 defer allocator.free(fname_z);
@@ -3342,7 +4190,17 @@ pub struct WptNativeRunner {
                 @memcpy(code_z[0..trimmed.len], trimmed);
                 code_z[trimmed.len] = 0;
 
-                eval_val = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 1);
+                const compiled = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 33);
+                if (jsIsException(compiled)) {
+                    const exc_mod = ctx.getException();
+                    ctx.freeValue(exc_mod);
+                    eval_val = jsNull();
+                } else {
+                    const ptr_val = @as(usize, @intCast(compiled.u.uint64));
+                    const m_ptr: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+                    wptSetModuleImportMeta(ctx.raw_ctx, m_ptr, mod_fname);
+                    eval_val = JS_EvalFunction(ctx.raw_ctx, compiled);
+                }
             } else {
                 let scr_fname = name;
                 if (rp := rel_src_path) {

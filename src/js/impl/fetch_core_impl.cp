@@ -9,14 +9,17 @@ import {
 } from "../../net/headers_parser.cp";
 import {
     isForbiddenRequestHeader,
+    isForbiddenResponseHeader,
     isForbiddenMethod,
 } from "../../net/forbidden_headers.cp";
 import {
     isSafelistMethod,
     isSafelistRequestHeader,
     isCorsUnsafeRequestHeader,
+    isCorsExposedHeaderName,
     needsPreflight,
     checkCorsResponse,
+    checkCorsResponseStrict,
     checkCorsPreflight,
     preflightCacheLookup,
     preflightCacheStore,
@@ -153,6 +156,7 @@ pub struct FetchAsyncState {
     has_range: bool,
     redirected: bool,
     is_cross: bool,
+    is_navigation: bool,
     settled: bool,
 }
 
@@ -366,7 +370,10 @@ fn fcHasCredentialsInUrl(url: []const u8): bool {
     if (qi := std.mem.indexOfScalar(u8, after_scheme[0..slash_idx], '?')) slash_idx = qi;
     if (fi := std.mem.indexOfScalar(u8, after_scheme[0..slash_idx], '#')) slash_idx = fi;
     const authority = after_scheme[0..slash_idx];
-    return std.mem.indexOfScalar(u8, authority, '@') != null;
+    const at_idx = std.mem.lastIndexOfScalar(u8, authority, '@') ?? return false;
+    const userinfo = authority[0..at_idx];
+    if (userinfo.len == 0 || std.mem.eql(u8, userinfo, ":")) return false;
+    return true;
 }
 
 fn fcResolveUrl(ctx: *JSContext, raw_url: []const u8, base_url: []const u8, alloc: std.mem.Allocator): ([]u8)? {
@@ -568,6 +575,28 @@ fn fcHeadersListToJSObject(ctx: *JSContext, list: []const FetchHeaderEntry): JSV
     const obj = JS_NewObject(ctx);
     for (entry of list) {
         if (entry.name.len == 0 || (entry.name[0] == '_' && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_no_redirect"))) continue;
+        const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
+        @memcpy(c_key[0..entry.name.len], entry.name);
+        const v_js = jsNewString(ctx, entry.value);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, c_key.ptr, v_js) };
+        std.heap.c_allocator.free(c_key);
+    }
+    return obj;
+}
+
+fn fcBuildFilteredResponseHeadersObj(
+    ctx: *JSContext,
+    list: []const FetchHeaderEntry,
+    res_type: []const u8,
+    credentials_include: bool,
+): JSValue {
+    const obj = JS_NewObject(ctx);
+    const is_cors = std.mem.eql(u8, res_type, "cors");
+    const expose_val = if (is_cors) (fcFindHeader(list, "access-control-expose-headers") ?? "") else "";
+    for (entry of list) {
+        if (entry.name.len == 0 || (entry.name[0] == '_' && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_no_redirect"))) continue;
+        if (isForbiddenResponseHeader(entry.name)) continue;
+        if (is_cors && !isCorsExposedHeaderName(expose_val, entry.name, credentials_include)) continue;
         const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
         @memcpy(c_key[0..entry.name.len], entry.name);
         const v_js = jsNewString(ctx, entry.value);
@@ -1156,8 +1185,11 @@ fn fcRunCorsPreflight(
     req_headers: []const FetchHeaderEntry,
     alloc: std.mem.Allocator,
 ): bool {
-    let unsafe_names = std.ArrayListUnmanaged([]const u8).empty;
-    defer unsafe_names.deinit(alloc);
+    let unsafe_names = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (u_item of unsafe_names.items) fcFreeSlice(alloc, u_item);
+        unsafe_names.deinit(alloc);
+    }
 
     for (entry of req_headers) {
         if (std.ascii.eqlIgnoreCase(entry.name, "origin") ||
@@ -1170,11 +1202,37 @@ fn fcRunCorsPreflight(
             continue;
         }
         if (isCorsUnsafeRequestHeader(entry.name, entry.value)) {
-            unsafe_names.append(alloc, entry.name) catch {};
+            const lower_n = fcToLowerAlloc(alloc, entry.name);
+            let dup = false;
+            for (existing of unsafe_names.items) {
+                if (std.mem.eql(u8, existing, lower_n)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) {
+                fcFreeSlice(alloc, lower_n);
+            } else {
+                unsafe_names.append(alloc, lower_n) catch fcFreeSlice(alloc, lower_n);
+            }
         }
     }
     const has_unsafe = unsafe_names.items.len > 0;
     if (!needsPreflight(method, has_unsafe)) return true;
+
+    // Sort CORS-unsafe request-header names lexicographically per Fetch spec
+    if (unsafe_names.items.len > 1) {
+        let si: usize = 1;
+        while (si < unsafe_names.items.len) : (si += 1) {
+            const key_s = unsafe_names.items[si];
+            let sj: usize = si;
+            while (sj > 0 && std.mem.order(u8, unsafe_names.items[sj - 1], key_s) == .gt) {
+                unsafe_names.items[sj] = unsafe_names.items[sj - 1];
+                sj -= 1;
+            }
+            unsafe_names.items[sj] = key_s;
+        }
+    }
 
     let acrh_buf = std.ArrayListUnmanaged(u8).empty;
     defer acrh_buf.deinit(alloc);
@@ -1187,8 +1245,9 @@ fn fcRunCorsPreflight(
     const acrh_str = acrh_buf.items;
     const cred_include = std.mem.eql(u8, credentials, "include");
     const now_ms = getHostMilliTimestamp();
+    const part_key = if (origin.len > 0) origin else "null";
 
-    if (preflightCacheLookup("", origin, url, method, acrh_str, cred_include, now_ms)) {
+    if (preflightCacheLookup(part_key, origin, url, method, acrh_str, cred_include, now_ms)) {
         return true;
     }
 
@@ -1205,6 +1264,7 @@ fn fcRunCorsPreflight(
     if (ref_hdr := fcFindHeader(req_headers, "referer")) {
         fcSetOrUpdateHeader(alloc, &pf_hdrs, "referer", ref_hdr);
     }
+    fcSetOrUpdateHeader(alloc, &pf_hdrs, "__capsurf_no_redirect", "1");
 
     const pf_json = fcStringifyHeadersJson(ctx, pf_hdrs.items, alloc);
     defer fcFreeSlice(alloc, pf_json);
@@ -1253,15 +1313,16 @@ fn fcRunCorsPreflight(
     const acah = fcFindHeader(resp_hdrs.items, "access-control-allow-headers") ?? "";
     const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
     const acma = fcFindHeader(resp_hdrs.items, "access-control-max-age") ?? "0";
-    const allow_creds = std.mem.eql(u8, stripHttpWhitespace(acac), "true");
-
-    if (!checkCorsPreflight(origin, method, acrh_str, acao, acam, acah, allow_creds)) {
+    if (!checkCorsResponseStrict(origin, acao, acac, cred_include)) {
+        return false;
+    }
+    if (!checkCorsPreflight(origin, method, acrh_str, acao, acam, acah, cred_include)) {
         return false;
     }
 
     const ttl_sec = std.fmt.parseInt(u32, stripHttpWhitespace(acma), 10) catch 0;
     if (ttl_sec > 0) {
-        preflightCacheStore("", origin, url, cred_include, acam, acah, ttl_sec, now_ms);
+        preflightCacheStore(part_key, origin, url, cred_include, acam, acah, ttl_sec, now_ms);
     }
     return true;
 }
@@ -1331,8 +1392,10 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
 
     // Referrer calculation
     const ref_policy = parseReferrerPolicy(st.referrer_policy);
+    let eff_referrer_empty = false;
     if (std.mem.eql(u8, st.referrer, "no-referrer") || std.mem.eql(u8, st.referrer, "")) {
         fcRemoveHeader(alloc, &st.headers_list, "referer");
+        eff_referrer_empty = true;
     } else {
         const src_ref = if (std.mem.eql(u8, st.referrer, "about:client")) st.doc_url else st.referrer;
         if (src_ref.len > 0 && !std.mem.eql(u8, src_ref, "about:blank")) {
@@ -1341,21 +1404,31 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
                 fcSetOrUpdateHeader(alloc, &st.headers_list, "referer", computed_ref);
             } else {
                 fcRemoveHeader(alloc, &st.headers_list, "referer");
+                eff_referrer_empty = true;
             }
         }
     }
 
     // Origin header for CORS / non-GET/HEAD
-    if (!is_same || (!std.mem.eql(u8, st.method, "GET") && !std.mem.eql(u8, st.method, "HEAD"))) {
+    const is_get_or_head = std.mem.eql(u8, st.method, "GET") || std.mem.eql(u8, st.method, "HEAD");
+    const is_cors_req = !st.is_navigation && std.mem.eql(u8, st.mode, "cors");
+    if (is_cors_req) {
+        if (!is_same || !is_get_or_head) {
+            if (fcFindHeader(st.headers_list.items, "origin") == null) {
+                fcSetOrUpdateHeader(alloc, &st.headers_list, "origin", if (st.doc_origin.len > 0) st.doc_origin else "null");
+            }
+        }
+    } else if (!is_get_or_head) {
         if (fcFindHeader(st.headers_list.items, "origin") == null) {
-            fcSetOrUpdateHeader(alloc, &st.headers_list, "origin", if (st.doc_origin.len > 0) st.doc_origin else "null");
+            const orig_val = if (eff_referrer_empty || st.doc_origin.len == 0) "null" else st.doc_origin;
+            fcSetOrUpdateHeader(alloc, &st.headers_list, "origin", orig_val);
         }
     }
 
     fcCallRecordFetchHook(ctx, st.url, st.mime_type, st.method, st.body_bytes);
     fcApplyCookieHeader(ctx, st.url, st.credentials, is_same, alloc, &st.headers_list);
 
-    if (is_cross && !std.mem.eql(u8, st.mode, "no-cors")) {
+    if (is_cors_req && is_cross) {
         if (!fcRunCorsPreflight(ctx, st.url, st.method, st.doc_origin, st.credentials, st.headers_list.items, alloc)) {
             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS preflight failed");
             return null;
@@ -1506,6 +1579,21 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         return 0;
                     }
                     if (loc_hdr := fcFindHeader(resp_hdrs.items, "location")) {
+                        if (st.is_cross && std.mem.eql(u8, st.mode, "cors")) {
+                            const r_acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
+                            const r_acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
+                            const r_creds = std.mem.eql(u8, st.credentials, "include");
+                            if (!checkCorsResponseStrict(st.doc_origin, r_acao, r_acac, r_creds)) {
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS redirect check failed");
+                                return 0;
+                            }
+                        }
                         st.redirect_count += 1;
                         if (st.redirect_count > MAX_REDIRECT_COUNT) {
                             fcFreeHeaderEntries(alloc, &resp_hdrs);
@@ -1575,6 +1663,16 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         if (shouldStripReferrerOnRedirect(st.url, next_url)) {
                             fcRemoveHeader(alloc, &st.headers_list, "referer");
                         }
+                        // Tainted origin flag on cross-origin redirect chain
+                        if (std.mem.eql(u8, st.doc_origin, "null") ||
+                            (isCrossOrigin(st.doc_origin, st.url) && isCrossOrigin(st.url, next_url)))
+                        {
+                            fcFreeSlice(alloc, st.doc_origin);
+                            st.doc_origin = fcAllocCopy(alloc, "null");
+                            if (fcFindHeader(st.headers_list.items, "origin") != null) {
+                                fcSetOrUpdateHeader(alloc, &st.headers_list, "origin", "null");
+                            }
+                        }
                         const next_m = computeNextMethod(status_u16, st.method);
                         if (shouldDiscardRequestBody(status_u16, st.method)) {
                             fcFreeSlice(alloc, st.body_bytes);
@@ -1609,7 +1707,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                     }
                 }
 
-                if ((st.is_cross || final_is_cross) && std.mem.eql(u8, st.mode, "no-cors")) {
+                if (!st.is_navigation && (st.is_cross || final_is_cross) && std.mem.eql(u8, st.mode, "no-cors")) {
                     fcFreeHeaderEntries(alloc, &resp_hdrs);
                     JS_FreeValue(ctx, resp_hdrs_obj);
                     JS_FreeValue(ctx, b64_val);
@@ -1624,12 +1722,11 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                 }
 
                 // CORS response check
-                if (final_is_cross && std.mem.eql(u8, st.mode, "cors")) {
+                if (!st.is_navigation && final_is_cross && std.mem.eql(u8, st.mode, "cors")) {
                     const acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
                     const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
-                    const allow_creds = std.mem.eql(u8, stripHttpWhitespace(acac), "true");
                     const eff_creds = std.mem.eql(u8, st.credentials, "include");
-                    if (!checkCorsResponse(st.doc_origin, acao, eff_creds && allow_creds) && !checkCorsResponse(st.doc_origin, acao, eff_creds)) {
+                    if (!checkCorsResponseStrict(st.doc_origin, acao, acac, eff_creds)) {
                         fcFreeHeaderEntries(alloc, &resp_hdrs);
                         JS_FreeValue(ctx, resp_hdrs_obj);
                         JS_FreeValue(ctx, b64_val);
@@ -1666,7 +1763,10 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                 }
 
                 const res_type: []const u8 = if (!final_is_cross) "basic" else "cors";
-                const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, resp_hdrs_obj);
+                const eff_creds_resp = std.mem.eql(u8, st.credentials, "include");
+                const filtered_hdrs_obj = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, res_type, eff_creds_resp);
+                const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, filtered_hdrs_obj);
+                JS_FreeValue(ctx, filtered_hdrs_obj);
                 JS_FreeValue(ctx, body_js);
                 fcFreeHeaderEntries(alloc, &resp_hdrs);
                 JS_FreeValue(ctx, resp_hdrs_obj);
@@ -1802,6 +1902,7 @@ fn fcExecuteHttpFetch(
     initial_body: []const u8,
     initial_mime: []const u8,
     req_headers: *std.ArrayListUnmanaged(FetchHeaderEntry),
+    is_navigation: bool,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -1856,6 +1957,7 @@ fn fcExecuteHttpFetch(
         has_range: false,
         redirected: false,
         is_cross: false,
+        is_navigation: is_navigation,
         settled: false,
     };
     * = JS_SetOpaque(state_val, st);
@@ -2052,6 +2154,13 @@ fn fcExecuteHttpFetch(
     defer fcFreeSlice(alloc, loc_info.href);
     defer fcFreeSlice(alloc, loc_info.origin);
 
+    let is_navigation = false;
+    if (argc >= 2 && init_val.tag == JS_TAG_OBJECT) {
+        const nav_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isNavigation") };
+        is_navigation = jsToBool(ctx, nav_v);
+        JS_FreeValue(ctx, nav_v);
+    }
+
     return fcExecuteHttpFetch(
         ctx,
         req_obj,
@@ -2069,6 +2178,7 @@ fn fcExecuteHttpFetch(
         body_bytes,
         mime_s,
         &req_headers,
+        is_navigation,
     );
 }
 

@@ -8,8 +8,15 @@ import {
     stripHttpWhitespace,
 } from "../../net/headers_parser.cp";
 import {
-    isForbiddenRequestHeaderName,
+    isForbiddenRequestHeader,
+    isForbiddenResponseHeader,
 } from "../../net/forbidden_headers.cp";
+import {
+    isCorsExposedHeaderName,
+} from "../../net/cors.cp";
+import {
+    isCrossOrigin,
+} from "../../net/redirect_walk.cp";
 import {
     ParsedEvent,
     EventStreamParser,
@@ -29,6 +36,9 @@ import {
     JS_SetPrototype,
     JS_SetConstructor,
     JS_GetGlobalObject,
+    JSPropertyEnum,
+    JS_AtomToCStringLen,
+    JS_GetProperty,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
@@ -77,6 +87,15 @@ import {
     webidlDefineToStringTag,
     webidlDefineConstant,
 } from "../webidl_runtime.cp";
+
+@c {
+    "quickjs.h",
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
+}
+
+const JS_GPN_STRING_MASK: i32 = 1;
+const JS_GPN_ENUM_ONLY: i32 = 16;
 
 pub let g_xhr_event_target_class_id: u32 = 0;
 pub let g_xhr_upload_class_id: u32 = 0;
@@ -926,7 +945,7 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
         return throwDOMException(ctx, "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': Invalid HTTP header field value.", "SyntaxError");
     }
 
-    if (isForbiddenRequestHeaderName(name)) {
+    if (isForbiddenRequestHeader(name, trimmed_val)) {
         return jsUndefined();
     }
 
@@ -1228,6 +1247,12 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
     if (d.aborted) return jsUndefined();
 
+    d.status = 0;
+    freeSlice(d.status_text);
+    d.status_text = dupSlice("");
+    freeHeaderList(&d.resp_headers);
+    d.resp_headers = .empty;
+
     d.ready_state = 4;
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
     xhrEmit(ctx, xhr_obj, d, "error", 3);
@@ -1488,6 +1513,66 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         d.response_url = dupSlice(d.url);
     }
     if (jsIsException(url_v)) clearPendingException(ctx) else JS_FreeValue(ctx, url_v);
+
+    // Populate response headers from sync XHR result, applying basic/cors filtering
+    freeHeaderList(&d.resp_headers);
+    d.resp_headers = .empty;
+    const sync_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
+    if (!jsIsUndefined(sync_hdrs_obj) && !jsIsNull(sync_hdrs_obj) && !jsIsException(sync_hdrs_obj) && sync_hdrs_obj.tag == JS_TAG_OBJECT) {
+        let doc_href_s: []u8 = "";
+        let doc_origin_s: []u8 = "";
+        const g_obj = JS_GetGlobalObject(ctx);
+        const loc_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "location") };
+        if (loc_obj.tag == JS_TAG_OBJECT) {
+            const href_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "href") };
+            if (href_s := jsValToOwnedSlice(ctx, href_v)) doc_href_s = href_s;
+            JS_FreeValue(ctx, href_v);
+            const orig_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "origin") };
+            if (orig_s := jsValToOwnedSlice(ctx, orig_v)) doc_origin_s = orig_s;
+            JS_FreeValue(ctx, orig_v);
+        }
+        JS_FreeValue(ctx, loc_obj);
+        JS_FreeValue(ctx, g_obj);
+
+        const sync_is_cross = if (doc_origin_s.len == 0 || std.mem.eql(u8, doc_origin_s, "null")) true else isCrossOrigin(if (doc_href_s.len > 0) doc_href_s else doc_origin_s, d.response_url);
+        freeSlice(doc_href_s);
+        freeSlice(doc_origin_s);
+
+        let raw_list: std.ArrayListUnmanaged(XhrHeaderKV) = .empty;
+        let ptab: ([*]JSPropertyEnum)? = null;
+        let plen: u32 = 0;
+        const rc = unsafe { JS_GetOwnPropertyNames(ctx, &ptab, &plen, sync_hdrs_obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) };
+        if (rc == 0 && ptab != null) {
+            let pi: u32 = 0;
+            while (pi < plen) : (pi += 1) {
+                const atom = unsafe { ptab.?[pi].atom };
+                let klen: usize = 0;
+                const kc = unsafe { JS_AtomToCStringLen(ctx, &klen, atom) };
+                if (kc != null) {
+                    const k_slice = unsafe { kc.?[0..klen] };
+                    const prop_v = unsafe { JS_GetProperty(ctx, sync_hdrs_obj, atom) };
+                    if (v_s := jsValToOwnedSlice(ctx, prop_v)) {
+                        const lower_k = asciiLowerSlice(k_slice);
+                        setOrAppendHeader(&raw_list, lower_k, v_s);
+                        freeSlice(lower_k);
+                        freeSlice(v_s);
+                    }
+                    JS_FreeValue(ctx, prop_v);
+                    unsafe { JS_FreeCString(ctx, kc); }
+                }
+            }
+            unsafe { JS_FreePropertyEnum(ctx, ptab, plen); }
+        }
+
+        const expose_hdr = if (sync_is_cross) (findHeaderValue(&raw_list, "access-control-expose-headers") ?? "") else "";
+        for (kv of raw_list.items) {
+            if (isForbiddenResponseHeader(kv.name)) continue;
+            if (sync_is_cross && !isCorsExposedHeaderName(expose_hdr, kv.name, d.with_credentials)) continue;
+            setOrAppendHeader(&d.resp_headers, kv.name, kv.value);
+        }
+        freeHeaderList(&raw_list);
+    }
+    if (jsIsException(sync_hdrs_obj)) clearPendingException(ctx) else JS_FreeValue(ctx, sync_hdrs_obj);
 
     d.ready_state = 2;
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);

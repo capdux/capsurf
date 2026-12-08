@@ -60,6 +60,8 @@ pub struct UaStylesheet {
             // Table elements
             .Table => {
                 style.display = Display.table();
+                style.border_spacing_h = 2.0;
+                style.border_spacing_v = 2.0;
             },
             .Thead => {
                 style.display = Display.tableHeaderGroup();

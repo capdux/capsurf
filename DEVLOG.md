@@ -4667,3 +4667,10 @@
   - CSS `@layer` & Display：`painter.cp` 修复 1×1 背景图 256 次平铺截断；`cssom_rules_impl.cp` / `cssom_cascade_impl.cp` / `animations_css_impl.cp` / `cascade.cp` 完整接入 `@layer` 语句与块、`@property` 与 `@keyframes` 层级优先及 `adoptedStyleSheets`。
   - Selection Shadow DOM：`selection_impl.cp` / `range_impl.cp` 实装 `getComposedRanges(options)` 与跨 shadow 边界重定界；`node_dom_core_impl.cp` `innerHTML` 后同步命名全局。
 - **验证**：`wpt_native_cli` 复测 `sign_verify` **3/9 (680/813)**、`readable-byte-streams` **6/10 (183/248)**、`css-display` **46/52**、`css-cascade` **75/90 (723/767)**、`selection/shadow-dom` **16/19 (48/58)**。
+
+## Phase 1421: WPT `wasm/jsapi/memory`・`import-maps`・`fetch/origin` 100% 通关 & `compression`/`css-flexbox` 大幅跃升
+- **核心修复**：
+  - `compression_impl.cp` & `window_tail_globals_impl.cp`：基于 `cap:pack` 实装 `CompressionStream`/`DecompressionStream`，实装 `WebAssembly.Memory` 原型链与页扩容。
+  - `taffy_driver.cp` & `cascade.cp`/`ua_stylesheet.cp`：修复弹性项高度 Pass 2 二次解析、`column wrap` `max-height`、替换元素宽高比推导与 `.Table` UA 默认间距。
+  - `wpt_native_runner.cp` & `fetch_core_impl.cp` & `cors.cp`：实装 `?pipe=sub`、`@tls` Import Maps、CSP 拦截、CORS 暴露头过滤/预检缓存/Tainted Origin 与 iframe 表单 POST 导航。
+- **验证**：`/wasm/jsapi/memory/` **11/11 (72/72)**、`/import-maps/` **17/17 (23/23)**、`/fetch/origin/` **1/1 (43/43)**、`/compression/` **16/19 (306/319)**、`/css/css-flexbox/` **249/261 (637/667)**。

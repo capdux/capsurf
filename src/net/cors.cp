@@ -1,6 +1,6 @@
 // Migrated from vendor/kitesurf/packages/engine/src/eval/cors.ts
 
-import { isForbiddenRequestHeaderName, isForbiddenResponseHeader, startsWithIgnoreCase } from "./forbidden_headers.cp";
+import { isForbiddenRequestHeader, isForbiddenResponseHeader, startsWithIgnoreCase } from "./forbidden_headers.cp";
 import { stripHttpWhitespace, isHttpTokenChar } from "./headers_parser.cp";
 
 pub enum CredentialsMode {
@@ -169,10 +169,30 @@ pub fn isSafelistedResponseHeader(name: []const u8): bool {
         || std.ascii.eqlIgnoreCase(name, "pragma");
 }
 
+pub fn isCorsExposedHeaderName(expose_val: []const u8, name: []const u8, credentials_include: bool): bool {
+    if (isForbiddenResponseHeader(name)) return false;
+    if (isSafelistedResponseHeader(name)) return true;
+    if (expose_val.len == 0) return false;
+
+    let matched = false;
+    let it = std.mem.splitScalar(u8, expose_val, ',');
+    while (raw_opt := it.next()) {
+        const item = stripHttpWhitespace(raw_opt);
+        if (item.len == 0) continue;
+        if (!isHttpToken(item)) return false;
+        if (std.mem.eql(u8, item, "*") && !credentials_include) {
+            matched = true;
+        } else if (std.ascii.eqlIgnoreCase(item, name)) {
+            matched = true;
+        }
+    }
+    return matched;
+}
+
 pub fn isCorsUnsafeRequestHeader(name: []const u8, value: []const u8): bool {
     if (startsWithIgnoreCase(name, "x-kitesurf-")) return false;
     if (startsWithIgnoreCase(name, "proxy-") || startsWithIgnoreCase(name, "sec-")) return false;
-    if (isForbiddenRequestHeaderName(name)) return false;
+    if (isForbiddenRequestHeader(name, value)) return false;
     return !isSafelistRequestHeader(name, value);
 }
 
@@ -197,6 +217,26 @@ pub fn checkCorsResponse(
         return true;
     }
 
+    return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
+}
+
+pub fn checkCorsResponseStrict(
+    origin: []const u8,
+    allow_origin: []const u8,
+    allow_credentials_hdr: []const u8,
+    credentials_include: bool,
+): bool {
+    const trimmed_origin = stripHttpWhitespace(allow_origin);
+    if (trimmed_origin.len == 0) return false;
+    if (std.mem.indexOfScalar(u8, trimmed_origin, ',') != null) return false;
+
+    if (credentials_include) {
+        if (std.mem.eql(u8, trimmed_origin, "*")) return false;
+        if (!std.mem.eql(u8, stripHttpWhitespace(allow_credentials_hdr), "true")) return false;
+        return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
+    }
+
+    if (std.mem.eql(u8, trimmed_origin, "*")) return true;
     return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
 }
 

@@ -13,9 +13,12 @@ import {
     isSafelistMethod,
     isSafelistRequestHeader,
     isSafelistedResponseHeader,
+    isCorsExposedHeaderName,
+    isCorsUnsafeRequestHeader,
     isHttpToken,
     parseTokenList,
     checkCorsResponse,
+    checkCorsResponseStrict,
     checkCorsPreflight,
     corsCheck,
     PreflightCache,
@@ -169,9 +172,44 @@ fn testPreflightCache() {
     expect(!cache.lookup(partition, origin, url, "DELETE", "x-token", false, now + 350000));
 }
 
+fn testExposedHeadersAndStrictCors() {
+    // Safelisted response headers always exposed, forbidden response headers never exposed
+    expect(isCorsExposedHeaderName("", "Content-Type", false));
+    expect(isCorsExposedHeaderName("", "Cache-Control", true));
+    expect(!isCorsExposedHeaderName("*", "Set-Cookie", false));
+    expect(!isCorsExposedHeaderName("set-cookie, set-cookie2", "Set-Cookie2", false));
+
+    // Access-Control-Expose-Headers parsing per WPT access-control-expose-headers.json
+    expect(isCorsExposedHeaderName("BB-8", "bb-8", false));
+    expect(!isCorsExposedHeaderName("bb-8,,@#$#%%&^&^*()()11!", "bb-8", false));
+    expect(!isCorsExposedHeaderName("bb-8, no no", "bb-8", false));
+    expect(!isCorsExposedHeaderName("@#$#%%&^&^*()()11!,bb-8", "bb-8", false));
+    expect(isCorsExposedHeaderName(",bb-8", "bb-8", false));
+    expect(!isCorsExposedHeaderName("bb-8\x0c", "bb-8", false));
+    expect(!isCorsExposedHeaderName("bb-8\x0b,bb-8", "bb-8", false));
+    expect(!isCorsExposedHeaderName("'bb-8'", "bb-8", false));
+    expect(isCorsExposedHeaderName("'bb-8',bb-8", "bb-8", false));
+    expect(!isCorsExposedHeaderName("\"bb-8\",bb-8", "bb-8", false));
+    expect(isCorsExposedHeaderName("*", "x-custom", false));
+    expect(!isCorsExposedHeaderName("*", "x-custom", true));
+
+    // checkCorsResponseStrict
+    expect(checkCorsResponseStrict("https://a.test", "*", "", false));
+    expect(checkCorsResponseStrict("https://a.test", "*", "true", false));
+    expect(!checkCorsResponseStrict("https://a.test", "*", "true", true));
+    expect(!checkCorsResponseStrict("https://a.test", "https://a.test", "", true));
+    expect(!checkCorsResponseStrict("https://a.test", "https://a.test", "True", true));
+    expect(checkCorsResponseStrict("https://a.test", "https://a.test", "true", true));
+
+    // isCorsUnsafeRequestHeader with method-override
+    expect(!isCorsUnsafeRequestHeader("X-HTTP-Method-Override", "TRACE"));
+    expect(isCorsUnsafeRequestHeader("X-HTTP-Method-Override", "PUT"));
+}
+
 pub fn main() {
     testForbiddenHeaders();
     testCorsSafelistAndTokens();
     testCorsResponseAndPreflight();
     testPreflightCache();
+    testExposedHeadersAndStrictCors();
 }

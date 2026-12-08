@@ -326,12 +326,12 @@
 | `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
-| `/compression/` (19 全量) | **0/19 (2/319, 0.0%)** | Phase 1219 摸底；`CompressionStream`/`DecompressionStream` 未定义及 `WebIDL2` |
+| `/compression/` (19 全量) | **16/19 (306/319, 84.2%)** | Phase 1421 基于 `cap:pack` 实装 `CompressionStream`/`DecompressionStream` (`gzip`/`deflate`/`deflate-raw`/`brotli`)（**+16/+304**）；余 3 项 `.any.html` 离线 `fetch` |
 | `/custom-elements/` (17 全量) | **16/17 (147/148, 94.1%)** | Phase 1221 修复 `removeAttribute`/`dataset`/`classList` 反应回调与 `cloneNode` 升级（**+3/+14**）；仅余 `append-children-to-new-parent-cycle` |
 | `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
 | `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |
-| `/cors/` (21 全量) | **0/21 (1/239, 0.0%)** | Phase 1221 摸底；`cors/support.js` 未替换 WPT 模板宏及预检/暴露头 |
-| `/import-maps/` (17 全量) | **0/17 (0/26, 0.0%)** | Phase 1221 摸底；`importmap` 未初始化及 `?pipe=sub` `{{GET[name]}}` 宏 |
+| `/cors/` (21 全量) | **0/21 (135/395, 34.2% subtests)** | Phase 1421 补齐预检/暴露头/Tainted Origin/同步 XHR 头（**+134 子测**）；余 `.py`/`.asis` 服务端端点 |
+| `/import-maps/` (17 全量) | **17/17 (23/23, 100.0% 全绿)** | Phase 1421 实装 `?pipe=sub` `{{GET[k]}}`、`@tls` Import Maps 解析与 CSP 校验（**+17/+23**，已全过不再重测） |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
 | `/svg/geometry/` (22 全量) | **7/22 (31.8%)** | Phase 1306 接入 `parseSvgDimOrPct` 百分比支持（+2 文件） |
@@ -357,14 +357,14 @@
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
-| `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
+| `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
 | `/FileAPI/file/` (5 全量) | **4/5 (94/97, 80.0%)** | Phase 1276 补 `serializeFormDataBody` `Uint8Array` 读取 `val._bytes` 与参数转义（**+3/+43**）；仅余 `send-file-formdata-controls` 3 条 CRLF 规范化 |
 | `/svg/coordinate-systems/` (15 全量) | **7/15 (46.7%)** | Phase 1306 `url(#pattern)` 未命中渐变返回透明（`viewBox-zero-disables-rendering-pattern` 通过） |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
-| `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1277 补 `proto.click` 激活与 `createIframePlaceholderDoc` `_iframeElement`（**+2 子测**）；POST `redirect-and-stash` 待查 |
+| `/fetch/origin/` (1 全量) | **1/1 (43/43, 100.0% 全绿)** | Phase 1421 补齐导航 `Origin` 区分、`redirect-and-stash.py` 与 iframe 表单 POST（**+1/+39**，已全过不再重测） |
 | `/fetch/orb/` (5 全量) | **1/5 (58/75, 20.0%)** | Phase 1303 补齐 ORB `application/json`/`text/xml`/`application/xml` 拦截（**+7 子测**） |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |
@@ -473,7 +473,7 @@
 | `/css/css-masking/parsing/` | **4/28 PASS** -> **15/28 PASS** | `mask-size-valid`, `mask-repeat-valid`, `mask-type-{computed,invalid}`, `mask-composite-{computed,invalid}`, `clip-rule-{computed,invalid}`, `mask-size-invalid`, `clip-invalid`, `mask-position-{valid,invalid}` | `clip-computed` (`calc`), `mask-image-computed`, `clip-path-shape-parsing` |
 | `/css/selectors/` | **41/67 PASS** -> **45/67 PASS** (+4 dir PASS) | `has-invalidation-first-in-sibling-chain`, `has-with-not`, `has-with-is-child-combinator`, `has-pseudoclass-only` | 收紧 4 项 `dir-*` unexpected PASS；`dir-selector-querySelector` (`:dir(ltr, rtl)`)；`not-complex` |
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
-| `/css/css-flexbox/` | **238/261 PASS**, 23 FAIL, 0 TIMEOUT (590/667 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` PASS | `abspos-descendent-001`、`percentage-heights-001`、`flex-wrap-column-grow` |
+| `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **41/82 PASS** -> **43/82 PASS** | `font-face-size-adjust` (6/6), `font-stretch-alias` (1/1) | `font-language-override-{valid,computed}`、`font-variation-settings-valid`、`font-size-adjust-valid` |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
