@@ -459,28 +459,28 @@
 | :--- | :--- | :--- | :--- |
 | `/css/css-transitions/` | **15/20 PASS** -> **18/20 PASS** | `transition-delay-001` (21/21), `transition-duration-001` (21/21), `transition-001` (13/13) | `transition-property-002`（优化超时）、`all-interpolates-same-as-explicit-property`（50% 插值） |
 | `/css/css-animations/` | **49/58 PASS** -> **50/58 PASS** | `animation-computed` (15/15) | `style-animation-parsing` / `computed-style-animation-parsing`（`animation-name` 与关键字同名优先级） |
-| `/css/css-sizing/` | **29/32 PASS**, 3 FAIL, 0 TIMEOUT | `inheritance-001` PASS | `inheritance-002`（abspos `auto` 宽高 `0px`）、`intrinsic-percent-replaced-{028,033}` |
-| `/css/css-tables/` | **16/18 PASS**, 1 FAIL, 1 TIMEOUT | `inheritance` & `parsing/` 16/16 全绿 | `table-row-group-color-inheritance-001`（reftest）、`absolute-tables-001`（防卡死） |
-| `/css/css-box/` | **31/33 PASS**, 0 FAIL, 2 TIMEOUT | `inheritance.html` PASS | 排查 2 个 `margin-trim/computed-margin-values/*` 超时 |
-| `/css/css-ui/parsing/` | **35/39 PASS**, 3 FAIL, 1 TIMEOUT | `outline-color` 逻辑微调 | `cursor-computed`（gradient）、`canonical-order-outline-sub-properties-001` |
+| `/css/css-sizing/` | **30/32 PASS**, 2 FAIL, 0 TIMEOUT (318/331 subtests, Phase 1418 `wpt_native_cli`) | `inheritance-001` PASS | `intrinsic-percent-replaced-{028,033}` |
+| `/css/css-tables/` | **16/18 PASS**, 2 FAIL, 0 TIMEOUT (54/56 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 全绿 | `inheritance.html` (`border-collapse`), `table-row-group-color-inheritance-001` |
+| `/css/css-box/` | **32/33 PASS**, 1 FAIL, 0 TIMEOUT (282/284 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` & `margin-trim` 全绿 | `parsing/width-invalid.html` (`calc(1 / 2px)`) |
+| `/css/css-ui/parsing/` | **33/39 PASS**, 6 FAIL, 0 TIMEOUT (331/358 subtests, Phase 1418 `wpt_native_cli`) | `outline-color` 逻辑微调 | `cursor-computed`、`cursor-{valid,invalid}`、`canonical-order-outline-sub-properties-001` |
 | `/css/css-images/parsing/` | **21/24 PASS** (197/197 subtests) | — | `gradient-interpolation-method-{valid,invalid,computed}` |
 | `/css/css-transforms/parsing/` | **21/28 PASS** -> **25/28 PASS** | `transform-computed` (9/9), `webkit-perspective-{valid,invalid}.tentative`, `webkit-transform-valid.tentative` | `transform-valid` (`scale(%)` 转小数)、`scale-parsing-*` (`sign()`) |
-| `/css/css-break/` | **163/209 PASS**, 44 FAIL, 2 TIMEOUT | `parsing/` 18/18 全绿 | `/css/css-break/inheritance.html`（补齐 `box-decoration-break`/`break-*`/`orphans`/`widows` 默认值） |
-| `/css/css-contain/` | **49/55 recorded PASS**, 1 FAIL, 5 TIMEOUT | `inheritance.html` PASS (2/2) | `content-visibility-auto-first-observation-immediate`、`content-visibility` crash 修复 |
+| `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
+| `/css/css-contain/` | **67/69 PASS**, 2 FAIL, 0 TIMEOUT (76/78 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` PASS | `contain-paint-049.html`、`content-visibility-hidden-scrollTop-left-width-height.html` |
 | `/css/css-overflow/parsing/` | **22/32 PASS** -> **25/32 PASS** | `scroll-axis-lock-invalid` (7/7), `scroll-target-group-{invalid,computed}` | `overflow-clip-margin-computed`、`scroll-markers-{invalid,computed}`、`::scroll-button()` |
 | `/css/css-backgrounds/parsing/` | **51/74 PASS** -> **52/74 PASS** | `background-size-valid` PASS (`computed` 14/16) | `border-shorthand`、`border-image-shorthand`、`background-invalid`、`webkit-border-radius-valid` |
 | `/css/css-shapes/parsing/` | **7/13 PASS** -> **9/13 PASS** | `shape-outside-valid-position` (20/20), `shape-outside-shape-valid` (12/12) | `shape-outside-path-{valid,invalid}`、`shape-outside-shape-invalid` |
 | `/css/css-masking/parsing/` | **4/28 PASS** -> **15/28 PASS** | `mask-size-valid`, `mask-repeat-valid`, `mask-type-{computed,invalid}`, `mask-composite-{computed,invalid}`, `clip-rule-{computed,invalid}`, `mask-size-invalid`, `clip-invalid`, `mask-position-{valid,invalid}` | `clip-computed` (`calc`), `mask-image-computed`, `clip-path-shape-parsing` |
 | `/css/selectors/` | **41/67 PASS** -> **45/67 PASS** (+4 dir PASS) | `has-invalidation-first-in-sibling-chain`, `has-with-not`, `has-with-is-child-combinator`, `has-pseudoclass-only` | 收紧 4 项 `dir-*` unexpected PASS；`dir-selector-querySelector` (`:dir(ltr, rtl)`)；`not-complex` |
-| `/css/css-cascade/` | **31/54 recorded PASS**, 18 FAIL, 4 TIMEOUT, 1 ERROR | `supports-import-parsing` PASS | 收紧 `layer-counter-style-override` PASS；`unset-value-storage`；`important-vs-inline-002` |
-| `/css/css-flexbox/` | **95/120 recorded PASS**, 15 FAIL, 10 TIMEOUT | `inheritance.html` PASS (20/20) | `flexbox_computedstyle_flex-shorthand-invalid`、`hittest-*`、`col-wrap-*` |
-| `/css/css-position/` | **50/117 recorded PASS**, 55 FAIL, 11 TIMEOUT, 1 ERROR | `parsing/` 22/22, `inheritance` 12/12 | `overlay-button-appearance`、`multicol/static-position`、`position-absolute-center-*` |
+| `/css/css-cascade/` | **68/90 PASS**, 22 FAIL, 0 TIMEOUT (399/445 subtests, Phase 1418 `wpt_native_cli`) | `supports-import-parsing` PASS | `@layer` 规则解析、`revert-layer-*`、`all-prop-*` |
+| `/css/css-flexbox/` | **238/261 PASS**, 23 FAIL, 0 TIMEOUT (590/667 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` PASS | `abspos-descendent-001`、`percentage-heights-001`、`flex-wrap-column-grow` |
+| `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **41/82 PASS** -> **43/82 PASS** | `font-face-size-adjust` (6/6), `font-stretch-alias` (1/1) | `font-language-override-{valid,computed}`、`font-variation-settings-valid`、`font-size-adjust-valid` |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
 | `/css/css-variables/` | **60/194 PASS** -> **63/194 PASS** | `variable-empty-name-reserved`, `variable-exponential-blowup` (OOM->PASS), `missing-closing-nested-fallback` | `css-variable-change-style-{001,002}`、`variable-substitution-basic`、95 项 1008px reftest 同源偏移 |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
-| `/css/css-display/` | **16/52 PASS**, 32 FAIL, 4 TIMEOUT | — | 收紧 `reading-{flow,order}-valid` unexpected PASS；`textarea-display`、`display-contents-computed-style` |
+| `/css/css-display/` | **43/52 PASS**, 9 FAIL, 0 TIMEOUT (452/572 subtests, Phase 1418 `wpt_native_cli`) | — | `display: contents` 相关、`display-interpolation-*` |
 | `/css/css-lists/` | **46/182 PASS** (testharness **24/24**) | `inheritance` 10/10 | 收紧 2 项 reftest unexpected PASS；`reversed` 计数器与 `display:none/contents` 计数更新 |
 | `/css/css-grid/parsing/` | **6/61 PASS** -> **15/61 PASS** | `grid-auto-flow` (3/3), `grid-template-areas` (4/4), `grid-template-{columns,rows}-valid` (2/2) | 收紧 2 项 `repeat-intrinsic-valid.tentative`；`grid-auto-{columns,rows}-valid`（去注释）、`grid-template-node-not-connected` |
 | `/css/css-values/minmax-` | **2/19 PASS**, 15 FAIL, 2 TIMEOUT | — | `minmax-number-computed`、`min()`/`max()` 空参数拦截、`calc()` 化简序列化 |
@@ -527,6 +527,20 @@
   3. `RemoteObject` 序列化与 `subtype` 缺失（**6 处**）：`WeakMap`/`Window`/`Date`/`RegExp`/`Symbol` 及 `navigator.userAgent`。
   4. Bad SSL 报错文案（**2 处**）：`net::ERR_EMPTY_RESPONSE` 需映射为 `net::ERR_CERT_AUTHORITY_INVALID`。
   5. `deviceScaleFactor`（**1 处**）：`src/cdp/emulation.cp` 未同步更新 `window.devicePixelRatio`。
+
+### 4.1.2 Puppeteer 纯 CP 10 套件并发全量实测（`test/pptr/cp/suite_a..suite_j`，Phase 1418，基于 `bin/main`）
+
+- **总体结果**：**299 / 303 PASS（98.7%）**，其中 **8 个套件 100% 全绿（已全过不再重测）**：
+  - `suite_a` (**已全过不再重测**): **44P/0F**（`injected` 8/8、`click` 20/20、`queryselector` 16/16）
+  - `suite_b` (**已全过不再重测**): **4P/0F**（`queryhandler` 2/2、`elementhandle` 1/1、`locator` 1/1）
+  - `suite_c` (**已全过不再重测**): **34P/0F**（`jshandle` 8/8、`navigation` 10/10、`waittask` 8/8、`frame` 8/8）
+  - `suite_d` (**已全过不再重测**): **29P/0F**（`dialog` 5/5、`cookies` 8/8、`keyboard` 8/8、`mouse` 8/8）
+  - `suite_e` (**已全过不再重测**): **41P/0F**（`accessibility` 10/10、`browser` 9/9、`input` 8/8、`emulation` 14/14；修复 `DomContext.device_scale_factor` 后 DPR 媒体查询转绿）
+  - `suite_f` (**已全过不再重测**): **22P/0F**（`browsercontext` 7/7、`browsercontext-cookies` 6/6、`console` 6/6、`connect` 3/3）
+  - `suite_g` (**已全过不再重测**): **11P/0F**（`acceptInsecureCerts` 3/3、`defaultbrowsercontext` 3/3、`drag-and-drop` 3/3、`download` 2/2）
+  - `suite_h` (**已全过不再重测**): **44P/0F**（`network` 10/10、`page` 14/14、`requestinterception` 10/10、`screenshot` 10/10）
+  - `suite_i`: **36P/2F**（`autofill` 2/2、`coverage` 24/24、`ariaqueryhandler` 10/11、`idle_override` 0/1）
+  - `suite_j`: **34P/2F**（`locator_fill_hover` 15/15、`locator_filter_wait` 6/6、`locator_scroll_misc` 5/5、`locator_click` 8/10）
 
 ### 4.1.1 CP 原生 Puppeteer 测试迁移与并发效率对比（`cap` vs `bun`，2026-11-28 实测）
 
@@ -854,8 +868,8 @@
 
 > 说明：全库共 **392** 个 `.e2e.test.ts` + **172** 个 `demo/*.e2e.test.ts` 黑盒套件；现已建成 **73 批共 584 个 1:1 复刻的纯 CP 4 线程直连内核 CDP 套件**（`test/e2e/cp/test_direct_cdp_e2e{,_batch2..73}.cp`）。
 
-### 10.1 已实跑直连 CDP 批次汇总（`72 / 73` 批已实跑，Phase 1402–1412）
-- **`batch1`–`batch23` + `batch25`–`batch73`（71 批 × 8 + `batch59` × 7 + `batch73` × 9 = 576 套件，不含按子用例计数的 `batch24`）**：**569 / 576 PASS（98.8%）**，其中 **70 批 100% 全绿（已全过不再重测，仅余 `batch35` 1 项 Boa 专属）**：
+### 10.1 已实跑直连 CDP 批次汇总（`72 / 73` 批已实跑，Phase 1402–1418）
+- **`batch1`–`batch23` + `batch25`–`batch73`（71 批 × 8 + `batch59` × 7 + `batch73` × 9 = 576 套件，不含按子用例计数的 `batch24`）**：**575 / 576 PASS（99.83%）**，其中 **71 批 100% 全绿（已全过不再重测，仅余 `batch35` 1 项 Boa 专属）**：
   - `batch1` (`test_direct_cdp_e2e.cp`, **已全过不再重测**): **8/8 PASS** (`1.07s`)
   - `batch2` (**已全过不再重测**): **8/8 PASS** (`domparser-adoption-handle-privacy` 修正 `host.textContent === 'hihi'` 后全绿) | `batch3` (**已全过不再重测**): **8/8 PASS** (`canvas-image-bytes`/`canvas-detached-readback`/`document-types`/`inline-positioning-regressions` 已修过) | `batch4` (**已全过不再重测**): **8/8 PASS** (`text-content-memory` 与 `inline-metrics-regressions` 已修过) | `batch5` (**已全过不再重测**): **8/8 PASS** (`iframe-srcdoc-opaque-identity` 与 `inline-metrics-abspos-sr-only` 已修过) | `batch6` (**已全过不再重测**): **8/8 PASS** (`1.39s`, `cssom-page-rules` 与 `current-script-microtask` 已修过)
   - `batch7` (**已全过不再重测**): **8/8 PASS** (`1.80s`) | `batch8` (**已全过不再重测**): **8/8 PASS** (`1.98s`) | `batch9` (**已全过不再重测**): **8/8 PASS** (`5.33s`) | `batch10` (**已全过不再重测**): **8/8 PASS** (`1.29s`)
@@ -887,7 +901,7 @@
   - `batch47` (**已全过不再重测**): **8/8 PASS** (`1.15s`, PASS: `evaluate-native-throw`, `static-node-list-item`, `no-set-immediate`, `collection-named-shadowing`, `alert-non-throwing`, `document-created-legacy-members`, `computed-custom-property`, `computed-style-cache`)
   - `batch48` (**已全过不再重测**): **8/8 PASS** (`1.12s`, PASS: `html-instanceof-demo`, `dom-eval-demo`, `css-computed-style-demo`, `dom-primitives-demo`, `css-inline-style-demo`, `matchmedia-demo`, `style-media-attr-demo`, `style-property-demo`)
   - `batch49` (**已全过不再重测**): **8/8 PASS** (`1.32s`, PASS: `cssom-atrule-mirror`, `cssom-roundtrip-probe`, `cssom-stub-demo`, `event-handler-hydration`, `fixed-in-fixed-demo`, `forms-instanceof-demo`, `forms-misc-demo`, `grid-min-content-floor-demo`)
-  - `batch50`: **2/8 PASS** (`2.11s`, PASS: `vertical-scroll-demo`, `transition-settles-demo`; FAIL: `range-live-mutation-demo`, `selection-api`, `shadow-dir-directionality`, `window-computed-style-probe`, `scrollintoview-demo`, `shadow-scroll-ownership`)
+  - `batch50` (**已全过不再重测**): **8/8 PASS** (`2.29s`, `range-live-mutation-demo`/`shadow-dir-directionality`/`scrollintoview-demo`/`window-computed-style-probe`/`shadow-scroll-ownership`/`selection-api` 全绿)
   - `batch51` (**已全过不再重测**): **8/8 PASS** (`3.25s`, PASS: `auto-navigate-demo`, `bmp-emoji-fonts`, `canvas-2d-draw-demo`, `canvas-2d-paint-demo`, `canvas-aspect-ratio-hack`, `canvas-detached-append`, `ce-upgrade-pipeline`, `clock-floor-stamp-demo`)
   - `batch52` (**已全过不再重测**): **8/8 PASS** (`1.92s`, PASS: `css-getstylesheettext-demo`, `css-matched-styles-demo`, `css-ua-styles-demo`, `css-inherited-styles-demo`, `defer-shim-abort-timeout`, `conic-gradient`, `css-external-sheets-demo`, `css-stylesheet-added-demo`)
   - `batch53` (**已全过不再重测**): **8/8 PASS** (`1.90s`, PASS: `document-fonts-ready`, `dom-innerhtml-rebuild-demo`, `dom-mutation-events-demo`, `dynamic-behavior-demo`, `dynamic-import-bake-demo`, `element-scroll-demo`, `forms-activation-demo`, `forms-dir-auto-value`)

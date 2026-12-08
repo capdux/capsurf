@@ -4695,7 +4695,7 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
             }
         }
 
-        if (child_w == 0.0 && child_h == 0.0 && !has_num_nid) {
+        if (child_w == 0.0 && child_h == 0.0 && (!has_num_nid || (rw == 0.0 && rh == 0.0))) {
             const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
             defer JS_FreeValue(ctx, od);
             if (od.tag == JS_TAG_OBJECT) {
@@ -4744,7 +4744,23 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
             }
         }
 
-        if (is_parent_el && (child_w > 0.0 || child_h > 0.0)) {
+        let eff_parent = JS_DupValue(ctx, parent);
+        defer JS_FreeValue(ctx, eff_parent);
+        let eff_is_parent_el = is_parent_el;
+        if (!eff_is_parent_el && (child_w > 0.0 || child_h > 0.0)) {
+            const pn = JS_GetPropertyStr(ctx, this_val, "parentNode");
+            const pnt_v = if (pn.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, pn, "nodeType") else jsInt(0);
+            if (extGetInt32(ctx, pnt_v) == 1) {
+                JS_FreeValue(ctx, eff_parent);
+                eff_parent = pn;
+                eff_is_parent_el = true;
+            } else {
+                JS_FreeValue(ctx, pn);
+            }
+            JS_FreeValue(ctx, pnt_v);
+        }
+
+        if (eff_is_parent_el && (child_w > 0.0 || child_h > 0.0)) {
             const win_x = extGetWinScroll(ctx, win, "scrollX", "pageXOffset");
             const win_y = extGetWinScroll(ctx, win, "scrollY", "pageYOffset");
             const pos_v = extCallGlobal1(ctx, "__capsurf_getComputedPosition", this_val);

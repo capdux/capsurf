@@ -7,7 +7,7 @@ import {
 } from "puppeteer";
 import { MiniHttpServer } from "./mini_http.cp";
 
-const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin_dev/main";
+const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin/main";
 
 pub struct SuiteResult {
     passed: u32 = 0,
@@ -61,8 +61,8 @@ pub fn runAutofillSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
     if (matchCase(case_filter, "credit card")) {
         page.goto(cc_url, GoToOptions{}) catch {};
         let found = false;
-        if (el := page.waitForSelector("#name", .{}) catch null) {
-            let mut_el = el;
+        let opt_el = page.waitForSelector("#name", .{}) catch null;
+        if (*mut_el := opt_el) {
             let filled = true;
             mut_el.autofillCard(AutofillAddress{
                 credit_card_number: "4444444444444444",
@@ -84,8 +84,8 @@ pub fn runAutofillSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
     if (matchCase(case_filter, "address")) {
         page.goto(addr_url, GoToOptions{}) catch {};
         let found = false;
-        if (el := page.waitForSelector("#name", .{}) catch null) {
-            let mut_el = el;
+        let opt_el = page.waitForSelector("#name", .{}) catch null;
+        if (*mut_el := opt_el) {
             let filled = true;
             mut_el.autofill("{\"address\":{\"fields\":[{\"name\":\"NAME_FULL\",\"value\":\"Jane Doe\"},{\"name\":\"ADDRESS_HOME_STREET_ADDRESS\",\"value\":\"123 Main St\"},{\"name\":\"ADDRESS_HOME_CITY\",\"value\":\"Anytown\"},{\"name\":\"ADDRESS_HOME_ZIP\",\"value\":\"12345\"}]}}") catch {
                 filled = false;

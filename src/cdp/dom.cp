@@ -540,10 +540,10 @@ fn resolveNodeIdFromObjectId(session: *CdpPageSession, object_id: []const u8): N
     }
 
     if (session.has_document) {
-        let js_buf: [640]u8 = [0; 640];
+        let js_buf: [1024]u8 = [0; 1024];
         const js_expr = std.fmt.bufPrint(
             &js_buf,
-            "(() => {{ const o = (globalThis.__capsurf_get_object) ? globalThis.__capsurf_get_object('{s}') : null; if (!o) return 0; if (typeof o._nid === 'number' && o._nid > 0) return o._nid; if (typeof o.nodeType === 'number') {{ if (typeof o.__capsurf_child_nid === 'number' && o.__capsurf_child_nid >= 1000000) return o.__capsurf_child_nid; const m = globalThis.__capsurf_child_dom_nodes = globalThis.__capsurf_child_dom_nodes || {{}}; const next = (globalThis.__capsurf_child_nid_seq = (globalThis.__capsurf_child_nid_seq || 1000000) + 1); m[next] = o; o.__capsurf_child_nid = next; return next; }} return 0; }})()",
+            "(() => {{ const o = (globalThis.__capsurf_get_object) ? globalThis.__capsurf_get_object('{s}') : null; if (!o) return 0; if (typeof o._nid === 'number' && o._nid > 0 && o.ownerDocument === document) return o._nid; if (typeof o.nodeType === 'number') {{ if (typeof o.__capsurf_child_nid === 'number' && o.__capsurf_child_nid >= 1000000) return o.__capsurf_child_nid; const m = globalThis.__capsurf_child_dom_nodes = globalThis.__capsurf_child_dom_nodes || {{}}; const next = (globalThis.__capsurf_child_nid_seq = (globalThis.__capsurf_child_nid_seq || 1000000) + 1); m[next] = o; o.__capsurf_child_nid = next; return next; }} return 0; }})()",
             .{object_id},
         ) catch null;
         if (e := js_expr) {

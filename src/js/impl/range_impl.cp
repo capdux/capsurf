@@ -2266,19 +2266,19 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 
     for (data of g_live_ranges.items) {
         let changed = false;
-        if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
-            JS_FreeValue(ctx, data.start_container);
-            data.start_container = JS_DupValue(ctx, new_node);
-            data.start_offset -= off;
-            changed = true;
-        }
-        if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
-            JS_FreeValue(ctx, data.end_container);
-            data.end_container = JS_DupValue(ctx, new_node);
-            data.end_offset -= off;
-            changed = true;
-        }
         if (jsIsObj(parent) && node_idx >= 0) {
+            if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
+                JS_FreeValue(ctx, data.start_container);
+                data.start_container = JS_DupValue(ctx, new_node);
+                data.start_offset -= off;
+                changed = true;
+            }
+            if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
+                JS_FreeValue(ctx, data.end_container);
+                data.end_container = JS_DupValue(ctx, new_node);
+                data.end_offset -= off;
+                changed = true;
+            }
             const thresh: u32 = @intCast(node_idx + 1);
             if (jsSameObj(data.start_container, parent) && data.start_offset >= thresh) {
                 data.start_offset += 1;
@@ -2286,6 +2286,15 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
             }
             if (jsSameObj(data.end_container, parent) && data.end_offset >= thresh) {
                 data.end_offset += 1;
+                changed = true;
+            }
+        } else {
+            if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
+                data.start_offset = off;
+                changed = true;
+            }
+            if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
+                data.end_offset = off;
                 changed = true;
             }
         }

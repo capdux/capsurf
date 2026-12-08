@@ -401,6 +401,7 @@ pub struct JsDomContext {
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
     emulated_media_print: bool = false,
+    device_scale_factor: f32 = 1.0,
     paint_prepares: u64 = 0,
     cookie_jar: (*CookieJar)? = null,
     extra_headers: []const u8 = "",
@@ -2320,6 +2321,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
         defer std.heap.c_allocator.destroy(sheet_ptr);
+        sheet_ptr.dpr = dom_ctx.device_scale_factor;
         StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
 
         let anim_nids: [64]u32 = [0; 64];
@@ -2442,6 +2444,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     const full_css = css_buf[0..css_len];
     let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return null;
     defer std.heap.c_allocator.destroy(sheet_ptr);
+    sheet_ptr.dpr = dom_ctx.device_scale_factor;
     StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, vw, false, dom_ctx.emulated_media_print);
     const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);

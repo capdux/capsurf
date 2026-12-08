@@ -9691,6 +9691,7 @@ pub struct StyleSheet {
     viewport_w: f32 = 800.0;
     viewport_h: f32 = 600.0;
     is_print: bool = false;
+    dpr: f32 = 1.0;
 
     fn findCounterStyle(name: []const u8): CssCounterStyleRule? {
         let i: usize = 0;
@@ -9741,10 +9742,60 @@ pub struct StyleSheet {
     }
 
     static fn evalMediaPrelude(r: *const CssRule, viewport_w: f32, is_dark: bool): bool {
-        return StyleSheet.evalMediaPreludeWithMedia(r, viewport_w, is_dark, false);
+        return StyleSheet.evalMediaPreludeWithMediaAndDpr(r, viewport_w, is_dark, false, 1.0);
     }
 
     static fn evalMediaPreludeWithMedia(r: *const CssRule, viewport_w: f32, is_dark: bool, is_print: bool): bool {
+        return StyleSheet.evalMediaPreludeWithMediaAndDpr(r, viewport_w, is_dark, is_print, 1.0);
+    }
+
+    static fn parseResolutionDpr(val_raw: []const u8): f32? {
+        let s = std.mem.trim(u8, val_raw, " \t\r\n");
+        if (s.len == 0) return null;
+        let num_end: usize = 0;
+        while (num_end < s.len && ((s[num_end] >= '0' && s[num_end] <= '9') || s[num_end] == '.')) : (num_end += 1) {}
+        if (num_end == 0) return null;
+        const num = std.fmt.parseFloat(f32, s[0..num_end]) catch return null;
+        const unit = std.mem.trim(u8, s[num_end..], " \t\r\n");
+        if (unit.len == 0 || std.ascii.eqlIgnoreCase(unit, "dppx") || std.ascii.eqlIgnoreCase(unit, "x")) return num;
+        if (std.ascii.eqlIgnoreCase(unit, "dpi")) return num / 96.0;
+        if (std.ascii.eqlIgnoreCase(unit, "dpcm")) return (num * 2.54) / 96.0;
+        return null;
+    }
+
+    static fn evalResolutionMediaCond(cond: []const u8, dpr: f32): bool? {
+        const lpos = std.mem.indexOfScalar(u8, cond, '(') orelse return null;
+        const rpos = std.mem.indexOfScalarPos(u8, cond, lpos + 1, ')') orelse return null;
+        if (std.mem.indexOfScalarPos(u8, cond, rpos + 1, '(') != null) return null;
+        const inner = std.mem.trim(u8, cond[lpos + 1 .. rpos], " \t\r\n");
+        const colon = std.mem.indexOfScalar(u8, inner, ':') orelse return null;
+        const feat = std.mem.trim(u8, inner[0..colon], " \t\r\n");
+        const val = std.mem.trim(u8, inner[colon + 1 ..], " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(feat, "min-resolution") ||
+            std.ascii.eqlIgnoreCase(feat, "-webkit-min-device-pixel-ratio") ||
+            std.ascii.eqlIgnoreCase(feat, "min-device-pixel-ratio"))
+        {
+            const target = StyleSheet.parseResolutionDpr(val) orelse return false;
+            return dpr >= target;
+        }
+        if (std.ascii.eqlIgnoreCase(feat, "max-resolution") ||
+            std.ascii.eqlIgnoreCase(feat, "-webkit-max-device-pixel-ratio") ||
+            std.ascii.eqlIgnoreCase(feat, "max-device-pixel-ratio"))
+        {
+            const target = StyleSheet.parseResolutionDpr(val) orelse return false;
+            return dpr <= target;
+        }
+        if (std.ascii.eqlIgnoreCase(feat, "resolution") ||
+            std.ascii.eqlIgnoreCase(feat, "-webkit-device-pixel-ratio") ||
+            std.ascii.eqlIgnoreCase(feat, "device-pixel-ratio"))
+        {
+            const target = StyleSheet.parseResolutionDpr(val) orelse return false;
+            return @abs(dpr - target) < 0.001;
+        }
+        return null;
+    }
+
+    static fn evalMediaPreludeWithMediaAndDpr(r: *const CssRule, viewport_w: f32, is_dark: bool, is_print: bool, dpr: f32): bool {
         let cond = std.mem.trim(u8, r.prelude, " \t\r\n");
         if (cond.len >= 6 && std.ascii.startsWithIgnoreCase(cond, "@media")) {
             if (cond.len == 6 || cssIsWs(cond[6]) || cond[6] == '(') {
@@ -9752,6 +9803,9 @@ pub struct StyleSheet {
             }
         }
         if (cond.len == 0) return true;
+        if (res_match := StyleSheet.evalResolutionMediaCond(cond, dpr)) {
+            return res_match;
+        }
         if (mql := MediaQueryList.parse(cond) catch null) {
             const env = MediaEnv {
                 media_type: if (is_print) MediaType.print else MediaType.screen,
@@ -9813,7 +9867,7 @@ pub struct StyleSheet {
             if (nr.kind == CssRuleKind.Supports) {
                 matched = StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes);
             } else if (nr.kind == CssRuleKind.Media) {
-                matched = StyleSheet.evalMediaPreludeWithMedia(nr, viewport_w, is_dark, sheet.is_print);
+                matched = StyleSheet.evalMediaPreludeWithMediaAndDpr(nr, viewport_w, is_dark, sheet.is_print, sheet.dpr);
             }
             if (matched && sheet.rule_count < MAX_SHEET_RULES) {
                 let synth_buf: [2048]u8 = [0; 2048];
@@ -9987,7 +10041,7 @@ pub struct StyleSheet {
                     const sub_layer = StyleSheet.registerLayer(sheet, current_layer, lname);
                     StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1, sub_layer);
                 } else if (nr.kind == CssRuleKind.Media) {
-                    if (StyleSheet.evalMediaPreludeWithMedia(nr, viewport_w, is_dark, sheet.is_print)) {
+                    if (StyleSheet.evalMediaPreludeWithMediaAndDpr(nr, viewport_w, is_dark, sheet.is_print, sheet.dpr)) {
                         StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1, current_layer);
                     }
                 } else if (nr.kind == CssRuleKind.Supports) {
@@ -10097,7 +10151,7 @@ pub struct StyleSheet {
                     }
                 }
             } else if (r.kind == CssRuleKind.Media) {
-                if (StyleSheet.evalMediaPreludeWithMedia(r, viewport_w, is_dark, sheet.is_print)) {
+                if (StyleSheet.evalMediaPreludeWithMediaAndDpr(r, viewport_w, is_dark, sheet.is_print, sheet.dpr)) {
                     StyleSheet.appendNestedRulesWithNs(sheet, r.nested_body, ns_slice, viewport_w, is_dark, 0, -1);
                 }
             } else if (r.kind == CssRuleKind.Supports) {

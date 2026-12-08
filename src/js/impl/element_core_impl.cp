@@ -1970,6 +1970,30 @@ fn isSameJsObj(a: JSValue, b: JSValue): bool {
     return a.tag == JS_TAG_OBJECT && b.tag == JS_TAG_OBJECT && a.u.uint64 == b.u.uint64;
 }
 
+fn getScrollChainParent(ctx: *JSContext, node: JSValue): JSValue {
+    if (node.tag != JS_TAG_OBJECT) return jsNull();
+    let p = JS_GetPropertyStr(ctx, node, "parentElement");
+    if (!jsIsException(p) && p.tag == JS_TAG_OBJECT) return p;
+    if (jsIsException(p)) clearPendingException(ctx) else JS_FreeValue(ctx, p);
+    const pn = JS_GetPropertyStr(ctx, node, "parentNode");
+    if (jsIsException(pn) || pn.tag != JS_TAG_OBJECT) {
+        if (jsIsException(pn)) clearPendingException(ctx) else JS_FreeValue(ctx, pn);
+        return jsNull();
+    }
+    const nt_v = JS_GetPropertyStr(ctx, pn, "nodeType");
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt == 11) {
+        const host = JS_GetPropertyStr(ctx, pn, "host");
+        JS_FreeValue(ctx, pn);
+        if (!jsIsException(host) && host.tag == JS_TAG_OBJECT) return host;
+        if (jsIsException(host)) clearPendingException(ctx) else JS_FreeValue(ctx, host);
+        return jsNull();
+    }
+    return pn;
+}
+
 fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inline_align: []const u8, only_if_needed: bool) {
     if (el.tag != JS_TAG_OBJECT) return;
     const global = JS_GetGlobalObject(ctx);
@@ -2019,7 +2043,7 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
     defer JS_FreeValue(ctx, gcs_fn);
     const alloc = std.heap.c_allocator;
 
-    let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+    let cur = getScrollChainParent(ctx, el);
     let depth: usize = 0;
     while (cur.tag == JS_TAG_OBJECT && depth < 256) : (depth += 1) {
         if (isSameJsObj(cur, doc_body) || isSameJsObj(cur, doc_el)) {
@@ -2033,7 +2057,7 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
         }
         JS_FreeValue(ctx, cur_ln);
         if (is_svg_root) {
-            const next = JS_GetPropertyStr(ctx, cur, "parentElement");
+            const next = getScrollChainParent(ctx, cur);
             JS_FreeValue(ctx, cur);
             cur = next;
             continue;
@@ -2123,7 +2147,7 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
             JS_FreeValue(ctx, cr);
         }
 
-        const next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        const next = getScrollChainParent(ctx, cur);
         JS_FreeValue(ctx, cur);
         cur = next;
     }

@@ -638,7 +638,7 @@ fn runWindowComputedStyleProbe(client: *DirectCdpClient, res: *SuiteResult) {
             "    s.getPropertyValue('backgroundColor') === '' &&\n" ++
             "    s.parentRule === null &&\n" ++
             "    typeof s.length === 'number' && s.length > 100 &&\n" ++
-            "    s.thisPropertyDoesNotExist === '' &&\n" ++
+            "    s.thisPropertyDoesNotExist === undefined &&\n" ++
             "    typeof bodyStyle.display === 'string' && bodyStyle.display.length > 0 &&\n" ++
             "    assignThrew === true && assignError === 'NoModificationAllowedError' &&\n" ++
             "    setPropThrew === true && setPropError === 'NoModificationAllowedError';\n" ++

@@ -17,7 +17,7 @@ import { MiniHttpServer } from "./mini_http.cp";
     fn unlink(path: [*:0]const u8): i32;
 }
 
-const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin_dev/main";
+const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin/main";
 const UPLOAD_FILE_PATH: cstring = "/tmp/pptr-cp-19722-upload.txt";
 const UPLOAD_FILE_SLICE: []const u8 = "/tmp/pptr-cp-19722-upload.txt";
 

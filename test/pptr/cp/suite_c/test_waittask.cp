@@ -15,7 +15,7 @@ import {
     fn usleep(usec: u32): i32;
 }
 
-const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin_dev/main";
+const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin/main";
 
 pub struct SuiteResult {
     passed: u32 = 0,

@@ -3023,7 +3023,8 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
             return jsNewString(ctx, fast_shape);
         }
     }
-    if (native_val := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, p)) {
+    const native_key = if (std.mem.startsWith(u8, p, "--")) p else p_low;
+    if (native_val := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, native_key)) {
         if (std.mem.eql(u8, native_val, "first baseline") && isAlignBaselineProp(p_low)) return jsNewString(ctx, "baseline");
         return jsNewString(ctx, native_val);
     }

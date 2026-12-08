@@ -2872,13 +2872,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
     if (this_val.tag != JS_TAG_OBJECT || argc < 1) return jsUndefined();
     const nt = getNodeType(ctx, this_val);
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
-        const v = unsafe { argv[0] };
-        const alloc = std.heap.c_allocator;
-        const s = jsStringOrEmpty(ctx, v, alloc);
-        defer alloc.free(s);
-        const sv = jsNewString(ctx, s);
-        * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, sv));
-        * = JS_SetPropertyStr(ctx, this_val, "textContent", sv);
+        return qjs_char_data_set_data(ctx, this_val, argc, argv);
     }
     return jsUndefined();
 }
@@ -2960,21 +2954,8 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     const nt = getNodeType(ctx, this_val);
     if (nt == DOCUMENT_NODE || nt == DOCUMENT_TYPE_NODE) return jsUndefined();
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
-        const alloc = std.heap.c_allocator;
-        const val_str = jsStringOrEmpty(ctx, unsafe { argv[0] }, alloc);
-        defer alloc.free(val_str);
-        const val_js = jsNewString(ctx, val_str);
-        * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, val_js));
-        let s = getNodeCoreState(ctx);
-        if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
-            let args: [1]JSValue = [val_js];
-            const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, this_val, 1, @ptrCast(&args[0])) };
-            if (jsIsException(r)) clearPendingException(ctx);
-            JS_FreeValue(ctx, r);
-        }
-        JS_FreeValue(ctx, val_js);
         bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
-        return jsUndefined();
+        return qjs_char_data_set_data(ctx, this_val, argc, argv);
     }
 
     const alloc = std.heap.c_allocator;
@@ -3097,7 +3078,24 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
 
     const new_js = jsNewString(ctx, out.items);
     * = JS_SetPropertyStr(ctx, node, "_data", JS_DupValue(ctx, new_js));
-    * = JS_SetPropertyStr(ctx, node, "textContent", new_js);
+    let s = getNodeCoreState(ctx);
+    if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+        let args: [1]JSValue = [new_js];
+        const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, node, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx);
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, new_js);
+
+    const actual_count = end_idx - offset;
+    callGlobal4(
+        ctx,
+        "__capsurf_rangeOnReplaceData",
+        node,
+        jsInt(offset),
+        jsInt(actual_count),
+        jsInt(@as(i32, @intCast(ins_str.len))),
+    );
 
     const rec = createMutationRecord(ctx, "characterData", node);
     if (rec.tag == JS_TAG_OBJECT) {
@@ -3243,12 +3241,26 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
         * = JS_SetPropertyStr(ctx, new_node, "ownerDocument", owner_doc);
     }
 
-    const head_s = jsNewString(ctx, s[0..@as(usize, @intCast(offset))]);
-    * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, head_s));
-    * = JS_SetPropertyStr(ctx, this_val, "textContent", head_s);
-
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
+    let node_idx: i32 = -1;
+    if (parent.tag == JS_TAG_OBJECT) {
+        const kids = ensureChildren(ctx, parent);
+        node_idx = arrayIndexOf(ctx, kids, this_val);
+        JS_FreeValue(ctx, kids);
+    }
+
+    const head_s = jsNewString(ctx, s[0..@as(usize, @intCast(offset))]);
+    * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, head_s));
+    let st = getNodeCoreState(ctx);
+    if (st != null && JS_IsFunction(ctx, st.?.native_el_set_text_content)) {
+        let args: [1]JSValue = [head_s];
+        const r = unsafe { JS_Call(ctx, st.?.native_el_set_text_content, this_val, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx);
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, head_s);
+
     if (parent.tag == JS_TAG_OBJECT && new_node.tag == JS_TAG_OBJECT) {
         const next_sib = qjs_node_get_next_sibling(ctx, this_val, 0, argv);
         defer JS_FreeValue(ctx, next_sib);
@@ -3256,6 +3268,18 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
         const r = qjs_node_insert_before(ctx, parent, 2, unsafe { @ptrCast(&iargs[0]) });
         if (jsIsException(r)) clearPendingException(ctx);
         JS_FreeValue(ctx, r);
+    }
+
+    if (new_node.tag == JS_TAG_OBJECT) {
+        const g = JS_GetGlobalObject(ctx);
+        const fn_v = JS_GetPropertyStr(ctx, g, "__capsurf_rangeOnSplitText");
+        if (JS_IsFunction(ctx, fn_v)) {
+            let rargs: [5]JSValue = [this_val, new_node, jsInt(offset), parent, jsInt(node_idx)];
+            const rr = unsafe { JS_Call(ctx, fn_v, g, 5, @ptrCast(&rargs[0])) };
+            if (jsIsException(rr)) clearPendingException(ctx) else JS_FreeValue(ctx, rr);
+        }
+        JS_FreeValue(ctx, fn_v);
+        JS_FreeValue(ctx, g);
     }
     return new_node;
 }

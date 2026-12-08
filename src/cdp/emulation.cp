@@ -59,13 +59,13 @@ pub struct EmulationHandler {
             session.viewport_height = clamped.height;
             session.layout.viewport_width = clamped.width;
             session.layout.viewport_height = clamped.height;
-            if (dctx := session.dom_ctx) {
-                dctx.emulated_media_print = session.emulated_media_print;
-                dctx.layout_dirty = true;
-            }
-
             if (dsf > 0) {
                 session.device_scale_factor = @floatFromInt(dsf);
+            }
+            if (dctx := session.dom_ctx) {
+                dctx.emulated_media_print = session.emulated_media_print;
+                dctx.device_scale_factor = session.device_scale_factor;
+                dctx.layout_dirty = true;
             }
 
             // Check if "mobile" flag is set
@@ -102,6 +102,7 @@ pub struct EmulationHandler {
             session.is_mobile = false;
             if (dctx := session.dom_ctx) {
                 dctx.emulated_media_print = session.emulated_media_print;
+                dctx.device_scale_factor = 1.0;
                 dctx.layout_dirty = true;
             }
             if (session.has_document) {

@@ -10,7 +10,7 @@ import {
 } from "puppeteer";
 import { MiniHttpServer } from "./mini_http.cp";
 
-const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin_dev/main";
+const EXEC_PATH: []const u8 = "/data/dev/capsurf/bin/main";
 
 pub struct ClickSuiteResult {
     passed: u32 = 0,

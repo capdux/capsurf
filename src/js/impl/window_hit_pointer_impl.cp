@@ -4244,6 +4244,7 @@ fn whpGetIdleStates(ctx: *JSContext, g_idle: JSValue, out_user: *[]const u8, out
 }
 
 @c fn whpIdleDetectorCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const obj = whpNewInstance(ctx, this_val);
     const options = whpGetArg(argc, argv, 0);
     let sig_v = jsNull();
     if (whpIsObj(options)) {
@@ -4251,14 +4252,14 @@ fn whpGetIdleStates(ctx: *JSContext, g_idle: JSValue, out_user: *[]const u8, out
         if (jsToBool(ctx, sv)) sig_v = sv else JS_FreeValue(ctx, sv);
     }
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "userState", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "screenState", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "onchange", jsNull());
-        * = JS_SetPropertyStr(ctx, this_val, "_signal", sig_v);
-        * = JS_SetPropertyStr(ctx, this_val, "_started", jsBool(false));
-        * = JS_SetPropertyStr(ctx, this_val, "_listeners", JS_NewObject(ctx));
+        * = JS_SetPropertyStr(ctx, obj, "userState", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "screenState", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "onchange", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "_signal", sig_v);
+        * = JS_SetPropertyStr(ctx, obj, "_started", jsBool(false));
+        * = JS_SetPropertyStr(ctx, obj, "_listeners", JS_NewObject(ctx));
     }
-    return jsUndefined();
+    return obj;
 }
 
 @c fn whpIdleRequestPermFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

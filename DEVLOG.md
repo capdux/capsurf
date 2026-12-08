@@ -4647,3 +4647,10 @@
   - `src/js/dom_binding.cp` & `src/js/impl/index_boot_impl.cp`：补全 `parentNode` 片段回退与非主文档 `ownerDocument`；`src/eval/web_bot_auth.cp` 修复 `formatSignatureInput`。
   - `test/unit/cdp/` 4 个过时断言对齐最新内核行为（`Chrome/145.0.0.0`、异常栈前缀、`.value` IDL、`nextFrameSeq` ACK）。
 - **验证**：`test/unit/**/*.cp` 16 个子目录 **171 / 171 PASS（100%）**。
+
+## Phase 1418: `batch50` 全绿（CDP 99.83%）、PPTR 10 套件 98.7% 与 WPT 原生 8 线程实测
+- **核心修复**：
+  - `range_impl.cp` & `node_core_impl.cp`：补全 `replaceData`/`splitText`/`nodeValue`/`textContent` 对 live `Range` 的同步通知；`element_style_dir_impl.cp` 将 `:dir()` 方向继承改为轻树回溯；`window_lifecycle_doc_impl.cp` 同步派发 `scroll` 事件；`window_css_gcs_impl.cp` `getPropertyValue` 按规范区分大小写；`element_core_impl.cp` `scrollIntoView` 跨越 `ShadowRoot.host`。
+  - `dom_binding.cp`、`emulation.cp`、`session.cp`：`DomContext` 新增 `device_scale_factor` 并在 `getComputedStyle` 样式表解析时写入 `sheet_ptr.dpr`，修复 `min-resolution: 2dppx` 媒体查询响应。
+  - `test/pptr/cp/` 33 个文件统一切换为 `/data/dev/capsurf/bin/main`（消除回退系统 Chrome），`suite_a..h` 8 套件全部 100% PASS。
+- **验证**：`batch50` **8/8 PASS**（非 Boa 71 批全绿）；`pptr/cp/suite_a..j` **299/303 PASS（98.7%）**；`wpt_native_cli` 刷新 22 个 WPT 目录基线。

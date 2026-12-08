@@ -852,20 +852,7 @@ fn wldTriggerWindowScrollEvents(ctx: *JSContext, g: JSValue) {
     defer JS_FreeValue(ctx, set_to);
     if (!JS_IsFunction(ctx, set_to)) return;
 
-    const cur_st = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_windowScrollTimer") };
-    const has_st = !jsIsUndefined(cur_st) && !jsIsNull(cur_st) && jsToBool(ctx, cur_st);
-    JS_FreeValue(ctx, cur_st);
-    if (!has_st) {
-        const cb = unsafe { JS_NewCFunction2(ctx, qjs_wld_scroll_timer_cb, "scrollTimer", 0, JS_CFUNC_generic, 0) };
-        let args: [2]JSValue = [cb, jsInt(0)];
-        const tid = unsafe { JS_Call(ctx, set_to, g, 2, @ptrCast(&args[0])) };
-        JS_FreeValue(ctx, cb);
-        if (jsIsException(tid)) {
-            wldClearExc(ctx);
-        } else {
-            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowScrollTimer", tid); }
-        }
-    }
+    wldDispatchScrollPair(ctx, g, "scroll");
 
     const cur_end = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_windowScrollendTimer") };
     if (!jsIsUndefined(cur_end) && !jsIsNull(cur_end) && jsToBool(ctx, cur_end)) {

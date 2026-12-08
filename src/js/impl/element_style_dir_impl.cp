@@ -1925,7 +1925,19 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
                 return dirCodeToJs(ctx, d);
             }
         }
-        const next = getFlatTreeParent(ctx, cur);
+        let next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        if (jsIsException(next)) {
+            sdClearExc(ctx);
+            next = jsNull();
+        }
+        if (!isTruthyObj(next)) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentElement");
+            if (jsIsException(next)) {
+                sdClearExc(ctx);
+                next = jsNull();
+            }
+        }
         JS_FreeValue(ctx, cur);
         cur = next;
     }

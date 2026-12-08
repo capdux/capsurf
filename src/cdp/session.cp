@@ -3838,6 +3838,7 @@ pub struct CdpPageSession {
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
         defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
         if (sheet_ptr != null) {
+            sheet_ptr.?.dpr = _.device_scale_factor;
             StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme, _.emulated_media_print);
             const count = @max(@as(usize, 1), _.doc.nodeCount());
             let styles = _.allocator.alloc(ComputedStyle, count) catch null;
@@ -4309,6 +4310,7 @@ pub struct CdpPageSession {
             }
         }
         m.emulated_media_print = _.emulated_media_print;
+        m.device_scale_factor = _.device_scale_factor;
         _.dom_ctx = m;
         _.url = nav_url;
         _.syncTargetState();
