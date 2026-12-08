@@ -7003,3 +7003,8 @@
   - `src/js/impl/{node_core,range,element_style_dir,window_lifecycle_doc,window_css_gcs,element_core}_impl.cp`、`src/js/dom_binding.cp`、`src/cdp/{emulation,session}.cp`
   - `test/e2e/cp/test_direct_cdp_e2e_batch50.cp`、`test/pptr/cp/suite_{c..j}/*.cp`、`test/pptr/cp/suite_i/test_autofill.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`batch50` **8/8**，直连 CDP **575/576 = 99.83%**；`test/pptr/cp/suite_a..j` **299/303 = 98.7%**；`wpt_native_cli` 22 个 WPT 目录刷新）
+
+### Phase 1419 (2026-12-08)
+- **修改**：
+  - `src/css/cascade.cp`、`src/layout/taffy_driver.cp`、`src/cdp/{dom,input}.cp`、`src/js/impl/{animations,css_values_valid,cssom_norm,element_core,element_ext,window_hit_pointer,window_kbd_focus}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`test/pptr/cp/suite_a..j` **303/303 = 100%**；WPT `css-sizing` **32/32**、`css-box` **33/33**、`css-contain` **69/69**、`css-tables` **17/18**、`css-ui/parsing` **36/39**）

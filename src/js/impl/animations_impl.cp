@@ -472,6 +472,41 @@ fn evalCubicBezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64): f64 {
     return 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t;
 }
 
+fn evalStepsEasing(easing: []const u8, t: f64): f64? {
+    if (!std.mem.startsWith(u8, easing, "steps(") || !std.mem.endsWith(u8, easing, ")")) return null;
+    const body = trimAscii(easing[6 .. easing.len - 1]);
+    if (body.len == 0) return null;
+    let n_str = body;
+    let pos_str: []const u8 = "end";
+    if (comma_idx := std.mem.indexOfScalar(u8, body, ',')) {
+        n_str = trimAscii(body[0..comma_idx]);
+        pos_str = trimAscii(body[comma_idx + 1 ..]);
+    }
+    const n_int = std.fmt.parseInt(i64, n_str, 10) catch return null;
+    if (n_int <= 0) return null;
+    const n = @as(f64, @floatFromInt(n_int));
+    if (std.mem.eql(u8, pos_str, "start") || std.mem.eql(u8, pos_str, "jump-start")) {
+        if (t < 0.0) return 0.0;
+        if (t >= 1.0) return 1.0;
+        return @min(1.0, (@floor(t * n) + 1.0) / n);
+    }
+    if (std.mem.eql(u8, pos_str, "jump-none")) {
+        if (n_int <= 1) return 0.0;
+        if (t < 0.0) return 0.0;
+        if (t >= 1.0) return 1.0;
+        return @min(n - 1.0, @floor(t * n)) / (n - 1.0);
+    }
+    if (std.mem.eql(u8, pos_str, "jump-both")) {
+        if (t < 0.0) return 0.0;
+        if (t >= 1.0) return 1.0;
+        return (@floor(t * n) + 1.0) / (n + 1.0);
+    }
+    // "end" or "jump-end"
+    if (t < 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return @floor(t * n) / n;
+}
+
 fn evaluateEasing(easing: []const u8, t: f64): f64 {
     if (easing.len == 0 || std.mem.eql(u8, easing, "linear")) return t;
     if (std.mem.eql(u8, easing, "ease")) return evalCubicBezier(0.25, 0.1, 0.25, 1.0, t);
@@ -480,6 +515,7 @@ fn evaluateEasing(easing: []const u8, t: f64): f64 {
     if (std.mem.eql(u8, easing, "ease-in-out")) return evalCubicBezier(0.42, 0.0, 0.58, 1.0, t);
     if (std.mem.eql(u8, easing, "step-start")) return if (t >= 0.0) 1.0 else 0.0;
     if (std.mem.eql(u8, easing, "step-end")) return if (t >= 1.0) 1.0 else 0.0;
+    if (sv := evalStepsEasing(easing, t)) return sv;
     let x1: f64 = 0.0;
     let y1: f64 = 0.0;
     let x2: f64 = 0.0;

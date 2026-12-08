@@ -4654,3 +4654,9 @@
   - `dom_binding.cp`、`emulation.cp`、`session.cp`：`DomContext` 新增 `device_scale_factor` 并在 `getComputedStyle` 样式表解析时写入 `sheet_ptr.dpr`，修复 `min-resolution: 2dppx` 媒体查询响应。
   - `test/pptr/cp/` 33 个文件统一切换为 `/data/dev/capsurf/bin/main`（消除回退系统 Chrome），`suite_a..h` 8 套件全部 100% PASS。
 - **验证**：`batch50` **8/8 PASS**（非 Boa 71 批全绿）；`pptr/cp/suite_a..j` **299/303 PASS（98.7%）**；`wpt_native_cli` 刷新 22 个 WPT 目录基线。
+
+## Phase 1419: Puppeteer 10 套件 303/303 全绿 & WPT `css-sizing`/`css-box`/`css-contain` 100% 通关
+- **核心修复**：
+  - Puppeteer 跨 iframe & 选择器：`src/cdp/{dom,input}.cp` 修复跨 iframe `ownerDocument` 节点归属与 `elementFromPoint` 命中；`window_kbd_focus_impl.cp` 修复 `wkfEvalInIframeFn` 多行注释；`window_hit_pointer_impl.cp` 修复 `IdleDetector` 构造函数返回值。
+  - WPT CSS：`src/css/cascade.cp` 补齐 `border-collapse` 全局关键字；`css_values_valid_impl.cp` 拦截 `calc(1 / 2px)` 及 `cursor` 非法渐变；`taffy_driver.cp` 修复 replaced 固有尺寸与百分比 `max-width` 钳位；`element_core_impl.cp` `ecHasActiveView` 修复 `scrollTo`/`scrollBy`；`animations_impl.cp` 实装 `evalStepsEasing`。
+- **验证**：`test/pptr/cp/suite_a..j` **303/303 (100%)**；WPT `/css/css-sizing/` **32/32**、`/css/css-box/` **33/33**、`/css/css-contain/` **69/69**、`/css/css-tables/` **17/18**、`/css/css-ui/parsing/` **36/39**。

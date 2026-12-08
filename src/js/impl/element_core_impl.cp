@@ -1854,14 +1854,33 @@ fn getPropFloatOrZero(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): f64 {
     return f;
 }
 
+fn ecHasActiveView(ctx: *JSContext, el: JSValue): bool {
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    defer JS_FreeValue(ctx, od);
+    if (od.tag == JS_TAG_OBJECT) {
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        const has_dv = dv.tag == JS_TAG_OBJECT;
+        JS_FreeValue(ctx, dv);
+        return has_dv;
+    }
+    const conn = JS_GetPropertyStr(ctx, el, "isConnected");
+    const is_conn = JS_ToBool(ctx, conn) > 0;
+    JS_FreeValue(ctx, conn);
+    if (!is_conn) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    const has_dv = dv.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, dv);
+    return has_dv;
+}
+
 @c fn qjs_element_scroll_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, doc);
-    if (doc.tag != JS_TAG_OBJECT) return jsUndefined();
-    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
-    defer JS_FreeValue(ctx, dv);
-    if (dv.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (!ecHasActiveView(ctx, this_val)) return jsUndefined();
 
     let target_x = getPropFloatOrZero(ctx, this_val, "scrollLeft");
     let target_y = getPropFloatOrZero(ctx, this_val, "scrollTop");
@@ -1897,12 +1916,7 @@ fn getPropFloatOrZero(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): f64 {
 
 @c fn qjs_element_scroll_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, doc);
-    if (doc.tag != JS_TAG_OBJECT) return jsUndefined();
-    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
-    defer JS_FreeValue(ctx, dv);
-    if (dv.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (!ecHasActiveView(ctx, this_val)) return jsUndefined();
 
     let dx: f64 = 0.0;
     let dy: f64 = 0.0;

@@ -956,8 +956,79 @@ fn hasUnitMulOrStar(tok: []const u8, check_div: bool): bool {
     return false;
 }
 
+fn hasCalcDivByDimension(tok: []const u8): bool {
+    let i: usize = 0;
+    while (i < tok.len) : (i += 1) {
+        if (tok[i] != '/') continue;
+        let r = i + 1;
+        while (r < tok.len && isCssWs(tok[r])) : (r += 1) {}
+        if (r >= tok.len) continue;
+        if (nend := scanNumberPrefix(tok[r..])) {
+            let ue = r + nend;
+            while (ue < tok.len && (isAlpha(tok[ue]) || tok[ue] == '%')) : (ue += 1) {}
+            if (ue > r + nend && isCalcUnit(tok[r + nend .. ue])) return true;
+            continue;
+        }
+        if (tok[r] == '(') {
+            let d: i32 = 1;
+            let k = r + 1;
+            while (k < tok.len && d > 0) : (k += 1) {
+                if (tok[k] == '(') d += 1
+                else if (tok[k] == ')') d -= 1;
+            }
+            if (d == 0 && k > r + 1) {
+                const sub = tok[r + 1 .. k - 1];
+                if (!containsFuncIgnoreCase(sub, "var") &&
+                    !containsFuncIgnoreCase(sub, "env") &&
+                    !containsFuncIgnoreCase(sub, "attr") &&
+                    !containsFuncIgnoreCase(sub, "sign") &&
+                    !containsFuncIgnoreCase(sub, "progress") &&
+                    !containsFuncIgnoreCase(sub, "atan2") &&
+                    containsUnitToken(sub)) {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if (isAlpha(tok[r]) || tok[r] == '_' || tok[r] == '-') {
+            let id_end = r + 1;
+            while (id_end < tok.len && isIdentChar(tok[id_end])) : (id_end += 1) {}
+            if (id_end < tok.len && tok[id_end] == '(') {
+                const fn_name = tok[r..id_end];
+                if (eqlIgnoreCase(fn_name, "max") ||
+                    eqlIgnoreCase(fn_name, "min") ||
+                    eqlIgnoreCase(fn_name, "clamp") ||
+                    eqlIgnoreCase(fn_name, "calc") ||
+                    eqlIgnoreCase(fn_name, "abs") ||
+                    eqlIgnoreCase(fn_name, "round") ||
+                    eqlIgnoreCase(fn_name, "mod") ||
+                    eqlIgnoreCase(fn_name, "rem") ||
+                    eqlIgnoreCase(fn_name, "hypot")) {
+                    let d: i32 = 1;
+                    let k = id_end + 1;
+                    while (k < tok.len && d > 0) : (k += 1) {
+                        if (tok[k] == '(') d += 1
+                        else if (tok[k] == ')') d -= 1;
+                    }
+                    if (d == 0 && k > id_end + 1) {
+                        const arg_body = tok[id_end + 1 .. k - 1];
+                        if (!containsFuncIgnoreCase(arg_body, "var") &&
+                            !containsFuncIgnoreCase(arg_body, "env") &&
+                            !containsFuncIgnoreCase(arg_body, "attr") &&
+                            containsUnitToken(arg_body)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     if (!containsStr(tok, "/") && hasUnitMulOrStar(tok, false)) return true;
+    if (containsStr(tok, "/") && hasCalcDivByDimension(tok)) return true;
     if ((startsWithIgnoreCase(tok, "min(") || startsWithIgnoreCase(tok, "max(") || startsWithIgnoreCase(tok, "clamp(")) && endsWith(tok, ")")) {
         const open = std.mem.indexOfScalar(u8, tok, '(') orelse 0;
         const args = splitTopLevelComma(alloc, tok[open + 1 .. tok.len - 1]);
@@ -4578,7 +4649,18 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         while (i + 1 < parts.len) : (i += 1) {
             const toks = splitCssTokens(vctx.alloc, parts[i]);
             if (toks.len != 1 && toks.len != 3) return false;
-            if (!startsWith(toks[0], "url(") && !isValidGradientFuncPrefix(toks[0]) && !startsWith(toks[0], "light-dark(")) return false;
+            let valid_img = startsWith(toks[0], "url(") || startsWith(toks[0], "image-set(") || startsWith(toks[0], "-webkit-image-set(");
+            if (!valid_img && startsWith(toks[0], "light-dark(") && endsWith(toks[0], ")")) {
+                const ld_parts = splitTopLevelComma(vctx.alloc, trimCss(toks[0][11 .. toks[0].len - 1]));
+                if (ld_parts.len == 2) {
+                    const a0 = trimCss(ld_parts[0]);
+                    const a1 = trimCss(ld_parts[1]);
+                    const ok0 = startsWith(a0, "url(") || startsWith(a0, "image-set(") || startsWith(a0, "-webkit-image-set(");
+                    const ok1 = startsWith(a1, "url(") || startsWith(a1, "image-set(") || startsWith(a1, "-webkit-image-set(");
+                    valid_img = ok0 && ok1;
+                }
+            }
+            if (!valid_img) return false;
             if (toks.len == 3 && (!(isPlainNumber(toks[1]) || startsWithAnyFuncIgnoreCase(toks[1], SL_121[0..])) || !(isPlainNumber(toks[2]) || startsWithAnyFuncIgnoreCase(toks[2], SL_121[0..])))) return false;
         }
         return true;

@@ -1543,6 +1543,8 @@ fn td_applyReplacedMeasurement(
     parent_flex_is_row: bool,
     min_w_is_auto: bool,
     min_h_is_auto: bool,
+    is_width_intrinsic: bool,
+    is_height_intrinsic: bool,
 ) {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
@@ -1843,8 +1845,8 @@ fn td_applyReplacedMeasurement(
         || td_eqlIgnoreCaseAscii(tag, "canvas")
         || td_eqlIgnoreCaseAscii(tag, "video")
         || td_eqlIgnoreCaseAscii(tag, "iframe");
-    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto()) (css_w ?? attr_w) else css_w;
-    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto()) (css_h ?? attr_h) else css_h;
+    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic) (css_w ?? attr_w) else css_w;
+    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic) (css_h ?? attr_h) else css_h;
 
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -1865,6 +1867,9 @@ fn td_applyReplacedMeasurement(
     }
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
         style.max_size.width = taffy.Dimension.length(max_w);
+        if (style.size.width.kind == .Length && style.size.width.value > max_w) {
+            style.size.width = taffy.Dimension.length(@max(min_w, max_w));
+        }
     }
 
     // CSS Flexbox §4.5: Automatic minimum size for replaced flex items (`min-size: auto`, `overflow: visible`).
@@ -2746,6 +2751,10 @@ fn td_buildTaffySubtree(
                     if (ic_tid != NULL_TAFFY_NODE) {
                         if (ic_style_val := ctx.taffy_tree.style(ic_tid) catch null) {
                             let ic_style = ic_style_val;
+                            if (ic_style.size.width.kind == .Length && ic_style.max_size.width.kind == .Length && ic_style.size.width.value > ic_style.max_size.width.value) {
+                                const ic_min_w = if (ic_style.min_size.width.kind == .Length) ic_style.min_size.width.value else 0.0;
+                                ic_style.size.width = taffy.Dimension.length(@max(ic_min_w, ic_style.max_size.width.value));
+                            }
                             if (ic_style.flex_shrink != 0.0) {
                                 ic_style.flex_shrink = 0.0;
                                 ctx.taffy_tree.setStyle(ic_tid, ic_style)?;
@@ -2948,6 +2957,8 @@ fn td_buildTaffySubtree(
             parent_flex_is_row,
             has_gp && gp_val.min_width_is_auto,
             has_gp && gp_val.min_height_is_auto,
+            has_gp && td_isContentIntrinsic(gp_val.width_intrinsic),
+            has_gp && td_isContentIntrinsic(gp_val.height_intrinsic),
         );
     }
 

@@ -2829,7 +2829,7 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
     defer JS_FreeValue(ctx, fn_ctor);
 
     let compiled = jsUndefined();
-    const b1 = std.fmt.allocPrint(alloc, "return ({s});", .{expr}) catch "";
+    const b1 = std.fmt.allocPrint(alloc, "return (\n{s}\n);", .{expr}) catch "";
     defer if (b1.len > 0) alloc.free(b1);
     compiled = wkfCompileIframeFn(ctx, fn_ctor, b1);
     if (jsIsException(compiled)) {
@@ -2838,7 +2838,7 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
         while (end_trim > 0 && (expr[end_trim - 1] == ' ' || expr[end_trim - 1] == '\t' || expr[end_trim - 1] == '\r' || expr[end_trim - 1] == '\n' || expr[end_trim - 1] == ';')) : (end_trim -= 1) {}
         const trimmed = expr[0..end_trim];
         if (trimmed.len > 0) {
-            const b2 = std.fmt.allocPrint(alloc, "return ({s});", .{trimmed}) catch "";
+            const b2 = std.fmt.allocPrint(alloc, "return (\n{s}\n);", .{trimmed}) catch "";
             defer if (b2.len > 0) alloc.free(b2);
             compiled = wkfCompileIframeFn(ctx, fn_ctor, b2);
             if (jsIsException(compiled)) {
@@ -2847,7 +2847,7 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
                     const prefix = trimmed[0..(semi + 1)];
                     const last = wkfTrimAscii(trimmed[(semi + 1)..]);
                     if (last.len > 0) {
-                        const b3 = std.fmt.allocPrint(alloc, "{s}\nreturn ({s});", .{ prefix, last }) catch "";
+                        const b3 = std.fmt.allocPrint(alloc, "{s}\nreturn (\n{s}\n);", .{ prefix, last }) catch "";
                         defer if (b3.len > 0) alloc.free(b3);
                         compiled = wkfCompileIframeFn(ctx, fn_ctor, b3);
                         if (jsIsException(compiled)) wkfClearExc(ctx);

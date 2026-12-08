@@ -4696,49 +4696,51 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
         }
 
         if (child_w == 0.0 && child_h == 0.0 && (!has_num_nid || (rw == 0.0 && rh == 0.0))) {
-            const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+            let od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+            if (od.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, od);
+                od = JS_GetPropertyStr(ctx, this_val, "_ownerDocument");
+            }
             defer JS_FreeValue(ctx, od);
-            if (od.tag == JS_TAG_OBJECT) {
-                const doc = JS_GetPropertyStr(ctx, global, "document");
-                const diff_doc = !extIsSameObj(od, doc);
-                JS_FreeValue(ctx, doc);
-                let owner_iframe = JS_GetPropertyStr(ctx, od, "_iframeElement");
-                if (!extIsTruthy(ctx, owner_iframe)) {
-                    JS_FreeValue(ctx, owner_iframe);
-                    const od_dv = JS_GetPropertyStr(ctx, od, "defaultView");
-                    if (od_dv.tag == JS_TAG_OBJECT) {
-                        owner_iframe = JS_GetPropertyStr(ctx, od_dv, "frameElement");
-                    } else {
-                        owner_iframe = jsNull();
-                    }
-                    JS_FreeValue(ctx, od_dv);
+            const doc = JS_GetPropertyStr(ctx, global, "document");
+            const diff_doc = (od.tag != JS_TAG_OBJECT) || !extIsSameObj(od, doc);
+            JS_FreeValue(ctx, doc);
+            let owner_iframe = if (od.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, od, "_iframeElement") else jsNull();
+            if (od.tag == JS_TAG_OBJECT && !extIsTruthy(ctx, owner_iframe)) {
+                JS_FreeValue(ctx, owner_iframe);
+                const od_dv = JS_GetPropertyStr(ctx, od, "defaultView");
+                if (od_dv.tag == JS_TAG_OBJECT) {
+                    owner_iframe = JS_GetPropertyStr(ctx, od_dv, "frameElement");
+                } else {
+                    owner_iframe = jsNull();
                 }
-                defer JS_FreeValue(ctx, owner_iframe);
+                JS_FreeValue(ctx, od_dv);
+            }
+            defer JS_FreeValue(ctx, owner_iframe);
 
-                if (extIsTruthy(ctx, owner_iframe) || diff_doc) {
-                    if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body") || std.mem.eql(u8, tag, "frameset")) {
-                        let cw: f64 = 300.0;
-                        let ch: f64 = 150.0;
-                        if (owner_iframe.tag == JS_TAG_OBJECT) {
-                            const fr = extCallMethod0(ctx, owner_iframe, "getBoundingClientRect");
-                            if (!jsIsException(fr) && fr.tag == JS_TAG_OBJECT) {
-                                const fw = extGetCssPxProp(ctx, fr, "width");
-                                const fh = extGetCssPxProp(ctx, fr, "height");
-                                if (fw > 0.0) cw = fw;
-                                if (fh > 0.0) ch = fh;
-                            }
-                            JS_FreeValue(ctx, fr);
+            if (extIsTruthy(ctx, owner_iframe) || diff_doc) {
+                if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body") || std.mem.eql(u8, tag, "frameset")) {
+                    let cw: f64 = 300.0;
+                    let ch: f64 = 150.0;
+                    if (owner_iframe.tag == JS_TAG_OBJECT) {
+                        const fr = extCallMethod0(ctx, owner_iframe, "getBoundingClientRect");
+                        if (!jsIsException(fr) && fr.tag == JS_TAG_OBJECT) {
+                            const fw = extGetCssPxProp(ctx, fr, "width");
+                            const fh = extGetCssPxProp(ctx, fr, "height");
+                            if (fw > 0.0) cw = fw;
+                            if (fh > 0.0) ch = fh;
                         }
-                        return extMakeDomRect(ctx, 0.0, 0.0, cw, ch);
-                    } else if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
-                        child_w = 300.0;
-                        child_h = 150.0;
-                    } else {
-                        const txt_len = extGetShadowEffectiveTextLen(ctx, this_val);
-                        if (txt_len > 0 || std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "textarea")) {
-                            child_w = @max(20.0, @as(f64, @floatFromInt(txt_len)) * 8.0 + 16.0);
-                            child_h = 24.0;
-                        }
+                        JS_FreeValue(ctx, fr);
+                    }
+                    return extMakeDomRect(ctx, 0.0, 0.0, cw, ch);
+                } else if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
+                    child_w = 300.0;
+                    child_h = 150.0;
+                } else {
+                    const txt_len = extGetShadowEffectiveTextLen(ctx, this_val);
+                    if (txt_len > 0 || std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "textarea")) {
+                        child_w = @max(20.0, @as(f64, @floatFromInt(txt_len)) * 8.0 + 16.0);
+                        child_h = 24.0;
                     }
                 }
             }

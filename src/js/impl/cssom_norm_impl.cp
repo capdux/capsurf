@@ -5442,21 +5442,40 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 continue;
             }
             const toks = splitCssTokens(nctx.alloc, items[idx]);
-            if (toks.len == 1) out.append(nctx.alloc, toks[0]) catch {}
-            else if (toks.len == 3) {
-                let t1 = toks[1];
-                let t2 = toks[2];
-                if (startsWithIgnoreCase(t1, "calc(") && t1[t1.len - 1] == ')') {
-                    if (v := evalSimpleArith(trimCss(t1[5 .. t1.len - 1]))) {
-                        if (std.math.isFinite(v)) t1 = std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch t1;
+            if (toks.len == 1 || toks.len == 3) {
+                let img_tok = toks[0];
+                if (startsWithIgnoreCase(img_tok, "image-set(") || startsWithIgnoreCase(img_tok, "-webkit-image-set(")) {
+                    if (ns := parseNormalizeImageSet(nctx, img_tok)) img_tok = ns;
+                } else if (startsWithIgnoreCase(img_tok, "light-dark(") && img_tok.len > 12 && img_tok[img_tok.len - 1] == ')') {
+                    const ld_parts = splitTopLevelComma(nctx.alloc, trimCss(img_tok[11 .. img_tok.len - 1]));
+                    if (ld_parts.len == 2) {
+                        let p0 = trimCss(ld_parts[0]);
+                        let p1 = trimCss(ld_parts[1]);
+                        if (startsWithIgnoreCase(p0, "image-set(") || startsWithIgnoreCase(p0, "-webkit-image-set(")) {
+                            if (ns0 := parseNormalizeImageSet(nctx, p0)) p0 = ns0;
+                        }
+                        if (startsWithIgnoreCase(p1, "image-set(") || startsWithIgnoreCase(p1, "-webkit-image-set(")) {
+                            if (ns1 := parseNormalizeImageSet(nctx, p1)) p1 = ns1;
+                        }
+                        img_tok = std.fmt.allocPrint(nctx.alloc, "light-dark({s}, {s})", .{ p0, p1 }) catch img_tok;
                     }
                 }
-                if (startsWithIgnoreCase(t2, "calc(") && t2[t2.len - 1] == ')') {
-                    if (v := evalSimpleArith(trimCss(t2[5 .. t2.len - 1]))) {
-                        if (std.math.isFinite(v)) t2 = std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch t2;
+                if (toks.len == 1) out.append(nctx.alloc, img_tok) catch {}
+                else {
+                    let t1 = toks[1];
+                    let t2 = toks[2];
+                    if (startsWithIgnoreCase(t1, "calc(") && t1[t1.len - 1] == ')') {
+                        if (v := evalSimpleArith(trimCss(t1[5 .. t1.len - 1]))) {
+                            if (std.math.isFinite(v)) t1 = std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch t1;
+                        }
                     }
+                    if (startsWithIgnoreCase(t2, "calc(") && t2[t2.len - 1] == ')') {
+                        if (v := evalSimpleArith(trimCss(t2[5 .. t2.len - 1]))) {
+                            if (std.math.isFinite(v)) t2 = std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch t2;
+                        }
+                    }
+                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s} {s}", .{ img_tok, t1, t2 }) catch items[idx]) catch {};
                 }
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s} {s}", .{ toks[0], t1, t2 }) catch items[idx]) catch {};
             } else {
                 out.append(nctx.alloc, items[idx]) catch {};
             }

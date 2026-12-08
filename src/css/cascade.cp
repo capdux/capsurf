@@ -3532,6 +3532,7 @@ pub struct ComputedStyle {
     color_dark: CssColor = CssColor.rgb(0, 0, 0);
 
     border_collapse: BorderCollapse = BorderCollapse.Separate;
+    parent_border_collapse: BorderCollapse = BorderCollapse.Separate;
     border_spacing_h: f32 = 0.0;
     border_spacing_v: f32 = 0.0;
     caption_side: CaptionSide = CaptionSide.Top;
@@ -4185,6 +4186,7 @@ pub struct ComputedStyle {
                 _.font_weight = p.font_weight;
             }
             _.border_collapse = p.border_collapse;
+            _.parent_border_collapse = p.border_collapse;
             _.border_spacing_h = p.border_spacing_h;
             _.border_spacing_v = p.border_spacing_v;
             _.caption_side = p.caption_side;
@@ -8477,7 +8479,16 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-collapse")) {
-            if (bc := BorderCollapse.parse(val)) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_BORDER_COLLAPSE, weight)) _.border_collapse = BorderCollapse.Separate;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_BORDER_COLLAPSE, weight)) _.border_collapse = _.parent_border_collapse;
+                return;
+            }
+            if (bc := BorderCollapse.parse(tv)) {
                 if (_.tryClaimSlot(PROP_BORDER_COLLAPSE, weight)) _.border_collapse = bc;
             }
             return;

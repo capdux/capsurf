@@ -459,14 +459,14 @@
 | :--- | :--- | :--- | :--- |
 | `/css/css-transitions/` | **15/20 PASS** -> **18/20 PASS** | `transition-delay-001` (21/21), `transition-duration-001` (21/21), `transition-001` (13/13) | `transition-property-002`（优化超时）、`all-interpolates-same-as-explicit-property`（50% 插值） |
 | `/css/css-animations/` | **49/58 PASS** -> **50/58 PASS** | `animation-computed` (15/15) | `style-animation-parsing` / `computed-style-animation-parsing`（`animation-name` 与关键字同名优先级） |
-| `/css/css-sizing/` | **30/32 PASS**, 2 FAIL, 0 TIMEOUT (318/331 subtests, Phase 1418 `wpt_native_cli`) | `inheritance-001` PASS | `intrinsic-percent-replaced-{028,033}` |
-| `/css/css-tables/` | **16/18 PASS**, 2 FAIL, 0 TIMEOUT (54/56 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 全绿 | `inheritance.html` (`border-collapse`), `table-row-group-color-inheritance-001` |
-| `/css/css-box/` | **32/33 PASS**, 1 FAIL, 0 TIMEOUT (282/284 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` & `margin-trim` 全绿 | `parsing/width-invalid.html` (`calc(1 / 2px)`) |
-| `/css/css-ui/parsing/` | **33/39 PASS**, 6 FAIL, 0 TIMEOUT (331/358 subtests, Phase 1418 `wpt_native_cli`) | `outline-color` 逻辑微调 | `cursor-computed`、`cursor-{valid,invalid}`、`canonical-order-outline-sub-properties-001` |
+| `/css/css-sizing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (331/331 subtests, Phase 1419 `wpt_native_cli`) | `intrinsic-percent-replaced-{028,033}` 全绿 | — |
+| `/css/css-tables/` | **17/18 PASS**, 1 FAIL, 0 TIMEOUT (55/56 subtests, Phase 1419 `wpt_native_cli`) | `inheritance.html` (10/10) & `parsing/` 全绿 | `table-row-group-color-inheritance-001` (reftest) |
+| `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |
+| `/css/css-ui/parsing/` | **36/39 PASS**, 3 FAIL, 0 TIMEOUT (339/358 subtests, Phase 1419 `wpt_native_cli`) | `cursor-{valid,invalid}`, `interactivity-computed` 全绿 | 3 项 WPT 自身规范冲突/遗留样式用例 |
 | `/css/css-images/parsing/` | **21/24 PASS** (197/197 subtests) | — | `gradient-interpolation-method-{valid,invalid,computed}` |
 | `/css/css-transforms/parsing/` | **21/28 PASS** -> **25/28 PASS** | `transform-computed` (9/9), `webkit-perspective-{valid,invalid}.tentative`, `webkit-transform-valid.tentative` | `transform-valid` (`scale(%)` 转小数)、`scale-parsing-*` (`sign()`) |
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
-| `/css/css-contain/` | **67/69 PASS**, 2 FAIL, 0 TIMEOUT (76/78 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` PASS | `contain-paint-049.html`、`content-visibility-hidden-scrollTop-left-width-height.html` |
+| `/css/css-contain/` | **69/69 PASS (100%)**, 0 FAIL, 0 TIMEOUT (78/78 subtests, Phase 1419 `wpt_native_cli`) | `contain-paint-049` & `content-visibility-hidden-*` 全绿 | — |
 | `/css/css-overflow/parsing/` | **22/32 PASS** -> **25/32 PASS** | `scroll-axis-lock-invalid` (7/7), `scroll-target-group-{invalid,computed}` | `overflow-clip-margin-computed`、`scroll-markers-{invalid,computed}`、`::scroll-button()` |
 | `/css/css-backgrounds/parsing/` | **51/74 PASS** -> **52/74 PASS** | `background-size-valid` PASS (`computed` 14/16) | `border-shorthand`、`border-image-shorthand`、`background-invalid`、`webkit-border-radius-valid` |
 | `/css/css-shapes/parsing/` | **7/13 PASS** -> **9/13 PASS** | `shape-outside-valid-position` (20/20), `shape-outside-shape-valid` (12/12) | `shape-outside-path-{valid,invalid}`、`shape-outside-shape-invalid` |
@@ -528,19 +528,19 @@
   4. Bad SSL 报错文案（**2 处**）：`net::ERR_EMPTY_RESPONSE` 需映射为 `net::ERR_CERT_AUTHORITY_INVALID`。
   5. `deviceScaleFactor`（**1 处**）：`src/cdp/emulation.cp` 未同步更新 `window.devicePixelRatio`。
 
-### 4.1.2 Puppeteer 纯 CP 10 套件并发全量实测（`test/pptr/cp/suite_a..suite_j`，Phase 1418，基于 `bin/main`）
+### 4.1.2 Puppeteer 纯 CP 10 套件并发全量实测（`test/pptr/cp/suite_a..suite_j`，Phase 1418–1419，基于 `bin/main`）
 
-- **总体结果**：**299 / 303 PASS（98.7%）**，其中 **8 个套件 100% 全绿（已全过不再重测）**：
+- **总体结果**：**303 / 303 PASS（100% 全绿，已全过不再重测）**：
   - `suite_a` (**已全过不再重测**): **44P/0F**（`injected` 8/8、`click` 20/20、`queryselector` 16/16）
   - `suite_b` (**已全过不再重测**): **4P/0F**（`queryhandler` 2/2、`elementhandle` 1/1、`locator` 1/1）
   - `suite_c` (**已全过不再重测**): **34P/0F**（`jshandle` 8/8、`navigation` 10/10、`waittask` 8/8、`frame` 8/8）
   - `suite_d` (**已全过不再重测**): **29P/0F**（`dialog` 5/5、`cookies` 8/8、`keyboard` 8/8、`mouse` 8/8）
-  - `suite_e` (**已全过不再重测**): **41P/0F**（`accessibility` 10/10、`browser` 9/9、`input` 8/8、`emulation` 14/14；修复 `DomContext.device_scale_factor` 后 DPR 媒体查询转绿）
+  - `suite_e` (**已全过不再重测**): **41P/0F**（`accessibility` 10/10、`browser` 9/9、`input` 8/8、`emulation` 14/14）
   - `suite_f` (**已全过不再重测**): **22P/0F**（`browsercontext` 7/7、`browsercontext-cookies` 6/6、`console` 6/6、`connect` 3/3）
   - `suite_g` (**已全过不再重测**): **11P/0F**（`acceptInsecureCerts` 3/3、`defaultbrowsercontext` 3/3、`drag-and-drop` 3/3、`download` 2/2）
   - `suite_h` (**已全过不再重测**): **44P/0F**（`network` 10/10、`page` 14/14、`requestinterception` 10/10、`screenshot` 10/10）
-  - `suite_i`: **36P/2F**（`autofill` 2/2、`coverage` 24/24、`ariaqueryhandler` 10/11、`idle_override` 0/1）
-  - `suite_j`: **34P/2F**（`locator_fill_hover` 15/15、`locator_filter_wait` 6/6、`locator_scroll_misc` 5/5、`locator_click` 8/10）
+  - `suite_i` (**已全过不再重测**): **38P/0F**（`autofill` 2/2、`coverage` 24/24、`ariaqueryhandler` 11/11、`idle_override` 1/1）
+  - `suite_j` (**已全过不再重测**): **36P/0F**（`locator_fill_hover` 15/15、`locator_filter_wait` 6/6、`locator_scroll_misc` 5/5、`locator_click` 10/10）
 
 ### 4.1.1 CP 原生 Puppeteer 测试迁移与并发效率对比（`cap` vs `bun`，2026-11-28 实测）
 
