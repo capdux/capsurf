@@ -14,6 +14,7 @@ import {
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
+    JS_NewArray,
     JS_NewObjectClass,
     JS_SetClassProto,
     JS_SetConstructor,
@@ -21,6 +22,7 @@ import {
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
@@ -74,7 +76,14 @@ struct SelectionData {
     doc: JSValue,
     range: JSValue,
     direction: u8,
+    composed_start_node: JSValue,
+    composed_start_offset: u32,
+    composed_end_node: JSValue,
+    composed_end_offset: u32,
+    has_composed: bool,
 }
+
+let g_live_selections: std.ArrayListUnmanaged(*SelectionData) = .empty;
 
 // ---- Small JS Helpers ----
 
@@ -489,6 +498,136 @@ fn compareBoundaryPointsInternal(ctx: *JSContext, nodeA: JSValue, offsetA: u32, 
     return 0;
 }
 
+fn isShadowRootObj(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    if (getNodeType(ctx, node) != 11) return false;
+    const h = jsGetProp(ctx, node, "host");
+    const ok = jsIsObj(h);
+    JS_FreeValue(ctx, h);
+    return ok;
+}
+
+fn getShadowIncludingParent(ctx: *JSContext, node: JSValue): JSValue {
+    const p = getParentNode(ctx, node);
+    if (jsIsObj(p)) return p;
+    JS_FreeValue(ctx, p);
+    if (getNodeType(ctx, node) == 11) {
+        const h = jsGetProp(ctx, node, "host");
+        if (jsIsObj(h)) return h;
+        JS_FreeValue(ctx, h);
+    }
+    return jsNull();
+}
+
+fn isShadowIncludingInclusiveAncestor(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (!jsIsObj(a) || !jsIsObj(b)) return false;
+    if (jsSameObj(a, b)) return true;
+    let cur = getShadowIncludingParent(ctx, b);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 4096) : (guard += 1) {
+        if (jsSameObj(cur, a)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getShadowIncludingParent(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn compareShadowIncludingBoundaryPoints(ctx: *JSContext, nodeA: JSValue, offsetA: u32, nodeB: JSValue, offsetB: u32): i32 {
+    if (jsSameObj(nodeA, nodeB)) {
+        if (offsetA == offsetB) return 0;
+        return if (offsetA < offsetB) -1 else 1;
+    }
+
+    let ancA: std.ArrayListUnmanaged(JSValue) = .empty;
+    let ancB: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (x of ancA.items) JS_FreeValue(ctx, x);
+        ancA.deinit(std.heap.c_allocator);
+        for (x of ancB.items) JS_FreeValue(ctx, x);
+        ancB.deinit(std.heap.c_allocator);
+    }
+
+    let ca = JS_DupValue(ctx, nodeA);
+    let ga: usize = 0;
+    while (jsIsObj(ca) && ga < 4096) : (ga += 1) {
+        * = ancA.append(std.heap.c_allocator, ca) catch {
+            JS_FreeValue(ctx, ca);
+            break;
+        };
+        ca = getShadowIncludingParent(ctx, ca);
+    }
+    if (!jsIsObj(ca)) JS_FreeValue(ctx, ca);
+
+    let cb = JS_DupValue(ctx, nodeB);
+    let gb: usize = 0;
+    while (jsIsObj(cb) && gb < 4096) : (gb += 1) {
+        * = ancB.append(std.heap.c_allocator, cb) catch {
+            JS_FreeValue(ctx, cb);
+            break;
+        };
+        cb = getShadowIncludingParent(ctx, cb);
+    }
+    if (!jsIsObj(cb)) JS_FreeValue(ctx, cb);
+
+    // Case 1: nodeA is a shadow-including ancestor of nodeB
+    let kb: usize = 1;
+    while (kb < ancB.items.len) : (kb += 1) {
+        if (jsSameObj(ancB.items[kb], nodeA)) {
+            const child = ancB.items[kb - 1];
+            if (isShadowRootObj(ctx, child)) return 1;
+            const idx = childIndexBySibling(ctx, nodeA, child);
+            return if (idx < offsetA) 1 else -1;
+        }
+    }
+
+    // Case 2: nodeB is a shadow-including ancestor of nodeA
+    let ka: usize = 1;
+    while (ka < ancA.items.len) : (ka += 1) {
+        if (jsSameObj(ancA.items[ka], nodeB)) {
+            const child = ancA.items[ka - 1];
+            if (isShadowRootObj(ctx, child)) return -1;
+            const idx = childIndexBySibling(ctx, nodeB, child);
+            return if (offsetB <= idx) 1 else -1;
+        }
+    }
+
+    // Case 3: Find lowest common shadow-including ancestor
+    if (ancA.items.len > 0 && ancB.items.len > 0) {
+        let ia = ancA.items.len;
+        let ib = ancB.items.len;
+        if (jsSameObj(ancA.items[ia - 1], ancB.items[ib - 1])) {
+            while (ia > 0 && ib > 0 && jsSameObj(ancA.items[ia - 1], ancB.items[ib - 1])) {
+                ia -= 1;
+                ib -= 1;
+            }
+            const childA = ancA.items[ia - 1];
+            const childB = ancB.items[ib - 1];
+            if (isShadowRootObj(ctx, childA)) return -1;
+            if (isShadowRootObj(ctx, childB)) return 1;
+            let s = getNextSibling(ctx, childA);
+            let sguard: usize = 0;
+            while (jsIsObj(s) && sguard < 100000) : (sguard += 1) {
+                if (jsSameObj(s, childB)) {
+                    JS_FreeValue(ctx, s);
+                    return -1;
+                }
+                const next = getNextSibling(ctx, s);
+                JS_FreeValue(ctx, s);
+                s = next;
+            }
+            JS_FreeValue(ctx, s);
+            return 1;
+        }
+    }
+
+    return compareBoundaryPointsInternal(ctx, nodeA, offsetA, nodeB, offsetB);
+}
+
 // ---- Selection Change Event Scheduling ----
 
 @c fn qjs_selection_fire_change(
@@ -589,8 +728,17 @@ fn selScheduleChange(ctx: *JSContext, data: *const SelectionData) {
     const ptr = JS_GetOpaque(val, g_selection_class_id);
     if (p := ptr) {
         const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
+        let i: usize = 0;
+        while (i < g_live_selections.items.len) : (i += 1) {
+            if (g_live_selections.items[i] == data) {
+                * = g_live_selections.swapRemove(i);
+                break;
+            }
+        }
         JS_FreeValueRT(rt, data.doc);
         JS_FreeValueRT(rt, data.range);
+        JS_FreeValueRT(rt, data.composed_start_node);
+        JS_FreeValueRT(rt, data.composed_end_node);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -601,7 +749,43 @@ fn selScheduleChange(ctx: *JSContext, data: *const SelectionData) {
         const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
         JS_MarkValue(rt, data.doc, mark_func);
         JS_MarkValue(rt, data.range, mark_func);
+        JS_MarkValue(rt, data.composed_start_node, mark_func);
+        JS_MarkValue(rt, data.composed_end_node, mark_func);
     }
+}
+
+fn clearComposedRange(ctx: *JSContext, data: *SelectionData) {
+    JS_FreeValue(ctx, data.composed_start_node);
+    JS_FreeValue(ctx, data.composed_end_node);
+    data.composed_start_node = jsNull();
+    data.composed_start_offset = 0;
+    data.composed_end_node = jsNull();
+    data.composed_end_offset = 0;
+    data.has_composed = false;
+}
+
+fn setComposedRange(ctx: *JSContext, data: *SelectionData, sc: JSValue, so: u32, ec: JSValue, eo: u32) {
+    const new_sc = JS_DupValue(ctx, sc);
+    const new_ec = JS_DupValue(ctx, ec);
+    JS_FreeValue(ctx, data.composed_start_node);
+    JS_FreeValue(ctx, data.composed_end_node);
+    data.composed_start_node = new_sc;
+    data.composed_start_offset = so;
+    data.composed_end_node = new_ec;
+    data.composed_end_offset = eo;
+    data.has_composed = true;
+}
+
+fn selEnsureComposedLive(ctx: *JSContext, data: *SelectionData): bool {
+    if (!data.has_composed || !jsIsObj(data.composed_start_node) || !jsIsObj(data.composed_end_node)) {
+        clearComposedRange(ctx, data);
+        return false;
+    }
+    if (!isNodeInDocument(ctx, data.composed_start_node, data.doc) || !isNodeInDocument(ctx, data.composed_end_node, data.doc)) {
+        clearComposedRange(ctx, data);
+        return false;
+    }
+    return true;
 }
 
 // ---- Internal Selection State Helpers ----
@@ -623,6 +807,12 @@ fn createSelectionObject(ctx: *JSContext, proto_override: JSValue?, doc: JSValue
     }
     data.range = jsNull();
     data.direction = DIR_NONE;
+    data.composed_start_node = jsNull();
+    data.composed_start_offset = 0;
+    data.composed_end_node = jsNull();
+    data.composed_end_offset = 0;
+    data.has_composed = false;
+    * = g_live_selections.append(std.heap.c_allocator, data) catch {};
 
     const obj = JS_NewObjectClass(ctx, g_selection_class_id);
     if (jsIsException(obj)) {
@@ -665,6 +855,7 @@ fn selEnsureLive(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): bool 
         JS_FreeValue(ctx, data.range);
         data.range = jsNull();
         data.direction = DIR_NONE;
+        clearComposedRange(ctx, data);
         return false;
     }
 
@@ -676,6 +867,7 @@ fn selEnsureLive(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): bool 
         JS_FreeValue(ctx, data.range);
         data.range = jsNull();
         data.direction = DIR_NONE;
+        clearComposedRange(ctx, data);
         return false;
     }
 
@@ -734,12 +926,13 @@ fn getFocusOffsetInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionDat
 }
 
 fn removeAllRangesInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData) {
-    const had_range = jsIsObj(data.range);
-    if (had_range) {
+    const had_range = jsIsObj(data.range) || data.has_composed;
+    if (jsIsObj(data.range)) {
         detachRangeSelection(ctx, sel_obj, data.range);
         JS_FreeValue(ctx, data.range);
         data.range = jsNull();
     }
+    clearComposedRange(ctx, data);
     data.direction = DIR_NONE;
     if (had_range) {
         selScheduleChange(ctx, data);
@@ -777,6 +970,7 @@ fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, nod
     }
     data.range = r;
     attachRangeSelection(ctx, sel_obj, r);
+    setComposedRange(ctx, data, node, o, node, o);
     data.direction = DIR_NONE;
     selScheduleChange(ctx, data);
     return jsUndefined();
@@ -807,23 +1001,29 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     const anchor_offset = getAnchorOffsetInternal(ctx, sel_obj, data);
     if (!jsIsObj(anchor_node)) return jsUndefined();
 
-    const cmp = compareBoundaryPointsInternal(ctx, anchor_node, anchor_offset, node, o);
-    let is_backward = false;
-    let start_node = anchor_node;
-    let start_offset = anchor_offset;
-    let end_node = node;
-    let end_offset = o;
-    if (cmp > 0) {
-        is_backward = true;
-        start_node = node;
-        start_offset = o;
-        end_node = anchor_node;
-        end_offset = anchor_offset;
-    }
+    const cmp = compareShadowIncludingBoundaryPoints(ctx, anchor_node, anchor_offset, node, o);
+    const is_backward = cmp > 0;
+    const start_node = if (is_backward) node else anchor_node;
+    const start_offset = if (is_backward) o else anchor_offset;
+    const end_node = if (is_backward) anchor_node else node;
+    const end_offset = if (is_backward) anchor_offset else o;
+
+    setComposedRange(ctx, data, start_node, start_offset, end_node, end_offset);
+
+    const r_anchor = getNodeRoot(ctx, anchor_node);
+    const r_focus = getNodeRoot(ctx, node);
+    const same_root = jsSameObj(r_anchor, r_focus);
+    JS_FreeValue(ctx, r_anchor);
+    JS_FreeValue(ctx, r_focus);
 
     g_sel_suppress_depth += 1;
-    * = callRangeSetPoint(ctx, data.range, "setStart", start_node, start_offset);
-    * = callRangeSetPoint(ctx, data.range, "setEnd", end_node, end_offset);
+    if (same_root) {
+        * = callRangeSetPoint(ctx, data.range, "setStart", start_node, start_offset);
+        * = callRangeSetPoint(ctx, data.range, "setEnd", end_node, end_offset);
+    } else {
+        * = callRangeSetPoint(ctx, data.range, "setStart", node, o);
+        * = callRangeSetPoint(ctx, data.range, "setEnd", node, o);
+    }
     g_sel_suppress_depth -= 1;
 
     if (jsSameObj(start_node, end_node) && start_offset == end_offset) {
@@ -995,6 +1195,16 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     data.range = JS_DupValue(ctx, range_obj);
     attachRangeSelection(ctx, this_val, range_obj);
 
+    const sc_c = jsGetProp(ctx, range_obj, "startContainer");
+    const so_v = jsGetProp(ctx, range_obj, "startOffset");
+    const ec_c = jsGetProp(ctx, range_obj, "endContainer");
+    const eo_v = jsGetProp(ctx, range_obj, "endOffset");
+    setComposedRange(ctx, data, sc_c, jsToUint32(ctx, so_v), ec_c, jsToUint32(ctx, eo_v));
+    JS_FreeValue(ctx, sc_c);
+    JS_FreeValue(ctx, so_v);
+    JS_FreeValue(ctx, ec_c);
+    JS_FreeValue(ctx, eo_v);
+
     const col_v = jsGetProp(ctx, range_obj, "collapsed");
     const is_col = jsToBool(ctx, col_v);
     JS_FreeValue(ctx, col_v);
@@ -1015,7 +1225,14 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     detachRangeSelection(ctx, this_val, data.range);
     JS_FreeValue(ctx, data.range);
     data.range = jsNull();
+    clearComposedRange(ctx, data);
     data.direction = DIR_NONE;
+    data.composed_start_node = jsNull();
+    data.composed_start_offset = 0;
+    data.composed_end_node = jsNull();
+    data.composed_end_offset = 0;
+    data.has_composed = false;
+    * = g_live_selections.append(std.heap.c_allocator, data) catch {};
     selScheduleChange(ctx, data);
     return jsUndefined();
 }
@@ -1127,27 +1344,42 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
         return jsUndefined();
     }
 
-    const cmp = compareBoundaryPointsInternal(ctx, anchor_node, ao, focus_node, fo);
-    let is_backward = false;
-    let start_node = anchor_node;
-    let start_offset = ao;
-    let end_node = focus_node;
-    let end_offset = fo;
-    if (cmp > 0) {
-        is_backward = true;
-        start_node = focus_node;
-        start_offset = fo;
-        end_node = anchor_node;
-        end_offset = ao;
-    }
+    const cmp = compareShadowIncludingBoundaryPoints(ctx, anchor_node, ao, focus_node, fo);
+    const is_backward = cmp > 0;
+    const start_node = if (is_backward) focus_node else anchor_node;
+    const start_offset = if (is_backward) fo else ao;
+    const end_node = if (is_backward) anchor_node else focus_node;
+    const end_offset = if (is_backward) ao else fo;
+
+    setComposedRange(ctx, data, start_node, start_offset, end_node, end_offset);
 
     const r = createNewRange(ctx);
     if (!jsIsObj(r)) {
         JS_FreeValue(ctx, r);
         return jsUndefined();
     }
-    * = callRangeSetPoint(ctx, r, "setStart", start_node, start_offset);
-    * = callRangeSetPoint(ctx, r, "setEnd", end_node, end_offset);
+
+    const r_anchor = getNodeRoot(ctx, anchor_node);
+    const r_focus = getNodeRoot(ctx, focus_node);
+    const same_root = jsSameObj(r_anchor, r_focus);
+    if (same_root) {
+        * = callRangeSetPoint(ctx, r, "setStart", start_node, start_offset);
+        * = callRangeSetPoint(ctx, r, "setEnd", end_node, end_offset);
+    } else {
+        const doc = resolveDoc(ctx, data.doc);
+        const anchor_in_doc = jsIsObj(doc) && jsSameObj(r_anchor, doc);
+        const focus_in_doc = jsIsObj(doc) && jsSameObj(r_focus, doc);
+        JS_FreeValue(ctx, doc);
+        if (anchor_in_doc && !focus_in_doc) {
+            * = callRangeSetPoint(ctx, r, "setStart", anchor_node, ao);
+            * = callRangeSetPoint(ctx, r, "setEnd", anchor_node, ao);
+        } else {
+            * = callRangeSetPoint(ctx, r, "setStart", focus_node, fo);
+            * = callRangeSetPoint(ctx, r, "setEnd", focus_node, fo);
+        }
+    }
+    JS_FreeValue(ctx, r_anchor);
+    JS_FreeValue(ctx, r_focus);
 
     if (jsIsObj(data.range)) {
         detachRangeSelection(ctx, this_val, data.range);
@@ -1194,6 +1426,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     }
     data.range = r;
     attachRangeSelection(ctx, this_val, r);
+    setComposedRange(ctx, data, node, 0, node, child_count);
     data.direction = DIR_FORWARD;
     selScheduleChange(ctx, data);
     return jsUndefined();
@@ -1652,6 +1885,143 @@ fn walkNonInert(
     return jsNewString(ctx, "");
 }
 
+fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): bool {
+    for (item of list) {
+        if (jsSameObj(root, item) || isShadowIncludingInclusiveAncestor(ctx, root, item)) return true;
+    }
+    return false;
+}
+
+@c fn qjs_sel_get_composed_ranges(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+
+    let allowed_roots: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (sr of allowed_roots.items) JS_FreeValue(ctx, sr);
+        allowed_roots.deinit(std.heap.c_allocator);
+    }
+
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) {
+        const opts = unsafe { argv[0] };
+        if (!jsIsObj(opts)) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'getComposedRanges' on 'Selection': parameter 1 ('options') is not an object.");
+        }
+        const sr_list = unsafe { JS_GetPropertyStr(ctx, opts, "shadowRoots") };
+        if (jsIsException(sr_list)) return sr_list;
+        defer JS_FreeValue(ctx, sr_list);
+        if (!jsIsUndefined(sr_list)) {
+            if (!jsIsObj(sr_list)) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'getComposedRanges' on 'Selection': Failed to read the 'shadowRoots' property from 'GetComposedRangesOptions': Value is not iterable.");
+            }
+            const len = getArrayLen(ctx, sr_list);
+            let i: u32 = 0;
+            while (i < len) : (i += 1) {
+                const item = unsafe { JS_GetPropertyUint32(ctx, sr_list, i) };
+                if (jsIsException(item)) return item;
+                if (!isShadowRootObj(ctx, item)) {
+                    JS_FreeValue(ctx, item);
+                    return webidlThrowTypeError(ctx, "Failed to execute 'getComposedRanges' on 'Selection': Failed to convert value to 'ShadowRoot'.");
+                }
+                * = allowed_roots.append(std.heap.c_allocator, item) catch {
+                    JS_FreeValue(ctx, item);
+                };
+            }
+        }
+    }
+
+    if (!selEnsureComposedLive(ctx, data)) {
+        return JS_NewArray(ctx);
+    }
+
+    let s_node = JS_DupValue(ctx, data.composed_start_node);
+    let s_off = data.composed_start_offset;
+    let guard_s: usize = 0;
+    while (guard_s < 256) : (guard_s += 1) {
+        const root = getNodeRoot(ctx, s_node);
+        if (!isShadowRootObj(ctx, root) || isShadowRootAllowed(ctx, root, allowed_roots.items)) {
+            JS_FreeValue(ctx, root);
+            break;
+        }
+        const host = jsGetProp(ctx, root, "host");
+        JS_FreeValue(ctx, root);
+        if (!jsIsObj(host)) {
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, s_node);
+            return JS_NewArray(ctx);
+        }
+        const parent = getParentNode(ctx, host);
+        if (!jsIsObj(parent)) {
+            JS_FreeValue(ctx, parent);
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, s_node);
+            return JS_NewArray(ctx);
+        }
+        s_off = childIndexBySibling(ctx, parent, host);
+        JS_FreeValue(ctx, host);
+        JS_FreeValue(ctx, s_node);
+        s_node = parent;
+    }
+
+    let e_node = JS_DupValue(ctx, data.composed_end_node);
+    let e_off = data.composed_end_offset;
+    let guard_e: usize = 0;
+    while (guard_e < 256) : (guard_e += 1) {
+        const root = getNodeRoot(ctx, e_node);
+        if (!isShadowRootObj(ctx, root) || isShadowRootAllowed(ctx, root, allowed_roots.items)) {
+            JS_FreeValue(ctx, root);
+            break;
+        }
+        const host = jsGetProp(ctx, root, "host");
+        JS_FreeValue(ctx, root);
+        if (!jsIsObj(host)) {
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, s_node);
+            JS_FreeValue(ctx, e_node);
+            return JS_NewArray(ctx);
+        }
+        const parent = getParentNode(ctx, host);
+        if (!jsIsObj(parent)) {
+            JS_FreeValue(ctx, parent);
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, s_node);
+            JS_FreeValue(ctx, e_node);
+            return JS_NewArray(ctx);
+        }
+        e_off = childIndexBySibling(ctx, parent, host) + 1;
+        JS_FreeValue(ctx, host);
+        JS_FreeValue(ctx, e_node);
+        e_node = parent;
+    }
+
+    const global = JS_GetGlobalObject(ctx);
+    const sr_ctor = jsGetProp(ctx, global, "StaticRange");
+    JS_FreeValue(ctx, global);
+    if (!JS_IsFunction(ctx, sr_ctor)) {
+        JS_FreeValue(ctx, sr_ctor);
+        JS_FreeValue(ctx, s_node);
+        JS_FreeValue(ctx, e_node);
+        return JS_NewArray(ctx);
+    }
+
+    const init_obj = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "startContainer", s_node) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "startOffset", jsInt(@intCast(s_off))) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "endContainer", e_node) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "endOffset", jsInt(@intCast(e_off))) };
+
+    let cargs: [1]JSValue = [init_obj];
+    const static_range = unsafe { JS_CallConstructor(ctx, sr_ctor, 1, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, init_obj);
+    JS_FreeValue(ctx, sr_ctor);
+    if (jsIsException(static_range)) return static_range;
+
+    const arr = JS_NewArray(ctx);
+    * = unsafe { JS_SetPropertyUint32(ctx, arr, 0, static_range) };
+    return arr;
+}
+
 // ---- Global Hooks ----
 
 @c fn qjs_sel_on_range_mutated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1663,7 +2033,78 @@ fn walkNonInert(
     if (p := ptr) {
         const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
         if (jsSameObj(range_obj, data.range)) {
+            if (argc >= 6) {
+                const p_sc = unsafe { argv[2] };
+                const p_so = jsToUint32(ctx, unsafe { argv[3] });
+                const p_ec = unsafe { argv[4] };
+                const p_eo = jsToUint32(ctx, unsafe { argv[5] });
+                if (!isNodeInDocument(ctx, p_sc, data.doc) || !isNodeInDocument(ctx, p_ec, data.doc)) {
+                    detachRangeSelection(ctx, sel_obj, data.range);
+                    JS_FreeValue(ctx, data.range);
+                    data.range = jsNull();
+                    clearComposedRange(ctx, data);
+                    data.direction = DIR_NONE;
+                } else {
+                    const cmp = compareShadowIncludingBoundaryPoints(ctx, p_sc, p_so, p_ec, p_eo);
+                    if (cmp > 0) {
+                        setComposedRange(ctx, data, p_ec, p_eo, p_sc, p_so);
+                    } else {
+                        setComposedRange(ctx, data, p_sc, p_so, p_ec, p_eo);
+                    }
+                }
+            } else {
+                if (selEnsureLive(ctx, sel_obj, data)) {
+                    const sc = jsGetProp(ctx, data.range, "startContainer");
+                    const so_v = jsGetProp(ctx, data.range, "startOffset");
+                    const ec = jsGetProp(ctx, data.range, "endContainer");
+                    const eo_v = jsGetProp(ctx, data.range, "endOffset");
+                    setComposedRange(ctx, data, sc, jsToUint32(ctx, so_v), ec, jsToUint32(ctx, eo_v));
+                    JS_FreeValue(ctx, sc);
+                    JS_FreeValue(ctx, so_v);
+                    JS_FreeValue(ctx, ec);
+                    JS_FreeValue(ctx, eo_v);
+                }
+            }
             selScheduleChange(ctx, data);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_sel_on_node_removed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const parent = unsafe { argv[0] };
+    const removed = unsafe { argv[1] };
+    const removed_idx = jsToUint32(ctx, unsafe { argv[2] });
+
+    for (data of g_live_selections.items) {
+        if (!data.has_composed) continue;
+        let changed = false;
+        if (jsIsObj(data.composed_start_node) && isShadowIncludingInclusiveAncestor(ctx, removed, data.composed_start_node)) {
+            JS_FreeValue(ctx, data.composed_start_node);
+            data.composed_start_node = JS_DupValue(ctx, parent);
+            data.composed_start_offset = removed_idx;
+            changed = true;
+        } else if (jsSameObj(data.composed_start_node, parent) && data.composed_start_offset > removed_idx) {
+            data.composed_start_offset -= 1;
+            changed = true;
+        }
+        if (jsIsObj(data.composed_end_node) && isShadowIncludingInclusiveAncestor(ctx, removed, data.composed_end_node)) {
+            JS_FreeValue(ctx, data.composed_end_node);
+            data.composed_end_node = JS_DupValue(ctx, parent);
+            data.composed_end_offset = removed_idx;
+            changed = true;
+        } else if (jsSameObj(data.composed_end_node, parent) && data.composed_end_offset > removed_idx) {
+            data.composed_end_offset -= 1;
+            changed = true;
+        }
+        if (changed && jsIsObj(data.composed_start_node) && jsIsObj(data.composed_end_node)) {
+            if (compareShadowIncludingBoundaryPoints(ctx, data.composed_start_node, data.composed_start_offset, data.composed_end_node, data.composed_end_offset) > 0) {
+                JS_FreeValue(ctx, data.composed_end_node);
+                data.composed_end_node = JS_DupValue(ctx, data.composed_start_node);
+                data.composed_end_offset = data.composed_start_offset;
+            }
         }
     }
     return jsUndefined();
@@ -1725,6 +2166,7 @@ pub fn registerSelectionClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, sel_proto, "direction", qjs_sel_get_direction, null);
 
     webidlDefineMethod(ctx, sel_proto, "getRangeAt", qjs_sel_get_range_at, 1);
+    webidlDefineMethod(ctx, sel_proto, "getComposedRanges", qjs_sel_get_composed_ranges, 0);
     webidlDefineMethod(ctx, sel_proto, "addRange", qjs_sel_add_range, 1);
     webidlDefineMethod(ctx, sel_proto, "removeRange", qjs_sel_remove_range, 1);
     webidlDefineMethod(ctx, sel_proto, "removeAllRanges", qjs_sel_remove_all_ranges, 0);
@@ -1751,4 +2193,5 @@ pub fn registerSelectionClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_getSelection", qjs_capsurf_get_selection, 1);
     webidlDefineMethod(ctx, global_obj, "selOnRangeMutated", qjs_sel_on_range_mutated, 2);
+    webidlDefineMethod(ctx, global_obj, "selOnNodeRemoved", qjs_sel_on_node_removed, 3);
 }

@@ -2640,6 +2640,14 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     }
     JS_FreeValue(ctx, sr);
 
+    const sng = JS_GetPropertyStr(ctx, g, "__capsurf_syncNamedGlobals");
+    if (JS_IsFunction(ctx, sng)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const sng_r = unsafe { JS_Call(ctx, sng, g, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(sng_r)) clearExc(ctx) else JS_FreeValue(ctx, sng_r);
+    }
+    JS_FreeValue(ctx, sng);
+
     return jsUndefined();
 }
 

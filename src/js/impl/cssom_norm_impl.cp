@@ -3443,7 +3443,8 @@ fn isCoordBoxKw(tl: []const u8): bool {
 fn escAnimIdent(alloc: std.mem.Allocator, str: []const u8): []const u8 {
     let buf: std.ArrayListUnmanaged(u8) = .empty;
     for (ch of str) {
-        if (ch == ' ' || ch == '"' || ch == '\'' || ch == '\\') buf.append(alloc, '\\') catch {};
+        const is_ident_char = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch >= 0x80;
+        if (!is_ident_char) buf.append(alloc, '\\') catch {};
         buf.append(alloc, ch) catch {};
     }
     return buf.items;

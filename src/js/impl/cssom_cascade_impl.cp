@@ -353,7 +353,7 @@ struct StdInitialPair {
     val: []const u8;
 }
 
-const STD_INITIAL_VALUES: [44]StdInitialPair = [
+const STD_INITIAL_VALUES: [46]StdInitialPair = [
     StdInitialPair{ prop: "display", val: "inline" },
     StdInitialPair{ prop: "text-size-adjust", val: "auto" },
     StdInitialPair{ prop: "dynamic-range-limit", val: "no-limit" },
@@ -383,6 +383,8 @@ const STD_INITIAL_VALUES: [44]StdInitialPair = [
     StdInitialPair{ prop: "white-space", val: "normal" },
     StdInitialPair{ prop: "transition-duration", val: "0s" },
     StdInitialPair{ prop: "transition-delay", val: "0s" },
+    StdInitialPair{ prop: "animation-composition", val: "replace" },
+    StdInitialPair{ prop: "animation-timeline", val: "auto" },
     StdInitialPair{ prop: "transition-property", val: "all" },
     StdInitialPair{ prop: "transition-timing-function", val: "ease" },
     StdInitialPair{ prop: "border-top-width", val: "0px" },
@@ -913,6 +915,7 @@ struct RegPropInfo {
     has_initial: bool;
     initial_value: []const u8;
     inherits: bool;
+    layer_order: f64 = 1.0e9;
 }
 
 struct CascadeData {
@@ -1479,6 +1482,17 @@ fn checkValidRegisteredPropValue(cctx: CascadeCtx, syn_str: []const u8, val_str:
 struct WalkState {
     layer_seq: i32;
     rule_seq: i32;
+    layer_map: std.StringHashMapUnmanaged(f64) = .empty;
+}
+
+fn getOrAssignLayerOrder(ws: *WalkState, alloc: std.mem.Allocator, name: []const u8): f64 {
+    if (ord := ws.layer_map.get(name)) {
+        return ord;
+    }
+    ws.layer_seq += 1;
+    const ord = @as(f64, @floatFromInt(ws.layer_seq));
+    ws.layer_map.put(alloc, name, ord) catch {};
+    return ord;
 }
 
 fn walkCascadeBlock(
@@ -1530,7 +1544,22 @@ fn walkCascadeBlock(
 
         const raw_sel_opt = qjsGetStrProp(cctx.ctx, cctx.alloc, c, "selectorText");
         const raw_sel = ccTrim(raw_sel_opt ?? "");
-        if (raw_sel.len == 0) continue;
+        if (raw_sel.len == 0) {
+            if (ccStartsWith(raw_css, "@layer")) {
+                let stmt = ccTrim(raw_css[6..]);
+                if (stmt.len > 0 && stmt[stmt.len - 1] == ';') {
+                    stmt = ccTrim(stmt[0 .. stmt.len - 1]);
+                }
+                let lit = std.mem.splitScalar(u8, stmt, ',');
+                while (lpart_raw := lit.next()) {
+                    const lpart = ccTrim(lpart_raw);
+                    if (lpart.len > 0) {
+                        * = getOrAssignLayerOrder(ws, cctx.alloc, lpart);
+                    }
+                }
+            }
+            continue;
+        }
 
         const decl_text_opt = qjsGetStrProp(cctx.ctx, cctx.alloc, c, "declText");
         const decl_text = decl_text_opt ?? "";
@@ -1568,9 +1597,16 @@ fn walkCascadeBlock(
                                             has_initial: has_init,
                                             initial_value: init_val,
                                             inherits: std.mem.eql(u8, inh_low, "true"),
+                                            layer_order: layer_order,
                                         };
-                                        data.reg_props.put(cctx.alloc, pname, info) catch {};
-                                        registerAtPropertyInJs(cctx, pname, info);
+                                        let should_reg = true;
+                                        if (ex := data.reg_props.get(pname)) {
+                                            if (layer_order < ex.layer_order) should_reg = false;
+                                        }
+                                        if (should_reg) {
+                                            data.reg_props.put(cctx.alloc, pname, info) catch {};
+                                            registerAtPropertyInJs(cctx, pname, info);
+                                        }
                                     }
                                 }
                             }
@@ -1582,9 +1618,25 @@ fn walkCascadeBlock(
         }
 
         if (ccStartsWith(raw_sel, "@layer")) {
-            ws.layer_seq += 1;
-            const my_layer = @as(f64, @floatFromInt(ws.layer_seq));
-            walkCascadeBlock(cctx, data, ws, decl_text, my_layer, parent_sel, ns_map);
+            const lname_raw = ccTrim(raw_sel[6..]);
+            if (decl_text.len == 0) {
+                let lit = std.mem.splitScalar(u8, lname_raw, ',');
+                while (lpart_raw := lit.next()) {
+                    const lpart = ccTrim(lpart_raw);
+                    if (lpart.len > 0) {
+                        * = getOrAssignLayerOrder(ws, cctx.alloc, lpart);
+                    }
+                }
+            } else {
+                let my_layer: f64 = 0.0;
+                if (lname_raw.len > 0) {
+                    my_layer = getOrAssignLayerOrder(ws, cctx.alloc, lname_raw);
+                } else {
+                    ws.layer_seq += 1;
+                    my_layer = @as(f64, @floatFromInt(ws.layer_seq));
+                }
+                walkCascadeBlock(cctx, data, ws, decl_text, my_layer, parent_sel, ns_map);
+            }
             continue;
         }
 
@@ -1742,6 +1794,37 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
             const txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
             const ns_map = newNsMap(cctx, &data);
             walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+        }
+    }
+
+    const adopted = JS_GetPropertyStr(cctx.ctx, doc, "adoptedStyleSheets");
+    defer JS_FreeValue(cctx.ctx, adopted);
+    if (qjsIsValidObj(adopted)) {
+        const alen = qjsGetIntProp(cctx.ctx, adopted, "length", 0);
+        let ai: i32 = 0;
+        while (ai < alen) : (ai += 1) {
+            const sheet = JS_GetPropertyUint32(cctx.ctx, adopted, @as(u32, @intCast(ai)));
+            defer JS_FreeValue(cctx.ctx, sheet);
+            if (!qjsIsValidObj(sheet)) continue;
+            const crules = JS_GetPropertyStr(cctx.ctx, sheet, "cssRules");
+            defer JS_FreeValue(cctx.ctx, crules);
+            if (!qjsIsValidObj(crules)) continue;
+            const rlen = qjsGetIntProp(cctx.ctx, crules, "length", 0);
+            let sbuf: std.ArrayListUnmanaged(u8) = .empty;
+            let ri: i32 = 0;
+            while (ri < rlen) : (ri += 1) {
+                const r_obj = JS_GetPropertyUint32(cctx.ctx, crules, @as(u32, @intCast(ri)));
+                defer JS_FreeValue(cctx.ctx, r_obj);
+                if (!qjsIsValidObj(r_obj)) continue;
+                if (rt_str := qjsGetStrProp(cctx.ctx, cctx.alloc, r_obj, "cssText")) {
+                    sbuf.appendSlice(cctx.alloc, rt_str) catch {};
+                    sbuf.append(cctx.alloc, '\n') catch {};
+                }
+            }
+            if (sbuf.items.len > 0) {
+                const ns_map = newNsMap(cctx, &data);
+                walkCascadeBlock(cctx, &data, &ws, sbuf.items, 1.0e9, "", ns_map);
+            }
         }
     }
 

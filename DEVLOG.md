@@ -4660,3 +4660,10 @@
   - Puppeteer 跨 iframe & 选择器：`src/cdp/{dom,input}.cp` 修复跨 iframe `ownerDocument` 节点归属与 `elementFromPoint` 命中；`window_kbd_focus_impl.cp` 修复 `wkfEvalInIframeFn` 多行注释；`window_hit_pointer_impl.cp` 修复 `IdleDetector` 构造函数返回值。
   - WPT CSS：`src/css/cascade.cp` 补齐 `border-collapse` 全局关键字；`css_values_valid_impl.cp` 拦截 `calc(1 / 2px)` 及 `cursor` 非法渐变；`taffy_driver.cp` 修复 replaced 固有尺寸与百分比 `max-width` 钳位；`element_core_impl.cp` `ecHasActiveView` 修复 `scrollTo`/`scrollBy`；`animations_impl.cp` 实装 `evalStepsEasing`。
 - **验证**：`test/pptr/cp/suite_a..j` **303/303 (100%)**；WPT `/css/css-sizing/` **32/32**、`/css/css-box/` **33/33**、`/css/css-contain/` **69/69**、`/css/css-tables/` **17/18**、`/css/css-ui/parsing/` **36/39**。
+
+## Phase 1420: WPT WebCrypto/Streams/Cascade/Display/Selection 5 大专题 +793 子测通过
+- **核心修复**：
+  - WebCrypto & Streams：`webidl_runtime.cp` 区分 detached `ArrayBuffer` 与 0-byte 视图；`crypto_impl.cp` 实装 HMAC、Ed25519（含小阶点拒绝）与 ECDSA P-256/P-384；`streams_core_impl.cp` 补齐 `DataView` BYOB、`options.min`、`autoAllocateChunkSize` 与 `WebAssembly.Memory.buffer` 不可转移拦截。
+  - CSS `@layer` & Display：`painter.cp` 修复 1×1 背景图 256 次平铺截断；`cssom_rules_impl.cp` / `cssom_cascade_impl.cp` / `animations_css_impl.cp` / `cascade.cp` 完整接入 `@layer` 语句与块、`@property` 与 `@keyframes` 层级优先及 `adoptedStyleSheets`。
+  - Selection Shadow DOM：`selection_impl.cp` / `range_impl.cp` 实装 `getComposedRanges(options)` 与跨 shadow 边界重定界；`node_dom_core_impl.cp` `innerHTML` 后同步命名全局。
+- **验证**：`wpt_native_cli` 复测 `sign_verify` **3/9 (680/813)**、`readable-byte-streams` **6/10 (183/248)**、`css-display` **46/52**、`css-cascade` **75/90 (723/767)**、`selection/shadow-dom` **16/19 (48/58)**。

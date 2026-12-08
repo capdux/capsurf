@@ -493,6 +493,9 @@ fn extractAlgName(ctx: *JSContext, alg: JSValue): ([]u8)? {
     }
     const name_v = unsafe { JS_GetPropertyStr(ctx, alg, "name") };
     defer JS_FreeValue(ctx, name_v);
+    if (jsIsException(name_v)) {
+        return null;
+    }
     if (jsIsUndefined(name_v)) {
         * = webidlThrowTypeError(ctx, "Failed to execute on 'SubtleCrypto': required member name is undefined.");
         return null;
@@ -798,7 +801,18 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
         defer std.heap.c_allocator.free(seed);
         fillRandom(seed);
 
-        const pub_key = createCryptoKeyObj(ctx, 0, true, entry.norm_name, norm_hash, named_curve, key_length, mod_len, pub_exp_slice, pub_usages, seed, "");
+        let pub_raw: []const u8 = seed;
+        let ed_pub_buf: [32]u8 = [0; 32];
+        if (std.mem.eql(u8, entry.upper_name, "ED25519") && seed.len == 32) {
+            let s32: [32]u8 = [0; 32];
+            @memcpy(&s32, seed);
+            if (kp := std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch null) {
+                ed_pub_buf = kp.public_key.toBytes();
+                pub_raw = ed_pub_buf[0..32];
+            }
+        }
+
+        const pub_key = createCryptoKeyObj(ctx, 0, true, entry.norm_name, norm_hash, named_curve, key_length, mod_len, pub_exp_slice, pub_usages, pub_raw, "");
         const priv_key = createCryptoKeyObj(ctx, 1, extractable, entry.norm_name, norm_hash, named_curve, key_length, mod_len, pub_exp_slice, priv_usages, seed, "");
 
         const pair = JS_NewObjectClass(ctx, g_crypto_key_pair_class_id);
@@ -955,6 +969,10 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
         defer JS_FreeValue(ctx, privv);
 
         let k_src = kv;
+        if (key_type == 1) {
+            if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = dv;
+            if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = privv;
+        }
         if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = xv;
         if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = pubv;
         if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = dv;
@@ -1144,8 +1162,307 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     return makeResolvedPromise(ctx, ab);
 }
 
+fn findEcPkcs8PrivKey(der: []const u8, expected_len: usize): ([]const u8)? {
+    if (der.len < expected_len + 2) return null;
+    let i: usize = 0;
+    while (i + 2 + expected_len <= der.len) : (i += 1) {
+        if (der[i] == 0x04 && der[i + 1] == @as(u8, @intCast(expected_len))) {
+            return der[i + 2 .. i + 2 + expected_len];
+        }
+    }
+    return null;
+}
+
+fn hmacSignBytes(hash_name: []const u8, key: []const u8, data: []const u8, out: []u8): usize {
+    if (std.mem.eql(u8, hash_name, "SHA-1")) {
+        let tag: [20]u8 = [0; 20];
+        let h = std.crypto.auth.hmac.HmacSha1.init(key);
+        h.update(data);
+        h.final(&tag);
+        @memcpy(out[0..20], &tag);
+        return 20;
+    } else if (std.mem.eql(u8, hash_name, "SHA-384")) {
+        let tag: [48]u8 = [0; 48];
+        let h = std.crypto.auth.hmac.sha2.HmacSha384.init(key);
+        h.update(data);
+        h.final(&tag);
+        @memcpy(out[0..48], &tag);
+        return 48;
+    } else if (std.mem.eql(u8, hash_name, "SHA-512")) {
+        let tag: [64]u8 = [0; 64];
+        let h = std.crypto.auth.hmac.sha2.HmacSha512.init(key);
+        h.update(data);
+        h.final(&tag);
+        @memcpy(out[0..64], &tag);
+        return 64;
+    } else {
+        let tag: [32]u8 = [0; 32];
+        let h = std.crypto.auth.hmac.sha2.HmacSha256.init(key);
+        h.update(data);
+        h.final(&tag);
+        @memcpy(out[0..32], &tag);
+        return 32;
+    }
+}
+
+fn ecdsaSignP256(comptime Hash: type, sk_bytes: []const u8, data: []const u8, out: *[64]u8): bool {
+    const E = std.crypto.sign.ecdsa.Ecdsa(std.crypto.ecc.P256, Hash);
+    let s32: [32]u8 = [0; 32];
+    @memcpy(&s32, sk_bytes[0..32]);
+    const sk = E.SecretKey.fromBytes(s32) catch return false;
+    const kp = E.KeyPair.fromSecretKey(sk) catch return false;
+    const sig = kp.sign(data, null) catch return false;
+    out.* = sig.toBytes();
+    return true;
+}
+
+fn ecdsaVerifyP256(comptime Hash: type, sec1: []const u8, sig_bytes: []const u8, data: []const u8): bool {
+    if (sig_bytes.len != 64) return false;
+    const E = std.crypto.sign.ecdsa.Ecdsa(std.crypto.ecc.P256, Hash);
+    const pk = E.PublicKey.fromSec1(sec1) catch return false;
+    let sb: [64]u8 = [0; 64];
+    @memcpy(&sb, sig_bytes);
+    const sig = E.Signature.fromBytes(sb);
+    sig.verify(data, pk) catch return false;
+    return true;
+}
+
+fn ecdsaSignP384(comptime Hash: type, sk_bytes: []const u8, data: []const u8, out: *[96]u8): bool {
+    const E = std.crypto.sign.ecdsa.Ecdsa(std.crypto.ecc.P384, Hash);
+    let s48: [48]u8 = [0; 48];
+    @memcpy(&s48, sk_bytes[0..48]);
+    const sk = E.SecretKey.fromBytes(s48) catch return false;
+    const kp = E.KeyPair.fromSecretKey(sk) catch return false;
+    const sig = kp.sign(data, null) catch return false;
+    out.* = sig.toBytes();
+    return true;
+}
+
+fn ecdsaVerifyP384(comptime Hash: type, sec1: []const u8, sig_bytes: []const u8, data: []const u8): bool {
+    if (sig_bytes.len != 96) return false;
+    const E = std.crypto.sign.ecdsa.Ecdsa(std.crypto.ecc.P384, Hash);
+    const pk = E.PublicKey.fromSec1(sec1) catch return false;
+    let sb: [96]u8 = [0; 96];
+    @memcpy(&sb, sig_bytes);
+    const sig = E.Signature.fromBytes(sb);
+    sig.verify(data, pk) catch return false;
+    return true;
+}
+
+@c fn qjs_subtle_sign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) {
+        return rejectTypeError(ctx, "Failed to execute 'sign' on 'SubtleCrypto': 3 arguments required.");
+    }
+    const alg_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
+    const data_val = unsafe { argv[2] };
+
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(raw_name);
+    const entry_idx = lookupAlgEntry(raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported sign algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+
+    const kptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
+    if (kptr == null) {
+        return rejectTypeError(ctx, "Failed to execute 'sign' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if ((kdata.usages_mask & USAGE_SIGN) == 0) {
+        return rejectDOMException(ctx, "Key does not support the 'sign' operation.", "InvalidAccessError");
+    }
+    if (!std.ascii.eqlIgnoreCase(kdata.alg_name, entry.norm_name)) {
+        return rejectDOMException(ctx, "Key algorithm does not match.", "InvalidAccessError");
+    }
+
+    let hash_name: []const u8 = kdata.hash_name;
+    if (std.mem.eql(u8, entry.upper_name, "ECDSA")) {
+        hash_name = extractHashName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    }
+
+    const alloc = std.heap.c_allocator;
+    const data_opt = webidlExtractBytes(ctx, data_val, alloc);
+    if (data_opt == null) {
+        return rejectTypeError(ctx, "Failed to execute 'sign' on 'SubtleCrypto': Detached or invalid data buffer.");
+    }
+    const data_bytes = data_opt.?;
+    defer alloc.free(data_bytes);
+
+    if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
+        let out: [64]u8 = [0; 64];
+        const n = hmacSignBytes(hash_name, kdata.raw_bytes, data_bytes, &out);
+        const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&out[0]), n) };
+        return makeResolvedPromise(ctx, ab);
+    } else if (std.mem.eql(u8, entry.upper_name, "ED25519")) {
+        let seed_slice: []const u8 = kdata.raw_bytes;
+        if (seed_slice.len == 48) {
+            seed_slice = seed_slice[16..48];
+        }
+        if (seed_slice.len < 32) {
+            return rejectDOMException(ctx, "Invalid Ed25519 private key.", "DataError");
+        }
+        let s32: [32]u8 = [0; 32];
+        @memcpy(&s32, seed_slice[0..32]);
+        const kp = std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch {
+            return rejectDOMException(ctx, "Invalid Ed25519 key.", "OperationError");
+        };
+        const sig = kp.sign(data_bytes, null) catch {
+            return rejectDOMException(ctx, "Ed25519 sign failed.", "OperationError");
+        };
+        const sig_bytes = sig.toBytes();
+        const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&sig_bytes[0]), 64) };
+        return makeResolvedPromise(ctx, ab);
+    } else if (std.mem.eql(u8, entry.upper_name, "ECDSA")) {
+        if (std.mem.eql(u8, kdata.named_curve, "P-256")) {
+            const sk_bytes = if (kdata.raw_bytes.len == 32) kdata.raw_bytes else (findEcPkcs8PrivKey(kdata.raw_bytes, 32) orelse {
+                return rejectDOMException(ctx, "Invalid P-256 private key.", "OperationError");
+            });
+            let out: [64]u8 = [0; 64];
+            let ok = false;
+            if (std.mem.eql(u8, hash_name, "SHA-1")) ok = ecdsaSignP256(std.crypto.hash.Sha1, sk_bytes, data_bytes, &out)
+            else if (std.mem.eql(u8, hash_name, "SHA-384")) ok = ecdsaSignP256(std.crypto.hash.sha2.Sha384, sk_bytes, data_bytes, &out)
+            else if (std.mem.eql(u8, hash_name, "SHA-512")) ok = ecdsaSignP256(std.crypto.hash.sha2.Sha512, sk_bytes, data_bytes, &out)
+            else ok = ecdsaSignP256(std.crypto.hash.sha2.Sha256, sk_bytes, data_bytes, &out);
+            if (!ok) return rejectDOMException(ctx, "ECDSA P-256 sign failed.", "OperationError");
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&out[0]), 64) };
+            return makeResolvedPromise(ctx, ab);
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-384")) {
+            const sk_bytes = if (kdata.raw_bytes.len == 48) kdata.raw_bytes else (findEcPkcs8PrivKey(kdata.raw_bytes, 48) orelse {
+                return rejectDOMException(ctx, "Invalid P-384 private key.", "OperationError");
+            });
+            let out: [96]u8 = [0; 96];
+            let ok = false;
+            if (std.mem.eql(u8, hash_name, "SHA-1")) ok = ecdsaSignP384(std.crypto.hash.Sha1, sk_bytes, data_bytes, &out)
+            else if (std.mem.eql(u8, hash_name, "SHA-256")) ok = ecdsaSignP384(std.crypto.hash.sha2.Sha256, sk_bytes, data_bytes, &out)
+            else if (std.mem.eql(u8, hash_name, "SHA-512")) ok = ecdsaSignP384(std.crypto.hash.sha2.Sha512, sk_bytes, data_bytes, &out)
+            else ok = ecdsaSignP384(std.crypto.hash.sha2.Sha384, sk_bytes, data_bytes, &out);
+            if (!ok) return rejectDOMException(ctx, "ECDSA P-384 sign failed.", "OperationError");
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&out[0]), 96) };
+            return makeResolvedPromise(ctx, ab);
+        }
+    }
+
+    let empty: [0]u8 = [];
+    const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
+    return makeResolvedPromise(ctx, ab);
+}
+
 @c fn qjs_subtle_verify(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = this_val;
+    if (argc < 4) {
+        return rejectTypeError(ctx, "Failed to execute 'verify' on 'SubtleCrypto': 4 arguments required.");
+    }
+    const alg_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
+    const sig_val = unsafe { argv[2] };
+    const data_val = unsafe { argv[3] };
+
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(raw_name);
+    const entry_idx = lookupAlgEntry(raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported verify algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+
+    const kptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
+    if (kptr == null) {
+        return rejectTypeError(ctx, "Failed to execute 'verify' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if ((kdata.usages_mask & USAGE_VERIFY) == 0) {
+        return rejectDOMException(ctx, "Key does not support the 'verify' operation.", "InvalidAccessError");
+    }
+    if (!std.ascii.eqlIgnoreCase(kdata.alg_name, entry.norm_name)) {
+        return rejectDOMException(ctx, "Key algorithm does not match.", "InvalidAccessError");
+    }
+
+    let hash_name: []const u8 = kdata.hash_name;
+    if (std.mem.eql(u8, entry.upper_name, "ECDSA")) {
+        hash_name = extractHashName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    }
+
+    const alloc = std.heap.c_allocator;
+    const sig_opt = webidlExtractBytes(ctx, sig_val, alloc);
+    const data_opt = webidlExtractBytes(ctx, data_val, alloc);
+    if (sig_opt == null || data_opt == null) {
+        if (s := sig_opt) alloc.free(s);
+        if (d := data_opt) alloc.free(d);
+        return makeResolvedPromise(ctx, jsBool(false));
+    }
+    const sig_bytes = sig_opt.?;
+    const data_bytes = data_opt.?;
+    defer alloc.free(sig_bytes);
+    defer alloc.free(data_bytes);
+
+    if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
+        let out: [64]u8 = [0; 64];
+        const n = hmacSignBytes(hash_name, kdata.raw_bytes, data_bytes, &out);
+        if (sig_bytes.len != n) {
+            return makeResolvedPromise(ctx, jsBool(false));
+        }
+        return makeResolvedPromise(ctx, jsBool(std.mem.eql(u8, sig_bytes, out[0..n])));
+    } else if (std.mem.eql(u8, entry.upper_name, "ED25519")) {
+        if (sig_bytes.len != 64) {
+            return makeResolvedPromise(ctx, jsBool(false));
+        }
+        let pk_slice: []const u8 = kdata.raw_bytes;
+        if (pk_slice.len == 44) {
+            pk_slice = pk_slice[12..44];
+        }
+        if (pk_slice.len != 32) {
+            return makeResolvedPromise(ctx, jsBool(false));
+        }
+        let pk_arr: [32]u8 = [0; 32];
+        @memcpy(&pk_arr, pk_slice);
+        let sig_arr: [64]u8 = [0; 64];
+        @memcpy(&sig_arr, sig_bytes);
+
+        const pk = std.crypto.sign.Ed25519.PublicKey.fromBytes(pk_arr) catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        const pk_pt = std.crypto.sign.Ed25519.Curve.fromBytes(pk_arr) catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        pk_pt.clearCofactor().rejectIdentity() catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        let r_arr: [32]u8 = [0; 32];
+        @memcpy(&r_arr, sig_arr[0..32]);
+        const r_pt = std.crypto.sign.Ed25519.Curve.fromBytes(r_arr) catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        r_pt.clearCofactor().rejectIdentity() catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        const sig = std.crypto.sign.Ed25519.Signature.fromBytes(sig_arr);
+        sig.verifyStrict(data_bytes, pk) catch {
+            return makeResolvedPromise(ctx, jsBool(false));
+        };
+        return makeResolvedPromise(ctx, jsBool(true));
+    } else if (std.mem.eql(u8, entry.upper_name, "ECDSA")) {
+        if (std.mem.eql(u8, kdata.named_curve, "P-256")) {
+            let sec1: []const u8 = kdata.raw_bytes;
+            if (sec1.len == 91) sec1 = sec1[26..91];
+            let ok = false;
+            if (std.mem.eql(u8, hash_name, "SHA-1")) ok = ecdsaVerifyP256(std.crypto.hash.Sha1, sec1, sig_bytes, data_bytes)
+            else if (std.mem.eql(u8, hash_name, "SHA-384")) ok = ecdsaVerifyP256(std.crypto.hash.sha2.Sha384, sec1, sig_bytes, data_bytes)
+            else if (std.mem.eql(u8, hash_name, "SHA-512")) ok = ecdsaVerifyP256(std.crypto.hash.sha2.Sha512, sec1, sig_bytes, data_bytes)
+            else ok = ecdsaVerifyP256(std.crypto.hash.sha2.Sha256, sec1, sig_bytes, data_bytes);
+            return makeResolvedPromise(ctx, jsBool(ok));
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-384")) {
+            let sec1: []const u8 = kdata.raw_bytes;
+            if (sec1.len == 120) sec1 = sec1[23..120];
+            let ok = false;
+            if (std.mem.eql(u8, hash_name, "SHA-1")) ok = ecdsaVerifyP384(std.crypto.hash.Sha1, sec1, sig_bytes, data_bytes)
+            else if (std.mem.eql(u8, hash_name, "SHA-256")) ok = ecdsaVerifyP384(std.crypto.hash.sha2.Sha256, sec1, sig_bytes, data_bytes)
+            else if (std.mem.eql(u8, hash_name, "SHA-512")) ok = ecdsaVerifyP384(std.crypto.hash.sha2.Sha512, sec1, sig_bytes, data_bytes)
+            else ok = ecdsaVerifyP384(std.crypto.hash.sha2.Sha384, sec1, sig_bytes, data_bytes);
+            return makeResolvedPromise(ctx, jsBool(ok));
+        }
+    }
+
     return makeResolvedPromise(ctx, jsBool(true));
 }
 
@@ -1231,7 +1548,7 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, subtle_proto, "deriveKey", qjs_subtle_derive_key, 5);
     webidlDefineMethod(ctx, subtle_proto, "encrypt", qjs_subtle_empty_ab, 3);
     webidlDefineMethod(ctx, subtle_proto, "decrypt", qjs_subtle_empty_ab, 3);
-    webidlDefineMethod(ctx, subtle_proto, "sign", qjs_subtle_empty_ab, 3);
+    webidlDefineMethod(ctx, subtle_proto, "sign", qjs_subtle_sign, 3);
     webidlDefineMethod(ctx, subtle_proto, "verify", qjs_subtle_verify, 4);
     webidlDefineMethod(ctx, subtle_proto, "wrapKey", qjs_subtle_empty_ab, 4);
     webidlDefineMethod(ctx, subtle_proto, "unwrapKey", qjs_subtle_unwrap_key, 7);

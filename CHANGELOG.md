@@ -7008,3 +7008,8 @@
 - **修改**：
   - `src/css/cascade.cp`、`src/layout/taffy_driver.cp`、`src/cdp/{dom,input}.cp`、`src/js/impl/{animations,css_values_valid,cssom_norm,element_core,element_ext,window_hit_pointer,window_kbd_focus}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`test/pptr/cp/suite_a..j` **303/303 = 100%**；WPT `css-sizing` **32/32**、`css-box` **33/33**、`css-contain` **69/69**、`css-tables` **17/18**、`css-ui/parsing` **36/39**）
+
+### Phase 1420 (2026-12-08)
+- **修改**：
+  - `src/render/painter.cp`、`src/css/cascade.cp`、`src/js/webidl_runtime.cp`、`src/js/impl/{animations_css,crypto,cssom_cascade,cssom_norm,cssom_rules,node_dom_core,range,selection,streams_core,window_css_used_p2,window_tail_globals}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/WebCryptoAPI/sign_verify/` **3/9 (680/813)**、`/streams/readable-byte-streams/` **6/10 (183/248)**、`/css/css-display/` **46/52**、`/css/css-cascade/` **75/90 (723/767)**、`/selection/shadow-dom/` **16/19 (48/58)**）

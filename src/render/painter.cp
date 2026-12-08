@@ -3017,7 +3017,7 @@ fn computeBgAxisTiling(area_origin: f32, area_len: f32, raw_tile_len: f32, pos_p
         .Round => {
             const n = @max(1.0, @round(area_len / raw_tile_len));
             const new_len = area_len / n;
-            const cnt = @min(@as(usize, @intFromFloat(n)), 256);
+            const cnt = @min(@as(usize, @intFromFloat(n)), 4096);
             return BgAxisTiling { tile_len: new_len, start: area_origin, step: new_len, count: cnt };
         },
         .Space => {
@@ -3030,17 +3030,17 @@ fn computeBgAxisTiling(area_origin: f32, area_len: f32, raw_tile_len: f32, pos_p
                 return BgAxisTiling { tile_len: raw_tile_len, start: st, step: raw_tile_len, count: 1 };
             }
             const gap = (area_len - n * raw_tile_len) / (n - 1.0);
-            const cnt = @min(@as(usize, @intFromFloat(n)), 256);
+            const cnt = @min(@as(usize, @intFromFloat(n)), 4096);
             return BgAxisTiling { tile_len: raw_tile_len, start: area_origin, step: raw_tile_len + gap, count: cnt };
         },
         .Repeat => {
             let st = area_origin + (area_len - raw_tile_len) * pos_pct + pos_px;
             let guard: usize = 0;
-            while (st > area_origin && guard < 256) : (guard += 1) {
+            while (st > area_origin && guard < 4096) : (guard += 1) {
                 st -= raw_tile_len;
             }
             const span = (area_origin + area_len) - st;
-            const cnt = if (span > 0.0) @min(@as(usize, @intFromFloat(@ceil(span / raw_tile_len))), 256) else 0;
+            const cnt = if (span > 0.0) @min(@as(usize, @intFromFloat(@ceil(span / raw_tile_len))), 4096) else 0;
             return BgAxisTiling { tile_len: raw_tile_len, start: st, step: raw_tile_len, count: cnt };
         },
     }
@@ -3287,6 +3287,11 @@ fn paintPngBg(
     const rgba = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h) ?? return;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len == 0) return;
+    if (img_w == 1 && img_h == 1 && repeat_x == .Repeat && repeat_y == .Repeat && w_kind == 0 && h_kind == 0 && fit == .Fill) {
+        const clip_box_1x1 = intersectBoxClip(box_rect, parent_clip);
+        canvas.fillRectClipped(box_rect.x, box_rect.y, box_rect.width, box_rect.height, CssColor.rgba(rgba[0], rgba[1], rgba[2], rgba[3]), clip_box_1x1);
+        return;
+    }
     const nw: f32 = @floatFromInt(img_w);
     const nh: f32 = @floatFromInt(img_h);
     const tile = computeBgTileSize(box_rect.width, box_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, h_kind, h_val);

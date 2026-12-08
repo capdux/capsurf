@@ -9681,6 +9681,7 @@ pub struct KeyframeStop {
 
 pub struct KeyframesRuleEntry {
     name: []const u8 = "";
+    layer_order: u16 = UNLAYERED_ORDER;
     stops: [12]KeyframeStop = [KeyframeStop{}; 12];
     stop_count: usize = 0;
 }
@@ -10062,7 +10063,7 @@ pub struct StyleSheet {
                 } else if (nr.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
                     StyleSheet.appendContainerRule(sheet, nr);
                 } else if (nr.kind == CssRuleKind.Keyframes) {
-                    StyleSheet.appendKeyframesRule(sheet, nr);
+                    StyleSheet.appendKeyframesRule(sheet, nr, current_layer);
                 } else if (nr.kind == CssRuleKind.Page) {
                     let pi: usize = 0;
                     while (pi < nr.prop_count) : (pi += 1) {
@@ -10172,7 +10173,7 @@ pub struct StyleSheet {
             } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
                 StyleSheet.appendContainerRule(sheet, r);
             } else if (r.kind == CssRuleKind.Keyframes) {
-                StyleSheet.appendKeyframesRule(sheet, r);
+                StyleSheet.appendKeyframesRule(sheet, r, -1);
             } else if (r.kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
                 if (cs_rule := CssCounterStyleRule.parse(r.prelude, r.nested_body)) {
                     sheet.counter_styles[sheet.counter_style_count] = cs_rule;
@@ -10189,6 +10190,13 @@ pub struct StyleSheet {
                 const lidx = sheet.rules[ri_ord].layer_order;
                 if (lidx != UNLAYERED_ORDER && @as(usize, lidx) < sheet.layer_count) {
                     sheet.rules[ri_ord].layer_order = sheet.layers[@as(usize, lidx)].order;
+                }
+            }
+            let ki_ord: usize = 0;
+            while (ki_ord < sheet.keyframe_count && ki_ord < 16) : (ki_ord += 1) {
+                const klidx = sheet.keyframes[ki_ord].layer_order;
+                if (klidx != UNLAYERED_ORDER && @as(usize, klidx) < sheet.layer_count) {
+                    sheet.keyframes[ki_ord].layer_order = sheet.layers[@as(usize, klidx)].order;
                 }
             }
         }
@@ -10265,7 +10273,7 @@ pub struct StyleSheet {
         return null;
     }
 
-    static fn appendKeyframesRule(sheet: *StyleSheet, r: *const CssRule) {
+    static fn appendKeyframesRule(sheet: *StyleSheet, r: *const CssRule, layer_idx: i32) {
         let kname = std.mem.trim(u8, r.prelude, " \t\r\n");
         if (kname.len >= 18 && std.ascii.startsWithIgnoreCase(kname, "@-webkit-keyframes")) {
             kname = std.mem.trim(u8, kname[18..], " \t\r\n");
@@ -10286,7 +10294,10 @@ pub struct StyleSheet {
         const k_cnt = CssStylesheetParser.parseStylesheet(r.nested_body, kf_rules);
         if (k_cnt == 0) return;
 
-        let entry = KeyframesRuleEntry { name: kname };
+        let entry = KeyframesRuleEntry {
+            name: kname,
+            layer_order: if (layer_idx >= 0) @as(u16, @intCast(layer_idx)) else UNLAYERED_ORDER,
+        };
         let ri: usize = 0;
         while (ri < k_cnt) : (ri += 1) {
             const kr = &kf_rules[ri];
@@ -10299,9 +10310,10 @@ pub struct StyleSheet {
                         const p_take = @min(kr.prop_count, 16);
                         let pi: usize = 0;
                         while (pi < p_take) : (pi += 1) {
-                            stop.properties[pi] = kr.properties[pi];
+                            if (kr.properties[pi].important) continue;
+                            stop.properties[stop.prop_count] = kr.properties[pi];
+                            stop.prop_count += 1;
                         }
-                        stop.prop_count = p_take;
                         entry.stops[entry.stop_count] = stop;
                         entry.stop_count += 1;
                     }
@@ -10321,10 +10333,10 @@ pub struct StyleSheet {
             entry.stops[j] = key;
         }
 
-        // Overwrite existing @keyframes with the same name, or append
+        // Overwrite existing @keyframes with the same name in the same layer, or append
         let ei: usize = 0;
         while (ei < sheet.keyframe_count && ei < 16) : (ei += 1) {
-            if (std.mem.eql(u8, sheet.keyframes[ei].name, kname)) {
+            if (std.mem.eql(u8, sheet.keyframes[ei].name, kname) && sheet.keyframes[ei].layer_order == entry.layer_order) {
                 sheet.keyframes[ei] = entry;
                 return;
             }
@@ -10336,13 +10348,18 @@ pub struct StyleSheet {
     }
 
     static fn findKeyframes(sheet: *const StyleSheet, name: []const u8): (*const KeyframesRuleEntry)? {
+        let best: (*const KeyframesRuleEntry)? = null;
+        let best_order: u16 = 0;
         let i: usize = 0;
         while (i < sheet.keyframe_count && i < 16) : (i += 1) {
             if (std.mem.eql(u8, sheet.keyframes[i].name, name)) {
-                return &sheet.keyframes[i];
+                if (best == null || sheet.keyframes[i].layer_order >= best_order) {
+                    best = &sheet.keyframes[i];
+                    best_order = sheet.keyframes[i].layer_order;
+                }
             }
         }
-        return null;
+        return best;
     }
 }
 

@@ -143,6 +143,9 @@ pub const CSS_NAMESPACE_RULE: i32 = 10;
 pub const CSS_COUNTER_STYLE_RULE: i32 = 11;
 pub const CSS_SUPPORTS_RULE: i32 = 12;
 pub const CSS_FONT_FEATURE_VALUES_RULE: i32 = 14;
+pub const CSS_LAYER_BLOCK_RULE: i32 = 100;
+pub const CSS_LAYER_STATEMENT_RULE: i32 = 101;
+pub const CSS_PROPERTY_RULE: i32 = 102;
 
 // ============================================================================
 // Memory & String Helpers
@@ -950,6 +953,60 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         buf.appendSlice(alloc, " }") catch {};
         return jsNewString(ctx, buf.items);
     }
+    if (data.rule_type == CSS_LAYER_BLOCK_RULE) {
+        buf.appendSlice(alloc, "@layer") catch {};
+        const lname = getOptSliceOrEmpty(data.name);
+        if (lname.len > 0) {
+            buf.appendSlice(alloc, " ") catch {};
+            buf.appendSlice(alloc, lname) catch {};
+        }
+        const before_len = buf.items.len;
+        buf.appendSlice(alloc, " {\n") catch {};
+        const rules_start = buf.items.len;
+        serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
+        if (buf.items.len > rules_start) {
+            buf.items[before_len + 2] = ' ';
+            buf.appendSlice(alloc, " }") catch {};
+        } else {
+            buf.appendSlice(alloc, "}") catch {};
+        }
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_LAYER_STATEMENT_RULE) {
+        buf.appendSlice(alloc, "@layer ") catch {};
+        if (!jsIsUndefined(data.name_list) && JS_IsArray(data.name_list)) {
+            const len_val = JS_GetPropertyStr(ctx, data.name_list, "length");
+            let n: i32 = 0;
+            * = JS_ToInt32(ctx, &n, len_val);
+            JS_FreeValue(ctx, len_val);
+            let i: i32 = 0;
+            while (i < n) : (i += 1) {
+                if (i > 0) buf.appendSlice(alloc, ", ") catch {};
+                const item = JS_GetPropertyUint32(ctx, data.name_list, @as(u32, @intCast(i)));
+                if (s := jsValToSliceAlloc(ctx, item)) {
+                    buf.appendSlice(alloc, s) catch {};
+                    freeSliceAlloc(s);
+                }
+                JS_FreeValue(ctx, item);
+            }
+        }
+        buf.appendSlice(alloc, ";") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_PROPERTY_RULE) {
+        buf.appendSlice(alloc, "@property ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(alloc, " { syntax: \"") catch {};
+        buf.appendSlice(alloc, data.syntax ?? "*") catch {};
+        buf.appendSlice(alloc, "\"; inherits: ") catch {};
+        buf.appendSlice(alloc, if (data.inherits) "true" else "false") catch {};
+        if (iv := data.initial_value) {
+            buf.appendSlice(alloc, "; initial-value: ") catch {};
+            buf.appendSlice(alloc, iv) catch {};
+        }
+        buf.appendSlice(alloc, "; }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
     if (data.rule_type == CSS_SUPPORTS_RULE) {
         buf.appendSlice(alloc, "@supports ") catch {};
         buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
@@ -1444,12 +1501,16 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
     let has_layer = false;
     let layer_slice: []const u8 = "";
     if (std.ascii.startsWithIgnoreCase(rest, "layer(")) {
-        const close_p = crFindMatchingParen(rest, 5) orelse {
+        if (close_p := crFindMatchingParen(rest, 5)) {
+            const cand = trimAscii(rest[6..close_p]);
+            if (crIsValidLayerName(cand)) {
+                has_layer = true;
+                layer_slice = cand;
+                rest = trimAscii(rest[(close_p + 1)..]);
+            }
+        } else {
             return webidlThrowDOMException(ctx, "Invalid @import layer.", "SyntaxError");
-        };
-        has_layer = true;
-        layer_slice = trimAscii(rest[6..close_p]);
-        rest = trimAscii(rest[(close_p + 1)..]);
+        }
     } else if (std.ascii.startsWithIgnoreCase(rest, "layer")) {
         if (rest.len == 5 || rest[5] == ' ' || rest[5] == '\t' || rest[5] == '\n' || rest[5] == '\r') {
             has_layer = true;
@@ -1724,6 +1785,14 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
 
     if (crStartsWithAtKeyword(trimmed, "@counter-style")) {
         return crParseCounterStyleRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@layer")) {
+        return crParseLayerRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@property")) {
+        return crParsePropertyRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
 
     if (crStartsWithAtKeyword(trimmed, "@page")) {
@@ -2439,7 +2508,7 @@ fn normalizeKeyframeKey(s: []const u8): ([]u8)? {
 
 @c fn qjs_css_layer_block_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
-    const obj = createCSSRuleInstance(ctx, g_css_layer_block_rule_class_id, 0);
+    const obj = createCSSRuleInstance(ctx, g_css_layer_block_rule_class_id, CSS_LAYER_BLOCK_RULE);
     if (jsIsException(obj)) return obj;
     if (p := JS_GetOpaque(obj, g_css_layer_block_rule_class_id)) {
         let data = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
@@ -2457,13 +2526,148 @@ fn normalizeKeyframeKey(s: []const u8): ([]u8)? {
 
 @c fn qjs_css_layer_statement_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
-    const obj = createCSSRuleInstance(ctx, g_css_layer_statement_rule_class_id, 0);
+    const obj = createCSSRuleInstance(ctx, g_css_layer_statement_rule_class_id, CSS_LAYER_STATEMENT_RULE);
     if (jsIsException(obj)) return obj;
     if (p := JS_GetOpaque(obj, g_css_layer_statement_rule_class_id)) {
         let data = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
         data.name_list = JS_NewArray(ctx);
     }
     return obj;
+}
+
+fn crIsValidLayerIdent(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[0] == '-') {
+        if (s.len == 1) return false;
+        if (s[1] >= '0' && s[1] <= '9') return false;
+    } else if (s[0] >= '0' && s[0] <= '9') {
+        return false;
+    }
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 0x80) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+fn crIsValidLayerName(s: []const u8): bool {
+    if (s.len == 0) return false;
+    if (s[0] == '.' || s[s.len - 1] == '.') return false;
+    let it = std.mem.splitScalar(u8, s, '.');
+    while (part := it.next()) {
+        if (!crIsValidLayerIdent(part)) return false;
+    }
+    return true;
+}
+
+fn crParseLayerRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    const rest_raw = trimmed[6..];
+    if (open_brace := std.mem.indexOfScalar(u8, rest_raw, '{')) {
+        const close_brace = crFindMatchingBrace(rest_raw, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @layer block rule.", "SyntaxError");
+        };
+        const after_close = trimAscii(rest_raw[(close_brace + 1)..]);
+        if (after_close.len > 0) {
+            return webidlThrowDOMException(ctx, "Invalid @layer block rule.", "SyntaxError");
+        }
+        const header = trimAscii(rest_raw[0..open_brace]);
+        if (header.len > 0 && !crIsValidLayerName(header)) {
+            return webidlThrowDOMException(ctx, "Invalid @layer name.", "SyntaxError");
+        }
+        const body = trimAscii(rest_raw[(open_brace + 1)..close_brace]);
+        const rule = createCSSRuleInstance(ctx, g_css_layer_block_rule_class_id, CSS_LAYER_BLOCK_RULE);
+        if (jsIsException(rule)) return rule;
+        if (p := JS_GetOpaque(rule, g_css_layer_block_rule_class_id)) {
+            let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+            rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+            rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+            rdata.css_rules = createCSSRuleListInstance(ctx);
+            if (header.len > 0) setOptSlice(&rdata.name, header);
+            rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+            crParseRuleListBody(ctx, body, parent_sheet, rule, on_mutate, rdata.css_rules);
+        }
+        return rule;
+    }
+    const semi = std.mem.indexOfScalar(u8, rest_raw, ';') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @layer statement rule.", "SyntaxError");
+    };
+    const after_semi = trimAscii(rest_raw[(semi + 1)..]);
+    if (after_semi.len > 0) {
+        return webidlThrowDOMException(ctx, "Invalid @layer statement rule.", "SyntaxError");
+    }
+    const header = trimAscii(rest_raw[0..semi]);
+    if (header.len == 0) {
+        return webidlThrowDOMException(ctx, "Empty @layer statement rule.", "SyntaxError");
+    }
+    let names = std.ArrayListUnmanaged([]const u8).empty;
+    defer names.deinit(std.heap.c_allocator);
+    let it = std.mem.splitScalar(u8, header, ',');
+    while (part_raw := it.next()) {
+        const part = trimAscii(part_raw);
+        if (!crIsValidLayerName(part)) {
+            return webidlThrowDOMException(ctx, "Invalid @layer name in statement.", "SyntaxError");
+        }
+        names.append(std.heap.c_allocator, part) catch {};
+    }
+    const rule = createCSSRuleInstance(ctx, g_css_layer_statement_rule_class_id, CSS_LAYER_STATEMENT_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_layer_statement_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        rdata.name_list = JS_NewArray(ctx);
+        let ni: usize = 0;
+        while (ni < names.items.len) : (ni += 1) {
+            * = JS_SetPropertyUint32(ctx, rdata.name_list, @as(u32, @intCast(ni)), jsNewString(ctx, names.items[ni]));
+        }
+    }
+    return rule;
+}
+
+fn crParsePropertyRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @property rule.", "SyntaxError");
+    };
+    const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @property rule.", "SyntaxError");
+    };
+    const prop_name = trimAscii(trimmed[9..open_brace]);
+    if (prop_name.len < 3 || !std.mem.startsWith(u8, prop_name, "--")) {
+        return webidlThrowDOMException(ctx, "Invalid @property name.", "SyntaxError");
+    }
+    const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+    const rule = createCSSRuleInstance(ctx, g_css_property_rule_class_id, CSS_PROPERTY_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_property_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        setOptSlice(&rdata.name, prop_name);
+        setOptSlice(&rdata.syntax, "*");
+        let dit = std.mem.splitScalar(u8, decl_text, ';');
+        while (dpart_raw := dit.next()) {
+            const dpart = trimAscii(dpart_raw);
+            if (dpart.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, dpart, ':')) {
+                const k = trimAscii(dpart[0..colon]);
+                const v = trimAscii(dpart[(colon + 1)..]);
+                if (std.ascii.eqlIgnoreCase(k, "syntax")) {
+                    setOptSlice(&rdata.syntax, crUnquoteTrim(v));
+                } else if (std.ascii.eqlIgnoreCase(k, "inherits")) {
+                    rdata.inherits = std.ascii.eqlIgnoreCase(v, "true");
+                } else if (std.ascii.eqlIgnoreCase(k, "initial-value")) {
+                    setOptSlice(&rdata.initial_value, v);
+                }
+            }
+        }
+    }
+    return rule;
 }
 
 @c fn qjs_css_layer_statement_rule_get_name_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

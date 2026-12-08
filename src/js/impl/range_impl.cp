@@ -439,6 +439,21 @@ fn notifySelectionMutated(ctx: *JSContext, range_obj: JSValue) {
     }
 }
 
+fn notifySelectionMutatedPoints(ctx: *JSContext, range_obj: JSValue, sc: JSValue, so: u32, ec: JSValue, eo: u32) {
+    const sel = jsGetProp(ctx, range_obj, "_selection");
+    defer JS_FreeValue(ctx, sel);
+    if (!jsIsObj(sel)) return;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const cb = jsGetProp(ctx, global, "selOnRangeMutated");
+    defer JS_FreeValue(ctx, cb);
+    if (JS_IsFunction(ctx, cb)) {
+        let args: [6]JSValue = [sel, range_obj, sc, jsInt(@intCast(so)), ec, jsInt(@intCast(eo))];
+        const r = jsClearException(ctx, JS_Call(ctx, cb, jsUndefined(), 6, unsafe { @ptrCast(&args[0]) }));
+        JS_FreeValue(ctx, r);
+    }
+}
+
 fn computeCommonAncestor(ctx: *JSContext, start_c: JSValue, end_c: JSValue): JSValue {
     if (!jsIsObj(start_c)) return JS_DupValue(ctx, start_c);
     let container = JS_DupValue(ctx, start_c);
@@ -748,7 +763,19 @@ fn rangeSetStartInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, 
     JS_FreeValue(ctx, r1);
     JS_FreeValue(ctx, r2);
 
-    if (!same_root || compareBoundaryPointsInternal(ctx, node, off, data.end_container, data.end_offset) > 0) {
+    if (!same_root) {
+        const old_ec = JS_DupValue(ctx, data.end_container);
+        const old_eo = data.end_offset;
+        JS_FreeValue(ctx, data.end_container);
+        data.end_container = JS_DupValue(ctx, node);
+        data.end_offset = off;
+        updateRangeCollapsed(data);
+        notifySelectionMutatedPoints(ctx, range_obj, node, off, old_ec, old_eo);
+        JS_FreeValue(ctx, old_ec);
+        return jsUndefined();
+    }
+
+    if (compareBoundaryPointsInternal(ctx, node, off, data.end_container, data.end_offset) > 0) {
         JS_FreeValue(ctx, data.end_container);
         data.end_container = JS_DupValue(ctx, node);
         data.end_offset = off;
@@ -780,7 +807,19 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
     JS_FreeValue(ctx, r1);
     JS_FreeValue(ctx, r2);
 
-    if (!same_root || compareBoundaryPointsInternal(ctx, node, off, data.start_container, data.start_offset) < 0) {
+    if (!same_root) {
+        const old_sc = JS_DupValue(ctx, data.start_container);
+        const old_so = data.start_offset;
+        JS_FreeValue(ctx, data.start_container);
+        data.start_container = JS_DupValue(ctx, node);
+        data.start_offset = off;
+        updateRangeCollapsed(data);
+        notifySelectionMutatedPoints(ctx, range_obj, old_sc, old_so, node, off);
+        JS_FreeValue(ctx, old_sc);
+        return jsUndefined();
+    }
+
+    if (compareBoundaryPointsInternal(ctx, node, off, data.start_container, data.start_offset) < 0) {
         JS_FreeValue(ctx, data.start_container);
         data.start_container = JS_DupValue(ctx, node);
         data.start_offset = off;
@@ -2353,6 +2392,16 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
             changed = true;
         }
         if (changed) updateRangeCollapsed(data);
+    }
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sel_cb = jsGetProp(ctx, global, "selOnNodeRemoved");
+    defer JS_FreeValue(ctx, sel_cb);
+    if (JS_IsFunction(ctx, sel_cb)) {
+        let sargs: [3]JSValue = [parent, removed, jsInt(@intCast(removed_idx))];
+        const sr = jsClearException(ctx, JS_Call(ctx, sel_cb, jsUndefined(), 3, unsafe { @ptrCast(&sargs[0]) }));
+        JS_FreeValue(ctx, sr);
     }
     return jsUndefined();
 }

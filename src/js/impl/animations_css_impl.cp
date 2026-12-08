@@ -3791,7 +3791,24 @@ struct KfFrame {
 
 struct KfEntry {
     name: []u8,
+    layer_order: f64 = 1.0e9,
     frames: std.ArrayListUnmanaged(KfFrame),
+}
+
+struct KfLayerState {
+    layer_seq: i32 = 0,
+    layer_map: std.StringHashMapUnmanaged(f64) = .empty,
+}
+
+fn kfGetOrAssignLayer(ls: *KfLayerState, alloc: std.mem.Allocator, name: []const u8): f64 {
+    if (ord := ls.layer_map.get(name)) {
+        return ord;
+    }
+    ls.layer_seq += 1;
+    const ord = @as(f64, @floatFromInt(ls.layer_seq));
+    const owned = dupeStr(alloc, name) ?? name;
+    ls.layer_map.put(alloc, owned, ord) catch {};
+    return ord;
 }
 
 fn freeKfMap(alloc: std.mem.Allocator, map: *std.ArrayListUnmanaged(KfEntry)) {
@@ -3879,11 +3896,52 @@ fn parseKeyframeOffset(sel: []const u8): f64? {
     return null;
 }
 
-fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []const u8, map: *std.ArrayListUnmanaged(KfEntry)) {
+fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []const u8, map: *std.ArrayListUnmanaged(KfEntry), ls: *KfLayerState, cur_layer_order: f64) {
     let pos: usize = 0;
     while (pos < css.len) {
         const at_idx = std.mem.indexOfPos(u8, css, pos, "@") ?? break;
         let cur = at_idx + 1;
+        if (startsWithIgnoreCase(css[cur..css.len], "layer") &&
+            (cur + 5 == css.len || isAsciiSpace(css[cur + 5]) || css[cur + 5] == '{' || css[cur + 5] == ';'))
+        {
+            cur += 5;
+            const hdr_start = cur;
+            while (cur < css.len && css[cur] != '{' && css[cur] != ';') : (cur += 1) {}
+            const hdr = trimAscii(css[hdr_start..cur]);
+            if (cur < css.len && css[cur] == ';') {
+                let lit = std.mem.splitScalar(u8, hdr, ',');
+                while (lpart_raw := lit.next()) {
+                    const lpart = trimAscii(lpart_raw);
+                    if (lpart.len > 0) {
+                        * = kfGetOrAssignLayer(ls, alloc, lpart);
+                    }
+                }
+                pos = cur + 1;
+                continue;
+            } else if (cur < css.len && css[cur] == '{') {
+                cur += 1;
+                const lbody_start = cur;
+                let ldepth: usize = 1;
+                while (cur < css.len && ldepth > 0) : (cur += 1) {
+                    if (css[cur] == '{') ldepth += 1 else if (css[cur] == '}') ldepth -= 1;
+                }
+                if (ldepth == 0) {
+                    const lbody = css[lbody_start .. cur - 1];
+                    let sub_ord: f64 = 0.0;
+                    if (hdr.len > 0) {
+                        sub_ord = kfGetOrAssignLayer(ls, alloc, hdr);
+                    } else {
+                        ls.layer_seq += 1;
+                        sub_ord = @as(f64, @floatFromInt(ls.layer_seq));
+                    }
+                    parseKeyframesFromCssText(ctx, alloc, lbody, map, ls, sub_ord);
+                    pos = cur;
+                    continue;
+                }
+            }
+            pos = cur;
+            continue;
+        }
         if (startsWithIgnoreCase(css[cur..css.len], "-webkit-keyframes")) {
             cur += 17;
         } else if (startsWithIgnoreCase(css[cur..css.len], "-moz-keyframes")) {
@@ -3932,7 +3990,7 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
                 const raw_k = trimAscii(item[0..colon]);
                 let raw_v = trimAscii(item[colon + 1 .. item.len]);
                 if (endsWithIgnoreCase(raw_v, "!important")) {
-                    raw_v = trimAscii(raw_v[0 .. raw_v.len - 10]);
+                    continue;
                 }
                 const k_owned = if (std.mem.startsWith(u8, raw_k, "--")) (dupeStr(alloc, raw_k) ?? continue) else (asciiLowerAlloc(alloc, raw_k) ?? continue);
                 addKfDecl(ctx, alloc, &decls, k_owned, raw_v);
@@ -3972,6 +4030,7 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
             }
             * = map.append(alloc, KfEntry{
                 name: dupeStr(alloc, kf_name) ?? "",
+                layer_order: cur_layer_order,
                 frames: frames,
             }) catch {};
         } else {
@@ -3989,6 +4048,8 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
     if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
     if (!ok_len || len_f <= 0.0) return map;
 
+    let ls = KfLayerState{};
+    defer ls.layer_map.deinit(alloc);
     const count: u32 = @intFromFloat(len_f);
     let i: u32 = 0;
     while (i < count) : (i += 1) {
@@ -4002,8 +4063,8 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
         if (!jsIsException(txt_v) && !jsIsNull(txt_v) && !jsIsUndefined(txt_v)) {
             if (css := jsValToDupeStr(ctx, txt_v, alloc)) {
                 defer freeSlice(alloc, css);
-                if (std.mem.indexOf(u8, css, "keyframes") != null) {
-                    parseKeyframesFromCssText(ctx, alloc, css, &map);
+                if (std.mem.indexOf(u8, css, "keyframes") != null || std.mem.indexOf(u8, css, "@layer") != null) {
+                    parseKeyframesFromCssText(ctx, alloc, css, &map, &ls, 1.0e9);
                 }
             }
         } else if (jsIsException(txt_v)) {
@@ -4015,12 +4076,17 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
 }
 
 fn findKfFrames(map: *const std.ArrayListUnmanaged(KfEntry), name: []const u8): ([]const KfFrame)? {
-    let i: usize = map.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (std.mem.eql(u8, map.items[i].name, name)) return map.items[i].frames.items;
+    let best: ([]const KfFrame)? = null;
+    let best_ord: f64 = -1.0;
+    for (entry of map.items) {
+        if (std.mem.eql(u8, entry.name, name)) {
+            if (best == null || entry.layer_order >= best_ord) {
+                best = entry.frames.items;
+                best_ord = entry.layer_order;
+            }
+        }
     }
-    return null;
+    return best;
 }
 
 struct PropFrame {

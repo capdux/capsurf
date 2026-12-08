@@ -47,6 +47,11 @@ import {
     jsIsException,
 } from "./qjs_engine.cp";
 
+@c {
+    "quickjs.h",
+    fn JS_HasException(ctx: *JSContext): i32;
+}
+
 pub struct ClassDescriptor {
     class_id: u32,
     parent_id: u32,
@@ -255,35 +260,49 @@ pub fn webidlDefineGetterSetter(
 }
 
 pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allocator): ([]u8)? {
-    let ab_len: usize = 0;
-    if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, val)) {
-        const out = allocator.alloc(u8, ab_len) catch return null;
-        if (ab_len > 0) {
-            @memcpy(out, unsafe { ab_ptr[0..ab_len] });
-        }
-        return out;
-    }
-
     let offset: usize = 0;
     let byte_len: usize = 0;
     let bpe: usize = 0;
     const view_ab = JS_GetTypedArrayBuffer(ctx, val, &offset, &byte_len, &bpe);
-    if (jsIsException(view_ab)) {
-        const exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
-        return null;
-    }
-    defer JS_FreeValue(ctx, view_ab);
-    let full_len: usize = 0;
-    if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
+    if (!jsIsException(view_ab)) {
+        defer JS_FreeValue(ctx, view_ab);
+        if (byte_len == 0) {
+            return allocator.alloc(u8, 0) catch null;
+        }
+        let full_len: usize = 0;
+        const full_ptr = JS_GetArrayBuffer(ctx, &full_len, view_ab);
+        if (full_ptr == null) {
+            if (JS_HasException(ctx) != 0) {
+                const exc2 = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc2);
+            }
+            return null;
+        }
         if (offset + byte_len <= full_len) {
             const out = allocator.alloc(u8, byte_len) catch return null;
-            if (byte_len > 0) {
-                @memcpy(out, unsafe { full_ptr[offset .. offset + byte_len] });
-            }
+            @memcpy(out, unsafe { full_ptr.?[offset .. offset + byte_len] });
             return out;
         }
+        return allocator.alloc(u8, 0) catch null;
     }
+    const ta_exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, ta_exc);
+
+    let ab_len: usize = 0;
+    const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, val);
+    if (ab_ptr != null) {
+        const out = allocator.alloc(u8, ab_len) catch return null;
+        if (ab_len > 0) {
+            @memcpy(out, unsafe { ab_ptr.?[0..ab_len] });
+        }
+        return out;
+    }
+    if (JS_HasException(ctx) != 0) {
+        const ab_exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, ab_exc);
+        return null;
+    }
+    // Valid 0-byte ArrayBuffer (ab_ptr == null, no exception)
     return allocator.alloc(u8, 0) catch null;
 }
 

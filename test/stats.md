@@ -337,8 +337,8 @@
 | `/svg/geometry/` (22 全量) | **7/22 (31.8%)** | Phase 1306 接入 `parseSvgDimOrPct` 百分比支持（+2 文件） |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |
-| `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
-| `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
+| `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
+| `/streams/readable-byte-streams/` (10 全量) | **6/10 (183/248, 60.0%)** | Phase 1420 补齐 `DataView` BYOB、`options.min`、`autoAllocateChunkSize` 与不可转移 `Wasm.Memory` 拦截（**+6/+116**） |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
@@ -350,7 +350,7 @@
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
-| `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
+| `/WebCryptoAPI/sign_verify/` (9 全量) | **3/9 (680/813, 83.6% subtests)** | Phase 1420 实装 HMAC/Ed25519(含小阶点拒绝)/ECDSA P-256/P-384 与 detached `ArrayBuffer` 校验（**+3/+385**）；余 P-521/RSA/Ed448/KMAC/ML-DSA |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
@@ -472,7 +472,7 @@
 | `/css/css-shapes/parsing/` | **7/13 PASS** -> **9/13 PASS** | `shape-outside-valid-position` (20/20), `shape-outside-shape-valid` (12/12) | `shape-outside-path-{valid,invalid}`、`shape-outside-shape-invalid` |
 | `/css/css-masking/parsing/` | **4/28 PASS** -> **15/28 PASS** | `mask-size-valid`, `mask-repeat-valid`, `mask-type-{computed,invalid}`, `mask-composite-{computed,invalid}`, `clip-rule-{computed,invalid}`, `mask-size-invalid`, `clip-invalid`, `mask-position-{valid,invalid}` | `clip-computed` (`calc`), `mask-image-computed`, `clip-path-shape-parsing` |
 | `/css/selectors/` | **41/67 PASS** -> **45/67 PASS** (+4 dir PASS) | `has-invalidation-first-in-sibling-chain`, `has-with-not`, `has-with-is-child-combinator`, `has-pseudoclass-only` | 收紧 4 项 `dir-*` unexpected PASS；`dir-selector-querySelector` (`:dir(ltr, rtl)`)；`not-complex` |
-| `/css/css-cascade/` | **68/90 PASS**, 22 FAIL, 0 TIMEOUT (399/445 subtests, Phase 1418 `wpt_native_cli`) | `supports-import-parsing` PASS | `@layer` 规则解析、`revert-layer-*`、`all-prop-*` |
+| `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **238/261 PASS**, 23 FAIL, 0 TIMEOUT (590/667 subtests, Phase 1418 `wpt_native_cli`) | `inheritance.html` PASS | `abspos-descendent-001`、`percentage-heights-001`、`flex-wrap-column-grow` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **41/82 PASS** -> **43/82 PASS** | `font-face-size-adjust` (6/6), `font-stretch-alias` (1/1) | `font-language-override-{valid,computed}`、`font-variation-settings-valid`、`font-size-adjust-valid` |
@@ -480,7 +480,7 @@
 | `/css/css-variables/` | **60/194 PASS** -> **63/194 PASS** | `variable-empty-name-reserved`, `variable-exponential-blowup` (OOM->PASS), `missing-closing-nested-fallback` | `css-variable-change-style-{001,002}`、`variable-substitution-basic`、95 项 1008px reftest 同源偏移 |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
-| `/css/css-display/` | **43/52 PASS**, 9 FAIL, 0 TIMEOUT (452/572 subtests, Phase 1418 `wpt_native_cli`) | — | `display: contents` 相关、`display-interpolation-*` |
+| `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **46/182 PASS** (testharness **24/24**) | `inheritance` 10/10 | 收紧 2 项 reftest unexpected PASS；`reversed` 计数器与 `display:none/contents` 计数更新 |
 | `/css/css-grid/parsing/` | **6/61 PASS** -> **15/61 PASS** | `grid-auto-flow` (3/3), `grid-template-areas` (4/4), `grid-template-{columns,rows}-valid` (2/2) | 收紧 2 项 `repeat-intrinsic-valid.tentative`；`grid-auto-{columns,rows}-valid`（去注释）、`grid-template-node-not-connected` |
 | `/css/css-values/minmax-` | **2/19 PASS**, 15 FAIL, 2 TIMEOUT | — | `minmax-number-computed`、`min()`/`max()` 空参数拦截、`calc()` 化简序列化 |

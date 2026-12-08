@@ -1882,7 +1882,7 @@ const P2DefaultEntry = struct {
     v: []const u8,
 };
 
-const P2_TEXT_DECOR_DEFS: [257]P2DefaultEntry = [
+const P2_TEXT_DECOR_DEFS: [259]P2DefaultEntry = [
     P2DefaultEntry{ k: "text-decoration-line", v: "none" },
     P2DefaultEntry{ k: "text-decoration-style", v: "solid" },
     P2DefaultEntry{ k: "text-emphasis-position", v: "auto" },
@@ -2120,6 +2120,8 @@ const P2_TEXT_DECOR_DEFS: [257]P2DefaultEntry = [
     P2DefaultEntry{ k: "break-after", v: "auto" },
     P2DefaultEntry{ k: "break-before", v: "auto" },
     P2DefaultEntry{ k: "break-inside", v: "auto" },
+    P2DefaultEntry{ k: "animation-composition", v: "replace" },
+    P2DefaultEntry{ k: "animation-timeline", v: "auto" },
     P2DefaultEntry{ k: "orphans", v: "2" },
     P2DefaultEntry{ k: "widows", v: "2" },
     P2DefaultEntry{ k: "background-clip", v: "border-box" },

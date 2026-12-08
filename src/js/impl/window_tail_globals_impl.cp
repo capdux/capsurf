@@ -3389,6 +3389,7 @@ fn installTestDriverInternal(ctx: *JSContext, global: JSValue) {
     const b_args: [1]JSValue = [ jsFloat(init_pages * 65536.0) ];
     const buf = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&b_args[0])) };
     if (jsIsException(buf)) return buf;
+    unsafe { * = JS_DefinePropertyValueStr(ctx, buf, "__cp_non_transferable", jsBool(true), 0); }
 
     const out = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, out, "buffer", buf); }
