@@ -4722,3 +4722,9 @@
   - `window_css_used_p1_impl.cp` & `window_css_used_p2_impl.cp`：注册 `__capsurf_win_evalGradientComputed`/`__capsurf_win_resolveContentGradients`，使 `radial-gradient` computed 值正确省略 `at center`/`at 50%`（`masking/parsing` **28/28**、`backgrounds/parsing` **73/74**）。
   - `css_values_valid_impl.cp` & `cssom_norm_impl.cp` & `window_css_used_geom_impl.cp`：`z-index: round(...)` 缺省步长补全、`cross-fade` 混用拦截与 `round(up, Infinity, 4)` 保留无穷大。
 - **验证**：`css-masking/parsing` **28/28 (474/474)**、`css-backgrounds/parsing` **73/74 (914/916)**、`css-values/round-` **2/4 (553/566)**、`css-break` **164/209**。
+
+## Phase 1429: CSS `grid/parsing` 46/61 & `fonts/parsing` 父字号继承・4 目录基线刷新
+- **核心修复**：
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：新增 `stripCssComments` 跳过字符串/`url()` 剥离 `/* ... */`；`splitCssTokens` 与 `isValidCssIdent` 按 CSS Syntax §4.3.7 消耗 1..6 位十六进制转义及最多 1 个空白；`grid-template-*` 对 `repeat(`/`minmax(`/`fit-content(` 触发 `canonGridTrackExpr` 消除空 `[]` 多余空格（`grid-auto-rows-valid`、`grid-template-columns-valid` 转绿）。
+  - `window_css_used_p1_impl.cp` & `window_css_used_mid_impl.cp` & `window_css_gcs_impl.cp` & `cssom_norm_impl.cp`：`font-size` 改用 `wpGetParentFontSize` 解析相对单位并将负值钳位至 `0px`；`oblique 0` 折叠为 `normal`；`SH_FONT` 扩展至 13 个 `font-variant-*` longhand，`getComputedStyle().font` 跳过旧 `"font"` 键统一从 longhand 序列化。
+- **验证**：`css-grid/parsing` **46/61 (1,410/1,598)**、`css-fonts/parsing` **75/82**、`svg/coordinate-systems` **8/15**、`css-cascade` **75/90 (723/767)**、`WebCryptoAPI/digest` **1/5 (116/535)**。

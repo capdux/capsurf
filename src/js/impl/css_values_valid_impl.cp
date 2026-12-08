@@ -231,8 +231,21 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (ch == '\\' && i + 1 < s.len) {
             buf.append(alloc, ch) catch return [];
-            i += 1;
-            buf.append(alloc, s[i]) catch return [];
+            if (isHexDigit(s[i + 1])) {
+                let hex_count: usize = 0;
+                while (i + 1 < s.len && hex_count < 6 && isHexDigit(s[i + 1])) {
+                    i += 1;
+                    buf.append(alloc, s[i]) catch return [];
+                    hex_count += 1;
+                }
+                if (i + 1 < s.len && isCssWs(s[i + 1])) {
+                    i += 1;
+                    buf.append(alloc, s[i]) catch return [];
+                }
+            } else {
+                i += 1;
+                buf.append(alloc, s[i]) catch return [];
+            }
             continue;
         }
         if (ch == '(') depth += 1
@@ -1577,7 +1590,18 @@ fn isValidCssIdent(t: []const u8): bool {
         const b = t[ci];
         if (b == '\\') {
             if (ci + 1 >= t.len) return false;
-            ci += 1;
+            if (isHexDigit(t[ci + 1])) {
+                let hex_count: usize = 0;
+                while (ci + 1 < t.len && hex_count < 6 && isHexDigit(t[ci + 1])) {
+                    ci += 1;
+                    hex_count += 1;
+                }
+                if (ci + 1 < t.len && isCssWs(t[ci + 1])) {
+                    ci += 1;
+                }
+            } else {
+                ci += 1;
+            }
             has_start = true;
             continue;
         }
@@ -3463,10 +3487,67 @@ fn evalSimpleIntCalc(expr_raw: []const u8): i64? {
     return @as(i64, @intFromFloat(rounded));
 }
 
+fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (!containsStr(s, "/*")) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let quote: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (quote != 0) {
+            out.append(alloc, ch) catch return s;
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                out.append(alloc, s[i]) catch return s;
+            } else if (ch == quote) {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            out.append(alloc, ch) catch return s;
+            i += 1;
+            continue;
+        }
+        if ((i == 0 || !isIdentChar(s[i - 1])) && startsWithIgnoreCase(s[i..], "url(")) {
+            let k = i + 4;
+            while (k < s.len && isCssWs(s[k])) : (k += 1) {}
+            if (k < s.len && s[k] != '"' && s[k] != '\'') {
+                while (i < s.len) {
+                    const uc = s[i];
+                    out.append(alloc, uc) catch return s;
+                    i += 1;
+                    if (uc == '\\' && i < s.len) {
+                        out.append(alloc, s[i]) catch return s;
+                        i += 1;
+                        continue;
+                    }
+                    if (uc == ')') break;
+                }
+                continue;
+            }
+        }
+        if (i + 1 < s.len && ch == '/' && s[i + 1] == '*') {
+            if (end_rel := std.mem.indexOf(u8, s[i + 2 ..], "*/")) {
+                out.append(alloc, ' ') catch return s;
+                i += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        out.append(alloc, ch) catch return s;
+        i += 1;
+    }
+    return trimCss(out.items);
+}
+
 fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): bool {
-    const trimmed = trimCss(value);
-    if (trimmed.len == 0) return false;
+    const raw_trimmed = trimCss(value);
+    if (raw_trimmed.len == 0) return false;
     if (startsWith(prop, "--")) return prop.len > 2;
+    const trimmed = stripCssComments(vctx.alloc, raw_trimmed);
+    if (trimmed.len == 0) return false;
 
     const v_lower = toLowerAlloc(vctx.alloc, trimmed);
     if (inStringList(v_lower, SL_88[0..])) {

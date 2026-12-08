@@ -42,6 +42,10 @@ fn isCssWs(c: u8): bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0C;
 }
 
+fn isHexDigit(c: u8): bool {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
 fn trimCss(s: []const u8): []const u8 {
     let start: usize = 0;
     while (start < s.len && isCssWs(s[start])) : (start += 1) {}
@@ -286,8 +290,21 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
         }
         if (ch == '\\' && i + 1 < s.len) {
             cur.append(alloc, ch) catch {};
-            i += 1;
-            cur.append(alloc, s[i]) catch {};
+            if (isHexDigit(s[i + 1])) {
+                let hex_count: usize = 0;
+                while (i + 1 < s.len && hex_count < 6 && isHexDigit(s[i + 1])) {
+                    i += 1;
+                    cur.append(alloc, s[i]) catch {};
+                    hex_count += 1;
+                }
+                if (i + 1 < s.len && isCssWs(s[i + 1])) {
+                    i += 1;
+                    cur.append(alloc, s[i]) catch {};
+                }
+            } else {
+                i += 1;
+                cur.append(alloc, s[i]) catch {};
+            }
             continue;
         }
         if (ch == '(') {
@@ -2425,7 +2442,11 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
             if (std.mem.eql(u8, tl, "oblique") && idx < toks.items.len) {
                 if (adeg := parseObliqueAngleDeg(toks.items[idx])) {
                     if (adeg < -90.0 || adeg > 90.0) return null;
-                    style_val = std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ style_val, toLowerAlloc(nctx.alloc, toks.items[idx]) }) catch style_val;
+                    if (adeg == 0.0) {
+                        style_val = "normal";
+                    } else {
+                        style_val = std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ style_val, toLowerAlloc(nctx.alloc, toks.items[idx]) }) catch style_val;
+                    }
                     idx += 1;
                 }
             }
@@ -2512,7 +2533,13 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
         out.append(nctx.alloc, "/") catch {};
         out.append(nctx.alloc, if (startsWithIgnoreCase(lh_tok, "calc(")) canonicalizeCalcToken(nctx.alloc, lh_tok) else toLowerAlloc(nctx.alloc, lh_tok)) catch {};
     }
-    for (tk of toks.items[idx..]) out.append(nctx.alloc, tk) catch {};
+    for (tk of toks.items[idx..]) {
+        if (tk.len >= 2 && ((tk[0] == '"' && tk[tk.len - 1] == '"') || (tk[0] == '\'' && tk[tk.len - 1] == '\''))) {
+            out.append(nctx.alloc, escapeCssQuotedInner(nctx.alloc, tk[1 .. tk.len - 1])) catch {};
+        } else {
+            out.append(nctx.alloc, tk) catch {};
+        }
+    }
     return joinSlices(nctx.alloc, out.items, " ");
 }
 
@@ -4925,7 +4952,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             }
             res = joinSlices(nctx.alloc, splitCssTokens(nctx.alloc, cleaned.items), " ");
         }
-        if (containsIgnoreCase(res, "calc(") || containsIgnoreCase(res, "min(") || containsIgnoreCase(res, "max(") || containsIgnoreCase(res, "clamp(")) {
+        if (containsIgnoreCase(res, "calc(") || containsIgnoreCase(res, "min(") || containsIgnoreCase(res, "max(") || containsIgnoreCase(res, "clamp(") || containsIgnoreCase(res, "repeat(") || containsIgnoreCase(res, "minmax(") || containsIgnoreCase(res, "fit-content(")) {
             res = canonGridTrackExpr(nctx.alloc, res);
         }
         return res;
@@ -5765,7 +5792,11 @@ const SH_FONT_VARIANT: [7][]const u8 = [
     "font-variant-ligatures", "font-variant-caps", "font-variant-alternates",
     "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji",
 ];
-const SH_FONT: [7][]const u8 = [ "font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family" ];
+const SH_FONT: [13][]const u8 = [
+    "font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family",
+    "font-variant-ligatures", "font-variant-alternates", "font-variant-numeric",
+    "font-variant-east-asian", "font-variant-position", "font-variant-emoji",
+];
 const SH_BACKGROUND: [8][]const u8 = [
     "background-image", "background-position", "background-size", "background-repeat",
     "background-attachment", "background-origin", "background-clip", "background-color",
@@ -6482,7 +6513,11 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                 if (std.mem.eql(u8, fl, "oblique") && fi < ft.len) {
                     if (adeg := parseObliqueAngleDeg(ft[fi])) {
                         if (adeg < -90.0 || adeg > 90.0) return false;
-                        f_st = std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ f_st, ft[fi] }) catch f_st;
+                        if (adeg == 0.0) {
+                            f_st = "normal";
+                        } else {
+                            f_st = std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ f_st, ft[fi] }) catch f_st;
+                        }
                         fi += 1;
                     }
                 }
@@ -6524,6 +6559,12 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         addKvPair(nctx.alloc, list, "font-size", f_sz);
         addKvPair(nctx.alloc, list, "line-height", f_lh);
         addKvPair(nctx.alloc, list, "font-family", f_fam);
+        addKvPair(nctx.alloc, list, "font-variant-ligatures", "normal");
+        addKvPair(nctx.alloc, list, "font-variant-alternates", "normal");
+        addKvPair(nctx.alloc, list, "font-variant-numeric", "normal");
+        addKvPair(nctx.alloc, list, "font-variant-east-asian", "normal");
+        addKvPair(nctx.alloc, list, "font-variant-position", "normal");
+        addKvPair(nctx.alloc, list, "font-variant-emoji", "normal");
         return true;
     }
     if (std.mem.eql(u8, key, "columns")) {
@@ -7380,6 +7421,9 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const f_fam = vals[6];
         for (v of vals) {
             if (isCssWideKeyword(v) || eqlIgnoreCase(v, "revert-rule")) return "";
+        }
+        for (fv_extra of vals[7..13]) {
+            if (fv_extra.len > 0 && !std.mem.eql(u8, fv_extra, "normal")) return "";
         }
         if (!std.mem.eql(u8, f_var, "normal") && !std.mem.eql(u8, f_var, "small-caps")) return "";
         let parts: std.ArrayListUnmanaged([]const u8) = .empty;

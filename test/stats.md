@@ -361,7 +361,7 @@
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
 | `/FileAPI/file/` (5 全量) | **4/5 (94/97, 80.0%)** | Phase 1276 补 `serializeFormDataBody` `Uint8Array` 读取 `val._bytes` 与参数转义（**+3/+43**）；仅余 `send-file-formdata-controls` 3 条 CRLF 规范化 |
-| `/svg/coordinate-systems/` (15 全量) | **7/15 (46.7%)** | Phase 1306 `url(#pattern)` 未命中渐变返回透明（`viewBox-zero-disables-rendering-pattern` 通过） |
+| `/svg/coordinate-systems/` (15 全量) | **8/15 (53.3%)** | Phase 1429 复测 `8/15 (8/15 subtests)`（`url(#pattern)` 未命中渐变返回透明） |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/origin/` (1 全量) | **1/1 (43/43, 100.0% 全绿)** | Phase 1421 补齐导航 `Origin` 区分、`redirect-and-stash.py` 与 iframe 表单 POST（**+1/+39**，已全过不再重测） |
@@ -472,17 +472,17 @@
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
-| `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
+| `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1429 `wpt_native_cli` 复测确认) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
-| `/css/css-fonts/parsing/` | **76/82 PASS**, 6 FAIL, 0 TIMEOUT (1,454/1,569 subtests, Phase 1425 `wpt_native_cli`) | **+33 文件**大幅跃升 | `font-family` 引号、`oblique 0deg`、`font-shorthand-variant` 等 6 项 |
+| `/css/css-fonts/parsing/` | **75/82 PASS**, 7 FAIL, 0 TIMEOUT (1,176/1,569 subtests, Phase 1429 `wpt_native_cli`) | `font-size` 父级继承与负值钳位、`oblique 0` 折叠 | `font-computed` (`calc` line-height)、`font-shorthand-variant`、`font-valid` (`caption`/`icon`) |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
 | `/css/css-variables/` | **202/224 PASS**, 22 FAIL, 0 TIMEOUT (566/698 subtests, Phase 1427 `wpt_native_cli`) | **+139 文件**大幅跃升 | `missing-closing-nested-fallback`、`variable-first-line` 等 |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **114/182 PASS** (324/422 subtests, Phase 1427 `wpt_native_cli`) | **+68 文件**大幅跃升 | `counter-002`、`counter-set-001` 等 reftest |
-| `/css/css-grid/parsing/` | **42/61 PASS**, 19 FAIL, 0 TIMEOUT (1,404/1,598 subtests, Phase 1425 `wpt_native_cli`) | **+27 文件**大幅跃升 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple` |
+| `/css/css-grid/parsing/` | **46/61 PASS**, 15 FAIL, 0 TIMEOUT (1,410/1,598 subtests, Phase 1429 `wpt_native_cli`) | **+4 文件/+6 子测**：`grid-auto-rows-valid` (`auto /**/`)、`grid-template-columns-valid` (`repeat(1, [] 10px [])`) 转绿 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple`、`\31 st` 空格 |
 | `/css/css-values/minmax-` | **16/19 PASS**, 3 FAIL, 0 TIMEOUT (692/708 subtests, Phase 1426 `wpt_native_cli`) | `minmax-length-computed`、`min(1% + 1px)` 等转绿 | `minmax-length-percent-serialize` 等 3 项 |
 
 ---

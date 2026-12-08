@@ -2754,7 +2754,6 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         return if (std.mem.eql(u8, ox, oy)) ox else (std.fmt.allocPrint(alloc, "{s} {s}", .{ ox, oy }) catch ox);
     }
     if (std.mem.eql(u8, name, "font")) {
-        if (gcsMapHas(ctx, cmap, "font")) return gcsMapGetDef(ctx, alloc, cmap, "font", "");
         const fst = gcsMapGetDef(ctx, alloc, cmap, "font-style", "normal");
         const fvc = gcsMapGetDef(ctx, alloc, cmap, "font-variant-caps", "normal");
         const fwt = gcsMapGetDef(ctx, alloc, cmap, "font-weight", "400");

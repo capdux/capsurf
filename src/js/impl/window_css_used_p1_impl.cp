@@ -3048,8 +3048,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpMapSet(wctx.ctx, wctx.computed_map, "font-size", fm);
         }
     }
-    let font_size = wpEvalCssLengthExpr(wctx, wpMapGetOpt(wctx, wctx.computed_map, "font-size") ?? "16px", 16.0, 16.0, null) ?? 16.0;
-    if (font_size == 0.0) font_size = 16.0;
+    const parent_fs_resolved = wpGetParentFontSize(wctx);
+    let font_size = wpEvalCssLengthExpr(wctx, wpMapGetOpt(wctx, wctx.computed_map, "font-size") ?? "16px", parent_fs_resolved, parent_fs_resolved, null) ?? parent_fs_resolved;
+    if (std.math.isNan(font_size) || std.math.isInf(font_size)) font_size = parent_fs_resolved;
+    if (font_size < 0.0) font_size = 0.0;
+    wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, font_size));
 
     const is_dark_color_scheme = std.mem.eql(u8, wpResolveElementUsedColorScheme(wctx), "dark");
 

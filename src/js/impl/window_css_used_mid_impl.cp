@@ -1017,7 +1017,7 @@ fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
     const fs_raw = wmMapGet(wctx, wctx.computed_map, "font-size");
     let fs: f64 = 16.0;
     if (p := wmParseNumWithUnitAt(wmTrim(fs_raw), 0)) {
-        if (p.num > 0.0) fs = p.num;
+        if (p.num >= 0.0) fs = p.num;
     }
     const root_fs = wmGetRootFontSize(wctx, el, fs);
 
@@ -1559,7 +1559,7 @@ fn wmLoadState(wctx: WmCtx): WmState {
     const fs_v = wmGetPropStr(wctx.ctx, wctx.state_obj, "fontSize");
     defer JS_FreeValue(wctx.ctx, fs_v);
     if (fv := wmJsToF64Opt(wctx.ctx, fs_v)) {
-        if (fv > 0.0) st.font_size = fv;
+        if (fv >= 0.0 && !std.math.isNan(fv) && !std.math.isInf(fv)) st.font_size = fv;
     }
 
     st.is_dark_color_scheme = wmGetBoolProp(wctx.ctx, wctx.state_obj, "isDarkColorScheme", false);
@@ -1765,6 +1765,9 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
         const fst_parent_fs = wmResolveParentFs(wctx, font_size);
         const tl = wmToLowerAlloc(wctx.alloc, ang_part);
         let deg_opt: f64? = wmEvalAngleTokenDeg(tl);
+        if (deg_opt == null && std.mem.eql(u8, tl, "0")) {
+            deg_opt = 0.0;
+        }
         if (deg_opt == null && wmHasFullMathFnPrefix(tl)) {
             const sig = wmEvalSignCalls(wctx, tl, wctx.element);
             const no_ang = wmReplaceAnglesWithDeg(wctx.alloc, sig);
