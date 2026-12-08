@@ -161,7 +161,8 @@ fn testPlaywrightE2eFlow()! {
 
     ws_client.sendWs("{\"id\":1,\"method\":\"Browser.getVersion\",\"params\":{}}") catch unreachable;
     const frame1 = (ws_client.readWs(&ws_buf) catch unreachable).?;
-    expect_eq(std.mem.indexOf(u8, frame1, "\"product\":\"CapSurf/1.0.0\"") != null, true);
+    expect_eq(std.mem.indexOf(u8, frame1, "\"product\":\"Chrome/") != null, true);
+    expect_eq(std.mem.indexOf(u8, frame1, "CapSurf/1.0.0") != null, true);
 
     ws_client.sendWs("{\"id\":2,\"method\":\"Target.setAutoAttach\",\"params\":{\"autoAttach\":true,\"flatten\":true}}") catch unreachable;
     let saw_attach_resp = false;

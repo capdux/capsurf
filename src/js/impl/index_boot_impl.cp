@@ -3357,9 +3357,9 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         JS_FreeValue(ctx, el);
         el = JS_Call(ctx, orig_ce, gdoc, 1, &c_args);
         if (jsIsException(el)) return el;
-        if (jsToBool(ctx, el)) {
-            unsafe { * = JS_SetPropertyStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val)); }
-        }
+    }
+    if (jsToBool(ctx, el) && ibIsObj(this_val) && !(this_val.tag == gdoc.tag && this_val.u.uint64 == gdoc.u.uint64)) {
+        unsafe { * = JS_SetPropertyStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val)); }
     }
 
     const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch return jsException();

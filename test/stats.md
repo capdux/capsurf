@@ -404,7 +404,7 @@
 
 | 测试类别 | 资产路径 | 用例 / 文件规模 | 基线预期分布 (`*-expectations.json`) / 实测进度 | 当前验证方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Unit 白盒原生单测** | `test/unit/**/*.cp` | **138** 个 `.cp` 测试文件 | **138 / 138 PASS (100%)**（开启 `-m` 模块化并修复 `test_canvas2d` 作用域冲突、`test_cdp`/`test_playwright_e2e` 32MB 线程栈及 `keypress` `charCode`） | `cap test -m test/unit/` |
+| **Unit 白盒原生单测** | `test/unit/**/*.cp` | **171** 个 `.cp` 测试文件 | **171 / 171 PASS (100%)**（Phase 1417 全量实测 16 大子目录：`cdp` 28、`dom` 24、`eval` 22、`css` 20、`net` 20、`layout` 17、`render` 13、`html` 9、`js` 5、`tty` 4、`integration` 3、`actor` 2、`ax`/`extract`/`protocol`/`storage` 各 1） | `cap test -m test/unit/<dir>/` |
 | **E2E 黑盒端到端** | `test/e2e/*.e2e.test.ts` | **564** 套件（含 392 常规 + 172 demo） | **全量实测完成**：**474 / 536 PASS (88.4%)**，62 FAIL（49 `rc=1` + 13 `rc=124`），28 SKIP；单测试 1,096 pass / 66 fail | `CAPSURF_BIN=./bin_dev/main python3 scripts/e2e_suite.py` |
 | **WPT Web 平台测试** | `test/wpt/` | **11,795** 用例（已登记 **9,725**） | 旧基线 `PASS: 7,224`；全量刷新 `task-38759` 已跑 **60/133 批 (4,789 条)**：`PASS: 2,708`, `FAIL: 1,388`, `TIMEOUT: 691`, `ERROR: 2` | `wpt-batched.mjs -j 8 --update-expectations` |
 | **Playwright 兼容测试** | `test/pw/` | **123** 个 spec（**619** 条基线预期） | 分片实测中：`page-wait-for-selector` **47/47 (100%)**，`page-check` **16/16 (100%)**，`page-fill` **40/40 (100%)**，`page-keyboard` **44/44 (100%)**，`page-mouse` **15/15 (100%)**，`page-evaluate` **131/131 (100%)**，`locator-*` **103/103 (100%)**，`page-goto` **60/61 (98.4%)**，`page-click` **92/102 (90.2%)** | `pw-run.mjs --no-gate --no-retry` |
@@ -746,9 +746,9 @@
   - F. **表单控件（2 项）**：`forms-form-demo`, `forms-range-demo`
   - G. **脚本加载 / CSP / 网络会话（6 项）**：重复 `load`/`error` 事件、`script-gate`、`redirect-per-hop-gating`、`session-deadlines`
 
-### 4.4 Unit 白盒原生单元测试审计汇总（**138 / 138 100% PASS**）
+### 4.4 Unit 白盒原生单元测试审计汇总（**171 / 171 100% PASS，Phase 1417 已全过不再重测**）
 
-- **总体结果**：**138 / 138 PASS**（10 大子目录 `css/` 18/18、`cdp/` 28/28、`dom/` 24/24、`eval/` 18/18、`net/` 18/18、`render/` 10/10、`html/` 9/9、`layout/` 5/5、`js/` 4/4、`tty/` 4/4 全部通过 `cap test --modular` 门禁）。
+- **总体结果**：**171 / 171 PASS (100%)**（16 大子目录 `cdp/` 28/28、`dom/` 24/24、`eval/` 22/22、`css/` 20/20、`net/` 20/20、`layout/` 17/17、`render/` 13/13、`html/` 9/9、`js/` 5/5、`tty/` 4/4、`integration/` 3/3、`actor/` 2/2、`ax/` 1/1、`extract/` 1/1、`protocol/` 1/1、`storage/` 1/1 全部通过）。
 
 ### 4.5 Playwright (`test/pw/`) 分片实测台账（产物统一存于 [tmp/](file:///data/dev/capsurf/tmp)）
 

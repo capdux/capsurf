@@ -6991,3 +6991,9 @@
 ### Phase 1416 (2026-12-08)
 - **修改**：
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（重编 `bin/main` ReleaseFast 并实测验证 Playwright `pending/` & `pending2/` 全过）
+
+### Phase 1417 (2026-12-08)
+- **修改**：
+  - `src/js/dom_binding.cp`、`src/js/impl/index_boot_impl.cp`、`src/eval/web_bot_auth.cp`、`src/layout/{layout_model,box_builder}.cp`
+  - `test/unit/cdp/test_{playwright_e2e,runtime_bindings,screenshot_input,scene_stream_envelope_edge}.cp`、`test/unit/css/test_{shorthand_and_computed_edge,specificity_and_important_edge}.cp`、`test/unit/dom/test_dom_api_extensions.cp`、`test/unit/eval/test_route_auth_spans.cp`、`test/unit/layout/test_{flex_and_table_layout,grid_and_aspect_ratio_edge,moli_layout_integration,taffy_traits}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（全库 `test/unit/**/*.cp` 16 大子目录 **171 / 171 PASS = 100%**）

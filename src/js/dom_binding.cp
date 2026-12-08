@@ -4640,7 +4640,19 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) {
+        const custom_parent = JS_GetPropertyStr(ctx, this_val, "_parentNode");
+        if (jsIsObject(custom_parent)) {
+            return custom_parent;
+        }
+        JS_FreeValue(ctx, custom_parent);
+        const frag = JS_GetPropertyStr(ctx, this_val, "_ownerFragment");
+        if (jsIsObject(frag)) {
+            return frag;
+        }
+        JS_FreeValue(ctx, frag);
+        return jsNull();
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const doc = el.dom_ctx.doc;
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();

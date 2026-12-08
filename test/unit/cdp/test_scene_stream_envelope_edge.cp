@@ -130,6 +130,12 @@ fn testInFlightLimitAndAck() {
         check("cannot send frame at MAX_SCENES_IN_FLIGHT", !s.canSendFrame());
     }
 
+    // Advance sequence to 5 before ACKing seq 5
+    let seq_i: usize = 0;
+    while (seq_i < 5) : (seq_i += 1) {
+        * = mgr.nextFrameSeq("tab-1");
+    }
+
     // ACK seq 5 -> releases 1 in-flight slot
     check("ack seq 5", mgr.ackFrame("tab-1", 5, true));
     if (*s := stream_opt) {
@@ -138,19 +144,28 @@ fn testInFlightLimitAndAck() {
         check("last_acked_seq updated to 5", s.last_acked_seq == 5);
     }
 
-    // Out-of-order older seq 3 -> still decrements in_flight, does not regress last_acked_seq
-    check("ack older seq 3", mgr.ackFrame("tab-1", 3, true));
+    // Out-of-order older seq 3 -> rejected, does not decrement in_flight or regress last_acked_seq
+    check("reject older seq 3", !mgr.ackFrame("tab-1", 3, true));
     if (*s := stream_opt) {
-        check("in_flight decremented to 0", s.in_flight == 0);
+        check("in_flight stays 1", s.in_flight == 1);
         check("last_acked_seq remains 5", s.last_acked_seq == 5);
     }
 
-    // ACK when in_flight == 0 with painted=false -> no underflow, sets need_full_frame=true
+    // ACK seq 6 via primary fallback with painted=false -> releases remaining slot, sets need_full_frame=true
+    * = mgr.nextFrameSeq("tab-1");
     check("ack via primary fallback with painted=false", mgr.ackFrame("unknown-target", 6, false));
     if (*s := stream_opt) {
-        check("in_flight stays 0 (no underflow)", s.in_flight == 0);
+        check("in_flight decremented to 0", s.in_flight == 0);
         check("last_acked_seq updated to 6", s.last_acked_seq == 6);
         check("need_full_frame set to true on painted=false", s.need_full_frame);
+    }
+
+    // ACK when in_flight == 0 -> no underflow
+    * = mgr.nextFrameSeq("tab-1");
+    check("ack seq 7 when in_flight == 0", mgr.ackFrame("tab-1", 7, true));
+    if (*s := stream_opt) {
+        check("in_flight stays 0 (no underflow)", s.in_flight == 0);
+        check("last_acked_seq updated to 7", s.last_acked_seq == 7);
     }
 }
 

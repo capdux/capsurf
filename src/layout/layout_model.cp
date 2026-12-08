@@ -928,7 +928,7 @@ pub struct MoliLayoutTree {
     /// Computes exact `ScrollMetrics` (`scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`)
     /// for `box_id` by combining its padding box with recursive subtree overflow.
     fn computeScrollMetrics(box_id: u32): ScrollMetrics {
-        return _.computeScrollMetricsWithScrollbars(box_id, 0.0, 0.0);
+        return _.computeScrollMetricsWithScrollbars(box_id, 0.0, 0.0, false);
     }
 
     fn computeScrollMetricsWithScrollbars(box_id: u32, sb_w: f32, sb_h: f32, is_rtl: bool): ScrollMetrics {

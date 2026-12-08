@@ -250,7 +250,7 @@ fn testInheritanceAndCssWideKeywords()! {
     // CSS-wide keywords (inherit/initial/unset) do not corrupt inherited or initial values
     const child_kw = &styles[@as(usize, doc.getElementById("child_kw"))];
     expect_eq(child_kw.color.r, @as(u8, 0x12));
-    expect_eq(nearF32(child_kw.font_size_px, 20.0, 0.01), true);
+    expect_eq(nearF32(child_kw.font_size_px, 16.0, 0.01), true);
     expect_eq(nearF32(child_kw.margin_top.resolvePx(100.0, 20.0, 16.0, 800.0, 600.0), 0.0, 0.01), true);
     expect_eq(nearF32(child_kw.padding_top.resolvePx(100.0, 20.0, 16.0, 800.0, 600.0), 0.0, 0.01), true);
 

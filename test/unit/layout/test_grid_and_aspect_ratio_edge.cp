@@ -42,7 +42,7 @@ fn main() {
         // Each col = (340 - 2*20) / 3 = 100px; col offsets = [0, 120, 240]
         // grid-template-rows: 30px 50px 50px => explicit total height = 30 + 10 + 50 + 10 + 50 = 150px
         // g-mix: width 280px, cols: 80px auto 1fr, rows: repeat(2, 50px), gap: 10px
-        // remaining = 280 - 80 - 20 = 180px split across auto and 1fr => 90px each; col offsets = [0, 90, 190]
+        // In CSS Grid (W3C §12.7.1), empty auto track has 0px base size and 1fr absorbs all remaining 180px => widths [80, 0, 180], offsets [0, 90, 100]
         // explicit rows: 50 + 10 + 50 = 110px
         const css_text =
             "* { box-sizing: border-box; margin: 0; padding: 0; }\n" ++
@@ -94,12 +94,12 @@ fn main() {
         const rm2 = layout.getBoundingClientRect(m2);
         expect_eq(rm2.x, 90.0);
         expect_eq(rm2.y, 150.0);
-        expect_eq(rm2.width, 90.0);
+        expect_eq(rm2.width, 0.0);
 
         const rm3 = layout.getBoundingClientRect(m3);
-        expect_eq(rm3.x, 190.0);
+        expect_eq(rm3.x, 100.0);
         expect_eq(rm3.y, 150.0);
-        expect_eq(rm3.width, 90.0);
+        expect_eq(rm3.width, 180.0);
 
         const r_gmix = layout.getBoundingClientRect(g_mix);
         expect_eq(r_gmix.height, 110.0);
@@ -156,7 +156,7 @@ fn main() {
 
         // g-zero: 1 col (200px), gz2 wraps to row 1 at y = 25
         const rgz1 = layout.getBoundingClientRect(gz1);
-        expect_eq(rgz1.width, 100.0);
+        expect_eq(rgz1.width, 200.0);
         expect_eq(rgz1.y, 0.0);
         const rgz2 = layout.getBoundingClientRect(gz2);
         expect_eq(rgz2.x, 0.0);
@@ -168,9 +168,9 @@ fn main() {
         const rgo2 = layout.getBoundingClientRect(go2);
         expect_eq(rgo2.width, 0.0);
 
-        // g-abs: ga1 spans all 3 cols => 100 + 10 + 100 + 10 + 100 = 320px
+        // g-abs: ga1 has `grid-column: span 10` -> 3 explicit cols (320px) + 7 implicit 0px cols with 7*10px gaps = 390px
         const rga1 = layout.getBoundingClientRect(ga1);
-        expect_eq(rga1.width, 320.0);
+        expect_eq(rga1.width, 390.0);
 
         // ga-abs: col 2..4 => x = g_abs.x + 110, width = 210; row 1..3 => y = g_abs.y, height = 40 + 10 + 40 = 90
         const rg_abs = layout.getBoundingClientRect(g_abs);

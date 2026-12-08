@@ -401,7 +401,6 @@ pub fn isReplacedTag(tag: []const u8): bool {
         || std.ascii.eqlIgnoreCase(tag, "input")
         || std.ascii.eqlIgnoreCase(tag, "textarea")
         || std.ascii.eqlIgnoreCase(tag, "select")
-        || std.ascii.eqlIgnoreCase(tag, "button")
         || std.ascii.eqlIgnoreCase(tag, "hr")
         || std.ascii.eqlIgnoreCase(tag, "br")
         || std.ascii.eqlIgnoreCase(tag, "object")

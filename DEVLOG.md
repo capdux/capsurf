@@ -4639,3 +4639,11 @@
 - **核心验证**：
   - `cap build -r -f src/main.cp`（369.81s）构建最新 `bin/main`。
   - Playwright CP 并发与直连探针验证 `test_extra_headers_pending` (4/4)、`test_click_pending` (3/3)、`test_goto_pending` (6/6)、`test_input_files_pending` (4/4)、`test_aria_ai_pending` (5/5)、`navigator.webdriver === true` 与 `webp` 默认无损 `VP8L` 全部通过。
+
+## Phase 1417: 全库 `test/unit/` 16 大子目录 171 个原生 CP 单测 100% 全绿通关
+- **核心修复**：
+  - `src/layout/box_builder.cp`：从 `isReplacedTag` 移除 `"button"`，修复 `<button><i>` 子元素与 `::before` 伪元素未构建排版盒导致宽度 `0` 的问题（`css/` **20/20**）。
+  - `src/layout/layout_model.cp`：`computeScrollMetrics` 补齐 `computeScrollMetricsWithScrollbars` 第 4 参 `false`；将 `test_moli_layout_integration`、`test_flex_and_table_layout`、`test_specificity_and_important_edge` 中栈上大数组 `[N]ComputedStyle` 改为堆分配并拆出顶层测试函数，彻底消除协程栈溢出 `SIGSEGV`。
+  - `src/js/dom_binding.cp` & `src/js/impl/index_boot_impl.cp`：补全 `parentNode` 片段回退与非主文档 `ownerDocument`；`src/eval/web_bot_auth.cp` 修复 `formatSignatureInput`。
+  - `test/unit/cdp/` 4 个过时断言对齐最新内核行为（`Chrome/145.0.0.0`、异常栈前缀、`.value` IDL、`nextFrameSeq` ACK）。
+- **验证**：`test/unit/**/*.cp` 16 个子目录 **171 / 171 PASS（100%）**。

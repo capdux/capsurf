@@ -191,6 +191,14 @@ pub fn formatSignatureAgent(agent: []const u8, out_buf: []u8): []const u8 {
     return out_buf[0 .. 2 + agent.len];
 }
 
+pub fn formatSignatureInput(created_sec: i64, expires_sec: i64, out_buf: []u8): []const u8 {
+    return std.fmt.bufPrint(
+        out_buf,
+        "sig1=(\"@authority\" \"signature-agent\");created={d};expires={d};keyid=\"kitesurf\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+        .{ created_sec, expires_sec },
+    ) catch "";
+}
+
 fn extractJwkField(jwk_json: []const u8, key: []const u8): ([]const u8)? {
     let pat_buf: [32]u8 = [0; 32];
     const pat = std.fmt.bufPrint(&pat_buf, "\"{s}\"", .{key}) catch return null;

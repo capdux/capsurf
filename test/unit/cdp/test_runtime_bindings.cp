@@ -65,7 +65,7 @@ pub fn main() {
         const exc_json = exc_buf[0..exc_len];
 
         assertCheck(std.mem.indexOf(u8, exc_json, "\"className\":\"TypeError\"") != null, "has className TypeError");
-        assertCheck(std.mem.indexOf(u8, exc_json, "\"description\":\"TypeError: bad arguments\"") != null, "has description");
+        assertCheck(std.mem.indexOf(u8, exc_json, "\"description\":\"TypeError: bad arguments") != null, "has description");
         assertCheck(std.mem.indexOf(u8, exc_json, "\"subtype\":\"error\"") != null, "has subtype error");
 
         std.debug.print("PASS: 2. Exception className & description formatting\n", .{});

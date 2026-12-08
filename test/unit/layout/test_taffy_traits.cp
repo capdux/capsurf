@@ -151,10 +151,10 @@ fn runFloatIterChainTest()! {
     defer fc.deinit();
     fc.setWidth(200.0);
 
-    const Size = taffy.Size;
+    const TaffySize = taffy.Size;
     const zero_insets = taffy.FloatInsets.zero();
-    const b1 = Size<f32>{ width: 60.0, height: 40.0 };
-    const b2 = Size<f32>{ width: 50.0, height: 80.0 };
+    const b1 = TaffySize<f32>{ width: 60.0, height: 40.0 };
+    const b2 = TaffySize<f32>{ width: 50.0, height: 80.0 };
     const p1 = fc.placeFloatedBox(1, b1, 0.0, zero_insets, .Left, .None);
     const p2 = fc.placeFloatedBox(2, b2, 0.0, zero_insets, .Right, .None);
     expect_eq(approxEq(p1.y, 0.0, 0.01), true);

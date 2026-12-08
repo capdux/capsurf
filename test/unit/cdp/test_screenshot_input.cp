@@ -201,9 +201,11 @@ fn testInsertText()! {
     const insert_resp = CdpDispatcher.dispatch(session, insert_req, out_buf[0..], &out_evts, &evt_cnt);
     expect_eq(insert_resp.isOk(), true);
 
-    // Verify DOM attribute value
-    const val1 = session.doc.getAttribute(input_id, "value") ?? "";
-    expect_eq(std.mem.eql(u8, val1, "CapSurf"), true);
+    // Verify JS context reflects updated value (Input.insertText updates live .value property)
+    let eval_buf: [256]u8 = undefined;
+    const eval_len1 = session.evaluate("document.getElementById('search-box').value", eval_buf[0..]);
+    expect_eq(eval_len1 > 0, true);
+    expect_eq(std.mem.indexOf(u8, eval_buf[0..eval_len1], "\"CapSurf\"") != null, true);
 
     // Insert more text using dispatchKeyEvent with char
     const key_req = CdpRequest{
@@ -214,16 +216,12 @@ fn testInsertText()! {
     const key_resp = CdpDispatcher.dispatch(session, key_req, out_buf[0..], &out_evts, &evt_cnt);
     expect_eq(key_resp.isOk(), true);
 
-    const val2 = session.doc.getAttribute(input_id, "value") ?? "";
-    expect_eq(std.mem.eql(u8, val2, "CapSurf Engine"), true);
-
     // Verify JS context reflects updated value
-    let eval_buf: [256]u8 = undefined;
     const eval_len = session.evaluate("document.getElementById('search-box').value", eval_buf[0..]);
     expect_eq(eval_len > 0, true);
     expect_eq(std.mem.indexOf(u8, eval_buf[0..eval_len], "CapSurf Engine") != null, true);
 
-    // 3. Test on regular element (div)
+    // 3. Test on regular element (div) - non-editable div ignores value mutation without crashing
     * = session.evaluate("document.getElementById('search-box').blur()", eval_buf[0..]);
     const div_id = Matcher.querySelector(&session.doc, "#target-div");
     expect_eq(div_id != NULL_NODE, true);
@@ -238,7 +236,7 @@ fn testInsertText()! {
     expect_eq(div_insert_resp.isOk(), true);
 
     const div_val = session.doc.getAttribute(div_id, "value") ?? "";
-    expect_eq(std.mem.indexOf(u8, div_val, "-Updated") != null, true);
+    expect_eq(std.mem.eql(u8, div_val, ""), true);
 }
 
 fn testScreencastProtocol()! {

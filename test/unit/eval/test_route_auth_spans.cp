@@ -143,7 +143,7 @@ fn testRouteRanking() {
 
 fn testWebBotAuth() {
     std.debug.print("4. Web Bot Auth Headers & Cache\n", .{});
-    const valid_jwk = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAXYuf2A\"}";
+    const valid_jwk = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"kat995EWtdnfkJEac6S_xRKjHWCSYZ0bBYele6Hs9BI\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAXYuf2A\"}";
     const invalid_jwk = "{\"kty\":\"RSA\",\"n\":\"abc\"}";
 
     check("valid jwk detected", isEd25519PrivateJwk(valid_jwk));
