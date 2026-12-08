@@ -3973,6 +3973,15 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             if (px := wpEvalCssLengthExpr(wctx, ti_len, 0.0, font_size, null)) {
                 ti_len = wpFormatCssPx(wctx, px);
             }
+        } else if (ti_len.len > 6 && wpStartsWithIgnoreCase(ti_len, "calc(") && ti_len[ti_len.len - 1] == ')') {
+            const inner = wpTrim(ti_len[5 .. ti_len.len - 1]);
+            if (inner.len > 1 && inner[inner.len - 1] == '%') {
+                if (pv := std.fmt.parseFloat(f64, inner[0 .. inner.len - 1]) catch null) {
+                    if (std.math.isFinite(pv)) {
+                        ti_len = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, pv)}) catch ti_len;
+                    }
+                }
+            }
         }
         if (ti_len.len > 0) {
             let out: std.ArrayListUnmanaged(u8) = .empty;

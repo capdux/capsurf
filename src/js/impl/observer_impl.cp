@@ -2,6 +2,7 @@
 // Native CP implementation for IntersectionObserverEntry, IntersectionObserver, and ResizeObserver.
 
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+import { registerObservableClasses } from "./observable_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -2189,4 +2190,6 @@ pub fn registerObserverClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = JS_SetConstructor(ctx, ro_ctor, ro_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ResizeObserver", ro_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ro_proto);
+
+    registerObservableClasses(ctx, global_obj);
 }

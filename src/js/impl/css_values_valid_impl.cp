@@ -405,7 +405,7 @@ fn isNonNegInt(s: []const u8): bool {
 const EMPTY_STR_LIST: [0][]const u8 = [];
 const SL_0: [6][]const u8 = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
 const SL_1: [4][]const u8 = ["var", "attr", "anchor", "anchor-size"];
-const SL_2: [4][]const u8 = ["calc", "min", "max", "clamp"];
+const SL_2: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
 const SL_3: [3][]const u8 = ["dpi", "dpcm", "dppx"];
 const SL_4: [5][]const u8 = ["none", "left", "right", "inline-start", "inline-end"];
 const SL_5: [6][]const u8 = ["none", "left", "right", "both", "inline-start", "inline-end"];
@@ -499,8 +499,8 @@ const SL_92: [7][]const u8 = ["normal", "source-order", "flex-visual", "flex-flo
 const SL_93: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_94: [4][]const u8 = ["none", "trim-start", "trim-end", "trim-both"];
 const SL_95: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_96: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_97: [4][]const u8 = ["calc", "min", "max", "clamp"];
+const SL_96: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
+const SL_97: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
 const SL_98: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_99: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_100: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
@@ -1042,6 +1042,63 @@ fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
             if (containsUnitToken(a)) has_unit = true;
         }
         if (has_bare_zero && has_unit) return true;
+    }
+    // round(...), mod(...), rem(...) type & strategy checking
+    let rmi: usize = 0;
+    while (rmi < tok.len) : (rmi += 1) {
+        let rfn: usize = 0;
+        let is_round = false;
+        if (rmi + 6 <= tok.len && eqlIgnoreCase(tok[rmi .. rmi + 6], "round(") && (rmi == 0 || !isIdentChar(tok[rmi - 1]))) {
+            rfn = 6;
+            is_round = true;
+        } else if (rmi + 4 <= tok.len && (eqlIgnoreCase(tok[rmi .. rmi + 4], "mod(") || eqlIgnoreCase(tok[rmi .. rmi + 4], "rem(")) && (rmi == 0 || !isIdentChar(tok[rmi - 1]))) {
+            rfn = 4;
+        }
+        if (rfn > 0) {
+            let rd: i32 = 1;
+            let rk: usize = rmi + rfn;
+            while (rk < tok.len && rd > 0) : (rk += 1) {
+                if (tok[rk] == '(') rd += 1
+                else if (tok[rk] == ')') rd -= 1;
+            }
+            if (rd == 0 && rk > rmi + rfn) {
+                const rbody = tok[rmi + rfn .. rk - 1];
+                const rargs = splitTopLevelComma(alloc, rbody);
+                if (is_round) {
+                    if (rargs.len == 0 || rargs.len > 3) return true;
+                } else {
+                    if (rargs.len != 2) return true;
+                }
+                let start_idx: usize = 0;
+                const first_arg = trimCss(rargs[0]);
+                const first_is_strat = eqlIgnoreCase(first_arg, "nearest") || eqlIgnoreCase(first_arg, "up") ||
+                    eqlIgnoreCase(first_arg, "down") || eqlIgnoreCase(first_arg, "to-zero");
+                if (first_is_strat) {
+                    if (!is_round || rargs.len < 2) return true;
+                    start_idx = 1;
+                } else if (is_round && rargs.len == 3) {
+                    return true;
+                }
+                let has_unitless_num = false;
+                let has_pct_arg = false;
+                let has_dim_arg = false;
+                let ai: usize = start_idx;
+                while (ai < rargs.len) : (ai += 1) {
+                    const ra = trimCss(rargs[ai]);
+                    if (ra.len == 0) return true;
+                    if (eqlIgnoreCase(ra, "nearest") || eqlIgnoreCase(ra, "up") || eqlIgnoreCase(ra, "down") || eqlIgnoreCase(ra, "to-zero")) return true;
+                    if (containsFuncIgnoreCase(ra, "var") || containsFuncIgnoreCase(ra, "env") || containsFuncIgnoreCase(ra, "attr") ||
+                        containsFuncIgnoreCase(ra, "sign") || containsFuncIgnoreCase(ra, "progress") ||
+                        containsFuncIgnoreCase(ra, "sibling-index") || containsFuncIgnoreCase(ra, "sibling-count")) continue;
+                    const has_pct_in = containsStr(ra, "%");
+                    const has_unit_in = containsUnitToken(ra);
+                    if (has_pct_in) has_pct_arg = true;
+                    if (has_unit_in && !has_pct_in) has_dim_arg = true;
+                    if (!has_pct_in && !has_unit_in) has_unitless_num = true;
+                }
+                if (has_unitless_num && (has_pct_arg || has_dim_arg)) return true;
+            }
+        }
     }
     // progress(...) bare number vs unit mix
     if (pi := std.mem.indexOf(u8, tok, "progress(")) {
@@ -3559,6 +3616,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return toks.len == 1 && (std.mem.eql(u8, toks[0], "normal") || isValidLenPct(vctx, toks[0], true));
     }
     if (std.mem.eql(u8, prop, "opacity")) {
+        if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
         if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_opacity", v_lower)) return r;
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -3673,6 +3731,11 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         std.mem.eql(u8, prop, "border-top-width") || std.mem.eql(u8, prop, "border-right-width") || std.mem.eql(u8, prop, "border-bottom-width") || std.mem.eql(u8, prop, "border-left-width") ||
         std.mem.eql(u8, prop, "border-block-start-width") || std.mem.eql(u8, prop, "border-block-end-width") || std.mem.eql(u8, prop, "border-inline-start-width") || std.mem.eql(u8, prop, "border-inline-end-width")) {
         const max_n: i32 = if (std.mem.eql(u8, prop, "border-width")) 4 else if (std.mem.eql(u8, prop, "border-block-width") || std.mem.eql(u8, prop, "border-inline-width")) 2 else 1;
+        if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
+        if ((startsWithAnyFuncIgnoreCase(v_lower, SL_2[0..]) || startsWithIgnoreCase(v_lower, "abs(") || startsWithIgnoreCase(v_lower, "sign(")) &&
+            !containsUnitToken(v_lower) && !containsFuncIgnoreCase(v_lower, "var") && !containsFuncIgnoreCase(v_lower, "env") && !containsFuncIgnoreCase(v_lower, "attr")) {
+            return false;
+        }
         if (!containsStr(v_lower, "hairline")) {
             if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_border_width", v_lower, max_n)) return r;
         }
@@ -4293,8 +4356,21 @@ fn isOffsetPathPart(vctx: CssValCtx, t: []const u8): bool {
 
 fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, v_lower: []const u8): bool {
     if (std.mem.eql(u8, prop, "rotate")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_rotate", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
+        let rot_arg = v_lower;
+        let rot_open: i32 = 0;
+        for (ch of rot_arg) {
+            if (ch == '(') rot_open += 1
+            else if (ch == ')' && rot_open > 0) rot_open -= 1;
+        }
+        if (rot_open > 0) {
+            let buf = vctx.alloc.alloc(u8, rot_arg.len + @as(usize, @intCast(rot_open))) catch return false;
+            @memcpy(buf[0..rot_arg.len], rot_arg);
+            let k: usize = 0;
+            while (k < @as(usize, @intCast(rot_open))) : (k += 1) buf[rot_arg.len + k] = ')';
+            rot_arg = buf;
+        }
+        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_rotate", rot_arg)) return r;
+        const toks = splitCssTokens(vctx.alloc, rot_arg);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
         if (toks.len == 1) return isAngleOrMathTok(toks[0]);
         if (toks.len == 2) {

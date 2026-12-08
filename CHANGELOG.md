@@ -7019,3 +7019,8 @@
   - `src/eval/wpt_native_runner.cp`、`src/net/cors.cp`、`src/layout/taffy_driver.cp`、`src/css/{cascade,ua_stylesheet}.cp`、`src/js/dom_binding.cp`
   - `src/js/impl/{compression,fetch_core,html_forms_core,html_image_iframe,html_shim_parser,window_kbd_focus,window_tail_globals,xhr_sse}_impl.cp`
   - `test/unit/net/test_cors_headers.cp`、`test/stats.md`、`GEMINI.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/wasm/jsapi/memory/` **11/11**、`/import-maps/` **17/17**、`/fetch/origin/` **1/1**、`/compression/` **16/19**、`/css/css-flexbox/` **249/261**）
+
+### Phase 1422 (2026-12-08)
+- **修改**：
+  - `src/js/native_webapis.cp`、`src/js/impl/{observable,observer,css_values_valid,cssom_norm,window_css_used_p1,window_css_gcs}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/urlpattern/` **2/5 (318/745)**、`/dom/observable/` **33/270**、`/css/css-values/minmax-` **15/19 (670/708)**、`/css/css-values/round-` **1/4 (422/566)**）

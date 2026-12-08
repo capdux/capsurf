@@ -3,7 +3,13 @@
 // Exposes pure-CP WHATWG URLPattern, cap:url (RFC 2397 Data URL, PSL site boundary),
 // structured-clone, opfs, indexeddb, and web-streams directly onto QuickJS globalThis.
 
-import { URLPattern } from "cap:url/pattern";
+import {
+    URLPattern,
+    URLPatternInit,
+    URLPatternOptions,
+    URLPatternResult,
+    URLPatternComponentResult,
+} from "cap:url/pattern";
 import { parseDataUrl, isSameSite, registrableDomain } from "cap:url";
 import {
     fillRandom,
@@ -38,10 +44,18 @@ import { isSafelistRequestHeader } from "../net/cors.cp";
 import { parseReferrerPolicy, determineReferrer, isPotentiallyTrustworthy } from "../net/referrer_policy.cp";
 import { privateNetworkRefusal } from "../net/private_network.cp";
 import {
+    JSRuntime,
     JSContext,
+    JSClassDef,
     JSValue,
     JsContext,
+    JS_TAG_OBJECT,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
+    JS_PROP_C_W_E,
+    JS_CFUNC_constructor,
     jsNull,
+    jsUndefined,
     jsTrue,
     jsFalse,
     jsBool,
@@ -50,22 +64,510 @@ import {
     jsIsUndefined,
     jsIsException,
     jsNewString,
+    jsException,
     defineMethod,
+    JS_GetRuntime,
+    JS_NewClass,
+    JS_NewObjectClass,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_SetConstructorBit,
+    JS_NewCFunction2,
+    JS_DefinePropertyValueStr,
     JS_GetGlobalObject,
     JS_FreeValue,
+    JS_DupValue,
     JS_GetException,
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_ToInt32,
     JS_NewObject,
+    JS_NewArray,
+    JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_GetOpaque,
+    JS_SetOpaque,
     JS_NewArrayBufferCopy,
     JS_NewUint8ArrayCopy,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
     JS_GetUint8Array,
 } from "./qjs_engine.cp";
-import { webidlExtractBytes } from "./webidl_runtime.cp";
+import {
+    webidlExtractBytes,
+    webidlEnsureClassId,
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+    webidlToBoolean,
+} from "./webidl_runtime.cp";
+
+pub let g_urlpattern_class_id: u32 = 0;
+
+struct JsUrlPatternData {
+    pattern: URLPattern,
+    owned_buf: []u8,
+}
+
+@c fn qjs_urlpattern_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    const ptr = JS_GetOpaque(val, g_urlpattern_class_id);
+    if (ptr != null) {
+        const data = unsafe { @as(*JsUrlPatternData, @ptrCast(ptr.?)) };
+        if (data.owned_buf.len > 0) {
+            std.heap.page_allocator.free(data.owned_buf);
+        }
+        std.heap.page_allocator.destroy(data);
+    }
+}
+
+struct TempCStr {
+    ptr: [*]const u8!? = null,
+    len: usize = 0,
+    present: bool = false,
+}
+
+fn freeTempCStrs(ctx: *JSContext, items: []TempCStr) {
+    for (item of items) {
+        if (item.ptr != null) {
+            JS_FreeCString(ctx, item.ptr);
+        }
+    }
+}
+
+fn readOptionalStrProp(ctx: *JSContext, obj: JSValue, key: [*:0]const u8, out: *TempCStr): bool {
+    const val = JS_GetPropertyStr(ctx, obj, key);
+    defer JS_FreeValue(ctx, val);
+    if (jsIsException(val)) return false;
+    if (jsIsUndefined(val)) {
+        out.* = TempCStr{ ptr: null, len: 0, present: false };
+        return true;
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return false;
+    out.* = TempCStr{ ptr: ptr, len: len, present: true };
+    return true;
+}
+
+fn readUrlPatternOptions(ctx: *JSContext, val: JSValue, out_opts: *URLPatternOptions): bool {
+    if (jsIsUndefined(val)) {
+        out_opts.* = URLPatternOptions{};
+        return true;
+    }
+    if (val.tag != JS_TAG_OBJECT) {
+        * = webidlThrowTypeError(ctx, "URLPatternOptions must be an object");
+        return false;
+    }
+    const ic = JS_GetPropertyStr(ctx, val, "ignoreCase");
+    defer JS_FreeValue(ctx, ic);
+    if (jsIsException(ic)) return false;
+    out_opts.* = URLPatternOptions{
+        ignoreCase: webidlToBoolean(ctx, ic),
+    };
+    return true;
+}
+
+fn sliceFromBuf(buf: []u8, offset: *usize, t: TempCStr): string? {
+    if (!t.present) return null;
+    if (t.len == 0) return "";
+    const start = offset.*;
+    const end = start + t.len;
+    unsafe { @memcpy(buf[start..end], t.ptr.?[0..t.len]); }
+    offset.* = end;
+    return buf[start..end];
+}
+
+fn sliceFromTemp(t: TempCStr): string? {
+    if (!t.present) return null;
+    if (t.len == 0) return "";
+    return unsafe { t.ptr.?[0..t.len] };
+}
+
+@c fn qjs_urlpattern_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'URLPattern': Please use the 'new' operator.");
+    }
+
+    let opts = URLPatternOptions{};
+    let is_init = false;
+    let cstrs: [11]TempCStr = [TempCStr{}; 11];
+    defer freeTempCStrs(ctx, cstrs[0..]);
+
+    if (argc == 0 || jsIsUndefined(unsafe { argv[0] })) {
+        is_init = true;
+        if (argc >= 2 && !readUrlPatternOptions(ctx, unsafe { argv[1] }, &opts)) {
+            return jsException();
+        }
+    } else {
+        const arg0 = unsafe { argv[0] };
+        if (arg0.tag == JS_TAG_OBJECT) {
+            is_init = true;
+            if (argc >= 2) {
+                const arg1 = unsafe { argv[1] };
+                if (!jsIsUndefined(arg1) && arg1.tag != JS_TAG_OBJECT) {
+                    return webidlThrowTypeError(ctx, "Failed to construct 'URLPattern': baseURL cannot be provided when input is an object.");
+                }
+                if (!readUrlPatternOptions(ctx, arg1, &opts)) {
+                    return jsException();
+                }
+            }
+            if (!readOptionalStrProp(ctx, arg0, "protocol", &cstrs[0])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "username", &cstrs[1])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "password", &cstrs[2])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "hostname", &cstrs[3])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "port", &cstrs[4])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "pathname", &cstrs[5])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "search", &cstrs[6])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "hash", &cstrs[7])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "baseURL", &cstrs[8])) return jsException();
+        } else {
+            let p_len: usize = 0;
+            const p_ptr = JS_ToCStringLen2(ctx, &p_len, arg0, 0);
+            if (p_ptr == null) return jsException();
+            cstrs[9] = TempCStr{ ptr: p_ptr, len: p_len, present: true };
+
+            if (argc >= 2) {
+                const arg1 = unsafe { argv[1] };
+                if (!jsIsUndefined(arg1)) {
+                    if (arg1.tag == JS_TAG_OBJECT) {
+                        if (!readUrlPatternOptions(ctx, arg1, &opts)) {
+                            return jsException();
+                        }
+                    } else {
+                        let b_len: usize = 0;
+                        const b_ptr = JS_ToCStringLen2(ctx, &b_len, arg1, 0);
+                        if (b_ptr == null) return jsException();
+                        cstrs[10] = TempCStr{ ptr: b_ptr, len: b_len, present: true };
+                        if (argc >= 3 && !readUrlPatternOptions(ctx, unsafe { argv[2] }, &opts)) {
+                            return jsException();
+                        }
+                    }
+                } else if (argc >= 3 && !readUrlPatternOptions(ctx, unsafe { argv[2] }, &opts)) {
+                    return jsException();
+                }
+            }
+        }
+    }
+
+    let total_len: usize = 0;
+    for (item of cstrs) {
+        if (item.present) total_len += item.len;
+    }
+
+    let empty_buf: [0]u8 = [];
+    let owned_buf: []u8 = empty_buf[0..0];
+    if (total_len > 0) {
+        owned_buf = std.heap.page_allocator.alloc(u8, total_len) catch {
+            return webidlThrowTypeError(ctx, "Out of memory constructing URLPattern");
+        };
+    }
+
+    let offset: usize = 0;
+    let compiled: URLPattern? = null;
+    if (is_init) {
+        const init = URLPatternInit{
+            protocol: sliceFromBuf(owned_buf, &offset, cstrs[0]),
+            username: sliceFromBuf(owned_buf, &offset, cstrs[1]),
+            password: sliceFromBuf(owned_buf, &offset, cstrs[2]),
+            hostname: sliceFromBuf(owned_buf, &offset, cstrs[3]),
+            port: sliceFromBuf(owned_buf, &offset, cstrs[4]),
+            pathname: sliceFromBuf(owned_buf, &offset, cstrs[5]),
+            search: sliceFromBuf(owned_buf, &offset, cstrs[6]),
+            hash: sliceFromBuf(owned_buf, &offset, cstrs[7]),
+            baseURL: sliceFromBuf(owned_buf, &offset, cstrs[8]),
+        };
+        compiled = URLPattern.fromInitOpts(init, opts);
+    } else {
+        const pat_str = sliceFromBuf(owned_buf, &offset, cstrs[9]) orelse "";
+        const base_str = sliceFromBuf(owned_buf, &offset, cstrs[10]);
+        compiled = URLPattern.fromStringOpts(pat_str, base_str, opts);
+    }
+
+    if (compiled == null) {
+        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
+        return webidlThrowTypeError(ctx, "Failed to construct 'URLPattern': Invalid URLPattern.");
+    }
+
+    let data = std.heap.page_allocator.create(JsUrlPatternData) catch {
+        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
+        return webidlThrowTypeError(ctx, "Out of memory constructing URLPattern");
+    };
+    data.* = JsUrlPatternData{
+        pattern: compiled.?,
+        owned_buf: owned_buf,
+    };
+
+    const obj = JS_NewObjectClass(ctx, @intCast(g_urlpattern_class_id));
+    if (jsIsException(obj)) {
+        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
+        std.heap.page_allocator.destroy(data);
+        return obj;
+    }
+    const proto = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+fn getUrlPatternData(ctx: *JSContext, this_val: JSValue): (*JsUrlPatternData)? {
+    const ptr = webidlCheckBrand(ctx, this_val, g_urlpattern_class_id);
+    if (ptr == null) return null;
+    return unsafe { @as(*JsUrlPatternData, @ptrCast(ptr.?)) };
+}
+
+@c fn qjs_urlpattern_get_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.protocol);
+}
+@c fn qjs_urlpattern_get_username(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.username);
+}
+@c fn qjs_urlpattern_get_password(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.password);
+}
+@c fn qjs_urlpattern_get_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.hostname);
+}
+@c fn qjs_urlpattern_get_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.port);
+}
+@c fn qjs_urlpattern_get_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.pathname);
+}
+@c fn qjs_urlpattern_get_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.search);
+}
+@c fn qjs_urlpattern_get_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, d.pattern.hash);
+}
+@c fn qjs_urlpattern_get_has_regexp_groups(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(d.pattern.hasRegExpGroups());
+}
+
+fn setPropertySlice(ctx: *JSContext, obj: JSValue, name: []const u8, val: JSValue) {
+    let stack_buf: [256]u8 = [0; 256];
+    if (name.len < stack_buf.len) {
+        @memcpy(stack_buf[0..name.len], name);
+        stack_buf[name.len] = 0;
+        unsafe { * = JS_SetPropertyStr(ctx, obj, @ptrCast(&stack_buf[0]), val); }
+        return;
+    }
+    let heap_buf = std.heap.page_allocator.alloc(u8, name.len + 1) catch {
+        JS_FreeValue(ctx, val);
+        return;
+    };
+    defer std.heap.page_allocator.free(heap_buf);
+    @memcpy(heap_buf[0..name.len], name);
+    heap_buf[name.len] = 0;
+    unsafe { * = JS_SetPropertyStr(ctx, obj, @ptrCast(heap_buf.ptr), val); }
+}
+
+fn buildComponentResultObj(ctx: *JSContext, comp: URLPatternComponentResult): JSValue {
+    const obj = JS_NewObject(ctx);
+    if (jsIsException(obj)) return obj;
+    * = JS_SetPropertyStr(ctx, obj, "input", jsNewString(ctx, comp.input));
+    const groups_obj = JS_NewObject(ctx);
+    if (jsIsException(groups_obj)) {
+        JS_FreeValue(ctx, obj);
+        return groups_obj;
+    }
+    let i: usize = 0;
+    while (i < comp.group_count) : (i += 1) {
+        const g = comp.groups[i];
+        const g_val = if (g.value != null) jsNewString(ctx, g.value.?) else jsUndefined();
+        setPropertySlice(ctx, groups_obj, g.name, g_val);
+    }
+    * = JS_SetPropertyStr(ctx, obj, "groups", groups_obj);
+    return obj;
+}
+
+fn setInitFieldIfPresent(ctx: *JSContext, obj: JSValue, key: [*:0]const u8, s: string?) {
+    if (v := s) {
+        * = JS_SetPropertyStr(ctx, obj, key, jsNewString(ctx, v));
+    }
+}
+
+fn execUrlPatternCommon(ctx: *JSContext, d: *JsUrlPatternData, argc: i32, argv: [*]const JSValue!, build_result: bool): JSValue {
+    let cstrs: [11]TempCStr = [TempCStr{}; 11];
+    defer freeTempCStrs(ctx, cstrs[0..]);
+
+    let is_init = false;
+    let matched_res: URLPatternResult? = null;
+    let path_buf: [2048]u8 = [0; 2048];
+
+    if (argc == 0 || jsIsUndefined(unsafe { argv[0] })) {
+        is_init = true;
+        matched_res = d.pattern.execInit(URLPatternInit{});
+    } else {
+        const arg0 = unsafe { argv[0] };
+        if (arg0.tag == JS_TAG_OBJECT) {
+            if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+                return webidlThrowTypeError(ctx, "Failed to execute on 'URLPattern': baseURL cannot be provided when input is an object.");
+            }
+            is_init = true;
+            if (!readOptionalStrProp(ctx, arg0, "protocol", &cstrs[0])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "username", &cstrs[1])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "password", &cstrs[2])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "hostname", &cstrs[3])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "port", &cstrs[4])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "pathname", &cstrs[5])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "search", &cstrs[6])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "hash", &cstrs[7])) return jsException();
+            if (!readOptionalStrProp(ctx, arg0, "baseURL", &cstrs[8])) return jsException();
+
+            const init = URLPatternInit{
+                protocol: sliceFromTemp(cstrs[0]),
+                username: sliceFromTemp(cstrs[1]),
+                password: sliceFromTemp(cstrs[2]),
+                hostname: sliceFromTemp(cstrs[3]),
+                port: sliceFromTemp(cstrs[4]),
+                pathname: sliceFromTemp(cstrs[5]),
+                search: sliceFromTemp(cstrs[6]),
+                hash: sliceFromTemp(cstrs[7]),
+                baseURL: sliceFromTemp(cstrs[8]),
+            };
+            matched_res = d.pattern.execInit(init);
+        } else {
+            let inp_len: usize = 0;
+            const inp_ptr = JS_ToCStringLen2(ctx, &inp_len, arg0, 0);
+            if (inp_ptr == null) return jsException();
+            cstrs[9] = TempCStr{ ptr: inp_ptr, len: inp_len, present: true };
+
+            let base_str: string? = null;
+            if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+                let b_len: usize = 0;
+                const b_ptr = JS_ToCStringLen2(ctx, &b_len, unsafe { argv[1] }, 0);
+                if (b_ptr == null) return jsException();
+                cstrs[10] = TempCStr{ ptr: b_ptr, len: b_len, present: true };
+                base_str = sliceFromTemp(cstrs[10]);
+            }
+            const inp_str = sliceFromTemp(cstrs[9]) orelse "";
+            matched_res = d.pattern.execInto(inp_str, base_str, path_buf[0..]);
+        }
+    }
+
+    if (matched_res == null) {
+        return if (build_result) jsNull() else jsFalse();
+    }
+    if (!build_result) {
+        return jsTrue();
+    }
+
+    const r = matched_res.?;
+    const out = JS_NewObject(ctx);
+    if (jsIsException(out)) return out;
+
+    const inputs_arr = JS_NewArray(ctx);
+    if (is_init) {
+        const init_obj = JS_NewObject(ctx);
+        setInitFieldIfPresent(ctx, init_obj, "protocol", sliceFromTemp(cstrs[0]));
+        setInitFieldIfPresent(ctx, init_obj, "username", sliceFromTemp(cstrs[1]));
+        setInitFieldIfPresent(ctx, init_obj, "password", sliceFromTemp(cstrs[2]));
+        setInitFieldIfPresent(ctx, init_obj, "hostname", sliceFromTemp(cstrs[3]));
+        setInitFieldIfPresent(ctx, init_obj, "port", sliceFromTemp(cstrs[4]));
+        setInitFieldIfPresent(ctx, init_obj, "pathname", sliceFromTemp(cstrs[5]));
+        setInitFieldIfPresent(ctx, init_obj, "search", sliceFromTemp(cstrs[6]));
+        setInitFieldIfPresent(ctx, init_obj, "hash", sliceFromTemp(cstrs[7]));
+        setInitFieldIfPresent(ctx, init_obj, "baseURL", sliceFromTemp(cstrs[8]));
+        * = JS_SetPropertyUint32(ctx, inputs_arr, 0, init_obj);
+    } else {
+        const inp_str = sliceFromTemp(cstrs[9]) orelse "";
+        * = JS_SetPropertyUint32(ctx, inputs_arr, 0, jsNewString(ctx, inp_str));
+        if (b := sliceFromTemp(cstrs[10])) {
+            * = JS_SetPropertyUint32(ctx, inputs_arr, 1, jsNewString(ctx, b));
+        }
+    }
+    * = JS_SetPropertyStr(ctx, out, "inputs", inputs_arr);
+    * = JS_SetPropertyStr(ctx, out, "protocol", buildComponentResultObj(ctx, r.protocol));
+    * = JS_SetPropertyStr(ctx, out, "username", buildComponentResultObj(ctx, r.username));
+    * = JS_SetPropertyStr(ctx, out, "password", buildComponentResultObj(ctx, r.password));
+    * = JS_SetPropertyStr(ctx, out, "hostname", buildComponentResultObj(ctx, r.hostname));
+    * = JS_SetPropertyStr(ctx, out, "port", buildComponentResultObj(ctx, r.port));
+    * = JS_SetPropertyStr(ctx, out, "pathname", buildComponentResultObj(ctx, r.pathname));
+    * = JS_SetPropertyStr(ctx, out, "search", buildComponentResultObj(ctx, r.search));
+    * = JS_SetPropertyStr(ctx, out, "hash", buildComponentResultObj(ctx, r.hash));
+    return out;
+}
+
+@c fn qjs_urlpattern_test(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return execUrlPatternCommon(ctx, d, argc, argv, false);
+}
+
+@c fn qjs_urlpattern_exec(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return execUrlPatternCommon(ctx, d, argc, argv, true);
+}
+
+fn registerUrlPatternClass(ctx: *JSContext, global_obj: JSValue) {
+    const rt = JS_GetRuntime(ctx);
+    webidlEnsureClassId(rt, &g_urlpattern_class_id);
+    let def = JSClassDef{
+        class_name: "URLPattern",
+        finalizer: qjs_urlpattern_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_urlpattern_class_id, &def);
+    webidlRegisterDescriptor(g_urlpattern_class_id, 0, "URLPattern");
+
+    const proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, proto, "protocol", qjs_urlpattern_get_protocol, null);
+    webidlDefineGetterSetter(ctx, proto, "username", qjs_urlpattern_get_username, null);
+    webidlDefineGetterSetter(ctx, proto, "password", qjs_urlpattern_get_password, null);
+    webidlDefineGetterSetter(ctx, proto, "hostname", qjs_urlpattern_get_hostname, null);
+    webidlDefineGetterSetter(ctx, proto, "port", qjs_urlpattern_get_port, null);
+    webidlDefineGetterSetter(ctx, proto, "pathname", qjs_urlpattern_get_pathname, null);
+    webidlDefineGetterSetter(ctx, proto, "search", qjs_urlpattern_get_search, null);
+    webidlDefineGetterSetter(ctx, proto, "hash", qjs_urlpattern_get_hash, null);
+    webidlDefineGetterSetter(ctx, proto, "hasRegExpGroups", qjs_urlpattern_get_has_regexp_groups, null);
+    webidlDefineMethod(ctx, proto, "test", qjs_urlpattern_test, 0);
+    webidlDefineMethod(ctx, proto, "exec", qjs_urlpattern_exec, 0);
+    webidlDefineToStringTag(ctx, proto, "URLPattern");
+    JS_SetClassProto(ctx, g_urlpattern_class_id, JS_DupValue(ctx, proto));
+
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_urlpattern_ctor, "URLPattern", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructorBit(ctx, ctor, true);
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "URLPattern", ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    JS_FreeValue(ctx, proto);
+}
 
 @c fn nwaUrlPatternTest(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -917,9 +1419,6 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     return jsBool(privateNetworkRefusal(unsafe { t_ptr.?[0..t_len] }, unsafe { i_ptr.?[0..i_len] }));
 }
 
-const URLPATTERN_WRAPPER_JS: []const u8 =
-    "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
-
 /// Mount native WebAPI bridges (`URLPattern`, `parseDataUrl`, `isSameSite`, `registrableDomain`,
 /// `structured-clone`, `opfs`, `indexeddb`, `web-streams`) onto the QuickJS global object.
 pub fn mountNativeWebApis(ctx: *JsContext)! {
@@ -958,9 +1457,5 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_net_is_trustworthy", nwaNetIsTrustworthy, 1);
     defineMethod(raw, global, "__capsurf_net_private_network_refusal", nwaNetPrivateNetworkRefusal, 2);
 
-    const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
-    defer ctx.freeValue(res);
-    if (jsIsException(res)) {
-        return error.NativeWebApiMountFailed;
-    }
+    registerUrlPatternClass(raw, global);
 }

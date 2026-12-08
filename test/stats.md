@@ -297,7 +297,7 @@
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
 | `/css/css-conditional/container-queries/` (67 全量) | **46/67 (230/258, 68.7%)** | Phase 1204 修复 `@container` 容器 `em`/`rem`/`rex`/`rch` 与 `calc()` 递归求值（+4/+21，`calc-evaluation` 等全绿）；余 `ic`/`ric`、容器继承与 reftest |
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
-| `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
+| `/dom/observable/` (23 全量) | **0/23 (33/270, 12.2% subtests)** | Phase 1422 新增 `observable_impl.cp` 注册 `Observable`/`Subscriber`/`when()`（**+33 子测**）；待排查原型方法挂载 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
@@ -366,7 +366,7 @@
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/origin/` (1 全量) | **1/1 (43/43, 100.0% 全绿)** | Phase 1421 补齐导航 `Origin` 区分、`redirect-and-stash.py` 与 iframe 表单 POST（**+1/+39**，已全过不再重测） |
 | `/fetch/orb/` (5 全量) | **1/5 (58/75, 20.0%)** | Phase 1303 补齐 ORB `application/json`/`text/xml`/`application/xml` 拦截（**+7 子测**） |
-| `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
+| `/urlpattern/` (5 全量) | **2/5 (318/745, 42.7% subtests)** | Phase 1422 基于 `cap:url/pattern` 原生实装 `URLPattern` 类（**+2/+314**）；余 `baseURL` search/empty group 校验 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |
 | `/close-watcher/` (3 全量) | **0/3 (0/3, 0.0%)** | Phase 1266 摸底；`CloseWatcher` 接口未定义 |
 | `/mimesniff/` (1 全量) | **0/1 (530/1,898, 0.0%)** | Phase 1266 摸底；MIME 嗅探与脚本类型匹配 |
@@ -483,7 +483,7 @@
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **46/182 PASS** (testharness **24/24**) | `inheritance` 10/10 | 收紧 2 项 reftest unexpected PASS；`reversed` 计数器与 `display:none/contents` 计数更新 |
 | `/css/css-grid/parsing/` | **6/61 PASS** -> **15/61 PASS** | `grid-auto-flow` (3/3), `grid-template-areas` (4/4), `grid-template-{columns,rows}-valid` (2/2) | 收紧 2 项 `repeat-intrinsic-valid.tentative`；`grid-auto-{columns,rows}-valid`（去注释）、`grid-template-node-not-connected` |
-| `/css/css-values/minmax-` | **2/19 PASS**, 15 FAIL, 2 TIMEOUT | — | `minmax-number-computed`、`min()`/`max()` 空参数拦截、`calc()` 化简序列化 |
+| `/css/css-values/minmax-` | **15/19 PASS**, 4 FAIL, 0 TIMEOUT (670/708 subtests, Phase 1422 `wpt_native_cli`) | `minmax-length-invalid`/`angle-computed`/`percentage-serialize` 等大幅提升 | `calc(1px)` 指定值序列化细节、1cm/1mm 精度 |
 
 ---
 

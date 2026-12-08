@@ -779,6 +779,25 @@ struct CalcParser {
             _.pos += fn_name.len;
             _.skipWs();
             if (_.pos < _.src.len && _.src[_.pos] == '(') _.pos += 1;
+            let round_strat: u8 = 0; // 0=nearest, 1=up, 2=down, 3=to-zero
+            if (std.mem.eql(u8, fn_name, "round")) {
+                _.skipWs();
+                const strat_rest = _.src[_.pos..];
+                const strats: [4][]const u8 = [ "nearest", "up", "down", "to-zero" ];
+                let si: usize = 0;
+                while (si < strats.len) : (si += 1) {
+                    const sk = strats[si];
+                    if (startsWithIgnoreCase(strat_rest, sk)) {
+                        let after = _.pos + sk.len;
+                        while (after < _.src.len && isCssWs(_.src[after])) : (after += 1) {}
+                        if (after < _.src.len && _.src[after] == ',') {
+                            round_strat = @as(u8, @intCast(si));
+                            _.pos = after + 1;
+                            break;
+                        }
+                    }
+                }
+            }
             let args: std.ArrayListUnmanaged([]const UnitEntry) = .empty;
             while (_.pos < _.src.len) {
                 const arg = (_.parseExpr() ?? return null).items;
@@ -878,6 +897,47 @@ struct CalcParser {
                     r = if (std.mem.eql(u8, fn_name, "min")) @min(r, s.val) else @max(r, s.val);
                 }
                 return LinearMap{ items: makeSingleUnitList(_.alloc, first.unit, r) ?? return null };
+            }
+            if (std.mem.eql(u8, fn_name, "round")) {
+                if (args.items.len < 1 || args.items.len > 2) return null;
+                const a = getSingleUnitEntry(args.items[0]) ?? return null;
+                let step_val: f64 = 1.0;
+                if (args.items.len == 2) {
+                    const b = getSingleUnitEntry(args.items[1]) ?? return null;
+                    if (!std.mem.eql(u8, a.unit, b.unit)) return null;
+                    step_val = b.val;
+                } else {
+                    if (a.unit.len != 0) return null;
+                }
+                const step = @abs(step_val);
+                let r: f64 = 0.0;
+                if (step == 0.0 || !std.math.isFinite(a.val) || !std.math.isFinite(step)) {
+                    r = std.math.nan(f64);
+                } else {
+                    const q = a.val / step;
+                    r = switch (round_strat) {
+                        1 => @ceil(q) * step,
+                        2 => @floor(q) * step,
+                        3 => @trunc(q) * step,
+                        else => @floor(q + 0.5) * step,
+                    };
+                }
+                return LinearMap{ items: makeSingleUnitList(_.alloc, a.unit, r) ?? return null };
+            }
+            if (std.mem.eql(u8, fn_name, "mod") || std.mem.eql(u8, fn_name, "rem")) {
+                if (args.items.len != 2) return null;
+                const a = getSingleUnitEntry(args.items[0]) ?? return null;
+                const b = getSingleUnitEntry(args.items[1]) ?? return null;
+                if (!std.mem.eql(u8, a.unit, b.unit)) return null;
+                let r: f64 = 0.0;
+                if (b.val == 0.0 || !std.math.isFinite(a.val) || std.math.isNan(b.val)) {
+                    r = std.math.nan(f64);
+                } else if (std.mem.eql(u8, fn_name, "mod")) {
+                    r = a.val - b.val * @floor(a.val / b.val);
+                } else {
+                    r = a.val - b.val * @trunc(a.val / b.val);
+                }
+                return LinearMap{ items: makeSingleUnitList(_.alloc, a.unit, r) ?? return null };
             }
             return null;
         }
@@ -1013,7 +1073,7 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             all_same_single = false;
         }
     }
-    if (all_same_single && common_unit != null) {
+    if (all_same_single && common_unit != null && (args.len == 1 || !std.mem.eql(u8, common_unit.?, "%"))) {
         const cu = common_unit.?;
         let r: f64 = 0.0;
         if (std.mem.eql(u8, top_fn, "clamp")) {
@@ -4085,6 +4145,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "rotate")) {
         const parts = splitCssTokens(nctx.alloc, s);
         if (parts.len == 1 && eqlIgnoreCase(parts[0], "none")) return "none";
+        if (parts.len == 1 && isCalcLikePrefix(parts[0])) return canonicalizeCalcToken(nctx.alloc, parts[0]);
         if (parts.len == 2) {
             const p0 = toLowerAlloc(nctx.alloc, parts[0]);
             const p1 = toLowerAlloc(nctx.alloc, parts[1]);
@@ -4248,7 +4309,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             const pl = toLowerAlloc(nctx.alloc, parts[pi]);
             if (std.mem.eql(u8, pl, "hanging")) hang = true
             else if (std.mem.eql(u8, pl, "each-line")) each = true
-            else len_v = normZeroPx(parts[pi]);
+            else len_v = if (isCalcLikePrefix(parts[pi])) canonicalizeCalcToken(nctx.alloc, parts[pi]) else normZeroPx(parts[pi]);
         }
         let out: std.ArrayListUnmanaged(u8) = .empty;
         out.appendSlice(nctx.alloc, len_v) catch {};

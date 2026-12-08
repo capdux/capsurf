@@ -4674,3 +4674,10 @@
   - `taffy_driver.cp` & `cascade.cp`/`ua_stylesheet.cp`：修复弹性项高度 Pass 2 二次解析、`column wrap` `max-height`、替换元素宽高比推导与 `.Table` UA 默认间距。
   - `wpt_native_runner.cp` & `fetch_core_impl.cp` & `cors.cp`：实装 `?pipe=sub`、`@tls` Import Maps、CSP 拦截、CORS 暴露头过滤/预检缓存/Tainted Origin 与 iframe 表单 POST 导航。
 - **验证**：`/wasm/jsapi/memory/` **11/11 (72/72)**、`/import-maps/` **17/17 (23/23)**、`/fetch/origin/` **1/1 (43/43)**、`/compression/` **16/19 (306/319)**、`/css/css-flexbox/` **249/261 (637/667)**。
+
+## Phase 1422: 原生 `URLPattern`・`Observable` 与 `minmax`/`round` 数学函数实现 (+447 子测)
+- **核心修复**：
+  - `src/js/native_webapis.cp`：基于 `cap:url/pattern` 注册 `URLPattern` 类（支持 `URLPatternInit`/`URLPatternOptions`/`test`/`exec`/`hasRegExpGroups` 与 8 个组件 getter）。
+  - `src/js/impl/observable_impl.cp` & `observer_impl.cp`：实现 WICG `Observable`/`Subscriber` 与 `EventTarget.prototype.when`。
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp` & `window_css_used_p1_impl.cp` & `window_css_gcs_impl.cp`：实现 `round`/`mod`/`rem` 校验与求值、`<length>` 无单位 0 拦截、单参 `min`/`max` 规范化与 `letter/word-spacing` 精度统一。
+- **验证**：`wpt_native_cli` 复测 `/urlpattern/` **2/5 (318/745)**、`/dom/observable/` **33/270**、`/css/css-values/minmax-` **15/19 (670/708)**、`/css/css-values/round-` **1/4 (422/566)**。

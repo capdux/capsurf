@@ -1535,6 +1535,7 @@ fn gcsTryNativeComputedProp(
         std.mem.eql(u8, kebab_prop, "border-block-color") || std.mem.eql(u8, kebab_prop, "border-inline-color") ||
         std.mem.eql(u8, kebab_prop, "container-name") || std.mem.eql(u8, kebab_prop, "container-type") ||
         std.mem.eql(u8, kebab_prop, "line-height") || std.mem.eql(u8, kebab_prop, "visibility") ||
+        std.mem.eql(u8, kebab_prop, "letter-spacing") || std.mem.eql(u8, kebab_prop, "word-spacing") ||
         std.mem.eql(u8, kebab_prop, "opacity")) {
         return null;
     }
@@ -1551,7 +1552,10 @@ fn gcsTryNativeComputedProp(
     const res = gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, nid, prop_name) ?? return null;
     if (gcsContainsAsciiCI(res, "var(") || gcsContainsAsciiCI(res, "env(") ||
         gcsContainsAsciiCI(res, "calc(") || gcsContainsAsciiCI(res, "min(") ||
-        gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(")) {
+        gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(") ||
+        gcsContainsAsciiCI(res, "round(") || gcsContainsAsciiCI(res, "mod(") ||
+        gcsContainsAsciiCI(res, "rem(") || gcsContainsAsciiCI(res, "abs(") ||
+        gcsContainsAsciiCI(res, "sign(")) {
         return null;
     }
     if (std.mem.eql(u8, kebab_prop, "perspective-origin") && std.mem.indexOfScalar(u8, res, '%') != null) return null;
@@ -1600,6 +1604,9 @@ fn gcsTryNativeComputedProp(
         if (anim_style_attr.len > 0) {
             if (gcsContainsAsciiCI(anim_style_attr, "calc(") || gcsContainsAsciiCI(anim_style_attr, "min(") ||
                 gcsContainsAsciiCI(anim_style_attr, "max(") || gcsContainsAsciiCI(anim_style_attr, "clamp(") ||
+                gcsContainsAsciiCI(anim_style_attr, "round(") || gcsContainsAsciiCI(anim_style_attr, "mod(") ||
+                gcsContainsAsciiCI(anim_style_attr, "rem(") || gcsContainsAsciiCI(anim_style_attr, "abs(") ||
+                gcsContainsAsciiCI(anim_style_attr, "sign(") ||
                 gcsContainsAsciiCI(anim_style_attr, "fit-content(") ||
                 gcsHasWordCI(anim_style_attr, "lh") || gcsHasWordCI(anim_style_attr, "rlh") ||
                 gcsHasWordCI(anim_style_attr, "cap") || gcsHasWordCI(anim_style_attr, "rcap") ||
