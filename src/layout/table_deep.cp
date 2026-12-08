@@ -295,6 +295,7 @@ pub struct DeepTableCellSpec {
     border_right: TableBorderEdge = TableBorderEdge{},
     border_bottom: TableBorderEdge = TableBorderEdge{},
     border_left: TableBorderEdge = TableBorderEdge{},
+    relative: TableRelativeInsets = TableRelativeInsets{},
 
     fn effectiveColspan(): u32 {
         return tdClampSpan(_.colspan);
@@ -341,6 +342,68 @@ pub struct DeepTableCellSpec {
     }
 }
 
+pub struct TableRelativeOffset {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+}
+
+pub struct TableRelativeInset {
+    value: f32 = 0.0,
+    is_percent: bool = false,
+    is_set: bool = false,
+
+    static fn px(v: f32): TableRelativeInset {
+        return TableRelativeInset{ value: v, is_percent: false, is_set: true };
+    }
+
+    static fn percent(v: f32): TableRelativeInset {
+        return TableRelativeInset{ value: v, is_percent: true, is_set: true };
+    }
+
+    fn resolve(basis: f32, basis_definite: bool): f32? {
+        if (!_.is_set) return null;
+        if (!std.math.isFinite(_.value)) return null;
+        if (_.is_percent) {
+            if (!basis_definite) return null;
+            return basis * (_.value / 100.0);
+        }
+        return _.value;
+    }
+}
+
+pub struct TableRelativeInsets {
+    is_relative: bool = false,
+    top: TableRelativeInset = TableRelativeInset{},
+    right: TableRelativeInset = TableRelativeInset{},
+    bottom: TableRelativeInset = TableRelativeInset{},
+    left: TableRelativeInset = TableRelativeInset{},
+
+    fn resolveOffset(cb_width: f32, cb_height: f32, cb_height_definite: bool, rtl: bool): TableRelativeOffset {
+        if (!_.is_relative) return TableRelativeOffset{};
+        let dx: f32 = 0.0;
+        if (rtl) {
+            if (r := _.right.resolve(cb_width, true)) {
+                dx = -r;
+            } else if (l := _.left.resolve(cb_width, true)) {
+                dx = l;
+            }
+        } else {
+            if (l := _.left.resolve(cb_width, true)) {
+                dx = l;
+            } else if (r := _.right.resolve(cb_width, true)) {
+                dx = -r;
+            }
+        }
+        let dy: f32 = 0.0;
+        if (t := _.top.resolve(cb_height, cb_height_definite)) {
+            dy = t;
+        } else if (b := _.bottom.resolve(cb_height, cb_height_definite)) {
+            dy = -b;
+        }
+        return TableRelativeOffset{ x: dx, y: dy };
+    }
+}
+
 /// Input specification for one table row (`<tr>`), carrying its row-group role,
 /// group identity, optional row/group heights, row/group borders, and cells.
 pub struct DeepTableRowSpec {
@@ -354,6 +417,7 @@ pub struct DeepTableRowSpec {
     group_border_right: TableBorderEdge = TableBorderEdge{},
     group_border_bottom: TableBorderEdge = TableBorderEdge{},
     group_border_left: TableBorderEdge = TableBorderEdge{},
+    group_relative: TableRelativeInsets = TableRelativeInsets{},
     fixed_height: f32? = null,
     percent_height: f32? = null,
     visibility_collapse: bool = false,
@@ -361,6 +425,7 @@ pub struct DeepTableRowSpec {
     border_right: TableBorderEdge = TableBorderEdge{},
     border_bottom: TableBorderEdge = TableBorderEdge{},
     border_left: TableBorderEdge = TableBorderEdge{},
+    relative: TableRelativeInsets = TableRelativeInsets{},
     cells: []const DeepTableCellSpec = [],
 }
 
@@ -1255,6 +1320,8 @@ pub struct DeepTableCellLayout {
     resolved_bottom: TableBorderEdge = TableBorderEdge{},
     resolved_left: TableBorderEdge = TableBorderEdge{},
     border_strut: EdgeSizes = EdgeSizes{},
+    relative_offset_x: f32 = 0.0,
+    relative_offset_y: f32 = 0.0,
 }
 
 /// Resolved layout geometry for one table caption (`<caption>`).
@@ -1277,6 +1344,8 @@ pub struct DeepTableRowLayout {
     rect: LayoutRect = LayoutRect{},
     baseline: f32 = 0.0,
     has_baseline: bool = false,
+    relative_offset_x: f32 = 0.0,
+    relative_offset_y: f32 = 0.0,
 }
 
 /// Resolved layout geometry for one visual table row group (`<thead>`/`<tbody>`/`<tfoot>`).
@@ -1286,6 +1355,8 @@ pub struct DeepTableSectionLayout {
     row_start: u32 = 0,
     row_end: u32 = 0,
     rect: LayoutRect = LayoutRect{},
+    relative_offset_x: f32 = 0.0,
+    relative_offset_y: f32 = 0.0,
 }
 
 /// Resolved layout geometry for one `<col>` or `<colgroup>` element.
@@ -1495,6 +1566,7 @@ pub struct VisualSection {
     border_right: TableBorderEdge = TableBorderEdge{},
     border_bottom: TableBorderEdge = TableBorderEdge{},
     border_left: TableBorderEdge = TableBorderEdge{},
+    relative: TableRelativeInsets = TableRelativeInsets{},
 
     fn rowCount(): usize {
         if (_.row_end <= _.row_start) {
@@ -1523,6 +1595,7 @@ pub struct VisualRow {
     fixed_height: f32? = null,
     percent_height: f32? = null,
     visibility_collapse: bool = false,
+    relative: TableRelativeInsets = TableRelativeInsets{},
 }
 
 /// One placed cell in the resolved slot grid after CSS 2.1 §17.2 row-group
@@ -1797,6 +1870,7 @@ pub fn buildDeepTableStructure(
                 fixed_height: row_spec.fixed_height,
                 percent_height: row_spec.percent_height,
                 visibility_collapse: row_spec.visibility_collapse,
+                relative: row_spec.relative,
             })?;
         }
 
@@ -1812,6 +1886,7 @@ pub fn buildDeepTableStructure(
             border_right: rep_row.group_border_right,
             border_bottom: rep_row.group_border_bottom,
             border_left: rep_row.group_border_left,
+            relative: rep_row.group_relative,
         })?;
     }
 
@@ -4735,6 +4810,23 @@ pub fn layoutDeepTable(
         result.last_baseline = result.row_positions.items[num_rows - 1] + result.row_baselines.items[num_rows - 1];
     }
 
+    const tracks_x_start = if (num_cols > 0)
+        tdMinF32(result.col_positions.items[0], result.col_positions.items[num_cols])
+    else
+        grid_content_start_x;
+    const tracks_x_width = if (num_cols > 0)
+        @abs(result.col_positions.items[num_cols] - result.col_positions.items[0])
+    else
+        0.0;
+    const tracks_y_start = if (num_rows > 0) result.row_positions.items[0] else grid_content_start_y;
+    const tracks_y_height = if (num_rows > 0)
+        tdMaxF32(result.row_positions.items[num_rows] - result.row_positions.items[0], 0.0)
+    else
+        0.0;
+    const rel_cb_w = tracks_x_width;
+    const rel_cb_h = tracks_y_height;
+    const rel_cb_h_definite = (cfg.explicit_height != null);
+
     // Materialize every cell's resolved geometry, content_y_offset, and 4 borders.
     result.cells.ensureTotalCapacity(allocator, structure.cells.items.len)?;
     let ci_out: usize = 0;
@@ -4832,10 +4924,22 @@ pub fn layoutDeepTable(
             row_bl,
         );
 
+        const sec_rel = if (placed.section_idx < structure.sections.items.len)
+            structure.sections.items[placed.section_idx].relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl)
+        else
+            TableRelativeOffset{};
+        const row_rel = if (placed.visual_row < structure.rows.items.len)
+            structure.rows.items[placed.visual_row].relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl)
+        else
+            TableRelativeOffset{};
+        const cell_rel = cspec.relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl);
+        const total_cell_dx = sec_rel.x + row_rel.x + cell_rel.x;
+        const total_cell_dy = sec_rel.y + row_rel.y + cell_rel.y;
+
         const is_hidden_empty = !cfg.border_collapse && cspec.is_empty && (cspec.empty_cells_hide || cfg.empty_cells_hide);
         const cell_rect = LayoutRect{
-            x: cell_x,
-            y: y_a,
+            x: cell_x + total_cell_dx,
+            y: y_a + total_cell_dy,
             width: cell_w,
             height: cell_h,
             visible: !is_hidden_empty && !structure.rows.items[placed.visual_row].visibility_collapse,
@@ -4843,8 +4947,8 @@ pub fn layoutDeepTable(
         const content_w = tdMaxF32(cell_w - left_inset - right_inset, 0.0);
         const content_h = tdMaxF32(cell_h - top_inset - bottom_inset - valign.content_y_offset, 0.0);
         const content_rect = LayoutRect{
-            x: cell_x + left_inset,
-            y: y_a + top_inset + valign.content_y_offset,
+            x: cell_x + left_inset + total_cell_dx,
+            y: y_a + top_inset + valign.content_y_offset + total_cell_dy,
             width: content_w,
             height: content_h,
             visible: cell_rect.visible,
@@ -4871,22 +4975,15 @@ pub fn layoutDeepTable(
             resolved_bottom: resolved_borders.bottom,
             resolved_left: resolved_borders.left,
             border_strut: border_strut,
+            relative_offset_x: total_cell_dx,
+            relative_offset_y: total_cell_dy,
         });
     }
 
     // ------------------------------------------------------------------------
     // Stage 10: Structural Geometry Projection & Collapsed Border Segments
     // ------------------------------------------------------------------------
-    const tracks_x_start = if (num_cols > 0)
-        tdMinF32(result.col_positions.items[0], result.col_positions.items[num_cols])
-    else
-        grid_content_start_x;
-    const tracks_x_width = if (num_cols > 0)
-        @abs(result.col_positions.items[num_cols] - result.col_positions.items[0])
-    else
-        0.0;
-
-    // Project visual rows.
+    // Project visual rows (inheriting section relative offset + row relative offset).
     result.rows.ensureTotalCapacity(allocator, num_rows)?;
     let r_out: usize = 0;
     while (r_out < num_rows) : (r_out += 1) {
@@ -4894,6 +4991,13 @@ pub fn layoutDeepTable(
         const y0 = result.row_positions.items[r_out];
         const h = result.row_heights.items[r_out];
         const has_bl = row_constraints.items[r_out].ascent != null;
+        const sec_rel = if (vrow.section_idx < structure.sections.items.len)
+            structure.sections.items[vrow.section_idx].relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl)
+        else
+            TableRelativeOffset{};
+        const row_rel = vrow.relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl);
+        const total_row_dx = sec_rel.x + row_rel.x;
+        const total_row_dy = sec_rel.y + row_rel.y;
         result.rows.appendAssumeCapacity(DeepTableRowLayout{
             box_id: vrow.box_id,
             dom_node: vrow.dom_node,
@@ -4902,18 +5006,20 @@ pub fn layoutDeepTable(
             group_kind: vrow.group_kind,
             group_id: vrow.group_id,
             rect: LayoutRect{
-                x: tracks_x_start,
-                y: y0,
+                x: tracks_x_start + total_row_dx,
+                y: y0 + total_row_dy,
                 width: tracks_x_width,
                 height: h,
                 visible: !vrow.visibility_collapse,
             },
             baseline: result.row_baselines.items[r_out],
             has_baseline: has_bl,
+            relative_offset_x: total_row_dx,
+            relative_offset_y: total_row_dy,
         });
     }
 
-    // Project visual sections (`<thead>`, `<tbody>`, `<tfoot>`).
+    // Project visual sections (`<thead>`, `<tbody>`, `<tfoot>`) with section relative offset.
     result.sections.ensureTotalCapacity(allocator, structure.sections.items.len)?;
     let s_out: usize = 0;
     while (s_out < structure.sections.items.len) : (s_out += 1) {
@@ -4928,21 +5034,19 @@ pub fn layoutDeepTable(
                 sec_h -= spacing_y;
             }
         }
+        const sec_rel = sec.relative.resolveOffset(rel_cb_w, rel_cb_h, rel_cb_h_definite, cfg.rtl);
         result.sections.appendAssumeCapacity(DeepTableSectionLayout{
             group_id: sec.group_id,
             kind: sec.kind,
             row_start: @intCast(sec.row_start),
             row_end: @intCast(sec.row_end),
-            rect: LayoutRect.new(tracks_x_start, sec_y, tracks_x_width, sec_h),
+            rect: LayoutRect.new(tracks_x_start + sec_rel.x, sec_y + sec_rel.y, tracks_x_width, sec_h),
+            relative_offset_x: sec_rel.x,
+            relative_offset_y: sec_rel.y,
         });
     }
 
     // Project `<col>` / `<colgroup>` boxes.
-    const tracks_y_start = if (num_rows > 0) result.row_positions.items[0] else grid_content_start_y;
-    const tracks_y_height = if (num_rows > 0)
-        tdMaxF32(result.row_positions.items[num_rows] - result.row_positions.items[0], 0.0)
-    else
-        0.0;
 
     result.columns.ensureTotalCapacity(allocator, structure.columns.items.len)?;
     let col_out: usize = 0;

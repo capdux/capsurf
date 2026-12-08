@@ -1563,6 +1563,136 @@ pub struct Matcher {
         return max_spec;
     }
 
+    static fn stripPseudoColons(name: []const u8): []const u8 {
+        let s = std.mem.trim(u8, name, " \t\r\n");
+        if (s.len > 0 && s[0] == ':') s = s[1..s.len];
+        if (s.len > 0 && s[0] == ':') s = s[1..s.len];
+        return s;
+    }
+
+    /// CSS Flexbox §4 / Grid: `display: flex | inline-flex | grid | inline-grid` containers
+    /// do not generate a `::first-letter` pseudo-element.
+    static fn isFirstLetterDisallowedDisplay(disp: []const u8): bool {
+        const d = std.mem.trim(u8, disp, " \t\r\n");
+        return std.ascii.eqlIgnoreCase(d, "flex") ||
+            std.ascii.eqlIgnoreCase(d, "inline-flex") ||
+            std.ascii.eqlIgnoreCase(d, "grid") ||
+            std.ascii.eqlIgnoreCase(d, "inline-grid");
+    }
+
+    static fn inlineStyleDisplayValue(node: *const NodeData): []const u8 {
+        let raw_style = node.inline_style;
+        if (raw_style.len == 0) {
+            if (attr_style := node.getAttribute("style")) {
+                raw_style = attr_style;
+            }
+        }
+        if (raw_style.len == 0) return "";
+        let last_disp: []const u8 = "";
+        let it = std.mem.splitScalar(u8, raw_style, ';');
+        while (decl := it.next()) {
+            const colon_idx = std.mem.indexOfScalar(u8, decl, ':') ?? continue;
+            const prop = std.mem.trim(u8, decl[0..colon_idx], " \t\r\n");
+            if (!std.ascii.eqlIgnoreCase(prop, "display")) continue;
+            let val = std.mem.trim(u8, decl[colon_idx + 1 .. decl.len], " \t\r\n");
+            if (bang_idx := std.mem.indexOfScalar(u8, val, '!')) {
+                val = std.mem.trim(u8, val[0..bang_idx], " \t\r\n");
+            }
+            if (val.len > 0) last_disp = val;
+        }
+        return last_disp;
+    }
+
+    static fn matchesPseudoElement(
+        doc: *const Document,
+        node_id: NodeId,
+        sel: *const Selector,
+        pseudo_name: []const u8,
+        host_display: []const u8,
+    ): bool {
+        if (sel.comp_count == 0) return false;
+        if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
+        const node = &doc.nodes.items[@as(usize, node_id)];
+        if (node.node_type != NodeType.Element) return false;
+
+        const target_pe = Matcher.stripPseudoColons(pseudo_name);
+        if (target_pe.len == 0) return false;
+
+        let found_pe = false;
+        let idx: usize = 0;
+        while (idx < sel.comp_count) : (idx += 1) {
+            const comp = &sel.components[idx];
+            if (comp.kind == ComponentKind.CombinatorComp) {
+                break;
+            }
+            if (comp.kind == ComponentKind.PseudoElement) {
+                const comp_pe = Matcher.stripPseudoColons(comp.ident);
+                if (comp_pe.len == 0 || !std.ascii.eqlIgnoreCase(comp_pe, target_pe)) {
+                    return false;
+                }
+                found_pe = true;
+            } else if (!Matcher.matchesSimpleComponent(doc, node_id, comp)) {
+                return false;
+            }
+        }
+        if (!found_pe) return false;
+
+        if (std.ascii.eqlIgnoreCase(target_pe, "first-letter")) {
+            let eff_disp = std.mem.trim(u8, host_display, " \t\r\n");
+            if (eff_disp.len == 0) {
+                eff_disp = Matcher.inlineStyleDisplayValue(node);
+            }
+            if (Matcher.isFirstLetterDisallowedDisplay(eff_disp)) {
+                return false;
+            }
+        }
+
+        if (idx < sel.comp_count) {
+            return Matcher.matchFromIndex(doc, node_id, sel, idx);
+        }
+        return true;
+    }
+
+    static fn matchesPseudoElementList(
+        doc: *const Document,
+        node_id: NodeId,
+        list: *const SelectorList,
+        pseudo_name: []const u8,
+        host_display: []const u8,
+    ): bool {
+        let i: usize = 0;
+        while (i < list.count) : (i += 1) {
+            if (Matcher.matchesPseudoElement(doc, node_id, &list.selectors[i], pseudo_name, host_display)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn matchBestPseudoElementSpecificity(
+        doc: *const Document,
+        node_id: NodeId,
+        list: *const SelectorList,
+        pseudo_name: []const u8,
+        host_display: []const u8,
+    ): u32? {
+        let matched = false;
+        let max_spec: u32 = 0;
+        let i: usize = 0;
+        while (i < list.count) : (i += 1) {
+            const sel = &list.selectors[i];
+            if (Matcher.matchesPseudoElement(doc, node_id, sel, pseudo_name, host_display)) {
+                matched = true;
+                const sp = sel.specificityU32();
+                if (sp >= max_spec) {
+                    max_spec = sp;
+                }
+            }
+        }
+        if (!matched) return null;
+        return max_spec;
+    }
+
     /// Pre-order subtree traversal under `root_scope_node` (strict descendants) returning the first matching `NodeId`.
     static fn querySelectorScoped(doc: *const Document, root_scope_node: NodeId, selector_str: []const u8): NodeId {
         if (root_scope_node == NULL_NODE || @as(usize, root_scope_node) >= doc.nodes.items.len) {

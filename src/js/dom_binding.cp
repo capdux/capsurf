@@ -4163,6 +4163,8 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         let best_sc_float: i32 = -1;
         let best_local_z: i32 = -2147483647;
         let best_local_pos: i32 = -1;
+        let best_chain: [64]NodeId = [NULL_NODE; 64];
+        let best_depth: usize = 0;
 
         let stack: [512]NodeId = [NULL_NODE; 512];
         let sp: usize = 0;
@@ -4199,6 +4201,42 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 } else if (cs_slice := dom_ctx.cached_styles) {
                     if (nid < cs_slice.len) {
                         if (!pointInsideNodeClipPath(cs_slice[nid], r, px, py, lt.viewport_width, lt.viewport_height)) hit_self = false;
+                    }
+                }
+            }
+            if (!hit_self) {
+                // Check ::before / ::after pseudo-element box attributed to this host element
+                if (cs_slice := dom_ctx.cached_styles) {
+                    if (nid < cs_slice.len) {
+                        const st = cs_slice[nid];
+                        const has_pseudo = (st.has_before_content && st.before_content_len > 0) ||
+                            (st.has_after_content && st.after_content_len > 0);
+                        if (has_pseudo && !st.display.isNone() && st.visibility == Visibility.Visible) {
+                            const pinfo = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
+                            const base_r = pinfo.rect;
+                            let pw: f32 = base_r.width;
+                            let ph: f32 = base_r.height;
+                            if (st.has_before_content && st.before_content_len > 0) {
+                                const bw = LayoutTree.measureTextSegmentWithTabs(st.getBeforeContent(), &st, 0.0);
+                                const bh = st.naturalLineHeight();
+                                pw = @max(pw, bw + box.padding_left + box.padding_right + box.border_left + box.border_right);
+                                ph = @max(ph, bh + box.padding_top + box.padding_bottom + box.border_top + box.border_bottom);
+                            }
+                            if (st.has_after_content && st.after_content_len > 0) {
+                                const aw = LayoutTree.measureTextSegmentWithTabs(st.getAfterContent(), &st, 0.0);
+                                const ah = st.naturalLineHeight();
+                                pw = @max(pw, aw + box.padding_left + box.padding_right + box.border_left + box.border_right);
+                                ph = @max(ph, ah + box.padding_top + box.padding_bottom + box.border_top + box.border_bottom);
+                            }
+                            if (pw > 0.0 && ph > 0.0 &&
+                                px >= @floor(base_r.x) && px < @ceil(base_r.x + pw) &&
+                                py >= @floor(base_r.y) && py < @ceil(base_r.y + ph)) {
+                                const pseudo_r = Rect{ x: base_r.x, y: base_r.y, width: pw, height: ph, visible: true };
+                                if (pointInsideNodeClipPath(st, pseudo_r, px, py, lt.viewport_width, lt.viewport_height)) {
+                                    hit_self = true;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4332,15 +4370,33 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 wins = (sc_pos > best_sc_pos);
             } else if (sc_pos == 0 && sc_float != best_sc_float) {
                 wins = (sc_float > best_sc_float);
-            } else if (sc_root != NULL_NODE && sc_root == best_sc_root) {
-                if (local_z != best_local_z) {
-                    wins = (local_z > best_local_z);
-                } else {
-                    wins = (local_pos >= best_local_pos);
-                }
+            } else if (sc_root != NULL_NODE && sc_root == best_sc_root && local_z != best_local_z) {
+                wins = (local_z > best_local_z);
+            } else if (sc_root != NULL_NODE && sc_root == best_sc_root && local_pos != best_local_pos) {
+                wins = (local_pos > best_local_pos);
             } else {
-                // Same root stacking level, different or no sub-context -> later in DOM tree order wins
+                // Same stacking level: compare CSS `order` at the lowest common flex/grid ancestor,
+                // falling back to DOM tree order (later node wins).
                 wins = true;
+                if (styles := styles_opt) {
+                    const min_d = if (depth < best_depth) depth else best_depth;
+                    let k: usize = 0;
+                    while (k < min_d && chain[k] == best_chain[k]) : (k += 1) {}
+                    if (k > 0 && k < depth && k < best_depth) {
+                        const lca = @as(usize, chain[k - 1]);
+                        const anc_new = @as(usize, chain[k]);
+                        const anc_best = @as(usize, best_chain[k]);
+                        if (lca < styles.len && anc_new < styles.len && anc_best < styles.len) {
+                            if (styles[lca].display.isFlex() || styles[lca].display.isGrid()) {
+                                const ord_new = styles[anc_new].order;
+                                const ord_best = styles[anc_best].order;
+                                if (ord_new != ord_best) {
+                                    wins = (ord_new > ord_best);
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (wins) {
@@ -4351,6 +4407,11 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 best_sc_float = sc_float;
                 best_local_z = local_z;
                 best_local_pos = local_pos;
+                best_depth = depth;
+                let bi: usize = 0;
+                while (bi < depth) : (bi += 1) {
+                    best_chain[bi] = chain[bi];
+                }
             }
         }
 

@@ -473,7 +473,7 @@
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1429 `wpt_native_cli` 复测确认) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
-| `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |
+| `/css/css-flexbox/` | **250/261 PASS**, 11 FAIL, 0 TIMEOUT (636/667 subtests, Phase 1430 `wpt_native_cli`) | `hittest-overlapping-order` 转绿、`flex` 放行 `sign()` 表达式 | `flex-computed`/`flex-valid` (`calc` flex-grow)、`flexitem-stretch-image`、`hittest-before-pseudo` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **75/82 PASS**, 7 FAIL, 0 TIMEOUT (1,176/1,569 subtests, Phase 1429 `wpt_native_cli`) | `font-size` 父级继承与负值钳位、`oblique 0` 折叠 | `font-computed` (`calc` line-height)、`font-shorthand-variant`、`font-valid` (`caption`/`icon`) |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |

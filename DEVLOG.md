@@ -4728,3 +4728,10 @@
   - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：新增 `stripCssComments` 跳过字符串/`url()` 剥离 `/* ... */`；`splitCssTokens` 与 `isValidCssIdent` 按 CSS Syntax §4.3.7 消耗 1..6 位十六进制转义及最多 1 个空白；`grid-template-*` 对 `repeat(`/`minmax(`/`fit-content(` 触发 `canonGridTrackExpr` 消除空 `[]` 多余空格（`grid-auto-rows-valid`、`grid-template-columns-valid` 转绿）。
   - `window_css_used_p1_impl.cp` & `window_css_used_mid_impl.cp` & `window_css_gcs_impl.cp` & `cssom_norm_impl.cp`：`font-size` 改用 `wpGetParentFontSize` 解析相对单位并将负值钳位至 `0px`；`oblique 0` 折叠为 `normal`；`SH_FONT` 扩展至 13 个 `font-variant-*` longhand，`getComputedStyle().font` 跳过旧 `"font"` 键统一从 longhand 序列化。
 - **验证**：`css-grid/parsing` **46/61 (1,410/1,598)**、`css-fonts/parsing` **75/82**、`svg/coordinate-systems` **8/15**、`css-cascade` **75/90 (723/767)**、`WebCryptoAPI/digest` **1/5 (116/535)**。
+
+## Phase 1430: CSS `flexbox` 250/261（`order` 命中全绿）・`sign()` 放行与 Table Relative 投影
+- **核心修复**：
+  - `css_values_valid_impl.cp`：新增 `isUnitlessReturnFunc` 与 `containsUnitOutsideUnitlessFuncs`，使 `isFlexNumTok` 放行内含单位的 `sign(...)`/`progress(...)`/`sibling-index()` 无单位返回表达式。
+  - `dom_binding.cp` & `layout_model.cp`：`js_document_element_from_point` 基于最近公共祖先 flex/grid `order` 排序并补充 `::before`/`::after` 盒命中；`LayoutBoxNode.css_order` 在 `hitTestNormalSubtreeReverse` 降序遍历（`hittest-overlapping-order` 转绿）。
+  - `matcher.cp` & `table_deep.cp`：新增 `Matcher.isFirstLetterDisallowedDisplay` 与 `TableRelativeOffset` Stage 10 偏移传递。
+- **验证**：`css-flexbox` **250/261 (636/667)**、`css-tables` **17/18**、`css-ui/parsing` **36/39**、`selection/shadow-dom` **16/19**、`css-display` **46/52**。

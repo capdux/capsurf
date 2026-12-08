@@ -466,6 +466,7 @@ pub struct LayoutBoxNode {
     is_fixed: bool = false;
     clips_overflow: bool = false;
     baseline_offset: f32 = -1.0;
+    css_order: i32 = 0;
 
     fn marginBox(): LayoutRect {
         return _.border_box.outsetBy(_.margin.top, _.margin.right, _.margin.bottom, _.margin.left);
@@ -1173,18 +1174,43 @@ pub struct MoliLayoutTree {
         if (!_.isValidBox(box_id) || depth > 256) {
             return false;
         }
-        // Traverse children from last_child to first_child (reverse document order).
+        // Traverse children in reverse paint order (higher css_order first, then reverse document order).
+        let children: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
+        defer children.deinit(allocator);
         let child = _.boxes.items[@as(usize, box_id)].last_child;
         let guard: u32 = 0;
         while (_.isValidBox(child) && guard < 65536) : (guard += 1) {
-            const cnode = _.boxes.items[@as(usize, child)];
+            children.append(allocator, child)?;
+            const prev = _.boxes.items[@as(usize, child)].prev_sibling;
+            if (prev == child) {
+                break;
+            }
+            child = prev;
+        }
+        let si: usize = 1;
+        while (si < children.items.len) : (si += 1) {
+            const key_id = children.items[si];
+            const key_ord = _.boxes.items[@as(usize, key_id)].css_order;
+            let sj: usize = si;
+            while (sj > 0) {
+                const prev_id = children.items[sj - 1];
+                if (_.boxes.items[@as(usize, prev_id)].css_order >= key_ord) {
+                    break;
+                }
+                children.items[sj] = prev_id;
+                sj -= 1;
+            }
+            children.items[sj] = key_id;
+        }
+        for (c_id of children.items) {
+            const cnode = _.boxes.items[@as(usize, c_id)];
             if (!cnode.establishes_stacking_context) {
                 const matches_layer = (cnode.is_out_of_flow == want_positioned);
                 if (matches_layer) {
                     // Children paint on top of their parent, so test children first.
                     const found_child = _.hitTestNormalSubtreeReverse(
                         allocator,
-                        child,
+                        c_id,
                         px,
                         py,
                         depth + 1,
@@ -1195,7 +1221,7 @@ pub struct MoliLayoutTree {
                     if (found_child && stop_on_first) {
                         return true;
                     }
-                    if (hit := _.testSingleBox(child, px, py, depth + 1)) {
+                    if (hit := _.testSingleBox(c_id, px, py, depth + 1)) {
                         results.append(allocator, hit)?;
                         if (stop_on_first) {
                             return true;
@@ -1208,7 +1234,7 @@ pub struct MoliLayoutTree {
                     // Positioned pass descends into normal-flow wrappers to reach nested positioned non-SC descendants.
                     const found_nested = _.hitTestNormalSubtreeReverse(
                         allocator,
-                        child,
+                        c_id,
                         px,
                         py,
                         depth + 1,
@@ -1221,11 +1247,6 @@ pub struct MoliLayoutTree {
                     }
                 }
             }
-            const prev = cnode.prev_sibling;
-            if (prev == child) {
-                break;
-            }
-            child = prev;
         }
         return false;
     }

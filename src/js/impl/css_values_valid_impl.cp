@@ -4531,9 +4531,82 @@ fn isValidOffsetShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     return true;
 }
 
+fn isUnitlessReturnFunc(name: []const u8): bool {
+    const FNS: [9][]const u8 = ["sign", "progress", "media-progress", "container-progress", "sibling-index", "sibling-count", "sin", "cos", "tan"];
+    return inStringListIgnoreCase(name, FNS[0..]);
+}
+
+fn containsUnitOutsideUnitlessFuncs(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (ch == '%') return true;
+        if (isAlpha(ch) || ch == '_' || ch == '-') {
+            let id_end = i + 1;
+            while (id_end < s.len && isIdentChar(s[id_end])) : (id_end += 1) {}
+            if (id_end < s.len && s[id_end] == '(') {
+                const fn_name = s[i..id_end];
+                if (isUnitlessReturnFunc(fn_name)) {
+                    let d: i32 = 1;
+                    let k = id_end + 1;
+                    while (k < s.len && d > 0) : (k += 1) {
+                        if (s[k] == '(') d += 1
+                        else if (s[k] == ')') d -= 1;
+                    }
+                    i = k;
+                    continue;
+                }
+                i = id_end + 1;
+                continue;
+            }
+            i = id_end;
+            continue;
+        }
+        if (isDigit(ch) || (ch == '.' && i + 1 < s.len && isDigit(s[i + 1]))) {
+            let j = i;
+            if (s[j] == '.') j += 1;
+            while (j < s.len && (isDigit(s[j]) || s[j] == '.')) : (j += 1) {}
+            if (j < s.len && (s[j] == 'e' || s[j] == 'E')) {
+                let k = j + 1;
+                if (k < s.len && (s[k] == '+' || s[k] == '-')) k += 1;
+                if (k < s.len && isDigit(s[k])) {
+                    while (k < s.len && isDigit(s[k])) : (k += 1) {}
+                    j = k;
+                }
+            }
+            if (j < s.len) {
+                if (s[j] == '%') return true;
+                if (isAlpha(s[j])) {
+                    let uend = j;
+                    while (uend < s.len && isAlpha(s[uend])) : (uend += 1) {}
+                    const u = s[j..uend];
+                    if (isLenUnit(u) || inStringListIgnoreCase(u, VALID_ANG_UNITS[0..]) || inStringListIgnoreCase(u, VALID_TIME_UNITS[0..])) {
+                        return true;
+                    }
+                    i = uend;
+                    continue;
+                }
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn isFlexNumTok(t: []const u8): bool {
     if (isNonNegNumber(t) && !startsWith(t, "-")) return true;
-    return startsWithAnyFuncIgnoreCase(t, SL_107[0..]) && !containsUnitToken(t);
+    if (startsWithAnyFuncIgnoreCase(t, SL_107[0..]) ||
+        startsWithAnyFuncIgnoreCase(t, SL_115[0..]) ||
+        startsWithIgnoreCase(t, "sibling-index(") ||
+        startsWithIgnoreCase(t, "sibling-count(") ||
+        startsWithIgnoreCase(t, "progress(") ||
+        startsWithIgnoreCase(t, "media-progress(") ||
+        startsWithIgnoreCase(t, "container-progress(")) {
+        return !containsUnitOutsideUnitlessFuncs(t);
+    }
+    return false;
 }
 
 fn isFlexBasisTok(vctx: CssValCtx, t: []const u8): bool {

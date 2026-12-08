@@ -7059,3 +7059,8 @@
 - **修改**：
   - `src/js/impl/{css_values_valid,cssom_norm,window_css_used_p1,window_css_used_p2,window_css_used_mid,window_css_gcs}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-grid/parsing` **46/61 (1,410/1,598)**、`css-fonts/parsing` **75/82**、`/svg/coordinate-systems/` **8/15**）
+
+### Phase 1430 (2026-12-08)
+- **修改**：
+  - `src/js/impl/css_values_valid_impl.cp`、`src/js/dom_binding.cp`、`src/layout/layout_model.cp`、`src/css/matcher.cp`、`src/layout/table_deep.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-flexbox` **250/261**，`hittest-overlapping-order` 转绿；刷新 4 个 WPT 目录基线）
