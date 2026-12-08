@@ -1614,35 +1614,36 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
             }
         }
         const eff_toks = toks.items[0..eff_len];
-        if (std.mem.eql(u8, fn_name, "inset")) {
-            let ri2: usize? = null;
-            let k: usize = 0;
-            while (k < eff_toks.len) : (k += 1) {
-                if (eqlIgnoreCase(eff_toks[k], "round")) { ri2 = k; break; }
-            }
-            const pre_str = collapse4Join(alloc, eff_toks[0 .. ri2 ?? eff_toks.len]);
-            let post_str: []const u8 = "";
-            if (r_i := ri2) {
-                const r_toks = eff_toks[r_i + 1 ..];
-                let sl_idx: usize? = null;
-                let si: usize = 0;
-                while (si < r_toks.len) : (si += 1) {
-                    if (std.mem.eql(u8, r_toks[si], "/")) { sl_idx = si; break; }
-                }
-                if (sl_idx == null) {
-                    post_str = std.fmt.allocPrint(alloc, " round {s}", .{ collapse4Join(alloc, r_toks) }) catch "";
-                } else {
-                    const rx = collapse4Join(alloc, r_toks[0..sl_idx.?]);
-                    const ry = collapse4Join(alloc, r_toks[sl_idx.? + 1 ..]);
-                    post_str = if (std.mem.eql(u8, rx, ry))
-                        (std.fmt.allocPrint(alloc, " round {s}", .{ rx }) catch "")
-                    else
-                        (std.fmt.allocPrint(alloc, " round {s} / {s}", .{ rx, ry }) catch "");
-                }
-            }
-            return std.fmt.allocPrint(alloc, "inset({s}{s})", .{ pre_str, post_str }) catch "";
+        let ri2: usize? = null;
+        let k: usize = 0;
+        while (k < eff_toks.len) : (k += 1) {
+            if (eqlIgnoreCase(eff_toks[k], "round")) { ri2 = k; break; }
         }
-        return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_name, joinSlices(alloc, toks.items, " ") }) catch "";
+        const head_toks = eff_toks[0 .. ri2 ?? eff_toks.len];
+        const pre_str = if (std.mem.eql(u8, fn_name, "inset"))
+            collapse4Join(alloc, head_toks)
+        else
+            joinSlices(alloc, head_toks, " ");
+        let post_str: []const u8 = "";
+        if (r_i := ri2) {
+            const r_toks = eff_toks[r_i + 1 ..];
+            let sl_idx: usize? = null;
+            let si: usize = 0;
+            while (si < r_toks.len) : (si += 1) {
+                if (std.mem.eql(u8, r_toks[si], "/")) { sl_idx = si; break; }
+            }
+            if (sl_idx == null) {
+                post_str = std.fmt.allocPrint(alloc, " round {s}", .{ collapse4Join(alloc, r_toks) }) catch "";
+            } else {
+                const rx = collapse4Join(alloc, r_toks[0..sl_idx.?]);
+                const ry = collapse4Join(alloc, r_toks[sl_idx.? + 1 ..]);
+                post_str = if (std.mem.eql(u8, rx, ry))
+                    (std.fmt.allocPrint(alloc, " round {s}", .{ rx }) catch "")
+                else
+                    (std.fmt.allocPrint(alloc, " round {s} / {s}", .{ rx, ry }) catch "");
+            }
+        }
+        return std.fmt.allocPrint(alloc, "{s}({s}{s})", .{ fn_name, pre_str, post_str }) catch "";
     }
     if (std.mem.eql(u8, fn_name, "polygon")) {
         const raw_segs = splitTopLevelComma(alloc, inner);
@@ -1712,10 +1713,36 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
     }
     const raw_segs = splitTopLevelComma(alloc, inner);
     let seg_strs: std.ArrayListUnmanaged([]const u8) = .empty;
-    for (seg of raw_segs) {
-        const st = splitCssTokens(alloc, seg);
+    let seg_idx: usize = 0;
+    while (seg_idx < raw_segs.len) : (seg_idx += 1) {
+        const st = splitCssTokens(alloc, raw_segs[seg_idx]);
+        const is_arc = st.len > 0 && eqlIgnoreCase(st[0], "arc");
         let nt: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (t of st) nt.append(alloc, normShapeLenTok(alloc, t)) catch {};
+        let ti: usize = 0;
+        while (ti < st.len) : (ti += 1) {
+            const t = st[ti];
+            if (seg_idx == 0 && eqlIgnoreCase(t, "nonzero")) continue;
+            if (is_arc) {
+                if (eqlIgnoreCase(t, "small") || eqlIgnoreCase(t, "ccw")) continue;
+                if (eqlIgnoreCase(t, "rotate") && ti + 1 < st.len) {
+                    const nxt = st[ti + 1];
+                    if (pn := parseNumberPrefix(nxt)) {
+                        if (pn.val == 0.0) {
+                            const rest = nxt[pn.end..];
+                            if (rest.len == 0 || eqlIgnoreCase(rest, "deg") || eqlIgnoreCase(rest, "rad") || eqlIgnoreCase(rest, "grad") || eqlIgnoreCase(rest, "turn")) {
+                                ti += 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            const norm_t = if (startsWithIgnoreCase(t, "calc(") || parseNumberPrefix(t) != null)
+                normShapeLenTok(alloc, t)
+            else
+                toLowerAlloc(alloc, t);
+            nt.append(alloc, norm_t) catch {};
+        }
         seg_strs.append(alloc, joinSlices(alloc, nt.items, " ")) catch {};
     }
     return std.fmt.allocPrint(alloc, "shape({s})", .{ joinSlices(alloc, seg_strs.items, ", ") }) catch "";

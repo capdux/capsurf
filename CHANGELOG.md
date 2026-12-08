@@ -7044,3 +7044,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/js/impl/{css_values_valid,cssom_norm,cssom_rules,window_css_used_geom,window_css_used_p1}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-transforms/parsing` **28/28 = 100%**、`css-overflow/parsing` **32/32 = 100%**、`css-shapes/parsing` **120/121**、`css-values/minmax-` **16/19**、`round-` **488/566**）
+
+### Phase 1427 (2026-12-08)
+- **修改**：
+  - `src/js/impl/{css_values_valid,cssom_norm,window_css_used_geom}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-shapes/parsing` **13/13 = 100%**、`css-masking/parsing` **27/28**、`css-backgrounds/parsing` **69/74**、`css-variables` **202/224**、`css-lists` **114/182**）

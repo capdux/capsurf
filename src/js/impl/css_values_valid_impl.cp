@@ -2710,8 +2710,76 @@ fn isValidSymbolsFn(alloc: std.mem.Allocator, tok: []const u8): bool {
     return true;
 }
 
+fn isStrictlyNegativeToken(tok: []const u8): bool {
+    if (tok.len < 2 || tok[0] != '-') return false;
+    let i: usize = 1;
+    while (i < tok.len) : (i += 1) {
+        const ch = tok[i];
+        if (ch == '0' || ch == '.') continue;
+        if (ch >= '1' && ch <= '9') return true;
+        return false;
+    }
+    return false;
+}
+
+fn isValidRadialGradientNoNegSize(s: []const u8): bool {
+    const lparen: usize = if (startsWithIgnoreCase(s, "repeating-radial-gradient(")) 25 else 15;
+    let inner = s[lparen + 1 .. s.len];
+    if (inner.len > 0 && inner[inner.len - 1] == ')') {
+        inner = inner[0 .. inner.len - 1];
+    }
+    let depth: i32 = 0;
+    let comma_idx: usize = inner.len;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const ch = inner[i];
+        if (ch == '(') depth += 1
+        else if (ch == ')' && depth > 0) depth -= 1
+        else if (ch == ',' && depth == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const prelude = trimCss(inner[0..comma_idx]);
+    if (prelude.len == 0) return false;
+
+    let pos: usize = 0;
+    let tok_idx: usize = 0;
+    while (pos < prelude.len) {
+        while (pos < prelude.len && (prelude[pos] == ' ' || prelude[pos] == '\t' || prelude[pos] == '\n' || prelude[pos] == '\r')) : (pos += 1) {}
+        if (pos >= prelude.len) break;
+        const start = pos;
+        let tdepth: i32 = 0;
+        while (pos < prelude.len) : (pos += 1) {
+            const ch = prelude[pos];
+            if (ch == '(') tdepth += 1
+            else if (ch == ')' && tdepth > 0) tdepth -= 1
+            else if (tdepth == 0 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) break;
+        }
+        const tok = prelude[start..pos];
+        if (eqlIgnoreCase(tok, "at")) break;
+        if (tok_idx == 0) {
+            const is_shape_or_size = eqlIgnoreCase(tok, "circle") ||
+                eqlIgnoreCase(tok, "ellipse") ||
+                eqlIgnoreCase(tok, "closest-side") ||
+                eqlIgnoreCase(tok, "farthest-side") ||
+                eqlIgnoreCase(tok, "closest-corner") ||
+                eqlIgnoreCase(tok, "farthest-corner") ||
+                (tok.len > 0 && (tok[0] == '-' || tok[0] == '+' || tok[0] == '.' || (tok[0] >= '0' && tok[0] <= '9')));
+            if (!is_shape_or_size) break;
+        }
+        if (isStrictlyNegativeToken(tok)) return false;
+        tok_idx += 1;
+    }
+    return true;
+}
+
 fn isValidGradientFuncPrefix(s: []const u8): bool {
-    return startsWithAnyFuncIgnoreCase(s, SL_83[0..]);
+    if (!startsWithAnyFuncIgnoreCase(s, SL_83[0..])) return false;
+    if (startsWithIgnoreCase(s, "radial-gradient(") || startsWithIgnoreCase(s, "repeating-radial-gradient(")) {
+        return isValidRadialGradientNoNegSize(s);
+    }
+    return true;
 }
 
 struct MaskLayerState {
@@ -4211,7 +4279,7 @@ fn isValidBorderImageShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     const seg0_str = if (slashes.len == 1) last_clean else slashes[0];
     if (slashes.len >= 2 && seg0_str.len == 0) return false;
     if (slashes.len == 2 && last_clean.len == 0) return false;
-    if (slashes.len == 3 && (slashes[1].len == 0 || last_clean.len == 0)) return false;
+    if (slashes.len == 3 && last_clean.len == 0) return false;
 
     const seg0 = splitCssTokens(vctx.alloc, seg0_str);
     let src_val: []const u8 = "none";
@@ -4238,7 +4306,9 @@ fn isValidBorderImageShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     if (!isValidCssValueNative(vctx, "border-image-slice", slice_raw)) return false;
     if (slashes.len >= 2) {
         const w_raw = if (slashes.len == 2) last_clean else slashes[1];
-        if (!isValidCssValueNative(vctx, "border-image-width", w_raw)) return false;
+        if (slashes.len == 2 || w_raw.len > 0) {
+            if (!isValidCssValueNative(vctx, "border-image-width", w_raw)) return false;
+        }
     }
     if (slashes.len == 3) {
         if (!isValidCssValueNative(vctx, "border-image-outset", last_clean)) return false;

@@ -2200,8 +2200,72 @@ fn ugReplaceUnitScaled(alloc: std.mem.Allocator, s: []const u8, unit: []const u8
     return out.items;
 }
 
+fn ugReplaceChExWithPx(alloc: std.mem.Allocator, s: []const u8, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]));
+        if (left_ok) {
+            if (nu := ugParseNumberPrefix(s, i)) {
+                if (ugEqlIgnoreCase(nu.unit, "ch")) {
+                    const vs = std.fmt.allocPrint(alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
+                    out.appendSlice(alloc, vs) catch {};
+                    i = nu.end_pos;
+                    continue;
+                }
+                if (ugEqlIgnoreCase(nu.unit, "ex")) {
+                    const vs = std.fmt.allocPrint(alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
+                    out.appendSlice(alloc, vs) catch {};
+                    i = nu.end_pos;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
+}
+
+fn ugResolveSignFns(uctx: UgCtx, s: []const u8, font_size: f64, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
+    if (ugIndexOfIgnoreCase(s, "sign(") == null) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]) && s[i - 1] != '-');
+        if (left_ok && i + 5 <= s.len && ugEqlIgnoreCase(s[i .. i + 5], "sign(")) {
+            let depth: usize = 1;
+            let j: usize = i + 5;
+            while (j < s.len && depth > 0) : (j += 1) {
+                if (s[j] == '(') depth += 1
+                else if (s[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inner = s[i + 5 .. j - 1];
+                const inner_res = ugResolveSignFns(uctx, inner, font_size, ch_unit_text, ex_unit_text);
+                const inner_px = ugReplaceChExWithPx(uctx.alloc, inner_res, ch_unit_text, ex_unit_text);
+                if (v := ugEvalCssLengthExpr(uctx, inner_px, null, font_size, null)) {
+                    if (!std.math.isNan(v)) {
+                        if (v > 0.0) out.appendSlice(uctx.alloc, "1") catch {}
+                        else if (v < 0.0) out.appendSlice(uctx.alloc, "-1") catch {}
+                        else out.appendSlice(uctx.alloc, "0") catch {};
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(uctx.alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
+}
+
 fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
-    const tl = ugToLowerAlloc(uctx.alloc, tok);
+    let tl = ugToLowerAlloc(uctx.alloc, tok);
+    if (ugIndexOfIgnoreCase(tl, "sign(") != null) {
+        tl = ugResolveSignFns(uctx, tl, font_size, ch_unit_text, ex_unit_text);
+    }
     if (nu := ugParseNumberPrefix(tl, 0)) {
         if (nu.end_pos == tl.len && nu.unit.len == 0 && nu.num == 0.0) return "0px";
         if (nu.end_pos == tl.len && std.mem.eql(u8, nu.unit, "%")) return tl;
@@ -2456,24 +2520,28 @@ fn ugShapeEvalTok(
         expr = ugReplaceSiblingIndex(uctx.alloc, expr, si);
     }
 
-    if (ugIndexOfIgnoreCase(expr, "sign(") != null && JS_IsFunction(uctx.ctx, eval_sign_fn)) {
-        const j_e = jsNewString(uctx.ctx, expr);
-        defer JS_FreeValue(uctx.ctx, j_e);
-        let s_args: [2]JSValue = [j_e, element];
-        const s_res = JS_Call(uctx.ctx, eval_sign_fn, uctx.global_obj, 2, unsafe { @ptrCast(&s_args[0]) });
-        if (jsIsException(s_res)) {
-            ugClearEx(uctx.ctx);
-        } else {
-            defer JS_FreeValue(uctx.ctx, s_res);
-            if (s_res.tag == JS_TAG_STRING) {
-                let s_len: usize = 0;
-                const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, s_res, 0);
-                if (s_ptr != null) {
-                    defer JS_FreeCString(uctx.ctx, s_ptr);
-                    const s_slice = unsafe { s_ptr.?[0..s_len] };
-                    expr = uctx.alloc.dupe(u8, s_slice) catch expr;
+    if (ugIndexOfIgnoreCase(expr, "sign(") != null) {
+        if (JS_IsFunction(uctx.ctx, eval_sign_fn)) {
+            const j_e = jsNewString(uctx.ctx, expr);
+            defer JS_FreeValue(uctx.ctx, j_e);
+            let s_args: [2]JSValue = [j_e, element];
+            const s_res = JS_Call(uctx.ctx, eval_sign_fn, uctx.global_obj, 2, unsafe { @ptrCast(&s_args[0]) });
+            if (jsIsException(s_res)) {
+                ugClearEx(uctx.ctx);
+            } else {
+                defer JS_FreeValue(uctx.ctx, s_res);
+                if (s_res.tag == JS_TAG_STRING) {
+                    let s_len: usize = 0;
+                    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, s_res, 0);
+                    if (s_ptr != null) {
+                        defer JS_FreeCString(uctx.ctx, s_ptr);
+                        const s_slice = unsafe { s_ptr.?[0..s_len] };
+                        expr = uctx.alloc.dupe(u8, s_slice) catch expr;
+                    }
                 }
             }
+        } else {
+            expr = ugResolveSignFns(uctx, expr, font_size, ch_unit_text, ex_unit_text);
         }
     }
 

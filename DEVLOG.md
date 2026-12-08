@@ -4708,3 +4708,10 @@
   - `cssom_norm_impl.cp`：`normScaleTokens` 接入 `canonicalizeCalcToken`（`css-transforms/parsing` **28/28**）；`MATH_FN_NAMES` 补齐 `round/mod/rem`；单参 `min/max` 序列化 `calc(...)`。
   - `window_css_used_geom_impl.cp` & `dom_binding.cp` & `window_css_used_p1_impl.cp`：`path()` 输出大写绝对坐标、`formatCssPxVal` 对齐 4 位精度、`ugEvalCssLengthExpr` 支持 `round` 策略与 `NaN`。
 - **验证**：`css-transforms/parsing` **28/28 (392/392)**、`css-overflow/parsing` **32/32 (356/356)**、`css-shapes/parsing` **12/13 (120/121)**、`css-values/minmax-` **16/19 (692/708)**、`round-` **488/566**。
+
+## Phase 1427: CSS `shapes/parsing` 13/13 全绿・`masking/parsing` 27/28・`variables` 202/224
+- **核心修复**：
+  - `cssom_norm_impl.cp`：`xywh`/`rect` 统一裁剪全零 `round` 并复用 `collapse4Join`；`shape(...)` 指令转小写并移除默认 `nonzero`/`small`/`ccw`/`rotate 0deg`。
+  - `window_css_used_geom_impl.cp`：新增 `ugResolveSignFns` 在原生侧求值 `sign(1em - 1px)`，`css-shapes/parsing` 实现 **13/13 (121/121)** 全绿。
+  - `css_values_valid_impl.cp`：允许 `border-image` `/ /` 省略宽度，拦截 `radial-gradient` 严格负数半径。
+- **验证**：`css-shapes/parsing` **13/13 (121/121)**、`css-masking/parsing` **27/28 (452/474)**、`css-backgrounds/parsing` **69/74 (887/916)**、`css-variables` **202/224**、`css-lists` **114/182**。

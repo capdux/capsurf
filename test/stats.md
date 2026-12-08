@@ -468,20 +468,20 @@
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
 | `/css/css-contain/` | **69/69 PASS (100%)**, 0 FAIL, 0 TIMEOUT (78/78 subtests, Phase 1419 `wpt_native_cli`) | `contain-paint-049` & `content-visibility-hidden-*` 全绿 | — |
 | `/css/css-overflow/parsing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (356/356 subtests, Phase 1426 `wpt_native_cli`) | `scroll-buttons-{valid,invalid}` 转绿，已全过不再重测 | — |
-| `/css/css-backgrounds/parsing/` | **67/74 PASS**, 7 FAIL, 0 TIMEOUT (877/916 subtests, Phase 1425 `wpt_native_cli`) | **+15 文件**大幅跃升 | `border-shorthand` 等 7 项 |
-| `/css/css-shapes/parsing/` | **12/13 PASS**, 1 FAIL, 0 TIMEOUT (120/121 subtests, Phase 1426 `wpt_native_cli`) | `shape-outside-computed` `path` 转绿（仅余 1 子测） | `circle(at ... sign(1em - 1px))` |
-| `/css/css-masking/parsing/` | **25/28 PASS**, 3 FAIL, 0 TIMEOUT (446/474 subtests, Phase 1425 `wpt_native_cli`) | **+10 文件**大幅跃升 | `clip-path-shape-parsing`、`clip-path-valid` |
+| `/css/css-backgrounds/parsing/` | **69/74 PASS**, 5 FAIL, 0 TIMEOUT (887/916 subtests, Phase 1427 `wpt_native_cli`) | `border-image-valid` & `border-image-slice-computed` 转绿 | `webkit-border-radius-valid`、`border-image-outset-computed` 等 5 项 |
+| `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
+| `/css/css-masking/parsing/` | **27/28 PASS**, 1 FAIL, 0 TIMEOUT (452/474 subtests, Phase 1427 `wpt_native_cli`) | `clip-path-valid` & `clip-path-shape-parsing` 转绿（仅余 1 项） | `mask-image-computed.html` |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **76/82 PASS**, 6 FAIL, 0 TIMEOUT (1,454/1,569 subtests, Phase 1425 `wpt_native_cli`) | **+33 文件**大幅跃升 | `font-family` 引号、`oblique 0deg`、`font-shorthand-variant` 等 6 项 |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
-| `/css/css-variables/` | **60/194 PASS** -> **63/194 PASS** | `variable-empty-name-reserved`, `variable-exponential-blowup` (OOM->PASS), `missing-closing-nested-fallback` | `css-variable-change-style-{001,002}`、`variable-substitution-basic`、95 项 1008px reftest 同源偏移 |
+| `/css/css-variables/` | **202/224 PASS**, 22 FAIL, 0 TIMEOUT (566/698 subtests, Phase 1427 `wpt_native_cli`) | **+139 文件**大幅跃升 | `missing-closing-nested-fallback`、`variable-first-line` 等 |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
-| `/css/css-lists/` | **46/182 PASS** (testharness **24/24**) | `inheritance` 10/10 | 收紧 2 项 reftest unexpected PASS；`reversed` 计数器与 `display:none/contents` 计数更新 |
+| `/css/css-lists/` | **114/182 PASS** (324/422 subtests, Phase 1427 `wpt_native_cli`) | **+68 文件**大幅跃升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-grid/parsing/` | **42/61 PASS**, 19 FAIL, 0 TIMEOUT (1,404/1,598 subtests, Phase 1425 `wpt_native_cli`) | **+27 文件**大幅跃升 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple` |
 | `/css/css-values/minmax-` | **16/19 PASS**, 3 FAIL, 0 TIMEOUT (692/708 subtests, Phase 1426 `wpt_native_cli`) | `minmax-length-computed`、`min(1% + 1px)` 等转绿 | `minmax-length-percent-serialize` 等 3 项 |
 
