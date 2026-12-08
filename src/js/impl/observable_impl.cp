@@ -76,8 +76,8 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  }
     \\
     \\  class Subscriber {
-    \\    constructor(token) {
-    \\      if (token !== INTERNAL) {
+    \\    constructor() {
+    \\      if (arguments[0] !== INTERNAL) {
     \\        throw new _TypeError('Illegal constructor');
     \\      }
     \\      subState.set(this, {
@@ -124,7 +124,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (!st.active) return;
     \\      const errFn = st.errorFn;
     \\      const obsObj = st.observerObj;
-    \\      closeSubscription(this);
+    \\      closeSubscription(this, err);
     \\      if (errFn) {
     \\        try {
     \\          errFn.call(obsObj, err);
@@ -218,9 +218,11 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\
     \\  function toUint64Range(amount) {
     \\    const n = Number(amount);
-    \\    if (Number.isNaN(n) || n < 0) return 0;
-    \\    if (!Number.isFinite(n)) return Infinity;
-    \\    return Math.floor(n);
+    \\    if (!Number.isFinite(n) || n === 0) return 0;
+    \\    const t = Math.trunc(n);
+    \\    if (t === 0) return 0;
+    \\    if (t > 0 && t <= Number.MAX_SAFE_INTEGER) return t;
+    \\    return Number(BigInt.asUintN(64, BigInt(t)));
     \\  }
     \\
     \\  function combineSignals(sigA, sigB) {
@@ -284,7 +286,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (value instanceof Observable || obsState.has(value)) {
     \\        return value;
     \\      }
-    \\      if (value !== null && value !== undefined) {
+    \\      if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
     \\        const asyncIterMethod = value[_Symbol.asyncIterator];
     \\        if (asyncIterMethod !== undefined && asyncIterMethod !== null) {
     \\          if (typeof asyncIterMethod !== 'function') {

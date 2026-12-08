@@ -7029,3 +7029,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/layout/projection.cp`、`src/js/impl/{html_media_track,node_core,observable,shim_boot_bridges}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/custom-elements/` **17/17 = 100%**、`/dom/observable/` **12/23 (206/270)**、`/css/css-position/sticky/` **40/99 (83/147)**）
+
+### Phase 1424 (2026-12-08)
+- **修改**：
+  - `src/js/impl/{crypto,selector,observable}_impl.cp`、`src/dom/dom.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WebCrypto `hkdf` **3,661/3,661**、`encrypt_decrypt` **563/1,753**、`:dir()` **20/23**、`/dom/observable/` **14/23 (212/270)**、`css-grid/parsing` **42/61**、`css-syntax` **15/24**）

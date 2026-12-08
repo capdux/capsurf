@@ -1537,6 +1537,14 @@ fn canonicalizeComplexSelector(
                         out.appendSlice(alloc, sub) catch {};
                     }
                     out.append(alloc, ')') catch {};
+                } else if (std.mem.eql(u8, p_name, ":dir")) {
+                    if (inner.len == 0 || consumeSelectorIdent(inner, 0) != @as(isize, @intCast(inner.len))) {
+                        out.deinit(alloc);
+                        return null;
+                    }
+                    out.appendSlice(alloc, ":dir(") catch {};
+                    out.appendSlice(alloc, inner) catch {};
+                    out.append(alloc, ')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":state")) {
                     if (!isValidStateIdent(inner)) { out.deinit(alloc); return null; }
                     out.appendSlice(alloc, ":state(") catch {};
@@ -2952,13 +2960,13 @@ fn matchesCompoundSelector(
                 if (!matched_lang) return false;
             } else if (std.mem.startsWith(u8, pseudo, ":dir(") && std.mem.endsWith(u8, pseudo, ")")) {
                 const d_val = trimCssWs(pseudo[5 .. pseudo.len - 1]);
-                if (!std.mem.eql(u8, d_val, "ltr") && !std.mem.eql(u8, d_val, "rtl")) return false;
+                if (!eqlIgnoreCaseAscii(d_val, "ltr") && !eqlIgnoreCaseAscii(d_val, "rtl")) return false;
                 if (!jsHasGlobalFn(ctx, "__capsurf_getNodeDirectionality")) return false;
                 const dir_res = jsCallGlobal1(ctx, "__capsurf_getNodeDirectionality", el);
                 defer JS_FreeValue(ctx, dir_res);
                 const dir_str = jsToSliceAlloc(ctx, dir_res, alloc) orelse return false;
                 defer alloc.free(dir_str);
-                if (!std.mem.eql(u8, dir_str, d_val)) return false;
+                if (!eqlIgnoreCaseAscii(dir_str, d_val)) return false;
             } else if (std.mem.startsWith(u8, pseudo, ":state(") && std.mem.endsWith(u8, pseudo, ")")) {
                 const st_name = trimCssWs(pseudo_raw[7 .. pseudo_raw.len - 1]);
                 const cs = jsGetProp(ctx, el, "_customStates");

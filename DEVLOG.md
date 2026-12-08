@@ -4688,3 +4688,10 @@
   - `observable_impl.cp` & `shim_boot_bridges_impl.cp`：修复 `OBSERVABLE_BOOTSTRAP_JS` 动态获取 `AbortController`/`EventTarget` 及延迟挂载 `EventTarget.prototype.when`。
   - `projection.cp` & `dom_binding.cp`：拆分 X/Y 单轴 sticky scrollport、跳过 `overflow: clip`、按真实 containing block 解析 sticky 约束与百分比 inset，并在 `computeOffsetCoordNative` 计入根滚动偏移。
 - **验证**：`wpt_native_cli` 复测 `/custom-elements/` **17/17 (148/148)**、`/dom/observable/` **12/23 (206/270)**、`/css/css-position/sticky/` **40/99 (83/147)**。
+
+## Phase 1424: WebCrypto `deriveBits`/`deriveKey`/`encrypt`/`decrypt` 实装 (+4,037 子测)
+- **核心修复**：
+  - `crypto_impl.cp`：实装 PBKDF2-HMAC、HKDF Extract+Expand、ECDH P-256/P-384、X25519 密钥派生及 AES-GCM/AES-CBC/AES-CTR/ChaCha20-Poly1305 加解密与严格 usage/算法校验。
+  - `selector_impl.cp` & `dom.cp`：`canonicalizeComplexSelector` 为 `:dir()` 补齐单 `<ident>` 合法性校验，修复 `dir-selector-querySelector`。
+  - `observable_impl.cp`：`Subscriber.length == 0`、`ToUint64` 负数回绕、`Observable.from` 拒原始字符串及 `error(err)` 透传。
+- **验证**：`hkdf` **3,661/3,661**、`cfrg_curves_bits_curve25519` **19/19**、`encrypt_decrypt` **563/1,753**、`dir-*` **20/23**、`observable` **14/23 (212/270)**、`css-grid/parsing` **42/61**、`css-syntax` **15/24**。

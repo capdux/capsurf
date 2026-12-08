@@ -1252,7 +1252,7 @@ pub struct Document {
     }
 
     pub fn matchesDir(node_id: NodeId, raw_want: []const u8): bool {
-        const want = std.mem.trim(u8, raw_want, " \t\r\n'\"");
+        const want = std.mem.trim(u8, raw_want, " \t\r\n");
         if (want.len == 0) return false;
         const want_rtl = std.ascii.eqlIgnoreCase(want, "rtl");
         const want_ltr = std.ascii.eqlIgnoreCase(want, "ltr");

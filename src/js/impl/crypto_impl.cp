@@ -803,12 +803,35 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
 
         let pub_raw: []const u8 = seed;
         let ed_pub_buf: [32]u8 = [0; 32];
+        let p256_pub_buf: [65]u8 = [0; 65];
+        let p384_pub_buf: [97]u8 = [0; 97];
         if (std.mem.eql(u8, entry.upper_name, "ED25519") && seed.len == 32) {
             let s32: [32]u8 = [0; 32];
             @memcpy(&s32, seed);
             if (kp := std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch null) {
                 ed_pub_buf = kp.public_key.toBytes();
                 pub_raw = ed_pub_buf[0..32];
+            }
+        } else if (std.mem.eql(u8, entry.upper_name, "X25519") && seed.len == 32) {
+            let s32: [32]u8 = [0; 32];
+            @memcpy(&s32, seed);
+            ed_pub_buf = std.crypto.dh.X25519.recoverPublicKey(s32);
+            pub_raw = ed_pub_buf[0..32];
+        } else if (std.mem.eql(u8, entry.upper_name, "ECDH")) {
+            if (std.mem.eql(u8, named_curve, "P-256") && seed.len == 32) {
+                let s32: [32]u8 = [0; 32];
+                @memcpy(&s32, seed);
+                if (pt := std.crypto.ecc.P256.basePoint.mul(s32, .big) catch null) {
+                    p256_pub_buf = pt.toUncompressedSec1();
+                    pub_raw = p256_pub_buf[0..65];
+                }
+            } else if (std.mem.eql(u8, named_curve, "P-384") && seed.len == 48) {
+                let s48: [48]u8 = [0; 48];
+                @memcpy(&s48, seed);
+                if (pt := std.crypto.ecc.P384.basePoint.mul(s48, .big) catch null) {
+                    p384_pub_buf = pt.toUncompressedSec1();
+                    pub_raw = p384_pub_buf[0..97];
+                }
             }
         }
 
@@ -834,26 +857,346 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     return makeResolvedPromise(ctx, sk);
 }
 
+fn digestByteLen(hash_name: []const u8): usize {
+    if (std.mem.eql(u8, hash_name, "SHA-1")) return 20;
+    if (std.mem.eql(u8, hash_name, "SHA-384")) return 48;
+    if (std.mem.eql(u8, hash_name, "SHA-512")) return 64;
+    return 32;
+}
+
+fn freeAllocSlice(s: []u8) {
+    if (s.len > 0) std.heap.c_allocator.free(s);
+}
+
+fn extractPropBytesOpt(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (([]u8)?) {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v)) return null;
+    return webidlExtractBytes(ctx, v, std.heap.c_allocator);
+}
+
+fn deriveBitsCore(
+    ctx: *JSContext,
+    alg_val: JSValue,
+    kdata: *CryptoKeyData,
+    upper_name: []const u8,
+    byte_len: usize,
+): ([]u8)? {
+    if (alg_val.tag != JS_TAG_OBJECT) {
+        * = webidlThrowTypeError(ctx, "Algorithm must be an object.");
+        return null;
+    }
+    const alloc = std.heap.c_allocator;
+
+    if (std.mem.eql(u8, upper_name, "PBKDF2")) {
+        const hash_name = extractHashName(ctx, alg_val) orelse return null;
+        const salt = extractPropBytesOpt(ctx, alg_val, "salt") orelse {
+            * = webidlThrowTypeError(ctx, "PBKDF2 requires a valid 'salt' BufferSource.");
+            return null;
+        };
+        defer freeAllocSlice(salt);
+
+        const iter_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "iterations") };
+        defer JS_FreeValue(ctx, iter_v);
+        let iter_f: f64 = 0;
+        if (JS_ToFloat64(ctx, &iter_f, iter_v) != 0 || !std.math.isFinite(iter_f) || std.math.isNan(iter_f) || iter_f < 1.0) {
+            * = webidlThrowDOMException(ctx, "PBKDF2 'iterations' must be a positive integer.", "OperationError");
+            return null;
+        }
+        const iters: u64 = @as(u64, @intFromFloat(@floor(iter_f)));
+        if (iters < 1) {
+            * = webidlThrowDOMException(ctx, "PBKDF2 'iterations' must be at least 1.", "OperationError");
+            return null;
+        }
+        if (byte_len == 0) return dupeSliceC("");
+
+        const out = alloc.alloc(u8, byte_len) catch {
+            * = webidlThrowTypeError(ctx, "Out of memory");
+            return null;
+        };
+        let msg_buf = alloc.alloc(u8, salt.len + 4) catch {
+            alloc.free(out);
+            * = webidlThrowTypeError(ctx, "Out of memory");
+            return null;
+        };
+        defer alloc.free(msg_buf);
+        if (salt.len > 0) @memcpy(msg_buf[0..salt.len], salt);
+
+        let offset: usize = 0;
+        let block_idx: u32 = 1;
+        while (offset < byte_len) : (block_idx += 1) {
+            msg_buf[salt.len] = @as(u8, @intCast((block_idx >> 24) & 0xff));
+            msg_buf[salt.len + 1] = @as(u8, @intCast((block_idx >> 16) & 0xff));
+            msg_buf[salt.len + 2] = @as(u8, @intCast((block_idx >> 8) & 0xff));
+            msg_buf[salt.len + 3] = @as(u8, @intCast(block_idx & 0xff));
+
+            let u_buf: [64]u8 = [0; 64];
+            let t_buf: [64]u8 = [0; 64];
+            const u_len = hmacSignBytes(hash_name, kdata.raw_bytes, msg_buf, &u_buf);
+            @memcpy(t_buf[0..u_len], u_buf[0..u_len]);
+
+            let iter: u64 = 1;
+            while (iter < iters) : (iter += 1) {
+                let next_buf: [64]u8 = [0; 64];
+                * = hmacSignBytes(hash_name, kdata.raw_bytes, u_buf[0..u_len], &next_buf);
+                let j: usize = 0;
+                while (j < u_len) : (j += 1) {
+                    t_buf[j] ^= next_buf[j];
+                    u_buf[j] = next_buf[j];
+                }
+            }
+            const take = @min(u_len, byte_len - offset);
+            @memcpy(out[offset .. offset + take], t_buf[0..take]);
+            offset += take;
+        }
+        return out;
+    } else if (std.mem.eql(u8, upper_name, "HKDF")) {
+        const hash_name = extractHashName(ctx, alg_val) orelse return null;
+        const salt = extractPropBytesOpt(ctx, alg_val, "salt") orelse {
+            * = webidlThrowTypeError(ctx, "HKDF requires a valid 'salt' BufferSource.");
+            return null;
+        };
+        defer freeAllocSlice(salt);
+        const info = extractPropBytesOpt(ctx, alg_val, "info") orelse {
+            * = webidlThrowTypeError(ctx, "HKDF requires a valid 'info' BufferSource.");
+            return null;
+        };
+        defer freeAllocSlice(info);
+
+        const hlen = digestByteLen(hash_name);
+        if (byte_len > 255 * hlen) {
+            * = webidlThrowDOMException(ctx, "HKDF requested length exceeds 255 * HashLen.", "OperationError");
+            return null;
+        }
+        if (byte_len == 0) return dupeSliceC("");
+
+        let prk: [64]u8 = [0; 64];
+        const prk_len = hmacSignBytes(hash_name, salt, kdata.raw_bytes, &prk);
+
+        const out = alloc.alloc(u8, byte_len) catch {
+            * = webidlThrowTypeError(ctx, "Out of memory");
+            return null;
+        };
+        let expand_buf = alloc.alloc(u8, hlen + info.len + 1) catch {
+            alloc.free(out);
+            * = webidlThrowTypeError(ctx, "Out of memory");
+            return null;
+        };
+        defer alloc.free(expand_buf);
+
+        let t_prev: [64]u8 = [0; 64];
+        let t_len: usize = 0;
+        let offset: usize = 0;
+        let counter: u8 = 1;
+        while (offset < byte_len) : (counter += 1) {
+            if (t_len > 0) @memcpy(expand_buf[0..t_len], t_prev[0..t_len]);
+            if (info.len > 0) @memcpy(expand_buf[t_len .. t_len + info.len], info);
+            expand_buf[t_len + info.len] = counter;
+            t_len = hmacSignBytes(hash_name, prk[0..prk_len], expand_buf[0 .. t_len + info.len + 1], &t_prev);
+            const take = @min(t_len, byte_len - offset);
+            @memcpy(out[offset .. offset + take], t_prev[0..take]);
+            offset += take;
+        }
+        return out;
+    } else if (std.mem.eql(u8, upper_name, "X25519") || std.mem.eql(u8, upper_name, "ECDH")) {
+        if (kdata.key_type != 1) {
+            * = webidlThrowDOMException(ctx, "Base key must be a private key.", "InvalidAccessError");
+            return null;
+        }
+        const pub_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "public") };
+        defer JS_FreeValue(ctx, pub_v);
+        const pub_ptr = JS_GetOpaque(pub_v, g_crypto_key_class_id);
+        if (pub_ptr == null) {
+            * = webidlThrowTypeError(ctx, "Algorithm 'public' member must be a CryptoKey.");
+            return null;
+        }
+        const pub_data = unsafe { @as(*CryptoKeyData, @ptrCast(pub_ptr.?)) };
+        if (pub_data.key_type != 0) {
+            * = webidlThrowDOMException(ctx, "Public key must have type 'public'.", "InvalidAccessError");
+            return null;
+        }
+        if (!std.ascii.eqlIgnoreCase(pub_data.alg_name, kdata.alg_name)) {
+            * = webidlThrowDOMException(ctx, "Public key algorithm does not match baseKey algorithm.", "InvalidAccessError");
+            return null;
+        }
+        if (std.mem.eql(u8, upper_name, "X25519")) {
+            if (byte_len > 32) {
+                * = webidlThrowDOMException(ctx, "Requested X25519 length exceeds 256 bits.", "OperationError");
+                return null;
+            }
+            let priv_slice: []const u8 = kdata.raw_bytes;
+            if (priv_slice.len > 32) priv_slice = priv_slice[priv_slice.len - 32 .. priv_slice.len];
+            if (priv_slice.len != 32) {
+                * = webidlThrowDOMException(ctx, "Invalid X25519 private key.", "OperationError");
+                return null;
+            }
+            let pub_slice: []const u8 = pub_data.raw_bytes;
+            if (pub_slice.len == 44) pub_slice = pub_slice[12..44];
+            if (pub_slice.len != 32) {
+                * = webidlThrowDOMException(ctx, "Invalid X25519 public key.", "OperationError");
+                return null;
+            }
+            let priv32: [32]u8 = [0; 32];
+            let pub32: [32]u8 = [0; 32];
+            @memcpy(&priv32, priv_slice);
+            @memcpy(&pub32, pub_slice);
+            const shared = std.crypto.dh.X25519.scalarmult(priv32, pub32) catch {
+                * = webidlThrowDOMException(ctx, "X25519 key derivation failed.", "OperationError");
+                return null;
+            };
+            if (byte_len == 0) return dupeSliceC("");
+            const out = alloc.alloc(u8, byte_len) catch {
+                * = webidlThrowTypeError(ctx, "Out of memory");
+                return null;
+            };
+            @memcpy(out, shared[0..byte_len]);
+            return out;
+        } else {
+            if (!std.mem.eql(u8, pub_data.named_curve, kdata.named_curve)) {
+                * = webidlThrowDOMException(ctx, "ECDH public key curve does not match baseKey curve.", "InvalidAccessError");
+                return null;
+            }
+            if (std.mem.eql(u8, kdata.named_curve, "P-256")) {
+                if (byte_len > 32) {
+                    * = webidlThrowDOMException(ctx, "Requested P-256 ECDH length exceeds 256 bits.", "OperationError");
+                    return null;
+                }
+                let priv_slice: []const u8 = kdata.raw_bytes;
+                if (priv_slice.len != 32) {
+                    priv_slice = findEcPkcs8PrivKey(kdata.raw_bytes, 32) orelse {
+                        * = webidlThrowDOMException(ctx, "Invalid P-256 private key.", "OperationError");
+                        return null;
+                    };
+                }
+                let sec1: []const u8 = pub_data.raw_bytes;
+                if (sec1.len == 91) sec1 = sec1[26..91];
+                let priv32: [32]u8 = [0; 32];
+                @memcpy(&priv32, priv_slice);
+                const pt = std.crypto.ecc.P256.fromSec1(sec1) catch {
+                    * = webidlThrowDOMException(ctx, "Invalid P-256 public key.", "OperationError");
+                    return null;
+                };
+                const shared_pt = pt.mul(priv32, .big) catch {
+                    * = webidlThrowDOMException(ctx, "ECDH P-256 key derivation failed.", "OperationError");
+                    return null;
+                };
+                const uncomp = shared_pt.toUncompressedSec1();
+                if (byte_len == 0) return dupeSliceC("");
+                const out = alloc.alloc(u8, byte_len) catch {
+                    * = webidlThrowTypeError(ctx, "Out of memory");
+                    return null;
+                };
+                @memcpy(out, uncomp[1 .. 1 + byte_len]);
+                return out;
+            } else if (std.mem.eql(u8, kdata.named_curve, "P-384")) {
+                if (byte_len > 48) {
+                    * = webidlThrowDOMException(ctx, "Requested P-384 ECDH length exceeds 384 bits.", "OperationError");
+                    return null;
+                }
+                let priv_slice: []const u8 = kdata.raw_bytes;
+                if (priv_slice.len != 48) {
+                    priv_slice = findEcPkcs8PrivKey(kdata.raw_bytes, 48) orelse {
+                        * = webidlThrowDOMException(ctx, "Invalid P-384 private key.", "OperationError");
+                        return null;
+                    };
+                }
+                let sec1: []const u8 = pub_data.raw_bytes;
+                if (sec1.len == 120) sec1 = sec1[23..120];
+                let priv48: [48]u8 = [0; 48];
+                @memcpy(&priv48, priv_slice);
+                const pt = std.crypto.ecc.P384.fromSec1(sec1) catch {
+                    * = webidlThrowDOMException(ctx, "Invalid P-384 public key.", "OperationError");
+                    return null;
+                };
+                const shared_pt = pt.mul(priv48, .big) catch {
+                    * = webidlThrowDOMException(ctx, "ECDH P-384 key derivation failed.", "OperationError");
+                    return null;
+                };
+                const uncomp = shared_pt.toUncompressedSec1();
+                if (byte_len == 0) return dupeSliceC("");
+                const out = alloc.alloc(u8, byte_len) catch {
+                    * = webidlThrowTypeError(ctx, "Out of memory");
+                    return null;
+                };
+                @memcpy(out, uncomp[1 .. 1 + byte_len]);
+                return out;
+            }
+            * = webidlThrowDOMException(ctx, "Unsupported ECDH namedCurve.", "NotSupportedError");
+            return null;
+        }
+    }
+
+    * = webidlThrowDOMException(ctx, "Unrecognized or unsupported deriveBits algorithm.", "NotSupportedError");
+    return null;
+}
+
 // SubtleCrypto.prototype.deriveBits(algorithm, baseKey, length)
 @c fn qjs_subtle_derive_bits(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 3) {
         return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': 3 arguments required.");
     }
+    const alg_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
     const len_v = unsafe { argv[2] };
-    // JS_TAG_BIG_INT == -9, JS_TAG_SHORT_BIG_INT == -8 (check < -7)
-    if (len_v.tag == -9 || len_v.tag == -8) {
-        return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length cannot be a BigInt");
+
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(raw_name);
+    const entry_idx = lookupAlgEntry(raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported deriveBits algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+
+    const kptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
+    if (kptr == null) {
+        return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
     }
-    let len_num: f64 = 0;
-    if (JS_ToFloat64(ctx, &len_num, len_v) != 0 || !std.math.isFinite(len_num) || std.math.isNan(len_num)) {
-        return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be a finite number");
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if ((kdata.usages_mask & USAGE_DERIVE_BITS) == 0) {
+        return rejectDOMException(ctx, "Key does not support the 'deriveBits' operation.", "InvalidAccessError");
     }
-    const byte_len: usize = if (len_num <= 0) 0 else @as(usize, @intFromFloat(@floor(len_num / 8.0)));
-    const zeros = std.heap.c_allocator.alloc(u8, byte_len) catch return rejectTypeError(ctx, "Out of memory");
-    defer std.heap.c_allocator.free(zeros);
-    @memset(zeros, 0);
-    const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(zeros.ptr), byte_len) };
+    if (!std.ascii.eqlIgnoreCase(kdata.alg_name, entry.norm_name)) {
+        return rejectDOMException(ctx, "Key algorithm does not match.", "InvalidAccessError");
+    }
+
+    const is_dh = std.mem.eql(u8, entry.upper_name, "ECDH") || std.mem.eql(u8, entry.upper_name, "X25519");
+    let byte_len: usize = 0;
+    if (jsIsNull(len_v) || jsIsUndefined(len_v)) {
+        if (!is_dh) {
+            return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length is required.");
+        }
+        if (std.mem.eql(u8, entry.upper_name, "X25519")) {
+            byte_len = 32;
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-384")) {
+            byte_len = 48;
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-521")) {
+            byte_len = 66;
+        } else {
+            byte_len = 32;
+        }
+    } else {
+        // JS_TAG_BIG_INT == -9, JS_TAG_SHORT_BIG_INT == -8 (check < -7)
+        if (len_v.tag == -9 || len_v.tag == -8) {
+            return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length cannot be a BigInt");
+        }
+        let len_num: f64 = 0;
+        if (JS_ToFloat64(ctx, &len_num, len_v) != 0 || !std.math.isFinite(len_num) || std.math.isNan(len_num)) {
+            return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be a finite number");
+        }
+        if (len_num < 0.0) {
+            return rejectDOMException(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be non-negative.", "OperationError");
+        }
+        if (!is_dh && @mod(len_num, 8.0) != 0.0) {
+            return rejectDOMException(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be a multiple of 8.", "OperationError");
+        }
+        byte_len = if (len_num <= 0.0) 0 else @as(usize, @intFromFloat(@ceil(len_num / 8.0)));
+    }
+
+    const derived = deriveBitsCore(ctx, alg_val, kdata, entry.upper_name, byte_len) orelse {
+        return rejectFromPendingException(ctx);
+    };
+    defer freeAllocSlice(derived);
+    const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(derived.ptr), derived.len) };
     return makeResolvedPromise(ctx, ab);
 }
 
@@ -1471,13 +1814,440 @@ fn ecdsaVerifyP384(comptime Hash: type, sec1: []const u8, sig_bytes: []const u8,
     if (argc < 5) {
         return rejectTypeError(ctx, "Failed to execute 'deriveKey' on 'SubtleCrypto': 5 arguments required.");
     }
+    const alg_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
     const derived_alg = unsafe { argv[2] };
     const extractable = jsToBool(ctx, unsafe { argv[3] });
     const usages_mask = parseUsagesMask(ctx, unsafe { argv[4] });
-    const alg_name = extractAlgName(ctx, derived_alg) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(alg_name);
-    const sk = createCryptoKeyObj(ctx, 2, extractable, alg_name, "", "", -1, -1, "", usages_mask, "", "");
+
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(raw_name);
+    const base_idx = lookupAlgEntry(raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported deriveKey algorithm.", "NotSupportedError");
+    };
+    const base_entry = CRYPTO_GEN_SUPPORTED[base_idx];
+
+    const kptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
+    if (kptr == null) {
+        return rejectTypeError(ctx, "Failed to execute 'deriveKey' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if ((kdata.usages_mask & USAGE_DERIVE_KEY) == 0) {
+        return rejectDOMException(ctx, "Key does not support the 'deriveKey' operation.", "InvalidAccessError");
+    }
+    if (!std.ascii.eqlIgnoreCase(kdata.alg_name, base_entry.norm_name)) {
+        return rejectDOMException(ctx, "Key algorithm does not match.", "InvalidAccessError");
+    }
+
+    const derived_raw_name = extractAlgName(ctx, derived_alg) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(derived_raw_name);
+    const derived_idx = lookupAlgEntry(derived_raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported derivedKeyType algorithm.", "NotSupportedError");
+    };
+    const derived_entry = CRYPTO_GEN_SUPPORTED[derived_idx];
+
+    if ((usages_mask & ~derived_entry.allowed_mask) != 0 || usages_mask == 0) {
+        return rejectDOMException(ctx, "Cannot create a key using the specified key usages.", "SyntaxError");
+    }
+
+    let key_length: i64 = -1;
+    let derived_byte_len: usize = 0;
+    let norm_hash: []const u8 = "";
+
+    if (std.mem.eql(u8, derived_entry.upper_name, "AES-GCM") ||
+        std.mem.eql(u8, derived_entry.upper_name, "AES-CBC") ||
+        std.mem.eql(u8, derived_entry.upper_name, "AES-CTR") ||
+        std.mem.eql(u8, derived_entry.upper_name, "AES-KW") ||
+        std.mem.eql(u8, derived_entry.upper_name, "AES-OCB"))
+    {
+        if (derived_alg.tag != JS_TAG_OBJECT) {
+            return rejectTypeError(ctx, "derivedKeyType must be an object with 'length'.");
+        }
+        const len_v = unsafe { JS_GetPropertyStr(ctx, derived_alg, "length") };
+        defer JS_FreeValue(ctx, len_v);
+        let len_i: i64 = 0;
+        if (jsIsUndefined(len_v) || JS_ToInt64(ctx, &len_i, len_v) != 0 || (len_i != 128 && len_i != 192 && len_i != 256)) {
+            return rejectDOMException(ctx, "Invalid AES key length (must be 128, 192, or 256).", "OperationError");
+        }
+        key_length = len_i;
+        derived_byte_len = @as(usize, @intCast(@divTrunc(len_i, 8)));
+    } else if (std.mem.eql(u8, derived_entry.upper_name, "CHACHA20-POLY1305")) {
+        key_length = 256;
+        derived_byte_len = 32;
+    } else if (std.mem.eql(u8, derived_entry.upper_name, "HMAC")) {
+        norm_hash = extractHashName(ctx, derived_alg) orelse return rejectFromPendingException(ctx);
+        const len_v = unsafe { JS_GetPropertyStr(ctx, derived_alg, "length") };
+        defer JS_FreeValue(ctx, len_v);
+        if (!jsIsUndefined(len_v) && !jsIsNull(len_v)) {
+            let len_i: i64 = 0;
+            if (JS_ToInt64(ctx, &len_i, len_v) != 0 || len_i <= 0) {
+                return rejectDOMException(ctx, "Invalid HMAC key length.", "OperationError");
+            }
+            key_length = len_i;
+            derived_byte_len = @as(usize, @intCast(@divTrunc(len_i + 7, 8)));
+        } else {
+            derived_byte_len = if (std.mem.eql(u8, norm_hash, "SHA-384") || std.mem.eql(u8, norm_hash, "SHA-512")) 128 else 64;
+            key_length = @as(i64, @intCast(derived_byte_len * 8));
+        }
+    } else {
+        return rejectDOMException(ctx, "Unsupported derivedKeyType algorithm.", "NotSupportedError");
+    }
+
+    const derived = deriveBitsCore(ctx, alg_val, kdata, base_entry.upper_name, derived_byte_len) orelse {
+        return rejectFromPendingException(ctx);
+    };
+    defer freeAllocSlice(derived);
+
+    const sk = createCryptoKeyObj(ctx, 2, extractable, derived_entry.norm_name, norm_hash, "", key_length, -1, "", usages_mask, derived, "");
     return makeResolvedPromise(ctx, sk);
+}
+
+fn ctrXorBlock(ct_out: []u8, pt_in: []const u8, counter_init: [16]u8, ctr_bits: u32, is_aes256: bool, key: []const u8) {
+    let ctr_blk: [16]u8 = [0; 16];
+    @memcpy(&ctr_blk, &counter_init);
+    let enc128 = if (!is_aes256) blk128: {
+        let k16: [16]u8 = [0; 16];
+        @memcpy(&k16, key[0..16]);
+        break :blk128 std.crypto.core.aes.Aes128.initEnc(k16);
+    } else undefined;
+    let enc256 = if (is_aes256) blk256: {
+        let k32: [32]u8 = [0; 32];
+        @memcpy(&k32, key[0..32]);
+        break :blk256 std.crypto.core.aes.Aes256.initEnc(k32);
+    } else undefined;
+
+    let offset: usize = 0;
+    while (offset < pt_in.len) {
+        let ks: [16]u8 = [0; 16];
+        if (is_aes256) {
+            enc256.encrypt(&ks, &ctr_blk);
+        } else {
+            enc128.encrypt(&ks, &ctr_blk);
+        }
+        const take = @min(@as(usize, 16), pt_in.len - offset);
+        let j: usize = 0;
+        while (j < take) : (j += 1) {
+            ct_out[offset + j] = pt_in[offset + j] ^ ks[j];
+        }
+        offset += take;
+
+        // Increment rightmost ctr_bits of ctr_blk in big-endian
+        let rem_bits: u32 = ctr_bits;
+        let idx: usize = 16;
+        let carry: u16 = 1;
+        while (idx > 0 && rem_bits > 0 && carry > 0) {
+            idx -= 1;
+            const bits_here: u32 = if (rem_bits >= 8) 8 else rem_bits;
+            const mask: u8 = if (bits_here == 8) 0xff else @as(u8, @intCast((@as(u16, 1) << @as(u4, @intCast(bits_here))) - 1));
+            const low = ctr_blk[idx] & mask;
+            const sum: u16 = @as(u16, low) + carry;
+            ctr_blk[idx] = (ctr_blk[idx] & ~mask) | (@as(u8, @intCast(sum)) & mask);
+            carry = sum >> @as(u4, @intCast(bits_here));
+            rem_bits -= bits_here;
+        }
+    }
+}
+
+fn subtleCipherCore(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, is_encrypt: bool): JSValue {
+    const op_name: []const u8 = if (is_encrypt) "encrypt" else "decrypt";
+    if (argc < 3) {
+        return rejectTypeError(ctx, if (is_encrypt) "Failed to execute 'encrypt' on 'SubtleCrypto': 3 arguments required." else "Failed to execute 'decrypt' on 'SubtleCrypto': 3 arguments required.");
+    }
+    const alg_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
+    const data_val = unsafe { argv[2] };
+
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(raw_name);
+    const entry_idx = lookupAlgEntry(raw_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported cipher algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+
+    const kptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
+    if (kptr == null) {
+        return rejectTypeError(ctx, "Parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    const req_usage: u16 = if (is_encrypt) USAGE_ENCRYPT else USAGE_DECRYPT;
+    if ((kdata.usages_mask & req_usage) == 0) {
+        return rejectDOMException(ctx, if (is_encrypt) "Key does not support the 'encrypt' operation." else "Key does not support the 'decrypt' operation.", "InvalidAccessError");
+    }
+    if (!std.ascii.eqlIgnoreCase(kdata.alg_name, entry.norm_name)) {
+        return rejectDOMException(ctx, "Key algorithm does not match.", "InvalidAccessError");
+    }
+    if (alg_val.tag != JS_TAG_OBJECT) {
+        return rejectTypeError(ctx, "Algorithm must be an object.");
+    }
+
+    const alloc = std.heap.c_allocator;
+    const data_opt = webidlExtractBytes(ctx, data_val, alloc);
+    if (data_opt == null) {
+        return rejectTypeError(ctx, "Detached or invalid data buffer.");
+    }
+    const data_bytes = data_opt.?;
+    defer freeAllocSlice(data_bytes);
+
+    if (std.mem.eql(u8, entry.upper_name, "AES-GCM")) {
+        const iv = extractPropBytesOpt(ctx, alg_val, "iv") orelse {
+            return rejectTypeError(ctx, "AES-GCM requires an 'iv' BufferSource.");
+        };
+        defer freeAllocSlice(iv);
+        if (iv.len != 12) {
+            return rejectDOMException(ctx, "AES-GCM 'iv' must be 12 bytes.", "OperationError");
+        }
+        let aad: []u8 = dupeSliceC("");
+        if (a_opt := extractPropBytesOpt(ctx, alg_val, "additionalData")) {
+            aad = a_opt;
+        }
+        defer freeAllocSlice(aad);
+
+        const tag_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "tagLength") };
+        defer JS_FreeValue(ctx, tag_v);
+        if (!jsIsUndefined(tag_v) && !jsIsNull(tag_v)) {
+            let tag_bits: i64 = 0;
+            if (JS_ToInt64(ctx, &tag_bits, tag_v) != 0 || tag_bits != 128) {
+                return rejectDOMException(ctx, "AES-GCM only supports tagLength 128.", "OperationError");
+            }
+        }
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
+            return rejectDOMException(ctx, "AES-GCM key must be 128 or 256 bits.", "OperationError");
+        }
+        let iv12: [12]u8 = [0; 12];
+        @memcpy(&iv12, iv);
+
+        if (is_encrypt) {
+            const out = alloc.alloc(u8, data_bytes.len + 16) catch return rejectTypeError(ctx, "Out of memory");
+            defer alloc.free(out);
+            let tag: [16]u8 = [0; 16];
+            if (kdata.raw_bytes.len == 16) {
+                let k16: [16]u8 = [0; 16];
+                @memcpy(&k16, kdata.raw_bytes);
+                std.crypto.aead.aes_gcm.Aes128Gcm.encrypt(out[0..data_bytes.len], &tag, data_bytes, aad, iv12, k16);
+            } else {
+                let k32: [32]u8 = [0; 32];
+                @memcpy(&k32, kdata.raw_bytes);
+                std.crypto.aead.aes_gcm.Aes256Gcm.encrypt(out[0..data_bytes.len], &tag, data_bytes, aad, iv12, k32);
+            }
+            @memcpy(out[data_bytes.len .. data_bytes.len + 16], &tag);
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+            return makeResolvedPromise(ctx, ab);
+        } else {
+            if (data_bytes.len < 16) {
+                return rejectDOMException(ctx, "AES-GCM ciphertext too short.", "OperationError");
+            }
+            const pt_len = data_bytes.len - 16;
+            const ct = data_bytes[0..pt_len];
+            let tag: [16]u8 = [0; 16];
+            @memcpy(&tag, data_bytes[pt_len .. pt_len + 16]);
+            const out = alloc.alloc(u8, pt_len) catch return rejectTypeError(ctx, "Out of memory");
+            defer freeAllocSlice(out);
+            if (kdata.raw_bytes.len == 16) {
+                let k16: [16]u8 = [0; 16];
+                @memcpy(&k16, kdata.raw_bytes);
+                std.crypto.aead.aes_gcm.Aes128Gcm.decrypt(out, ct, tag, aad, iv12, k16) catch {
+                    return rejectDOMException(ctx, "AES-GCM authentication failed.", "OperationError");
+                };
+            } else {
+                let k32: [32]u8 = [0; 32];
+                @memcpy(&k32, kdata.raw_bytes);
+                std.crypto.aead.aes_gcm.Aes256Gcm.decrypt(out, ct, tag, aad, iv12, k32) catch {
+                    return rejectDOMException(ctx, "AES-GCM authentication failed.", "OperationError");
+                };
+            }
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+            return makeResolvedPromise(ctx, ab);
+        }
+    } else if (std.mem.eql(u8, entry.upper_name, "CHACHA20-POLY1305")) {
+        const iv = extractPropBytesOpt(ctx, alg_val, "iv") orelse {
+            return rejectTypeError(ctx, "ChaCha20-Poly1305 requires an 'iv' BufferSource.");
+        };
+        defer freeAllocSlice(iv);
+        if (iv.len != 12) {
+            return rejectDOMException(ctx, "ChaCha20-Poly1305 'iv' must be 12 bytes.", "OperationError");
+        }
+        let aad: []u8 = dupeSliceC("");
+        if (a_opt := extractPropBytesOpt(ctx, alg_val, "additionalData")) {
+            aad = a_opt;
+        }
+        defer freeAllocSlice(aad);
+        if (kdata.raw_bytes.len != 32) {
+            return rejectDOMException(ctx, "ChaCha20-Poly1305 key must be 256 bits.", "OperationError");
+        }
+        let iv12: [12]u8 = [0; 12];
+        @memcpy(&iv12, iv);
+        let k32: [32]u8 = [0; 32];
+        @memcpy(&k32, kdata.raw_bytes);
+
+        if (is_encrypt) {
+            const out = alloc.alloc(u8, data_bytes.len + 16) catch return rejectTypeError(ctx, "Out of memory");
+            defer alloc.free(out);
+            let tag: [16]u8 = [0; 16];
+            std.crypto.aead.chacha_poly.ChaCha20Poly1305.encrypt(out[0..data_bytes.len], &tag, data_bytes, aad, iv12, k32);
+            @memcpy(out[data_bytes.len .. data_bytes.len + 16], &tag);
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+            return makeResolvedPromise(ctx, ab);
+        } else {
+            if (data_bytes.len < 16) {
+                return rejectDOMException(ctx, "ChaCha20-Poly1305 ciphertext too short.", "OperationError");
+            }
+            const pt_len = data_bytes.len - 16;
+            const ct = data_bytes[0..pt_len];
+            let tag: [16]u8 = [0; 16];
+            @memcpy(&tag, data_bytes[pt_len .. pt_len + 16]);
+            const out = alloc.alloc(u8, pt_len) catch return rejectTypeError(ctx, "Out of memory");
+            defer freeAllocSlice(out);
+            std.crypto.aead.chacha_poly.ChaCha20Poly1305.decrypt(out, ct, tag, aad, iv12, k32) catch {
+                return rejectDOMException(ctx, "ChaCha20-Poly1305 authentication failed.", "OperationError");
+            };
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+            return makeResolvedPromise(ctx, ab);
+        }
+    } else if (std.mem.eql(u8, entry.upper_name, "AES-CBC")) {
+        const iv = extractPropBytesOpt(ctx, alg_val, "iv") orelse {
+            return rejectTypeError(ctx, "AES-CBC requires an 'iv' BufferSource.");
+        };
+        defer freeAllocSlice(iv);
+        if (iv.len != 16) {
+            return rejectDOMException(ctx, "AES-CBC 'iv' must be 16 bytes.", "OperationError");
+        }
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
+            return rejectDOMException(ctx, "AES-CBC key must be 128 or 256 bits.", "OperationError");
+        }
+        let prev_blk: [16]u8 = [0; 16];
+        @memcpy(&prev_blk, iv);
+        const is_aes256 = (kdata.raw_bytes.len == 32);
+
+        if (is_encrypt) {
+            const pad_len: usize = @as(usize, 16) - (data_bytes.len % 16);
+            const total_len: usize = data_bytes.len + pad_len;
+            const out = alloc.alloc(u8, total_len) catch return rejectTypeError(ctx, "Out of memory");
+            defer alloc.free(out);
+            if (data_bytes.len > 0) @memcpy(out[0..data_bytes.len], data_bytes);
+            @memset(out[data_bytes.len..total_len], @as(u8, @intCast(pad_len)));
+
+            let enc128 = if (!is_aes256) blk128: {
+                let k16: [16]u8 = [0; 16];
+                @memcpy(&k16, kdata.raw_bytes[0..16]);
+                break :blk128 std.crypto.core.aes.Aes128.initEnc(k16);
+            } else undefined;
+            let enc256 = if (is_aes256) blk256: {
+                let k32: [32]u8 = [0; 32];
+                @memcpy(&k32, kdata.raw_bytes[0..32]);
+                break :blk256 std.crypto.core.aes.Aes256.initEnc(k32);
+            } else undefined;
+
+            let offset: usize = 0;
+            while (offset < total_len) : (offset += 16) {
+                let blk_in: [16]u8 = [0; 16];
+                let j: usize = 0;
+                while (j < 16) : (j += 1) {
+                    blk_in[j] = out[offset + j] ^ prev_blk[j];
+                }
+                let blk_out: [16]u8 = [0; 16];
+                if (is_aes256) {
+                    enc256.encrypt(&blk_out, &blk_in);
+                } else {
+                    enc128.encrypt(&blk_out, &blk_in);
+                }
+                @memcpy(out[offset .. offset + 16], &blk_out);
+                prev_blk = blk_out;
+            }
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+            return makeResolvedPromise(ctx, ab);
+        } else {
+            if (data_bytes.len == 0 || (data_bytes.len % 16) != 0) {
+                return rejectDOMException(ctx, "AES-CBC ciphertext must be a non-empty multiple of 16 bytes.", "OperationError");
+            }
+            let out = alloc.alloc(u8, data_bytes.len) catch return rejectTypeError(ctx, "Out of memory");
+            defer alloc.free(out);
+
+            let dec128 = if (!is_aes256) blk128: {
+                let k16: [16]u8 = [0; 16];
+                @memcpy(&k16, kdata.raw_bytes[0..16]);
+                break :blk128 std.crypto.core.aes.Aes128.initDec(k16);
+            } else undefined;
+            let dec256 = if (is_aes256) blk256: {
+                let k32: [32]u8 = [0; 32];
+                @memcpy(&k32, kdata.raw_bytes[0..32]);
+                break :blk256 std.crypto.core.aes.Aes256.initDec(k32);
+            } else undefined;
+
+            let offset: usize = 0;
+            while (offset < data_bytes.len) : (offset += 16) {
+                let ct_blk: [16]u8 = [0; 16];
+                @memcpy(&ct_blk, data_bytes[offset .. offset + 16]);
+                let pt_blk: [16]u8 = [0; 16];
+                if (is_aes256) {
+                    dec256.decrypt(&pt_blk, &ct_blk);
+                } else {
+                    dec128.decrypt(&pt_blk, &ct_blk);
+                }
+                let j: usize = 0;
+                while (j < 16) : (j += 1) {
+                    out[offset + j] = pt_blk[j] ^ prev_blk[j];
+                }
+                prev_blk = ct_blk;
+            }
+            const pad_val = out[out.len - 1];
+            if (pad_val == 0 || pad_val > 16) {
+                return rejectDOMException(ctx, "Invalid PKCS#7 padding.", "OperationError");
+            }
+            const pad_usize: usize = @as(usize, pad_val);
+            let p_idx: usize = out.len - pad_usize;
+            while (p_idx < out.len) : (p_idx += 1) {
+                if (out[p_idx] != pad_val) {
+                    return rejectDOMException(ctx, "Invalid PKCS#7 padding.", "OperationError");
+                }
+            }
+            const unpadded_len = out.len - pad_usize;
+            const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), unpadded_len) };
+            return makeResolvedPromise(ctx, ab);
+        }
+    } else if (std.mem.eql(u8, entry.upper_name, "AES-CTR")) {
+        const counter = extractPropBytesOpt(ctx, alg_val, "counter") orelse {
+            return rejectTypeError(ctx, "AES-CTR requires a 'counter' BufferSource.");
+        };
+        defer freeAllocSlice(counter);
+        if (counter.len != 16) {
+            return rejectDOMException(ctx, "AES-CTR 'counter' must be 16 bytes.", "OperationError");
+        }
+        const len_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "length") };
+        defer JS_FreeValue(ctx, len_v);
+        let ctr_bits: u32 = 64;
+        if (!jsIsUndefined(len_v) && !jsIsNull(len_v)) {
+            let len_i: i64 = 0;
+            if (JS_ToInt64(ctx, &len_i, len_v) != 0 || len_i < 1 || len_i > 128) {
+                return rejectDOMException(ctx, "AES-CTR 'length' must be between 1 and 128.", "OperationError");
+            }
+            ctr_bits = @as(u32, @intCast(len_i));
+        }
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
+            return rejectDOMException(ctx, "AES-CTR key must be 128 or 256 bits.", "OperationError");
+        }
+        let ctr16: [16]u8 = [0; 16];
+        @memcpy(&ctr16, counter);
+        const out = alloc.alloc(u8, data_bytes.len) catch return rejectTypeError(ctx, "Out of memory");
+        defer freeAllocSlice(out);
+        if (data_bytes.len > 0) {
+            ctrXorBlock(out, data_bytes, ctr16, ctr_bits, kdata.raw_bytes.len == 32, kdata.raw_bytes);
+        }
+        const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out.ptr), out.len) };
+        return makeResolvedPromise(ctx, ab);
+    }
+
+    * = op_name;
+    return rejectDOMException(ctx, "Unsupported cipher algorithm.", "NotSupportedError");
+}
+
+@c fn qjs_subtle_encrypt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    return subtleCipherCore(ctx, argc, argv, true);
+}
+
+@c fn qjs_subtle_decrypt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    return subtleCipherCore(ctx, argc, argv, false);
 }
 
 @c fn qjs_subtle_unwrap_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1546,8 +2316,8 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, subtle_proto, "exportKey", qjs_subtle_export_key, 2);
     webidlDefineMethod(ctx, subtle_proto, "deriveBits", qjs_subtle_derive_bits, 3);
     webidlDefineMethod(ctx, subtle_proto, "deriveKey", qjs_subtle_derive_key, 5);
-    webidlDefineMethod(ctx, subtle_proto, "encrypt", qjs_subtle_empty_ab, 3);
-    webidlDefineMethod(ctx, subtle_proto, "decrypt", qjs_subtle_empty_ab, 3);
+    webidlDefineMethod(ctx, subtle_proto, "encrypt", qjs_subtle_encrypt, 3);
+    webidlDefineMethod(ctx, subtle_proto, "decrypt", qjs_subtle_decrypt, 3);
     webidlDefineMethod(ctx, subtle_proto, "sign", qjs_subtle_sign, 3);
     webidlDefineMethod(ctx, subtle_proto, "verify", qjs_subtle_verify, 4);
     webidlDefineMethod(ctx, subtle_proto, "wrapKey", qjs_subtle_empty_ab, 4);

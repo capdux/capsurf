@@ -297,7 +297,7 @@
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
 | `/css/css-conditional/container-queries/` (67 全量) | **46/67 (230/258, 68.7%)** | Phase 1204 修复 `@container` 容器 `em`/`rem`/`rex`/`rch` 与 `calc()` 递归求值（+4/+21，`calc-evaluation` 等全绿）；余 `ic`/`ric`、容器继承与 reftest |
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
-| `/dom/observable/` (23 全量) | **12/23 (206/270, 76.3% subtests)** | Phase 1423 修复 `Observable` 动态捕获 `AbortController`/`EventTarget` 顺序（**+12/+173**）；余 `take/drop` 负数与 detached 文档细节 |
+| `/dom/observable/` (23 全量) | **14/23 (212/270, 78.5% subtests)** | Phase 1424 修复 `Subscriber.length == 0`、`take`/`drop` 负数回绕、`from` 禁字符串与 `error` 透传（**+2/+6**） |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
@@ -349,9 +349,9 @@
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
-| `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
+| `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **2+/19 (3,757+/12,496)** | Phase 1424 实装 PBKDF2/HKDF/ECDH/X25519：`hkdf` **3,661/3,661 (100%)**、`cfrg_curves_bits_curve25519` **19/19 (100%)**、`ecdh_bits` **35/40**、`ecdh_keys` **26/31**、`cfrg_curves_keys` **16/17**（**+3,483+ 子测**） |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **3/9 (680/813, 83.6% subtests)** | Phase 1420 实装 HMAC/Ed25519(含小阶点拒绝)/ECDSA P-256/P-384 与 detached `ArrayBuffer` 校验（**+3/+385**）；余 P-521/RSA/Ed448/KMAC/ML-DSA |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (563/1,753, 32.1% subtests)** | Phase 1424 实装 AES-GCM(96-bit IV/128-bit tag)/AES-CBC(128/256)/AES-CTR(128/256)/ChaCha20-Poly1305（**+1/+548**）；余 192-bit/非 12B IV/RSA-OAEP |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
@@ -471,7 +471,7 @@
 | `/css/css-backgrounds/parsing/` | **51/74 PASS** -> **52/74 PASS** | `background-size-valid` PASS (`computed` 14/16) | `border-shorthand`、`border-image-shorthand`、`background-invalid`、`webkit-border-radius-valid` |
 | `/css/css-shapes/parsing/` | **7/13 PASS** -> **9/13 PASS** | `shape-outside-valid-position` (20/20), `shape-outside-shape-valid` (12/12) | `shape-outside-path-{valid,invalid}`、`shape-outside-shape-invalid` |
 | `/css/css-masking/parsing/` | **4/28 PASS** -> **15/28 PASS** | `mask-size-valid`, `mask-repeat-valid`, `mask-type-{computed,invalid}`, `mask-composite-{computed,invalid}`, `clip-rule-{computed,invalid}`, `mask-size-invalid`, `clip-invalid`, `mask-position-{valid,invalid}` | `clip-computed` (`calc`), `mask-image-computed`, `clip-path-shape-parsing` |
-| `/css/selectors/` | **41/67 PASS** -> **45/67 PASS** (+4 dir PASS) | `has-invalidation-first-in-sibling-chain`, `has-with-not`, `has-with-is-child-combinator`, `has-pseudoclass-only` | 收紧 4 项 `dir-*` unexpected PASS；`dir-selector-querySelector` (`:dir(ltr, rtl)`)；`not-complex` |
+| `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
