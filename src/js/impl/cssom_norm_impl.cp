@@ -570,9 +570,9 @@ fn lookupUnitScale(u: []const u8): UnitScaleInfo? {
     return null;
 }
 
-const MATH_FN_NAMES: [18][]const u8 = [
-    "calc", "min", "max", "clamp", "abs", "sign", "sin", "cos", "tan",
-    "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+const MATH_FN_NAMES: [21][]const u8 = [
+    "calc", "min", "max", "clamp", "abs", "sign", "round", "mod", "rem",
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
 ];
 
 fn matchMathFnPrefix(s: []const u8): ([]const u8)? {
@@ -1109,7 +1109,8 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             norm_args[idx] = tr;
         }
     }
-    return std.fmt.allocPrint(alloc, "{s}({s})", .{ top_fn, joinSlices(alloc, norm_args, ", ") }) catch t;
+    const out_fn = if (args.len == 1 && (std.mem.eql(u8, top_fn, "min") || std.mem.eql(u8, top_fn, "max"))) "calc" else top_fn;
+    return std.fmt.allocPrint(alloc, "{s}({s})", .{ out_fn, joinSlices(alloc, norm_args, ", ") }) catch t;
 }
 
 // ============================================================================
@@ -3691,6 +3692,8 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
             if (pv := parseFullNumber(pt[0 .. pt.len - 1])) {
                 v = formatJsNumber(alloc, pv / 100.0);
             }
+        } else if (isMathTopPrefix(pt)) {
+            v = canonicalizeCalcToken(alloc, pt);
         }
         plist.append(alloc, v) catch {};
     }

@@ -2126,7 +2126,7 @@ fn wpResolveMinMaxSizing(wctx: WpCtx, val: []const u8, f_size: f64): []const u8 
 
 fn wpHasCssMathFnAt(s: []const u8, i: usize): usize {
     if (i > 0 && (wpIsAlpha(s[i - 1]) || wpIsDigit(s[i - 1]) || s[i - 1] == '_' || s[i - 1] == '-')) return 0;
-    const fns: [6][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "abs(" ];
+    const fns: [9][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(" ];
     let k: usize = 0;
     while (k < fns.len) : (k += 1) {
         if (wpStartsWithIgnoreCase(s[i..], fns[k])) return fns[k].len;
@@ -3746,7 +3746,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 if (c > 1.0) c = 1.0;
                 wpMapSet(wctx.ctx, wctx.computed_map, "opacity", wpFmtNum6(wctx.alloc, c));
             } else {
-                wpMapSet(wctx.ctx, wctx.computed_map, "opacity", op_raw);
+                wpMapSet(wctx.ctx, wctx.computed_map, "opacity", "0");
             }
         } else {
             wpMapSet(wctx.ctx, wctx.computed_map, "opacity", op_raw);
@@ -3826,7 +3826,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpContainsIgnoreCase(tf_val, "max(") ||
             wpContainsIgnoreCase(tf_val, "clamp(") ||
             wpContainsIgnoreCase(tf_val, "sign(") ||
-            wpContainsIgnoreCase(tf_val, "abs("))
+            wpContainsIgnoreCase(tf_val, "abs(") ||
+            wpContainsIgnoreCase(tf_val, "round(") ||
+            wpContainsIgnoreCase(tf_val, "mod(") ||
+            wpContainsIgnoreCase(tf_val, "rem("))
         {
             tf_val = wpEvalCssMathInValue(wctx, font_size, tf_val);
             wpMapSet(wctx.ctx, wctx.computed_map, "transform", tf_val);

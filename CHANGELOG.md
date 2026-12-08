@@ -7039,3 +7039,8 @@
 - **修改**：
   - `src/js/impl/{crypto,streams_core}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WebCrypto `encrypt_decrypt` **888/1,753**、`wrapKey_unwrapKey` **318/470**；刷新 8 个 CSS Parsing 目录基线）
+
+### Phase 1426 (2026-12-08)
+- **修改**：
+  - `src/js/dom_binding.cp`、`src/js/impl/{css_values_valid,cssom_norm,cssom_rules,window_css_used_geom,window_css_used_p1}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-transforms/parsing` **28/28 = 100%**、`css-overflow/parsing` **32/32 = 100%**、`css-shapes/parsing` **120/121**、`css-values/minmax-` **16/19**、`round-` **488/566**）

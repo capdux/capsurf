@@ -2482,22 +2482,21 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
 }
 
 fn formatCssPxVal(out_buf: []u8, px_in: f32): []const u8 {
-    let px = px_in;
-    if (std.math.isNan(px) || std.math.isInf(px)) return "0px";
-    if (@abs(px) < 0.0005) px = 0.0;
-    const rounded = @round(px);
-    if (@abs(px - rounded) < 0.005) {
-        const iv = @as(i32, @intFromFloat(rounded));
-        return std.fmt.bufPrint(out_buf, "{d}px", .{iv}) catch "0px";
-    }
-    const s = std.fmt.bufPrint(out_buf, "{d:.2}", .{px}) catch return "0px";
+    const n = @as(f64, px_in);
+    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0px";
+    const scaled = @round(n * 10000.0) / 10000.0;
+    if (@abs(scaled) < 1.0e-9) return "0px";
+    const s = std.fmt.bufPrint(out_buf, "{d:.4}", .{scaled}) catch return "0px";
     let end = s.len;
-    while (end > 0 && s[end - 1] == '0') {
-        end -= 1;
+    if (std.mem.indexOfScalar(u8, s, '.') != null) {
+        while (end > 0 && s[end - 1] == '0') {
+            end -= 1;
+        }
+        if (end > 0 && s[end - 1] == '.') {
+            end -= 1;
+        }
     }
-    if (end > 0 && s[end - 1] == '.') {
-        end -= 1;
-    }
+    if (std.mem.eql(u8, s[0..end], "-0")) return "0px";
     if (end + 2 <= out_buf.len) {
         out_buf[end] = 'p';
         out_buf[end + 1] = 'x';

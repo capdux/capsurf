@@ -1825,6 +1825,24 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     if (!crValidateSelector(sel)) {
         return webidlThrowDOMException(ctx, "Failed to parse CSS selector.", "SyntaxError");
     }
+    let final_sel: []const u8 = sel;
+    let canon_sel_alloc: ([]u8)? = null;
+    defer if (cs := canon_sel_alloc) { freeSliceAlloc(cs); }
+    const canon_fn = getGlobalHelperFn(ctx, "__capsurf_canonicalizeSelector");
+    if (!jsIsUndefined(canon_fn)) {
+        defer JS_FreeValue(ctx, canon_fn);
+        let args: [3]JSValue = [jsNewString(ctx, sel), jsBool(false), jsBool(false)];
+        defer JS_FreeValue(ctx, args[0]);
+        const res = JS_Call(ctx, canon_fn, jsUndefined(), 3, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(ctx, res);
+        if (jsIsNull(res) || jsIsException(res)) {
+            return webidlThrowDOMException(ctx, "Failed to parse CSS selector.", "SyntaxError");
+        }
+        if (canon_slice := jsValToSliceAlloc(ctx, res)) {
+            canon_sel_alloc = canon_slice;
+            final_sel = canon_slice;
+        }
+    }
     const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
     const rule = createCSSRuleInstance(ctx, g_css_style_rule_class_id, CSS_STYLE_RULE);
     if (jsIsException(rule)) return rule;
@@ -1833,7 +1851,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         rdata.parent_rule = JS_DupValue(ctx, parent_rule);
         rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
         rdata.css_rules = createCSSRuleListInstance(ctx);
-        setOptSlice(&rdata.selector_text, sel);
+        setOptSlice(&rdata.selector_text, final_sel);
         rdata.on_mutate = JS_DupValue(ctx, on_mutate);
 
         const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");

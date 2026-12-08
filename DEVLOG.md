@@ -4701,3 +4701,10 @@
   - `crypto_impl.cp`：实装 `wrapKey`/`unwrapKey`（含 JWK JSON 序列化/解析）、`AES-KW`（RFC 3394）、`AES-GCM` GHASH `J0` 变长 IV 与 32..128 位 `tagLength`、`importKey`/`exportKey` 格式/JWK 校验及 `ghashMul` 借用修复。
   - `streams_core_impl.cp`：补齐 `options.min` 队列累积、`is_auto_alloc` 保留与 `qjs_rs_tee` BYOB reader 切换。
 - **验证**：`encrypt_decrypt` **888/1,753**（+325）、`wrapKey_unwrapKey` **318/470**；`css-fonts/parsing` **76/82**、`css-grid/parsing` **42/61**、`css-backgrounds/parsing` **67/74**、`css-masking/parsing` **25/28**、`css-transforms/parsing` **27/28**、`css-overflow/parsing` **30/32**、`css-shapes/parsing` **12/13**。
+
+## Phase 1426: CSS `transforms/parsing` 28/28 & `overflow/parsing` 32/32 全绿・`minmax`/`round` 提纯
+- **核心修复**：
+  - `cssom_rules_impl.cp`：`parseAndConstructRule` 接入 `__capsurf_canonicalizeSelector`，修复 `::scroll-button(...)` 校验与规范化（`css-overflow/parsing` **32/32**）。
+  - `cssom_norm_impl.cp`：`normScaleTokens` 接入 `canonicalizeCalcToken`（`css-transforms/parsing` **28/28**）；`MATH_FN_NAMES` 补齐 `round/mod/rem`；单参 `min/max` 序列化 `calc(...)`。
+  - `window_css_used_geom_impl.cp` & `dom_binding.cp` & `window_css_used_p1_impl.cp`：`path()` 输出大写绝对坐标、`formatCssPxVal` 对齐 4 位精度、`ugEvalCssLengthExpr` 支持 `round` 策略与 `NaN`。
+- **验证**：`css-transforms/parsing` **28/28 (392/392)**、`css-overflow/parsing` **32/32 (356/356)**、`css-shapes/parsing` **12/13 (120/121)**、`css-values/minmax-` **16/19 (692/708)**、`round-` **488/566**。

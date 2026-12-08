@@ -2494,7 +2494,7 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     if (q != 0 || d != 0 || toks.items.len < 2) return false;
 
     const STRETCH_KW: [8][]const u8 = ["ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"];
-    const SIZE_KW: [10][]const u8 = ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger"];
+    const SIZE_KW: [11][]const u8 = ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger", "math"];
 
     let idx: usize = 0;
     let has_style = false;
@@ -2518,7 +2518,12 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
             idx += 1;
             if (std.mem.eql(u8, tl, "oblique") && idx < toks.items.len) {
                 const nt = toks.items[idx];
-                if (nend := scanNumberPrefix(nt)) {
+                if (startsWithAnyFuncIgnoreCase(nt, SL_122[0..])) {
+                    if (containsIgnoreCase(nt, "deg") || containsIgnoreCase(nt, "rad") || containsIgnoreCase(nt, "grad") || containsIgnoreCase(nt, "turn")) {
+                        if (!isValidCalcSyntax(vctx, nt)) return false;
+                        idx += 1;
+                    }
+                } else if (nend := scanNumberPrefix(nt)) {
                     if (nend < nt.len && inStringListIgnoreCase(nt[nend..], VALID_ANG_UNITS[0..])) {
                         const av = parseFloatSlice(nt[0..nend]) orelse return false;
                         const au = toLowerAlloc(vctx.alloc, nt[nend..]);
@@ -4332,7 +4337,7 @@ fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []c
     if (inStringList(fn_name, FVA_SINGLE[0..])) {
         if (inStringList(fn_name, seen.items)) return false;
         const args = splitCssTokens(vctx.alloc, body);
-        if (args.len != 1 || containsStr(args[0], ",")) return false;
+        if (args.len != 1 || containsStr(args[0], ",") || !isValidCssIdent(args[0])) return false;
         seen.append(vctx.alloc, fn_name) catch return false;
         return true;
     }
@@ -4340,7 +4345,10 @@ fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []c
         if (inStringList(fn_name, seen.items)) return false;
         const items = splitTopLevelComma(vctx.alloc, body);
         if (items.len == 0) return false;
-        for (it of items) { if (splitCssTokens(vctx.alloc, it).len != 1) return false; }
+        for (it of items) {
+            const it_toks = splitCssTokens(vctx.alloc, it);
+            if (it_toks.len != 1 || !isValidCssIdent(it_toks[0])) return false;
+        }
         seen.append(vctx.alloc, fn_name) catch return false;
         return true;
     }
@@ -4806,8 +4814,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const METRICS: [5][]const u8 = ["ex-height", "cap-height", "ch-width", "ic-height", "ic-width"];
 
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len == 1) return std.mem.eql(u8, toks[0], "none") || (std.mem.eql(u8, toks[0], "from-font") || startsWithAnyFuncIgnoreCase(toks[0], SL_125[0..]) || (isNonNegNumber(toks[0]) && !startsWith(toks[0], "-")));
-        if (toks.len == 2) return inStringList(toks[0], METRICS[0..]) && (std.mem.eql(u8, toks[1], "from-font") || startsWithAnyFuncIgnoreCase(toks[1], SL_125[0..]) || (isNonNegNumber(toks[1]) && !startsWith(toks[1], "-")));
+        if (toks.len == 1) return std.mem.eql(u8, toks[0], "none") || std.mem.eql(u8, toks[0], "from-font") || (startsWithAnyFuncIgnoreCase(toks[0], SL_125[0..]) && isValidCalcSyntax(vctx, toks[0])) || (isNonNegNumber(toks[0]) && !startsWith(toks[0], "-"));
+        if (toks.len == 2) return inStringList(toks[0], METRICS[0..]) && (std.mem.eql(u8, toks[1], "from-font") || (startsWithAnyFuncIgnoreCase(toks[1], SL_125[0..]) && isValidCalcSyntax(vctx, toks[1])) || (isNonNegNumber(toks[1]) && !startsWith(toks[1], "-")));
         return false;
     }
     if (std.mem.eql(u8, prop, "font-synthesis")) {

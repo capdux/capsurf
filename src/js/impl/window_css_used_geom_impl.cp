@@ -1134,6 +1134,24 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
         while (after_ws < p.s.len && ugIsWs(p.s[after_ws])) : (after_ws += 1) {}
         if (after_ws < p.s.len && p.s[after_ws] == '(') {
             p.pos = after_ws + 1;
+            let round_strat: u8 = 0; // 0=nearest, 1=up, 2=down, 3=to-zero
+            if (std.mem.eql(u8, fn_name, "round")) {
+                ugSkipWs(p);
+                if (p.pos < p.s.len && ugIsAlpha(p.s[p.pos])) {
+                    const kw_start = p.pos;
+                    let kw_end = p.pos;
+                    while (kw_end < p.s.len && (ugIsAlpha(p.s[kw_end]) || p.s[kw_end] == '-')) : (kw_end += 1) {}
+                    let after_kw = kw_end;
+                    while (after_kw < p.s.len && ugIsWs(p.s[after_kw])) : (after_kw += 1) {}
+                    if (after_kw < p.s.len && p.s[after_kw] == ',') {
+                        const kw = ugToLowerAlloc(p.uctx.alloc, p.s[kw_start..kw_end]);
+                        if (std.mem.eql(u8, kw, "nearest")) { round_strat = 0; p.pos = after_kw + 1; }
+                        else if (std.mem.eql(u8, kw, "up")) { round_strat = 1; p.pos = after_kw + 1; }
+                        else if (std.mem.eql(u8, kw, "down")) { round_strat = 2; p.pos = after_kw + 1; }
+                        else if (std.mem.eql(u8, kw, "to-zero")) { round_strat = 3; p.pos = after_kw + 1; }
+                    }
+                }
+            }
             let args: std.ArrayListUnmanaged(f64) = .empty;
             while (p.pos < p.s.len) {
                 const v_opt = ugParseAddSub(p);
@@ -1204,16 +1222,32 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
             if (std.mem.eql(u8, fn_name, "atan")) return if (a.len == 1) std.math.atan(a[0]) else null;
             if (std.mem.eql(u8, fn_name, "atan2")) return if (a.len == 2) std.math.atan2(a[0], a[1]) else null;
             if (std.mem.eql(u8, fn_name, "round")) {
-                if (a.len == 1) return @round(a[0]);
-                if (a.len == 2 && a[1] != 0.0) return @round(a[0] / a[1]) * a[1];
-                return null;
+                if (a.len == 0 || a.len > 2) return null;
+                const x = a[0];
+                const step = if (a.len == 2) a[1] else 1.0;
+                if (step == 0.0 || std.math.isNan(x) || std.math.isNan(step)) return std.math.nan(f64);
+                if (std.math.isInf(x)) return x;
+                const b = @abs(step);
+                const q = x / b;
+                let r: f64 = 0.0;
+                if (round_strat == 0) r = @floor(q + 0.5)
+                else if (round_strat == 1) r = @ceil(q)
+                else if (round_strat == 2) r = @floor(q)
+                else r = @trunc(q);
+                return r * b;
             }
             if (std.mem.eql(u8, fn_name, "mod")) {
-                if (a.len == 2 && a[1] != 0.0) return a[0] - @floor(a[0] / a[1]) * a[1];
+                if (a.len == 2) {
+                    if (a[1] == 0.0) return std.math.nan(f64);
+                    return a[0] - @floor(a[0] / a[1]) * a[1];
+                }
                 return null;
             }
             if (std.mem.eql(u8, fn_name, "rem")) {
-                if (a.len == 2 && a[1] != 0.0) return @rem(a[0], a[1]);
+                if (a.len == 2) {
+                    if (a[1] == 0.0) return std.math.nan(f64);
+                    return @rem(a[0], a[1]);
+                }
                 return null;
             }
             return null;
@@ -2824,7 +2858,7 @@ fn ugEvalBasicShapeComputedWithCtx(
             if (up == 'Z') {
                 cx = sx;
                 cy = sy;
-                out.append(uctx.alloc, if (cmd == 'z') "z" else "Z") catch {};
+                out.append(uctx.alloc, "Z") catch {};
                 cmd = 0;
                 continue;
             }
@@ -2839,43 +2873,41 @@ fn ugEvalBasicShapeComputedWithCtx(
                     if (first) {
                         sx = cx;
                         sy = cy;
-                        out.append(uctx.alloc, if (rel) "m" else "M") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                        out.append(uctx.alloc, "M") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
                         first = false;
                         cmd = if (rel) 'l' else 'L';
                     } else {
-                        out.append(uctx.alloc, if (rel) "l" else "L") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                        out.append(uctx.alloc, "L") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
                     }
                 }
             } else if (up == 'L' || up == 'T') {
-                const op_s: []const u8 = if (cmd == 'l') "l" else if (cmd == 'L') "L" else if (cmd == 't') "t" else "T";
+                const op_s: []const u8 = if (up == 'L') "L" else "T";
                 while (is_num(toks, ti)) {
                     const x = next_n(toks, &ti);
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
                     out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
                 }
             } else if (up == 'H') {
-                const op_s: []const u8 = if (rel) "h" else "H";
                 while (is_num(toks, ti)) {
                     const x = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.append(uctx.alloc, "H") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
                 }
             } else if (up == 'V') {
-                const op_s: []const u8 = if (rel) "v" else "V";
                 while (is_num(toks, ti)) {
                     const y = next_n(toks, &ti);
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                    out.append(uctx.alloc, "V") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
                 }
             } else if (up == 'C') {
                 const op_s: []const u8 = if (rel) "c" else "C";
