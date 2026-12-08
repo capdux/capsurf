@@ -423,6 +423,7 @@ pub fn registerShimBootBridges(ctx: *JSContext, global: JSValue) {
 
     // 6. index.js boot sequence & element/forms/window installers
     sbCallGlobalFn1(ctx, global, "__capsurf_install_index_boot", global);
+    sbCallGlobalFn0(ctx, global, "__capsurf_install_observable_when");
 
     const el_ctor = JS_GetPropertyStr(ctx, global, "Element");
     if (sbIsObj(el_ctor) || JS_IsFunction(ctx, el_ctor)) {

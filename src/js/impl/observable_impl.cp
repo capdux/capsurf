@@ -6,15 +6,18 @@ import {
     JSValue,
     JS_Eval,
     JS_FreeValue,
+    JS_GetException,
     jsIsException,
 } from "../qjs_engine.cp";
 
 const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\(function() {
-    \\  if (typeof globalThis.Observable === 'function') return;
-    \\  const _AbortController = globalThis.AbortController;
-    \\  const _AbortSignal = globalThis.AbortSignal;
-    \\  const _EventTarget = globalThis.EventTarget;
+    \\  if (typeof globalThis.Observable === 'function') {
+    \\    if (typeof globalThis.__capsurf_install_observable_when === 'function') {
+    \\      globalThis.__capsurf_install_observable_when();
+    \\    }
+    \\    return;
+    \\  }
     \\  const _Promise = globalThis.Promise;
     \\  const _TypeError = globalThis.TypeError;
     \\  const _RangeError = globalThis.RangeError;
@@ -22,9 +25,15 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  const _Array = globalThis.Array;
     \\  const _Symbol = globalThis.Symbol;
     \\  const _WeakMap = globalThis.WeakMap;
-    \\  const _reportError = typeof globalThis.reportError === 'function'
-    \\    ? globalThis.reportError.bind(globalThis)
-    \\    : function(e) { if (typeof console !== 'undefined' && console.error) console.error(e); };
+    \\  function newAC() {
+    \\    const AC = globalThis.AbortController;
+    \\    if (typeof AC !== 'function') throw new _TypeError('AbortController is not available');
+    \\    return new AC();
+    \\  }
+    \\  function _reportError(e) {
+    \\    if (typeof globalThis.reportError === 'function') globalThis.reportError(e);
+    \\    else if (typeof console !== 'undefined' && console.error) console.error(e);
+    \\  }
     \\
     \\  const INTERNAL = {};
     \\  const subState = new _WeakMap();
@@ -73,7 +82,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      }
     \\      subState.set(this, {
     \\        active: true,
-    \\        controller: new _AbortController(),
+    \\        controller: newAC(),
     \\        teardowns: [],
     \\        nextFn: null,
     \\        errorFn: null,
@@ -200,7 +209,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\    }
     \\    const sig = options.signal;
     \\    if (sig !== undefined) {
-    \\      if (!_AbortSignal || !(sig instanceof _AbortSignal)) {
+    \\      if (!globalThis.AbortSignal || !(sig instanceof globalThis.AbortSignal)) {
     \\        throw new _TypeError("SubscribeOptions.signal must be an AbortSignal");
     \\      }
     \\    }
@@ -217,10 +226,11 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  function combineSignals(sigA, sigB) {
     \\    if (!sigA) return sigB;
     \\    if (!sigB) return sigA;
-    \\    if (_AbortSignal && typeof _AbortSignal.any === 'function') {
-    \\      return _AbortSignal.any([sigA, sigB]);
+    \\    const AS = globalThis.AbortSignal;
+    \\    if (AS && typeof AS.any === 'function') {
+    \\      return AS.any([sigA, sigB]);
     \\    }
-    \\    const ac = new _AbortController();
+    \\    const ac = newAC();
     \\    if (sigA.aborted) { ac.abort(sigA.reason); return ac.signal; }
     \\    if (sigB.aborted) { ac.abort(sigB.reason); return ac.signal; }
     \\    sigA.addEventListener('abort', () => ac.abort(sigA.reason), { once: true });
@@ -508,7 +518,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        src.subscribe({
     \\          next(v) {
     \\            if (innerAC) innerAC.abort();
-    \\            innerAC = new _AbortController();
+    \\            innerAC = newAC();
     \\            const myAC = innerAC;
     \\            let inner;
     \\            try { inner = Observable.from(mapper(v, idx++)); } catch (e) { sub.error(e); return; }
@@ -640,7 +650,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        requireObs(this);
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        const arr = [];
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
@@ -657,7 +667,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        if (typeof callback !== 'function') throw new _TypeError('callback is not a function');
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let idx = 0;
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
@@ -676,7 +686,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        if (typeof predicate !== 'function') throw new _TypeError('predicate is not a function');
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let idx = 0;
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
@@ -697,7 +707,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        if (typeof predicate !== 'function') throw new _TypeError('predicate is not a function');
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let idx = 0;
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
@@ -718,7 +728,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        if (typeof predicate !== 'function') throw new _TypeError('predicate is not a function');
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let idx = 0;
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
@@ -738,7 +748,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        requireObs(this);
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
     \\        this.subscribe({
     \\          next(v) { ac.abort(); resolve(v); },
@@ -753,7 +763,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        requireObs(this);
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let hasVal = false;
     \\        let lastVal = undefined;
     \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
@@ -775,7 +785,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        if (typeof reducer !== 'function') throw new _TypeError('reducer is not a function');
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = new _AbortController();
+    \\        const ac = newAC();
     \\        let hasAcc = hasInit;
     \\        let acc = initialValue;
     \\        let idx = 0;
@@ -809,38 +819,52 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  _Object.defineProperty(globalThis, 'Observable', {
     \\    value: Observable, writable: true, enumerable: false, configurable: true
     \\  });
-    \\
-    \\  if (_EventTarget && _EventTarget.prototype) {
-    \\    _Object.defineProperty(_EventTarget.prototype, 'when', {
-    \\      value: function when(type, options = {}) {
-    \\        if (!(this instanceof _EventTarget)) {
-    \\          throw new _TypeError("Failed to execute 'when' on 'EventTarget': Illegal invocation");
-    \\        }
-    \\        if (arguments.length < 1) {
-    \\          throw new _TypeError("Failed to execute 'when' on 'EventTarget': 1 argument required, but only 0 present.");
-    \\        }
-    \\        const eventType = String(type);
-    \\        const opts = (options !== undefined && options !== null) ? options : {};
-    \\        if (typeof opts !== 'object') {
-    \\          throw new _TypeError("Failed to execute 'when' on 'EventTarget': parameter 2 is not of type 'ObservableEventListenerOptions'.");
-    \\        }
-    \\        const capture = Boolean(opts.capture);
-    \\        const hasPassive = opts.passive !== undefined;
-    \\        const passive = Boolean(opts.passive);
-    \\        const target = this;
-    \\        return new Observable(subscriber => {
-    \\          const listener = event => subscriber.next(event);
-    \\          const addOpts = hasPassive
-    \\            ? { capture, passive, signal: subscriber.signal }
-    \\            : { capture, signal: subscriber.signal };
-    \\          target.addEventListener(eventType, listener, addOpts);
-    \\        });
-    \\      },
-    \\      writable: true,
-    \\      enumerable: true,
-    \\      configurable: true
+    \\  if (globalThis.window && globalThis.window !== globalThis) {
+    \\    _Object.defineProperty(globalThis.window, 'Subscriber', {
+    \\      value: Subscriber, writable: true, enumerable: false, configurable: true
+    \\    });
+    \\    _Object.defineProperty(globalThis.window, 'Observable', {
+    \\      value: Observable, writable: true, enumerable: false, configurable: true
     \\    });
     \\  }
+    \\
+    \\  function installEventTargetWhen() {
+    \\    const ET = globalThis.EventTarget;
+    \\    if (ET && ET.prototype && !ET.prototype.when) {
+    \\      _Object.defineProperty(ET.prototype, 'when', {
+    \\        value: function when(type, options = {}) {
+    \\          const CurET = globalThis.EventTarget;
+    \\          if (!CurET || !(this instanceof CurET)) {
+    \\            throw new _TypeError("Failed to execute 'when' on 'EventTarget': Illegal invocation");
+    \\          }
+    \\          if (arguments.length < 1) {
+    \\            throw new _TypeError("Failed to execute 'when' on 'EventTarget': 1 argument required, but only 0 present.");
+    \\          }
+    \\          const eventType = String(type);
+    \\          const opts = (options !== undefined && options !== null) ? options : {};
+    \\          if (typeof opts !== 'object') {
+    \\            throw new _TypeError("Failed to execute 'when' on 'EventTarget': parameter 2 is not of type 'ObservableEventListenerOptions'.");
+    \\          }
+    \\          const capture = Boolean(opts.capture);
+    \\          const hasPassive = opts.passive !== undefined;
+    \\          const passive = Boolean(opts.passive);
+    \\          const target = this;
+    \\          return new Observable(subscriber => {
+    \\            const listener = event => subscriber.next(event);
+    \\            const addOpts = hasPassive
+    \\              ? { capture, passive, signal: subscriber.signal }
+    \\              : { capture, signal: subscriber.signal };
+    \\            target.addEventListener(eventType, listener, addOpts);
+    \\          });
+    \\        },
+    \\        writable: true,
+    \\        enumerable: true,
+    \\        configurable: true
+    \\      });
+    \\    }
+    \\  }
+    \\  installEventTargetWhen();
+    \\  globalThis.__capsurf_install_observable_when = installEventTargetWhen;
     \\})();
 ;
 
@@ -852,9 +876,8 @@ pub fn registerObservableClasses(ctx: *JSContext, global_obj: JSValue) {
     @memcpy(zbuf[0..code.len], code);
     zbuf[code.len] = 0;
     const res = unsafe { JS_Eval(ctx, @ptrCast(zbuf.ptr), code.len, "<observable>", 0) };
-    if (!jsIsException(res)) {
-        JS_FreeValue(ctx, res);
-    } else {
-        JS_FreeValue(ctx, res);
+    if (jsIsException(res)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
     }
+    JS_FreeValue(ctx, res);
 }

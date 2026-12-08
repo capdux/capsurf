@@ -4681,3 +4681,10 @@
   - `src/js/impl/observable_impl.cp` & `observer_impl.cp`：实现 WICG `Observable`/`Subscriber` 与 `EventTarget.prototype.when`。
   - `css_values_valid_impl.cp` & `cssom_norm_impl.cp` & `window_css_used_p1_impl.cp` & `window_css_gcs_impl.cp`：实现 `round`/`mod`/`rem` 校验与求值、`<length>` 无单位 0 拦截、单参 `min`/`max` 规范化与 `letter/word-spacing` 精度统一。
 - **验证**：`wpt_native_cli` 复测 `/urlpattern/` **2/5 (318/745)**、`/dom/observable/` **33/270**、`/css/css-values/minmax-` **15/19 (670/708)**、`/css/css-values/round-` **1/4 (422/566)**。
+
+## Phase 1423: `/custom-elements/` 100% 通关・`/dom/observable/` 12/23・`position-sticky` 40/99 (+27 文件/+211 子测)
+- **核心修复**：
+  - `html_media_track_impl.cp`、`dom_binding.cp`、`node_core_impl.cp`：注册全局 `HTMLUnknownElement`（继承 `HTMLElement`），为 `Node.prototype`/`Element.prototype` 补齐 `ownerDocument` getter。
+  - `observable_impl.cp` & `shim_boot_bridges_impl.cp`：修复 `OBSERVABLE_BOOTSTRAP_JS` 动态获取 `AbortController`/`EventTarget` 及延迟挂载 `EventTarget.prototype.when`。
+  - `projection.cp` & `dom_binding.cp`：拆分 X/Y 单轴 sticky scrollport、跳过 `overflow: clip`、按真实 containing block 解析 sticky 约束与百分比 inset，并在 `computeOffsetCoordNative` 计入根滚动偏移。
+- **验证**：`wpt_native_cli` 复测 `/custom-elements/` **17/17 (148/148)**、`/dom/observable/` **12/23 (206/270)**、`/css/css-position/sticky/` **40/99 (83/147)**。

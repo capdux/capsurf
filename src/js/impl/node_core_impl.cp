@@ -3343,6 +3343,16 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
     return JS_GetPropertyStr(ctx, ctor, "prototype");
 }
 
+@c fn qjs_node_get_owner_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (getNodeType(ctx, this_val) == 9) return jsNull();
+    const g = JS_GetGlobalObject(ctx);
+    const doc = JS_GetPropertyStr(ctx, g, "document");
+    JS_FreeValue(ctx, g);
+    return doc;
+}
+
 @c fn qjs_patch_node_core(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const global = JS_GetGlobalObject(ctx);
@@ -3408,6 +3418,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "parentElement", qjs_node_get_parent_element, null, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, node_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "nodeValue", qjs_node_get_node_value, qjs_node_set_node_value, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE);

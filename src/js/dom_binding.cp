@@ -3594,7 +3594,7 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     }
 
     const el_info = computeViewportRect(ctx, dom_ctx, lt, nid, false);
-    const el_doc_coord: f32 = if (is_y) (el_info.rect.y + el_info.anc_scroll_y) else (el_info.rect.x + el_info.anc_scroll_x);
+    const el_doc_coord: f32 = if (is_y) (el_info.rect.y + el_info.win_y + el_info.anc_scroll_y) else (el_info.rect.x + el_info.win_x + el_info.anc_scroll_x);
 
     let op_nid: NodeId = NULL_NODE;
     let anc: NodeId = node.parent;
@@ -3632,7 +3632,7 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
         return @round(el_doc_coord);
     }
     const op_info = computeViewportRect(ctx, dom_ctx, lt, op_nid, false);
-    const op_origin: f32 = if (is_y) (op_info.rect.y + op_box.border_top + op_info.anc_scroll_y) else (op_info.rect.x + op_box.border_left + op_info.anc_scroll_x);
+    const op_origin: f32 = if (is_y) (op_info.rect.y + op_box.border_top + op_info.win_y + op_info.anc_scroll_y) else (op_info.rect.x + op_box.border_left + op_info.win_x + op_info.anc_scroll_x);
     return @round(el_doc_coord - op_origin);
 }
 
@@ -3787,44 +3787,106 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
             let sticky_dy: f32 = 0.0;
 
             if (box.position == CssPosition.Sticky && !ignore_sticky) {
-                // Find nearest non-root scrollport ancestor (html/body overflow propagates to viewport)
+                // Find nearest non-root scrollport ancestor per axis (X and Y independently),
+                // skipping `overflow: clip` and respecting `position: absolute` / `fixed` CB chains.
                 let sp_left: f32 = 0.0;
                 let sp_top: f32 = 0.0;
                 let sp_right: f32 = lt.viewport_width;
                 let sp_bottom: f32 = lt.viewport_height;
+                let found_sp_x = false;
+                let found_sp_y = false;
+                let skip_static_sp = false;
 
                 let k: usize = i;
                 while (k > 0) {
                     k -= 1;
                     const anc_nid = chain[k];
-                    const anc_node = &doc.nodes.items[@as(usize, anc_nid)];
-                    const anc_box = &lt.boxes.items[@as(usize, anc_nid)];
-                    if (!anc_node.hasTag("html") && !anc_node.hasTag("body") && !anc_box.overflow_visible) {
-                        sp_left = vp_x[k] + anc_box.border_left;
-                        sp_top = vp_y[k] + anc_box.border_top;
-                        sp_right = vp_x[k] + anc_box.rect.width - anc_box.border_right;
-                        sp_bottom = vp_y[k] + anc_box.rect.height - anc_box.border_bottom;
+                    const anc_u = @as(usize, anc_nid);
+                    const anc_node = &doc.nodes.items[anc_u];
+                    const anc_box = &lt.boxes.items[anc_u];
+                    if (skip_static_sp) {
+                        if (!anc_node.hasTag("html") && anc_box.position == CssPosition.Static) {
+                            continue;
+                        }
+                        skip_static_sp = false;
+                    }
+                    if (!anc_node.hasTag("html") && !anc_node.hasTag("body")) {
+                        let x_scrolls = !anc_box.overflow_visible;
+                        let y_scrolls = !anc_box.overflow_visible;
+                        if (cstyles := dom_ctx.cached_styles) {
+                            if (anc_u < cstyles.len) {
+                                const ast = &cstyles[anc_u];
+                                const ox = ast.resolvedOverflowX();
+                                const oy = ast.resolvedOverflowY();
+                                x_scrolls = (ox == OverflowMode.Auto || ox == OverflowMode.Scroll || ox == OverflowMode.Hidden);
+                                y_scrolls = (oy == OverflowMode.Auto || oy == OverflowMode.Scroll || oy == OverflowMode.Hidden);
+                            }
+                        }
+                        if (!found_sp_x && x_scrolls) {
+                            sp_left = vp_x[k] + anc_box.border_left;
+                            sp_right = vp_x[k] + anc_box.rect.width - anc_box.border_right;
+                            found_sp_x = true;
+                        }
+                        if (!found_sp_y && y_scrolls) {
+                            sp_top = vp_y[k] + anc_box.border_top;
+                            sp_bottom = vp_y[k] + anc_box.rect.height - anc_box.border_bottom;
+                            found_sp_y = true;
+                        }
+                        if (found_sp_x && found_sp_y) {
+                            break;
+                        }
+                    }
+                    if (anc_box.position == CssPosition.Fixed) {
                         break;
+                    }
+                    if (anc_box.position == CssPosition.Absolute) {
+                        skip_static_sp = true;
                     }
                 }
 
                 // Determine sticky containing block bounds in viewport coordinates
+                // (walk up to nearest non-inline, non-contents ancestor).
                 let cb_left: f32 = -1000000.0;
                 let cb_top: f32 = -1000000.0;
                 let cb_right: f32 = 1000000.0;
                 let cb_bottom: f32 = 1000000.0;
 
                 if (i > 0) {
-                    const p_idx = i - 1;
+                    let p_idx: usize = i - 1;
+                    if (cstyles := dom_ctx.cached_styles) {
+                        while (p_idx > 0) {
+                            const cand_u = @as(usize, chain[p_idx]);
+                            if (cand_u < cstyles.len) {
+                                const cst = &cstyles[cand_u];
+                                if (!cst.display.isInline() && !cst.display.isContents()) {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                            p_idx -= 1;
+                        }
+                    }
                     const p_nid = chain[p_idx];
-                    const p_node = &doc.nodes.items[@as(usize, p_nid)];
-                    const p_box = &lt.boxes.items[@as(usize, p_nid)];
+                    const p_u = @as(usize, p_nid);
+                    const p_node = &doc.nodes.items[p_u];
+                    const p_box = &lt.boxes.items[p_u];
+                    let p_is_scroller = !p_box.overflow_visible;
+                    if (cstyles := dom_ctx.cached_styles) {
+                        if (p_u < cstyles.len) {
+                            const pst = &cstyles[p_u];
+                            const pox = pst.resolvedOverflowX();
+                            const poy = pst.resolvedOverflowY();
+                            p_is_scroller = (pox == OverflowMode.Auto || pox == OverflowMode.Scroll || pox == OverflowMode.Hidden ||
+                                poy == OverflowMode.Auto || poy == OverflowMode.Scroll || poy == OverflowMode.Hidden);
+                        }
+                    }
                     if (p_node.hasTag("html") || p_node.hasTag("body")) {
                         cb_left = p_box.rect.x + p_box.border_left + p_box.padding_left - win_x;
                         cb_top = p_box.rect.y + p_box.border_top + p_box.padding_top - win_y;
                         cb_right = cb_left + @max(p_box.content_width, p_box.scroll_content_width);
                         cb_bottom = cb_top + @max(p_box.content_height, p_box.scroll_content_height);
-                    } else if (!p_box.overflow_visible) {
+                    } else if (p_is_scroller) {
                         cb_left = vp_x[p_idx] + p_box.border_left + p_box.padding_left - node_sx[p_idx];
                         cb_top = vp_y[p_idx] + p_box.border_top + p_box.padding_top - node_sy[p_idx];
                         cb_right = cb_left + @max(p_box.content_width, p_box.scroll_content_width);
@@ -3837,11 +3899,28 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     }
                 }
 
+                const sp_w = @max(0.0, sp_right - sp_left);
+                const sp_h = @max(0.0, sp_bottom - sp_top);
+                let c_top: f32? = if (box.has_sticky_top) box.sticky_top else null;
+                let c_right: f32? = if (box.has_sticky_right) box.sticky_right else null;
+                let c_bottom: f32? = if (box.has_sticky_bottom) box.sticky_bottom else null;
+                let c_left: f32? = if (box.has_sticky_left) box.sticky_left else null;
+                if (cstyles := dom_ctx.cached_styles) {
+                    const nid_u = @as(usize, nid);
+                    if (nid_u < cstyles.len) {
+                        const nst = &cstyles[nid_u];
+                        const font_px: f32 = if (std.math.isFinite(nst.font_size_px) && nst.font_size_px > 0.0) nst.font_size_px else 16.0;
+                        if (box.has_sticky_top) c_top = nst.top.resolvePx(sp_h, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                        if (box.has_sticky_right) c_right = nst.right.resolvePx(sp_w, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                        if (box.has_sticky_bottom) c_bottom = nst.bottom.resolvePx(sp_h, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                        if (box.has_sticky_left) c_left = nst.left.resolvePx(sp_w, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                    }
+                }
                 const constraints = StickyConstraints{
-                    top: if (box.has_sticky_top) box.sticky_top else null,
-                    right: if (box.has_sticky_right) box.sticky_right else null,
-                    bottom: if (box.has_sticky_bottom) box.sticky_bottom else null,
-                    left: if (box.has_sticky_left) box.sticky_left else null,
+                    top: c_top,
+                    right: c_right,
+                    bottom: c_bottom,
+                    left: c_left,
                 };
                 if (constraints.hasAny()) {
                     const sticky_box_rect = LayoutRect.new(base_x, base_y, box.rect.width, box.rect.height);
@@ -4356,6 +4435,16 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         NodeType.Comment => return jsInt(8),
         NodeType.DocumentFragment => return jsInt(11),
     }
+}
+
+@c fn js_element_get_owner_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (JS_GetOpaque(this_val, g_document_class_id) != null) return jsNull();
+    const g = JS_GetGlobalObject(ctx);
+    const doc = JS_GetPropertyStr(ctx, g, "document");
+    JS_FreeValue(ctx, g);
+    return doc;
 }
 
 @c fn js_element_get_tag_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6140,6 +6229,7 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, el_proto, "outerHTML", js_element_get_outer_html, null);
     defineGetterSetter(raw_ctx, el_proto, "parentElement", js_element_get_parent_element, null);
     defineGetterSetter(raw_ctx, el_proto, "parentNode", js_element_get_parent_node, js_element_set_parent_node);
+    defineGetterSetter(raw_ctx, el_proto, "ownerDocument", js_element_get_owner_document, null);
     defineGetterSetter(raw_ctx, el_proto, "firstChild", js_element_get_first_child, null);
     defineGetterSetter(raw_ctx, el_proto, "firstElementChild", js_element_get_first_element_child, null);
     defineGetterSetter(raw_ctx, el_proto, "lastChild", js_element_get_last_child, null);

@@ -297,7 +297,7 @@
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
 | `/css/css-conditional/container-queries/` (67 全量) | **46/67 (230/258, 68.7%)** | Phase 1204 修复 `@container` 容器 `em`/`rem`/`rex`/`rch` 与 `calc()` 递归求值（+4/+21，`calc-evaluation` 等全绿）；余 `ic`/`ric`、容器继承与 reftest |
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
-| `/dom/observable/` (23 全量) | **0/23 (33/270, 12.2% subtests)** | Phase 1422 新增 `observable_impl.cp` 注册 `Observable`/`Subscriber`/`when()`（**+33 子测**）；待排查原型方法挂载 |
+| `/dom/observable/` (23 全量) | **12/23 (206/270, 76.3% subtests)** | Phase 1423 修复 `Observable` 动态捕获 `AbortController`/`EventTarget` 顺序（**+12/+173**）；余 `take/drop` 负数与 detached 文档细节 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
@@ -327,7 +327,7 @@
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
 | `/compression/` (19 全量) | **16/19 (306/319, 84.2%)** | Phase 1421 基于 `cap:pack` 实装 `CompressionStream`/`DecompressionStream` (`gzip`/`deflate`/`deflate-raw`/`brotli`)（**+16/+304**）；余 3 项 `.any.html` 离线 `fetch` |
-| `/custom-elements/` (17 全量) | **16/17 (147/148, 94.1%)** | Phase 1221 修复 `removeAttribute`/`dataset`/`classList` 反应回调与 `cloneNode` 升级（**+3/+14**）；仅余 `append-children-to-new-parent-cycle` |
+| `/custom-elements/` (17 全量) | **17/17 (148/148, 100.0% 全绿)** | Phase 1423 注册 `HTMLUnknownElement` 并补齐 `Node`/`Element.prototype.ownerDocument` getter（**+2/+10**，已全过不再重测） |
 | `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
 | `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |
 | `/cors/` (21 全量) | **0/21 (135/395, 34.2% subtests)** | Phase 1421 补齐预检/暴露头/Tainted Origin/同步 XHR 头（**+134 子测**）；余 `.py`/`.asis` 服务端端点 |

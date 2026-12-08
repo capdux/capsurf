@@ -2497,6 +2497,12 @@ struct ProjectionWalkState {
     has_parent_clip: bool = false,
     /// Nearest ancestor scroll container's viewport-space scrollport (used by `position: sticky`).
     nearest_scrollport: LayoutRect = LayoutRect{},
+    /// Per-axis nearest ancestor scrollport (X and Y independently; `overflow: clip` skipped).
+    nearest_scrollport_x: LayoutRect = LayoutRect{},
+    nearest_scrollport_y: LayoutRect = LayoutRect{},
+    /// Nearest absolute-containing-block ancestor's per-axis scrollport.
+    abs_cb_scrollport_x: LayoutRect = LayoutRect{},
+    abs_cb_scrollport_y: LayoutRect = LayoutRect{},
     /// Nearest ancestor containing block rect in viewport space (used by `position: sticky`).
     containing_block_rect: LayoutRect = LayoutRect{},
     /// Whether this subtree is anchored to a `position: fixed` ancestor.
@@ -2591,7 +2597,9 @@ fn pj_walkProjectBox(
     let sticky_dy: f32 = 0.0;
     if (is_sticky) {
         if (sidx := sidx_opt) {
-            const scrollport = parent_state.nearest_scrollport;
+            const sp_x = parent_state.nearest_scrollport_x;
+            const sp_y = parent_state.nearest_scrollport_y;
+            const scrollport = LayoutRect.new(sp_x.x, sp_y.y, sp_x.width, sp_y.height);
             const constraints = StickyConstraints.fromComputedValues(&styles[sidx], scrollport);
             if (constraints.hasAny()) {
                 const base_vp_rect = pj_mapRectByTransform(cur_transform, node.border_box);
@@ -2740,7 +2748,15 @@ fn pj_walkProjectBox(
     let child_clip = cur_clip;
     let child_parent_clip_idx = cur_parent_clip_idx;
     let child_has_parent_clip = cur_has_parent_clip;
-    let child_scrollport = parent_state.nearest_scrollport;
+    let child_scrollport_x = parent_state.nearest_scrollport_x;
+    let child_scrollport_y = parent_state.nearest_scrollport_y;
+    if (is_fixed_own && !parent_state.in_fixed_subtree) {
+        child_scrollport_x = viewport;
+        child_scrollport_y = viewport;
+    } else if (pos_kind == .Absolute) {
+        child_scrollport_x = parent_state.abs_cb_scrollport_x;
+        child_scrollport_y = parent_state.abs_cb_scrollport_y;
+    }
 
     // Root (`html`) and propagated `body` overflow propagate to the viewport scrollport;
     // do not treat them as nested scrollports or double-apply scroll offsets.
@@ -2766,8 +2782,13 @@ fn pj_walkProjectBox(
         child_parent_clip_idx = clip_idx;
         child_has_parent_clip = true;
 
-        if (is_scroller) {
-            child_scrollport = vp_scrollport;
+        const x_scrolls = (ov_x == .Hidden || ov_x == .Scroll || ov_x == .Auto);
+        const y_scrolls = (ov_y == .Hidden || ov_y == .Scroll || ov_y == .Auto);
+        if (x_scrolls) {
+            child_scrollport_x = vp_scrollport;
+        }
+        if (y_scrolls) {
+            child_scrollport_y = vp_scrollport;
         }
     }
 
@@ -2782,7 +2803,12 @@ fn pj_walkProjectBox(
     };
 
     // Apply scroll container offset to descendants.
-    let child_cb_rect = vp_content;
+    let is_inline_or_contents = false;
+    if (sidx := sidx_opt) {
+        const dk = styles[sidx].box.display;
+        is_inline_or_contents = (dk == .Inline || dk == .Contents);
+    }
+    let child_cb_rect = if (is_inline_or_contents) parent_state.containing_block_rect else vp_content;
     if (box_id != tree.root_box && !is_root_or_propagated_body) {
         const sx = pj_sanitizeF32(node.scroll.scroll_left);
         const sy = pj_sanitizeF32(node.scroll.scroll_top);
@@ -2792,22 +2818,39 @@ fn pj_walkProjectBox(
             const scroll_t = LayoutTransform2D.translation(neg_sx, neg_sy);
             child_transform = child_transform.concatenate(scroll_t);
             child_paint = establishPropertySpace(child_paint, scroll_t, SubpixelPropagation.both(), grid);
-            child_cb_rect = LayoutRect{
-                x: vp_content.x - sx,
-                y: vp_content.y - sy,
-                width: pj_maxF32(vp_content.width, scroll_w),
-                height: pj_maxF32(vp_content.height, scroll_h),
-                visible: vp_content.visible,
-            };
+            if (!is_inline_or_contents) {
+                child_cb_rect = LayoutRect{
+                    x: vp_content.x - sx,
+                    y: vp_content.y - sy,
+                    width: pj_maxF32(vp_content.width, scroll_w),
+                    height: pj_maxF32(vp_content.height, scroll_h),
+                    visible: vp_content.visible,
+                };
+            }
         }
     }
 
     let child_fixed_subtree = is_fixed;
+    let child_abs_cb_sp_x = if (is_fixed_own && !parent_state.in_fixed_subtree) viewport else parent_state.abs_cb_scrollport_x;
+    let child_abs_cb_sp_y = if (is_fixed_own && !parent_state.in_fixed_subtree) viewport else parent_state.abs_cb_scrollport_y;
+    let establishes_abs_cb = (box_id == tree.root_box) || (pos_kind != .Static);
     if (sidx := sidx_opt) {
         if (pj_establishesFixedContainingBlock(&styles[sidx])) {
             child_fixed_subtree = true;
+            establishes_abs_cb = true;
         }
     }
+    if (establishes_abs_cb) {
+        child_abs_cb_sp_x = child_scrollport_x;
+        child_abs_cb_sp_y = child_scrollport_y;
+    }
+
+    const child_scrollport = LayoutRect.new(
+        child_scrollport_x.x,
+        child_scrollport_y.y,
+        child_scrollport_x.width,
+        child_scrollport_y.height,
+    );
 
     const next_state = ProjectionWalkState{
         accumulated_transform: child_transform,
@@ -2816,6 +2859,10 @@ fn pj_walkProjectBox(
         parent_clip_index: child_parent_clip_idx,
         has_parent_clip: child_has_parent_clip,
         nearest_scrollport: child_scrollport,
+        nearest_scrollport_x: child_scrollport_x,
+        nearest_scrollport_y: child_scrollport_y,
+        abs_cb_scrollport_x: child_abs_cb_sp_x,
+        abs_cb_scrollport_y: child_abs_cb_sp_y,
         containing_block_rect: child_cb_rect,
         in_fixed_subtree: child_fixed_subtree,
     };
@@ -2914,6 +2961,10 @@ pub fn projectLayoutTree(
         parent_clip_index: 0,
         has_parent_clip: false,
         nearest_scrollport: viewport,
+        nearest_scrollport_x: viewport,
+        nearest_scrollport_y: viewport,
+        abs_cb_scrollport_x: viewport,
+        abs_cb_scrollport_y: viewport,
         containing_block_rect: viewport,
         in_fixed_subtree: false,
     };

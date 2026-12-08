@@ -2322,6 +2322,27 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         JS_FreeValue(ctx, ctor);
     }
 
+    // 7b. HTMLUnknownElement (inherits from HTMLElement)
+    const existing_unk = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLUnknownElement") };
+    const has_unk = JS_IsFunction(ctx, existing_unk);
+    JS_FreeValue(ctx, existing_unk);
+    if (!has_unk) {
+        const unk_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "HTMLUnknownElement", 0, JS_CFUNC_constructor, 0) };
+        const unk_proto = JS_NewObject(ctx);
+        if (hmtIsObj(html_el_proto)) {
+            * = JS_SetPrototype(ctx, unk_proto, html_el_proto);
+        }
+        webidlDefineToStringTag(ctx, unk_proto, "HTMLUnknownElement");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, unk_proto, "constructor", JS_DupValue(ctx, unk_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, unk_ctor, "prototype", JS_DupValue(ctx, unk_proto), 0); }
+        JS_FreeValue(ctx, unk_proto);
+        if (JS_IsFunction(ctx, html_el_ctor)) {
+            * = JS_SetPrototype(ctx, unk_ctor, html_el_ctor);
+        }
+        hmtMarkNative(ctx, global_obj, unk_ctor, "HTMLUnknownElement");
+        hmtRegisterGlobal(ctx, global_obj, "HTMLUnknownElement", unk_ctor);
+    }
+
     // 8. HTMLTitleElement.prototype.text
     const title_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLTitleElement") };
     if (JS_IsFunction(ctx, title_ctor)) {

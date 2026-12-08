@@ -7024,3 +7024,8 @@
 - **修改**：
   - `src/js/native_webapis.cp`、`src/js/impl/{observable,observer,css_values_valid,cssom_norm,window_css_used_p1,window_css_gcs}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/urlpattern/` **2/5 (318/745)**、`/dom/observable/` **33/270**、`/css/css-values/minmax-` **15/19 (670/708)**、`/css/css-values/round-` **1/4 (422/566)**）
+
+### Phase 1423 (2026-12-08)
+- **修改**：
+  - `src/js/dom_binding.cp`、`src/layout/projection.cp`、`src/js/impl/{html_media_track,node_core,observable,shim_boot_bridges}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/custom-elements/` **17/17 = 100%**、`/dom/observable/` **12/23 (206/270)**、`/css/css-position/sticky/` **40/99 (83/147)**）
