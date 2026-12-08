@@ -3255,6 +3255,61 @@ fn isCalcMinMaxClampPrefix(s: []const u8): bool {
         startsWithIgnoreCase(s, "max(") || startsWithIgnoreCase(s, "clamp(");
 }
 
+fn isUnitlessReturnFuncNorm(name: []const u8): bool {
+    const fns: [9][]const u8 = ["sign", "progress", "media-progress", "container-progress", "sibling-index", "sibling-count", "sin", "cos", "tan"];
+    for (f of fns) {
+        if (std.ascii.eqlIgnoreCase(name, f)) return true;
+    }
+    return false;
+}
+
+fn hasUnitOutsideUnitlessFuncsNorm(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (ch == '%') return true;
+        if (isAlphaAscii(ch) || ch == '_' || ch == '-') {
+            let id_end = i + 1;
+            while (id_end < s.len && isIdentChar(s[id_end])) : (id_end += 1) {}
+            if (id_end < s.len && s[id_end] == '(') {
+                const fn_name = s[i..id_end];
+                if (isUnitlessReturnFuncNorm(fn_name)) {
+                    let d: i32 = 1;
+                    let k = id_end + 1;
+                    while (k < s.len && d > 0) : (k += 1) {
+                        if (s[k] == '(') d += 1
+                        else if (s[k] == ')') d -= 1;
+                    }
+                    i = k;
+                    continue;
+                }
+                i = id_end + 1;
+                continue;
+            }
+            i = id_end;
+            continue;
+        }
+        if (isDigitAscii(ch) || (ch == '.' && i + 1 < s.len && isDigitAscii(s[i + 1]))) {
+            let j = i;
+            if (s[j] == '.') j += 1;
+            while (j < s.len && (isDigitAscii(s[j]) || s[j] == '.')) : (j += 1) {}
+            if (j < s.len && (s[j] == 'e' || s[j] == 'E')) {
+                let k = j + 1;
+                if (k < s.len && (s[k] == '+' || s[k] == '-')) k += 1;
+                if (k < s.len && isDigitAscii(s[k])) {
+                    while (k < s.len && isDigitAscii(s[k])) : (k += 1) {}
+                    j = k;
+                }
+            }
+            if (j < s.len && (s[j] == '%' || isAlphaAscii(s[j]))) return true;
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn addLeadingZeroEverywhere(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
@@ -4336,6 +4391,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                     return std.fmt.allocPrint(nctx.alloc, "{s} 1 0%", .{ formatJsNumber(nctx.alloc, nv) }) catch s;
                 }
             }
+            if (isCalcMinMaxClampPrefix(p0) && !hasUnitOutsideUnitlessFuncsNorm(p0)) {
+                return std.fmt.allocPrint(nctx.alloc, "{s} 1 0%", .{ parts[0] }) catch s;
+            }
             return std.fmt.allocPrint(nctx.alloc, "1 1 {s}", .{ if (std.mem.eql(u8, p0, "0")) "0px" else parts[0] }) catch s;
         }
         let grow: []const u8 = "1";
@@ -4346,9 +4404,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         for (pt of parts) {
             let is_flex_num = (pt.len > 0 && pt[0] != '-' && parseFullNumber(pt) != null);
             if (!is_flex_num && isCalcMinMaxClampPrefix(pt)) {
-                is_flex_num = !containsIgnoreCase(pt, "px") && !containsIgnoreCase(pt, "em") && indexOfChar(pt, '%') == null;
+                is_flex_num = !hasUnitOutsideUnitlessFuncsNorm(pt);
             }
-            if (is_flex_num && !(nums.items.len == 2 && std.mem.eql(u8, pt, "0"))) {
+            if (is_flex_num && nums.items.len < 2) {
                 if (isCalcMinMaxClampPrefix(pt)) {
                     nums.append(nctx.alloc, pt) catch {};
                 } else {
@@ -6298,7 +6356,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             }
             if (std.mem.eql(u8, tl, "0") && nums.items.len < 2 && !has_basis) {
                 nums.append(nctx.alloc, "0") catch {};
-            } else if (isCalcMinMaxClampPrefix(tl) && nums.items.len < 2 && !containsIgnoreCase(tl, "px") && !containsIgnoreCase(tl, "em") && indexOfChar(tl, '%') == null) {
+            } else if (isCalcMinMaxClampPrefix(tl) && nums.items.len < 2 && !hasUnitOutsideUnitlessFuncsNorm(tl)) {
                 nums.append(nctx.alloc, tk) catch {};
             } else {
                 basis = if (std.mem.eql(u8, tl, "0")) "0px" else tk;

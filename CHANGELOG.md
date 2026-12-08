@@ -7064,3 +7064,8 @@
 - **修改**：
   - `src/js/impl/css_values_valid_impl.cp`、`src/js/dom_binding.cp`、`src/layout/layout_model.cp`、`src/css/matcher.cp`、`src/layout/table_deep.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-flexbox` **250/261**，`hittest-overlapping-order` 转绿；刷新 4 个 WPT 目录基线）
+
+### Phase 1431 (2026-12-08)
+- **修改**：
+  - `src/layout/taffy_driver.cp`、`src/js/impl/cssom_norm_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-flexbox` **252/261 (640/667)**，`relayout-image-load`、`align-self-014` 转绿）

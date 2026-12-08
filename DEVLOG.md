@@ -4735,3 +4735,9 @@
   - `dom_binding.cp` & `layout_model.cp`：`js_document_element_from_point` 基于最近公共祖先 flex/grid `order` 排序并补充 `::before`/`::after` 盒命中；`LayoutBoxNode.css_order` 在 `hitTestNormalSubtreeReverse` 降序遍历（`hittest-overlapping-order` 转绿）。
   - `matcher.cp` & `table_deep.cp`：新增 `Matcher.isFirstLetterDisallowedDisplay` 与 `TableRelativeOffset` Stage 10 偏移传递。
 - **验证**：`css-flexbox` **250/261 (636/667)**、`css-tables` **17/18**、`css-ui/parsing` **36/39**、`selection/shadow-dom` **16/19**、`css-display` **46/52**。
+
+## Phase 1431: CSS `flexbox` 252/261（`relayout-image-load` & `align-self-014` 全绿）
+- **核心修复**：
+  - `taffy_driver.cp`：新增 `td_trySniffImagePath`/`td_sniffLocalImageDims`（`std.c.open` + `sniffImageDimensions`）为非 `data:` 本地 `<img>` 注入固有宽高（`relayout-image-load` 转绿，`flexitem-stretch-image` 主轴宽度 `345` 对齐）；对 `is_ifc_wrap_block` 在 `column` flex 非拉伸交叉轴纳入 `fit-content` 宽度（`align-self-014` 转绿）。
+  - `cssom_norm_impl.cp`：新增 `isUnitlessReturnFuncNorm` 与 `hasUnitOutsideUnitlessFuncsNorm`，保留 `flex` 简写中的无单位 `sign(...)` 数学表达式。
+- **验证**：`css-flexbox` **252/261 (640/667)**。

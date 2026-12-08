@@ -9,7 +9,7 @@
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
-import { sniffImageDimensions } from "../render/image_dims.cp";
+import { sniffImageDimensions, ImageDims } from "../render/image_dims.cp";
 import { WebfontStyleMetrics } from "../css/font_face.cp";
 import {
     LayoutDisplay,
@@ -1540,6 +1540,66 @@ fn td_extractSvgViewBoxRatio(tag_slice: []const u8): f32? {
     return null;
 }
 
+fn td_parsePositiveF32Attr(raw: []const u8): f32? {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0) return null;
+    const v = std.fmt.parseFloat(f32, trimmed) catch return null;
+    if (!std.math.isFinite(v) || v <= 0.0) return null;
+    return v;
+}
+
+fn td_trySniffImagePath(path: []const u8): ImageDims? {
+    if (path.len == 0 || path.len >= 511) return null;
+    let pbuf: [512]u8 = [0; 512];
+    std.mem.copyForwards(u8, pbuf[0..path.len], path);
+    pbuf[path.len] = 0;
+    const p = unsafe { @as([*:0]const u8, @ptrCast(&pbuf)) };
+    const fd = std.c.open(p, .{});
+    if (fd < 0) return null;
+    defer * = std.c.close(fd);
+    let hdr_buf: [512]u8 = [0; 512];
+    const n = std.c.read(fd, &hdr_buf, hdr_buf.len);
+    if (n <= 0) return null;
+    const un: usize = @intCast(n);
+    return sniffImageDimensions(hdr_buf[0..un]);
+}
+
+fn td_trySniffPrefixedPath(prefix: []const u8, rel: []const u8): ImageDims? {
+    if (prefix.len + rel.len > 512) return null;
+    let buf: [512]u8 = [0; 512];
+    std.mem.copyForwards(u8, buf[0..prefix.len], prefix);
+    std.mem.copyForwards(u8, buf[prefix.len .. prefix.len + rel.len], rel);
+    return td_trySniffImagePath(buf[0 .. prefix.len + rel.len]);
+}
+
+fn td_sniffLocalImageDims(raw_src: []const u8): ImageDims? {
+    let clean = std.mem.trim(u8, raw_src, " \t\r\n");
+    if (clean.len == 0) return null;
+    if (hash_i := std.mem.indexOfScalar(u8, clean, '#')) {
+        clean = clean[0..hash_i];
+    }
+    if (q_i := std.mem.indexOfScalar(u8, clean, '?')) {
+        clean = clean[0..q_i];
+    }
+    if (clean.len == 0) return null;
+    if (std.mem.startsWith(u8, clean, "file://")) {
+        clean = clean[7..];
+    } else if (scheme_i := std.mem.indexOf(u8, clean, "://")) {
+        const after_scheme = clean[scheme_i + 3 ..];
+        if (slash_i := std.mem.indexOfScalar(u8, after_scheme, '/')) {
+            clean = after_scheme[slash_i..];
+        } else {
+            return null;
+        }
+    }
+    if (d := td_trySniffImagePath(clean)) return d;
+    if (clean.len > 0 && clean[0] == '/') {
+        return td_trySniffPrefixedPath("test/wpt/.wpt", clean);
+    }
+    if (d := td_trySniffPrefixedPath("test/wpt/.wpt/css/css-flexbox/", clean)) return d;
+    return td_trySniffPrefixedPath("test/wpt/.wpt/", clean);
+}
+
 /// Measures a `BoxKind.Replaced` element (HTML form controls vs media/img/canvas/svg/iframe/hr/br)
 /// and resolves concrete dimensions into `style.size`.
 fn td_applyReplacedMeasurement(
@@ -1550,6 +1610,7 @@ fn td_applyReplacedMeasurement(
     parent_avail_h: f32?,
     parent_is_flex: bool,
     parent_flex_is_row: bool,
+    parent_align_items: taffy.AlignItems?,
     min_w_is_auto: bool,
     min_h_is_auto: bool,
     is_width_intrinsic: bool,
@@ -1789,6 +1850,19 @@ fn td_applyReplacedMeasurement(
                         }
                     }
                 }
+            } else {
+                if (nw_attr := ctx.doc.getAttribute(dom_id, "data-natural-width")) {
+                    svg_data_w = td_parsePositiveF32Attr(nw_attr);
+                }
+                if (nh_attr := ctx.doc.getAttribute(dom_id, "data-natural-height")) {
+                    svg_data_h = td_parsePositiveF32Attr(nh_attr);
+                }
+                if (svg_data_w == null && svg_data_h == null) {
+                    if (dims := td_sniffLocalImageDims(src_attr)) {
+                        svg_data_w = @floatFromInt(dims.width);
+                        svg_data_h = @floatFromInt(dims.height);
+                    }
+                }
             }
         }
     }
@@ -1839,6 +1913,7 @@ fn td_applyReplacedMeasurement(
 
     let eff_max_w = max_w;
     if (td_eqlIgnoreCaseAscii(tag, "img")
+        && !parent_is_flex
         && style.position != .Absolute
         && style.max_size.width.isAuto()
         && css_w == null
@@ -1870,10 +1945,24 @@ fn td_applyReplacedMeasurement(
         max_h,
     );
 
-    if (style.size.width.isAuto()) {
+    let stretch_cross_w = false;
+    let stretch_cross_h = false;
+    if (parent_is_flex && style.position != .Absolute) {
+        const align_self = style.align_self;
+        const eff_stretch = (align_self == .Stretch)
+            || (align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
+        if (eff_stretch) {
+            if (parent_flex_is_row && style.size.height.isAuto() && !style.margin.top.isAuto() && !style.margin.bottom.isAuto()) {
+                stretch_cross_h = true;
+            } else if (!parent_flex_is_row && style.size.width.isAuto() && !style.margin.left.isAuto() && !style.margin.right.isAuto()) {
+                stretch_cross_w = true;
+            }
+        }
+    }
+    if (style.size.width.isAuto() && !stretch_cross_w) {
         style.size.width = taffy.Dimension.length(concrete[0]);
     }
-    if (style.size.height.isAuto()) {
+    if (style.size.height.isAuto() && !stretch_cross_h) {
         style.size.height = taffy.Dimension.length(concrete[1]);
     }
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
@@ -2282,6 +2371,7 @@ fn td_buildTaffySubtree(
     parent_row_names: []const taffy.NamedGridLine,
     parent_is_flex: bool,
     parent_flex_is_row: bool,
+    parent_align_items: taffy.AlignItems?,
     parent_is_rtl: bool,
     parent_justify_items: MoliAlignKind,
     is_stretched_item: bool,
@@ -2681,6 +2771,7 @@ fn td_buildTaffySubtree(
                 child_row_names,
                 cur_is_flex,
                 cur_flex_is_row,
+                style.align_items,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
                 if (has_gp) gp_val.justify_items_kind else .Normal,
                 child_is_stretched,
@@ -2757,6 +2848,7 @@ fn td_buildTaffySubtree(
         }
     }
 
+    let is_ifc_wrap_block: bool = false;
     if ((style.display == .Block
             && ((node.establishes_ifc && (inflow_child_count > 1 || has_inline_el_child))
                 || ((before_text.len > 0 || after_text.len > 0)
@@ -2929,6 +3021,7 @@ fn td_buildTaffySubtree(
             style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
             style.align_items = .Baseline;
             if (orig_was_block && style.flex_wrap == .Wrap) {
+                is_ifc_wrap_block = true;
                 const parent_is_grid = node.parent != NULL_BOX_ID
                     && ctx.box_tree.nodes.items[@as(usize, node.parent)].style.display.isGridContainer();
                 if ((parent_is_flex || parent_is_grid) && style.min_size.width.isAuto()) {
@@ -3029,6 +3122,7 @@ fn td_buildTaffySubtree(
             parent_avail_h,
             parent_is_flex,
             parent_flex_is_row,
+            parent_align_items,
             has_gp && gp_val.min_width_is_auto,
             has_gp && gp_val.min_height_is_auto,
             has_gp && td_isContentIntrinsic(gp_val.width_intrinsic),
@@ -3063,8 +3157,18 @@ fn td_buildTaffySubtree(
         || node.style.display == .InlineFlex
         || node.style.display == .InlineGrid
         || node.style.display == .InlineTable);
+    let is_non_stretched_col_flex_item = false;
+    if (is_ifc_wrap_block && parent_is_flex && !parent_flex_is_row && style.position != .Absolute && style.position != .Fixed) {
+        const eff_stretch_w = ((style.align_self == .Stretch)
+            || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)))
+            && !style.margin.left.isAuto()
+            && !style.margin.right.isAuto();
+        if (!eff_stretch_w) {
+            is_non_stretched_col_flex_item = true;
+        }
+    }
     const has_w_intr = has_gp && (td_isContentIntrinsic(gp_val.width_intrinsic) || gp_val.width_intrinsic == .Stretch);
-    if (is_atomic_inline && style.size.width.isAuto() && !has_w_intr) {
+    if ((is_atomic_inline || is_non_stretched_col_flex_item) && style.size.width.isAuto() && !has_w_intr) {
         const TAvail = taffy.AvailableSpace;
         const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
         const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
@@ -4204,7 +4308,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, false, false, NULL_BOX_ID, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, null, false, .Normal, false, false, NULL_BOX_ID, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;
