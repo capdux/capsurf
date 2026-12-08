@@ -911,8 +911,16 @@ struct CalcParser {
                 }
                 const step = @abs(step_val);
                 let r: f64 = 0.0;
-                if (step == 0.0 || !std.math.isFinite(a.val) || !std.math.isFinite(step)) {
+                if (step == 0.0 || std.math.isNan(a.val) || std.math.isNan(step)) {
                     r = std.math.nan(f64);
+                } else if (std.math.isInf(a.val) && std.math.isInf(step)) {
+                    r = std.math.nan(f64);
+                } else if (std.math.isInf(a.val)) {
+                    r = a.val;
+                } else if (std.math.isInf(step)) {
+                    r = if (round_strat == 1) (if (a.val > 0.0) std.math.inf(f64) else 0.0)
+                        else if (round_strat == 2) (if (a.val < 0.0) -std.math.inf(f64) else 0.0)
+                        else 0.0;
                 } else {
                     const q = a.val / step;
                     r = switch (round_strat) {

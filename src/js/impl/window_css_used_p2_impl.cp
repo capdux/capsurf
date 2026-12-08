@@ -719,8 +719,16 @@ fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
 fn p2EvalGradientComputed(p: P2Ctx, grad_raw: []const u8): []const u8 {
     const j_g = jsNewString(p.ctx, grad_raw);
     defer JS_FreeValue(p.ctx, j_g);
-    let args: [1]JSValue = [j_g];
-    const res = p2CallStateFn(p, "evalGradientComputed", "__capsurf_win_evalGradientComputed", "evalGradientComputed", 1, unsafe { @ptrCast(&args[0]) });
+    let is_dark = false;
+    if (p2IsValidObj(p.state_obj)) {
+        const d_val = p2GetPropStr(p.ctx, p.state_obj, "isDarkColorScheme");
+        is_dark = !p2IsNullOrUndef(d_val) && JS_ToBool(p.ctx, d_val) != 0;
+        JS_FreeValue(p.ctx, d_val);
+    }
+    const j_fs = jsFloat(p.font_size);
+    const j_dark = jsBool(is_dark);
+    let args: [5]JSValue = [j_g, j_fs, j_dark, p.cmap, p.element];
+    const res = p2CallStateFn(p, "evalGradientComputed", "__capsurf_win_evalGradientComputed", "evalGradientComputed", 5, unsafe { @ptrCast(&args[0]) });
     defer JS_FreeValue(p.ctx, res);
     if (!p2IsNullOrUndef(res)) {
         let s_len: usize = 0;
@@ -1827,17 +1835,23 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                     out.append(p.alloc, tl) catch {};
                     continue;
                 }
+                const pre = p2EvalSignCalls(p, tc);
+                const pre_l = p2ToLowerAlloc(p.alloc, pre);
+                if (p2IsSimpleNumber(pre_l)) {
+                    out.append(p.alloc, pre_l) catch {};
+                    continue;
+                }
                 let handled = false;
-                if (p2IsCalcMinMaxClamp(tl)) {
-                    if (!p2HasAnyCssLengthUnit(tl)) {
-                        if (v := p2EvalCssLengthExpr(p, tc, 0.0, p.font_size)) {
+                if (p2IsCalcMinMaxClamp(pre_l)) {
+                    if (!p2HasAnyCssLengthUnit(pre_l)) {
+                        if (v := p2EvalCssLengthExpr(p, pre, 0.0, p.font_size)) {
                             out.append(p.alloc, p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
                             handled = true;
                         }
                     }
                 }
                 if (!handled) {
-                    const ev = p2EvalLinLenPctTok(p, p2EvalSignCalls(p, tc));
+                    const ev = p2EvalLinLenPctTok(p, pre);
                     out.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
                 }
             }
@@ -3132,8 +3146,14 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "cursor", p2JoinSlices(p.alloc, out_c.items, ", "));
     }
 
-    let dummy_arg: [1]JSValue = [jsUndefined()];
-    const rcg = p2CallStateFn(p, "resolveContentGradients", "__capsurf_win_resolveContentGradients", "resolveContentGradients", 0, unsafe { @ptrCast(&dummy_arg[0]) });
+    let is_dark_rcg = false;
+    if (p2IsValidObj(p.state_obj)) {
+        const d_val = p2GetPropStr(p.ctx, p.state_obj, "isDarkColorScheme");
+        is_dark_rcg = !p2IsNullOrUndef(d_val) && JS_ToBool(p.ctx, d_val) != 0;
+        JS_FreeValue(p.ctx, d_val);
+    }
+    let rcg_args: [4]JSValue = [p.element, p.cmap, jsFloat(p.font_size), jsBool(is_dark_rcg)];
+    const rcg = p2CallStateFn(p, "resolveContentGradients", "__capsurf_win_resolveContentGradients", "resolveContentGradients", 4, unsafe { @ptrCast(&rcg_args[0]) });
     JS_FreeValue(p.ctx, rcg);
 }
 

@@ -468,9 +468,9 @@
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
 | `/css/css-contain/` | **69/69 PASS (100%)**, 0 FAIL, 0 TIMEOUT (78/78 subtests, Phase 1419 `wpt_native_cli`) | `contain-paint-049` & `content-visibility-hidden-*` 全绿 | — |
 | `/css/css-overflow/parsing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (356/356 subtests, Phase 1426 `wpt_native_cli`) | `scroll-buttons-{valid,invalid}` 转绿，已全过不再重测 | — |
-| `/css/css-backgrounds/parsing/` | **69/74 PASS**, 5 FAIL, 0 TIMEOUT (887/916 subtests, Phase 1427 `wpt_native_cli`) | `border-image-valid` & `border-image-slice-computed` 转绿 | `webkit-border-radius-valid`、`border-image-outset-computed` 等 5 项 |
+| `/css/css-backgrounds/parsing/` | **73/74 PASS**, 1 FAIL, 0 TIMEOUT (914/916 subtests, Phase 1428 `wpt_native_cli`) | `webkit-border-radius-valid`、`background-image-{invalid,computed}`、`border-image-source-computed` 全绿 | `border-image-outset-computed` (2 子测) |
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
-| `/css/css-masking/parsing/` | **27/28 PASS**, 1 FAIL, 0 TIMEOUT (452/474 subtests, Phase 1427 `wpt_native_cli`) | `clip-path-valid` & `clip-path-shape-parsing` 转绿（仅余 1 项） | `mask-image-computed.html` |
+| `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (723/767 subtests, Phase 1420 `wpt_native_cli`) | `@layer` 解析/顺序/`@property`/`@keyframes` 全绿 | `all-prop-revert-layer`、Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **249/261 PASS**, 12 FAIL, 0 TIMEOUT (637/667 subtests, Phase 1421 `wpt_native_cli`) | `abspos-descendent-001`、`percentage-heights-001` 等 **+11 文件/+47 子测**转绿 | `flex-computed`/`flex-valid` (`sign(20cqw)`)、`flexitem-stretch-image`、`hittest-*` |

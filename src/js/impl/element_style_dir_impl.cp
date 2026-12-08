@@ -2084,7 +2084,7 @@ pub fn registerElementStyleDirHelpers(ctx: *JSContext, global: JSValue) {
     * = JS_SetPropertyStr(ctx, handler, "getOwnPropertyDescriptor", JS_NewCFunction2(ctx, qjs_style_proxy_get_own_prop_desc, "getOwnPropertyDescriptor", 2, JS_CFUNC_generic, 0));
     * = JS_SetPropertyStr(ctx, handler, "preventExtensions", JS_NewCFunction2(ctx, qjs_style_proxy_prevent_extensions, "preventExtensions", 0, JS_CFUNC_generic, 0));
 
-    const iter_code = "(function(keys){return (function*(){for(let i=0;i<keys.length;i++)yield keys[i];})();})";
+    const iter_code = "(function(keys){return function*(){for(let i=0;i<keys.length;i++)yield keys[i];};})";
     const iter_fn = JS_Eval(ctx, iter_code.ptr, iter_code.len, "<style_iter>", 0);
 
     let dummy: [1]JSValue = [jsUndefined()];

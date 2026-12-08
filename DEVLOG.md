@@ -4715,3 +4715,10 @@
   - `window_css_used_geom_impl.cp`：新增 `ugResolveSignFns` 在原生侧求值 `sign(1em - 1px)`，`css-shapes/parsing` 实现 **13/13 (121/121)** 全绿。
   - `css_values_valid_impl.cp`：允许 `border-image` `/ /` 省略宽度，拦截 `radial-gradient` 严格负数半径。
 - **验证**：`css-shapes/parsing` **13/13 (121/121)**、`css-masking/parsing` **27/28 (452/474)**、`css-backgrounds/parsing` **69/74 (887/916)**、`css-variables` **202/224**、`css-lists` **114/182**。
+
+## Phase 1428: CSS `masking/parsing` 28/28 全绿・`backgrounds/parsing` 73/74・`round-` 553/566
+- **核心修复**：
+  - `element_style_dir_impl.cp`：修复 `iter_code` 多余 `()` 立即执行，恢复 `element.style[Symbol.iterator]` 可迭代协议。
+  - `window_css_used_p1_impl.cp` & `window_css_used_p2_impl.cp`：注册 `__capsurf_win_evalGradientComputed`/`__capsurf_win_resolveContentGradients`，使 `radial-gradient` computed 值正确省略 `at center`/`at 50%`（`masking/parsing` **28/28**、`backgrounds/parsing` **73/74**）。
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp` & `window_css_used_geom_impl.cp`：`z-index: round(...)` 缺省步长补全、`cross-fade` 混用拦截与 `round(up, Infinity, 4)` 保留无穷大。
+- **验证**：`css-masking/parsing` **28/28 (474/474)**、`css-backgrounds/parsing` **73/74 (914/916)**、`css-values/round-` **2/4 (553/566)**、`css-break` **164/209**。

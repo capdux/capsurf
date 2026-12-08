@@ -7049,3 +7049,8 @@
 - **修改**：
   - `src/js/impl/{css_values_valid,cssom_norm,window_css_used_geom}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-shapes/parsing` **13/13 = 100%**、`css-masking/parsing` **27/28**、`css-backgrounds/parsing` **69/74**、`css-variables` **202/224**、`css-lists` **114/182**）
+
+### Phase 1428 (2026-12-08)
+- **修改**：
+  - `src/js/impl/{css_values_valid,cssom_norm,element_style_dir,window_css_used_geom,window_css_used_p1,window_css_used_p2}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-masking/parsing` **28/28 = 100%**、`css-backgrounds/parsing` **73/74 (914/916)**、`css-values/round-` **2/4 (553/566)**）

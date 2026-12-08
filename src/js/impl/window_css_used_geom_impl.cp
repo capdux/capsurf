@@ -1226,8 +1226,14 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
                 const x = a[0];
                 const step = if (a.len == 2) a[1] else 1.0;
                 if (step == 0.0 || std.math.isNan(x) || std.math.isNan(step)) return std.math.nan(f64);
-                if (std.math.isInf(x)) return x;
                 const b = @abs(step);
+                if (std.math.isInf(x) && std.math.isInf(b)) return std.math.nan(f64);
+                if (std.math.isInf(x)) return x;
+                if (std.math.isInf(b)) {
+                    if (round_strat == 1) return if (x > 0.0) std.math.inf(f64) else 0.0;
+                    if (round_strat == 2) return if (x < 0.0) -std.math.inf(f64) else 0.0;
+                    return 0.0;
+                }
                 const q = x / b;
                 let r: f64 = 0.0;
                 if (round_strat == 0) r = @floor(q + 0.5)

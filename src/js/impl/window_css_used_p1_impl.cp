@@ -1901,7 +1901,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
         let all_non_color = true;
         let ti_chk: usize = 0;
         while (ti_chk < toks.len) : (ti_chk += 1) {
-            if (std.mem.eql(u8, toks[ti_chk], "at")) has_at_tok = true;
+            if (wpEqlIgnoreCase(toks[ti_chk], "at")) has_at_tok = true;
             if (wpIsColorFnTok(toks[ti_chk])) all_non_color = false;
         }
         const is_rad_kw0 = std.mem.eql(u8, t0_low, "circle") ||
@@ -4109,6 +4109,109 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     return jsBool(done);
 }
 
+@c fn qjs_win_evalGradientComputed(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const g_val = unsafe { argv[0] };
+    if (wpIsNullOrUndef(g_val)) return jsUndefined();
+    let g_len: usize = 0;
+    const g_ptr = JS_ToCStringLen2(ctx, &g_len, g_val, 0);
+    if (g_ptr == null) {
+        wpClearEx(ctx);
+        return jsUndefined();
+    }
+    const grad_raw = alloc.dupe(u8, unsafe { g_ptr.?[0..g_len] }) catch "";
+    JS_FreeCString(ctx, g_ptr);
+
+    let font_size: f64 = 16.0;
+    if (argc >= 2) {
+        let fs_n: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &fs_n, unsafe { argv[1] }) == 0 && !std.math.isNan(fs_n) && fs_n > 0.0) {
+            font_size = fs_n;
+        }
+    }
+    let is_dark = false;
+    if (argc >= 3) {
+        const d_val = unsafe { argv[2] };
+        if (!wpIsNullOrUndef(d_val)) {
+            is_dark = JS_ToBool(ctx, d_val) != 0;
+        }
+    }
+    const cmap = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
+    const element = if (argc >= 5) unsafe { argv[4] } else jsUndefined();
+
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    const wctx = WpCtx{
+        ctx: ctx,
+        global_obj: global_obj,
+        alloc: alloc,
+        element: element,
+        computed_map: cmap,
+        normalized_pseudo: "",
+        state_obj: jsUndefined(),
+    };
+    const res = wpEvalGradientComputed(wctx, font_size, is_dark, grad_raw);
+    return jsNewString(ctx, res);
+}
+
+@c fn qjs_win_resolveContentGradients(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const element = unsafe { argv[0] };
+    const cmap = unsafe { argv[1] };
+    let font_size: f64 = 16.0;
+    if (argc >= 3) {
+        let fs_n: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &fs_n, unsafe { argv[2] }) == 0 && !std.math.isNan(fs_n) && fs_n > 0.0) {
+            font_size = fs_n;
+        }
+    }
+    let is_dark = false;
+    if (argc >= 4) {
+        const d_val = unsafe { argv[3] };
+        if (!wpIsNullOrUndef(d_val)) {
+            is_dark = JS_ToBool(ctx, d_val) != 0;
+        }
+    }
+
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    const wctx = WpCtx{
+        ctx: ctx,
+        global_obj: global_obj,
+        alloc: alloc,
+        element: element,
+        computed_map: cmap,
+        normalized_pseudo: "",
+        state_obj: jsUndefined(),
+    };
+    wpResolveContentGradients(wctx, font_size, is_dark);
+    return jsUndefined();
+}
+
 pub fn registerWindowCssUsedP1(ctx: *JSContext, global: JSValue) {
     defineMethod(ctx, global, "__capsurf_win_applyUsedValuesPart1", qjs_win_applyUsedValuesPart1, 4);
+    defineMethod(ctx, global, "__capsurf_win_evalGradientComputed", qjs_win_evalGradientComputed, 5);
+    defineMethod(ctx, global, "__capsurf_win_resolveContentGradients", qjs_win_resolveContentGradients, 4);
 }

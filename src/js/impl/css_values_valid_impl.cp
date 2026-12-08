@@ -505,7 +505,7 @@ const SL_98: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_99: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_100: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_101: [6][]const u8 = ["content", "auto", "min-content", "max-content", "fit-content", "stretch"];
-const SL_102: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
+const SL_102: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
 const SL_103: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_104: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_105: [4][]const u8 = ["calc", "min", "max", "clamp"];
@@ -883,6 +883,89 @@ fn isValidCustomDeclValue(raw: []const u8, allow_empty: bool): bool {
         }
     }
     return !in_sq && !in_dq && sp == 0;
+}
+
+fn isRoundStrategyKw(s: []const u8): bool {
+    const t = trimCss(s);
+    return eqlIgnoreCase(t, "nearest") || eqlIgnoreCase(t, "up") || eqlIgnoreCase(t, "down") || eqlIgnoreCase(t, "to-zero");
+}
+
+fn padRoundDefaultStep(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (!containsFuncIgnoreCase(s, "round")) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 6 <= s.len && eqlIgnoreCase(s[i .. i + 6], "round(") && (i == 0 || !isIdentChar(s[i - 1]))) {
+            let depth: i32 = 1;
+            let j = i + 6;
+            while (j < s.len && depth > 0) : (j += 1) {
+                if (s[j] == '(') depth += 1
+                else if (s[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inner = s[i + 6 .. j - 1];
+                const raw_args = splitTopLevelComma(alloc, inner);
+                out.appendSlice(alloc, s[i .. i + 6]) catch return s;
+                if (raw_args.len == 1) {
+                    const a0 = trimCss(raw_args[0]);
+                    const p0 = padRoundDefaultStep(alloc, a0);
+                    out.appendSlice(alloc, p0) catch return s;
+                    if (a0.len > 0 && !isRoundStrategyKw(a0)) {
+                        out.appendSlice(alloc, ", 1") catch return s;
+                    }
+                } else if (raw_args.len == 2) {
+                    const a0 = trimCss(raw_args[0]);
+                    const a1 = trimCss(raw_args[1]);
+                    const p0 = padRoundDefaultStep(alloc, raw_args[0]);
+                    const p1 = padRoundDefaultStep(alloc, raw_args[1]);
+                    out.appendSlice(alloc, p0) catch return s;
+                    out.append(alloc, ',') catch return s;
+                    out.appendSlice(alloc, p1) catch return s;
+                    if (isRoundStrategyKw(a0) && a1.len > 0) {
+                        out.appendSlice(alloc, ", 1") catch return s;
+                    }
+                } else {
+                    const p_inner = padRoundDefaultStep(alloc, inner);
+                    out.appendSlice(alloc, p_inner) catch return s;
+                }
+                out.append(alloc, ')') catch return s;
+                i = j;
+                continue;
+            }
+        }
+        out.append(alloc, s[i]) catch return s;
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch s;
+}
+
+fn containsNonPctUnitToken(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (isDigit(s[i]) || (s[i] == '.' && i + 1 < s.len && isDigit(s[i + 1]))) {
+            let j = i;
+            if (s[j] == '.') j += 1;
+            while (j < s.len && (isDigit(s[j]) || s[j] == '.')) : (j += 1) {}
+            if (j < s.len && (s[j] == 'e' || s[j] == 'E')) {
+                let k = j + 1;
+                if (k < s.len && (s[k] == '+' || s[k] == '-')) k += 1;
+                if (k < s.len && isDigit(s[k])) {
+                    while (k < s.len && isDigit(s[k])) : (k += 1) {}
+                    j = k;
+                }
+            }
+            if (j < s.len && isAlpha(s[j])) {
+                let uend = j;
+                while (uend < s.len && isAlpha(s[uend])) : (uend += 1) {}
+                const u = s[j..uend];
+                if (isLenUnit(u) || inStringListIgnoreCase(u, VALID_ANG_UNITS[0..]) || inStringListIgnoreCase(u, VALID_TIME_UNITS[0..]) || inStringListIgnoreCase(u, VALID_FREQ_UNITS[0..]) || inStringListIgnoreCase(u, VALID_RES_UNITS[0..])) {
+                    return true;
+                }
+            }
+            i = j;
+        }
+    }
+    return false;
 }
 
 fn containsUnitToken(s: []const u8): bool {
@@ -4010,7 +4093,8 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "z-index")) {
         if (!(containsFuncIgnoreCase(v_lower, "clamp") && containsWordIgnoreCase(v_lower, "none"))) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", v_lower)) return r;
+            const z_arg = padRoundDefaultStep(vctx.alloc, v_lower);
+            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -6003,9 +6087,9 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                             const pv = parseFloatSlice(ct[1][0 .. ct[1].len - 1]) orelse return false;
                             if (pv < 0.0 || pv > 100.0) return false;
                             img_tok = ct[0];
-                        } else if (startsWithAnyFuncIgnoreCase(ct[0], SL_162[0..]) && containsStr(ct[0], "%")) {
+                        } else if (startsWithAnyFuncIgnoreCase(ct[0], SL_162[0..]) && containsStr(ct[0], "%") && isValidCalcSyntax(vctx, ct[0]) && !containsNonPctUnitToken(ct[0])) {
                             img_tok = ct[1];
-                        } else if (startsWithAnyFuncIgnoreCase(ct[1], SL_163[0..]) && containsStr(ct[1], "%")) {
+                        } else if (startsWithAnyFuncIgnoreCase(ct[1], SL_163[0..]) && containsStr(ct[1], "%") && isValidCalcSyntax(vctx, ct[1]) && !containsNonPctUnitToken(ct[1])) {
                             img_tok = ct[0];
                         } else return false;
                     }
