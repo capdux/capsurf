@@ -4695,3 +4695,9 @@
   - `selector_impl.cp` & `dom.cp`：`canonicalizeComplexSelector` 为 `:dir()` 补齐单 `<ident>` 合法性校验，修复 `dir-selector-querySelector`。
   - `observable_impl.cp`：`Subscriber.length == 0`、`ToUint64` 负数回绕、`Observable.from` 拒原始字符串及 `error(err)` 透传。
 - **验证**：`hkdf` **3,661/3,661**、`cfrg_curves_bits_curve25519` **19/19**、`encrypt_decrypt` **563/1,753**、`dir-*` **20/23**、`observable` **14/23 (212/270)**、`css-grid/parsing` **42/61**、`css-syntax` **15/24**。
+
+## Phase 1425: WebCrypto `wrapKey`/`AES-KW`/变长 `AES-GCM` (+334 子测) & CSS Parsing 8 大目录刷新
+- **核心修复**：
+  - `crypto_impl.cp`：实装 `wrapKey`/`unwrapKey`（含 JWK JSON 序列化/解析）、`AES-KW`（RFC 3394）、`AES-GCM` GHASH `J0` 变长 IV 与 32..128 位 `tagLength`、`importKey`/`exportKey` 格式/JWK 校验及 `ghashMul` 借用修复。
+  - `streams_core_impl.cp`：补齐 `options.min` 队列累积、`is_auto_alloc` 保留与 `qjs_rs_tee` BYOB reader 切换。
+- **验证**：`encrypt_decrypt` **888/1,753**（+325）、`wrapKey_unwrapKey` **318/470**；`css-fonts/parsing` **76/82**、`css-grid/parsing` **42/61**、`css-backgrounds/parsing` **67/74**、`css-masking/parsing` **25/28**、`css-transforms/parsing` **27/28**、`css-overflow/parsing` **30/32**、`css-shapes/parsing` **12/13**。

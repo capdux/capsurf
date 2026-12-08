@@ -7034,3 +7034,8 @@
 - **修改**：
   - `src/js/impl/{crypto,selector,observable}_impl.cp`、`src/dom/dom.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WebCrypto `hkdf` **3,661/3,661**、`encrypt_decrypt` **563/1,753**、`:dir()` **20/23**、`/dom/observable/` **14/23 (212/270)**、`css-grid/parsing` **42/61**、`css-syntax` **15/24**）
+
+### Phase 1425 (2026-12-08)
+- **修改**：
+  - `src/js/impl/{crypto,streams_core}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WebCrypto `encrypt_decrypt` **888/1,753**、`wrapKey_unwrapKey` **318/470**；刷新 8 个 CSS Parsing 目录基线）
