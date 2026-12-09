@@ -104,7 +104,9 @@ type FnEvpCipherCtxFree = *const fn (*!?) callconv(.c) void;
 type FnEvpCipher = *const fn () callconv(.c) *!?;
 type FnEvpCipherCtxSetPadding = *const fn (*!?, c_int) callconv(.c) c_int;
 type FnEvpCipherInitEx = *const fn (*!?, *!?, *!?, [*]const u8!?, [*]const u8!?) callconv(.c) c_int;
-type FnEvpCipherUpdate = *const fn (*!?, [*]u8!, *c_int!, [*]const u8!, c_int) callconv(.c) c_int;
+type FnEvpCipherUpdate = *const fn (*!?, [*]u8!?, *c_int!, [*]const u8!?, c_int) callconv(.c) c_int;
+type FnEvpCipherFinalEx = *const fn (*!?, [*]u8!, *c_int!) callconv(.c) c_int;
+type FnEvpCipherCtxCtrl = *const fn (*!?, c_int, c_int, *!?) callconv(.c) c_int;
 
 struct LibCryptoApi {
     evp_sha1: FnEvpMd;
@@ -187,11 +189,17 @@ struct LibCryptoApi {
     cipher_ctx_new: FnEvpCipherCtxNew;
     cipher_ctx_free: FnEvpCipherCtxFree;
     aes_192_ecb: FnEvpCipher;
+    aes_128_ocb: FnEvpCipher;
+    aes_192_ocb: FnEvpCipher;
+    aes_256_ocb: FnEvpCipher;
     cipher_ctx_set_padding: FnEvpCipherCtxSetPadding;
+    cipher_ctx_ctrl: FnEvpCipherCtxCtrl;
     encrypt_init_ex: FnEvpCipherInitEx;
     encrypt_update: FnEvpCipherUpdate;
+    encrypt_final_ex: FnEvpCipherFinalEx;
     decrypt_init_ex: FnEvpCipherInitEx;
     decrypt_update: FnEvpCipherUpdate;
+    decrypt_final_ex: FnEvpCipherFinalEx;
 }
 
 let g_lc_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0);
@@ -313,11 +321,17 @@ fn getApi(): LibCryptoApi? {
         cipher_ctx_new: lib.lookup(FnEvpCipherCtxNew, "EVP_CIPHER_CTX_new") orelse { g_lc_state.store(3, .release); return null; },
         cipher_ctx_free: lib.lookup(FnEvpCipherCtxFree, "EVP_CIPHER_CTX_free") orelse { g_lc_state.store(3, .release); return null; },
         aes_192_ecb: lib.lookup(FnEvpCipher, "EVP_aes_192_ecb") orelse { g_lc_state.store(3, .release); return null; },
+        aes_128_ocb: lib.lookup(FnEvpCipher, "EVP_aes_128_ocb") orelse { g_lc_state.store(3, .release); return null; },
+        aes_192_ocb: lib.lookup(FnEvpCipher, "EVP_aes_192_ocb") orelse { g_lc_state.store(3, .release); return null; },
+        aes_256_ocb: lib.lookup(FnEvpCipher, "EVP_aes_256_ocb") orelse { g_lc_state.store(3, .release); return null; },
         cipher_ctx_set_padding: lib.lookup(FnEvpCipherCtxSetPadding, "EVP_CIPHER_CTX_set_padding") orelse { g_lc_state.store(3, .release); return null; },
+        cipher_ctx_ctrl: lib.lookup(FnEvpCipherCtxCtrl, "EVP_CIPHER_CTX_ctrl") orelse { g_lc_state.store(3, .release); return null; },
         encrypt_init_ex: lib.lookup(FnEvpCipherInitEx, "EVP_EncryptInit_ex") orelse { g_lc_state.store(3, .release); return null; },
         encrypt_update: lib.lookup(FnEvpCipherUpdate, "EVP_EncryptUpdate") orelse { g_lc_state.store(3, .release); return null; },
+        encrypt_final_ex: lib.lookup(FnEvpCipherFinalEx, "EVP_EncryptFinal_ex") orelse { g_lc_state.store(3, .release); return null; },
         decrypt_init_ex: lib.lookup(FnEvpCipherInitEx, "EVP_DecryptInit_ex") orelse { g_lc_state.store(3, .release); return null; },
         decrypt_update: lib.lookup(FnEvpCipherUpdate, "EVP_DecryptUpdate") orelse { g_lc_state.store(3, .release); return null; },
+        decrypt_final_ex: lib.lookup(FnEvpCipherFinalEx, "EVP_DecryptFinal_ex") orelse { g_lc_state.store(3, .release); return null; },
     };
 
     g_lc_api = api;
@@ -1832,4 +1846,135 @@ pub fn aes192DecryptBlock(key24: []const u8, blk_in: *const [16]u8, blk_out: *[1
     * = api.cipher_ctx_set_padding(ctx, 0);
     let out_len: c_int = 0;
     * = api.decrypt_update(ctx, unsafe { @ptrCast(blk_out) }, &out_len, unsafe { @ptrCast(blk_in) }, 16);
+}
+
+const EVP_CTRL_AEAD_SET_IVLEN: c_int = 0x9;
+const EVP_CTRL_AEAD_GET_TAG: c_int = 0x10;
+const EVP_CTRL_AEAD_SET_TAG: c_int = 0x11;
+
+pub fn opensslAesOcbCrypt(
+    is_encrypt: bool,
+    key: []const u8,
+    iv: []const u8,
+    aad: []const u8,
+    data: []const u8,
+    tag_bytes: usize,
+): ([]u8)? {
+    if (iv.len < 1 || iv.len > 15) return null;
+    if (tag_bytes != 8 && tag_bytes != 12 && tag_bytes != 16) return null;
+    const api = getApi() orelse return null;
+    let cipher: *!? = null;
+    if (key.len == 16) {
+        cipher = api.aes_128_ocb();
+    } else if (key.len == 24) {
+        cipher = api.aes_192_ocb();
+    } else if (key.len == 32) {
+        cipher = api.aes_256_ocb();
+    } else {
+        return null;
+    }
+    if (cipher == null) return null;
+
+    const ctx = api.cipher_ctx_new() orelse return null;
+    defer api.cipher_ctx_free(ctx);
+
+    if (is_encrypt) {
+        const out = std.heap.c_allocator.alloc(u8, data.len + tag_bytes) catch return null;
+        if (api.encrypt_init_ex(ctx, cipher, null, null, null) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, @as(c_int, @intCast(iv.len)), null) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), null) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.encrypt_init_ex(ctx, null, null, unsafe { key.ptr }, unsafe { iv.ptr }) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (aad.len > 0) {
+            let aad_out: c_int = 0;
+            if (api.encrypt_update(ctx, null, &aad_out, unsafe { aad.ptr }, @as(c_int, @intCast(aad.len))) != 1) {
+                std.heap.c_allocator.free(out);
+                return null;
+            }
+        }
+        let total_out: usize = 0;
+        if (data.len > 0) {
+            let upd_len: c_int = 0;
+            if (api.encrypt_update(ctx, unsafe { out.ptr }, &upd_len, unsafe { data.ptr }, @as(c_int, @intCast(data.len))) != 1) {
+                std.heap.c_allocator.free(out);
+                return null;
+            }
+            total_out += @as(usize, @intCast(upd_len));
+        }
+        let fin_len: c_int = 0;
+        if (api.encrypt_final_ex(ctx, unsafe { out.ptr + total_out }, &fin_len) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        total_out += @as(usize, @intCast(fin_len));
+        if (total_out != data.len) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(out.ptr + data.len) }) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        return out;
+    } else {
+        if (data.len < tag_bytes) return null;
+        const ct_len = data.len - tag_bytes;
+        const ct = data[0..ct_len];
+        const in_tag = data[ct_len..data.len];
+        const out = std.heap.c_allocator.alloc(u8, ct_len) catch return null;
+        if (api.decrypt_init_ex(ctx, cipher, null, null, null) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, @as(c_int, @intCast(iv.len)), null) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(@constCast(in_tag.ptr)) }) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (api.decrypt_init_ex(ctx, null, null, unsafe { key.ptr }, unsafe { iv.ptr }) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        if (aad.len > 0) {
+            let aad_out: c_int = 0;
+            if (api.decrypt_update(ctx, null, &aad_out, unsafe { aad.ptr }, @as(c_int, @intCast(aad.len))) != 1) {
+                std.heap.c_allocator.free(out);
+                return null;
+            }
+        }
+        let total_out: usize = 0;
+        if (ct_len > 0) {
+            let upd_len: c_int = 0;
+            if (api.decrypt_update(ctx, unsafe { out.ptr }, &upd_len, unsafe { ct.ptr }, @as(c_int, @intCast(ct_len))) != 1) {
+                std.heap.c_allocator.free(out);
+                return null;
+            }
+            total_out += @as(usize, @intCast(upd_len));
+        }
+        let fin_len: c_int = 0;
+        if (api.decrypt_final_ex(ctx, unsafe { out.ptr + total_out }, &fin_len) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        total_out += @as(usize, @intCast(fin_len));
+        if (total_out != ct_len) {
+            std.heap.c_allocator.free(out);
+            return null;
+        }
+        return out;
+    }
 }

@@ -4844,3 +4844,10 @@
   - `cssom_impl.cp` & `css_values_valid_impl.cp`：修复 `transform` 中 `calc(NaN)`/`calc(±infinity)` 的 `matrix(0, 0, 0, 0, 0, 0)` 序列化，并拦截 `isValidLenPct` 非法 `.number`/`.angle` 回退（`round-` **4/4 = 100%**、`hypot-pow-sqrt-invalid` 转绿）。
   - `window_css_used_mid_impl.cp` & `window_css_used_p1_impl.cp`：新增 `wmResolveMathArgsKeepingPct` / `wpResolveMathArgsKeepingPct` 保留含百分比的 `min`/`max` 参数并解析内部相对单位（`minmax-length-serialize` 转绿，`minmax-` **18/19**）。
 - **验证**：`round-` **4/4 (566/566, 100%)**、`minmax-` **18/19 (702/708)**、`hypot-` **2/3 (120/127)**。
+
+## Phase 1448: WebCrypto `encrypt_decrypt` 1,705/1,753 (97.3%)・Streams BYOB & CSS `--` 加固
+- **核心修复**：
+  - `crypto_ext.cp` & `crypto_impl.cp`：绑定 OpenSSL `EVP_aes_{128,192,256}_ocb` 与 `EVP_CIPHER_CTX_ctrl` 实现 `AES-OCB` 加密/解密框架（`aes_ocb` 加密全过，**+174 子测**）。
+  - `window_css_rules_impl.cp` & `window_css_rawmap_impl.cp`：拦截非法 `--` 自定义属性名、`var(--, ...)` 走 fallback、移除 `ref_cycled` 误杀。
+  - `streams_core_impl.cp`：缓存 `ByobReadRequest` `byte_offset`/`byte_length`、补齐 `min_bytes` 校验与 `respondWithNewView` detach。
+- **验证**：`encrypt_decrypt` **6/7 (1,705/1,753)**、`streams/readable-byte-streams` **6/10 (191/248)**、`css-variables` **204/224 (595/698)**。

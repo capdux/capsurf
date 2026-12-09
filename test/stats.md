@@ -351,7 +351,7 @@
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **7+/19 (3,802+/12,496, Phase 1444 `wpt_native_cli`)** | Phase 1444 补齐 `ecP521DeriveBits`、`x448DeriveBits` 与 `usages_mask` 校验顺序：`hkdf` **3,661/3,661 (100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)** |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **9/9 (813/813, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 ECDSA SHA-1、RSA-PSS/PKCS1-v1_5 SHA-1 降级回退与 KMAC `outputLength` 校验，全量收官（已全过不再重测） |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **6/7 (1,531/1,753, 87.3% subtests, Phase 1446 `wpt_native_cli`)** | Phase 1446 新增 OpenSSL `EVP_aes_192_ecb` 支持 AES-192-KW 与修复 WebIDL 参数转换/detached buffer 校验，5 项非 tentative + `chacha20_poly1305.tentative` 全绿（**+5/+486**）；仅余 `aes_ocb.tentative` |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **6/7 (1,705/1,753, 97.3% subtests, Phase 1448 `wpt_native_cli`)** | Phase 1448 接入 OpenSSL 3.5.9 `EVP_aes_{128,192,256}_ocb`，`aes_ocb.tentative` 加密全过（**+174 子测**）；仅余 OCB 解密鉴权 |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |

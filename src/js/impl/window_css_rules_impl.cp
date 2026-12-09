@@ -1010,6 +1010,7 @@ fn wcrIsBorderStyleWord(tok: []const u8): bool {
 }
 
 fn wcrSetDecl(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, k: []const u8, v: []const u8, is_imp: bool) {
+    if (std.mem.eql(u8, k, "--")) return;
     if (!wcrStartsWith(k, "--") && wcrHasGlobalFn(wctx, "__isCssPropertySupported")) {
         const jk = jsNewString(wctx.ctx, k);
         defer JS_FreeValue(wctx.ctx, jk);

@@ -2007,7 +2007,7 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
         }
 
         let rep: ([]const u8)? = null;
-        if (!is_env && rwStartsWith(var_name, "--")) {
+        if (!is_env && rwStartsWith(var_name, "--") && var_name.len > 2) {
             if (st.custom_raw.contains(var_name) || rwMapHas(st.ctx, st.computed_map, var_name)) {
                 rep = rwResolveCustomProp(st, var_name, depth + 1);
             } else {
@@ -2019,8 +2019,7 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
         if (rep == null || empty_non_env) {
             if (rep == null) {
                 const cur_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
-                const ref_cycled = !is_env && st.cycled_custom.contains(var_name);
-                if (cur_cycled || ref_cycled) return null;
+                if (cur_cycled) return null;
             }
             if (has_fallback) {
                 rep = if (rwHasVarOrEnvCall(fallback)) rwSubstituteStr(st, fallback, depth + 1) else fallback;
@@ -2129,7 +2128,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         const key_s = rwToStringOrEmpty(ctx, alloc, k_v);
         const is_str = v_v.tag == JS_TAG_STRING;
         const val_s = if (is_str) (rwToAllocStr(ctx, alloc, v_v) ?? "") else "";
-        if (rwStartsWith(key_s, "--") && is_str) {
+        if (rwStartsWith(key_s, "--") && key_s.len > 2 && is_str) {
             st.custom_raw.put(alloc, key_s, val_s) catch {};
         }
         items.append(alloc, EntryItem{ key: key_s, str_val: val_s, is_str: is_str }) catch {};
@@ -2137,7 +2136,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
 
     // Pass 1: Resolve custom properties
     for (item of items.items) {
-        if (rwStartsWith(item.key, "--")) {
+        if (rwStartsWith(item.key, "--") && item.key.len > 2) {
             const had_subst = item.is_str && rwHasVarOrEnvCall(item.str_val);
             const res = rwResolveCustomProp(&st, item.key, 0);
             if (res == null || st.cycled_custom.contains(item.key) || (had_subst && rwIsCssWideKeyword(res.?))) {

@@ -123,6 +123,7 @@ import {
     kmacVerify,
     aes192EncryptBlock,
     aes192DecryptBlock,
+    opensslAesOcbCrypt,
 } from "./crypto_ext.cp";
 
 @c {
@@ -4026,6 +4027,50 @@ fn subtleCipherBytesWithAlg(
             ctrXorBlock(out, data_bytes, ctr16, ctr_bits, kdata.raw_bytes);
         }
         return out;
+    } else if (std.mem.eql(u8, entry.upper_name, "AES-OCB")) {
+        const iv = extractPropBytesOpt(ctx, alg_val, "iv") orelse {
+            * = webidlThrowTypeError(ctx, "AES-OCB requires an 'iv' BufferSource.");
+            return null;
+        };
+        defer freeAllocSlice(iv);
+        if (iv.len < 1 || iv.len > 15) {
+            * = webidlThrowDOMException(ctx, "AES-OCB 'iv' must be between 1 and 15 bytes.", "OperationError");
+            return null;
+        }
+        let aad: []u8 = dupeSliceC("");
+        if (a_opt := extractPropBytesOpt(ctx, alg_val, "additionalData")) {
+            aad = a_opt;
+        }
+        defer freeAllocSlice(aad);
+
+        const tag_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "tagLength") };
+        defer JS_FreeValue(ctx, tag_v);
+        let tag_bits: usize = 128;
+        if (!jsIsUndefined(tag_v)) {
+            let tag_i: i64 = 0;
+            if (JS_ToInt64(ctx, &tag_i, tag_v) != 0 ||
+                (tag_i != 64 && tag_i != 96 && tag_i != 128)) {
+                * = webidlThrowDOMException(ctx, "AES-OCB tagLength must be 64, 96, or 128.", "OperationError");
+                return null;
+            }
+            tag_bits = @as(usize, @intCast(tag_i));
+        }
+        const tag_bytes: usize = tag_bits / 8;
+
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 24 && kdata.raw_bytes.len != 32) {
+            * = webidlThrowDOMException(ctx, "AES-OCB key must be 128, 192, or 256 bits.", "OperationError");
+            return null;
+        }
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
+
+        const out_opt = opensslAesOcbCrypt(is_encrypt, kdata.raw_bytes, iv, aad, data_bytes, tag_bytes);
+        if (out_opt == null) {
+            * = webidlThrowDOMException(ctx, if (is_encrypt) "AES-OCB encryption failed." else "AES-OCB authentication failed.", "OperationError");
+            return null;
+        }
+        return out_opt.?;
     }
 
     * = webidlThrowDOMException(ctx, "Unsupported cipher algorithm.", "NotSupportedError");
