@@ -1204,8 +1204,9 @@ fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []
             }
         } else if (wmStartsWithIgnoreCase(arg, "min(") || wmStartsWithIgnoreCase(arg, "max(") || wmStartsWithIgnoreCase(arg, "clamp(")) {
             resolved = wmResolveMathArgsKeepingPct(wctx, arg, font_size);
-        } else if (arg.len > 6 && wmStartsWithIgnoreCase(arg, "calc(") && arg[arg.len - 1] == ')') {
-            const c_inn = wmTrim(arg[5 .. arg.len - 1]);
+        } else if ((arg.len > 6 && wmStartsWithIgnoreCase(arg, "calc(") && arg[arg.len - 1] == ')') || std.mem.indexOfAny(u8, arg, "+-*/") != null) {
+            const is_calc = (arg.len > 6 && wmStartsWithIgnoreCase(arg, "calc(") && arg[arg.len - 1] == ')');
+            const c_inn = if (is_calc) wmTrim(arg[5 .. arg.len - 1]) else arg;
             const px_c_opt = wmEvalLinearPctPx(wctx.alloc, c_inn, 0.0, 1.0, font_size);
             const pct_c_opt = wmEvalLinearPctPx(wctx.alloc, c_inn, 1.0, 0.0, font_size);
             if (px_c := px_c_opt) {
@@ -1217,9 +1218,17 @@ fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []
                     } else if (std.mem.eql(u8, p_r, "0")) {
                         resolved = wmFormatCssPx(wctx, x_r);
                     } else if (x_r < 0.0) {
-                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ p_r, wmFormatCssPx(wctx, -x_r) }) catch arg;
+                        if (is_calc) {
+                            resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ p_r, wmFormatCssPx(wctx, -x_r) }) catch arg;
+                        } else {
+                            resolved = std.fmt.allocPrint(wctx.alloc, "{s}% - {s}", .{ p_r, wmFormatCssPx(wctx, -x_r) }) catch arg;
+                        }
                     } else {
-                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% + {s})", .{ p_r, wmFormatCssPx(wctx, x_r) }) catch arg;
+                        if (is_calc) {
+                            resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% + {s})", .{ p_r, wmFormatCssPx(wctx, x_r) }) catch arg;
+                        } else {
+                            resolved = std.fmt.allocPrint(wctx.alloc, "{s}% + {s}", .{ p_r, wmFormatCssPx(wctx, x_r) }) catch arg;
+                        }
                     }
                 }
             }

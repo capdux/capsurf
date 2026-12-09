@@ -7154,3 +7154,8 @@
 - **修改**：
   - `src/js/impl/{streams_core_impl,crypto_ext,crypto_impl,window_css_rules_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `encrypt_decrypt` **6/7 (1,705/1,753, +174 子测)**、`streams_core_impl` BYOB 加固、`css-variables` `--` 校验）
+
+### Phase 1449 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{crypto_ext,streams_core_impl,window_css_used_p1_impl,window_css_used_mid_impl,window_css_rawmap_impl}.cp`、`src/layout/layout.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `encrypt_decrypt` **7/7 = 100% 全绿**、`minmax-` **18/19 (704/708)**、`readable-byte-streams` **193/248**、`css-variables` **596/698**）

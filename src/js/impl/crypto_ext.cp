@@ -1941,7 +1941,7 @@ pub fn opensslAesOcbCrypt(
             std.heap.c_allocator.free(out);
             return null;
         }
-        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(@constCast(in_tag.ptr)) }) != 1) {
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), null) != 1) {
             std.heap.c_allocator.free(out);
             return null;
         }
@@ -1964,6 +1964,10 @@ pub fn opensslAesOcbCrypt(
                 return null;
             }
             total_out += @as(usize, @intCast(upd_len));
+        }
+        if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(@constCast(in_tag.ptr)) }) != 1) {
+            std.heap.c_allocator.free(out);
+            return null;
         }
         let fin_len: c_int = 0;
         if (api.decrypt_final_ex(ctx, unsafe { out.ptr + total_out }, &fin_len) != 1) {

@@ -1830,7 +1830,7 @@ fn copyBytesIntoViewAtOffset(
             return webidlThrowTypeError(ctx, "Cannot respondWithNewView with non-empty view when stream is closed");
         }
         if (nv_off != expected_off) {
-            return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
+            return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
         }
         const breq = s.byob_requests.orderedRemove(0);
         rsInvalidatePendingByobReq(ctx, s);
@@ -1864,7 +1864,7 @@ fn copyBytesIntoViewAtOffset(
         return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a zero-length view when stream is readable");
     }
     if (nv_off != expected_off) {
-        return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
+        return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
     }
     if (nv_len > orig_len || head_filled + nv_len > orig_len) {
         return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a view larger than the original view");

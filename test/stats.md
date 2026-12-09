@@ -351,7 +351,7 @@
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **7+/19 (3,802+/12,496, Phase 1444 `wpt_native_cli`)** | Phase 1444 补齐 `ecP521DeriveBits`、`x448DeriveBits` 与 `usages_mask` 校验顺序：`hkdf` **3,661/3,661 (100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)** |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **9/9 (813/813, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 ECDSA SHA-1、RSA-PSS/PKCS1-v1_5 SHA-1 降级回退与 KMAC `outputLength` 校验，全量收官（已全过不再重测） |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **6/7 (1,705/1,753, 97.3% subtests, Phase 1448 `wpt_native_cli`)** | Phase 1448 接入 OpenSSL 3.5.9 `EVP_aes_{128,192,256}_ocb`，`aes_ocb.tentative` 加密全过（**+174 子测**）；仅余 OCB 解密鉴权 |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **7/7 (1,753/1,753, 100.0% 全绿, Phase 1449 `wpt_native_cli`)** | Phase 1449 修复 OpenSSL 3.5.9 OCB 解密 `EVP_CTRL_AEAD_SET_TAG` 两段调用顺序，`aes_ocb.tentative` 全绿（**+1/+48**），全量收官（已全过不再重测） |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
@@ -477,14 +477,14 @@
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
-| `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (595/698 subtests, Phase 1435 `wpt_native_cli`) | `variable-cssText` (`target6`/`target9`) 转绿、`variables-animation-math-functions` Transition 全过 (+13 子测) | `missing-closing-nested-fallback`、`variable-first-line`、`variables-animation-math-functions` (Animation) |
+| `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (596/698 subtests, Phase 1449 `wpt_native_cli`) | Phase 1448-1449 补齐 `--` 校验、`ident()` 与 CSS-wide 替换分支 (+1 子测) | `revert-layer-in-fallback`、`variable-css-wide-keywords`、`variable-first-line` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
 | `/css/css-grid/parsing/` | **50/61 PASS**, 11 FAIL, 0 TIMEOUT (1,451/1,598 subtests, Phase 1444 `wpt_native_cli`) | **+1/+38**：`grid-columns-rows-get-set-multiple` 转绿（`__capsurf_external_css_text`） | `grid-content-sized-columns-resolution` (2 子测)、10 项 `.tentative` |
-| `/css/css-values/minmax-` | **18/19 PASS**, 1 FAIL, 0 TIMEOUT (702/708 subtests, Phase 1447 `wpt_native_cli`) | `minmax-length-serialize` 转绿 (+1/+5) | `minmax-length-percent-serialize` (`5em + 5%` -> `5% + 80px`) |
+| `/css/css-values/minmax-` | **18/19 PASS**, 1 FAIL, 0 TIMEOUT (704/708 subtests, Phase 1449 `wpt_native_cli`) | `min(10% + 30px, 5em + 5%)` 转绿 (+2 子测) | `minmax-length-percent-serialize` (`calc(min(...) + max(...))`) |
 | `/css/css-values/round-` | **4/4 PASS (100%)**, 0 FAIL, 0 TIMEOUT (566/566 subtests, Phase 1447 `wpt_native_cli`) | `round-mod-rem-serialize` (`calc(NaN)`/`calc(±inf)` -> `matrix(0,...)`) 转绿 (+1/+3)，已全过不再重测 | — |
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
 | `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (120/127 subtests, Phase 1447 `wpt_native_cli`) | `hypot-pow-sqrt-invalid` 转绿 (+1/+4) | `hypot-pow-sqrt-computed` (`sibling-index()`) |

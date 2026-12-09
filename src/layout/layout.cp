@@ -4883,10 +4883,25 @@ pub struct LayoutTree {
                 while (rk < l_end) : (rk += 1) {
                     const rcid = items[rk].node_id;
                     const rstyle = &styles[@as(usize, rcid)];
-                    if (!rstyle.height.is_auto && !rstyle.height.is_none && !rstyle.height.is_calc && rstyle.height.length.unit == CssUnit.Percent) {
+                    const r_eff_align: AlignSelf = switch (rstyle.align_self) {
+                        .Auto => switch (pstyle.align_items) {
+                            .Stretch => AlignSelf.Stretch,
+                            .FlexStart => AlignSelf.FlexStart,
+                            .FlexEnd => AlignSelf.FlexEnd,
+                            .Center => AlignSelf.Center,
+                            .Baseline => AlignSelf.Start,
+                        },
+                        * => rstyle.align_self,
+                    };
+                    const is_pct_h = (!rstyle.height.is_auto && !rstyle.height.is_none && !rstyle.height.is_calc && rstyle.height.length.unit == CssUnit.Percent);
+                    const is_stretch_auto_h = (r_eff_align == .Stretch && rstyle.height.is_auto && !rstyle.margin_top.is_auto && !rstyle.margin_bottom.is_auto);
+                    if (is_pct_h || is_stretch_auto_h) {
                         const rbox = &_.boxes.items[@as(usize, rcid)];
                         const rx = rbox.rect.x - rbox.margin_left;
                         const ry = rbox.rect.y - rbox.margin_top;
+                        if (is_stretch_auto_h) {
+                            _.boxes.items[@as(usize, rcid)].forced_height = line_max_cross;
+                        }
                         _.layoutNodeEx(doc, styles, rcid, rx, ry, items[rk].target_main, line_max_cross, rx, ry, true);
                     }
                 }

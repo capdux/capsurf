@@ -4851,3 +4851,10 @@
   - `window_css_rules_impl.cp` & `window_css_rawmap_impl.cp`：拦截非法 `--` 自定义属性名、`var(--, ...)` 走 fallback、移除 `ref_cycled` 误杀。
   - `streams_core_impl.cp`：缓存 `ByobReadRequest` `byte_offset`/`byte_length`、补齐 `min_bytes` 校验与 `respondWithNewView` detach。
 - **验证**：`encrypt_decrypt` **6/7 (1,705/1,753)**、`streams/readable-byte-streams` **6/10 (191/248)**、`css-variables` **204/224 (595/698)**。
+
+## Phase 1449: WebCrypto `encrypt_decrypt` 7/7 (100% 全绿)・`minmax-` 704/708
+- **核心修复**：
+  - `crypto_ext.cp`：修复 OpenSSL 3.5.9 OCB 解密 `EVP_CTRL_AEAD_SET_TAG` 两段调用顺序（初始化前传 `null` 设长度，定稿前传 `in_tag.ptr` 验签），使 `aes_ocb.tentative` 全绿（**7/7 = 100%**）。
+  - `window_css_used_p1_impl.cp` & `window_css_used_mid_impl.cp`：支持无 `calc(` 外壳的含 `%` 算术表达式（`5% + 5em` -> `5% + 80px`），`minmax-` 升至 **704/708**。
+  - `streams_core_impl.cp` & `window_css_rawmap_impl.cp`：`respondWithNewView` 偏移错改抛 `RangeError`；扩展 `_inheritedSnap`、CSS-wide 关键字分支与 `ident()` 求值。
+- **验证**：`encrypt_decrypt` **7/7 (1,753/1,753, 100%)**、`minmax-` **18/19 (704/708)**、`readable-byte-streams` **6/10 (193/248)**、`css-variables` **204/224 (596/698)**。
