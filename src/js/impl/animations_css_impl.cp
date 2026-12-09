@@ -1028,6 +1028,40 @@ fn appendSuffix(alloc: std.mem.Allocator, prefix: []const u8, suffix: []const u8
     return out;
 }
 
+fn canonicalizeRegisteredTokenAlloc(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    ty: []const u8,
+    raw: []const u8,
+    fs_px: f64,
+): ([]u8)? {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_canonicalizeRegisteredPropVal") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return null;
+
+    const js_syn = newJsStr(ctx, ty);
+    defer JS_FreeValue(ctx, js_syn);
+    const js_raw = newJsStr(ctx, raw);
+    defer JS_FreeValue(ctx, js_raw);
+    const js_fs = jsFloat(fs_px);
+    let args: [5]JSValue = [js_syn, js_raw, js_fs, jsUndefined(), jsUndefined()];
+    const res = unsafe { JS_Call(ctx, fn_val, global, 5, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, res);
+    if (res.tag != JS_TAG_STRING) return null;
+    const out = jsValToDupeStr(ctx, res, alloc) ?? return null;
+    if (out.len == 0) {
+        freeSlice(alloc, out);
+        return null;
+    }
+    return out;
+}
+
 fn interpolateCustomPropToken(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1043,9 +1077,25 @@ fn interpolateCustomPropToken(
     if (std.mem.eql(u8, ty, "<transform-function>") || std.mem.eql(u8, ty, "<transform-list>")) {
         return interpolateAnimValue(ctx, alloc, "transform", a, b, p, fs_px);
     }
+    let a_canon_opt: ([]u8)? = null;
+    let b_canon_opt: ([]u8)? = null;
+    defer {
+        if (ac := a_canon_opt) freeSlice(alloc, ac);
+        if (bc := b_canon_opt) freeSlice(alloc, bc);
+    }
+    if (std.mem.indexOfScalar(u8, a, '(') != null) {
+        a_canon_opt = canonicalizeRegisteredTokenAlloc(ctx, alloc, ty, a, fs_px);
+    }
+    if (std.mem.indexOfScalar(u8, b, '(') != null) {
+        b_canon_opt = canonicalizeRegisteredTokenAlloc(ctx, alloc, ty, b, fs_px);
+    }
+    let ca: []const u8 = a;
+    if (ac := a_canon_opt) ca = ac;
+    let cb: []const u8 = b;
+    if (bc := b_canon_opt) cb = bc;
     if (std.mem.eql(u8, ty, "<number>") || std.mem.eql(u8, ty, "<integer>")) {
-        if (n1 := parseF64(a)) {
-            if (n2 := parseF64(b)) {
+        if (n1 := parseF64(ca)) {
+            if (n2 := parseF64(cb)) {
                 const v = n1 + (n2 - n1) * p;
                 if (std.mem.eql(u8, ty, "<integer>")) {
                     let iv: i64 = @intFromFloat(@round(v));
@@ -1058,8 +1108,8 @@ fn interpolateCustomPropToken(
         }
     }
     if (std.mem.eql(u8, ty, "<percentage>")) {
-        if (p1 := parsePctOnly(a)) {
-            if (p2 := parsePctOnly(b)) {
+        if (p1 := parsePctOnly(ca)) {
+            if (p2 := parsePctOnly(cb)) {
                 const ns = formatAnimNum(alloc, p1 + (p2 - p1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "%");
@@ -1067,8 +1117,8 @@ fn interpolateCustomPropToken(
         }
     }
     if (std.mem.eql(u8, ty, "<angle>")) {
-        if (d1 := angleToDeg(a)) {
-            if (d2 := angleToDeg(b)) {
+        if (d1 := angleToDeg(ca)) {
+            if (d2 := angleToDeg(cb)) {
                 const ns = formatAnimNum(alloc, d1 + (d2 - d1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "deg");
@@ -1076,8 +1126,8 @@ fn interpolateCustomPropToken(
         }
     }
     if (std.mem.eql(u8, ty, "<time>")) {
-        if (t1 := timeToSec(a)) {
-            if (t2 := timeToSec(b)) {
+        if (t1 := timeToSec(ca)) {
+            if (t2 := timeToSec(cb)) {
                 const ns = formatAnimNum(alloc, t1 + (t2 - t1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "s");
@@ -1085,8 +1135,8 @@ fn interpolateCustomPropToken(
         }
     }
     if (std.mem.eql(u8, ty, "<resolution>")) {
-        if (r1 := resToDppx(a)) {
-            if (r2 := resToDppx(b)) {
+        if (r1 := resToDppx(ca)) {
+            if (r2 := resToDppx(cb)) {
                 const ns = formatAnimNum(alloc, r1 + (r2 - r1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "dppx");
@@ -1094,15 +1144,15 @@ fn interpolateCustomPropToken(
         }
     }
     if (std.mem.eql(u8, ty, "<length>") || std.mem.eql(u8, ty, "<length-percentage>")) {
-        if (p1 := parsePctOnly(a)) {
-            if (p2 := parsePctOnly(b)) {
+        if (p1 := parsePctOnly(ca)) {
+            if (p2 := parsePctOnly(cb)) {
                 const ns = formatAnimNum(alloc, p1 + (p2 - p1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "%");
             }
         }
-        if (l1 := lengthToPx(a, fs_px)) {
-            if (l2 := lengthToPx(b, fs_px)) {
+        if (l1 := lengthToPx(ca, fs_px)) {
+            if (l2 := lengthToPx(cb, fs_px)) {
                 const ns = formatAnimNum(alloc, l1 + (l2 - l1) * p) ?? return null;
                 defer freeSlice(alloc, ns);
                 return appendSuffix(alloc, ns, "px");
@@ -1110,7 +1160,7 @@ fn interpolateCustomPropToken(
         }
         let t_a = linearTermsEmpty();
         let t_b = linearTermsEmpty();
-        if (parseLinearLengthTerms(a, "--x", &t_a) && parseLinearLengthTerms(b, "--x", &t_b)) {
+        if (parseLinearLengthTerms(ca, "--x", &t_a) && parseLinearLengthTerms(cb, "--x", &t_b)) {
             let mixed = linearTermsEmpty();
             let i: usize = 0;
             while (i < t_a.len) : (i += 1) {
@@ -1130,7 +1180,7 @@ fn interpolateCustomPropToken(
             return formatLinearLengthTerms(alloc, &mixed, false, true);
         }
     }
-    return dupeStr(alloc, if (p < 0.5) a else b);
+    return dupeStr(alloc, if (p < 0.5) ca else cb);
 }
 
 fn normTfName(alloc: std.mem.Allocator, name: []const u8): ([]u8)? {

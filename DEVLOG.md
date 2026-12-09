@@ -4896,3 +4896,10 @@
   - `encoding_impl.cp`：UTF-8 流式 BOM 剥离、`Uint8ClampedArray` 拒绝与 `Big5` `[0x81, 0x40]` 边界（`decode-ignore-bom` **12/12**、`textdecoder-eof` **2/2**、`encodeInto` **110/111**）。
   - `cssom_props_impl.cp` & `cssom_color_impl.cp`：`calc` 加减单位一致性、`hwb` 白度通道 `w` 与 `alpha(from ...)` 解析计算（`color-invalid-relative-color` **161/161** 全绿，`css-color` **9,690/10,897**）。
 - **验证**：`/encoding/streams/` **13/14 (118/118)**、`textdecoder-eof` **2/2**、`css-color` **32/56 (9,690/10,897)**。
+
+## Phase 1456: Streams BYOB 9/10 (+3 全绿)・CSS `variables` 209/224・`getElementsByClassName-14` 1/1
+- **核心修复**：
+  - `streams_core_impl.cp`：`bad-buffers-and-views` 改抛 `RangeError`、`tee` `cloneAsUint8Array` 偏移归零、`enqueue` 部分填充 detach、`read-min` 重建 `view_obj`（**9/10, 233/248**）。
+  - `animations_css_impl.cp`：`canonicalizeRegisteredTokenAlloc` 对含括号数学表达式先求值再插值（`variables-animation-math-functions` 全绿，**209/224, 628/698**）。
+  - `window_page_ops_impl.cp`：Quirks Mode `getElementsByClassName` ASCII 大小写不敏感（`getElementsByClassName-14` **1/1**）。
+- **验证**：`readable-byte-streams` **9/10 (233/248)**、`css-variables` **209/224 (628/698)**、`getElementsByClassName-14` **1/1**。

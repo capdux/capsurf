@@ -981,6 +981,20 @@ fn poGetOwnerDocHtmlFlag(ctx: *JSContext, root: JSValue): bool {
     return !std.mem.eql(u8, ct, "application/xml") && !std.mem.eql(u8, ct, "text/xml");
 }
 
+fn poGetOwnerDocQuirksFlag(ctx: *JSContext, root: JSValue): bool {
+    const od = unsafe { JS_GetPropertyStr(ctx, root, "ownerDocument") };
+    const doc = if (poIsObj(od)) od else JS_DupValue(ctx, root);
+    if (poIsObj(od)) {} else JS_FreeValue(ctx, od);
+    defer JS_FreeValue(ctx, doc);
+    const cm_v = unsafe { JS_GetPropertyStr(ctx, doc, "compatMode") };
+    defer JS_FreeValue(ctx, cm_v);
+    if (jsIsUndefined(cm_v) || jsIsNull(cm_v)) return false;
+    const alloc = std.heap.c_allocator;
+    const cm = poToSlice(ctx, alloc, cm_v);
+    defer alloc.free(cm);
+    return std.mem.eql(u8, cm, "BackCompat");
+}
+
 fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValue, idx: *u32, mode: i32, q: []const u8, ns: []const u8, has_ns: bool, cls_tokens: []const []const u8, is_html_doc: bool) {
     if (!poIsObj(node)) return;
     const alloc = std.heap.c_allocator;
@@ -1075,7 +1089,8 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                             let found_t = false;
                             let it = std.mem.tokenizeAny(u8, cs, " \t\r\n\x0c");
                             while (et := it.next()) {
-                                if (std.mem.eql(u8, et, tok)) { found_t = true; break; }
+                                const eq = if (is_html_doc) std.ascii.eqlIgnoreCase(et, tok) else std.mem.eql(u8, et, tok);
+                                if (eq) { found_t = true; break; }
                             }
                             if (!found_t) { matched = false; break; }
                         }
@@ -1152,7 +1167,8 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
             toks.append(alloc, t) catch {};
         }
         if (toks.items.len > 0) {
-            poWalkElementsUpgrade(ctx, g, root, arr, &idx, 2, "", "", false, toks.items, false);
+            const is_quirks = poGetOwnerDocQuirksFlag(ctx, root);
+            poWalkElementsUpgrade(ctx, g, root, arr, &idx, 2, "", "", false, toks.items, is_quirks);
         }
     }
     return arr;

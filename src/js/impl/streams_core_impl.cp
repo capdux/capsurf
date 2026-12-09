@@ -1650,6 +1650,23 @@ fn copyBytesIntoViewAtOffset(
                     pending_vals.append(std.heap.c_allocator, filled_view) catch {};
                     pending_errs.append(std.heap.c_allocator, false) catch {};
                 }
+            } else {
+                let breq_off: usize = 0;
+                let breq_len: usize = 0;
+                let breq_bpe: usize = 1;
+                const breq_ab = getViewByteInfo(ctx, s.byob_requests.items[0].view_obj, &breq_off, &breq_len, &breq_bpe);
+                if (!jsIsException(breq_ab)) {
+                    let breq_ab_sz: usize = 0;
+                    const breq_ab_ptr = JS_GetArrayBuffer(ctx, &breq_ab_sz, breq_ab);
+                    if (breq_ab_ptr != null) {
+                        cloneAndRebuildHeadByobView(ctx, s, breq_ab_ptr.?, breq_ab_sz, breq_off, breq_len, breq_bpe);
+                    }
+                    JS_DetachArrayBuffer(ctx, breq_ab);
+                    JS_FreeValue(ctx, breq_ab);
+                } else {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                }
             }
         }
         rsInvalidatePendingByobReq(ctx, s);
@@ -1835,6 +1852,29 @@ fn copyBytesIntoViewAtOffset(
         JS_FreeValue(ctx, breq.view_obj);
         JS_FreeValue(ctx, breq.resolve_fn);
         JS_FreeValue(ctx, breq.reject_fn);
+        while (s.byob_requests.items.len > 0) {
+            const next_breq = s.byob_requests.orderedRemove(0);
+            if (next_breq.is_auto_alloc || s.was_canceled) {
+                const nres = makeReadResult(ctx, jsUndefined(), true);
+                resolveFnCall(ctx, next_breq.resolve_fn, nres);
+                JS_FreeValue(ctx, nres);
+            } else {
+                const next_out = makeViewSliceCopy(ctx, next_breq.view_obj, next_breq.filled_bytes);
+                if (jsIsException(next_out)) {
+                    const exc = JS_GetException(ctx);
+                    resolveFnCall(ctx, next_breq.reject_fn, exc);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    const nres = makeReadResult(ctx, next_out, true);
+                    resolveFnCall(ctx, next_breq.resolve_fn, nres);
+                    JS_FreeValue(ctx, nres);
+                    JS_FreeValue(ctx, next_out);
+                }
+            }
+            JS_FreeValue(ctx, next_breq.view_obj);
+            JS_FreeValue(ctx, next_breq.resolve_fn);
+            JS_FreeValue(ctx, next_breq.reject_fn);
+        }
         return jsUndefined();
     }
     if (bw == 0) {
@@ -2066,6 +2106,29 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         JS_FreeValue(ctx, breq.view_obj);
         JS_FreeValue(ctx, breq.resolve_fn);
         JS_FreeValue(ctx, breq.reject_fn);
+        while (s.byob_requests.items.len > 0) {
+            const next_breq = s.byob_requests.orderedRemove(0);
+            if (next_breq.is_auto_alloc || s.was_canceled) {
+                const nres = makeReadResult(ctx, jsUndefined(), true);
+                resolveFnCall(ctx, next_breq.resolve_fn, nres);
+                JS_FreeValue(ctx, nres);
+            } else {
+                const next_out = makeViewSliceCopy(ctx, next_breq.view_obj, next_breq.filled_bytes);
+                if (jsIsException(next_out)) {
+                    const exc = JS_GetException(ctx);
+                    resolveFnCall(ctx, next_breq.reject_fn, exc);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    const nres = makeReadResult(ctx, next_out, true);
+                    resolveFnCall(ctx, next_breq.resolve_fn, nres);
+                    JS_FreeValue(ctx, nres);
+                    JS_FreeValue(ctx, next_out);
+                }
+            }
+            JS_FreeValue(ctx, next_breq.view_obj);
+            JS_FreeValue(ctx, next_breq.resolve_fn);
+            JS_FreeValue(ctx, next_breq.reject_fn);
+        }
         return jsUndefined();
     }
     if (nv_len == 0) {
@@ -2078,7 +2141,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view whose buffer has a different byteLength");
     }
     if (nv_len > orig_len || head_filled + nv_len > orig_len) {
-        return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a view larger than the original view");
+        return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view larger than the original view");
     }
     const total_filled = head_filled + nv_len;
     if (total_filled < s.byob_requests.items[0].min_bytes) {
@@ -2111,7 +2174,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
         return jsUndefined();
     }
-    const breq = s.byob_requests.orderedRemove(0);
+    let breq = s.byob_requests.orderedRemove(0);
     let out_view = jsUndefined();
     if (head_filled == 0) {
         const commit_bytes = enqueueOddRemainder(ctx, s, new_view, nv_len);
@@ -2124,7 +2187,39 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         if (!jsIsException(breq_ab)) {
             let breq_ab_sz: usize = 0;
             const breq_ab_ptr = JS_GetArrayBuffer(ctx, &breq_ab_sz, breq_ab);
-            if (breq_ab_ptr != null && unsafe { @intFromPtr(breq_ab_ptr.?) != @intFromPtr(nv_ab_ptr.?) } && breq_off + head_filled + nv_len <= breq_ab_sz && nv_off + nv_len <= nv_ab_sz) {
+            if (breq_ab_ptr == null) {
+                const cloned_ab = unsafe { JS_NewArrayBufferCopy(ctx, nv_ab_ptr.?, nv_ab_sz) };
+                if (!jsIsException(cloned_ab)) {
+                    const is_dv = !isArrayBufferViewNonDataView(ctx, breq.view_obj);
+                    const eff_bpe = if (is_dv) @as(usize, 1) else getViewEffectiveBpe(ctx, breq.view_obj, breq_bpe);
+                    const out_elems = if (is_dv) breq.byte_length else (breq.byte_length / eff_bpe);
+                    const ctor = unsafe { JS_GetPropertyStr(ctx, breq.view_obj, "constructor") };
+                    if (!jsIsException(ctor) && JS_IsFunction(ctx, ctor)) {
+                        let cargs: [3]JSValue = [
+                            cloned_ab,
+                            jsFloat(@as(f64, @floatFromInt(breq.byte_offset))),
+                            jsFloat(@as(f64, @floatFromInt(out_elems))),
+                        ];
+                        const new_breq_view = JS_CallConstructor(ctx, ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+                        if (!jsIsException(new_breq_view)) {
+                            JS_FreeValue(ctx, breq.view_obj);
+                            breq.view_obj = new_breq_view;
+                        } else {
+                            const exc = JS_GetException(ctx);
+                            JS_FreeValue(ctx, exc);
+                        }
+                    } else if (jsIsException(ctor)) {
+                        const exc = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc);
+                    }
+                    JS_FreeValue(ctx, ctor);
+                    JS_FreeValue(ctx, cloned_ab);
+                } else {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                }
+                JS_DetachArrayBuffer(ctx, nv_ab);
+            } else if (unsafe { @intFromPtr(breq_ab_ptr.?) != @intFromPtr(nv_ab_ptr.?) } && breq_off + head_filled + nv_len <= breq_ab_sz && nv_off + nv_len <= nv_ab_sz) {
                 unsafe {
                     @memcpy(breq_ab_ptr.?[breq_off + head_filled .. breq_off + head_filled + nv_len], nv_ab_ptr.?[nv_off .. nv_off + nv_len]);
                 }
@@ -3176,7 +3271,7 @@ fn teeSwitchReader(ctx: *JSContext, t_obj: JSValue, t: *TeeStateData, to_byob: b
             JS_FreeValue(ctx, val1);
         }
         if (!t.canceled2) {
-            const val2 = cloneChunkIfViewOrAB(ctx, val);
+            const val2 = if (t.is_byte_stream && !t.canceled1) cloneAsUint8Array(ctx, val) else cloneChunkIfViewOrAB(ctx, val);
             teeCallCtrlMethod1(ctx, t.ctrl2_obj, "enqueue", val2);
             JS_FreeValue(ctx, val2);
         }

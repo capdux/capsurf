@@ -2681,11 +2681,11 @@ fn extMatchStandaloneDir(s: []const u8): ([]const u8)? {
 }
 
 fn extHasComplexPseudo(s: []const u8): bool {
-    const names: [21][]const u8 = [
+    const names: [22][]const u8 = [
         "is", "where", "has", "not", "scope", "defined", "state", "dir",
         "valid", "invalid", "first-child", "last-child", "only-child",
         "first-of-type", "last-of-type", "only-of-type", "nth-",
-        "checked", "indeterminate", "enabled", "disabled",
+        "checked", "indeterminate", "enabled", "disabled", "target",
     ];
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
@@ -2739,6 +2739,71 @@ fn extIsSyntaxErrorExc(ctx: *JSContext): bool {
     return is_syn;
 }
 
+fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
+    const conn_v = JS_GetPropertyStr(ctx, el, "isConnected");
+    const is_conn = if (jsIsUndefined(conn_v)) true else extIsTruthy(ctx, conn_v);
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return false;
+
+    const doc = extGetDoc(ctx, el);
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+
+    const loc = JS_GetPropertyStr(ctx, doc, "location");
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag != JS_TAG_OBJECT) return false;
+
+    const hash_v = JS_GetPropertyStr(ctx, loc, "hash");
+    defer JS_FreeValue(ctx, hash_v);
+    if (hash_v.tag != JS_TAG_STRING) return false;
+
+    let hlen: usize = 0;
+    const hptr = JS_ToCStringLen2(ctx, &hlen, hash_v, 0);
+    if (hptr == null) return false;
+    defer JS_FreeCString(ctx, hptr);
+    const hash_s = unsafe { hptr.?[0..hlen] };
+    if (hash_s.len <= 1 || hash_s[0] != '#') return false;
+    const frag = hash_s[1..];
+
+    let id_buf: [256]u8 = [0; 256];
+    const id_s = extGetPropStringAlloc(ctx, el, "id", id_buf[0..]);
+    if (id_s.len > 0 && std.mem.eql(u8, id_s, frag)) return true;
+
+    let tag_buf: [64]u8 = [0; 64];
+    const ln = extGetPropStringAlloc(ctx, el, "localName", tag_buf[0..]);
+    if (extAsciiEqIgnoreCase(ln, "a")) {
+        let name_buf: [256]u8 = [0; 256];
+        const name_s = extGetPropStringAlloc(ctx, el, "name", name_buf[0..]);
+        if (name_s.len > 0 && std.mem.eql(u8, name_s, frag)) return true;
+        const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+        if (JS_IsFunction(ctx, ga)) {
+            const nk = jsNewString(ctx, "name");
+            let nargs: [1]JSValue = [nk];
+            const nv = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&nargs[0])) };
+            JS_FreeValue(ctx, nk);
+            JS_FreeValue(ctx, ga);
+            if (!jsIsException(nv) && nv.tag == JS_TAG_STRING) {
+                let nlen: usize = 0;
+                const nptr = JS_ToCStringLen2(ctx, &nlen, nv, 0);
+                if (nptr != null) {
+                    const eq = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, frag);
+                    JS_FreeCString(ctx, nptr);
+                    JS_FreeValue(ctx, nv);
+                    if (eq) return true;
+                } else {
+                    JS_FreeValue(ctx, nv);
+                }
+            } else {
+                if (jsIsException(nv)) extClearExc(ctx);
+                JS_FreeValue(ctx, nv);
+            }
+        } else {
+            JS_FreeValue(ctx, ga);
+        }
+    }
+    return false;
+}
+
 @c fn qjs_element_matches(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'matches' on 'Element': 1 argument required, but only 0 present.");
@@ -2747,7 +2812,7 @@ fn extIsSyntaxErrorExc(ctx: *JSContext): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    let selector = JS_DupValue(ctx, unsafe { argv[0] });
+    let selector = extToStringVal(ctx, unsafe { argv[0] });
     const val_fn = JS_GetPropertyStr(ctx, global, "validateSelector");
     if (JS_IsFunction(ctx, val_fn)) {
         let vargs: [1]JSValue = [selector];
@@ -2898,6 +2963,17 @@ fn extIsSyntaxErrorExc(ctx: *JSContext): bool {
         JS_FreeValue(ctx, ae2);
         if (!is_foc) return jsBool(false);
         const base = extAsciiTrim(s[0 .. s.len - 6]);
+        if (base.len == 0 || std.mem.eql(u8, base, "*")) return jsBool(true);
+        const base_js = jsNewString(ctx, base);
+        defer JS_FreeValue(ctx, base_js);
+        return extCallMethod1(ctx, this_val, "matches", base_js);
+    }
+    if (std.mem.eql(u8, s, ":target")) {
+        return jsBool(extIsElementTarget(ctx, this_val));
+    }
+    if (s.len >= 7 && std.mem.eql(u8, s[s.len - 7 ..], ":target")) {
+        if (!extIsElementTarget(ctx, this_val)) return jsBool(false);
+        const base = extAsciiTrim(s[0 .. s.len - 7]);
         if (base.len == 0 || std.mem.eql(u8, base, "*")) return jsBool(true);
         const base_js = jsNewString(ctx, base);
         defer JS_FreeValue(ctx, base_js);

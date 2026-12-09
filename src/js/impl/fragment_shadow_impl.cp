@@ -873,7 +873,24 @@ fn validateDocumentChildren(ctx: *JSContext, converted: JSValue): bool {
     return true;
 }
 
+fn replaceChildrenClearDocSlot(ctx: *JSContext, parent: JSValue, child: JSValue) {
+    const nt = fsGetIntProp(ctx, child, "nodeType", 0);
+    if (nt == ELEMENT_NODE) {
+        if (fsHasProp(ctx, parent, "_documentElement")) {
+            * = JS_SetPropertyStr(ctx, parent, "_documentElement", jsNull());
+        }
+    } else if (nt == DOCUMENT_TYPE_NODE) {
+        if (fsHasProp(ctx, parent, "_doctype")) {
+            * = JS_SetPropertyStr(ctx, parent, "_doctype", jsNull());
+        }
+        if (fsHasProp(ctx, parent, "_doctypeInfo")) {
+            * = JS_SetPropertyStr(ctx, parent, "_doctypeInfo", jsNull());
+        }
+    }
+}
+
 fn replaceChildrenRun(ctx: *JSContext, parent: JSValue, converted: JSValue): JSValue {
+    const is_doc = fsGetIntProp(ctx, parent, "nodeType", 0) == DOCUMENT_NODE;
     let guard: i32 = 0;
     while (guard < 10000) : (guard += 1) {
         const fc = JS_GetPropertyStr(ctx, parent, "firstChild");
@@ -887,6 +904,10 @@ fn replaceChildrenRun(ctx: *JSContext, parent: JSValue, converted: JSValue): JSV
             return rm_res;
         }
         JS_FreeValue(ctx, rm_res);
+
+        if (is_doc) {
+            replaceChildrenClearDocSlot(ctx, parent, fc);
+        }
 
         const fc2 = JS_GetPropertyStr(ctx, parent, "firstChild");
         const stuck = fsStrictEq(fc2, fc);
@@ -902,6 +923,9 @@ fn replaceChildrenRun(ctx: *JSContext, parent: JSValue, converted: JSValue): JSV
                 }
             }
             JS_FreeValue(ctx, p_kids);
+            if (is_doc) {
+                replaceChildrenClearDocSlot(ctx, parent, fc);
+            }
             const fc3 = JS_GetPropertyStr(ctx, parent, "firstChild");
             const still_stuck = fsStrictEq(fc3, fc);
             JS_FreeValue(ctx, fc3);
@@ -912,7 +936,7 @@ fn replaceChildrenRun(ctx: *JSContext, parent: JSValue, converted: JSValue): JSV
         }
     }
 
-    if (fsGetIntProp(ctx, parent, "nodeType", 0) == DOCUMENT_NODE) {
+    if (is_doc) {
         const p_kids = JS_GetPropertyStr(ctx, parent, "_children");
         if (JS_IsArray(p_kids)) {
             * = JS_SetPropertyStr(ctx, p_kids, "length", jsInt(0));
@@ -923,6 +947,9 @@ fn replaceChildrenRun(ctx: *JSContext, parent: JSValue, converted: JSValue): JSV
         }
         if (fsHasProp(ctx, parent, "_doctype")) {
             * = JS_SetPropertyStr(ctx, parent, "_doctype", jsNull());
+        }
+        if (fsHasProp(ctx, parent, "_doctypeInfo")) {
+            * = JS_SetPropertyStr(ctx, parent, "_doctypeInfo", jsNull());
         }
     }
 

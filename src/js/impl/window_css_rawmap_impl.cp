@@ -2003,7 +2003,14 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
                 out.append(st.alloc, inner_s[si]) catch return null;
             }
         } else if (rwIndexOf(tok, "(") != null) {
-            const num_opt = rwEvalCssLengthExpr(st.ctx, st.global_obj, tok, 0.0, 16.0, null);
+            let fs_px: f64 = 16.0;
+            const raw_fs_str = rwTrim(rwMapGetStr(st.ctx, st.alloc, st.computed_map, "font-size") ?? "");
+            if (raw_fs_str.len > 0) {
+                if (parsed_fs := rwEvalCssLengthExpr(st.ctx, st.global_obj, raw_fs_str, 16.0, 16.0, null)) {
+                    if (parsed_fs > 0.0) fs_px = parsed_fs;
+                }
+            }
+            const num_opt = rwEvalCssLengthExpr(st.ctx, st.global_obj, tok, 0.0, fs_px, null);
             if (num_opt == null) return null;
             const iv = @as(i64, @intFromFloat(@round(num_opt.?)));
             const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
@@ -2078,10 +2085,24 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
         let comma_idx: usize? = null;
         let p_depth: i32 = 0;
         let k: usize = 0;
+        let k_in_q: u8 = 0;
         while (k < inside.len) : (k += 1) {
-            if (inside[k] == '(') p_depth += 1
-            else if (inside[k] == ')') p_depth -= 1
-            else if (inside[k] == ',' && p_depth == 0) {
+            const kch = inside[k];
+            if (k_in_q != 0) {
+                if (kch == '\\' && k + 1 < inside.len) {
+                    k += 1;
+                } else if (kch == k_in_q) {
+                    k_in_q = 0;
+                }
+                continue;
+            }
+            if (kch == '"' || kch == '\'') {
+                k_in_q = kch;
+            } else if (kch == '(') {
+                p_depth += 1;
+            } else if (kch == ')') {
+                if (p_depth > 0) p_depth -= 1;
+            } else if (kch == ',' && p_depth == 0) {
                 comma_idx = k;
                 break;
             }
@@ -4280,7 +4301,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             defer JS_FreeValue(ctx, vv);
             if (vv.tag == JS_TAG_STRING) {
                 const vs = rwToAllocStr(ctx, alloc, vv) ?? "";
-                if (rwIndexOf(vs, "var(") != null) {
+                if (rwHasVarOrEnvCall(vs)) {
                     if (!rwIsValidObj(var_templates)) var_templates = rwNewJsMap(ctx, global_obj, null);
                     const ks = rwToStringOrEmpty(ctx, alloc, kv);
                     rwMapSetVal(ctx, var_templates, ks, vv);
