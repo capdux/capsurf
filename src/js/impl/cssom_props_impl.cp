@@ -1093,7 +1093,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         containsFuncIgnoreCase(clean, "calc") ||
         containsFuncIgnoreCase(clean, "min") ||
         containsFuncIgnoreCase(clean, "max") ||
-        containsFuncIgnoreCase(clean, "clamp");
+        containsFuncIgnoreCase(clean, "clamp") ||
+        ((std.ascii.startsWithIgnoreCase(clean, "rgb(") || std.ascii.startsWithIgnoreCase(clean, "rgba(")) &&
+            std.mem.indexOfScalar(u8, clean, ',') != null);
 
     if (!has_complex) {
         if (CssColor.parse(clean) != null) return true;

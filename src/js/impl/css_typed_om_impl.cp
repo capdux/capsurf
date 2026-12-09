@@ -6051,6 +6051,85 @@ fn isNonNegativeProperty(prop: []const u8): bool {
     return false;
 }
 
+const LENGTH_OR_PERCENT_ONLY_PROPS: [63][]const u8 = [
+    "width", "height", "min-width", "min-height", "max-width", "max-height",
+    "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+    "column-width", "column-gap", "row-gap", "gap", "column-rule-width",
+    "perspective", "text-underline-offset", "text-decoration-thickness", "text-indent",
+    "letter-spacing", "word-spacing", "font-size", "flex-basis", "shape-margin", "overflow-clip-margin",
+    "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+    "top", "right", "bottom", "left",
+    "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-block-start-width", "border-block-end-width", "border-inline-start-width", "border-inline-end-width",
+    "outline-width", "outline-offset",
+    "border-top-left-radius", "border-top-right-radius",
+];
+
+fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
+    for (p of LENGTH_OR_PERCENT_ONLY_PROPS) {
+        if (std.mem.eql(u8, p, prop)) return true;
+    }
+    return std.mem.eql(u8, prop, "border-bottom-right-radius") ||
+        std.mem.eql(u8, prop, "border-bottom-left-radius") ||
+        std.mem.eql(u8, prop, "border-start-start-radius") ||
+        std.mem.eql(u8, prop, "border-start-end-radius") ||
+        std.mem.eql(u8, prop, "border-end-start-radius") ||
+        std.mem.eql(u8, prop, "border-end-end-radius");
+}
+
+fn isPureNumberType(t: NumericType): bool {
+    return t.length == 0 && t.angle == 0 && t.time == 0 &&
+        t.frequency == 0 && t.resolution == 0 && t.flex == 0 &&
+        t.percent == 0 && t.percent_hint == -1;
+}
+
+fn isPureNumberMathStr(ctx: *JSContext, s: []const u8): bool {
+    const t = trimAscii(s);
+    if (!isMathFuncStart(t)) return false;
+    const mv = parseCssNumericExpr(ctx, t);
+    if (jsIsException(mv)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, mv);
+    if (nt := computeNumericType(mv)) {
+        return isPureNumberType(nt);
+    }
+    return false;
+}
+
+fn containsVarRef(s: []const u8): bool {
+    if (s.len < 4) return false;
+    let i: usize = 0;
+    while (i + 4 <= s.len) : (i += 1) {
+        if ((s[i] == 'v' || s[i] == 'V') &&
+            (s[i + 1] == 'a' || s[i + 1] == 'A') &&
+            (s[i + 2] == 'r' || s[i + 2] == 'R') &&
+            s[i + 3] == '(')
+        {
+            if (i == 0) return true;
+            const prev = s[i - 1];
+            const is_ident = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') ||
+                (prev >= '0' && prev <= '9') || prev == '-' || prev == '_';
+            if (!is_ident) return true;
+        }
+    }
+    return false;
+}
+
+fn listPropShorthand(prop: []const u8): ([]const u8)? {
+    if (std.mem.startsWith(u8, prop, "transition-")) return "transition";
+    if (std.mem.startsWith(u8, prop, "animation-")) return "animation";
+    if (std.mem.startsWith(u8, prop, "background-")) return "background";
+    if (std.mem.startsWith(u8, prop, "mask-")) return "mask";
+    return null;
+}
+
 fn checkCssSupportsValue(ctx: *JSContext, prop: []const u8, val_text: []const u8): bool {
     if (std.mem.startsWith(u8, prop, "--")) return true;
     if (!isValidPropIdent(prop)) return false;
@@ -6725,6 +6804,11 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
     }
 
     if (isShorthandProperty(prop)) {
+        if (isCssWideKeyword(text) ||
+            (std.mem.eql(u8, prop, "border-color") && std.ascii.eqlIgnoreCase(text, "currentcolor")))
+        {
+            return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, text, prop);
+        }
         return makeStyleValueInstance(ctx, g_css_style_value_class_id, text, prop);
     }
 
@@ -6768,7 +6852,8 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
         }
         if (isColorProperty(prop)) {
             if (std.ascii.eqlIgnoreCase(text, "currentcolor") ||
-                (std.ascii.eqlIgnoreCase(text, "auto") && (std.mem.eql(u8, prop, "accent-color") || std.mem.eql(u8, prop, "caret-color")))) {
+                (std.ascii.eqlIgnoreCase(text, "auto") && (std.mem.eql(u8, prop, "accent-color") || std.mem.eql(u8, prop, "caret-color") || std.mem.eql(u8, prop, "outline-color"))) ||
+                (std.ascii.eqlIgnoreCase(text, "invert") && std.mem.eql(u8, prop, "outline-color"))) {
                 return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, text, prop);
             }
             return makeStyleValueInstance(ctx, g_css_style_value_class_id, text, prop);
@@ -6831,6 +6916,21 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
     defer freeStr(text);
     if (text.len == 0 || hasTopLevelSemicolon(text) || hasTopLevelImportant(text)) {
         return webidlThrowTypeError(ctx, "Invalid property value");
+    }
+    if (!std.mem.startsWith(u8, prop, "--")) {
+        const ttext = trimAscii(text);
+        if (ttext.len == 0 || !checkCssSupportsValue(ctx, prop, text)) {
+            return webidlThrowTypeError(ctx, "Invalid property value");
+        }
+        if (isLengthOrPercentOnlyProperty(prop)) {
+            if (lit := parseNumericLiteral(ttext)) {
+                if (std.mem.eql(u8, lit.unit, "number") && lit.val != 0.0) {
+                    return webidlThrowTypeError(ctx, "Invalid unitless number for length/percentage property");
+                }
+            } else if (isPureNumberMathStr(ctx, ttext)) {
+                return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
+            }
+        }
     }
 
     const arr = JS_NewArray(ctx);
@@ -7213,6 +7313,35 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         if (i > 1) text_out.appendSlice(alloc, ", ") catch return jsException();
         const s = callToString(ctx, v) orelse return jsException();
         defer freeStr(s);
+        if (!is_custom) {
+            if (argc > 2 && (JS_GetOpaque(v, g_css_unparsed_value_class_id) != null || containsVarRef(s))) {
+                return webidlThrowTypeError(ctx, "Cannot mix var() or CSSUnparsedValue in list-valued property");
+            }
+            if (argc == 2 && isListValuedProperty(prop) && containsVarRef(s)) {
+                let vparts = splitTopLevelCommas(s, alloc);
+                const multi = vparts.items.len > 1;
+                vparts.deinit(alloc);
+                if (multi) return webidlThrowTypeError(ctx, "Cannot mix var() with other values in list-valued property");
+            }
+            if (isLengthOrPercentOnlyProperty(prop)) {
+                if (v.tag == JS_TAG_OBJECT && isNumericValueObj(v)) {
+                    if (nt := computeNumericType(v)) {
+                        if (isPureNumberType(nt) || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0) {
+                            return webidlThrowTypeError(ctx, "Invalid numeric type for length/percentage property");
+                        }
+                    }
+                } else {
+                    const ts = trimAscii(s);
+                    if (lit := parseNumericLiteral(ts)) {
+                        if (std.mem.eql(u8, lit.unit, "number") && lit.val != 0.0) {
+                            return webidlThrowTypeError(ctx, "Invalid unitless number for length/percentage property");
+                        }
+                    } else if (isPureNumberMathStr(ctx, ts)) {
+                        return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
+                    }
+                }
+            }
+        }
         let wrap_calc = false;
         if (non_neg && v.tag == JS_TAG_OBJECT) {
             if (uptr := JS_GetOpaque(v, g_css_unit_value_class_id)) {
@@ -7323,6 +7452,20 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     defer text_out.deinit(alloc);
     if (cur.len > 0) text_out.appendSlice(alloc, cur) catch return jsException();
     const is_custom = std.mem.startsWith(u8, prop, "--");
+    if (!is_custom) {
+        if (containsVarRef(cur)) {
+            return webidlThrowTypeError(ctx, "Cannot append to a property containing var()");
+        }
+        if (cur.len == 0) {
+            if (sh := listPropShorthand(prop)) {
+                const sh_val = declGetPropertyValue(ctx, decl, sh) orelse return jsException();
+                defer freeStr(sh_val);
+                if (containsVarRef(sh_val)) {
+                    return webidlThrowTypeError(ctx, "Cannot append to a longhand whose shorthand contains var()");
+                }
+            }
+        }
+    }
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
@@ -7330,11 +7473,14 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         if (ap := getAssociatedProperty(ctx, v)) {
             if (!std.mem.eql(u8, ap, prop)) return webidlThrowTypeError(ctx, "CSSStyleValue is associated with another property");
         }
+        if (!is_custom && JS_GetOpaque(v, g_css_unparsed_value_class_id) != null) {
+            return webidlThrowTypeError(ctx, "Cannot append CSSUnparsedValue");
+        }
         const s = callToString(ctx, v) orelse return jsException(); defer freeStr(s);
         if (s.len == 0 || hasTopLevelSemicolon(s) || hasTopLevelImportant(s)) {
             return webidlThrowTypeError(ctx, "Invalid property value");
         }
-        if (!is_custom && !checkCssSupportsValue(ctx, prop, s)) {
+        if (!is_custom && (containsVarRef(s) || !checkCssSupportsValue(ctx, prop, s))) {
             return webidlThrowTypeError(ctx, "Invalid property value");
         }
         if (text_out.items.len > 0) text_out.appendSlice(alloc, ", ") catch return jsException();

@@ -197,7 +197,8 @@ fn callGlobalBool1Int(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
-    if (CssColor.parse(t) != null) return true;
+    const is_comma_rgb = (startsWithIgnoreCase(t, "rgb(") || startsWithIgnoreCase(t, "rgba(")) && std.mem.indexOfScalar(u8, t, ',') != null;
+    if (!is_comma_rgb && CssColor.parse(t) != null) return true;
     if (r := callGlobalBool1(vctx, "__capsurf_isValidColor", t)) return r;
     return false;
 }
@@ -1415,6 +1416,16 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             tok = buf;
         }
         if (hasInvalidCalcUnitMix(vctx.alloc, tok)) return false;
+        if (!containsStr(tok, "/") &&
+            !containsFuncIgnoreCase(tok, "progress") &&
+            !containsFuncIgnoreCase(tok, "media-progress") &&
+            !containsFuncIgnoreCase(tok, "container-progress") &&
+            !containsFuncIgnoreCase(tok, "calc-mix") &&
+            !containsFuncIgnoreCase(tok, "calc-size") &&
+            !containsFuncIgnoreCase(tok, "anchor") &&
+            !containsFuncIgnoreCase(tok, "anchor-size")) {
+            if (!checkMathExprDim(vctx.alloc, tok).ok) return false;
+        }
     }
     const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);
     if (!has_unit_mul_div &&
@@ -3165,6 +3176,21 @@ struct MathParser {
                 let args: std.ArrayListUnmanaged(MathRes) = .empty;
                 _.skip();
                 if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
+                if (std.mem.eql(u8, fn_name, "round")) {
+                    const strats: [4][]const u8 = ["nearest", "to-zero", "down", "up"];
+                    for (st of strats) {
+                        if (_.p + st.len < _.src.len && std.ascii.eqlIgnoreCase(_.src[_.p .. _.p + st.len], st)) {
+                            let sp = _.p + st.len;
+                            while (sp < _.src.len && isCssWs(_.src[sp])) : (sp += 1) {}
+                            if (sp < _.src.len && _.src[sp] == ',') {
+                                _.p = sp + 1;
+                                _.skip();
+                                if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
+                                break;
+                            }
+                        }
+                    }
+                }
                 while (_.p < _.src.len) {
                     const a = _.parseE();
                     if (!a.ok) return a;
@@ -3182,6 +3208,15 @@ struct MathParser {
                 const alen = args.items.len;
                 if (std.mem.eql(u8, fn_name, "calc") || std.mem.eql(u8, fn_name, "abs")) {
                     return if (alen == 1) args.items[0] else MathRes{ ok: false, dim: .unknown };
+                }
+                if (std.mem.eql(u8, fn_name, "mod") || std.mem.eql(u8, fn_name, "rem")) {
+                    if (alen != 2) return MathRes{ ok: false, dim: .unknown };
+                    return mathCombineAdd(args.items[0], args.items[1]);
+                }
+                if (std.mem.eql(u8, fn_name, "round")) {
+                    if (alen == 1) return args.items[0];
+                    if (alen == 2) return mathCombineAdd(args.items[0], args.items[1]);
+                    return MathRes{ ok: false, dim: .unknown };
                 }
                 if (std.mem.eql(u8, fn_name, "sign")) {
                     return if (alen == 1) MathRes{ ok: true, dim: .number } else MathRes{ ok: false, dim: .unknown };

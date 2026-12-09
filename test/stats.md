@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **197/256 (6,694/6,956, 96.2% 子测, Phase 1437 `wpt_native_cli`)** | Phase 1437 补齐 `UNIT_TABLE` 64 单位、`CSSNumericValue.parse` 数学简化与 `StylePropertyMap` 校验（**+111 文件 / +3,967 子测**）；余 `CSSKeywordValue`(`currentcolor`/`auto`)、`0` 非负数字校验与 `var()` 列表 |
+| `/css/css-typed-om/` (256 全量) | **222/256 (6,790/6,956, 97.6% 子测, Phase 1438 `wpt_native_cli`)** | Phase 1438 补齐 `TypeError` 校验、`var()`/`CSSUnparsedValue` 拦截与 `parseAll-invalid`（**+25 文件 / +96 子测**）；余 `currentcolor`/`auto` reify 为 `CSSKeywordValue`、`cx` 负值 `CSSUnitValue` |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
@@ -484,8 +484,9 @@
 | `/css/css-lists/` | **114/182 PASS** (324/422 subtests, Phase 1427 `wpt_native_cli`) | **+68 文件**大幅跃升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-grid/parsing/` | **46/61 PASS**, 15 FAIL, 0 TIMEOUT (1,410/1,598 subtests, Phase 1429 `wpt_native_cli`) | **+4 文件/+6 子测**：`grid-auto-rows-valid` (`auto /**/`)、`grid-template-columns-valid` (`repeat(1, [] 10px [])`) 转绿 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple`、`\31 st` 空格 |
 | `/css/css-values/minmax-` | **17/19 PASS**, 2 FAIL, 0 TIMEOUT (697/708 subtests, Phase 1433 `wpt_native_cli`) | `minmax-percentage-serialize` 转绿 | `minmax-length-percent-serialize`、`minmax-length-serialize` |
-| `/css/css-values/round-` | **3/4 PASS**, 1 FAIL, 0 TIMEOUT (560/566 subtests, Phase 1433 `wpt_native_cli`) | `round-function` (`-0.0` 符号) 转绿 | `round-mod-rem-serialize` (`scale(calc(round(1,0)))`) |
-| `/css/css-logical/` | **56/58 PASS**, 2 FAIL, 0 TIMEOUT (631/635 subtests, Phase 1437 `wpt_native_cli`) | 逻辑属性与书写模式映射基线 | `border-block-color-invalid`、`border-inline-color-invalid` |
+| `/css/css-values/round-` | **3/4 PASS**, 1 FAIL, 0 TIMEOUT (563/566 subtests, Phase 1438 `wpt_native_cli`) | `scale(calc(round(1,0)))` specified 转绿 (+3 子测) | `round-mod-rem-serialize` (computed `NaN` -> `matrix(0,...)`) |
+| `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
+| `/css/css-values/hypot-` | **1/3 PASS**, 2 FAIL, 0 TIMEOUT (116/127 subtests, Phase 1438 `wpt_native_cli`) | `5e+9px` 与 `hypot(0% + 3px, 0% + 4px)` 转绿 (+6 子测) | `hypot(2px, 3)`、`sqrt(sibling-index())` |
 | `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |
 
 ---

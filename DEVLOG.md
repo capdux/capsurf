@@ -4780,3 +4780,10 @@
   - `css_typed_om_impl.cp`：`UNIT_TABLE` 扩至 64 单位；新增 `MathExprParser` 支持 `calc`/`min`/`max`/`clamp` 同维度简化（`calc(0% + 0%)` 保留 `"percent"`）；`qjs_spm_set`/`append` 接入合法性校验与 `TypeError` 抛出，`reifyValue` 补齐 `CSSMathSum` 非负包装。
   - `cssom_norm_impl.cp` & `animations_css_impl.cp`：`collectProdFactors` 百分比因子前置排序；`font-stretch` 插值直接输出 `"125%"`（`/css/css-transitions/` **20/20 = 100%**）。
 - **验证**：`css-transitions` **20/20 (215/215, 100%)**、`css-animations` **57/58 (434/435)**、`css-typed-om` **197/256 (6,694/6,956)**、`css-logical` **56/58 (631/635)**、`css-overscroll-behavior` **2/2 (23/23, 100%)**。
+
+## Phase 1438: CSS `logical` 58/58 (100% 全绿)・`css-typed-om` 222/256 (6,790/6,956)
+- **核心修复**：
+  - `cssom_props_impl.cp` & `css_values_valid_impl.cp`：`isValidColor` 对逗号分隔 `rgb()`/`rgba()` 走严格混用校验（`/css/css-logical/` **58/58 = 100%**）；`MathParser` 补 `round`/`mod`/`rem` 且 `isValidLenPct` 接入 `checkMathExprDim`。
+  - `cascade.cp`：新增 `parseSciCssLength` 与 `hypot`/`sqrt`/`pow`/`abs` 求值（`hypot-` **116/127**）。
+  - `css_typed_om_impl.cp` & `painter.cp`：纯长度属性 `TypeError`、`var()` 列表拦截与 `parseAll` 校验（`css-typed-om` **222/256, 6,790/6,956**）。
+- **验证**：`css-logical` **58/58 (635/635, 100%)**、`css-typed-om` **222/256 (6,790/6,956)**、`round-` **563/566**、`hypot-` **116/127**。

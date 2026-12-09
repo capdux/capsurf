@@ -1586,7 +1586,15 @@ pub struct LengthPercentageOrAuto {
         if (std.ascii.startsWithIgnoreCase(s, "calc(") ||
             std.ascii.startsWithIgnoreCase(s, "min(") ||
             std.ascii.startsWithIgnoreCase(s, "max(") ||
-            std.ascii.startsWithIgnoreCase(s, "clamp("))
+            std.ascii.startsWithIgnoreCase(s, "clamp(") ||
+            std.ascii.startsWithIgnoreCase(s, "hypot(") ||
+            std.ascii.startsWithIgnoreCase(s, "pow(") ||
+            std.ascii.startsWithIgnoreCase(s, "sqrt(") ||
+            std.ascii.startsWithIgnoreCase(s, "abs(") ||
+            std.ascii.startsWithIgnoreCase(s, "sign(") ||
+            std.ascii.startsWithIgnoreCase(s, "round(") ||
+            std.ascii.startsWithIgnoreCase(s, "mod(") ||
+            std.ascii.startsWithIgnoreCase(s, "rem("))
         {
             return LengthPercentageOrAuto {
                 is_calc: true,
@@ -1607,6 +1615,12 @@ pub struct LengthPercentageOrAuto {
             }
         }
         if (len_v := CssLength.parse(s)) {
+            return LengthPercentageOrAuto {
+                is_auto: false,
+                length: len_v,
+            };
+        }
+        if (len_v := LengthPercentageOrAuto.parseSciCssLength(s)) {
             return LengthPercentageOrAuto {
                 is_auto: false,
                 length: len_v,
@@ -1640,6 +1654,43 @@ pub struct LengthPercentageOrAuto {
         return null;
     }
 
+    static fn parseSciCssLength(s: []const u8): CssLength? {
+        if (s.len < 3) return null;
+        let i: usize = 0;
+        if (s[i] == '+' || s[i] == '-') i += 1;
+        let has_digit = false;
+        let has_dot = false;
+        while (i < s.len) : (i += 1) {
+            if (s[i] >= '0' && s[i] <= '9') {
+                has_digit = true;
+            } else if (s[i] == '.' && !has_dot) {
+                has_dot = true;
+            } else {
+                break;
+            }
+        }
+        if (!has_digit || i >= s.len) return null;
+        if (s[i] != 'e' && s[i] != 'E') return null;
+        let exp_i = i + 1;
+        if (exp_i < s.len && (s[exp_i] == '+' || s[exp_i] == '-')) exp_i += 1;
+        let has_exp_digit = false;
+        while (exp_i < s.len && s[exp_i] >= '0' && s[exp_i] <= '9') : (exp_i += 1) {
+            has_exp_digit = true;
+        }
+        if (!has_exp_digit) return null;
+        const num_s = s[0..exp_i];
+        const unit_s = std.mem.trim(u8, s[exp_i..], " \t\r\n");
+        if (unit_s.len == 0 || unit_s.len > 30) return null;
+        const val = std.fmt.parseFloat(f32, num_s) catch return null;
+        let buf: [32]u8 = std.mem.zeroes([32]u8);
+        buf[0] = '1';
+        @memcpy(buf[1 .. 1 + unit_s.len], unit_s);
+        if (base := CssLength.parse(buf[0 .. 1 + unit_s.len])) {
+            return CssLength { value: val, unit: base.unit };
+        }
+        return null;
+    }
+
     static fn evalCalcPx(
         expr: []const u8,
         parent_px: f32,
@@ -1661,9 +1712,10 @@ pub struct LengthPercentageOrAuto {
         is_vertical: bool,
     ): f64? {
         let s = std.mem.trim(u8, expr, " \t\r\n");
-        let math_kind: u8 = 0; // 0 = calc/plain, 1 = min, 2 = max, 3 = clamp
+        let math_kind: u8 = 0; // 0 = calc/plain, 1 = min, 2 = max, 3 = clamp, 4 = hypot, 5 = sqrt, 6 = pow, 7 = abs
         if (std.ascii.startsWithIgnoreCase(s, "calc(") && s.len >= 6 && s[s.len - 1] == ')') {
             s = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
+            if (s.len == 0) return null;
         } else if (std.ascii.startsWithIgnoreCase(s, "min(") && s.len >= 5 && s[s.len - 1] == ')') {
             math_kind = 1;
             s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
@@ -1673,6 +1725,18 @@ pub struct LengthPercentageOrAuto {
         } else if (std.ascii.startsWithIgnoreCase(s, "clamp(") && s.len >= 7 && s[s.len - 1] == ')') {
             math_kind = 3;
             s = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "hypot(") && s.len >= 7 && s[s.len - 1] == ')') {
+            math_kind = 4;
+            s = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "sqrt(") && s.len >= 6 && s[s.len - 1] == ')') {
+            math_kind = 5;
+            s = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "pow(") && s.len >= 5 && s[s.len - 1] == ')') {
+            math_kind = 6;
+            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "abs(") && s.len >= 5 && s[s.len - 1] == ')') {
+            math_kind = 7;
+            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
         }
         if (s.len == 0) return null;
 
@@ -1715,6 +1779,26 @@ pub struct LengthPercentageOrAuto {
                 }
                 return best;
             }
+            if (math_kind == 4) {
+                let sum_sq: f64 = 0.0;
+                let idx: usize = 0;
+                while (idx < argc) : (idx += 1) {
+                    sum_sq += args[idx] * args[idx];
+                }
+                return std.math.sqrt(sum_sq);
+            }
+            if (math_kind == 5) {
+                if (argc != 1 || args[0] < 0.0) return null;
+                return std.math.sqrt(args[0]);
+            }
+            if (math_kind == 6) {
+                if (argc != 2) return null;
+                return std.math.pow(f64, args[0], args[1]);
+            }
+            if (math_kind == 7) {
+                if (argc != 1) return null;
+                return if (args[0] < 0.0) -args[0] else args[0];
+            }
             if (argc != 3) return null;
             let cv = args[1];
             if (cv > args[2]) cv = args[2];
@@ -1736,7 +1820,7 @@ pub struct LengthPercentageOrAuto {
             } else {
                 if (val_count >= 16) return null;
                 let term_v: f64 = 0.0;
-                if (len_val := CssLength.parse(tok)) {
+                if (len_val := CssLength.parse(tok) ?? LengthPercentageOrAuto.parseSciCssLength(tok)) {
                     if (len_val.unit == CssUnit.Percent) {
                         term_v = (len_val.value / 100.0) * @as(f64, parent_px);
                     } else if (len_val.unit == CssUnit.Em) {
@@ -1748,6 +1832,17 @@ pub struct LengthPercentageOrAuto {
                     }
                 } else if (vp_val := parseViewportLength(tok)) {
                     term_v = resolveViewportUnitPx(vp_val.value, vp_val.kind, viewport_w, viewport_h, is_vertical);
+                } else if (tok.len < s.len && tok.len >= 5 && tok[tok.len - 1] == ')' &&
+                    (std.ascii.startsWithIgnoreCase(tok, "calc(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "min(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "max(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "clamp(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "hypot(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "sqrt(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "pow(") ||
+                     std.ascii.startsWithIgnoreCase(tok, "abs(")))
+                {
+                    term_v = LengthPercentageOrAuto.evalCalcPxWithWritingMode(tok, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, is_vertical) ?? return null;
                 } else {
                     const num = std.fmt.parseFloat(f64, tok) catch return null;
                     term_v = num;

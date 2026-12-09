@@ -7099,3 +7099,8 @@
 - **修改**：
   - `src/js/impl/{css_typed_om,cssom_norm,animations_css}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-transitions` **20/20 (215/215) = 100% 全绿**；`css-typed-om` **197/256 (6,694/6,956)**；`css-overscroll-behavior` **2/2 = 100%**）
+
+### Phase 1438 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{cssom_props,css_values_valid,css_typed_om}_impl.cp`、`src/css/cascade.cp`、`src/render/painter.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-logical` **58/58 (635/635) = 100% 全绿**；`css-typed-om` **222/256 (6,790/6,956)**；`round-` **563/566**；`hypot-` **116/127**）

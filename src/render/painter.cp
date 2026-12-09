@@ -4390,13 +4390,54 @@ fn countUtf8Cols(s: []const u8): usize {
             const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+            const is_ahem = style.hasFontFamily("ahem");
+            const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+            let inline_end_x = r.x + pad_l;
+            let has_inline_content = (style.has_before_content && style.before_content_len > 0);
+            if (has_inline_content) {
+                const before_txt = style.before_content_buf[0..style.before_content_len];
+                const before_w = if (is_ahem || fsz >= 14.0)
+                    (@as(f32, @floatFromInt(countUtf8Cols(before_txt))) * scaled_h)
+                else
+                    LayoutTree.measureTextSegmentWithTabs(before_txt, style, 0.0);
+                inline_end_x += before_w;
+            }
+            let cid = node.first_child;
+            while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+                const cnode = &doc.nodes.items[@as(usize, cid)];
+                if (cnode.node_type == NodeType.Text) {
+                    const ctrimmed = std.mem.trim(u8, cnode.text_content, " \t\r\n");
+                    if (ctrimmed.len > 0) {
+                        has_inline_content = true;
+                        const c_txt_w = if (is_ahem || fsz >= 14.0)
+                            (@as(f32, @floatFromInt(countUtf8Cols(ctrimmed))) * scaled_h)
+                        else
+                            LayoutTree.measureTextSegmentWithTabs(ctrimmed, style, 0.0);
+                        let c_base_x = inline_end_x;
+                        if (@as(usize, cid) < rects.len && rects[@as(usize, cid)].visible && rects[@as(usize, cid)].width > 0.0) {
+                            c_base_x = @max(inline_end_x, rects[@as(usize, cid)].x - eff_scroll_dx);
+                        }
+                        inline_end_x = @max(inline_end_x, c_base_x + c_txt_w);
+                    }
+                } else if (cnode.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
+                    const cst = &styles[@as(usize, cid)];
+                    if (!cst.display.isNone() && !cst.display.is_keyword && cst.display.pair.outside == .Inline && @as(usize, cid) < rects.len) {
+                        const cr = rects[@as(usize, cid)];
+                        if (cr.visible) {
+                            has_inline_content = true;
+                            const c_elem_x = @max(inline_end_x, cr.x - eff_scroll_dx);
+                            inline_end_x = @max(inline_end_x, c_elem_x + cr.width);
+                        }
+                    }
+                }
+                cid = cnode.next_sibling;
+            }
             const after_w = LayoutTree.measureTextSegmentWithTabs(after_pseudo_txt, style, 0.0);
-            const draw_x = @max(r.x + pad_l, r.x + r.width - pad_r - after_w);
-            if (style.hasFontFamily("ahem")) {
+            const draw_x = if (has_inline_content) inline_end_x else @max(r.x + pad_l, r.x + r.width - pad_r - after_w);
+            if (is_ahem) {
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(draw_x, draw_y, after_pseudo_txt, fsz, paint_style.text_color, active_clip);
             } else if (fsz >= 14.0) {
-                const scaled_h = fsz * 0.65;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
                 canvas.drawScaledTextClipped(draw_x, draw_y, after_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
             } else {
