@@ -4755,3 +4755,9 @@
   - `window_css_used_geom_impl.cp` & `cssom_norm_impl.cp`：`round` 无穷步长保留 `-0.0` 符号（`round-function` 转绿）；`CalcParser` 禁止提前折叠 `%` 的 `min`/`max`（`minmax-percentage-serialize` 转绿）；新增 `splitTopLevelAddSub`/`simplifyCalcProduct` 线性合并。
   - `window_css_rawmap_impl.cp` & `cssom_cascade_impl.cp`：`cycled_custom` 环上禁用 fallback 与 `findFirstVarCall` EOF 自动闭合。
 - **验证**：`css-backgrounds/parsing` **74/74 (916/916, 100%)**、`css-values/round-` **3/4 (560/566)**、`css-values/minmax-` **17/19 (697/708)**、`css-color-adjust` **7/7 (55/55, 100%)**。
+
+## Phase 1434: CSS `variables` 204/224 (582/698)・`cascade` 726/767・`exp-` 100%
+- **核心修复**：
+  - `cssom_cascade_impl.cp` & `window_css_gcs_impl.cp` & `cssom_rules_impl.cp`：`qjs_resolveWithCascadeIfNeeded` 保护已算像素值不被未求值 `%`/`calc(` 覆写（`variable-reference-perspective-origin`、`variable-substitution-replaced-size` 转绿）；`walkCascadeBlock` 保留裸 `--x: ;` 声明；`gcsGetComputedDefaultValue` 补充逻辑尺寸/字体初始值；`deleteRule` 失效 `@import`。
+  - `cascade.cp`：`var()` 展开后判定 `revert-layer`；`all: initial`/`unset` 重建默认 `ComputedStyle` 并保留 `--*`/`direction`/`unicode-bidi`。
+- **验证**：`css-variables` **204/224 (582/698)**、`css-cascade` **75/90 (726/767)**、`css-values/exp-` **3/3 (88/88, 100%)**、`hypot-` **1/3 (110/127)**。

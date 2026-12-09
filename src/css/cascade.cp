@@ -10665,7 +10665,9 @@ pub struct Cascade {
         const dname = std.mem.trim(u8, prop.name, " \t\r\n");
         if (std.ascii.eqlIgnoreCase(dname, "all")) return true;
         const dval = std.mem.trim(u8, prop.value, " \t\r\n");
-        return isCssRevertKeyword(dval);
+        if (isCssRevertKeyword(dval)) return true;
+        if (std.mem.startsWith(u8, dname, "--") && ComputedStyle.hasVarCallIgnoreCase(dval)) return true;
+        return false;
     }
 
     static fn appendDeclForRevert(
@@ -11527,23 +11529,63 @@ pub struct Cascade {
                     decls[sj] = key;
                 }
 
+                // Pre-resolve non-revert custom properties into a probe style so var() in `--*`
+                // can be expanded before checking revert / revert-layer / revert-rule.
+                let probe_style = style;
+                let cp_p1: usize = 0;
+                while (cp_p1 < decl_count) : (cp_p1 += 1) {
+                    const p_name = std.mem.trim(u8, decls[cp_p1].prop.name, " \t\r\n");
+                    if (!std.mem.startsWith(u8, p_name, "--")) continue;
+                    const p_val = std.mem.trim(u8, decls[cp_p1].prop.value, " \t\r\n");
+                    if (!isCssRevertKeyword(p_val) && !ComputedStyle.hasVarCallIgnoreCase(p_val)) {
+                        probe_style.applyProperty(&decls[cp_p1].prop, decls[cp_p1].weight, effective_root_font_px);
+                    }
+                }
+                let cp_p2: usize = 0;
+                while (cp_p2 < decl_count) : (cp_p2 += 1) {
+                    const p_name = std.mem.trim(u8, decls[cp_p2].prop.name, " \t\r\n");
+                    if (!std.mem.startsWith(u8, p_name, "--")) continue;
+                    const p_val = std.mem.trim(u8, decls[cp_p2].prop.value, " \t\r\n");
+                    if (ComputedStyle.hasVarCallIgnoreCase(p_val)) {
+                        let cp_buf: [1024]u8 = undefined;
+                        let cp_syn_inv = false;
+                        let cp_cmp_inv = false;
+                        const resolved_cp = probe_style.resolveVarExprBuf(p_val, &cp_buf, &cp_syn_inv, &cp_cmp_inv);
+                        if (!cp_syn_inv && !cp_cmp_inv && !isCssRevertKeyword(std.mem.trim(u8, resolved_cp, " \t\r\n"))) {
+                            probe_style.applyProperty(&decls[cp_p2].prop, decls[cp_p2].weight, effective_root_font_px);
+                        }
+                    }
+                }
+
                 // Resolve revert / revert-layer / revert-rule / all
                 let di: usize = 0;
                 while (di < decl_count) : (di += 1) {
                     const cur = &decls[di];
                     const dname = std.mem.trim(u8, cur.prop.name, " \t\r\n");
-                    const dval = std.mem.trim(u8, cur.prop.value, " \t\r\n");
+                    let dval = std.mem.trim(u8, cur.prop.value, " \t\r\n");
+                    let var_buf: [1024]u8 = undefined;
+                    if (std.mem.startsWith(u8, dname, "--") && ComputedStyle.hasVarCallIgnoreCase(dval)) {
+                        let syn_inv = false;
+                        let cmp_inv = false;
+                        const resolved = probe_style.resolveVarExprBuf(dval, &var_buf, &syn_inv, &cmp_inv);
+                        if (!syn_inv && !cmp_inv) {
+                            dval = std.mem.trim(u8, resolved, " \t\r\n");
+                        }
+                    }
                     const is_all = std.ascii.eqlIgnoreCase(dname, "all");
                     const is_rev = std.ascii.eqlIgnoreCase(dval, "revert");
                     const is_rev_layer = std.ascii.eqlIgnoreCase(dval, "revert-layer");
                     const is_rev_rule = std.ascii.eqlIgnoreCase(dval, "revert-rule");
                     if (is_all || is_rev || is_rev_layer || is_rev_rule) {
-                        decls[di].cancelled = true;
+                        const keep_all_for_replay = is_all && (std.ascii.eqlIgnoreCase(dval, "initial") || std.ascii.eqlIgnoreCase(dval, "unset"));
+                        if (!keep_all_for_replay) {
+                            decls[di].cancelled = true;
+                        }
                         let pj: usize = 0;
                         while (pj < di) : (pj += 1) {
                             if (decls[pj].cancelled) continue;
                             const pname = std.mem.trim(u8, decls[pj].prop.name, " \t\r\n");
-                            if (is_all && (std.ascii.eqlIgnoreCase(pname, "direction") || std.ascii.eqlIgnoreCase(pname, "unicode-bidi"))) {
+                            if (is_all && (std.mem.startsWith(u8, pname, "--") || std.ascii.eqlIgnoreCase(pname, "direction") || std.ascii.eqlIgnoreCase(pname, "unicode-bidi"))) {
                                 continue;
                             }
                             if (!is_all && !Cascade.propsOverlapForRevert(dname, pname)) {
@@ -11582,6 +11624,51 @@ pub struct Cascade {
                     if (decls[r_p].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_p].prop.name, " \t\r\n");
                     if (!std.mem.startsWith(u8, dname, "--")) {
+                        if (std.ascii.eqlIgnoreCase(dname, "all")) {
+                            const aval = std.mem.trim(u8, decls[r_p].prop.value, " \t\r\n");
+                            if (std.ascii.eqlIgnoreCase(aval, "initial") || std.ascii.eqlIgnoreCase(aval, "unset")) {
+                                const saved_dir = style.direction;
+                                const saved_exp_dir = style.has_explicit_direction;
+                                const saved_dir_auto = style.is_dir_auto;
+                                const saved_p_dir = style.parent_direction;
+                                const saved_bidi = style.unicode_bidi;
+                                const saved_cp = style.custom_props;
+                                const saved_cp_cnt = style.custom_prop_count;
+                                style = ComputedStyle{};
+                                if (std.ascii.eqlIgnoreCase(aval, "unset")) {
+                                    if (ps := parent_style_ptr) {
+                                        style.visibility = ps.visibility;
+                                        style.color = ps.color;
+                                        style.inherited_color = ps.color;
+                                        style.font_size_px = ps.font_size_px;
+                                        style.font_weight = ps.font_weight;
+                                        style.has_line_height = ps.has_line_height;
+                                        style.line_height_is_number = ps.line_height_is_number;
+                                        style.line_height_number = ps.line_height_number;
+                                        style.line_height_px = if (ps.line_height_is_number) (style.font_size_px * ps.line_height_number) else ps.line_height_px;
+                                        style.white_space = ps.white_space;
+                                        style.writing_mode = ps.writing_mode;
+                                        style.overflow_wrap = ps.overflow_wrap;
+                                        style.list_style_type = ps.list_style_type;
+                                        style.list_style_position = ps.list_style_position;
+                                        if (ps.font_family_len > 0) {
+                                            const copy_len = @min(ps.font_family_len, style.font_family_buf.len);
+                                            @memcpy(style.font_family_buf[0..copy_len], ps.font_family_buf[0..copy_len]);
+                                            style.font_family_len = copy_len;
+                                        }
+                                    }
+                                }
+                                style.direction = saved_dir;
+                                style.has_explicit_direction = saved_exp_dir;
+                                style.is_dir_auto = saved_dir_auto;
+                                style.parent_direction = saved_p_dir;
+                                style.unicode_bidi = saved_bidi;
+                                style.custom_props = saved_cp;
+                                style.custom_prop_count = saved_cp_cnt;
+                                style.has_all_shorthand = true;
+                            }
+                            continue;
+                        }
                         Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                     }
                 }

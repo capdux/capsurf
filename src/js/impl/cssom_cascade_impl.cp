@@ -1505,6 +1505,20 @@ fn walkCascadeBlock(
     ns_map: *NsMap!,
 ) {
     if (text.len == 0) return;
+    if (parent_sel.len > 0 && !ccContainsByte(text, '{')) {
+        const decls = parseDeclsIntoMap(cctx.alloc, text);
+        if (decls.count() > 0) {
+            ws.rule_seq += 1;
+            data.rules.append(cctx.alloc, CascadeRule{
+                selector_text: parent_sel,
+                layer_order: layer_order,
+                rule_order: ws.rule_seq,
+                decls: decls,
+                ns_map: ns_map,
+            }) catch {};
+        }
+        return;
+    }
     const split_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_splitStylesheetRules");
     defer JS_FreeValue(cctx.ctx, split_fn);
     if (!JS_IsFunction(cctx.ctx, split_fn)) return;
@@ -2048,6 +2062,18 @@ fn findWinningDecl(
 // =========================================================================
 // 9. var() / env() Detection & Substitution
 // =========================================================================
+
+fn hasCalcCall(s: []const u8): bool {
+    if (s.len < 5) return false;
+    let i: usize = 0;
+    while (i + 5 <= s.len) : (i += 1) {
+        const ch = s[i];
+        if ((ch == 'c' || ch == 'C') && ccStartsWithIgnoreCase(s[i..], "calc(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        }
+    }
+    return false;
+}
 
 fn hasVarOrEnvCall(s: []const u8): bool {
     if (s.len < 4) return false;
@@ -3107,6 +3133,13 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
                     if (init_v := getStdInitialValue(prop)) {
                         return jsNewString(ctx, init_v);
                     }
+                }
+                const res_has_pct_or_calc = std.mem.indexOfScalar(u8, resolved, '%') != null || hasCalcCall(resolved);
+                if (res_has_pct_or_calc && val_is_str && val_s.len > 0 &&
+                    !hasVarOrEnvCall(val_s) && !hasCalcCall(val_s) &&
+                    std.mem.indexOf(u8, val_s, "px") != null &&
+                    qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, val_s)) {
+                    return JS_DupValue(ctx, val_js);
                 }
                 return jsNewString(ctx, resolved);
             }

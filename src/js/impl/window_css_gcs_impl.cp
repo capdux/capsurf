@@ -2940,7 +2940,11 @@ fn gcsGetComputedDefaultValue(
         std.mem.eql(u8, lower, "padding-bottom") || std.mem.eql(u8, lower, "padding-left") ||
         std.mem.startsWith(u8, lower, "margin-block-") || std.mem.startsWith(u8, lower, "margin-inline-") ||
         std.mem.startsWith(u8, lower, "padding-block-") || std.mem.startsWith(u8, lower, "padding-inline-")) return "0px";
-    if (std.mem.startsWith(u8, lower, "scroll-padding") || std.mem.startsWith(u8, lower, "inset-")) return "auto";
+    if (std.mem.eql(u8, lower, "font-family")) return "sans-serif";
+    if (std.mem.eql(u8, lower, "block-size") || std.mem.eql(u8, lower, "inline-size") ||
+        std.mem.startsWith(u8, lower, "scroll-padding") || std.mem.startsWith(u8, lower, "inset-")) return "auto";
+    if (std.mem.eql(u8, lower, "min-block-size") || std.mem.eql(u8, lower, "min-inline-size")) return "0px";
+    if (std.mem.eql(u8, lower, "max-block-size") || std.mem.eql(u8, lower, "max-inline-size")) return "none";
     if (std.mem.eql(u8, lower, "fill-rule")) return "nonzero";
     if (std.mem.eql(u8, lower, "dynamic-range-limit")) return "no-limit";
     if (std.mem.eql(u8, lower, "stroke-linecap")) return "butt";
@@ -3139,8 +3143,10 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (sh_l := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, lower)) return jsNewString(ctx, sh_l);
     if (gcsMapHas(ctx, cmap, lower)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
-        if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
-        return jsNewString(ctx, cv);
+        if (cv.len > 0) {
+            if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
+            return jsNewString(ctx, cv);
+        }
     }
     return jsNewString(ctx, gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, cmap, st.normalized_pseudo, lower));
 }
@@ -3347,8 +3353,10 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (sh_k := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, kebab)) return jsNewString(ctx, sh_k);
     if (gcsMapHas(ctx, cmap, kebab)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, kebab) ?? "";
-        if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return jsNewString(ctx, "baseline");
-        return jsNewString(ctx, cv);
+        if (cv.len > 0) {
+            if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return jsNewString(ctx, "baseline");
+            return jsNewString(ctx, cv);
+        }
     }
     if (std.mem.startsWith(u8, kebab, "scroll-snap-margin")) {
         const sm_k = std.fmt.allocPrint(alloc, "scroll-margin{s}", .{ kebab[18..] }) catch kebab;

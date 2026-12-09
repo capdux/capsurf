@@ -1936,6 +1936,10 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         rdata.parent_rule = jsNull();
         JS_FreeValue(ctx, rdata.parent_style_sheet);
         rdata.parent_style_sheet = jsNull();
+        if (rdata.rule_type == CSS_IMPORT_RULE) {
+            JS_FreeValue(ctx, rdata.style_sheet);
+            rdata.style_sheet = jsNull();
+        }
     }
     JS_FreeValue(ctx, removed);
     ruleNotifyMutate(ctx, data);
@@ -3753,73 +3757,73 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
             }
         }
         JS_FreeValue(ctx, fc_chk);
-        if (updated_in_place) return;
-
-        const remove_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "removeChild") };
-        if (JS_IsFunction(ctx, remove_fn)) {
-            while (true) {
-                const fc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
-                if (fc.tag != JS_TAG_OBJECT || jsIsNull(fc)) {
-                    JS_FreeValue(ctx, fc);
-                    break;
-                }
-                let rargs: [1]JSValue = [fc];
-                const rr = unsafe { JS_Call(ctx, remove_fn, data.owner_node, 1, @ptrCast(&rargs[0])) };
-                if (jsIsException(rr)) {
-                    const ex = JS_GetException(ctx);
-                    JS_FreeValue(ctx, ex);
+        if (!updated_in_place) {
+            const remove_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "removeChild") };
+            if (JS_IsFunction(ctx, remove_fn)) {
+                while (true) {
+                    const fc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "firstChild") };
+                    if (fc.tag != JS_TAG_OBJECT || jsIsNull(fc)) {
+                        JS_FreeValue(ctx, fc);
+                        break;
+                    }
+                    let rargs: [1]JSValue = [fc];
+                    const rr = unsafe { JS_Call(ctx, remove_fn, data.owner_node, 1, @ptrCast(&rargs[0])) };
+                    if (jsIsException(rr)) {
+                        const ex = JS_GetException(ctx);
+                        JS_FreeValue(ctx, ex);
+                        JS_FreeValue(ctx, rr);
+                        JS_FreeValue(ctx, fc);
+                        break;
+                    }
                     JS_FreeValue(ctx, rr);
                     JS_FreeValue(ctx, fc);
-                    break;
                 }
-                JS_FreeValue(ctx, rr);
-                JS_FreeValue(ctx, fc);
             }
-        }
-        JS_FreeValue(ctx, remove_fn);
-        if (buf.items.len > 0) {
-            const text_arg = jsNewString(ctx, buf.items);
-            let text_node = jsNull();
-            const owner_doc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument") };
-            if (owner_doc.tag == JS_TAG_OBJECT && !jsIsNull(owner_doc)) {
-                const ctn_fn = unsafe { JS_GetPropertyStr(ctx, owner_doc, "createTextNode") };
-                if (JS_IsFunction(ctx, ctn_fn)) {
-                    let cargs: [1]JSValue = [text_arg];
-                    text_node = unsafe { JS_Call(ctx, ctn_fn, owner_doc, 1, @ptrCast(&cargs[0])) };
-                    if (jsIsException(text_node)) {
-                        const ex = JS_GetException(ctx);
-                        JS_FreeValue(ctx, ex);
-                        JS_FreeValue(ctx, text_node);
-                        text_node = jsNull();
+            JS_FreeValue(ctx, remove_fn);
+            if (buf.items.len > 0) {
+                const text_arg = jsNewString(ctx, buf.items);
+                let text_node = jsNull();
+                const owner_doc = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument") };
+                if (owner_doc.tag == JS_TAG_OBJECT && !jsIsNull(owner_doc)) {
+                    const ctn_fn = unsafe { JS_GetPropertyStr(ctx, owner_doc, "createTextNode") };
+                    if (JS_IsFunction(ctx, ctn_fn)) {
+                        let cargs: [1]JSValue = [text_arg];
+                        text_node = unsafe { JS_Call(ctx, ctn_fn, owner_doc, 1, @ptrCast(&cargs[0])) };
+                        if (jsIsException(text_node)) {
+                            const ex = JS_GetException(ctx);
+                            JS_FreeValue(ctx, ex);
+                            JS_FreeValue(ctx, text_node);
+                            text_node = jsNull();
+                        }
                     }
+                    JS_FreeValue(ctx, ctn_fn);
                 }
-                JS_FreeValue(ctx, ctn_fn);
-            }
-            JS_FreeValue(ctx, owner_doc);
-            if (text_node.tag != JS_TAG_OBJECT || jsIsNull(text_node)) {
+                JS_FreeValue(ctx, owner_doc);
+                if (text_node.tag != JS_TAG_OBJECT || jsIsNull(text_node)) {
+                    JS_FreeValue(ctx, text_node);
+                    const global = JS_GetGlobalObject(ctx);
+                    const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
+                    let targs: [1]JSValue = [text_arg];
+                    text_node = if (JS_IsFunction(ctx, text_ctor)) unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&targs[0])) } else jsNull();
+                    JS_FreeValue(ctx, text_ctor);
+                    JS_FreeValue(ctx, global);
+                }
+                JS_FreeValue(ctx, text_arg);
+                if (text_node.tag == JS_TAG_OBJECT && !jsIsNull(text_node)) {
+                    const append_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "appendChild") };
+                    if (JS_IsFunction(ctx, append_fn)) {
+                        let aargs: [1]JSValue = [text_node];
+                        const r = unsafe { JS_Call(ctx, append_fn, data.owner_node, 1, @ptrCast(&aargs[0])) };
+                        if (jsIsException(r)) {
+                            const ex = JS_GetException(ctx);
+                            JS_FreeValue(ctx, ex);
+                        }
+                        JS_FreeValue(ctx, r);
+                    }
+                    JS_FreeValue(ctx, append_fn);
+                }
                 JS_FreeValue(ctx, text_node);
-                const global = JS_GetGlobalObject(ctx);
-                const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
-                let targs: [1]JSValue = [text_arg];
-                text_node = if (JS_IsFunction(ctx, text_ctor)) unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&targs[0])) } else jsNull();
-                JS_FreeValue(ctx, text_ctor);
-                JS_FreeValue(ctx, global);
             }
-            JS_FreeValue(ctx, text_arg);
-            if (text_node.tag == JS_TAG_OBJECT && !jsIsNull(text_node)) {
-                const append_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "appendChild") };
-                if (JS_IsFunction(ctx, append_fn)) {
-                    let aargs: [1]JSValue = [text_node];
-                    const r = unsafe { JS_Call(ctx, append_fn, data.owner_node, 1, @ptrCast(&aargs[0])) };
-                    if (jsIsException(r)) {
-                        const ex = JS_GetException(ctx);
-                        JS_FreeValue(ctx, ex);
-                    }
-                    JS_FreeValue(ctx, r);
-                }
-                JS_FreeValue(ctx, append_fn);
-            }
-            JS_FreeValue(ctx, text_node);
         }
     }
 
@@ -4401,6 +4405,10 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         rdata.parent_rule = jsNull();
         JS_FreeValue(ctx, rdata.parent_style_sheet);
         rdata.parent_style_sheet = jsNull();
+        if (rdata.rule_type == CSS_IMPORT_RULE) {
+            JS_FreeValue(ctx, rdata.style_sheet);
+            rdata.style_sheet = jsNull();
+        }
     }
     JS_FreeValue(ctx, removed);
     sheetNotifyRemirror(ctx, this_val, data);
