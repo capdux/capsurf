@@ -265,7 +265,7 @@
 | `/css/css-will-change/` (53 全量) | **26/53 (193/220, 49.1%)** | Phase 1179 摸底；`will-change` 作为 abspos/fixedpos 包含块 |
 | `/css/css-overscroll-behavior/` (13 全量) | **6/13 (70/97, 46.2%)** | Phase 1179 摸底；`testdriver action_sequence` 缺失 |
 | `/css/css-scroll-snap/` (前 150 项) | **47/150 (502/715, 31.3%)** | Phase 1180 摸底（共 203 项）；捕捉偏移计算与 `action_sequence` |
-| `/css/css-content/` (81 全量) | **24/81 (248/316, 29.6%)** | Phase 1180 摸底；`attr()` 大小写 reftest 与 `content` 动画 |
+| `/css/css-content/` (9 核心) | **9/9 PASS (210/210, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 `counter()` 空 `symbols()` 拦截，全量收官（已全过不再重测） |
 | `/css/css-images/` (前 150 项) | **74/150 (299/561, 49.3%)** | Phase 1181 摸底（共 523 项）；`image-orientation`/`object-position` 插值与渐变 `currentcolor` reftest |
 | `/css/css-gaps/` (前 150 项) | **36/150 (90/661, 24.0%)** | Phase 1181 摸底（共 518 项）；`column-rule-*`/`row-rule-*` 插值与 `repeat(...)` 序列化 |
 | `/css/css-grid/grid-definition/` (76 全量) | **24/76 (604/1,314, 31.6%)** | Phase 1181 摸底；`fr` 轨道尺寸、`auto-fill` 与命名线 |
@@ -350,10 +350,10 @@
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **2+/19 (3,757+/12,496)** | Phase 1424 实装 PBKDF2/HKDF/ECDH/X25519：`hkdf` **3,661/3,661 (100%)**、`cfrg_curves_bits_curve25519` **19/19 (100%)**、`ecdh_bits` **35/40**、`ecdh_keys` **26/31**、`cfrg_curves_keys` **16/17**（**+3,483+ 子测**） |
-| `/WebCryptoAPI/sign_verify/` (9 全量) | **5/9 (699/813, 86.0% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 实装 `Ed448`/`ML-DSA-44/65/87` 全绿及 `ECDSA P-521`/`RSA-PSS`/`RSA-PKCS`/`KMAC`（**+2/+19**）；余 P-384 SHA-1、RSA verify 与 KMAC 长度校验 |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (1,021/1,753, 58.2% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 实装 `RSA-OAEP` 加解密（`rsa_oaep` **133/181**, **+133 子测**）；余调用期缓冲快照与 192-bit AES/AES-OCB |
+| `/WebCryptoAPI/sign_verify/` (9 全量) | **9/9 (813/813, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 ECDSA SHA-1、RSA-PSS/PKCS1-v1_5 SHA-1 降级回退与 KMAC `outputLength` 校验，全量收官（已全过不再重测） |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (1,045/1,753, 59.6% subtests, Phase 1443 `wpt_native_cli`)** | Phase 1443 同步拷贝明/密文输入缓冲，`rsa_oaep` 升至 **157/181**（**+24 子测**） |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
-| `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (402/469, 85.7% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 接入 `RSA-OAEP` 密钥包装/解包（**+84 子测**）；余非可提取 ECDSA 密钥匹配对比 |
+| `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (427/469, 91.0% subtests, Phase 1443 `wpt_native_cli`)** | Phase 1443 统一 ECDSA/ECDH 公私钥 SEC1 与 JWK 坐标计算（**+25 子测**）；余非可提取 Ed25519/X25519 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
@@ -475,7 +475,7 @@
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (726/767 subtests, Phase 1434 `wpt_native_cli`) | `all-prop-revert-layer` 初始值/`all: initial`/`import-removal` (+3 子测) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **252/261 PASS**, 9 FAIL, 0 TIMEOUT (640/667 subtests, Phase 1431 `wpt_native_cli`) | `relayout-image-load`、`align-self-014` 转绿，`sign()` `flex` 简写序列化通过 | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` (height)、`inline-flex`、`hittest-before-pseudo` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
-| `/css/css-fonts/parsing/` | **77/82 PASS**, 5 FAIL, 0 TIMEOUT (1,209/1,569 subtests, Phase 1441 `wpt_native_cli`) | `font-palette-valid`、`font-palette-values-invalid` 与 `sign()` 乘积括号转绿 (+2/+33) | `font-computed` (`calc` line-height)、`font-valid` (`caption`/`icon`)、`font-shorthand-variant` |
+| `/css/css-fonts/parsing/` | **78/82 PASS**, 4 FAIL, 0 TIMEOUT (1,209+/1,569 subtests, Phase 1443 `wpt_native_cli`) | `font-palette-values-valid` (`--\{`) 转绿 **2/2 (63/63)** | `font-computed`、`font-valid`、`font-shorthand-variant`、`font-size-computed` |
 | `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
 | `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (595/698 subtests, Phase 1435 `wpt_native_cli`) | `variable-cssText` (`target6`/`target9`) 转绿、`variables-animation-math-functions` Transition 全过 (+13 子测) | `missing-closing-nested-fallback`、`variable-first-line`、`variables-animation-math-functions` (Animation) |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |

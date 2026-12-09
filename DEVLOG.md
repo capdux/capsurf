@@ -4814,3 +4814,9 @@
   - `crypto_ext.cp`（新增）& `crypto_impl.cp`：通过 `std.DynLib.open("libcrypto.so.3")` 实现 `RSA-OAEP`、`RSASSA-PKCS1-v1_5`、`RSA-PSS`、`ECDSA P-521`、`Ed448`，并接入 Zig `std.crypto.sign.mldsa` 与 `KMac128/256`（`sign_verify` **5/9, 699/813**、`wrapKey_unwrapKey` **402/469**、`rsa_oaep` **133/181**）。
   - `css_values_valid_impl.cp`：新增 `isValidCounterFunction` 校验 `counter()`/`counters()` 参数个数与引号分隔符（`css-content` **196/210**）。
 - **验证**：`sign_verify` **5/9 (699/813)**、`wrapKey_unwrapKey` **402/469**、`rsa_oaep` **133/181**、`css-content` **8/9 (196/210)**。
+
+## Phase 1443: WebCrypto `sign_verify` 9/9 & `css-content` 9/9 (100% 全绿)
+- **核心修复**：
+  - `crypto_ext.cp` & `crypto_impl.cp`：补齐 ECDSA `SHA-1`、基于 `RSA_NO_PADDING` 实现 `SHA-1` PKCS1-v1_5/PSS 回退、`extractKmacOutBits` 长度校验、同步拷贝输入缓冲及 ECDSA JWK 坐标计算（`sign_verify` **9/9, 813/813 = 100%**、`wrapKey_unwrapKey` **427/469**、`rsa_oaep` **157/181**）。
+  - `css_values_valid_impl.cp` & `cssom_rules_impl.cp`：`counter()` 校验拒绝空 `symbols()`（`css-content` **9/9, 210/210 = 100%**）；`crFindUnescapedOpenBrace` 修复 `@font-palette-values --\{ { }`（`font-palette-values-*` **2/2 = 100%**）。
+- **验证**：`sign_verify` **9/9 (813/813, 100%)**、`css-content` **9/9 (210/210, 100%)**、`font-palette-values-*` **2/2 (63/63, 100%)**、`wrapKey_unwrapKey` **427/469**、`rsa_oaep` **157/181**。

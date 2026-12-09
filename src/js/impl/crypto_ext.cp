@@ -13,6 +13,7 @@ const EVP_PKEY_EC: c_int = 408;
 const EVP_PKEY_ED448: c_int = 1088;
 
 const RSA_PKCS1_PADDING: c_int = 1;
+const RSA_NO_PADDING: c_int = 3;
 const RSA_PKCS1_OAEP_PADDING: c_int = 4;
 const RSA_PKCS1_PSS_PADDING: c_int = 6;
 
@@ -111,6 +112,10 @@ struct LibCryptoApi {
     digest_sign: FnEvpDigestSign;
     digest_verify_init: FnEvpDigestVerifyInit;
     digest_verify: FnEvpDigestVerify;
+    pkey_sign_init: FnEvpPkeyEncryptInit;
+    pkey_sign: FnEvpPkeyEncrypt;
+    pkey_verify_init: FnEvpPkeyEncryptInit;
+    pkey_verify: FnEvpDigestVerify;
     i2d_pubkey: FnI2dPubkey;
     d2i_pubkey: FnD2iPubkey;
     pkey2pkcs8: FnEvpPkey2Pkcs8;
@@ -214,6 +219,10 @@ fn getApi(): LibCryptoApi? {
         digest_sign: lib.lookup(FnEvpDigestSign, "EVP_DigestSign") orelse { g_lc_state.store(3, .release); return null; },
         digest_verify_init: lib.lookup(FnEvpDigestVerifyInit, "EVP_DigestVerifyInit") orelse { g_lc_state.store(3, .release); return null; },
         digest_verify: lib.lookup(FnEvpDigestVerify, "EVP_DigestVerify") orelse { g_lc_state.store(3, .release); return null; },
+        pkey_sign_init: lib.lookup(FnEvpPkeyEncryptInit, "EVP_PKEY_sign_init") orelse { g_lc_state.store(3, .release); return null; },
+        pkey_sign: lib.lookup(FnEvpPkeyEncrypt, "EVP_PKEY_sign") orelse { g_lc_state.store(3, .release); return null; },
+        pkey_verify_init: lib.lookup(FnEvpPkeyEncryptInit, "EVP_PKEY_verify_init") orelse { g_lc_state.store(3, .release); return null; },
+        pkey_verify: lib.lookup(FnEvpDigestVerify, "EVP_PKEY_verify") orelse { g_lc_state.store(3, .release); return null; },
         i2d_pubkey: lib.lookup(FnI2dPubkey, "i2d_PUBKEY") orelse { g_lc_state.store(3, .release); return null; },
         d2i_pubkey: lib.lookup(FnD2iPubkey, "d2i_PUBKEY") orelse { g_lc_state.store(3, .release); return null; },
         pkey2pkcs8: lib.lookup(FnEvpPkey2Pkcs8, "EVP_PKEY2PKCS8") orelse { g_lc_state.store(3, .release); return null; },
@@ -586,11 +595,223 @@ pub fn rsaOaepDecrypt(pkcs8_der: []const u8, hash_name: []const u8, label: []con
     return out;
 }
 
+fn rsaModBits(api: LibCryptoApi, pkey: *!): usize {
+    let bn_opt: *!? = null;
+    if (api.get_bn_param(pkey, "n", unsafe { @ptrCast(&bn_opt) }) != 1) return 0;
+    const bn = bn_opt orelse return 0;
+    defer api.bn_free(bn);
+    const bits = api.bn_num_bits(bn);
+    if (bits <= 0) return 0;
+    return @as(usize, @intCast(bits));
+}
+
+fn rsaRawOp(api: LibCryptoApi, pkey: *!, is_private: bool, input: []const u8): ([]u8)? {
+    const pctx = api.pkey_ctx_new(pkey, null) orelse return null;
+    defer api.pkey_ctx_free(pctx);
+    if (is_private) {
+        if (api.decrypt_init(pctx) <= 0) return null;
+    } else {
+        if (api.encrypt_init(pctx) <= 0) return null;
+    }
+    if (api.set_rsa_padding(pctx, RSA_NO_PADDING) <= 0) return null;
+    let out_len: usize = 0;
+    if (is_private) {
+        if (api.decrypt(pctx, null, &out_len, unsafe { @ptrCast(input.ptr) }, input.len) <= 0) return null;
+    } else {
+        if (api.encrypt(pctx, null, &out_len, unsafe { @ptrCast(input.ptr) }, input.len) <= 0) return null;
+    }
+    if (out_len == 0) return null;
+    const out = std.heap.c_allocator.alloc(u8, out_len) catch return null;
+    const rc = if (is_private)
+        api.decrypt(pctx, unsafe { @ptrCast(out.ptr) }, &out_len, unsafe { @ptrCast(input.ptr) }, input.len)
+    else
+        api.encrypt(pctx, unsafe { @ptrCast(out.ptr) }, &out_len, unsafe { @ptrCast(input.ptr) }, input.len);
+    if (rc <= 0) {
+        std.heap.c_allocator.free(out);
+        return null;
+    }
+    return out[0..out_len];
+}
+
+fn mgf1Sha1(seed: []const u8, mask: []u8) {
+    let counter: u32 = 0;
+    let offset: usize = 0;
+    while (offset < mask.len) {
+        let ctr_be: [4]u8 = [
+            @as(u8, @intCast((counter >> 24) & 0xff)),
+            @as(u8, @intCast((counter >> 16) & 0xff)),
+            @as(u8, @intCast((counter >> 8) & 0xff)),
+            @as(u8, @intCast(counter & 0xff)),
+        ];
+        let h = std.crypto.hash.Sha1.init(.{});
+        h.update(seed);
+        h.update(&ctr_be);
+        let dig: [20]u8 = [0; 20];
+        h.final(&dig);
+        const rem = mask.len - offset;
+        const take = if (rem < 20) rem else 20;
+        @memcpy(mask[offset .. offset + take], dig[0..take]);
+        offset += take;
+        counter += 1;
+    }
+}
+
+const SHA1_DIGEST_INFO: [15]u8 = [
+    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
+    0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
+];
+
+fn rsaBuildPkcs1Sha1Em(em: []u8, data: []const u8): bool {
+    // EM = 0x00 || 0x01 || PS (0xff...) || 0x00 || DigestInfo(15) || Sha1(20)
+    if (em.len < 3 + 15 + 20 + 8) return false;
+    let dig: [20]u8 = [0; 20];
+    std.crypto.hash.Sha1.hash(data, &dig, .{});
+    const ps_len = em.len - 3 - 15 - 20;
+    em[0] = 0x00;
+    em[1] = 0x01;
+    @memset(em[2 .. 2 + ps_len], 0xff);
+    em[2 + ps_len] = 0x00;
+    @memcpy(em[3 + ps_len .. 3 + ps_len + 15], &SHA1_DIGEST_INFO);
+    @memcpy(em[3 + ps_len + 15 .. em.len], &dig);
+    return true;
+}
+
+fn rsaSignSha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, data: []const u8): ([]u8)? {
+    const mod_bits = rsaModBits(api, pkey);
+    if (mod_bits < 16) return null;
+    const mod_bytes = (mod_bits + 7) / 8;
+    let em = std.heap.c_allocator.alloc(u8, mod_bytes) catch return null;
+    defer std.heap.c_allocator.free(em);
+    @memset(em, 0);
+
+    if (!is_pss) {
+        if (!rsaBuildPkcs1Sha1Em(em, data)) return null;
+        return rsaRawOp(api, pkey, true, em);
+    }
+
+    if (salt_len < 0) return null;
+    const slen = @as(usize, @intCast(salt_len));
+    let em_bits = mod_bits - 1;
+    let em_len = (em_bits + 7) / 8;
+    if (em_len < 20 + slen + 2) return null;
+
+    let m_hash: [20]u8 = [0; 20];
+    std.crypto.hash.Sha1.hash(data, &m_hash, .{});
+
+    const salt = std.heap.c_allocator.alloc(u8, slen) catch return null;
+    defer std.heap.c_allocator.free(salt);
+    if (slen > 0) fillRandom(salt);
+
+    let h = std.crypto.hash.Sha1.init(.{});
+    let zeros8: [8]u8 = [0; 8];
+    h.update(&zeros8);
+    h.update(&m_hash);
+    if (slen > 0) h.update(salt);
+    let h_dig: [20]u8 = [0; 20];
+    h.final(&h_dig);
+
+    const db_len = em_len - 20 - 1;
+    let db = std.heap.c_allocator.alloc(u8, db_len) catch return null;
+    defer std.heap.c_allocator.free(db);
+    @memset(db, 0);
+    db[em_len - slen - 20 - 2] = 0x01;
+    if (slen > 0) @memcpy(db[db_len - slen .. db_len], salt);
+
+    const db_mask = std.heap.c_allocator.alloc(u8, db_len) catch return null;
+    defer std.heap.c_allocator.free(db_mask);
+    mgf1Sha1(&h_dig, db_mask);
+
+    const pad_offset = mod_bytes - em_len;
+    let i: usize = 0;
+    while (i < db_len) : (i += 1) {
+        em[pad_offset + i] = db[i] ^ db_mask[i];
+    }
+    const unused_bits: u3 = @as(u3, @intCast(8 * em_len - em_bits));
+    if (unused_bits > 0) {
+        em[pad_offset] &= (@as(u8, 0xff) >> unused_bits);
+    }
+    @memcpy(em[pad_offset + db_len .. pad_offset + db_len + 20], &h_dig);
+    em[pad_offset + em_len - 1] = 0xbc;
+    return rsaRawOp(api, pkey, true, em);
+}
+
+fn rsaVerifySha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, sig: []const u8, data: []const u8): bool {
+    const mod_bits = rsaModBits(api, pkey);
+    if (mod_bits < 16) return false;
+    const mod_bytes = (mod_bits + 7) / 8;
+    if (sig.len != mod_bytes) return false;
+
+    const rec = rsaRawOp(api, pkey, false, sig) orelse return false;
+    defer std.heap.c_allocator.free(rec);
+    if (rec.len != mod_bytes) return false;
+
+    if (!is_pss) {
+        const expected = std.heap.c_allocator.alloc(u8, mod_bytes) catch return false;
+        defer std.heap.c_allocator.free(expected);
+        if (!rsaBuildPkcs1Sha1Em(expected, data)) return false;
+        return std.mem.eql(u8, rec, expected);
+    }
+
+    if (salt_len < 0) return false;
+    const slen = @as(usize, @intCast(salt_len));
+    const em_bits = mod_bits - 1;
+    const em_len = (em_bits + 7) / 8;
+    if (em_len < 20 + slen + 2) return false;
+
+    const pad_offset = mod_bytes - em_len;
+    if (pad_offset > 0 && rec[0] != 0x00) return false;
+    const em = rec[pad_offset..mod_bytes];
+    if (em[em_len - 1] != 0xbc) return false;
+    const unused_bits: u3 = @as(u3, @intCast(8 * em_len - em_bits));
+    if (unused_bits > 0) {
+        const top_mask: u8 = ~(@as(u8, 0xff) >> unused_bits);
+        if ((em[0] & top_mask) != 0) return false;
+    }
+
+    const db_len = em_len - 20 - 1;
+    const masked_db = em[0..db_len];
+    const h_slice = em[db_len .. db_len + 20];
+
+    let db = std.heap.c_allocator.alloc(u8, db_len) catch return false;
+    defer std.heap.c_allocator.free(db);
+    mgf1Sha1(h_slice, db);
+    let i: usize = 0;
+    while (i < db_len) : (i += 1) {
+        db[i] ^= masked_db[i];
+    }
+    if (unused_bits > 0) {
+        db[0] &= (@as(u8, 0xff) >> unused_bits);
+    }
+
+    const ps_zero_len = em_len - 20 - slen - 2;
+    let j: usize = 0;
+    while (j < ps_zero_len) : (j += 1) {
+        if (db[j] != 0x00) return false;
+    }
+    if (db[ps_zero_len] != 0x01) return false;
+
+    let m_hash: [20]u8 = [0; 20];
+    std.crypto.hash.Sha1.hash(data, &m_hash, .{});
+    let h = std.crypto.hash.Sha1.init(.{});
+    let zeros8: [8]u8 = [0; 8];
+    h.update(&zeros8);
+    h.update(&m_hash);
+    if (slen > 0) h.update(db[db_len - slen .. db_len]);
+    let h_prime: [20]u8 = [0; 20];
+    h.final(&h_prime);
+    return std.mem.eql(u8, h_slice, &h_prime);
+}
+
 pub fn rsaSign(pkcs8_der: []const u8, hash_name: []const u8, is_pss: bool, salt_len: c_int, data: []const u8): ([]u8)? {
     const api = getApi() orelse return null;
-    const md = getMdPtr(api, hash_name) orelse return null;
     const pkey = pkcs8ToPkey(api, pkcs8_der) orelse return null;
     defer api.pkey_free(pkey);
+
+    if (std.mem.eql(u8, hash_name, "SHA-1")) {
+        return rsaSignSha1(api, pkey, is_pss, salt_len, data);
+    }
+
+    const md = getMdPtr(api, hash_name) orelse return null;
 
     const mctx = api.md_ctx_new() orelse return null;
     defer api.md_ctx_free(mctx);
@@ -621,9 +842,14 @@ pub fn rsaSign(pkcs8_der: []const u8, hash_name: []const u8, is_pss: bool, salt_
 pub fn rsaVerify(spki_der: []const u8, hash_name: []const u8, is_pss: bool, salt_len: c_int, sig: []const u8, data: []const u8): bool {
     const api = getApi() orelse return false;
     if (sig.len == 0) return false;
-    const md = getMdPtr(api, hash_name) orelse return false;
     const pkey = spkiToPkey(api, spki_der) orelse return false;
     defer api.pkey_free(pkey);
+
+    if (std.mem.eql(u8, hash_name, "SHA-1")) {
+        return rsaVerifySha1(api, pkey, is_pss, salt_len, sig, data);
+    }
+
+    const md = getMdPtr(api, hash_name) orelse return false;
 
     const mctx = api.md_ctx_new() orelse return false;
     defer api.md_ctx_free(mctx);
@@ -758,20 +984,33 @@ pub fn ecP521PrivateInfo(raw_or_pkcs8: []const u8): EcP521KeyPair? {
 
 pub fn ecP521Sign(raw_or_pkcs8: []const u8, hash_name: []const u8, data: []const u8): ([132]u8)? {
     const api = getApi() orelse return null;
-    const md = getMdPtr(api, hash_name) orelse return null;
     const pkey = ecP521PkeyFromPriv(api, raw_or_pkcs8) orelse return null;
     defer api.pkey_free(pkey);
 
-    const mctx = api.md_ctx_new() orelse return null;
-    defer api.md_ctx_free(mctx);
-    if (api.digest_sign_init(mctx, null, md, null, pkey) <= 0) return null;
-
     let der_len: usize = 0;
-    const d_ptr: [*]const u8!? = if (data.len > 0) unsafe { @ptrCast(data.ptr) } else null;
-    if (api.digest_sign(mctx, null, &der_len, d_ptr, data.len) <= 0) return null;
-    const der_buf = std.heap.c_allocator.alloc(u8, der_len) catch return null;
-    defer std.heap.c_allocator.free(der_buf);
-    if (api.digest_sign(mctx, unsafe { @ptrCast(der_buf.ptr) }, &der_len, d_ptr, data.len) <= 0) return null;
+    let der_buf: []u8 = [];
+    defer if (der_buf.len > 0) std.heap.c_allocator.free(der_buf);
+
+    if (std.mem.eql(u8, hash_name, "SHA-1")) {
+        let dig: [20]u8 = [0; 20];
+        std.crypto.hash.Sha1.hash(data, &dig, .{});
+        const pctx = api.pkey_ctx_new(pkey, null) orelse return null;
+        defer api.pkey_ctx_free(pctx);
+        if (api.pkey_sign_init(pctx) <= 0) return null;
+        if (api.pkey_sign(pctx, null, &der_len, unsafe { @ptrCast(&dig[0]) }, 20) <= 0) return null;
+        der_buf = std.heap.c_allocator.alloc(u8, der_len) catch return null;
+        if (api.pkey_sign(pctx, unsafe { @ptrCast(der_buf.ptr) }, &der_len, unsafe { @ptrCast(&dig[0]) }, 20) <= 0) return null;
+    } else {
+        const md = getMdPtr(api, hash_name) orelse return null;
+        const mctx = api.md_ctx_new() orelse return null;
+        defer api.md_ctx_free(mctx);
+        if (api.digest_sign_init(mctx, null, md, null, pkey) <= 0) return null;
+
+        const d_ptr: [*]const u8!? = if (data.len > 0) unsafe { @ptrCast(data.ptr) } else null;
+        if (api.digest_sign(mctx, null, &der_len, d_ptr, data.len) <= 0) return null;
+        der_buf = std.heap.c_allocator.alloc(u8, der_len) catch return null;
+        if (api.digest_sign(mctx, unsafe { @ptrCast(der_buf.ptr) }, &der_len, d_ptr, data.len) <= 0) return null;
+    }
 
     let p: *const u8! = unsafe { @ptrCast(der_buf.ptr) };
     const esig = api.d2i_ecdsa_sig(null, unsafe { @ptrCast(&p) }, @as(c_long, @intCast(der_len))) orelse return null;
@@ -816,6 +1055,15 @@ pub fn ecP521Verify(sec1_or_spki: []const u8, hash_name: []const u8, sig_p1363: 
     let p: *u8!? = unsafe { @ptrCast(der_buf.ptr) };
     const actual_len = api.i2d_ecdsa_sig(esig, unsafe { @ptrCast(&p) });
     if (actual_len <= 0) return false;
+
+    if (std.mem.eql(u8, hash_name, "SHA-1")) {
+        let dig: [20]u8 = [0; 20];
+        std.crypto.hash.Sha1.hash(data, &dig, .{});
+        const pctx = api.pkey_ctx_new(pkey, null) orelse return false;
+        defer api.pkey_ctx_free(pctx);
+        if (api.pkey_verify_init(pctx) <= 0) return false;
+        return api.pkey_verify(pctx, unsafe { @ptrCast(der_buf.ptr) }, @as(usize, @intCast(actual_len)), unsafe { @ptrCast(&dig[0]) }, 20) == 1;
+    }
 
     const mctx = api.md_ctx_new() orelse return false;
     defer api.md_ctx_free(mctx);

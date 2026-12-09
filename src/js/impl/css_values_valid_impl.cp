@@ -4725,6 +4725,13 @@ fn isValidCounterFunction(alloc: std.mem.Allocator, tk: []const u8): bool {
     const ident = trimCss(parts[0]);
     if (!isValidCustomIdent(ident) || eqlIgnoreCase(ident, "normal")) return false;
     if (is_counters && !isQuotedString(trimCss(parts[1]))) return false;
+    const style_idx: usize = if (is_counters) 2 else 1;
+    if (parts.len > style_idx) {
+        const style_tok = trimCss(parts[style_idx]);
+        if (startsWithIgnoreCase(style_tok, "symbols(")) {
+            if (!isValidSymbolsFn(alloc, style_tok)) return false;
+        }
+    }
     return true;
 }
 

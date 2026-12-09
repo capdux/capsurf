@@ -1904,9 +1904,35 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
     return out.toOwnedSlice(alloc) catch null;
 }
 
+fn crFindUnescapedOpenBrace(s: []const u8): (usize)? {
+    let i: usize = 0;
+    let quote: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < s.len) {
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '{') {
+            return i;
+        }
+    }
+    return null;
+}
+
 fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+    const open_brace = crFindUnescapedOpenBrace(trimmed) orelse {
         return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
     };
     const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
