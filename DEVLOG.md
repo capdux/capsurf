@@ -4877,3 +4877,9 @@
   - `crypto_ext.cp` & `crypto_impl.cp`：接入 Zig `std.crypto.hash.sha3` 全套 `SHA3`/`cSHAKE`/`TurboSHAKE`/`KT128`/`KT256`、`PKCS5_PBKDF2_HMAC` 与 `deriveKey` KDF 目标（`digest` **5/5**、`pbkdf2` **9/9 8,640/8,640**、`derive_key_and_encrypt` **1/1** 全部 100%）。
   - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：`opacity` 支持 `%` 数学表达式、`rgb()`/`rgba()` 支持注释转义与 `none` 规范化（`css-color` **27/56 (+11)**）。
 - **验证**：`digest` **5/5 (535/535)**、`pbkdf2` **9/9 (8,640/8,640)**、`derive_key_and_encrypt` **1/1 (5/5)**、`css-color` **27/56 (9,566/10,897)**。
+
+## Phase 1453: Encoding +5 全绿・CSS `variables` 208/224 (+4)・`css-color` 30/56 (+3)
+- **核心修复**：
+  - `encoding_impl.cp`：`TextEncoder` 孤立代理转 `U+FFFD`、`unicodefffe` 别名、UTF-16 `0xFEFF` BOM、WebIDL 异常传递与 detached BufferSource（`textencoder-*`、`api-surrogates`、`textdecoder-labels`、`textdecoder-arguments` 5 项全绿）。
+  - `cssom_cascade_impl.cp` & `window_css_used_p1_impl.cp` & `window_css_used_p2_impl.cp`：栈深度循环检测、`::first-line`/`::first-letter` `position: static`、`light-dark()` 递归展开（`css-variables` **208/224 (+4)**、`css-color` **30/56 (+3)**）。
+- **验证**：`encoding/textencoder-*` **86/86**、`textdecoder-labels` **222/222**、`css-variables` **208/224 (609/698)**、`css-color` **30/56 (9,605/10,897)**。

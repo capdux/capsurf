@@ -2410,13 +2410,12 @@ fn substituteVarsWithCascade(
         } else {
             if (!ccStartsWith(call.name, "--")) return null;
             if (std.mem.eql(u8, call.name, "--") && !call.has_fb) return null;
-            if (visited.contains(call.name)) {
-                let in_cycle = false;
+            if (start_depth := visited.get(call.name)) {
                 let it = visited.iterator();
                 while (entry := it.next()) {
-                    const vp = entry.key_ptr.*;
-                    if (std.mem.eql(u8, vp, call.name)) in_cycle = true;
-                    if (in_cycle) cyclic_set.put(cctx.alloc, vp, 1) catch {};
+                    if (entry.value_ptr.* >= start_depth) {
+                        cyclic_set.put(cctx.alloc, entry.key_ptr.*, 1) catch {};
+                    }
                 }
                 return null;
             }
@@ -2570,7 +2569,8 @@ fn resolvePropCascade(
     let pushed_visited = false;
     if (is_custom && !is_inherited_walk) {
         if (visited.contains(prop)) return null;
-        visited.put(cctx.alloc, prop, 1) catch {};
+        const depth: u8 = @as(u8, @intCast(@min(visited.count() + 1, 255)));
+        visited.put(cctx.alloc, prop, depth) catch {};
         pushed_visited = true;
     }
     defer {

@@ -7174,3 +7174,8 @@
 - **修改**：
   - `src/js/impl/{crypto_ext,crypto_impl,css_values_valid_impl,cssom_norm_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `digest` **5/5 = 100%**、`pbkdf2` **9/9 (8,640/8,640) = 100%**、`derive_key_and_encrypt` **1/1 = 100%**、`css-color` **27/56 (+11)**）
+
+### Phase 1453 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{encoding_impl,cssom_cascade_impl,window_css_used_p1_impl,window_css_used_p2_impl,css_values_valid_impl,cssom_norm_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `encoding` **+5 全绿**、`css-variables` **208/224 (+4)**、`css-color` **30/56 (+3)**）

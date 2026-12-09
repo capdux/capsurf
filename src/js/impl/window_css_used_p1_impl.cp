@@ -1504,9 +1504,60 @@ fn wpResolveElementUsedColorScheme(wctx: WpCtx): []const u8 {
     return wpGetDocumentMetaColorScheme(wctx);
 }
 
+fn wpExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8, depth_guard: u32): []const u8 {
+    if (depth_guard >= 16) return val;
+    const trimmed = wpTrim(val);
+    if (!wpContainsIgnoreCase(trimmed, "light-dark(")) return val;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < trimmed.len) {
+        if (i + 11 <= trimmed.len && wpStartsWithIgnoreCase(trimmed[i..], "light-dark(") && (i == 0 || !wpIsIdentChar(trimmed[i - 1]))) {
+            let j: usize = i + 11;
+            let pdepth: i32 = 1;
+            let split_idx: usize? = null;
+            let comma_cnt: usize = 0;
+            let close_idx: usize? = null;
+            while (j < trimmed.len) : (j += 1) {
+                const ch = trimmed[j];
+                if (ch == '(') {
+                    pdepth += 1;
+                } else if (ch == ')') {
+                    pdepth -= 1;
+                    if (pdepth == 0) {
+                        close_idx = j;
+                        break;
+                    }
+                } else if (ch == ',' && pdepth == 1) {
+                    if (comma_cnt == 0) split_idx = j;
+                    comma_cnt += 1;
+                }
+            }
+            if (cidx := close_idx) {
+                if (sidx := split_idx) {
+                    if (comma_cnt == 1) {
+                        const light_arg = wpTrim(trimmed[i + 11 .. sidx]);
+                        const dark_arg = wpTrim(trimmed[sidx + 1 .. cidx]);
+                        const chosen = if (is_dark) dark_arg else light_arg;
+                        const expanded = wpExpandLightDarkAll(alloc, is_dark, chosen, depth_guard + 1);
+                        out.appendSlice(alloc, expanded) catch return val;
+                        changed = true;
+                        i = cidx + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, trimmed[i]) catch return val;
+        i += 1;
+    }
+    return if (changed) out.items else val;
+}
+
 fn wpResolveSysColorForScheme(wctx: WpCtx, is_dark: bool, val: []const u8): []const u8 {
-    if (!is_dark) return val;
-    const low = wpToLowerAlloc(wctx.alloc, wpTrim(val));
+    const expanded = wpExpandLightDarkAll(wctx.alloc, is_dark, val, 0);
+    if (!is_dark) return expanded;
+    const low = wpToLowerAlloc(wctx.alloc, wpTrim(expanded));
     if (std.mem.eql(u8, low, "canvas")) return "rgb(18, 18, 18)";
     if (std.mem.eql(u8, low, "canvastext")) return "rgb(255, 255, 255)";
     if (std.mem.eql(u8, low, "buttontext")) return "rgb(255, 255, 255)";
@@ -1514,7 +1565,7 @@ fn wpResolveSysColorForScheme(wctx: WpCtx, is_dark: bool, val: []const u8): []co
     if (std.mem.eql(u8, low, "field")) return "rgb(59, 59, 59)";
     if (std.mem.eql(u8, low, "fieldtext")) return "rgb(255, 255, 255)";
     if (std.mem.eql(u8, low, "marktext")) return "rgb(0, 0, 0)";
-    return val;
+    return expanded;
 }
 
 fn wpNormCol(wctx: WpCtx, is_dark: bool, val: []const u8): []const u8 {
@@ -2759,6 +2810,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             } else {
                 wpMapSet(wctx.ctx, wctx.computed_map, "display", "inline");
             }
+            wpMapSet(wctx.ctx, wctx.computed_map, "position", "static");
         } else if (std.mem.eql(u8, np, "::before") || std.mem.eql(u8, np, "::after")) {
             const disp = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "display")));
             if (std.mem.eql(u8, disp, "block math")) {

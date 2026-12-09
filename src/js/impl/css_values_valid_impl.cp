@@ -197,8 +197,12 @@ fn callGlobalBool1Int(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
-    const is_comma_rgb = (startsWithIgnoreCase(t, "rgb(") || startsWithIgnoreCase(t, "rgba(")) && std.mem.indexOfScalar(u8, t, ',') != null;
-    if (!is_comma_rgb && CssColor.parse(t) != null) return true;
+    const is_comma_invalid = (startsWithIgnoreCase(t, "rgb(") || startsWithIgnoreCase(t, "rgba(") ||
+        startsWithIgnoreCase(t, "color(") || startsWithIgnoreCase(t, "hwb(") ||
+        startsWithIgnoreCase(t, "lab(") || startsWithIgnoreCase(t, "lch(") ||
+        startsWithIgnoreCase(t, "oklab(") || startsWithIgnoreCase(t, "oklch(")) &&
+        std.mem.indexOfScalar(u8, t, ',') != null;
+    if (!is_comma_invalid && CssColor.parse(t) != null) return true;
     if (r := callGlobalBool1(vctx, "__capsurf_isValidColor", t)) return r;
     return false;
 }

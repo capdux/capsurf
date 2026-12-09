@@ -38,6 +38,7 @@ import {
     JS_SetOpaque,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
+    JS_GetTypedArrayType,
     JS_GetException,
     JS_GetUint8Array,
     JS_SetPropertyStr,
@@ -73,6 +74,7 @@ pub let g_textdecoderstream_class_id: u32 = 0;
 
 @c {
     fn JS_IsDataView(val: JSValue): bool;
+    fn JS_IsArrayBuffer(obj: JSValue): bool;
 }
 
 struct CodePair {
@@ -383,7 +385,7 @@ const TBL_X_MAC_CYRILLIC: [128]u16 = [
     0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x20AC,
 ];
 
-const EXTRA_LABELS: [101]LabelEntry = [
+const EXTRA_LABELS: [102]LabelEntry = [
     LabelEntry{ label: "csisolatin2", kind: DecoderKind.Iso8859_2, name: "iso-8859-2" },
     LabelEntry{ label: "iso-8859-2", kind: DecoderKind.Iso8859_2, name: "iso-8859-2" },
     LabelEntry{ label: "iso-ir-101", kind: DecoderKind.Iso8859_2, name: "iso-8859-2" },
@@ -485,6 +487,7 @@ const EXTRA_LABELS: [101]LabelEntry = [
     LabelEntry{ label: "iso-2022-cn", kind: DecoderKind.Replacement, name: "replacement" },
     LabelEntry{ label: "iso-2022-cn-ext", kind: DecoderKind.Replacement, name: "replacement" },
     LabelEntry{ label: "iso-2022-kr", kind: DecoderKind.Replacement, name: "replacement" },
+    LabelEntry{ label: "unicodefffe", kind: DecoderKind.Utf16Be, name: "utf-16be" },
 ];
 
 const SJIS_MAP: [4]CodePair = [
@@ -714,9 +717,11 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
             return webidlThrowTypeError(ctx, "Failed to construct 'TextDecoder': parameter 2 ('options') is not an object.");
         }
         const f_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "fatal");
+        if (jsIsException(f_v)) return jsException();
         fatal = jsToBool(ctx, f_v);
         JS_FreeValue(ctx, f_v);
         const b_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "ignoreBOM");
+        if (jsIsException(b_v)) return jsException();
         ignore_bom = jsToBool(ctx, b_v);
         JS_FreeValue(ctx, b_v);
     }
@@ -783,6 +788,17 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     const ptr = webidlCheckBrand(ctx, this_val, g_textdecoder_class_id) ?? return jsException();
     let data = unsafe { @as(*TextDecoderData, @ptrCast(ptr)) };
 
+    let stream = false;
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) {
+        if (unsafe { argv[1] }.tag != JS_TAG_OBJECT) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'decode' on 'TextDecoder': parameter 2 ('options') is not an object.");
+        }
+        const st_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "stream");
+        if (jsIsException(st_v)) return jsException();
+        stream = jsToBool(ctx, st_v);
+        JS_FreeValue(ctx, st_v);
+    }
+
     const alloc = std.heap.c_allocator;
     let empty_in: [0]u8 = [];
     let input_bytes: []u8 = empty_in[0..0];
@@ -794,15 +810,18 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
         const arg0 = unsafe { argv[0] };
         let ab_len: usize = 0;
-        if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, arg0)) {
-            if (ab_len > 0) {
-                input_bytes = alloc.alloc(u8, ab_len) catch return jsException();
-                free_input = true;
-                @memcpy(input_bytes, unsafe { ab_ptr[0..ab_len] });
+        if (JS_IsArrayBuffer(arg0)) {
+            if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, arg0)) {
+                if (ab_len > 0) {
+                    input_bytes = alloc.alloc(u8, ab_len) catch return jsException();
+                    free_input = true;
+                    @memcpy(input_bytes, unsafe { ab_ptr[0..ab_len] });
+                }
+            } else {
+                const ab_exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, ab_exc);
             }
-        } else {
-            const ab_exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, ab_exc);
+        } else if (JS_GetTypedArrayType(arg0) >= 0) {
             let off: usize = 0;
             let blen: usize = 0;
             let bpe: usize = 0;
@@ -816,43 +835,41 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         free_input = true;
                         @memcpy(input_bytes, unsafe { full_ptr[off .. off + blen] });
                     }
+                } else {
+                    const ab_exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, ab_exc);
                 }
             } else {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
-                if (JS_IsDataView(arg0)) {
-                    const buf_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "buffer") };
-                    defer JS_FreeValue(ctx, buf_prop);
-                    const off_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteOffset") };
-                    defer JS_FreeValue(ctx, off_prop);
-                    const len_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteLength") };
-                    defer JS_FreeValue(ctx, len_prop);
-                    let boff: f64 = 0.0;
-                    let blen2: f64 = 0.0;
-                    * = JS_ToFloat64(ctx, &boff, off_prop);
-                    * = JS_ToFloat64(ctx, &blen2, len_prop);
-                    let full_len: usize = 0;
-                    if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, buf_prop)) {
-                        const uoff = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else @as(usize, 0);
-                        const ulen = if (blen2 >= 0.0) @as(usize, @intFromFloat(blen2)) else @as(usize, 0);
-                        if (uoff + ulen <= full_len && ulen > 0) {
-                            input_bytes = alloc.alloc(u8, ulen) catch return jsException();
-                            free_input = true;
-                            @memcpy(input_bytes, unsafe { full_ptr[uoff .. uoff + ulen] });
-                        }
-                    }
-                } else {
-                    return webidlThrowTypeError(ctx, "Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
-                }
             }
+        } else if (JS_IsDataView(arg0)) {
+            const buf_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "buffer") };
+            defer JS_FreeValue(ctx, buf_prop);
+            const off_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteOffset") };
+            defer JS_FreeValue(ctx, off_prop);
+            const len_prop = unsafe { JS_GetPropertyStr(ctx, arg0, "byteLength") };
+            defer JS_FreeValue(ctx, len_prop);
+            let boff: f64 = 0.0;
+            let blen2: f64 = 0.0;
+            * = JS_ToFloat64(ctx, &boff, off_prop);
+            * = JS_ToFloat64(ctx, &blen2, len_prop);
+            let full_len: usize = 0;
+            if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, buf_prop)) {
+                const uoff = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else @as(usize, 0);
+                const ulen = if (blen2 >= 0.0) @as(usize, @intFromFloat(blen2)) else @as(usize, 0);
+                if (uoff + ulen <= full_len && ulen > 0) {
+                    input_bytes = alloc.alloc(u8, ulen) catch return jsException();
+                    free_input = true;
+                    @memcpy(input_bytes, unsafe { full_ptr[uoff .. uoff + ulen] });
+                }
+            } else {
+                const ab_exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, ab_exc);
+            }
+        } else {
+            return webidlThrowTypeError(ctx, "Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
         }
-    }
-
-    let stream = false;
-    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) {
-        const st_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "stream");
-        stream = jsToBool(ctx, st_v);
-        JS_FreeValue(ctx, st_v);
     }
 
     const p_len = @as(usize, data.pending_len);
@@ -1031,18 +1048,11 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 i += 1;
             }
         }
-        let res_slice = out.items;
-        if (!data.ignore_bom && !data.bom_seen && res_slice.len > 0) {
-            data.bom_seen = true;
-            if (res_slice.len >= 3 && res_slice[0] == 0xEF && res_slice[1] == 0xBB && res_slice[2] == 0xBF) {
-                res_slice = res_slice[3..];
-            }
-        }
         if (!stream) {
             data.bom_seen = false;
             data.pending_len = 0;
         }
-        return jsNewString(ctx, res_slice);
+        return jsNewString(ctx, out.items);
     }
 
     if (data.kind == DecoderKind.Utf16Le || data.kind == DecoderKind.Utf16Be) {
@@ -1053,6 +1063,13 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 ((@as(u16, buf[i]) << 8) | @as(u16, buf[i + 1]))
             else
                 (@as(u16, buf[i]) | (@as(u16, buf[i + 1]) << 8));
+            if (!data.bom_seen) {
+                data.bom_seen = true;
+                if (!data.ignore_bom && cu == 0xFEFF) {
+                    i += 2;
+                    continue;
+                }
+            }
             if (cu >= 0xD800 && cu <= 0xDBFF) {
                 if (i + 3 >= buf.len) {
                     if (stream) break;
@@ -1107,18 +1124,11 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 appendReplacement(alloc, &out);
             }
         }
-        let res_slice = out.items;
-        if (!data.ignore_bom && !data.bom_seen && res_slice.len > 0) {
-            data.bom_seen = true;
-            if (res_slice.len >= 3 && res_slice[0] == 0xEF && res_slice[1] == 0xBB && res_slice[2] == 0xBF) {
-                res_slice = res_slice[3..];
-            }
-        }
         if (!stream) {
             data.bom_seen = false;
             data.pending_len = 0;
         }
-        return jsNewString(ctx, res_slice);
+        return jsNewString(ctx, out.items);
     }
 
     if (data.kind == DecoderKind.Iso2022Jp) {
@@ -1422,7 +1432,33 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
     if (ptr == null) return jsException();
     defer JS_FreeCString(ctx, ptr);
-    return JS_NewUint8ArrayCopy(ctx, ptr.?, len);
+    if (len == 0) {
+        let empty: [0]u8 = [];
+        return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&empty), 0) };
+    }
+    const s = unsafe { ptr.?[0..len] };
+    const alloc = std.heap.c_allocator;
+    let out = alloc.alloc(u8, len) catch return jsException();
+    defer alloc.free(out);
+    let pos: usize = 0;
+    while (pos < len) {
+        const b = s[pos];
+        let seq_len: usize = 1;
+        if (b < 0x80) seq_len = 1
+        else if (b < 0xE0) seq_len = 2
+        else if (b < 0xF0) seq_len = 3
+        else seq_len = 4;
+        if (pos + seq_len > len) seq_len = len - pos;
+        if (seq_len == 3 && b == 0xED && s[pos + 1] >= 0xA0 && s[pos + 1] <= 0xBF && s[pos + 2] >= 0x80 && s[pos + 2] <= 0xBF) {
+            out[pos] = 0xEF;
+            out[pos + 1] = 0xBF;
+            out[pos + 2] = 0xBD;
+        } else {
+            @memcpy(out[pos .. pos + seq_len], s[pos .. pos + seq_len]);
+        }
+        pos += seq_len;
+    }
+    return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(out.ptr), len) };
 }
 
 @c fn qjs_textencoder_encode_into(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1435,7 +1471,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     if (dst_ptr == null) {
         return webidlThrowTypeError(ctx, "Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
     }
-    const dst = unsafe { dst_ptr.?[0..dst_len] };
+    let dst = unsafe { dst_ptr.?[0..dst_len] };
     let src_len: usize = 0;
     const src_ptr = JS_ToCStringLen2(ctx, &src_len, unsafe { argv[0] }, 0);
     if (src_ptr == null) return jsException();
@@ -1455,7 +1491,13 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         else { seq_len = 4; utf16_units = 2; }
         if (i + seq_len > src.len) seq_len = src.len - i;
         if (written + seq_len > dst.len) break;
-        @memcpy(dst[written .. written + seq_len], src[i .. i + seq_len]);
+        if (seq_len == 3 && b == 0xED && src[i + 1] >= 0xA0 && src[i + 1] <= 0xBF && src[i + 2] >= 0x80 && src[i + 2] <= 0xBF) {
+            dst[written] = 0xEF;
+            dst[written + 1] = 0xBF;
+            dst[written + 2] = 0xBD;
+        } else {
+            @memcpy(dst[written .. written + seq_len], src[i .. i + seq_len]);
+        }
         i += seq_len;
         written += seq_len;
         read += utf16_units;
@@ -1805,27 +1847,11 @@ struct TextDecoderStreamData {
     const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
     const chunk = unsafe { argv[0] };
 
-    // Validate BufferSource
+    // Validate BufferSource (including detached ArrayBuffer / TypedArray / DataView)
     let is_buf = false;
     if (chunk.tag == JS_TAG_OBJECT) {
-        let ab_sz: usize = 0;
-        if (JS_GetArrayBuffer(ctx, &ab_sz, chunk) != null) {
+        if (JS_IsArrayBuffer(chunk) || JS_GetTypedArrayType(chunk) >= 0 || JS_IsDataView(chunk)) {
             is_buf = true;
-        } else {
-            const ab_exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, ab_exc);
-            let bo: usize = 0; let bl: usize = 0; let bpe: usize = 0;
-            const ab = JS_GetTypedArrayBuffer(ctx, chunk, &bo, &bl, &bpe);
-            if (!jsIsException(ab)) {
-                JS_FreeValue(ctx, ab);
-                is_buf = true;
-            } else {
-                const ex = JS_GetException(ctx);
-                JS_FreeValue(ctx, ex);
-                if (JS_IsDataView(chunk)) {
-                    is_buf = true;
-                }
-            }
         }
     }
     if (!is_buf) {

@@ -873,8 +873,86 @@ fn p2EvalSignCalls(p: P2Ctx, expr: []const u8): []const u8 {
     return out.items;
 }
 
+fn p2IsDarkColorScheme(p: P2Ctx): bool {
+    if (p2IsValidObj(p.state_obj)) {
+        const d_val = p2GetPropStr(p.ctx, p.state_obj, "isDarkColorScheme");
+        const has_d = !p2IsNullOrUndef(d_val);
+        const is_d = has_d && JS_ToBool(p.ctx, d_val) != 0;
+        JS_FreeValue(p.ctx, d_val);
+        if (has_d) return is_d;
+    }
+    const cs_raw = p2ToLowerAlloc(p.alloc, p2MapGet(p, p.cmap, "color-scheme"));
+    return p2HasWordIC(cs_raw, "dark") && !p2HasWordIC(cs_raw, "light");
+}
+
+fn p2ExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8, depth_guard: u32): []const u8 {
+    if (depth_guard >= 16) return val;
+    const trimmed = p2Trim(val);
+    if (p2IndexOfIC(trimmed, "light-dark(") == null) return val;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < trimmed.len) {
+        if (i + 11 <= trimmed.len && p2StartsWithIC(trimmed[i..], "light-dark(") && (i == 0 || !p2IsIdentChar(trimmed[i - 1]))) {
+            let j: usize = i + 11;
+            let pdepth: i32 = 1;
+            let split_idx: usize? = null;
+            let comma_cnt: usize = 0;
+            let close_idx: usize? = null;
+            while (j < trimmed.len) : (j += 1) {
+                const ch = trimmed[j];
+                if (ch == '(') {
+                    pdepth += 1;
+                } else if (ch == ')') {
+                    pdepth -= 1;
+                    if (pdepth == 0) {
+                        close_idx = j;
+                        break;
+                    }
+                } else if (ch == ',' && pdepth == 1) {
+                    if (comma_cnt == 0) split_idx = j;
+                    comma_cnt += 1;
+                }
+            }
+            if (cidx := close_idx) {
+                if (sidx := split_idx) {
+                    if (comma_cnt == 1) {
+                        const light_arg = p2Trim(trimmed[i + 11 .. sidx]);
+                        const dark_arg = p2Trim(trimmed[sidx + 1 .. cidx]);
+                        const chosen = if (is_dark) dark_arg else light_arg;
+                        const expanded = p2ExpandLightDarkAll(alloc, is_dark, chosen, depth_guard + 1);
+                        out.appendSlice(alloc, expanded) catch return val;
+                        changed = true;
+                        i = cidx + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, trimmed[i]) catch return val;
+        i += 1;
+    }
+    return if (changed) out.items else val;
+}
+
+fn p2ResolveSysColorForScheme(alloc: std.mem.Allocator, is_dark: bool, val: []const u8): []const u8 {
+    const expanded = p2ExpandLightDarkAll(alloc, is_dark, val, 0);
+    if (!is_dark) return expanded;
+    const low = p2ToLowerAlloc(alloc, p2Trim(expanded));
+    if (std.mem.eql(u8, low, "canvas")) return "rgb(18, 18, 18)";
+    if (std.mem.eql(u8, low, "canvastext")) return "rgb(255, 255, 255)";
+    if (std.mem.eql(u8, low, "buttontext")) return "rgb(255, 255, 255)";
+    if (std.mem.eql(u8, low, "buttonface")) return "rgb(59, 59, 59)";
+    if (std.mem.eql(u8, low, "field")) return "rgb(59, 59, 59)";
+    if (std.mem.eql(u8, low, "fieldtext")) return "rgb(255, 255, 255)";
+    if (std.mem.eql(u8, low, "marktext")) return "rgb(0, 0, 0)";
+    return expanded;
+}
+
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
-    const j_c = jsNewString(p.ctx, col);
+    const is_dark = p2IsDarkColorScheme(p);
+    const resolved_col = p2ResolveSysColorForScheme(p.alloc, is_dark, col);
+    const j_c = jsNewString(p.ctx, resolved_col);
     defer JS_FreeValue(p.ctx, j_c);
     let args: [1]JSValue = [j_c];
     const res = p2CallStateFn(p, "normCol", "__capsurf_normalizeSingleColor", "__capsurf_normalizeSingleColor", 1, unsafe { @ptrCast(&args[0]) });
@@ -884,10 +962,10 @@ fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch col;
+            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch resolved_col;
         }
     }
-    return col;
+    return resolved_col;
 }
 
 fn p2EvalGradientComputed(p: P2Ctx, grad_raw: []const u8): []const u8 {

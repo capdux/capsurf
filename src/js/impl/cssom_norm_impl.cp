@@ -1782,7 +1782,8 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
 
     const is_rgb = (startsWithIgnoreCase(s, "rgb(") || startsWithIgnoreCase(s, "rgba(")) && s[s.len - 1] == ')';
     const is_hsl = (startsWithIgnoreCase(s, "hsl(") || startsWithIgnoreCase(s, "hsla(")) && s[s.len - 1] == ')';
-    if ((is_rgb || is_hsl) && !hasWordPrefixCI(s, "from ")) {
+    const is_hwb = startsWithIgnoreCase(s, "hwb(") && s[s.len - 1] == ')';
+    if ((is_rgb || is_hsl || is_hwb) && !hasWordPrefixCI(s, "from ")) {
         const open = indexOfChar(s, '(').?;
         const body = trimCss(s[open + 1 .. s.len - 1]);
         if (indexOfStrIgnoreCase(body, "from ") == null) {
@@ -1808,6 +1809,45 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                         const a = if (allow_none && eqlIgnoreCase(ev_a, "none")) 0.0 else parseColorAlpha(ev_a);
                         if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
                             return fmtRgbAlloc(nctx.alloc, r, g, b, a);
+                        }
+                    }
+                } else if (is_hwb) {
+                    if (!is_comma && ch_parts.len == 3 && !startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
+                        if (hn := parseNumberPrefix(ev0)) {
+                            let h = hn.val;
+                            const hu = ev0[hn.end..];
+                            if (eqlIgnoreCase(hu, "rad")) h = h * 180.0 / std.math.pi
+                            else if (eqlIgnoreCase(hu, "grad")) h = h * 0.9
+                            else if (eqlIgnoreCase(hu, "turn")) h = h * 360.0;
+                            if (std.math.isFinite(h)) h = @mod(@mod(h, 360.0) + 360.0, 360.0) else h = 0.0;
+                            const w_p = parseNumberPrefix(ev1);
+                            const b_p = parseNumberPrefix(ev2);
+                            if (w_p != null && b_p != null) {
+                                const w = @max(0.0, w_p.?.val / 100.0);
+                                const bk = @max(0.0, b_p.?.val / 100.0);
+                                const a = parseColorAlpha(ev_a);
+                                if (!std.math.isNan(a)) {
+                                    if (w + bk >= 1.0) {
+                                        const g = (@round((w / (w + bk)) * 1.0e10) / 1.0e10) * 255.0;
+                                        return fmtRgbAlloc(nctx.alloc, g, g, g, a);
+                                    }
+                                    const x = 1.0 - @abs(@mod(h / 60.0, 2.0) - 1.0);
+                                    let r1: f64 = 0.0;
+                                    let g1: f64 = 0.0;
+                                    let b1: f64 = 0.0;
+                                    if (h < 60.0) { r1 = 1.0; g1 = x; }
+                                    else if (h < 120.0) { r1 = x; g1 = 1.0; }
+                                    else if (h < 180.0) { g1 = 1.0; b1 = x; }
+                                    else if (h < 240.0) { g1 = x; b1 = 1.0; }
+                                    else if (h < 300.0) { r1 = x; b1 = 1.0; }
+                                    else { r1 = 1.0; b1 = x; }
+                                    const f = 1.0 - w - bk;
+                                    const rr = (@round((r1 * f + w) * 1.0e10) / 1.0e10) * 255.0;
+                                    const gg = (@round((g1 * f + w) * 1.0e10) / 1.0e10) * 255.0;
+                                    const bb = (@round((b1 * f + w) * 1.0e10) / 1.0e10) * 255.0;
+                                    return fmtRgbAlloc(nctx.alloc, rr, gg, bb, a);
+                                }
+                            }
                         }
                     }
                 } else {
