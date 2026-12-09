@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **222/256 (6,790/6,956, 97.6% 子测, Phase 1438 `wpt_native_cli`)** | Phase 1438 补齐 `TypeError` 校验、`var()`/`CSSUnparsedValue` 拦截与 `parseAll-invalid`（**+25 文件 / +96 子测**）；余 `currentcolor`/`auto` reify 为 `CSSKeywordValue`、`cx` 负值 `CSSUnitValue` |
+| `/css/css-typed-om/` (256 全量) | **223/256 (6,805/6,956, 97.8% 子测, Phase 1439 `wpt_native_cli`)** | Phase 1439 放开 SVG `cx`/`r` 负值 `CSSUnitValue` 与 `vertical-align` `CSSStyleValue`（**+1 文件 / +15 子测**）；余 `currentcolor`/`auto` reify 为 `CSSKeywordValue` 与 `calc(0s + 0ms)` 类型校验 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
@@ -326,7 +326,7 @@
 | `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
-| `/compression/` (19 全量) | **16/19 (306/319, 84.2%)** | Phase 1421 基于 `cap:pack` 实装 `CompressionStream`/`DecompressionStream` (`gzip`/`deflate`/`deflate-raw`/`brotli`)（**+16/+304**）；余 3 项 `.any.html` 离线 `fetch` |
+| `/compression/` (19 全量) | **18/19 (334/338, 94.7%, Phase 1439 `wpt_native_cli`)** | Phase 1439 实装纯 CP RFC 7932 Brotli LZ77+Huffman 压缩元块，使 `compression-output-length` 转绿（**+2/+28**）；仅余 `compression-multiple-chunks` 2 条多块解码边界 |
 | `/custom-elements/` (17 全量) | **17/17 (148/148, 100.0% 全绿)** | Phase 1423 注册 `HTMLUnknownElement` 并补齐 `Node`/`Element.prototype.ownerDocument` getter（**+2/+10**，已全过不再重测） |
 | `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
 | `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |

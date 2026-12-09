@@ -6022,7 +6022,7 @@ fn isShorthandProperty(prop: []const u8): bool {
     return false;
 }
 
-const NON_NEGATIVE_PROPS: [85][]const u8 = [
+const NON_NEGATIVE_PROPS: [81][]const u8 = [
     "width", "height", "min-width", "min-height", "max-width", "max-height",
     "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
     "column-width", "column-height", "column-count", "column-gap", "row-gap", "column-rule-width",
@@ -6041,7 +6041,7 @@ const NON_NEGATIVE_PROPS: [85][]const u8 = [
     "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows",
     "shape-margin", "stroke-dasharray", "stroke-miterlimit", "stroke-width",
     "tab-size", "outline-width", "overflow-clip-margin", "perspective",
-    "opacity", "orphans", "widows", "zoom", "aspect-ratio", "r", "rx", "ry", "cx",
+    "opacity", "orphans", "widows", "zoom", "aspect-ratio",
 ];
 
 fn isNonNegativeProperty(prop: []const u8): bool {
@@ -6803,9 +6803,9 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
         }
     }
 
-    if (isShorthandProperty(prop)) {
+    if (isShorthandProperty(prop) || std.mem.eql(u8, prop, "vertical-align")) {
         if (isCssWideKeyword(text) ||
-            (std.mem.eql(u8, prop, "border-color") && std.ascii.eqlIgnoreCase(text, "currentcolor")))
+            (isColorProperty(prop) && std.ascii.eqlIgnoreCase(text, "currentcolor")))
         {
             return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, text, prop);
         }

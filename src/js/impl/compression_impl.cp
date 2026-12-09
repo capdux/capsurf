@@ -339,6 +339,580 @@ fn compCreateTransformStream(ctx: *JSContext, transformer: JSValue): JSValue {
     return jsUndefined();
 }
 
+const COMP_BR_CODE_LEN_ORDER: [18]u8 = [
+    1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+];
+
+const COMP_BR_INSERT_OFFSET: [24]u32 = [
+    0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26,
+    34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594,
+];
+
+const COMP_BR_INSERT_NBITS: [24]u6 = [
+    0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3,
+    4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24,
+];
+
+const COMP_BR_COPY_OFFSET: [24]u32 = [
+    2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18,
+    22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118,
+];
+
+const COMP_BR_COPY_NBITS: [24]u6 = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2,
+    3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24,
+];
+
+struct CompBrBitWriter {
+    buf: std.ArrayListUnmanaged(u8);
+    alloc: std.mem.Allocator;
+    cur_byte: u8;
+    bit_pos: u4;
+    oom: bool;
+
+    fn writeBit(*_, bit: u32) {
+        if (_.oom) return;
+        if ((bit & 1) != 0) {
+            _.cur_byte |= (@as(u8, 1) << @as(u3, @intCast(_.bit_pos)));
+        }
+        if (_.bit_pos == 7) {
+            _.buf.append(_.alloc, _.cur_byte) catch { _.oom = true; return; };
+            _.cur_byte = 0;
+            _.bit_pos = 0;
+        } else {
+            _.bit_pos += 1;
+        }
+    }
+
+    fn writeBits(*_, val: u32, n: u6) {
+        if (_.oom || n == 0) return;
+        let i: u6 = 0;
+        while (i < n) : (i += 1) {
+            _.writeBit((val >> @as(u5, @intCast(i))) & 1);
+        }
+    }
+
+    fn flush(*_) {
+        if (_.oom) return;
+        if (_.bit_pos != 0) {
+            _.buf.append(_.alloc, _.cur_byte) catch { _.oom = true; return; };
+            _.cur_byte = 0;
+            _.bit_pos = 0;
+        }
+    }
+}
+
+struct CompBrCmd {
+    lit_start: u32;
+    lit_len: u32;
+    copy_len: u32;
+    dist: u32;
+}
+
+struct CompBrHuffNode {
+    freq: u64;
+    parent: i16;
+}
+
+fn compBrEncodeInsLen(ins_len: u32, code_out: *u8, nbits_out: *u6, extra_out: *u32) {
+    let i: usize = 0;
+    while (i < 24) : (i += 1) {
+        const base = COMP_BR_INSERT_OFFSET[i];
+        const nb = COMP_BR_INSERT_NBITS[i];
+        const span: u32 = if (nb == 24) 0xFFFFFF else ((@as(u32, 1) << @as(u5, @intCast(nb))) - 1);
+        if (ins_len <= base + span) {
+            code_out.* = @as(u8, @intCast(i));
+            nbits_out.* = nb;
+            extra_out.* = ins_len - base;
+            return;
+        }
+    }
+    code_out.* = 23;
+    nbits_out.* = 24;
+    extra_out.* = ins_len - COMP_BR_INSERT_OFFSET[23];
+}
+
+fn compBrEncodeCopyLen(copy_len: u32, code_out: *u8, nbits_out: *u6, extra_out: *u32) {
+    if (copy_len == 0) {
+        code_out.* = 0;
+        nbits_out.* = 0;
+        extra_out.* = 0;
+        return;
+    }
+    let i: usize = 0;
+    while (i < 24) : (i += 1) {
+        const base = COMP_BR_COPY_OFFSET[i];
+        const nb = COMP_BR_COPY_NBITS[i];
+        const span: u32 = if (nb == 24) 0xFFFFFF else ((@as(u32, 1) << @as(u5, @intCast(nb))) - 1);
+        if (copy_len <= base + span) {
+            code_out.* = @as(u8, @intCast(i));
+            nbits_out.* = nb;
+            extra_out.* = copy_len - base;
+            return;
+        }
+    }
+    code_out.* = 23;
+    nbits_out.* = 24;
+    extra_out.* = copy_len - COMP_BR_COPY_OFFSET[23];
+}
+
+fn compBrCombineCmd(ins_code: u8, copy_code: u8): u16 {
+    const ig = ins_code >> 3;
+    const cg = copy_code >> 3;
+    let range_idx: u16 = 2;
+    if (ig == 0 && cg == 0) range_idx = 2
+    else if (ig == 0 && cg == 1) range_idx = 3
+    else if (ig == 1 && cg == 0) range_idx = 4
+    else if (ig == 1 && cg == 1) range_idx = 5
+    else if (ig == 0 && cg == 2) range_idx = 6
+    else if (ig == 2 && cg == 0) range_idx = 7
+    else if (ig == 1 && cg == 2) range_idx = 8
+    else if (ig == 2 && cg == 1) range_idx = 9
+    else range_idx = 10;
+    return (range_idx << 6) | (@as(u16, ins_code & 7) << 3) | @as(u16, copy_code & 7);
+}
+
+fn compBrEncodeDist(dist: u32, dsym_out: *u8, nbits_out: *u6, extra_out: *u32) {
+    const v = dist + 3;
+    let hb: u32 = 0;
+    let tmp = v >> 1;
+    while (tmp > 0) : (tmp >>= 1) {
+        hb += 1;
+    }
+    const ndistbits = hb - 1;
+    const hcode_bit = (v >> @as(u5, @intCast(ndistbits))) & 1;
+    const dcode = ((ndistbits - 1) << 1) + hcode_bit;
+    dsym_out.* = @as(u8, @intCast(16 + dcode));
+    nbits_out.* = @as(u6, @intCast(ndistbits));
+    extra_out.* = v & ((@as(u32, 1) << @as(u5, @intCast(ndistbits))) - 1);
+}
+
+fn compBrBuildLengths(alloc: std.mem.Allocator, freqs: []const u32, lengths: []u8): bool {
+    @memset(lengths, 0);
+    const n = freqs.len;
+    let active: usize = 0;
+    let syms4: [4]usize = [0, 0, 0, 0];
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        if (freqs[i] > 0) {
+            if (active < 4) syms4[active] = i;
+            active += 1;
+        }
+    }
+    if (active == 0) {
+        lengths[0] = 1;
+        return true;
+    }
+    if (active == 1) {
+        lengths[syms4[0]] = 1;
+        return true;
+    }
+    if (active == 2) {
+        lengths[syms4[0]] = 1;
+        lengths[syms4[1]] = 1;
+        return true;
+    }
+    if (active == 3) {
+        // Place highest freq at depth 1
+        let best: usize = 0;
+        if (freqs[syms4[1]] > freqs[syms4[best]]) best = 1;
+        if (freqs[syms4[2]] > freqs[syms4[best]]) best = 2;
+        lengths[syms4[0]] = 2;
+        lengths[syms4[1]] = 2;
+        lengths[syms4[2]] = 2;
+        lengths[syms4[best]] = 1;
+        return true;
+    }
+    if (active == 4) {
+        lengths[syms4[0]] = 2;
+        lengths[syms4[1]] = 2;
+        lengths[syms4[2]] = 2;
+        lengths[syms4[3]] = 2;
+        return true;
+    }
+
+    let nodes = alloc.alloc(CompBrHuffNode, n * 2) catch return false;
+    defer alloc.free(nodes);
+    let node_count: usize = 0;
+    let sym_to_node = alloc.alloc(i16, n) catch return false;
+    defer alloc.free(sym_to_node);
+
+    i = 0;
+    while (i < n) : (i += 1) {
+        if (freqs[i] > 0) {
+            nodes[node_count] = CompBrHuffNode{ freq: @as(u64, freqs[i]), parent: -1 };
+            sym_to_node[i] = @as(i16, @intCast(node_count));
+            node_count += 1;
+        } else {
+            sym_to_node[i] = -1;
+        }
+    }
+
+    let remaining = active;
+    while (remaining > 1) : (remaining -= 1) {
+        let min1: usize = 0;
+        let min2: usize = 0;
+        let has1 = false;
+        let has2 = false;
+        let j: usize = 0;
+        while (j < node_count) : (j += 1) {
+            if (nodes[j].parent != -1) continue;
+            if (!has1 || nodes[j].freq < nodes[min1].freq) {
+                if (has1) {
+                    min2 = min1;
+                    has2 = true;
+                }
+                min1 = j;
+                has1 = true;
+            } else if (!has2 || nodes[j].freq < nodes[min2].freq) {
+                min2 = j;
+                has2 = true;
+            }
+        }
+        const p_idx: i16 = @as(i16, @intCast(node_count));
+        nodes[min1].parent = p_idx;
+        nodes[min2].parent = p_idx;
+        nodes[node_count] = CompBrHuffNode{
+            freq: nodes[min1].freq + nodes[min2].freq,
+            parent: -1,
+        };
+        node_count += 1;
+    }
+
+    let kraft: i32 = 0;
+    i = 0;
+    while (i < n) : (i += 1) {
+        const ni = sym_to_node[i];
+        if (ni >= 0) {
+            let depth: u8 = 0;
+            let cur = ni;
+            while (nodes[@as(usize, @intCast(cur))].parent != -1) {
+                depth += 1;
+                cur = nodes[@as(usize, @intCast(cur))].parent;
+            }
+            if (depth == 0) depth = 1;
+            if (depth > 15) depth = 15;
+            lengths[i] = depth;
+            kraft += @as(i32, 32768) >> @as(u5, @intCast(depth));
+        }
+    }
+
+    while (kraft > 32768) {
+        let pick: usize = n;
+        i = 0;
+        while (i < n) : (i += 1) {
+            if (lengths[i] > 0 && lengths[i] < 15) {
+                if (pick == n || lengths[i] > lengths[pick] || (lengths[i] == lengths[pick] && freqs[i] < freqs[pick])) {
+                    pick = i;
+                }
+            }
+        }
+        if (pick == n) break;
+        kraft -= @as(i32, 32768) >> @as(u5, @intCast(lengths[pick] + 1));
+        lengths[pick] += 1;
+    }
+
+    while (kraft < 32768) {
+        const need = 32768 - kraft;
+        let pick: usize = n;
+        i = 0;
+        while (i < n) : (i += 1) {
+            if (lengths[i] > 1) {
+                const add = @as(i32, 32768) >> @as(u5, @intCast(lengths[i]));
+                if (add <= need) {
+                    if (pick == n || lengths[i] < lengths[pick]) {
+                        pick = i;
+                    }
+                }
+            }
+        }
+        if (pick == n) break;
+        kraft += @as(i32, 32768) >> @as(u5, @intCast(lengths[pick]));
+        lengths[pick] -= 1;
+    }
+
+    return kraft == 32768;
+}
+
+fn compBrBuildCodes(lengths: []const u8, codes: []u16) {
+    let bl_count: [16]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (l of lengths) {
+        if (l > 0) bl_count[l] += 1;
+    }
+    let next_code: [16]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let code: u32 = 0;
+    let bits: usize = 1;
+    while (bits < 16) : (bits += 1) {
+        code = (code + bl_count[bits - 1]) << 1;
+        next_code[bits] = code;
+    }
+    let s: usize = 0;
+    while (s < lengths.len) : (s += 1) {
+        const l = lengths[s];
+        if (l == 0) {
+            codes[s] = 0;
+            continue;
+        }
+        const nc = next_code[l];
+        next_code[l] += 1;
+        let rev: u32 = 0;
+        let b: u8 = 0;
+        while (b < l) : (b += 1) {
+            rev = (rev << 1) | ((nc >> @as(u5, @intCast(b))) & 1);
+        }
+        codes[s] = @as(u16, @intCast(rev));
+    }
+}
+
+fn compBrWritePrefixCode(bw: *CompBrBitWriter, lengths: []const u8, max_bits: u6) {
+    let active: usize = 0;
+    let syms4: [4]u32 = [0, 0, 0, 0];
+    let s: usize = 0;
+    while (s < lengths.len) : (s += 1) {
+        if (lengths[s] > 0) {
+            if (active < 4) syms4[active] = @as(u32, @intCast(s));
+            active += 1;
+        }
+    }
+    if (active <= 4) {
+        bw.writeBits(1, 2); // Simple prefix code (hskip = 1)
+        bw.writeBits(@as(u32, @intCast(active - 1)), 2);
+        if (active == 3) {
+            // Put depth-1 symbol first
+            let order: [3]u32 = [syms4[0], syms4[1], syms4[2]];
+            if (lengths[syms4[1]] == 1) {
+                order[0] = syms4[1];
+                order[1] = syms4[0];
+            } else if (lengths[syms4[2]] == 1) {
+                order[0] = syms4[2];
+                order[2] = syms4[0];
+            }
+            bw.writeBits(order[0], max_bits);
+            bw.writeBits(order[1], max_bits);
+            bw.writeBits(order[2], max_bits);
+        } else {
+            let i: usize = 0;
+            while (i < active) : (i += 1) {
+                bw.writeBits(syms4[i], max_bits);
+            }
+            if (active == 4) {
+                bw.writeBit(0); // tree_select = 0 -> [2, 2, 2, 2]
+            }
+        }
+        return;
+    }
+
+    // Complex prefix code (hskip = 0): cl_lengths[0..15] = 4, cl_lengths[16..17] = 0
+    bw.writeBits(0, 2);
+    let idx: usize = 0;
+    while (idx < 18) : (idx += 1) {
+        const code_idx = COMP_BR_CODE_LEN_ORDER[idx];
+        if (code_idx == 16 || code_idx == 17) {
+            bw.writeBits(0, 2);
+        } else {
+            bw.writeBits(1, 2); // length 4 -> LSB-first 01
+        }
+    }
+    let cl_space: i32 = 32768;
+    s = 0;
+    while (s < lengths.len && cl_space > 0) : (s += 1) {
+        const x: u32 = @as(u32, lengths[s]);
+        const rev4: u32 = ((x & 1) << 3) | ((x & 2) << 1) | ((x & 4) >> 1) | ((x & 8) >> 3);
+        bw.writeBits(rev4, 4);
+        if (x > 0) {
+            cl_space -= @as(i32, 32768) >> @as(u5, @intCast(x));
+        }
+    }
+}
+
+fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! anyerror {
+    if (src.len < 64 || src.len > 16777216) {
+        return brotliCompress(alloc, src);
+    }
+
+    const hash_size: usize = 16384;
+    let head = alloc.alloc(i32, hash_size) catch return brotliCompress(alloc, src);
+    defer alloc.free(head);
+    @memset(head, -1);
+
+    let cmds = std.ArrayListUnmanaged(CompBrCmd).empty;
+    defer cmds.deinit(alloc);
+
+    let pos: usize = 0;
+    let lit_start: usize = 0;
+    while (pos + 4 <= src.len) {
+        const v32: u32 = @as(u32, src[pos]) |
+            (@as(u32, src[pos + 1]) << 8) |
+            (@as(u32, src[pos + 2]) << 16) |
+            (@as(u32, src[pos + 3]) << 24);
+        const h: usize = @as(usize, (v32 *% 0x1e35a7bd) >> 18);
+        const prev = head[h];
+        head[h] = @as(i32, @intCast(pos));
+        if (prev >= 0) {
+            const p = @as(usize, @intCast(prev));
+            const dist = pos - p;
+            if (dist >= 1 && dist <= 65520 &&
+                src[p] == src[pos] && src[p + 1] == src[pos + 1] &&
+                src[p + 2] == src[pos + 2] && src[p + 3] == src[pos + 3])
+            {
+                let mlen: usize = 4;
+                while (pos + mlen < src.len && src[p + mlen] == src[pos + mlen]) : (mlen += 1) {}
+                cmds.append(alloc, CompBrCmd{
+                    lit_start: @as(u32, @intCast(lit_start)),
+                    lit_len: @as(u32, @intCast(pos - lit_start)),
+                    copy_len: @as(u32, @intCast(mlen)),
+                    dist: @as(u32, @intCast(dist)),
+                }) catch return brotliCompress(alloc, src);
+                pos += mlen;
+                lit_start = pos;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    if (lit_start < src.len) {
+        cmds.append(alloc, CompBrCmd{
+            lit_start: @as(u32, @intCast(lit_start)),
+            lit_len: @as(u32, @intCast(src.len - lit_start)),
+            copy_len: 0,
+            dist: 0,
+        }) catch return brotliCompress(alloc, src);
+    }
+
+    let lit_freq: [256]u32 = [0; 256];
+    let iac_freq = alloc.alloc(u32, 704) catch return brotliCompress(alloc, src);
+    defer alloc.free(iac_freq);
+    @memset(iac_freq, 0);
+    let dist_freq: [64]u32 = [0; 64];
+
+    for (cmd of cmds.items) {
+        let k: u32 = 0;
+        while (k < cmd.lit_len) : (k += 1) {
+            lit_freq[src[@as(usize, cmd.lit_start + k)]] += 1;
+        }
+        let ins_code: u8 = 0;
+        let ins_nb: u6 = 0;
+        let ins_ex: u32 = 0;
+        compBrEncodeInsLen(cmd.lit_len, &ins_code, &ins_nb, &ins_ex);
+        let copy_code: u8 = 0;
+        let copy_nb: u6 = 0;
+        let copy_ex: u32 = 0;
+        compBrEncodeCopyLen(cmd.copy_len, &copy_code, &copy_nb, &copy_ex);
+        const csym = compBrCombineCmd(ins_code, copy_code);
+        iac_freq[csym] += 1;
+        if (cmd.copy_len > 0) {
+            let dsym: u8 = 0;
+            let dnb: u6 = 0;
+            let dex: u32 = 0;
+            compBrEncodeDist(cmd.dist, &dsym, &dnb, &dex);
+            dist_freq[dsym] += 1;
+        }
+    }
+
+    let lit_lens: [256]u8 = [0; 256];
+    let iac_lens = alloc.alloc(u8, 704) catch return brotliCompress(alloc, src);
+    defer alloc.free(iac_lens);
+    let dist_lens: [64]u8 = [0; 64];
+
+    if (!compBrBuildLengths(alloc, lit_freq[0..256], lit_lens[0..256])) return brotliCompress(alloc, src);
+    if (!compBrBuildLengths(alloc, iac_freq, iac_lens)) return brotliCompress(alloc, src);
+    if (!compBrBuildLengths(alloc, dist_freq[0..64], dist_lens[0..64])) return brotliCompress(alloc, src);
+
+    let lit_codes: [256]u16 = [0; 256];
+    let iac_codes = alloc.alloc(u16, 704) catch return brotliCompress(alloc, src);
+    defer alloc.free(iac_codes);
+    let dist_codes: [64]u16 = [0; 64];
+
+    compBrBuildCodes(lit_lens[0..256], lit_codes[0..256]);
+    compBrBuildCodes(iac_lens, iac_codes);
+    compBrBuildCodes(dist_lens[0..64], dist_codes[0..64]);
+
+    let bw = CompBrBitWriter{
+        buf: std.ArrayListUnmanaged(u8).empty,
+        alloc: alloc,
+        cur_byte: 0,
+        bit_pos: 0,
+        oom: false,
+    };
+
+    // Stream header: WBITS=16 (bit 0 = 0)
+    bw.writeBit(0);
+    // Meta-block header: ISLAST=1, ISLASTEMPTY=0
+    bw.writeBit(1);
+    bw.writeBit(0);
+    const mlen_m1: u32 = @as(u32, @intCast(src.len - 1));
+    if (mlen_m1 <= 0xFFFF) {
+        bw.writeBits(0, 2); // 4 nibbles
+        bw.writeBits(mlen_m1, 16);
+    } else if (mlen_m1 <= 0xFFFFF) {
+        bw.writeBits(1, 2); // 5 nibbles
+        bw.writeBits(mlen_m1, 20);
+    } else {
+        bw.writeBits(2, 2); // 6 nibbles
+        bw.writeBits(mlen_m1, 24);
+    }
+
+    // NBLTYPESL=1, NBLTYPESI=1, NBLTYPESD=1
+    bw.writeBit(0);
+    bw.writeBit(0);
+    bw.writeBit(0);
+    // NPOSTFIX=0 (2 bits), NDIRECT=0 (4 bits)
+    bw.writeBits(0, 2);
+    bw.writeBits(0, 4);
+    // Context mode for literal block type 0 = 0 (2 bits)
+    bw.writeBits(0, 2);
+    // NTREESL=1, NTREESD=1
+    bw.writeBit(0);
+    bw.writeBit(0);
+
+    // 3 Prefix trees
+    compBrWritePrefixCode(&bw, lit_lens[0..256], 8);
+    compBrWritePrefixCode(&bw, iac_lens, 10);
+    compBrWritePrefixCode(&bw, dist_lens[0..64], 6);
+
+    // Commands
+    for (cmd of cmds.items) {
+        let ins_code: u8 = 0;
+        let ins_nb: u6 = 0;
+        let ins_ex: u32 = 0;
+        compBrEncodeInsLen(cmd.lit_len, &ins_code, &ins_nb, &ins_ex);
+        let copy_code: u8 = 0;
+        let copy_nb: u6 = 0;
+        let copy_ex: u32 = 0;
+        compBrEncodeCopyLen(cmd.copy_len, &copy_code, &copy_nb, &copy_ex);
+        const csym = compBrCombineCmd(ins_code, copy_code);
+
+        bw.writeBits(@as(u32, iac_codes[csym]), @as(u6, @intCast(iac_lens[csym])));
+        bw.writeBits(ins_ex, ins_nb);
+        bw.writeBits(copy_ex, copy_nb);
+
+        let k: u32 = 0;
+        while (k < cmd.lit_len) : (k += 1) {
+            const b = src[@as(usize, cmd.lit_start + k)];
+            bw.writeBits(@as(u32, lit_codes[b]), @as(u6, @intCast(lit_lens[b])));
+        }
+
+        if (cmd.copy_len > 0) {
+            let dsym: u8 = 0;
+            let dnb: u6 = 0;
+            let dex: u32 = 0;
+            compBrEncodeDist(cmd.dist, &dsym, &dnb, &dex);
+            bw.writeBits(@as(u32, dist_codes[dsym]), @as(u6, @intCast(dist_lens[dsym])));
+            bw.writeBits(dex, dnb);
+        }
+    }
+
+    bw.flush();
+    if (bw.oom || bw.buf.items.len >= src.len) {
+        bw.buf.deinit(alloc);
+        return brotliCompress(alloc, src);
+    }
+    return bw.buf.toOwnedSlice(alloc) catch {
+        bw.buf.deinit(alloc);
+        return brotliCompress(alloc, src);
+    };
+}
+
 @c fn qjs_cs_flush(
     ctx: *JSContext,
     this_val: JSValue,
@@ -360,7 +934,7 @@ fn compCreateTransformStream(ctx: *JSContext, transformer: JSValue): JSValue {
         if (p := data.buf) {
             src = unsafe { p[0..data.buf_len] };
         }
-        const compressed = brotliCompress(std.heap.c_allocator, src) catch {
+        const compressed = compBrotliCompressBest(std.heap.c_allocator, src) catch {
             return webidlThrowTypeError(ctx, "Brotli compression failed");
         };
         defer std.heap.c_allocator.free(compressed);

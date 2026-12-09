@@ -4787,3 +4787,10 @@
   - `cascade.cp`：新增 `parseSciCssLength` 与 `hypot`/`sqrt`/`pow`/`abs` 求值（`hypot-` **116/127**）。
   - `css_typed_om_impl.cp` & `painter.cp`：纯长度属性 `TypeError`、`var()` 列表拦截与 `parseAll` 校验（`css-typed-om` **222/256, 6,790/6,956**）。
 - **验证**：`css-logical` **58/58 (635/635, 100%)**、`css-typed-om` **222/256 (6,790/6,956)**、`round-` **563/566**、`hypot-` **116/127**。
+
+## Phase 1439: `compression` 18/19（Brotli 压缩元块）・`css-typed-om` 223/256・`BYOB` 6/10
+- **核心修复**：
+  - `compression_impl.cp`：新增纯 CP RFC 7932 Brotli LZ77+Huffman 压缩元块编码器 `compBrotliCompressBest`，打通 `compression-output-length.any.html`（`/compression/` **18/19, 334/338**）。
+  - `css_typed_om_impl.cp`：SVG 坐标允许负 `CSSUnitValue`、`vertical-align` reify 为 `CSSStyleValue`（`css-typed-om` **223/256, 6,805/6,956**）。
+  - `streams_core_impl.cp`：`isTransferableAB`、`enqueueOddRemainder` 与 `teeSwitchReader` 修复，`non-transferable-buffers` 转绿（`readable-byte-streams` **6/10**）。
+- **验证**：`compression` **18/19 (334/338)**、`css-typed-om` **223/256 (6,805/6,956)**、`readable-byte-streams` **6/10 (161/248)**、`css-gaps` **32/32 (314/314, 100%)**、`css-multicol` **31/32 (194/197)**。
