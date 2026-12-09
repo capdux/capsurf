@@ -4838,3 +4838,9 @@
   - `crypto_ext.cp` & `crypto_impl.cp`：新增 OpenSSL `EVP_aes_192_ecb`（AES-192-KW）、修复 WebIDL 参数转换顺序与 detached buffer 校验、EC JWK 私钥长度精确校验及 P-521 压缩点 `EC_POINT_oct2point` 解压。
   - `cssom_norm_impl.cp` & `window_css_used_p2_impl.cp`：`callGetValAppend` 放行 `font`/`font-size` 空值使 `caption`/`icon` 转绿。
 - **验证**：`import_export` **20/20 (7,667/7,667, 100%)**、`css-fonts/parsing` **82/82 (1,569/1,569, 100%)**、`encrypt_decrypt` **6/7 (1,531/1,753)**、`/dom/nodes/` **157/251 (10,589/12,729)**。
+
+## Phase 1447: CSS `round-` 4/4 (100%)・`minmax-` 18/19・`hypot-` 2/3
+- **核心修复**：
+  - `cssom_impl.cp` & `css_values_valid_impl.cp`：修复 `transform` 中 `calc(NaN)`/`calc(±infinity)` 的 `matrix(0, 0, 0, 0, 0, 0)` 序列化，并拦截 `isValidLenPct` 非法 `.number`/`.angle` 回退（`round-` **4/4 = 100%**、`hypot-pow-sqrt-invalid` 转绿）。
+  - `window_css_used_mid_impl.cp` & `window_css_used_p1_impl.cp`：新增 `wmResolveMathArgsKeepingPct` / `wpResolveMathArgsKeepingPct` 保留含百分比的 `min`/`max` 参数并解析内部相对单位（`minmax-length-serialize` 转绿，`minmax-` **18/19**）。
+- **验证**：`round-` **4/4 (566/566, 100%)**、`minmax-` **18/19 (702/708)**、`hypot-` **2/3 (120/127)**。

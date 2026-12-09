@@ -484,10 +484,10 @@
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
 | `/css/css-grid/parsing/` | **50/61 PASS**, 11 FAIL, 0 TIMEOUT (1,451/1,598 subtests, Phase 1444 `wpt_native_cli`) | **+1/+38**：`grid-columns-rows-get-set-multiple` 转绿（`__capsurf_external_css_text`） | `grid-content-sized-columns-resolution` (2 子测)、10 项 `.tentative` |
-| `/css/css-values/minmax-` | **17/19 PASS**, 2 FAIL, 0 TIMEOUT (697/708 subtests, Phase 1433 `wpt_native_cli`) | `minmax-percentage-serialize` 转绿 | `minmax-length-percent-serialize`、`minmax-length-serialize` |
-| `/css/css-values/round-` | **3/4 PASS**, 1 FAIL, 0 TIMEOUT (563/566 subtests, Phase 1438 `wpt_native_cli`) | `scale(calc(round(1,0)))` specified 转绿 (+3 子测) | `round-mod-rem-serialize` (computed `NaN` -> `matrix(0,...)`) |
+| `/css/css-values/minmax-` | **18/19 PASS**, 1 FAIL, 0 TIMEOUT (702/708 subtests, Phase 1447 `wpt_native_cli`) | `minmax-length-serialize` 转绿 (+1/+5) | `minmax-length-percent-serialize` (`5em + 5%` -> `5% + 80px`) |
+| `/css/css-values/round-` | **4/4 PASS (100%)**, 0 FAIL, 0 TIMEOUT (566/566 subtests, Phase 1447 `wpt_native_cli`) | `round-mod-rem-serialize` (`calc(NaN)`/`calc(±inf)` -> `matrix(0,...)`) 转绿 (+1/+3)，已全过不再重测 | — |
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
-| `/css/css-values/hypot-` | **1/3 PASS**, 2 FAIL, 0 TIMEOUT (116/127 subtests, Phase 1438 `wpt_native_cli`) | `5e+9px` 与 `hypot(0% + 3px, 0% + 4px)` 转绿 (+6 子测) | `hypot(2px, 3)`、`sqrt(sibling-index())` |
+| `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (120/127 subtests, Phase 1447 `wpt_native_cli`) | `hypot-pow-sqrt-invalid` 转绿 (+1/+4) | `hypot-pow-sqrt-computed` (`sibling-index()`) |
 | `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |
 
 ---

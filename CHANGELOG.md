@@ -7144,3 +7144,8 @@
 - **修改**：
   - `src/js/impl/{crypto_ext,crypto_impl,cssom_norm_impl,window_css_used_p2_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `import_export` **20/20 = 100%**、`css-fonts/parsing` **82/82 = 100%**、`encrypt_decrypt` **6/7 (1,531/1,753)**、`/dom/nodes/` **157/251 (10,589/12,729)**）
+
+### Phase 1447 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{cssom_impl,css_values_valid_impl,window_css_used_mid_impl,window_css_used_p1_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-values/round-` **4/4 = 100%**、`minmax-` **18/19 (702/708)**、`hypot-` **2/3 (120/127)**）

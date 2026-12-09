@@ -259,9 +259,43 @@ fn exactCosSin(raw: []const u8, out_cos: *f64, out_sin: *f64) {
     out_sin.* = @sin(rad);
 }
 
+fn isNonFiniteToken(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "calc(NaN)") ||
+        std.ascii.eqlIgnoreCase(s, "NaN") ||
+        std.ascii.eqlIgnoreCase(s, "calc(infinity)") ||
+        std.ascii.eqlIgnoreCase(s, "calc(-infinity)");
+}
+
+fn isNonFiniteCalcAt(s: []const u8, pos: usize): usize {
+    const rest = s[pos + 5 ..];
+    if (rest.len >= 4 && std.ascii.eqlIgnoreCase(rest[0..4], "NaN)")) return pos + 9;
+    if (rest.len >= 9 && std.ascii.eqlIgnoreCase(rest[0..9], "infinity)")) return pos + 14;
+    if (rest.len >= 10 && std.ascii.eqlIgnoreCase(rest[0..10], "-infinity)")) return pos + 15;
+    return 0;
+}
+
+fn hasComplexTransformMath(s: []const u8): bool {
+    if (std.mem.indexOf(u8, s, "min(") != null ||
+        std.mem.indexOf(u8, s, "max(") != null ||
+        std.mem.indexOf(u8, s, "clamp(") != null) {
+        return true;
+    }
+    let pos: usize = 0;
+    while (pos < s.len) {
+        if (rel := std.mem.indexOf(u8, s[pos..], "calc(")) {
+            const next_pos = isNonFiniteCalcAt(s, pos + rel);
+            if (next_pos == 0) return true;
+            pos = next_pos;
+        } else {
+            break;
+        }
+    }
+    return false;
+}
+
 fn parseTransformLen(raw: []const u8, ref_px: f64): f64 {
     const s = std.mem.trim(u8, raw, " \t\r\n");
-    if (s.len == 0) return 0.0;
+    if (s.len == 0 || isNonFiniteToken(s)) return 0.0;
     if (s[s.len - 1] == '%') {
         const v = std.fmt.parseFloat(f64, s[0 .. s.len - 1]) catch 0.0;
         return (v / 100.0) * ref_px;
@@ -274,6 +308,7 @@ fn parseTransformLen(raw: []const u8, ref_px: f64): f64 {
 
 fn parseFloatTrim(raw: []const u8): f64 {
     const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0 || isNonFiniteToken(s)) return 0.0;
     return std.fmt.parseFloat(f64, s) catch 0.0;
 }
 
@@ -330,10 +365,7 @@ fn formatMatrixNum(n_in: f64, buf: []u8): []const u8 {
         return jsNewString(ctx, trimmed);
     }
     // Complex calc/min/max/clamp inside transform args fall back to JS
-    if (std.mem.indexOf(u8, trimmed, "calc(") != null ||
-        std.mem.indexOf(u8, trimmed, "min(") != null ||
-        std.mem.indexOf(u8, trimmed, "max(") != null ||
-        std.mem.indexOf(u8, trimmed, "clamp(") != null) {
+    if (hasComplexTransformMath(trimmed)) {
         return jsNull();
     }
 

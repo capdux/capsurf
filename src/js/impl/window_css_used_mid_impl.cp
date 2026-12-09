@@ -1134,6 +1134,103 @@ fn wmEvalLinearPctPx(alloc: std.mem.Allocator, inner: []const u8, pct_val: f64, 
     return wmEvalSafeArith(out.items);
 }
 
+fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []const u8 {
+    const s = wmTrim(val);
+    if (s.len < 6 || s[s.len - 1] != ')') return val;
+    if (std.mem.indexOfScalar(u8, s, '%') == null) return val;
+
+    let fn_name: []const u8 = "";
+    let prefix_len: usize = 0;
+    if (wmStartsWithIgnoreCase(s, "min(")) {
+        fn_name = "min";
+        prefix_len = 4;
+    } else if (wmStartsWithIgnoreCase(s, "max(")) {
+        fn_name = "max";
+        prefix_len = 4;
+    } else if (wmStartsWithIgnoreCase(s, "clamp(")) {
+        fn_name = "clamp";
+        prefix_len = 6;
+    } else {
+        return val;
+    }
+
+    if (s.len <= prefix_len + 1) return val;
+    const inner = s[prefix_len .. s.len - 1];
+
+    let args: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const ch = inner[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < inner.len) {
+                i += 1;
+            } else if (ch == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1 else return val;
+        } else if (depth == 0 && ch == ',') {
+            args.append(wctx.alloc, wmTrim(inner[start..i])) catch return val;
+            start = i + 1;
+        }
+    }
+    if (depth != 0 || quote != 0) return val;
+    args.append(wctx.alloc, wmTrim(inner[start..])) catch return val;
+    if (args.items.len == 0) return val;
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.appendSlice(wctx.alloc, fn_name) catch return val;
+    out.append(wctx.alloc, '(') catch return val;
+
+    let ai: usize = 0;
+    while (ai < args.items.len) : (ai += 1) {
+        if (ai > 0) out.appendSlice(wctx.alloc, ", ") catch return val;
+        const arg = args.items[ai];
+        let resolved = arg;
+        if (std.mem.indexOfScalar(u8, arg, '%') == null) {
+            if (px := wmEvalCssLengthExpr(wctx, arg, null, font_size, null)) {
+                if (!std.math.isNan(px) && !std.math.isInf(px)) {
+                    resolved = wmFormatCssPx(wctx, px);
+                }
+            }
+        } else if (wmStartsWithIgnoreCase(arg, "min(") || wmStartsWithIgnoreCase(arg, "max(") || wmStartsWithIgnoreCase(arg, "clamp(")) {
+            resolved = wmResolveMathArgsKeepingPct(wctx, arg, font_size);
+        } else if (arg.len > 6 && wmStartsWithIgnoreCase(arg, "calc(") && arg[arg.len - 1] == ')') {
+            const c_inn = wmTrim(arg[5 .. arg.len - 1]);
+            const px_c_opt = wmEvalLinearPctPx(wctx.alloc, c_inn, 0.0, 1.0, font_size);
+            const pct_c_opt = wmEvalLinearPctPx(wctx.alloc, c_inn, 1.0, 0.0, font_size);
+            if (px_c := px_c_opt) {
+                if (pct_c := pct_c_opt) {
+                    const p_r = wmFmtNum6(wctx.alloc, pct_c);
+                    const x_r = @round(px_c * 1000000.0) / 1000000.0;
+                    if (x_r == 0.0) {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "{s}%", .{p_r}) catch arg;
+                    } else if (std.mem.eql(u8, p_r, "0")) {
+                        resolved = wmFormatCssPx(wctx, x_r);
+                    } else if (x_r < 0.0) {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ p_r, wmFormatCssPx(wctx, -x_r) }) catch arg;
+                    } else {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% + {s})", .{ p_r, wmFormatCssPx(wctx, x_r) }) catch arg;
+                    }
+                }
+            }
+        }
+        out.appendSlice(wctx.alloc, resolved) catch return val;
+    }
+
+    out.append(wctx.alloc, ')') catch return val;
+    return out.items;
+}
+
 fn wmEvalAngleTokenDeg(tok: []const u8): f64? {
     const tl = wmTrim(tok);
     if (p := wmParseNumWithUnitAt(tl, 0)) {
@@ -1848,6 +1945,13 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     }
                 }
             }
+        } else if ((std.mem.startsWith(u8, sv, "min(") || std.mem.startsWith(u8, sv, "max(") || std.mem.startsWith(u8, sv, "clamp(")) &&
+            std.mem.indexOfScalar(u8, sv, '%') != null)
+        {
+            const res = wmResolveMathArgsKeepingPct(wctx, sv, font_size);
+            if (!std.mem.eql(u8, res, sv)) {
+                wmMapSet(wctx.ctx, wctx.computed_map, sk, res);
+            }
         }
     }
 
@@ -2133,6 +2237,13 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                         wmMapSet(wctx.ctx, wctx.computed_map, nk, out_s);
                     }
                 }
+            }
+        } else if ((std.mem.startsWith(u8, nv, "min(") || std.mem.startsWith(u8, nv, "max(") || std.mem.startsWith(u8, nv, "clamp(")) &&
+            std.mem.indexOfScalar(u8, nv, '%') != null)
+        {
+            const res = wmResolveMathArgsKeepingPct(wctx, nv, font_size);
+            if (!std.mem.eql(u8, res, nv)) {
+                wmMapSet(wctx.ctx, wctx.computed_map, nk, res);
             }
         }
     }

@@ -1401,7 +1401,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
         }
         return true;
     }
-    const is_math_fn = startsWithAnyFuncIgnoreCase(tok, SL_2[0..]);
+    const is_math_fn = startsWithAnyFuncIgnoreCase(tok, SL_115[0..]);
     if (is_math_fn) {
         let bal: i32 = 0;
         for (ch of tok) {
@@ -1424,7 +1424,13 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             !containsFuncIgnoreCase(tok, "calc-size") &&
             !containsFuncIgnoreCase(tok, "anchor") &&
             !containsFuncIgnoreCase(tok, "anchor-size")) {
-            if (!checkMathExprDim(vctx.alloc, tok).ok) return false;
+            const mres = checkMathExprDim(vctx.alloc, tok);
+            if (!mres.ok) return false;
+            if (!containsFuncIgnoreCase(tok, "var") &&
+                !containsFuncIgnoreCase(tok, "env") &&
+                !containsFuncIgnoreCase(tok, "attr")) {
+                if (mres.dim == .number || mres.dim == .angle) return false;
+            }
         }
     }
     const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);

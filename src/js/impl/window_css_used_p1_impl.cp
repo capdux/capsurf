@@ -545,6 +545,103 @@ fn wpFormatCssPx(wctx: WpCtx, px: f64): []const u8 {
     return std.fmt.allocPrint(wctx.alloc, "{s}px", .{s}) catch "0px";
 }
 
+fn wpResolveMathArgsKeepingPct(wctx: WpCtx, val: []const u8, font_size: f64): []const u8 {
+    const s = wpTrim(val);
+    if (s.len < 6 || s[s.len - 1] != ')') return val;
+    if (std.mem.indexOfScalar(u8, s, '%') == null) return val;
+
+    let fn_name: []const u8 = "";
+    let prefix_len: usize = 0;
+    if (wpStartsWithIgnoreCase(s, "min(")) {
+        fn_name = "min";
+        prefix_len = 4;
+    } else if (wpStartsWithIgnoreCase(s, "max(")) {
+        fn_name = "max";
+        prefix_len = 4;
+    } else if (wpStartsWithIgnoreCase(s, "clamp(")) {
+        fn_name = "clamp";
+        prefix_len = 6;
+    } else {
+        return val;
+    }
+
+    if (s.len <= prefix_len + 1) return val;
+    const inner = s[prefix_len .. s.len - 1];
+
+    let args: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const ch = inner[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < inner.len) {
+                i += 1;
+            } else if (ch == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1 else return val;
+        } else if (depth == 0 && ch == ',') {
+            args.append(wctx.alloc, wpTrim(inner[start..i])) catch return val;
+            start = i + 1;
+        }
+    }
+    if (depth != 0 || quote != 0) return val;
+    args.append(wctx.alloc, wpTrim(inner[start..])) catch return val;
+    if (args.items.len == 0) return val;
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.appendSlice(wctx.alloc, fn_name) catch return val;
+    out.append(wctx.alloc, '(') catch return val;
+
+    let ai: usize = 0;
+    while (ai < args.items.len) : (ai += 1) {
+        if (ai > 0) out.appendSlice(wctx.alloc, ", ") catch return val;
+        const arg = args.items[ai];
+        let resolved = arg;
+        if (std.mem.indexOfScalar(u8, arg, '%') == null) {
+            if (px := wpEvalCssLengthExpr(wctx, arg, null, font_size, null)) {
+                if (!std.math.isNan(px) && !std.math.isInf(px)) {
+                    resolved = wpFormatCssPx(wctx, px);
+                }
+            }
+        } else if (wpStartsWithIgnoreCase(arg, "min(") || wpStartsWithIgnoreCase(arg, "max(") || wpStartsWithIgnoreCase(arg, "clamp(")) {
+            resolved = wpResolveMathArgsKeepingPct(wctx, arg, font_size);
+        } else if (arg.len > 6 && wpStartsWithIgnoreCase(arg, "calc(") && arg[arg.len - 1] == ')') {
+            const c_inn = wpTrim(arg[5 .. arg.len - 1]);
+            const px_c = wpEvalArith(wpReplacePctEmPxForArith(wctx.alloc, c_inn, 0.0, 1.0, font_size));
+            const pct_c = wpEvalArith(wpReplacePctEmPxForArith(wctx.alloc, c_inn, 1.0, 0.0, font_size));
+            if (px_v := px_c) {
+                if (pct_v := pct_c) {
+                    const p_r = @round(pct_v * 1000000.0) / 1000000.0;
+                    const x_r = @round(px_v * 1000000.0) / 1000000.0;
+                    if (@abs(x_r) < 1.0e-9) {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, p_r)}) catch arg;
+                    } else if (@abs(p_r) < 1.0e-9) {
+                        resolved = wpFormatCssPx(wctx, x_r);
+                    } else if (x_r < 0.0) {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ wpFmtNum6(wctx.alloc, p_r), wpFormatCssPx(wctx, -x_r) }) catch arg;
+                    } else {
+                        resolved = std.fmt.allocPrint(wctx.alloc, "calc({s}% + {s})", .{ wpFmtNum6(wctx.alloc, p_r), wpFormatCssPx(wctx, x_r) }) catch arg;
+                    }
+                }
+            }
+        }
+        out.appendSlice(wctx.alloc, resolved) catch return val;
+    }
+
+    out.append(wctx.alloc, ')') catch return val;
+    return out.items;
+}
+
 fn wpHasLayoutBox(wctx: WpCtx, el: JSValue, map_obj: JSValue): bool {
     let args: [2]JSValue = [el, map_obj];
     const res = wpCallWinHelper(wctx.ctx, wctx.global_obj, "__capsurf_win_hasLayoutBox", "hasLayoutBox", 2, unsafe { @ptrCast(&args[0]) });
@@ -3271,6 +3368,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                             wpMapSet(wctx.ctx, wctx.computed_map, bp, wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px));
                         }
                     }
+                } else if (bv.len > 0 && std.mem.indexOfScalar(u8, bv, '%') != null) {
+                    const res = wpResolveMathArgsKeepingPct(wctx, bv, font_size);
+                    if (!std.mem.eql(u8, res, bv)) {
+                        wpMapSet(wctx.ctx, wctx.computed_map, bp, res);
+                    }
                 }
             }
         }
@@ -3410,6 +3512,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                             wpMapSet(wctx.ctx, wctx.computed_map, bp, wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px));
                         }
                     }
+                } else if (bv.len > 0 && std.mem.indexOfScalar(u8, bv, '%') != null) {
+                    const res = wpResolveMathArgsKeepingPct(wctx, bv, font_size);
+                    if (!std.mem.eql(u8, res, bv)) {
+                        wpMapSet(wctx.ctx, wctx.computed_map, bp, res);
+                    }
                 }
             }
         }
@@ -3492,6 +3599,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                         if (!std.math.isNan(px) && !std.math.isInf(px)) {
                             wpMapSet(wctx.ctx, wctx.computed_map, lk, wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px));
                         }
+                    }
+                } else if (lv.len > 0 && std.mem.indexOfScalar(u8, lv, '%') != null) {
+                    const res = wpResolveMathArgsKeepingPct(wctx, lv, font_size);
+                    if (!std.mem.eql(u8, res, lv)) {
+                        wpMapSet(wctx.ctx, wctx.computed_map, lk, res);
                     }
                 }
             }
@@ -3988,6 +4100,8 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                     }
                 }
             }
+        } else if (ti_len.len > 0 && std.mem.indexOfScalar(u8, ti_len, '%') != null) {
+            ti_len = wpResolveMathArgsKeepingPct(wctx, ti_len, font_size);
         }
         if (ti_len.len > 0) {
             let out: std.ArrayListUnmanaged(u8) = .empty;
