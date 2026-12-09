@@ -4741,3 +4741,10 @@
   - `taffy_driver.cp`：新增 `td_trySniffImagePath`/`td_sniffLocalImageDims`（`std.c.open` + `sniffImageDimensions`）为非 `data:` 本地 `<img>` 注入固有宽高（`relayout-image-load` 转绿，`flexitem-stretch-image` 主轴宽度 `345` 对齐）；对 `is_ifc_wrap_block` 在 `column` flex 非拉伸交叉轴纳入 `fit-content` 宽度（`align-self-014` 转绿）。
   - `cssom_norm_impl.cp`：新增 `isUnitlessReturnFuncNorm` 与 `hasUnitOutsideUnitlessFuncsNorm`，保留 `flex` 简写中的无单位 `sign(...)` 数学表达式。
 - **验证**：`css-flexbox` **252/261 (640/667)**。
+
+## Phase 1432: CSS `tables` 18/18 (100% 全绿)・`css-ui/parsing` 340/358・`cp_agy` 上游提单
+- **核心修复**：
+  - `taffy_driver.cp`：`td_projectSubtree` 行内最小高度兜底补充 `node.kind != .Text` 条件，消除 200px Ahem 文本行高被误抬高导致的 `diff_pixels=15200`（`/css/css-tables/` 实现 **18/18 (56/56 = 100%)** 全绿）。
+  - `css_values_valid_impl.cp` & `cascade.cp` & `window_css_gcs_impl.cp`：`cursor` 放行合法渐变（`SL_81`），`ComputedStyle` 新增 `outline_style_auto`/`outline_color_auto`/`outline_color_invert` 状态位。
+  - 上游提单：`task-capsurf-20261209-taffy-inline-flex-baseline`（`packages/taffy/src/flexbox.cp:2873-2874` `.ComputeSize` 阶段 `inline-flex` 基线回传与 `LastBaseline`）。
+- **验证**：`css-tables` **18/18 (56/56, 100%)**、`css-ui/parsing` **36/39 (340/358)**、`/dom/ranges/` **19/36 (39,124/43,784)**、`/css/css-pseudo/` **6/10 (309/331)**。

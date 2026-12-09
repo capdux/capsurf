@@ -5042,6 +5042,18 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             const toks = splitCssTokens(vctx.alloc, parts[i]);
             if (toks.len != 1 && toks.len != 3) return false;
             let valid_img = startsWith(toks[0], "url(") || startsWith(toks[0], "image-set(") || startsWith(toks[0], "-webkit-image-set(");
+            if (!valid_img && startsWithAnyFuncIgnoreCase(toks[0], SL_81[0..]) && endsWith(toks[0], ")")) {
+                if (open_idx := std.mem.indexOfScalar(u8, toks[0], '(')) {
+                    const inner = toks[0][open_idx + 1 .. toks[0].len - 1];
+                    if (splitTopLevelComma(vctx.alloc, inner).len >= 2) {
+                        if (startsWithIgnoreCase(toks[0], "radial-gradient(") || startsWithIgnoreCase(toks[0], "repeating-radial-gradient(")) {
+                            valid_img = isValidRadialGradientNoNegSize(toks[0]);
+                        } else {
+                            valid_img = true;
+                        }
+                    }
+                }
+            }
             if (!valid_img && startsWith(toks[0], "light-dark(") && endsWith(toks[0], ")")) {
                 const ld_parts = splitTopLevelComma(vctx.alloc, trimCss(toks[0][11 .. toks[0].len - 1]));
                 if (ld_parts.len == 2) {

@@ -3323,6 +3323,9 @@ pub struct ComputedStyle {
     outline_color: CssColor = CssColor.rgb(0, 0, 0);
     has_explicit_outline_color: bool = false;
     outline_style_none: bool = true;
+    outline_style_auto: bool = false;
+    outline_color_auto: bool = false;
+    outline_color_invert: bool = false;
     outline_offset: f32 = 0.0;
 
     legacy_clip: LegacyClipRect = LegacyClipRect{};
@@ -4266,6 +4269,10 @@ pub struct ComputedStyle {
         let bdr_b = if (_.has_border_bottom_color) _.border_bottom_color else bdr;
         let bdr_l = if (_.has_border_left_color) _.border_left_color else bdr;
         let out_col = if (_.outline_style_none || _.outline_width <= 0.0)
+            CssColor.rgba(0, 0, 0, 0)
+        else if (_.outline_color_auto)
+            (if (_.outline_style_auto) CssColor.rgba(0, 0, 0, 0) else _.color)
+        else if (_.outline_color_invert)
             CssColor.rgba(0, 0, 0, 0)
         else if (_.has_explicit_outline_color)
             _.outline_color
@@ -5694,7 +5701,10 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "outline")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(trimmed, "none")) {
-                if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) _.outline_style_none = true;
+                if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) {
+                    _.outline_style_none = true;
+                    _.outline_style_auto = false;
+                }
                 if (_.tryClaimSlot(PROP_OUTLINE_WIDTH, weight)) _.outline_width = 0.0;
                 return;
             }
@@ -5706,14 +5716,28 @@ pub struct ComputedStyle {
                 if (tok_opt == null) break;
                 const tok = tok_opt.?;
                 if (std.ascii.eqlIgnoreCase(tok, "none") || std.ascii.eqlIgnoreCase(tok, "hidden")) {
-                    if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) _.outline_style_none = true;
+                    if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) {
+                        _.outline_style_none = true;
+                        _.outline_style_auto = false;
+                    }
                     saw_style = true;
                 } else if (std.ascii.eqlIgnoreCase(tok, "solid") || std.ascii.eqlIgnoreCase(tok, "dashed") || std.ascii.eqlIgnoreCase(tok, "dotted") || std.ascii.eqlIgnoreCase(tok, "double") || std.ascii.eqlIgnoreCase(tok, "auto") || std.ascii.eqlIgnoreCase(tok, "groove") || std.ascii.eqlIgnoreCase(tok, "ridge") || std.ascii.eqlIgnoreCase(tok, "inset") || std.ascii.eqlIgnoreCase(tok, "outset")) {
-                    if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) _.outline_style_none = false;
+                    if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) {
+                        _.outline_style_none = false;
+                        _.outline_style_auto = std.ascii.eqlIgnoreCase(tok, "auto");
+                    }
                     saw_style = true;
+                } else if (std.ascii.eqlIgnoreCase(tok, "invert")) {
+                    if (_.tryClaimSlot(PROP_OUTLINE_COLOR, weight)) {
+                        _.outline_color_invert = true;
+                        _.outline_color_auto = false;
+                        _.has_explicit_outline_color = true;
+                    }
                 } else if (c := CssColor.parse(tok)) {
                     if (_.tryClaimSlot(PROP_OUTLINE_COLOR, weight)) {
                         _.outline_color = c;
+                        _.outline_color_invert = false;
+                        _.outline_color_auto = false;
                         _.has_explicit_outline_color = true;
                     }
                 } else {
@@ -5738,13 +5762,29 @@ pub struct ComputedStyle {
             const s = std.mem.trim(u8, val, " \t\r\n");
             if (_.tryClaimSlot(PROP_OUTLINE_STYLE, weight)) {
                 _.outline_style_none = std.ascii.eqlIgnoreCase(s, "none") || std.ascii.eqlIgnoreCase(s, "hidden");
+                _.outline_style_auto = std.ascii.eqlIgnoreCase(s, "auto");
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "outline-color")) {
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            const s = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(s, "auto")) {
+                if (_.tryClaimSlot(PROP_OUTLINE_COLOR, weight)) {
+                    _.outline_color_auto = true;
+                    _.outline_color_invert = false;
+                    _.has_explicit_outline_color = true;
+                }
+            } else if (std.ascii.eqlIgnoreCase(s, "invert")) {
+                if (_.tryClaimSlot(PROP_OUTLINE_COLOR, weight)) {
+                    _.outline_color_invert = true;
+                    _.outline_color_auto = false;
+                    _.has_explicit_outline_color = true;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_OUTLINE_COLOR, weight)) {
                     _.outline_color = c;
+                    _.outline_color_auto = false;
+                    _.outline_color_invert = false;
                     _.has_explicit_outline_color = true;
                 }
             }

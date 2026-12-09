@@ -7069,3 +7069,8 @@
 - **修改**：
   - `src/layout/taffy_driver.cp`、`src/js/impl/cssom_norm_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-flexbox` **252/261 (640/667)**，`relayout-image-load`、`align-self-014` 转绿）
+
+### Phase 1432 (2026-12-09)
+- **修改**：
+  - `src/layout/taffy_driver.cp`、`src/js/impl/css_values_valid_impl.cp`、`src/css/cascade.cp`、`src/js/impl/window_css_gcs_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-tables` **18/18 (56/56) = 100% 全绿**；`css-ui/parsing` **36/39 (340/358)**；`/dom/ranges/` **39,124/43,784**）

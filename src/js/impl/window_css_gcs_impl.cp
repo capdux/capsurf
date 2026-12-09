@@ -2618,7 +2618,7 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (std.mem.eql(u8, name, "outline")) {
         const ow = gcsMapGetDef(ctx, alloc, cmap, "outline-width", "0px");
         const os = gcsMapGetDef(ctx, alloc, cmap, "outline-style", "none");
-        const oc = gcsMapGetDef(ctx, alloc, cmap, "outline-color", "rgb(0, 0, 0)");
+        const oc = gcsMapGetDef(ctx, alloc, cmap, "outline-color", "invert");
         return std.fmt.allocPrint(alloc, "{s} {s} {s}", .{ ow, os, oc }) catch ow;
     }
     if (std.mem.eql(u8, name, "contain-intrinsic-size")) {

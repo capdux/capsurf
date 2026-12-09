@@ -377,7 +377,7 @@
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
-| `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
+| `/dom/ranges/` (36 全量) | **19/36 (39,124/43,784, Phase 1432 `wpt_native_cli`)** | `cloneContents`/`deleteContents` 边界 |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
@@ -460,9 +460,9 @@
 | `/css/css-transitions/` | **17/20 PASS**, 3 FAIL, 0 TIMEOUT (207/215 subtests, Phase 1425 `wpt_native_cli`) | `transition-delay-001` (21/21), `transition-duration-001` (21/21), `transition-001` (13/13) | `transition-{valid,computed}` (`none`)、`all-interpolates-same-as-explicit-property` |
 | `/css/css-animations/` | **51/58 PASS**, 7 FAIL, 0 TIMEOUT (425/435 subtests, Phase 1425 `wpt_native_cli`) | `animation-computed` (15/15) | `animation-range-end-valid`、`animation-iteration-count-010` |
 | `/css/css-sizing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (331/331 subtests, Phase 1419 `wpt_native_cli`) | `intrinsic-percent-replaced-{028,033}` 全绿 | — |
-| `/css/css-tables/` | **17/18 PASS**, 1 FAIL, 0 TIMEOUT (55/56 subtests, Phase 1419 `wpt_native_cli`) | `inheritance.html` (10/10) & `parsing/` 全绿 | `table-row-group-color-inheritance-001` (reftest) |
+| `/css/css-tables/` | **18/18 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1432 `wpt_native_cli`) | `table-row-group-color-inheritance-001` 转绿，已全过不再重测 | — |
 | `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |
-| `/css/css-ui/parsing/` | **36/39 PASS**, 3 FAIL, 0 TIMEOUT (339/358 subtests, Phase 1419 `wpt_native_cli`) | `cursor-{valid,invalid}`, `interactivity-computed` 全绿 | 3 项 WPT 自身规范冲突/遗留样式用例 |
+| `/css/css-ui/parsing/` | **36/39 PASS**, 3 FAIL, 0 TIMEOUT (340/358 subtests, Phase 1432 `wpt_native_cli`) | `cursor-computed` 渐变放行（+1 子测） | 3 项 WPT 上游拼写/遗留 `invert`/`outline-color` 隔离 |
 | `/css/css-images/parsing/` | **21/24 PASS** (197/197 subtests) | — | `gradient-interpolation-method-{valid,invalid,computed}` |
 | `/css/css-transforms/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (392/392 subtests, Phase 1426 `wpt_native_cli`) | `scale-parsing-valid` (`normScaleTokens`) 转绿，已全过不再重测 | — |
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |

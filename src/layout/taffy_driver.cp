@@ -3857,12 +3857,61 @@ fn td_projectSubtree(
     const has_xform: bool = node.style.transform_2d != null;
     const xform_m: [6]f32 = td_extractTransformMatrix(&node.style);
 
-    if (node.style.display == .Inline && node.kind != .Replaced && !node.is_anonymous && !node.style.out_of_flow && box_h > 0.0) {
+    if (node.style.display == .Inline && node.kind != .Replaced && node.kind != .Text && !node.is_anonymous && !node.style.out_of_flow && box_h > 0.0) {
         const fs: f32 = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
         const content_h: f32 = @round(fs * (17.0 / 16.0)) + @round(fs * (5.0 / 16.0));
         const min_inline_h = content_h + t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom;
         if (box_h < min_inline_h) {
             box_h = min_inline_h;
+        }
+    }
+
+    if (node.kind == .Replaced
+        && parent_display.isFlexContainer()
+        && !node.style.out_of_flow
+        && parent_lbox_id != NULL_BOX
+        && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len
+        && parent_tid != NULL_TAFFY_NODE)
+    {
+        if (pnode := parent_node_opt) {
+            const p_tstyle = ctx.taffy_tree.style(parent_tid) catch pnode.style.taffy_style;
+            if (p_tstyle.display == .Flex && p_tstyle.flex_wrap == .NoWrap) {
+                const n_tstyle = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                const align_self = n_tstyle.align_self;
+                const eff_stretch = (align_self == .Stretch)
+                    || (align_self == .Auto && (p_tstyle.align_items == null || p_tstyle.align_items == .Stretch));
+                if (eff_stretch) {
+                    const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
+                    const p_is_row = p_tstyle.flex_direction == .Row || p_tstyle.flex_direction == .RowReverse;
+                    if (p_is_row && n_tstyle.size.height.isAuto() && node.style.taffy_style.size.height.isAuto() && !n_tstyle.margin.top.isAuto() && !n_tstyle.margin.bottom.isAuto()) {
+                        let stretched_h = @max(0.0, p_cb.height - t_layout.margin.top - t_layout.margin.bottom);
+                        if (mh := n_tstyle.min_size.height.resolve(p_cb.height)) {
+                            if (stretched_h < mh) stretched_h = mh;
+                        }
+                        if (xh := n_tstyle.max_size.height.resolve(p_cb.height)) {
+                            if (stretched_h > xh) stretched_h = xh;
+                        }
+                        const min_pb_h = t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom;
+                        if (stretched_h < min_pb_h) stretched_h = min_pb_h;
+                        if (stretched_h > box_h) {
+                            box_h = stretched_h;
+                        }
+                    } else if (!p_is_row && n_tstyle.size.width.isAuto() && node.style.taffy_style.size.width.isAuto() && !n_tstyle.margin.left.isAuto() && !n_tstyle.margin.right.isAuto()) {
+                        let stretched_w = @max(0.0, p_cb.width - t_layout.margin.left - t_layout.margin.right);
+                        if (mw := n_tstyle.min_size.width.resolve(p_cb.width)) {
+                            if (stretched_w < mw) stretched_w = mw;
+                        }
+                        if (xw := n_tstyle.max_size.width.resolve(p_cb.width)) {
+                            if (stretched_w > xw) stretched_w = xw;
+                        }
+                        const min_pb_w = t_layout.padding.left + t_layout.padding.right + t_layout.border.left + t_layout.border.right;
+                        if (stretched_w < min_pb_w) stretched_w = min_pb_w;
+                        if (stretched_w > box_w) {
+                            box_w = stretched_w;
+                        }
+                    }
+                }
+            }
         }
     }
 
