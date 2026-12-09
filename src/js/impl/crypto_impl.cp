@@ -81,6 +81,7 @@ import {
     rsaSign,
     rsaVerify,
     ecP521Generate,
+    ecP521DecompressPoint,
     ecP521PublicToSpki,
     ecP521PublicFromSpki,
     ecP521PrivateToPkcs8,
@@ -120,6 +121,8 @@ import {
     mlkemExtractRawFromPkcs8,
     kmacSign,
     kmacVerify,
+    aes192EncryptBlock,
+    aes192DecryptBlock,
 } from "./crypto_ext.cp";
 
 @c {
@@ -1854,12 +1857,47 @@ fn validateImportJwk(
                 @memcpy(sec1[1 + clen + (clen - j_y.len) .. sec1_len], j_y);
                 if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
                 raw_bytes = sec1;
-            } else if (raw_bytes.len > 0 && raw_bytes.len < clen) {
-                let padded = std.heap.c_allocator.alloc(u8, clen) catch return rejectTypeError(ctx, "Out of memory");
-                @memset(padded, 0);
-                @memcpy(padded[clen - raw_bytes.len .. clen], raw_bytes);
-                std.heap.c_allocator.free(raw_bytes);
-                raw_bytes = padded;
+            } else {
+                const j_d = extractJwkB64Prop(ctx, key_data, "d") orelse return rejectDOMException(ctx, "Missing EC JWK 'd'.", "DataError");
+                defer std.heap.c_allocator.free(j_d);
+                const j_x = extractJwkB64Prop(ctx, key_data, "x") orelse return rejectDOMException(ctx, "Missing EC JWK 'x'.", "DataError");
+                defer std.heap.c_allocator.free(j_x);
+                const j_y = extractJwkB64Prop(ctx, key_data, "y") orelse return rejectDOMException(ctx, "Missing EC JWK 'y'.", "DataError");
+                defer std.heap.c_allocator.free(j_y);
+                if (j_d.len != clen || j_x.len != clen || j_y.len != clen) {
+                    return rejectDOMException(ctx, "Invalid EC JWK coordinate or scalar length.", "DataError");
+                }
+                if (std.mem.eql(u8, named_curve, "P-256")) {
+                    let s32: [32]u8 = [0; 32];
+                    @memcpy(&s32, j_d[0..32]);
+                    const pt = std.crypto.ecc.P256.basePoint.mul(s32, .big) catch {
+                        return rejectDOMException(ctx, "Invalid EC JWK 'd'.", "DataError");
+                    };
+                    const sec1 = pt.toUncompressedSec1();
+                    if (!std.mem.eql(u8, sec1[1..33], j_x) || !std.mem.eql(u8, sec1[33..65], j_y)) {
+                        return rejectDOMException(ctx, "EC JWK 'x'/'y' do not match 'd'.", "DataError");
+                    }
+                } else if (std.mem.eql(u8, named_curve, "P-384")) {
+                    let s48: [48]u8 = [0; 48];
+                    @memcpy(&s48, j_d[0..48]);
+                    const pt = std.crypto.ecc.P384.basePoint.mul(s48, .big) catch {
+                        return rejectDOMException(ctx, "Invalid EC JWK 'd'.", "DataError");
+                    };
+                    const sec1 = pt.toUncompressedSec1();
+                    if (!std.mem.eql(u8, sec1[1..49], j_x) || !std.mem.eql(u8, sec1[49..97], j_y)) {
+                        return rejectDOMException(ctx, "EC JWK 'x'/'y' do not match 'd'.", "DataError");
+                    }
+                } else if (std.mem.eql(u8, named_curve, "P-521")) {
+                    const info = ecP521PrivateInfo(j_d) orelse {
+                        return rejectDOMException(ctx, "Invalid EC JWK 'd'.", "DataError");
+                    };
+                    if (!std.mem.eql(u8, info.pub_sec1[1..67], j_x) || !std.mem.eql(u8, info.pub_sec1[67..133], j_y)) {
+                        return rejectDOMException(ctx, "EC JWK 'x'/'y' do not match 'd'.", "DataError");
+                    }
+                }
+                const dup_d = dupeSliceC(j_d);
+                if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
+                raw_bytes = dup_d;
             }
         }
     } else {
@@ -1892,6 +1930,13 @@ fn validateImportJwk(
                         std.heap.c_allocator.free(raw_bytes);
                         raw_bytes = dup;
                     }
+                } else if (std.mem.eql(u8, named_curve, "P-521")) {
+                    const uncomp = ecP521DecompressPoint(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-521 point.", "DataError");
+                    if (rlen == 67) {
+                        const dup = dupeSliceC(&uncomp);
+                        std.heap.c_allocator.free(raw_bytes);
+                        raw_bytes = dup;
+                    }
                 }
             }
         } else if (std.mem.eql(u8, entry.upper_name, "ED25519") || std.mem.eql(u8, entry.upper_name, "X25519")) {
@@ -1910,7 +1955,7 @@ fn validateImportJwk(
         }
         if (std.mem.eql(u8, entry.upper_name, "ECDSA") || std.mem.eql(u8, entry.upper_name, "ECDH")) {
             if (std.mem.eql(u8, fmt, "spki")) {
-                const ok = if (std.mem.eql(u8, named_curve, "P-521")) (rlen == 158 || rlen == 92)
+                const ok = if (std.mem.eql(u8, named_curve, "P-521")) (rlen == 158 || rlen == 90)
                     else if (std.mem.eql(u8, named_curve, "P-384")) (rlen == 120 || rlen == 72)
                     else (rlen == 91 || rlen == 59);
                 if (!ok) return rejectDOMException(ctx, "Invalid EC SPKI key length.", "DataError");
@@ -1921,6 +1966,11 @@ fn validateImportJwk(
                     raw_bytes = dup;
                 } else if (std.mem.eql(u8, named_curve, "P-384") && rlen == 72) {
                     const uncomp = ecDecompressP384(raw_bytes[23..72]) orelse return rejectDOMException(ctx, "Invalid EC P-384 SPKI point.", "DataError");
+                    const dup = dupeSliceC(&uncomp);
+                    std.heap.c_allocator.free(raw_bytes);
+                    raw_bytes = dup;
+                } else if (std.mem.eql(u8, named_curve, "P-521") && (rlen == 158 || rlen == 90)) {
+                    const uncomp = ecP521PublicFromSpki(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-521 SPKI point.", "DataError");
                     const dup = dupeSliceC(&uncomp);
                     std.heap.c_allocator.free(raw_bytes);
                     raw_bytes = dup;
@@ -2386,7 +2436,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                     defer std.heap.c_allocator.free(der);
                     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
                 }
-            } else if ((std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) && (u8_slice.len > 133 || u8_slice.len == 67 || u8_slice.len == 92)) {
+            } else if ((std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) && (u8_slice.len > 133 || u8_slice.len == 67 || u8_slice.len == 90)) {
                 if (sec1 := ecP521PublicFromSpki(u8_slice)) {
                     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&sec1[0]), 133) };
                 }
@@ -3261,15 +3311,15 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     return makeResolvedPromise(ctx, sk);
 }
 
-fn ctrXorBlock(ct_out: []u8, pt_in: []const u8, counter_init: [16]u8, ctr_bits: u32, is_aes256: bool, key: []const u8) {
+fn ctrXorBlock(ct_out: []u8, pt_in: []const u8, counter_init: [16]u8, ctr_bits: u32, key: []const u8) {
     let ctr_blk: [16]u8 = [0; 16];
     @memcpy(&ctr_blk, &counter_init);
-    let enc128 = if (!is_aes256) blk128: {
+    let enc128 = if (key.len == 16) blk128: {
         let k16: [16]u8 = [0; 16];
         @memcpy(&k16, key[0..16]);
         break :blk128 std.crypto.core.aes.Aes128.initEnc(k16);
     } else undefined;
-    let enc256 = if (is_aes256) blk256: {
+    let enc256 = if (key.len == 32) blk256: {
         let k32: [32]u8 = [0; 32];
         @memcpy(&k32, key[0..32]);
         break :blk256 std.crypto.core.aes.Aes256.initEnc(k32);
@@ -3278,8 +3328,10 @@ fn ctrXorBlock(ct_out: []u8, pt_in: []const u8, counter_init: [16]u8, ctr_bits: 
     let offset: usize = 0;
     while (offset < pt_in.len) {
         let ks: [16]u8 = [0; 16];
-        if (is_aes256) {
+        if (key.len == 32) {
             enc256.encrypt(&ks, &ctr_blk);
+        } else if (key.len == 24) {
+            aes192EncryptBlock(key, &ctr_blk, &ks);
         } else {
             enc128.encrypt(&ks, &ctr_blk);
         }
@@ -3307,12 +3359,14 @@ fn ctrXorBlock(ct_out: []u8, pt_in: []const u8, counter_init: [16]u8, ctr_bits: 
     }
 }
 
-fn aesEncryptBlock(is_aes256: bool, key: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
-    if (is_aes256) {
+fn aesEncryptBlock(key: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
+    if (key.len == 32) {
         let k32: [32]u8 = [0; 32];
         @memcpy(&k32, key[0..32]);
         const enc = std.crypto.core.aes.Aes256.initEnc(k32);
         enc.encrypt(blk_out, blk_in);
+    } else if (key.len == 24) {
+        aes192EncryptBlock(key, blk_in, blk_out);
     } else {
         let k16: [16]u8 = [0; 16];
         @memcpy(&k16, key[0..16]);
@@ -3321,12 +3375,14 @@ fn aesEncryptBlock(is_aes256: bool, key: []const u8, blk_in: *const [16]u8, blk_
     }
 }
 
-fn aesDecryptBlock(is_aes256: bool, key: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
-    if (is_aes256) {
+fn aesDecryptBlock(key: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
+    if (key.len == 32) {
         let k32: [32]u8 = [0; 32];
         @memcpy(&k32, key[0..32]);
         const aes_dec = std.crypto.core.aes.Aes256.initDec(k32);
         aes_dec.decrypt(blk_out, blk_in);
+    } else if (key.len == 24) {
+        aes192DecryptBlock(key, blk_in, blk_out);
     } else {
         let k16: [16]u8 = [0; 16];
         @memcpy(&k16, key[0..16]);
@@ -3396,12 +3452,12 @@ fn gcmInc32(cb: *[16]u8) {
     cb[15] = @as(u8, @intCast(c & 0xFF));
 }
 
-fn gcmGctr(is_aes256: bool, key: []const u8, icb: [16]u8, input: []const u8, output: []u8) {
+fn gcmGctr(key: []const u8, icb: [16]u8, input: []const u8, output: []u8) {
     let cb = icb;
     let offset: usize = 0;
     while (offset < input.len) : (offset += 16) {
         let keystream: [16]u8 = [0; 16];
-        aesEncryptBlock(is_aes256, key, &cb, &keystream);
+        aesEncryptBlock(key, &cb, &keystream);
         const take = if (input.len - offset >= 16) 16 else (input.len - offset);
         let i: usize = 0;
         while (i < take) : (i += 1) {
@@ -3411,7 +3467,7 @@ fn gcmGctr(is_aes256: bool, key: []const u8, icb: [16]u8, input: []const u8, out
     }
 }
 
-fn gcmDeriveJ0(is_aes256: bool, key: []const u8, h: [16]u8, iv: []const u8): [16]u8 {
+fn gcmDeriveJ0(h: [16]u8, iv: []const u8): [16]u8 {
     if (iv.len == 12) {
         let j0: [16]u8 = [0; 16];
         @memcpy(j0[0..12], iv);
@@ -3425,12 +3481,10 @@ fn gcmDeriveJ0(is_aes256: bool, key: []const u8, h: [16]u8, iv: []const u8): [16
     gcmWriteBe64(&iv_bits_be, @as(u64, @intCast(iv.len)) * 8);
     @memcpy(len_blk[8..16], &iv_bits_be);
     ghashUpdateBytes(h, &s, &len_blk);
-    * = is_aes256;
-    * = key;
     return s;
 }
 
-fn gcmComputeTag(is_aes256: bool, key: []const u8, h: [16]u8, j0: [16]u8, aad: []const u8, ct: []const u8, tag_out: *[16]u8) {
+fn gcmComputeTag(key: []const u8, h: [16]u8, j0: [16]u8, aad: []const u8, ct: []const u8, tag_out: *[16]u8) {
     let s: [16]u8 = [0; 16];
     ghashUpdateBytes(h, &s, aad);
     ghashUpdateBytes(h, &s, ct);
@@ -3444,11 +3498,31 @@ fn gcmComputeTag(is_aes256: bool, key: []const u8, h: [16]u8, j0: [16]u8, aad: [
     ghashUpdateBytes(h, &s, &len_blk);
 
     let ej0: [16]u8 = [0; 16];
-    aesEncryptBlock(is_aes256, key, &j0, &ej0);
+    aesEncryptBlock(key, &j0, &ej0);
     let i: usize = 0;
     while (i < 16) : (i += 1) {
         tag_out[i] = s[i] ^ ej0[i];
     }
+}
+
+struct ResolvedCipherData {
+    bytes: []const u8,
+    owned: []u8,
+}
+
+fn resolveCipherData(
+    ctx: *JSContext,
+    use_data_val: bool,
+    data_val: JSValue,
+    pre_bytes: []const u8,
+): ResolvedCipherData? {
+    if (!use_data_val) return ResolvedCipherData{ bytes: pre_bytes, owned: "" };
+    if (data_val.tag != JS_TAG_OBJECT) {
+        * = webidlThrowTypeError(ctx, "Invalid data buffer.");
+        return null;
+    }
+    const b = webidlExtractBytes(ctx, data_val, std.heap.c_allocator) orelse dupeSliceC("");
+    return ResolvedCipherData{ bytes: b, owned: b };
 }
 
 fn subtleCipherBytesWithUsage(
@@ -3461,7 +3535,7 @@ fn subtleCipherBytesWithUsage(
 ): ([]u8)? {
     const raw_name = extractAlgName(ctx, alg_val) orelse return null;
     defer std.heap.c_allocator.free(raw_name);
-    return subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, data_bytes, is_encrypt, req_usage);
+    return subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, jsUndefined(), data_bytes, false, is_encrypt, req_usage);
 }
 
 fn subtleCipherBytesWithAlg(
@@ -3469,7 +3543,9 @@ fn subtleCipherBytesWithAlg(
     raw_name: []const u8,
     alg_val: JSValue,
     key_val: JSValue,
-    data_bytes: []const u8,
+    data_val: JSValue,
+    pre_data_bytes: []const u8,
+    use_data_val: bool,
     is_encrypt: bool,
     req_usage: u32,
 ): ([]u8)? {
@@ -3495,6 +3571,8 @@ fn subtleCipherBytesWithAlg(
     }
 
     const alloc = std.heap.c_allocator;
+    let owned_data: []u8 = [];
+    defer freeAllocSlice(owned_data);
 
     if (std.mem.eql(u8, entry.upper_name, "RSA-OAEP")) {
         let label_bytes: []u8 = [];
@@ -3504,6 +3582,9 @@ fn subtleCipherBytesWithAlg(
                 label_bytes = lb;
             }
         }
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
         if (is_encrypt) {
             if (kdata.key_type != 0) {
                 * = webidlThrowDOMException(ctx, "RSA-OAEP encrypt/wrapKey requires a public key.", "InvalidAccessError");
@@ -3528,11 +3609,13 @@ fn subtleCipherBytesWithAlg(
     }
 
     if (std.mem.eql(u8, entry.upper_name, "AES-KW")) {
-        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
-            * = webidlThrowDOMException(ctx, "AES-KW key must be 128 or 256 bits.", "OperationError");
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 24 && kdata.raw_bytes.len != 32) {
+            * = webidlThrowDOMException(ctx, "AES-KW key must be 128, 192, or 256 bits.", "OperationError");
             return null;
         }
-        const is_aes256 = (kdata.raw_bytes.len == 32);
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
         if (is_encrypt) {
             if (data_bytes.len < 16 || (data_bytes.len % 8) != 0) {
                 * = webidlThrowDOMException(ctx, "AES-KW plaintext must be a multiple of 8 bytes and at least 16 bytes.", "OperationError");
@@ -3553,7 +3636,7 @@ fn subtleCipherBytesWithAlg(
                     @memcpy(b_in[0..8], &a_reg);
                     @memcpy(b_in[8..16], out[8 + i * 8 .. 16 + i * 8]);
                     let b_out: [16]u8 = [0; 16];
-                    aesEncryptBlock(is_aes256, kdata.raw_bytes, &b_in, &b_out);
+                    aesEncryptBlock(kdata.raw_bytes, &b_in, &b_out);
                     const t: u64 = @as(u64, @intCast(n * j + i + 1));
                     let t_be: [8]u8 = [0; 8];
                     gcmWriteBe64(&t_be, t);
@@ -3595,7 +3678,7 @@ fn subtleCipherBytesWithAlg(
                     }
                     @memcpy(b_in[8..16], out[i * 8 .. (i + 1) * 8]);
                     let b_out: [16]u8 = [0; 16];
-                    aesDecryptBlock(is_aes256, kdata.raw_bytes, &b_in, &b_out);
+                    aesDecryptBlock(kdata.raw_bytes, &b_in, &b_out);
                     @memcpy(&a_reg, b_out[0..8]);
                     @memcpy(out[i * 8 .. (i + 1) * 8], b_out[8..16]);
                 }
@@ -3649,13 +3732,16 @@ fn subtleCipherBytesWithAlg(
         }
         const tag_bytes: usize = tag_bits / 8;
 
-        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
-            * = webidlThrowDOMException(ctx, "AES-GCM key must be 128 or 256 bits.", "OperationError");
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 24 && kdata.raw_bytes.len != 32) {
+            * = webidlThrowDOMException(ctx, "AES-GCM key must be 128, 192, or 256 bits.", "OperationError");
             return null;
         }
         const is_aes256 = (kdata.raw_bytes.len == 32);
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
 
-        if (iv.len == 12 && tag_bytes == 16) {
+        if (iv.len == 12 && tag_bytes == 16 && kdata.raw_bytes.len != 24) {
             let iv12: [12]u8 = [0; 12];
             @memcpy(&iv12, iv);
             if (is_encrypt) {
@@ -3709,11 +3795,11 @@ fn subtleCipherBytesWithAlg(
             }
         }
 
-        // General NIST SP 800-38D AES-GCM for non-12-byte IV or custom tagLength
+        // General NIST SP 800-38D AES-GCM for non-12-byte IV, 192-bit key, or custom tagLength
         let zero_blk: [16]u8 = [0; 16];
         let h_sub: [16]u8 = [0; 16];
-        aesEncryptBlock(is_aes256, kdata.raw_bytes, &zero_blk, &h_sub);
-        const j0 = gcmDeriveJ0(is_aes256, kdata.raw_bytes, h_sub, iv);
+        aesEncryptBlock(kdata.raw_bytes, &zero_blk, &h_sub);
+        const j0 = gcmDeriveJ0(h_sub, iv);
 
         if (is_encrypt) {
             const out = alloc.alloc(u8, data_bytes.len + tag_bytes) catch {
@@ -3723,10 +3809,10 @@ fn subtleCipherBytesWithAlg(
             let icb = j0;
             gcmInc32(&icb);
             if (data_bytes.len > 0) {
-                gcmGctr(is_aes256, kdata.raw_bytes, icb, data_bytes, out[0..data_bytes.len]);
+                gcmGctr(kdata.raw_bytes, icb, data_bytes, out[0..data_bytes.len]);
             }
             let full_tag: [16]u8 = [0; 16];
-            gcmComputeTag(is_aes256, kdata.raw_bytes, h_sub, j0, aad, out[0..data_bytes.len], &full_tag);
+            gcmComputeTag(kdata.raw_bytes, h_sub, j0, aad, out[0..data_bytes.len], &full_tag);
             @memcpy(out[data_bytes.len .. data_bytes.len + tag_bytes], full_tag[0..tag_bytes]);
             return out;
         } else {
@@ -3738,7 +3824,7 @@ fn subtleCipherBytesWithAlg(
             const ct = data_bytes[0..pt_len];
             const in_tag = data_bytes[pt_len..data_bytes.len];
             let exp_tag: [16]u8 = [0; 16];
-            gcmComputeTag(is_aes256, kdata.raw_bytes, h_sub, j0, aad, ct, &exp_tag);
+            gcmComputeTag(kdata.raw_bytes, h_sub, j0, aad, ct, &exp_tag);
             let diff: u8 = 0;
             let ti: usize = 0;
             while (ti < tag_bytes) : (ti += 1) {
@@ -3755,7 +3841,7 @@ fn subtleCipherBytesWithAlg(
             let icb = j0;
             gcmInc32(&icb);
             if (pt_len > 0) {
-                gcmGctr(is_aes256, kdata.raw_bytes, icb, ct, out);
+                gcmGctr(kdata.raw_bytes, icb, ct, out);
             }
             return out;
         }
@@ -3782,6 +3868,9 @@ fn subtleCipherBytesWithAlg(
         @memcpy(&iv12, iv);
         let k32: [32]u8 = [0; 32];
         @memcpy(&k32, kdata.raw_bytes);
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
 
         if (is_encrypt) {
             const out = alloc.alloc(u8, data_bytes.len + 16) catch {
@@ -3822,13 +3911,15 @@ fn subtleCipherBytesWithAlg(
             * = webidlThrowDOMException(ctx, "AES-CBC 'iv' must be 16 bytes.", "OperationError");
             return null;
         }
-        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
-            * = webidlThrowDOMException(ctx, "AES-CBC key must be 128 or 256 bits.", "OperationError");
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 24 && kdata.raw_bytes.len != 32) {
+            * = webidlThrowDOMException(ctx, "AES-CBC key must be 128, 192, or 256 bits.", "OperationError");
             return null;
         }
         let prev_blk: [16]u8 = [0; 16];
         @memcpy(&prev_blk, iv);
-        const is_aes256 = (kdata.raw_bytes.len == 32);
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
 
         if (is_encrypt) {
             const pad_len: usize = @as(usize, 16) - (data_bytes.len % 16);
@@ -3848,7 +3939,7 @@ fn subtleCipherBytesWithAlg(
                     blk_in[j] = out[offset + j] ^ prev_blk[j];
                 }
                 let blk_out: [16]u8 = [0; 16];
-                aesEncryptBlock(is_aes256, kdata.raw_bytes, &blk_in, &blk_out);
+                aesEncryptBlock(kdata.raw_bytes, &blk_in, &blk_out);
                 @memcpy(out[offset .. offset + 16], &blk_out);
                 prev_blk = blk_out;
             }
@@ -3869,7 +3960,7 @@ fn subtleCipherBytesWithAlg(
                 let ct_blk: [16]u8 = [0; 16];
                 @memcpy(&ct_blk, data_bytes[offset .. offset + 16]);
                 let pt_blk: [16]u8 = [0; 16];
-                aesDecryptBlock(is_aes256, kdata.raw_bytes, &ct_blk, &pt_blk);
+                aesDecryptBlock(kdata.raw_bytes, &ct_blk, &pt_blk);
                 let j: usize = 0;
                 while (j < 16) : (j += 1) {
                     tmp[offset + j] = pt_blk[j] ^ prev_blk[j];
@@ -3918,10 +4009,13 @@ fn subtleCipherBytesWithAlg(
             }
             ctr_bits = @as(u32, @intCast(len_i));
         }
-        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 32) {
-            * = webidlThrowDOMException(ctx, "AES-CTR key must be 128 or 256 bits.", "OperationError");
+        if (kdata.raw_bytes.len != 16 && kdata.raw_bytes.len != 24 && kdata.raw_bytes.len != 32) {
+            * = webidlThrowDOMException(ctx, "AES-CTR key must be 128, 192, or 256 bits.", "OperationError");
             return null;
         }
+        const rd = resolveCipherData(ctx, use_data_val, data_val, pre_data_bytes) orelse return null;
+        owned_data = rd.owned;
+        const data_bytes = rd.bytes;
         let ctr16: [16]u8 = [0; 16];
         @memcpy(&ctr16, counter);
         const out = alloc.alloc(u8, data_bytes.len) catch {
@@ -3929,7 +4023,7 @@ fn subtleCipherBytesWithAlg(
             return null;
         };
         if (data_bytes.len > 0) {
-            ctrXorBlock(out, data_bytes, ctr16, ctr_bits, kdata.raw_bytes.len == 32, kdata.raw_bytes);
+            ctrXorBlock(out, data_bytes, ctr16, ctr_bits, kdata.raw_bytes);
         }
         return out;
     }
@@ -3946,18 +4040,10 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     const key_val = unsafe { argv[1] };
     const data_val = unsafe { argv[2] };
 
-    const alloc = std.heap.c_allocator;
-    const data_opt = webidlExtractBytes(ctx, data_val, alloc);
-    if (data_opt == null) {
-        return rejectTypeError(ctx, "Detached or invalid data buffer.");
-    }
-    const data_bytes = data_opt.?;
-    defer freeAllocSlice(data_bytes);
-
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
     defer std.heap.c_allocator.free(raw_name);
 
-    const out_opt = subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, data_bytes, is_encrypt, req_usage);
+    const out_opt = subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, data_val, "", true, is_encrypt, req_usage);
     if (out_opt == null) {
         return rejectFromPendingException(ctx);
     }

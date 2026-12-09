@@ -208,7 +208,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
+| `/dom/nodes/` (251 全量) | **157/251 (10,589/12,729, 83.2% subtests, Phase 1446 `wpt_native_cli`)** | Phase 1446 `wpt_native_cli` 8 线程实测基线刷新 |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
@@ -345,13 +345,13 @@
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/WebCryptoAPI/import_export/` (20 全量) | **17/20 (7,611/7,667, 99.3% 子测, Phase 1445 `wpt_native_cli`)** | Phase 1445 修复 `JS_ParseJSON` NUL 结尾与 `alg`、OKP `(x,d)` 校验、EC `pkcs8`/压缩点与 `ML-DSA`/`ML-KEM` `spki`/`pkcs8`/`jwk`（**+12/+296**）；余 `ec_importKey*` 3 项 |
+| `/WebCryptoAPI/import_export/` (20 全量) | **20/20 (7,667/7,667, 100.0% 全绿, Phase 1446 `wpt_native_cli`)** | Phase 1446 修复 EC JWK 私钥长度校验与 P-521 压缩点 `EC_POINT_oct2point` 解压（**+3/+56**），全量收官（已全过不再重测） |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复 `P-521` SEC1、`Ed25519`/`X25519`/`X448` PKCS8/SPKI/JWK `"x"` 与 `ML-DSA` `"pub"`，全量收官（已全过不再重测） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **7+/19 (3,802+/12,496, Phase 1444 `wpt_native_cli`)** | Phase 1444 补齐 `ecP521DeriveBits`、`x448DeriveBits` 与 `usages_mask` 校验顺序：`hkdf` **3,661/3,661 (100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)** |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **9/9 (813/813, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 ECDSA SHA-1、RSA-PSS/PKCS1-v1_5 SHA-1 降级回退与 KMAC `outputLength` 校验，全量收官（已全过不再重测） |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (1,045/1,753, 59.6% subtests, Phase 1443 `wpt_native_cli`)** | Phase 1443 同步拷贝明/密文输入缓冲，`rsa_oaep` 升至 **157/181**（**+24 子测**） |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **6/7 (1,531/1,753, 87.3% subtests, Phase 1446 `wpt_native_cli`)** | Phase 1446 新增 OpenSSL `EVP_aes_192_ecb` 支持 AES-192-KW 与修复 WebIDL 参数转换/detached buffer 校验，5 项非 tentative + `chacha20_poly1305.tentative` 全绿（**+5/+486**）；仅余 `aes_ocb.tentative` |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
@@ -475,7 +475,7 @@
 | `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (726/767 subtests, Phase 1434 `wpt_native_cli`) | `all-prop-revert-layer` 初始值/`all: initial`/`import-removal` (+3 子测) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **252/261 PASS**, 9 FAIL, 0 TIMEOUT (640/667 subtests, Phase 1431 `wpt_native_cli`) | `relayout-image-load`、`align-self-014` 转绿，`sign()` `flex` 简写序列化通过 | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` (height)、`inline-flex`、`hittest-before-pseudo` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
-| `/css/css-fonts/parsing/` | **81/82 PASS**, 1 FAIL, 0 TIMEOUT (1,563/1,569 subtests, Phase 1444 `wpt_native_cli`) | `font-computed`、`font-shorthand-variant`、`font-size-computed` 全绿 (+3/+354) | `font-valid` (`caption`/`icon` 1 项) |
+| `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (595/698 subtests, Phase 1435 `wpt_native_cli`) | `variable-cssText` (`target6`/`target9`) 转绿、`variables-animation-math-functions` Transition 全过 (+13 子测) | `missing-closing-nested-fallback`、`variable-first-line`、`variables-animation-math-functions` (Animation) |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |

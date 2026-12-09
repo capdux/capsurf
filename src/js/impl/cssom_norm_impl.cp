@@ -7359,7 +7359,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
 // serializeExpandedShorthand (lines 9610-10128)
 // ============================================================================
 
-fn callGetValAppend(nctx: NormCtx, get_val_fn: JSValue, prop: []const u8, out_list: *std.ArrayListUnmanaged([]const u8)): bool {
+fn callGetValAppend(nctx: NormCtx, key: []const u8, get_val_fn: JSValue, prop: []const u8, out_list: *std.ArrayListUnmanaged([]const u8)): bool {
     const a0 = jsNewString(nctx.ctx, prop);
     defer JS_FreeValue(nctx.ctx, a0);
     let args: [1]JSValue = [a0];
@@ -7367,7 +7367,7 @@ fn callGetValAppend(nctx: NormCtx, get_val_fn: JSValue, prop: []const u8, out_li
     defer JS_FreeValue(nctx.ctx, res);
     if (res.tag != JS_TAG_STRING) return false;
     const v = jsValToAllocSlice(nctx.ctx, res, nctx.alloc) ?? return false;
-    if (v.len == 0) return false;
+    if (v.len == 0 && !(std.mem.eql(u8, key, "font") && std.mem.eql(u8, prop, "font-size"))) return false;
     out_list.append(nctx.alloc, v) catch return false;
     return true;
 }
@@ -7958,7 +7958,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
     let val_list: std.ArrayListUnmanaged([]const u8) = .empty;
     let li: usize = 0;
     while (li < lhs.len) : (li += 1) {
-        if (!callGetValAppend(nctx, arg1, lhs[li], &val_list)) return jsNewString(ctx, "");
+        if (!callGetValAppend(nctx, key, arg1, lhs[li], &val_list)) return jsNewString(ctx, "");
     }
     return jsNewString(ctx, serializeExpandedShorthandVals(nctx, key, val_list.items));
 }

@@ -98,6 +98,13 @@ type FnEcPointNew = *const fn (*!?) callconv(.c) *!?;
 type FnEcPointFree = *const fn (*!?) callconv(.c) void;
 type FnEcPointMul = *const fn (*!?, *!?, *!?, *!?, *!?, *!?) callconv(.c) c_int;
 type FnEcPointPoint2Oct = *const fn (*!?, *!?, c_int, [*]u8!, usize, *!?) callconv(.c) usize;
+type FnEcPointOct2Point = *const fn (*!?, *!?, [*]const u8!, usize, *!?) callconv(.c) c_int;
+type FnEvpCipherCtxNew = *const fn () callconv(.c) *!?;
+type FnEvpCipherCtxFree = *const fn (*!?) callconv(.c) void;
+type FnEvpCipher = *const fn () callconv(.c) *!?;
+type FnEvpCipherCtxSetPadding = *const fn (*!?, c_int) callconv(.c) c_int;
+type FnEvpCipherInitEx = *const fn (*!?, *!?, *!?, [*]const u8!?, [*]const u8!?) callconv(.c) c_int;
+type FnEvpCipherUpdate = *const fn (*!?, [*]u8!, *c_int!, [*]const u8!, c_int) callconv(.c) c_int;
 
 struct LibCryptoApi {
     evp_sha1: FnEvpMd;
@@ -176,6 +183,15 @@ struct LibCryptoApi {
     ec_point_free: FnEcPointFree;
     ec_point_mul: FnEcPointMul;
     ec_point_point2oct: FnEcPointPoint2Oct;
+    ec_point_oct2point: FnEcPointOct2Point;
+    cipher_ctx_new: FnEvpCipherCtxNew;
+    cipher_ctx_free: FnEvpCipherCtxFree;
+    aes_192_ecb: FnEvpCipher;
+    cipher_ctx_set_padding: FnEvpCipherCtxSetPadding;
+    encrypt_init_ex: FnEvpCipherInitEx;
+    encrypt_update: FnEvpCipherUpdate;
+    decrypt_init_ex: FnEvpCipherInitEx;
+    decrypt_update: FnEvpCipherUpdate;
 }
 
 let g_lc_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0);
@@ -293,6 +309,15 @@ fn getApi(): LibCryptoApi? {
         ec_point_free: lib.lookup(FnEcPointFree, "EC_POINT_free") orelse { g_lc_state.store(3, .release); return null; },
         ec_point_mul: lib.lookup(FnEcPointMul, "EC_POINT_mul") orelse { g_lc_state.store(3, .release); return null; },
         ec_point_point2oct: lib.lookup(FnEcPointPoint2Oct, "EC_POINT_point2oct") orelse { g_lc_state.store(3, .release); return null; },
+        ec_point_oct2point: lib.lookup(FnEcPointOct2Point, "EC_POINT_oct2point") orelse { g_lc_state.store(3, .release); return null; },
+        cipher_ctx_new: lib.lookup(FnEvpCipherCtxNew, "EVP_CIPHER_CTX_new") orelse { g_lc_state.store(3, .release); return null; },
+        cipher_ctx_free: lib.lookup(FnEvpCipherCtxFree, "EVP_CIPHER_CTX_free") orelse { g_lc_state.store(3, .release); return null; },
+        aes_192_ecb: lib.lookup(FnEvpCipher, "EVP_aes_192_ecb") orelse { g_lc_state.store(3, .release); return null; },
+        cipher_ctx_set_padding: lib.lookup(FnEvpCipherCtxSetPadding, "EVP_CIPHER_CTX_set_padding") orelse { g_lc_state.store(3, .release); return null; },
+        encrypt_init_ex: lib.lookup(FnEvpCipherInitEx, "EVP_EncryptInit_ex") orelse { g_lc_state.store(3, .release); return null; },
+        encrypt_update: lib.lookup(FnEvpCipherUpdate, "EVP_EncryptUpdate") orelse { g_lc_state.store(3, .release); return null; },
+        decrypt_init_ex: lib.lookup(FnEvpCipherInitEx, "EVP_DecryptInit_ex") orelse { g_lc_state.store(3, .release); return null; },
+        decrypt_update: lib.lookup(FnEvpCipherUpdate, "EVP_DecryptUpdate") orelse { g_lc_state.store(3, .release); return null; },
     };
 
     g_lc_api = api;
@@ -1003,16 +1028,32 @@ pub fn ecP521PublicToSpki(sec1: []const u8): ([]u8)? {
     return pkeyToSpki(api, pkey);
 }
 
+pub fn ecP521DecompressPoint(sec1: []const u8): ([133]u8)? {
+    if (sec1.len != 133 && sec1.len != 67) return null;
+    const api = getApi() orelse return null;
+    const eck = api.ec_key_new_by_curve_name(NID_secp521r1) orelse return null;
+    defer api.ec_key_free(eck);
+    const grp = api.ec_key_get0_group(eck) orelse return null;
+    const pt = api.ec_point_new(grp) orelse return null;
+    defer api.ec_point_free(pt);
+    if (api.ec_point_oct2point(grp, pt, unsafe { @ptrCast(sec1.ptr) }, sec1.len, null) != 1) return null;
+    let out: [133]u8 = [0; 133];
+    if (api.ec_point_point2oct(grp, pt, POINT_CONVERSION_UNCOMPRESSED, unsafe { @ptrCast(&out[0]) }, 133, null) != 133) return null;
+    return out;
+}
+
 pub fn ecP521PublicFromSpki(der: []const u8): ([133]u8)? {
     const api = getApi() orelse return null;
     const pkey = ecP521PkeyFromPub(api, der) orelse return null;
     defer api.pkey_free(pkey);
     let out: [133]u8 = [0; 133];
     let pub_len: usize = 0;
-    if (api.get_octet_param(pkey, "pub", unsafe { @ptrCast(&out[0]) }, 133, &pub_len) != 1 || pub_len != 133) {
+    if (api.get_octet_param(pkey, "pub", unsafe { @ptrCast(&out[0]) }, 133, &pub_len) != 1) {
         return null;
     }
-    return out;
+    if (pub_len == 133) return out;
+    if (pub_len == 67) return ecP521DecompressPoint(out[0..67]);
+    return null;
 }
 
 pub fn ecP521PrivateToPkcs8(raw_scalar: []const u8): ([]u8)? {
@@ -1766,4 +1807,29 @@ pub fn kmacVerify(is_256: bool, key: []const u8, data: []const u8, custom: []con
     const expected = kmacSign(is_256, key, data, custom, expected_len) orelse return false;
     defer std.heap.c_allocator.free(expected);
     return std.mem.eql(u8, sig, expected);
+}
+
+
+pub fn aes192EncryptBlock(key24: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
+    if (key24.len != 24) return;
+    const api = getApi() orelse return;
+    const ctx = api.cipher_ctx_new() orelse return;
+    defer api.cipher_ctx_free(ctx);
+    const cipher = api.aes_192_ecb() orelse return;
+    if (api.encrypt_init_ex(ctx, cipher, null, unsafe { key24.ptr }, null) != 1) return;
+    * = api.cipher_ctx_set_padding(ctx, 0);
+    let out_len: c_int = 0;
+    * = api.encrypt_update(ctx, unsafe { @ptrCast(blk_out) }, &out_len, unsafe { @ptrCast(blk_in) }, 16);
+}
+
+pub fn aes192DecryptBlock(key24: []const u8, blk_in: *const [16]u8, blk_out: *[16]u8) {
+    if (key24.len != 24) return;
+    const api = getApi() orelse return;
+    const ctx = api.cipher_ctx_new() orelse return;
+    defer api.cipher_ctx_free(ctx);
+    const cipher = api.aes_192_ecb() orelse return;
+    if (api.decrypt_init_ex(ctx, cipher, null, unsafe { key24.ptr }, null) != 1) return;
+    * = api.cipher_ctx_set_padding(ctx, 0);
+    let out_len: c_int = 0;
+    * = api.decrypt_update(ctx, unsafe { @ptrCast(blk_out) }, &out_len, unsafe { @ptrCast(blk_in) }, 16);
 }

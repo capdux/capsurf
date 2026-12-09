@@ -4832,3 +4832,9 @@
   - `selector_impl.cp` & `wpt_native_runner.cp`：`preprocessCssInput` 替换 WTF-8 孤立代理项为 `U+FFFD`；`wptCollectCssFromDocFiltered` 实现 `.headers`/BOM/`@charset`/`<link charset>` 编码探测与 `windows-1250..1253`/UTF-16 转码（`css-syntax` **23/24, 232/233**）。
   - `crypto_ext.cp` & `crypto_impl.cp`：`dupeSliceC` NUL 结尾、`X25519`/`X448` `alg` 规则、OKP `(x,d)` 一致性、EC `pkcs8`/压缩点解压与 `ML-DSA`/`ML-KEM` `spki`/`pkcs8`/`jwk` 编解码（`import_export` **17/20, 7,611/7,667**）。
 - **验证**：`css-syntax` **23/24 (232/233)**、`import_export` **17/20 (7,611/7,667)**、`randomUUID` **1/1 (3/3, 100%)**。
+
+## Phase 1446: WebCrypto `import_export` 20/20 (100%)・CSS `fonts/parsing` 82/82 (100%)・`encrypt_decrypt` 6/7
+- **核心修复**：
+  - `crypto_ext.cp` & `crypto_impl.cp`：新增 OpenSSL `EVP_aes_192_ecb`（AES-192-KW）、修复 WebIDL 参数转换顺序与 detached buffer 校验、EC JWK 私钥长度精确校验及 P-521 压缩点 `EC_POINT_oct2point` 解压。
+  - `cssom_norm_impl.cp` & `window_css_used_p2_impl.cp`：`callGetValAppend` 放行 `font`/`font-size` 空值使 `caption`/`icon` 转绿。
+- **验证**：`import_export` **20/20 (7,667/7,667, 100%)**、`css-fonts/parsing` **82/82 (1,569/1,569, 100%)**、`encrypt_decrypt` **6/7 (1,531/1,753)**、`/dom/nodes/` **157/251 (10,589/12,729)**。

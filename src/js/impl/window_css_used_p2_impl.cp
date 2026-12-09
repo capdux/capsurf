@@ -3711,7 +3711,7 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         let consumed: f64 = 0.0;
         for (ti of active.items) {
             let tr = tracks[ti];
-            const cap_lim = if (std.mem.eql(u8, tr.max_type, "fixed")) tr.limit else std.math.inf(f64);
+            const cap_lim = if (std.mem.eql(u8, tr.max_type, "fixed") && !(is_base_pass && pass_kind == 1)) tr.limit else std.math.inf(f64);
             const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.used);
             const max_add = if (std.math.isFinite(cap_lim)) @max(0.0, cap_lim - cur_val) else std.math.inf(f64);
             const add = @min(share, max_add);
@@ -4162,17 +4162,64 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             if (tr.is_auto_max && tr.flex == 0.0) auto_tracks.append(p.alloc, tr_idx) catch {};
         }
 
-        if (growable.items.len > 0 && pct_base > total_base) {
-            const rem = pct_base - total_base;
-            const gf_len: f64 = @floatFromInt(growable.items.len);
-            const share = rem / gf_len;
-            for (g of growable.items) {
-                let tr = tracks.items[g.idx];
-                const add = @min(g.cap - tr.base, share);
-                tr.used += add;
-                tracks.items[g.idx] = tr;
-                total_base += add;
-                non_flex_base += add;
+        let avail_space: f64 = pct_base;
+        if (pct_base == 0.0) {
+            avail_space = std.math.inf(f64);
+            const self_max_raw = p2Trim(p2MapGet(p, p.cmap, if (gi == 0) "max-width" else "max-height"));
+            if (self_max_raw.len > 0 && !p2EqlIC(self_max_raw, "none") && p2IndexOfIC(self_max_raw, "%") == null) {
+                if (m_px := p2EvalCssLengthExpr(p, self_max_raw, 0.0, fs_g)) {
+                    avail_space = @min(avail_space, @max(0.0, m_px));
+                }
+            }
+            if (gi == 0 && p2IsValidObj(p.element)) {
+                let cur_p = p2GetPropStr(p.ctx, p.element, "parentElement");
+                while (p2IsValidObj(cur_p)) {
+                    const p_map = p2CollectRawComputedMapReadonly(p, cur_p, "");
+                    const p_fs_raw = p2MapGet(p, p_map, "font-size");
+                    const p_fs = p2EvalCssLengthExpr(p, if (p_fs_raw.len > 0) p_fs_raw else "16px", 16.0, 16.0) ?? 16.0;
+                    const p_w_raw = p2Trim(p2MapGet(p, p_map, "width"));
+                    if (p_w_raw.len > 0 && !p2EqlIC(p_w_raw, "auto") && p2IndexOfIC(p_w_raw, "%") == null) {
+                        if (pw := p2EvalCssLengthExpr(p, p_w_raw, 0.0, p_fs)) {
+                            avail_space = @min(avail_space, @max(0.0, pw));
+                        }
+                    }
+                    const p_mw_raw = p2Trim(p2MapGet(p, p_map, "max-width"));
+                    if (p_mw_raw.len > 0 && !p2EqlIC(p_mw_raw, "none") && p2IndexOfIC(p_mw_raw, "%") == null) {
+                        if (pmw := p2EvalCssLengthExpr(p, p_mw_raw, 0.0, p_fs)) {
+                            avail_space = @min(avail_space, @max(0.0, pmw));
+                        }
+                    }
+                    JS_FreeValue(p.ctx, p_map);
+                    const nxt_p = p2GetPropStr(p.ctx, cur_p, "parentElement");
+                    JS_FreeValue(p.ctx, cur_p);
+                    cur_p = nxt_p;
+                }
+                JS_FreeValue(p.ctx, cur_p);
+            }
+        }
+
+        if (growable.items.len > 0) {
+            if (!std.math.isFinite(avail_space)) {
+                for (g of growable.items) {
+                    let tr = tracks.items[g.idx];
+                    const add = @max(0.0, g.cap - tr.base);
+                    if (tr.used < g.cap) tr.used = g.cap;
+                    tracks.items[g.idx] = tr;
+                    total_base += add;
+                    non_flex_base += add;
+                }
+            } else if (avail_space > total_base) {
+                const rem = avail_space - total_base;
+                const gf_len: f64 = @floatFromInt(growable.items.len);
+                const share = rem / gf_len;
+                for (g of growable.items) {
+                    let tr = tracks.items[g.idx];
+                    const add = @min(g.cap - tr.base, share);
+                    tr.used += add;
+                    tracks.items[g.idx] = tr;
+                    total_base += add;
+                    non_flex_base += add;
+                }
             }
         }
 
