@@ -4801,3 +4801,10 @@
   - `css_typed_om_impl.cp`：`isLengthOrPercentOnlyProperty` 补 `cx`/`cy` 与 `isInvalidLengthMathStr`（`center-coordinate` **62/62 = 100%**，`css-typed-om` **224/256**）。
   - `streams_core_impl.cp`：保留部分消费原 `ArrayBuffer` 长度与 `cloneAsUint8Array`（`readable-byte-streams` **192/248**）。
 - **验证**：`compression` **19/19 (338/338, 100%)**、`center-coordinate` **62/62 (100%)**、`readable-byte-streams` **6/10 (192/248)**、`svg/geometry` **12/22**。
+
+## Phase 1441: CSS `multicol` 32/32 (100% 全绿)・`grid/parsing` 49/61・`typed-om` 232/256
+- **核心修复**：
+  - `cssom_rules_impl.cp` & `css_values_valid_impl.cp`：`crValidateSelector` 放行链式伪元素（`/css/css-multicol/` **32/32 = 100%**）；`isValidDashedIdent` 允许 `--`；`CSSFontPaletteValuesRule` 补全解析与序列化。
+  - `cssom_norm_impl.cp`：`normalizeGridIdent` 按 CSSOM 规范重序列化 `\31 st`（`grid-area-{computed,valid}` 转绿）；`hasTopLevelMul` 为多和项乘积补充外层括号。
+  - `window_css_typed_om_impl.cp`：`isTypedColorKeywordProp` 为 `computedStyleMap` 保留 `currentcolor`/`auto`（`css-typed-om` **232/256, 6,829/6,956**）。
+- **验证**：`css-multicol` **32/32 (197/197, 100%)**、`css-fonts/parsing` **77/82 (1,209/1,569)**、`css-grid/parsing` **49/61 (1,413/1,598)**、`css-typed-om` **232/256 (6,829/6,956)**、`css-lists` **116/182 (332/422)**。

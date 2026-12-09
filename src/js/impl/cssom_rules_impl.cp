@@ -715,6 +715,9 @@ struct CSSRuleData {
     cs_speak_as: ([]u8)?;
     cs_fallback: ([]u8)?;
     is_font_palette_values: bool;
+    fpv_font_family: ([]u8)?;
+    fpv_base_palette: ([]u8)?;
+    fpv_override_colors: ([]u8)?;
 }
 
 fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
@@ -752,6 +755,9 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.cs_pad);
         freeOptSliceAlloc(data.cs_speak_as);
         freeOptSliceAlloc(data.cs_fallback);
+        freeOptSliceAlloc(data.fpv_font_family);
+        freeOptSliceAlloc(data.fpv_base_palette);
+        freeOptSliceAlloc(data.fpv_override_colors);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -852,6 +858,9 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         cs_speak_as: null,
         cs_fallback: null,
         is_font_palette_values: false,
+        fpv_font_family: null,
+        fpv_base_palette: null,
+        fpv_override_colors: null,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
@@ -1159,8 +1168,31 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     }
     if (data.is_font_palette_values) {
         buf.appendSlice(alloc, "@font-palette-values ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
-        buf.appendSlice(alloc, " { }") catch {};
+        crAppendEscapedCssIdent(alloc, &buf, getOptSliceOrEmpty(data.name));
+        const has_ff = (data.fpv_font_family != null);
+        const has_bp = (data.fpv_base_palette != null);
+        const has_oc = (data.fpv_override_colors != null);
+        if (!has_ff && !has_bp && !has_oc) {
+            buf.appendSlice(alloc, " { }") catch {};
+        } else {
+            buf.appendSlice(alloc, " {") catch {};
+            if (ff := data.fpv_font_family) {
+                buf.appendSlice(alloc, " font-family: ") catch {};
+                buf.appendSlice(alloc, ff) catch {};
+                buf.appendSlice(alloc, ";") catch {};
+            }
+            if (bp := data.fpv_base_palette) {
+                buf.appendSlice(alloc, " base-palette: ") catch {};
+                buf.appendSlice(alloc, bp) catch {};
+                buf.appendSlice(alloc, ";") catch {};
+            }
+            if (oc := data.fpv_override_colors) {
+                buf.appendSlice(alloc, " override-colors: ") catch {};
+                buf.appendSlice(alloc, oc) catch {};
+                buf.appendSlice(alloc, ";") catch {};
+            }
+            buf.appendSlice(alloc, " }") catch {};
+        }
         return jsNewString(ctx, buf.items);
     }
     return jsNewString(ctx, "");
@@ -1237,7 +1269,6 @@ fn crValidateSelector(sel: []const u8): bool {
     let paren_depth: i32 = 0;
     let bracket_depth: i32 = 0;
     let quote: u8 = 0;
-    let seen_pseudo_el = false;
     let after_pseudo_el = false;
     let expect_compound = true;
 
@@ -1297,7 +1328,6 @@ fn crValidateSelector(sel: []const u8): bool {
         }
 
         if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
-            seen_pseudo_el = false;
             after_pseudo_el = false;
             i += 1;
             continue;
@@ -1305,20 +1335,18 @@ fn crValidateSelector(sel: []const u8): bool {
         if (ch == ',' || ch == '>' || ch == '+' || ch == '~') {
             if (expect_compound) return false;
             expect_compound = true;
-            seen_pseudo_el = false;
             after_pseudo_el = false;
             i += 1;
             continue;
         }
         if (ch == ':') {
             if (i + 1 < s.len && s[i + 1] == ':') {
-                if (seen_pseudo_el) return false;
-                seen_pseudo_el = true;
                 after_pseudo_el = false;
                 expect_compound = false;
                 i += 2;
                 // Consume pseudo-element identifier
                 if (i >= s.len) return false;
+                const name_start = i;
                 while (i < s.len) {
                     const c = s[i];
                     if (c == '\\' && i + 1 < s.len) {
@@ -1331,6 +1359,7 @@ fn crValidateSelector(sel: []const u8): bool {
                         break;
                     }
                 }
+                if (i == name_start) return false;
                 if (i < s.len && s[i] == '(') {
                     continue;
                 }
@@ -1547,18 +1576,351 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
     return rule;
 }
 
+fn crAppendEscapedCssIdent(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), ident: []const u8) {
+    let i: usize = 0;
+    while (i < ident.len) : (i += 1) {
+        const ch = ident[i];
+        if (ch == 0) {
+            buf.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+        } else if ((ch >= 0x01 && ch <= 0x1F) || ch == 0x7F) {
+            let hbuf: [8]u8 = undefined;
+            const s = std.fmt.bufPrint(&hbuf, "\\{x} ", .{ch}) catch "";
+            buf.appendSlice(alloc, s) catch {};
+        } else if (ch >= 0x80 || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+            buf.append(alloc, ch) catch {};
+        } else {
+            buf.append(alloc, '\\') catch {};
+            buf.append(alloc, ch) catch {};
+        }
+    }
+}
+
+fn crFpvIsWs(ch: u8): bool {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+}
+
+fn crFpvIsIdentAscii(ch: u8): bool {
+    return ch >= 0x80 || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+}
+
+fn crParseDashedIdentAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len < 2 || !std.mem.startsWith(u8, t, "--")) return null;
+    let bs_count: usize = 0;
+    let bi: usize = t.len;
+    while (bi > 0 && t[bi - 1] == '\\') {
+        bs_count += 1;
+        bi -= 1;
+    }
+    if ((bs_count % 2) == 1) return null;
+
+    let i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        const ch = t[i];
+        if (ch == '\\') {
+            if (i + 1 >= t.len) return null;
+            const nxt = t[i + 1];
+            if (nxt == '\n' || nxt == '\r') return null;
+            i += 1;
+            continue;
+        }
+        if (!crFpvIsIdentAscii(ch)) return null;
+    }
+    const unesc = crUnescapeIdentAlloc(alloc, t);
+    if (unesc.len < 2 || !std.mem.startsWith(u8, unesc, "--")) {
+        alloc.free(unesc);
+        return null;
+    }
+    return unesc;
+}
+
+fn crFpvIsCssWideKeyword(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "initial") ||
+        std.ascii.eqlIgnoreCase(s, "inherit") ||
+        std.ascii.eqlIgnoreCase(s, "unset") ||
+        std.ascii.eqlIgnoreCase(s, "revert") ||
+        std.ascii.eqlIgnoreCase(s, "revert-layer") ||
+        std.ascii.eqlIgnoreCase(s, "default");
+}
+
+fn crFpvIsGenericFontFamily(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "serif") ||
+        std.ascii.eqlIgnoreCase(s, "sans-serif") ||
+        std.ascii.eqlIgnoreCase(s, "cursive") ||
+        std.ascii.eqlIgnoreCase(s, "fantasy") ||
+        std.ascii.eqlIgnoreCase(s, "monospace") ||
+        std.ascii.eqlIgnoreCase(s, "system-ui") ||
+        std.ascii.eqlIgnoreCase(s, "ui-serif") ||
+        std.ascii.eqlIgnoreCase(s, "ui-sans-serif") ||
+        std.ascii.eqlIgnoreCase(s, "ui-monospace") ||
+        std.ascii.eqlIgnoreCase(s, "ui-rounded") ||
+        std.ascii.eqlIgnoreCase(s, "emoji") ||
+        std.ascii.eqlIgnoreCase(s, "math") ||
+        std.ascii.eqlIgnoreCase(s, "fangsong");
+}
+
+fn crFpvIsValidIdentToken(tok: []const u8): bool {
+    if (tok.len == 0) return false;
+    if (tok[0] >= '0' && tok[0] <= '9') return false;
+    if (tok.len >= 2 && tok[0] == '-' && tok[1] >= '0' && tok[1] <= '9') return false;
+    if (std.mem.eql(u8, tok, "-")) return false;
+    let i: usize = 0;
+    while (i < tok.len) : (i += 1) {
+        const ch = tok[i];
+        if (ch == '\\') {
+            if (i + 1 >= tok.len) return false;
+            if (tok[i + 1] == '\n' || tok[i + 1] == '\r') return false;
+            i += 1;
+            continue;
+        }
+        if (!crFpvIsIdentAscii(ch)) return false;
+    }
+    return true;
+}
+
+fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+
+    let pos: usize = 0;
+    let item_start: usize = 0;
+    let quote: u8 = 0;
+    let count: usize = 0;
+    while (pos <= t.len) : (pos += 1) {
+        const at_end = (pos == t.len);
+        if (!at_end && quote != 0) {
+            if (t[pos] == '\\' && pos + 1 < t.len) { pos += 1; continue; }
+            if (t[pos] == quote) quote = 0;
+            continue;
+        }
+        if (!at_end && (t[pos] == '"' || t[pos] == '\'')) {
+            quote = t[pos];
+            continue;
+        }
+        if (at_end || t[pos] == ',') {
+            if (at_end && quote != 0) return null;
+            const part = trimAscii(t[item_start..pos]);
+            if (part.len == 0) return null;
+            if (count > 0) out.appendSlice(alloc, ", ") catch return null;
+            count += 1;
+
+            if (part[0] == '"' || part[0] == '\'') {
+                const q = part[0];
+                let qi: usize = 1;
+                while (qi < part.len) : (qi += 1) {
+                    if (part[qi] == '\\' && qi + 1 < part.len) { qi += 1; continue; }
+                    if (part[qi] == q) break;
+                }
+                if (qi >= part.len || trimAscii(part[(qi + 1)..]).len != 0) return null;
+                out.append(alloc, '"') catch return null;
+                out.appendSlice(alloc, part[1..qi]) catch return null;
+                out.append(alloc, '"') catch return null;
+            } else {
+                let tok_count: usize = 0;
+                let si: usize = 0;
+                let single_tok: []const u8 = "";
+                while (si < part.len) {
+                    while (si < part.len && crFpvIsWs(part[si])) : (si += 1) {}
+                    if (si >= part.len) break;
+                    const ts = si;
+                    while (si < part.len && !crFpvIsWs(part[si])) : (si += 1) {
+                        if (part[si] == '\\' && si + 1 < part.len) si += 1;
+                    }
+                    const tok = part[ts..si];
+                    if (!crFpvIsValidIdentToken(tok)) return null;
+                    if (tok_count == 0) single_tok = tok else out.append(alloc, ' ') catch return null;
+                    out.appendSlice(alloc, tok) catch return null;
+                    tok_count += 1;
+                }
+                if (tok_count == 0) return null;
+                if (tok_count == 1) {
+                    if (crFpvIsCssWideKeyword(single_tok) || crFpvIsGenericFontFamily(single_tok)) return null;
+                }
+            }
+            item_start = pos + 1;
+        }
+    }
+    if (count == 0) return null;
+    return out.toOwnedSlice(alloc) catch null;
+}
+
+fn crFpvParseNonNegInt(raw: []const u8): u64? {
+    let t = trimAscii(raw);
+    if (t.len == 0) return null;
+    if (t[0] == '+') t = t[1..];
+    if (t.len == 0) return null;
+    for (ch of t) {
+        if (ch < '0' || ch > '9') return null;
+    }
+    return std.fmt.parseInt(u64, t, 10) catch null;
+}
+
+fn crFpvParseBasePaletteAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(t, "normal")) return alloc.dupe(u8, "normal") catch null;
+    if (std.ascii.eqlIgnoreCase(t, "light")) return alloc.dupe(u8, "light") catch null;
+    if (std.ascii.eqlIgnoreCase(t, "dark")) return alloc.dupe(u8, "dark") catch null;
+    if (n := crFpvParseNonNegInt(t)) {
+        return std.fmt.allocPrint(alloc, "{d}", .{n}) catch null;
+    }
+    return null;
+}
+
+fn crFpvIsForbiddenColorIdent(ident: []const u8): bool {
+    const FORBIDDEN: [22][]const u8 = [
+        "currentcolor",
+        "light-dark",
+        "var",
+        "env",
+        "canvas",
+        "canvastext",
+        "linktext",
+        "visitedtext",
+        "activetext",
+        "buttonface",
+        "buttontext",
+        "buttonborder",
+        "field",
+        "fieldtext",
+        "highlight",
+        "highlighttext",
+        "selecteditem",
+        "selecteditemtext",
+        "mark",
+        "marktext",
+        "graytext",
+        "accentcolor",
+    ];
+    for (f of FORBIDDEN) {
+        if (std.ascii.eqlIgnoreCase(ident, f)) return true;
+    }
+    if (std.ascii.eqlIgnoreCase(ident, "accentcolortext")) return true;
+    return false;
+}
+
+fn crFpvHasForbiddenColorToken(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        if (crFpvIsIdentAscii(s[i])) {
+            const start = i;
+            while (i < s.len && crFpvIsIdentAscii(s[i])) : (i += 1) {}
+            if (crFpvIsForbiddenColorIdent(s[start..i])) return true;
+        } else {
+            i += 1;
+        }
+    }
+    return false;
+}
+
+fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const t = trimAscii(raw);
+    if (t.len == 0) return null;
+
+    const valid_fn = getGlobalHelperFn(ctx, "__capsurf_isValidColor");
+    if (jsIsUndefined(valid_fn)) return null;
+    defer JS_FreeValue(ctx, valid_fn);
+
+    const parse_c4_fn = getGlobalHelperFn(ctx, "__capsurf_parse_color_css4");
+    defer if (!jsIsUndefined(parse_c4_fn)) JS_FreeValue(ctx, parse_c4_fn);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+
+    let pos: usize = 0;
+    let item_start: usize = 0;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let count: usize = 0;
+    while (pos <= t.len) : (pos += 1) {
+        const at_end = (pos == t.len);
+        if (!at_end && quote != 0) {
+            if (t[pos] == '\\' && pos + 1 < t.len) { pos += 1; continue; }
+            if (t[pos] == quote) quote = 0;
+            continue;
+        }
+        if (!at_end && (t[pos] == '"' || t[pos] == '\'')) {
+            quote = t[pos];
+            continue;
+        }
+        if (!at_end && t[pos] == '(') { depth += 1; continue; }
+        if (!at_end && t[pos] == ')') {
+            if (depth <= 0) return null;
+            depth -= 1;
+            continue;
+        }
+        if (at_end || (t[pos] == ',' && depth == 0)) {
+            if (at_end && (quote != 0 || depth != 0)) return null;
+            const item = trimAscii(t[item_start..pos]);
+            if (item.len == 0) return null;
+
+            // Split first token (palette index) and rest (color)
+            let sp: usize = 0;
+            while (sp < item.len && !crFpvIsWs(item[sp])) : (sp += 1) {}
+            if (sp == 0 || sp >= item.len) return null;
+            const idx_raw = item[0..sp];
+            const idx_val = crFpvParseNonNegInt(idx_raw) orelse return null;
+            const color_raw = trimAscii(item[sp..]);
+            if (color_raw.len == 0) return null;
+            if (crFpvHasForbiddenColorToken(color_raw)) return null;
+
+            let c_arg = jsNewString(ctx, color_raw);
+            const vres = JS_Call(ctx, valid_fn, jsUndefined(), 1, unsafe { @ptrCast(&c_arg) });
+            const is_ok = jsToBool(ctx, vres);
+            JS_FreeValue(ctx, vres);
+            if (!is_ok) {
+                JS_FreeValue(ctx, c_arg);
+                return null;
+            }
+
+            let serialized_owned: ([]u8)? = null;
+            defer if (so := serialized_owned) alloc.free(so);
+            let serialized: []const u8 = color_raw;
+            if (!jsIsUndefined(parse_c4_fn)) {
+                const pres = JS_Call(ctx, parse_c4_fn, jsUndefined(), 1, unsafe { @ptrCast(&c_arg) });
+                if (!jsIsNull(pres) && !jsIsUndefined(pres) && !jsIsException(pres)) {
+                    if (ps := jsValToSliceAlloc(ctx, pres)) {
+                        serialized_owned = ps;
+                        serialized = ps;
+                    }
+                }
+                JS_FreeValue(ctx, pres);
+            }
+            JS_FreeValue(ctx, c_arg);
+
+            if (count > 0) out.appendSlice(alloc, ", ") catch return null;
+            count += 1;
+            const idx_str = std.fmt.allocPrint(alloc, "{d} ", .{idx_val}) catch return null;
+            defer alloc.free(idx_str);
+            out.appendSlice(alloc, idx_str) catch return null;
+            out.appendSlice(alloc, serialized) catch return null;
+
+            item_start = pos + 1;
+        }
+    }
+    if (count == 0) return null;
+    return out.toOwnedSlice(alloc) catch null;
+}
+
 fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
     const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
         return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
     };
     const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
         return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
     };
-    * = close_brace;
-    const raw_name = trimAscii(trimmed[20..open_brace]);
-    if (!std.mem.startsWith(u8, raw_name, "--") || raw_name.len <= 2) {
-        return webidlThrowDOMException(ctx, "Invalid @font-palette-values name.", "SyntaxError");
+    if (trimAscii(trimmed[(close_brace + 1)..]).len != 0) {
+        return webidlThrowDOMException(ctx, "Invalid @font-palette-values rule.", "SyntaxError");
     }
+    const raw_name = trimAscii(trimmed[20..open_brace]);
+    const name_canon = crParseDashedIdentAlloc(alloc, raw_name) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @font-palette-values name.", "SyntaxError");
+    };
+    defer alloc.free(name_canon);
+
     const rule = createCSSRuleInstance(ctx, g_css_font_palette_values_rule_class_id, 0);
     if (jsIsException(rule)) return rule;
     if (p := JS_GetOpaque(rule, g_css_font_palette_values_rule_class_id)) {
@@ -1567,7 +1929,52 @@ fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_she
         rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
         rdata.on_mutate = JS_DupValue(ctx, on_mutate);
         rdata.is_font_palette_values = true;
-        setOptSlice(&rdata.name, raw_name);
+        setOptSlice(&rdata.name, name_canon);
+
+        const body = trimmed[(open_brace + 1)..close_brace];
+        let pos: usize = 0;
+        let start: usize = 0;
+        let quote: u8 = 0;
+        let depth: i32 = 0;
+        while (pos <= body.len) : (pos += 1) {
+            const at_end = (pos == body.len);
+            if (!at_end && quote != 0) {
+                if (body[pos] == '\\' && pos + 1 < body.len) { pos += 1; continue; }
+                if (body[pos] == quote) quote = 0;
+                continue;
+            }
+            if (!at_end && (body[pos] == '"' || body[pos] == '\'')) {
+                quote = body[pos];
+                continue;
+            }
+            if (!at_end && body[pos] == '(') { depth += 1; continue; }
+            if (!at_end && body[pos] == ')') { if (depth > 0) depth -= 1; continue; }
+            if (at_end || (body[pos] == ';' && depth == 0)) {
+                const decl = trimAscii(body[start..pos]);
+                start = pos + 1;
+                if (decl.len == 0) continue;
+                const colon = std.mem.indexOfScalar(u8, decl, ':') orelse continue;
+                const dname = trimAscii(decl[0..colon]);
+                const dval = trimAscii(decl[(colon + 1)..]);
+                if (dval.len == 0) continue;
+                if (std.ascii.eqlIgnoreCase(dname, "font-family")) {
+                    if (ff := crFpvParseFontFamilyAlloc(alloc, dval)) {
+                        defer alloc.free(ff);
+                        setOptSlice(&rdata.fpv_font_family, ff);
+                    }
+                } else if (std.ascii.eqlIgnoreCase(dname, "base-palette")) {
+                    if (bp := crFpvParseBasePaletteAlloc(alloc, dval)) {
+                        defer alloc.free(bp);
+                        setOptSlice(&rdata.fpv_base_palette, bp);
+                    }
+                } else if (std.ascii.eqlIgnoreCase(dname, "override-colors")) {
+                    if (oc := crFpvParseOverrideColorsAlloc(ctx, alloc, dval)) {
+                        defer alloc.free(oc);
+                        setOptSlice(&rdata.fpv_override_colors, oc);
+                    }
+                }
+            }
+        }
     }
     return rule;
 }
@@ -3546,20 +3953,23 @@ fn crParseCounterStyleRule(
 
 @c fn qjs_css_font_palette_values_rule_get_font_family(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
-    return jsNewString(ctx, "");
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_font_family));
 }
 
 @c fn qjs_css_font_palette_values_rule_get_base_palette(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
-    return jsNewString(ctx, "");
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_base_palette));
 }
 
 @c fn qjs_css_font_palette_values_rule_get_override_colors(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    * = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
-    return jsNewString(ctx, "");
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_palette_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_override_colors));
 }
 
 // --- CSSCounterStyleRule ---

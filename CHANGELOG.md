@@ -7114,3 +7114,8 @@
 - **修改**：
   - `src/js/impl/{compression,css_typed_om,streams_core}_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `compression` **19/19 (338/338) = 100% 全绿**、`center-coordinate` **62/62 = 100%**、`readable-byte-streams` **6/10 (192/248)**、`/svg/geometry/` **12/22**）
+
+### Phase 1441 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{cssom_rules,css_values_valid,cssom_norm,window_css_typed_om}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-multicol` **32/32 (197/197) = 100% 全绿**、`css-fonts/parsing` **77/82**、`css-grid/parsing` **49/61**、`css-typed-om` **232/256 (6,829/6,956)**）

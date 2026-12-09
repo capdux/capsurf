@@ -861,6 +861,31 @@ fn isAutoIfMissingProp(p: []const u8): bool {
         std.mem.eql(u8, p, "min-inline-size");
 }
 
+fn isTypedColorKeywordProp(p: []const u8): bool {
+    const props: [16][]const u8 = [
+        "background-color",
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
+        "border-block-start-color",
+        "border-block-end-color",
+        "border-inline-start-color",
+        "border-inline-end-color",
+        "caret-color",
+        "column-rule-color",
+        "outline-color",
+        "text-decoration-color",
+        "text-emphasis-color",
+        "accent-color",
+        "stop-color"
+    ];
+    for (item of props) {
+        if (std.mem.eql(u8, p, item)) return true;
+    }
+    return false;
+}
+
 fn isSimplePercentNumber(s: []const u8): f64? {
     if (s.len < 2 || s[s.len - 1] != '%') return null;
     const num_str = s[0 .. s.len - 1];
@@ -1131,6 +1156,29 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
             }
             JS_FreeValue(ctx, has_fn);
             if (!has_prop) return jsNewString(ctx, "auto");
+        }
+    }
+
+    if (isTypedColorKeywordProp(p)) {
+        const raw_map = wctEnsureRawMap(ctx, g, el, holder);
+        defer JS_FreeValue(ctx, raw_map);
+        if (wctIsObj(raw_map)) {
+            const get_fn = unsafe { JS_GetPropertyStr(ctx, raw_map, "get") };
+            defer JS_FreeValue(ctx, get_fn);
+            if (JS_IsFunction(ctx, get_fn)) {
+                const gargs: [1]JSValue = [ p_js ];
+                const raw_val_js = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
+                defer JS_FreeValue(ctx, raw_val_js);
+                if (!jsIsUndefined(raw_val_js) && !jsIsNull(raw_val_js)) {
+                    const raw_s = wctToSlice(ctx, alloc, raw_val_js);
+                    defer alloc.free(raw_s);
+                    const raw_low = wctToLowerDup(alloc, wctTrim(raw_s));
+                    defer alloc.free(raw_low);
+                    if (std.mem.eql(u8, raw_low, "currentcolor") || std.mem.eql(u8, raw_low, "auto")) {
+                        return jsNewString(ctx, raw_low);
+                    }
+                }
+            }
         }
     }
 

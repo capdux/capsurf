@@ -1188,6 +1188,16 @@ fn mergeLinearSum(alloc: std.mem.Allocator, sum_list: *std.ArrayListUnmanaged(Un
     sum_list.appendSlice(alloc, merged) catch {};
 }
 
+fn hasTopLevelMul(s: []const u8): bool {
+    let depth: i32 = 0;
+    for (ch of s) {
+        if (ch == '(') depth += 1
+        else if (ch == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && ch == '*') return true;
+    }
+    return false;
+}
+
 fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     let coeff: f64 = 1.0;
     let unit_factors: std.ArrayListUnmanaged([]const u8) = .empty;
@@ -1253,7 +1263,11 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
                     } else {
                         let norm_term = term.src;
                         if (simp := simplifyCalcProduct(alloc, term.src)) {
-                            norm_term = simp;
+                            if (sum_terms.len > 1 && hasTopLevelMul(simp)) {
+                                norm_term = std.fmt.allocPrint(alloc, "({s})", .{ simp }) catch simp;
+                            } else {
+                                norm_term = simp;
+                            }
                             if (!std.mem.eql(u8, norm_term, term.src)) changed = true;
                         } else if (isMathTopPrefix(term.src)) {
                             const sub = canonicalizeCalcToken(alloc, term.src);
@@ -2065,6 +2079,46 @@ struct GridLineRes {
     is_pure_ident: bool,
 }
 
+fn serializeCssIdent(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    const hex_chars = "0123456789abcdef";
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const b = s[i];
+        if (b >= 0x80) {
+            out.append(alloc, b) catch {};
+            continue;
+        }
+        if (b == 0) {
+            out.appendSlice(alloc, "\u{FFFD}") catch {};
+            continue;
+        }
+        if ((b >= 0x01 && b <= 0x1f) || b == 0x7f || (i == 0 && b >= '0' && b <= '9') || (i == 1 && b >= '0' && b <= '9' && s[0] == '-')) {
+            out.append(alloc, '\\') catch {};
+            if (b >= 16) out.append(alloc, hex_chars[b >> 4]) catch {};
+            out.append(alloc, hex_chars[b & 0x0f]) catch {};
+            out.append(alloc, ' ') catch {};
+            continue;
+        }
+        if (i == 0 && b == '-' && s.len == 1) {
+            out.appendSlice(alloc, "\\-") catch {};
+            continue;
+        }
+        if (b == '-' || b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')) {
+            out.append(alloc, b) catch {};
+        } else {
+            out.append(alloc, '\\') catch {};
+            out.append(alloc, b) catch {};
+        }
+    }
+    return out.items;
+}
+
+fn normalizeGridIdent(alloc: std.mem.Allocator, raw_ident: []const u8): []const u8 {
+    const decoded = decodeCssEscapes(alloc, raw_ident);
+    return serializeCssIdent(alloc, decoded);
+}
+
 fn isGridIdent(t: []const u8): bool {
     if (indexOfChar(t, ',') != null) return false;
     if (eqlIgnoreCase(t, "auto") || eqlIgnoreCase(t, "span") || isCssWideKeyword(t) || eqlIgnoreCase(t, "default")) return false;
@@ -2158,7 +2212,7 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
                 }
             }
             if (ident_str == null && isGridIdent(rt)) {
-                ident_str = rt;
+                ident_str = normalizeGridIdent(alloc, rt);
                 continue;
             }
             return null;
@@ -2177,7 +2231,7 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
             return GridLineRes{ canon: pi, is_pure_ident: false };
         }
         if (isGridIdent(toks[0])) {
-            const t0 = toks[0];
+            const t0 = normalizeGridIdent(alloc, toks[0]);
             return GridLineRes{ canon: t0, is_pure_ident: true };
         }
         return null;
@@ -2193,7 +2247,7 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
                 }
             }
             if (ident_str == null && isGridIdent(t)) {
-                ident_str = t;
+                ident_str = normalizeGridIdent(alloc, t);
                 continue;
             }
             return null;
@@ -6803,6 +6857,25 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
     if (std.mem.eql(u8, key, "font")) {
         const norm_f = parseAndNormalizeFontShorthand(nctx, norm_v) ?? return false;
+        const sys_fonts: [6][]const u8 = [ "caption", "icon", "menu", "message-box", "small-caption", "status-bar" ];
+        for (sf of sys_fonts) {
+            if (std.mem.eql(u8, norm_f, sf)) {
+                addKvPair(nctx.alloc, list, "font-style", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-caps", "normal");
+                addKvPair(nctx.alloc, list, "font-weight", "normal");
+                addKvPair(nctx.alloc, list, "font-stretch", "normal");
+                addKvPair(nctx.alloc, list, "font-size", "");
+                addKvPair(nctx.alloc, list, "line-height", "normal");
+                addKvPair(nctx.alloc, list, "font-family", sf);
+                addKvPair(nctx.alloc, list, "font-variant-ligatures", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-alternates", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-numeric", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-east-asian", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-position", "normal");
+                addKvPair(nctx.alloc, list, "font-variant-emoji", "normal");
+                return true;
+            }
+        }
         const ft = splitCssTokens(nctx.alloc, norm_f);
         let fi: usize = 0;
         let f_st: []const u8 = "normal";
@@ -7735,6 +7808,9 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         if (!std.mem.eql(u8, f_var, "normal")) parts.append(nctx.alloc, f_var) catch {};
         if (!std.mem.eql(u8, f_wt, "normal")) parts.append(nctx.alloc, f_wt) catch {};
         if (!std.mem.eql(u8, f_str, "normal")) parts.append(nctx.alloc, f_str) catch {};
+        if (f_sz.len == 0 && parts.items.len == 0 && std.mem.eql(u8, f_lh, "normal")) {
+            return f_fam;
+        }
         if (!std.mem.eql(u8, f_lh, "normal")) {
             parts.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ f_sz, f_lh }) catch f_sz) catch {};
         } else {
