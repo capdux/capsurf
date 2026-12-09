@@ -350,10 +350,10 @@
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **2+/19 (3,757+/12,496)** | Phase 1424 实装 PBKDF2/HKDF/ECDH/X25519：`hkdf` **3,661/3,661 (100%)**、`cfrg_curves_bits_curve25519` **19/19 (100%)**、`ecdh_bits` **35/40**、`ecdh_keys` **26/31**、`cfrg_curves_keys` **16/17**（**+3,483+ 子测**） |
-| `/WebCryptoAPI/sign_verify/` (9 全量) | **3/9 (680/813, 83.6% subtests)** | Phase 1420 实装 HMAC/Ed25519(含小阶点拒绝)/ECDSA P-256/P-384 与 detached `ArrayBuffer` 校验（**+3/+385**）；余 P-521/RSA/Ed448/KMAC/ML-DSA |
-| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (888/1,753, 50.7% subtests)** | Phase 1425 补齐 `AES-GCM` 非 12B IV (GHASH J0) 与可变 `tagLength`（**+325 子测**）；余 192-bit AES/AES-OCB/RSA-OAEP |
+| `/WebCryptoAPI/sign_verify/` (9 全量) | **5/9 (699/813, 86.0% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 实装 `Ed448`/`ML-DSA-44/65/87` 全绿及 `ECDSA P-521`/`RSA-PSS`/`RSA-PKCS`/`KMAC`（**+2/+19**）；余 P-384 SHA-1、RSA verify 与 KMAC 长度校验 |
+| `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **1/7 (1,021/1,753, 58.2% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 实装 `RSA-OAEP` 加解密（`rsa_oaep` **133/181**, **+133 子测**）；余调用期缓冲快照与 192-bit AES/AES-OCB |
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
-| `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (318/470, 67.7% subtests)** | Phase 1425 实装 `wrapKey`/`unwrapKey` 与 `AES-KW`（**+9 子测**）；余 `RSA-OAEP` |
+| `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (402/469, 85.7% subtests, Phase 1442 `wpt_native_cli`)** | Phase 1442 接入 `RSA-OAEP` 密钥包装/解包（**+84 子测**）；余非可提取 ECDSA 密钥匹配对比 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |

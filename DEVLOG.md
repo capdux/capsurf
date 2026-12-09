@@ -4808,3 +4808,9 @@
   - `cssom_norm_impl.cp`：`normalizeGridIdent` 按 CSSOM 规范重序列化 `\31 st`（`grid-area-{computed,valid}` 转绿）；`hasTopLevelMul` 为多和项乘积补充外层括号。
   - `window_css_typed_om_impl.cp`：`isTypedColorKeywordProp` 为 `computedStyleMap` 保留 `currentcolor`/`auto`（`css-typed-om` **232/256, 6,829/6,956**）。
 - **验证**：`css-multicol` **32/32 (197/197, 100%)**、`css-fonts/parsing` **77/82 (1,209/1,569)**、`css-grid/parsing` **49/61 (1,413/1,598)**、`css-typed-om` **232/256 (6,829/6,956)**、`css-lists` **116/182 (332/422)**。
+
+## Phase 1442: WebCrypto OpenSSL 3 + `ML-DSA`/`KMAC`（+242 子测）・`content` `counters()` 校验
+- **核心修复**：
+  - `crypto_ext.cp`（新增）& `crypto_impl.cp`：通过 `std.DynLib.open("libcrypto.so.3")` 实现 `RSA-OAEP`、`RSASSA-PKCS1-v1_5`、`RSA-PSS`、`ECDSA P-521`、`Ed448`，并接入 Zig `std.crypto.sign.mldsa` 与 `KMac128/256`（`sign_verify` **5/9, 699/813**、`wrapKey_unwrapKey` **402/469**、`rsa_oaep` **133/181**）。
+  - `css_values_valid_impl.cp`：新增 `isValidCounterFunction` 校验 `counter()`/`counters()` 参数个数与引号分隔符（`css-content` **196/210**）。
+- **验证**：`sign_verify` **5/9 (699/813)**、`wrapKey_unwrapKey` **402/469**、`rsa_oaep` **133/181**、`css-content` **8/9 (196/210)**。

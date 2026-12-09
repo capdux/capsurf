@@ -1645,7 +1645,7 @@ fn isValidCustomIdent(t: []const u8): bool {
 }
 
 fn isValidDashedIdent(t: []const u8): bool {
-    if (!startsWith(t, "--") || t.len <= 2) return false;
+    if (!startsWith(t, "--") || t.len < 2) return false;
     for (ch of t[2..]) {
         if (isCssWs(ch) || ch == ',' || ch == ';' || ch == '(' || ch == ')') return false;
     }
@@ -4705,6 +4705,29 @@ fn isOffsetPathPart(vctx: CssValCtx, t: []const u8): bool {
     return isValidShape(vctx, t);
 }
 
+fn isValidCounterFunction(alloc: std.mem.Allocator, tk: []const u8): bool {
+    const is_counters = startsWithIgnoreCase(tk, "counters(");
+    const is_counter = !is_counters && startsWithIgnoreCase(tk, "counter(");
+    if (!is_counters && !is_counter) return false;
+    if (!endsWith(tk, ")")) return false;
+    const prefix_len: usize = if (is_counters) 9 else 8;
+    const inner = trimCss(tk[prefix_len .. tk.len - 1]);
+    if (inner.len == 0) return false;
+    const parts = splitTopLevelComma(alloc, inner);
+    if (is_counters) {
+        if (parts.len < 2 || parts.len > 3) return false;
+    } else {
+        if (parts.len < 1 || parts.len > 2) return false;
+    }
+    for (p of parts) {
+        if (trimCss(p).len == 0) return false;
+    }
+    const ident = trimCss(parts[0]);
+    if (!isValidCustomIdent(ident) || eqlIgnoreCase(ident, "normal")) return false;
+    if (is_counters && !isQuotedString(trimCss(parts[1]))) return false;
+    return true;
+}
+
 fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, v_lower: []const u8): bool {
     if (std.mem.eql(u8, prop, "rotate")) {
         let rot_arg = v_lower;
@@ -6525,11 +6548,17 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             if (main_toks.len == 1 && (eqlIgnoreCase(main_toks[0], "none") || eqlIgnoreCase(main_toks[0], "normal"))) return false;
             for (at of alt_toks) {
                 if (std.mem.eql(u8, at, "/")) return false;
-                if (!isQuotedString(at) && !startsWithIgnoreCase(at, "counter(") && !startsWithIgnoreCase(at, "counters(")) return false;
+                if (startsWithIgnoreCase(at, "counter(") || startsWithIgnoreCase(at, "counters(")) {
+                    if (!isValidCounterFunction(vctx.alloc, at)) return false;
+                } else if (!isQuotedString(at)) {
+                    return false;
+                }
             }
         }
         for (tk of main_toks) {
-            if (startsWithIgnoreCase(tk, "attr(") && endsWith(tk, ")")) {
+            if (startsWithIgnoreCase(tk, "counters(") || startsWithIgnoreCase(tk, "counter(")) {
+                if (!isValidCounterFunction(vctx.alloc, tk)) return false;
+            } else if (startsWithIgnoreCase(tk, "attr(") && endsWith(tk, ")")) {
                 if (trimCss(tk[5 .. tk.len - 1]).len == 0) return false;
             } else if (eqlIgnoreCase(tk, "none") || eqlIgnoreCase(tk, "normal")) {
                 if (main_toks.len > 1) return false;
