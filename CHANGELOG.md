@@ -7129,3 +7129,8 @@
 - **修改**：
   - `src/js/impl/{crypto_ext,crypto_impl,css_values_valid_impl,cssom_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `sign_verify` **9/9 (813/813) = 100% 全绿**、`css-content` **9/9 (210/210) = 100% 全绿**、`font-palette-values-*` **2/2 = 100%**、`wrapKey_unwrapKey` **427/469**、`rsa_oaep` **157/181**）
+
+### Phase 1444 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{crypto_ext,crypto_impl,css_style_decl_impl,css_values_valid_impl,window_css_gcs_impl,window_css_rawmap_impl}.cp`、`src/css/cascade.cp`、`src/js/dom_binding.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `generateKey` **38/38 = 100%**、`ecdh_*` **2/2 = 100%**、`cfrg_curves_*` **4/4 = 100%**、`wrapKey_unwrapKey` **1/1 = 100%**、`css-fonts/parsing` **81/82 (1,563/1,569)**、`css-grid/parsing` **50/61 (1,451/1,598)**）

@@ -4820,3 +4820,9 @@
   - `crypto_ext.cp` & `crypto_impl.cp`：补齐 ECDSA `SHA-1`、基于 `RSA_NO_PADDING` 实现 `SHA-1` PKCS1-v1_5/PSS 回退、`extractKmacOutBits` 长度校验、同步拷贝输入缓冲及 ECDSA JWK 坐标计算（`sign_verify` **9/9, 813/813 = 100%**、`wrapKey_unwrapKey` **427/469**、`rsa_oaep` **157/181**）。
   - `css_values_valid_impl.cp` & `cssom_rules_impl.cp`：`counter()` 校验拒绝空 `symbols()`（`css-content` **9/9, 210/210 = 100%**）；`crFindUnescapedOpenBrace` 修复 `@font-palette-values --\{ { }`（`font-palette-values-*` **2/2 = 100%**）。
 - **验证**：`sign_verify` **9/9 (813/813, 100%)**、`css-content` **9/9 (210/210, 100%)**、`font-palette-values-*` **2/2 (63/63, 100%)**、`wrapKey_unwrapKey` **427/469**、`rsa_oaep` **157/181**。
+
+## Phase 1444: WebCrypto 4 专题 100% 全绿・`css-fonts/parsing` 81/82・`css-grid/parsing` 50/61
+- **核心修复**：
+  - `crypto_ext.cp` & `crypto_impl.cp`：`ecP521PkeyFromPriv` `EC_POINT_mul`、`ecP521DeriveBits`、`x448DeriveBits`、OKP PKCS8/SPKI/JWK 公钥派生与 `mldsaPubFromPriv`（`generateKey` **38/38**、`ecdh_*` **2/2**、`cfrg_curves_*` **4/4**、`wrapKey_unwrapKey` **1/1** 全部 100%）。
+  - `css_style_decl_impl.cp` & `css_values_valid_impl.cp` & `cascade.cp` & `dom_binding.cp` & `window_css_rawmap_impl.cp`：`isValidFontWeightSimple` 禁用带单位 `calc`、`callSerializeShorthandMap` 补齐 `font-variant-*`、`<font size="1..7">` UA 映射、`__capsurf_external_css_text` 注入（`css-fonts/parsing` **81/82, 1,563/1,569**、`css-grid/parsing` **50/61, 1,451/1,598**）。
+- **验证**：`generateKey` **38/38 (9,087/9,087, 100%)**、`wrapKey_unwrapKey` **1/1 (469/469, 100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)**、`css-fonts/parsing` **81/82 (1,563/1,569)**、`css-grid/parsing` **50/61 (1,451/1,598)**。

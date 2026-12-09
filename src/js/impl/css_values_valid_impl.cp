@@ -2566,7 +2566,14 @@ fn isValidGridLine(alloc: std.mem.Allocator, raw: []const u8): bool {
 
 fn isValidFontWeightSimple(vctx: CssValCtx, t: []const u8): bool {
     if (inStringListIgnoreCase(t, SL_77[0..])) return true;
-    if (startsWithAnyFuncIgnoreCase(t, SL_78[0..])) return isValidCalcSyntax(vctx, t);
+    if (startsWithAnyFuncIgnoreCase(t, SL_78[0..])) {
+        if (!isValidCalcSyntax(vctx, t)) return false;
+        if (startsWithAnyFuncIgnoreCase(t, SL_78[0..4]) && !containsFuncIgnoreCase(t, "var") && !containsFuncIgnoreCase(t, "env")) {
+            const mr = checkMathExprDim(vctx.alloc, t);
+            if (!mr.ok || mr.dim != .number) return false;
+        }
+        return true;
+    }
     const v = parseFloatSlice(t) orelse return false;
     return v >= 1.0 && v <= 1000.0;
 }

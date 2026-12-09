@@ -5917,6 +5917,16 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     return jsNull();
 }
 
+@c fn js_capsurf_get_external_css_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetContextOpaque(ctx);
+    if (ptr == null) return jsNewString(ctx, "");
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    return jsNewString(ctx, dom_ctx.external_css);
+}
+
 @c fn js_capsurf_get_extra_headers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -6406,6 +6416,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_native_load_fixture", js_capsurf_load_fixture, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_get_cookie_header", js_capsurf_get_cookie_header, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_get_extra_headers", js_capsurf_get_extra_headers, 0);
+    defineGetterSetter(raw_ctx, global_obj, "__capsurf_external_css_text", js_capsurf_get_external_css_text, null);
     defineMethod(raw_ctx, global_obj, "__capsurf_set_cookie", js_capsurf_set_cookie, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_native_record_fetch", js_capsurf_native_record_fetch, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_open_popup", js_capsurf_open_popup, 2);

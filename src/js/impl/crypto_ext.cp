@@ -10,7 +10,11 @@ import { fillRandom } from "cap:crypto";
 
 const EVP_PKEY_RSA: c_int = 6;
 const EVP_PKEY_EC: c_int = 408;
+const EVP_PKEY_X448: c_int = 1035;
 const EVP_PKEY_ED448: c_int = 1088;
+
+const NID_secp521r1: c_int = 716;
+const POINT_CONVERSION_UNCOMPRESSED: c_int = 4;
 
 const RSA_PKCS1_PADDING: c_int = 1;
 const RSA_NO_PADDING: c_int = 3;
@@ -83,6 +87,18 @@ type FnEvpPkeyFromdata = *const fn (*!?, **u8!, c_int, *!?) callconv(.c) c_int;
 type FnCryptoMalloc = *const fn (usize, [*:0]const u8!, c_int) callconv(.c) *!?;
 type FnCryptoFree = *const fn (*!?, [*:0]const u8!, c_int) callconv(.c) void;
 
+type FnEvpPkeyDeriveInit = *const fn (*!?) callconv(.c) c_int;
+type FnEvpPkeyDeriveSetPeer = *const fn (*!?, *!?) callconv(.c) c_int;
+type FnEvpPkeyDerive = *const fn (*!?, [*]u8!?, *usize!) callconv(.c) c_int;
+
+type FnEcKeyNewByCurveName = *const fn (c_int) callconv(.c) *!?;
+type FnEcKeyFree = *const fn (*!?) callconv(.c) void;
+type FnEcKeyGet0Group = *const fn (*!?) callconv(.c) *!?;
+type FnEcPointNew = *const fn (*!?) callconv(.c) *!?;
+type FnEcPointFree = *const fn (*!?) callconv(.c) void;
+type FnEcPointMul = *const fn (*!?, *!?, *!?, *!?, *!?, *!?) callconv(.c) c_int;
+type FnEcPointPoint2Oct = *const fn (*!?, *!?, c_int, [*]u8!, usize, *!?) callconv(.c) usize;
+
 struct LibCryptoApi {
     evp_sha1: FnEvpMd;
     evp_sha256: FnEvpMd;
@@ -150,6 +166,16 @@ struct LibCryptoApi {
     fromdata: FnEvpPkeyFromdata;
     crypto_malloc: FnCryptoMalloc;
     crypto_free: FnCryptoFree;
+    derive_init: FnEvpPkeyDeriveInit;
+    derive_set_peer: FnEvpPkeyDeriveSetPeer;
+    derive: FnEvpPkeyDerive;
+    ec_key_new_by_curve_name: FnEcKeyNewByCurveName;
+    ec_key_free: FnEcKeyFree;
+    ec_key_get0_group: FnEcKeyGet0Group;
+    ec_point_new: FnEcPointNew;
+    ec_point_free: FnEcPointFree;
+    ec_point_mul: FnEcPointMul;
+    ec_point_point2oct: FnEcPointPoint2Oct;
 }
 
 let g_lc_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0);
@@ -257,6 +283,16 @@ fn getApi(): LibCryptoApi? {
         fromdata: lib.lookup(FnEvpPkeyFromdata, "EVP_PKEY_fromdata") orelse { g_lc_state.store(3, .release); return null; },
         crypto_malloc: lib.lookup(FnCryptoMalloc, "CRYPTO_malloc") orelse { g_lc_state.store(3, .release); return null; },
         crypto_free: lib.lookup(FnCryptoFree, "CRYPTO_free") orelse { g_lc_state.store(3, .release); return null; },
+        derive_init: lib.lookup(FnEvpPkeyDeriveInit, "EVP_PKEY_derive_init") orelse { g_lc_state.store(3, .release); return null; },
+        derive_set_peer: lib.lookup(FnEvpPkeyDeriveSetPeer, "EVP_PKEY_derive_set_peer") orelse { g_lc_state.store(3, .release); return null; },
+        derive: lib.lookup(FnEvpPkeyDerive, "EVP_PKEY_derive") orelse { g_lc_state.store(3, .release); return null; },
+        ec_key_new_by_curve_name: lib.lookup(FnEcKeyNewByCurveName, "EC_KEY_new_by_curve_name") orelse { g_lc_state.store(3, .release); return null; },
+        ec_key_free: lib.lookup(FnEcKeyFree, "EC_KEY_free") orelse { g_lc_state.store(3, .release); return null; },
+        ec_key_get0_group: lib.lookup(FnEcKeyGet0Group, "EC_KEY_get0_group") orelse { g_lc_state.store(3, .release); return null; },
+        ec_point_new: lib.lookup(FnEcPointNew, "EC_POINT_new") orelse { g_lc_state.store(3, .release); return null; },
+        ec_point_free: lib.lookup(FnEcPointFree, "EC_POINT_free") orelse { g_lc_state.store(3, .release); return null; },
+        ec_point_mul: lib.lookup(FnEcPointMul, "EC_POINT_mul") orelse { g_lc_state.store(3, .release); return null; },
+        ec_point_point2oct: lib.lookup(FnEcPointPoint2Oct, "EC_POINT_point2oct") orelse { g_lc_state.store(3, .release); return null; },
     };
 
     g_lc_api = api;
@@ -939,6 +975,17 @@ fn ecP521PkeyFromPriv(api: LibCryptoApi, raw_or_pkcs8: []const u8): *!? {
     const bn = api.bn_bin2bn(unsafe { @ptrCast(raw_or_pkcs8.ptr) }, 66, null) orelse return null;
     defer api.bn_free(bn);
     if (api.param_bld_push_bn(bld, "priv", bn) != 1) return null;
+
+    const eck = api.ec_key_new_by_curve_name(NID_secp521r1) orelse return null;
+    defer api.ec_key_free(eck);
+    const grp = api.ec_key_get0_group(eck) orelse return null;
+    const pt = api.ec_point_new(grp) orelse return null;
+    defer api.ec_point_free(pt);
+    if (api.ec_point_mul(grp, pt, bn, null, null, null) != 1) return null;
+    let pub_sec1: [133]u8 = [0; 133];
+    if (api.ec_point_point2oct(grp, pt, POINT_CONVERSION_UNCOMPRESSED, unsafe { @ptrCast(&pub_sec1[0]) }, 133, null) != 133) return null;
+    if (api.param_bld_push_octet(bld, "pub", unsafe { @ptrCast(&pub_sec1[0]) }, 133) != 1) return null;
+
     const params = api.param_bld_to_param(bld) orelse return null;
     defer api.param_free(params);
     const ctx = api.pkey_ctx_new_id(EVP_PKEY_EC, null) orelse return null;
@@ -1072,6 +1119,22 @@ pub fn ecP521Verify(sec1_or_spki: []const u8, hash_name: []const u8, sig_p1363: 
     return api.digest_verify(mctx, unsafe { @ptrCast(der_buf.ptr) }, @as(usize, @intCast(actual_len)), d_ptr, data.len) == 1;
 }
 
+pub fn ecP521DeriveBits(priv_raw_or_pkcs8: []const u8, pub_sec1_or_spki: []const u8): ([66]u8)? {
+    const api = getApi() orelse return null;
+    const priv_pkey = ecP521PkeyFromPriv(api, priv_raw_or_pkcs8) orelse return null;
+    defer api.pkey_free(priv_pkey);
+    const pub_pkey = ecP521PkeyFromPub(api, pub_sec1_or_spki) orelse return null;
+    defer api.pkey_free(pub_pkey);
+    const ctx = api.pkey_ctx_new(priv_pkey, null) orelse return null;
+    defer api.pkey_ctx_free(ctx);
+    if (api.derive_init(ctx) <= 0) return null;
+    if (api.derive_set_peer(ctx, pub_pkey) <= 0) return null;
+    let out: [66]u8 = [0; 66];
+    let out_len: usize = 66;
+    if (api.derive(ctx, unsafe { @ptrCast(&out[0]) }, &out_len) <= 0 || out_len != 66) return null;
+    return out;
+}
+
 // ============================================================================
 // Ed448
 // ============================================================================
@@ -1146,6 +1209,54 @@ pub fn ed448Verify(raw_or_spki: []const u8, sig: []const u8, data: []const u8): 
 }
 
 // ============================================================================
+// X448
+// ============================================================================
+
+pub fn x448PubFromPriv(raw_or_pkcs8: []const u8): ([56]u8)? {
+    const api = getApi() orelse return null;
+    let seed: []const u8 = raw_or_pkcs8;
+    if (seed.len == 72) seed = seed[16..72];
+    if (seed.len != 56) return null;
+    const pkey = api.new_raw_priv(EVP_PKEY_X448, null, unsafe { @ptrCast(seed.ptr) }, 56) orelse return null;
+    defer api.pkey_free(pkey);
+    let out: [56]u8 = [0; 56];
+    let len: usize = 56;
+    if (api.get_raw_pub(pkey, unsafe { @ptrCast(&out[0]) }, &len) != 1 || len != 56) return null;
+    return out;
+}
+
+pub fn x448DeriveBits(priv_raw_or_pkcs8: []const u8, pub_raw_or_spki: []const u8): ([56]u8)? {
+    const api = getApi() orelse return null;
+    let priv_slice: []const u8 = priv_raw_or_pkcs8;
+    if (priv_slice.len == 72) priv_slice = priv_slice[16..72];
+    if (priv_slice.len != 56) return null;
+    let pub_slice: []const u8 = pub_raw_or_spki;
+    if (pub_slice.len == 68) pub_slice = pub_slice[12..68];
+    if (pub_slice.len != 56) return null;
+
+    const priv_pkey = api.new_raw_priv(EVP_PKEY_X448, null, unsafe { @ptrCast(priv_slice.ptr) }, 56) orelse return null;
+    defer api.pkey_free(priv_pkey);
+    const pub_pkey = api.new_raw_pub(EVP_PKEY_X448, null, unsafe { @ptrCast(pub_slice.ptr) }, 56) orelse return null;
+    defer api.pkey_free(pub_pkey);
+    const ctx = api.pkey_ctx_new(priv_pkey, null) orelse return null;
+    defer api.pkey_ctx_free(ctx);
+    if (api.derive_init(ctx) <= 0) return null;
+    if (api.derive_set_peer(ctx, pub_pkey) <= 0) return null;
+    let out: [56]u8 = [0; 56];
+    let out_len: usize = 56;
+    if (api.derive(ctx, unsafe { @ptrCast(&out[0]) }, &out_len) <= 0 || out_len != 56) return null;
+    let all_zero = true;
+    for (b of out) {
+        if (b != 0) {
+            all_zero = false;
+            break;
+        }
+    }
+    if (all_zero) return null;
+    return out;
+}
+
+// ============================================================================
 // ML-DSA-44 / ML-DSA-65 / ML-DSA-87 (Zig std.crypto.sign.mldsa)
 // ============================================================================
 
@@ -1196,6 +1307,32 @@ pub fn mldsaGenerate(variant: u8): MlDsaKeyPairBytes? {
     if (variant == 44) return mldsaGenerateImpl(std.crypto.sign.mldsa.MLDSA44);
     if (variant == 65) return mldsaGenerateImpl(std.crypto.sign.mldsa.MLDSA65);
     if (variant == 87) return mldsaGenerateImpl(std.crypto.sign.mldsa.MLDSA87);
+    return null;
+}
+
+fn mldsaPubFromPrivImpl(comptime M: type, key_bytes: []const u8): ([]u8)? {
+    let kp_opt: (M.KeyPair)? = null;
+    if (key_bytes.len == 32) {
+        let seed: [32]u8 = [0; 32];
+        @memcpy(&seed, key_bytes);
+        kp_opt = M.KeyPair.generateDeterministic(seed) catch null;
+    } else if (key_bytes.len == M.SecretKey.encoded_length) {
+        let sk_arr: [M.SecretKey.encoded_length]u8 = [0; M.SecretKey.encoded_length];
+        @memcpy(&sk_arr, key_bytes);
+        const sk = M.SecretKey.fromBytes(sk_arr) catch return null;
+        kp_opt = M.KeyPair.fromSecretKey(sk) catch null;
+    }
+    const kp = kp_opt orelse return null;
+    const pk_arr = kp.public_key.toBytes();
+    const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+    @memcpy(out, &pk_arr);
+    return out;
+}
+
+pub fn mldsaPubFromPriv(variant: u8, key_bytes: []const u8): ([]u8)? {
+    if (variant == 44) return mldsaPubFromPrivImpl(std.crypto.sign.mldsa.MLDSA44, key_bytes);
+    if (variant == 65) return mldsaPubFromPrivImpl(std.crypto.sign.mldsa.MLDSA65, key_bytes);
+    if (variant == 87) return mldsaPubFromPrivImpl(std.crypto.sign.mldsa.MLDSA87, key_bytes);
     return null;
 }
 

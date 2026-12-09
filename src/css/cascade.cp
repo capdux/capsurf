@@ -4252,6 +4252,18 @@ pub struct ComputedStyle {
             if (tag != .H1 && tag != .H2 && tag != .H3 && tag != .H4 && tag != .H5 && tag != .H6) {
                 _.font_size_px = p.font_size_px;
             }
+            if (node.hasTag("font")) {
+                if (size_attr := node.getAttribute("size")) {
+                    const fs_trim = std.mem.trim(u8, size_attr, " \t\r\n");
+                    if (std.mem.eql(u8, fs_trim, "1")) { _.font_size_px = 9.0; }
+                    else if (std.mem.eql(u8, fs_trim, "2")) { _.font_size_px = 13.0; }
+                    else if (std.mem.eql(u8, fs_trim, "3")) { _.font_size_px = 16.0; }
+                    else if (std.mem.eql(u8, fs_trim, "4")) { _.font_size_px = 18.0; }
+                    else if (std.mem.eql(u8, fs_trim, "5")) { _.font_size_px = 24.0; }
+                    else if (std.mem.eql(u8, fs_trim, "6")) { _.font_size_px = 32.0; }
+                    else if (std.mem.eql(u8, fs_trim, "7")) { _.font_size_px = 48.0; }
+                }
+            }
             _.has_line_height = p.has_line_height;
             _.line_height_is_number = p.line_height_is_number;
             _.line_height_number = p.line_height_number;

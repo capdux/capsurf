@@ -2775,6 +2775,7 @@ fn collectElementOwnDeclarationsImpl(
     const sheet_texts = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, sheet_texts);
     let sheet_texts_idx: u32 = 0;
+    let used_external_css = false;
 
     const sn_len = rwGetArrayLen(ctx, style_nodes);
     let i: u32 = 0;
@@ -2801,6 +2802,13 @@ fn collectElementOwnDeclarationsImpl(
                         JS_FreeValue(ctx, r);
                     }
                     text = rwGetStrProp(ctx, alloc, sheet, "_cascadeCssText") ?? "";
+                    if (text.len == 0 && !used_external_css) {
+                        const ext_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_external_css_text") ?? "";
+                        if (ext_css.len > 0) {
+                            text = ext_css;
+                            used_external_css = true;
+                        }
+                    }
                 }
             }
         } else {

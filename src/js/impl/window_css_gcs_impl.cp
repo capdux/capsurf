@@ -1278,10 +1278,6 @@ fn gcsTryNativeComputedProp(
     if (!JS_IsFunction(ctx, get_prop_fn)) return null;
 
     if (std.mem.eql(u8, prop_name, "math-depth") || std.mem.eql(u8, prop_name, "math-style")) return null;
-    if (std.mem.eql(u8, prop_name, "font-size")) {
-        const tag_s = gcsGetStrProp(ctx, alloc, element, "tagName");
-        if (gcsEqlCI(tag_s, "font") && gcsHasAttr(ctx, element, "size")) return null;
-    }
     if (std.mem.eql(u8, prop_name, "width") || std.mem.eql(u8, prop_name, "height")) {
         let anc = JS_GetPropertyStr(ctx, element, "parentElement");
         if (gcsIsNullOrUndef(anc)) {

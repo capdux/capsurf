@@ -490,6 +490,21 @@ fn callSerializeShorthandMap(ctx: *JSContext, alloc: std.mem.Allocator, global_o
             * = JS_SetPropertyStr(ctx, obj, lh_z.ptr, jsNewString(ctx, entry.value));
         }
     }
+    if (std.mem.eql(u8, sh_name, "font")) {
+        const fv_extra: [6][]const u8 = [
+            "font-variant-ligatures",
+            "font-variant-alternates",
+            "font-variant-numeric",
+            "font-variant-east-asian",
+            "font-variant-position",
+            "font-variant-emoji",
+        ];
+        for (fvl of fv_extra) {
+            const v = if (fe := map.get(fvl)) fe.value else "normal";
+            const fvl_z = dupeZ(alloc, fvl) ?? continue;
+            * = JS_SetPropertyStr(ctx, obj, fvl_z.ptr, jsNewString(ctx, v));
+        }
+    }
     let args: [2]JSValue = [jsNewString(ctx, sh_name), obj];
     defer JS_FreeValue(ctx, args[0]);
     const res = JS_Call(ctx, f, global_obj, 2, &args);
@@ -795,7 +810,7 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
             if (isValidInlinePropValue(ctx, global_obj, k, v)) {
                 setEntryWithShorthand(ctx, alloc, global_obj, &map, k, raw_key, v, pri);
             }
-        } else if (std.mem.eql(u8, k, "border-radius") || std.mem.eql(u8, k, "column-rule") ||
+        } else if (std.mem.eql(u8, k, "font") || std.mem.eql(u8, k, "border-radius") || std.mem.eql(u8, k, "column-rule") ||
             std.mem.eql(u8, k, "columns") || std.mem.eql(u8, k, "border-color") ||
             std.mem.eql(u8, k, "border-style") || std.mem.eql(u8, k, "border-width") ||
             std.mem.eql(u8, k, "overscroll-behavior") || std.mem.eql(u8, k, "overflow") ||
@@ -1102,6 +1117,68 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
         "background-attachment", "background-origin", "background-clip", "background-color",
     ];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "background", bg_lhs[0..], false);
+
+    const fv_extra_lhs: [6][]const u8 = [
+        "font-variant-ligatures", "font-variant-alternates", "font-variant-numeric",
+        "font-variant-east-asian", "font-variant-position", "font-variant-emoji",
+    ];
+    if (font_e := map.get("font")) {
+        if (font_e.pending_var.len == 0 && !hasVarCall(font_e.value)) {
+            let fv_ok = true;
+            if (fv_caps := map.get("font-variant-caps")) {
+                if (!std.mem.eql(u8, fv_caps.value, "normal") || !std.mem.eql(u8, fv_caps.priority, font_e.priority) || fv_caps.pending_var.len > 0) {
+                    fv_ok = false;
+                }
+            }
+            if (fv_ok) {
+                for (fvl of fv_extra_lhs) {
+                    if (fe := map.get(fvl)) {
+                        if (!std.mem.eql(u8, fe.value, "normal") || !std.mem.eql(u8, fe.priority, font_e.priority) || fe.pending_var.len > 0) {
+                            fv_ok = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (fv_ok) {
+                if (map.get("font-variant-caps") != null) {
+                    skip.append(alloc, "font-variant-caps") catch {};
+                }
+                for (fvl of fv_extra_lhs) {
+                    if (map.get(fvl) != null) {
+                        skip.append(alloc, fvl) catch {};
+                    }
+                }
+            }
+        }
+    } else {
+        const font_lhs: [7][]const u8 = [
+            "font-style", "font-variant-caps", "font-weight", "font-stretch",
+            "font-size", "line-height", "font-family",
+        ];
+        let fv_ok = true;
+        if (fs_e := map.get("font-style")) {
+            for (fvl of fv_extra_lhs) {
+                if (fe := map.get(fvl)) {
+                    if (!std.mem.eql(u8, fe.value, "normal") || !std.mem.eql(u8, fe.priority, fs_e.priority) || fe.pending_var.len > 0) {
+                        fv_ok = false;
+                        break;
+                    }
+                }
+            }
+        } else {
+            fv_ok = false;
+        }
+        if (fv_ok) {
+            if (tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "font", font_lhs[0..], false)) {
+                for (fvl of fv_extra_lhs) {
+                    if (map.get(fvl) != null) {
+                        skip.append(alloc, fvl) catch {};
+                    }
+                }
+            }
+        }
+    }
 
     const ob_lhs: [2][]const u8 = ["overscroll-behavior-x", "overscroll-behavior-y"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "overscroll-behavior", ob_lhs[0..], false);
