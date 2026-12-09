@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **254/256 (99.2%)** | Phase 1294 补齐 `window.js` `resolveVarString`（`animation-*` 7/7 241/241、`transition-*` 4/4 137/137 全通）；仅余 2 项 WPT 上游 `<position>` 缺失 |
+| `/css/css-typed-om/` (256 全量) | **197/256 (6,694/6,956, 96.2% 子测, Phase 1437 `wpt_native_cli`)** | Phase 1437 补齐 `UNIT_TABLE` 64 单位、`CSSNumericValue.parse` 数学简化与 `StylePropertyMap` 校验（**+111 文件 / +3,967 子测**）；余 `CSSKeywordValue`(`currentcolor`/`auto`)、`0` 非负数字校验与 `var()` 列表 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
@@ -457,8 +457,8 @@
 
 | WPT 模块 / 过滤前缀 | 最近摸底统计 | 本轮新增已修复 (Phase 588–615) | 后续优先修复计划 |
 | :--- | :--- | :--- | :--- |
-| `/css/css-transitions/` | **19/20 PASS**, 1 FAIL, 0 TIMEOUT (214/215 subtests, Phase 1436 `wpt_native_cli`) | `transition-{valid,computed}` (`none`) 转绿（+2/+7） | `all-interpolates-same-as-explicit-property` (`125%` vs `expanded` 1 子测) |
-| `/css/css-animations/` | **57/58 PASS**, 1 FAIL, 0 TIMEOUT (434/435 subtests, Phase 1436 `wpt_native_cli`) | `animation-range-*`、`animation-delay-computed`、`animation-iteration-count-*`、`multiple-from-to` 转绿（+7/+10） | `animation-range-start-valid` (`cover calc(1% * sign(...))` 1 子测) |
+| `/css/css-transitions/` | **20/20 PASS (100%)**, 0 FAIL, 0 TIMEOUT (215/215 subtests, Phase 1437 `wpt_native_cli`) | `all-interpolates-same-as-explicit-property` (`125%`) 转绿，已全过不再重测 | — |
+| `/css/css-animations/` | **57/58 PASS**, 1 FAIL, 0 TIMEOUT (434/435 subtests, Phase 1437 `wpt_native_cli`) | `animation-range-start-valid` (`cover calc(1% * sign(...))`) 转绿 | `animation-multiple-from-to` (`100.03px` 微小时间漂移) |
 | `/css/css-sizing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (331/331 subtests, Phase 1419 `wpt_native_cli`) | `intrinsic-percent-replaced-{028,033}` 全绿 | — |
 | `/css/css-tables/` | **18/18 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1432 `wpt_native_cli`) | `table-row-group-color-inheritance-001` 转绿，已全过不再重测 | — |
 | `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |
@@ -485,6 +485,8 @@
 | `/css/css-grid/parsing/` | **46/61 PASS**, 15 FAIL, 0 TIMEOUT (1,410/1,598 subtests, Phase 1429 `wpt_native_cli`) | **+4 文件/+6 子测**：`grid-auto-rows-valid` (`auto /**/`)、`grid-template-columns-valid` (`repeat(1, [] 10px [])`) 转绿 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple`、`\31 st` 空格 |
 | `/css/css-values/minmax-` | **17/19 PASS**, 2 FAIL, 0 TIMEOUT (697/708 subtests, Phase 1433 `wpt_native_cli`) | `minmax-percentage-serialize` 转绿 | `minmax-length-percent-serialize`、`minmax-length-serialize` |
 | `/css/css-values/round-` | **3/4 PASS**, 1 FAIL, 0 TIMEOUT (560/566 subtests, Phase 1433 `wpt_native_cli`) | `round-function` (`-0.0` 符号) 转绿 | `round-mod-rem-serialize` (`scale(calc(round(1,0)))`) |
+| `/css/css-logical/` | **56/58 PASS**, 2 FAIL, 0 TIMEOUT (631/635 subtests, Phase 1437 `wpt_native_cli`) | 逻辑属性与书写模式映射基线 | `border-block-color-invalid`、`border-inline-color-invalid` |
+| `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |
 
 ---
 

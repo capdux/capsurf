@@ -1362,7 +1362,7 @@ struct UnitInfo {
     has_factor: bool;
 }
 
-const UNIT_TABLE: [32]UnitInfo = [
+const UNIT_TABLE: [64]UnitInfo = [
     UnitInfo { name: "number", kind: .number, factor: 1.0, has_factor: true },
     UnitInfo { name: "percent", kind: .percent, factor: 1.0, has_factor: true },
     UnitInfo { name: "px", kind: .length, factor: 1.0, has_factor: true },
@@ -1375,13 +1375,45 @@ const UNIT_TABLE: [32]UnitInfo = [
     UnitInfo { name: "em", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "rem", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "ex", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "rex", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cap", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "rcap", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "ch", kind: .length, factor: 1.0, has_factor: false },
-    UnitInfo { name: "vw", kind: .length, factor: 1.0, has_factor: false },
-    UnitInfo { name: "vh", kind: .length, factor: 1.0, has_factor: false },
-    UnitInfo { name: "vmin", kind: .length, factor: 1.0, has_factor: false },
-    UnitInfo { name: "vmax", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "rch", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "ic", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "ric", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "lh", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "rlh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vw", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vi", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vb", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vmin", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "vmax", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svw", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svi", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svb", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svmin", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "svmax", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvw", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvi", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvb", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvmin", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "lvmax", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvw", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvi", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvb", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvmin", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "dvmax", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqw", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqh", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqi", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqb", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqmin", kind: .length, factor: 1.0, has_factor: false },
+    UnitInfo { name: "cqmax", kind: .length, factor: 1.0, has_factor: false },
     UnitInfo { name: "deg", kind: .angle, factor: 1.0, has_factor: true },
     UnitInfo { name: "grad", kind: .angle, factor: 0.9, has_factor: true },
     UnitInfo { name: "rad", kind: .angle, factor: 180.0 / std.math.pi, has_factor: true },
@@ -3154,6 +3186,388 @@ fn parseNumericLiteral(s: []const u8): ParsedNumericLiteral? {
     return ParsedNumericLiteral { val: v, unit: info.name };
 }
 
+fn isMathWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c';
+}
+
+fn isMathFuncStart(s: []const u8): bool {
+    if (s.len < 5 || s[s.len - 1] != ')') return false;
+    let lbuf: [6]u8 = undefined;
+    if (s.len >= 5 && std.mem.eql(u8, toLowerBuf(s[0..5], &lbuf), "calc(")) return true;
+    if (s.len >= 4 && std.mem.eql(u8, toLowerBuf(s[0..4], &lbuf), "min(")) return true;
+    if (s.len >= 4 && std.mem.eql(u8, toLowerBuf(s[0..4], &lbuf), "max(")) return true;
+    if (s.len >= 6 && std.mem.eql(u8, toLowerBuf(s[0..6], &lbuf), "clamp(")) return true;
+    return false;
+}
+
+struct SumSlot {
+    is_unit: bool;
+    val: f64;
+    unit: []const u8;
+    js_val: JSValue;
+}
+
+struct MathExprParser {
+    ctx: *JSContext;
+    src: []const u8;
+    pos: usize;
+
+    fn skipWs(*_) {
+        while (_.pos < _.src.len && isMathWs(_.src[_.pos])) {
+            _.pos += 1;
+        }
+    }
+
+    fn eof(): bool {
+        return _.pos >= _.src.len;
+    }
+
+    fn parseSum(*_): JSValue {
+        const first = _.parseProduct();
+        if (jsIsException(first)) return first;
+
+        const alloc = std.heap.c_allocator;
+        let raw_items = std.ArrayListUnmanaged(JSValue).empty;
+        let raw_neg = std.ArrayListUnmanaged(bool).empty;
+        defer {
+            for (it of raw_items.items) JS_FreeValue(_.ctx, it);
+            raw_items.deinit(alloc);
+            raw_neg.deinit(alloc);
+        }
+        raw_items.append(alloc, first) catch return jsException();
+        raw_neg.append(alloc, false) catch return jsException();
+
+        while (true) {
+            const p_before = _.pos;
+            _.skipWs();
+            if (_.pos >= _.src.len) break;
+            const op = _.src[_.pos];
+            if (op != '+' && op != '-') {
+                _.pos = p_before;
+                break;
+            }
+            const had_ws_before = _.pos > p_before;
+            const has_ws_after = (_.pos + 1 < _.src.len) && isMathWs(_.src[_.pos + 1]);
+            if (!had_ws_before && !has_ws_after) {
+                _.pos = p_before;
+                break;
+            }
+            if (!has_ws_after) return webidlThrowDOMException(_.ctx, "Invalid CSS numeric value", "SyntaxError");
+            _.pos += 1;
+            _.skipWs();
+            const rhs = _.parseProduct();
+            if (jsIsException(rhs)) return rhs;
+            raw_items.append(alloc, rhs) catch return jsException();
+            raw_neg.append(alloc, op == '-') catch return jsException();
+        }
+
+        if (raw_items.items.len == 1) {
+            const out = JS_DupValue(_.ctx, raw_items.items[0]);
+            return out;
+        }
+
+        let slots = std.ArrayListUnmanaged(SumSlot).empty;
+        defer {
+            for (sl of slots.items) {
+                if (!sl.is_unit) JS_FreeValue(_.ctx, sl.js_val);
+            }
+            slots.deinit(alloc);
+        }
+
+        let i: usize = 0;
+        while (i < raw_items.items.len) : (i += 1) {
+            const it = raw_items.items[i];
+            const neg = raw_neg.items[i];
+            if (uptr := JS_GetOpaque(it, g_css_unit_value_class_id)) {
+                const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
+                const eff_val = if (neg) -ud.value else ud.value;
+                const uinfo = lookupUnit(ud.unit);
+                let merged = false;
+                let si: usize = 0;
+                while (si < slots.items.len) : (si += 1) {
+                    if (!slots.items[si].is_unit) continue;
+                    const su = slots.items[si].unit;
+                    if (std.mem.eql(u8, su, ud.unit)) {
+                        slots.items[si].val += eff_val;
+                        merged = true;
+                        break;
+                    }
+                    if (uinfo != null && uinfo.?.has_factor) {
+                        if (sinfo := lookupUnit(su)) {
+                            if (sinfo.has_factor && sinfo.kind == uinfo.?.kind) {
+                                const canon = canonicalUnitName(su);
+                                slots.items[si].val = slots.items[si].val * sinfo.factor + eff_val * uinfo.?.factor;
+                                slots.items[si].unit = canon;
+                                merged = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!merged) {
+                    if (neg) {
+                        const neg_obj = makeMathUnaryInstance(_.ctx, g_css_math_negate_class_id, "negate", it);
+                        if (jsIsException(neg_obj)) return neg_obj;
+                        slots.append(alloc, SumSlot { is_unit: false, val: 0.0, unit: "", js_val: neg_obj }) catch return jsException();
+                    } else {
+                        slots.append(alloc, SumSlot { is_unit: true, val: ud.value, unit: ud.unit, js_val: jsUndefined() }) catch return jsException();
+                    }
+                }
+            } else {
+                const elem = if (neg) makeMathUnaryInstance(_.ctx, g_css_math_negate_class_id, "negate", it) else JS_DupValue(_.ctx, it);
+                if (jsIsException(elem)) return elem;
+                slots.append(alloc, SumSlot { is_unit: false, val: 0.0, unit: "", js_val: elem }) catch return jsException();
+            }
+        }
+
+        let final_items = std.ArrayListUnmanaged(JSValue).empty;
+        defer {
+            for (fi of final_items.items) JS_FreeValue(_.ctx, fi);
+            final_items.deinit(alloc);
+        }
+        for (sl of slots.items) {
+            if (sl.is_unit) {
+                const uv = makeUnitValueInstance(_.ctx, sl.val, sl.unit);
+                if (jsIsException(uv)) return uv;
+                final_items.append(alloc, uv) catch return jsException();
+            } else {
+                final_items.append(alloc, JS_DupValue(_.ctx, sl.js_val)) catch return jsException();
+            }
+        }
+        if (final_items.items.len == 1) {
+            return JS_DupValue(_.ctx, final_items.items[0]);
+        }
+        return makeMathVariadicInstance(_.ctx, g_css_math_sum_class_id, "sum", final_items.items, false);
+    }
+
+    fn parseProduct(*_): JSValue {
+        let cur = _.parseFactor();
+        if (jsIsException(cur)) return cur;
+
+        const alloc = std.heap.c_allocator;
+        let items = std.ArrayListUnmanaged(JSValue).empty;
+        defer {
+            for (it of items.items) JS_FreeValue(_.ctx, it);
+            items.deinit(alloc);
+        }
+        items.append(alloc, cur) catch return jsException();
+
+        while (true) {
+            const p_before = _.pos;
+            _.skipWs();
+            if (_.pos >= _.src.len) {
+                _.pos = p_before;
+                break;
+            }
+            const op = _.src[_.pos];
+            if (op != '*' && op != '/') {
+                _.pos = p_before;
+                break;
+            }
+            _.pos += 1;
+            _.skipWs();
+            const rhs = _.parseFactor();
+            if (jsIsException(rhs)) return rhs;
+
+            if (op == '/') {
+                if (rptr := JS_GetOpaque(rhs, g_css_unit_value_class_id)) {
+                    const rd = unsafe { @as(*CssUnitValueData, @ptrCast(rptr)) };
+                    if (std.mem.eql(u8, rd.unit, "number") && rd.value == 0.0) {
+                        JS_FreeValue(_.ctx, rhs);
+                        return webidlThrowDOMException(_.ctx, "Division by zero", "SyntaxError");
+                    }
+                }
+            }
+
+            // Try folding adjacent CSSUnitValue when one side is "number"
+            let folded = false;
+            const last_idx = items.items.len - 1;
+            if (lptr := JS_GetOpaque(items.items[last_idx], g_css_unit_value_class_id)) {
+                if (rptr := JS_GetOpaque(rhs, g_css_unit_value_class_id)) {
+                    const ld = unsafe { @as(*CssUnitValueData, @ptrCast(lptr)) };
+                    const rd = unsafe { @as(*CssUnitValueData, @ptrCast(rptr)) };
+                    if (op == '*') {
+                        if (std.mem.eql(u8, ld.unit, "number")) {
+                            const nv = makeUnitValueInstance(_.ctx, ld.value * rd.value, rd.unit);
+                            if (jsIsException(nv)) { JS_FreeValue(_.ctx, rhs); return nv; }
+                            JS_FreeValue(_.ctx, items.items[last_idx]);
+                            items.items[last_idx] = nv;
+                            JS_FreeValue(_.ctx, rhs);
+                            folded = true;
+                        } else if (std.mem.eql(u8, rd.unit, "number")) {
+                            const nv = makeUnitValueInstance(_.ctx, ld.value * rd.value, ld.unit);
+                            if (jsIsException(nv)) { JS_FreeValue(_.ctx, rhs); return nv; }
+                            JS_FreeValue(_.ctx, items.items[last_idx]);
+                            items.items[last_idx] = nv;
+                            JS_FreeValue(_.ctx, rhs);
+                            folded = true;
+                        }
+                    } else {
+                        if (std.mem.eql(u8, rd.unit, "number")) {
+                            const nv = makeUnitValueInstance(_.ctx, ld.value / rd.value, ld.unit);
+                            if (jsIsException(nv)) { JS_FreeValue(_.ctx, rhs); return nv; }
+                            JS_FreeValue(_.ctx, items.items[last_idx]);
+                            items.items[last_idx] = nv;
+                            JS_FreeValue(_.ctx, rhs);
+                            folded = true;
+                        }
+                    }
+                }
+            }
+            if (!folded) {
+                if (op == '/') {
+                    const inv = makeMathUnaryInstance(_.ctx, g_css_math_invert_class_id, "invert", rhs);
+                    JS_FreeValue(_.ctx, rhs);
+                    if (jsIsException(inv)) return inv;
+                    items.append(alloc, inv) catch return jsException();
+                } else {
+                    items.append(alloc, rhs) catch return jsException();
+                }
+            }
+        }
+
+        if (items.items.len == 1) {
+            return JS_DupValue(_.ctx, items.items[0]);
+        }
+        return makeMathVariadicInstance(_.ctx, g_css_math_product_class_id, "product", items.items, true);
+    }
+
+    fn parseFactor(*_): JSValue {
+        _.skipWs();
+        if (_.pos >= _.src.len) {
+            return webidlThrowDOMException(_.ctx, "Unexpected end of CSS numeric expression", "SyntaxError");
+        }
+        const c = _.src[_.pos];
+        if (c == '(') {
+            _.pos += 1;
+            _.skipWs();
+            const inner = _.parseSum();
+            if (jsIsException(inner)) return inner;
+            _.skipWs();
+            if (_.pos >= _.src.len || _.src[_.pos] != ')') {
+                JS_FreeValue(_.ctx, inner);
+                return webidlThrowDOMException(_.ctx, "Expected ')'", "SyntaxError");
+            }
+            _.pos += 1;
+            return inner;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            const name_start = _.pos;
+            while (_.pos < _.src.len) {
+                const nc = _.src[_.pos];
+                if ((nc >= 'a' && nc <= 'z') || (nc >= 'A' && nc <= 'Z') || (nc >= '0' && nc <= '9') || nc == '-') {
+                    _.pos += 1;
+                } else break;
+            }
+            const fname = _.src[name_start.._.pos];
+            if (_.pos >= _.src.len || _.src[_.pos] != '(') {
+                return webidlThrowDOMException(_.ctx, "Invalid CSS numeric function", "SyntaxError");
+            }
+            _.pos += 1;
+            let lbuf: [16]u8 = undefined;
+            if (fname.len > lbuf.len) {
+                return webidlThrowDOMException(_.ctx, "Unsupported CSS numeric function", "SyntaxError");
+            }
+            const lower = toLowerBuf(fname, &lbuf);
+            if (std.mem.eql(u8, lower, "calc")) {
+                _.skipWs();
+                const inner = _.parseSum();
+                if (jsIsException(inner)) return inner;
+                _.skipWs();
+                if (_.pos >= _.src.len || _.src[_.pos] != ')') {
+                    JS_FreeValue(_.ctx, inner);
+                    return webidlThrowDOMException(_.ctx, "Expected ')'", "SyntaxError");
+                }
+                _.pos += 1;
+                return inner;
+            } else if (std.mem.eql(u8, lower, "min") || std.mem.eql(u8, lower, "max") || std.mem.eql(u8, lower, "clamp")) {
+                const alloc = std.heap.c_allocator;
+                let args = std.ArrayListUnmanaged(JSValue).empty;
+                defer {
+                    for (a of args.items) JS_FreeValue(_.ctx, a);
+                    args.deinit(alloc);
+                }
+                while (true) {
+                    _.skipWs();
+                    const arg = _.parseSum();
+                    if (jsIsException(arg)) return arg;
+                    args.append(alloc, arg) catch return jsException();
+                    _.skipWs();
+                    if (_.pos >= _.src.len) {
+                        return webidlThrowDOMException(_.ctx, "Expected ')'", "SyntaxError");
+                    }
+                    if (_.src[_.pos] == ',') {
+                        _.pos += 1;
+                        continue;
+                    }
+                    if (_.src[_.pos] == ')') {
+                        _.pos += 1;
+                        break;
+                    }
+                    return webidlThrowDOMException(_.ctx, "Expected ',' or ')'", "SyntaxError");
+                }
+                if (std.mem.eql(u8, lower, "clamp")) {
+                    if (args.items.len != 3) return webidlThrowDOMException(_.ctx, "clamp() requires 3 arguments", "SyntaxError");
+                    return makeMathClampInstance(_.ctx, args.items[0], args.items[1], args.items[2]);
+                }
+                const cid = if (std.mem.eql(u8, lower, "min")) g_css_math_min_class_id else g_css_math_max_class_id;
+                const op = if (std.mem.eql(u8, lower, "min")) "min" else "max";
+                return makeMathVariadicInstance(_.ctx, cid, op, args.items, false);
+            }
+            return webidlThrowDOMException(_.ctx, "Unsupported CSS numeric function", "SyntaxError");
+        }
+
+        // Parse numeric literal / dimension / percentage
+        const tok_start = _.pos;
+        if (_.src[_.pos] == '+' || _.src[_.pos] == '-') _.pos += 1;
+        while (_.pos < _.src.len) {
+            const tc = _.src[_.pos];
+            if (isMathWs(tc) || tc == ')' || tc == ',' || tc == '*' || tc == '/') break;
+            if ((tc == '+' || tc == '-') && _.pos > tok_start) {
+                const prev = _.src[_.pos - 1];
+                if (prev != 'e' && prev != 'E') break;
+            }
+            _.pos += 1;
+        }
+        const tok = _.src[tok_start.._.pos];
+        if (lit := parseNumericLiteral(tok)) {
+            return makeUnitValueInstance(_.ctx, lit.val, lit.unit);
+        }
+        return webidlThrowDOMException(_.ctx, "Invalid CSS numeric literal", "SyntaxError");
+    }
+}
+
+fn parseCssNumericExpr(ctx: *JSContext, text: []const u8): JSValue {
+    const t = trimAscii(text);
+    if (!isMathFuncStart(t)) return webidlThrowDOMException(ctx, "Invalid CSS numeric value", "SyntaxError");
+    let lbuf: [5]u8 = undefined;
+    const is_top_calc = t.len >= 5 && std.mem.eql(u8, toLowerBuf(t[0..5], &lbuf), "calc(");
+    let parser = MathExprParser { ctx: ctx, src: t, pos: 0 };
+    const res = parser.parseFactor();
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowDOMException(ctx, "Invalid CSS numeric value", "SyntaxError");
+    }
+    parser.skipWs();
+    if (!parser.eof()) {
+        JS_FreeValue(ctx, res);
+        return webidlThrowDOMException(ctx, "Unexpected trailing tokens", "SyntaxError");
+    }
+    if (is_top_calc && JS_GetOpaque(res, g_css_unit_value_class_id) != null) {
+        let items: [1]JSValue = [res];
+        const sum_obj = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", items[0..1], false);
+        JS_FreeValue(ctx, res);
+        if (jsIsException(sum_obj)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return webidlThrowDOMException(ctx, "Invalid CSS numeric value", "SyntaxError");
+        }
+        return sum_obj;
+    }
+    return res;
+}
+
 @c fn qjs_css_numeric_parse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return webidlThrowDOMException(ctx, "Invalid CSS numeric value", "SyntaxError");
@@ -3162,6 +3576,9 @@ fn parseNumericLiteral(s: []const u8): ParsedNumericLiteral? {
     const t = trimAscii(s);
     if (lit := parseNumericLiteral(t)) {
         return makeUnitValueInstance(ctx, lit.val, lit.unit);
+    }
+    if (isMathFuncStart(t)) {
+        return parseCssNumericExpr(ctx, t);
     }
     // Delegate to global opts.parseTypedNumericValue if present
     const g = JS_GetGlobalObject(ctx);
@@ -5572,6 +5989,116 @@ fn isColorProperty(prop: []const u8): bool {
         std.mem.endsWith(u8, prop, "-color");
 }
 
+fn isCssWideKeyword(text: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(text, "initial") ||
+        std.ascii.eqlIgnoreCase(text, "inherit") ||
+        std.ascii.eqlIgnoreCase(text, "unset") ||
+        std.ascii.eqlIgnoreCase(text, "revert") ||
+        std.ascii.eqlIgnoreCase(text, "revert-layer");
+}
+
+const SHORTHAND_PROPS: [74][]const u8 = [
+    "all", "animation", "animation-range", "background", "background-position",
+    "border", "border-block", "border-block-color", "border-block-end", "border-block-start",
+    "border-block-style", "border-block-width", "border-bottom", "border-color", "border-image",
+    "border-inline", "border-inline-color", "border-inline-end", "border-inline-start", "border-inline-style",
+    "border-inline-width", "border-left", "border-radius", "border-right", "border-style",
+    "border-top", "border-width", "column-rule", "columns", "contain-intrinsic-size",
+    "container", "flex", "flex-flow", "font", "font-synthesis",
+    "font-variant", "gap", "grid", "grid-area", "grid-column",
+    "grid-gap", "grid-row", "grid-template", "inset", "inset-block",
+    "inset-inline", "list-style", "margin", "margin-block", "margin-inline",
+    "mask", "mask-border", "offset", "outline", "overflow",
+    "overscroll-behavior", "padding", "padding-block", "padding-inline", "place-content",
+    "place-items", "place-self", "scroll-margin", "scroll-margin-block", "scroll-margin-inline",
+    "scroll-padding", "scroll-padding-block", "scroll-padding-inline", "text-decoration", "text-emphasis",
+    "transition", "marker", "white-space", "text-wrap",
+];
+
+fn isShorthandProperty(prop: []const u8): bool {
+    for (p of SHORTHAND_PROPS) {
+        if (std.mem.eql(u8, p, prop)) return true;
+    }
+    return false;
+}
+
+const NON_NEGATIVE_PROPS: [85][]const u8 = [
+    "width", "height", "min-width", "min-height", "max-width", "max-height",
+    "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+    "column-width", "column-height", "column-count", "column-gap", "row-gap", "column-rule-width",
+    "background-size", "flex-grow", "flex-shrink", "flex-basis",
+    "animation-iteration-count", "animation-duration", "transition-duration",
+    "border-image-width", "border-image-outset", "border-image-slice",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-block-start-width", "border-block-end-width", "border-inline-start-width", "border-inline-end-width",
+    "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+    "border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+    "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+    "scroll-padding-block-start", "scroll-padding-block-end", "scroll-padding-inline-start", "scroll-padding-inline-end",
+    "font-size", "font-size-adjust", "font-stretch", "line-height",
+    "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows",
+    "shape-margin", "stroke-dasharray", "stroke-miterlimit", "stroke-width",
+    "tab-size", "outline-width", "overflow-clip-margin", "perspective",
+    "opacity", "orphans", "widows", "zoom", "aspect-ratio", "r", "rx", "ry", "cx",
+];
+
+fn isNonNegativeProperty(prop: []const u8): bool {
+    for (p of NON_NEGATIVE_PROPS) {
+        if (std.mem.eql(u8, p, prop)) return true;
+    }
+    return false;
+}
+
+fn checkCssSupportsValue(ctx: *JSContext, prop: []const u8, val_text: []const u8): bool {
+    if (std.mem.startsWith(u8, prop, "--")) return true;
+    if (!isValidPropIdent(prop)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const valid_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_isValidCssValue") };
+    defer JS_FreeValue(ctx, valid_fn);
+    if (JS_IsFunction(ctx, valid_fn)) {
+        const pval = jsNewString(ctx, prop);
+        const vval = jsNewString(ctx, val_text);
+        defer JS_FreeValue(ctx, pval);
+        defer JS_FreeValue(ctx, vval);
+        let sargs: [2]JSValue = [pval, vval];
+        const res = unsafe { JS_Call(ctx, valid_fn, g, 2, @ptrCast(&sargs[0])) };
+        if (jsIsException(res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return false;
+        }
+        const ok = jsToBool(ctx, res);
+        JS_FreeValue(ctx, res);
+        return ok;
+    }
+    const css_obj = unsafe { JS_GetPropertyStr(ctx, g, "CSS") };
+    defer JS_FreeValue(ctx, css_obj);
+    if (!jsIsUndefined(css_obj)) {
+        const sup_fn = unsafe { JS_GetPropertyStr(ctx, css_obj, "supports") };
+        defer JS_FreeValue(ctx, sup_fn);
+        if (JS_IsFunction(ctx, sup_fn)) {
+            const pval = jsNewString(ctx, prop);
+            const vval = jsNewString(ctx, val_text);
+            defer JS_FreeValue(ctx, pval);
+            defer JS_FreeValue(ctx, vval);
+            let sargs: [2]JSValue = [pval, vval];
+            const res = unsafe { JS_Call(ctx, sup_fn, css_obj, 2, @ptrCast(&sargs[0])) };
+            if (jsIsException(res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                return false;
+            }
+            const ok = jsToBool(ctx, res);
+            JS_FreeValue(ctx, res);
+            return ok;
+        }
+    }
+    return true;
+}
+
 fn normalizePropertyName(raw: []const u8, alloc: std.mem.Allocator): []u8 {
     let out = dupStr(raw);
     if (!std.mem.startsWith(u8, out, "--")) {
@@ -6197,10 +6724,33 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
         }
     }
 
+    if (isShorthandProperty(prop)) {
+        return makeStyleValueInstance(ctx, g_css_style_value_class_id, text, prop);
+    }
+
     if (lit := parseNumericLiteral(text)) {
         const uv = makeUnitValueInstance(ctx, lit.val, lit.unit);
+        if (isNonNegativeProperty(prop) && lit.val < 0.0 && !jsIsException(uv)) {
+            let items: [1]JSValue = [uv];
+            const sum_obj = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", items[0..1], false);
+            JS_FreeValue(ctx, uv);
+            if (!jsIsException(sum_obj)) {
+                setAssociatedProperty(ctx, sum_obj, prop);
+                return sum_obj;
+            }
+        }
         setAssociatedProperty(ctx, uv, prop);
         return uv;
+    }
+
+    if (isMathFuncStart(text)) {
+        const mv = parseCssNumericExpr(ctx, text);
+        if (!jsIsException(mv)) {
+            setAssociatedProperty(ctx, mv, prop);
+            return mv;
+        }
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
     }
 
     if (comma := std.mem.indexOfScalar(u8, text, ',')) {
@@ -6213,6 +6763,9 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
     }
 
     if (isKeywordIdent(text)) {
+        if (isCssWideKeyword(text)) {
+            return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, text, prop);
+        }
         if (isColorProperty(prop)) {
             if (std.ascii.eqlIgnoreCase(text, "currentcolor") ||
                 (std.ascii.eqlIgnoreCase(text, "auto") && (std.mem.eql(u8, prop, "accent-color") || std.mem.eql(u8, prop, "caret-color")))) {
@@ -6646,6 +7199,8 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
 
     let text_out = std.ArrayListUnmanaged(u8).empty;
     defer text_out.deinit(alloc);
+    const is_custom = std.mem.startsWith(u8, prop, "--");
+    const non_neg = !is_custom && isNonNegativeProperty(prop);
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
@@ -6658,13 +7213,31 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         if (i > 1) text_out.appendSlice(alloc, ", ") catch return jsException();
         const s = callToString(ctx, v) orelse return jsException();
         defer freeStr(s);
-        text_out.appendSlice(alloc, s) catch return jsException();
+        let wrap_calc = false;
+        if (non_neg && v.tag == JS_TAG_OBJECT) {
+            if (uptr := JS_GetOpaque(v, g_css_unit_value_class_id)) {
+                const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
+                if (ud.value < 0.0) wrap_calc = true;
+            }
+        }
+        if (wrap_calc) {
+            text_out.appendSlice(alloc, "calc(") catch return jsException();
+            text_out.appendSlice(alloc, s) catch return jsException();
+            text_out.appendSlice(alloc, ")") catch return jsException();
+        } else {
+            text_out.appendSlice(alloc, s) catch return jsException();
+        }
     }
-    if (hasTopLevelSemicolon(text_out.items)) return webidlThrowTypeError(ctx, "Invalid property value");
-    if (!std.mem.startsWith(u8, prop, "--")) {
+    if (text_out.items.len == 0 || hasTopLevelSemicolon(text_out.items) || hasTopLevelImportant(text_out.items)) {
+        return webidlThrowTypeError(ctx, "Invalid property value");
+    }
+    if (!is_custom) {
         const first_v = unsafe { argv[1] };
         if (first_v.tag == JS_TAG_OBJECT && isNumericValueObj(first_v) && std.mem.eql(u8, prop, "direction")) {
             return webidlThrowTypeError(ctx, "Invalid property value for direction");
+        }
+        if (!checkCssSupportsValue(ctx, prop, text_out.items)) {
+            return webidlThrowTypeError(ctx, "Invalid property value");
         }
     }
 
@@ -6697,11 +7270,32 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         }
     }
     if (argc == 2 && isAnyCssStyleValue(ctx, unsafe { argv[1] })) {
-        const cloned = cloneCssStyleValue(ctx, unsafe { argv[1] });
-        setAssociatedProperty(ctx, cloned, prop);
-        d.assoc.append(alloc, AssocEntry { prop: dupStr(prop), decl_val: written, val: cloned }) catch {
-            freeStr(written); JS_FreeValue(ctx, cloned);
-        };
+        let cached = cloneCssStyleValue(ctx, unsafe { argv[1] });
+        if (non_neg) {
+            if (uptr := JS_GetOpaque(cached, g_css_unit_value_class_id)) {
+                const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
+                if (ud.value < 0.0) {
+                    let sitems: [1]JSValue = [cached];
+                    const sum_obj = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", sitems[0..1], false);
+                    JS_FreeValue(ctx, cached);
+                    if (!jsIsException(sum_obj)) {
+                        cached = sum_obj;
+                    } else {
+                        const exc = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc);
+                        cached = jsUndefined();
+                    }
+                }
+            }
+        }
+        if (!jsIsUndefined(cached)) {
+            setAssociatedProperty(ctx, cached, prop);
+            d.assoc.append(alloc, AssocEntry { prop: dupStr(prop), decl_val: written, val: cached }) catch {
+                freeStr(written); JS_FreeValue(ctx, cached);
+            };
+        } else {
+            freeStr(written);
+        }
     } else {
         freeStr(written);
     }
@@ -6728,13 +7322,36 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     let text_out = std.ArrayListUnmanaged(u8).empty;
     defer text_out.deinit(alloc);
     if (cur.len > 0) text_out.appendSlice(alloc, cur) catch return jsException();
+    const is_custom = std.mem.startsWith(u8, prop, "--");
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
         if (v.tag != JS_TAG_STRING && !isAnyCssStyleValue(ctx, v)) return webidlThrowTypeError(ctx, "Expected CSSStyleValue or string");
-        if (text_out.items.len > 0) text_out.appendSlice(alloc, ", ") catch return jsException();
+        if (ap := getAssociatedProperty(ctx, v)) {
+            if (!std.mem.eql(u8, ap, prop)) return webidlThrowTypeError(ctx, "CSSStyleValue is associated with another property");
+        }
         const s = callToString(ctx, v) orelse return jsException(); defer freeStr(s);
+        if (s.len == 0 || hasTopLevelSemicolon(s) || hasTopLevelImportant(s)) {
+            return webidlThrowTypeError(ctx, "Invalid property value");
+        }
+        if (!is_custom && !checkCssSupportsValue(ctx, prop, s)) {
+            return webidlThrowTypeError(ctx, "Invalid property value");
+        }
+        if (text_out.items.len > 0) text_out.appendSlice(alloc, ", ") catch return jsException();
         text_out.appendSlice(alloc, s) catch return jsException();
+    }
+    if (!is_custom && !checkCssSupportsValue(ctx, prop, text_out.items)) {
+        return webidlThrowTypeError(ctx, "Invalid property value");
+    }
+    let idx: usize = 0;
+    while (idx < d.assoc.items.len) : (idx += 1) {
+        if (std.mem.eql(u8, d.assoc.items[idx].prop, prop)) {
+            freeStr(d.assoc.items[idx].prop);
+            freeStr(d.assoc.items[idx].decl_val);
+            JS_FreeValue(ctx, d.assoc.items[idx].val);
+            * = d.assoc.orderedRemove(idx);
+            break;
+        }
     }
     const set_fn = unsafe { JS_GetPropertyStr(ctx, decl, "setProperty") };
     defer JS_FreeValue(ctx, set_fn);

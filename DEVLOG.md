@@ -4774,3 +4774,9 @@
   - `window_css_used_p2_impl.cp`：`p2ParseNumberAndUnit` 解析带 `px` 的 `font-size`；新增原生 `p2EvalSignCalls`（含 `cqw`/`cqi`/`em`/`rem` 比较求值）。
   - `animations_css_impl.cp`：longhand 优先于残留简写；`CSSAnimation.startTime` 对齐 `document.timeline.currentTime`；`qjs_ensure_before_change_snapshot` 补齐 `isConnected` 校验。
 - **验证**：`css-transitions` **19/20 (214/215)**、`css-animations` **57/58 (434/435)**、`css-view-transitions` **9/9 (753/753, 100%)**、`css-typed-om` **86/256 (2,727/6,956)**。
+
+## Phase 1437: CSS `transitions` 20/20 (100% 全绿)・`css-typed-om` +111 文件 / +3,967 子测
+- **核心修复**：
+  - `css_typed_om_impl.cp`：`UNIT_TABLE` 扩至 64 单位；新增 `MathExprParser` 支持 `calc`/`min`/`max`/`clamp` 同维度简化（`calc(0% + 0%)` 保留 `"percent"`）；`qjs_spm_set`/`append` 接入合法性校验与 `TypeError` 抛出，`reifyValue` 补齐 `CSSMathSum` 非负包装。
+  - `cssom_norm_impl.cp` & `animations_css_impl.cp`：`collectProdFactors` 百分比因子前置排序；`font-stretch` 插值直接输出 `"125%"`（`/css/css-transitions/` **20/20 = 100%**）。
+- **验证**：`css-transitions` **20/20 (215/215, 100%)**、`css-animations` **57/58 (434/435)**、`css-typed-om` **197/256 (6,694/6,956)**、`css-logical` **56/58 (631/635)**、`css-overscroll-behavior` **2/2 (23/23, 100%)**。

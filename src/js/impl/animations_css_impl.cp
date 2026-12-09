@@ -1473,7 +1473,6 @@ fn interpolateAnimValue(
         if (p1 != null && p2 != null) {
             const v = p1.? + (p2.? - p1.?) * p;
             const rounded = @round(v * 1000.0) / 1000.0;
-            if (kw := pctToFontStretchKeyword(rounded)) return dupeStr(alloc, kw);
             const ns = formatAnimNum(alloc, rounded) ?? return null;
             defer freeSlice(alloc, ns);
             return appendSuffix(alloc, ns, "%");

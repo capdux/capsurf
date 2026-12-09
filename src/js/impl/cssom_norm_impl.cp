@@ -1116,7 +1116,7 @@ fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcPro
     return out.items;
 }
 
-fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
+fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, unit_factors: *std.ArrayListUnmanaged([]const u8), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
     if (!ok.*) return;
     const factors = splitTopLevelMulDiv(alloc, trimCss(raw));
     if (factors.len == 0) {
@@ -1145,11 +1145,13 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, no
                     coeff.* *= su.val;
                     continue;
                 }
+                unit_factors.append(alloc, formatLinearMap(alloc, pm.items, false)) catch {};
+                continue;
             }
         }
         if (tr.len >= 2 && tr[0] == '(' && tr[tr.len - 1] == ')' && stripped.len < tr.len) {
             if (!hasTopLevelAddSub(stripped)) {
-                collectProdFactors(alloc, stripped, coeff, non_num, ok);
+                collectProdFactors(alloc, stripped, coeff, unit_factors, non_num, ok);
                 continue;
             }
             const wrapped = std.fmt.allocPrint(alloc, "calc({s})", .{ stripped }) catch stripped;
@@ -1188,19 +1190,27 @@ fn mergeLinearSum(alloc: std.mem.Allocator, sum_list: *std.ArrayListUnmanaged(Un
 
 fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     let coeff: f64 = 1.0;
+    let unit_factors: std.ArrayListUnmanaged([]const u8) = .empty;
     let non_num: std.ArrayListUnmanaged([]const u8) = .empty;
     let ok = true;
-    collectProdFactors(alloc, raw, &coeff, &non_num, &ok);
-    if (!ok || non_num.items.len == 0) return null;
+    collectProdFactors(alloc, raw, &coeff, &unit_factors, &non_num, &ok);
+    if (!ok || (unit_factors.items.len == 0 && non_num.items.len == 0)) return null;
     let buf: std.ArrayListUnmanaged(u8) = .empty;
     const has_coeff = @abs(coeff - 1.0) > 1e-12;
+    let wrote = false;
     if (has_coeff) {
         buf.appendSlice(alloc, formatFixedTrim(alloc, coeff, 6)) catch {};
+        wrote = true;
     }
-    let idx: usize = 0;
-    while (idx < non_num.items.len) : (idx += 1) {
-        if (has_coeff || idx > 0) buf.appendSlice(alloc, " * ") catch {};
-        buf.appendSlice(alloc, non_num.items[idx]) catch {};
+    for (uf of unit_factors.items) {
+        if (wrote) buf.appendSlice(alloc, " * ") catch {};
+        buf.appendSlice(alloc, uf) catch {};
+        wrote = true;
+    }
+    for (nn of non_num.items) {
+        if (wrote) buf.appendSlice(alloc, " * ") catch {};
+        buf.appendSlice(alloc, nn) catch {};
+        wrote = true;
     }
     return buf.items;
 }
