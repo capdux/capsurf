@@ -1097,6 +1097,12 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
         * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-template", gt_lhs[0..], false);
     }
 
+    const bg_lhs: [8][]const u8 = [
+        "background-image", "background-position", "background-size", "background-repeat",
+        "background-attachment", "background-origin", "background-clip", "background-color",
+    ];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "background", bg_lhs[0..], false);
+
     const ob_lhs: [2][]const u8 = ["overscroll-behavior-x", "overscroll-behavior-y"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "overscroll-behavior", ob_lhs[0..], false);
     const ov_lhs: [2][]const u8 = ["overflow-x", "overflow-y"];
@@ -1143,25 +1149,45 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
         }
         if (containsSlice(skip.items, entry.key)) continue;
         if (entry.pending_var.len > 0 && entry.pending_owner.len > 0) {
-            for (oe of map.entries.items) {
-                if (std.mem.eql(u8, oe.pending_owner, entry.pending_owner) &&
-                    std.mem.eql(u8, oe.pending_var, entry.pending_var) &&
-                    std.mem.eql(u8, oe.priority, entry.priority))
-                {
-                    skip.append(alloc, oe.key) catch {};
+            let can_fold_pending = false;
+            if (owner_lhs := getShorthandLonghands(ctx, alloc, global_obj, entry.pending_owner)) {
+                can_fold_pending = owner_lhs.len > 0;
+                for (lh of owner_lhs) {
+                    if (le := map.get(lh)) {
+                        if (!std.mem.eql(u8, le.pending_owner, entry.pending_owner) ||
+                            !std.mem.eql(u8, le.pending_var, entry.pending_var) ||
+                            !std.mem.eql(u8, le.priority, entry.priority))
+                        {
+                            can_fold_pending = false;
+                            break;
+                        }
+                    } else {
+                        can_fold_pending = false;
+                        break;
+                    }
                 }
             }
-            if (!first_out) out.append(alloc, ' ') catch {};
-            first_out = false;
-            out.appendSlice(alloc, entry.pending_owner) catch {};
-            out.appendSlice(alloc, ": ") catch {};
-            out.appendSlice(alloc, entry.pending_var) catch {};
-            if (entry.priority.len > 0) {
-                out.appendSlice(alloc, " !") catch {};
-                out.appendSlice(alloc, entry.priority) catch {};
+            if (can_fold_pending) {
+                for (oe of map.entries.items) {
+                    if (std.mem.eql(u8, oe.pending_owner, entry.pending_owner) &&
+                        std.mem.eql(u8, oe.pending_var, entry.pending_var) &&
+                        std.mem.eql(u8, oe.priority, entry.priority))
+                    {
+                        skip.append(alloc, oe.key) catch {};
+                    }
+                }
+                if (!first_out) out.append(alloc, ' ') catch {};
+                first_out = false;
+                out.appendSlice(alloc, entry.pending_owner) catch {};
+                out.appendSlice(alloc, ": ") catch {};
+                out.appendSlice(alloc, entry.pending_var) catch {};
+                if (entry.priority.len > 0) {
+                    out.appendSlice(alloc, " !") catch {};
+                    out.appendSlice(alloc, entry.priority) catch {};
+                }
+                out.append(alloc, ';') catch {};
+                continue;
             }
-            out.append(alloc, ';') catch {};
-            continue;
         }
         if (!first_out) out.append(alloc, ' ') catch {};
         first_out = false;

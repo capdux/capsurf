@@ -7084,3 +7084,8 @@
 - **修改**：
   - `src/js/impl/{cssom_cascade,window_css_gcs,cssom_rules}_impl.cp`、`src/css/cascade.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-variables` **204/224 (582/698)**、`css-cascade` **75/90 (726/767)**、`css-values/exp-` **3/3 (88/88) = 100%**）
+
+### Phase 1435 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{css_style_decl,window_css_rawmap,animations_css}_impl.cp`
+  - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-variables` **204/224 (595/698)**，`variable-cssText` 转绿；刷新 `css-animations` **50/58**、`css-transitions` **17/20**）

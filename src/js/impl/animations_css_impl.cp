@@ -2899,6 +2899,54 @@ fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue,
     return out;
 }
 
+fn resolveUaPropValue(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, prop: []const u8): ([]u8)? {
+    if (el.tag != JS_TAG_OBJECT) return null;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const ua_css_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_tty_ua_css_text") };
+    defer JS_FreeValue(ctx, ua_css_val);
+    if (ua_css_val.tag != JS_TAG_STRING) return null;
+
+    const parse_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_parseCssRulesInto") };
+    defer JS_FreeValue(ctx, parse_fn);
+    if (!JS_IsFunction(ctx, parse_fn)) return null;
+
+    const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
+    defer JS_FreeValue(ctx, map_ctor);
+    if (!JS_IsFunction(ctx, map_ctor)) return null;
+
+    let dummy: [1]JSValue = [jsUndefined()];
+    const ua_map = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(ua_map)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, ua_map);
+
+    const j_pseudo = newJsStr(ctx, "");
+    defer JS_FreeValue(ctx, j_pseudo);
+    let args: [4]JSValue = [el, ua_css_val, ua_map, j_pseudo];
+    const r = unsafe { JS_Call(ctx, parse_fn, global, 4, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, r);
+
+    if (val := mapGetStr(ctx, alloc, ua_map, prop)) {
+        const t = trimAscii(val);
+        if (t.len > 0 && !eqlIgnoreCase(t, "unset") && !eqlIgnoreCase(t, "revert")) {
+            if (eqlIgnoreCase(t, "inherit")) {
+                freeSlice(alloc, val);
+                return getParentComputedProp(ctx, alloc, el, prop);
+            }
+            return val;
+        }
+        freeSlice(alloc, val);
+    }
+    return null;
+}
+
 fn resolveWideAndVars(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2910,7 +2958,15 @@ fn resolveWideAndVars(
     underlying_map: JSValue,
 ): ([]u8)? {
     const r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
-    if (!std.mem.startsWith(u8, kebab, "--")) return r;
+    if (!std.mem.startsWith(u8, kebab, "--")) {
+        if (eqlIgnoreCase(trimAscii(r), "revert")) {
+            if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return ua_v;
+            }
+        }
+        return r;
+    }
     const t = trimAscii(r);
     if (eqlIgnoreCase(t, "initial")) {
         if (reg_info := getRegisteredAnimProp(ctx, alloc, kebab)) {
@@ -4916,7 +4972,14 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
                             defer freeSlice(alloc, ck);
                             if (ck_z := dupeZStr(alloc, ck)) {
                                 defer alloc.free(ck_z);
-                                * = unsafe { JS_SetPropertyStr(ctx, o, ck_z.ptr, newJsStr(ctx, d.val)) };
+                                let val_to_set = d.val;
+                                let resolved_ua: ([]u8)? = null;
+                                defer if (ru := resolved_ua) freeSlice(alloc, ru);
+                                if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
+                                    resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) val_to_set = ru;
+                                }
+                                * = unsafe { JS_SetPropertyStr(ctx, o, ck_z.ptr, newJsStr(ctx, val_to_set)) };
                             }
                         }
                     }

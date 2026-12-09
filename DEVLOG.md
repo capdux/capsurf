@@ -4761,3 +4761,9 @@
   - `cssom_cascade_impl.cp` & `window_css_gcs_impl.cp` & `cssom_rules_impl.cp`：`qjs_resolveWithCascadeIfNeeded` 保护已算像素值不被未求值 `%`/`calc(` 覆写（`variable-reference-perspective-origin`、`variable-substitution-replaced-size` 转绿）；`walkCascadeBlock` 保留裸 `--x: ;` 声明；`gcsGetComputedDefaultValue` 补充逻辑尺寸/字体初始值；`deleteRule` 失效 `@import`。
   - `cascade.cp`：`var()` 展开后判定 `revert-layer`；`all: initial`/`unset` 重建默认 `ComputedStyle` 并保留 `--*`/`direction`/`unicode-bidi`。
 - **验证**：`css-variables` **204/224 (582/698)**、`css-cascade` **75/90 (726/767)**、`css-values/exp-` **3/3 (88/88, 100%)**、`hypot-` **1/3 (110/127)**。
+
+## Phase 1435: CSS `variables` 595/698（`variable-cssText` 全绿）・3 小时审计固化
+- **核心修复**：
+  - `css_style_decl_impl.cp`：`formatStyleMap` 补充 `background` `tryFoldShorthand` 折叠，并在 `pending_var` 折叠前校验全部长手匹配，修复 `variable-cssText.html`（`target6`/`target9`）。
+  - `window_css_rawmap_impl.cp` & `animations_css_impl.cp`：新增 `rwEvalCssAngleExpr` 解决 `<angle>` 弧度转换偏差；`revert` 回退 UA 样式表；`rwVisitScopedRules` 保留 `@layer` 层级。
+- **验证**：`css-variables` **204/224 (595/698)**、`css-animations` **50/58 (424/435)**、`css-transitions` **17/20 (207/215)**。

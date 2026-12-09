@@ -559,3 +559,6 @@
   - **禁止并发子智能体同时重编 `wpt_native_cli` / `bin/main`**：两路子智能体并行修改源码时，必须隔离所编辑文件（严禁同时修改 `src/eval/wpt_native_runner.cp` 等共享入口），子智能体仅执行 `cpc fix`、`cpc brief -n 8` 与单测，由**主智能体在两路汇合后统一执行 1 次全量编译与 WPT 复测**，彻底消除并发编译冲突与重复 300s+ 构建开销。
   - **重型测试 `systemd-run` 隔离 + 即时清理**：大内存或批量 WPT/PW 测试统一用 `systemd-run --scope --slice=agy.slice -p MemoryMax=16G -p TasksMax=128 --unit=<name> ...; RC=$?; systemctl stop <name>.scope 2>/dev/null || true; exit $RC` 包裹防服务器卡死；同时确保 `test/*/cp/` 均指向单进程 `/data/dev/capsurf/bin/main`（严禁残留不存在的 `bin_dev/main` 导致回退多进程 Chrome 触及 `TasksMax=128` 线程上限）。
   - **`cap test -m` 过滤与栈大小铁律**：`cap test -m <dir> --filter <name>` 必须显式加 `--filter`（直接传文件路径会触发全目录发现）；已知挂起项（如 `test_dom_api_extensions.cp`）改用 `cap run -m` 执行；测试闭包内大结构体数组（如 `[32]ComputedStyle`）一律改为堆分配并拆至顶层函数，避免 `64MB` 协程栈溢出 `SIGSEGV`。
+  - **已知 SIGSEGV 目录隔离与外部包边界检查（2026-12-09 3h 审计新增）**：
+    - `WPT_FILTER` 多目录批跑基线时，避开已知在 `wpt_native_cli` 触发 SIGSEGV 的目录（`/css/css-grid/alignment/`、`/css/css-values/calc-`、`/css/css-conditional/`、`/intersection-observer/v2/`、未过滤 `/css/selectors/`），防止整批中途崩溃丢失后续目录统计；
+    - 派发子智能体修改 `cap_modules/*` 前先 `ls -ld` 确认归属，若软链指向 `/data/dev/cp/` 则直接通过 `task_queue.py submit` 向 `cp_agy` 提单，避免越界或空耗子智能体轮次。

@@ -944,6 +944,16 @@ fn rwParseDeclarationsBlockInto(ctx: *JSContext, global_obj: JSValue, element: J
     }
 }
 
+fn rwParseDeclarationsBlockIntoWithSnap(ctx: *JSContext, global_obj: JSValue, element: JSValue, decl_block: []const u8, target_map: JSValue, imp_filter_opt: ([]const u8)?, prev_layer_snap: JSValue) {
+    const j_decl = jsNewString(ctx, decl_block);
+    defer JS_FreeValue(ctx, j_decl);
+    const j_imp = jsNewString(ctx, imp_filter_opt ?? "");
+    defer JS_FreeValue(ctx, j_imp);
+    let args: [5]JSValue = [element, j_decl, target_map, j_imp, prev_layer_snap];
+    const r = rwCallWinHelper(ctx, global_obj, "__capsurf_win_parseDeclarationsBlockInto", "parseDeclarationsBlockInto", 5, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, r);
+}
+
 fn rwEvalCssLengthExpr(ctx: *JSContext, global_obj: JSValue, expr: []const u8, ref_px: f64, fs_px: f64, lh_px_opt: f64?): f64? {
     const j_expr = jsNewString(ctx, expr);
     defer JS_FreeValue(ctx, j_expr);
@@ -967,6 +977,109 @@ fn rwEvalCssLengthExpr(ctx: *JSContext, global_obj: JSValue, expr: []const u8, r
     }
     if (std.math.isNan(out) || std.math.isInf(out)) return null;
     return out;
+}
+
+fn rwFindMatchingParen(s: []const u8, open_idx: usize): usize? {
+    let depth: usize = 0;
+    let i = open_idx;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') {
+            depth += 1;
+        } else if (s[i] == ')') {
+            if (depth <= 1) return i;
+            depth -= 1;
+        }
+    }
+    return null;
+}
+
+fn rwHasAngleUnit(s: []const u8): bool {
+    return rwIndexOfIgnoreCase(s, "deg") != null ||
+        rwIndexOfIgnoreCase(s, "rad") != null ||
+        rwIndexOfIgnoreCase(s, "grad") != null ||
+        rwIndexOfIgnoreCase(s, "turn") != null;
+}
+
+fn rwEvalCssAngleExpr(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, expr: []const u8, fs_px: f64): f64? {
+    // Pass 1: evaluate length-based sign(...)/abs(...) and trig sin(...)/cos(...)/tan(...) sub-expressions
+    let pass1: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < expr.len) {
+        let matched_len: usize = 0;
+        let is_trig = false;
+        if (i == 0 || !rwIsIdentChar(expr[i - 1])) {
+            if (rwStartsWithIgnoreCase(expr[i..], "sign(")) {
+                matched_len = 5;
+            } else if (rwStartsWithIgnoreCase(expr[i..], "abs(")) {
+                matched_len = 4;
+            } else if (rwStartsWithIgnoreCase(expr[i..], "sin(") || rwStartsWithIgnoreCase(expr[i..], "cos(") || rwStartsWithIgnoreCase(expr[i..], "tan(")) {
+                matched_len = 4;
+                is_trig = true;
+            }
+        }
+        if (matched_len > 0) {
+            if (close_idx := rwFindMatchingParen(expr, i + matched_len - 1)) {
+                const inner = expr[i + matched_len .. close_idx];
+                if (is_trig || !rwHasAngleUnit(inner)) {
+                    if (v := rwEvalCssLengthExpr(ctx, global_obj, expr[i .. close_idx + 1], 0.0, fs_px, null)) {
+                        const s = std.fmt.allocPrint(alloc, "{d}", .{v}) catch rwFormatFixed6Clean(alloc, v);
+                        pass1.appendSlice(alloc, s) catch {};
+                        i = close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        pass1.append(alloc, expr[i]) catch {};
+        i += 1;
+    }
+
+    // Pass 2: normalize angle units (deg/rad/grad/turn) to unitless degree numbers
+    const p1 = pass1.items;
+    let pass2: std.ArrayListUnmanaged(u8) = .empty;
+    let j: usize = 0;
+    while (j < p1.len) {
+        const prev_ok = (j == 0) || !rwIsIdentChar(p1[j - 1]);
+        if (prev_ok && (rwIsDigit(p1[j]) || (p1[j] == '.' && j + 1 < p1.len && rwIsDigit(p1[j + 1])))) {
+            let k = j;
+            while (k < p1.len && rwIsDigit(p1[k])) : (k += 1) {}
+            if (k < p1.len && p1[k] == '.') {
+                k += 1;
+                while (k < p1.len && rwIsDigit(p1[k])) : (k += 1) {}
+            }
+            if (k < p1.len && (p1[k] == 'e' || p1[k] == 'E')) {
+                let ek = k + 1;
+                if (ek < p1.len && (p1[ek] == '+' || p1[ek] == '-')) ek += 1;
+                if (ek < p1.len && rwIsDigit(p1[ek])) {
+                    k = ek;
+                    while (k < p1.len && rwIsDigit(p1[k])) : (k += 1) {}
+                }
+            }
+            const num_s = p1[j..k];
+            let unit_end = k;
+            while (unit_end < p1.len && rwIsAlpha(p1[unit_end])) : (unit_end += 1) {}
+            if (unit_end > k && (unit_end == p1.len || !rwIsIdentChar(p1[unit_end]))) {
+                const unit_s = p1[k..unit_end];
+                if (n := std.fmt.parseFloat(f64, num_s) catch null) {
+                    let deg_val: f64? = null;
+                    if (rwEqlIgnoreCase(unit_s, "deg")) deg_val = n
+                    else if (rwEqlIgnoreCase(unit_s, "rad")) deg_val = (n * 180.0) / std.math.pi
+                    else if (rwEqlIgnoreCase(unit_s, "grad")) deg_val = n * 0.9
+                    else if (rwEqlIgnoreCase(unit_s, "turn")) deg_val = n * 360.0;
+                    if (dv := deg_val) {
+                        const ds = std.fmt.allocPrint(alloc, "{d}", .{dv}) catch rwFormatFixed6Clean(alloc, dv);
+                        pass2.appendSlice(alloc, ds) catch {};
+                        j = unit_end;
+                        continue;
+                    }
+                }
+            }
+        }
+        pass2.append(alloc, p1[j]) catch {};
+        j += 1;
+    }
+
+    return rwEvalCssLengthExpr(ctx, global_obj, pass2.items, 0.0, fs_px, null);
 }
 
 fn rwGetRegisteredProp(ctx: *JSContext, global_obj: JSValue, prop_name: []const u8): JSValue {
@@ -1666,9 +1779,9 @@ fn canonicalizeRegisteredPropValImpl(
                 }
             }
         }
-        // Fallback: if math expression, eval via JS helper if needed
+        // Fallback: if math expression, eval via angle-aware evaluator
         if (rwStartsWithIgnoreCase(val, "calc(") || rwStartsWithIgnoreCase(val, "min(") || rwStartsWithIgnoreCase(val, "max(") || rwStartsWithIgnoreCase(val, "clamp(")) {
-            if (deg := rwEvalCssLengthExpr(ctx, global_obj, val, 0.0, fs_px, null)) {
+            if (deg := rwEvalCssAngleExpr(ctx, global_obj, alloc, val, fs_px)) {
                 return rwJoin2(alloc, rwFormatFixed6Clean(alloc, deg), "deg");
             }
         }
@@ -2396,6 +2509,138 @@ fn rwMatchPartSelector(
     return true;
 }
 
+struct RwScopedDecl {
+    decl: []const u8,
+    layer: []const u8,
+    order: i32,
+}
+
+struct RwScopedLayerState {
+    order_map: std.StringHashMapUnmanaged(i32),
+    layer_seq: i32,
+    anon_seq: i32,
+    decl_seq: i32,
+}
+
+struct RwScopedLayerGroup {
+    decls: std.ArrayListUnmanaged(RwScopedDecl),
+    ls: RwScopedLayerState,
+}
+
+fn rwRegisterScopedLayerPath(alloc: std.mem.Allocator, ls: *RwScopedLayerState, full_path: []const u8): []const u8 {
+    if (full_path.len == 0) return "";
+    let acc: []const u8 = "";
+    let i: usize = 0;
+    while (i < full_path.len) {
+        const dot_opt = std.mem.indexOfScalar(u8, full_path[i..], '.');
+        let seg_end = full_path.len;
+        if (d := dot_opt) seg_end = i + d;
+        const seg = rwTrim(full_path[i..seg_end]);
+        if (seg.len > 0) {
+            acc = if (acc.len > 0) rwJoin3(alloc, acc, ".", seg) else seg;
+            if (!ls.order_map.contains(acc)) {
+                ls.order_map.put(alloc, acc, ls.layer_seq) catch {};
+                ls.layer_seq += 1;
+            }
+        }
+        i = seg_end + 1;
+    }
+    return acc;
+}
+
+fn rwCmpScopedLayer(alloc: std.mem.Allocator, ls: *RwScopedLayerState, a: []const u8, b: []const u8): i32 {
+    if (std.mem.eql(u8, a, b)) return 0;
+    if (a.len == 0) return 1;
+    if (b.len == 0) return -1;
+    let ia: usize = 0;
+    let ib: usize = 0;
+    let acc: []const u8 = "";
+    while (ia < a.len && ib < b.len) {
+        const da = std.mem.indexOfScalar(u8, a[ia..], '.');
+        const db = std.mem.indexOfScalar(u8, b[ib..], '.');
+        let ea = a.len;
+        if (d := da) ea = ia + d;
+        let eb = b.len;
+        if (d := db) eb = ib + d;
+        const sa = a[ia..ea];
+        const sb = b[ib..eb];
+        if (!std.mem.eql(u8, sa, sb)) {
+            const pa = if (acc.len > 0) rwJoin3(alloc, acc, ".", sa) else sa;
+            const pb = if (acc.len > 0) rwJoin3(alloc, acc, ".", sb) else sb;
+            const oa = ls.order_map.get(pa) ?? 0;
+            const ob = ls.order_map.get(pb) ?? 0;
+            return oa - ob;
+        }
+        acc = if (acc.len > 0) rwJoin3(alloc, acc, ".", sa) else sa;
+        ia = ea + 1;
+        ib = eb + 1;
+    }
+    if (ia >= a.len) return 1;
+    return -1;
+}
+
+fn rwApplyScopedDeclsWithLayers(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    target_map: JSValue,
+    ls: *RwScopedLayerState,
+    decls: []const RwScopedDecl,
+    imp_mode: []const u8,
+) {
+    if (decls.len == 0) return;
+    const is_imp = std.mem.eql(u8, imp_mode, "important");
+    let sorted = alloc.dupe(RwScopedDecl, decls) catch return;
+
+    // Insertion sort preserving order within same layer
+    let i: usize = 1;
+    while (i < sorted.len) : (i += 1) {
+        const key = sorted[i];
+        let j: usize = i;
+        while (j > 0) {
+            const prev = sorted[j - 1];
+            const lc = if (is_imp) rwCmpScopedLayer(alloc, ls, key.layer, prev.layer) else rwCmpScopedLayer(alloc, ls, prev.layer, key.layer);
+            const swap = if (lc != 0) (lc > 0) else (prev.order > key.order);
+            if (!swap) break;
+            sorted[j] = prev;
+            j -= 1;
+        }
+        sorted[j] = key;
+    }
+
+    let has_rl = false;
+    for (m of sorted) {
+        if (rwIndexOfIgnoreCase(m.decl, "revert-layer") != null || rwIndexOfIgnoreCase(m.decl, "revert-rule") != null) {
+            has_rl = true;
+            break;
+        }
+    }
+
+    let cur_layer = sorted[0].layer;
+    let prev_layer_snap = if (has_rl) rwNewJsMap(ctx, global_obj, target_map) else jsNull();
+    defer JS_FreeValue(ctx, prev_layer_snap);
+
+    for (m of sorted) {
+        if (is_imp && rwIndexOfIgnoreCase(m.decl, "!important") == null) continue;
+        if (has_rl && !std.mem.eql(u8, m.layer, cur_layer)) {
+            cur_layer = m.layer;
+            JS_FreeValue(ctx, prev_layer_snap);
+            prev_layer_snap = rwNewJsMap(ctx, global_obj, target_map);
+        }
+        rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, m.decl, target_map, imp_mode, prev_layer_snap);
+    }
+}
+
+fn rwPushScopedLayer(alloc: std.mem.Allocator, ls: *RwScopedLayerState, layer_prefix: []const u8, raw_name: []const u8): []const u8 {
+    const trimmed = rwTrim(raw_name);
+    const seg = if (trimmed.len > 0) trimmed else std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) catch "__anon";
+    if (trimmed.len == 0) ls.anon_seq += 1;
+    const fp = if (layer_prefix.len > 0) rwJoin3(alloc, layer_prefix, ".", seg) else seg;
+    const res = rwRegisterScopedLayerPath(alloc, ls, fp);
+    return alloc.dupe(u8, res) catch "";
+}
+
 fn rwVisitScopedRules(
     ctx: *JSContext,
     global_obj: JSValue,
@@ -2409,7 +2654,9 @@ fn rwVisitScopedRules(
     scope_node: JSValue,
     exposed_parts: JSValue,
     require_host_pseudo: bool,
-    out_decls: *std.ArrayListUnmanaged([]const u8),
+    ls: *RwScopedLayerState,
+    layer_prefix: []const u8,
+    out_decls: *std.ArrayListUnmanaged(RwScopedDecl),
 ) {
     if (!rwIsValidObj(rules_arr)) return;
     const len = rwGetArrayLen(ctx, rules_arr);
@@ -2420,33 +2667,61 @@ fn rwVisitScopedRules(
         if (!rwIsValidObj(r)) continue;
         const st_text = rwTrim(rwGetStrProp(ctx, alloc, r, "selectorText") ?? "");
         const decl_text = rwGetStrProp(ctx, alloc, r, "declText") ?? "";
+        const raw_css = rwTrim(rwGetStrProp(ctx, alloc, r, "rawCss") ?? "");
+        if (st_text.len == 0 && rwStartsWithIgnoreCase(raw_css, "@layer") && (raw_css.len == 6 || rwIsWs(raw_css[6]))) {
+            let stmt = rwTrim(raw_css[6..]);
+            if (stmt.len > 0 && stmt[stmt.len - 1] == ';') stmt = rwTrim(stmt[0 .. stmt.len - 1]);
+            let ni: usize = 0;
+            while (ni < stmt.len) {
+                const c_opt = std.mem.indexOfScalar(u8, stmt[ni..], ',');
+                let ne = stmt.len;
+                if (c := c_opt) ne = ni + c;
+                const nm = rwTrim(stmt[ni..ne]);
+                if (nm.len > 0) {
+                    const fp = if (layer_prefix.len > 0) rwJoin3(alloc, layer_prefix, ".", nm) else nm;
+                    * = rwRegisterScopedLayerPath(alloc, ls, fp);
+                }
+                ni = ne + 1;
+            }
+            continue;
+        }
         if (!rwStartsWith(st_text, "@")) {
             let sels = rwSplitSelectorsTopLevel(alloc, st_text);
             for (sel of sels.items) {
                 if (kind == 0) {
                     if (rwIndexOf(sel, ":host") != null && rwMatchOwnHostSel(ctx, global_obj, alloc, element, normalized_pseudo, sel)) {
-                        out_decls.append(alloc, decl_text) catch {};
+                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        ls.decl_seq += 1;
                         break;
                     }
                 } else if (kind == 1) {
                     if (rwIndexOfIgnoreCase(sel, "::slotted(") != null && rwMatchSlottedSelector(ctx, global_obj, alloc, element, normalized_pseudo, sel, slot_or_host)) {
-                        out_decls.append(alloc, decl_text) catch {};
+                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        ls.decl_seq += 1;
                         break;
                     }
                 } else {
                     if (rwIndexOfIgnoreCase(sel, "::part(") != null && rwMatchPartSelector(ctx, global_obj, alloc, element, normalized_pseudo, exposed_parts, sel, slot_or_host, scope_node, require_host_pseudo)) {
-                        out_decls.append(alloc, decl_text) catch {};
+                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        ls.decl_seq += 1;
                         break;
                     }
                 }
             }
         } else if (rwStartsWithIgnoreCase(st_text, "@media") || rwStartsWithIgnoreCase(st_text, "@supports") || rwStartsWithIgnoreCase(st_text, "@layer")) {
+            let next_layer = layer_prefix;
             const after_at = if (st_text.len > 6) st_text[6..] else "";
             if (rwStartsWithIgnoreCase(st_text, "@media") && (st_text.len == 6 || !rwIsIdentChar(st_text[6]))) {
                 if (!rwEvaluateMediaQuery(ctx, global_obj, rwTrim(after_at))) continue;
             } else if (rwStartsWithIgnoreCase(st_text, "@supports") && (st_text.len == 9 || !rwIsIdentChar(st_text[9]))) {
                 if (!rwEvaluateSupportsCondition(ctx, global_obj, rwTrim(st_text[9..]))) continue;
-            } else if (!(rwStartsWithIgnoreCase(st_text, "@layer") && (st_text.len == 6 || !rwIsIdentChar(st_text[6])))) {
+            } else if (rwStartsWithIgnoreCase(st_text, "@layer") && (st_text.len == 6 || !rwIsIdentChar(st_text[6]))) {
+                const trimmed_nm = rwTrim(after_at);
+                const seg = if (trimmed_nm.len > 0) trimmed_nm else std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) catch "__anon";
+                if (trimmed_nm.len == 0) ls.anon_seq += 1;
+                next_layer = if (layer_prefix.len > 0) rwJoin3(alloc, layer_prefix, ".", seg) else seg;
+                * = rwRegisterScopedLayerPath(alloc, ls, next_layer);
+            } else {
                 continue;
             }
             const j_decl = jsNewString(ctx, decl_text);
@@ -2456,7 +2731,7 @@ fn rwVisitScopedRules(
             if (jsIsException(sub)) {
                 rwClearEx(ctx);
             } else {
-                rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, sub, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, out_decls);
+                rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, sub, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, next_layer, out_decls);
                 JS_FreeValue(ctx, sub);
             }
         }
@@ -2627,8 +2902,8 @@ fn collectElementOwnDeclarationsImpl(
     defer JS_FreeValue(ctx, parse_fn);
     const has_parse_fn = JS_IsFunction(ctx, parse_fn);
 
-    let slotted_imp_layers: std.ArrayListUnmanaged(std.ArrayListUnmanaged([]const u8)) = .empty;
-    let host_imp_layers: std.ArrayListUnmanaged(std.ArrayListUnmanaged([]const u8)) = .empty;
+    let slotted_imp_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
+    let host_imp_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
 
     const el_nt = rwGetIntProp(ctx, element, "nodeType", 0);
     if (rwIsValidObj(element) && el_nt == 1) {
@@ -2646,13 +2921,12 @@ fn collectElementOwnDeclarationsImpl(
                     rwClearEx(ctx);
                 } else {
                     defer JS_FreeValue(ctx, rules_host);
-                    let matched_host_decls: std.ArrayListUnmanaged([]const u8) = .empty;
-                    rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules_host, 0, element, normalized_pseudo, jsNull(), jsNull(), jsNull(), false, &matched_host_decls);
+                    let matched_host_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
+                    let host_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                    rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules_host, 0, element, normalized_pseudo, jsNull(), jsNull(), jsNull(), false, &host_ls, "", &matched_host_decls);
                     if (matched_host_decls.items.len > 0) {
-                        for (hd_str of matched_host_decls.items) {
-                            rwParseDeclarationsBlockInto(ctx, global_obj, element, hd_str, target_map, "normal");
-                        }
-                        host_imp_layers.append(alloc, matched_host_decls) catch {};
+                        rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &host_ls, matched_host_decls.items, "normal");
+                        host_imp_layers.append(alloc, RwScopedLayerGroup{ decls: matched_host_decls, ls: host_ls }) catch {};
                     }
                 }
             }
@@ -2713,13 +2987,12 @@ fn collectElementOwnDeclarationsImpl(
                     continue;
                 }
                 defer JS_FreeValue(ctx, rules);
-                let matched_decls: std.ArrayListUnmanaged([]const u8) = .empty;
-                rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 1, element, normalized_pseudo, sl, sl_scope, jsNull(), false, &matched_decls);
+                let matched_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
+                let slot_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 1, element, normalized_pseudo, sl, sl_scope, jsNull(), false, &slot_ls, "", &matched_decls);
                 if (matched_decls.items.len > 0) {
-                    for (md_str of matched_decls.items) {
-                        rwParseDeclarationsBlockInto(ctx, global_obj, element, md_str, target_map, "normal");
-                    }
-                    slotted_imp_layers.insert(alloc, 0, matched_decls) catch {};
+                    rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &slot_ls, matched_decls.items, "normal");
+                    slotted_imp_layers.insert(alloc, 0, RwScopedLayerGroup{ decls: matched_decls, ls: slot_ls }) catch {};
                 }
             }
         }
@@ -2745,7 +3018,7 @@ fn collectElementOwnDeclarationsImpl(
                 if (pi > pstart) rwSetAddStr(ctx, exposed_parts, raw_part_attr[pstart..pi]);
             }
             let cur_host = el_root_host;
-            let outer_layers: std.ArrayListUnmanaged(std.ArrayListUnmanaged([]const u8)) = .empty;
+            let outer_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
 
             while (rwIsValidObj(cur_host) && rwGetIntProp(ctx, exposed_parts, "size", 0) > 0) {
                 let cur_scope = rwGetRootNode(ctx, cur_host);
@@ -2769,10 +3042,11 @@ fn collectElementOwnDeclarationsImpl(
                             rwClearEx(ctx);
                         } else {
                             defer JS_FreeValue(ctx, rules);
-                            let matched_decls: std.ArrayListUnmanaged([]const u8) = .empty;
-                            rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 2, element, normalized_pseudo, cur_host, cur_scope, exposed_parts, false, &matched_decls);
+                            let matched_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
+                            let part_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                            rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 2, element, normalized_pseudo, cur_host, cur_scope, exposed_parts, false, &part_ls, "", &matched_decls);
                             if (matched_decls.items.len > 0) {
-                                outer_layers.append(alloc, matched_decls) catch {};
+                                outer_layers.append(alloc, RwScopedLayerGroup{ decls: matched_decls, ls: part_ls }) catch {};
                             }
                         }
                     }
@@ -2823,21 +3097,15 @@ fn collectElementOwnDeclarationsImpl(
                     rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, "normal");
                 }
             }
-            for (layer of outer_layers.items) {
-                for (decl of layer.items) {
-                    rwParseDeclarationsBlockInto(ctx, global_obj, element, decl, target_map, "normal");
-                }
+            for (*layer of outer_layers.items) {
+                rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &layer.ls, layer.decls.items, "normal");
             }
             const outer_imp_map = rwNewJsMap(ctx, global_obj, null);
             defer JS_FreeValue(ctx, outer_imp_map);
             let oi: i64 = @as(i64, outer_layers.items.len) - 1;
             while (oi >= 0) : (oi -= 1) {
                 const u_oi: usize = @intCast(oi);
-                for (decl of outer_layers.items[u_oi].items) {
-                    if (rwIndexOfIgnoreCase(decl, "!important") != null) {
-                        rwParseDeclarationsBlockInto(ctx, global_obj, element, decl, outer_imp_map, "important");
-                    }
-                }
+                rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, outer_imp_map, &outer_layers.items[u_oi].ls, outer_layers.items[u_oi].decls.items, "important");
             }
             let inner_imp_set = rwGetPropStr(ctx, target_map, "_importantKeys");
             if (!rwIsValidObj(inner_imp_set)) {
@@ -2871,12 +3139,8 @@ fn collectElementOwnDeclarationsImpl(
                     rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, "important");
                 }
             }
-            for (layer of slotted_imp_layers.items) {
-                for (decl of layer.items) {
-                    if (rwIndexOfIgnoreCase(decl, "!important") != null) {
-                        rwParseDeclarationsBlockInto(ctx, global_obj, element, decl, target_map, "important");
-                    }
-                }
+            for (*layer of slotted_imp_layers.items) {
+                rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &layer.ls, layer.decls.items, "important");
             }
             if (ua_css.len > 0 && rwIndexOf(ua_css, "!important") != null) {
                 const j_ua = jsNewString(ctx, ua_css);
@@ -2894,19 +3158,11 @@ fn collectElementOwnDeclarationsImpl(
             rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, null);
         }
     }
-    for (layer of slotted_imp_layers.items) {
-        for (decl of layer.items) {
-            if (rwIndexOfIgnoreCase(decl, "!important") != null) {
-                rwParseDeclarationsBlockInto(ctx, global_obj, element, decl, target_map, "important");
-            }
-        }
+    for (*layer of slotted_imp_layers.items) {
+        rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &layer.ls, layer.decls.items, "important");
     }
-    for (layer of host_imp_layers.items) {
-        for (decl of layer.items) {
-            if (rwIndexOfIgnoreCase(decl, "!important") != null) {
-                rwParseDeclarationsBlockInto(ctx, global_obj, element, decl, target_map, "important");
-            }
-        }
+    for (*layer of host_imp_layers.items) {
+        rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &layer.ls, layer.decls.items, "important");
     }
     if (ua_css.len > 0 && rwIndexOf(ua_css, "!important") != null) {
         const j_ua = jsNewString(ctx, ua_css);
@@ -3014,6 +3270,10 @@ fn rwResolveCssWideKeywordsInMap(
     defer JS_FreeValue(ctx, entries);
     const len = rwGetArrayLen(ctx, entries);
 
+    let ua_map: JSValue = jsNull();
+    let ua_map_init = false;
+    defer if (ua_map_init) JS_FreeValue(ctx, ua_map);
+
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const pair = JS_GetPropertyUint32(ctx, entries, i);
@@ -3024,8 +3284,54 @@ fn rwResolveCssWideKeywordsInMap(
         defer JS_FreeValue(ctx, cv_v);
 
         const ck = rwToStringOrEmpty(ctx, alloc, ck_v);
-        const low = rwToLowerAlloc(alloc, rwTrim(rwToStringOrEmpty(ctx, alloc, cv_v)));
+        let low = rwToLowerAlloc(alloc, rwTrim(rwToStringOrEmpty(ctx, alloc, cv_v)));
         const inh = rwIsInheritedCssProp(ck);
+
+        if (std.mem.eql(u8, low, "revert")) {
+            if (!ua_map_init) {
+                ua_map_init = true;
+                ua_map = rwNewJsMap(ctx, global_obj, null);
+                if (rwIsValidObj(ua_map)) {
+                    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
+                    if (ua_css.len > 0) {
+                        const j_ua = jsNewString(ctx, ua_css);
+                        rwParseCssRulesInto(ctx, global_obj, element, j_ua, ua_map, normalized_pseudo, null);
+                        JS_FreeValue(ctx, j_ua);
+                    }
+                    if (normalized_pseudo.len == 0 && rwIsValidObj(element) && rwHasMethod(ctx, element, "getAttribute")) {
+                        const el_tag_ua = rwGetTagLower(ctx, alloc, element);
+                        if (std.mem.eql(u8, el_tag_ua, "font")) {
+                            const fsz = rwTrim(rwGetAttribute(ctx, alloc, element, "size") ?? "");
+                            let mapped: ([]const u8)? = null;
+                            if (std.mem.eql(u8, fsz, "1")) mapped = "xx-small"
+                            else if (std.mem.eql(u8, fsz, "2")) mapped = "small"
+                            else if (std.mem.eql(u8, fsz, "3")) mapped = "medium"
+                            else if (std.mem.eql(u8, fsz, "4")) mapped = "large"
+                            else if (std.mem.eql(u8, fsz, "5")) mapped = "x-large"
+                            else if (std.mem.eql(u8, fsz, "6")) mapped = "xx-large"
+                            else if (std.mem.eql(u8, fsz, "7")) mapped = "xxx-large";
+                            if (m := mapped) rwMapSetStr(ctx, ua_map, "font-size", m);
+                        } else if ((std.mem.eql(u8, el_tag_ua, "a") || std.mem.eql(u8, el_tag_ua, "area")) && rwHasAttribute(ctx, element, "href")) {
+                            rwMapSetStr(ctx, ua_map, "color", "rgb(0, 0, 238)");
+                        }
+                    }
+                }
+            }
+            if (rwIsValidObj(ua_map) && rwMapHas(ctx, ua_map, ck)) {
+                const ua_val = rwTrim(rwMapGetStr(ctx, alloc, ua_map, ck) ?? "");
+                const ua_low = rwToLowerAlloc(alloc, ua_val);
+                if (ua_val.len > 0 && !std.mem.eql(u8, ua_low, "unset") && !std.mem.eql(u8, ua_low, "revert")) {
+                    if (std.mem.eql(u8, ua_low, "inherit")) {
+                        low = "inherit";
+                    } else if (std.mem.eql(u8, ua_low, "initial")) {
+                        low = "initial";
+                    } else {
+                        rwMapSetStr(ctx, target_map, ck, ua_val);
+                        continue;
+                    }
+                }
+            }
+        }
 
         if (std.mem.eql(u8, low, "inherit") || ((std.mem.eql(u8, low, "unset") || std.mem.eql(u8, low, "revert")) && inh)) {
             let resolved: ([]const u8)? = null;
