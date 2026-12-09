@@ -541,6 +541,7 @@ enum DecoderKind {
     Gb18030,
     Iso2022Jp,
     EucKr,
+    Big5,
     FallbackAscii,
 }
 
@@ -638,6 +639,9 @@ fn decodeSingleByte(ctx: *JSContext, alloc: std.mem.Allocator, out: *std.ArrayLi
 
 fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []const u8 }? {
     const t = std.mem.trim(u8, raw, " \t\n\r\x0c");
+    if (std.ascii.eqlIgnoreCase(t, "replacement")) {
+        return .{ kind: DecoderKind.Replacement, name: "replacement" };
+    }
     for (entry of EXTRA_LABELS) {
         if (std.ascii.eqlIgnoreCase(t, entry.label)) {
             return .{ kind: entry.kind, name: entry.name };
@@ -668,7 +672,7 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
             .Iso2022Jp => .{ kind: DecoderKind.Iso2022Jp, name: "iso-2022-jp" },
             .EucKr => .{ kind: DecoderKind.EucKr, name: "euc-kr" },
             .EucJp => .{ kind: DecoderKind.FallbackAscii, name: "euc-jp" },
-            .Big5 => .{ kind: DecoderKind.FallbackAscii, name: "big5" },
+            .Big5 => .{ kind: DecoderKind.Big5, name: "big5" },
         };
     }
     return null;
@@ -896,6 +900,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         while (i < buf.len) {
             const b1 = buf[i];
             if (b1 < 0x80) {
+                data.bom_seen = true;
                 out.append(alloc, b1) catch {};
                 i += 1;
             } else if (b1 >= 0xC2 && b1 <= 0xDF) {
@@ -905,6 +910,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         data.pending_len = 1;
                         break;
                     }
+                    data.bom_seen = true;
                     if (data.fatal) {
                         data.pending_len = 0;
                         data.bom_seen = false;
@@ -914,6 +920,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     i += 1;
                 } else {
                     const b2 = buf[i + 1];
+                    data.bom_seen = true;
                     if ((b2 & 0xC0) != 0x80) {
                         if (data.fatal) {
                             data.pending_len = 0;
@@ -934,6 +941,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     const lo2: u8 = if (b1 == 0xE0) 0xA0 else 0x80;
                     const hi2: u8 = if (b1 == 0xED) 0x9F else 0xBF;
                     if (b2 < lo2 || b2 > hi2) {
+                        data.bom_seen = true;
                         if (data.fatal) {
                             data.pending_len = 0;
                             data.bom_seen = false;
@@ -951,6 +959,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         data.pending_len = @as(u8, @intCast(rem));
                         break;
                     }
+                    data.bom_seen = true;
                     if (data.fatal) {
                         data.pending_len = 0;
                         data.bom_seen = false;
@@ -962,6 +971,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     const b2 = buf[i + 1];
                     const b3 = buf[i + 2];
                     if ((b3 & 0xC0) != 0x80) {
+                        data.bom_seen = true;
                         if (data.fatal) {
                             data.pending_len = 0;
                             data.bom_seen = false;
@@ -970,6 +980,13 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         appendReplacement(alloc, &out);
                         i += 2;
                     } else {
+                        if (!data.bom_seen) {
+                            data.bom_seen = true;
+                            if (!data.ignore_bom && b1 == 0xEF && b2 == 0xBB && b3 == 0xBF) {
+                                i += 3;
+                                continue;
+                            }
+                        }
                         out.append(alloc, b1) catch {};
                         out.append(alloc, b2) catch {};
                         out.append(alloc, b3) catch {};
@@ -982,6 +999,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     const lo2: u8 = if (b1 == 0xF0) 0x90 else 0x80;
                     const hi2: u8 = if (b1 == 0xF4) 0x8F else 0xBF;
                     if (b2 < lo2 || b2 > hi2) {
+                        data.bom_seen = true;
                         if (data.fatal) {
                             data.pending_len = 0;
                             data.bom_seen = false;
@@ -993,6 +1011,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     }
                 }
                 if (i + 2 < buf.len && (buf[i + 2] & 0xC0) != 0x80) {
+                    data.bom_seen = true;
                     if (data.fatal) {
                         data.pending_len = 0;
                         data.bom_seen = false;
@@ -1009,6 +1028,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         data.pending_len = @as(u8, @intCast(rem));
                         break;
                     }
+                    data.bom_seen = true;
                     if (data.fatal) {
                         data.pending_len = 0;
                         data.bom_seen = false;
@@ -1022,6 +1042,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     const b2 = buf[i + 1];
                     const b3 = buf[i + 2];
                     const b4 = buf[i + 3];
+                    data.bom_seen = true;
                     if ((b4 & 0xC0) != 0x80) {
                         if (data.fatal) {
                             data.pending_len = 0;
@@ -1039,6 +1060,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     }
                 }
             } else {
+                data.bom_seen = true;
                 if (data.fatal) {
                     data.pending_len = 0;
                     data.bom_seen = false;
@@ -1207,7 +1229,59 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
 
     if (data.kind == DecoderKind.XUserDefined) {
-        for (b of buf) {
+        if (data.kind == DecoderKind.Big5) {
+        let i: usize = 0;
+        while (i < buf.len) {
+            const b1 = buf[i];
+            if (b1 < 0x80) {
+                out.append(alloc, b1) catch {};
+                i += 1;
+            } else if (b1 >= 0x81 && b1 <= 0xFE) {
+                if (i + 1 >= buf.len) {
+                    if (stream) {
+                        data.pending[0] = b1;
+                        data.pending_len = 1;
+                        break;
+                    }
+                    if (data.fatal) {
+                        data.pending_len = 0;
+                        data.bom_seen = false;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                    i += 1;
+                } else {
+                    const b2 = buf[i + 1];
+                    if (b2 < 0x80) {
+                        i += 1;
+                    } else {
+                        i += 2;
+                    }
+                    if (data.fatal) {
+                        data.pending_len = 0;
+                        data.bom_seen = false;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else {
+                if (data.fatal) {
+                    data.pending_len = 0;
+                    data.bom_seen = false;
+                    return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                }
+                appendReplacement(alloc, &out);
+                i += 1;
+            }
+        }
+        if (!stream) {
+            data.bom_seen = false;
+            data.pending_len = 0;
+        }
+        return jsNewString(ctx, out.items);
+    }
+
+    for (b of buf) {
             if (b < 0x80) {
                 out.append(alloc, b) catch {};
             } else {
@@ -1389,6 +1463,58 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         return jsNewString(ctx, out.items);
     }
 
+    if (data.kind == DecoderKind.Big5) {
+        let i: usize = 0;
+        while (i < buf.len) {
+            const b1 = buf[i];
+            if (b1 < 0x80) {
+                out.append(alloc, b1) catch {};
+                i += 1;
+            } else if (b1 >= 0x81 && b1 <= 0xFE) {
+                if (i + 1 >= buf.len) {
+                    if (stream) {
+                        data.pending[0] = b1;
+                        data.pending_len = 1;
+                        break;
+                    }
+                    if (data.fatal) {
+                        data.pending_len = 0;
+                        data.bom_seen = false;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                    i += 1;
+                } else {
+                    const b2 = buf[i + 1];
+                    if (b2 < 0x80) {
+                        i += 1;
+                    } else {
+                        i += 2;
+                    }
+                    if (data.fatal) {
+                        data.pending_len = 0;
+                        data.bom_seen = false;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else {
+                if (data.fatal) {
+                    data.pending_len = 0;
+                    data.bom_seen = false;
+                    return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                }
+                appendReplacement(alloc, &out);
+                i += 1;
+            }
+        }
+        if (!stream) {
+            data.bom_seen = false;
+            data.pending_len = 0;
+        }
+        return jsNewString(ctx, out.items);
+    }
+
     for (b of buf) {
         appendUtf8Cp(alloc, &out, @as(u32, b));
     }
@@ -1466,8 +1592,12 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     if (argc < 2) {
         return webidlThrowTypeError(ctx, "Failed to execute 'encodeInto' on 'TextEncoder': 2 arguments required.");
     }
+    const dst_arg = unsafe { argv[1] };
+    if (JS_GetTypedArrayType(dst_arg) != 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+    }
     let dst_len: usize = 0;
-    const dst_ptr = JS_GetUint8Array(ctx, &dst_len, unsafe { argv[1] });
+    const dst_ptr = JS_GetUint8Array(ctx, &dst_len, dst_arg);
     if (dst_ptr == null) {
         return webidlThrowTypeError(ctx, "Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
     }

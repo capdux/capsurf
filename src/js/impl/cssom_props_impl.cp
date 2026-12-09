@@ -670,6 +670,28 @@ fn isMathFuncCall(s: []const u8): bool {
         (s.len >= 6 && std.ascii.eqlIgnoreCase(s[0..6], "clamp("));
 }
 
+fn isUnitlessCalcFn(id: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(id, "sin") ||
+        std.ascii.eqlIgnoreCase(id, "cos") ||
+        std.ascii.eqlIgnoreCase(id, "tan") ||
+        std.ascii.eqlIgnoreCase(id, "asin") ||
+        std.ascii.eqlIgnoreCase(id, "acos") ||
+        std.ascii.eqlIgnoreCase(id, "atan") ||
+        std.ascii.eqlIgnoreCase(id, "sqrt") ||
+        std.ascii.eqlIgnoreCase(id, "pow") ||
+        std.ascii.eqlIgnoreCase(id, "log") ||
+        std.ascii.eqlIgnoreCase(id, "exp") ||
+        std.ascii.eqlIgnoreCase(id, "sign");
+}
+
+fn calcUnitKind(u: []const u8): u8 {
+    if (u.len == 0) return 0;
+    if (std.mem.eql(u8, u, "%")) return 1;
+    if (std.ascii.eqlIgnoreCase(u, "deg") || std.ascii.eqlIgnoreCase(u, "rad") ||
+        std.ascii.eqlIgnoreCase(u, "grad") || std.ascii.eqlIgnoreCase(u, "turn")) return 2;
+    return 3;
+}
+
 fn isValidCalcSyntax(tok: []const u8): bool {
     if (containsFuncIgnoreCase(tok, "env")) return isValidEnvCalls(tok);
     if (containsFuncIgnoreCase(tok, "var") || containsFuncIgnoreCase(tok, "attr") ||
@@ -701,6 +723,11 @@ fn isValidCalcSyntax(tok: []const u8): bool {
     let expect_val = true;
     let depth: usize = 0;
     let top_commas: usize = 0;
+    let term_unit_kind: [64]u8 = [0; 64];
+    let expr_unit_kind: [64]u8 = [0; 64];
+    let expr_has_term: [64]bool = [false; 64];
+    let pending_op: [64]u8 = [0; 64];
+    let is_unitless_fn: [64]bool = [false; 64];
     while (i < body.len) {
         const ch = body[i];
         if (isCssWs(ch)) {
@@ -708,30 +735,62 @@ fn isValidCalcSyntax(tok: []const u8): bool {
             continue;
         }
         if (ch == '(') {
-            if (!expect_val) return false;
+            if (!expect_val || depth + 1 >= 64) return false;
             depth += 1;
+            term_unit_kind[depth] = 0;
+            expr_unit_kind[depth] = 0;
+            expr_has_term[depth] = false;
+            pending_op[depth] = 0;
+            is_unitless_fn[depth] = false;
             i += 1;
             continue;
         }
         if (ch == ')') {
             if (expect_val || depth == 0) return false;
+            if (expr_has_term[depth] && expr_unit_kind[depth] != term_unit_kind[depth]) return false;
+            const final_kind: u8 = if (expr_has_term[depth]) expr_unit_kind[depth] else term_unit_kind[depth];
+            const sub_kind: u8 = if (is_unitless_fn[depth]) 0 else final_kind;
             depth -= 1;
+            const op = pending_op[depth];
+            if (op == '*') {
+                if (term_unit_kind[depth] != 0 && sub_kind != 0) return false;
+                if (term_unit_kind[depth] == 0) term_unit_kind[depth] = sub_kind;
+            } else if (op == '/') {
+                if (sub_kind != 0) return false;
+            } else {
+                term_unit_kind[depth] = sub_kind;
+            }
+            pending_op[depth] = 0;
             i += 1;
             continue;
         }
         if (ch == ',') {
             if (expect_val || (std.mem.eql(u8, fn_name, "calc") && depth == 0)) return false;
+            if (expr_has_term[depth] && expr_unit_kind[depth] != term_unit_kind[depth]) return false;
             if (depth == 0) top_commas += 1;
+            term_unit_kind[depth] = 0;
+            expr_unit_kind[depth] = 0;
+            expr_has_term[depth] = false;
+            pending_op[depth] = 0;
             expect_val = true;
             i += 1;
             continue;
         }
         if ((ch == '+' || ch == '-') && !expect_val) {
+            if (expr_has_term[depth]) {
+                if (expr_unit_kind[depth] != term_unit_kind[depth]) return false;
+            } else {
+                expr_has_term[depth] = true;
+                expr_unit_kind[depth] = term_unit_kind[depth];
+            }
+            term_unit_kind[depth] = 0;
+            pending_op[depth] = 0;
             expect_val = true;
             i += 1;
             continue;
         }
         if ((ch == '*' || ch == '/') && !expect_val) {
+            pending_op[depth] = ch;
             expect_val = true;
             i += 1;
             continue;
@@ -742,9 +801,21 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         if (nlen := parseNumberPrefix(rest)) {
             let uend = nlen;
             while (uend < rest.len && (isAlpha(rest[uend]) || rest[uend] == '%')) uend += 1;
-            if (uend > nlen) {
-                if (!isValidCalcUnit(rest[nlen..uend])) return false;
+            const unit_str = rest[nlen..uend];
+            if (unit_str.len > 0) {
+                if (!isValidCalcUnit(unit_str)) return false;
             }
+            const val_kind = calcUnitKind(unit_str);
+            const op = pending_op[depth];
+            if (op == '*') {
+                if (term_unit_kind[depth] != 0 && val_kind != 0) return false;
+                if (term_unit_kind[depth] == 0) term_unit_kind[depth] = val_kind;
+            } else if (op == '/') {
+                if (val_kind != 0) return false;
+            } else {
+                term_unit_kind[depth] = val_kind;
+            }
+            pending_op[depth] = 0;
             i += uend;
             expect_val = false;
             continue;
@@ -759,16 +830,26 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                     let k = i + id_end + 1;
                     while (k < body.len && isCssWs(body[k])) k += 1;
                     if (k >= body.len || body[k] != ')') return false;
+                    if (pending_op[depth] == 0) term_unit_kind[depth] = 0;
+                    pending_op[depth] = 0;
                     i = k + 1;
                     expect_val = false;
                     continue;
                 }
+                if (depth + 1 >= 64) return false;
                 depth += 1;
+                term_unit_kind[depth] = 0;
+                expr_unit_kind[depth] = 0;
+                expr_has_term[depth] = false;
+                pending_op[depth] = 0;
+                is_unitless_fn[depth] = isUnitlessCalcFn(id);
                 i += id_end + 1;
                 expect_val = true;
                 continue;
             }
             if (!isCalcConst(id) || std.ascii.eqlIgnoreCase(id, "up")) return false;
+            if (pending_op[depth] == 0) term_unit_kind[depth] = 0;
+            pending_op[depth] = 0;
             i += id_end;
             expect_val = false;
             continue;
@@ -776,6 +857,7 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         return false;
     }
     if (depth != 0 || expect_val) return false;
+    if (expr_has_term[0] && expr_unit_kind[0] != term_unit_kind[0]) return false;
     if (std.mem.eql(u8, fn_name, "clamp") && top_commas != 2) return false;
     return true;
 }
@@ -1003,8 +1085,8 @@ fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
                 }
                 const ch_low = toLowerAscii(s[i]);
                 if ((ch_low == 'r' || ch_low == 'g' || ch_low == 'b' || ch_low == 'h' ||
-                    ch_low == 's' || ch_low == 'l' || ch_low == 'a' || ch_low == 'c' ||
-                    ch_low == 'x' || ch_low == 'y' || ch_low == 'z') &&
+                    ch_low == 's' || ch_low == 'l' || ch_low == 'w' || ch_low == 'a' ||
+                    ch_low == 'c' || ch_low == 'x' || ch_low == 'y' || ch_low == 'z') &&
                     (i + 1 == s.len || !isIdentChar(s[i + 1]))) {
                     out.append(alloc, '1') catch return false;
                     i += 1;
@@ -1094,7 +1176,10 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         containsFuncIgnoreCase(clean, "min") ||
         containsFuncIgnoreCase(clean, "max") ||
         containsFuncIgnoreCase(clean, "clamp") ||
-        ((std.ascii.startsWithIgnoreCase(clean, "rgb(") || std.ascii.startsWithIgnoreCase(clean, "rgba(")) &&
+        ((std.ascii.startsWithIgnoreCase(clean, "rgb(") || std.ascii.startsWithIgnoreCase(clean, "rgba(") ||
+            std.ascii.startsWithIgnoreCase(clean, "color(") || std.ascii.startsWithIgnoreCase(clean, "hwb(") ||
+            std.ascii.startsWithIgnoreCase(clean, "lab(") || std.ascii.startsWithIgnoreCase(clean, "lch(") ||
+            std.ascii.startsWithIgnoreCase(clean, "oklab(") || std.ascii.startsWithIgnoreCase(clean, "oklch(")) &&
             std.mem.indexOfScalar(u8, clean, ',') != null);
 
     if (!has_complex) {
@@ -1329,7 +1414,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const t = main_toks.items[off + ti];
                 const ok_ch = std.ascii.eqlIgnoreCase(t, "none") ||
                     (is_from && (std.ascii.eqlIgnoreCase(t, "h") || std.ascii.eqlIgnoreCase(t, "w") || std.ascii.eqlIgnoreCase(t, "b"))) ||
-                    isMathFuncCall(t) ||
+                    (if (isMathFuncCall(t)) (if (is_from) isValidRelCalcColorArg(alloc, t) else isValidCalcColorArg(t)) else false) ||
                     isPureNumber(t) ||
                     (if (ti == 0) isNumberWithAngleUnit(t) else isNumberWithExactUnit(t, "%"));
                 if (!ok_ch) return false;
@@ -1341,7 +1426,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
                     (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
-                    isMathFuncCall(at) ||
+                    (if (isMathFuncCall(at)) (if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at)) else false) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");
                 if (!ok_a) return false;
@@ -1417,7 +1502,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const t = main_toks.items[sp_idx + ti];
                 const ok_rel_id = is_from && (if (is_xyz) (std.ascii.eqlIgnoreCase(t, "x") || std.ascii.eqlIgnoreCase(t, "y") || std.ascii.eqlIgnoreCase(t, "z"))
                     else (std.ascii.eqlIgnoreCase(t, "r") || std.ascii.eqlIgnoreCase(t, "g") || std.ascii.eqlIgnoreCase(t, "b")));
-                const ok_calc = isMathFuncCall(t);
+                const ok_calc = if (isMathFuncCall(t)) (if (is_from) isValidRelCalcColorArg(alloc, t) else isValidCalcColorArg(t)) else false;
                 const ok_num = isPureNumber(t) || isNumberWithExactUnit(t, "%");
                 if (!(std.ascii.eqlIgnoreCase(t, "none") || ok_rel_id || ok_calc || ok_num)) return false;
             }
@@ -1428,7 +1513,32 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
                     (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
-                    isMathFuncCall(at) ||
+                    (if (isMathFuncCall(at)) (if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at)) else false) ||
+                    isPureNumber(at) ||
+                    isNumberWithExactUnit(at, "%");
+                if (!ok_a) return false;
+            }
+            return true;
+        }
+
+        if (std.ascii.eqlIgnoreCase(fn_raw, "alpha")) {
+            if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
+            let slash_parts = splitTopLevelSlash(alloc, inner);
+            defer slash_parts.deinit(alloc);
+            if (slash_parts.items.len != 1 && slash_parts.items.len != 2) return false;
+            let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
+            defer main_toks.deinit(alloc);
+            if (main_toks.items.len != 2) return false;
+            if (!std.ascii.eqlIgnoreCase(main_toks.items[0], "from")) return false;
+            if (!isValidColorStr(alloc, main_toks.items[1])) return false;
+            if (slash_parts.items.len == 2) {
+                let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
+                defer a_toks.deinit(alloc);
+                if (a_toks.items.len != 1) return false;
+                const at = a_toks.items[0];
+                const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
+                    std.ascii.eqlIgnoreCase(at, "alpha") ||
+                    isValidRelCalcColorArg(alloc, at) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");
                 if (!ok_a) return false;

@@ -4890,3 +4890,9 @@
   - `cssom_impl.cp`：`hsl(none)` 与 `lch`/`oklch` 交由 `fmtPrecision6` 分支（`css-color` **32/56**）。
   - `streams_core_impl.cp`：`tee` `respond(0)` 兜底、`rsDrainQueueToByobRequests` 与部分写入 detach（**205/248**）。
 - **验证**：`Range-mutations-appendChild` **70/70**、`Range-mutations-insertBefore` **76/76**、`css-color` **32/56 (9,620/10,897)**、`readable-byte-streams` **6/10 (205/248)**。
+
+## Phase 1455: Encoding `streams` 13/14 (118/118)・`textdecoder-eof` 2/2・`color-invalid-relative-color` 161/161
+- **核心修复**：
+  - `encoding_impl.cp`：UTF-8 流式 BOM 剥离、`Uint8ClampedArray` 拒绝与 `Big5` `[0x81, 0x40]` 边界（`decode-ignore-bom` **12/12**、`textdecoder-eof` **2/2**、`encodeInto` **110/111**）。
+  - `cssom_props_impl.cp` & `cssom_color_impl.cp`：`calc` 加减单位一致性、`hwb` 白度通道 `w` 与 `alpha(from ...)` 解析计算（`color-invalid-relative-color` **161/161** 全绿，`css-color` **9,690/10,897**）。
+- **验证**：`/encoding/streams/` **13/14 (118/118)**、`textdecoder-eof` **2/2**、`css-color` **32/56 (9,690/10,897)**。

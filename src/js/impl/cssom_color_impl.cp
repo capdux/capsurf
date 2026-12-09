@@ -1050,7 +1050,16 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
         }
     }
     if (std.mem.indexOfScalar(u8, trimmed, '\\') != null) return null;
+    const is_hsl_none = (startsWithIgnoreCase(trimmed, "hsl(") ||
+        startsWithIgnoreCase(trimmed, "hsla(")) &&
+        containsIgnoreCase(trimmed, "none");
+    const is_lch_angle = (startsWithIgnoreCase(trimmed, "lch(") ||
+        startsWithIgnoreCase(trimmed, "oklch(")) &&
+        (containsIgnoreCase(trimmed, "rad") || containsIgnoreCase(trimmed, "grad") || containsIgnoreCase(trimmed, "turn"));
     if (containsIgnoreCase(trimmed, "from") ||
+        containsIgnoreCase(trimmed, "hwb(") ||
+        is_hsl_none ||
+        is_lch_angle ||
         containsIgnoreCase(trimmed, "color-mix") ||
         containsIgnoreCase(trimmed, "contrast-color") ||
         containsIgnoreCase(trimmed, "light-dark") ||
@@ -2201,7 +2210,8 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         std.mem.eql(u8, fn_low, "lch") ||
         std.mem.eql(u8, fn_low, "oklab") ||
         std.mem.eql(u8, fn_low, "oklch") ||
-        std.mem.eql(u8, fn_low, "color");
+        std.mem.eql(u8, fn_low, "color") ||
+        std.mem.eql(u8, fn_low, "alpha");
     if (!is_valid_fn) return val;
     const body_trim = trimCss(fb.body);
     if (!startsWithIgnoreCase(body_trim, "from") || body_trim.len <= 4 || !isCssWs(body_trim[4])) return val;
@@ -2224,7 +2234,8 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
 
     const toks = splitCssTokens(alloc, mainPart);
     const isColorFn = std.mem.eql(u8, fn_low, "color");
-    if ((isColorFn && toks.len != 5) || (!isColorFn && toks.len != 4)) return val;
+    const isAlphaFn = std.mem.eql(u8, fn_low, "alpha");
+    if ((isColorFn && toks.len != 5) || (isAlphaFn && toks.len != 1) || (!isColorFn && !isAlphaFn && toks.len != 4)) return val;
 
     let originStr = trimCss(toks[0]);
     if (std.ascii.eqlIgnoreCase(originStr, "currentcolor")) {
@@ -2233,11 +2244,30 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
     originStr = normalizeCssColorImpl(alloc, originStr, depth + 1);
 
     const parsedOrigin = parseAnyColor(alloc, originStr, depth + 1) orelse return val;
+    const oa_v = chOrZero(parsedOrigin.ch[3]);
+    if (isAlphaFn) {
+        const resolvedAlpha: f64? = if (alphaPart != null) resolveRelAlpha(alloc, alphaPart, oa_v) else parsedOrigin.ch[3];
+        const aSuffix = fmtRelAlphaSuffix(alloc, resolvedAlpha);
+        const c0 = fmtNum(alloc, parsedOrigin.ch[0]);
+        const c1 = fmtNum(alloc, parsedOrigin.ch[1]);
+        const c2 = fmtNum(alloc, parsedOrigin.ch[2]);
+        if (std.mem.eql(u8, parsedOrigin.space, "lab") ||
+            std.mem.eql(u8, parsedOrigin.space, "oklab") ||
+            std.mem.eql(u8, parsedOrigin.space, "lch") ||
+            std.mem.eql(u8, parsedOrigin.space, "oklch")) {
+            return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{
+                parsedOrigin.space, c0, c1, c2, aSuffix,
+            }) catch val;
+        }
+        return std.fmt.allocPrint(alloc, "color({s} {s} {s} {s}{s})", .{
+            parsedOrigin.space, c0, c1, c2, aSuffix,
+        }) catch val;
+    }
+
     const srgbOrigin = convertColor(parsedOrigin, "srgb") orelse return val;
     const or_v = chOrZero(srgbOrigin[0]);
     const og_v = chOrZero(srgbOrigin[1]);
     const ob_v = chOrZero(srgbOrigin[2]);
-    const oa_v = chOrZero(parsedOrigin.ch[3]);
 
     if (std.mem.eql(u8, fn_low, "rgb") || std.mem.eql(u8, fn_low, "rgba")) {
         const vars: [4]RelVar = [

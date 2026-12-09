@@ -336,7 +336,7 @@
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
 | `/svg/geometry/` (22 全量) | **21/22 (95.5%, Phase 1451 `wpt_native_cli`)** | Phase 1451 接入 `<rect>` CSS `x`/`y`/`width`/`height`/`rx`/`ry`、`calc()`/`em`/`rem` 与 `<ellipse>` 单侧镜像（**+9 文件全绿**）；仅余 `percentage.svg` |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **12/14 (114/118, Phase 1453 `wpt_native_cli`)** | Phase 1453 修复 `TextDecoderStream` 构造函数、WebIDL 异常传递与 Detached BufferSource；余 `decode-ignore-bom`、`realms` |
+| `/encoding/streams/` (14 全量) | **13/14 (118/118, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 UTF-8 流式 BOM 剥离（`decode-ignore-bom` **12/12** 全绿），14 项中 13 项与全部 118 子测均过；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
 | `/streams/readable-byte-streams/` (10 全量) | **6/10 (192/248, 77.4% 子测, Phase 1440 `wpt_native_cli`)** | Phase 1440 修复部分消费保留原 `ArrayBuffer` 长度、`respond(0)` 已填字节、取消态 settle 与 `cloneAsUint8Array`（**+31 子测**） |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
@@ -355,7 +355,7 @@
 | `/WebCryptoAPI/digest/` (5 全量) | **5/5 (535/535, 100.0% 全绿, Phase 1452 `wpt_native_cli`)** | Phase 1452 接入 Zig `std.crypto.hash.sha3` 补齐 `SHA3-256/384/512`、`cSHAKE128/256`、`TurboSHAKE128/256`、`KT128/256`（**+4/+419**），全量收官（已全过不再重测） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
-| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **27+/49 (11,800+/11,982, Phase 1453 `wpt_native_cli`)** | Phase 1453 补齐 `TextEncoder` 孤立代理转 `U+FFFD`、`unicodefffe` 与 `options` 顺序：`textencoder-*` **2/2 (86/86)**、`api-surrogates` **6/6**、`textdecoder-labels` **222/222**、`textdecoder-arguments` **4/4** 全绿（**+5 文件全绿**） |
+| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **28+/49 (11,810+/11,982, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 `Big5` `[0x81, 0x40]` 边界与 `encodeInto` `Uint8ClampedArray` 拒绝：`textdecoder-eof` **2/2** 全绿、`encodeInto` **110/111** |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
 | `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
@@ -479,7 +479,7 @@
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **208/224 PASS**, 16 FAIL, 0 TIMEOUT (609/698 subtests, Phase 1453 `wpt_native_cli`) | **+4/+13**：`cssom_cascade_impl.cp` 栈深度循环检测 + `::first-line`/`::first-letter` `position: static` | `variable-css-wide-keywords*`、`var-ident-function` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
-| `/css/css-color/` | **32/56 PASS (9,620/10,897 subtests, Phase 1454 `wpt_native_cli`)** | **+2/+15**：`hsl(none)` 回落、`lch`/`oklch` `fmtPrecision6` 与 `calc(turn*turn)` 维度校验 | `color-valid-hsl` (`hsla`->`hsl`), `color-invalid-relative-color`, `alpha-color-computed` |
+| `/css/css-color/` | **32/56 PASS (9,690/10,897 subtests, Phase 1455 `wpt_native_cli`)** | **+70 子测**：`color-invalid-relative-color` **161/161** 全绿 + `alpha(from ...)` 支持 | `color-valid-hsl` (`hsla`->`hsl`), `alpha-color-parsing-invalid` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
