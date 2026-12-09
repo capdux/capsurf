@@ -457,8 +457,8 @@
 
 | WPT 模块 / 过滤前缀 | 最近摸底统计 | 本轮新增已修复 (Phase 588–615) | 后续优先修复计划 |
 | :--- | :--- | :--- | :--- |
-| `/css/css-transitions/` | **17/20 PASS**, 3 FAIL, 0 TIMEOUT (207/215 subtests, Phase 1425 `wpt_native_cli`) | `transition-delay-001` (21/21), `transition-duration-001` (21/21), `transition-001` (13/13) | `transition-{valid,computed}` (`none`)、`all-interpolates-same-as-explicit-property` |
-| `/css/css-animations/` | **51/58 PASS**, 7 FAIL, 0 TIMEOUT (425/435 subtests, Phase 1425 `wpt_native_cli`) | `animation-computed` (15/15) | `animation-range-end-valid`、`animation-iteration-count-010` |
+| `/css/css-transitions/` | **19/20 PASS**, 1 FAIL, 0 TIMEOUT (214/215 subtests, Phase 1436 `wpt_native_cli`) | `transition-{valid,computed}` (`none`) 转绿（+2/+7） | `all-interpolates-same-as-explicit-property` (`125%` vs `expanded` 1 子测) |
+| `/css/css-animations/` | **57/58 PASS**, 1 FAIL, 0 TIMEOUT (434/435 subtests, Phase 1436 `wpt_native_cli`) | `animation-range-*`、`animation-delay-computed`、`animation-iteration-count-*`、`multiple-from-to` 转绿（+7/+10） | `animation-range-start-valid` (`cover calc(1% * sign(...))` 1 子测) |
 | `/css/css-sizing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (331/331 subtests, Phase 1419 `wpt_native_cli`) | `intrinsic-percent-replaced-{028,033}` 全绿 | — |
 | `/css/css-tables/` | **18/18 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1432 `wpt_native_cli`) | `table-row-group-color-inheritance-001` 转绿，已全过不再重测 | — |
 | `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |

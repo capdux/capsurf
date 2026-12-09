@@ -3552,62 +3552,66 @@ fn isTimingFunction(tok: []const u8): bool {
 
 fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): std.ArrayListUnmanaged(TransitionSpec) {
     let specs = std.ArrayListUnmanaged(TransitionSpec).empty;
-    if (sh := mapGetStr(ctx, alloc, computed_map, "transition")) {
-        defer freeSlice(alloc, sh);
-        const sh_tr = trimAscii(sh);
-        if (!std.mem.eql(u8, sh_tr, "none")) {
-            let items = splitTopLevelCommas(alloc, sh_tr);
-            defer items.deinit(alloc);
-            for (item of items.items) {
-                let toks = splitTopLevelSpaces(alloc, item);
-                defer toks.deinit(alloc);
-                let prop: []const u8 = "all";
-                let prop_owned: ([]u8)? = null;
-                let duration_ms: f64 = 0.0;
-                let delay_ms: f64 = 0.0;
-                let easing: []u8 = dupeStr(alloc, "ease") ?? "";
-                let behavior: []u8 = dupeStr(alloc, "normal") ?? "";
-                let time_idx: usize = 0;
-                for (tok of toks.items) {
-                    if (ms := parseCssTimeMs(tok)) {
-                        if (time_idx == 0) duration_ms = ms else if (time_idx == 1) delay_ms = ms;
-                        time_idx += 1;
-                    } else if (isTimingFunction(tok)) {
-                        freeSlice(alloc, easing);
-                        easing = asciiLowerAlloc(alloc, tok) ?? "";
-                    } else if (eqlIgnoreCase(tok, "allow-discrete") || eqlIgnoreCase(tok, "normal")) {
-                        freeSlice(alloc, behavior);
-                        behavior = asciiLowerAlloc(alloc, tok) ?? "";
+    const lh_dur_opt = mapGetStr(ctx, alloc, computed_map, "transition-duration");
+    if (lh_dur_opt == null) {
+        if (sh := mapGetStr(ctx, alloc, computed_map, "transition")) {
+            defer freeSlice(alloc, sh);
+            const sh_tr = trimAscii(sh);
+            if (!std.mem.eql(u8, sh_tr, "none")) {
+                let items = splitTopLevelCommas(alloc, sh_tr);
+                defer items.deinit(alloc);
+                for (item of items.items) {
+                    let toks = splitTopLevelSpaces(alloc, item);
+                    defer toks.deinit(alloc);
+                    let prop: []const u8 = "all";
+                    let prop_owned: ([]u8)? = null;
+                    let duration_ms: f64 = 0.0;
+                    let delay_ms: f64 = 0.0;
+                    let easing: []u8 = dupeStr(alloc, "ease") ?? "";
+                    let behavior: []u8 = dupeStr(alloc, "normal") ?? "";
+                    let time_idx: usize = 0;
+                    for (tok of toks.items) {
+                        if (ms := parseCssTimeMs(tok)) {
+                            if (time_idx == 0) duration_ms = ms else if (time_idx == 1) delay_ms = ms;
+                            time_idx += 1;
+                        } else if (isTimingFunction(tok)) {
+                            freeSlice(alloc, easing);
+                            easing = asciiLowerAlloc(alloc, tok) ?? "";
+                        } else if (eqlIgnoreCase(tok, "allow-discrete") || eqlIgnoreCase(tok, "normal")) {
+                            freeSlice(alloc, behavior);
+                            behavior = asciiLowerAlloc(alloc, tok) ?? "";
+                        } else {
+                            if (po := prop_owned) freeSlice(alloc, po);
+                            if (std.mem.startsWith(u8, tok, "--")) {
+                                prop_owned = dupeStr(alloc, tok);
+                            } else {
+                                prop_owned = asciiLowerAlloc(alloc, tok);
+                            }
+                            if (po := prop_owned) prop = po;
+                        }
+                    }
+                    if (!std.mem.eql(u8, prop, "none") && duration_ms > 0.0) {
+                        const final_prop = if (prop_owned != null) prop_owned.? else (dupeStr(alloc, prop) ?? g_empty_u8[0..0]);
+                        * = specs.append(alloc, TransitionSpec{
+                            prop: final_prop,
+                            duration_ms: duration_ms,
+                            delay_ms: delay_ms,
+                            easing: easing,
+                            behavior: behavior,
+                        }) catch {};
                     } else {
                         if (po := prop_owned) freeSlice(alloc, po);
-                        if (std.mem.startsWith(u8, tok, "--")) {
-                            prop_owned = dupeStr(alloc, tok);
-                        } else {
-                            prop_owned = asciiLowerAlloc(alloc, tok);
-                        }
-                        if (po := prop_owned) prop = po;
+                        freeSlice(alloc, easing);
+                        freeSlice(alloc, behavior);
                     }
                 }
-                if (!std.mem.eql(u8, prop, "none") && duration_ms > 0.0) {
-                    const final_prop = if (prop_owned != null) prop_owned.? else (dupeStr(alloc, prop) ?? g_empty_u8[0..0]);
-                    * = specs.append(alloc, TransitionSpec{
-                        prop: final_prop,
-                        duration_ms: duration_ms,
-                        delay_ms: delay_ms,
-                        easing: easing,
-                        behavior: behavior,
-                    }) catch {};
-                } else {
-                    if (po := prop_owned) freeSlice(alloc, po);
-                    freeSlice(alloc, easing);
-                    freeSlice(alloc, behavior);
-                }
+                return specs;
             }
-            return specs;
         }
+        return specs;
     }
 
-    const dur_opt = mapGetStr(ctx, alloc, computed_map, "transition-duration") ?? return specs;
+    const dur_opt = lh_dur_opt.?;
     defer freeSlice(alloc, dur_opt);
     const prop_opt = mapGetStr(ctx, alloc, computed_map, "transition-property");
     defer if (s := prop_opt) freeSlice(alloc, s);
@@ -3672,76 +3676,127 @@ fn isAnimPlayState(s: []const u8): bool {
 
 fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): std.ArrayListUnmanaged(AnimationSpec) {
     let specs = std.ArrayListUnmanaged(AnimationSpec).empty;
-    if (sh := mapGetStr(ctx, alloc, computed_map, "animation")) {
-        defer freeSlice(alloc, sh);
-        const sh_tr = trimAscii(sh);
-        if (!std.mem.eql(u8, sh_tr, "none")) {
-            let items = splitTopLevelCommas(alloc, sh_tr);
-            defer items.deinit(alloc);
-            for (item of items.items) {
-                let toks = splitTopLevelSpaces(alloc, item);
-                defer toks.deinit(alloc);
-                let name = dupeStr(alloc, "none") ?? g_empty_u8[0..0];
-                let duration_ms: f64 = 0.0;
-                let delay_ms: f64 = 0.0;
-                let easing = dupeStr(alloc, "ease") ?? g_empty_u8[0..0];
-                let iterations: f64 = 1.0;
-                let direction = dupeStr(alloc, "normal") ?? g_empty_u8[0..0];
-                let fill = dupeStr(alloc, "none") ?? g_empty_u8[0..0];
-                let play_state = dupeStr(alloc, "running") ?? g_empty_u8[0..0];
-                let time_idx: usize = 0;
+    const lh_name_opt = mapGetStr(ctx, alloc, computed_map, "animation-name");
+    const lh_dur_opt = mapGetStr(ctx, alloc, computed_map, "animation-duration");
+    if (lh_name_opt == null || lh_dur_opt == null) {
+        if (s := lh_name_opt) freeSlice(alloc, s);
+        if (s := lh_dur_opt) freeSlice(alloc, s);
+        if (sh := mapGetStr(ctx, alloc, computed_map, "animation")) {
+            defer freeSlice(alloc, sh);
+            const sh_tr = trimAscii(sh);
+            if (!std.mem.eql(u8, sh_tr, "none")) {
+                const iter_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-iteration-count");
+                defer if (s := iter_ov_opt) freeSlice(alloc, s);
+                const delay_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-delay");
+                defer if (s := delay_ov_opt) freeSlice(alloc, s);
+                const ease_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-timing-function");
+                defer if (s := ease_ov_opt) freeSlice(alloc, s);
+                const dir_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-direction");
+                defer if (s := dir_ov_opt) freeSlice(alloc, s);
+                const fill_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-fill-mode");
+                defer if (s := fill_ov_opt) freeSlice(alloc, s);
+                const ps_ov_opt = mapGetStr(ctx, alloc, computed_map, "animation-play-state");
+                defer if (s := ps_ov_opt) freeSlice(alloc, s);
 
-                for (tok of toks.items) {
-                    if (ms := parseCssTimeMs(tok)) {
-                        if (time_idx == 0) duration_ms = ms else if (time_idx == 1) delay_ms = ms;
-                        time_idx += 1;
-                    } else if (isTimingFunction(tok)) {
+                let items = splitTopLevelCommas(alloc, sh_tr);
+                defer items.deinit(alloc);
+                let sh_idx: usize = 0;
+                for (item of items.items) {
+                    let toks = splitTopLevelSpaces(alloc, item);
+                    defer toks.deinit(alloc);
+                    let name = dupeStr(alloc, "none") ?? g_empty_u8[0..0];
+                    let duration_ms: f64 = 0.0;
+                    let delay_ms: f64 = 0.0;
+                    let easing = dupeStr(alloc, "ease") ?? g_empty_u8[0..0];
+                    let iterations: f64 = 1.0;
+                    let direction = dupeStr(alloc, "normal") ?? g_empty_u8[0..0];
+                    let fill = dupeStr(alloc, "none") ?? g_empty_u8[0..0];
+                    let play_state = dupeStr(alloc, "running") ?? g_empty_u8[0..0];
+                    let time_idx: usize = 0;
+
+                    for (tok of toks.items) {
+                        if (ms := parseCssTimeMs(tok)) {
+                            if (time_idx == 0) duration_ms = ms else if (time_idx == 1) delay_ms = ms;
+                            time_idx += 1;
+                        } else if (isTimingFunction(tok)) {
+                            freeSlice(alloc, easing);
+                            easing = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
+                        } else if (eqlIgnoreCase(tok, "infinite")) {
+                            iterations = std.math.inf(f64);
+                        } else if (isAnimDirection(tok)) {
+                            freeSlice(alloc, direction);
+                            direction = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
+                        } else if (isAnimFill(tok)) {
+                            freeSlice(alloc, fill);
+                            fill = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
+                        } else if (isAnimPlayState(tok)) {
+                            freeSlice(alloc, play_state);
+                            play_state = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
+                        } else if (parseF64(tok) != null) {
+                            iterations = parseF64(tok).?;
+                        } else {
+                            freeSlice(alloc, name);
+                            name = dupeStr(alloc, tok) ?? g_empty_u8[0..0];
+                        }
+                    }
+
+                    if (ov := iter_ov_opt) {
+                        const t = trimAscii(ov);
+                        if (eqlIgnoreCase(t, "infinite")) {
+                            iterations = std.math.inf(f64);
+                        } else if (v := parseF64(t)) {
+                            iterations = v;
+                        }
+                    }
+                    if (ov := delay_ov_opt) {
+                        if (ms := parseCssTimeMs(trimAscii(ov))) delay_ms = ms;
+                    }
+                    if (ov := ease_ov_opt) {
                         freeSlice(alloc, easing);
-                        easing = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
-                    } else if (eqlIgnoreCase(tok, "infinite")) {
-                        iterations = std.math.inf(f64);
-                    } else if (isAnimDirection(tok)) {
+                        easing = asciiLowerAlloc(alloc, trimAscii(ov)) ?? g_empty_u8[0..0];
+                    }
+                    if (ov := dir_ov_opt) {
                         freeSlice(alloc, direction);
-                        direction = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
-                    } else if (isAnimFill(tok)) {
+                        direction = asciiLowerAlloc(alloc, trimAscii(ov)) ?? g_empty_u8[0..0];
+                    }
+                    if (ov := fill_ov_opt) {
                         freeSlice(alloc, fill);
-                        fill = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
-                    } else if (isAnimPlayState(tok)) {
+                        fill = asciiLowerAlloc(alloc, trimAscii(ov)) ?? g_empty_u8[0..0];
+                    }
+                    if (ov := ps_ov_opt) {
                         freeSlice(alloc, play_state);
-                        play_state = asciiLowerAlloc(alloc, tok) ?? g_empty_u8[0..0];
-                    } else if (parseF64(tok) != null) {
-                        iterations = parseF64(tok).?;
+                        play_state = asciiLowerAlloc(alloc, trimAscii(ov)) ?? g_empty_u8[0..0];
+                    }
+
+                    sh_idx += 1;
+                    if (name.len > 0 && !std.mem.eql(u8, name, "none") && duration_ms > 0.0) {
+                        * = specs.append(alloc, AnimationSpec{
+                            name: name,
+                            duration_ms: duration_ms,
+                            delay_ms: delay_ms,
+                            easing: easing,
+                            iterations: iterations,
+                            direction: direction,
+                            fill: fill,
+                            play_state: play_state,
+                        }) catch {};
                     } else {
                         freeSlice(alloc, name);
-                        name = dupeStr(alloc, tok) ?? g_empty_u8[0..0];
+                        freeSlice(alloc, easing);
+                        freeSlice(alloc, direction);
+                        freeSlice(alloc, fill);
+                        freeSlice(alloc, play_state);
                     }
                 }
-                if (name.len > 0 && !std.mem.eql(u8, name, "none") && duration_ms > 0.0) {
-                    * = specs.append(alloc, AnimationSpec{
-                        name: name,
-                        duration_ms: duration_ms,
-                        delay_ms: delay_ms,
-                        easing: easing,
-                        iterations: iterations,
-                        direction: direction,
-                        fill: fill,
-                        play_state: play_state,
-                    }) catch {};
-                } else {
-                    freeSlice(alloc, name);
-                    freeSlice(alloc, easing);
-                    freeSlice(alloc, direction);
-                    freeSlice(alloc, fill);
-                    freeSlice(alloc, play_state);
-                }
+                return specs;
             }
-            return specs;
         }
+        return specs;
     }
 
-    const name_opt = mapGetStr(ctx, alloc, computed_map, "animation-name") ?? return specs;
+    const name_opt = lh_name_opt.?;
     defer freeSlice(alloc, name_opt);
-    const dur_opt = mapGetStr(ctx, alloc, computed_map, "animation-duration") ?? return specs;
+    const dur_opt = lh_dur_opt.?;
     defer freeSlice(alloc, dur_opt);
 
     const delay_opt = mapGetStr(ctx, alloc, computed_map, "animation-delay");
@@ -4852,9 +4907,19 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
             const spec = spec_opt ?? continue;
             if (spec.duration_ms <= 0.0) continue;
 
-            const prev_opt = mapGetStr(ctx, alloc, st.last_style, prop);
+            let prev_opt = mapGetStr(ctx, alloc, st.last_style, prop);
+            if (prev_opt == null && std.mem.eql(u8, prop, "font-stretch")) {
+                prev_opt = mapGetStr(ctx, alloc, st.last_style, "font-width");
+            } else if (prev_opt == null && std.mem.eql(u8, prop, "font-width")) {
+                prev_opt = mapGetStr(ctx, alloc, st.last_style, "font-stretch");
+            }
             defer if (s := prev_opt) freeSlice(alloc, s);
-            const next_opt = mapGetStr(ctx, alloc, static_snapshot, prop);
+            let next_opt = mapGetStr(ctx, alloc, static_snapshot, prop);
+            if (next_opt == null && std.mem.eql(u8, prop, "font-stretch")) {
+                next_opt = mapGetStr(ctx, alloc, static_snapshot, "font-width");
+            } else if (next_opt == null && std.mem.eql(u8, prop, "font-width")) {
+                next_opt = mapGetStr(ctx, alloc, static_snapshot, "font-stretch");
+            }
             defer if (s := next_opt) freeSlice(alloc, s);
             if (prev_opt == null || next_opt == null) continue;
             if (std.mem.eql(u8, prev_opt.?, next_opt.?)) continue;
@@ -4997,6 +5062,19 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
                 callAnimMethodZero(ctx, css_anim, "pause");
             } else {
                 callAnimMethodZero(ctx, css_anim, "play");
+                // Align initial CSSAnimation startTime with document.timeline.currentTime
+                const doc_tl = getDefaultDocTimeline(ctx);
+                defer JS_FreeValue(ctx, doc_tl);
+                if (doc_tl.tag == JS_TAG_OBJECT && css_anim.tag == JS_TAG_OBJECT) {
+                    const tl_ct = unsafe { JS_GetPropertyStr(ctx, doc_tl, "currentTime") };
+                    if (!jsIsException(tl_ct) && !jsIsNull(tl_ct) && !jsIsUndefined(tl_ct)) {
+                        * = unsafe { JS_SetPropertyStr(ctx, css_anim, "startTime", tl_ct) };
+                    } else if (jsIsException(tl_ct)) {
+                        clearPendingException(ctx);
+                    } else {
+                        JS_FreeValue(ctx, tl_ct);
+                    }
+                }
             }
 
             * = st.animations.append(alloc, CssAnimRecord{
@@ -5319,6 +5397,12 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     const is_elem = !jsIsException(nt) && jsValToDouble(ctx, nt, &nt_f) && nt_f == 1.0;
     if (jsIsException(nt)) clearPendingException(ctx) else JS_FreeValue(ctx, nt);
     if (!is_elem) return jsUndefined();
+
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
+    let is_conn = true;
+    if (!jsIsException(conn_v) && !jsIsUndefined(conn_v)) is_conn = jsToBool(ctx, conn_v) else if (jsIsException(conn_v)) clearPendingException(ctx);
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return jsUndefined();
 
     if (!elMayHaveAnimOrTrans(ctx, eng, el)) return jsUndefined();
     if (st := getElAnimStateObj(ctx, eng, el)) {

@@ -5350,11 +5350,11 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 if (std.mem.eql(u8, tl, "normal") || std.mem.eql(u8, tl, "cover") || std.mem.eql(u8, tl, "contain") || std.mem.eql(u8, tl, "entry") || std.mem.eql(u8, tl, "exit") || std.mem.eql(u8, tl, "entry-crossing") || std.mem.eql(u8, tl, "exit-crossing")) {
                     out.append(nctx.alloc, tl) catch {};
                 } else {
-                    out.append(nctx.alloc, if (isZeroDecimalToken(toks[0])) "0px" else reorderSignMulInCalc(nctx.alloc, toks[0])) catch {};
+                    out.append(nctx.alloc, if (isZeroDecimalToken(toks[0])) "0px" else canonicalizeCalcToken(nctx.alloc, toks[0])) catch {};
                 }
             } else if (toks.len == 2) {
                 const name = toLowerAlloc(nctx.alloc, toks[0]);
-                const off = if (isZeroDecimalToken(toks[1])) "0px" else reorderSignMulInCalc(nctx.alloc, toks[1]);
+                const off = if (isZeroDecimalToken(toks[1])) "0px" else canonicalizeCalcToken(nctx.alloc, toks[1]);
                 let is_def_pct = false;
                 if (off.len > 1 && off[off.len - 1] == '%') {
                     if (pv := parseFullNumber(off[0 .. off.len - 1])) {

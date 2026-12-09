@@ -4767,3 +4767,10 @@
   - `css_style_decl_impl.cp`：`formatStyleMap` 补充 `background` `tryFoldShorthand` 折叠，并在 `pending_var` 折叠前校验全部长手匹配，修复 `variable-cssText.html`（`target6`/`target9`）。
   - `window_css_rawmap_impl.cp` & `animations_css_impl.cp`：新增 `rwEvalCssAngleExpr` 解决 `<angle>` 弧度转换偏差；`revert` 回退 UA 样式表；`rwVisitScopedRules` 保留 `@layer` 层级。
 - **验证**：`css-variables` **204/224 (595/698)**、`css-animations` **50/58 (424/435)**、`css-transitions` **17/20 (207/215)**。
+
+## Phase 1436: CSS `transitions` 19/20 (214/215)・`animations` 57/58 (434/435)
+- **核心修复**：
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：`transition` 放行 `none`；`animation-range-*` 改用 `canonicalizeCalcToken`。
+  - `window_css_used_p2_impl.cp`：`p2ParseNumberAndUnit` 解析带 `px` 的 `font-size`；新增原生 `p2EvalSignCalls`（含 `cqw`/`cqi`/`em`/`rem` 比较求值）。
+  - `animations_css_impl.cp`：longhand 优先于残留简写；`CSSAnimation.startTime` 对齐 `document.timeline.currentTime`；`qjs_ensure_before_change_snapshot` 补齐 `isConnected` 校验。
+- **验证**：`css-transitions` **19/20 (214/215)**、`css-animations` **57/58 (434/435)**、`css-view-transitions` **9/9 (753/753, 100%)**、`css-typed-om` **86/256 (2,727/6,956)**。

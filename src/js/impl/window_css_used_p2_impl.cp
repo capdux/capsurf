@@ -681,22 +681,196 @@ fn p2EvalCssMathGlobal(p: P2Ctx, expr: []const u8): f64? {
     return p2JsToF64Opt(p.ctx, res);
 }
 
-fn p2EvalSignCalls(p: P2Ctx, expr: []const u8): []const u8 {
-    if (p2IndexOfIC(expr, "sign(") == null) return expr;
-    const j_e = jsNewString(p.ctx, expr);
-    defer JS_FreeValue(p.ctx, j_e);
-    let args: [2]JSValue = [j_e, p.element];
-    const res = p2CallStateFn(p, "evalSignCalls", "__capsurf_win_evalSignCalls", "evalSignCalls", 2, unsafe { @ptrCast(&args[0]) });
-    defer JS_FreeValue(p.ctx, res);
-    if (!p2IsNullOrUndef(res)) {
-        let s_len: usize = 0;
-        const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
-        if (s_ptr != null) {
-            defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch expr;
+fn p2SameJs(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn p2GetParentEl(ctx: *JSContext, el: JSValue): JSValue {
+    if (!p2IsValidObj(el)) return jsNull();
+    const p1 = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (!p2IsNullOrUndef(p1)) return p1;
+    JS_FreeValue(ctx, p1);
+    return JS_GetPropertyStr(ctx, el, "parentNode");
+}
+
+fn p2ParseNumWithUnitAt(s: []const u8, start: usize): (struct { num: f64, unit: []const u8, end: usize })? {
+    let i = start;
+    if (i >= s.len) return null;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digit = false;
+    while (i < s.len && p2IsDigit(s[i])) : (i += 1) {
+        has_digit = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && p2IsDigit(s[i])) : (i += 1) {
+            has_digit = true;
         }
     }
-    return expr;
+    if (!has_digit) return null;
+    const num = p2ParseF64(s[start..i]) ?? return null;
+    const unit_start = i;
+    while (i < s.len && (p2IsAlpha(s[i]) || s[i] == '%')) : (i += 1) {}
+    return .{ num: num, unit: s[unit_start..i], end: i };
+}
+
+fn p2GetComputedPropNative(p: P2Ctx, el: JSValue, prop: []const u8): []const u8 {
+    if (!p2IsValidObj(el)) return "";
+    const nid_v = JS_GetPropertyStr(p.ctx, el, "_nid");
+    defer JS_FreeValue(p.ctx, nid_v);
+    let nid: i32 = 0;
+    if (JS_ToInt32(p.ctx, &nid, nid_v) != 0 || nid <= 0) return "";
+    const f = JS_GetPropertyStr(p.ctx, p.global_obj, "__capsurf_get_computed_prop");
+    defer JS_FreeValue(p.ctx, f);
+    if (!JS_IsFunction(p.ctx, f)) return "";
+    const j_p = jsNewString(p.ctx, prop);
+    defer JS_FreeValue(p.ctx, j_p);
+    let args: [2]JSValue = [jsInt(nid), j_p];
+    const js_ret = JS_Call(p.ctx, f, p.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(js_ret)) {
+        p2ClearEx(p.ctx);
+        return "";
+    }
+    defer JS_FreeValue(p.ctx, js_ret);
+    if (p2IsNullOrUndef(js_ret)) return "";
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, js_ret, 0);
+    if (s_ptr == null) {
+        p2ClearEx(p.ctx);
+        return "";
+    }
+    defer JS_FreeCString(p.ctx, s_ptr);
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return p.alloc.dupe(u8, s_slice) catch "";
+}
+
+fn p2ResolveContainerW(p: P2Ctx, el: JSValue): f64 {
+    let cur = p2GetParentEl(p.ctx, el);
+    while (p2IsValidObj(cur)) {
+        const p_map = p2CollectRawComputedMapReadonly(p, cur, "");
+        defer JS_FreeValue(p.ctx, p_map);
+        let ct = p2MapGet(p, p_map, "container-type");
+        if (ct.len == 0) {
+            ct = p2GetComputedPropNative(p, cur, "container-type");
+        }
+        const ct_low = p2ToLowerAlloc(p.alloc, ct);
+        if (std.mem.indexOf(u8, ct_low, "inline-size") != null || std.mem.eql(u8, ct_low, "size")) {
+            const wt = p2Trim(p2MapGet(p, p_map, "width"));
+            if (p2EndsWithIC(wt, "px")) {
+                if (v := p2ParseF64(wt[0 .. wt.len - 2])) {
+                    JS_FreeValue(p.ctx, cur);
+                    return v;
+                }
+            }
+        }
+        const next = p2GetParentEl(p.ctx, cur);
+        JS_FreeValue(p.ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(p.ctx, cur);
+    return 800.0;
+}
+
+fn p2GetRootFontSize(p: P2Ctx, el: JSValue, fallback_fs: f64): f64 {
+    const doc = p2GetPropStr(p.ctx, el, "ownerDocument");
+    defer JS_FreeValue(p.ctx, doc);
+    if (!p2IsValidObj(doc)) return fallback_fs;
+    const root_el = p2GetPropStr(p.ctx, doc, "documentElement");
+    defer JS_FreeValue(p.ctx, root_el);
+    if (!p2IsValidObj(root_el) || p2SameJs(root_el, el)) return fallback_fs;
+    const gcs = JS_GetPropertyStr(p.ctx, p.global_obj, "getComputedStyle");
+    defer JS_FreeValue(p.ctx, gcs);
+    if (!JS_IsFunction(p.ctx, gcs)) return fallback_fs;
+    let args: [1]JSValue = [root_el];
+    const cs = JS_Call(p.ctx, gcs, p.global_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(cs)) {
+        p2ClearEx(p.ctx);
+        return fallback_fs;
+    }
+    defer JS_FreeValue(p.ctx, cs);
+    const fs_v = JS_GetPropertyStr(p.ctx, cs, "fontSize");
+    defer JS_FreeValue(p.ctx, fs_v);
+    const fs_str = p2JsToStr(p.ctx, p.alloc, fs_v);
+    if (fs_str.len == 0) return fallback_fs;
+    if (nu := p2ParseNumWithUnitAt(p2Trim(fs_str), 0)) {
+        if (nu.num > 0.0) return nu.num;
+    }
+    return fallback_fs;
+}
+
+fn p2ReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < inner.len) {
+        const ch = inner[i];
+        const prev_ok = (i == 0) || (!p2IsAlpha(inner[i - 1]) && !p2IsDigit(inner[i - 1]) && inner[i - 1] != '.');
+        if (prev_ok && (p2IsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
+            if (nu := p2ParseNumWithUnitAt(inner, i)) {
+                if (nu.unit.len > 0) {
+                    let mult: f64? = null;
+                    if (p2EqlIC(nu.unit, "cqw") || p2EqlIC(nu.unit, "cqi")) mult = cw / 100.0
+                    else if (p2EqlIC(nu.unit, "px")) mult = 1.0
+                    else if (p2EqlIC(nu.unit, "rem")) mult = root_fs
+                    else if (p2EqlIC(nu.unit, "em")) mult = fs
+                    else if (p2EqlIC(nu.unit, "cm")) mult = 96.0 / 2.54
+                    else if (p2EqlIC(nu.unit, "mm")) mult = 96.0 / 25.4
+                    else if (p2EqlIC(nu.unit, "q")) mult = 96.0 / 101.6
+                    else if (p2EqlIC(nu.unit, "in")) mult = 96.0
+                    else if (p2EqlIC(nu.unit, "pt")) mult = 96.0 / 72.0
+                    else if (p2EqlIC(nu.unit, "pc")) mult = 16.0
+                    else if (p2EqlIC(nu.unit, "deg")) mult = 1.0
+                    else if (p2EqlIC(nu.unit, "rad")) mult = 180.0 / std.math.pi
+                    else if (p2EqlIC(nu.unit, "grad")) mult = 0.9
+                    else if (p2EqlIC(nu.unit, "turn")) mult = 360.0;
+                    if (m := mult) {
+                        const val_s = std.fmt.allocPrint(alloc, "{d}", .{nu.num * m}) catch "0";
+                        out.appendSlice(alloc, val_s) catch return inner;
+                        i = nu.end;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, ch) catch return inner;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn p2EvalSignCalls(p: P2Ctx, expr: []const u8): []const u8 {
+    if (p2IndexOfIC(expr, "sign(") == null) return expr;
+    const cw = p2ResolveContainerW(p, p.element);
+    let fs: f64 = if (p.font_size > 0.0) p.font_size else 16.0;
+    if (fs_nu := p2ParseNumberAndUnit(p2MapGet(p, p.cmap, "font-size"))) {
+        if (fs_nu.num > 0.0) fs = fs_nu.num;
+    }
+    const root_fs = p2GetRootFontSize(p, p.element, fs);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < expr.len) {
+        if (p2StartsWithIC(expr[i..], "sign(") && (i == 0 || !p2IsIdentChar(expr[i - 1]))) {
+            let j = i + 5;
+            let depth: i32 = 1;
+            while (j < expr.len && depth > 0) : (j += 1) {
+                if (expr[j] == '(') depth += 1 else if (expr[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inner = expr[i + 5 .. j - 1];
+                const rep = p2ReplaceSignUnitTokens(p.alloc, inner, cw, fs, root_fs);
+                if (v := p2EvalSimpleMath(rep)) {
+                    const sign_s = if (v > 0.0) "1" else if (v < 0.0) "-1" else "0";
+                    out.appendSlice(p.alloc, sign_s) catch return expr;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(p.alloc, expr[i]) catch return expr;
+        i += 1;
+    }
+    return out.items;
 }
 
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
@@ -1441,7 +1615,10 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
             p2MapSet(p, p.cmap, rk, "normal");
             continue;
         }
-        const fs = p2ParseF64(p2MapGet(p, p.cmap, "font-size")) ?? 16.0;
+        let fs: f64 = if (p.font_size > 0.0) p.font_size else 16.0;
+        if (fs_nu := p2ParseNumberAndUnit(p2MapGet(p, p.cmap, "font-size"))) {
+            if (fs_nu.num > 0.0) fs = fs_nu.num;
+        }
         const parts = p2SplitTopLevelComma(p.alloc, rv, true);
         let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
         for (part of parts) {

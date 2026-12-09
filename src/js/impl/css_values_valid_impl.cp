@@ -5590,7 +5590,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                     if (s_time >= 2) return false;
                     if (s_time == 0 && startsWith(tl, "-")) return false;
                     s_time += 1;
-                } else if (isValidCustomIdent(t) || startsWith(t, "--")) {
+                } else if (std.mem.eql(u8, tl, "none") || isValidCustomIdent(t) || startsWith(t, "--")) {
                     if (s_prop) return false; s_prop = true;
                 } else return false;
             }
