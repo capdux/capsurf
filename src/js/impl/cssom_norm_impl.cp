@@ -911,6 +911,7 @@ struct CalcParser {
                 while (ai < args.items.len) : (ai += 1) {
                     const s = getSingleUnitEntry(args.items[ai]) ?? return null;
                     if (!std.mem.eql(u8, s.unit, first.unit)) return null;
+                    if (args.items.len > 1 && std.mem.eql(u8, first.unit, "%")) return null;
                     r = if (std.mem.eql(u8, fn_name, "min")) @min(r, s.val) else @max(r, s.val);
                 }
                 return LinearMap{ items: makeSingleUnitList(_.alloc, first.unit, r) ?? return null };
@@ -935,9 +936,10 @@ struct CalcParser {
                 } else if (std.math.isInf(a.val)) {
                     r = a.val;
                 } else if (std.math.isInf(step)) {
-                    r = if (round_strat == 1) (if (a.val > 0.0) std.math.inf(f64) else 0.0)
-                        else if (round_strat == 2) (if (a.val < 0.0) -std.math.inf(f64) else 0.0)
-                        else 0.0;
+                    const neg_zero = @as(f64, -0.0);
+                    r = if (round_strat == 1) (if (a.val > 0.0) std.math.inf(f64) else if (a.val < 0.0 || std.math.signbit(a.val)) neg_zero else 0.0)
+                        else if (round_strat == 2) (if (a.val < 0.0) -std.math.inf(f64) else if (std.math.signbit(a.val)) neg_zero else 0.0)
+                        else (if (a.val < 0.0 || std.math.signbit(a.val)) neg_zero else 0.0);
                 } else {
                     const q = a.val / step;
                     r = switch (round_strat) {
@@ -1027,6 +1029,182 @@ fn padCalcClosingParens(alloc: std.mem.Allocator, raw_t: []const u8): []const u8
     return buf;
 }
 
+struct CalcSumTerm {
+    neg: bool,
+    src: []const u8,
+}
+
+struct CalcProdFactor {
+    is_div: bool,
+    src: []const u8,
+}
+
+fn stripOuterCalcParens(raw: []const u8): []const u8 {
+    let s = trimCss(raw);
+    while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let i: usize = 0;
+        let enclosed = true;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') d += 1
+            else if (s[i] == ')') {
+                d -= 1;
+                if (d == 0 && i + 1 < s.len) {
+                    enclosed = false;
+                    break;
+                }
+            }
+        }
+        if (!enclosed || d != 0) break;
+        s = trimCss(s[1 .. s.len - 1]);
+    }
+    return s;
+}
+
+fn hasTopLevelAddSub(s: []const u8): bool {
+    let d: i32 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') d += 1
+        else if (s[i] == ')' && d > 0) d -= 1
+        else if (d == 0 && (s[i] == '+' || s[i] == '-') && i > 0 && isCssWs(s[i - 1]) && i + 1 < s.len && isCssWs(s[i + 1])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn splitTopLevelAddSub(alloc: std.mem.Allocator, s: []const u8): []const CalcSumTerm {
+    let out: std.ArrayListUnmanaged(CalcSumTerm) = .empty;
+    let d: i32 = 0;
+    let start: usize = 0;
+    let cur_neg = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') d += 1
+        else if (s[i] == ')' && d > 0) d -= 1
+        else if (d == 0 && (s[i] == '+' || s[i] == '-') && i > 0 && isCssWs(s[i - 1]) && i + 1 < s.len && isCssWs(s[i + 1])) {
+            const part = trimCss(s[start..i]);
+            if (part.len > 0) out.append(alloc, CalcSumTerm{ neg: cur_neg, src: part }) catch {};
+            cur_neg = s[i] == '-';
+            start = i + 1;
+        }
+    }
+    const last = trimCss(s[start..]);
+    if (last.len > 0) out.append(alloc, CalcSumTerm{ neg: cur_neg, src: last }) catch {};
+    return out.items;
+}
+
+fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcProdFactor {
+    let out: std.ArrayListUnmanaged(CalcProdFactor) = .empty;
+    let d: i32 = 0;
+    let start: usize = 0;
+    let cur_div = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') d += 1
+        else if (s[i] == ')' && d > 0) d -= 1
+        else if (d == 0 && (s[i] == '*' || s[i] == '/')) {
+            const part = trimCss(s[start..i]);
+            if (part.len > 0) out.append(alloc, CalcProdFactor{ is_div: cur_div, src: part }) catch {};
+            cur_div = s[i] == '/';
+            start = i + 1;
+        }
+    }
+    const last = trimCss(s[start..]);
+    if (last.len > 0) out.append(alloc, CalcProdFactor{ is_div: cur_div, src: last }) catch {};
+    return out.items;
+}
+
+fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
+    if (!ok.*) return;
+    const factors = splitTopLevelMulDiv(alloc, trimCss(raw));
+    if (factors.len == 0) {
+        ok.* = false;
+        return;
+    }
+    for (fac of factors) {
+        if (fac.is_div) {
+            const stripped = stripOuterCalcParens(fac.src);
+            if (pm := parseLinearSrc(alloc, stripped)) {
+                if (su := getSingleUnitEntry(pm.items)) {
+                    if (su.unit.len == 0 && su.val != 0.0) {
+                        coeff.* /= su.val;
+                        continue;
+                    }
+                }
+            }
+            ok.* = false;
+            return;
+        }
+        const tr = trimCss(fac.src);
+        const stripped = stripOuterCalcParens(tr);
+        if (pm := parseLinearSrc(alloc, stripped)) {
+            if (su := getSingleUnitEntry(pm.items)) {
+                if (su.unit.len == 0) {
+                    coeff.* *= su.val;
+                    continue;
+                }
+            }
+        }
+        if (tr.len >= 2 && tr[0] == '(' && tr[tr.len - 1] == ')' && stripped.len < tr.len) {
+            if (!hasTopLevelAddSub(stripped)) {
+                collectProdFactors(alloc, stripped, coeff, non_num, ok);
+                continue;
+            }
+            const wrapped = std.fmt.allocPrint(alloc, "calc({s})", .{ stripped }) catch stripped;
+            const norm = canonicalizeCalcToken(alloc, wrapped);
+            if (startsWithIgnoreCase(norm, "calc(") && norm.len > 6 && norm[norm.len - 1] == ')') {
+                const inner = trimCss(norm[5 .. norm.len - 1]);
+                non_num.append(alloc, std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch tr) catch {};
+            } else {
+                non_num.append(alloc, tr) catch {};
+            }
+            continue;
+        }
+        if (isMathTopPrefix(stripped)) {
+            const sub = canonicalizeCalcToken(alloc, stripped);
+            if (startsWithIgnoreCase(sub, "calc(") && sub.len > 6 && sub[sub.len - 1] == ')') {
+                const inner = trimCss(sub[5 .. sub.len - 1]);
+                if (hasTopLevelAddSub(inner)) {
+                    non_num.append(alloc, std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch sub) catch {};
+                } else {
+                    non_num.append(alloc, inner) catch {};
+                }
+            } else {
+                non_num.append(alloc, sub) catch {};
+            }
+        } else {
+            non_num.append(alloc, stripped) catch {};
+        }
+    }
+}
+
+fn mergeLinearSum(alloc: std.mem.Allocator, sum_list: *std.ArrayListUnmanaged(UnitEntry), items: []const UnitEntry, sgn: f64) {
+    const merged = addLinearMaps(alloc, sum_list.items, items, sgn);
+    sum_list.clearRetainingCapacity();
+    sum_list.appendSlice(alloc, merged) catch {};
+}
+
+fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
+    let coeff: f64 = 1.0;
+    let non_num: std.ArrayListUnmanaged([]const u8) = .empty;
+    let ok = true;
+    collectProdFactors(alloc, raw, &coeff, &non_num, &ok);
+    if (!ok || non_num.items.len == 0) return null;
+    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    const has_coeff = @abs(coeff - 1.0) > 1e-12;
+    if (has_coeff) {
+        buf.appendSlice(alloc, formatFixedTrim(alloc, coeff, 6)) catch {};
+    }
+    let idx: usize = 0;
+    while (idx < non_num.items.len) : (idx += 1) {
+        if (has_coeff || idx > 0) buf.appendSlice(alloc, " * ") catch {};
+        buf.appendSlice(alloc, non_num.items[idx]) catch {};
+    }
+    return buf.items;
+}
+
 fn canonicalizeCalcToken(alloc: std.mem.Allocator, raw_t: []const u8): []const u8 {
     return canonicalizeCalcTokenInner(alloc, padCalcClosingParens(alloc, raw_t));
 }
@@ -1050,23 +1228,81 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
         if (combined := combined_opt) {
             return formatLinearMap(alloc, combined.items, true);
         }
-        if (std.mem.eql(u8, top_fn, "calc") && top_src.len > 0 && top_src[0] == '(') {
-            let d: i32 = 0;
-            let i: usize = 0;
-            while (i < top_src.len) : (i += 1) {
-                if (top_src[i] == '(') d += 1
-                else if (top_src[i] == ')') {
-                    d -= 1;
-                    if (d == 0) break;
+        if (std.mem.eql(u8, top_fn, "calc")) {
+            const sum_terms = splitTopLevelAddSub(alloc, top_src);
+            if (sum_terms.len > 0) {
+                let linear_sum: std.ArrayListUnmanaged(UnitEntry) = .empty;
+                let has_linear = false;
+                let other_terms: std.ArrayListUnmanaged(CalcSumTerm) = .empty;
+                let changed = false;
+                for (term of sum_terms) {
+                    if (pm := parseLinearSrc(alloc, term.src)) {
+                        mergeLinearSum(alloc, &linear_sum, pm.items, if (term.neg) -1.0 else 1.0);
+                        has_linear = true;
+                        if (sum_terms.len > 1 || term.neg) changed = true;
+                    } else {
+                        let norm_term = term.src;
+                        if (simp := simplifyCalcProduct(alloc, term.src)) {
+                            norm_term = simp;
+                            if (!std.mem.eql(u8, norm_term, term.src)) changed = true;
+                        } else if (isMathTopPrefix(term.src)) {
+                            const sub = canonicalizeCalcToken(alloc, term.src);
+                            if (startsWithIgnoreCase(sub, "calc(") && sub.len > 6 && sub[sub.len - 1] == ')') {
+                                norm_term = trimCss(sub[5 .. sub.len - 1]);
+                            } else {
+                                norm_term = sub;
+                            }
+                            if (!std.mem.eql(u8, norm_term, term.src)) changed = true;
+                        }
+                        other_terms.append(alloc, CalcSumTerm{ neg: term.neg, src: norm_term }) catch {};
+                    }
+                }
+                if (changed && (has_linear || other_terms.items.len > 0)) {
+                    if (other_terms.items.len == 0 && has_linear) {
+                        return formatLinearMap(alloc, linear_sum.items, true);
+                    }
+                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let wrote_first = false;
+                    if (has_linear && linear_sum.items.len > 0) {
+                        const lin_str = formatLinearMap(alloc, linear_sum.items, false);
+                        if (lin_str.len > 0) {
+                            out.appendSlice(alloc, lin_str) catch {};
+                            wrote_first = true;
+                        }
+                    }
+                    for (ot of other_terms.items) {
+                        if (!wrote_first) {
+                            if (ot.neg) out.append(alloc, '-') catch {};
+                            out.appendSlice(alloc, ot.src) catch {};
+                            wrote_first = true;
+                        } else {
+                            out.appendSlice(alloc, if (ot.neg) " - " else " + ") catch {};
+                            out.appendSlice(alloc, ot.src) catch {};
+                        }
+                    }
+                    if (out.items.len > 0) {
+                        return std.fmt.allocPrint(alloc, "calc({s})", .{ out.items }) catch t;
+                    }
                 }
             }
-            if (d == 0 && i + 1 < top_src.len) {
-                const left_expr = top_src[0 .. i + 1];
-                const right_rest = trimCss(top_src[i + 1 ..]);
-                if (right_rest.len > 1 && right_rest[0] == '*') {
-                    const num_str = trimCss(right_rest[1..]);
-                    if (rv := parseFullNumber(num_str)) {
-                        return std.fmt.allocPrint(alloc, "calc({s} * {s})", .{ formatJsNumber(alloc, rv), left_expr }) catch t;
+            if (top_src.len > 0 && top_src[0] == '(') {
+                let d: i32 = 0;
+                let i: usize = 0;
+                while (i < top_src.len) : (i += 1) {
+                    if (top_src[i] == '(') d += 1
+                    else if (top_src[i] == ')') {
+                        d -= 1;
+                        if (d == 0) break;
+                    }
+                }
+                if (d == 0 && i + 1 < top_src.len) {
+                    const left_expr = top_src[0 .. i + 1];
+                    const right_rest = trimCss(top_src[i + 1 ..]);
+                    if (right_rest.len > 1 && right_rest[0] == '*') {
+                        const num_str = trimCss(right_rest[1..]);
+                        if (rv := parseFullNumber(num_str)) {
+                            return std.fmt.allocPrint(alloc, "calc({s} * {s})", .{ formatJsNumber(alloc, rv), left_expr }) catch t;
+                        }
                     }
                 }
             }

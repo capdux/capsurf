@@ -7074,3 +7074,8 @@
 - **修改**：
   - `src/layout/taffy_driver.cp`、`src/js/impl/css_values_valid_impl.cp`、`src/css/cascade.cp`、`src/js/impl/window_css_gcs_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-tables` **18/18 (56/56) = 100% 全绿**；`css-ui/parsing` **36/39 (340/358)**；`/dom/ranges/` **39,124/43,784**）
+
+### Phase 1433 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{window_css_used_p2,window_css_used_geom,cssom_norm,window_css_rawmap,cssom_cascade}_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-backgrounds/parsing` **74/74 (916/916) = 100% 全绿**；`css-values/round-` **3/4 (560/566)**；`minmax-` **17/19 (697/708)**）

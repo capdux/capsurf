@@ -2136,19 +2136,29 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
                     comma_idx = j;
                 }
             }
-            if (depth == 0) {
-                const raw_name = if (has_comma) s[i + 4 .. comma_idx] else s[i + 4 .. j];
-                const name = ccTrim(stripCssComments(alloc, raw_name));
-                const fb = if (has_comma) s[comma_idx + 1 .. j] else "";
-                return VarCall{
-                    is_env: is_env,
-                    start: i,
-                    end: j + 1,
-                    name: name,
-                    has_fb: has_comma,
-                    fb: fb,
-                };
+            const closed = depth == 0;
+            const end_pos = if (closed) j + 1 else s.len;
+            const inner_end = if (closed) j else s.len;
+            const raw_name = if (has_comma) s[i + 4 .. comma_idx] else s[i + 4 .. inner_end];
+            const name = ccTrim(stripCssComments(alloc, raw_name));
+            let fb: []const u8 = if (has_comma) s[comma_idx + 1 .. inner_end] else "";
+            if (!closed && has_comma && depth > 1) {
+                let fb_buf: std.ArrayListUnmanaged(u8) = .empty;
+                fb_buf.appendSlice(alloc, fb) catch {};
+                let r: i32 = 0;
+                while (r < depth - 1) : (r += 1) {
+                    fb_buf.append(alloc, ')') catch {};
+                }
+                fb = fb_buf.items;
             }
+            return VarCall{
+                is_env: is_env,
+                start: i,
+                end: end_pos,
+                name: name,
+                has_fb: has_comma,
+                fb: fb,
+            };
         }
     }
     return null;

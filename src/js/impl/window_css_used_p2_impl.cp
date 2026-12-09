@@ -1756,6 +1756,37 @@ fn p2IsGradientPrefix(s: []const u8): bool {
     return false;
 }
 
+fn p2StripUnitlessMathFnArgs(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (p2IndexOfIC(s, "sign(") == null && p2IndexOfIC(s, "abs(") == null && p2IndexOfIC(s, "progress(") == null) {
+        return s;
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const boundary = i == 0 || !p2IsIdentChar(s[i - 1]);
+        let fn_len: usize = 0;
+        if (boundary) {
+            if (p2StartsWithIC(s[i..], "sign(")) fn_len = 5
+            else if (p2StartsWithIC(s[i..], "abs(")) fn_len = 4
+            else if (p2StartsWithIC(s[i..], "progress(")) fn_len = 9;
+        }
+        if (fn_len > 0) {
+            let j = i + fn_len;
+            let depth: i32 = 1;
+            while (j < s.len && depth > 0) : (j += 1) {
+                if (s[j] == '(') depth += 1
+                else if (s[j] == ')') depth -= 1;
+            }
+            out.append(alloc, '0') catch {};
+            i = j;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
+}
+
 fn p2HasAnyCssLengthUnit(s: []const u8): bool {
     const units: [14][]const u8 = [ "px", "em", "rem", "pt", "pc", "in", "cm", "mm", "q", "vw", "vh", "ch", "lh", "%" ];
     let i: usize = 0;
@@ -1841,9 +1872,10 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                     out.append(p.alloc, pre_l) catch {};
                     continue;
                 }
+                const has_outer_len = p2HasAnyCssLengthUnit(p2StripUnitlessMathFnArgs(p.alloc, pre_l));
                 let handled = false;
                 if (p2IsCalcMinMaxClamp(pre_l)) {
-                    if (!p2HasAnyCssLengthUnit(pre_l)) {
+                    if (!has_outer_len) {
                         if (v := p2EvalCssLengthExpr(p, pre, 0.0, p.font_size)) {
                             out.append(p.alloc, p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
                             handled = true;
@@ -1852,7 +1884,16 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                 }
                 if (!handled) {
                     const ev = p2EvalLinLenPctTok(p, pre);
-                    out.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
+                    if (!has_outer_len && p2EndsWith(ev, "px")) {
+                        const num_part = ev[0 .. ev.len - 2];
+                        if (v := p2ParseF64(num_part)) {
+                            out.append(p.alloc, if (v < 0.0) "0" else num_part) catch {};
+                        } else {
+                            out.append(p.alloc, if (p2IsNegPx(ev)) "0" else ev) catch {};
+                        }
+                    } else {
+                        out.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
+                    }
                 }
             }
             p2PopFourSides(&out);

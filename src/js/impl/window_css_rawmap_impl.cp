@@ -1904,6 +1904,11 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
 
         const empty_non_env = if (r_val := rep) (!is_env && r_val.len == 0) else true;
         if (rep == null || empty_non_env) {
+            if (rep == null) {
+                const cur_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
+                const ref_cycled = !is_env && st.cycled_custom.contains(var_name);
+                if (cur_cycled || ref_cycled) return null;
+            }
             if (has_fallback) {
                 rep = if (rwHasVarOrEnvCall(fallback)) rwSubstituteStr(st, fallback, depth + 1) else fallback;
                 if (rep == null) return null;

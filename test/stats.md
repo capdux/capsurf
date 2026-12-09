@@ -468,7 +468,7 @@
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
 | `/css/css-contain/` | **69/69 PASS (100%)**, 0 FAIL, 0 TIMEOUT (78/78 subtests, Phase 1419 `wpt_native_cli`) | `contain-paint-049` & `content-visibility-hidden-*` 全绿 | — |
 | `/css/css-overflow/parsing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (356/356 subtests, Phase 1426 `wpt_native_cli`) | `scroll-buttons-{valid,invalid}` 转绿，已全过不再重测 | — |
-| `/css/css-backgrounds/parsing/` | **73/74 PASS**, 1 FAIL, 0 TIMEOUT (914/916 subtests, Phase 1428 `wpt_native_cli`) | `webkit-border-radius-valid`、`background-image-{invalid,computed}`、`border-image-source-computed` 全绿 | `border-image-outset-computed` (2 子测) |
+| `/css/css-backgrounds/parsing/` | **74/74 PASS (100%)**, 0 FAIL, 0 TIMEOUT (916/916 subtests, Phase 1433 `wpt_native_cli`) | `border-image-outset-computed` (`sign(2cqw - 10px)`) 转绿，已全过不再重测 | — |
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
@@ -483,7 +483,8 @@
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **114/182 PASS** (324/422 subtests, Phase 1427 `wpt_native_cli`) | **+68 文件**大幅跃升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-grid/parsing/` | **46/61 PASS**, 15 FAIL, 0 TIMEOUT (1,410/1,598 subtests, Phase 1429 `wpt_native_cli`) | **+4 文件/+6 子测**：`grid-auto-rows-valid` (`auto /**/`)、`grid-template-columns-valid` (`repeat(1, [] 10px [])`) 转绿 | `auto-fill/fit auto`、`grid-columns-rows-get-set-multiple`、`\31 st` 空格 |
-| `/css/css-values/minmax-` | **16/19 PASS**, 3 FAIL, 0 TIMEOUT (692/708 subtests, Phase 1426 `wpt_native_cli`) | `minmax-length-computed`、`min(1% + 1px)` 等转绿 | `minmax-length-percent-serialize` 等 3 项 |
+| `/css/css-values/minmax-` | **17/19 PASS**, 2 FAIL, 0 TIMEOUT (697/708 subtests, Phase 1433 `wpt_native_cli`) | `minmax-percentage-serialize` 转绿 | `minmax-length-percent-serialize`、`minmax-length-serialize` |
+| `/css/css-values/round-` | **3/4 PASS**, 1 FAIL, 0 TIMEOUT (560/566 subtests, Phase 1433 `wpt_native_cli`) | `round-function` (`-0.0` 符号) 转绿 | `round-mod-rem-serialize` (`scale(calc(round(1,0)))`) |
 
 ---
 

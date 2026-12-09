@@ -4748,3 +4748,10 @@
   - `css_values_valid_impl.cp` & `cascade.cp` & `window_css_gcs_impl.cp`：`cursor` 放行合法渐变（`SL_81`），`ComputedStyle` 新增 `outline_style_auto`/`outline_color_auto`/`outline_color_invert` 状态位。
   - 上游提单：`task-capsurf-20261209-taffy-inline-flex-baseline`（`packages/taffy/src/flexbox.cp:2873-2874` `.ComputeSize` 阶段 `inline-flex` 基线回传与 `LastBaseline`）。
 - **验证**：`css-tables` **18/18 (56/56, 100%)**、`css-ui/parsing` **36/39 (340/358)**、`/dom/ranges/` **19/36 (39,124/43,784)**、`/css/css-pseudo/` **6/10 (309/331)**。
+
+## Phase 1433: CSS `backgrounds/parsing` 74/74 (100% 全绿)・`round-` 3/4・`minmax-` 17/19
+- **核心修复**：
+  - `window_css_used_p2_impl.cp`：新增 `p2StripUnitlessMathFnArgs` 在 `p2HasAnyCssLengthUnit` 前剥离 `sign`/`abs`/`progress` 内部参数，修复 `border-image-outset-computed`（`/css/css-backgrounds/parsing/` **74/74 = 100%**）。
+  - `window_css_used_geom_impl.cp` & `cssom_norm_impl.cp`：`round` 无穷步长保留 `-0.0` 符号（`round-function` 转绿）；`CalcParser` 禁止提前折叠 `%` 的 `min`/`max`（`minmax-percentage-serialize` 转绿）；新增 `splitTopLevelAddSub`/`simplifyCalcProduct` 线性合并。
+  - `window_css_rawmap_impl.cp` & `cssom_cascade_impl.cp`：`cycled_custom` 环上禁用 fallback 与 `findFirstVarCall` EOF 自动闭合。
+- **验证**：`css-backgrounds/parsing` **74/74 (916/916, 100%)**、`css-values/round-` **3/4 (560/566)**、`css-values/minmax-` **17/19 (697/708)**、`css-color-adjust` **7/7 (55/55, 100%)**。
