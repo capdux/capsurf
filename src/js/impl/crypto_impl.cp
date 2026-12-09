@@ -124,6 +124,8 @@ import {
     aes192EncryptBlock,
     aes192DecryptBlock,
     opensslAesOcbCrypt,
+    opensslPbkdf2Hmac,
+    opensslArgon2Derive,
 } from "./crypto_ext.cp";
 
 @c {
@@ -244,6 +246,20 @@ fn normalizeDigestName(raw_name: []const u8): ([]const u8)? {
     if (std.ascii.eqlIgnoreCase(raw_name, "SHA-256")) return "SHA-256";
     if (std.ascii.eqlIgnoreCase(raw_name, "SHA-384")) return "SHA-384";
     if (std.ascii.eqlIgnoreCase(raw_name, "SHA-512")) return "SHA-512";
+    return null;
+}
+
+fn normalizeDigestOnlyName(raw_name: []const u8): ([]const u8)? {
+    if (norm := normalizeDigestName(raw_name)) return norm;
+    if (std.ascii.eqlIgnoreCase(raw_name, "SHA3-256")) return "SHA3-256";
+    if (std.ascii.eqlIgnoreCase(raw_name, "SHA3-384")) return "SHA3-384";
+    if (std.ascii.eqlIgnoreCase(raw_name, "SHA3-512")) return "SHA3-512";
+    if (std.ascii.eqlIgnoreCase(raw_name, "cSHAKE128")) return "cSHAKE128";
+    if (std.ascii.eqlIgnoreCase(raw_name, "cSHAKE256")) return "cSHAKE256";
+    if (std.ascii.eqlIgnoreCase(raw_name, "TurboSHAKE128")) return "TurboSHAKE128";
+    if (std.ascii.eqlIgnoreCase(raw_name, "TurboSHAKE256")) return "TurboSHAKE256";
+    if (std.ascii.eqlIgnoreCase(raw_name, "KT128")) return "KT128";
+    if (std.ascii.eqlIgnoreCase(raw_name, "KT256")) return "KT256";
     return null;
 }
 
@@ -680,17 +696,104 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     if (argc < 2) {
         return rejectTypeError(ctx, "Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required.");
     }
-    const raw_name = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
-    const norm_digest = normalizeDigestName(raw_name) orelse {
+    const alg_val = unsafe { argv[0] };
+    const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
+    const alloc = std.heap.c_allocator;
+    defer alloc.free(raw_name);
+    const norm_digest = normalizeDigestOnlyName(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported digest algorithm.", "NotSupportedError");
     };
-    const alloc = std.heap.c_allocator;
+
+    const is_cshake = std.mem.eql(u8, norm_digest, "cSHAKE128") || std.mem.eql(u8, norm_digest, "cSHAKE256");
+    const is_turboshake = std.mem.eql(u8, norm_digest, "TurboSHAKE128") || std.mem.eql(u8, norm_digest, "TurboSHAKE256");
+    const is_kt = std.mem.eql(u8, norm_digest, "KT128") || std.mem.eql(u8, norm_digest, "KT256");
+    const is_xof = is_cshake || is_turboshake || is_kt;
+
+    let out_bytes: usize = 0;
+    let delim: u8 = 0x1f;
+    let cust_buf: ([]u8)? = null;
+    defer if (cb := cust_buf) alloc.free(cb);
+
+    if (is_xof) {
+        if (alg_val.tag != JS_TAG_OBJECT) {
+            return rejectDOMException(ctx, "XOF digest algorithm must be an object with 'outputLength'.", "OperationError");
+        }
+        const len_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "outputLength") };
+        defer JS_FreeValue(ctx, len_v);
+        if (jsIsException(len_v)) return rejectFromPendingException(ctx);
+        if (jsIsUndefined(len_v)) {
+            return rejectDOMException(ctx, "XOF digest requires 'outputLength'.", "OperationError");
+        }
+        let len_f: f64 = 0;
+        if (JS_ToFloat64(ctx, &len_f, len_v) != 0) return rejectFromPendingException(ctx);
+        if (!std.math.isFinite(len_f) || len_f < 0.0 || len_f > 4294967295.0 || @floor(len_f) != len_f) {
+            return rejectDOMException(ctx, "XOF 'outputLength' must be a non-negative integer.", "OperationError");
+        }
+        const out_bits: u64 = @as(u64, @intFromFloat(len_f));
+        if (out_bits % 8 != 0) {
+            return rejectDOMException(ctx, "XOF 'outputLength' must be a multiple of 8 bits.", "OperationError");
+        }
+        out_bytes = @as(usize, @intCast(out_bits / 8));
+
+        if (is_turboshake) {
+            const ds_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "domainSeparation") };
+            defer JS_FreeValue(ctx, ds_v);
+            if (jsIsException(ds_v)) return rejectFromPendingException(ctx);
+            if (!jsIsUndefined(ds_v)) {
+                let ds_f: f64 = 0;
+                if (JS_ToFloat64(ctx, &ds_f, ds_v) != 0) return rejectFromPendingException(ctx);
+                if (!std.math.isFinite(ds_f) || @floor(ds_f) != ds_f || ds_f < 1.0 || ds_f > 127.0) {
+                    return rejectDOMException(ctx, "TurboSHAKE 'domainSeparation' must be an integer in [0x01, 0x7f].", "OperationError");
+                }
+                delim = @as(u8, @intFromFloat(ds_f));
+            }
+        } else if (is_cshake || is_kt) {
+            const cust_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "customization") };
+            defer JS_FreeValue(ctx, cust_v);
+            if (jsIsException(cust_v)) return rejectFromPendingException(ctx);
+            if (!jsIsUndefined(cust_v)) {
+                cust_buf = webidlExtractBytes(ctx, cust_v, alloc) orelse return rejectFromPendingException(ctx);
+            }
+        }
+    }
+
     const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return rejectTypeError(ctx, "Out of memory"));
     defer alloc.free(raw);
 
     let ab = jsUndefined();
-    if (std.mem.eql(u8, norm_digest, "SHA-256")) {
+    if (is_xof) {
+        if (out_bytes == 0) {
+            let dummy: [1]u8 = [0];
+            ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&dummy[0]), 0) };
+            return makeResolvedPromise(ctx, ab);
+        }
+        const out = alloc.alloc(u8, out_bytes) catch return rejectTypeError(ctx, "Out of memory");
+        defer alloc.free(out);
+        let cust_opt: ([]const u8)? = null;
+        if (cb := cust_buf) {
+            if (cb.len > 0) cust_opt = cb;
+        }
+        if (std.mem.eql(u8, norm_digest, "cSHAKE128")) {
+            std.crypto.hash.sha3.CShake128.hash(raw, out, { context: cust_opt });
+        } else if (std.mem.eql(u8, norm_digest, "cSHAKE256")) {
+            std.crypto.hash.sha3.CShake256.hash(raw, out, { context: cust_opt });
+        } else if (std.mem.eql(u8, norm_digest, "TurboSHAKE128")) {
+            const TS128 = std.crypto.hash.sha3.TurboShake128(null);
+            TS128.hash(raw, out, { delim: delim });
+        } else if (std.mem.eql(u8, norm_digest, "TurboSHAKE256")) {
+            const TS256 = std.crypto.hash.sha3.TurboShake256(null);
+            TS256.hash(raw, out, { delim: delim });
+        } else if (std.mem.eql(u8, norm_digest, "KT128")) {
+            std.crypto.hash.sha3.KT128.hash(raw, out, { customization: cust_opt }) catch {
+                return rejectDOMException(ctx, "KT128 digest failed.", "OperationError");
+            };
+        } else {
+            std.crypto.hash.sha3.KT256.hash(raw, out, { customization: cust_opt }) catch {
+                return rejectDOMException(ctx, "KT256 digest failed.", "OperationError");
+            };
+        }
+        ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&out[0]), out.len) };
+    } else if (std.mem.eql(u8, norm_digest, "SHA-256")) {
         let h: [32]u8 = [0; 32];
         std.crypto.hash.sha2.Sha256.hash(raw, &h, .{});
         ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 32) };
@@ -701,6 +804,18 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     } else if (std.mem.eql(u8, norm_digest, "SHA-512")) {
         let h: [64]u8 = [0; 64];
         std.crypto.hash.sha2.Sha512.hash(raw, &h, .{});
+        ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 64) };
+    } else if (std.mem.eql(u8, norm_digest, "SHA3-256")) {
+        let h: [32]u8 = [0; 32];
+        std.crypto.hash.sha3.Sha3_256.hash(raw, &h, .{});
+        ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 32) };
+    } else if (std.mem.eql(u8, norm_digest, "SHA3-384")) {
+        let h: [48]u8 = [0; 48];
+        std.crypto.hash.sha3.Sha3_384.hash(raw, &h, .{});
+        ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 48) };
+    } else if (std.mem.eql(u8, norm_digest, "SHA3-512")) {
+        let h: [64]u8 = [0; 64];
+        std.crypto.hash.sha3.Sha3_512.hash(raw, &h, .{});
         ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 64) };
     } else {
         let h: [20]u8 = [0; 20];
@@ -1029,40 +1144,129 @@ fn deriveBitsCore(
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
-        let msg_buf = alloc.alloc(u8, salt.len + 4) catch {
+        if (!opensslPbkdf2Hmac(hash_name, kdata.raw_bytes, salt, iters, out)) {
             alloc.free(out);
+            * = webidlThrowDOMException(ctx, "PBKDF2 key derivation failed.", "OperationError");
+            return null;
+        }
+        return out;
+    } else if (std.mem.eql(u8, upper_name, "ARGON2D") ||
+        std.mem.eql(u8, upper_name, "ARGON2I") ||
+        std.mem.eql(u8, upper_name, "ARGON2ID"))
+    {
+        const nonce = extractPropBytesOpt(ctx, alg_val, "nonce") orelse {
+            * = webidlThrowTypeError(ctx, "Argon2 requires a valid 'nonce' BufferSource.");
+            return null;
+        };
+        defer freeAllocSlice(nonce);
+
+        const par_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "parallelism") };
+        defer JS_FreeValue(ctx, par_v);
+        let par_f: f64 = 0;
+        if (jsIsUndefined(par_v) || JS_ToFloat64(ctx, &par_f, par_v) != 0 || !std.math.isFinite(par_f) || std.math.isNan(par_f) || par_f < 0.0 || par_f > 4294967295.0) {
+            * = webidlThrowTypeError(ctx, "Argon2 'parallelism' must be a valid unsigned long.");
+            return null;
+        }
+        const parallelism: u32 = @as(u32, @intFromFloat(@floor(par_f)));
+        if (parallelism < 1 || parallelism > 16777215) {
+            * = webidlThrowDOMException(ctx, "Argon2 'parallelism' must be between 1 and 16777215.", "OperationError");
+            return null;
+        }
+
+        const mem_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "memory") };
+        defer JS_FreeValue(ctx, mem_v);
+        let mem_f: f64 = 0;
+        if (jsIsUndefined(mem_v) || JS_ToFloat64(ctx, &mem_f, mem_v) != 0 || !std.math.isFinite(mem_f) || std.math.isNan(mem_f) || mem_f < 0.0 || mem_f > 4294967295.0) {
+            * = webidlThrowTypeError(ctx, "Argon2 'memory' must be a valid unsigned long.");
+            return null;
+        }
+        const memory: u32 = @as(u32, @intFromFloat(@floor(mem_f)));
+        if (@as(u64, memory) < @as(u64, parallelism) * 8) {
+            * = webidlThrowDOMException(ctx, "Argon2 'memory' must be at least 8 * parallelism.", "OperationError");
+            return null;
+        }
+
+        const pass_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "passes") };
+        defer JS_FreeValue(ctx, pass_v);
+        let pass_f: f64 = 0;
+        if (jsIsUndefined(pass_v) || JS_ToFloat64(ctx, &pass_f, pass_v) != 0 || !std.math.isFinite(pass_f) || std.math.isNan(pass_f) || pass_f < 0.0 || pass_f > 4294967295.0) {
+            * = webidlThrowTypeError(ctx, "Argon2 'passes' must be a valid unsigned long.");
+            return null;
+        }
+        const passes: u32 = @as(u32, @intFromFloat(@floor(pass_f)));
+        if (passes < 1) {
+            * = webidlThrowDOMException(ctx, "Argon2 'passes' must be at least 1.", "OperationError");
+            return null;
+        }
+
+        let version: u32 = 0x13;
+        const ver_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "version") };
+        defer JS_FreeValue(ctx, ver_v);
+        if (!jsIsUndefined(ver_v)) {
+            let ver_f: f64 = 0;
+            if (JS_ToFloat64(ctx, &ver_f, ver_v) != 0 || !std.math.isFinite(ver_f) || std.math.isNan(ver_f) || ver_f < 0.0 || ver_f > 255.0) {
+                * = webidlThrowTypeError(ctx, "Argon2 'version' must be a valid octet.");
+                return null;
+            }
+            version = @as(u32, @intFromFloat(@floor(ver_f)));
+            if (version != 0x13) {
+                * = webidlThrowDOMException(ctx, "Unsupported Argon2 version.", "OperationError");
+                return null;
+            }
+        }
+
+        let secret_opt: ([]u8)? = null;
+        const sec_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "secretValue") };
+        defer JS_FreeValue(ctx, sec_v);
+        if (!jsIsUndefined(sec_v)) {
+            if (sb := webidlExtractBytes(ctx, sec_v, alloc)) {
+                secret_opt = sb;
+            } else {
+                * = webidlThrowTypeError(ctx, "Argon2 'secretValue' must be a valid BufferSource.");
+                return null;
+            }
+        }
+        defer if (s := secret_opt) freeAllocSlice(s);
+
+        let ad_opt: ([]u8)? = null;
+        const ad_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "associatedData") };
+        defer JS_FreeValue(ctx, ad_v);
+        if (!jsIsUndefined(ad_v)) {
+            if (ab := webidlExtractBytes(ctx, ad_v, alloc)) {
+                ad_opt = ab;
+            } else {
+                * = webidlThrowTypeError(ctx, "Argon2 'associatedData' must be a valid BufferSource.");
+                return null;
+            }
+        }
+        defer if (a := ad_opt) freeAllocSlice(a);
+
+        if (byte_len == 0) return dupeSliceC("");
+
+        const out = alloc.alloc(u8, byte_len) catch {
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
-        defer alloc.free(msg_buf);
-        if (salt.len > 0) @memcpy(msg_buf[0..salt.len], salt);
+        const variant_id: u8 = if (std.mem.eql(u8, upper_name, "ARGON2D"))
+            0
+        else if (std.mem.eql(u8, upper_name, "ARGON2I"))
+            1
+        else
+            2;
+        let empty_u8: [0]u8 = [];
+        let secret_slice: []const u8 = empty_u8[0..0];
+        if (s := secret_opt) {
+            secret_slice = s;
+        }
+        let ad_slice: []const u8 = empty_u8[0..0];
+        if (a := ad_opt) {
+            ad_slice = a;
+        }
 
-        let offset: usize = 0;
-        let block_idx: u32 = 1;
-        while (offset < byte_len) : (block_idx += 1) {
-            msg_buf[salt.len] = @as(u8, @intCast((block_idx >> 24) & 0xff));
-            msg_buf[salt.len + 1] = @as(u8, @intCast((block_idx >> 16) & 0xff));
-            msg_buf[salt.len + 2] = @as(u8, @intCast((block_idx >> 8) & 0xff));
-            msg_buf[salt.len + 3] = @as(u8, @intCast(block_idx & 0xff));
-
-            let u_buf: [64]u8 = [0; 64];
-            let t_buf: [64]u8 = [0; 64];
-            const u_len = hmacSignBytes(hash_name, kdata.raw_bytes, msg_buf, &u_buf);
-            @memcpy(t_buf[0..u_len], u_buf[0..u_len]);
-
-            let iter: u64 = 1;
-            while (iter < iters) : (iter += 1) {
-                let next_buf: [64]u8 = [0; 64];
-                * = hmacSignBytes(hash_name, kdata.raw_bytes, u_buf[0..u_len], &next_buf);
-                let j: usize = 0;
-                while (j < u_len) : (j += 1) {
-                    t_buf[j] ^= next_buf[j];
-                    u_buf[j] = next_buf[j];
-                }
-            }
-            const take = @min(u_len, byte_len - offset);
-            @memcpy(out[offset .. offset + take], t_buf[0..take]);
-            offset += take;
+        if (!opensslArgon2Derive(variant_id, kdata.raw_bytes, nonce, parallelism, memory, passes, secret_slice, ad_slice, secret_opt != null, ad_opt != null, version, out)) {
+            alloc.free(out);
+            * = webidlThrowDOMException(ctx, "Argon2 key derivation failed.", "OperationError");
+            return null;
         }
         return out;
     } else if (std.mem.eql(u8, upper_name, "HKDF")) {
@@ -3294,6 +3498,27 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         } else {
             derived_byte_len = if (std.mem.eql(u8, norm_hash, "SHA-384") || std.mem.eql(u8, norm_hash, "SHA-512")) 128 else 64;
             key_length = @as(i64, @intCast(derived_byte_len * 8));
+        }
+    } else if (std.mem.eql(u8, derived_entry.upper_name, "HKDF") ||
+        std.mem.eql(u8, derived_entry.upper_name, "PBKDF2") ||
+        std.mem.eql(u8, derived_entry.upper_name, "ARGON2D") ||
+        std.mem.eql(u8, derived_entry.upper_name, "ARGON2I") ||
+        std.mem.eql(u8, derived_entry.upper_name, "ARGON2ID"))
+    {
+        if (std.mem.eql(u8, base_entry.upper_name, "X25519")) {
+            derived_byte_len = 32;
+        } else if (std.mem.eql(u8, base_entry.upper_name, "X448")) {
+            derived_byte_len = 56;
+        } else if (std.mem.eql(u8, base_entry.upper_name, "ECDH")) {
+            if (std.mem.eql(u8, kdata.named_curve, "P-384")) {
+                derived_byte_len = 48;
+            } else if (std.mem.eql(u8, kdata.named_curve, "P-521")) {
+                derived_byte_len = 66;
+            } else {
+                derived_byte_len = 32;
+            }
+        } else {
+            return rejectDOMException(ctx, "Base algorithm does not define a default derived key length.", "OperationError");
         }
     } else {
         return rejectDOMException(ctx, "Unsupported derivedKeyType algorithm.", "NotSupportedError");

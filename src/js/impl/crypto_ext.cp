@@ -108,6 +108,22 @@ type FnEvpCipherUpdate = *const fn (*!?, [*]u8!?, *c_int!, [*]const u8!?, c_int)
 type FnEvpCipherFinalEx = *const fn (*!?, [*]u8!, *c_int!) callconv(.c) c_int;
 type FnEvpCipherCtxCtrl = *const fn (*!?, c_int, c_int, *!?) callconv(.c) c_int;
 
+@c struct OsslParam {
+    key: [*:0]const u8!?;
+    data_type: c_uint;
+    data: *!?;
+    data_size: usize;
+    return_size: usize;
+}
+
+type FnPkcs5Pbkdf2Hmac = *const fn ([*]const u8!?, c_int, [*]const u8!?, c_int, c_int, *!?, c_int, [*]u8!) callconv(.c) c_int;
+type FnEvpKdfFetch = *const fn (*!?, [*:0]const u8!, [*:0]const u8!?) callconv(.c) *!?;
+type FnEvpKdfFree = *const fn (*!?) callconv(.c) void;
+type FnEvpKdfCtxNew = *const fn (*!?) callconv(.c) *!?;
+type FnEvpKdfCtxFree = *const fn (*!?) callconv(.c) void;
+type FnEvpKdfCtxSetParams = *const fn (*!?, [*]const OsslParam!) callconv(.c) c_int;
+type FnEvpKdfDerive = *const fn (*!?, [*]u8!, usize, [*]const OsslParam!?) callconv(.c) c_int;
+
 struct LibCryptoApi {
     evp_sha1: FnEvpMd;
     evp_sha256: FnEvpMd;
@@ -200,6 +216,13 @@ struct LibCryptoApi {
     decrypt_init_ex: FnEvpCipherInitEx;
     decrypt_update: FnEvpCipherUpdate;
     decrypt_final_ex: FnEvpCipherFinalEx;
+    pkcs5_pbkdf2_hmac: FnPkcs5Pbkdf2Hmac;
+    evp_kdf_fetch: FnEvpKdfFetch;
+    evp_kdf_free: FnEvpKdfFree;
+    evp_kdf_ctx_new: FnEvpKdfCtxNew;
+    evp_kdf_ctx_free: FnEvpKdfCtxFree;
+    evp_kdf_ctx_set_params: FnEvpKdfCtxSetParams;
+    evp_kdf_derive: FnEvpKdfDerive;
 }
 
 let g_lc_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0);
@@ -332,6 +355,13 @@ fn getApi(): LibCryptoApi? {
         decrypt_init_ex: lib.lookup(FnEvpCipherInitEx, "EVP_DecryptInit_ex") orelse { g_lc_state.store(3, .release); return null; },
         decrypt_update: lib.lookup(FnEvpCipherUpdate, "EVP_DecryptUpdate") orelse { g_lc_state.store(3, .release); return null; },
         decrypt_final_ex: lib.lookup(FnEvpCipherFinalEx, "EVP_DecryptFinal_ex") orelse { g_lc_state.store(3, .release); return null; },
+        pkcs5_pbkdf2_hmac: lib.lookup(FnPkcs5Pbkdf2Hmac, "PKCS5_PBKDF2_HMAC") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_fetch: lib.lookup(FnEvpKdfFetch, "EVP_KDF_fetch") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_free: lib.lookup(FnEvpKdfFree, "EVP_KDF_free") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_ctx_new: lib.lookup(FnEvpKdfCtxNew, "EVP_KDF_CTX_new") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_ctx_free: lib.lookup(FnEvpKdfCtxFree, "EVP_KDF_CTX_free") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_ctx_set_params: lib.lookup(FnEvpKdfCtxSetParams, "EVP_KDF_CTX_set_params") orelse { g_lc_state.store(3, .release); return null; },
+        evp_kdf_derive: lib.lookup(FnEvpKdfDerive, "EVP_KDF_derive") orelse { g_lc_state.store(3, .release); return null; },
     };
 
     g_lc_api = api;
@@ -1981,4 +2011,171 @@ pub fn opensslAesOcbCrypt(
         }
         return out;
     }
+}
+
+pub fn opensslPbkdf2Hmac(
+    hash_name: []const u8,
+    pass: []const u8,
+    salt: []const u8,
+    iters: u64,
+    out: []u8,
+): bool {
+    if (out.len == 0) return true;
+    const api = getApi() orelse return false;
+    const md = getMdPtr(api, hash_name) orelse return false;
+    const max_c_int = @as(u64, @intCast(std.math.maxInt(c_int)));
+    if (iters == 0 || iters > max_c_int) return false;
+    if (pass.len > @as(usize, @intCast(std.math.maxInt(c_int))) ||
+        salt.len > @as(usize, @intCast(std.math.maxInt(c_int))) ||
+        out.len > @as(usize, @intCast(std.math.maxInt(c_int))))
+    {
+        return false;
+    }
+    const pass_ptr: [*]const u8!? = if (pass.len > 0) unsafe { pass.ptr } else null;
+    const salt_ptr: [*]const u8!? = if (salt.len > 0) unsafe { salt.ptr } else null;
+    const rc = api.pkcs5_pbkdf2_hmac(
+        pass_ptr,
+        @as(c_int, @intCast(pass.len)),
+        salt_ptr,
+        @as(c_int, @intCast(salt.len)),
+        @as(c_int, @intCast(iters)),
+        md,
+        @as(c_int, @intCast(out.len)),
+        unsafe { out.ptr },
+    );
+    return rc == 1;
+}
+
+pub fn opensslArgon2Derive(
+    variant_id: u8,
+    pass: []const u8,
+    salt: []const u8,
+    lanes: u32,
+    memcost: u32,
+    iters: u32,
+    secret: []const u8,
+    ad: []const u8,
+    has_secret: bool,
+    has_ad: bool,
+    version: u32,
+    out: []u8,
+): bool {
+    if (out.len == 0) return true;
+    const api = getApi() orelse return false;
+    let kdf_opt: *!? = null;
+    if (variant_id == 0) {
+        kdf_opt = api.evp_kdf_fetch(null, "ARGON2D", null);
+    } else if (variant_id == 1) {
+        kdf_opt = api.evp_kdf_fetch(null, "ARGON2I", null);
+    } else {
+        kdf_opt = api.evp_kdf_fetch(null, "ARGON2ID", null);
+    }
+    const kdf = kdf_opt orelse return false;
+    defer api.evp_kdf_free(kdf);
+    const kctx = api.evp_kdf_ctx_new(kdf) orelse return false;
+    defer api.evp_kdf_ctx_free(kctx);
+
+    let dummy_byte: u8 = 0;
+    let threads_val: u32 = 1;
+    let lanes_val: u32 = lanes;
+    let memcost_val: u32 = memcost;
+    let iters_val: u32 = iters;
+    let ver_val: u32 = version;
+
+    const OSSL_PARAM_UINT: c_uint = 2;
+    const OSSL_PARAM_OCTET: c_uint = 5;
+
+    let params: [10]OsslParam = [
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+        OsslParam { key: null, data_type: 0, data: null, data_size: 0, return_size: 0 },
+    ];
+
+    let idx: usize = 0;
+    params[idx] = OsslParam {
+        key: "pass",
+        data_type: OSSL_PARAM_OCTET,
+        data: if (pass.len > 0) unsafe { @ptrCast(@constCast(pass.ptr)) } else unsafe { @ptrCast(&dummy_byte) },
+        data_size: pass.len,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "salt",
+        data_type: OSSL_PARAM_OCTET,
+        data: if (salt.len > 0) unsafe { @ptrCast(@constCast(salt.ptr)) } else unsafe { @ptrCast(&dummy_byte) },
+        data_size: salt.len,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "threads",
+        data_type: OSSL_PARAM_UINT,
+        data: unsafe { @ptrCast(&threads_val) },
+        data_size: 4,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "lanes",
+        data_type: OSSL_PARAM_UINT,
+        data: unsafe { @ptrCast(&lanes_val) },
+        data_size: 4,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "memcost",
+        data_type: OSSL_PARAM_UINT,
+        data: unsafe { @ptrCast(&memcost_val) },
+        data_size: 4,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "iter",
+        data_type: OSSL_PARAM_UINT,
+        data: unsafe { @ptrCast(&iters_val) },
+        data_size: 4,
+        return_size: 0,
+    };
+    idx += 1;
+    params[idx] = OsslParam {
+        key: "version",
+        data_type: OSSL_PARAM_UINT,
+        data: unsafe { @ptrCast(&ver_val) },
+        data_size: 4,
+        return_size: 0,
+    };
+    idx += 1;
+    if (has_secret) {
+        params[idx] = OsslParam {
+            key: "secret",
+            data_type: OSSL_PARAM_OCTET,
+            data: if (secret.len > 0) unsafe { @ptrCast(@constCast(secret.ptr)) } else unsafe { @ptrCast(&dummy_byte) },
+            data_size: secret.len,
+            return_size: 0,
+        };
+        idx += 1;
+    }
+    if (has_ad) {
+        params[idx] = OsslParam {
+            key: "ad",
+            data_type: OSSL_PARAM_OCTET,
+            data: if (ad.len > 0) unsafe { @ptrCast(@constCast(ad.ptr)) } else unsafe { @ptrCast(&dummy_byte) },
+            data_size: ad.len,
+            return_size: 0,
+        };
+        idx += 1;
+    }
+
+    const rc = api.evp_kdf_derive(kctx, unsafe { out.ptr }, out.len, unsafe { @ptrCast(&params[0]) });
+    return rc == 1;
 }

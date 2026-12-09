@@ -4871,3 +4871,9 @@
   - `encoding_impl.cp`：`qjs_tds_ctor` 修复 `new_target`、补齐 27 张 WHATWG 单字节 `[128]u16` 静态表 + `XUserDefined` + `Replacement` 及 UTF-16 代理项尾字节边界（`textdecoder-fatal-single-byte` **8/8, 7,168/7,168**、`textdecoder-utf16-surrogates` **10/10**、`/encoding/streams/` **11/14**）。
   - `window_css_used_p2_impl.cp`、`window_css_used_p1_impl.cp`、`streams_core_impl.cp`：Grid 两阶段跨轨分配（**+13 子测**）、`text-indent` `calc`（**706/708**）、BYOB `buffer_byte_length` 校验（**197/248**）。
 - **验证**：`/svg/geometry/` **21/22**、`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`css-grid/parsing` **50/61 (1,464/1,598)**、`minmax-` **18/19 (706/708)**、`readable-byte-streams` **6/10 (197/248)**。
+
+## Phase 1452: WebCrypto `digest` 5/5 & `derive_bits_keys` 18/19 (99.6%)・CSS `color` 27/56 (+11)
+- **核心修复**：
+  - `crypto_ext.cp` & `crypto_impl.cp`：接入 Zig `std.crypto.hash.sha3` 全套 `SHA3`/`cSHAKE`/`TurboSHAKE`/`KT128`/`KT256`、`PKCS5_PBKDF2_HMAC` 与 `deriveKey` KDF 目标（`digest` **5/5**、`pbkdf2` **9/9 8,640/8,640**、`derive_key_and_encrypt` **1/1** 全部 100%）。
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：`opacity` 支持 `%` 数学表达式、`rgb()`/`rgba()` 支持注释转义与 `none` 规范化（`css-color` **27/56 (+11)**）。
+- **验证**：`digest` **5/5 (535/535)**、`pbkdf2` **9/9 (8,640/8,640)**、`derive_key_and_encrypt` **1/1 (5/5)**、`css-color` **27/56 (9,566/10,897)**。

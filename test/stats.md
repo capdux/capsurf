@@ -349,10 +349,10 @@
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复 `P-521` SEC1、`Ed25519`/`X25519`/`X448` PKCS8/SPKI/JWK `"x"` 与 `ML-DSA` `"pub"`，全量收官（已全过不再重测） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
-| `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **7+/19 (3,802+/12,496, Phase 1444 `wpt_native_cli`)** | Phase 1444 补齐 `ecP521DeriveBits`、`x448DeriveBits` 与 `usages_mask` 校验顺序：`hkdf` **3,661/3,661 (100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)** |
+| `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **18/19 (12,447/12,447, 99.6% subtests, Phase 1452 `wpt_native_cli`)** | Phase 1452 接入 OpenSSL `PKCS5_PBKDF2_HMAC` 与 `deriveKey` KDF 目标（`hkdf` **3,661/3,661**、`pbkdf2` **9/9 8,640/8,640**、`ecdh_*` **2/2 71/71**、`cfrg_curves_*` **4/4 70/70**、`derive_key_and_encrypt` **1/1 5/5** 非 tentative 全绿）；仅余 `argon2.tentative` |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **9/9 (813/813, 100.0% 全绿, Phase 1443 `wpt_native_cli`)** | Phase 1443 补齐 ECDSA SHA-1、RSA-PSS/PKCS1-v1_5 SHA-1 降级回退与 KMAC `outputLength` 校验，全量收官（已全过不再重测） |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **7/7 (1,753/1,753, 100.0% 全绿, Phase 1449 `wpt_native_cli`)** | Phase 1449 修复 OpenSSL 3.5.9 OCB 解密 `EVP_CTRL_AEAD_SET_TAG` 两段调用顺序，`aes_ocb.tentative` 全绿（**+1/+48**），全量收官（已全过不再重测） |
-| `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
+| `/WebCryptoAPI/digest/` (5 全量) | **5/5 (535/535, 100.0% 全绿, Phase 1452 `wpt_native_cli`)** | Phase 1452 接入 Zig `std.crypto.hash.sha3` 补齐 `SHA3-256/384/512`、`cSHAKE128/256`、`TurboSHAKE128/256`、`KT128/256`（**+4/+419**），全量收官（已全过不再重测） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **22+/49 (11,450+/11,982, Phase 1451 `wpt_native_cli`)** | Phase 1451 补齐 27 张 WHATWG 单字节映射表、`replacement`/`x-user-defined` 与 UTF-16 代理项尾字节边界：`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`textdecoder-utf16-surrogates` **1/1 (10/10)**、`single-byte-decoder` **168/168** 全绿、`textdecoder-labels` **221/222** |
@@ -479,7 +479,7 @@
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (596/698 subtests, Phase 1449 `wpt_native_cli`) | Phase 1448-1449 补齐 `--` 校验、`ident()` 与 CSS-wide 替换分支 (+1 子测) | `revert-layer-in-fallback`、`variable-css-wide-keywords`、`variable-first-line` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
-| `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
+| `/css/css-color/` | **27/56 PASS (9,566/10,897 subtests, Phase 1452 `wpt_native_cli`)** | **+11 文件**：`opacity-valid` (`%` 计算) 与 `rgb()`/`rgba()` 注释转义/`none` 规范化 | `hsl(none)`、`hwb` 舍入、`light-dark()`、`contrast-color()` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |

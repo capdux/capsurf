@@ -1658,16 +1658,88 @@ fn hslToRgb(h_deg: f64, s_val: f64, l_val: f64): [3]f64 {
     return out;
 }
 
+fn stripCssCommentsAndUnescapeNormAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const trimmed = trimCss(raw);
+    if (std.mem.indexOf(u8, trimmed, "/*") == null && std.mem.indexOfScalar(u8, trimmed, '\\') == null) {
+        return null;
+    }
+    let no_comments: std.ArrayListUnmanaged(u8) = .empty;
+    defer no_comments.deinit(alloc);
+    let i: usize = 0;
+    while (i < trimmed.len) {
+        if (trimmed[i] == '/' && i + 1 < trimmed.len && trimmed[i + 1] == '*') {
+            if (end_rel := std.mem.indexOf(u8, trimmed[i + 2 ..], "*/")) {
+                no_comments.append(alloc, ' ') catch return null;
+                i = i + 2 + end_rel + 2;
+                continue;
+            }
+        }
+        no_comments.append(alloc, trimmed[i]) catch return null;
+        i += 1;
+    }
+    const clean = trimCss(no_comments.items);
+    if (std.mem.indexOfScalar(u8, clean, '\\') == null) {
+        return alloc.dupe(u8, clean) catch null;
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let j: usize = 0;
+    while (j < clean.len) {
+        if (clean[j] == '\\' && j + 1 < clean.len) {
+            j += 1;
+            if (isHexDigit(clean[j])) {
+                let cp: u32 = 0;
+                let count: usize = 0;
+                while (j < clean.len && count < 6 && isHexDigit(clean[j])) : (j += 1) {
+                    const d: u32 = if (clean[j] >= '0' && clean[j] <= '9') (clean[j] - '0')
+                        else if (clean[j] >= 'a' && clean[j] <= 'f') (clean[j] - 'a' + 10)
+                        else (clean[j] - 'A' + 10);
+                    cp = cp * 16 + d;
+                    count += 1;
+                }
+                if (j < clean.len && isCssWs(clean[j])) j += 1;
+                if (cp > 0 && cp <= 0x10FFFF) {
+                    let utf8_buf: [4]u8 = undefined;
+                    const n = std.unicode.utf8Encode(@intCast(cp), &utf8_buf) catch 0;
+                    if (n > 0) {
+                        out.appendSlice(alloc, utf8_buf[0..n]) catch {
+                            out.deinit(alloc);
+                            return null;
+                        };
+                    } else {
+                        out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                            out.deinit(alloc);
+                            return null;
+                        };
+                    }
+                } else {
+                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                        out.deinit(alloc);
+                        return null;
+                    };
+                }
+            } else {
+                out.append(alloc, clean[j]) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                j += 1;
+            }
+        } else {
+            out.append(alloc, clean[j]) catch {
+                out.deinit(alloc);
+                return null;
+            };
+            j += 1;
+        }
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
 fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     if (val.len == 0) return val;
-    const s = toLowerAlloc(nctx.alloc, trimCss(val));
+    const clean_val = stripCssCommentsAndUnescapeNormAlloc(nctx.alloc, val) ?? trimCss(val);
+    const s = toLowerAlloc(nctx.alloc, clean_val);
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
-    if ((std.mem.startsWith(u8, s, "rgb(") || std.mem.startsWith(u8, s, "rgba(")) &&
-        std.mem.indexOf(u8, s, "none") != null &&
-        std.mem.indexOf(u8, s, "from") == null)
-    {
-        return s;
-    }
     if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     if (s.len > 1 && s[0] == '#') {
         const hex = s[1..];
@@ -1715,7 +1787,8 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
         const body = trimCss(s[open + 1 .. s.len - 1]);
         if (indexOfStrIgnoreCase(body, "from ") == null) {
             const slash = splitTopLevelSlash(nctx.alloc, body);
-            const ch_parts = if (indexOfChar(slash[0], ',') != null)
+            const is_comma = indexOfChar(slash[0], ',') != null;
+            const ch_parts = if (is_comma)
                 splitTopLevelComma(nctx.alloc, slash[0])
             else
                 splitCssTokens(nctx.alloc, slash[0]);
@@ -1727,11 +1800,12 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                 const ev_a = if (raw_a.len > 0) evalColorExpr(nctx.alloc, raw_a) else "";
 
                 if (is_rgb) {
+                    const allow_none = !is_comma && ch_parts.len == 3;
                     if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(")) {
-                        const r = parseColorChannel255(ev0);
-                        const g = parseColorChannel255(ev1);
-                        const b = parseColorChannel255(ev2);
-                        const a = parseColorAlpha(ev_a);
+                        const r = if (allow_none && eqlIgnoreCase(ev0, "none")) 0.0 else parseColorChannel255(ev0);
+                        const g = if (allow_none && eqlIgnoreCase(ev1, "none")) 0.0 else parseColorChannel255(ev1);
+                        const b = if (allow_none && eqlIgnoreCase(ev2, "none")) 0.0 else parseColorChannel255(ev2);
+                        const a = if (allow_none && eqlIgnoreCase(ev_a, "none")) 0.0 else parseColorAlpha(ev_a);
                         if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
                             return fmtRgbAlloc(nctx.alloc, r, g, b, a);
                         }

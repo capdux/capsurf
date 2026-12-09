@@ -3909,7 +3909,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
         if (startsWithAnyFuncIgnoreCase(t, SL_96[0..])) {
             if (!isValidCalcSyntax(vctx, t)) return false;
-            if (containsUnitToken(t)) return false;
+            if (containsNonPctUnitToken(t)) return false;
             return true;
         }
         if (endsWith(t, "%")) return isPlainNumber(t[0 .. t.len - 1]);

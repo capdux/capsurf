@@ -7169,3 +7169,8 @@
 - **修改**：
   - `src/render/painter.cp`、`src/js/impl/{window_css_used_p2_impl,window_css_used_p1_impl,streams_core_impl,encoding_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/svg/geometry/` **21/22 (+9)**、`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`textdecoder-utf16-surrogates` **1/1**、`css-grid/parsing` **1,464/1,598**、`minmax-` **706/708**、`readable-byte-streams` **197/248**）
+
+### Phase 1452 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{crypto_ext,crypto_impl,css_values_valid_impl,cssom_norm_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `digest` **5/5 = 100%**、`pbkdf2` **9/9 (8,640/8,640) = 100%**、`derive_key_and_encrypt` **1/1 = 100%**、`css-color` **27/56 (+11)**）
