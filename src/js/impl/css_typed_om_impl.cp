@@ -6073,7 +6073,9 @@ fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
     for (p of LENGTH_OR_PERCENT_ONLY_PROPS) {
         if (std.mem.eql(u8, p, prop)) return true;
     }
-    return std.mem.eql(u8, prop, "border-bottom-right-radius") ||
+    return std.mem.eql(u8, prop, "cx") ||
+        std.mem.eql(u8, prop, "cy") ||
+        std.mem.eql(u8, prop, "border-bottom-right-radius") ||
         std.mem.eql(u8, prop, "border-bottom-left-radius") ||
         std.mem.eql(u8, prop, "border-start-start-radius") ||
         std.mem.eql(u8, prop, "border-start-end-radius") ||
@@ -6085,6 +6087,22 @@ fn isPureNumberType(t: NumericType): bool {
     return t.length == 0 && t.angle == 0 && t.time == 0 &&
         t.frequency == 0 && t.resolution == 0 && t.flex == 0 &&
         t.percent == 0 && t.percent_hint == -1;
+}
+
+fn isInvalidLengthMathStr(ctx: *JSContext, s: []const u8): bool {
+    const t = trimAscii(s);
+    if (!isMathFuncStart(t)) return false;
+    const mv = parseCssNumericExpr(ctx, t);
+    if (jsIsException(mv)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, mv);
+    if (nt := computeNumericType(mv)) {
+        return isPureNumberType(nt) || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0;
+    }
+    return false;
 }
 
 fn isPureNumberMathStr(ctx: *JSContext, s: []const u8): bool {
@@ -6927,7 +6945,7 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
                 if (std.mem.eql(u8, lit.unit, "number") && lit.val != 0.0) {
                     return webidlThrowTypeError(ctx, "Invalid unitless number for length/percentage property");
                 }
-            } else if (isPureNumberMathStr(ctx, ttext)) {
+            } else if (isInvalidLengthMathStr(ctx, ttext)) {
                 return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
             }
         }
@@ -7336,7 +7354,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
                         if (std.mem.eql(u8, lit.unit, "number") && lit.val != 0.0) {
                             return webidlThrowTypeError(ctx, "Invalid unitless number for length/percentage property");
                         }
-                    } else if (isPureNumberMathStr(ctx, ts)) {
+                    } else if (isInvalidLengthMathStr(ctx, ts)) {
                         return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
                     }
                 }

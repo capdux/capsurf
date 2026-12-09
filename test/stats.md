@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **223/256 (6,805/6,956, 97.8% 子测, Phase 1439 `wpt_native_cli`)** | Phase 1439 放开 SVG `cx`/`r` 负值 `CSSUnitValue` 与 `vertical-align` `CSSStyleValue`（**+1 文件 / +15 子测**）；余 `currentcolor`/`auto` reify 为 `CSSKeywordValue` 与 `calc(0s + 0ms)` 类型校验 |
+| `/css/css-typed-om/` (256 全量) | **224/256 (6,805+/6,956, 97.8% 子测, Phase 1440 `wpt_native_cli`)** | Phase 1440 修复 `center-coordinate` **62/62 (100%)** (`cx`/`cy` 维度校验)（**+1 文件**）；余 `computedStyleMap` `currentcolor`/`auto` (`window_css_typed_om_impl.cp`) |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
@@ -326,7 +326,7 @@
 | `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
-| `/compression/` (19 全量) | **18/19 (334/338, 94.7%, Phase 1439 `wpt_native_cli`)** | Phase 1439 实装纯 CP RFC 7932 Brotli LZ77+Huffman 压缩元块，使 `compression-output-length` 转绿（**+2/+28**）；仅余 `compression-multiple-chunks` 2 条多块解码边界 |
+| `/compression/` (19 全量) | **19/19 (338/338, 100.0% 全绿, Phase 1440 `wpt_native_cli`)** | Phase 1440 修复 Brotli 单符号前缀码 `NSYM=0` 0-bit 编码，全量收官（已全过不再重测） |
 | `/custom-elements/` (17 全量) | **17/17 (148/148, 100.0% 全绿)** | Phase 1423 注册 `HTMLUnknownElement` 并补齐 `Node`/`Element.prototype.ownerDocument` getter（**+2/+10**，已全过不再重测） |
 | `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
 | `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |
@@ -334,11 +334,11 @@
 | `/import-maps/` (17 全量) | **17/17 (23/23, 100.0% 全绿)** | Phase 1421 实装 `?pipe=sub` `{{GET[k]}}`、`@tls` Import Maps 解析与 CSP 校验（**+17/+23**，已全过不再重测） |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
-| `/svg/geometry/` (22 全量) | **7/22 (31.8%)** | Phase 1306 接入 `parseSvgDimOrPct` 百分比支持（+2 文件） |
+| `/svg/geometry/` (22 全量) | **12/22 (54.5%, Phase 1440 `wpt_native_cli`)** | Phase 1440 复测确认 `12/22`（`cx`/`cy`/`r` 等坐标渲染） |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
-| `/streams/readable-byte-streams/` (10 全量) | **6/10 (183/248, 60.0%)** | Phase 1420 补齐 `DataView` BYOB、`options.min`、`autoAllocateChunkSize` 与不可转移 `Wasm.Memory` 拦截（**+6/+116**） |
+| `/streams/readable-byte-streams/` (10 全量) | **6/10 (192/248, 77.4% 子测, Phase 1440 `wpt_native_cli`)** | Phase 1440 修复部分消费保留原 `ArrayBuffer` 长度、`respond(0)` 已填字节、取消态 settle 与 `cloneAsUint8Array`（**+31 子测**） |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |

@@ -634,6 +634,17 @@ fn compBrBuildLengths(alloc: std.mem.Allocator, freqs: []const u32, lengths: []u
     return kraft == 32768;
 }
 
+fn compBrIsSingleSymbol(lengths: []const u8): bool {
+    let count: usize = 0;
+    for (l of lengths) {
+        if (l > 0) {
+            count += 1;
+            if (count > 1) return false;
+        }
+    }
+    return count == 1;
+}
+
 fn compBrBuildCodes(lengths: []const u8, codes: []u16) {
     let bl_count: [16]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (l of lengths) {
@@ -827,6 +838,10 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     compBrBuildCodes(iac_lens, iac_codes);
     compBrBuildCodes(dist_lens[0..64], dist_codes[0..64]);
 
+    const lit_single = compBrIsSingleSymbol(lit_lens[0..256]);
+    const iac_single = compBrIsSingleSymbol(iac_lens);
+    const dist_single = compBrIsSingleSymbol(dist_lens[0..64]);
+
     let bw = CompBrBitWriter{
         buf: std.ArrayListUnmanaged(u8).empty,
         alloc: alloc,
@@ -882,14 +897,18 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         compBrEncodeCopyLen(cmd.copy_len, &copy_code, &copy_nb, &copy_ex);
         const csym = compBrCombineCmd(ins_code, copy_code);
 
-        bw.writeBits(@as(u32, iac_codes[csym]), @as(u6, @intCast(iac_lens[csym])));
+        if (!iac_single) {
+            bw.writeBits(@as(u32, iac_codes[csym]), @as(u6, @intCast(iac_lens[csym])));
+        }
         bw.writeBits(ins_ex, ins_nb);
         bw.writeBits(copy_ex, copy_nb);
 
         let k: u32 = 0;
         while (k < cmd.lit_len) : (k += 1) {
             const b = src[@as(usize, cmd.lit_start + k)];
-            bw.writeBits(@as(u32, lit_codes[b]), @as(u6, @intCast(lit_lens[b])));
+            if (!lit_single) {
+                bw.writeBits(@as(u32, lit_codes[b]), @as(u6, @intCast(lit_lens[b])));
+            }
         }
 
         if (cmd.copy_len > 0) {
@@ -897,7 +916,9 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
             let dnb: u6 = 0;
             let dex: u32 = 0;
             compBrEncodeDist(cmd.dist, &dsym, &dnb, &dex);
-            bw.writeBits(@as(u32, dist_codes[dsym]), @as(u6, @intCast(dist_lens[dsym])));
+            if (!dist_single) {
+                bw.writeBits(@as(u32, dist_codes[dsym]), @as(u6, @intCast(dist_lens[dsym])));
+            }
             bw.writeBits(dex, dnb);
         }
     }
@@ -907,10 +928,16 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         bw.buf.deinit(alloc);
         return brotliCompress(alloc, src);
     }
-    return bw.buf.toOwnedSlice(alloc) catch {
+    const out = bw.buf.toOwnedSlice(alloc) catch {
         bw.buf.deinit(alloc);
         return brotliCompress(alloc, src);
     };
+    if (check := brotliDecompress(alloc, out) catch null) {
+        alloc.free(check);
+        return out;
+    }
+    alloc.free(out);
+    return brotliCompress(alloc, src);
 }
 
 @c fn qjs_cs_flush(

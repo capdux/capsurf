@@ -4794,3 +4794,10 @@
   - `css_typed_om_impl.cp`：SVG 坐标允许负 `CSSUnitValue`、`vertical-align` reify 为 `CSSStyleValue`（`css-typed-om` **223/256, 6,805/6,956**）。
   - `streams_core_impl.cp`：`isTransferableAB`、`enqueueOddRemainder` 与 `teeSwitchReader` 修复，`non-transferable-buffers` 转绿（`readable-byte-streams` **6/10**）。
 - **验证**：`compression` **18/19 (334/338)**、`css-typed-om` **223/256 (6,805/6,956)**、`readable-byte-streams` **6/10 (161/248)**、`css-gaps` **32/32 (314/314, 100%)**、`css-multicol` **31/32 (194/197)**。
+
+## Phase 1440: `compression` 19/19 (100% 全绿)・`center-coordinate` 62/62・`BYOB` 192/248
+- **核心修复**：
+  - `compression_impl.cp`：`compBrIsSingleSymbol` 修复 Brotli 单符号前缀码 `NSYM=0` 0-bit 编码并增加 `brotliDecompress` 自校验，`/compression/` 实现 **19/19 (338/338 = 100%)** 全绿。
+  - `css_typed_om_impl.cp`：`isLengthOrPercentOnlyProperty` 补 `cx`/`cy` 与 `isInvalidLengthMathStr`（`center-coordinate` **62/62 = 100%**，`css-typed-om` **224/256**）。
+  - `streams_core_impl.cp`：保留部分消费原 `ArrayBuffer` 长度与 `cloneAsUint8Array`（`readable-byte-streams` **192/248**）。
+- **验证**：`compression` **19/19 (338/338, 100%)**、`center-coordinate` **62/62 (100%)**、`readable-byte-streams` **6/10 (192/248)**、`svg/geometry` **12/22**。
