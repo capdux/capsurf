@@ -562,3 +562,6 @@
   - **已知 SIGSEGV 目录隔离与外部包边界检查（2026-12-09 3h 审计新增）**：
     - `WPT_FILTER` 多目录批跑基线时，避开已知在 `wpt_native_cli` 触发 SIGSEGV 的目录（`/css/css-grid/alignment/`、`/css/css-values/calc-`、`/css/css-conditional/`、`/intersection-observer/v2/`、未过滤 `/css/selectors/`），防止整批中途崩溃丢失后续目录统计；
     - 派发子智能体修改 `cap_modules/*` 前先 `ls -ld` 确认归属，若软链指向 `/data/dev/cp/` 则直接通过 `task_queue.py submit` 向 `cp_agy` 提单，避免越界或空耗子智能体轮次。
+  - **Zig 0.17 `std` 签名预检与 OpenSSL 3 SHA-1 兜底（2026-12-09 3h 审计新增）**：
+    - 首次引入 Zig 0.17 `std` API（如 `std.c.open` 替代已移除的 `std.fs.cwd()`、`std.crypto.sign.mldsa` 返回值类型）或向 `JS_ParseJSON` 传切片前先确认 `\0` 结尾与真实签名，减少 300s+ ReleaseFast 编译打回；
+    - OpenSSL 3 `libcrypto.so.3` 默认策略拒绝 `EVP_DigestSignInit(EVP_sha1())`，WebCrypto SHA-1 签名/验签统一走 `crypto_ext.cp` 的 `RSA_NO_PADDING` / `EVP_PKEY_sign` 原始摘要回退。

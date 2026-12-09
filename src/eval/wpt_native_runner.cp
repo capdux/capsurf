@@ -50,6 +50,7 @@ import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hoo
 
 @tls let g_wpt_fixture_root: []const u8 = "";
 @tls let g_wpt_fixture_rel: []const u8 = "";
+@tls let g_wpt_doc_charset: []const u8 = "";
 @tls let g_wpt_doc_base_url: [1024]u8 = [0; 1024];
 @tls let g_wpt_doc_base_url_len: usize = 0;
 @tls let g_wpt_doc_origin: [256]u8 = [0; 256];
@@ -2160,6 +2161,337 @@ pub fn compareRgbaBuffers(a: []const u8, b: []const u8): WptPixelDiff {
     return res;
 }
 
+enum WptCssEncoding {
+    utf8,
+    utf16le,
+    utf16be,
+    windows1250,
+    windows1251,
+    windows1252,
+    windows1253,
+}
+
+const WPT_CP1250_TABLE: [128]u16 = [
+    0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+    0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+    0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+    0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7, 0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+    0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+    0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+    0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+];
+
+const WPT_CP1251_TABLE: [128]u16 = [
+    0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+    0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+    0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+    0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+    0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+    0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
+];
+
+const WPT_CP1252_TABLE: [128]u16 = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+    0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+    0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+    0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+    0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
+];
+
+const WPT_CP1253_TABLE: [128]u16 = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
+    0x00A0, 0x0385, 0x0386, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x2015,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x0384, 0x00B5, 0x00B6, 0x00B7, 0x0388, 0x0389, 0x038A, 0x00BB, 0x038C, 0x00BD, 0x038E, 0x038F,
+    0x0390, 0x0391, 0x0392, 0x0393, 0x0394, 0x0395, 0x0396, 0x0397, 0x0398, 0x0399, 0x039A, 0x039B, 0x039C, 0x039D, 0x039E, 0x039F,
+    0x03A0, 0x03A1, 0x00D2, 0x03A3, 0x03A4, 0x03A5, 0x03A6, 0x03A7, 0x03A8, 0x03A9, 0x03AA, 0x03AB, 0x03AC, 0x03AD, 0x03AE, 0x03AF,
+    0x03B0, 0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B6, 0x03B7, 0x03B8, 0x03B9, 0x03BA, 0x03BB, 0x03BC, 0x03BD, 0x03BE, 0x03BF,
+    0x03C0, 0x03C1, 0x03C2, 0x03C3, 0x03C4, 0x03C5, 0x03C6, 0x03C7, 0x03C8, 0x03C9, 0x03CA, 0x03CB, 0x03CC, 0x03CD, 0x03CE, 0x00FF,
+];
+
+fn wptResolveEncodingLabel(raw: []const u8): WptCssEncoding? {
+    const s = std.mem.trim(u8, raw, " \t\r\n\x0C");
+    if (s.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(s, "utf-8") ||
+        std.ascii.eqlIgnoreCase(s, "utf8") ||
+        std.ascii.eqlIgnoreCase(s, "unicode-1-1-utf-8") ||
+        std.ascii.eqlIgnoreCase(s, "unicode11utf8") ||
+        std.ascii.eqlIgnoreCase(s, "unicode20utf8") ||
+        std.ascii.eqlIgnoreCase(s, "x-unicode20utf8"))
+    {
+        return .utf8;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "utf-16") ||
+        std.ascii.eqlIgnoreCase(s, "utf-16le") ||
+        std.ascii.eqlIgnoreCase(s, "ucs-2") ||
+        std.ascii.eqlIgnoreCase(s, "unicode") ||
+        std.ascii.eqlIgnoreCase(s, "unicodefeff"))
+    {
+        return .utf16le;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "utf-16be") ||
+        std.ascii.eqlIgnoreCase(s, "unicodefffe"))
+    {
+        return .utf16be;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "windows-1250") ||
+        std.ascii.eqlIgnoreCase(s, "cp1250") ||
+        std.ascii.eqlIgnoreCase(s, "x-cp1250"))
+    {
+        return .windows1250;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "windows-1251") ||
+        std.ascii.eqlIgnoreCase(s, "cp1251") ||
+        std.ascii.eqlIgnoreCase(s, "x-cp1251"))
+    {
+        return .windows1251;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "windows-1252") ||
+        std.ascii.eqlIgnoreCase(s, "cp1252") ||
+        std.ascii.eqlIgnoreCase(s, "x-cp1252") ||
+        std.ascii.eqlIgnoreCase(s, "latin1") ||
+        std.ascii.eqlIgnoreCase(s, "iso-8859-1") ||
+        std.ascii.eqlIgnoreCase(s, "iso8859-1") ||
+        std.ascii.eqlIgnoreCase(s, "iso88591") ||
+        std.ascii.eqlIgnoreCase(s, "iso_8859-1") ||
+        std.ascii.eqlIgnoreCase(s, "ascii") ||
+        std.ascii.eqlIgnoreCase(s, "us-ascii") ||
+        std.ascii.eqlIgnoreCase(s, "ansi_x3.4-1968") ||
+        std.ascii.eqlIgnoreCase(s, "l1") ||
+        std.ascii.eqlIgnoreCase(s, "cp819") ||
+        std.ascii.eqlIgnoreCase(s, "ibm819") ||
+        std.ascii.eqlIgnoreCase(s, "csisolatin1") ||
+        std.ascii.eqlIgnoreCase(s, "iso-ir-100"))
+    {
+        return .windows1252;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "windows-1253") ||
+        std.ascii.eqlIgnoreCase(s, "cp1253") ||
+        std.ascii.eqlIgnoreCase(s, "x-cp1253"))
+    {
+        return .windows1253;
+    }
+    return null;
+}
+
+fn wptAppendCodePointUtf8(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), cp_in: u32)! {
+    let cp = cp_in;
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        cp = 0xFFFD;
+    }
+    if (cp < 0x80) {
+        out.append(allocator, @as(u8, @intCast(cp)))?;
+    } else if (cp < 0x800) {
+        out.append(allocator, @as(u8, @intCast(0xC0 | (cp >> 6))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+    } else if (cp < 0x10000) {
+        out.append(allocator, @as(u8, @intCast(0xE0 | (cp >> 12))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+    } else {
+        out.append(allocator, @as(u8, @intCast(0xF0 | (cp >> 18))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
+        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+    }
+}
+
+fn wptDecodeUtf8Validated(allocator: std.mem.Allocator, bytes: []const u8, out: *std.ArrayListUnmanaged(u8))! {
+    let i: usize = 0;
+    while (i < bytes.len) {
+        const b0 = bytes[i];
+        if (b0 < 0x80) {
+            out.append(allocator, b0)?;
+            i += 1;
+        } else if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if (i + 1 < bytes.len && bytes[i + 1] >= 0x80 && bytes[i + 1] <= 0xBF) {
+                out.appendSlice(allocator, bytes[i .. i + 2])?;
+                i += 2;
+            } else {
+                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                i += 1;
+            }
+        } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+            const b1_min: u8 = if (b0 == 0xE0) 0xA0 else 0x80;
+            const b1_max: u8 = if (b0 == 0xED) 0x9F else 0xBF;
+            if (i + 2 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF) {
+                out.appendSlice(allocator, bytes[i .. i + 3])?;
+                i += 3;
+            } else {
+                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                if (i + 1 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+            const b1_min: u8 = if (b0 == 0xF0) 0x90 else 0x80;
+            const b1_max: u8 = if (b0 == 0xF4) 0x8F else 0xBF;
+            if (i + 3 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF && bytes[i + 3] >= 0x80 && bytes[i + 3] <= 0xBF) {
+                out.appendSlice(allocator, bytes[i .. i + 4])?;
+                i += 4;
+            } else {
+                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                if (i + 1 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max) {
+                    if (i + 2 < bytes.len && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF) {
+                        i += 3;
+                    } else {
+                        i += 2;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+            i += 1;
+        }
+    }
+}
+
+fn wptDecodeUtf16(allocator: std.mem.Allocator, bytes: []const u8, is_be: bool, out: *std.ArrayListUnmanaged(u8))! {
+    let i: usize = 0;
+    while (i + 1 < bytes.len) {
+        const cu: u16 = if (is_be) ((@as(u16, bytes[i]) << 8) | @as(u16, bytes[i + 1])) else (@as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8));
+        i += 2;
+        if (cu >= 0xD800 && cu <= 0xDBFF) {
+            if (i + 1 < bytes.len) {
+                const lo: u16 = if (is_be) ((@as(u16, bytes[i]) << 8) | @as(u16, bytes[i + 1])) else (@as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8));
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    i += 2;
+                    const cp: u32 = 0x10000 + ((@as(u32, cu - 0xD800) << 10) | @as(u32, lo - 0xDC00));
+                    wptAppendCodePointUtf8(allocator, out, cp)?;
+                    continue;
+                }
+            }
+            wptAppendCodePointUtf8(allocator, out, 0xFFFD)?;
+        } else if (cu >= 0xDC00 && cu <= 0xDFFF) {
+            wptAppendCodePointUtf8(allocator, out, 0xFFFD)?;
+        } else {
+            wptAppendCodePointUtf8(allocator, out, @as(u32, cu))?;
+        }
+    }
+    if (i < bytes.len) {
+        wptAppendCodePointUtf8(allocator, out, 0xFFFD)?;
+    }
+}
+
+fn wptDecodeSingleByte(allocator: std.mem.Allocator, bytes: []const u8, table: *const [128]u16, out: *std.ArrayListUnmanaged(u8))! {
+    for (b of bytes) {
+        if (b < 0x80) {
+            out.append(allocator, b)?;
+        } else {
+            wptAppendCodePointUtf8(allocator, out, @as(u32, table[b - 0x80]))?;
+        }
+    }
+}
+
+fn wptTranscodeToUtf8(allocator: std.mem.Allocator, bytes: []const u8, enc: WptCssEncoding, out: *std.ArrayListUnmanaged(u8))! {
+    switch (enc) {
+        .utf8 => wptDecodeUtf8Validated(allocator, bytes, out)?,
+        .utf16le => wptDecodeUtf16(allocator, bytes, false, out)?,
+        .utf16be => wptDecodeUtf16(allocator, bytes, true, out)?,
+        .windows1250 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1250_TABLE, out)?,
+        .windows1251 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1251_TABLE, out)?,
+        .windows1252 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1252_TABLE, out)?,
+        .windows1253 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1253_TABLE, out)?,
+    }
+}
+
+fn wptExtractCharsetFromContentType(ct: []const u8): WptCssEncoding? {
+    let i: usize = 0;
+    while (i + 7 <= ct.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(ct[i .. i + 7], "charset")) {
+            if (i > 0 && ct[i - 1] != ';' && ct[i - 1] != ' ' && ct[i - 1] != '\t') continue;
+            let j = i + 7;
+            while (j < ct.len && (ct[j] == ' ' || ct[j] == '\t')) : (j += 1) {}
+            if (j >= ct.len || ct[j] != '=') continue;
+            j += 1;
+            while (j < ct.len && (ct[j] == ' ' || ct[j] == '\t')) : (j += 1) {}
+            if (j >= ct.len) return null;
+            if (ct[j] == '"' || ct[j] == '\'') {
+                const q = ct[j];
+                j += 1;
+                const start = j;
+                while (j < ct.len && ct[j] != q) : (j += 1) {}
+                return wptResolveEncodingLabel(ct[start..j]);
+            } else {
+                const start = j;
+                while (j < ct.len && ct[j] != ';' && ct[j] != ' ' && ct[j] != '\t' && ct[j] != '\r' && ct[j] != '\n') : (j += 1) {}
+                return wptResolveEncodingLabel(ct[start..j]);
+            }
+        }
+    }
+    return null;
+}
+
+fn wptReadCharsetFromHeadersFile(allocator: std.mem.Allocator, css_path: []const u8): WptCssEncoding? {
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{css_path}) catch return null;
+    defer allocator.free(hdr_path);
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return null;
+    defer allocator.free(hdr_bytes);
+    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 13 && std.ascii.startsWithIgnoreCase(line, "content-type:")) {
+            if (enc := wptExtractCharsetFromContentType(line[13..])) {
+                return enc;
+            }
+        }
+    }
+    return null;
+}
+
+fn wptParseAtCharsetRule(bytes: []const u8): WptCssEncoding? {
+    if (bytes.len < 12 || !std.mem.startsWith(u8, bytes, "@charset \"")) return null;
+    const limit = @min(bytes.len, @as(usize, 1024));
+    let i: usize = 10;
+    while (i < limit) : (i += 1) {
+        if (bytes[i] == '"') {
+            if (i + 1 < bytes.len && bytes[i + 1] == ';') {
+                if (enc := wptResolveEncodingLabel(bytes[10..i])) {
+                    if (enc == .utf16le || enc == .utf16be) return .utf8;
+                    return enc;
+                }
+            }
+            return null;
+        }
+    }
+    return null;
+}
+
+fn wptDetectDocFallbackEncoding(doc: *const Document): WptCssEncoding {
+    if (g_wpt_doc_charset.len > 0) {
+        if (enc := wptResolveEncodingLabel(g_wpt_doc_charset)) return enc;
+    }
+    const total = doc.nodeCount();
+    let idx: usize = 1;
+    while (idx < total) : (idx += 1) {
+        const nid = @as(NodeId, @intCast(idx));
+        const node = &doc.nodes.items[idx];
+        if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "meta")) {
+            if (cs := doc.getAttribute(nid, "charset")) {
+                if (enc := wptResolveEncodingLabel(cs)) return enc;
+            }
+            if (he := doc.getAttribute(nid, "http-equiv")) {
+                if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-type")) {
+                    if (ct := doc.getAttribute(nid, "content")) {
+                        if (enc := wptExtractCharsetFromContentType(ct)) return enc;
+                    }
+                }
+            }
+        }
+    }
+    return .utf8;
+}
+
 fn wptCollectCssFromDocFiltered(
     doc: *const Document,
     allocator: std.mem.Allocator,
@@ -2174,6 +2506,8 @@ fn wptCollectCssFromDocFiltered(
     if (std.mem.endsWith(u8, rel_path, ".svg") || std.mem.endsWith(u8, rel_path, ".svgz")) {
         out_css.appendSlice(allocator, "html, body { margin: 0; padding: 0; }\n")?;
     }
+
+    const doc_fallback_enc = wptDetectDocFallbackEncoding(doc);
 
     let stack = std.ArrayListUnmanaged(NodeId).empty;
     defer stack.deinit(allocator);
@@ -2248,7 +2582,27 @@ fn wptCollectCssFromDocFiltered(
                                             const css_bytes = wptReadFileAlloc(allocator, fp) catch null;
                                             if (cb := css_bytes) {
                                                 defer allocator.free(cb);
-                                                out_css.appendSlice(allocator, cb)?;
+                                                let css_payload: []const u8 = cb;
+                                                let css_enc: WptCssEncoding = doc_fallback_enc;
+                                                if (cb.len >= 3 && cb[0] == 0xEF && cb[1] == 0xBB && cb[2] == 0xBF) {
+                                                    css_enc = .utf8;
+                                                    css_payload = cb[3..];
+                                                } else if (cb.len >= 2 && cb[0] == 0xFE && cb[1] == 0xFF) {
+                                                    css_enc = .utf16be;
+                                                    css_payload = cb[2..];
+                                                } else if (cb.len >= 2 && cb[0] == 0xFF && cb[1] == 0xFE) {
+                                                    css_enc = .utf16le;
+                                                    css_payload = cb[2..];
+                                                } else if (hdr_enc := wptReadCharsetFromHeadersFile(allocator, fp)) {
+                                                    css_enc = hdr_enc;
+                                                } else if (at_enc := wptParseAtCharsetRule(cb)) {
+                                                    css_enc = at_enc;
+                                                } else if (link_cs := doc.getAttribute(nid, "charset")) {
+                                                    if (link_enc := wptResolveEncodingLabel(link_cs)) {
+                                                        css_enc = link_enc;
+                                                    }
+                                                }
+                                                wptTranscodeToUtf8(allocator, css_payload, css_enc, out_css)?;
                                                 out_css.append(allocator, '\n')?;
                                             }
                                         }
@@ -3436,6 +3790,8 @@ fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out
     const total = doc.nodeCount();
     if (total <= 1) return;
 
+    const doc_fallback_enc = wptDetectDocFallbackEncoding(doc);
+
     let stack = std.ArrayListUnmanaged(NodeId).empty;
     defer stack.deinit(allocator);
 
@@ -3628,9 +3984,27 @@ pub struct WptNativeRunner {
         if (raw_html := html_opt) {
             defer allocator.free(raw_html);
             let html: []const u8 = raw_html;
+            let bom_html_buf = std.ArrayListUnmanaged(u8).empty;
+            defer bom_html_buf.deinit(allocator);
+            const prev_doc_charset = g_wpt_doc_charset;
+            defer g_wpt_doc_charset = prev_doc_charset;
+            if (raw_html.len >= 2 && raw_html[0] == 0xFF && raw_html[1] == 0xFE) {
+                wptDecodeUtf16(allocator, raw_html[2..], false, &bom_html_buf)?;
+                html = bom_html_buf.items;
+                g_wpt_doc_charset = "utf-16le";
+            } else if (raw_html.len >= 2 && raw_html[0] == 0xFE && raw_html[1] == 0xFF) {
+                wptDecodeUtf16(allocator, raw_html[2..], true, &bom_html_buf)?;
+                html = bom_html_buf.items;
+                g_wpt_doc_charset = "utf-16be";
+            } else if (raw_html.len >= 3 && raw_html[0] == 0xEF && raw_html[1] == 0xBB && raw_html[2] == 0xBF) {
+                html = raw_html[3..];
+                g_wpt_doc_charset = "utf-8";
+            } else {
+                g_wpt_doc_charset = "";
+            }
             let sub_html_opt: ([]u8)? = null;
             if (is_sub) {
-                sub_html_opt = wptSubstSubVarsAlloc(allocator, raw_html);
+                sub_html_opt = wptSubstSubVarsAlloc(allocator, html);
                 if (sh := sub_html_opt) html = sh;
             }
             defer if (sh := sub_html_opt) allocator.free(sh);

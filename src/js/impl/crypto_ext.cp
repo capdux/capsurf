@@ -1385,23 +1385,361 @@ pub fn mldsaVerify(variant: u8, pk_bytes: []const u8, sig_bytes: []const u8, dat
     return false;
 }
 
-pub fn mldsaExtractRawFromSpki(variant: u8, der: []const u8): ([]const u8)? {
-    const pk_len = mldsaPubLen(variant);
-    if (pk_len == 0) return null;
-    if (der.len == pk_len) return der;
-    if (der.len > pk_len + 2) {
-        return der[der.len - pk_len .. der.len];
+struct PqDerTlv {
+    tag: u8;
+    val: []const u8;
+    rest: []const u8;
+}
+
+fn pqDerReadTlv(buf: []const u8): PqDerTlv? {
+    if (buf.len < 2) return null;
+    const tag = buf[0];
+    const b1 = buf[1];
+    let hdr_len: usize = 2;
+    let vlen: usize = 0;
+    if ((b1 & 0x80) == 0) {
+        vlen = @as(usize, b1);
+    } else {
+        const nbytes = @as(usize, b1 & 0x7f);
+        if (nbytes == 0 || nbytes > 4 || 2 + nbytes > buf.len) return null;
+        hdr_len = 2 + nbytes;
+        let i: usize = 0;
+        while (i < nbytes) : (i += 1) {
+            vlen = (vlen << 8) | @as(usize, buf[2 + i]);
+        }
+        if (vlen < 128) return null;
+    }
+    if (hdr_len + vlen > buf.len) return null;
+    return PqDerTlv{
+        tag: tag,
+        val: buf[hdr_len .. hdr_len + vlen],
+        rest: buf[hdr_len + vlen .. buf.len],
+    };
+}
+
+fn pqDerLenSize(len: usize): usize {
+    if (len < 128) return 1;
+    if (len <= 0xff) return 2;
+    if (len <= 0xffff) return 3;
+    return 4;
+}
+
+fn pqDerWriteLen(buf: []u8, pos: usize, len: usize): usize {
+    if (len < 128) {
+        buf[pos] = @as(u8, @intCast(len));
+        return pos + 1;
+    } else if (len <= 0xff) {
+        buf[pos] = 0x81;
+        buf[pos + 1] = @as(u8, @intCast(len));
+        return pos + 2;
+    } else if (len <= 0xffff) {
+        buf[pos] = 0x82;
+        buf[pos + 1] = @as(u8, @intCast((len >> 8) & 0xff));
+        buf[pos + 2] = @as(u8, @intCast(len & 0xff));
+        return pos + 3;
+    }
+    buf[pos] = 0x83;
+    buf[pos + 1] = @as(u8, @intCast((len >> 16) & 0xff));
+    buf[pos + 2] = @as(u8, @intCast((len >> 8) & 0xff));
+    buf[pos + 3] = @as(u8, @intCast(len & 0xff));
+    return pos + 4;
+}
+
+fn pqSpkiEncode(oid: [9]u8, pk: []const u8): ([]u8)? {
+    const bs_val_len = 1 + pk.len;
+    const bs_total = 1 + pqDerLenSize(bs_val_len) + bs_val_len;
+    const alg_total: usize = 13; // 30 0B 06 09 <9-byte oid>
+    const seq_val_len = alg_total + bs_total;
+    const total_len = 1 + pqDerLenSize(seq_val_len) + seq_val_len;
+    let out = std.heap.c_allocator.alloc(u8, total_len) catch return null;
+    let p: usize = 0;
+    out[p] = 0x30;
+    p += 1;
+    p = pqDerWriteLen(out, p, seq_val_len);
+    out[p] = 0x30;
+    out[p + 1] = 0x0b;
+    out[p + 2] = 0x06;
+    out[p + 3] = 0x09;
+    @memcpy(out[p + 4 .. p + 13], &oid);
+    p += 13;
+    out[p] = 0x03;
+    p += 1;
+    p = pqDerWriteLen(out, p, bs_val_len);
+    out[p] = 0x00;
+    p += 1;
+    @memcpy(out[p .. p + pk.len], pk);
+    return out;
+}
+
+fn pqPkcs8Encode(oid: [9]u8, sk_or_seed: []const u8, seed_len: usize, sk_len: usize): ([]u8)? {
+    let inner_tag: u8 = 0x04;
+    if (sk_or_seed.len == seed_len) {
+        inner_tag = 0x80;
+    } else if (sk_or_seed.len != sk_len) {
+        return null;
+    }
+    const inner_total = 1 + pqDerLenSize(sk_or_seed.len) + sk_or_seed.len;
+    const oct_total = 1 + pqDerLenSize(inner_total) + inner_total;
+    const ver_total: usize = 3; // 02 01 00
+    const alg_total: usize = 13; // 30 0B 06 09 <9-byte oid>
+    const seq_val_len = ver_total + alg_total + oct_total;
+    const total_len = 1 + pqDerLenSize(seq_val_len) + seq_val_len;
+    let out = std.heap.c_allocator.alloc(u8, total_len) catch return null;
+    let p: usize = 0;
+    out[p] = 0x30;
+    p += 1;
+    p = pqDerWriteLen(out, p, seq_val_len);
+    out[p] = 0x02;
+    out[p + 1] = 0x01;
+    out[p + 2] = 0x00;
+    p += 3;
+    out[p] = 0x30;
+    out[p + 1] = 0x0b;
+    out[p + 2] = 0x06;
+    out[p + 3] = 0x09;
+    @memcpy(out[p + 4 .. p + 13], &oid);
+    p += 13;
+    out[p] = 0x04;
+    p += 1;
+    p = pqDerWriteLen(out, p, inner_total);
+    out[p] = inner_tag;
+    p += 1;
+    p = pqDerWriteLen(out, p, sk_or_seed.len);
+    @memcpy(out[p .. p + sk_or_seed.len], sk_or_seed);
+    return out;
+}
+
+fn pqExtractRawFromSpki(oid: [9]u8, pk_len: usize, der: []const u8): ([]const u8)? {
+    const outer = pqDerReadTlv(der) orelse return null;
+    if (outer.tag != 0x30 || outer.rest.len != 0) return null;
+    const alg_seq = pqDerReadTlv(outer.val) orelse return null;
+    if (alg_seq.tag != 0x30) return null;
+    const alg_oid = pqDerReadTlv(alg_seq.val) orelse return null;
+    if (alg_oid.tag != 0x06 || alg_oid.rest.len != 0) return null;
+    if (!std.mem.eql(u8, alg_oid.val, &oid)) return null;
+    const bs = pqDerReadTlv(alg_seq.rest) orelse return null;
+    if (bs.tag != 0x03 || bs.rest.len != 0 || bs.val.len != 1 + pk_len || bs.val[0] != 0x00) return null;
+    return bs.val[1 .. 1 + pk_len];
+}
+
+fn pqExtractRawFromPkcs8(oid: [9]u8, seed_len: usize, sk_len: usize, der: []const u8): ([]const u8)? {
+    const outer = pqDerReadTlv(der) orelse return null;
+    if (outer.tag != 0x30 || outer.rest.len != 0) return null;
+    const ver = pqDerReadTlv(outer.val) orelse return null;
+    if (ver.tag != 0x02 || ver.val.len != 1 || ver.val[0] != 0x00) return null;
+    const alg_seq = pqDerReadTlv(ver.rest) orelse return null;
+    if (alg_seq.tag != 0x30) return null;
+    const alg_oid = pqDerReadTlv(alg_seq.val) orelse return null;
+    if (alg_oid.tag != 0x06 || alg_oid.rest.len != 0) return null;
+    if (!std.mem.eql(u8, alg_oid.val, &oid)) return null;
+    const pk_oct = pqDerReadTlv(alg_seq.rest) orelse return null;
+    if (pk_oct.tag != 0x04) return null;
+    if (pk_oct.val.len == seed_len || pk_oct.val.len == sk_len) {
+        return pk_oct.val;
+    }
+    const inner = pqDerReadTlv(pk_oct.val) orelse return null;
+    if (inner.rest.len != 0) return null;
+    if (inner.tag == 0x80 && inner.val.len == seed_len) return inner.val;
+    if (inner.tag == 0x04 && inner.val.len == sk_len) return inner.val;
+    if (inner.tag == 0x30) {
+        const s_tlv = pqDerReadTlv(inner.val) orelse return null;
+        if (s_tlv.tag != 0x04 || s_tlv.val.len != seed_len) return null;
+        const k_tlv = pqDerReadTlv(s_tlv.rest) orelse return null;
+        if (k_tlv.tag != 0x04 || k_tlv.val.len != sk_len || k_tlv.rest.len != 0) return null;
+        return k_tlv.val;
     }
     return null;
 }
 
-pub fn mldsaExtractRawFromPkcs8(variant: u8, der: []const u8): ([]const u8)? {
-    const sk_len = mldsaPrivLen(variant);
-    if (sk_len == 0) return null;
-    if (der.len == 32 || der.len == sk_len) return der;
-    if (der.len > sk_len) return der[der.len - sk_len .. der.len];
-    if (der.len > 34) return der[der.len - 32 .. der.len];
+fn mldsaOid(variant: u8): ([9]u8)? {
+    if (variant == 44) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11]; return o; }
+    if (variant == 65) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]; return o; }
+    if (variant == 87) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]; return o; }
     return null;
+}
+
+pub fn mldsaPublicToSpki(variant: u8, pk: []const u8): ([]u8)? {
+    const oid = mldsaOid(variant) orelse return null;
+    if (pk.len != mldsaPubLen(variant)) return null;
+    return pqSpkiEncode(oid, pk);
+}
+
+pub fn mldsaPrivateToPkcs8(variant: u8, sk_or_seed: []const u8): ([]u8)? {
+    const oid = mldsaOid(variant) orelse return null;
+    const sk_len = mldsaPrivLen(variant);
+    return pqPkcs8Encode(oid, sk_or_seed, 32, sk_len);
+}
+
+fn mldsaPrivFromSeedImpl(comptime M: type, seed_bytes: []const u8): ([]u8)? {
+    if (seed_bytes.len != 32) return null;
+    let seed: [32]u8 = [0; 32];
+    @memcpy(&seed, seed_bytes);
+    const kp = M.KeyPair.generateDeterministic(seed) catch return null;
+    const sk_arr = kp.secret_key.toBytes();
+    const out = std.heap.c_allocator.alloc(u8, sk_arr.len) catch return null;
+    @memcpy(out, &sk_arr);
+    return out;
+}
+
+pub fn mldsaPrivFromSeed(variant: u8, seed_bytes: []const u8): ([]u8)? {
+    if (variant == 44) return mldsaPrivFromSeedImpl(std.crypto.sign.mldsa.MLDSA44, seed_bytes);
+    if (variant == 65) return mldsaPrivFromSeedImpl(std.crypto.sign.mldsa.MLDSA65, seed_bytes);
+    if (variant == 87) return mldsaPrivFromSeedImpl(std.crypto.sign.mldsa.MLDSA87, seed_bytes);
+    return null;
+}
+
+pub fn mldsaExtractRawFromSpki(variant: u8, der: []const u8): ([]const u8)? {
+    const oid = mldsaOid(variant) orelse return null;
+    const pk_len = mldsaPubLen(variant);
+    return pqExtractRawFromSpki(oid, pk_len, der);
+}
+
+pub fn mldsaExtractRawFromPkcs8(variant: u8, der: []const u8): ([]const u8)? {
+    const oid = mldsaOid(variant) orelse return null;
+    const sk_len = mldsaPrivLen(variant);
+    return pqExtractRawFromPkcs8(oid, 32, sk_len, der);
+}
+
+// ============================================================================
+// ML-KEM-512 / ML-KEM-768 / ML-KEM-1024 (Zig std.crypto.kem.ml_kem)
+// ============================================================================
+
+pub fn mlkemVariantFromName(name: []const u8): u8 {
+    if (std.ascii.eqlIgnoreCase(name, "ML-KEM-512")) return 1;
+    if (std.ascii.eqlIgnoreCase(name, "ML-KEM-768")) return 2;
+    if (std.ascii.eqlIgnoreCase(name, "ML-KEM-1024")) return 3;
+    return 0;
+}
+
+pub fn mlkemPubLen(variant: u8): usize {
+    if (variant == 1) return std.crypto.kem.ml_kem.MLKem512.PublicKey.encoded_length;
+    if (variant == 2) return std.crypto.kem.ml_kem.MLKem768.PublicKey.encoded_length;
+    if (variant == 3) return std.crypto.kem.ml_kem.MLKem1024.PublicKey.encoded_length;
+    return 0;
+}
+
+pub fn mlkemPrivLen(variant: u8): usize {
+    if (variant == 1) return std.crypto.kem.ml_kem.MLKem512.SecretKey.encoded_length;
+    if (variant == 2) return std.crypto.kem.ml_kem.MLKem768.SecretKey.encoded_length;
+    if (variant == 3) return std.crypto.kem.ml_kem.MLKem1024.SecretKey.encoded_length;
+    return 0;
+}
+
+fn mlkemOid(variant: u8): ([9]u8)? {
+    if (variant == 1) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x01]; return o; }
+    if (variant == 2) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02]; return o; }
+    if (variant == 3) { const o: [9]u8 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x03]; return o; }
+    return null;
+}
+
+fn mlkemGenerateImpl(comptime M: type): MlDsaKeyPairBytes? {
+    let seed: [64]u8 = [0; 64];
+    fillRandom(&seed);
+    const kp = M.KeyPair.generateDeterministic(seed) catch return null;
+    const pk_arr = kp.public_key.toBytes();
+    const sk_arr = kp.secret_key.toBytes();
+    const alloc = std.heap.c_allocator;
+    const pub_buf = alloc.alloc(u8, pk_arr.len) catch return null;
+    const priv_buf = alloc.alloc(u8, sk_arr.len) catch {
+        alloc.free(pub_buf);
+        return null;
+    };
+    @memcpy(pub_buf, &pk_arr);
+    @memcpy(priv_buf, &sk_arr);
+    return MlDsaKeyPairBytes{ pub_bytes: pub_buf, priv_bytes: priv_buf };
+}
+
+pub fn mlkemGenerate(variant: u8): MlDsaKeyPairBytes? {
+    if (variant == 1) return mlkemGenerateImpl(std.crypto.kem.ml_kem.MLKem512);
+    if (variant == 2) return mlkemGenerateImpl(std.crypto.kem.ml_kem.MLKem768);
+    if (variant == 3) return mlkemGenerateImpl(std.crypto.kem.ml_kem.MLKem1024);
+    return null;
+}
+
+fn mlkemPubFromPrivImpl(comptime M: type, key_bytes: []const u8): ([]u8)? {
+    if (key_bytes.len == 64) {
+        let seed: [64]u8 = [0; 64];
+        @memcpy(&seed, key_bytes);
+        const kp = M.KeyPair.generateDeterministic(seed) catch return null;
+        const pk_arr = kp.public_key.toBytes();
+        const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+        @memcpy(out, &pk_arr);
+        return out;
+    } else if (key_bytes.len == M.SecretKey.encoded_length) {
+        let sk_arr: [M.SecretKey.encoded_length]u8 = [0; M.SecretKey.encoded_length];
+        @memcpy(&sk_arr, key_bytes);
+        const sk = M.SecretKey.fromBytes(&sk_arr) catch return null;
+        const pk_wrap = M.PublicKey{ pk: sk.pk, hpk: sk.hpk };
+        const pk_arr = pk_wrap.toBytes();
+        const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+        @memcpy(out, &pk_arr);
+        return out;
+    }
+    return null;
+}
+
+pub fn mlkemPubFromPriv(variant: u8, key_bytes: []const u8): ([]u8)? {
+    if (variant == 1) return mlkemPubFromPrivImpl(std.crypto.kem.ml_kem.MLKem512, key_bytes);
+    if (variant == 2) return mlkemPubFromPrivImpl(std.crypto.kem.ml_kem.MLKem768, key_bytes);
+    if (variant == 3) return mlkemPubFromPrivImpl(std.crypto.kem.ml_kem.MLKem1024, key_bytes);
+    return null;
+}
+
+fn mlkemPrivFromSeedImpl(comptime M: type, seed_bytes: []const u8): ([]u8)? {
+    if (seed_bytes.len != 64) return null;
+    let seed: [64]u8 = [0; 64];
+    @memcpy(&seed, seed_bytes);
+    const kp = M.KeyPair.generateDeterministic(seed) catch return null;
+    const sk_arr = kp.secret_key.toBytes();
+    const out = std.heap.c_allocator.alloc(u8, sk_arr.len) catch return null;
+    @memcpy(out, &sk_arr);
+    return out;
+}
+
+pub fn mlkemPrivFromSeed(variant: u8, seed_bytes: []const u8): ([]u8)? {
+    if (variant == 1) return mlkemPrivFromSeedImpl(std.crypto.kem.ml_kem.MLKem512, seed_bytes);
+    if (variant == 2) return mlkemPrivFromSeedImpl(std.crypto.kem.ml_kem.MLKem768, seed_bytes);
+    if (variant == 3) return mlkemPrivFromSeedImpl(std.crypto.kem.ml_kem.MLKem1024, seed_bytes);
+    return null;
+}
+
+fn mlkemCheckPubImpl(comptime M: type, pk_bytes: []const u8): bool {
+    if (pk_bytes.len != M.PublicKey.encoded_length) return false;
+    let pk_arr: [M.PublicKey.encoded_length]u8 = [0; M.PublicKey.encoded_length];
+    @memcpy(&pk_arr, pk_bytes);
+    * = M.PublicKey.fromBytes(&pk_arr) catch return false;
+    return true;
+}
+
+pub fn mlkemValidatePub(variant: u8, pk_bytes: []const u8): bool {
+    if (variant == 1) return mlkemCheckPubImpl(std.crypto.kem.ml_kem.MLKem512, pk_bytes);
+    if (variant == 2) return mlkemCheckPubImpl(std.crypto.kem.ml_kem.MLKem768, pk_bytes);
+    if (variant == 3) return mlkemCheckPubImpl(std.crypto.kem.ml_kem.MLKem1024, pk_bytes);
+    return false;
+}
+
+pub fn mlkemPublicToSpki(variant: u8, pk: []const u8): ([]u8)? {
+    const oid = mlkemOid(variant) orelse return null;
+    if (pk.len != mlkemPubLen(variant)) return null;
+    return pqSpkiEncode(oid, pk);
+}
+
+pub fn mlkemPrivateToPkcs8(variant: u8, sk_or_seed: []const u8): ([]u8)? {
+    const oid = mlkemOid(variant) orelse return null;
+    const sk_len = mlkemPrivLen(variant);
+    return pqPkcs8Encode(oid, sk_or_seed, 64, sk_len);
+}
+
+pub fn mlkemExtractRawFromSpki(variant: u8, der: []const u8): ([]const u8)? {
+    const oid = mlkemOid(variant) orelse return null;
+    const pk_len = mlkemPubLen(variant);
+    return pqExtractRawFromSpki(oid, pk_len, der);
+}
+
+pub fn mlkemExtractRawFromPkcs8(variant: u8, der: []const u8): ([]const u8)? {
+    const oid = mlkemOid(variant) orelse return null;
+    const sk_len = mlkemPrivLen(variant);
+    return pqExtractRawFromPkcs8(oid, 64, sk_len, der);
 }
 
 // ============================================================================

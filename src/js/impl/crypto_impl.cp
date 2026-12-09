@@ -18,6 +18,8 @@ import {
     JS_NewArray,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_NewAtom,
+    JS_FreeAtom,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
@@ -98,13 +100,31 @@ import {
     mldsaPrivLen,
     mldsaGenerate,
     mldsaPubFromPriv,
+    mldsaPrivFromSeed,
     mldsaSign,
     mldsaVerify,
+    mldsaPublicToSpki,
+    mldsaPrivateToPkcs8,
     mldsaExtractRawFromSpki,
     mldsaExtractRawFromPkcs8,
+    mlkemVariantFromName,
+    mlkemPubLen,
+    mlkemPrivLen,
+    mlkemGenerate,
+    mlkemPubFromPriv,
+    mlkemPrivFromSeed,
+    mlkemValidatePub,
+    mlkemPublicToSpki,
+    mlkemPrivateToPkcs8,
+    mlkemExtractRawFromSpki,
+    mlkemExtractRawFromPkcs8,
     kmacSign,
     kmacVerify,
 } from "./crypto_ext.cp";
+
+@c {
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+}
 
 pub let g_crypto_class_id: u32 = 0;
 pub let g_subtle_crypto_class_id: u32 = 0;
@@ -243,12 +263,13 @@ fn dupeSliceC(s: []const u8): []u8 {
         return empty[0..0];
     }
     const alloc = std.heap.c_allocator;
-    const buf = alloc.alloc(u8, s.len) catch {
+    let buf = alloc.alloc(u8, s.len + 1) catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
-    @memcpy(buf, s);
-    return buf;
+    @memcpy(buf[0..s.len], s);
+    buf[s.len] = 0;
+    return buf[0..s.len];
 }
 
 fn freeCryptoKeyData(data: *CryptoKeyData) {
@@ -914,6 +935,15 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
             alloc_priv = mkp.priv_bytes;
             pub_raw = alloc_pub;
             priv_raw = alloc_priv;
+        } else if (mlkemVariantFromName(entry.upper_name) != 0) {
+            const kv = mlkemVariantFromName(entry.upper_name);
+            const kkp = mlkemGenerate(kv) orelse {
+                return rejectDOMException(ctx, "ML-KEM key generation failed.", "OperationError");
+            };
+            alloc_pub = kkp.pub_bytes;
+            alloc_priv = kkp.priv_bytes;
+            pub_raw = alloc_pub;
+            priv_raw = alloc_priv;
         }
 
         const pub_key = createCryptoKeyObj(ctx, 0, true, entry.norm_name, norm_hash, named_curve, key_length, mod_len, pub_exp_slice, pub_usages, pub_raw, "");
@@ -1375,6 +1405,8 @@ fn validateJwkAlg(jwk_alg: []const u8, entry: CryptoAlgEntry, norm_hash: []const
         return false;
     } else if (std.mem.eql(u8, entry.upper_name, "ED25519") || std.mem.eql(u8, entry.upper_name, "ED448")) {
         return std.mem.eql(u8, jwk_alg, "EdDSA") || std.mem.eql(u8, jwk_alg, entry.norm_name);
+    } else if (mldsaVariantFromName(entry.upper_name) != 0 || mlkemVariantFromName(entry.upper_name) != 0) {
+        return std.mem.eql(u8, jwk_alg, entry.norm_name);
     } else if (std.mem.eql(u8, entry.upper_name, "AES-GCM")) {
         if (raw_len == 16) return std.mem.eql(u8, jwk_alg, "A128GCM");
         if (raw_len == 24) return std.mem.eql(u8, jwk_alg, "A192GCM");
@@ -1471,6 +1503,11 @@ fn validateImportJwk(
             * = webidlThrowDOMException(ctx, "JWK 'kty' must be 'RSA'.", "DataError");
             return false;
         }
+    } else if (mldsaVariantFromName(entry.upper_name) != 0 || mlkemVariantFromName(entry.upper_name) != 0) {
+        if (!std.mem.eql(u8, kty_s, "AKP")) {
+            * = webidlThrowDOMException(ctx, "JWK 'kty' must be 'AKP'.", "DataError");
+            return false;
+        }
     }
 
     const use_v = unsafe { JS_GetPropertyStr(ctx, key_data, "use") };
@@ -1540,21 +1577,23 @@ fn validateImportJwk(
         }
     }
 
-    const alg_v = unsafe { JS_GetPropertyStr(ctx, key_data, "alg") };
-    defer JS_FreeValue(ctx, alg_v);
-    if (!jsIsUndefined(alg_v)) {
-        if (alg_v.tag != JS_TAG_STRING) {
-            * = webidlThrowDOMException(ctx, "Invalid JWK 'alg'.", "DataError");
-            return false;
-        }
-        const alg_s = jsValToAllocString(ctx, alg_v) orelse {
-            * = webidlThrowDOMException(ctx, "Invalid JWK 'alg'.", "DataError");
-            return false;
-        };
-        defer std.heap.c_allocator.free(alg_s);
-        if (!validateJwkAlg(alg_s, entry, norm_hash, named_curve, raw_len)) {
-            * = webidlThrowDOMException(ctx, "JWK 'alg' does not match algorithm parameters.", "DataError");
-            return false;
+    if (!std.mem.eql(u8, entry.upper_name, "X25519") && !std.mem.eql(u8, entry.upper_name, "X448")) {
+        const alg_v = unsafe { JS_GetPropertyStr(ctx, key_data, "alg") };
+        defer JS_FreeValue(ctx, alg_v);
+        if (!jsIsUndefined(alg_v)) {
+            if (alg_v.tag != JS_TAG_STRING) {
+                * = webidlThrowDOMException(ctx, "Invalid JWK 'alg'.", "DataError");
+                return false;
+            }
+            const alg_s = jsValToAllocString(ctx, alg_v) orelse {
+                * = webidlThrowDOMException(ctx, "Invalid JWK 'alg'.", "DataError");
+                return false;
+            };
+            defer std.heap.c_allocator.free(alg_s);
+            if (!validateJwkAlg(alg_s, entry, norm_hash, named_curve, raw_len)) {
+                * = webidlThrowDOMException(ctx, "JWK 'alg' does not match algorithm parameters.", "DataError");
+                return false;
+            }
         }
     }
 
@@ -1721,19 +1760,52 @@ fn validateImportJwk(
             const xs = jsValToAllocString(ctx, xv) orelse return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
             defer std.heap.c_allocator.free(xs);
             const xdec = b64UrlDecodeAlloc(xs) orelse return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
-            const xlen = xdec.len;
-            std.heap.c_allocator.free(xdec);
-            if (xlen != exp_len) {
+            defer std.heap.c_allocator.free(xdec);
+            if (xdec.len != exp_len) {
                 return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
+            }
+            if (key_type == 1 && dv.tag != JS_TAG_STRING) {
+                return rejectDOMException(ctx, "Invalid OKP JWK d.", "DataError");
             }
             if (dv.tag == JS_TAG_STRING) {
                 const ds = jsValToAllocString(ctx, dv) orelse return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
                 defer std.heap.c_allocator.free(ds);
                 const ddec = b64UrlDecodeAlloc(ds) orelse return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
-                const dlen = ddec.len;
-                std.heap.c_allocator.free(ddec);
-                if (dlen != exp_len) {
+                defer std.heap.c_allocator.free(ddec);
+                if (ddec.len != exp_len) {
                     return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
+                }
+                if (std.mem.eql(u8, entry.upper_name, "ED25519")) {
+                    let s32: [32]u8 = [0; 32];
+                    @memcpy(&s32, ddec);
+                    const kp = std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch {
+                        return rejectDOMException(ctx, "Invalid Ed25519 private key.", "DataError");
+                    };
+                    const pk32 = kp.public_key.toBytes();
+                    if (!std.mem.eql(u8, &pk32, xdec)) {
+                        return rejectDOMException(ctx, "OKP JWK x does not match d.", "DataError");
+                    }
+                } else if (std.mem.eql(u8, entry.upper_name, "X25519")) {
+                    let s32: [32]u8 = [0; 32];
+                    @memcpy(&s32, ddec);
+                    const pk32 = std.crypto.dh.X25519.recoverPublicKey(s32);
+                    if (!std.mem.eql(u8, &pk32, xdec)) {
+                        return rejectDOMException(ctx, "OKP JWK x does not match d.", "DataError");
+                    }
+                } else if (std.mem.eql(u8, entry.upper_name, "ED448")) {
+                    const pk448 = ed448PubFromPriv(ddec) orelse {
+                        return rejectDOMException(ctx, "Invalid Ed448 private key.", "DataError");
+                    };
+                    if (!std.mem.eql(u8, &pk448, xdec)) {
+                        return rejectDOMException(ctx, "OKP JWK x does not match d.", "DataError");
+                    }
+                } else if (std.mem.eql(u8, entry.upper_name, "X448")) {
+                    const pk56 = x448PubFromPriv(ddec) orelse {
+                        return rejectDOMException(ctx, "Invalid X448 private key.", "DataError");
+                    };
+                    if (!std.mem.eql(u8, &pk56, xdec)) {
+                        return rejectDOMException(ctx, "OKP JWK x does not match d.", "DataError");
+                    }
                 }
             }
         } else if (std.mem.startsWith(u8, entry.upper_name, "RSA")) {
@@ -1806,6 +1878,21 @@ fn validateImportJwk(
                     else if (std.mem.eql(u8, named_curve, "P-384")) (rlen == 97 || rlen == 49)
                     else (rlen == 65 || rlen == 33);
                 if (!ok) return rejectDOMException(ctx, "Invalid EC raw key length.", "DataError");
+                if (std.mem.eql(u8, named_curve, "P-256")) {
+                    const uncomp = ecDecompressP256(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-256 point.", "DataError");
+                    if (rlen == 33) {
+                        const dup = dupeSliceC(&uncomp);
+                        std.heap.c_allocator.free(raw_bytes);
+                        raw_bytes = dup;
+                    }
+                } else if (std.mem.eql(u8, named_curve, "P-384")) {
+                    const uncomp = ecDecompressP384(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-384 point.", "DataError");
+                    if (rlen == 49) {
+                        const dup = dupeSliceC(&uncomp);
+                        std.heap.c_allocator.free(raw_bytes);
+                        raw_bytes = dup;
+                    }
+                }
             }
         } else if (std.mem.eql(u8, entry.upper_name, "ED25519") || std.mem.eql(u8, entry.upper_name, "X25519")) {
             if (rlen != 32) return rejectDOMException(ctx, "Invalid OKP raw key length.", "DataError");
@@ -1827,6 +1914,21 @@ fn validateImportJwk(
                     else if (std.mem.eql(u8, named_curve, "P-384")) (rlen == 120 || rlen == 72)
                     else (rlen == 91 || rlen == 59);
                 if (!ok) return rejectDOMException(ctx, "Invalid EC SPKI key length.", "DataError");
+                if (std.mem.eql(u8, named_curve, "P-256") && rlen == 59) {
+                    const uncomp = ecDecompressP256(raw_bytes[26..59]) orelse return rejectDOMException(ctx, "Invalid EC P-256 SPKI point.", "DataError");
+                    const dup = dupeSliceC(&uncomp);
+                    std.heap.c_allocator.free(raw_bytes);
+                    raw_bytes = dup;
+                } else if (std.mem.eql(u8, named_curve, "P-384") && rlen == 72) {
+                    const uncomp = ecDecompressP384(raw_bytes[23..72]) orelse return rejectDOMException(ctx, "Invalid EC P-384 SPKI point.", "DataError");
+                    const dup = dupeSliceC(&uncomp);
+                    std.heap.c_allocator.free(raw_bytes);
+                    raw_bytes = dup;
+                }
+            } else if (std.mem.eql(u8, fmt, "pkcs8")) {
+                if (!validateEcPkcs8Der(raw_bytes, named_curve)) {
+                    return rejectDOMException(ctx, "Invalid EC PKCS8 key.", "DataError");
+                }
             }
         } else if (std.mem.eql(u8, entry.upper_name, "ED25519") || std.mem.eql(u8, entry.upper_name, "X25519")) {
             if (std.mem.eql(u8, fmt, "spki") && rlen != 44) return rejectDOMException(ctx, "Invalid OKP SPKI key length.", "DataError");
@@ -1865,6 +1967,38 @@ fn validateImportJwk(
             const dup = dupeSliceC(sk);
             std.heap.c_allocator.free(raw_bytes);
             raw_bytes = dup;
+        }
+    } else if (mlkemVariantFromName(entry.upper_name) != 0 && raw_bytes.len > 0) {
+        const kv = mlkemVariantFromName(entry.upper_name);
+        if (std.mem.eql(u8, fmt, "raw-public")) {
+            if (raw_bytes.len != mlkemPubLen(kv) || !mlkemValidatePub(kv, raw_bytes)) {
+                return rejectDOMException(ctx, "Invalid ML-KEM public key.", "DataError");
+            }
+        } else if (std.mem.eql(u8, fmt, "raw-private") && raw_bytes.len != mlkemPrivLen(kv)) {
+            return rejectDOMException(ctx, "Invalid ML-KEM private key length.", "DataError");
+        } else if (std.mem.eql(u8, fmt, "raw-seed") && raw_bytes.len != 64) {
+            return rejectDOMException(ctx, "Invalid ML-KEM seed length.", "DataError");
+        } else if (std.mem.eql(u8, fmt, "spki")) {
+            const pk = mlkemExtractRawFromSpki(kv, raw_bytes) orelse return rejectDOMException(ctx, "Invalid ML-KEM SPKI key.", "DataError");
+            if (!mlkemValidatePub(kv, pk)) {
+                return rejectDOMException(ctx, "Invalid ML-KEM SPKI public key.", "DataError");
+            }
+            const dup = dupeSliceC(pk);
+            std.heap.c_allocator.free(raw_bytes);
+            raw_bytes = dup;
+        } else if (std.mem.eql(u8, fmt, "pkcs8")) {
+            const sk = mlkemExtractRawFromPkcs8(kv, raw_bytes) orelse return rejectDOMException(ctx, "Invalid ML-KEM PKCS8 key.", "DataError");
+            const dup = dupeSliceC(sk);
+            std.heap.c_allocator.free(raw_bytes);
+            raw_bytes = dup;
+        } else if (std.mem.eql(u8, fmt, "jwk")) {
+            if (key_type == 0) {
+                if (raw_bytes.len != mlkemPubLen(kv) || !mlkemValidatePub(kv, raw_bytes)) {
+                    return rejectDOMException(ctx, "Invalid ML-KEM JWK 'pub'.", "DataError");
+                }
+            } else if (raw_bytes.len != 64 && raw_bytes.len != mlkemPrivLen(kv)) {
+                return rejectDOMException(ctx, "Invalid ML-KEM JWK 'priv'.", "DataError");
+            }
         }
     }
 
@@ -1924,18 +2058,32 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
 
     if (std.mem.eql(u8, fmt, "jwk")) {
         if (data.jwk_json.len > 0) {
-            const jwk = unsafe { JS_ParseJSON(ctx, @ptrCast(data.jwk_json.ptr), data.jwk_json.len, "jwk") };
+            const alloc = std.heap.c_allocator;
+            let zbuf = alloc.alloc(u8, data.jwk_json.len + 1) catch return jsException();
+            @memcpy(zbuf[0..data.jwk_json.len], data.jwk_json);
+            zbuf[data.jwk_json.len] = 0;
+            const jwk = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.ptr), data.jwk_json.len, "jwk") };
+            alloc.free(zbuf);
             if (!jsIsException(jwk) && jwk.tag == JS_TAG_OBJECT) {
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "ext", jsBool(true)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "key_ops", buildUsagesJsArray(ctx, data.usages_mask, false)); }
-                const alg_v = unsafe { JS_GetPropertyStr(ctx, jwk, "alg") };
-                if (alg_s := jsValToAllocString(ctx, alg_v)) {
-                    if (std.mem.eql(u8, alg_s, "EdDSA")) {
-                        unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
+                if (std.ascii.eqlIgnoreCase(data.alg_name, "X25519") || std.ascii.eqlIgnoreCase(data.alg_name, "X448")) {
+                    const alg_atom = JS_NewAtom(ctx, "alg");
+                    unsafe { * = JS_DeleteProperty(ctx, jwk, alg_atom, 0); }
+                    JS_FreeAtom(ctx, alg_atom);
+                } else if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed25519") || std.ascii.eqlIgnoreCase(data.alg_name, "Ed448") ||
+                           mldsaVariantFromName(data.alg_name) != 0 || mlkemVariantFromName(data.alg_name) != 0) {
+                    unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
+                } else {
+                    const alg_v = unsafe { JS_GetPropertyStr(ctx, jwk, "alg") };
+                    if (alg_s := jsValToAllocString(ctx, alg_v)) {
+                        if (std.mem.eql(u8, alg_s, "EdDSA")) {
+                            unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
+                        }
+                        std.heap.c_allocator.free(alg_s);
                     }
-                    std.heap.c_allocator.free(alg_s);
+                    JS_FreeValue(ctx, alg_v);
                 }
-                JS_FreeValue(ctx, alg_v);
                 return jwk;
             }
             JS_FreeValue(ctx, jwk);
@@ -2017,12 +2165,32 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                 if (u8_slice.len == sec1_len) {
                     @memcpy(sec1_buf[0..sec1_len], u8_slice);
                     has_sec1 = true;
+                } else if (clen == 32 && u8_slice.len == 33) {
+                    if (uncomp := ecDecompressP256(u8_slice)) {
+                        @memcpy(sec1_buf[0..65], &uncomp);
+                        has_sec1 = true;
+                    }
+                } else if (clen == 48 && u8_slice.len == 49) {
+                    if (uncomp := ecDecompressP384(u8_slice)) {
+                        @memcpy(sec1_buf[0..97], &uncomp);
+                        has_sec1 = true;
+                    }
                 } else if (clen == 32 && u8_slice.len == 91) {
                     @memcpy(sec1_buf[0..65], u8_slice[26..91]);
                     has_sec1 = true;
+                } else if (clen == 32 && u8_slice.len == 59) {
+                    if (uncomp := ecDecompressP256(u8_slice[26..59])) {
+                        @memcpy(sec1_buf[0..65], &uncomp);
+                        has_sec1 = true;
+                    }
                 } else if (clen == 48 && u8_slice.len == 120) {
                     @memcpy(sec1_buf[0..97], u8_slice[23..120]);
                     has_sec1 = true;
+                } else if (clen == 48 && u8_slice.len == 72) {
+                    if (uncomp := ecDecompressP384(u8_slice[23..72])) {
+                        @memcpy(sec1_buf[0..97], &uncomp);
+                        has_sec1 = true;
+                    }
                 }
             }
             if (has_sec1) {
@@ -2050,6 +2218,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         } else if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed448")) {
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "OKP")); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "crv", jsNewString(ctx, "Ed448")); }
+            unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
             if (data.key_type == 1) {
                 const d_slice = if (u8_slice.len == 73) u8_slice[16..73] else (if (u8_slice.len >= 57) u8_slice[0..57] else u8_slice);
                 const bd = b64UrlEncodeAlloc(d_slice);
@@ -2073,6 +2242,9 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             const olen: usize = if (std.ascii.eqlIgnoreCase(data.alg_name, "X448")) 56 else 32;
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "OKP")); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "crv", jsNewString(ctx, data.alg_name)); }
+            if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed25519")) {
+                unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
+            }
             if (data.key_type == 1) {
                 const d_slice = if (u8_slice.len == olen + 16) u8_slice[16 .. 16 + olen] else (if (u8_slice.len >= olen) u8_slice[0..olen] else u8_slice);
                 const bd = b64UrlEncodeAlloc(d_slice);
@@ -2181,6 +2353,23 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             } else {
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "pub", jsNewString(ctx, b64)); }
             }
+        } else if (mlkemVariantFromName(data.alg_name) != 0) {
+            const kv = mlkemVariantFromName(data.alg_name);
+            const b64 = b64UrlEncodeAlloc(u8_slice);
+            defer std.heap.c_allocator.free(b64);
+            unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "AKP")); }
+            unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
+            if (data.key_type == 1) {
+                unsafe { * = JS_SetPropertyStr(ctx, jwk, "priv", jsNewString(ctx, b64)); }
+                if (pub_bytes := mlkemPubFromPriv(kv, u8_slice)) {
+                    defer std.heap.c_allocator.free(pub_bytes);
+                    const pub_b64 = b64UrlEncodeAlloc(pub_bytes);
+                    defer std.heap.c_allocator.free(pub_b64);
+                    unsafe { * = JS_SetPropertyStr(ctx, jwk, "pub", jsNewString(ctx, pub_b64)); }
+                }
+            } else {
+                unsafe { * = JS_SetPropertyStr(ctx, jwk, "pub", jsNewString(ctx, b64)); }
+            }
         } else {
             const b64 = b64UrlEncodeAlloc(u8_slice);
             defer std.heap.c_allocator.free(b64);
@@ -2190,20 +2379,106 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         return jwk;
     }
 
-    if ((std.ascii.eqlIgnoreCase(data.alg_name, "ECDSA") || std.ascii.eqlIgnoreCase(data.alg_name, "ECDH")) && std.mem.eql(u8, data.named_curve, "P-521")) {
-        if (std.mem.eql(u8, fmt, "spki") && (u8_slice.len == 133 || u8_slice.len == 67)) {
-            if (der := ecP521PublicToSpki(u8_slice)) {
+    if (std.ascii.eqlIgnoreCase(data.alg_name, "ECDSA") || std.ascii.eqlIgnoreCase(data.alg_name, "ECDH")) {
+        if (std.mem.eql(u8, data.named_curve, "P-521")) {
+            if (std.mem.eql(u8, fmt, "spki") && (u8_slice.len == 133 || u8_slice.len == 67)) {
+                if (der := ecP521PublicToSpki(u8_slice)) {
+                    defer std.heap.c_allocator.free(der);
+                    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
+                }
+            } else if ((std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) && (u8_slice.len > 133 || u8_slice.len == 67 || u8_slice.len == 92)) {
+                if (sec1 := ecP521PublicFromSpki(u8_slice)) {
+                    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&sec1[0]), 133) };
+                }
+            } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 66) {
+                if (der := ecP521PrivateToPkcs8(u8_slice)) {
+                    defer std.heap.c_allocator.free(der);
+                    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
+                }
+            }
+        } else if (std.mem.eql(u8, data.named_curve, "P-256")) {
+            if (std.mem.eql(u8, fmt, "spki")) {
+                if (u8_slice.len == 65 || u8_slice.len == 33 || u8_slice.len == 59) {
+                    const pt_slice = if (u8_slice.len == 59) u8_slice[26..59] else u8_slice;
+                    if (uncomp := ecDecompressP256(pt_slice)) {
+                        const der = ecP256PublicToSpki(&uncomp);
+                        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&der[0]), 91) };
+                    }
+                }
+            } else if (std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) {
+                if (u8_slice.len == 33 || u8_slice.len == 59 || u8_slice.len == 91) {
+                    const pt_slice = if (u8_slice.len == 33) u8_slice else u8_slice[26..u8_slice.len];
+                    if (uncomp := ecDecompressP256(pt_slice)) {
+                        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&uncomp[0]), 65) };
+                    }
+                }
+            } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 32) {
+                const der = ecP256PrivateToPkcs8(u8_slice);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&der[0]), 67) };
+            } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len != 32) {
+                if (sk := findEcPkcs8PrivKey(u8_slice, 32)) {
+                    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), 32) };
+                }
+            }
+        } else if (std.mem.eql(u8, data.named_curve, "P-384")) {
+            if (std.mem.eql(u8, fmt, "spki")) {
+                if (u8_slice.len == 97 || u8_slice.len == 49 || u8_slice.len == 72) {
+                    const pt_slice = if (u8_slice.len == 72) u8_slice[23..72] else u8_slice;
+                    if (uncomp := ecDecompressP384(pt_slice)) {
+                        const der = ecP384PublicToSpki(&uncomp);
+                        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&der[0]), 120) };
+                    }
+                }
+            } else if (std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) {
+                if (u8_slice.len == 49 || u8_slice.len == 72 || u8_slice.len == 120) {
+                    const pt_slice = if (u8_slice.len == 49) u8_slice else u8_slice[23..u8_slice.len];
+                    if (uncomp := ecDecompressP384(pt_slice)) {
+                        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&uncomp[0]), 97) };
+                    }
+                }
+            } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 48) {
+                const der = ecP384PrivateToPkcs8(u8_slice);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&der[0]), 80) };
+            } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len != 48) {
+                if (sk := findEcPkcs8PrivKey(u8_slice, 48)) {
+                    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), 48) };
+                }
+            }
+        }
+    } else if (mldsaVariantFromName(data.alg_name) != 0) {
+        const mv = mldsaVariantFromName(data.alg_name);
+        if (std.mem.eql(u8, fmt, "spki")) {
+            if (der := mldsaPublicToSpki(mv, u8_slice)) {
                 defer std.heap.c_allocator.free(der);
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
-        } else if (std.mem.eql(u8, fmt, "raw") && u8_slice.len > 133) {
-            if (sec1 := ecP521PublicFromSpki(u8_slice)) {
-                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&sec1[0]), 133) };
-            }
-        } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 66) {
-            if (der := ecP521PrivateToPkcs8(u8_slice)) {
+        } else if (std.mem.eql(u8, fmt, "pkcs8")) {
+            if (der := mldsaPrivateToPkcs8(mv, u8_slice)) {
                 defer std.heap.c_allocator.free(der);
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
+            }
+        } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len == 32) {
+            if (sk := mldsaPrivFromSeed(mv, u8_slice)) {
+                defer std.heap.c_allocator.free(sk);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), sk.len) };
+            }
+        }
+    } else if (mlkemVariantFromName(data.alg_name) != 0) {
+        const kv = mlkemVariantFromName(data.alg_name);
+        if (std.mem.eql(u8, fmt, "spki")) {
+            if (der := mlkemPublicToSpki(kv, u8_slice)) {
+                defer std.heap.c_allocator.free(der);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
+            }
+        } else if (std.mem.eql(u8, fmt, "pkcs8")) {
+            if (der := mlkemPrivateToPkcs8(kv, u8_slice)) {
+                defer std.heap.c_allocator.free(der);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
+            }
+        } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len == 64) {
+            if (sk := mlkemPrivFromSeed(kv, u8_slice)) {
+                defer std.heap.c_allocator.free(sk);
+                return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), sk.len) };
             }
         }
     } else if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed448")) {
@@ -2304,6 +2579,156 @@ fn findEcPkcs8PrivKey(der: []const u8, expected_len: usize): ([]const u8)? {
         }
     }
     return null;
+}
+
+struct EcDerTlv {
+    tag: u8;
+    val: []const u8;
+    rest: []const u8;
+}
+
+fn ecDerReadTlv(buf: []const u8): EcDerTlv? {
+    if (buf.len < 2) return null;
+    const tag = buf[0];
+    const b1 = buf[1];
+    let hdr_len: usize = 2;
+    let vlen: usize = 0;
+    if ((b1 & 0x80) == 0) {
+        vlen = @as(usize, b1);
+    } else {
+        const nbytes = @as(usize, b1 & 0x7f);
+        if (nbytes == 0 || nbytes > 4 || 2 + nbytes > buf.len) return null;
+        hdr_len = 2 + nbytes;
+        let i: usize = 0;
+        while (i < nbytes) : (i += 1) {
+            vlen = (vlen << 8) | @as(usize, buf[2 + i]);
+        }
+        if (vlen < 128) return null;
+    }
+    if (hdr_len + vlen > buf.len) return null;
+    return EcDerTlv{
+        tag: tag,
+        val: buf[hdr_len .. hdr_len + vlen],
+        rest: buf[hdr_len + vlen .. buf.len],
+    };
+}
+
+fn ecCurveOidMatches(oid_bytes: []const u8, named_curve: []const u8): bool {
+    const p256_oid: [8]u8 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+    const p384_oid: [5]u8 = [0x2b, 0x81, 0x04, 0x00, 0x22];
+    const p521_oid: [5]u8 = [0x2b, 0x81, 0x04, 0x00, 0x23];
+    if (std.mem.eql(u8, named_curve, "P-256")) return std.mem.eql(u8, oid_bytes, &p256_oid);
+    if (std.mem.eql(u8, named_curve, "P-384")) return std.mem.eql(u8, oid_bytes, &p384_oid);
+    if (std.mem.eql(u8, named_curve, "P-521")) return std.mem.eql(u8, oid_bytes, &p521_oid);
+    return false;
+}
+
+fn validateEcPkcs8Der(der: []const u8, named_curve: []const u8): bool {
+    const clen: usize = if (std.mem.eql(u8, named_curve, "P-521")) 66 else (if (std.mem.eql(u8, named_curve, "P-384")) 48 else 32);
+    const outer = ecDerReadTlv(der) orelse return false;
+    if (outer.tag != 0x30 || outer.rest.len != 0) return false;
+    const ver = ecDerReadTlv(outer.val) orelse return false;
+    if (ver.tag != 0x02 || ver.val.len != 1 || ver.val[0] != 0x00) return false;
+    const alg_seq = ecDerReadTlv(ver.rest) orelse return false;
+    if (alg_seq.tag != 0x30) return false;
+    const alg_oid = ecDerReadTlv(alg_seq.val) orelse return false;
+    const ec_pub_oid: [7]u8 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+    if (alg_oid.tag != 0x06 || !std.mem.eql(u8, alg_oid.val, &ec_pub_oid)) return false;
+    const param_oid = ecDerReadTlv(alg_oid.rest) orelse return false;
+    if (param_oid.tag != 0x06 || param_oid.rest.len != 0) return false;
+    if (!ecCurveOidMatches(param_oid.val, named_curve)) return false;
+    const pk_oct = ecDerReadTlv(alg_seq.rest) orelse return false;
+    if (pk_oct.tag != 0x04) return false;
+    const ec_priv = ecDerReadTlv(pk_oct.val) orelse return false;
+    if (ec_priv.tag != 0x30 || ec_priv.rest.len != 0) return false;
+    const ec_ver = ecDerReadTlv(ec_priv.val) orelse return false;
+    if (ec_ver.tag != 0x02 || ec_ver.val.len != 1 || ec_ver.val[0] != 0x01) return false;
+    const scalar = ecDerReadTlv(ec_ver.rest) orelse return false;
+    if (scalar.tag != 0x04 || scalar.val.len != clen) return false;
+    if (std.mem.eql(u8, named_curve, "P-256")) {
+        let s32: [32]u8 = [0; 32];
+        @memcpy(&s32, scalar.val);
+        * = std.crypto.ecc.P256.basePoint.mul(s32, .big) catch return false;
+    } else if (std.mem.eql(u8, named_curve, "P-384")) {
+        let s48: [48]u8 = [0; 48];
+        @memcpy(&s48, scalar.val);
+        * = std.crypto.ecc.P384.basePoint.mul(s48, .big) catch return false;
+    } else if (std.mem.eql(u8, named_curve, "P-521")) {
+        if (ecP521PrivateInfo(der) == null) return false;
+    }
+    return true;
+}
+
+fn ecDecompressP256(sec1: []const u8): ([65]u8)? {
+    const pt = std.crypto.ecc.P256.fromSec1(sec1) catch return null;
+    return pt.toUncompressedSec1();
+}
+
+fn ecDecompressP384(sec1: []const u8): ([97]u8)? {
+    const pt = std.crypto.ecc.P384.fromSec1(sec1) catch return null;
+    return pt.toUncompressedSec1();
+}
+
+fn ecP256PublicToSpki(uncomp: []const u8): [91]u8 {
+    const hdr: [26]u8 = [
+        0x30, 0x59, 0x30, 0x13,
+        0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+        0x03, 0x42, 0x00,
+    ];
+    let out: [91]u8 = [0; 91];
+    @memcpy(out[0..26], &hdr);
+    @memcpy(out[26..91], uncomp[0..65]);
+    return out;
+}
+
+fn ecP384PublicToSpki(uncomp: []const u8): [120]u8 {
+    const hdr: [23]u8 = [
+        0x30, 0x76, 0x30, 0x10,
+        0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22,
+        0x03, 0x62, 0x00,
+    ];
+    let out: [120]u8 = [0; 120];
+    @memcpy(out[0..23], &hdr);
+    @memcpy(out[23..120], uncomp[0..97]);
+    return out;
+}
+
+fn ecP256PrivateToPkcs8(scalar: []const u8): [67]u8 {
+    const hdr: [35]u8 = [
+        0x30, 0x41,
+        0x02, 0x01, 0x00,
+        0x30, 0x13,
+        0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+        0x04, 0x27,
+        0x30, 0x25,
+        0x02, 0x01, 0x01,
+        0x04, 0x20,
+    ];
+    let out: [67]u8 = [0; 67];
+    @memcpy(out[0..35], &hdr);
+    @memcpy(out[35..67], scalar[0..32]);
+    return out;
+}
+
+fn ecP384PrivateToPkcs8(scalar: []const u8): [80]u8 {
+    const hdr: [32]u8 = [
+        0x30, 0x4e,
+        0x02, 0x01, 0x00,
+        0x30, 0x10,
+        0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22,
+        0x04, 0x37,
+        0x30, 0x35,
+        0x02, 0x01, 0x01,
+        0x04, 0x30,
+    ];
+    let out: [80]u8 = [0; 80];
+    @memcpy(out[0..32], &hdr);
+    @memcpy(out[32..80], scalar[0..48]);
+    return out;
 }
 
 fn hmacSignBytes(hash_name: []const u8, key: []const u8, data: []const u8, out: []u8): usize {

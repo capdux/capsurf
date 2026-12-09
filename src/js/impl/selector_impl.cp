@@ -508,6 +508,9 @@ fn preprocessCssInput(alloc: std.mem.Allocator, str: []const u8): []u8 {
         const c = str[i];
         if (c == 0) {
             out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+        } else if (c == 0xED && i + 2 < str.len && str[i + 1] >= 0xA0 && str[i + 1] <= 0xBF && str[i + 2] >= 0x80 && str[i + 2] <= 0xBF) {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 2;
         } else if (c == '\r') {
             if (i + 1 < str.len && str[i + 1] == '\n') i += 1;
             out.append(alloc, '\n') catch {};

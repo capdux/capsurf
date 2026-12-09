@@ -4826,3 +4826,9 @@
   - `crypto_ext.cp` & `crypto_impl.cp`：`ecP521PkeyFromPriv` `EC_POINT_mul`、`ecP521DeriveBits`、`x448DeriveBits`、OKP PKCS8/SPKI/JWK 公钥派生与 `mldsaPubFromPriv`（`generateKey` **38/38**、`ecdh_*` **2/2**、`cfrg_curves_*` **4/4**、`wrapKey_unwrapKey` **1/1** 全部 100%）。
   - `css_style_decl_impl.cp` & `css_values_valid_impl.cp` & `cascade.cp` & `dom_binding.cp` & `window_css_rawmap_impl.cp`：`isValidFontWeightSimple` 禁用带单位 `calc`、`callSerializeShorthandMap` 补齐 `font-variant-*`、`<font size="1..7">` UA 映射、`__capsurf_external_css_text` 注入（`css-fonts/parsing` **81/82, 1,563/1,569**、`css-grid/parsing` **50/61, 1,451/1,598**）。
 - **验证**：`generateKey` **38/38 (9,087/9,087, 100%)**、`wrapKey_unwrapKey` **1/1 (469/469, 100%)**、`ecdh_*` **2/2 (71/71, 100%)**、`cfrg_curves_*` **4/4 (70/70, 100%)**、`css-fonts/parsing` **81/82 (1,563/1,569)**、`css-grid/parsing` **50/61 (1,451/1,598)**。
+
+## Phase 1445: CSS `syntax` 23/24 (有效 100%)・WebCrypto `import_export` 17/20 (7,611/7,667)
+- **核心修复**：
+  - `selector_impl.cp` & `wpt_native_runner.cp`：`preprocessCssInput` 替换 WTF-8 孤立代理项为 `U+FFFD`；`wptCollectCssFromDocFiltered` 实现 `.headers`/BOM/`@charset`/`<link charset>` 编码探测与 `windows-1250..1253`/UTF-16 转码（`css-syntax` **23/24, 232/233**）。
+  - `crypto_ext.cp` & `crypto_impl.cp`：`dupeSliceC` NUL 结尾、`X25519`/`X448` `alg` 规则、OKP `(x,d)` 一致性、EC `pkcs8`/压缩点解压与 `ML-DSA`/`ML-KEM` `spki`/`pkcs8`/`jwk` 编解码（`import_export` **17/20, 7,611/7,667**）。
+- **验证**：`css-syntax` **23/24 (232/233)**、`import_export` **17/20 (7,611/7,667)**、`randomUUID` **1/1 (3/3, 100%)**。

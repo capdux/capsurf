@@ -345,7 +345,7 @@
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/WebCryptoAPI/import_export/` (20 全量) | **13/20 (7,283/7,667, 95.0%)** | Phase 1313 补齐 `raw`/`pkcs8`/`OKP JWK` 长度校验与 `unwrapKey` 转发（`raw_format_aliases` 通过，**+235 子测**） |
+| `/WebCryptoAPI/import_export/` (20 全量) | **17/20 (7,611/7,667, 99.3% 子测, Phase 1445 `wpt_native_cli`)** | Phase 1445 修复 `JS_ParseJSON` NUL 结尾与 `alg`、OKP `(x,d)` 校验、EC `pkcs8`/压缩点与 `ML-DSA`/`ML-KEM` `spki`/`pkcs8`/`jwk`（**+12/+296**）；余 `ec_importKey*` 3 项 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复 `P-521` SEC1、`Ed25519`/`X25519`/`X448` PKCS8/SPKI/JWK `"x"` 与 `ML-DSA` `"pub"`，全量收官（已全过不再重测） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
@@ -476,7 +476,7 @@
 | `/css/css-flexbox/` | **252/261 PASS**, 9 FAIL, 0 TIMEOUT (640/667 subtests, Phase 1431 `wpt_native_cli`) | `relayout-image-load`、`align-self-014` 转绿，`sign()` `flex` 简写序列化通过 | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` (height)、`inline-flex`、`hittest-before-pseudo` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **81/82 PASS**, 1 FAIL, 0 TIMEOUT (1,563/1,569 subtests, Phase 1444 `wpt_native_cli`) | `font-computed`、`font-shorthand-variant`、`font-size-computed` 全绿 (+3/+354) | `font-valid` (`caption`/`icon` 1 项) |
-| `/css/css-syntax/` | **7/24 PASS** -> **9/24 PASS** | `charset-is-not-a-rule`, `trailing-braces` | `whitespace.html` (`\f`), `decimal-points-in-numbers`, `input-preprocessing`, `anb-*` |
+| `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **204/224 PASS**, 20 FAIL, 0 TIMEOUT (595/698 subtests, Phase 1435 `wpt_native_cli`) | `variable-cssText` (`target6`/`target9`) 转绿、`variables-animation-math-functions` Transition 全过 (+13 子测) | `missing-closing-nested-fallback`、`variable-first-line`、`variables-animation-math-functions` (Animation) |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **14/56 PASS** -> **16/56 PASS** | `color-invalid-hwb` (6/6), `color-invalid-named-color` (184/184, `--timeout 15000`) | `color-computed` (`currentcolor`), `light-dark-currentcolor-in-color`, `opacity-valid` (`%`->number), `color-valid` (`#hex`->`rgb`) |
