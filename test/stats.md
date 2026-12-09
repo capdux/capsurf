@@ -377,7 +377,7 @@
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
-| `/dom/ranges/` (36 全量) | **19/36 (39,124/43,784, Phase 1432 `wpt_native_cli`)** | `cloneContents`/`deleteContents` 边界 |
+| `/dom/ranges/` (36 全量) | **26/36 (43,200+/43,784, Phase 1450 单测实测)** | Phase 1450 补齐 Live `Range` 树变更钩子与 `CharacterData`/`splitText` UTF-16 码元统一（`Range-adopt-test` 4/4、`appendData` 384/384、`deleteData` 564/564、`insertData` 382/382、`removeChild` 20/20、`replaceData` 1,146/1,146、`splitText` 116/116 **+7 文件全绿**，另 `dataChange` 2,249/2,251、`appendChild` 68/70、`insertBefore` 74/76）；余 iframe-script/XML/`cloneContents`/`deleteContents` |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
@@ -472,7 +472,7 @@
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
-| `/css/css-cascade/` | **75/90 PASS**, 15 FAIL, 0 TIMEOUT (726/767 subtests, Phase 1434 `wpt_native_cli`) | `all-prop-revert-layer` 初始值/`all: initial`/`import-removal` (+3 子测) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
+| `/css/css-cascade/` | **78/90 PASS**, 12 FAIL, 0 TIMEOUT (744/767 subtests, Phase 1450 实测) | `revert-layer-005` (1/1)、`presentational-hints-rollback` (16/16)、`import-removal` (1/1) 全绿 (+3/+18) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **252/261 PASS**, 9 FAIL, 0 TIMEOUT (640/667 subtests, Phase 1431 `wpt_native_cli`) | `relayout-image-load`、`align-self-014` 转绿，`sign()` `flex` 简写序列化通过 | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` (height)、`inline-flex`、`hittest-before-pseudo` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |

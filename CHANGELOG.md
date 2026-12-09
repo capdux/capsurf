@@ -7159,3 +7159,8 @@
 - **修改**：
   - `src/js/impl/{crypto_ext,streams_core_impl,window_css_used_p1_impl,window_css_used_mid_impl,window_css_rawmap_impl}.cp`、`src/layout/layout.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `encrypt_decrypt` **7/7 = 100% 全绿**、`minmax-` **18/19 (704/708)**、`readable-byte-streams` **193/248**、`css-variables` **596/698**）
+
+### Phase 1450 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{node_core_impl,cssom_rules_impl}.cp`、`src/css/cascade.cp`、`src/layout/{moli_adapter,taffy_driver}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/dom/ranges/` **26/36 (+7 全绿)**、`/css/css-cascade/` **78/90 (+3 全绿)**）

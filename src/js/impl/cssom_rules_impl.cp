@@ -85,6 +85,9 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import {
+    nodeCoreSyncNativeTextContent,
+} from "./node_core_impl.cp";
 
 fn JS_ToUint32(ctx: *JSContext, pres: *u32, val: JSValue): i32 {
     let f: f64 = 0.0;
@@ -4188,7 +4191,9 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
             JS_FreeValue(ctx, ns_v);
             if (nt_i == 3 && is_single) {
                 const new_data = jsNewString(ctx, buf.items);
-                * = unsafe { JS_SetPropertyStr(ctx, fc_chk, "data", new_data) };
+                * = unsafe { JS_SetPropertyStr(ctx, fc_chk, "data", JS_DupValue(ctx, new_data)) };
+                nodeCoreSyncNativeTextContent(ctx, data.owner_node, new_data);
+                JS_FreeValue(ctx, new_data);
                 updated_in_place = true;
             }
         }

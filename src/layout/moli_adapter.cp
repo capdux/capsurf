@@ -963,6 +963,8 @@ pub fn computeMoliProjectedBoxes(
             max_height_intrinsic: ma_mapIntrinsicKind(cs.max_height),
             min_width_is_auto: cs.min_width.is_auto || cs.weights[6] == 0,
             min_height_is_auto: cs.min_height.is_auto || cs.weights[7] == 0,
+            width_reverted_to_ua: cs.width_reverted_to_ua,
+            height_reverted_to_ua: cs.height_reverted_to_ua,
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),

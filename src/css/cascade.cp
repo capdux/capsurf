@@ -2132,7 +2132,9 @@ pub const PROP_SVG_CY: usize = 138;
 pub const PROP_SVG_R: usize = 139;
 pub const PROP_SVG_RX: usize = 140;
 pub const PROP_SVG_RY: usize = 141;
-pub const TOTAL_PROP_SLOTS: usize = 142;
+pub const PROP_SVG_X: usize = 142;
+pub const PROP_SVG_Y: usize = 143;
+pub const TOTAL_PROP_SLOTS: usize = 144;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3367,6 +3369,8 @@ pub struct ComputedStyle {
 
     width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    width_reverted_to_ua: bool = false;
+    height_reverted_to_ua: bool = false;
     min_width: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     min_height: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     max_width: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
@@ -3572,6 +3576,10 @@ pub struct ComputedStyle {
     svg_r: []const u8 = "",
     svg_rx: []const u8 = "",
     svg_ry: []const u8 = "",
+    svg_x: []const u8 = "",
+    svg_y: []const u8 = "",
+    svg_width: []const u8 = "",
+    svg_height: []const u8 = "",
     opacity: f32 = 1.0;
     z_index: i32 = 0;
     has_z_index: bool = false;
@@ -5196,18 +5204,23 @@ pub struct ComputedStyle {
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
                     _.width = _.parent_width;
+                    _.width_reverted_to_ua = false;
                 }
                 return;
             }
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
                     _.width = LengthPercentageOrAuto.autoVal();
+                    _.width_reverted_to_ua = false;
+                    if (std.ascii.eqlIgnoreCase(name, "width")) _.svg_width = "";
                 }
                 return;
             }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
                     _.width = lpa;
+                    _.width_reverted_to_ua = false;
+                    if (std.ascii.eqlIgnoreCase(name, "width")) _.svg_width = tv;
                 }
             }
             return;
@@ -5217,18 +5230,23 @@ pub struct ComputedStyle {
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
                     _.height = _.parent_height;
+                    _.height_reverted_to_ua = false;
                 }
                 return;
             }
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
                     _.height = LengthPercentageOrAuto.autoVal();
+                    _.height_reverted_to_ua = false;
+                    if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = "";
                 }
                 return;
             }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
                     _.height = lpa;
+                    _.height_reverted_to_ua = false;
+                    if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = tv;
                 }
             }
             return;
@@ -8313,6 +8331,18 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "ry")) {
             if (_.tryClaimSlot(PROP_SVG_RY, weight)) {
                 _.svg_ry = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "x")) {
+            if (_.tryClaimSlot(PROP_SVG_X, weight)) {
+                _.svg_x = std.mem.trim(u8, val, " \t\r\n");
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "y")) {
+            if (_.tryClaimSlot(PROP_SVG_Y, weight)) {
+                _.svg_y = std.mem.trim(u8, val, " \t\r\n");
             }
             return;
         }
@@ -11665,6 +11695,12 @@ pub struct Cascade {
                 }
 
                 // Resolve revert / revert-layer / revert-rule / all
+                let has_rev_w = false;
+                let rev_w_inline = false;
+                let rev_w_layer: u16 = 0;
+                let has_rev_h = false;
+                let rev_h_inline = false;
+                let rev_h_layer: u16 = 0;
                 let di: usize = 0;
                 while (di < decl_count) : (di += 1) {
                     const cur = &decls[di];
@@ -11688,6 +11724,33 @@ pub struct Cascade {
                         if (!keep_all_for_replay) {
                             decls[di].cancelled = true;
                         }
+                        if (is_rev) {
+                            if (is_all || Cascade.propsOverlapForRevert(dname, "width")) {
+                                style.width_reverted_to_ua = true;
+                                has_rev_w = true;
+                                rev_w_inline = cur.is_inline;
+                                rev_w_layer = cur.layer_order;
+                            }
+                            if (is_all || Cascade.propsOverlapForRevert(dname, "height")) {
+                                style.height_reverted_to_ua = true;
+                                has_rev_h = true;
+                                rev_h_inline = cur.is_inline;
+                                rev_h_layer = cur.layer_order;
+                            }
+                        } else if (is_rev_layer) {
+                            if (has_rev_w && (is_all || Cascade.propsOverlapForRevert(dname, "width"))) {
+                                if ((cur.is_inline && rev_w_inline) || (!cur.is_inline && !rev_w_inline && rev_w_layer >= cur.layer_order)) {
+                                    style.width_reverted_to_ua = false;
+                                    has_rev_w = false;
+                                }
+                            }
+                            if (has_rev_h && (is_all || Cascade.propsOverlapForRevert(dname, "height"))) {
+                                if ((cur.is_inline && rev_h_inline) || (!cur.is_inline && !rev_h_inline && rev_h_layer >= cur.layer_order)) {
+                                    style.height_reverted_to_ua = false;
+                                    has_rev_h = false;
+                                }
+                            }
+                        }
                         let pj: usize = 0;
                         while (pj < di) : (pj += 1) {
                             if (decls[pj].cancelled) continue;
@@ -11703,10 +11766,11 @@ pub struct Cascade {
                                     decls[pj].cancelled = true;
                                 }
                             } else if (is_rev_layer) {
-                                if (decls[pj].important == cur.important &&
-                                    decls[pj].is_inline == cur.is_inline &&
-                                    decls[pj].layer_order == cur.layer_order)
-                                {
+                                if (cur.is_inline) {
+                                    if (decls[pj].is_inline) {
+                                        decls[pj].cancelled = true;
+                                    }
+                                } else if (!decls[pj].is_inline && decls[pj].layer_order >= cur.layer_order) {
                                     decls[pj].cancelled = true;
                                 }
                             } else {
@@ -11913,6 +11977,20 @@ pub struct Cascade {
         return found;
     }
 
+    static fn keyframeHasKeyword(stop: *const KeyframeStop, canon_name: []const u8, kw: []const u8): bool {
+        let i: usize = 0;
+        let matched = false;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            const pn = canonicalizeCssPropertyName(std.mem.trim(u8, p.name, " \t\r\n"));
+            if (std.ascii.eqlIgnoreCase(pn, canon_name)) {
+                const tv = std.mem.trim(u8, p.value, " \t\r\n");
+                matched = std.ascii.eqlIgnoreCase(tv, kw);
+            }
+        }
+        return matched;
+    }
+
     static fn applyAnimationKeyframes(style: *ComputedStyle, sheet: *const StyleSheet, root_font_px: f32) {
         if (style.animation_name_len == 0 || style.animation_duration_s <= 0.0 || sheet.keyframe_count == 0) return;
         if (style.animation_delay_s > 0.0) return;
@@ -11965,7 +12043,16 @@ pub struct Cascade {
             const pname = lpa_names[pi];
             const opt_a = Cascade.getKeyframeLpaProp(stop_a, pname);
             const opt_b = Cascade.getKeyframeLpaProp(stop_b, pname);
-            if (opt_a == null && opt_b == null) continue;
+            if (opt_a == null && opt_b == null) {
+                if (pi == 0 && (Cascade.keyframeHasKeyword(stop_a, "width", "revert") || Cascade.keyframeHasKeyword(stop_b, "width", "revert"))) {
+                    style.width = LengthPercentageOrAuto.autoVal();
+                    style.width_reverted_to_ua = true;
+                } else if (pi == 1 && (Cascade.keyframeHasKeyword(stop_a, "height", "revert") || Cascade.keyframeHasKeyword(stop_b, "height", "revert"))) {
+                    style.height = LengthPercentageOrAuto.autoVal();
+                    style.height_reverted_to_ua = true;
+                }
+                continue;
+            }
 
             let base_val = LengthPercentageOrAuto.autoVal();
             if (pi == 0) base_val = style.width

@@ -234,6 +234,8 @@ pub struct MoliGridItemPlacement {
     max_height_intrinsic: MoliIntrinsicKind = .None,
     min_width_is_auto: bool = false,
     min_height_is_auto: bool = false,
+    width_reverted_to_ua: bool = false,
+    height_reverted_to_ua: bool = false,
     before_content: []const u8 = "",
     after_content: []const u8 = "",
     is_ahem: bool = false,
@@ -1615,6 +1617,8 @@ fn td_applyReplacedMeasurement(
     min_h_is_auto: bool,
     is_width_intrinsic: bool,
     is_height_intrinsic: bool,
+    width_reverted_to_ua: bool,
+    height_reverted_to_ua: bool,
 ) {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
@@ -1867,7 +1871,9 @@ fn td_applyReplacedMeasurement(
         }
     }
 
-    let intrinsic = resolveReplacedIntrinsicSize(tag, attr_w, attr_h, svg_data_w, svg_data_h);
+    const eff_attr_w: f32? = if (width_reverted_to_ua && !td_eqlIgnoreCaseAscii(tag, "canvas")) null else attr_w;
+    const eff_attr_h: f32? = if (height_reverted_to_ua && !td_eqlIgnoreCaseAscii(tag, "canvas")) null else attr_h;
+    let intrinsic = resolveReplacedIntrinsicSize(tag, eff_attr_w, eff_attr_h, svg_data_w, svg_data_h);
     if (is_svg_data_img) {
         if (svg_data_w == null && svg_data_h == null && attr_w == null && attr_h == null) {
             if (sr := svg_data_ratio) {
@@ -1931,8 +1937,8 @@ fn td_applyReplacedMeasurement(
         || td_eqlIgnoreCaseAscii(tag, "iframe");
     const derive_w_from_h = style.size.width.isAuto() && !style.size.height.isAuto() && eff_pref_ratio != null;
     const derive_h_from_w = style.size.height.isAuto() && !style.size.width.isAuto() && eff_pref_ratio != null;
-    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h) (css_w ?? attr_w) else css_w;
-    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w) (css_h ?? attr_h) else css_h;
+    const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h && !width_reverted_to_ua) (css_w ?? attr_w) else css_w;
+    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w && !height_reverted_to_ua) (css_h ?? attr_h) else css_h;
 
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -3127,6 +3133,8 @@ fn td_buildTaffySubtree(
             has_gp && gp_val.min_height_is_auto,
             has_gp && td_isContentIntrinsic(gp_val.width_intrinsic),
             has_gp && td_isContentIntrinsic(gp_val.height_intrinsic),
+            has_gp && gp_val.width_reverted_to_ua,
+            has_gp && gp_val.height_reverted_to_ua,
         );
     }
 

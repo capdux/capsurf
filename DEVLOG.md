@@ -4858,3 +4858,9 @@
   - `window_css_used_p1_impl.cp` & `window_css_used_mid_impl.cp`：支持无 `calc(` 外壳的含 `%` 算术表达式（`5% + 5em` -> `5% + 80px`），`minmax-` 升至 **704/708**。
   - `streams_core_impl.cp` & `window_css_rawmap_impl.cp`：`respondWithNewView` 偏移错改抛 `RangeError`；扩展 `_inheritedSnap`、CSS-wide 关键字分支与 `ident()` 求值。
 - **验证**：`encrypt_decrypt` **7/7 (1,753/1,753, 100%)**、`minmax-` **18/19 (704/708)**、`readable-byte-streams` **6/10 (193/248)**、`css-variables` **204/224 (596/698)**。
+
+## Phase 1450: DOM `ranges` 26/36 (+7 全绿)・CSS `cascade` 78/90 (+3 全绿)
+- **核心修复**：
+  - `node_core_impl.cp`：补齐树变更 `__capsurf_rangeOnNodeInserted`/`Removed` 钩子与 `g_suppress_range_insert_depth`；`CharacterData`/`Text.splitText` 统一采用 UTF-16 码元偏移与长度（`Range-adopt-test`、`appendData`、`deleteData`、`insertData`、`removeChild`、`replaceData`、`splitText` 7 项 100% 全绿）。
+  - `cascade.cp` & `moli_adapter.cp` & `taffy_driver.cp` & `cssom_rules_impl.cp`：修复 `revert-layer` 跨 `!important` 取消、表现性提示 `width`/`height: revert` 回退标记及 `sheetNotifyRemirror` 原生 `<style>` 文本同步（`revert-layer-005`、`presentational-hints-rollback`、`import-removal` 全绿）。
+- **验证**：`/dom/ranges/` **26/36**、`/css/css-cascade/` **78/90 (744/767)**。
