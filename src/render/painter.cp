@@ -2291,14 +2291,182 @@ fn collectNodeTextContent(doc: *const Document, node_id: NodeId, out_buf: []u8):
     return out_buf[0..len];
 }
 
-fn parseSvgDimOrPct(s: []const u8, ref_len: f32): f32? {
+fn skipSvgCalcWs(s: []const u8, pos: *usize) {
+    while (pos.* < s.len && (s[pos.*] == ' ' || s[pos.*] == '\t' || s[pos.*] == '\r' || s[pos.*] == '\n')) : (pos.* += 1) {}
+}
+
+fn parseSvgUnitVal(s: []const u8, ref_len: f32, font_size: f32, root_font_size: f32): f32? {
     const t = std.mem.trim(u8, s, " \t\r\n");
     if (t.len == 0) return null;
     if (t[t.len - 1] == '%') {
         const p = std.fmt.parseFloat(f32, t[0 .. t.len - 1]) catch return null;
         return (p / 100.0) * ref_len;
     }
-    return parseSvgNum(t);
+    if (t.len >= 3 && std.ascii.eqlIgnoreCase(t[t.len - 3 .. t.len], "rem")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 3]) catch return null;
+        return v * root_font_size;
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "em")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * font_size;
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "px")) {
+        return std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch null;
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "pt")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * (96.0 / 72.0);
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "pc")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * 16.0;
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "in")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * 96.0;
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "cm")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * (96.0 / 2.54);
+    }
+    if (t.len >= 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 .. t.len], "mm")) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return v * (96.0 / 25.4);
+    }
+    if (t.len >= 1 && (t[t.len - 1] == 'q' || t[t.len - 1] == 'Q')) {
+        const v = std.fmt.parseFloat(f32, t[0 .. t.len - 1]) catch return null;
+        return v * (96.0 / 101.6);
+    }
+    return std.fmt.parseFloat(f32, t) catch null;
+}
+
+fn parseSvgCalcFactor(s: []const u8, pos: *usize, ref_len: f32, font_size: f32, root_font_size: f32): f32? {
+    skipSvgCalcWs(s, pos);
+    if (pos.* >= s.len) return null;
+    let sign: f32 = 1.0;
+    if (s[pos.*] == '+') {
+        pos.* += 1;
+        skipSvgCalcWs(s, pos);
+    } else if (s[pos.*] == '-') {
+        sign = -1.0;
+        pos.* += 1;
+        skipSvgCalcWs(s, pos);
+    }
+    if (pos.* >= s.len) return null;
+    if (pos.* + 5 <= s.len && std.ascii.eqlIgnoreCase(s[pos.* .. pos.* + 5], "calc(")) {
+        pos.* += 5;
+        if (inner := parseSvgCalcExpr(s, pos, ref_len, font_size, root_font_size)) {
+            skipSvgCalcWs(s, pos);
+            if (pos.* < s.len && s[pos.*] == ')') {
+                pos.* += 1;
+                return sign * inner;
+            }
+        }
+        return null;
+    }
+    if (s[pos.*] == '(') {
+        pos.* += 1;
+        if (inner := parseSvgCalcExpr(s, pos, ref_len, font_size, root_font_size)) {
+            skipSvgCalcWs(s, pos);
+            if (pos.* < s.len && s[pos.*] == ')') {
+                pos.* += 1;
+                return sign * inner;
+            }
+        }
+        return null;
+    }
+    const start = pos.*;
+    while (pos.* < s.len) : (pos.* += 1) {
+        const ch = s[pos.*];
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '*' || ch == '/' || ch == '(' || ch == ')') {
+            break;
+        }
+        if ((ch == '+' || ch == '-') && pos.* > start) {
+            const prev = s[pos.* - 1];
+            if (prev != 'e' && prev != 'E') break;
+        }
+    }
+    if (pos.* == start) return null;
+    if (v := parseSvgUnitVal(s[start..pos.*], ref_len, font_size, root_font_size)) {
+        return sign * v;
+    }
+    return null;
+}
+
+fn parseSvgCalcTerm(s: []const u8, pos: *usize, ref_len: f32, font_size: f32, root_font_size: f32): f32? {
+    let left: f32 = 0.0;
+    if (v := parseSvgCalcFactor(s, pos, ref_len, font_size, root_font_size)) {
+        left = v;
+    } else {
+        return null;
+    }
+    while (true) {
+        skipSvgCalcWs(s, pos);
+        if (pos.* >= s.len) break;
+        const op = s[pos.*];
+        if (op != '*' && op != '/') break;
+        pos.* += 1;
+        let right: f32 = 0.0;
+        if (v := parseSvgCalcFactor(s, pos, ref_len, font_size, root_font_size)) {
+            right = v;
+        } else {
+            return null;
+        }
+        if (op == '*') {
+            left *= right;
+        } else {
+            if (right == 0.0) return null;
+            left /= right;
+        }
+    }
+    return left;
+}
+
+fn parseSvgCalcExpr(s: []const u8, pos: *usize, ref_len: f32, font_size: f32, root_font_size: f32): f32? {
+    let left: f32 = 0.0;
+    if (v := parseSvgCalcTerm(s, pos, ref_len, font_size, root_font_size)) {
+        left = v;
+    } else {
+        return null;
+    }
+    while (true) {
+        skipSvgCalcWs(s, pos);
+        if (pos.* >= s.len) break;
+        const op = s[pos.*];
+        if (op != '+' && op != '-') break;
+        pos.* += 1;
+        let right: f32 = 0.0;
+        if (v := parseSvgCalcTerm(s, pos, ref_len, font_size, root_font_size)) {
+            right = v;
+        } else {
+            return null;
+        }
+        if (op == '+') {
+            left += right;
+        } else {
+            left -= right;
+        }
+    }
+    return left;
+}
+
+fn parseSvgDimOrPctWithFs(s: []const u8, ref_len: f32, font_size: f32, root_font_size: f32): f32? {
+    const t = std.mem.trim(u8, s, " \t\r\n");
+    if (t.len == 0) return null;
+    if (t.len >= 6 && std.ascii.eqlIgnoreCase(t[0..5], "calc(") && t[t.len - 1] == ')') {
+        const inner = t[5 .. t.len - 1];
+        let pos: usize = 0;
+        if (v := parseSvgCalcExpr(inner, &pos, ref_len, font_size, root_font_size)) {
+            skipSvgCalcWs(inner, &pos);
+            if (pos == inner.len) return v;
+        }
+        return null;
+    }
+    return parseSvgUnitVal(t, ref_len, font_size, root_font_size);
+}
+
+fn parseSvgDimOrPct(s: []const u8, ref_len: f32): f32? {
+    return parseSvgDimOrPctWithFs(s, ref_len, 16.0, 16.0);
 }
 
 fn paintSvgChildrenDirect(
@@ -2332,6 +2500,17 @@ fn paintSvgChildrenDirect(
         }
         const fill_c = resolveSvgElementFill(doc, cnode, child, styles_opt, inherited_fill, current_color);
         const stroke_c = resolveSvgElementStroke(doc, cnode, child, styles_opt, current_color);
+        let elem_fs: f32 = 16.0;
+        let root_fs: f32 = 16.0;
+        if (styles := styles_opt) {
+            const ci = @as(usize, child);
+            if (ci < styles.len && styles[ci].font_size_px > 0.0) {
+                elem_fs = styles[ci].font_size_px;
+            }
+            if (styles.len > 1 && styles[1].font_size_px > 0.0) {
+                root_fs = styles[1].font_size_px;
+            }
+        }
         let stroke_w: f32 = 1.0 * scale;
         if (swa := cnode.getAttribute("stroke-width")) {
             if (v := parseSvgNum(swa)) stroke_w = v * scale;
@@ -2347,50 +2526,147 @@ fn paintSvgChildrenDirect(
         }
 
         if (cnode.hasTag("rect")) {
-            let rx: f32 = 0.0;
-            let ry: f32 = 0.0;
+            let rect_x: f32 = 0.0;
+            let rect_y: f32 = 0.0;
             let rw: f32 = 0.0;
             let rh: f32 = 0.0;
-            if (a := cnode.getAttribute("x")) {
-                if (v := parseSvgDimOrPct(a, vb_w)) rx = v;
+            let x_s: []const u8 = "";
+            let y_s: []const u8 = "";
+            let w_s: []const u8 = "";
+            let h_s: []const u8 = "";
+            let rx_s: []const u8 = "";
+            let ry_s: []const u8 = "";
+            if (styles := styles_opt) {
+                const ci = @as(usize, child);
+                if (ci < styles.len) {
+                    x_s = styles[ci].svg_x;
+                    y_s = styles[ci].svg_y;
+                    w_s = styles[ci].svg_width;
+                    h_s = styles[ci].svg_height;
+                    rx_s = styles[ci].svg_rx;
+                    ry_s = styles[ci].svg_ry;
+                }
             }
-            if (a := cnode.getAttribute("y")) {
-                if (v := parseSvgDimOrPct(a, vb_h)) ry = v;
+            if (x_s.len == 0) {
+                if (a := cnode.getAttribute("x")) x_s = a;
             }
-            if (a := cnode.getAttribute("width")) {
-                if (v := parseSvgDimOrPct(a, vb_w)) rw = v;
+            if (y_s.len == 0) {
+                if (a := cnode.getAttribute("y")) y_s = a;
             }
-            if (a := cnode.getAttribute("height")) {
-                if (v := parseSvgDimOrPct(a, vb_h)) rh = v;
+            if (w_s.len == 0) {
+                if (a := cnode.getAttribute("width")) w_s = a;
+            }
+            if (h_s.len == 0) {
+                if (a := cnode.getAttribute("height")) h_s = a;
+            }
+            if (rx_s.len == 0) {
+                if (a := cnode.getAttribute("rx")) rx_s = a;
+            }
+            if (ry_s.len == 0) {
+                if (a := cnode.getAttribute("ry")) ry_s = a;
+            }
+            if (x_s.len > 0) {
+                if (v := parseSvgDimOrPctWithFs(x_s, vb_w, elem_fs, root_fs)) rect_x = v;
+            }
+            if (y_s.len > 0) {
+                if (v := parseSvgDimOrPctWithFs(y_s, vb_h, elem_fs, root_fs)) rect_y = v;
+            }
+            if (w_s.len > 0) {
+                if (v := parseSvgDimOrPctWithFs(w_s, vb_w, elem_fs, root_fs)) rw = v;
+            }
+            if (h_s.len > 0) {
+                if (v := parseSvgDimOrPctWithFs(h_s, vb_h, elem_fs, root_fs)) rh = v;
+            }
+            let corner_rx: f32 = 0.0;
+            let corner_ry: f32 = 0.0;
+            let rx_valid = false;
+            let ry_valid = false;
+            if (rx_s.len > 0) {
+                const rx_t = std.mem.trim(u8, rx_s, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(rx_t, "auto")) {
+                    if (v := parseSvgDimOrPctWithFs(rx_t, vb_w, elem_fs, root_fs)) {
+                        if (v >= 0.0) {
+                            corner_rx = v;
+                            rx_valid = true;
+                        }
+                    }
+                }
+            }
+            if (ry_s.len > 0) {
+                const ry_t = std.mem.trim(u8, ry_s, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(ry_t, "auto")) {
+                    if (v := parseSvgDimOrPctWithFs(ry_t, vb_h, elem_fs, root_fs)) {
+                        if (v >= 0.0) {
+                            corner_ry = v;
+                            ry_valid = true;
+                        }
+                    }
+                }
+            }
+            if (rx_valid && !ry_valid) {
+                corner_ry = corner_rx;
+            } else if (!rx_valid && ry_valid) {
+                corner_rx = corner_ry;
+            } else if (!rx_valid && !ry_valid) {
+                corner_rx = 0.0;
+                corner_ry = 0.0;
             }
             if (rw > 0.0 && rh > 0.0) {
-                const sx = origin_x + (rx - min_x) * scale_x;
-                const sy = origin_y + (ry - min_y) * scale_y;
+                corner_rx = @min(corner_rx, rw * 0.5);
+                corner_ry = @min(corner_ry, rh * 0.5);
+                const sx = origin_x + (rect_x - min_x) * scale_x;
+                const sy = origin_y + (rect_y - min_y) * scale_y;
                 const sw = rw * scale_x;
                 const sh = rh * scale_y;
+                const srx = corner_rx * scale_x;
+                const sry = corner_ry * scale_y;
                 if (fill_c.a > 0) {
-                    let cx0 = sx;
-                    let cy0 = sy;
-                    let cx1 = sx + sw;
-                    let cy1 = sy + sh;
-                    if (cl := clip) {
-                        cx0 = @max(cx0, @as(f32, @floatFromInt(cl.x0)));
-                        cy0 = @max(cy0, @as(f32, @floatFromInt(cl.y0)));
-                        cx1 = @min(cx1, @as(f32, @floatFromInt(cl.x1)));
-                        cy1 = @min(cy1, @as(f32, @floatFromInt(cl.y1)));
-                    }
-                    if (cx1 > cx0 && cy1 > cy0) {
+                    if (srx > 0.0 || sry > 0.0) {
                         const rr = Rect {
-                            x: cx0,
-                            y: cy0,
-                            width: cx1 - cx0,
-                            height: cy1 - cy0,
+                            x: sx,
+                            y: sy,
+                            width: sw,
+                            height: sh,
                             visible: true,
                         };
                         const ps = ResolvedPaintStyle {
                             bg_color: fill_c,
+                            border_radius: @min(srx, sry),
+                            border_tl_radius: srx,
+                            border_tr_radius: srx,
+                            border_br_radius: srx,
+                            border_bl_radius: srx,
+                            border_tl_radius_y: sry,
+                            border_tr_radius_y: sry,
+                            border_br_radius_y: sry,
+                            border_bl_radius_y: sry,
+                            has_elliptical_border_radius: (srx != sry && srx > 0.0 && sry > 0.0),
                         };
                         canvas.paintBoxClipped(rr, ps, clip);
+                    } else {
+                        let cx0 = sx;
+                        let cy0 = sy;
+                        let cx1 = sx + sw;
+                        let cy1 = sy + sh;
+                        if (cl := clip) {
+                            cx0 = @max(cx0, @as(f32, @floatFromInt(cl.x0)));
+                            cy0 = @max(cy0, @as(f32, @floatFromInt(cl.y0)));
+                            cx1 = @min(cx1, @as(f32, @floatFromInt(cl.x1)));
+                            cy1 = @min(cy1, @as(f32, @floatFromInt(cl.y1)));
+                        }
+                        if (cx1 > cx0 && cy1 > cy0) {
+                            const rr = Rect {
+                                x: cx0,
+                                y: cy0,
+                                width: cx1 - cx0,
+                                height: cy1 - cy0,
+                                visible: true,
+                            };
+                            const ps = ResolvedPaintStyle {
+                                bg_color: fill_c,
+                            };
+                            canvas.paintBoxClipped(rr, ps, clip);
+                        }
                     }
                 }
                 if (stroke_c.a > 0 && stroke_w > 0.0) {
@@ -2488,13 +2764,13 @@ fn paintSvgChildrenDirect(
                 if (a := cnode.getAttribute("r")) r_s = a;
             }
             if (cx_s.len > 0) {
-                if (v := parseSvgDimOrPct(cx_s, vb_w)) cx = v;
+                if (v := parseSvgDimOrPctWithFs(cx_s, vb_w, elem_fs, root_fs)) cx = v;
             }
             if (cy_s.len > 0) {
-                if (v := parseSvgDimOrPct(cy_s, vb_h)) cy = v;
+                if (v := parseSvgDimOrPctWithFs(cy_s, vb_h, elem_fs, root_fs)) cy = v;
             }
             if (r_s.len > 0) {
-                if (v := parseSvgDimOrPct(r_s, diag_ref)) cr = v;
+                if (v := parseSvgDimOrPctWithFs(r_s, diag_ref, elem_fs, root_fs)) cr = v;
             }
             if (cr > 0.0 && (fill_c.a > 0 || stroke_c.a > 0)) {
                 const sr = cr * scale;
@@ -2544,16 +2820,42 @@ fn paintSvgChildrenDirect(
                 if (a := cnode.getAttribute("ry")) ry_s = a;
             }
             if (cx_s.len > 0) {
-                if (v := parseSvgDimOrPct(cx_s, vb_w)) cx = v;
+                if (v := parseSvgDimOrPctWithFs(cx_s, vb_w, elem_fs, root_fs)) cx = v;
             }
             if (cy_s.len > 0) {
-                if (v := parseSvgDimOrPct(cy_s, vb_h)) cy = v;
+                if (v := parseSvgDimOrPctWithFs(cy_s, vb_h, elem_fs, root_fs)) cy = v;
             }
+            let rx_valid = false;
+            let ry_valid = false;
             if (rx_s.len > 0) {
-                if (v := parseSvgDimOrPct(rx_s, vb_w)) rx = v;
+                const rx_t = std.mem.trim(u8, rx_s, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(rx_t, "auto")) {
+                    if (v := parseSvgDimOrPctWithFs(rx_t, vb_w, elem_fs, root_fs)) {
+                        if (v >= 0.0) {
+                            rx = v;
+                            rx_valid = true;
+                        }
+                    }
+                }
             }
             if (ry_s.len > 0) {
-                if (v := parseSvgDimOrPct(ry_s, vb_h)) ry = v;
+                const ry_t = std.mem.trim(u8, ry_s, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(ry_t, "auto")) {
+                    if (v := parseSvgDimOrPctWithFs(ry_t, vb_h, elem_fs, root_fs)) {
+                        if (v >= 0.0) {
+                            ry = v;
+                            ry_valid = true;
+                        }
+                    }
+                }
+            }
+            if (rx_valid && !ry_valid) {
+                ry = rx;
+            } else if (!rx_valid && ry_valid) {
+                rx = ry;
+            } else if (!rx_valid && !ry_valid) {
+                rx = 0.0;
+                ry = 0.0;
             }
             if (rx > 0.0 && ry > 0.0 && (fill_c.a > 0 || stroke_c.a > 0)) {
                 const srx = rx * scale;
@@ -2568,6 +2870,15 @@ fn paintSvgChildrenDirect(
                 const ps = ResolvedPaintStyle {
                     bg_color: fill_c,
                     border_radius: @min(srx, sry),
+                    border_tl_radius: srx,
+                    border_tr_radius: srx,
+                    border_br_radius: srx,
+                    border_bl_radius: srx,
+                    border_tl_radius_y: sry,
+                    border_tr_radius_y: sry,
+                    border_br_radius_y: sry,
+                    border_bl_radius_y: sry,
+                    has_elliptical_border_radius: (srx != sry),
                     border_width: if (stroke_c.a > 0) stroke_w else 0.0,
                     border_color: stroke_c,
                 };

@@ -4864,3 +4864,10 @@
   - `node_core_impl.cp`：补齐树变更 `__capsurf_rangeOnNodeInserted`/`Removed` 钩子与 `g_suppress_range_insert_depth`；`CharacterData`/`Text.splitText` 统一采用 UTF-16 码元偏移与长度（`Range-adopt-test`、`appendData`、`deleteData`、`insertData`、`removeChild`、`replaceData`、`splitText` 7 项 100% 全绿）。
   - `cascade.cp` & `moli_adapter.cp` & `taffy_driver.cp` & `cssom_rules_impl.cp`：修复 `revert-layer` 跨 `!important` 取消、表现性提示 `width`/`height: revert` 回退标记及 `sheetNotifyRemirror` 原生 `<style>` 文本同步（`revert-layer-005`、`presentational-hints-rollback`、`import-removal` 全绿）。
 - **验证**：`/dom/ranges/` **26/36**、`/css/css-cascade/` **78/90 (744/767)**。
+
+## Phase 1451: SVG `geometry` 21/22 (+9)・Encoding 单字节全表 8/8 (7,168/7,168)
+- **核心修复**：
+  - `painter.cp`：`<rect>` 接入 CSS `x`/`y`/`width`/`height`/`rx`/`ry`，新增 `parseSvgDimOrPctWithFs` 支持 `calc()`/`em`/`rem`，`<ellipse>` 负值/`auto` 单侧镜像（`/svg/geometry/` **21/22**）。
+  - `encoding_impl.cp`：`qjs_tds_ctor` 修复 `new_target`、补齐 27 张 WHATWG 单字节 `[128]u16` 静态表 + `XUserDefined` + `Replacement` 及 UTF-16 代理项尾字节边界（`textdecoder-fatal-single-byte` **8/8, 7,168/7,168**、`textdecoder-utf16-surrogates` **10/10**、`/encoding/streams/` **11/14**）。
+  - `window_css_used_p2_impl.cp`、`window_css_used_p1_impl.cp`、`streams_core_impl.cp`：Grid 两阶段跨轨分配（**+13 子测**）、`text-indent` `calc`（**706/708**）、BYOB `buffer_byte_length` 校验（**197/248**）。
+- **验证**：`/svg/geometry/` **21/22**、`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`css-grid/parsing` **50/61 (1,464/1,598)**、`minmax-` **18/19 (706/708)**、`readable-byte-streams` **6/10 (197/248)**。

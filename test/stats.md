@@ -334,7 +334,7 @@
 | `/import-maps/` (17 全量) | **17/17 (23/23, 100.0% 全绿)** | Phase 1421 实装 `?pipe=sub` `{{GET[k]}}`、`@tls` Import Maps 解析与 CSP 校验（**+17/+23**，已全过不再重测） |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
-| `/svg/geometry/` (22 全量) | **12/22 (54.5%, Phase 1440 `wpt_native_cli`)** | Phase 1440 复测确认 `12/22`（`cx`/`cy`/`r` 等坐标渲染） |
+| `/svg/geometry/` (22 全量) | **21/22 (95.5%, Phase 1451 `wpt_native_cli`)** | Phase 1451 接入 `<rect>` CSS `x`/`y`/`width`/`height`/`rx`/`ry`、`calc()`/`em`/`rem` 与 `<ellipse>` 单侧镜像（**+9 文件全绿**）；仅余 `percentage.svg` |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
@@ -355,7 +355,7 @@
 | `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
-| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
+| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **22+/49 (11,450+/11,982, Phase 1451 `wpt_native_cli`)** | Phase 1451 补齐 27 张 WHATWG 单字节映射表、`replacement`/`x-user-defined` 与 UTF-16 代理项尾字节边界：`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`textdecoder-utf16-surrogates` **1/1 (10/10)**、`single-byte-decoder` **168/168** 全绿、`textdecoder-labels` **221/222** |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
 | `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
@@ -483,8 +483,8 @@
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
-| `/css/css-grid/parsing/` | **50/61 PASS**, 11 FAIL, 0 TIMEOUT (1,451/1,598 subtests, Phase 1444 `wpt_native_cli`) | **+1/+38**：`grid-columns-rows-get-set-multiple` 转绿（`__capsurf_external_css_text`） | `grid-content-sized-columns-resolution` (2 子测)、10 项 `.tentative` |
-| `/css/css-values/minmax-` | **18/19 PASS**, 1 FAIL, 0 TIMEOUT (704/708 subtests, Phase 1449 `wpt_native_cli`) | `min(10% + 30px, 5em + 5%)` 转绿 (+2 子测) | `minmax-length-percent-serialize` (`calc(min(...) + max(...))`) |
+| `/css/css-grid/parsing/` | **50/61 PASS**, 11 FAIL, 0 TIMEOUT (1,464/1,598 subtests, Phase 1451 `wpt_native_cli`) | `gridMaxContentAndMaxContentFixed` 与 `gridMinContentFixedAndAutoUnsortedConstrained` 转绿 (+13 子测) | `gridAutoAndAutoUnsorted*` (2 子测)、10 项 `.tentative` |
+| `/css/css-values/minmax-` | **18/19 PASS**, 1 FAIL, 0 TIMEOUT (706/708 subtests, Phase 1451 `wpt_native_cli`) | `text-indent` `calc(30% + 1em + ...)` 解析合并 (+2 子测) | `minmax-length-percent-serialize` (2 子测) |
 | `/css/css-values/round-` | **4/4 PASS (100%)**, 0 FAIL, 0 TIMEOUT (566/566 subtests, Phase 1447 `wpt_native_cli`) | `round-mod-rem-serialize` (`calc(NaN)`/`calc(±inf)` -> `matrix(0,...)`) 转绿 (+1/+3)，已全过不再重测 | — |
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
 | `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (120/127 subtests, Phase 1447 `wpt_native_cli`) | `hypot-pow-sqrt-invalid` 转绿 (+1/+4) | `hypot-pow-sqrt-computed` (`sibling-index()`) |

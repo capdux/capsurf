@@ -7164,3 +7164,8 @@
 - **修改**：
   - `src/js/impl/{node_core_impl,cssom_rules_impl}.cp`、`src/css/cascade.cp`、`src/layout/{moli_adapter,taffy_driver}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/dom/ranges/` **26/36 (+7 全绿)**、`/css/css-cascade/` **78/90 (+3 全绿)**）
+
+### Phase 1451 (2026-12-09)
+- **修改**：
+  - `src/render/painter.cp`、`src/js/impl/{window_css_used_p2_impl,window_css_used_p1_impl,streams_core_impl,encoding_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/svg/geometry/` **21/22 (+9)**、`textdecoder-fatal-single-byte` **8/8 (7,168/7,168)**、`textdecoder-utf16-surrogates` **1/1**、`css-grid/parsing` **1,464/1,598**、`minmax-` **706/708**、`readable-byte-streams` **197/248**）

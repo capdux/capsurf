@@ -153,6 +153,7 @@ struct ByobReadRequest {
     is_auto_alloc: bool = false,
     byte_offset: usize = 0,
     byte_length: usize = 0,
+    buffer_byte_length: usize = 0,
 }
 
 struct ReadableStreamData {
@@ -1716,6 +1717,8 @@ fn copyBytesIntoViewAtOffset(
     let bpe: usize = 1;
     const ab = getViewByteInfo(ctx, br.view_obj, &off, &blen, &bpe);
     if (jsIsException(ab)) return ab;
+    let ab_sz: usize = 0;
+    * = JS_GetArrayBuffer(ctx, &ab_sz, ab);
     const is_tr = isTransferableAB(ctx, ab);
     JS_FreeValue(ctx, ab);
     if (!is_tr) {
@@ -1825,12 +1828,16 @@ fn copyBytesIntoViewAtOffset(
     const head_filled = s.byob_requests.items[0].filled_bytes;
     const expected_off = s.byob_requests.items[0].byte_offset + head_filled;
     const orig_len = s.byob_requests.items[0].byte_length;
+    const orig_buf_len = s.byob_requests.items[0].buffer_byte_length;
     if (s.state == .closed) {
         if (nv_len != 0) {
             return webidlThrowTypeError(ctx, "Cannot respondWithNewView with non-empty view when stream is closed");
         }
         if (nv_off != expected_off) {
             return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
+        }
+        if (nv_ab_sz != orig_buf_len) {
+            return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view whose buffer has a different byteLength");
         }
         const breq = s.byob_requests.orderedRemove(0);
         rsInvalidatePendingByobReq(ctx, s);
@@ -1865,6 +1872,9 @@ fn copyBytesIntoViewAtOffset(
     }
     if (nv_off != expected_off) {
         return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view at a different byteOffset");
+    }
+    if (nv_ab_sz != orig_buf_len) {
+        return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view whose buffer has a different byteLength");
     }
     if (nv_len > orig_len || head_filled + nv_len > orig_len) {
         return webidlThrowTypeError(ctx, "Cannot respondWithNewView with a view larger than the original view");
@@ -2111,6 +2121,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
             is_auto_alloc: true,
             byte_offset: 0,
             byte_length: alloc_sz,
+            buffer_byte_length: alloc_sz,
         }) catch {
             JS_FreeValue(ctx, auto_view);
             JS_FreeValue(ctx, funcs[0]);
@@ -2291,6 +2302,8 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         JS_FreeValue(ctx, exc);
         return rej;
     }
+    let ab_sz: usize = 0;
+    * = JS_GetArrayBuffer(ctx, &ab_sz, ab);
     const is_tr = isTransferableAB(ctx, ab);
     JS_FreeValue(ctx, ab);
     if (!is_tr) {
@@ -2424,6 +2437,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
             filled_bytes: filled_bytes,
             byte_offset: off,
             byte_length: blen,
+            buffer_byte_length: ab_sz,
         }) catch {
             JS_FreeValue(ctx, funcs[0]);
             JS_FreeValue(ctx, funcs[1]);
@@ -2463,6 +2477,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         min_bytes: min_bytes,
         byte_offset: off,
         byte_length: blen,
+        buffer_byte_length: ab_sz,
     }) catch {
         JS_FreeValue(ctx, funcs[0]);
         JS_FreeValue(ctx, funcs[1]);

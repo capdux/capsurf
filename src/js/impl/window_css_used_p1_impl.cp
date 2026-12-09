@@ -4102,10 +4102,20 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
         } else if (ti_len.len > 6 && wpStartsWithIgnoreCase(ti_len, "calc(") && ti_len[ti_len.len - 1] == ')') {
             const inner = wpTrim(ti_len[5 .. ti_len.len - 1]);
-            if (inner.len > 1 && inner[inner.len - 1] == '%') {
-                if (pv := std.fmt.parseFloat(f64, inner[0 .. inner.len - 1]) catch null) {
-                    if (std.math.isFinite(pv)) {
-                        ti_len = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, pv)}) catch ti_len;
+            const px_c = wpEvalArith(wpReplacePctEmPxForArith(wctx.alloc, inner, 0.0, 1.0, font_size));
+            const pct_c = wpEvalArith(wpReplacePctEmPxForArith(wctx.alloc, inner, 1.0, 0.0, font_size));
+            if (px_v := px_c) {
+                if (pct_v := pct_c) {
+                    const p_r = @round(pct_v * 1000000.0) / 1000000.0;
+                    const x_r = @round(px_v * 1000000.0) / 1000000.0;
+                    if (@abs(x_r) < 1.0e-9) {
+                        ti_len = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, p_r)}) catch ti_len;
+                    } else if (@abs(p_r) < 1.0e-9) {
+                        ti_len = wpFormatCssPx(wctx, x_r);
+                    } else if (x_r < 0.0) {
+                        ti_len = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ wpFmtNum6(wctx.alloc, p_r), wpFormatCssPx(wctx, -x_r) }) catch ti_len;
+                    } else {
+                        ti_len = std.fmt.allocPrint(wctx.alloc, "calc({s}% + {s})", .{ wpFmtNum6(wctx.alloc, p_r), wpFormatCssPx(wctx, x_r) }) catch ti_len;
                     }
                 }
             }

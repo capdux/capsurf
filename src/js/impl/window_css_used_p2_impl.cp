@@ -3689,11 +3689,11 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     let cur_sum: f64 = 0.0;
     for (ti of span_indices) {
         const tr = tracks[ti];
-        cur_sum += if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.used);
+        cur_sum += if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.base);
     }
     let rem = target_size - cur_sum;
     if (rem <= 0.001) return;
-    let active: std.ArrayListUnmanaged(usize) = .empty;
+    let initial_active: std.ArrayListUnmanaged(usize) = .empty;
     for (ti of span_indices) {
         const tr = tracks[ti];
         const ok = switch (pass_kind) {
@@ -3702,8 +3702,9 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             2 => std.mem.eql(u8, tr.max_type, "min-content") || std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto"),
             else => std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto"),
         };
-        if (ok) active.append(p.alloc, ti) catch {};
+        if (ok) initial_active.append(p.alloc, ti) catch {};
     }
+    let active = initial_active;
     while (rem > 0.001 && active.items.len > 0) {
         const cnt_f: f64 = @floatFromInt(active.items.len);
         const share = rem / cnt_f;
@@ -3711,17 +3712,28 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         let consumed: f64 = 0.0;
         for (ti of active.items) {
             let tr = tracks[ti];
-            const cap_lim = if (std.mem.eql(u8, tr.max_type, "fixed") && !(is_base_pass && pass_kind == 1)) tr.limit else std.math.inf(f64);
-            const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.used);
+            const cap_lim = if (std.mem.eql(u8, tr.max_type, "fixed")) tr.limit else std.math.inf(f64);
+            const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.base);
             const max_add = if (std.math.isFinite(cap_lim)) @max(0.0, cap_lim - cur_val) else std.math.inf(f64);
             const add = @min(share, max_add);
             if (is_base_pass) {
                 tr.base += add;
                 if (tr.base > tr.used) tr.used = tr.base;
                 if (tr.limit < tr.base) tr.limit = tr.base;
+                if (il := tr.intrinsic_limit) {
+                    if (il < tr.base) tr.intrinsic_limit = tr.base;
+                }
             } else {
-                tr.used += add;
-                if (std.math.isFinite(tr.limit) && tr.used > tr.limit) tr.limit = tr.used;
+                if (!std.math.isFinite(tr.limit)) {
+                    tr.limit = tr.base + add;
+                } else {
+                    tr.limit += add;
+                }
+                if (il := tr.intrinsic_limit) {
+                    if (tr.limit > il) tr.intrinsic_limit = tr.limit;
+                } else {
+                    tr.intrinsic_limit = tr.limit;
+                }
             }
             tracks[ti] = tr;
             consumed += add;
@@ -3730,6 +3742,20 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         if (consumed <= 0.001) break;
         rem -= consumed;
         active = next_active;
+    }
+    if (is_base_pass && rem > 0.001 && initial_active.items.len > 0) {
+        const cnt_f: f64 = @floatFromInt(initial_active.items.len);
+        const share = rem / cnt_f;
+        for (ti of initial_active.items) {
+            let tr = tracks[ti];
+            tr.base += share;
+            if (tr.base > tr.used) tr.used = tr.base;
+            if (tr.limit < tr.base) tr.limit = tr.base;
+            if (il := tr.intrinsic_limit) {
+                if (il < tr.base) tr.intrinsic_limit = tr.base;
+            }
+            tracks[ti] = tr;
+        }
     }
 }
 
@@ -3788,7 +3814,8 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             @max(0.0, p2EvalCssLengthExpr(p, pct_base_raw, 0.0, fs_g) ?? 0.0) else 0.0;
 
         let child_size: f64 = 0.0;
-        let track_child_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
+        let track_child_min_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
+        let track_child_max_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
         let raw_placements: std.ArrayListUnmanaged(P2GridPlacement) = .empty;
         let leading_implicit: f64? = null;
 
@@ -4028,12 +4055,15 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 let sp: usize = 0;
                 while (sp < span_count) : (sp += 1) {
                     const k_idx = pl.t_idx + sp;
-                    if (!track_child_sizes.contains(k_idx)) track_child_sizes.put(p.alloc, k_idx, 0.0) catch {};
+                    if (!track_child_min_sizes.contains(k_idx)) track_child_min_sizes.put(p.alloc, k_idx, 0.0) catch {};
+                    if (!track_child_max_sizes.contains(k_idx)) track_child_max_sizes.put(p.alloc, k_idx, 0.0) catch {};
                 }
                 spanned_items.append(p.alloc, P2GridSpanItem{ start: pl.t_idx, end: pl.t_idx + span_count, min: pl.min, max: pl.max }) catch {};
             } else {
-                const prev = track_child_sizes.get(pl.t_idx) ?? 0.0;
-                track_child_sizes.put(p.alloc, pl.t_idx, @max(prev, pl.max)) catch {};
+                const prev_min = track_child_min_sizes.get(pl.t_idx) ?? 0.0;
+                track_child_min_sizes.put(p.alloc, pl.t_idx, @max(prev_min, pl.min)) catch {};
+                const prev_max = track_child_max_sizes.get(pl.t_idx) ?? 0.0;
+                track_child_max_sizes.put(p.alloc, pl.t_idx, @max(prev_max, pl.max)) catch {};
             }
         }
 
@@ -4047,35 +4077,38 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             let tr = tracks.items[tr_idx];
             const t = p2Trim(tr.val);
             const t_low = p2ToLowerAlloc(p.alloc, t);
-            const track_has_child = track_child_sizes.contains(tr_idx);
-            const c_sz = track_child_sizes.get(tr_idx) ?? 0.0;
+            const track_has_child = track_child_max_sizes.contains(tr_idx);
+            const c_min = track_child_min_sizes.get(tr_idx) ?? 0.0;
+            const c_max = track_child_max_sizes.get(tr_idx) ?? 0.0;
             tr.track_has_child = track_has_child;
             if (p2IsZeroLiteral(t_low)) {
                 tr.base = 0.0; tr.limit = 0.0;
             } else if (pct_base == 0.0 && p2EndsWith(t_low, "%") && p2IsSimpleNumber(t_low[0 .. t_low.len - 1])) {
                 tr.pct_val = p2ParseF64(t_low[0 .. t_low.len - 1]);
-                tr.base = c_sz; tr.limit = c_sz;
+                tr.base = c_max; tr.limit = c_max;
             } else if (p2IsGridLenOrCalc(t)) {
                 const px = @max(0.0, p2EvalCssLengthExpr(p, t, pct_base, fs_g) ?? 0.0);
                 tr.base = px; tr.limit = px;
             } else if (p2EndsWith(t_low, "fr") && p2IsSimpleNumber(t_low[0 .. t_low.len - 2])) {
                 tr.flex = p2ParseF64(t_low[0 .. t_low.len - 2]) ?? 0.0;
-                tr.base = c_sz;
+                tr.base = c_min;
                 tr.limit = std.math.inf(f64);
+                tr.intrinsic_limit = c_max;
                 tr.min_type = "auto"; tr.max_type = "flex";
             } else if (std.mem.eql(u8, t_low, "min-content")) {
-                tr.base = c_sz; tr.limit = c_sz;
+                tr.base = c_min; tr.limit = c_min;
                 tr.min_type = "min-content"; tr.max_type = "min-content";
             } else if (std.mem.eql(u8, t_low, "max-content")) {
-                tr.base = c_sz; tr.limit = c_sz;
+                tr.base = c_max; tr.limit = c_max;
                 tr.min_type = "max-content"; tr.max_type = "max-content";
             } else if (std.mem.eql(u8, t_low, "auto")) {
-                tr.base = c_sz; tr.limit = std.math.inf(f64); tr.is_auto_max = true;
+                tr.base = c_min; tr.limit = std.math.inf(f64); tr.is_auto_max = true;
+                tr.intrinsic_limit = c_max;
                 tr.min_type = "auto"; tr.max_type = "auto";
             } else if (p2StartsWithIC(t, "fit-content(") && t[t.len - 1] == ')') {
                 const arg = p2Trim(t[12 .. t.len - 1]);
                 const arg_px = @max(0.0, p2EvalCssLengthExpr(p, arg, pct_base, fs_g) ?? 0.0);
-                const sz = if (track_has_child) @min(c_sz, @max(c_sz, arg_px)) else 0.0;
+                const sz = if (track_has_child) @min(c_max, @max(c_min, arg_px)) else 0.0;
                 tr.base = sz; tr.limit = sz;
                 tr.min_type = "auto"; tr.max_type = "auto";
             } else if (p2StartsWithIC(t, "minmax(") && t[t.len - 1] == ')') {
@@ -4087,8 +4120,11 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     const p1 = p2Trim(parts[1]);
                     const p1l = p2ToLowerAlloc(p.alloc, p1);
                     let min_v: f64 = 0.0;
-                    if (std.mem.eql(u8, p0l, "auto") || std.mem.eql(u8, p0l, "min-content") || std.mem.eql(u8, p0l, "max-content")) {
-                        min_v = c_sz;
+                    if (std.mem.eql(u8, p0l, "auto") || std.mem.eql(u8, p0l, "min-content")) {
+                        min_v = c_min;
+                        tr.min_type = p0l;
+                    } else if (std.mem.eql(u8, p0l, "max-content")) {
+                        min_v = c_max;
                         tr.min_type = p0l;
                     } else {
                         min_v = @max(0.0, p2EvalCssLengthExpr(p, p0, pct_base, fs_g) ?? 0.0);
@@ -4096,8 +4132,10 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     let max_v: f64 = 0.0;
                     if (std.mem.eql(u8, p1l, "auto")) {
                         max_v = std.math.inf(f64); tr.is_auto_max = true; tr.max_type = "auto";
-                    } else if (std.mem.eql(u8, p1l, "min-content") || std.mem.eql(u8, p1l, "max-content")) {
-                        max_v = c_sz; tr.max_type = p1l;
+                    } else if (std.mem.eql(u8, p1l, "min-content")) {
+                        max_v = c_min; tr.max_type = p1l;
+                    } else if (std.mem.eql(u8, p1l, "max-content")) {
+                        max_v = c_max; tr.max_type = p1l;
                     } else if (p2EndsWith(p1l, "fr") && p2IsSimpleNumber(p1l[0 .. p1l.len - 2])) {
                         tr.flex = p2ParseF64(p1l[0 .. p1l.len - 2]) ?? 0.0;
                         max_v = std.math.inf(f64);
@@ -4108,11 +4146,17 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     tr.base = min_v;
                     tr.limit = @max(min_v, max_v);
                     tr.intrinsic_limit = tr.limit;
-                    if (track_has_child && (std.mem.eql(u8, p0l, "auto") || std.mem.eql(u8, p0l, "min-content") || std.mem.eql(u8, p0l, "max-content"))) {
-                        tr.base = @min(tr.limit, @max(tr.base, c_sz));
-                    }
-                    if (track_has_child && (std.mem.eql(u8, p1l, "auto") || std.mem.eql(u8, p1l, "min-content") || std.mem.eql(u8, p1l, "max-content"))) {
-                        tr.intrinsic_limit = @min(tr.limit, @max(tr.base, c_sz));
+                    if (track_has_child) {
+                        if (std.mem.eql(u8, p0l, "auto") || std.mem.eql(u8, p0l, "min-content")) {
+                            tr.base = @min(tr.limit, @max(tr.base, c_min));
+                        } else if (std.mem.eql(u8, p0l, "max-content")) {
+                            tr.base = @min(tr.limit, @max(tr.base, c_max));
+                        }
+                        if (std.mem.eql(u8, p1l, "auto") || std.mem.eql(u8, p1l, "max-content")) {
+                            tr.intrinsic_limit = @min(tr.limit, @max(tr.base, c_max));
+                        } else if (std.mem.eql(u8, p1l, "min-content")) {
+                            tr.intrinsic_limit = @min(tr.limit, @max(tr.base, c_min));
+                        }
                     }
                 }
             }
@@ -4264,7 +4308,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         }
 
         let max_child_idx: i64 = @as(i64, @intCast(tracks.items.len)) - 1;
-        let it_map = track_child_sizes.keyIterator();
+        let it_map = track_child_max_sizes.keyIterator();
         while (k_ptr := it_map.next()) {
             const k_i: i64 = @intCast(k_ptr.*);
             if (k_i > max_child_idx) max_child_idx = k_i;
@@ -4272,7 +4316,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         let ex_idx: i64 = @intCast(tracks.items.len);
         while (ex_idx <= max_child_idx) : (ex_idx += 1) {
             const u_idx: usize = @intCast(ex_idx);
-            raw_out.append(p.alloc, p2FormatCssPx(p, track_child_sizes.get(u_idx) ?? 0.0)) catch {};
+            raw_out.append(p.alloc, p2FormatCssPx(p, track_child_max_sizes.get(u_idx) ?? 0.0)) catch {};
         }
 
         let merged: std.ArrayListUnmanaged([]const u8) = .empty;
