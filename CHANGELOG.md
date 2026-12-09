@@ -7179,3 +7179,8 @@
 - **修改**：
   - `src/js/impl/{encoding_impl,cssom_cascade_impl,window_css_used_p1_impl,window_css_used_p2_impl,css_values_valid_impl,cssom_norm_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `encoding` **+5 全绿**、`css-variables` **208/224 (+4)**、`css-color` **30/56 (+3)**）
+
+### Phase 1454 (2026-12-09)
+- **修改**：
+  - `src/js/impl/{node_core_impl,streams_core_impl,cssom_impl,window_css_rules_impl,window_css_rawmap_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `/dom/ranges/` **28/36 (+2 全绿)**、`/css/css-color/` **32/56 (+2)**、`/streams/readable-byte-streams/` **205/248 (+8)**）

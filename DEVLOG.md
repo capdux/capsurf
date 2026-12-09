@@ -4883,3 +4883,10 @@
   - `encoding_impl.cp`：`TextEncoder` 孤立代理转 `U+FFFD`、`unicodefffe` 别名、UTF-16 `0xFEFF` BOM、WebIDL 异常传递与 detached BufferSource（`textencoder-*`、`api-surrogates`、`textdecoder-labels`、`textdecoder-arguments` 5 项全绿）。
   - `cssom_cascade_impl.cp` & `window_css_used_p1_impl.cp` & `window_css_used_p2_impl.cp`：栈深度循环检测、`::first-line`/`::first-letter` `position: static`、`light-dark()` 递归展开（`css-variables` **208/224 (+4)**、`css-color` **30/56 (+3)**）。
 - **验证**：`encoding/textencoder-*` **86/86**、`textdecoder-labels` **222/222**、`css-variables` **208/224 (609/698)**、`css-color` **30/56 (9,605/10,897)**。
+
+## Phase 1454: DOM `ranges` 28/36 (+2 全绿)・CSS `color` 32/56 (+2)・Streams BYOB 205/248
+- **核心修复**：
+  - `node_core_impl.cp`：新增 `docDoctypeOffsetShift` 对齐 `foreignDoc` `childNodes` 与 `_children` 索引（`Range-mutations-appendChild` **70/70**、`Range-mutations-insertBefore` **76/76** 全绿）。
+  - `cssom_impl.cp`：`hsl(none)` 与 `lch`/`oklch` 交由 `fmtPrecision6` 分支（`css-color` **32/56**）。
+  - `streams_core_impl.cp`：`tee` `respond(0)` 兜底、`rsDrainQueueToByobRequests` 与部分写入 detach（**205/248**）。
+- **验证**：`Range-mutations-appendChild` **70/70**、`Range-mutations-insertBefore` **76/76**、`css-color` **32/56 (9,620/10,897)**、`readable-byte-streams` **6/10 (205/248)**。

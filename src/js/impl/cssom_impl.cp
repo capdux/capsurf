@@ -151,6 +151,16 @@ const SYS_COLOR_TABLE: [44]SysColorEntry = [
     SysColorEntry { name: "currentcolor", rgb: "currentcolor" },
 ];
 
+fn cssomContainsCI(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
 @c fn qjs_parse_color_css4(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
@@ -171,8 +181,17 @@ const SYS_COLOR_TABLE: [44]SysColorEntry = [
 
     // Complex expressions (color-mix, contrast-color, relative color 'from', var/env, backslash escape) fall back to JS _c4
     if (std.mem.indexOfScalar(u8, trimmed, '\\') != null) return jsNull();
+    const is_hsl_none = (std.ascii.startsWithIgnoreCase(trimmed, "hsl(") ||
+        std.ascii.startsWithIgnoreCase(trimmed, "hsla(")) &&
+        cssomContainsCI(trimmed, "none");
+    const is_lch_angle = (std.ascii.startsWithIgnoreCase(trimmed, "lch(") ||
+        std.ascii.startsWithIgnoreCase(trimmed, "oklch(")) &&
+        (cssomContainsCI(trimmed, "rad") || cssomContainsCI(trimmed, "grad") || cssomContainsCI(trimmed, "turn"));
     if (std.mem.indexOf(u8, trimmed, "from") != null ||
         std.mem.indexOf(u8, trimmed, "FROM") != null ||
+        std.ascii.startsWithIgnoreCase(trimmed, "hwb(") ||
+        is_hsl_none ||
+        is_lch_angle ||
         std.mem.indexOf(u8, trimmed, "color-mix") != null ||
         std.mem.indexOf(u8, trimmed, "contrast-color") != null ||
         std.mem.indexOf(u8, trimmed, "light-dark") != null ||

@@ -717,6 +717,68 @@ fn enqueueOddRemainder(ctx: *JSContext, s: *ReadableStreamData, view: JSValue, t
     return commit_bytes;
 }
 
+fn getViewEffectiveBpe(ctx: *JSContext, view_obj: JSValue, bpe_hint: usize): usize {
+    const is_dv = !isArrayBufferViewNonDataView(ctx, view_obj);
+    if (is_dv) return 1;
+    if (bpe_hint > 1) return bpe_hint;
+    let bpe: usize = 1;
+    const bpe_val = unsafe { JS_GetPropertyStr(ctx, view_obj, "BYTES_PER_ELEMENT") };
+    if (!jsIsException(bpe_val) && !jsIsUndefined(bpe_val)) {
+        let bpe_f: f64 = 1.0;
+        if (JS_ToFloat64(ctx, &bpe_f, bpe_val) >= 0 && bpe_f >= 1.0) {
+            bpe = @as(usize, @intFromFloat(bpe_f));
+        }
+    } else if (jsIsException(bpe_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    }
+    JS_FreeValue(ctx, bpe_val);
+    if (bpe == 0) return 1;
+    return bpe;
+}
+
+fn cloneAndRebuildHeadByobView(
+    ctx: *JSContext,
+    s: *ReadableStreamData,
+    src_ptr: [*]u8!,
+    src_sz: usize,
+    view_off: usize,
+    view_len: usize,
+    view_bpe: usize,
+) {
+    if (s.byob_requests.items.len == 0) return;
+    const cloned_ab = unsafe { JS_NewArrayBufferCopy(ctx, src_ptr, src_sz) };
+    if (jsIsException(cloned_ab)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    const is_dv = !isArrayBufferViewNonDataView(ctx, s.byob_requests.items[0].view_obj);
+    const bpe = if (is_dv) @as(usize, 1) else getViewEffectiveBpe(ctx, s.byob_requests.items[0].view_obj, view_bpe);
+    const out_elems = if (is_dv) view_len else (view_len / bpe);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, s.byob_requests.items[0].view_obj, "constructor") };
+    if (!jsIsException(ctor) && JS_IsFunction(ctx, ctor)) {
+        let cargs: [3]JSValue = [
+            cloned_ab,
+            jsFloat(@as(f64, @floatFromInt(view_off))),
+            jsFloat(@as(f64, @floatFromInt(out_elems))),
+        ];
+        const new_breq_view = JS_CallConstructor(ctx, ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+        if (!jsIsException(new_breq_view)) {
+            JS_FreeValue(ctx, s.byob_requests.items[0].view_obj);
+            s.byob_requests.items[0].view_obj = new_breq_view;
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+    } else if (jsIsException(ctor)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    }
+    JS_FreeValue(ctx, ctor);
+    JS_FreeValue(ctx, cloned_ab);
+}
+
 fn makeViewSliceCopy(ctx: *JSContext, view: JSValue, byte_count: usize): JSValue {
     let off: usize = 0;
     let blen: usize = 0;
@@ -1236,7 +1298,7 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
                 JS_FreeValue(ctx, exc);
             }
             const eff_bpe = if (hbpe > 0 && isArrayBufferViewNonDataView(ctx, head_breq.view_obj)) hbpe else 1;
-            if ((head_breq.filled_bytes % eff_bpe) != 0 || head_breq.filled_bytes < head_breq.min_bytes) {
+            if ((head_breq.filled_bytes % eff_bpe) != 0) {
                 const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes to fill elements in the given buffer");
                 rsErrorInternal(ctx, s, err_obj);
                 JS_FreeValue(ctx, err_obj);
@@ -1395,7 +1457,7 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
                 JS_FreeValue(ctx, exc);
             }
             const eff_bpe = if (hbpe > 0 && isArrayBufferViewNonDataView(ctx, head_breq.view_obj)) hbpe else 1;
-            if ((head_breq.filled_bytes % eff_bpe) != 0 || head_breq.filled_bytes < head_breq.min_bytes) {
+            if ((head_breq.filled_bytes % eff_bpe) != 0) {
                 const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes to fill elements in the given buffer");
                 rsErrorInternal(ctx, s, err_obj);
                 JS_FreeValue(ctx, err_obj);
@@ -1736,15 +1798,28 @@ fn copyBytesIntoViewAtOffset(
         }
         const breq = s.byob_requests.orderedRemove(0);
         rsInvalidatePendingByobReq(ctx, s);
-        if (breq.filled_bytes > 0 && breq.filled_bytes < breq.min_bytes) {
-            const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes filled before stream closed");
-            rsErrorInternal(ctx, s, err_obj);
-            resolveFnCall(ctx, breq.reject_fn, err_obj);
-            JS_FreeValue(ctx, err_obj);
-            JS_FreeValue(ctx, breq.view_obj);
-            JS_FreeValue(ctx, breq.resolve_fn);
-            JS_FreeValue(ctx, breq.reject_fn);
-            return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
+        if (breq.filled_bytes > 0) {
+            let hoff: usize = 0;
+            let hblen: usize = 0;
+            let hbpe: usize = 1;
+            const hab = getViewByteInfo(ctx, breq.view_obj, &hoff, &hblen, &hbpe);
+            if (!jsIsException(hab)) {
+                JS_FreeValue(ctx, hab);
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+            const eff_bpe = getViewEffectiveBpe(ctx, breq.view_obj, hbpe);
+            if ((breq.filled_bytes % eff_bpe) != 0) {
+                const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes filled before stream closed");
+                rsErrorInternal(ctx, s, err_obj);
+                resolveFnCall(ctx, breq.reject_fn, err_obj);
+                JS_FreeValue(ctx, err_obj);
+                JS_FreeValue(ctx, breq.view_obj);
+                JS_FreeValue(ctx, breq.resolve_fn);
+                JS_FreeValue(ctx, breq.reject_fn);
+                return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
+            }
         }
         const out_view = makeViewSliceCopy(ctx, breq.view_obj, breq.filled_bytes);
         if (jsIsException(out_view)) {
@@ -1767,6 +1842,22 @@ fn copyBytesIntoViewAtOffset(
     }
     const total_filled = s.byob_requests.items[0].filled_bytes + bw;
     if (total_filled < s.byob_requests.items[0].min_bytes && bw > 0) {
+        let breq_off: usize = 0;
+        let breq_len: usize = 0;
+        let breq_bpe: usize = 1;
+        const breq_ab = getViewByteInfo(ctx, s.byob_requests.items[0].view_obj, &breq_off, &breq_len, &breq_bpe);
+        if (!jsIsException(breq_ab)) {
+            let breq_ab_sz: usize = 0;
+            const breq_ab_ptr = JS_GetArrayBuffer(ctx, &breq_ab_sz, breq_ab);
+            if (breq_ab_ptr != null) {
+                cloneAndRebuildHeadByobView(ctx, s, breq_ab_ptr.?, breq_ab_sz, breq_off, breq_len, breq_bpe);
+            }
+            JS_DetachArrayBuffer(ctx, breq_ab);
+            JS_FreeValue(ctx, breq_ab);
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
         s.byob_requests.items[0].filled_bytes = total_filled;
         rsInvalidatePendingByobReq(ctx, s);
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
@@ -1789,8 +1880,105 @@ fn copyBytesIntoViewAtOffset(
     JS_FreeValue(ctx, breq.view_obj);
     JS_FreeValue(ctx, breq.resolve_fn);
     JS_FreeValue(ctx, breq.reject_fn);
-    rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
+    rsDrainQueueToByobRequests(ctx, s);
+    if (s.close_requested && s.queue.items.len == 0) {
+        rsFinishClose(ctx, s);
+    } else {
+        rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
+    }
     return jsUndefined();
+}
+
+fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
+    let pending_resolutions: std.ArrayListUnmanaged(ByobReadRequest) = .empty;
+    let pending_vals: std.ArrayListUnmanaged(JSValue) = .empty;
+    let pending_errs: std.ArrayListUnmanaged(bool) = .empty;
+    defer pending_resolutions.deinit(std.heap.c_allocator);
+    defer pending_vals.deinit(std.heap.c_allocator);
+    defer pending_errs.deinit(std.heap.c_allocator);
+
+    while (s.queue.items.len > 0 && s.byob_requests.items.len > 0) {
+        if (s.read_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc) break;
+        const item = s.queue.orderedRemove(0);
+        s.queue_total_size -= item.size;
+        if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
+
+        let rem = jsUndefined();
+        let n_copied: usize = 0;
+        let dst_blen: usize = 0;
+        const cur_filled = s.byob_requests.items[0].filled_bytes;
+        const ok = copyBytesIntoViewAtOffset(
+            ctx,
+            s.byob_requests.items[0].view_obj,
+            cur_filled,
+            item.value,
+            &rem,
+            &n_copied,
+            &dst_blen,
+        );
+        JS_FreeValue(ctx, item.value);
+        if (!ok) {
+            if (!jsIsUndefined(rem)) JS_FreeValue(ctx, rem);
+            const exc = JS_GetException(ctx);
+            const removed = s.byob_requests.orderedRemove(0);
+            pending_resolutions.append(std.heap.c_allocator, removed) catch {};
+            pending_vals.append(std.heap.c_allocator, exc) catch {};
+            pending_errs.append(std.heap.c_allocator, true) catch {};
+            continue;
+        }
+        if (!jsIsUndefined(rem)) {
+            let roff: usize = 0;
+            let rlen: usize = 0;
+            let rbpe: usize = 1;
+            const rab = getViewByteInfo(ctx, rem, &roff, &rlen, &rbpe);
+            if (!jsIsException(rab)) {
+                JS_FreeValue(ctx, rab);
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+            const rsz = @as(f64, @floatFromInt(rlen));
+            s.queue.insert(std.heap.c_allocator, 0, QueueItem{ value: rem, size: rsz }) catch {
+                JS_FreeValue(ctx, rem);
+            };
+            s.queue_total_size += rsz;
+        }
+        s.byob_requests.items[0].filled_bytes = cur_filled + n_copied;
+        const total_filled = s.byob_requests.items[0].filled_bytes;
+        if (total_filled >= s.byob_requests.items[0].min_bytes || total_filled >= dst_blen) {
+            const removed = s.byob_requests.orderedRemove(0);
+            const commit_bytes = enqueueOddRemainder(ctx, s, removed.view_obj, total_filled);
+            const filled_view = makeViewSliceCopy(ctx, removed.view_obj, commit_bytes);
+            if (jsIsException(filled_view)) {
+                const exc = JS_GetException(ctx);
+                pending_resolutions.append(std.heap.c_allocator, removed) catch {};
+                pending_vals.append(std.heap.c_allocator, exc) catch {};
+                pending_errs.append(std.heap.c_allocator, true) catch {};
+            } else {
+                pending_resolutions.append(std.heap.c_allocator, removed) catch {};
+                pending_vals.append(std.heap.c_allocator, filled_view) catch {};
+                pending_errs.append(std.heap.c_allocator, false) catch {};
+            }
+        }
+    }
+    rsInvalidatePendingByobReq(ctx, s);
+
+    let ri: usize = 0;
+    while (ri < pending_resolutions.items.len) : (ri += 1) {
+        const breq = pending_resolutions.items[ri];
+        const val = pending_vals.items[ri];
+        if (pending_errs.items[ri]) {
+            resolveFnCall(ctx, breq.reject_fn, val);
+        } else {
+            const res = makeReadResult(ctx, val, false);
+            resolveFnCall(ctx, breq.resolve_fn, res);
+            JS_FreeValue(ctx, res);
+        }
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, breq.view_obj);
+        JS_FreeValue(ctx, breq.resolve_fn);
+        JS_FreeValue(ctx, breq.reject_fn);
+    }
 }
 
 @c fn qjs_rs_byob_req_respond_with_new_view(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1841,15 +2029,28 @@ fn copyBytesIntoViewAtOffset(
         }
         const breq = s.byob_requests.orderedRemove(0);
         rsInvalidatePendingByobReq(ctx, s);
-        if (breq.filled_bytes > 0 && breq.filled_bytes < breq.min_bytes) {
-            const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes filled before stream closed");
-            rsErrorInternal(ctx, s, err_obj);
-            resolveFnCall(ctx, breq.reject_fn, err_obj);
-            JS_FreeValue(ctx, err_obj);
-            JS_FreeValue(ctx, breq.view_obj);
-            JS_FreeValue(ctx, breq.resolve_fn);
-            JS_FreeValue(ctx, breq.reject_fn);
-            return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
+        if (breq.filled_bytes > 0) {
+            let hoff: usize = 0;
+            let hblen: usize = 0;
+            let hbpe: usize = 1;
+            const hab = getViewByteInfo(ctx, breq.view_obj, &hoff, &hblen, &hbpe);
+            if (!jsIsException(hab)) {
+                JS_FreeValue(ctx, hab);
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+            const eff_bpe = getViewEffectiveBpe(ctx, breq.view_obj, hbpe);
+            if ((breq.filled_bytes % eff_bpe) != 0) {
+                const err_obj = makeTypeErrorObj(ctx, "Insufficient bytes filled before stream closed");
+                rsErrorInternal(ctx, s, err_obj);
+                resolveFnCall(ctx, breq.reject_fn, err_obj);
+                JS_FreeValue(ctx, err_obj);
+                JS_FreeValue(ctx, breq.view_obj);
+                JS_FreeValue(ctx, breq.resolve_fn);
+                JS_FreeValue(ctx, breq.reject_fn);
+                return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
+            }
         }
         const out_view = makeViewSliceCopy(ctx, new_view, 0);
         if (jsIsException(out_view)) {
@@ -1888,39 +2089,15 @@ fn copyBytesIntoViewAtOffset(
         if (!jsIsException(breq_ab)) {
             let breq_ab_sz: usize = 0;
             const breq_ab_ptr = JS_GetArrayBuffer(ctx, &breq_ab_sz, breq_ab);
-            if (breq_ab_ptr != null) {
-                if (unsafe { @intFromPtr(breq_ab_ptr.?) == @intFromPtr(nv_ab_ptr.?) }) {
-                    const cloned_ab = unsafe { JS_NewArrayBufferCopy(ctx, breq_ab_ptr.?, breq_ab_sz) };
-                    if (!jsIsException(cloned_ab)) {
-                        const is_dv = !isArrayBufferViewNonDataView(ctx, s.byob_requests.items[0].view_obj);
-                        if (breq_bpe == 0) breq_bpe = 1;
-                        const out_elems = if (is_dv) breq_len else (breq_len / breq_bpe);
-                        const ctor = unsafe { JS_GetPropertyStr(ctx, s.byob_requests.items[0].view_obj, "constructor") };
-                        if (!jsIsException(ctor) && JS_IsFunction(ctx, ctor)) {
-                            let cargs: [3]JSValue = [
-                                cloned_ab,
-                                jsFloat(@as(f64, @floatFromInt(breq_off))),
-                                jsFloat(@as(f64, @floatFromInt(out_elems))),
-                            ];
-                            const new_breq_view = JS_CallConstructor(ctx, ctor, 3, unsafe { @ptrCast(&cargs[0]) });
-                            if (!jsIsException(new_breq_view)) {
-                                JS_FreeValue(ctx, s.byob_requests.items[0].view_obj);
-                                s.byob_requests.items[0].view_obj = new_breq_view;
-                            } else {
-                                const exc = JS_GetException(ctx);
-                                JS_FreeValue(ctx, exc);
-                            }
-                        }
-                        JS_FreeValue(ctx, ctor);
-                        JS_FreeValue(ctx, cloned_ab);
-                    } else {
-                        const exc = JS_GetException(ctx);
-                        JS_FreeValue(ctx, exc);
-                    }
-                } else if (breq_off + head_filled + nv_len <= breq_ab_sz && nv_off + nv_len <= nv_ab_sz) {
-                    unsafe {
-                        @memcpy(breq_ab_ptr.?[breq_off + head_filled .. breq_off + head_filled + nv_len], nv_ab_ptr.?[nv_off .. nv_off + nv_len]);
-                    }
+            if (breq_ab_ptr == null) {
+                const orig_off = s.byob_requests.items[0].byte_offset;
+                const orig_vlen = s.byob_requests.items[0].byte_length;
+                cloneAndRebuildHeadByobView(ctx, s, nv_ab_ptr.?, nv_ab_sz, orig_off, orig_vlen, breq_bpe);
+            } else if (unsafe { @intFromPtr(breq_ab_ptr.?) == @intFromPtr(nv_ab_ptr.?) }) {
+                cloneAndRebuildHeadByobView(ctx, s, breq_ab_ptr.?, breq_ab_sz, breq_off, breq_len, breq_bpe);
+            } else if (breq_off + head_filled + nv_len <= breq_ab_sz && nv_off + nv_len <= nv_ab_sz) {
+                unsafe {
+                    @memcpy(breq_ab_ptr.?[breq_off + head_filled .. breq_off + head_filled + nv_len], nv_ab_ptr.?[nv_off .. nv_off + nv_len]);
                 }
             }
             JS_FreeValue(ctx, breq_ab);
@@ -1975,7 +2152,12 @@ fn copyBytesIntoViewAtOffset(
     JS_FreeValue(ctx, breq.view_obj);
     JS_FreeValue(ctx, breq.resolve_fn);
     JS_FreeValue(ctx, breq.reject_fn);
-    rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
+    rsDrainQueueToByobRequests(ctx, s);
+    if (s.close_requested && s.queue.items.len == 0) {
+        rsFinishClose(ctx, s);
+    } else {
+        rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
+    }
     return jsUndefined();
 }
 
@@ -2919,6 +3101,8 @@ fn teeSwitchReader(ctx: *JSContext, t_obj: JSValue, t: *TeeStateData, to_byob: b
         t.reading = false;
         if (!t.canceled1) teeCallCtrlMethod0(ctx, t.ctrl1_obj, "close");
         if (!t.canceled2) teeCallCtrlMethod0(ctx, t.ctrl2_obj, "close");
+        let responded1 = false;
+        let responded2 = false;
         if (magic == 1 || magic == 2) {
             const val = unsafe { JS_GetPropertyStr(ctx, res_obj, "value") };
             if (!jsIsUndefined(val)) {
@@ -2928,11 +3112,26 @@ fn teeSwitchReader(ctx: *JSContext, t_obj: JSValue, t: *TeeStateData, to_byob: b
                     const byob_req = unsafe { JS_GetPropertyStr(ctx, this_ctrl, "byobRequest") };
                     if (!jsIsNull(byob_req) && !jsIsUndefined(byob_req)) {
                         teeCallCtrlMethod1(ctx, byob_req, "respondWithNewView", val);
+                        if (magic == 1) { responded1 = true; } else { responded2 = true; }
                     }
                     JS_FreeValue(ctx, byob_req);
                 }
             }
             JS_FreeValue(ctx, val);
+        }
+        if (!t.canceled1 && !responded1) {
+            const byob_req1 = unsafe { JS_GetPropertyStr(ctx, t.ctrl1_obj, "byobRequest") };
+            if (!jsIsNull(byob_req1) && !jsIsUndefined(byob_req1)) {
+                teeCallCtrlMethod1(ctx, byob_req1, "respond", jsInt(0));
+            }
+            JS_FreeValue(ctx, byob_req1);
+        }
+        if (!t.canceled2 && !responded2) {
+            const byob_req2 = unsafe { JS_GetPropertyStr(ctx, t.ctrl2_obj, "byobRequest") };
+            if (!jsIsNull(byob_req2) && !jsIsUndefined(byob_req2)) {
+                teeCallCtrlMethod1(ctx, byob_req2, "respond", jsInt(0));
+            }
+            JS_FreeValue(ctx, byob_req2);
         }
         if (!t.canceled1 || !t.canceled2) {
             resolveFnCall(ctx, t.cancel_resolve, jsUndefined());

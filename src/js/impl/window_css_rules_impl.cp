@@ -1046,6 +1046,26 @@ fn wcrSetDecl(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, k: []const 
     }
 }
 
+fn wcrRecordPrevLayerSnap(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, prev_layer_snap: JSValue, key: []const u8, val: []const u8, is_imp: bool) {
+    if (!wcrIsValidObj(prev_layer_snap) || !wcrHasVarOrEnvCall(val)) return;
+    if (std.mem.eql(u8, key, "--")) return;
+    if (!is_imp && wcrSetHas(wctx.ctx, imp_set, key)) return;
+    let pls = JS_GetPropertyStr(wctx.ctx, computed_map, "_prevLayerSnap");
+    if (!wcrIsValidObj(pls)) {
+        JS_FreeValue(wctx.ctx, pls);
+        pls = JS_Eval(wctx.ctx, "new Map()", 9, "<prevlayersnap>", 0);
+        * = JS_SetPropertyStr(wctx.ctx, computed_map, "_prevLayerSnap", JS_DupValue(wctx.ctx, pls));
+    }
+    defer JS_FreeValue(wctx.ctx, pls);
+    if (wcrMapHas(wctx.ctx, prev_layer_snap, key)) {
+        const pv = wcrMapGet(wctx.ctx, prev_layer_snap, key);
+        defer JS_FreeValue(wctx.ctx, pv);
+        wcrMapSetVal(wctx.ctx, pls, key, pv);
+    } else {
+        wcrMapDelete(wctx.ctx, pls, key);
+    }
+}
+
 fn wcrNormAlignPart(alloc: std.mem.Allocator, parts: []const []const u8): []const u8 {
     if (parts.len == 2) {
         const p0 = wcrToLowerAlloc(alloc, parts[0]);
@@ -1215,6 +1235,7 @@ fn wcrParseDeclarationsBlockInto(
         }
 
         wcrSetDecl(wctx, computed_map, imp_set, key, val, is_imp);
+        wcrRecordPrevLayerSnap(wctx, computed_map, imp_set, prev_layer_snap, key, val, is_imp);
 
         if (has_expand_sh) {
             const jk = jsNewString(wctx.ctx, key);
@@ -2980,7 +3001,7 @@ fn wcrParseCssRulesInto(
 
     if (matched.items.len == 0) return;
 
-    const has_revert_layer = wcrIndexOf(clean_css, "revert-layer") != null;
+    const has_revert_layer = wcrIndexOfIgnoreCase(clean_css, "revert-layer") != null || wcrHasVarOrEnvCall(clean_css);
     const has_revert_rule = wcrIndexOf(clean_css, "revert-rule") != null;
 
     if (!wcrEql(mode, "important")) {

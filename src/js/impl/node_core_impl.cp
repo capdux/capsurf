@@ -1672,6 +1672,24 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
 // Node.prototype Core Methods
 // ============================================================================
 
+fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids: JSValue): i32 {
+    if (parent_nt != DOCUMENT_NODE) return 0;
+    const is_js_doc = JS_GetPropertyStr(ctx, parent, "_isJsDocument");
+    const is_js_doc_b = jsToBool(ctx, is_js_doc);
+    JS_FreeValue(ctx, is_js_doc);
+    if (is_js_doc_b) return 0;
+    const dt = JS_GetPropertyStr(ctx, parent, "doctype");
+    const has_dt = dt.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, dt);
+    if (!has_dt) return 0;
+    const klen = getArrayLength(ctx, kids);
+    if (klen == 0) return 1;
+    const first = JS_GetPropertyUint32(ctx, kids, 0);
+    const first_nt = getNodeType(ctx, first);
+    JS_FreeValue(ctx, first);
+    return if (first_nt != DOCUMENT_TYPE_NODE) 1 else 0;
+}
+
 @c fn qjs_node_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -1752,6 +1770,7 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
     const append_kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, append_kids);
     const prev_len = getArrayLength(ctx, append_kids);
+    const range_ins_idx = prev_len + docDoctypeOffsetShift(ctx, this_val, parent_nt, append_kids);
     const prev_sib = if (prev_len > 0) JS_GetPropertyUint32(ctx, append_kids, @as(u32, @intCast(prev_len - 1))) else jsNull();
     defer JS_FreeValue(ctx, prev_sib);
 
@@ -1765,7 +1784,7 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
         }
         arrayPush(ctx, append_kids, child);
         if (g_suppress_range_insert_depth == 0) {
-            callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(prev_len), jsInt(1));
+            callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(range_ins_idx), jsInt(1));
         }
         if (was_connected && (!will_be_connected || doc_changed)) {
             callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
@@ -1781,7 +1800,7 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
 
     arrayPush(ctx, append_kids, child);
     if (g_suppress_range_insert_depth == 0) {
-        callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(prev_len), jsInt(1));
+        callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(range_ins_idx), jsInt(1));
     }
 
     let native_handled = false;
@@ -1940,12 +1959,13 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
 
     const ref_idx_after = arrayIndexOf(ctx, children, ref_child);
     const ins_pos = if (ref_idx_after >= 0) ref_idx_after else getArrayLength(ctx, children);
+    const range_ins_idx = ins_pos + docDoctypeOffsetShift(ctx, this_val, parent_nt, children);
     const prev_sib = if (ins_pos > 0) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(ins_pos - 1))) else jsNull();
     defer JS_FreeValue(ctx, prev_sib);
 
     arrayInsertAt(ctx, children, ins_pos, new_child);
     if (g_suppress_range_insert_depth == 0) {
-        callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(ins_pos), jsInt(1));
+        callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(range_ins_idx), jsInt(1));
     }
 
     let s = getNodeCoreState(ctx);

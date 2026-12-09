@@ -2839,9 +2839,6 @@ fn rwApplyScopedDeclsWithLayers(
         }
         rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, m.decl, target_map, imp_mode, prev_layer_snap);
     }
-    if (has_rl && rwIsValidObj(prev_layer_snap)) {
-        * = JS_SetPropertyStr(ctx, target_map, "_prevLayerSnap", JS_DupValue(ctx, prev_layer_snap));
-    }
 }
 
 fn rwPushScopedLayer(alloc: std.mem.Allocator, ls: *RwScopedLayerState, layer_prefix: []const u8, raw_name: []const u8): []const u8 {

@@ -377,7 +377,7 @@
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
-| `/dom/ranges/` (36 全量) | **26/36 (43,200+/43,784, Phase 1450 单测实测)** | Phase 1450 补齐 Live `Range` 树变更钩子与 `CharacterData`/`splitText` UTF-16 码元统一（`Range-adopt-test` 4/4、`appendData` 384/384、`deleteData` 564/564、`insertData` 382/382、`removeChild` 20/20、`replaceData` 1,146/1,146、`splitText` 116/116 **+7 文件全绿**，另 `dataChange` 2,249/2,251、`appendChild` 68/70、`insertBefore` 74/76）；余 iframe-script/XML/`cloneContents`/`deleteContents` |
+| `/dom/ranges/` (36 全量) | **28/36 (43,350+/43,784, Phase 1454 单测实测)** | Phase 1454 修复 `docDoctypeOffsetShift` 对齐 `foreignDoc` `childNodes` 与 `_children` 索引（`Range-mutations-appendChild` **70/70**、`Range-mutations-insertBefore` **76/76** **+2 文件全绿**） |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
@@ -479,7 +479,7 @@
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **208/224 PASS**, 16 FAIL, 0 TIMEOUT (609/698 subtests, Phase 1453 `wpt_native_cli`) | **+4/+13**：`cssom_cascade_impl.cp` 栈深度循环检测 + `::first-line`/`::first-letter` `position: static` | `variable-css-wide-keywords*`、`var-ident-function` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
-| `/css/css-color/` | **30/56 PASS (9,605/10,897 subtests, Phase 1453 `wpt_native_cli`)** | **+3/+39**：`light-dark()` 递归展开与系统色解析 | `hsl(none)`、`hwb` 舍入、`lch` 精度、`calc(turn*turn)` |
+| `/css/css-color/` | **32/56 PASS (9,620/10,897 subtests, Phase 1454 `wpt_native_cli`)** | **+2/+15**：`hsl(none)` 回落、`lch`/`oklch` `fmtPrecision6` 与 `calc(turn*turn)` 维度校验 | `color-valid-hsl` (`hsla`->`hsl`), `color-invalid-relative-color`, `alpha-color-computed` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
