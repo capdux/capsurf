@@ -3990,6 +3990,125 @@ fn isColorFuncToken(tl: []const u8): bool {
         startsWithIgnoreCase(tl, "contrast-color(") || startsWithIgnoreCase(tl, "alpha(");
 }
 
+fn normIsStrictNum(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[0] == '+' || s[0] == '-') i += 1;
+    if (i >= s.len) return false;
+    let has_digit = false;
+    let has_dot = false;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c >= '0' && c <= '9') {
+            has_digit = true;
+        } else if (c == '.' && !has_dot) {
+            has_dot = true;
+        } else if ((c == 'e' || c == 'E') && has_digit) {
+            i += 1;
+            if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+            if (i >= s.len) return false;
+            while (i < s.len) : (i += 1) {
+                if (s[i] < '0' || s[i] > '9') return false;
+            }
+            return true;
+        } else {
+            return false;
+        }
+    }
+    return has_digit;
+}
+
+fn normIsRelCalcNumLiteral(t: []const u8): bool {
+    const s = trimCss(t);
+    if (s.len == 0) return false;
+    if (endsWithIgnoreCase(s, "%")) {
+        return normIsStrictNum(s[0 .. s.len - 1]);
+    }
+    return normIsStrictNum(s);
+}
+
+fn normCanonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
+    const t = trimCss(expr);
+    if (t.len == 0) return t;
+
+    if (t[0] == '(' && t[t.len - 1] == ')') {
+        let depth_p: i32 = 0;
+        let wraps = true;
+        let idx: usize = 0;
+        while (idx < t.len) : (idx += 1) {
+            if (t[idx] == '(') depth_p += 1;
+            else if (t[idx] == ')') {
+                depth_p -= 1;
+                if (depth_p == 0 && idx + 1 < t.len) {
+                    wraps = false;
+                    break;
+                }
+            }
+        }
+        if (wraps) {
+            return std.fmt.allocPrint(alloc, "({s})", .{normCanonRelCalcInner(alloc, t[1 .. t.len - 1])}) catch t;
+        }
+    }
+
+    let d: i32 = 0;
+    let i: usize = 0;
+    let split_idx: usize? = null;
+    let split_op: u8 = 0;
+    while (i < t.len) : (i += 1) {
+        const c = t[i];
+        if (c == '(') d += 1;
+        else if (c == ')' && d > 0) d -= 1;
+        else if (d == 0 && (c == '+' || c == '-') && i > 0 && isCssWs(t[i - 1]) && i + 1 < t.len && isCssWs(t[i + 1])) {
+            split_idx = i;
+            split_op = c;
+        }
+    }
+    if (split_idx == null) {
+        d = 0;
+        i = 0;
+        while (i < t.len) : (i += 1) {
+            const c = t[i];
+            if (c == '(') d += 1;
+            else if (c == ')' && d > 0) d -= 1;
+            else if (d == 0 && (c == '*' || c == '/')) {
+                split_idx = i;
+                split_op = c;
+            }
+        }
+    }
+
+    if (si := split_idx) {
+        const lhs_raw = trimCss(t[0..si]);
+        const rhs_raw = trimCss(t[si + 1 ..]);
+        let lhs = normCanonRelCalcInner(alloc, lhs_raw);
+        let rhs = normCanonRelCalcInner(alloc, rhs_raw);
+        if (split_op == '*' || split_op == '+') {
+            if (normIsRelCalcNumLiteral(rhs) && !normIsRelCalcNumLiteral(lhs)) {
+                const tmp = lhs;
+                lhs = rhs;
+                rhs = tmp;
+            }
+        }
+        return std.fmt.allocPrint(alloc, "{s} {c} {s}", .{ lhs, split_op, rhs }) catch t;
+    }
+
+    if (normIsStrictNum(t)) {
+        const v = std.fmt.parseFloat(f64, t) catch return addLeadingZeroStr(alloc, t);
+        if (std.math.isFinite(v)) return formatFixedTrim(alloc, v, 6);
+    }
+    if (endsWithIgnoreCase(t, "%") && normIsStrictNum(t[0 .. t.len - 1])) {
+        return addLeadingZeroStr(alloc, t);
+    }
+    return toLowerAlloc(alloc, t);
+}
+
+fn normCanonRelCalc(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const t = trimCss(raw);
+    if (!startsWithIgnoreCase(t, "calc(") || t[t.len - 1] != ')') return toLowerAlloc(alloc, t);
+    const inner = normCanonRelCalcInner(alloc, t[5 .. t.len - 1]);
+    return std.fmt.allocPrint(alloc, "calc({s})", .{inner}) catch toLowerAlloc(alloc, t);
+}
+
 fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
     const c = trimCss(raw_col);
     if (c.len == 0) return c;
@@ -4056,8 +4175,24 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 const r_toks = splitCssTokens(nctx.alloc, slash[0]);
                 if (r_toks.len >= 4) {
                     const norm_orig = normalizeSpecifiedColor(nctx, r_toks[0]);
-                    const rest_str = joinSlices(nctx.alloc, r_toks[1..], " ");
-                    const a_str = if (slash.len >= 2) (std.fmt.allocPrint(nctx.alloc, " / {s}", .{ addLeadingZeroStr(nctx.alloc, slash[1]) }) catch "") else "";
+                    let rest_norm: std.ArrayListUnmanaged([]const u8) = .empty;
+                    for (rt of r_toks[1..]) {
+                        if (startsWithIgnoreCase(rt, "calc(") && rt[rt.len - 1] == ')') {
+                            rest_norm.append(nctx.alloc, normCanonRelCalc(nctx.alloc, rt)) catch {};
+                        } else {
+                            rest_norm.append(nctx.alloc, addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, rt))) catch {};
+                        }
+                    }
+                    const rest_str = joinSlices(nctx.alloc, rest_norm.items, " ");
+                    let a_str: []const u8 = "";
+                    if (slash.len >= 2) {
+                        const a_raw = trimCss(slash[1]);
+                        const a_norm = if (startsWithIgnoreCase(a_raw, "calc(") && a_raw[a_raw.len - 1] == ')')
+                            normCanonRelCalc(nctx.alloc, a_raw)
+                        else
+                            addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, a_raw));
+                        a_str = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ a_norm }) catch "";
+                    }
                     return std.fmt.allocPrint(nctx.alloc, "{s}(from {s} {s}{s})", .{ fn_out, norm_orig, rest_str, a_str }) catch c;
                 }
             }

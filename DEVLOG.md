@@ -5042,3 +5042,9 @@
   - `cascade.cp`：`parseContainerLengthPx` 支持 `var(...)` 展开与 `lh` 真实行高、`computeStylesWithContainers` 同步后代继承与 `style(--name)` 查询（`var-evaluation` **1/1**）。
   - `dom_binding_tail_impl.cp` & `window_page_ops_impl.cp`：`border-color` 转发至原生计算样式与 `poWalkElementsUpgrade` 异常守卫。
 - **验证**：`var-evaluation` **1/1 (100%)**，`/css/css-conditional/` **113/135**。
+
+## Phase 1477: `alpha-color-parsing-valid` 42/42 (100%)・`/css/css-values/hypot-` 3/3 (127/127 = 100%)
+- **核心修复**：
+  - `cssom_props_impl.cp` / `cssom_norm_impl.cp` / `cssom_color_impl.cp`：放行 `sibling-index()`/`sibling-count()` 与相对颜色 `calc(...)` 常量前置（`alpha-color-parsing-valid` **42/42**、`color-valid-relative-color` **1,013/1,147**）。
+  - `window_css_gcs_impl.cp`：`z-index` 原生 `"auto"` 回退 `used_p1` 求值（`hypot-pow-sqrt-computed` **53/53**、`/css/css-values/hypot-` **3/3, 127/127 = 100%**）。
+- **验证**：**+2 文件全绿**（`/css/css-values/hypot-` 全目录 100% 通关）。

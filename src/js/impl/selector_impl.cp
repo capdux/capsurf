@@ -2446,13 +2446,40 @@ fn matchHasPseudo(
     return false;
 }
 
+fn jsGetTreeRootDoc(ctx: *JSContext, el: JSValue): JSValue {
+    let cur = JS_DupValue(ctx, el);
+    let guard: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && guard < 1024) : (guard += 1) {
+        const nt = jsGetPropInt(ctx, cur, "nodeType", 0);
+        if (nt == 9) return cur;
+        let next = if (nt == 11) jsGetProp(ctx, cur, "host") else jsGetProp(ctx, cur, "parentNode");
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            next = jsGetProp(ctx, cur, "parentElement");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsGetOwnerDocOrGlobal(ctx, el);
+}
+
+fn extractUrlFragmentAlloc(url_s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    if (hpos := std.mem.indexOfScalar(u8, url_s, '#')) {
+        if (hpos + 1 < url_s.len) {
+            return alloc.dupe(u8, url_s[hpos + 1 ..]) catch null;
+        }
+    }
+    return null;
+}
+
 fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
     const ic_v = jsGetProp(ctx, el, "isConnected");
     const is_conn = if (jsIsUndefined(ic_v)) true else (JS_ToBool(ctx, ic_v) > 0);
     JS_FreeValue(ctx, ic_v);
     if (!is_conn) return false;
 
-    const doc = jsGetOwnerDocOrGlobal(ctx, el);
+    const doc = jsGetTreeRootDoc(ctx, el);
     defer JS_FreeValue(ctx, doc);
     if (doc.tag != JS_TAG_OBJECT) return false;
 
@@ -2481,17 +2508,15 @@ fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
     JS_FreeValue(ctx, loc);
 
     if (frag_opt == null) {
-        let url_opt = jsGetPropStrAlloc(ctx, doc, "URL", alloc);
-        if (url_opt == null) {
-            url_opt = jsGetPropStrAlloc(ctx, doc, "documentURI", alloc);
-        }
-        if (url_s := url_opt) {
-            if (hpos := std.mem.indexOfScalar(u8, url_s, '#')) {
-                if (hpos + 1 < url_s.len) {
-                    frag_opt = alloc.dupe(u8, url_s[hpos + 1 ..]) catch null;
-                }
-            }
+        if (url_s := jsGetPropStrAlloc(ctx, doc, "URL", alloc)) {
+            frag_opt = extractUrlFragmentAlloc(url_s, alloc);
             alloc.free(url_s);
+        }
+    }
+    if (frag_opt == null) {
+        if (uri_s := jsGetPropStrAlloc(ctx, doc, "documentURI", alloc)) {
+            frag_opt = extractUrlFragmentAlloc(uri_s, alloc);
+            alloc.free(uri_s);
         }
     }
 

@@ -1133,6 +1133,17 @@ fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
     return isValidRelCalcColorArgImpl(alloc, s, true);
 }
 
+fn isSiblingFuncCall(s: []const u8): bool {
+    const t = trimCss(s);
+    if (t.len < 2 || t[t.len - 1] != ')') return false;
+    const lp = std.mem.indexOfScalar(u8, t, '(') orelse return false;
+    const name = trimCss(t[0..lp]);
+    const inner = trimCss(t[lp + 1 .. t.len - 1]);
+    if (inner.len != 0) return false;
+    return std.ascii.eqlIgnoreCase(name, "sibling-index") ||
+        std.ascii.eqlIgnoreCase(name, "sibling-count");
+}
+
 fn isValidRelAlphaCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
     return isValidRelCalcColorArgImpl(alloc, s, false);
 }
@@ -1578,6 +1589,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
                     std.ascii.eqlIgnoreCase(at, "alpha") ||
+                    isSiblingFuncCall(at) ||
                     isValidRelAlphaCalcColorArg(alloc, at) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");

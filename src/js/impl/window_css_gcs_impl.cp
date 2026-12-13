@@ -1590,7 +1590,8 @@ fn gcsTryNativeComputedProp(
     }
     if (std.mem.endsWith(u8, kebab_prop, "-radius") && std.mem.indexOf(u8, res, "calc(") != null) return null;
     if ((std.mem.eql(u8, kebab_prop, "min-width") || std.mem.eql(u8, kebab_prop, "min-height") ||
-         std.mem.eql(u8, kebab_prop, "min-block-size") || std.mem.eql(u8, kebab_prop, "min-inline-size")) &&
+         std.mem.eql(u8, kebab_prop, "min-block-size") || std.mem.eql(u8, kebab_prop, "min-inline-size") ||
+         std.mem.eql(u8, kebab_prop, "z-index")) &&
         std.mem.eql(u8, res, "auto")) {
         alloc.free(res);
         return null;

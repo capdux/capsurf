@@ -1905,9 +1905,8 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
         if (!containsWordIgnoreCase(s, "currentcolor")) {
             const rel = resolveRelativeColorImpl(alloc, val, "rgb(0, 0, 0)", depth + 1);
             if (!std.mem.eql(u8, rel, val)) return rel;
-        } else {
-            return normalizeCurrentColorRelative(alloc, val);
         }
+        return normalizeCurrentColorRelative(alloc, val);
     }
     if (namedRgb := lookupNamedColorRgb(alloc, s)) {
         return namedRgb;
