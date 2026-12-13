@@ -1373,12 +1373,235 @@ fn newDocumentFragment(ctx: *JSContext): JSValue {
     return JS_CallConstructor(ctx, df_ctor, 0, unsafe { @ptrCast(&dummy[0]) });
 }
 
+fn rangeCallCloneNodeFalse(ctx: *JSContext, node: JSValue): JSValue {
+    const cn_fn = jsGetProp(ctx, node, "cloneNode");
+    defer JS_FreeValue(ctx, cn_fn);
+    if (!JS_IsFunction(ctx, cn_fn)) return jsNull();
+    let args: [1]JSValue = [jsBool(false)];
+    return jsClearException(ctx, JS_Call(ctx, cn_fn, node, 1, unsafe { @ptrCast(&args[0]) }));
+}
+
+fn rangeCallAppendChild(ctx: *JSContext, parent: JSValue, child: JSValue) {
+    const app_fn = jsGetProp(ctx, parent, "appendChild");
+    defer JS_FreeValue(ctx, app_fn);
+    if (!JS_IsFunction(ctx, app_fn)) return;
+    let args: [1]JSValue = [child];
+    const r = jsClearException(ctx, JS_Call(ctx, app_fn, parent, 1, unsafe { @ptrCast(&args[0]) }));
+    JS_FreeValue(ctx, r);
+}
+
+fn rangeConcatStrings(ctx: *JSContext, a: JSValue, b: JSValue): JSValue {
+    const concat_fn = jsGetProp(ctx, a, "concat");
+    defer JS_FreeValue(ctx, concat_fn);
+    if (!JS_IsFunction(ctx, concat_fn)) return JS_DupValue(ctx, a);
+    let args: [1]JSValue = [b];
+    return jsClearException(ctx, JS_Call(ctx, concat_fn, a, 1, unsafe { @ptrCast(&args[0]) }));
+}
+
+fn rangeIsCharDataType(nt: i32): bool {
+    return nt == 3 || nt == 4 || nt == 7 || nt == 8;
+}
+
+fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, frag: JSValue) {
+    if (jsSameObj(sc, ec)) {
+        if (so == eo) return;
+        const nt = getNodeType(ctx, sc);
+        if (rangeIsCharDataType(nt)) {
+            const txt = getNodeDataOrTextVal(ctx, sc);
+            defer JS_FreeValue(ctx, txt);
+            const extracted = jsStringSlice(ctx, txt, so, eo);
+            defer JS_FreeValue(ctx, extracted);
+            const clone = rangeCallCloneNodeFalse(ctx, sc);
+            defer JS_FreeValue(ctx, clone);
+            if (jsIsObj(clone)) {
+                setNodeDataOrText(ctx, clone, extracted);
+                rangeCallAppendChild(ctx, frag, clone);
+            }
+            const left = jsStringSlice(ctx, txt, 0, so);
+            const right = jsStringSlice(ctx, txt, eo, null);
+            defer JS_FreeValue(ctx, left);
+            defer JS_FreeValue(ctx, right);
+            const next = rangeConcatStrings(ctx, left, right);
+            defer JS_FreeValue(ctx, next);
+            setNodeDataOrText(ctx, sc, next);
+            return;
+        }
+        const cn = getChildNodesProp(ctx, sc);
+        defer JS_FreeValue(ctx, cn);
+        const clen = getArrayLen(ctx, cn);
+        const end_idx = if (eo < clen) eo else clen;
+        let to_move: std.ArrayListUnmanaged(JSValue) = .empty;
+        defer {
+            for (item of to_move.items) JS_FreeValue(ctx, item);
+            to_move.deinit(std.heap.c_allocator);
+        }
+        let i: u32 = so;
+        while (i < end_idx) : (i += 1) {
+            const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+            if (jsIsObj(ch)) {
+                * = to_move.append(std.heap.c_allocator, ch) catch {
+                    JS_FreeValue(ctx, ch);
+                };
+            } else {
+                JS_FreeValue(ctx, ch);
+            }
+        }
+        for (ch of to_move.items) {
+            rangeCallAppendChild(ctx, frag, ch);
+        }
+        return;
+    }
+
+    const root = computeCommonAncestor(ctx, sc, ec);
+    defer JS_FreeValue(ctx, root);
+    if (!jsIsObj(root)) return;
+
+    let first_partial = jsNull();
+    let last_partial = jsNull();
+    defer JS_FreeValue(ctx, first_partial);
+    defer JS_FreeValue(ctx, last_partial);
+
+    let contained: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (item of contained.items) JS_FreeValue(ctx, item);
+        contained.deinit(std.heap.c_allocator);
+    }
+
+    const check_first = !jsSameObj(sc, root) && !isInclusiveAncestorNode(ctx, sc, ec);
+    const check_last = !jsSameObj(ec, root) && !isInclusiveAncestorNode(ctx, ec, sc);
+
+    const cn = getChildNodesProp(ctx, root);
+    defer JS_FreeValue(ctx, cn);
+    const clen = getArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        if (check_first && !jsIsObj(first_partial) && isInclusiveAncestorNode(ctx, ch, sc)) {
+            first_partial = ch;
+            continue;
+        }
+        if (check_last && !jsIsObj(last_partial) && isInclusiveAncestorNode(ctx, ch, ec)) {
+            last_partial = ch;
+            continue;
+        }
+        if (compareBoundaryPointsInternal(ctx, ch, 0, sc, so) >= 0 &&
+            compareBoundaryPointsInternal(ctx, ch, 0, ec, eo) < 0)
+        {
+            * = contained.append(std.heap.c_allocator, ch) catch {
+                JS_FreeValue(ctx, ch);
+            };
+        } else {
+            JS_FreeValue(ctx, ch);
+        }
+    }
+
+    if (jsIsObj(first_partial)) {
+        const fnt = getNodeType(ctx, first_partial);
+        if (rangeIsCharDataType(fnt)) {
+            const txt = getNodeDataOrTextVal(ctx, sc);
+            defer JS_FreeValue(ctx, txt);
+            const extracted = jsStringSlice(ctx, txt, so, null);
+            defer JS_FreeValue(ctx, extracted);
+            const clone = rangeCallCloneNodeFalse(ctx, sc);
+            defer JS_FreeValue(ctx, clone);
+            if (jsIsObj(clone)) {
+                setNodeDataOrText(ctx, clone, extracted);
+                rangeCallAppendChild(ctx, frag, clone);
+            }
+            const left = jsStringSlice(ctx, txt, 0, so);
+            defer JS_FreeValue(ctx, left);
+            setNodeDataOrText(ctx, sc, left);
+        } else {
+            const clone = rangeCallCloneNodeFalse(ctx, first_partial);
+            defer JS_FreeValue(ctx, clone);
+            if (jsIsObj(clone)) {
+                rangeCallAppendChild(ctx, frag, clone);
+                const fp_len = getNodeLength(ctx, first_partial);
+                extractRangeInto(ctx, sc, so, first_partial, fp_len, clone);
+            }
+        }
+    }
+
+    for (ch of contained.items) {
+        rangeCallAppendChild(ctx, frag, ch);
+    }
+
+    if (jsIsObj(last_partial)) {
+        const lnt = getNodeType(ctx, last_partial);
+        if (rangeIsCharDataType(lnt)) {
+            const txt = getNodeDataOrTextVal(ctx, ec);
+            defer JS_FreeValue(ctx, txt);
+            const extracted = jsStringSlice(ctx, txt, 0, eo);
+            defer JS_FreeValue(ctx, extracted);
+            const clone = rangeCallCloneNodeFalse(ctx, ec);
+            defer JS_FreeValue(ctx, clone);
+            if (jsIsObj(clone)) {
+                setNodeDataOrText(ctx, clone, extracted);
+                rangeCallAppendChild(ctx, frag, clone);
+            }
+            const right = jsStringSlice(ctx, txt, eo, null);
+            defer JS_FreeValue(ctx, right);
+            setNodeDataOrText(ctx, ec, right);
+        } else {
+            const clone = rangeCallCloneNodeFalse(ctx, last_partial);
+            defer JS_FreeValue(ctx, clone);
+            if (jsIsObj(clone)) {
+                rangeCallAppendChild(ctx, frag, clone);
+                extractRangeInto(ctx, last_partial, 0, ec, eo, clone);
+            }
+        }
+    }
+}
+
 @c fn qjs_range_extract_contents(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
-    return newDocumentFragment(ctx);
+    const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
+    const frag = newDocumentFragment(ctx);
+    if (jsIsException(frag) || !jsIsObj(frag)) return frag;
+    if (data.collapsed) return frag;
+
+    const sc = data.start_container;
+    const so = data.start_offset;
+    const ec = data.end_container;
+    const eo = data.end_offset;
+
+    let new_node = jsNull();
+    let new_offset: u32 = 0;
+    if (jsSameObj(sc, ec) || isInclusiveAncestorNode(ctx, sc, ec)) {
+        new_node = JS_DupValue(ctx, sc);
+        new_offset = so;
+    } else {
+        let ref_node = JS_DupValue(ctx, sc);
+        let p = getParentNode(ctx, ref_node);
+        while (jsIsObj(p) && !isInclusiveAncestorNode(ctx, p, ec)) {
+            JS_FreeValue(ctx, ref_node);
+            ref_node = p;
+            p = getParentNode(ctx, ref_node);
+        }
+        if (jsIsObj(p)) {
+            new_node = p;
+            const idx = getChildIndexInParent(ctx, ref_node);
+            new_offset = if (idx >= 0) @as(u32, @intCast(idx)) + 1 else 0;
+        } else {
+            new_node = JS_DupValue(ctx, sc);
+            new_offset = so;
+        }
+        JS_FreeValue(ctx, ref_node);
+    }
+
+    extractRangeInto(ctx, sc, so, ec, eo, frag);
+
+    * = rangeSetStartInternal(ctx, this_val, data, new_node, new_offset);
+    * = rangeSetEndInternal(ctx, this_val, data, new_node, new_offset);
+    JS_FreeValue(ctx, new_node);
+    return frag;
 }
 
 @c fn qjs_range_clone_contents(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

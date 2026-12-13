@@ -7525,3 +7525,8 @@
 - **修改**：
   - `src/js/impl/{element_ext_impl,node_core_impl,html_shim_parser_impl,index_boot_impl,selector_impl,window_css_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 8/12 (+5 文件)**、`/dom/nodes/` **212+/251**、`ParentNode-querySelector-All` `1,950/1,975 (+6)`）
+
+### Phase 1522 (2026-12-14)
+- **修改**：
+  - `src/js/impl/{selector_impl,range_impl}.cp`（及 `element_core_impl.cp`/`node_core_impl.cp` 并入下轮）
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 129/139 (+21)**、`Range.extractContents` 全绿、**`ParentNode-querySelector-All` 1,956/1,975 (+6)**）

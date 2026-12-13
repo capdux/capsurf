@@ -2860,6 +2860,13 @@ fn matchesCompoundSelector(
                 }
                 defer JS_FreeValue(ctx, ae);
                 if (!jsSameNode(ctx, ae, el)) return false;
+            } else if (std.mem.eql(u8, pseudo, ":link") || std.mem.eql(u8, pseudo, ":any-link")) {
+                const tag_s = jsGetElTagLower(ctx, el, alloc);
+                const is_link_tag = std.mem.eql(u8, tag_s, "a") || std.mem.eql(u8, tag_s, "area");
+                if (tag_s.len > 0) alloc.free(tag_s);
+                if (!is_link_tag || !jsHasAttr(ctx, el, "href")) return false;
+            } else if (std.mem.eql(u8, pseudo, ":visited")) {
+                return false;
             } else if (std.mem.eql(u8, pseudo, ":target")) {
                 if (!matchesTargetPseudo(ctx, alloc, el)) return false;
             } else if (std.mem.eql(u8, pseudo, ":hover")) {
@@ -3780,7 +3787,10 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
         std.mem.indexOf(u8, eff, ":scope") != null ||
         std.mem.indexOf(u8, eff, "&") != null ||
         std.mem.indexOf(u8, eff, ":has(") != null ||
-        std.mem.indexOf(u8, eff, ":dir(") != null)
+        std.mem.indexOf(u8, eff, ":dir(") != null ||
+        std.mem.indexOf(u8, eff, ":link") != null ||
+        std.mem.indexOf(u8, eff, ":any-link") != null ||
+        std.mem.indexOf(u8, eff, ":visited") != null)
     {
         return true;
     }

@@ -5311,3 +5311,9 @@
   - `html_shim_parser_impl.cp`：`ParsedElement.textContent` 补全 `CDATASection` 与 `childList` `MutationRecord`。
   - `selector_impl.cp`：`:empty` 忽略注释与空文本节点。
 - **验证**：`MutationObserver-*` **8/12 (108/139)**，`ParentNode-querySelector-All` **1,950/1,975 (+6)**。
+
+## Phase 1522: `MutationObserver-*` 129/139 (+21, `Range.extractContents`) & `ParentNode-querySelector-All` 1,956/1,975
+- **核心修复**：
+  - `range_impl.cp`：实现 `extractRangeInto` 与 `qjs_range_extract_contents`（支持同/跨容器提取与 `characterData`/`childList` 变更通知）。
+  - `selector_impl.cp`：补齐 `:link`/`:any-link`（`a`/`area`+`href`）与 `:visited`。
+- **验证**：`MutationObserver-*` **129/139 (+21)**，`ParentNode-querySelector-All` **1,956/1,975 (+6)**。
