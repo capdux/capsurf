@@ -1665,6 +1665,18 @@ fn copyBytesIntoViewAtOffset(
         JS_FreeValue(ctx, auto_breq.reject_fn);
     }
 
+    while (s.byob_requests.items.len > 0 && s.read_requests.items.len > 0 && jsIsUndefined(s.byob_requests.items[0].resolve_fn)) {
+        const rel_breq = s.byob_requests.orderedRemove(0);
+        rsInvalidatePendingByobReq(ctx, s);
+        if (rel_breq.filled_bytes > 0) {
+            rsEnqueueViewPrefixToQueue(ctx, s, rel_breq.view_obj, rel_breq.filled_bytes);
+            rsDrainQueueToDefaultReads(ctx, s);
+        }
+        JS_FreeValue(ctx, rel_breq.view_obj);
+        JS_FreeValue(ctx, rel_breq.resolve_fn);
+        JS_FreeValue(ctx, rel_breq.reject_fn);
+    }
+
     if (s.byob_requests.items.len > 0) {
         // Verify head pull-into descriptor buffer is not detached before proceeding
         const head_breq = s.byob_requests.items[0];

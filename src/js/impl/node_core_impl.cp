@@ -1684,15 +1684,19 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     JS_FreeValue(ctx, is_js_doc);
     if (is_js_doc_b) return 0;
     const dt = JS_GetPropertyStr(ctx, parent, "doctype");
-    const has_dt = dt.tag == JS_TAG_OBJECT;
-    JS_FreeValue(ctx, dt);
-    if (!has_dt) return 0;
-    const klen = getArrayLength(ctx, kids);
-    if (klen == 0) return 1;
-    const first = JS_GetPropertyUint32(ctx, kids, 0);
-    const first_nt = getNodeType(ctx, first);
-    JS_FreeValue(ctx, first);
-    return if (first_nt != DOCUMENT_TYPE_NODE) 1 else 0;
+    defer JS_FreeValue(ctx, dt);
+    if (dt.tag != JS_TAG_OBJECT) return 0;
+    if (arrayIndexOf(ctx, kids, dt) >= 0) return 0;
+    const dt_norm = JS_GetPropertyStr(ctx, dt, "_capsurfDtNormalized");
+    const is_norm = jsToBool(ctx, dt_norm);
+    JS_FreeValue(ctx, dt_norm);
+    if (is_norm) {
+        const dt_pn = JS_GetPropertyStr(ctx, dt, "parentNode");
+        const attached = jsSameObject(dt_pn, parent);
+        JS_FreeValue(ctx, dt_pn);
+        if (!attached) return 0;
+    }
+    return 1;
 }
 
 @c fn qjs_node_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2032,25 +2036,35 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     if (old_idx == -1) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.", "NotFoundError", 8);
     }
-    if (jsSameObject(new_child, old_child)) {
-        return JS_DupValue(ctx, old_child);
-    }
-
     const next_sib = if (old_idx + 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx + 1))) else jsNull();
     defer JS_FreeValue(ctx, next_sib);
 
     const sup_prev = pushSuppressTarget(ctx, this_val);
-    let a_ins: [2]JSValue = [new_child, next_sib];
-    const ins_res = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_ins[0]) });
-    if (jsIsException(ins_res)) {
+    if (jsSameObject(new_child, old_child)) {
+        const rem_same = detachChildInternal(ctx, this_val, old_child, false);
+        if (jsIsException(rem_same)) {
+            popSuppressTarget(ctx, this_val, sup_prev);
+            return rem_same;
+        }
+        JS_FreeValue(ctx, rem_same);
+        let a_same: [2]JSValue = [new_child, next_sib];
+        const ins_same = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_same[0]) });
         popSuppressTarget(ctx, this_val, sup_prev);
-        return ins_res;
+        if (jsIsException(ins_same)) return ins_same;
+        JS_FreeValue(ctx, ins_same);
+    } else {
+        let a_ins: [2]JSValue = [new_child, next_sib];
+        const ins_res = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_ins[0]) });
+        if (jsIsException(ins_res)) {
+            popSuppressTarget(ctx, this_val, sup_prev);
+            return ins_res;
+        }
+        JS_FreeValue(ctx, ins_res);
+        const rem_res = detachChildInternal(ctx, this_val, old_child, false);
+        popSuppressTarget(ctx, this_val, sup_prev);
+        if (jsIsException(rem_res)) return rem_res;
+        JS_FreeValue(ctx, rem_res);
     }
-    JS_FreeValue(ctx, ins_res);
-    const rem_res = detachChildInternal(ctx, this_val, old_child, false);
-    popSuppressTarget(ctx, this_val, sup_prev);
-    if (jsIsException(rem_res)) return rem_res;
-    JS_FreeValue(ctx, rem_res);
 
     const prev_sib = if (old_idx > 0 && old_idx - 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx - 1))) else jsNull();
     defer JS_FreeValue(ctx, prev_sib);

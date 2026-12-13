@@ -1581,7 +1581,7 @@ fn parseHexByte(a: u8, b: u8): i32 {
 }
 
 fn isRelativeColorStart(s: []const u8): bool {
-    const fns: [10][]const u8 = ["rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color("];
+    const fns: [11][]const u8 = ["rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(", "alpha("];
     for (fn_p of fns) {
         if (startsWithIgnoreCase(s, fn_p)) {
             const rest = trimCss(s[fn_p.len..]);
@@ -1708,14 +1708,147 @@ fn parseMixItem(alloc: std.mem.Allocator, item: []const u8): MixItem {
     return MixItem{ col: item, pct: null };
 }
 
+fn isCssNumericLiteral(t: []const u8): bool {
+    const s = trimCss(t);
+    if (s.len == 0) return false;
+    if (endsWithIgnoreCase(s, "%")) {
+        return isStrictJsNumber(s[0 .. s.len - 1]);
+    }
+    return isStrictJsNumber(s);
+}
+
+fn canonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
+    const t = trimCss(expr);
+    if (t.len == 0) return t;
+
+    // Strip outer redundant parentheses if they wrap the entire expression.
+    if (t[0] == '(' && t[t.len - 1] == ')') {
+        let depth_p: i32 = 0;
+        let wraps = true;
+        let idx: usize = 0;
+        while (idx < t.len) : (idx += 1) {
+            if (t[idx] == '(') depth_p += 1;
+            else if (t[idx] == ')') {
+                depth_p -= 1;
+                if (depth_p == 0 && idx + 1 < t.len) {
+                    wraps = false;
+                    break;
+                }
+            }
+        }
+        if (wraps) {
+            return std.fmt.allocPrint(alloc, "({s})", .{canonRelCalcInner(alloc, t[1 .. t.len - 1])}) catch t;
+        }
+    }
+
+    // Find top-level '+' or '-' first (lowest precedence).
+    let d: i32 = 0;
+    let i: usize = 0;
+    let split_idx: usize? = null;
+    let split_op: u8 = 0;
+    while (i < t.len) : (i += 1) {
+        const c = t[i];
+        if (c == '(') d += 1;
+        else if (c == ')' && d > 0) d -= 1;
+        else if (d == 0 && (c == '+' || c == '-') && i > 0 && isCssWs(t[i - 1]) && i + 1 < t.len && isCssWs(t[i + 1])) {
+            split_idx = i;
+            split_op = c;
+        }
+    }
+    if (split_idx == null) {
+        d = 0;
+        i = 0;
+        while (i < t.len) : (i += 1) {
+            const c = t[i];
+            if (c == '(') d += 1;
+            else if (c == ')' && d > 0) d -= 1;
+            else if (d == 0 && (c == '*' || c == '/')) {
+                split_idx = i;
+                split_op = c;
+            }
+        }
+    }
+
+    if (si := split_idx) {
+        const lhs_raw = trimCss(t[0..si]);
+        const rhs_raw = trimCss(t[si + 1 ..]);
+        let lhs = canonRelCalcInner(alloc, lhs_raw);
+        let rhs = canonRelCalcInner(alloc, rhs_raw);
+        if (split_op == '*' || split_op == '+') {
+            if (isCssNumericLiteral(rhs) && !isCssNumericLiteral(lhs)) {
+                const tmp = lhs;
+                lhs = rhs;
+                rhs = tmp;
+            }
+        }
+        return std.fmt.allocPrint(alloc, "{s} {c} {s}", .{ lhs, split_op, rhs }) catch t;
+    }
+
+    if (isStrictJsNumber(t)) {
+        const v = jsParseFloat(t);
+        if (std.math.isFinite(v)) return fmtNum(alloc, v);
+    }
+    return toLowerAlloc(alloc, t);
+}
+
+fn canonRelCalc(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const t = trimCss(raw);
+    if (!startsWithIgnoreCase(t, "calc(") || t[t.len - 1] != ')') return toLowerAlloc(alloc, t);
+    const inner = canonRelCalcInner(alloc, t[5 .. t.len - 1]);
+    return std.fmt.allocPrint(alloc, "calc({s})", .{inner}) catch toLowerAlloc(alloc, t);
+}
+
+fn normalizeCurrentColorRelative(alloc: std.mem.Allocator, val: []const u8): []const u8 {
+    const trimmed = trimCss(val);
+    const fb = parseColorFuncBody(trimmed) orelse return toLowerAlloc(alloc, trimmed);
+    const fn_low = toLowerAlloc(alloc, fb.fn_name);
+    const slash = splitTopSlash(alloc, fb.body);
+    if (slash.len == 0 || slash.len > 2) return toLowerAlloc(alloc, trimmed);
+
+    const main_toks = splitCssTokens(alloc, slash[0]);
+    let norm_toks = std.ArrayListUnmanaged([]const u8).empty;
+    for (tok of main_toks) {
+        if (startsWithIgnoreCase(tok, "calc(") && tok[tok.len - 1] == ')') {
+            norm_toks.append(alloc, canonRelCalc(alloc, tok)) catch {};
+        } else {
+            norm_toks.append(alloc, toLowerAlloc(alloc, tok)) catch {};
+        }
+    }
+    const main_str = joinSpace(alloc, norm_toks.items);
+
+    if (slash.len == 2) {
+        const a_raw = trimCss(slash[1]);
+        const a_low = toLowerAlloc(alloc, a_raw);
+        let a_norm = a_low;
+        if (std.mem.eql(u8, a_low, "none") || std.mem.eql(u8, a_low, "alpha")) {
+            a_norm = a_low;
+        } else if (startsWithIgnoreCase(a_low, "calc(") && a_low[a_low.len - 1] == ')') {
+            a_norm = canonRelCalc(alloc, a_low);
+        } else if (pct := parsePctToken(a_low)) {
+            const av = @max(0.0, @min(1.0, pct / 100.0));
+            a_norm = fmtNum(alloc, av);
+        } else if (isStrictJsNumber(a_low)) {
+            const av = @max(0.0, @min(1.0, jsParseFloat(a_low)));
+            a_norm = fmtNum(alloc, av);
+        }
+        return std.fmt.allocPrint(alloc, "{s}({s} / {s})", .{ fn_low, main_str, a_norm }) catch toLowerAlloc(alloc, trimmed);
+    }
+
+    return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_low, main_str }) catch toLowerAlloc(alloc, trimmed);
+}
+
 fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
     if (depth > 16 || val.len == 0) return val;
     const s = toLowerAlloc(alloc, trimCss(val));
     if (s.len == 0) return val;
 
-    if (isRelativeColorStart(s) && !containsWordIgnoreCase(s, "currentcolor")) {
-        const rel = resolveRelativeColorImpl(alloc, val, "rgb(0, 0, 0)", depth + 1);
-        if (!std.mem.eql(u8, rel, val)) return rel;
+    if (isRelativeColorStart(s)) {
+        if (!containsWordIgnoreCase(s, "currentcolor")) {
+            const rel = resolveRelativeColorImpl(alloc, val, "rgb(0, 0, 0)", depth + 1);
+            if (!std.mem.eql(u8, rel, val)) return rel;
+        } else {
+            return normalizeCurrentColorRelative(alloc, val);
+        }
     }
     if (namedRgb := lookupNamedColorRgb(alloc, s)) {
         return namedRgb;

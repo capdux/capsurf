@@ -4399,10 +4399,6 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
             if (quote != 0) {
                 buf.append(std.heap.c_allocator, quote) catch {};
             }
-            let pd = paren_depth;
-            while (pd > 0) : (pd -= 1) {
-                buf.append(std.heap.c_allocator, ')') catch {};
-            }
             let dd = depth;
             while (dd > 0) : (dd -= 1) {
                 buf.append(std.heap.c_allocator, '}') catch {};

@@ -309,6 +309,19 @@ fn findChildUnderAncestor(ctx: *JSContext, ancestor: JSValue, descendant: JSValu
 }
 
 fn childIndexBySibling(ctx: *JSContext, parent: JSValue, child: JSValue): u32 {
+    const cn = getChildNodesProp(ctx, parent);
+    defer JS_FreeValue(ctx, cn);
+    if (jsIsObj(cn)) {
+        const len = getArrayLen(ctx, cn);
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const item = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+            const matched = jsSameObj(item, child);
+            JS_FreeValue(ctx, item);
+            if (matched) return i;
+        }
+    }
+
     let idx: u32 = 0;
     let sib = getFirstChild(ctx, parent);
     let guard: usize = 0;

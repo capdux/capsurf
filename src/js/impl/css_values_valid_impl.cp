@@ -4686,7 +4686,7 @@ fn containsUnitOutsideUnitlessFuncs(s: []const u8): bool {
     while (i < s.len) {
         const ch = s[i];
         if (ch == '%') return true;
-        if (isAlpha(ch) || ch == '_' || ch == '-') {
+        if (isAlpha(ch) || ch == '_' || (ch == '-' && i + 1 < s.len && !isDigit(s[i + 1]) && s[i + 1] != '.')) {
             let id_end = i + 1;
             while (id_end < s.len && isIdentChar(s[id_end])) : (id_end += 1) {}
             if (id_end < s.len && s[id_end] == '(') {

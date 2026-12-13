@@ -162,6 +162,7 @@ pub enum MoliAlignKind {
     FlexEnd,
     Center,
     Baseline,
+    LastBaseline,
     Left,
     Right,
     SelfStart,
@@ -284,6 +285,13 @@ struct ClearedPctHeight {
     is_max_height: bool = false,
 }
 
+struct ReplacedMeasureEntry {
+    box_id: u32,
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    aspect_ratio: f32?,
+}
+
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
 struct TaffyDriverCtx {
     allocator: std.mem.Allocator,
@@ -298,6 +306,7 @@ struct TaffyDriverCtx {
     box_baseline: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
     box_va_shift: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
     text_entries: std.ArrayListUnmanaged(TextMeasureEntry) = std.ArrayListUnmanaged(TextMeasureEntry).empty,
+    replaced_entries: std.ArrayListUnmanaged(ReplacedMeasureEntry) = std.ArrayListUnmanaged(ReplacedMeasureEntry).empty,
     cleared_pct_heights: std.ArrayListUnmanaged(ClearedPctHeight) = std.ArrayListUnmanaged(ClearedPctHeight).empty,
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
@@ -314,6 +323,7 @@ struct TaffyDriverCtx {
             _.allocator.free(entry.text);
         }
         _.text_entries.deinit(_.allocator);
+        _.replaced_entries.deinit(_.allocator);
         _.cleared_pct_heights.deinit(_.allocator);
         _.owned_grid.deinit(_.allocator);
     }
@@ -1287,6 +1297,32 @@ fn td_measureTaffyNode(
     }
     const ctx: *TaffyDriverCtx = unsafe { @ptrFromInt(mc.user_data) };
     const entry_idx: usize = @as(usize, mc.tag);
+    if (mc.flags == 1) {
+        if (entry_idx >= ctx.replaced_entries.items.len) {
+            return TSize<f32>{ width: 0.0, height: 0.0 };
+        }
+        const rep = ctx.replaced_entries.items[entry_idx];
+        if (kw := known_width) {
+            if (kh := known_height) {
+                return TSize<f32>{ width: kw, height: kh };
+            }
+            if (r := rep.aspect_ratio) {
+                if (r > 0.0) {
+                    return TSize<f32>{ width: kw, height: kw / r };
+                }
+            }
+            return TSize<f32>{ width: kw, height: rep.intrinsic_h };
+        }
+        if (kh := known_height) {
+            if (r := rep.aspect_ratio) {
+                if (r > 0.0) {
+                    return TSize<f32>{ width: kh * r, height: kh };
+                }
+            }
+            return TSize<f32>{ width: rep.intrinsic_w, height: kh };
+        }
+        return TSize<f32>{ width: rep.intrinsic_w, height: rep.intrinsic_h };
+    }
     if (entry_idx >= ctx.text_entries.items.len) {
         return TSize<f32>{ width: 0.0, height: 0.0 };
     }
@@ -1606,6 +1642,7 @@ fn td_sniffLocalImageDims(raw_src: []const u8): ImageDims? {
 /// and resolves concrete dimensions into `style.size`.
 fn td_applyReplacedMeasurement(
     ctx: *TaffyDriverCtx,
+    box_id: u32,
     node: *const BoxNode,
     style: *taffy.Style,
     parent_avail_w: f32,
@@ -1619,7 +1656,7 @@ fn td_applyReplacedMeasurement(
     is_height_intrinsic: bool,
     width_reverted_to_ua: bool,
     height_reverted_to_ua: bool,
-) {
+): taffy.MeasureContext?! {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
 
@@ -1640,7 +1677,7 @@ fn td_applyReplacedMeasurement(
         if (style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.length(0.0);
         }
-        return;
+        return null;
     }
 
     if (td_isFormControlTag(tag) && !node.style.display.isFlexContainer() && !node.style.display.isGridContainer()) {
@@ -1702,7 +1739,7 @@ fn td_applyReplacedMeasurement(
         if (style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
         }
-        return;
+        return null;
     }
 
     // Media / img / svg / canvas / video / iframe / hr / br replaced elements.
@@ -1817,7 +1854,7 @@ fn td_applyReplacedMeasurement(
         if (style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.length(h);
         }
-        return;
+        return null;
     }
 
     let is_svg_data_img = false;
@@ -1965,10 +2002,12 @@ fn td_applyReplacedMeasurement(
             }
         }
     }
-    if (style.size.width.isAuto() && !stretch_cross_w) {
+    const need_stretch_ratio_measure = eff_pref_ratio != null
+        && ((stretch_cross_w && style.size.height.isAuto()) || (stretch_cross_h && style.size.width.isAuto()));
+    if (style.size.width.isAuto() && !stretch_cross_w && !(stretch_cross_h && eff_pref_ratio != null)) {
         style.size.width = taffy.Dimension.length(concrete[0]);
     }
-    if (style.size.height.isAuto() && !stretch_cross_h) {
+    if (style.size.height.isAuto() && !stretch_cross_h && !(stretch_cross_w && eff_pref_ratio != null)) {
         style.size.height = taffy.Dimension.length(concrete[1]);
     }
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
@@ -2020,6 +2059,22 @@ fn td_applyReplacedMeasurement(
             style.min_size.height = taffy.Dimension.length(auto_min_h);
         }
     }
+
+    if (need_stretch_ratio_measure) {
+        const rep_idx = ctx.replaced_entries.items.len;
+        ctx.replaced_entries.append(ctx.allocator, ReplacedMeasureEntry{
+            box_id: box_id,
+            intrinsic_w: concrete[0],
+            intrinsic_h: concrete[1],
+            aspect_ratio: eff_pref_ratio,
+        })?;
+        return taffy.MeasureContext{
+            user_data: unsafe { @intFromPtr(ctx) },
+            tag: @as(u32, @intCast(rep_idx)),
+            flags: 1,
+        };
+    }
+    return null;
 }
 
 fn td_isContentIntrinsic(k: MoliIntrinsicKind): bool {
@@ -2205,6 +2260,7 @@ fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool): taffy.AlignIt
         .FlexEnd => return .FlexEnd,
         .Center => return .Center,
         .Baseline => return .Baseline,
+        .LastBaseline => return .LastBaseline,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
     }
@@ -2236,6 +2292,7 @@ fn td_resolveAlignSelf(
         .FlexEnd => return .FlexEnd,
         .Center => return .Center,
         .Baseline => return .Baseline,
+        .LastBaseline => return .LastBaseline,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
         .SelfStart => return if (item_is_rtl == container_is_rtl) .Start else .End,
@@ -3120,8 +3177,9 @@ fn td_buildTaffySubtree(
     } else if (node.kind == .ListMarker) {
         td_applyListMarkerMeasurement(ctx, box_id, node, &style);
     } else if (node.kind == .Replaced) {
-        td_applyReplacedMeasurement(
+        text_measure_ctx = td_applyReplacedMeasurement(
             ctx,
+            box_id,
             node,
             &style,
             parent_avail_w,
@@ -3135,7 +3193,7 @@ fn td_buildTaffySubtree(
             has_gp && td_isContentIntrinsic(gp_val.height_intrinsic),
             has_gp && gp_val.width_reverted_to_ua,
             has_gp && gp_val.height_reverted_to_ua,
-        );
+        )?;
     }
 
     if (node.style.display.isGridContainer() && child_taffy_ids.items.len == 0 && (style.grid_template_columns.len > 0 || style.grid_template_rows.len > 0)) {
@@ -3288,6 +3346,7 @@ fn td_alignGridStaticPos(
         .FlexEnd => eff = .FlexEnd,
         .Center => eff = .Center,
         .Baseline => eff = .Baseline,
+        .LastBaseline => eff = .LastBaseline,
         .Stretch => eff = .Stretch,
     }
     const margin_box = box_size + margin_start + margin_end;
@@ -3300,7 +3359,7 @@ fn td_alignGridStaticPos(
             }
             return cb_start + free + margin_start;
         }
-        .Start, .FlexStart, .Baseline, .Stretch => {
+        .Start, .FlexStart, .Baseline, .LastBaseline, .Stretch => {
             if (is_rtl && eff == .Start) {
                 return cb_start + free + margin_start;
             }

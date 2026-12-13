@@ -103,6 +103,11 @@ fn ibIsObj(v: JSValue): bool {
     return v.tag == JS_TAG_OBJECT && !jsIsNull(v);
 }
 
+fn ibSameObj(a: JSValue, b: JSValue): bool {
+    if (!ibIsObj(a) || !ibIsObj(b)) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
 fn ibIsStr(v: JSValue): bool {
     return v.tag == JS_TAG_STRING;
 }
@@ -3138,13 +3143,26 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
     if (jsToBool(ctx, dt)) {
         const alen = ibGetArrayLen(ctx, arr);
-        let need_unshift = alen == 0;
-        if (!need_unshift) {
-            const first = JS_GetPropertyUint32(ctx, arr, 0);
-            need_unshift = ibGetNodeType(ctx, first) != 10;
-            JS_FreeValue(ctx, first);
+        let has_dt_in_arr = false;
+        let ai: u32 = 0;
+        while (ai < alen) : (ai += 1) {
+            const item = JS_GetPropertyUint32(ctx, arr, ai);
+            const matched = ibSameObj(item, dt);
+            JS_FreeValue(ctx, item);
+            if (matched) {
+                has_dt_in_arr = true;
+                break;
+            }
         }
-        if (need_unshift) {
+        let dt_attached = true;
+        const dt_norm = JS_GetPropertyStr(ctx, dt, "_capsurfDtNormalized");
+        if (jsToBool(ctx, dt_norm)) {
+            const dt_pn = JS_GetPropertyStr(ctx, dt, "parentNode");
+            dt_attached = ibSameObj(dt_pn, this_val);
+            JS_FreeValue(ctx, dt_pn);
+        }
+        JS_FreeValue(ctx, dt_norm);
+        if (!has_dt_in_arr && dt_attached) {
             const us_fn = JS_GetPropertyStr(ctx, arr, "unshift");
             if (JS_IsFunction(ctx, us_fn)) {
                 let u_args: [1]JSValue = [dt];

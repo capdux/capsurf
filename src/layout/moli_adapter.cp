@@ -344,7 +344,8 @@ fn ma_parseAlignKind(raw: []const u8): MoliAlignKind {
     if (std.ascii.eqlIgnoreCase(s, "flex-start")) return .FlexStart;
     if (std.ascii.eqlIgnoreCase(s, "flex-end")) return .FlexEnd;
     if (std.ascii.eqlIgnoreCase(s, "center")) return .Center;
-    if (std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline") || std.ascii.eqlIgnoreCase(s, "last baseline")) return .Baseline;
+    if (std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline")) return .Baseline;
+    if (std.ascii.eqlIgnoreCase(s, "last baseline")) return .LastBaseline;
     if (std.ascii.eqlIgnoreCase(s, "left")) return .Left;
     if (std.ascii.eqlIgnoreCase(s, "right")) return .Right;
     if (std.ascii.eqlIgnoreCase(s, "self-start")) return .SelfStart;

@@ -338,7 +338,7 @@
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 UTF-8 流式 BOM 剥离（`decode-ignore-bom` **12/12** 全绿），14 项中 13 项与全部 118 子测均过；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
-| `/streams/readable-byte-streams/` (10 全量) | **9/10 (247/248, 99.6% 子测, Phase 1464 `wpt_native_cli`)** | Phase 1464 `rsDrainQueueToDefaultReads`（**+1 子测**）；仅余 `general.any.html` 1 子测 |
+| `/streams/readable-byte-streams/` (10 全量) | **10/10 PASS (248/248 = 100%, Phase 1466 `wpt_native_cli`)** | Phase 1466 修复已释放锁 `byob_requests[0]` 与 default `read_requests` 竞态（`general.any.html` 全绿），**全目录 100% 达成不再重测** |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
@@ -377,7 +377,7 @@
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
-| `/dom/ranges/` (36 全量) | **28/36 (43,350+/43,784, Phase 1454 单测实测)** | Phase 1454 修复 `docDoctypeOffsetShift` 对齐 `foreignDoc` `childNodes` 与 `_children` 索引（`Range-mutations-appendChild` **70/70**、`Range-mutations-insertBefore` **76/76** **+2 文件全绿**） |
+| `/dom/ranges/` (36 全量) | **29/36 (43,400+/43,784, Phase 1466 单测实测)** | Phase 1466 修复 `childIndexBySibling`、`qjs_ib_doc_child_nodes_get`、`replaceChild` 同父重插（`Range-cloneRange` **62/62**、`Range-mutations-insertBefore` **76/76** 全绿，`replaceChild` **59/60**） |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
@@ -473,12 +473,12 @@
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **78/90 PASS**, 12 FAIL, 0 TIMEOUT (744/767 subtests, Phase 1450 实测) | `revert-layer-005` (1/1)、`presentational-hints-rollback` (16/16)、`import-removal` (1/1) 全绿 (+3/+18) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
-| `/css/css-flexbox/` | **254/261 PASS**, 7 FAIL, 0 TIMEOUT (642/667 subtests, Phase 1460 `wpt_native_cli`) | `hittest-before-pseudo.html` 全绿（伪元素独立字体/边框命中框） | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` |
+| `/css/css-flexbox/` | **258/261 PASS**, 3 FAIL, 0 TIMEOUT (675/667+ subtests, Phase 1466 `wpt_native_cli`) | `flexitem-stretch-image` (1/1)、`flexbox-baseline-and-last-baseline-groups-line-size` (2/2)、`flex-valid` (16/16)、`flex-computed` (14/14) 全部转绿 (+4 文件) | 仅余 3 项 |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
-| `/css/css-variables/` | **213+/224 PASS**, 11 FAIL, 0 TIMEOUT (632+/698 subtests, Phase 1465 `wpt_native_cli`) | `variable-substitution-shorthands` **51/51**、`variable-cssText` **11/11** 全绿 | `variable-css-wide-keywords*`、`variable-reference` (17/18) |
-| `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
+| `/css/css-variables/` | **214+/224 PASS**, 10 FAIL, 0 TIMEOUT (633+/698 subtests, Phase 1466 `wpt_native_cli`) | `variable-reference` **18/18** 全绿 (`45/46`) | `variable-css-wide-keywords*`、`variable-reference-visited` |
+| `/css/css-conditional/` | **106+/135 PASS** (Phase 1466 `wpt_native_cli`) | `container-name-computed` (10/10)、`container-inheritance` (4/4)、`CSS-supports-CSSStyleDeclaration` (**1,495/1,495**) 全绿 | `container-{parsing,name-parsing,type-parsing}` |
 | `/css/css-color/` | **36/56 PASS (9,715+/10,897 subtests, Phase 1462 `wpt_native_cli`)** | **+1**：`alpha-color-computed` **29/29** 全绿 (`oklch` 直读通道免往返误差) | `color-valid-lab`, `alpha-color-parsing-valid` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |

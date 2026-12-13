@@ -4965,3 +4965,12 @@
   - `css_style_decl_impl.cp` / `element_style_dir_impl.cp` / `element_core_impl.cp` / `window_css_rawmap_impl.cp` / `cssom_cascade_impl.cp`：`_styleCascadeText` 保留部分覆盖速记声明（`variable-substitution-shorthands` **51/51**、`variable-cssText` **11/11**）。
   - `element_ext_impl.cp`：`extHasScrollBox` 检查 `overflow-x/y`（`dom-element-scroll` **4/4**）。
 - **验证**：`minmax-` **19/19 (708/708)**、`variable-substitution-shorthands` **51/51**、`variable-cssText` **11/11**、`dom-element-scroll` **4/4**。
+
+## Phase 1466: `readable-byte-streams` 10/10 (100%)・`css-flexbox` 258/261 (+4)・`Range-cloneRange` 62/62・`container-inheritance` 4/4・`variable-reference` 18/18
+- **核心修复**：
+  - `streams_core_impl.cp`：已释放锁 `byob_requests[0]` 在 `enqueue` 时先入队已填充字节并交付 default `read_requests`（`readable-byte-streams` **10/10, 248/248 = 100%**）。
+  - `taffy_driver.cp` & `moli_adapter.cp`：`.Replaced` 比例 `MeasureContext`（`flexitem-stretch-image` **1/1**）+ `LastBaseline` 透传对接 `cp_agy`（`flexbox-baseline-and-last-baseline-groups-line-size` **2/2**）。
+  - `css_values_valid_impl.cp` & `cssom_norm_impl.cp`：区分负号数字与标识符（`flex-valid` **16/16**、`flex-computed` **14/14**）。
+  - `range_impl.cp` / `index_boot_impl.cp` / `node_core_impl.cp`：`childIndexBySibling`、`ibSameObj`、`replaceChild` 同父重插（`Range-cloneRange` **62/62**、`Range-mutations-insertBefore` **76/76**）。
+  - `cascade.cp` & `cssom_rules_impl.cp`：`container-*` `inherit`（`container-inheritance` **4/4**）；EOF 规则保留不补 `)`（`variable-reference` **18/18**）。
+- **验证**：**+9 文件全绿**，`/streams/readable-byte-streams/` 100% 通关。

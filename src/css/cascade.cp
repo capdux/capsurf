@@ -3635,6 +3635,9 @@ pub struct ComputedStyle {
     container_type: ContainerType = ContainerType.Normal;
     container_name_buf: [64]u8 = [0; 64];
     container_name_len: usize = 0;
+    parent_container_type: ContainerType = ContainerType.Normal;
+    parent_container_name_buf: [64]u8 = [0; 64];
+    parent_container_name_len: usize = 0;
     contain_style: bool = false;
     contain_layout: bool = false;
     contain_paint: bool = false;
@@ -4570,6 +4573,12 @@ pub struct ComputedStyle {
             }
             _.border_collapse = p.border_collapse;
             _.parent_border_collapse = p.border_collapse;
+            _.parent_container_type = p.container_type;
+            const pcn_len = @min(p.container_name_len, _.parent_container_name_buf.len);
+            if (pcn_len > 0) {
+                @memcpy(_.parent_container_name_buf[0..pcn_len], p.container_name_buf[0..pcn_len]);
+            }
+            _.parent_container_name_len = pcn_len;
             if (tag != .Table) {
                 _.border_spacing_h = p.border_spacing_h;
                 _.border_spacing_v = p.border_spacing_v;
@@ -8463,7 +8472,11 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "container-type")) {
             const cvt = std.mem.trim(u8, val, " \t\r\n");
-            if (std.ascii.eqlIgnoreCase(cvt, "initial") ||
+            if (std.ascii.eqlIgnoreCase(cvt, "inherit")) {
+                if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
+                    _.container_type = _.parent_container_type;
+                }
+            } else if (std.ascii.eqlIgnoreCase(cvt, "initial") ||
                 std.ascii.eqlIgnoreCase(cvt, "unset") ||
                 std.ascii.eqlIgnoreCase(cvt, "revert"))
             {
@@ -8479,7 +8492,15 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "container-name")) {
             const cn = std.mem.trim(u8, val, " \t\r\n");
-            if (cn.len == 0 ||
+            if (std.ascii.eqlIgnoreCase(cn, "inherit")) {
+                if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
+                    const clen = @min(_.parent_container_name_len, _.container_name_buf.len);
+                    if (clen > 0) {
+                        @memcpy(_.container_name_buf[0..clen], _.parent_container_name_buf[0..clen]);
+                    }
+                    _.container_name_len = clen;
+                }
+            } else if (cn.len == 0 ||
                 std.ascii.eqlIgnoreCase(cn, "none") ||
                 std.ascii.eqlIgnoreCase(cn, "initial") ||
                 std.ascii.eqlIgnoreCase(cn, "unset") ||
@@ -8488,7 +8509,7 @@ pub struct ComputedStyle {
                 if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
                     _.container_name_len = 0;
                 }
-            } else if (!std.ascii.eqlIgnoreCase(cn, "inherit")) {
+            } else {
                 if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
                     const clen = @min(cn.len, _.container_name_buf.len);
                     @memcpy(_.container_name_buf[0..clen], cn[0..clen]);
@@ -8499,6 +8520,19 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "container")) {
             const cv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(cv, "inherit")) {
+                if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
+                    const clen = @min(_.parent_container_name_len, _.container_name_buf.len);
+                    if (clen > 0) {
+                        @memcpy(_.container_name_buf[0..clen], _.parent_container_name_buf[0..clen]);
+                    }
+                    _.container_name_len = clen;
+                }
+                if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
+                    _.container_type = _.parent_container_type;
+                }
+                return;
+            }
             if (slash := std.mem.indexOfScalar(u8, cv, '/')) {
                 const name_part = std.mem.trim(u8, cv[0..slash], " \t\r\n");
                 const type_part = std.mem.trim(u8, cv[slash + 1 ..], " \t\r\n");
