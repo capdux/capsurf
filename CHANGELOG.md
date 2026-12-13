@@ -7330,3 +7330,8 @@
   - `src/eval/wpt_native_runner.cp`、`src/js/qjs_engine.cp`、`src/js/impl/{node_core_impl,fragment_shadow_impl,index_doc_ext_impl}.cp`
   - `test/e2e/cp/test_direct_cdp_e2e_batch74.cp`（7/12 PASS, 6.82s）、`test/e2e/cp/test_direct_cdp_e2e_batch75.cp`（38 用例）
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`CharacterData-surrogates` 8/8**，**`CharacterData-*` 9/9 (157/157 = 100%)**；`ParentNode-append/prepend` `24/25`, `21/22`）
+
+### Phase 1484 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_color_impl,cssom_norm_impl,cssom_props_impl,dom_binding_tail_impl,window_page_ops_impl,window_css_gcs_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-relative-color` **1,082/1,147 (+15)**，`DOMImplementation-createDocument` 修复 `U+037E`）

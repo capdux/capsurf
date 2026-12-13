@@ -5089,3 +5089,9 @@
   - `wpt_native_runner.cp`：工作线程栈升至 `64MB`，消除 Debug `WPT_THREADS=16` 栈溢出。
   - E2E 转 CP：`batch74`（12 用例，实测 **7/12 PASS**，6.82s）+ `batch75`（38 用例），全库非 Boa/V8 桥接专属 E2E 已 100% 转写为纯 CP 直连内核测试。
 - **验证**：`CharacterData-surrogates` **8/8 (100%)**，`ParentNode-append` **24/25**，`ParentNode-prepend` **21/22**，`batch74` **7/12**。
+
+## Phase 1484: `color-valid-relative-color` +15 (`1,082/1,147`) & `DOMImplementation-createDocument` `U+037E` 修复
+- **核心修复**：
+  - `cssom_color_impl.cp` / `cssom_norm_impl.cp` / `cssom_props_impl.cp` / `dom_binding_tail_impl.cp`：相对色 `calc()` 数学函数与 `±inf`、`lab`/`lch` `L` 上限钳位、同量纲相除、`currentColor` 透传及 `light-dark()` 继发解析。
+  - `window_page_ops_impl.cp` / `window_css_gcs_impl.cp`：支持 XML NameStartChar `U+037E`（`;`）及 `gcsIsSvgPresentationDefaultOverride`。
+- **验证**：`color-valid-relative-color` **1,082/1,147 (+15)**。

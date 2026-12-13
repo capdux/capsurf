@@ -479,7 +479,7 @@
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **219+/224 PASS**, 5 FAIL, 0 TIMEOUT (668+/698 subtests, Phase 1479 `wpt_native_cli`) | **`variable-css-wide-keywords-after-substitution` (6/6)** 全绿；`test_variable_legal_values` **16/23 (+16)** | `test_variable_legal_values` (7 项)、`variable-presentation-attribute`、`variable-font-face-01/02` |
 | `/css/css-conditional/` | **113/135 PASS** (Phase 1476 `wpt_native_cli`, `at-*` **66/67**、`js/` **1/1**、`container-queries/` **46/67**) | `var-evaluation` (**1/1** 全绿)、`font-relative-units-dynamic` (`8/12`) | `svg-root-size-container` (SIGSEGV)、`conditional-container-status` |
-| `/css/css-color/` | **42/56 PASS (10,033+/10,897 subtests, Phase 1480 `wpt_native_cli`)** | `color-valid-relative-color` **1,067/1,147 (+54)**；`color-computed-relative-color` **1,055/1,169** | `color-valid-relative-color` (80 项)、`color-computed-relative-color` (114 项) |
+| `/css/css-color/` | **42/56 PASS (10,048+/10,897 subtests, Phase 1484 `wpt_native_cli`)** | `color-valid-relative-color` **1,082/1,147 (+15)**；`color-computed-relative-color` **1,042/1,169** | `color-valid-relative-color` (65 项)、`color-computed-relative-color` (127 项) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
@@ -935,7 +935,7 @@
   - `batch72` (**已全过不再重测**): **8/8 PASS** (`2.54s`, PASS: `network-stylesheet-headers-demo`, `offscreen-canvas-demo`, `oopif-detach-teardown`, `oopif-heap-usage`, `oopif-late-spawn`, `oopif-postmessage`, `oopif-runtime-evaluate`, `oopif-worker-budget`)
   - `batch73` (**已全过不再重测**): **9/9 PASS** (`6.21s`, PASS: `page-script-demo`, `script-execution-probe`, `svg-document-render`, `svg-overflow-clip`, `svg-sprite-sidebar`, `tla-import-iife-fix-probe`, `wasm-bake-demo`, `ws-boot-demo`, `xhr-boot-demo`)
   - `batch74` (Phase 1483, `-m -d -o`, 4 线程 `6.82s`): **7/12 PASS** (PASS: `layout-cheap-demo`, `page-renderer-cjk`, `page-renderer-emoji`, `page-renderer-relaunch`, `font-heavy-eagerness`, `font-heavy-lazy-hook`, `page-renderer-screencast`; FAIL: `network-ua-override-demo`, `font-face-unicode-range-demo`, `font-face-variable-demo`, `page-renderer-parity`, `page-renderer-pdf`)
-  - `batch75` (Phase 1483 已转写 CP, 38 用例待测): `screencast-raf-pacing`, `screencast-idle-skip`, `screencast-partial-frames`, `boa-concurrent-import-demo`, `boa-heap-shape`, `boa-interner-reclaim`（全库非桥接专属 E2E 已 **100%** 转写 CP）
+  - `batch75` (Phase 1483, `-m -d -o`, 4 线程 `14.52s`): **17/38 子用例 PASS** (PASS: `boa-concurrent-import-demo` 1/1, `boa-heap-shape` 2/2, `boa-interner-reclaim` 2/3, `screencast-raf-pacing` 4/6, `screencast-idle-skip` 6/15, `screencast-partial-frames` 2/11；全库非桥接专属 E2E 已 **100%** 转写 CP)
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
 ### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）

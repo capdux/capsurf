@@ -4173,7 +4173,9 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
         let item2: ([]const u8)? = null;
         if (parts.len == 3 && startsWithIgnoreCase(parts[0], "in") && parts[0].len > 2 && isCssWs(parts[0][2])) {
             const sp_toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, trimCss(parts[0][2..])));
-            if (sp_toks.len == 3 && std.mem.eql(u8, sp_toks[1], "shorter") && std.mem.eql(u8, sp_toks[2], "hue")) {
+            if (sp_toks.len == 1 && std.mem.eql(u8, sp_toks[0], "oklab")) {
+                method_str = null;
+            } else if (sp_toks.len == 3 && std.mem.eql(u8, sp_toks[1], "shorter") && std.mem.eql(u8, sp_toks[2], "hue")) {
                 method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ sp_toks[0] }) catch null;
             } else {
                 method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ joinSlices(nctx.alloc, sp_toks, " ") }) catch null;

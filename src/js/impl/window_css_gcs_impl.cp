@@ -3291,6 +3291,23 @@ fn gcsApplyLazyDim(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValu
     }
 }
 
+fn gcsIsSvgPresentationDefaultOverride(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    normalized_pseudo: []const u8,
+    prop_low: []const u8,
+    cv: []const u8,
+): bool {
+    if (normalized_pseudo.len != 0) return false;
+    const is_def_val = (std.mem.eql(u8, prop_low, "clip") && std.mem.eql(u8, cv, "auto")) ||
+        (std.mem.eql(u8, prop_low, "stroke-width") && std.mem.eql(u8, cv, "1px"));
+    if (!is_def_val) return false;
+    if (!gcsIsSvgElement(ctx, alloc, element)) return false;
+    if (!gcsIsSvgPresentationProp(prop_low)) return false;
+    return gcsGetAttrStr(ctx, alloc, element, prop_low).len > 0;
+}
+
 fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue, prop_raw: []const u8): JSValue {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     const st = gcsGetNativeState(state_obj) ?? return jsNewString(ctx, "");
@@ -3348,7 +3365,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (gcsMapHas(ctx, cmap, p)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
         if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(p_low)) return jsNewString(ctx, "baseline");
-        return jsNewString(ctx, cv);
+        if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, p_low, cv)) {
+            return jsNewString(ctx, cv);
+        }
     }
     if (std.mem.startsWith(u8, p, "--")) {
         let reg = jsNull();
@@ -3424,13 +3443,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const cv = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
         if (cv.len > 0) {
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
-            const is_svg_clip_default = st.normalized_pseudo.len == 0 &&
-                std.mem.eql(u8, lower, "clip") &&
-                std.mem.eql(u8, cv, "auto") &&
-                gcsIsSvgElement(ctx, alloc, element) &&
-                gcsIsSvgPresentationProp(lower) &&
-                gcsGetAttrStr(ctx, alloc, element, lower).len > 0;
-            if (!is_svg_clip_default) {
+            if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv)) {
                 return jsNewString(ctx, cv);
             }
         }

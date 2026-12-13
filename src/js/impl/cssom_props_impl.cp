@@ -756,7 +756,13 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                 if (term_unit_kind[depth] != 0 && sub_kind != 0) return false;
                 if (term_unit_kind[depth] == 0) term_unit_kind[depth] = sub_kind;
             } else if (op == '/') {
-                if (sub_kind != 0) return false;
+                if (sub_kind != 0) {
+                    if (term_unit_kind[depth] == sub_kind) {
+                        term_unit_kind[depth] = 0;
+                    } else {
+                        return false;
+                    }
+                }
             } else {
                 term_unit_kind[depth] = sub_kind;
             }
@@ -811,7 +817,13 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                 if (term_unit_kind[depth] != 0 && val_kind != 0) return false;
                 if (term_unit_kind[depth] == 0) term_unit_kind[depth] = val_kind;
             } else if (op == '/') {
-                if (val_kind != 0) return false;
+                if (val_kind != 0) {
+                    if (term_unit_kind[depth] == val_kind) {
+                        term_unit_kind[depth] = 0;
+                    } else {
+                        return false;
+                    }
+                }
             } else {
                 term_unit_kind[depth] = val_kind;
             }

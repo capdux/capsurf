@@ -1047,7 +1047,22 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                         if (jsIsException(ln_v)) { poClearExc(ctx); ln_v = jsUndefined(); }
                         if (!jsIsUndefined(ln_v) && !jsIsNull(ln_v) && jsToBool(ctx, ln_v)) {
                             const lns = poToSlice(ctx, alloc, ln_v);
-                            matched = std.mem.eql(u8, lns, q_lower);
+                            let px_v = unsafe { JS_GetPropertyStr(ctx, cur, "prefix") };
+                            if (jsIsException(px_v)) { poClearExc(ctx); px_v = jsUndefined(); }
+                            if (!jsIsUndefined(px_v) && !jsIsNull(px_v) && jsToBool(ctx, px_v)) {
+                                const pxs = poToSlice(ctx, alloc, px_v);
+                                if (pxs.len > 0) {
+                                    if (q_lower.len == pxs.len + 1 + lns.len && q_lower[pxs.len] == ':') {
+                                        matched = std.mem.eql(u8, q_lower[0..pxs.len], pxs) && std.mem.eql(u8, q_lower[pxs.len + 1 ..], lns);
+                                    }
+                                } else {
+                                    matched = std.mem.eql(u8, lns, q_lower);
+                                }
+                                alloc.free(pxs);
+                            } else {
+                                matched = std.mem.eql(u8, lns, q_lower);
+                            }
+                            JS_FreeValue(ctx, px_v);
                             alloc.free(lns);
                         } else {
                             let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
@@ -1905,7 +1920,7 @@ fn poGetOrCreateWm(ctx: *JSContext, g: JSValue, prop: [*:0]const u8): JSValue {
 fn poIsXmlNameStartCp(cp: u21): bool {
     return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || cp == '_' || cp == ':' ||
         (cp >= 0xC0 && cp <= 0xD6) || (cp >= 0xD8 && cp <= 0xF6) || (cp >= 0xF8 && cp <= 0x2FF) ||
-        (cp >= 0x370 && cp <= 0x37D) || (cp >= 0x37F && cp <= 0x1FFF) ||
+        (cp >= 0x370 && cp <= 0x1FFF) ||
         cp == 0x200C || cp == 0x200D || (cp >= 0x2070 && cp <= 0x218F) ||
         (cp >= 0x2C00 && cp <= 0x2FEF) || (cp >= 0x3001 && cp <= 0xD7FF) ||
         (cp >= 0xF900 && cp <= 0xFDCF) || (cp >= 0xFDF0 && cp <= 0xFFFD);

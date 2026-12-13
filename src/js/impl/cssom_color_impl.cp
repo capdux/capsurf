@@ -750,6 +750,104 @@ fn parseExprFactor(p: *ExprParser): ExprVal? {
         return inner;
     }
     const rest = p.body[p.pos..];
+    // Math functions: calc, sin, cos, tan, asin, acos, atan, atan2, min, max, clamp, pow, sqrt, abs, sign
+    let fn_len: usize = 0;
+    while (fn_len < rest.len && (isAlpha(rest[fn_len]) || isDigit(rest[fn_len]) || rest[fn_len] == '-')) : (fn_len += 1) {}
+    if (fn_len > 0 && fn_len < rest.len && rest[fn_len] == '(') {
+        const fn_name = rest[0..fn_len];
+        p.pos += fn_len + 1;
+        let args: [16]ExprVal = [ExprVal{ v: 0.0, u: "" }; 16];
+        let argc: usize = 0;
+        skipParserWs(p);
+        if (p.pos < p.body.len && p.body[p.pos] != ')') {
+            while (true) {
+                const arg_opt = parseExprAdd(p);
+                if (arg_opt == null) return null;
+                if (argc < 16) {
+                    args[argc] = arg_opt.?;
+                    argc += 1;
+                }
+                skipParserWs(p);
+                if (p.pos < p.body.len && p.body[p.pos] == ',') {
+                    p.pos += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        if (p.pos >= p.body.len || p.body[p.pos] != ')') return null;
+        p.pos += 1;
+        if (argc == 0) return null;
+        if (std.ascii.eqlIgnoreCase(fn_name, "calc") && argc == 1) {
+            return args[0];
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "sin") && argc == 1) {
+            const rad = if (std.ascii.eqlIgnoreCase(args[0].u, "deg")) args[0].v * std.math.pi / 180.0 else args[0].v;
+            return ExprVal{ v: std.math.sin(rad), u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "cos") && argc == 1) {
+            const rad = if (std.ascii.eqlIgnoreCase(args[0].u, "deg")) args[0].v * std.math.pi / 180.0 else args[0].v;
+            return ExprVal{ v: std.math.cos(rad), u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "tan") && argc == 1) {
+            const rad = if (std.ascii.eqlIgnoreCase(args[0].u, "deg")) args[0].v * std.math.pi / 180.0 else args[0].v;
+            return ExprVal{ v: std.math.tan(rad), u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "asin") && argc == 1) {
+            return ExprVal{ v: std.math.asin(args[0].v) * 180.0 / std.math.pi, u: "deg" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "acos") && argc == 1) {
+            return ExprVal{ v: std.math.acos(args[0].v) * 180.0 / std.math.pi, u: "deg" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "atan") && argc == 1) {
+            return ExprVal{ v: std.math.atan(args[0].v) * 180.0 / std.math.pi, u: "deg" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "atan2") && argc == 2) {
+            return ExprVal{ v: std.math.atan2(args[0].v, args[1].v) * 180.0 / std.math.pi, u: "deg" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "sqrt") && argc == 1) {
+            return ExprVal{ v: std.math.sqrt(args[0].v), u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "abs") && argc == 1) {
+            return ExprVal{ v: @abs(args[0].v), u: args[0].u };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "sign") && argc == 1) {
+            const sv = if (std.math.isNan(args[0].v)) args[0].v else if (args[0].v > 0.0) @as(f64, 1.0) else if (args[0].v < 0.0) @as(f64, -1.0) else args[0].v;
+            return ExprVal{ v: sv, u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "pow") && argc == 2) {
+            return ExprVal{ v: std.math.pow(f64, args[0].v, args[1].v), u: "" };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "min")) {
+            let mv = args[0].v;
+            let k: usize = 1;
+            while (k < argc) : (k += 1) {
+                if (std.math.isNan(args[k].v)) {
+                    mv = args[k].v;
+                    break;
+                }
+                if (args[k].v < mv) mv = args[k].v;
+            }
+            return ExprVal{ v: mv, u: args[0].u };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "max")) {
+            let mv = args[0].v;
+            let k: usize = 1;
+            while (k < argc) : (k += 1) {
+                if (std.math.isNan(args[k].v)) {
+                    mv = args[k].v;
+                    break;
+                }
+                if (args[k].v > mv) mv = args[k].v;
+            }
+            return ExprVal{ v: mv, u: args[0].u };
+        }
+        if (std.ascii.eqlIgnoreCase(fn_name, "clamp") && argc == 3) {
+            const cv = @max(args[0].v, @min(args[1].v, args[2].v));
+            return ExprVal{ v: cv, u: args[1].u };
+        }
+        return null;
+    }
     // Constants: infinity, nan, pi, e
     const const_names: [4][]const u8 = ["infinity", "nan", "pi", "e"];
     for (cname of const_names) {
@@ -804,18 +902,37 @@ fn parseExprFactor(p: *ExprParser): ExprVal? {
             break;
         }
     }
-    return ExprVal{ v: num_val, u: unit };
+    let final_val = num_val;
+    let final_unit = unit;
+    if (std.ascii.eqlIgnoreCase(unit, "rad")) {
+        final_val = num_val * 180.0 / std.math.pi;
+        final_unit = "deg";
+    } else if (std.ascii.eqlIgnoreCase(unit, "grad")) {
+        final_val = num_val * 0.9;
+        final_unit = "deg";
+    } else if (std.ascii.eqlIgnoreCase(unit, "turn")) {
+        final_val = num_val * 360.0;
+        final_unit = "deg";
+    }
+    return ExprVal{ v: final_val, u: final_unit };
 }
 
-fn evalArithPure(body: []const u8): f64? {
+fn evalArithPureExt(body: []const u8, allow_angle: bool): f64? {
     let p = ExprParser{ body: body, pos: 0 };
     const res_opt = parseExprAdd(&p);
     skipParserWs(&p);
     if (p.pos != p.body.len) return null;
     if (res := res_opt) {
-        if (res.u.len == 0 && std.math.isFinite(res.v)) return res.v;
+        if (!std.math.isNan(res.v)) {
+            if (res.u.len == 0) return res.v;
+            if (allow_angle && std.ascii.eqlIgnoreCase(res.u, "deg")) return res.v;
+        }
     }
     return null;
+}
+
+fn evalArithPure(body: []const u8): f64? {
+    return evalArithPureExt(body, false);
 }
 
 fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
@@ -1052,6 +1169,9 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
         }
     }
     if (std.mem.indexOfScalar(u8, trimmed, '\\') != null) return null;
+    const is_rgb_none = (startsWithIgnoreCase(trimmed, "rgb(") ||
+        startsWithIgnoreCase(trimmed, "rgba(")) &&
+        containsIgnoreCase(trimmed, "none");
     const is_hsl_none = (startsWithIgnoreCase(trimmed, "hsl(") ||
         startsWithIgnoreCase(trimmed, "hsla(")) &&
         containsIgnoreCase(trimmed, "none");
@@ -1060,6 +1180,7 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
         (containsIgnoreCase(trimmed, "rad") || containsIgnoreCase(trimmed, "grad") || containsIgnoreCase(trimmed, "turn"));
     if (containsIgnoreCase(trimmed, "from") ||
         containsIgnoreCase(trimmed, "hwb(") ||
+        is_rgb_none ||
         is_hsl_none ||
         is_lch_angle ||
         containsIgnoreCase(trimmed, "color-mix") ||
@@ -1282,20 +1403,24 @@ fn convertColor(parsed: ParsedColor, targetSpace: []const u8): ([4](f64?))? {
     return arr4Opt(out[0], out[1], out[2], parsed.ch[3]);
 }
 
-fn parseAnyColor(alloc: std.mem.Allocator, cStr: []const u8, depth: u32): ParsedColor? {
+fn parseAnyColorWithCC(alloc: std.mem.Allocator, cStr: []const u8, currentColorStr: []const u8, depth: u32): ParsedColor? {
     if (depth > 16) return null;
     const raw = trimCss(cStr);
-    if (raw.len == 0 || isKeywordColorSkip(raw)) return null;
+    if (raw.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(raw, "currentcolor") && currentColorStr.len > 0) {
+        return parseAnyColorWithCC(alloc, currentColorStr, currentColorStr, depth + 1);
+    }
+    if (isKeywordColorSkip(raw)) return null;
     if (startsWithIgnoreCase(raw, "contrast-color(") && raw[raw.len - 1] == ')') {
         if (cc := evalContrastColor(alloc, raw, depth + 1)) {
-            return parseAnyColor(alloc, cc, depth + 1);
+            return parseAnyColorWithCC(alloc, cc, currentColorStr, depth + 1);
         }
         return null;
     }
     if (containsWordIgnoreCase(raw, "from")) {
-        const resolved = resolveRelativeColorImpl(alloc, raw, "rgb(0, 0, 0)", depth + 1);
+        const resolved = resolveRelativeColorImpl(alloc, raw, if (currentColorStr.len > 0) currentColorStr else "rgb(0, 0, 0)", depth + 1);
         if (!std.mem.eql(u8, resolved, raw) && !containsWordIgnoreCase(resolved, "from")) {
-            return parseAnyColor(alloc, resolved, depth + 1);
+            return parseAnyColorWithCC(alloc, resolved, currentColorStr, depth + 1);
         }
     }
     if ((startsWithIgnoreCase(raw, "rgb(") || startsWithIgnoreCase(raw, "rgba(")) &&
@@ -1318,7 +1443,7 @@ fn parseAnyColor(alloc: std.mem.Allocator, cStr: []const u8, depth: u32): Parsed
             }
         }
     }
-    const nc = normalizeSingleColorImpl(alloc, raw, depth + 1);
+    const nc = normalizeSingleColorWithCC(alloc, raw, currentColorStr, depth + 1);
     const low = toLowerAlloc(alloc, trimCss(nc));
     if (std.mem.eql(u8, low, "transparent")) {
         return ParsedColor{ space: "srgb", ch: [0.0, 0.0, 0.0, 0.0] };
@@ -1393,7 +1518,11 @@ fn parseAnyColor(alloc: std.mem.Allocator, cStr: []const u8, depth: u32): Parsed
     return null;
 }
 
-fn mixColors(
+fn parseAnyColor(alloc: std.mem.Allocator, cStr: []const u8, depth: u32): ParsedColor? {
+    return parseAnyColorWithCC(alloc, cStr, "", depth);
+}
+
+fn mixColorsWithCC(
     alloc: std.mem.Allocator,
     rawSpace: []const u8,
     hueMethod: []const u8,
@@ -1401,12 +1530,13 @@ fn mixColors(
     p1: f64,
     c2Str: []const u8,
     p2: f64,
+    currentColorStr: []const u8,
     depth: u32,
 ): ([]const u8)? {
     const space = if (std.mem.eql(u8, rawSpace, "xyz")) "xyz-d65" else rawSpace;
     const cats = getSpaceCats(space) orelse return null;
-    const parsed1 = parseAnyColor(alloc, c1Str, depth + 1) orelse return null;
-    const parsed2 = parseAnyColor(alloc, c2Str, depth + 1) orelse return null;
+    const parsed1 = parseAnyColorWithCC(alloc, c1Str, currentColorStr, depth + 1) orelse return null;
+    const parsed2 = parseAnyColorWithCC(alloc, c2Str, currentColorStr, depth + 1) orelse return null;
     const c1 = convertColor(parsed1, space) orelse return null;
     const c2 = convertColor(parsed2, space) orelse return null;
 
@@ -1939,17 +2069,20 @@ fn normalizeAlphaRelative(alloc: std.mem.Allocator, val: []const u8, depth: u32)
     return std.fmt.allocPrint(alloc, "alpha(from {s})", .{ origin_norm }) catch toLowerAlloc(alloc, trimmed);
 }
 
-fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
+fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, currentColorStr: []const u8, depth: u32): []const u8 {
     if (depth > 16 || val.len == 0) return val;
     const s = toLowerAlloc(alloc, trimCss(val));
     if (s.len == 0) return val;
+    if (std.mem.eql(u8, s, "currentcolor") && currentColorStr.len > 0) {
+        return currentColorStr;
+    }
 
     if (isRelativeColorStart(s)) {
         if (startsWithIgnoreCase(s, "alpha(")) {
             return normalizeAlphaRelative(alloc, val, depth + 1);
         }
-        if (!containsWordIgnoreCase(s, "currentcolor")) {
-            const rel = resolveRelativeColorImpl(alloc, val, "rgb(0, 0, 0)", depth + 1);
+        if (!containsWordIgnoreCase(s, "currentcolor") || currentColorStr.len > 0) {
+            const rel = resolveRelativeColorImpl(alloc, val, if (currentColorStr.len > 0) currentColorStr else "rgb(0, 0, 0)", depth + 1);
             if (!std.mem.eql(u8, rel, val)) return rel;
         }
         return normalizeCurrentColorRelative(alloc, val);
@@ -2047,8 +2180,7 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                 const ev1 = evalColorExpr(alloc, chParts[1]);
                 const ev2 = evalColorExpr(alloc, chParts[2]);
                 const evA = if (slash.len == 2) evalColorExpr(alloc, slash[1]) else if (chParts.len == 4) evalColorExpr(alloc, chParts[3]) else "";
-                if (containsWordIgnoreCase(body, "none") ||
-                    startsWithIgnoreCase(ev0, "calc(") ||
+                if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
                     startsWithIgnoreCase(ev2, "calc(") ||
                     startsWithIgnoreCase(evA, "calc("))
@@ -2058,18 +2190,20 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                         normHueDeg(alloc, ev0), fmtSl(alloc, ev1, true), fmtSl(alloc, ev2, false), aOut,
                     }) catch val;
                 }
-                let h = jsParseFloat(ev0);
-                if (endsWithIgnoreCase(ev0, "rad")) h = h * 180.0 / std.math.pi;
-                else if (endsWithIgnoreCase(ev0, "grad")) h = h * 0.9;
-                else if (endsWithIgnoreCase(ev0, "turn")) h = h * 360.0;
+                let h = if (std.ascii.eqlIgnoreCase(ev0, "none")) 0.0 else jsParseFloat(ev0);
+                if (!std.ascii.eqlIgnoreCase(ev0, "none")) {
+                    if (endsWithIgnoreCase(ev0, "rad")) h = h * 180.0 / std.math.pi;
+                    else if (endsWithIgnoreCase(ev0, "grad")) h = h * 0.9;
+                    else if (endsWithIgnoreCase(ev0, "turn")) h = h * 360.0;
+                }
                 h = if (std.math.isFinite(h)) @mod(@mod(h, 360.0) + 360.0, 360.0) else 0.0;
-                const satRaw = jsParseFloat(ev1) / 100.0;
-                const litRaw = jsParseFloat(ev2) / 100.0;
+                const satRaw = if (std.ascii.eqlIgnoreCase(ev1, "none")) 0.0 else jsParseFloat(ev1) / 100.0;
+                const litRaw = if (std.ascii.eqlIgnoreCase(ev2, "none")) 0.0 else jsParseFloat(ev2) / 100.0;
                 const sat = if (std.math.isNan(satRaw)) 0.0 else @max(0.0, @min(1.0, satRaw));
                 const lit = if (std.math.isNan(litRaw)) 0.0 else @max(0.0, @min(1.0, litRaw));
                 let a: f64 = 1.0;
                 if (evA.len > 0) {
-                    a = parseEvalColorAlpha(evA);
+                    a = if (std.ascii.eqlIgnoreCase(evA, "none")) 0.0 else parseEvalColorAlpha(evA);
                 }
                 if (std.math.isFinite(h) && !std.math.isNan(sat) && !std.math.isNan(lit) && !std.math.isNan(a)) {
                     const c = (1.0 - @abs(2.0 * lit - 1.0)) * sat;
@@ -2101,8 +2235,7 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                 const ev1 = evalColorExpr(alloc, chParts[1]);
                 const ev2 = evalColorExpr(alloc, chParts[2]);
                 const evA = if (slash.len == 2) evalColorExpr(alloc, slash[1]) else "";
-                if (containsWordIgnoreCase(body, "none") ||
-                    startsWithIgnoreCase(ev0, "calc(") ||
+                if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
                     startsWithIgnoreCase(ev2, "calc(") ||
                     startsWithIgnoreCase(evA, "calc("))
@@ -2112,18 +2245,20 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                         normHueDeg(alloc, ev0), fmtWb(alloc, ev1), fmtWb(alloc, ev2), aOut,
                     }) catch val;
                 }
-                let h = jsParseFloat(ev0);
-                if (endsWithIgnoreCase(ev0, "rad")) h = h * 180.0 / std.math.pi;
-                else if (endsWithIgnoreCase(ev0, "grad")) h = h * 0.9;
-                else if (endsWithIgnoreCase(ev0, "turn")) h = h * 360.0;
+                let h = if (std.ascii.eqlIgnoreCase(ev0, "none")) 0.0 else jsParseFloat(ev0);
+                if (!std.ascii.eqlIgnoreCase(ev0, "none")) {
+                    if (endsWithIgnoreCase(ev0, "rad")) h = h * 180.0 / std.math.pi;
+                    else if (endsWithIgnoreCase(ev0, "grad")) h = h * 0.9;
+                    else if (endsWithIgnoreCase(ev0, "turn")) h = h * 360.0;
+                }
                 h = if (std.math.isFinite(h)) @mod(@mod(h, 360.0) + 360.0, 360.0) else 0.0;
-                const wRaw = jsParseFloat(ev1) / 100.0;
-                const bkRaw = jsParseFloat(ev2) / 100.0;
+                const wRaw = if (std.ascii.eqlIgnoreCase(ev1, "none")) 0.0 else jsParseFloat(ev1) / 100.0;
+                const bkRaw = if (std.ascii.eqlIgnoreCase(ev2, "none")) 0.0 else jsParseFloat(ev2) / 100.0;
                 const w = if (std.math.isNan(wRaw)) 0.0 else @max(0.0, wRaw);
                 const bk = if (std.math.isNan(bkRaw)) 0.0 else @max(0.0, bkRaw);
                 let a: f64 = 1.0;
                 if (evA.len > 0) {
-                    a = parseEvalColorAlpha(evA);
+                    a = if (std.ascii.eqlIgnoreCase(evA, "none")) 0.0 else parseEvalColorAlpha(evA);
                 }
                 if (std.math.isFinite(h) && !std.math.isNan(w) && !std.math.isNan(bk) && !std.math.isNan(a)) {
                     if (w + bk >= 1.0) {
@@ -2284,7 +2419,7 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                 const pv1 = p1.?;
                 const pv2 = p2.?;
                 if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 > 0.0) {
-                    if (mixed := mixColors(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, depth + 1)) {
+                    if (mixed := mixColorsWithCC(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, currentColorStr, depth + 1)) {
                         return mixed;
                     }
                 }
@@ -2363,8 +2498,7 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
                 mult = 360.0;
             }
             if (matched_unit > 0) {
-                const n = std.fmt.parseFloat(f64, numStr) catch 0.0;
-                out.appendSlice(alloc, fmtNumPlain(alloc, n * mult)) catch {};
+                out.appendSlice(alloc, inner[i .. j + matched_unit]) catch {};
                 i = j + matched_unit;
                 continue;
             }
@@ -2433,10 +2567,25 @@ fn evalRelExpr(alloc: std.mem.Allocator, expr: []const u8, vars: []const RelVar,
     if (isStrictJsNumber(e)) {
         return jsParseFloat(e);
     }
-    if (startsWithIgnoreCase(e, "calc(") && e[e.len - 1] == ')') {
-        const inner = trimCss(e[5 .. e.len - 1]);
+    if ((startsWithIgnoreCase(e, "calc(") ||
+        startsWithIgnoreCase(e, "min(") ||
+        startsWithIgnoreCase(e, "max(") ||
+        startsWithIgnoreCase(e, "clamp(") ||
+        startsWithIgnoreCase(e, "sin(") ||
+        startsWithIgnoreCase(e, "cos(") ||
+        startsWithIgnoreCase(e, "tan(") ||
+        startsWithIgnoreCase(e, "asin(") ||
+        startsWithIgnoreCase(e, "acos(") ||
+        startsWithIgnoreCase(e, "atan(") ||
+        startsWithIgnoreCase(e, "atan2(") ||
+        startsWithIgnoreCase(e, "pow(") ||
+        startsWithIgnoreCase(e, "sqrt(") ||
+        startsWithIgnoreCase(e, "abs(") ||
+        startsWithIgnoreCase(e, "sign(")) && e[e.len - 1] == ')')
+    {
+        const inner = if (startsWithIgnoreCase(e, "calc(")) trimCss(e[5 .. e.len - 1]) else e;
         const sub = substituteRelCalc(alloc, inner, vars, pctScale);
-        if (rv := evalArithPure(sub)) {
+        if (rv := evalArithPureExt(sub, isAngle)) {
             return rv;
         }
     }
@@ -2508,9 +2657,9 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
     if (std.ascii.eqlIgnoreCase(originStr, "currentcolor")) {
         originStr = if (currentColorStr.len > 0) currentColorStr else "rgb(0, 0, 0)";
     }
-    originStr = normalizeCssColorImpl(alloc, originStr, depth + 1);
+    originStr = normalizeCssColorWithCC(alloc, originStr, currentColorStr, depth + 1);
 
-    const parsedOrigin = parseAnyColor(alloc, originStr, depth + 1) orelse return val;
+    const parsedOrigin = parseAnyColorWithCC(alloc, originStr, currentColorStr, depth + 1) orelse return val;
     const oa_opt = parsedOrigin.ch[3];
     if (isAlphaFn) {
         const alphaVars: [1]RelVar = [RelVar{ name: "alpha", val: oa_opt }];
@@ -2597,11 +2746,11 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         const aRes = resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..]);
         if (hVal == null || sVal == null || lVal == null || aRes == null) {
             let sh: []const u8 = "none";
-            if (hv := hVal) sh = fmtNum(alloc, @mod(@mod(hv, 360.0) + 360.0, 360.0));
+            if (hv := hVal) sh = fmtNum(alloc, if (std.math.isFinite(hv)) @mod(@mod(hv, 360.0) + 360.0, 360.0) else 0.0);
             let ss: []const u8 = "none";
-            if (sv := sVal) ss = fmtNum(alloc, @max(0.0, sv));
+            if (sv := sVal) ss = std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, @max(0.0, sv))}) catch "none";
             let sl: []const u8 = "none";
-            if (lv := lVal) sl = fmtNum(alloc, lv);
+            if (lv := lVal) sl = std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, lv)}) catch "none";
             return std.fmt.allocPrint(alloc, "hsl({s} {s} {s}{s})", .{
                 sh, ss, sl, fmtRelAlphaSuffix(alloc, aRes),
             }) catch val;
@@ -2650,11 +2799,11 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         const aRes = resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..]);
         if (hVal == null || wVal == null || bVal == null || aRes == null) {
             let sh: []const u8 = "none";
-            if (hv := hVal) sh = fmtNum(alloc, @mod(@mod(hv, 360.0) + 360.0, 360.0));
+            if (hv := hVal) sh = fmtNum(alloc, if (std.math.isFinite(hv)) @mod(@mod(hv, 360.0) + 360.0, 360.0) else 0.0);
             let sw: []const u8 = "none";
-            if (wv := wVal) sw = fmtNum(alloc, wv);
+            if (wv := wVal) sw = std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, wv)}) catch "none";
             let sb: []const u8 = "none";
-            if (bv := bVal) sb = fmtNum(alloc, bv);
+            if (bv := bVal) sb = std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, bv)}) catch "none";
             return std.fmt.allocPrint(alloc, "hwb({s} {s} {s}{s})", .{
                 sh, sw, sb, fmtRelAlphaSuffix(alloc, aRes),
             }) catch val;
@@ -2700,7 +2849,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const ca = evalRelExpr(alloc, toks[2], vars[0..], 125.0, false);
             const cb = evalRelExpr(alloc, toks[3], vars[0..], 125.0, false);
             let sL: []const u8 = "none";
-            if (v := cL) sL = fmtNum(alloc, @max(0.0, v));
+            if (v := cL) sL = fmtNum(alloc, @max(0.0, @min(100.0, v)));
             const sa = fmtNum(alloc, ca);
             const sb = fmtNum(alloc, cb);
             return std.fmt.allocPrint(alloc, "lab({s} {s} {s}{s})", .{
@@ -2730,7 +2879,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const cC = evalRelExpr(alloc, toks[2], vars[0..], 150.0, false);
             const cH = evalRelExpr(alloc, toks[3], vars[0..], 100.0, true);
             let sL: []const u8 = "none";
-            if (v := cL) sL = fmtNum(alloc, @max(0.0, v));
+            if (v := cL) sL = fmtNum(alloc, @max(0.0, @min(100.0, v)));
             let sC: []const u8 = "none";
             if (v := cC) sC = fmtNum(alloc, @max(0.0, v));
             let sH: []const u8 = "none";
@@ -3031,7 +3180,11 @@ fn fmtSrgbNoneComp(a: std.mem.Allocator, c: []const u8): []const u8 {
     return fmtFixed(a, v / 255.0, 8);
 }
 
-fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
+fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
+    return normalizeSingleColorWithCC(alloc, val, "", depth);
+}
+
+fn normalizeCssColorWithCC(alloc: std.mem.Allocator, val: []const u8, currentColorStr: []const u8, depth: u32): []const u8 {
     if (depth > 16 || val.len == 0) return val;
     if (isFastCanonicalRgbNoAlloc(val)) return val;
 
@@ -3075,11 +3228,15 @@ fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32):
         }
     }
 
-    let res = normalizeSingleColorImpl(alloc, trimmed, depth + 1);
+    let res = normalizeSingleColorWithCC(alloc, trimmed, currentColorStr, depth + 1);
     if (containsIgnoreCase(res, "rgb(") || containsIgnoreCase(res, "rgba(")) {
         res = normalizeEmbeddedRgbCalls(alloc, res);
     }
     return res;
+}
+
+fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
+    return normalizeCssColorWithCC(alloc, val, "", depth);
 }
 
 // =========================================================================

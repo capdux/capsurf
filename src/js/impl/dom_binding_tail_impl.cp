@@ -3077,6 +3077,93 @@ fn dtlResolveLightDark(
         return jsNewString(ctx, "rgb(0, 0, 0)");
     }
 
+    if (dtlContainsIgnoreCase(cur, "from ") ||
+        dtlContainsIgnoreCase(cur, "color-mix(") ||
+        dtlContainsIgnoreCase(cur, "lab(") ||
+        dtlContainsIgnoreCase(cur, "oklab(") ||
+        dtlContainsIgnoreCase(cur, "lch(") ||
+        dtlContainsIgnoreCase(cur, "oklch(") ||
+        dtlContainsIgnoreCase(cur, "hwb(") ||
+        dtlContainsIgnoreCase(cur, "color("))
+    {
+        if (dtlContainsIgnoreCase(cur, "from ")) {
+            const rel_fn = JS_GetPropertyStr(ctx, global, "__capsurf_resolveRelativeColor");
+            defer JS_FreeValue(ctx, rel_fn);
+            if (JS_IsFunction(ctx, rel_fn)) {
+                let cc_val = jsUndefined();
+                if (dtlAsciiLowerEql(prop_name, "color")) {
+                    const p = if (dtlIsObj(el)) JS_GetPropertyStr(ctx, el, "parentElement") else jsNull();
+                    defer JS_FreeValue(ctx, p);
+                    if (dtlIsTruthy(ctx, p)) {
+                        let p_args: [1]JSValue = [p];
+                        const pcs = JS_Call(ctx, wrapped_gcs, global, 1, unsafe { @ptrCast(&p_args[0]) });
+                        if (!jsIsException(pcs)) {
+                            defer JS_FreeValue(ctx, pcs);
+                            const gpv = JS_GetPropertyStr(ctx, pcs, "getPropertyValue");
+                            defer JS_FreeValue(ctx, gpv);
+                            if (JS_IsFunction(ctx, gpv)) {
+                                const c_str = jsNewString(ctx, "color");
+                                let c_args: [1]JSValue = [c_str];
+                                const cr = JS_Call(ctx, gpv, pcs, 1, unsafe { @ptrCast(&c_args[0]) });
+                                JS_FreeValue(ctx, c_str);
+                                if (!jsIsException(cr)) cc_val = cr else dtlClearExc(ctx);
+                            }
+                        } else {
+                            dtlClearExc(ctx);
+                        }
+                    }
+                } else if (dtlIsTruthy(ctx, el)) {
+                    let e_args: [1]JSValue = [el];
+                    const ecs = JS_Call(ctx, wrapped_gcs, global, 1, unsafe { @ptrCast(&e_args[0]) });
+                    if (!jsIsException(ecs)) {
+                        defer JS_FreeValue(ctx, ecs);
+                        const gpv = JS_GetPropertyStr(ctx, ecs, "getPropertyValue");
+                        defer JS_FreeValue(ctx, gpv);
+                        if (JS_IsFunction(ctx, gpv)) {
+                            const c_str = jsNewString(ctx, "color");
+                            let c_args: [1]JSValue = [c_str];
+                            const cr = JS_Call(ctx, gpv, ecs, 1, unsafe { @ptrCast(&c_args[0]) });
+                            JS_FreeValue(ctx, c_str);
+                            if (!jsIsException(cr)) cc_val = cr else dtlClearExc(ctx);
+                        }
+                    } else {
+                        dtlClearExc(ctx);
+                    }
+                }
+                if (cc_val.tag != JS_TAG_STRING) {
+                    JS_FreeValue(ctx, cc_val);
+                    cc_val = jsNewString(ctx, "rgb(0, 0, 0)");
+                }
+                defer JS_FreeValue(ctx, cc_val);
+                const cur_js = jsNewString(ctx, cur);
+                defer JS_FreeValue(ctx, cur_js);
+                let r_args: [2]JSValue = [cur_js, cc_val];
+                const resolved = JS_Call(ctx, rel_fn, global, 2, unsafe { @ptrCast(&r_args[0]) });
+                if (!jsIsException(resolved)) {
+                    if (resolved.tag == JS_TAG_STRING) return resolved;
+                    JS_FreeValue(ctx, resolved);
+                } else {
+                    dtlClearExc(ctx);
+                }
+            }
+        } else {
+            const norm_fn = JS_GetPropertyStr(ctx, global, "__capsurf_normalizeCssColor");
+            defer JS_FreeValue(ctx, norm_fn);
+            if (JS_IsFunction(ctx, norm_fn)) {
+                const cur_js = jsNewString(ctx, cur);
+                defer JS_FreeValue(ctx, cur_js);
+                let n_args: [1]JSValue = [cur_js];
+                const resolved = JS_Call(ctx, norm_fn, global, 1, unsafe { @ptrCast(&n_args[0]) });
+                if (!jsIsException(resolved)) {
+                    if (resolved.tag == JS_TAG_STRING) return resolved;
+                    JS_FreeValue(ctx, resolved);
+                } else {
+                    dtlClearExc(ctx);
+                }
+            }
+        }
+    }
+
     const nc = dtlNormColor(alloc, cur);
     defer if (nc.len > 0) alloc.free(nc);
     return jsNewString(ctx, nc);
