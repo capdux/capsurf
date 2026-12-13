@@ -4741,8 +4741,11 @@ fn countUtf8Cols(s: []const u8): usize {
         }
 
         let before_vis = is_self_visible;
+        if (bd := style.before_display) {
+            if (bd.isNone()) before_vis = false;
+        }
         if (bv := style.before_visibility) {
-            before_vis = (bv == Visibility.Visible);
+            before_vis = before_vis && (bv == Visibility.Visible);
         }
         if (before_vis && r.visible && style.has_before_content && style.before_content_len > 0 && paint_style.text_color.a > 0) {
             const before_pseudo_txt = style.before_content_buf[0..style.before_content_len];
@@ -4761,8 +4764,11 @@ fn countUtf8Cols(s: []const u8): usize {
             }
         }
         let after_vis = is_self_visible;
+        if (ad := style.after_display) {
+            if (ad.isNone()) after_vis = false;
+        }
         if (av := style.after_visibility) {
-            after_vis = (av == Visibility.Visible);
+            after_vis = after_vis && (av == Visibility.Visible);
         }
         if (after_vis && r.visible && style.has_after_content && style.after_content_len > 0 && paint_style.text_color.a > 0) {
             const after_pseudo_txt = style.after_content_buf[0..style.after_content_len];
@@ -4773,7 +4779,7 @@ fn countUtf8Cols(s: []const u8): usize {
             const is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
             let inline_end_x = r.x + pad_l;
-            let has_inline_content = (style.has_before_content && style.before_content_len > 0);
+            let has_inline_content = (before_vis && style.has_before_content && style.before_content_len > 0);
             if (has_inline_content) {
                 const before_txt = style.before_content_buf[0..style.before_content_len];
                 const before_w = if (is_ahem || fsz >= 14.0)
@@ -4806,7 +4812,20 @@ fn countUtf8Cols(s: []const u8): usize {
                         if (cr.visible) {
                             has_inline_content = true;
                             const c_elem_x = @max(inline_end_x, cr.x - eff_scroll_dx);
-                            inline_end_x = @max(inline_end_x, c_elem_x + cr.width);
+                            let c_elem_w = cr.width;
+                            if ((is_ahem || fsz >= 14.0) && cnode.first_child != NULL_NODE && cnode.first_child == cnode.last_child) {
+                                const gc = &doc.nodes.items[@as(usize, cnode.first_child)];
+                                if (gc.node_type == NodeType.Text) {
+                                    const gtrimmed = std.mem.trim(u8, gc.text_content, " \t\r\n");
+                                    if (gtrimmed.len > 0) {
+                                        const c_ps = cst.extractPaintStyle(cr.width, fsz, vw, vh);
+                                        const c_pad = cst.padding_left.resolvePx(cr.width, fsz, 16.0, vw, vh) + cst.padding_right.resolvePx(cr.width, fsz, 16.0, vw, vh);
+                                        const g_w = @as(f32, @floatFromInt(countUtf8Cols(gtrimmed))) * scaled_h + c_pad + c_ps.border_left_width + c_ps.border_right_width;
+                                        c_elem_w = @max(c_elem_w, g_w);
+                                    }
+                                }
+                            }
+                            inline_end_x = @max(inline_end_x, c_elem_x + c_elem_w);
                         }
                     }
                 }
@@ -4950,10 +4969,60 @@ fn countUtf8Cols(s: []const u8): usize {
                                         text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
-                                    const btxt = ps.before_content_buf[0..ps.before_content_len];
-                                    const has_lead_sp = node.text_content.len > 0 && (node.text_content[0] == ' ' || node.text_content[0] == '\t' || node.text_content[0] == '\n') && btxt[btxt.len - 1] != ' ';
-                                    const cols = countUtf8Cols(btxt) + (if (has_lead_sp) @as(usize, 1) else @as(usize, 0));
-                                    text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                    let b_not_none = true;
+                                    if (bd := ps.before_display) {
+                                        if (bd.isNone()) b_not_none = false;
+                                    }
+                                    if (b_not_none) {
+                                        const btxt = ps.before_content_buf[0..ps.before_content_len];
+                                        const has_lead_sp = node.text_content.len > 0 && (node.text_content[0] == ' ' || node.text_content[0] == '\t' || node.text_content[0] == '\n') && btxt[btxt.len - 1] != ' ';
+                                        const cols = countUtf8Cols(btxt) + (if (has_lead_sp) @as(usize, 1) else @as(usize, 0));
+                                        text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                    }
+                                } else if (!ps.display.isNone() && !ps.display.is_keyword && ps.display.pair.outside == .Inline && pnode_t.parent != NULL_NODE && @as(usize, pnode_t.parent) < styles.len && @as(usize, pnode_t.parent) < rects.len) {
+                                    const gp_id = pnode_t.parent;
+                                    const gps = &styles[@as(usize, gp_id)];
+                                    let gp_b_not_none = true;
+                                    if (gbd := gps.before_display) {
+                                        if (gbd.isNone()) gp_b_not_none = false;
+                                    }
+                                    if (gp_b_not_none && gps.has_before_content && gps.before_content_len > 0) {
+                                        const gp_rect = rects[@as(usize, gp_id)];
+                                        if (@abs(r.y - gp_rect.y) < fsz * 1.5) {
+                                            let gp_x = gp_rect.x;
+                                            if (gps.position == CssPosition.Fixed) {
+                                                gp_x -= 0.0;
+                                            } else if (gps.position == CssPosition.Absolute) {
+                                                gp_x -= abs_scroll_dx;
+                                            } else {
+                                                gp_x -= eff_scroll_dx;
+                                            }
+                                            const gp_pad_l = gps.padding_left.resolvePx(gp_rect.width, fsz, 16.0, vw, vh);
+                                            const gp_ps = gps.extractPaintStyle(gp_rect.width, 16.0, vw, vh);
+                                            const gbtxt = gps.before_content_buf[0..gps.before_content_len];
+                                            let cur_ix = gp_x + gp_ps.border_left_width + gp_pad_l + @as(f32, @floatFromInt(countUtf8Cols(gbtxt))) * scaled_h;
+                                            let gcid = doc.nodes.items[@as(usize, gp_id)].first_child;
+                                            while (gcid != NULL_NODE && gcid != parent_id && @as(usize, gcid) < doc.nodes.items.len) {
+                                                const gcnode = &doc.nodes.items[@as(usize, gcid)];
+                                                if (gcnode.node_type == NodeType.Text) {
+                                                    const gctrim = std.mem.trim(u8, gcnode.text_content, " \t\r\n");
+                                                    if (gctrim.len > 0) {
+                                                        cur_ix += @as(f32, @floatFromInt(countUtf8Cols(gctrim))) * scaled_h;
+                                                    }
+                                                } else if (gcnode.node_type == NodeType.Element && @as(usize, gcid) < rects.len && @as(usize, gcid) < styles.len) {
+                                                    const gcst = &styles[@as(usize, gcid)];
+                                                    if (!gcst.display.isNone() && !gcst.display.is_keyword && gcst.display.pair.outside == .Inline) {
+                                                        const gcr = rects[@as(usize, gcid)];
+                                                        if (gcr.visible) {
+                                                            cur_ix = @max(cur_ix, gcr.x - eff_scroll_dx + gcr.width);
+                                                        }
+                                                    }
+                                                }
+                                                gcid = gcnode.next_sibling;
+                                            }
+                                            text_x = @max(text_x, cur_ix);
+                                        }
+                                    }
                                 }
                             }
                         }

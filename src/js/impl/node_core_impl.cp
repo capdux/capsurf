@@ -1326,15 +1326,84 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
         return webidlThrowTypeError(ctx, "Target required");
     }
     const target = unsafe { argv[0] };
+    if (target.tag != JS_TAG_OBJECT || getNodeType(ctx, target) <= 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
+    }
     const opts = if (argc >= 2 && unsafe { argv[1].tag == JS_TAG_OBJECT }) JS_DupValue(ctx, unsafe { argv[1] }) else JS_NewObject(ctx);
     defer JS_FreeValue(ctx, opts);
+
+    const cl_v = JS_GetPropertyStr(ctx, opts, "childList");
+    const has_cl = jsToBool(ctx, cl_v);
+    JS_FreeValue(ctx, cl_v);
+
+    const attr_v = JS_GetPropertyStr(ctx, opts, "attributes");
+    const attr_defined = !jsIsUndefined(attr_v);
+    let has_attr = jsToBool(ctx, attr_v);
+    JS_FreeValue(ctx, attr_v);
+
+    const cd_v = JS_GetPropertyStr(ctx, opts, "characterData");
+    const cd_defined = !jsIsUndefined(cd_v);
+    let has_cd = jsToBool(ctx, cd_v);
+    JS_FreeValue(ctx, cd_v);
+
+    const aov_v = JS_GetPropertyStr(ctx, opts, "attributeOldValue");
+    const aov_defined = !jsIsUndefined(aov_v);
+    const aov_true = jsToBool(ctx, aov_v);
+    JS_FreeValue(ctx, aov_v);
+
+    const af_v = JS_GetPropertyStr(ctx, opts, "attributeFilter");
+    const af_defined = !jsIsUndefined(af_v);
+
+    const cdov_v = JS_GetPropertyStr(ctx, opts, "characterDataOldValue");
+    const cdov_defined = !jsIsUndefined(cdov_v);
+    const cdov_true = jsToBool(ctx, cdov_v);
+    JS_FreeValue(ctx, cdov_v);
+
+    const sub_v = JS_GetPropertyStr(ctx, opts, "subtree");
+    const has_sub = jsToBool(ctx, sub_v);
+    JS_FreeValue(ctx, sub_v);
+
+    if ((aov_defined || af_defined) && !attr_defined) {
+        has_attr = true;
+    }
+    if (cdov_defined && !cd_defined) {
+        has_cd = true;
+    }
+
+    if (!has_cl && !has_attr && !has_cd) {
+        JS_FreeValue(ctx, af_v);
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+    }
+    if ((aov_true || af_defined) && !has_attr) {
+        JS_FreeValue(ctx, af_v);
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' or 'attributeFilter' when 'attributes' is true or omitted.");
+    }
+    if (cdov_true && !has_cd) {
+        JS_FreeValue(ctx, af_v);
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' when 'characterData' is true or omitted.");
+    }
+
+    const norm_opts = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, norm_opts, "childList", jsBool(has_cl));
+    * = JS_SetPropertyStr(ctx, norm_opts, "attributes", jsBool(has_attr));
+    * = JS_SetPropertyStr(ctx, norm_opts, "characterData", jsBool(has_cd));
+    * = JS_SetPropertyStr(ctx, norm_opts, "subtree", jsBool(has_sub));
+    * = JS_SetPropertyStr(ctx, norm_opts, "attributeOldValue", jsBool(aov_true));
+    * = JS_SetPropertyStr(ctx, norm_opts, "characterDataOldValue", jsBool(cdov_true));
+    if (af_defined) {
+        * = JS_SetPropertyStr(ctx, norm_opts, "attributeFilter", af_v);
+    } else {
+        JS_FreeValue(ctx, af_v);
+    }
+    defer JS_FreeValue(ctx, norm_opts);
+
     const alloc = std.heap.c_allocator;
 
     let updated = false;
     for (*sub of mo.targets.items) {
         if (isSameTarget(ctx, sub.target, target)) {
             JS_FreeValue(ctx, sub.options);
-            sub.options = JS_DupValue(ctx, opts);
+            sub.options = JS_DupValue(ctx, norm_opts);
             updated = true;
             break;
         }
@@ -1342,7 +1411,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     if (!updated) {
         mo.targets.append(alloc, MutationTargetSub{
             target: JS_DupValue(ctx, target),
-            options: JS_DupValue(ctx, opts),
+            options: JS_DupValue(ctx, norm_opts),
         }) catch {};
     }
 
@@ -4020,6 +4089,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, el_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, el_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
     }
 
     if (char_proto.tag == JS_TAG_OBJECT) {

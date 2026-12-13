@@ -452,6 +452,59 @@ fn createAttrObject(
     return jsUndefined();
 }
 
+@c fn qjs_attr_lookup_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
+    if (ptr == null) return jsException();
+    const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
+    if (jsIsException(oe)) return oe;
+    defer JS_FreeValue(ctx, oe);
+    if (jsIsNull(oe) || jsIsUndefined(oe)) return jsNull();
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "lookupNamespaceURI") };
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return jsNull();
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    let args: [1]JSValue = [arg0];
+    return unsafe { JS_Call(ctx, fn_v, oe, 1, @ptrCast(&args[0])) };
+}
+
+@c fn qjs_attr_lookup_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
+    if (ptr == null) return jsException();
+    const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
+    if (jsIsException(oe)) return oe;
+    defer JS_FreeValue(ctx, oe);
+    if (jsIsNull(oe) || jsIsUndefined(oe)) return jsNull();
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "lookupPrefix") };
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return jsNull();
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    let args: [1]JSValue = [arg0];
+    return unsafe { JS_Call(ctx, fn_v, oe, 1, @ptrCast(&args[0])) };
+}
+
+@c fn qjs_attr_is_default_namespace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
+    if (ptr == null) return jsException();
+    const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
+    if (jsIsException(oe)) return oe;
+    defer JS_FreeValue(ctx, oe);
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (!jsIsNull(oe) && !jsIsUndefined(oe)) {
+        const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "isDefaultNamespace") };
+        defer JS_FreeValue(ctx, fn_v);
+        if (JS_IsFunction(ctx, fn_v)) {
+            let args: [1]JSValue = [arg0];
+            return unsafe { JS_Call(ctx, fn_v, oe, 1, @ptrCast(&args[0])) };
+        }
+    }
+    if (jsIsNull(arg0) || jsIsUndefined(arg0)) return jsBool(true);
+    let len: usize = 0;
+    const cs = unsafe { JS_ToCStringLen2(ctx, &len, arg0, 0) };
+    if (cs == null) return jsException();
+    defer JS_FreeCString(ctx, cs.?);
+    return jsBool(len == 0);
+}
+
 @c fn qjs_attr_get_base_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
@@ -1350,6 +1403,9 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
     webidlDefineGetterSetter(ctx, attr_proto, "namespaceURI", qjs_attr_get_namespace_uri, null);
     webidlDefineGetterSetter(ctx, attr_proto, "specified", qjs_attr_get_specified, null);
     webidlDefineMethod(ctx, attr_proto, "isSameNode", qjs_attr_is_same_node, 1);
+    webidlDefineMethod(ctx, attr_proto, "lookupNamespaceURI", qjs_attr_lookup_namespace_uri, 1);
+    webidlDefineMethod(ctx, attr_proto, "lookupPrefix", qjs_attr_lookup_prefix, 1);
+    webidlDefineMethod(ctx, attr_proto, "isDefaultNamespace", qjs_attr_is_default_namespace, 1);
     webidlDefineMethod(ctx, attr_proto, "cloneNode", qjs_attr_clone_node, 0);
     webidlDefineToStringTag(ctx, attr_proto, "Attr");
 

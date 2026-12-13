@@ -7509,3 +7509,9 @@
   - `src/dom/dom.cp`、`src/css/matcher.cp`
   - `src/js/impl/{attr_map_impl,element_scroll_geom_impl,selector_impl,index_boot_impl,index_doc_ext_impl,fragment_shadow_impl,element_ext_impl,window_css_rawmap_impl,window_css_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`Node-baseURI` 9/9**、**`display-contents-focusable-001` 1/1**、**`display-contents-focus` 5/5**、`ParentNode-querySelector-All` `1,944/1,975`）
+
+### Phase 1519 (2026-12-14)
+- **修改**：
+  - `src/cdp/session.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch75.cp`
+  - `src/js/impl/{node_core_impl,node_dom_core_impl,attr_map_impl,window_css_gcs_impl}.cp`、`src/render/painter.cp`
+  - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch75` 37/38 (97.4%)**、**`MutationObserver-sanity` 16/16**、`Node-lookupNamespaceURI` `74/75`）

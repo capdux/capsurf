@@ -47,6 +47,7 @@ fn recordCase(res: *SuiteResult, name: []const u8, ok: bool) {
 
 fn pumpSimple(client: *DirectCdpClient, sleep_us: u32) {
     * = usleep(sleep_us);
+    client.session.pumpTimers();
     client.session.ctx.drainJobs();
     let nav_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
     let nav_evt_cnt: usize = 0;
@@ -1116,7 +1117,7 @@ fn runPartialTransformOverflowText(client: *DirectCdpClient, res: *SuiteResult) 
 fn runPartialPageScroll(client: *DirectCdpClient, res: *SuiteResult, name: []const u8, format_str: []const u8) {
     let html_buf: std.ArrayList(u8) = .empty;
     defer html_buf.deinit(client.alloc);
-    const head = "<!doctype html><html><head><style>body{margin:0;font:16px monospace;}#header{position:fixed;top:0;left:0;width:300px;height:40px;background:#0000ff;}#footer{position:fixed;bottom:30px;right:30px;width:80px;height:30px;background:#ff0000;outline:16px solid #000;}#sticky{position:sticky;top:50px;height:20px;width:200px;background:#00ff00;}</style></head><body><div id=\"header\"></div><div id=\"footer\"></div>";
+    const head = "<!doctype html><html><head><style>body{margin:0;font:16px monospace;}#header{position:fixed;top:0;left:0;width:300px;height:40px;background:#0000ff;z-index:1;}#footer{position:fixed;bottom:30px;right:30px;width:80px;height:30px;background:#ff0000;outline:16px solid #000;z-index:1;}#sticky{position:sticky;top:50px;height:20px;width:200px;background:#00ff00;}</style></head><body><div id=\"header\"></div><div id=\"footer\"></div>";
     html_buf.appendSlice(client.alloc, head) catch {
         recordCase(res, name, false);
         return;

@@ -2801,6 +2801,41 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     return callMethod1(ctx, parent, "lookupNamespaceURI", p_arg);
 }
 
+@c fn qjs_ndc_is_default_namespace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const alloc = std.heap.c_allocator;
+    let ns_opt: ([]u8)? = null;
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        if (!jsIsNull(arg0) && !jsIsUndefined(arg0)) {
+            if (s := jsValToAllocSlice(ctx, arg0, alloc)) {
+                if (s.len > 0) {
+                    ns_opt = s;
+                } else {
+                    alloc.free(s);
+                }
+            }
+        }
+    }
+    defer if (s := ns_opt) alloc.free(s);
+
+    const def_ns = callMethod1(ctx, this_val, "lookupNamespaceURI", jsNull());
+    if (jsIsException(def_ns)) return def_ns;
+    defer JS_FreeValue(ctx, def_ns);
+
+    if (jsIsNull(def_ns) || jsIsUndefined(def_ns)) {
+        return jsBool(ns_opt == null);
+    }
+    const def_s = jsValToAllocSlice(ctx, def_ns, alloc) orelse return jsBool(ns_opt == null);
+    defer alloc.free(def_s);
+    if (def_s.len == 0) {
+        return jsBool(ns_opt == null);
+    }
+    if (ns := ns_opt) {
+        return jsBool(std.mem.eql(u8, def_s, ns));
+    }
+    return jsBool(false);
+}
+
 @c fn qjs_ndc_lookup_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsNull();
     const arg0 = unsafe { argv[0] };
@@ -3159,6 +3194,9 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     const lp_fn = JS_NewCFunction2(ctx, qjs_ndc_lookup_prefix, "lookupPrefix", 1, JS_CFUNC_generic, 0);
     markNativeVal(ctx, lp_fn, "lookupPrefix");
     * = JS_SetPropertyStr(ctx, node_proto, "lookupPrefix", JS_DupValue(ctx, lp_fn));
+    const idn_fn = JS_NewCFunction2(ctx, qjs_ndc_is_default_namespace, "isDefaultNamespace", 1, JS_CFUNC_generic, 0);
+    markNativeVal(ctx, idn_fn, "isDefaultNamespace");
+    * = JS_SetPropertyStr(ctx, node_proto, "isDefaultNamespace", JS_DupValue(ctx, idn_fn));
 
     markNativeVal(ctx, node_ctor, "Node");
     * = JS_DefinePropertyValueStr(ctx, global, "Node", JS_DupValue(ctx, node_ctor), JS_PROP_C_W_E);
@@ -3277,12 +3315,19 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
                 * = JS_SetPropertyStr(ctx, attr_proto, "lookupPrefix", JS_DupValue(ctx, lp_fn));
             }
             JS_FreeValue(ctx, a_lp);
+
+            const a_idn = JS_GetPropertyStr(ctx, attr_proto, "isDefaultNamespace");
+            if (!jsToBool(ctx, a_idn)) {
+                * = JS_SetPropertyStr(ctx, attr_proto, "isDefaultNamespace", JS_DupValue(ctx, idn_fn));
+            }
+            JS_FreeValue(ctx, a_idn);
         }
         JS_FreeValue(ctx, attr_proto);
     }
     JS_FreeValue(ctx, attr_ctor);
     JS_FreeValue(ctx, lnu_fn);
     JS_FreeValue(ctx, lp_fn);
+    JS_FreeValue(ctx, idn_fn);
 
     // Expose global helpers
     webidlDefineMethod(ctx, global, "isParsedNode", qjs_ndc_is_parsed_node, 1);

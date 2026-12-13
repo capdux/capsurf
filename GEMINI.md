@@ -573,3 +573,6 @@
     - 编译 `wpt_native_cli.cp`、`src/main.cp` 及所有 CP 测试二进制时，**默认一律使用 `cap build -m -d -o <out>`（模块化增量 Debug 并行编译）**，严禁日常调试默认走 `-m -r -f`（3~5 分钟）；仅当 Debug 模式确实影响测试正确性或超时（必须 Release 才能通过/定速）时，才切回 `-m -r` Release 编译。
   - **Debug `-fno-llvm` + 栈扩容提速固化（2026-12-13 3h 审计新增）**：
     - `cap build -m -d -o` 默认走 Zig `-fno-llvm` Native 后端，633 模块全内核增量构建仅 **17–24s**（较 ReleaseFast `~371s` 提速 **18x**）；运行 Debug 测试二进制时必须配合 `ulimit -s 65536`（且 `wpt_native_runner.cp` 工作线程栈保持 `64MB`），遇到深递归单测（如 `color-computed-relative-color`）必要时切 `WPT_THREADS=1` 走主线程 `64MB` 栈防溢出。
+  - **Debug 深度 DOM/CSS 默认单线程与配额恢复去重铁律（2026-12-14 3h 审计新增）**：
+    - Debug 模式下运行深度 DOM/CSS 选择器或级联全量测试（如 `Element-matches`、`container-queries/`、`/dom/nodes/`）直接默认使用 `WPT_THREADS=1`，避免 4 线程在 64MB 栈溢出崩溃后被迫重跑浪费时间与 Token；
+    - 配额重置重启后先执行 `git status -s` 核对在途改动，严禁向新子智能体重复派发已有未提交改动的同文件任务。

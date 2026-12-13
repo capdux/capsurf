@@ -8408,6 +8408,27 @@ pub struct CdpPageSession {
             _.ctx.freeValue(val_sc);
         }
 
+        if (_.has_document) {
+            const v_win_sc = _.ctx.eval("[window.scrollX || 0, window.scrollY || 0].join(',')");
+            defer _.ctx.freeValue(v_win_sc);
+            if (!jsIsException(v_win_sc)) {
+                const s_win = _.ctx.toCString(v_win_sc);
+                if (s_win.len > 0) {
+                    let it_win = std.mem.splitScalar(u8, s_win, ',');
+                    if (sx_str := it_win.next()) {
+                        if (sx_val := std.fmt.parseFloat(f32, sx_str) catch null) {
+                            _.scroll_x = sx_val;
+                        }
+                    }
+                    if (sy_str := it_win.next()) {
+                        if (sy_val := std.fmt.parseFloat(f32, sy_str) catch null) {
+                            _.scroll_y = sy_val;
+                        }
+                    }
+                }
+            }
+        }
+
         const opts = ScreenshotOptions{
             viewport_w: vw,
             viewport_h: vh,

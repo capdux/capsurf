@@ -5290,3 +5290,9 @@
   - `element_scroll_geom_impl.cp`：`sgGetBorderWidthPx` 跳过 `display: contents` 消除整数溢出崩溃（`display-contents-focusable-001` **1/1**、`display-contents-focus` **5/5**）。
   - `selector_impl.cp` / `index_boot_impl.cp` / `index_doc_ext_impl.cp` / `fragment_shadow_impl.cp`：按 WebIDL `DOMString` 转换 `null`/`undefined`（`ParentNode-querySelector-All` `1,944/1,975`）。
 - **验证**：`Node-baseURI` 9/9、`display-contents-focusable-001` 1/1、`display-contents-focus` 5/5、`ParentNode-querySelector-All` 1,944/1,975。
+
+## Phase 1519: E2E `batch75` 37/38 (97.4%)、`MutationObserver-sanity` 16/16 & `Node-lookupNamespaceURI` 74/75
+- **核心修复**：
+  - `src/cdp/session.cp` & `test_direct_cdp_e2e_batch75.cp`：`captureSceneInternal` 同步 `window.scrollX/Y`，`pumpSimple` 补全 `pumpTimers()`，`runPartialPageScroll` `#header`/`#footer` 增加 `z-index:1`（`page scroll png/jpeg` 与 `rAF follows frame rate` 全绿）。
+  - `node_core_impl.cp` / `node_dom_core_impl.cp` / `attr_map_impl.cp`：`MutationObserverInit` 规范校验、`isDefaultNamespace`、以及 `Attr.prototype` 命名空间方法。
+- **验证**：`batch75` **37/38 (14.30s)**，`MutationObserver-sanity` **16/16**，`Node-lookupNamespaceURI` **74/75**。
