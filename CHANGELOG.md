@@ -7335,3 +7335,8 @@
 - **修改**：
   - `src/js/impl/{cssom_color_impl,cssom_norm_impl,cssom_props_impl,dom_binding_tail_impl,window_page_ops_impl,window_css_gcs_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-relative-color` **1,082/1,147 (+15)**，`DOMImplementation-createDocument` 修复 `U+037E`）
+
+### Phase 1485 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{index_doc_ext_impl,window_page_ops_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`ParentNode-append` 25/25**、**`ParentNode-prepend` 22/22**、**`Element-getElementsByTagName` 3/3 (35/35)** 全绿；`Document-getElementsByTagName` `2/3 (32/33)`）

@@ -3847,11 +3847,47 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
         const raw_de = JS_GetPropertyStr(ctx, doc, "documentElement");
         const cached_de = if (jsToBool(ctx, raw_de)) deCallUpgradeElement(ctx, global, raw_de) else jsNull();
-        JS_FreeValue(ctx, raw_de);
 
         if (deIsObj(cached_de)) {
             deSetOwnerDoc(ctx, global, cached_de, doc);
             deSetParentNode(ctx, global, cached_de, doc);
+            const ch = JS_GetPropertyStr(ctx, doc, "_children");
+            if (JS_IsArray(ch)) {
+                let found = false;
+                const len_v = JS_GetPropertyStr(ctx, ch, "length");
+                let clen: i32 = 0;
+                * = JS_ToInt32(ctx, &clen, len_v);
+                JS_FreeValue(ctx, len_v);
+                let ci: i32 = 0;
+                while (ci < clen) : (ci += 1) {
+                    const item = JS_GetPropertyUint32(ctx, ch, @as(u32, @intCast(ci)));
+                    if (deSameObj(item, cached_de)) {
+                        found = true;
+                        JS_FreeValue(ctx, item);
+                        break;
+                    } else if (deIsObj(raw_de) && deSameObj(item, raw_de)) {
+                        * = JS_SetPropertyUint32(ctx, ch, @as(u32, @intCast(ci)), JS_DupValue(ctx, cached_de));
+                        found = true;
+                        JS_FreeValue(ctx, item);
+                        break;
+                    }
+                    JS_FreeValue(ctx, item);
+                }
+                if (!found) {
+                    const push_fn = JS_GetPropertyStr(ctx, ch, "push");
+                    if (JS_IsFunction(ctx, push_fn)) {
+                        let pargs: [1]JSValue = [cached_de];
+                        JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, push_fn, ch, 1, &pargs)));
+                    }
+                    JS_FreeValue(ctx, push_fn);
+                }
+            } else {
+                const new_ch = JS_NewArray(ctx);
+                * = JS_SetPropertyUint32(ctx, new_ch, 0, JS_DupValue(ctx, cached_de));
+                * = JS_SetPropertyStr(ctx, doc, "_children", new_ch);
+            }
+            JS_FreeValue(ctx, ch);
+
             const de_state = JS_NewObject(ctx);
             * = JS_SetPropertyStr(ctx, de_state, "removed", jsBool(false));
             let gdata: [3]JSValue = [global, cached_de, de_state];
@@ -3865,6 +3901,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             JS_FreeValue(ctx, orig_rm);
             JS_FreeValue(ctx, de_state);
         }
+        JS_FreeValue(ctx, raw_de);
 
         if (deIsObj(cached_head)) {
             deSetOwnerDoc(ctx, global, cached_head, doc);

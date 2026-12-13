@@ -5095,3 +5095,9 @@
   - `cssom_color_impl.cp` / `cssom_norm_impl.cp` / `cssom_props_impl.cp` / `dom_binding_tail_impl.cp`：相对色 `calc()` 数学函数与 `±inf`、`lab`/`lch` `L` 上限钳位、同量纲相除、`currentColor` 透传及 `light-dark()` 继发解析。
   - `window_page_ops_impl.cp` / `window_css_gcs_impl.cp`：支持 XML NameStartChar `U+037E`（`;`）及 `gcsIsSvgPresentationDefaultOverride`。
 - **验证**：`color-valid-relative-color` **1,082/1,147 (+15)**。
+
+## Phase 1485: `ParentNode-append` 25/25・`ParentNode-prepend` 22/22・`Element-getElementsByTagName` 3/3 (35/35 = 100%)
+- **核心修复**：
+  - `index_doc_ext_impl.cp`：`qjs_de_impl_create_html_doc` 同步维护 `doc._children` 中的 `cached_de`（替换 `raw_de` 或追加），彻底打通 `doc.documentElement.remove()`（`ParentNode-append` **25/25**、`ParentNode-prepend` **22/22**）。
+  - `window_page_ops_impl.cp`：`poWalkElementsUpgrade` 在 HTML 文档匹配 `prefix + ":" + localName` 限定名（`Element-getElementsByTagName` **3/3 = 35/35**，`Document-getElementsByTagName` **2/3 = 32/33**）。
+- **验证**：`ParentNode-append` **25/25**、`ParentNode-prepend` **22/22**、`Element-getElementsByTagName` **3/3 (35/35)**。
