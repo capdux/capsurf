@@ -7319,3 +7319,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/js/impl/index_doc_ext_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`DOMImplementation-*` 6/7 (571/667)**；切换 `-m -d -o` + `ulimit -s 65536`，全量构建 55.74s）
+
+### Phase 1482 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{window_css_gcs_impl,node_core_impl,fragment_shadow_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`CharacterData-remove` 12/12 (100%)**、**`CharacterData-*` 8/9 (149/157)**；增量 Debug 编译 18.70s）

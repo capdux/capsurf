@@ -5074,3 +5074,10 @@
   - `dom_binding.cp`：`js_get_computed_prop` 补齐 `border-color` 及四向边框颜色读取。
   - 工程提效：切换 `cap build -m -d -o bin_wpt_dbg/wpt_native_cli` + `ulimit -s 65536` 运行 `wpt_native_cli`，首编 55.74s（6.6x 提速）且零栈溢出。
 - **验证**：`DOMImplementation-*` **6/7 (571/667)**。
+
+## Phase 1482: `CharacterData-remove` 12/12 (100%) & `CharacterData-*` 8/9 (149/157)
+- **核心修复**：
+  - `fragment_shadow_impl.cp`：`registerFragmentAndShadowClasses` 尾部在 `CharacterData`/`Element`/`__capsurf_installChildNodeMethods` 全部就绪后补装 `ChildNode`/`ParentNode` 方法，解决初始化顺序错位导致 `CharacterData.prototype.remove` 缺失的问题（`CharacterData-remove` **12/12** 全绿）。
+  - `node_core_impl.cp`：WebIDL `ToUint32`（`-1 -> 0xFFFFFFFF` 触发 `IndexSizeError`）与 `DOMString`/`[LegacyNullToEmptyString]` 语义。
+  - `window_css_gcs_impl.cp`：SVG 内联 `--*` 兜底与 `clip` 属性绕过 `"auto"` 默认值分支。
+- **验证**：`CharacterData-remove` **12/12 (100%)**，`CharacterData-*` **8/9 (149/157)**。

@@ -1363,11 +1363,8 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
     return jsUndefined();
 }
 
-@c fn qjs_install_child_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 1) return jsUndefined();
-    const proto = unsafe { argv[0] };
-    if (proto.tag != JS_TAG_OBJECT) return jsUndefined();
+fn installChildNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
+    if (proto.tag != JS_TAG_OBJECT) return;
 
     if (!fsHasProp(ctx, proto, "before")) {
         webidlDefineMethod(ctx, proto, "before", qjs_child_before, 0);
@@ -1381,14 +1378,10 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
     if (!fsHasProp(ctx, proto, "remove")) {
         webidlDefineMethod(ctx, proto, "remove", qjs_child_remove, 0);
     }
-    return jsUndefined();
 }
 
-@c fn qjs_install_parent_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 1) return jsUndefined();
-    const proto = unsafe { argv[0] };
-    if (proto.tag != JS_TAG_OBJECT) return jsUndefined();
+fn installParentNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
+    if (proto.tag != JS_TAG_OBJECT) return;
 
     if (!fsHasProp(ctx, proto, "prepend")) {
         webidlDefineMethod(ctx, proto, "prepend", qjs_parent_prepend, 0);
@@ -1405,6 +1398,21 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
     if (!fsHasProp(ctx, proto, "querySelectorAll")) {
         webidlDefineMethod(ctx, proto, "querySelectorAll", qjs_parent_query_selector_all, 1);
     }
+}
+
+@c fn qjs_install_child_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const proto = unsafe { argv[0] };
+    installChildNodeMethodsOnProto(ctx, proto);
+    return jsUndefined();
+}
+
+@c fn qjs_install_parent_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const proto = unsafe { argv[0] };
+    installParentNodeMethodsOnProto(ctx, proto);
     return jsUndefined();
 }
 
@@ -2756,4 +2764,29 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, get_html_fn);
 
     webidlDefineMethod(ctx, global, "__capsurf_register_fragment_shadow", qjs_register_fragment_shadow_hook, 0);
+
+    // Backfill ChildNode/ParentNode methods on prototypes registered earlier in registerNodeDomCore
+    const char_data_ctor = JS_GetPropertyStr(ctx, global, "CharacterData");
+    if (char_data_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, char_data_ctor)) {
+        const char_data_proto = JS_GetPropertyStr(ctx, char_data_ctor, "prototype");
+        installChildNodeMethodsOnProto(ctx, char_data_proto);
+        JS_FreeValue(ctx, char_data_proto);
+    }
+    JS_FreeValue(ctx, char_data_ctor);
+
+    const doc_type_ctor = JS_GetPropertyStr(ctx, global, "DocumentType");
+    if (doc_type_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, doc_type_ctor)) {
+        const doc_type_proto = JS_GetPropertyStr(ctx, doc_type_ctor, "prototype");
+        installChildNodeMethodsOnProto(ctx, doc_type_proto);
+        JS_FreeValue(ctx, doc_type_proto);
+    }
+    JS_FreeValue(ctx, doc_type_ctor);
+
+    const el_ctor = JS_GetPropertyStr(ctx, global, "Element");
+    if (el_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, el_ctor)) {
+        const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+        installParentNodeMethodsOnProto(ctx, el_proto);
+        JS_FreeValue(ctx, el_proto);
+    }
+    JS_FreeValue(ctx, el_ctor);
 }

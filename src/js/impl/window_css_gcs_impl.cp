@@ -2995,7 +2995,48 @@ fn gcsIsSvgPresentationProp(lower: []const u8): bool {
     return false;
 }
 
-fn gcsResolveVarInAttrDepth(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue, raw: []const u8, depth_pass: usize): ([]const u8)? {
+fn gcsLookupInlineStyleCustomProp(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, vname: []const u8): ([]const u8)? {
+    if (!gcsIsObj(element)) return null;
+    const el_style = JS_GetPropertyStr(ctx, element, "style");
+    defer JS_FreeValue(ctx, el_style);
+    if (gcsIsObj(el_style)) {
+        const gpv = JS_GetPropertyStr(ctx, el_style, "getPropertyValue");
+        defer JS_FreeValue(ctx, gpv);
+        if (JS_IsFunction(ctx, gpv)) {
+            const j_vn = jsNewString(ctx, vname);
+            defer JS_FreeValue(ctx, j_vn);
+            let g_args: [1]JSValue = [j_vn];
+            const sv_val = JS_Call(ctx, gpv, el_style, 1, unsafe { @ptrCast(&g_args[0]) });
+            if (!jsIsException(sv_val)) {
+                defer JS_FreeValue(ctx, sv_val);
+                if (!gcsIsNullOrUndef(sv_val)) {
+                    const sv = gcsTrim(gcsToStr(ctx, alloc, sv_val));
+                    if (sv.len > 0) return sv;
+                }
+            } else {
+                gcsClearEx(ctx);
+            }
+        }
+    }
+    const raw_style = gcsGetAttrStr(ctx, alloc, element, "style");
+    if (raw_style.len == 0) return null;
+    let found: ([]const u8)? = null;
+    let it = std.mem.splitScalar(u8, raw_style, ';');
+    while (decl := it.next()) {
+        const d = gcsTrim(decl);
+        if (d.len == 0) continue;
+        if (colon := std.mem.indexOfScalar(u8, d, ':')) {
+            const prop = gcsTrim(d[0..colon]);
+            if (std.mem.eql(u8, prop, vname)) {
+                const val = gcsTrim(d[colon + 1 ..]);
+                if (val.len > 0) found = val;
+            }
+        }
+    }
+    return found;
+}
+
+fn gcsResolveVarInAttrDepth(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, cmap: JSValue, raw: []const u8, depth_pass: usize): ([]const u8)? {
     const cur = gcsTrim(raw);
     if (depth_pass >= 8) return cur;
     let var_pos: usize? = null;
@@ -3029,6 +3070,9 @@ fn gcsResolveVarInAttrDepth(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSV
     let rep_opt = gcsMapGetOpt(ctx, alloc, cmap, vname);
     if (rep_opt != null && gcsTrim(rep_opt.?).len == 0) rep_opt = null;
     if (rep_opt == null) {
+        rep_opt = gcsLookupInlineStyleCustomProp(ctx, alloc, element, vname);
+    }
+    if (rep_opt == null) {
         if (cp := comma_pos) {
             rep_opt = gcsTrim(cur[cp + 1 .. j]);
         } else {
@@ -3037,11 +3081,11 @@ fn gcsResolveVarInAttrDepth(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSV
     }
     const rep = rep_opt.?;
     const next_s = std.fmt.allocPrint(alloc, "{s}{s}{s}", .{ cur[0..vp], rep, cur[j + 1 ..] }) catch return null;
-    return gcsResolveVarInAttrDepth(ctx, alloc, cmap, next_s, depth_pass + 1);
+    return gcsResolveVarInAttrDepth(ctx, alloc, element, cmap, next_s, depth_pass + 1);
 }
 
-fn gcsResolveVarInAttr(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue, raw: []const u8): ([]const u8)? {
-    return gcsResolveVarInAttrDepth(ctx, alloc, cmap, raw, 0);
+fn gcsResolveVarInAttr(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, cmap: JSValue, raw: []const u8): ([]const u8)? {
+    return gcsResolveVarInAttrDepth(ctx, alloc, element, cmap, raw, 0);
 }
 
 fn gcsFormatClipLengthPx(alloc: std.mem.Allocator, tok: []const u8, fs_px: f64): ([]const u8)? {
@@ -3380,13 +3424,21 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const cv = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
         if (cv.len > 0) {
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
-            return jsNewString(ctx, cv);
+            const is_svg_clip_default = st.normalized_pseudo.len == 0 &&
+                std.mem.eql(u8, lower, "clip") &&
+                std.mem.eql(u8, cv, "auto") &&
+                gcsIsSvgElement(ctx, alloc, element) &&
+                gcsIsSvgPresentationProp(lower) &&
+                gcsGetAttrStr(ctx, alloc, element, lower).len > 0;
+            if (!is_svg_clip_default) {
+                return jsNewString(ctx, cv);
+            }
         }
     }
     if (st.normalized_pseudo.len == 0 && gcsIsSvgElement(ctx, alloc, element) && gcsIsSvgPresentationProp(lower)) {
         const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, lower));
         if (attr_v.len > 0) {
-            if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, cmap, attr_v)) {
+            if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, element, cmap, attr_v)) {
                 if (std.mem.eql(u8, lower, "clip")) {
                     let fs_px: f64 = 16.0;
                     if (fs_s := gcsMapGetOpt(ctx, alloc, cmap, "font-size")) {

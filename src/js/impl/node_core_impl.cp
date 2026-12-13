@@ -3198,21 +3198,50 @@ fn utf16OffsetToUtf8Byte(s: []const u8, utf16_off: usize): usize {
     return i;
 }
 
-fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, count: i32, data_val: JSValue): JSValue {
+fn ncToUint32(ctx: *JSContext, pres: *u32, val: JSValue): i32 {
+    let f: f64 = 0.0;
+    const rc = JS_ToFloat64(ctx, &f, val);
+    if (rc < 0) return rc;
+    if (std.math.isNan(f) || std.math.isInf(f) || f == 0.0) {
+        pres.* = 0;
+        return 0;
+    }
+    const t = @trunc(f);
+    const m = @mod(t, 4294967296.0);
+    const u = if (m < 0.0) m + 4294967296.0 else m;
+    pres.* = @as(u32, @intFromFloat(u));
+    return 0;
+}
+
+fn ncToDomString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): ([]u8)? {
+    if (legacy_null_to_empty && jsIsNull(val)) {
+        return alloc.alloc(u8, 0) catch {
+            let empty: [0]u8 = [];
+            return empty[0..0];
+        };
+    }
+    return jsValToAllocSlice(ctx, val, alloc);
+}
+
+fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, count: u32, data_val: JSValue, legacy_null_to_empty: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const cur_val = JS_GetPropertyStr(ctx, node, "data");
     const cur_str = jsStringOrEmpty(ctx, cur_val, alloc);
     JS_FreeValue(ctx, cur_val);
     defer alloc.free(cur_str);
 
-    const len_u16 = @as(i32, @intCast(utf16Len(cur_str)));
-    if (offset < 0 || offset > len_u16 || count < 0) {
+    const len_u16 = utf16Len(cur_str);
+    const off_u = @as(usize, offset);
+    if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "IndexSizeError", "IndexSizeError", 1);
     }
-    const end_u16 = if (count > len_u16 - offset) len_u16 else offset + count;
-    const start_byte = utf16OffsetToUtf8Byte(cur_str, @as(usize, @intCast(offset)));
-    const end_byte = utf16OffsetToUtf8Byte(cur_str, @as(usize, @intCast(end_u16)));
-    const ins_str = jsStringOrEmpty(ctx, data_val, alloc);
+    const cnt_u = @as(usize, count);
+    const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
+    const start_byte = utf16OffsetToUtf8Byte(cur_str, off_u);
+    const end_byte = utf16OffsetToUtf8Byte(cur_str, end_u16);
+    const ins_str_opt = ncToDomString(ctx, data_val, alloc, legacy_null_to_empty);
+    if (ins_str_opt == null) return jsException();
+    const ins_str = ins_str_opt.?;
     defer alloc.free(ins_str);
 
     let out: std.ArrayListUnmanaged(u8) = .empty;
@@ -3255,13 +3284,13 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
     }
     JS_FreeValue(ctx, parent);
 
-    const actual_count_u16 = end_u16 - offset;
+    const actual_count_u16 = @as(i32, @intCast(end_u16 - off_u));
     const ins_len_u16 = @as(i32, @intCast(utf16Len(ins_str)));
     callGlobal4(
         ctx,
         "__capsurf_rangeOnReplaceData",
         node,
-        jsInt(offset),
+        jsInt(@as(i32, @intCast(off_u))),
         jsInt(actual_count_u16),
         jsInt(ins_len_u16),
     );
@@ -3293,12 +3322,12 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     if (argc < 4) return jsUndefined();
     const node = unsafe { argv[0] };
     if (node.tag != JS_TAG_OBJECT) return jsUndefined();
-    let offset: i32 = 0;
-    let count: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[1] });
-    * = JS_ToInt32(ctx, &count, unsafe { argv[2] });
+    let offset: u32 = 0;
+    let count: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[1] }) < 0) return jsException();
+    if (ncToUint32(ctx, &count, unsafe { argv[2] }) < 0) return jsException();
     const data_val = unsafe { argv[3] };
-    return characterDataReplaceDataImpl(ctx, node, offset, count, data_val);
+    return characterDataReplaceDataImpl(ctx, node, offset, count, data_val, false);
 }
 
 @c fn qjs_char_data_get_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3321,9 +3350,9 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const old_s = jsStringOrEmpty(ctx, d, alloc);
     JS_FreeValue(ctx, d);
     defer alloc.free(old_s);
-    const v = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
-    const old_u16_len = @as(i32, @intCast(utf16Len(old_s)));
-    return characterDataReplaceDataImpl(ctx, this_val, 0, old_u16_len, v);
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const old_u16_len = @as(u32, @intCast(utf16Len(old_s)));
+    return characterDataReplaceDataImpl(ctx, this_val, 0, old_u16_len, v, true);
 }
 
 @c fn qjs_char_data_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3339,78 +3368,81 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 
 @c fn qjs_char_data_substring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
-    let offset: i32 = 0;
-    let count: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[0] });
-    * = JS_ToInt32(ctx, &count, unsafe { argv[1] });
+    let offset: u32 = 0;
+    let count: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
+    if (ncToUint32(ctx, &count, unsafe { argv[1] }) < 0) return jsException();
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = jsStringOrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const len_u16 = @as(i32, @intCast(utf16Len(s)));
-    if (offset < 0 || offset > len_u16 || count < 0) {
+    const len_u16 = utf16Len(s);
+    const off_u = @as(usize, offset);
+    if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "IndexSizeError", "IndexSizeError", 1);
     }
-    const end_u16 = if (count > len_u16 - offset) len_u16 else offset + count;
-    const start_byte = utf16OffsetToUtf8Byte(s, @as(usize, @intCast(offset)));
-    const end_byte = utf16OffsetToUtf8Byte(s, @as(usize, @intCast(end_u16)));
+    const cnt_u = @as(usize, count);
+    const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
+    const start_byte = utf16OffsetToUtf8Byte(s, off_u);
+    const end_byte = utf16OffsetToUtf8Byte(s, end_u16);
     return jsNewString(ctx, s[start_byte..end_byte]);
 }
 
 @c fn qjs_char_data_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return webidlThrowTypeError(ctx, "1 argument required");
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = jsStringOrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const v = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
-    const len_u16 = @as(i32, @intCast(utf16Len(s)));
-    return characterDataReplaceDataImpl(ctx, this_val, len_u16, 0, v);
+    const len_u16 = @as(u32, @intCast(utf16Len(s)));
+    return characterDataReplaceDataImpl(ctx, this_val, len_u16, 0, unsafe { argv[0] }, false);
 }
 
 @c fn qjs_char_data_insert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
-    let offset: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[0] });
-    return characterDataReplaceDataImpl(ctx, this_val, offset, 0, unsafe { argv[1] });
+    let offset: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
+    return characterDataReplaceDataImpl(ctx, this_val, offset, 0, unsafe { argv[1] }, false);
 }
 
 @c fn qjs_char_data_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
-    let offset: i32 = 0;
-    let count: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[0] });
-    * = JS_ToInt32(ctx, &count, unsafe { argv[1] });
+    let offset: u32 = 0;
+    let count: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
+    if (ncToUint32(ctx, &count, unsafe { argv[1] }) < 0) return jsException();
     const empty_s = jsNewString(ctx, "");
     defer JS_FreeValue(ctx, empty_s);
-    return characterDataReplaceDataImpl(ctx, this_val, offset, count, empty_s);
+    return characterDataReplaceDataImpl(ctx, this_val, offset, count, empty_s, false);
 }
 
 @c fn qjs_char_data_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 3) return webidlThrowTypeError(ctx, "3 arguments required");
-    let offset: i32 = 0;
-    let count: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[0] });
-    * = JS_ToInt32(ctx, &count, unsafe { argv[1] });
-    return characterDataReplaceDataImpl(ctx, this_val, offset, count, unsafe { argv[2] });
+    let offset: u32 = 0;
+    let count: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
+    if (ncToUint32(ctx, &count, unsafe { argv[1] }) < 0) return jsException();
+    return characterDataReplaceDataImpl(ctx, this_val, offset, count, unsafe { argv[2] }, false);
 }
 
 @c fn qjs_text_split_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return webidlThrowTypeError(ctx, "1 argument required");
-    let offset: i32 = 0;
-    * = JS_ToInt32(ctx, &offset, unsafe { argv[0] });
+    let offset: u32 = 0;
+    if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = jsStringOrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const len_u16 = @as(i32, @intCast(utf16Len(s)));
-    if (offset < 0 || offset > len_u16) {
+    const len_u16 = utf16Len(s);
+    const off_u = @as(usize, offset);
+    if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'splitText' on 'Text': The offset is larger than the Text node's length.", "IndexSizeError", 1);
     }
 
-    const split_byte = utf16OffsetToUtf8Byte(s, @as(usize, @intCast(offset)));
+    const split_byte = utf16OffsetToUtf8Byte(s, off_u);
     const tail_s = jsNewString(ctx, s[split_byte..]);
     defer JS_FreeValue(ctx, tail_s);
     const global = JS_GetGlobalObject(ctx);
@@ -3460,7 +3492,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
         const g = JS_GetGlobalObject(ctx);
         const fn_v = JS_GetPropertyStr(ctx, g, "__capsurf_rangeOnSplitText");
         if (JS_IsFunction(ctx, fn_v)) {
-            let rargs: [5]JSValue = [this_val, new_node, jsInt(offset), parent, jsInt(node_idx)];
+            let rargs: [5]JSValue = [this_val, new_node, jsInt(@as(i32, @intCast(offset))), parent, jsInt(node_idx)];
             const rr = unsafe { JS_Call(ctx, fn_v, g, 5, @ptrCast(&rargs[0])) };
             if (jsIsException(rr)) clearPendingException(ctx) else JS_FreeValue(ctx, rr);
         }
