@@ -7199,3 +7199,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/js/impl/{xhr_sse_impl,index_boot_impl,window_lifecycle_doc_impl,encoding_impl,cssom_props_impl,cssom_norm_impl,cssom_color_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `replacement-encodings` **12/12**、`encodeInto` **111/111**、`DocumentType-literal` **2/2**、`Document-constructor` **4/5**、`alpha-color-*` **77/94**）
+
+### Phase 1458 (2026-12-13)
+- **修改**：
+  - `src/layout/taffy_driver.cp`（联动 `packages/taffy/src/flexbox.cp` `a1d5d99cb`）、`src/js/impl/{streams_core_impl,element_ext_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `inline-flex.html` **100% 全绿**、`readable-byte-streams` **235/248**、`Element-matches` **674/675**、`Element-webkitMatchesSelector` **668/669**）

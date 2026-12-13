@@ -1695,6 +1695,8 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     let cargs: [2]JSValue = [get_fn, set_fn];
     const list_obj = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&cargs[0])) };
     if (jsIsException(list_obj)) return list_obj;
+    * = JS_SetPropertyStr(ctx, list_obj, "_el", JS_DupValue(ctx, this_val));
+    * = JS_SetPropertyStr(ctx, list_obj, "_attr", jsNewString(ctx, "class"));
     * = JS_SetPropertyStr(ctx, this_val, "_classList", JS_DupValue(ctx, list_obj));
     return list_obj;
 }
@@ -2711,6 +2713,13 @@ fn extHasComplexAttrEscape(s: []const u8): bool {
     return has_bracket && has_special;
 }
 
+fn extHasSpecialChar(s: []const u8): bool {
+    for (ch of s) {
+        if (ch == '\\' || ch == 0 || ch >= 0x80) return true;
+    }
+    return false;
+}
+
 fn extHasScopePseudo(s: []const u8): bool {
     let i: usize = 0;
     while (i + 6 <= s.len) : (i += 1) {
@@ -2749,21 +2758,63 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     defer JS_FreeValue(ctx, doc);
     if (doc.tag != JS_TAG_OBJECT) return false;
 
-    const loc = JS_GetPropertyStr(ctx, doc, "location");
+    let loc = JS_GetPropertyStr(ctx, doc, "location");
+    if (loc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, loc);
+        const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+        if (dv.tag == JS_TAG_OBJECT) {
+            loc = JS_GetPropertyStr(ctx, dv, "location");
+        } else {
+            loc = jsNull();
+        }
+        JS_FreeValue(ctx, dv);
+    }
     defer JS_FreeValue(ctx, loc);
-    if (loc.tag != JS_TAG_OBJECT) return false;
 
-    const hash_v = JS_GetPropertyStr(ctx, loc, "hash");
+    let hash_v = if (loc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, loc, "hash") else jsUndefined();
     defer JS_FreeValue(ctx, hash_v);
-    if (hash_v.tag != JS_TAG_STRING) return false;
+    let url_v = jsUndefined();
+    defer JS_FreeValue(ctx, url_v);
 
-    let hlen: usize = 0;
-    const hptr = JS_ToCStringLen2(ctx, &hlen, hash_v, 0);
-    if (hptr == null) return false;
-    defer JS_FreeCString(ctx, hptr);
-    const hash_s = unsafe { hptr.?[0..hlen] };
-    if (hash_s.len <= 1 || hash_s[0] != '#') return false;
-    const frag = hash_s[1..];
+    let frag: []const u8 = "";
+    let hptr: ([*]const u8)? = null;
+    defer {
+        if (hp := hptr) JS_FreeCString(ctx, hp);
+    }
+    if (hash_v.tag == JS_TAG_STRING) {
+        let hlen: usize = 0;
+        hptr = JS_ToCStringLen2(ctx, &hlen, hash_v, 0);
+        if (hp := hptr) {
+            const hash_s = unsafe { hp[0..hlen] };
+            if (hash_s.len > 1 && hash_s[0] == '#') {
+                frag = hash_s[1..];
+            }
+        }
+    }
+    if (frag.len == 0) {
+        url_v = JS_GetPropertyStr(ctx, doc, "URL");
+        if (url_v.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, url_v);
+            url_v = JS_GetPropertyStr(ctx, doc, "documentURI");
+        }
+        if (url_v.tag == JS_TAG_STRING) {
+            if (hp := hptr) {
+                JS_FreeCString(ctx, hp);
+                hptr = null;
+            }
+            let ulen: usize = 0;
+            hptr = JS_ToCStringLen2(ctx, &ulen, url_v, 0);
+            if (hp := hptr) {
+                const url_s = unsafe { hp[0..ulen] };
+                if (hash_pos := extIndexOfChar(url_s, '#')) {
+                    if (hash_pos + 1 < url_s.len) {
+                        frag = url_s[hash_pos + 1 ..];
+                    }
+                }
+            }
+        }
+    }
+    if (frag.len == 0) return false;
 
     let id_buf: [256]u8 = [0; 256];
     const id_s = extGetPropStringAlloc(ctx, el, "id", id_buf[0..]);
@@ -2908,7 +2959,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
                 JS_FreeValue(ctx, hv);
             }
             JS_FreeValue(ctx, root_node);
-            if (!has_host && !extHasComplexAttrEscape(s) && !extHasComplexPseudo(s)) {
+            if (!has_host && !extHasComplexAttrEscape(s) && !extHasComplexPseudo(s) && !extHasSpecialChar(s)) {
                 return jsBool(false);
             }
         }
@@ -3001,9 +3052,14 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
             const cls_js = jsNewString(ctx, s[1..]);
             defer JS_FreeValue(ctx, cls_js);
             const has_v = extCallMethod1(ctx, cl, "contains", cls_js);
-            const has_b = extIsTruthy(ctx, has_v);
-            JS_FreeValue(ctx, has_v);
-            if (has_b) return jsBool(true);
+            if (jsIsException(has_v)) {
+                extClearExc(ctx);
+                JS_FreeValue(ctx, has_v);
+            } else {
+                const has_b = extIsTruthy(ctx, has_v);
+                JS_FreeValue(ctx, has_v);
+                if (has_b) return jsBool(true);
+            }
         }
     }
     {

@@ -539,7 +539,7 @@ fn extractQueuingStrategy(
     if (!jsIsUndefined(raw_size)) {
         if (is_byte) {
             JS_FreeValue(ctx, raw_size);
-            * = webidlThrowTypeError(ctx, "Invalid size algorithm for byte stream");
+            * = webidlThrowRangeError(ctx, "Invalid size algorithm for byte stream");
             return false;
         }
         if (!JS_IsFunction(ctx, raw_size)) {
@@ -946,7 +946,7 @@ fn rsFinishClose(ctx: *JSContext, data: *ReadableStreamData) {
 
     let j: usize = 0;
     while (j < data.byob_requests.items.len) {
-        if (data.byob_requests.items[j].is_auto_alloc || data.was_canceled) {
+        if (data.was_canceled) {
             const breq = data.byob_requests.orderedRemove(j);
             const res = makeReadResult(ctx, jsUndefined(), true);
             resolveFnCall(ctx, breq.resolve_fn, res);
@@ -954,6 +954,19 @@ fn rsFinishClose(ctx: *JSContext, data: *ReadableStreamData) {
             JS_FreeValue(ctx, breq.view_obj);
             JS_FreeValue(ctx, breq.resolve_fn);
             JS_FreeValue(ctx, breq.reject_fn);
+        } else if (data.byob_requests.items[j].is_auto_alloc) {
+            if (!jsIsUndefined(data.byob_requests.items[j].resolve_fn)) {
+                const res = makeReadResult(ctx, jsUndefined(), true);
+                resolveFnCall(ctx, data.byob_requests.items[j].resolve_fn, res);
+                JS_FreeValue(ctx, res);
+                JS_FreeValue(ctx, data.byob_requests.items[j].resolve_fn);
+                data.byob_requests.items[j].resolve_fn = jsUndefined();
+            }
+            if (!jsIsUndefined(data.byob_requests.items[j].reject_fn)) {
+                JS_FreeValue(ctx, data.byob_requests.items[j].reject_fn);
+                data.byob_requests.items[j].reject_fn = jsUndefined();
+            }
+            j += 1;
         } else {
             j += 1;
         }
@@ -1838,16 +1851,18 @@ fn copyBytesIntoViewAtOffset(
                 return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
             }
         }
-        const out_view = makeViewSliceCopy(ctx, breq.view_obj, breq.filled_bytes);
-        if (jsIsException(out_view)) {
-            const exc = JS_GetException(ctx);
-            resolveFnCall(ctx, breq.reject_fn, exc);
-            JS_FreeValue(ctx, exc);
-        } else {
-            const res = makeReadResult(ctx, out_view, true);
-            resolveFnCall(ctx, breq.resolve_fn, res);
-            JS_FreeValue(ctx, res);
-            JS_FreeValue(ctx, out_view);
+        if (!jsIsUndefined(breq.resolve_fn)) {
+            const out_view = makeViewSliceCopy(ctx, breq.view_obj, breq.filled_bytes);
+            if (jsIsException(out_view)) {
+                const exc = JS_GetException(ctx);
+                resolveFnCall(ctx, breq.reject_fn, exc);
+                JS_FreeValue(ctx, exc);
+            } else {
+                const res = makeReadResult(ctx, out_view, true);
+                resolveFnCall(ctx, breq.resolve_fn, res);
+                JS_FreeValue(ctx, res);
+                JS_FreeValue(ctx, out_view);
+            }
         }
         JS_FreeValue(ctx, breq.view_obj);
         JS_FreeValue(ctx, breq.resolve_fn);
@@ -2092,16 +2107,18 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
                 return webidlThrowTypeError(ctx, "Insufficient bytes filled before stream closed");
             }
         }
-        const out_view = makeViewSliceCopy(ctx, new_view, 0);
-        if (jsIsException(out_view)) {
-            const exc = JS_GetException(ctx);
-            resolveFnCall(ctx, breq.reject_fn, exc);
-            JS_FreeValue(ctx, exc);
-        } else {
-            const res = makeReadResult(ctx, out_view, true);
-            resolveFnCall(ctx, breq.resolve_fn, res);
-            JS_FreeValue(ctx, res);
-            JS_FreeValue(ctx, out_view);
+        if (!jsIsUndefined(breq.resolve_fn)) {
+            const out_view = makeViewSliceCopy(ctx, new_view, 0);
+            if (jsIsException(out_view)) {
+                const exc = JS_GetException(ctx);
+                resolveFnCall(ctx, breq.reject_fn, exc);
+                JS_FreeValue(ctx, exc);
+            } else {
+                const res = makeReadResult(ctx, out_view, true);
+                resolveFnCall(ctx, breq.resolve_fn, res);
+                JS_FreeValue(ctx, res);
+                JS_FreeValue(ctx, out_view);
+            }
         }
         JS_FreeValue(ctx, breq.view_obj);
         JS_FreeValue(ctx, breq.resolve_fn);

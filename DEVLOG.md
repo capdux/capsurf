@@ -4910,3 +4910,10 @@
   - `dom_binding.cp` & `index_boot_impl.cp` & `window_lifecycle_doc_impl.cp`：主文档 `_doctypeInfo` 挂载、非 HTML 命名空间不升级 `HTMLElement`、`JS_CallConstructor2` 透传 `new_target`（`DocumentType-literal` **2/2**、`Document-constructor` **4/5**）。
   - `cssom_props_impl.cp` & `cssom_norm_impl.cp` & `cssom_color_impl.cp`：`alpha(from ...)` 必填 `/`、`hsla`->`hsl`（`alpha-color-*` **77/94**）。
 - **验证**：`replacement-encodings` **12/12**、`encodeInto` **111/111**、`DocumentType-literal` **2/2**、`Document-constructor` **4/5**、`alpha-color-*` **77/94**。
+
+## Phase 1458: Flexbox `inline-flex` 全绿 (`cp_agy` 联动)・`Element-matches` 674/675・Streams BYOB 235/248
+- **核心修复**：
+  - `packages/taffy/src/flexbox.cp` (`cp_agy` 结单 `a1d5d99cb`) + `taffy_driver.cp`：`ComputeSize` 早退分支补算 stretch 与对齐偏移，`/css/css-flexbox/inline-flex.html` 全绿（**253/261**）。
+  - `streams_core_impl.cp`：`strategy.size` 抛 `RangeError` 与 `autoAllocateChunkSize` 保留描述符（**235/248**）。
+  - `element_ext_impl.cp`：`extHasSpecialChar` 放行非 ASCII 类选择器 `.台北Táiběi`（`Element-matches` **674/675**、`Element-webkitMatchesSelector` **668/669**）。
+- **验证**：`inline-flex` **100%**、`readable-byte-streams` **9/10 (235/248)**、`Element-matches` **674/675**、`Element-webkitMatchesSelector` **668/669**。
