@@ -5805,10 +5805,17 @@ pub struct CdpPageSession {
         _.pumpAsyncHttpFetches();
         if (!_.has_document) return;
         const pump_res = _.ctx.eval("(function(){if(typeof __capsurf_pump_timers==='function')return __capsurf_pump_timers();return -1;})()");
+        if (jsIsException(pump_res)) {
+            const p_exc = _.ctx.getException();
+            _.ctx.freeValue(p_exc);
+        }
         _.ctx.freeValue(pump_res);
         const iso_chk = _.ctx.eval("(function(){if(globalThis.__capsurf_iso_jobs_pending){globalThis.__capsurf_iso_jobs_pending=false;return 1;}return 0;})()");
         let iso_pending: i32 = 0;
-        if (!jsIsException(iso_chk)) {
+        if (jsIsException(iso_chk)) {
+            const i_exc = _.ctx.getException();
+            _.ctx.freeValue(i_exc);
+        } else {
             * = JS_ToInt32(_.ctx.raw_ctx, &iso_pending, iso_chk);
         }
         _.ctx.freeValue(iso_chk);
@@ -6808,6 +6815,11 @@ pub struct CdpPageSession {
             while (_.ctx.promiseState(val) == 0 && limit > 0) : (limit -= 1) {
                 const r = _.ctx.executePendingJobs();
                 if (r > 0) continue;
+                if (r < 0) {
+                    const job_exc = _.ctx.getException();
+                    _.ctx.freeValue(job_exc);
+                    continue;
+                }
 
                 if (_.hasPendingNavigation()) {
                     const msg = std.fmt.bufPrint(out_buf, "{{\"__capsurf_ctx_destroyed\":true}}", .{}) catch "";
@@ -6815,6 +6827,10 @@ pub struct CdpPageSession {
                 }
 
                 const pump_res = _.ctx.eval("(function(){if(typeof __capsurf_pump_timers==='function')return __capsurf_pump_timers();return -1;})()");
+                if (jsIsException(pump_res)) {
+                    const p_exc = _.ctx.getException();
+                    _.ctx.freeValue(p_exc);
+                }
                 const next_delay = _.ctx.toInt64(pump_res) catch -1;
                 _.ctx.freeValue(pump_res);
 
@@ -6881,6 +6897,8 @@ pub struct CdpPageSession {
             _.ctx.freeValue(sync_exc);
         }
         _.ctx.freeValue(sync_named_val);
+        const stale_exc = _.ctx.getException();
+        _.ctx.freeValue(stale_exc);
 
         let pre_cookie_seq: i64 = _.cookie_jar.seq;
         if (_.owner_target_registry != null) {
@@ -7016,6 +7034,11 @@ pub struct CdpPageSession {
             while (_.ctx.promiseState(val) == 0 && limit > 0) : (limit -= 1) {
                 const r = _.ctx.executePendingJobs();
                 if (r > 0) continue;
+                if (r < 0) {
+                    const job_exc = _.ctx.getException();
+                    _.ctx.freeValue(job_exc);
+                    continue;
+                }
 
                 if (_.hasPendingNavigation()) {
                     const msg = std.fmt.bufPrint(out_buf, "{{\"__capsurf_ctx_destroyed\":true}}", .{}) catch "";
@@ -7023,6 +7046,10 @@ pub struct CdpPageSession {
                 }
 
                 const pump_res = _.ctx.eval("(function(){if(typeof __capsurf_pump_timers==='function')return __capsurf_pump_timers();return -1;})()");
+                if (jsIsException(pump_res)) {
+                    const p_exc = _.ctx.getException();
+                    _.ctx.freeValue(p_exc);
+                }
                 const next_delay = _.ctx.toInt64(pump_res) catch -1;
                 _.ctx.freeValue(pump_res);
 

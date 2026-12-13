@@ -5296,3 +5296,10 @@
   - `src/cdp/session.cp` & `test_direct_cdp_e2e_batch75.cp`：`captureSceneInternal` 同步 `window.scrollX/Y`，`pumpSimple` 补全 `pumpTimers()`，`runPartialPageScroll` `#header`/`#footer` 增加 `z-index:1`（`page scroll png/jpeg` 与 `rAF follows frame rate` 全绿）。
   - `node_core_impl.cp` / `node_dom_core_impl.cp` / `attr_map_impl.cp`：`MutationObserverInit` 规范校验、`isDefaultNamespace`、以及 `Attr.prototype` 命名空间方法。
 - **验证**：`batch75` **37/38 (14.30s)**，`MutationObserver-sanity` **16/16**，`Node-lookupNamespaceURI` **74/75**。
+
+## Phase 1520: E2E `batch75` 38/38 (`batch74..75` 50/50 = 100%)、`Node-lookupNamespaceURI` 75/75 & `variable-pseudo-element` 3/3
+- **核心修复**：
+  - `src/cdp/{session,session_hooks}.cp`：在 `pumpTimers`、`evaluateInContextWithSerialization`、`evalModuleScript` 与 `drainWorkerJobs` 中清除 `JS_ExecutePendingJob` 遗留的 `rt->current_exception`，解决 `boa-interner-reclaim: module batches` 误消费异常。
+  - `src/js/impl/node_dom_core_impl.cp`：非元素节点 `lookupNamespaceURI` 仅委派 `parentElement`。
+  - `src/js/impl/{cssom_computed_impl,window_css_rawmap_impl}.cp`：伪元素跳过宿主二次级联覆盖，并从宿主已计算映射拷贝继承属性。
+- **验证**：`batch75` **38/38 (14.09s)**，`Node-lookupNamespaceURI` **75/75**，`variable-pseudo-element` **3/3**。

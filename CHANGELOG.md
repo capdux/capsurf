@@ -7515,3 +7515,8 @@
   - `src/cdp/session.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch75.cp`
   - `src/js/impl/{node_core_impl,node_dom_core_impl,attr_map_impl,window_css_gcs_impl}.cp`、`src/render/painter.cp`
   - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch75` 37/38 (97.4%)**、**`MutationObserver-sanity` 16/16**、`Node-lookupNamespaceURI` `74/75`）
+
+### Phase 1520 (2026-12-14)
+- **修改**：
+  - `src/cdp/{session,session_hooks}.cp`、`src/js/impl/{node_dom_core_impl,cssom_computed_impl,window_css_rawmap_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch75` 38/38 (100% -> `batch74..75` 50/50)**、**`Node-lookupNamespaceURI` 75/75 (100%)**、**`variable-pseudo-element` 3/3 (100%)**）

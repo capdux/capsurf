@@ -1125,11 +1125,31 @@ pub fn registerDialogHook(session_ptr: *void, hook: DialogHookFn) {
         while (iter < 50) : (iter += 1) {
             if (JS_PromiseState(ctx, exec_res) != 0) break;
             let jobs: usize = 256;
-            while (jobs > 0 && JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx) > 0) : (jobs -= 1) {}
+            while (jobs > 0) : (jobs -= 1) {
+                const rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx);
+                if (rc > 0) continue;
+                if (rc < 0) {
+                    if (ectx := pctx) {
+                        const exc = JS_GetException(ectx);
+                        JS_FreeValue(ectx, exc);
+                    }
+                }
+                break;
+            }
         }
     } else {
         let jobs2: usize = 256;
-        while (jobs2 > 0 && JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx) > 0) : (jobs2 -= 1) {}
+        while (jobs2 > 0) : (jobs2 -= 1) {
+            const rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx);
+            if (rc > 0) continue;
+            if (rc < 0) {
+                if (ectx := pctx) {
+                    const exc = JS_GetException(ectx);
+                    JS_FreeValue(ectx, exc);
+                }
+            }
+            break;
+        }
     }
     JS_FreeValue(ctx, exec_res);
     return jsNull();
@@ -2008,7 +2028,17 @@ fn drainWorkerJobs(w_ctx: *JSContext) {
     const rt = JS_GetRuntime(w_ctx);
     let pctx: (*JSContext)? = null;
     let limit: u32 = 10000;
-    while (limit > 0 && JS_ExecutePendingJob(rt, &pctx) > 0) : (limit -= 1) {}
+    while (limit > 0) : (limit -= 1) {
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc > 0) continue;
+        if (rc < 0) {
+            if (ectx := pctx) {
+                const exc = JS_GetException(ectx);
+                JS_FreeValue(ectx, exc);
+            }
+        }
+        break;
+    }
 }
 
 fn freeWorkerSlot(slot_idx: usize) {

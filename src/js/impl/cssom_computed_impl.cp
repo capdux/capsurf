@@ -2874,6 +2874,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const receiver = unsafe { func_data[1] };
     const element = unsafe { func_data[2] };
     const ov_obj = unsafe { func_data[3] };
+    const has_pseudo = JS_ToBool(ctx, unsafe { func_data[4] }) != 0;
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2905,7 +2906,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (std.mem.eql(u8, k, "-webkit-transform") || std.mem.eql(u8, k, "transform")) {
         const tv0 = cmGetPropertyValueStr(cctx, target, "transform") ?? "";
         const tv1 = if (tv0.len == 0) (cmGetPropertyValueStr(cctx, target, "-webkit-transform") ?? "") else tv0;
-        const tv2 = if (tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
+        const tv2 = if (!has_pseudo && tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
         const tv3 = if (tv2.len > 0) serializeComputedTransform(cctx, tv2, target) else tv2;
         return jsNewString(ctx, if (tv3.len > 0) tv3 else "none");
     }
@@ -2947,10 +2948,11 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
 
     if (vs_raw := val_s) {
         JS_FreeValue(ctx, val_js);
-        let vs = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, k, vs_raw);
-        if (!std.mem.startsWith(u8, k, "--")) {
-            vs = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs);
-        }
+        const vs0 = if (has_pseudo) vs_raw else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, k, vs_raw);
+        let vs = if (!has_pseudo && !std.mem.startsWith(u8, k, "--"))
+            cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs0)
+        else
+            vs0;
         if (std.mem.eql(u8, k, "outline-color") && cmEqlIgnoreCase(cmTrim(vs), "auto")) {
             const os = cmGetPropertyValueStr(cctx, target, "outline-style") ?? "";
             if (!cmEqlIgnoreCase(cmTrim(os), "auto")) {
@@ -3007,6 +3009,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const receiver = unsafe { argv[2] };
     const element = unsafe { func_data[1] };
     const ov_obj = unsafe { func_data[2] };
+    const has_pseudo = JS_ToBool(ctx, unsafe { func_data[3] }) != 0;
 
     if (prop.tag != JS_TAG_STRING) {
         const atom = JS_ValueToAtom(ctx, prop);
@@ -3024,8 +3027,8 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const prop_s = cmJsToStr(cctx, prop);
 
     if (std.mem.eql(u8, prop_s, "getPropertyValue")) {
-        let gpv_data: [4]JSValue = [target, receiver, element, ov_obj];
-        return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 4, unsafe { @ptrCast(&gpv_data[0]) });
+        let gpv_data: [5]JSValue = [target, receiver, element, ov_obj, unsafe { func_data[3] }];
+        return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 5, unsafe { @ptrCast(&gpv_data[0]) });
     }
 
     if (std.mem.eql(u8, prop_s, "cssFloat") || std.mem.eql(u8, prop_s, "float")) {
@@ -3036,7 +3039,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (std.mem.eql(u8, prop_s, "webkitTransform") || std.mem.eql(u8, prop_s, "-webkit-transform") || std.mem.eql(u8, prop_s, "transform")) {
         const tv0 = cmGetPropertyValueStr(cctx, target, "transform") ?? "";
         const tv1 = if (tv0.len == 0) (cmGetPropertyValueStr(cctx, target, "-webkit-transform") ?? "") else tv0;
-        const tv2 = if (tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
+        const tv2 = if (!has_pseudo && tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
         const tv3 = if (tv2.len > 0) serializeComputedTransform(cctx, tv2, target) else tv2;
         return jsNewString(ctx, if (tv3.len > 0) tv3 else "none");
     }
@@ -3060,7 +3063,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
 
     if (std.mem.eql(u8, kebab, "color")) {
         const val0 = cmGetPropertyValueStr(cctx, target, "color") ?? "";
-        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "color", val0);
+        const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "color", val0);
         if (val1.len > 0) {
             if (cmIsValidRgbColorFast(val1)) return jsNewString(ctx, val1);
             const parent_col = if (cmNeedsCurColorNorm(val1)) cmGetParentColor(cctx, element) else "rgb(0, 0, 0)";
@@ -3073,7 +3076,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (std.mem.eql(u8, kebab, "direction")) {
         const val0 = cmGetPropertyValueStr(cctx, target, "direction") ?? "";
         if (val0.len > 0) {
-            const val1 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
+            const val1 = if (has_pseudo) val0 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
             const lower = cmToLowerAlloc(alloc, cmTrim(val1));
             if (std.mem.eql(u8, lower, "ltr") || std.mem.eql(u8, lower, "rtl")) {
                 return jsNewString(ctx, lower);
@@ -3097,9 +3100,9 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (std.mem.eql(u8, kebab, "background-color")) {
         const val0 = cmGetPropertyValueStr(cctx, target, "background-color") ?? "";
         const val1 = if (val0.len == 0) (cmGetPropertyValueStr(cctx, target, "background") ?? "") else val0;
-        const val2 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "background-color", val1);
+        const val2 = if (has_pseudo) val1 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "background-color", val1);
         if (val2.len > 0) {
-            const val3 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val2);
+            const val3 = if (has_pseudo) val2 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val2);
             const rc = cmGetReceiverColor(cctx, receiver);
             const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             const val4 = if (cmContainsFromKeyword(val3))
@@ -3113,9 +3116,9 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
 
     if (std.mem.endsWith(u8, kebab, "-color")) {
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
-        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
         if (val1.len > 0) {
-            const val2 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1);
+            const val2 = if (has_pseudo) val1 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1);
             const rc = cmGetReceiverColor(cctx, receiver);
             const eff_rc = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             let val3 = val2;
@@ -3133,7 +3136,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (std.mem.eql(u8, kebab, "shape-outside") || std.mem.eql(u8, kebab, "clip-path") || std.mem.eql(u8, kebab, "offset-path")) {
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
         if (val0.len > 0) {
-            const val1 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
+            const val1 = if (has_pseudo) val0 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
             return jsNewString(ctx, cmNormalizePathSingleQuotes(alloc, val1));
         }
         return jsNewString(ctx, val0);
@@ -3145,13 +3148,13 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
         std.mem.eql(u8, kebab, "border-left-width"))
     {
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
-        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
-        const val = if (val1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1) else val1;
+        const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        const val = if (!has_pseudo && val1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1) else val1;
 
         const side = kebab[7 .. kebab.len - 6];
         const style_prop = std.fmt.allocPrint(alloc, "border-{s}-style", .{side}) catch "";
         const b_style0 = cmGetPropertyValueStr(cctx, target, style_prop) ?? "";
-        let b_style = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, style_prop, b_style0);
+        let b_style = if (has_pseudo) b_style0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, style_prop, b_style0);
 
         let is_el = false;
         if (cmIsObject(element)) {
@@ -3273,25 +3276,25 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
 
     if (std.mem.startsWith(u8, kebab, "padding-")) {
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
-        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
         if (val1.len == 0) {
             const sh = cmGetPropertyValueStr(cctx, target, "padding") ?? "";
-            const val2 = if (sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else val1;
+            const val2 = if (!has_pseudo && sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else if (has_pseudo) sh else val1;
             return jsNewString(ctx, val2);
         } else {
-            return jsNewString(ctx, cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
+            return jsNewString(ctx, if (has_pseudo) val1 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
         }
     }
 
     if (std.mem.startsWith(u8, kebab, "margin-")) {
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
-        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
         if (val1.len == 0) {
             const sh = cmGetPropertyValueStr(cctx, target, "margin") ?? "";
-            const val2 = if (sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else val1;
+            const val2 = if (!has_pseudo && sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else if (has_pseudo) sh else val1;
             return jsNewString(ctx, val2);
         } else {
-            return jsNewString(ctx, cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
+            return jsNewString(ctx, if (has_pseudo) val1 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
         }
     }
 
@@ -3304,8 +3307,8 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     if (tval.tag == JS_TAG_STRING) {
         const vs0 = cmJsToStr(cctx, tval);
         JS_FreeValue(ctx, tval);
-        const vs1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, vs0);
-        const vs2 = if (!std.mem.startsWith(u8, prop_s, "--"))
+        const vs1 = if (has_pseudo) vs0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, vs0);
+        const vs2 = if (!has_pseudo && !std.mem.startsWith(u8, prop_s, "--"))
             cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs1)
         else
             vs1;
@@ -3397,8 +3400,8 @@ fn wrapComputedStyleDecl(
     const handler = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, handler);
 
-    let trap_data: [3]JSValue = [decl, element, ov_obj];
-    const get_trap = JS_NewCFunctionData2(ctx, qjs_computed_proxy_get, "get", 3, 0, 3, unsafe { @ptrCast(&trap_data[0]) });
+    let trap_data: [4]JSValue = [decl, element, ov_obj, jsBool(has_pseudo)];
+    const get_trap = JS_NewCFunctionData2(ctx, qjs_computed_proxy_get, "get", 3, 0, 4, unsafe { @ptrCast(&trap_data[0]) });
     const has_trap = JS_NewCFunction2(ctx, qjs_computed_proxy_has, "has", 2, JS_CFUNC_generic, 0);
     * = JS_SetPropertyStr(ctx, handler, "get", get_trap);
     * = JS_SetPropertyStr(ctx, handler, "has", has_trap);

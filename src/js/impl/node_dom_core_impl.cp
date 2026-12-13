@@ -2789,11 +2789,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         defer JS_FreeValue(ctx, p_arg);
         return callMethod1(ctx, oe, "lookupNamespaceURI", p_arg);
     }
-    let parent = JS_GetPropertyStr(ctx, this_val, "parentElement");
-    if (!jsToBool(ctx, parent)) {
-        JS_FreeValue(ctx, parent);
-        parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
-    }
+    const parent = JS_GetPropertyStr(ctx, this_val, "parentElement");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag != JS_TAG_OBJECT) return jsNull();
     const p_arg = if (p := p_opt) jsNewString(ctx, p) else jsNull();
@@ -2981,11 +2977,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         if (oe.tag != JS_TAG_OBJECT) return jsNull();
         return callMethod1(ctx, oe, "lookupPrefix", arg0);
     }
-    let parent = JS_GetPropertyStr(ctx, this_val, "parentElement");
-    if (!jsToBool(ctx, parent)) {
-        JS_FreeValue(ctx, parent);
-        parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
-    }
+    const parent = JS_GetPropertyStr(ctx, this_val, "parentElement");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag != JS_TAG_OBJECT) return jsNull();
     return callMethod1(ctx, parent, "lookupPrefix", arg0);

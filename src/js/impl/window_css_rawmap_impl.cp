@@ -5041,9 +5041,8 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     }
 
     if (!hit_base_cache && normalized_pseudo.len > 0) {
-        const el_map = rwNewJsMap(ctx, global_obj, null);
+        const el_map = collectRawComputedMapReadonlyImpl(ctx, global_obj, alloc, element, "");
         defer JS_FreeValue(ctx, el_map);
-        collectElementOwnDeclarationsImpl(ctx, global_obj, alloc, element, style_nodes, "", el_map);
         const e_entries = rwMapEntriesArray(ctx, global_obj, el_map);
         defer JS_FreeValue(ctx, e_entries);
         const elen = rwGetArrayLen(ctx, e_entries);
@@ -5056,7 +5055,19 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             defer JS_FreeValue(ctx, kv);
             defer JS_FreeValue(ctx, vv);
             const ks = rwToStringOrEmpty(ctx, alloc, kv);
-            if (rwIsInheritedCssProp(ks)) rwMapSetVal(ctx, computed_map, ks, vv);
+            if (rwStartsWith(ks, "--")) {
+                const reg = rwGetRegisteredProp(ctx, global_obj, ks);
+                defer JS_FreeValue(ctx, reg);
+                if (rwIsValidObj(reg)) {
+                    const inh_v = rwGetPropStr(ctx, reg, "inherits");
+                    const is_false = inh_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, inh_v) == 0;
+                    JS_FreeValue(ctx, inh_v);
+                    if (is_false) continue;
+                }
+                rwMapSetVal(ctx, computed_map, ks, vv);
+            } else if (rwIsInheritedCssProp(ks)) {
+                rwMapSetVal(ctx, computed_map, ks, vv);
+            }
         }
     }
 
