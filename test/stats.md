@@ -488,6 +488,7 @@
 | `/css/css-values/round-` | **4/4 PASS (100%)**, 0 FAIL, 0 TIMEOUT (566/566 subtests, Phase 1447 `wpt_native_cli`) | `round-mod-rem-serialize` (`calc(NaN)`/`calc(±inf)` -> `matrix(0,...)`) 转绿 (+1/+3)，已全过不再重测 | — |
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
 | `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (123/127 subtests, Phase 1465 `wpt_native_cli`) | `hypot-pow-sqrt-computed` **+3** | `hypot-pow-sqrt-computed` (`sibling-index()`) |
+| `/css/css-text/tab-size/tab-size-inheritance-001` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (Phase 1468 `wpt_native_cli`) | 等宽字体度量与 IFC `.Baseline` 叶子文本 `descent` 对齐修复 | — |
 | `/css/cssom-view/dom-element-scroll` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (4/4 subtests, Phase 1465 `wpt_native_cli`) | `overflow: visible` 无 scrolling box 时 `scrollTop`/`scrollLeft` 归零 | — |
 | `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |
 | `/css/css-values/urls/url-request-modifiers-font-face-parsing` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (8/8 subtests, Phase 1463 `wpt_native_cli`) | `@font-face` `src` 重复 modifier 校验转绿 | — |

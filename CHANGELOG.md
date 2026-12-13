@@ -7249,3 +7249,8 @@
 - **修改**：
   - `src/js/impl/{cssom_norm_impl,window_css_used_p2_impl,cssom_cascade_impl}.cp`、`src/css/cascade.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `revert-rule-revert-layer` **5/5 (100%)**，`/css/css-cascade/` **79/90**）
+
+### Phase 1468 (2026-12-13)
+- **修改**：
+  - `src/layout/{inline_text,taffy_driver}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `tab-size-inheritance-001` **1/1 (100%)**）

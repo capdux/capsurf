@@ -4981,3 +4981,9 @@
   - `window_css_used_p2_impl.cp`：补齐 `line-height`/`touch-action` 默认表项。
   - `cascade.cp`：`applyAnimationKeyframes` 支持 `color`/`background-color`/`border-*-color` 并跳过 `!important` 占位。
 - **验证**：`revert-rule-revert-layer` **5/5 (100%)**，`/css/css-cascade/` **79/90**。
+
+## Phase 1468: `tab-size-inheritance-001` 1/1 (100% 全绿)
+- **核心修复**：
+  - `inline_text.cp`：等宽字体 `nat_ascent = 0.80 * font_size`、`nat_descent = 0.20 * font_size`。
+  - `taffy_driver.cp`：`td_applyIfcChildVerticalAlign` 按 `TextMeasureResult.first_baseline` 调整 `margin.top`/`bottom` 与 `box_va_shift`，对齐 IFC `.Baseline` 叶子文本基线。
+- **验证**：`tab-size-inheritance-001` **1/1 (100%)**。

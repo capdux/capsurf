@@ -2359,7 +2359,43 @@ fn td_applyIfcChildVerticalAlign(
         const cb_id = child_box_ids[ci];
         if (cb_id == NULL_BOX_ID || @as(usize, cb_id) >= ctx.box_tree.nodes.items.len) continue;
         const c_node = &ctx.box_tree.nodes.items[@as(usize, cb_id)];
-        if (c_node.kind == .Text || c_node.kind == .GeneratedContent || c_node.style.out_of_flow) continue;
+        if (c_node.style.out_of_flow) continue;
+        if (c_node.kind == .Text || c_node.kind == .GeneratedContent) {
+            const c_tid = child_taffy_ids[ci];
+            if (mc_opt := ctx.taffy_tree.nodeContext(c_tid)) {
+                const entry_idx: usize = @as(usize, mc_opt.tag);
+                if (mc_opt.flags == 0 && entry_idx < ctx.text_entries.items.len) {
+                    const entry = ctx.text_entries.items[entry_idx];
+                    const owner_dom = if (c_node.dom_node != NULL_NODE) c_node.dom_node else c_node.owner_dom_node;
+                    const max_w_opt: f32? = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0) parent_avail_w else null;
+                    let measured = TextMeasureResult{};
+                    if (entry.has_trailing_collapsible_space) {
+                        let pre_node = c_node.*;
+                        pre_node.style.parley_style.white_space = if (c_node.style.parley_style.white_space == .NoWrap) .Pre else .PreWrap;
+                        measured = td_measureLeafText(ctx, owner_dom, &pre_node, entry.text, max_w_opt);
+                    } else {
+                        measured = td_measureLeafText(ctx, owner_dom, c_node, entry.text, max_w_opt);
+                    }
+                    if (measured.line_count > 0 && measured.height > measured.first_baseline && measured.first_baseline >= 0.0) {
+                        const descent = measured.height - measured.first_baseline;
+                        if (descent > 0.0 && std.math.isFinite(descent)) {
+                            if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                                let c_style = c_style_val;
+                                const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
+                                const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
+                                c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
+                                c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
+                                ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                                if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
+                                    ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if (c_node.kind == .Replaced && td_eqlIgnoreCaseAscii(c_node.tag_name, "br")) continue;
         if (c_node.dom_node == NULL_NODE) continue;
         if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
