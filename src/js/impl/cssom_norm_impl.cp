@@ -1953,6 +1953,9 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
             }
         }
     }
+    if (startsWithIgnoreCase(s, "color(") && s[s.len - 1] == ')' && !hasWordPrefixCI(s, "from ")) {
+        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
+    }
 
     return val;
 }
@@ -4176,10 +4179,14 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
         let item2: ([]const u8)? = null;
         if (parts.len == 3 && startsWithIgnoreCase(parts[0], "in") && parts[0].len > 2 && isCssWs(parts[0][2])) {
             const sp_toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, trimCss(parts[0][2..])));
-            if (sp_toks.len == 1 && std.mem.eql(u8, sp_toks[0], "oklab")) {
+            const sp0 = if (sp_toks.len >= 1 && std.mem.eql(u8, sp_toks[0], "xyz")) "xyz-d65" else if (sp_toks.len >= 1) sp_toks[0] else "";
+            if (sp_toks.len == 1 && std.mem.eql(u8, sp0, "oklab")) {
                 method_str = null;
             } else if (sp_toks.len == 3 && std.mem.eql(u8, sp_toks[1], "shorter") && std.mem.eql(u8, sp_toks[2], "hue")) {
-                method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ sp_toks[0] }) catch null;
+                method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ sp0 }) catch null;
+            } else if (sp_toks.len >= 1 && std.mem.eql(u8, sp_toks[0], "xyz")) {
+                const rest_m = if (sp_toks.len > 1) std.fmt.allocPrint(nctx.alloc, " {s}", .{ joinSlices(nctx.alloc, sp_toks[1..], " ") }) catch "" else "";
+                method_str = std.fmt.allocPrint(nctx.alloc, "in xyz-d65{s}", .{ rest_m }) catch null;
             } else {
                 method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ joinSlices(nctx.alloc, sp_toks, " ") }) catch null;
             }
@@ -4223,6 +4230,7 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
         if (startsWithIgnoreCase(c, rf) && c.len > rf.len + 2 && c[rf.len] == '(' && c[c.len - 1] == ')') {
             const inner = trimCss(c[rf.len + 1 .. c.len - 1]);
             if (startsWithIgnoreCase(inner, "from") && inner.len > 4 && isCssWs(inner[4])) {
+                if (indexOfStrIgnoreCase(c, "var(") != null) return c;
                 const fn_out = if (std.mem.eql(u8, rf, "rgba")) "rgb" else if (std.mem.eql(u8, rf, "hsla")) "hsl" else rf;
                 const body = trimCss(inner[4..]);
                 const slash = splitTopLevelSlash(nctx.alloc, body);

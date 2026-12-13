@@ -5144,3 +5144,8 @@
 - **核心修复**：
   - `html_shim_parser_impl.cp`：`qjs_parsed_element_ctor` 对 `contentType == "application/xhtml+xml"` 文档的 `createElement` 赋予 HTML 命名空间并保留 `localName` 大小写。
 - **验证**：`Document-createElement-namespace` **51/51 (100%)**。
+
+## Phase 1493: `color-valid-relative-color` 1,146/1,147 (+26，仅余 1 项)
+- **核心修复**：
+  - `cssom_norm_impl.cp`：`normalizeSingleColor` 为 `color(...)` 补充 `__capsurf_normalizeCssColor` 回退（解决 `display-p3-linear` 等百分比 alpha 规范化），`normalizeSpecifiedColor` 补齐 `in xyz -> in xyz-d65`。
+- **验证**：`color-valid-relative-color` **1,146/1,147 (+26)**。

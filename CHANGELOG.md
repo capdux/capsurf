@@ -7376,3 +7376,8 @@
 - **修改**：
   - `src/js/impl/html_shim_parser_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Document-createElement-namespace` 51/51 (100%)**）
+
+### Phase 1493 (2026-12-13)
+- **修改**：
+  - `src/js/impl/cssom_norm_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-relative-color` **1,146/1,147 (+26，仅余 1 项)**）
