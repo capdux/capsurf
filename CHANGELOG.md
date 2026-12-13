@@ -7401,3 +7401,8 @@
 - **修改**：
   - `src/js/impl/cssom_norm_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`color-valid-relative-color` 1,147/1,147**、**`color-valid-color-function` 340/340**、**`color-valid-contrast-color-function` 17/17** 三连 100% 全绿）
+
+### Phase 1498 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{window_css_gcs_impl,window_css_used_p1_impl,window_css_used_p2_impl,dom_binding_tail_impl,cssom_color_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`light-dark-currentcolor-in-color` 1/1**、**`color-computed-color-function` 468/468 (+59)** 全绿；`color-computed-color-mix-function` **824/956 (+61)**）

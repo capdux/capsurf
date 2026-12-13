@@ -1383,6 +1383,7 @@ fn gcsTryNativeComputedProp(
     }
 
     let has_important_color = false;
+    let has_ld_or_cc = false;
     if (gcsIsObj(live_doc)) {
         const adopted = JS_GetPropertyStr(ctx, live_doc, "adoptedStyleSheets");
         defer JS_FreeValue(ctx, adopted);
@@ -1410,6 +1411,7 @@ fn gcsTryNativeComputedProp(
             let has_data_link = false;
             let has_imp_col = false;
             let has_cssom_sheet = false;
+            let has_ld_or_cc_scan = false;
             let sn_args: [1]JSValue = [element];
             const sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&sn_args[0]) });
             defer JS_FreeValue(ctx, sns);
@@ -1459,7 +1461,10 @@ fn gcsTryNativeComputedProp(
                 if (!has_imp_col && std.mem.indexOf(u8, txt, "!important") != null && std.mem.indexOf(u8, txt, "color") != null) {
                     has_imp_col = true;
                 }
-                if (has_layer && has_anim_css && has_data_link && has_imp_col) break;
+                if (!has_ld_or_cc_scan && (gcsContainsAsciiCI(txt, "light-dark(") || gcsContainsAsciiCI(txt, "currentcolor"))) {
+                    has_ld_or_cc_scan = true;
+                }
+                if (has_layer && has_anim_css && has_data_link && has_imp_col && has_ld_or_cc_scan) break;
             }
             cache = JS_NewObject(ctx);
             * = JS_SetPropertyStr(ctx, cache, "ce", jsFloat(ce));
@@ -1469,6 +1474,7 @@ fn gcsTryNativeComputedProp(
             * = JS_SetPropertyStr(ctx, cache, "hasDataLink", jsBool(has_data_link));
             * = JS_SetPropertyStr(ctx, cache, "hasImportantColor", jsBool(has_imp_col));
             * = JS_SetPropertyStr(ctx, cache, "hasCssomSheet", jsBool(has_cssom_sheet));
+            * = JS_SetPropertyStr(ctx, cache, "hasLdOrCc", jsBool(has_ld_or_cc_scan));
             * = JS_SetPropertyStr(ctx, live_doc, "_layerCheckCache", JS_DupValue(ctx, cache));
         }
         defer JS_FreeValue(ctx, cache);
@@ -1477,13 +1483,16 @@ fn gcsTryNativeComputedProp(
         const hd = JS_GetPropertyStr(ctx, cache, "hasDataLink");
         const hi = JS_GetPropertyStr(ctx, cache, "hasImportantColor");
         const hc = JS_GetPropertyStr(ctx, cache, "hasCssomSheet");
+        const hld = JS_GetPropertyStr(ctx, cache, "hasLdOrCc");
         const blocked = (JS_ToBool(ctx, hl) != 0) || (JS_ToBool(ctx, ha) != 0) || (JS_ToBool(ctx, hd) != 0) || (JS_ToBool(ctx, hc) != 0);
         has_important_color = JS_ToBool(ctx, hi) != 0;
+        has_ld_or_cc = JS_ToBool(ctx, hld) != 0;
         JS_FreeValue(ctx, hl);
         JS_FreeValue(ctx, ha);
         JS_FreeValue(ctx, hd);
         JS_FreeValue(ctx, hi);
         JS_FreeValue(ctx, hc);
+        JS_FreeValue(ctx, hld);
         if (blocked) return null;
     }
 
@@ -1565,16 +1574,25 @@ fn gcsTryNativeComputedProp(
         return null;
     }
 
-    if ((std.mem.eql(u8, kebab_prop, "color") || std.mem.endsWith(u8, kebab_prop, "-color") ||
-         std.mem.eql(u8, kebab_prop, "fill") || std.mem.eql(u8, kebab_prop, "stroke")) && anim_style_attr.len > 0) {
-        if (gcsContainsAsciiCI(anim_style_attr, "color-mix") || gcsContainsAsciiCI(anim_style_attr, "contrast-color") ||
-            gcsContainsAsciiCI(anim_style_attr, "color(") || gcsContainsAsciiCI(anim_style_attr, "from ") ||
-            gcsHasWordCI(anim_style_attr, "none") || gcsContainsAsciiCI(anim_style_attr, "sign(")) {
+    if (std.mem.eql(u8, kebab_prop, "color") || std.mem.endsWith(u8, kebab_prop, "-color") ||
+        std.mem.eql(u8, kebab_prop, "fill") || std.mem.eql(u8, kebab_prop, "stroke")) {
+        if (has_ld_or_cc && (std.mem.eql(u8, kebab_prop, "color") || gcsContainsAsciiCI(anim_style_attr, "light-dark("))) {
             return null;
+        }
+        if (anim_style_attr.len > 0) {
+            if (gcsContainsAsciiCI(anim_style_attr, "color-mix") || gcsContainsAsciiCI(anim_style_attr, "contrast-color") ||
+                gcsContainsAsciiCI(anim_style_attr, "color(") || gcsContainsAsciiCI(anim_style_attr, "from ") ||
+                gcsHasWordCI(anim_style_attr, "none") || gcsContainsAsciiCI(anim_style_attr, "sign(") ||
+                gcsContainsAsciiCI(anim_style_attr, "currentcolor") || gcsContainsAsciiCI(anim_style_attr, "light-dark(")) {
+                return null;
+            }
         }
     }
 
     const res = gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, nid, prop_name) ?? return null;
+    if (gcsContainsAsciiCI(res, "currentcolor") || gcsContainsAsciiCI(res, "light-dark(")) {
+        return null;
+    }
     if (gcsContainsAsciiCI(res, "var(") || gcsContainsAsciiCI(res, "env(") ||
         gcsContainsAsciiCI(res, "calc(") || gcsContainsAsciiCI(res, "min(") ||
         gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(") ||

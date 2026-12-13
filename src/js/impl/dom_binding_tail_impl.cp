@@ -3398,7 +3398,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
                 return am;
             }
         }
-        if (dtlContainsIgnoreCase(r_sl, "light-dark(")) {
+        if (dtlContainsIgnoreCase(r_sl, "light-dark(") || dtlAsciiLowerEql(dtlTrimAscii(r_sl), "currentcolor")) {
             const ld = dtlResolveLightDark(ctx, global, orig_gcs, wrapped_gcs, r_sl, el, ln_s);
             JS_FreeValue(ctx, res);
             res = ld;
@@ -3498,7 +3498,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
                 return am;
             }
         }
-        if (dtlContainsIgnoreCase(v_sl, "light-dark(")) {
+        if (dtlContainsIgnoreCase(v_sl, "light-dark(") || dtlAsciiLowerEql(dtlTrimAscii(v_sl), "currentcolor")) {
             const ld = dtlResolveLightDark(ctx, global, orig_gcs, wrapped_gcs, v_sl, el, prop);
             JS_FreeValue(ctx, v);
             v = ld;

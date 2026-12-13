@@ -1843,24 +1843,39 @@ fn p2ProcessColorAndTextProps(p: *P2Ctx) {
 
     const raw_col_get = p2Trim(p2MapGet(p.*, p.cmap, "color"));
     const raw_col = if (raw_col_get.len > 0) raw_col_get else "rgb(0, 0, 0)";
+    const resolved_col = p2ResolveSysColorForScheme(p.alloc, p2IsDarkColorScheme(p.*), raw_col);
     let el_color: []const u8 = "rgb(0, 0, 0)";
-    if (p2EqlIC(raw_col, "currentcolor")) {
+    if (p2IndexOfIC(resolved_col, "currentcolor") != null) {
+        let parent_color: []const u8 = "rgb(0, 0, 0)";
         let cur_p = p2GetPropStr(p.ctx, p.element, "parentElement");
         while (p2IsValidObj(cur_p)) {
             const p_map = p2CollectRawComputedMapReadonly(p.*, cur_p, "");
             const p_col = p2Trim(p2MapGet(p.*, p_map, "color"));
+            const p_cs = p2Trim(p2MapGet(p.*, p_map, "color-scheme"));
             JS_FreeValue(p.ctx, p_map);
-            if (p_col.len > 0 && !p2EqlIC(p_col, "currentcolor")) {
-                el_color = p.alloc.dupe(u8, p2NormCol(p.*, p_col)) catch "rgb(0, 0, 0)";
-                break;
+            if (p_col.len > 0) {
+                const p_dark = if (p_cs.len > 0) p2HasWordIC(p_cs, "dark") && !p2HasWordIC(p_cs, "light") else p2IsDarkColorScheme(p.*);
+                const p_sys = p2ResolveSysColorForScheme(p.alloc, p_dark, p_col);
+                if (!p2EqlIC(p_sys, "currentcolor")) {
+                    const p_norm = p2NormCol(p.*, p_sys);
+                    if (!p2EqlIC(p_norm, "currentcolor")) {
+                        parent_color = p.alloc.dupe(u8, p_norm) catch "rgb(0, 0, 0)";
+                        break;
+                    }
+                }
             }
             const nxt_p = p2GetPropStr(p.ctx, cur_p, "parentElement");
             JS_FreeValue(p.ctx, cur_p);
             cur_p = nxt_p;
         }
         JS_FreeValue(p.ctx, cur_p);
+        if (p2EqlIC(resolved_col, "currentcolor")) {
+            el_color = parent_color;
+        } else {
+            el_color = p2NormCol(p.*, p2ReplaceWordIC(p.alloc, resolved_col, "currentcolor", parent_color));
+        }
     } else {
-        el_color = p2NormCol(p.*, raw_col);
+        el_color = p2NormCol(p.*, resolved_col);
     }
     p.el_color = el_color;
     p2MapSet(p.*, p.cmap, "color", el_color);

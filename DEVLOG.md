@@ -5169,3 +5169,9 @@
 - **核心修复**：
   - `cssom_norm_impl.cp`：`normalizeSingleColor` 补齐 `color(...)` `calc()` 常量折叠路径（`normLabChannelTok`），`normalizeCssSpecifiedValue` 对含 `var(` 声明跳过 `addLeadingZeroEverywhere` 保留原始字面量。
 - **验证**：**3/3 文件、1,504/1,504 子测 100% PASS**。
+
+## Phase 1498: `light-dark-currentcolor-in-color` 1/1・`color-computed-color-function` 468/468 (+59)・`color-computed-color-mix-function` +61
+- **核心修复**：
+  - `window_css_gcs_impl.cp` / `window_css_used_p1_impl.cp` / `window_css_used_p2_impl.cp` / `dom_binding_tail_impl.cp`：`color` 属性展开 `light-dark(currentcolor, ...)` 后沿 `parentElement` 继承祖先计算色（`light-dark-currentcolor-in-color` **1/1**）。
+  - `cssom_color_impl.cp`：`fmtColorFnComp` & `color()` alpha 去除 `calc()` 包装直接折算数值（`color-computed-color-function` **468/468**），并提前处理缺失色相继承（`color-computed-color-mix-function` **824/956, +61**）。
+- **验证**：**+2 文件 100% PASS**，`/css/css-color/` **47/56**。

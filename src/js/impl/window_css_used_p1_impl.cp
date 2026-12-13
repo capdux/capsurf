@@ -4129,7 +4129,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         wpMapSet(wctx.ctx, wctx.computed_map, "color", if (is_dark_color_scheme) "rgb(255, 255, 255)" else "rgb(0, 0, 0)");
     } else {
         const c_resolved = wpResolveSysColorForScheme(wctx, is_dark_color_scheme, col_cur);
-        if (!wpContainsIgnoreCase(c_resolved, "sign(")) {
+        if (!wpContainsIgnoreCase(c_resolved, "sign(") && !wpContainsIgnoreCase(c_resolved, "currentcolor")) {
             wpMapSet(wctx.ctx, wctx.computed_map, "color", wpNormalizeSingleColor(wctx, c_resolved));
         } else {
             wpMapSet(wctx.ctx, wctx.computed_map, "color", c_resolved);

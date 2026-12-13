@@ -1609,19 +1609,11 @@ fn mixColorsWithCC(
             res[i] = null;
             continue;
         }
-        if (v1 == null) {
-            res[i] = v2;
-            continue;
-        }
-        if (v2 == null) {
-            res[i] = v1;
-            continue;
-        }
-        const n1 = v1.?;
-        const n2 = v2.?;
         if (cats[i] == 'H') {
-            let h1 = n1;
-            let h2 = n2;
+            let h1: f64 = 0.0;
+            if (hv1 := v1) { h1 = hv1; } else { h1 = v2.?; }
+            let h2: f64 = 0.0;
+            if (hv2 := v2) { h2 = hv2; } else { h2 = v1.?; }
             const diff = h2 - h1;
             if (std.mem.startsWith(u8, hueMethod, "shorter")) {
                 if (diff > 180.0) h1 += 360.0 else if (diff < -180.0) h2 += 360.0;
@@ -1633,9 +1625,19 @@ fn mixColorsWithCC(
                 if (h1 < h2) h1 += 360.0;
             }
             res[i] = @mod(@mod(h1 * t1 + h2 * t2, 360.0) + 360.0, 360.0);
-        } else {
-            res[i] = if (pa > 0.0) (n1 * pa1 * t1 + n2 * pa2 * t2) / pa else (n1 * t1 + n2 * t2);
+            continue;
         }
+        if (v1 == null) {
+            res[i] = v2;
+            continue;
+        }
+        if (v2 == null) {
+            res[i] = v1;
+            continue;
+        }
+        const n1 = v1.?;
+        const n2 = v2.?;
+        res[i] = if (pa > 0.0) (n1 * pa1 * t1 + n2 * pa2 * t2) / pa else (n1 * t1 + n2 * t2);
     }
 
     let outSpace = space;
@@ -1844,11 +1846,42 @@ fn parseLabH(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     return fmtPrecision6(alloc, h);
 }
 
+fn parseRgbComp(ev: []const u8): f64 {
+    const s = trimCss(ev);
+    if (std.ascii.eqlIgnoreCase(s, "Infinity") || std.ascii.eqlIgnoreCase(s, "+Infinity") ||
+        std.ascii.eqlIgnoreCase(s, "Infinity%") || std.ascii.eqlIgnoreCase(s, "+Infinity%"))
+    {
+        return std.math.inf(f64);
+    }
+    if (std.ascii.eqlIgnoreCase(s, "-Infinity") || std.ascii.eqlIgnoreCase(s, "-Infinity%")) {
+        return -std.math.inf(f64);
+    }
+    const v = jsParseFloat(s);
+    if (endsWithIgnoreCase(s, "%")) return (v / 100.0) * 255.0;
+    return v;
+}
+
+fn parseAlphaComp(ev: []const u8): f64 {
+    const s = trimCss(ev);
+    if (std.ascii.eqlIgnoreCase(s, "Infinity") || std.ascii.eqlIgnoreCase(s, "+Infinity") ||
+        std.ascii.eqlIgnoreCase(s, "Infinity%") || std.ascii.eqlIgnoreCase(s, "+Infinity%"))
+    {
+        return std.math.inf(f64);
+    }
+    if (std.ascii.eqlIgnoreCase(s, "-Infinity") || std.ascii.eqlIgnoreCase(s, "-Infinity%")) {
+        return -std.math.inf(f64);
+    }
+    const v = jsParseFloat(s);
+    if (endsWithIgnoreCase(s, "%")) return v / 100.0;
+    return v;
+}
+
 fn fmtColorFnComp(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
-    if (sc := evalSpecCalc(alloc, raw)) return sc;
     const t = evalColorExpr(alloc, raw);
     if (std.ascii.eqlIgnoreCase(t, "none")) return "none";
     if (startsWithIgnoreCase(t, "calc(")) return canonCalcColor(alloc, t);
+    if (std.mem.eql(u8, t, "Infinity") || std.mem.eql(u8, t, "Infinity%")) return "calc(infinity)";
+    if (std.mem.eql(u8, t, "-Infinity") || std.mem.eql(u8, t, "-Infinity%")) return "calc(-infinity)";
     let v = jsParseFloat(t);
     if (std.math.isNan(v)) return t;
     if (endsWithIgnoreCase(t, "%")) v = v / 100.0;
@@ -2197,12 +2230,12 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                         fmtRgbCh(alloc, ev0), fmtRgbCh(alloc, ev1), fmtRgbCh(alloc, ev2), aOut,
                     }) catch val;
                 }
-                const r = if (endsWithIgnoreCase(ev0, "%")) (jsParseFloat(ev0) / 100.0) * 255.0 else jsParseFloat(ev0);
-                const g = if (endsWithIgnoreCase(ev1, "%")) (jsParseFloat(ev1) / 100.0) * 255.0 else jsParseFloat(ev1);
-                const b = if (endsWithIgnoreCase(ev2, "%")) (jsParseFloat(ev2) / 100.0) * 255.0 else jsParseFloat(ev2);
+                const r = parseRgbComp(ev0);
+                const g = parseRgbComp(ev1);
+                const b = parseRgbComp(ev2);
                 let a: f64 = 1.0;
                 if (evA.len > 0) {
-                    a = if (endsWithIgnoreCase(evA, "%")) jsParseFloat(evA) / 100.0 else jsParseFloat(evA);
+                    a = parseAlphaComp(evA);
                 }
                 if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
                     return fmtRgbOut(alloc, r, g, b, a);
@@ -2354,18 +2387,16 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                 const c2 = if (isLch) parseLabH(alloc, chParts[2]) else parseLabABOrC(alloc, chParts[2], isOk, false);
                 let aStr: []const u8 = "";
                 if (slash.len == 2) {
-                    if (scA := evalSpecCalc(alloc, slash[1])) {
-                        aStr = std.fmt.allocPrint(alloc, " / {s}", .{scA}) catch "";
+                    const at = evalColorExpr(alloc, slash[1]);
+                    if (std.mem.eql(u8, at, "none")) {
+                        aStr = " / none";
+                    } else if (startsWithIgnoreCase(at, "calc(")) {
+                        aStr = std.fmt.allocPrint(alloc, " / {s}", .{canonCalcColor(alloc, at)}) catch "";
                     } else {
-                        const at = evalColorExpr(alloc, slash[1]);
-                        if (std.mem.eql(u8, at, "none")) {
-                            aStr = " / none";
-                        } else {
-                            const raw_av = if (endsWithIgnoreCase(at, "%")) jsParseFloat(at) / 100.0 else jsParseFloat(at);
-                            const av = @max(0.0, @min(1.0, raw_av));
-                            if (std.math.isFinite(av) && av < 1.0) {
-                                aStr = std.fmt.allocPrint(alloc, " / {s}", .{fmtFixed(alloc, av, 6)}) catch "";
-                            }
+                        const raw_av = parseAlphaComp(at);
+                        const av = @max(0.0, @min(1.0, raw_av));
+                        if (std.math.isFinite(av) && av < 1.0) {
+                            aStr = std.fmt.allocPrint(alloc, " / {s}", .{fmtFixed(alloc, av, 6)}) catch "";
                         }
                     }
                 }
@@ -2382,18 +2413,16 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                 if (std.mem.eql(u8, sp, "xyz")) sp = "xyz-d65";
                 let aStr: []const u8 = "";
                 if (slash.len == 2) {
-                    if (scA := evalSpecCalc(alloc, slash[1])) {
-                        aStr = std.fmt.allocPrint(alloc, " / {s}", .{scA}) catch "";
+                    const at = evalColorExpr(alloc, slash[1]);
+                    if (std.mem.eql(u8, at, "none")) {
+                        aStr = " / none";
+                    } else if (startsWithIgnoreCase(at, "calc(")) {
+                        aStr = std.fmt.allocPrint(alloc, " / {s}", .{canonCalcColor(alloc, at)}) catch "";
                     } else {
-                        const at = evalColorExpr(alloc, slash[1]);
-                        if (std.mem.eql(u8, at, "none")) {
-                            aStr = " / none";
-                        } else {
-                            const raw_av = if (endsWithIgnoreCase(at, "%")) jsParseFloat(at) / 100.0 else jsParseFloat(at);
-                            const av = @max(0.0, @min(1.0, raw_av));
-                            if (std.math.isFinite(av) && av < 1.0) {
-                                aStr = std.fmt.allocPrint(alloc, " / {s}", .{fmtFixed(alloc, av, 6)}) catch "";
-                            }
+                        const raw_av = parseAlphaComp(at);
+                        const av = @max(0.0, @min(1.0, raw_av));
+                        if (std.math.isFinite(av) && av < 1.0) {
+                            aStr = std.fmt.allocPrint(alloc, " / {s}", .{fmtFixed(alloc, av, 6)}) catch "";
                         }
                     }
                 }
