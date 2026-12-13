@@ -7441,3 +7441,8 @@
 - **修改**：
   - `src/js/impl/{node_core_impl,window_css_gcs_impl}.cp`
   - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`<style>` 文本兜底拼接与 SVG `var()` 属性默认覆盖扩展）
+
+### Phase 1506 (2026-12-13)
+- **修改**：
+  - `src/css/cascade.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（修复 `fillStyleRuleEntry` 未初始化 `scope_shadow_root`/`layer_order`，WPT **`color-computed` 16/16** & **`color-computed-named-color` 455/455** 双全绿，`/css/css-color/` 达 **51/56**）

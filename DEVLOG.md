@@ -5211,3 +5211,8 @@
 - **核心修复**：
   - `node_core_impl.cp`：`characterDataReplaceDataImpl` 在 `style` 节点文本变更时兜底拼接 `childNodes` 文本。
   - `window_css_gcs_impl.cp`：`gcsIsSvgPresentationDefaultOverride` 放行含 `var(` 的 SVG presentation 属性，`gcsLookupInlineStyleCustomProp` 剥离 `!important`。
+
+## Phase 1506: `fillStyleRuleEntry` 未初始化修复 & `color-computed` / `color-computed-named-color` 双全绿 (`/css/css-color/` 51/56)
+- **核心修复**：
+  - `src/css/cascade.cp`：`StyleSheet.fillStyleRuleEntry` 显式初始化 `entry.layer_order = UNLAYERED_ORDER;` 与 `entry.scope_shadow_root = NULL_NODE;`，彻底消除 Debug 模式下未清零 `StyleSheet` 跳过 `<style>` 规则的隐疾。
+- **验证**：**`color-computed` (16/16 = 100%)**、**`color-computed-named-color` (455/455 = 100%)**、`/css/css-color/` **51/56**，`test_variable_legal_values` Debug 下恢复 **16/23**。

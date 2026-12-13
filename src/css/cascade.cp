@@ -10931,6 +10931,8 @@ pub struct StyleSheet {
         entry.selectors = SelectorList.parse(r.prelude);
         entry.decl_count = 0;
         entry.important_count = 0;
+        entry.layer_order = UNLAYERED_ORDER;
+        entry.scope_shadow_root = NULL_NODE;
         let p_i: usize = 0;
         while (p_i < r.prop_count) : (p_i += 1) {
             const prop = r.properties[p_i];
