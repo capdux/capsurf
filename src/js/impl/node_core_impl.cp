@@ -2872,9 +2872,28 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 
         const ns = JS_GetPropertyStr(ctx, node, "namespaceURI");
         defer JS_FreeValue(ctx, ns);
-        const qname = JS_GetPropertyStr(ctx, node, "tagName");
-        defer JS_FreeValue(ctx, qname);
         const alloc = std.heap.c_allocator;
+        const pfx_v = JS_GetPropertyStr(ctx, node, "prefix");
+        defer JS_FreeValue(ctx, pfx_v);
+        const loc_v = JS_GetPropertyStr(ctx, node, "localName");
+        defer JS_FreeValue(ctx, loc_v);
+        const tn_v = JS_GetPropertyStr(ctx, node, "tagName");
+        defer JS_FreeValue(ctx, tn_v);
+        const el_pfx_s = jsStringOrEmpty(ctx, pfx_v, alloc);
+        defer alloc.free(el_pfx_s);
+        const el_loc_s = jsStringOrEmpty(ctx, loc_v, alloc);
+        defer alloc.free(el_loc_s);
+        let qname = jsUndefined();
+        if (pfx_v.tag == JS_TAG_STRING && el_pfx_s.len > 0 && loc_v.tag == JS_TAG_STRING && el_loc_s.len > 0) {
+            const combined = std.fmt.allocPrint(alloc, "{s}:{s}", .{ el_pfx_s, el_loc_s }) catch "";
+            qname = if (combined.len > 0) jsNewString(ctx, combined) else JS_DupValue(ctx, tn_v);
+            if (combined.len > 0) alloc.free(combined);
+        } else if (loc_v.tag == JS_TAG_STRING && el_loc_s.len > 0) {
+            qname = JS_DupValue(ctx, loc_v);
+        } else {
+            qname = JS_DupValue(ctx, tn_v);
+        }
+        defer JS_FreeValue(ctx, qname);
         const ns_str = jsStringOrEmpty(ctx, ns, alloc);
         defer alloc.free(ns_str);
         const qname_str = jsStringOrEmpty(ctx, qname, alloc);

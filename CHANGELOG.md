@@ -7421,3 +7421,8 @@
 - **修改**：
   - `src/js/impl/{html_classes_batch2_impl,index_boot_impl,html_shim_parser_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `Node-cloneNode*` **4/5 (142/143, +6，仅余 1 条)**）
+
+### Phase 1502 (2026-12-13)
+- **修改**：
+  - `src/js/impl/node_core_impl.cp`
+  - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（`cloneNodeImpl` 使用 `prefix + ":" + localName` 保留带前缀大小写）

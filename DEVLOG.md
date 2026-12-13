@@ -5192,3 +5192,7 @@
 - **核心修复**：
   - `html_classes_batch2_impl.cp` / `index_boot_impl.cp` / `html_shim_parser_impl.cp`：注册并映射 `HTMLDataElement`、`HTMLDirectoryElement`、`HTMLFontElement`、`HTMLMapElement`、`HTMLObjectElement`、`HTMLModElement` 等标准 `HTML*Element` 接口（`Node-cloneNode` **142/143**）。
 - **验证**：`Node-cloneNode*` **4/5 (142/143)**。
+
+## Phase 1502: `cloneNodeImpl` 带前缀元素限定名规范化
+- **核心修复**：
+  - `node_core_impl.cp`：`cloneNodeImpl` 改由 `prefix` 与 `localName` 拼接 `qname` 传给 `createElementNS`，避免 `tagName` 大写化导致 `localName` 失真。
