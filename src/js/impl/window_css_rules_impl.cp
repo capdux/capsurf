@@ -1291,6 +1291,19 @@ fn wcrParseDeclarationsBlockInto(
                         wcrMapSetStr(wctx.ctx, computed_map, ck, "inherit");
                     }
                 }
+            } else if (wcrEql(val_low, "revert")) {
+                const keys_arr = wcrMapKeysArray(wctx, computed_map);
+                defer JS_FreeValue(wctx.ctx, keys_arr);
+                const klen = wcrGetArrayLen(wctx.ctx, keys_arr);
+                let ki: u32 = 0;
+                while (ki < klen) : (ki += 1) {
+                    const k_js = JS_GetPropertyUint32(wctx.ctx, keys_arr, ki);
+                    defer JS_FreeValue(wctx.ctx, k_js);
+                    const ck = wcrJsToStr(wctx.ctx, wctx.alloc, k_js);
+                    if (!wcrStartsWith(ck, "--") && !wcrEql(ck, "direction") && !wcrEql(ck, "unicode-bidi") && (is_imp || !wcrSetHas(wctx.ctx, imp_set, ck))) {
+                        wcrMapSetStr(wctx.ctx, computed_map, ck, "revert");
+                    }
+                }
             }
             continue;
         }

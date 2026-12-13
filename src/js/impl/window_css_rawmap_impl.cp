@@ -4264,11 +4264,7 @@ fn rwResolveCssWideKeywordsInMap(
                     if (normalized_pseudo.len == 0) {
                         rwApplyHtml5UaMapDefaults(ctx, alloc, element, ua_map, target_map);
                     }
-                    if (normalized_pseudo.len == 0) {
-        rwApplyHtml5UaMapDefaults(ctx, alloc, element, target_map, target_map);
-    }
-
-    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
+                    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
                     if (ua_css.len > 0) {
                         const j_ua = jsNewString(ctx, ua_css);
                         rwParseCssRulesInto(ctx, global_obj, element, j_ua, ua_map, normalized_pseudo, null);

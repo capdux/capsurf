@@ -5238,3 +5238,9 @@
   - `cssom_cascade_impl.cp`：`checkDocAdvColorCache` 识别 `revert-rule` 与 `revert-layer` 关键字以进入 `resolvePropCascade` 回滚。
   - `cssom_rules_impl.cp`：`sheetNotifyRemirror` 恢复 `owner_node._sheet` 引用。
 - **验证**：`import-removal` **1/1**、`revert-rule-basic` **4/4** (`401ms`)。
+
+## Phase 1511: `/css/css-cascade/revert-val-004` 1/1 (100%) & `all-prop-revert-layer` 314/323
+- **核心修复**：
+  - `window_css_rules_impl.cp`：`parseDeclarationsBlockInto` 补齐 `all: revert` 展开分支。
+  - `window_css_rawmap_impl.cp`：移除 `rwResolveCssWideKeywordsInMap` `revert` 分支误覆盖 `target_map` 的多余 `rwApplyHtml5UaMapDefaults`。
+- **验证**：`revert-val-004` **1/1 (100%)**，`all-prop-revert-layer` **314/323 (+2)**。

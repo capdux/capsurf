@@ -7466,3 +7466,8 @@
 - **修改**：
   - `src/js/impl/{cssom_cascade_impl,cssom_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`import-removal` (1/1)** & **`revert-rule-basic` (4/4)** 双全绿，`/css/css-cascade/` 达 **80+/90**）
+
+### Phase 1511 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{window_css_rawmap_impl,window_css_rules_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/revert-val-004` 1/1 (100%)**，`all-prop-revert-layer` **314/323 (+2)**）
