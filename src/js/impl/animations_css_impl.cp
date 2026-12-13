@@ -2948,52 +2948,249 @@ fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue,
     return out;
 }
 
-fn resolveUaPropValue(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, prop: []const u8): ([]u8)? {
+fn formatPxStr(alloc: std.mem.Allocator, v: f64): ([]u8)? {
+    const num_s = formatAnimNum(alloc, v) ?? return null;
+    defer freeSlice(alloc, num_s);
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    buf.appendSlice(alloc, num_s) catch {
+        buf.deinit(alloc);
+        return null;
+    };
+    buf.appendSlice(alloc, "px") catch {
+        buf.deinit(alloc);
+        return null;
+    };
+    return buf.toOwnedSlice(alloc) catch null;
+}
+
+fn getElTagLower(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): ([]u8)? {
+    if (el.tag != JS_TAG_OBJECT) return null;
+    const tv = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+    if (jsIsException(tv)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, tv);
+    let s = jsValToDupeStr(ctx, tv, alloc) ?? return null;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] >= 'A' && s[i] <= 'Z') s[i] += 32;
+    }
+    return s;
+}
+
+fn resolveElFontSizePxForTag(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, style_map: JSValue, tag: []const u8): f64 {
+    if (style_map.tag == JS_TAG_OBJECT) {
+        if (fs := mapGetStr(ctx, alloc, style_map, "font-size")) {
+            defer freeSlice(alloc, fs);
+            const t = trimAscii(fs);
+            if (endsWithIgnoreCase(t, "px") && t.len > 2) {
+                if (v := parseF64(t[0 .. t.len - 2])) return v;
+            }
+        }
+    }
+    if (el.tag == JS_TAG_OBJECT) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+        defer JS_FreeValue(ctx, gcs);
+        if (JS_IsFunction(ctx, gcs)) {
+            const cs = callJsOneArg(ctx, gcs, global, el);
+            if (jsIsException(cs)) {
+                clearPendingException(ctx);
+            } else {
+                defer JS_FreeValue(ctx, cs);
+                if (cs.tag == JS_TAG_OBJECT) {
+                    const fv = unsafe { JS_GetPropertyStr(ctx, cs, "fontSize") };
+                    if (jsIsException(fv)) {
+                        clearPendingException(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, fv);
+                        if (fs := jsValToDupeStr(ctx, fv, alloc)) {
+                            defer freeSlice(alloc, fs);
+                            const t = trimAscii(fs);
+                            if (endsWithIgnoreCase(t, "px") && t.len > 2) {
+                                if (v := parseF64(t[0 .. t.len - 2])) return v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (std.mem.eql(u8, tag, "h1")) return 32.0;
+    if (std.mem.eql(u8, tag, "h2")) return 24.0;
+    if (std.mem.eql(u8, tag, "h3")) return 18.72;
+    if (std.mem.eql(u8, tag, "h4")) return 16.0;
+    if (std.mem.eql(u8, tag, "h5")) return 13.28;
+    if (std.mem.eql(u8, tag, "h6")) return 10.72;
+    return 16.0;
+}
+
+fn resolveHtml5UaDefaultProp(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    el: JSValue,
+    prop: []const u8,
+    style_map: JSValue,
+): ([]u8)? {
+    const tag = getElTagLower(ctx, alloc, el) ?? return null;
+    defer freeSlice(alloc, tag);
+
+    if (eqlIgnoreCase(prop, "font-size")) {
+        if (std.mem.eql(u8, tag, "h1")) return dupeStr(alloc, "32px");
+        if (std.mem.eql(u8, tag, "h2")) return dupeStr(alloc, "24px");
+        if (std.mem.eql(u8, tag, "h3")) return dupeStr(alloc, "18.72px");
+        if (std.mem.eql(u8, tag, "h4")) return dupeStr(alloc, "16px");
+        if (std.mem.eql(u8, tag, "h5")) return dupeStr(alloc, "13.28px");
+        if (std.mem.eql(u8, tag, "h6")) return dupeStr(alloc, "10.72px");
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "margin-top") || eqlIgnoreCase(prop, "margin-bottom")) {
+        if (std.mem.eql(u8, tag, "body") || std.mem.eql(u8, tag, "hr")) {
+            return dupeStr(alloc, "8px");
+        }
+        const fs_px = resolveElFontSizePxForTag(ctx, alloc, el, style_map, tag);
+        if (std.mem.eql(u8, tag, "h1")) return formatPxStr(alloc, 0.67 * fs_px);
+        if (std.mem.eql(u8, tag, "h2")) return formatPxStr(alloc, 0.83 * fs_px);
+        if (std.mem.eql(u8, tag, "h3")) return formatPxStr(alloc, 1.0 * fs_px);
+        if (std.mem.eql(u8, tag, "h4")) return formatPxStr(alloc, 1.33 * fs_px);
+        if (std.mem.eql(u8, tag, "h5")) return formatPxStr(alloc, 1.67 * fs_px);
+        if (std.mem.eql(u8, tag, "h6")) return formatPxStr(alloc, 2.33 * fs_px);
+        if (std.mem.eql(u8, tag, "p") || std.mem.eql(u8, tag, "ul") || std.mem.eql(u8, tag, "ol") ||
+            std.mem.eql(u8, tag, "blockquote") || std.mem.eql(u8, tag, "figure") ||
+            std.mem.eql(u8, tag, "dl") || std.mem.eql(u8, tag, "pre"))
+        {
+            return formatPxStr(alloc, 1.0 * fs_px);
+        }
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "margin-left") || eqlIgnoreCase(prop, "margin-right")) {
+        if (std.mem.eql(u8, tag, "body")) return dupeStr(alloc, "8px");
+        if (std.mem.eql(u8, tag, "blockquote") || std.mem.eql(u8, tag, "figure")) return dupeStr(alloc, "40px");
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "padding-left")) {
+        if (std.mem.eql(u8, tag, "ul") || std.mem.eql(u8, tag, "ol") || std.mem.eql(u8, tag, "menu") || std.mem.eql(u8, tag, "dir")) {
+            return dupeStr(alloc, "40px");
+        }
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "border-top-width")) {
+        if (std.mem.eql(u8, tag, "hr")) return dupeStr(alloc, "1px");
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "font-weight")) {
+        if (std.mem.eql(u8, tag, "h1") || std.mem.eql(u8, tag, "h2") || std.mem.eql(u8, tag, "h3") ||
+            std.mem.eql(u8, tag, "h4") || std.mem.eql(u8, tag, "h5") || std.mem.eql(u8, tag, "h6") ||
+            std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong") || std.mem.eql(u8, tag, "th"))
+        {
+            return dupeStr(alloc, "700");
+        }
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "font-style")) {
+        if (std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em") || std.mem.eql(u8, tag, "cite") ||
+            std.mem.eql(u8, tag, "var") || std.mem.eql(u8, tag, "dfn") || std.mem.eql(u8, tag, "address"))
+        {
+            return dupeStr(alloc, "italic");
+        }
+        return null;
+    }
+
+    if (eqlIgnoreCase(prop, "display")) {
+        if (std.mem.eql(u8, tag, "head") || std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "script") ||
+            std.mem.eql(u8, tag, "meta") || std.mem.eql(u8, tag, "link") || std.mem.eql(u8, tag, "title") ||
+            std.mem.eql(u8, tag, "template") || std.mem.eql(u8, tag, "param") || std.mem.eql(u8, tag, "track") ||
+            std.mem.eql(u8, tag, "source") || std.mem.eql(u8, tag, "noscript") || std.mem.eql(u8, tag, "datalist"))
+        {
+            return dupeStr(alloc, "none");
+        }
+        if (std.mem.eql(u8, tag, "a") || std.mem.eql(u8, tag, "abbr") || std.mem.eql(u8, tag, "b") ||
+            std.mem.eql(u8, tag, "bdi") || std.mem.eql(u8, tag, "bdo") || std.mem.eql(u8, tag, "cite") ||
+            std.mem.eql(u8, tag, "code") || std.mem.eql(u8, tag, "data") || std.mem.eql(u8, tag, "dfn") ||
+            std.mem.eql(u8, tag, "em") || std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "kbd") ||
+            std.mem.eql(u8, tag, "mark") || std.mem.eql(u8, tag, "q") || std.mem.eql(u8, tag, "s") ||
+            std.mem.eql(u8, tag, "samp") || std.mem.eql(u8, tag, "small") || std.mem.eql(u8, tag, "span") ||
+            std.mem.eql(u8, tag, "strong") || std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup") ||
+            std.mem.eql(u8, tag, "time") || std.mem.eql(u8, tag, "u") || std.mem.eql(u8, tag, "var") ||
+            std.mem.eql(u8, tag, "wbr") || std.mem.eql(u8, tag, "label"))
+        {
+            return dupeStr(alloc, "inline");
+        }
+        if (std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "select") ||
+            std.mem.eql(u8, tag, "textarea") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "video") ||
+            std.mem.eql(u8, tag, "audio") || std.mem.eql(u8, tag, "canvas") || std.mem.eql(u8, tag, "iframe") ||
+            std.mem.eql(u8, tag, "embed") || std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "progress") ||
+            std.mem.eql(u8, tag, "meter"))
+        {
+            return dupeStr(alloc, "inline-block");
+        }
+        if (std.mem.eql(u8, tag, "table")) return dupeStr(alloc, "table");
+        if (std.mem.eql(u8, tag, "thead")) return dupeStr(alloc, "table-header-group");
+        if (std.mem.eql(u8, tag, "tbody")) return dupeStr(alloc, "table-row-group");
+        if (std.mem.eql(u8, tag, "tfoot")) return dupeStr(alloc, "table-footer-group");
+        if (std.mem.eql(u8, tag, "tr")) return dupeStr(alloc, "table-row");
+        if (std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th")) return dupeStr(alloc, "table-cell");
+        if (std.mem.eql(u8, tag, "caption")) return dupeStr(alloc, "table-caption");
+        if (std.mem.eql(u8, tag, "col")) return dupeStr(alloc, "table-column");
+        if (std.mem.eql(u8, tag, "colgroup")) return dupeStr(alloc, "table-column-group");
+        return dupeStr(alloc, "block");
+    }
+
+    return null;
+}
+
+fn resolveUaPropValue(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, prop: []const u8, style_map: JSValue): ([]u8)? {
     if (el.tag != JS_TAG_OBJECT) return null;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
     const ua_css_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_tty_ua_css_text") };
     defer JS_FreeValue(ctx, ua_css_val);
-    if (ua_css_val.tag != JS_TAG_STRING) return null;
+    if (ua_css_val.tag == JS_TAG_STRING) {
+        const parse_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_parseCssRulesInto") };
+        defer JS_FreeValue(ctx, parse_fn);
+        const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
+        defer JS_FreeValue(ctx, map_ctor);
+        if (JS_IsFunction(ctx, parse_fn) && JS_IsFunction(ctx, map_ctor)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const ua_map = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(ua_map)) {
+                clearPendingException(ctx);
+            } else {
+                defer JS_FreeValue(ctx, ua_map);
+                const j_pseudo = newJsStr(ctx, "");
+                defer JS_FreeValue(ctx, j_pseudo);
+                let args: [4]JSValue = [el, ua_css_val, ua_map, j_pseudo];
+                const r = unsafe { JS_Call(ctx, parse_fn, global, 4, @ptrCast(&args[0])) };
+                if (jsIsException(r)) {
+                    clearPendingException(ctx);
+                }
+                JS_FreeValue(ctx, r);
 
-    const parse_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_parseCssRulesInto") };
-    defer JS_FreeValue(ctx, parse_fn);
-    if (!JS_IsFunction(ctx, parse_fn)) return null;
-
-    const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
-    defer JS_FreeValue(ctx, map_ctor);
-    if (!JS_IsFunction(ctx, map_ctor)) return null;
-
-    let dummy: [1]JSValue = [jsUndefined()];
-    const ua_map = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&dummy[0])) };
-    if (jsIsException(ua_map)) {
-        clearPendingException(ctx);
-        return null;
-    }
-    defer JS_FreeValue(ctx, ua_map);
-
-    const j_pseudo = newJsStr(ctx, "");
-    defer JS_FreeValue(ctx, j_pseudo);
-    let args: [4]JSValue = [el, ua_css_val, ua_map, j_pseudo];
-    const r = unsafe { JS_Call(ctx, parse_fn, global, 4, @ptrCast(&args[0])) };
-    if (jsIsException(r)) {
-        clearPendingException(ctx);
-    }
-    JS_FreeValue(ctx, r);
-
-    if (val := mapGetStr(ctx, alloc, ua_map, prop)) {
-        const t = trimAscii(val);
-        if (t.len > 0 && !eqlIgnoreCase(t, "unset") && !eqlIgnoreCase(t, "revert")) {
-            if (eqlIgnoreCase(t, "inherit")) {
-                freeSlice(alloc, val);
-                return getParentComputedProp(ctx, alloc, el, prop);
+                if (val := mapGetStr(ctx, alloc, ua_map, prop)) {
+                    const t = trimAscii(val);
+                    if (t.len > 0 && !eqlIgnoreCase(t, "unset") && !eqlIgnoreCase(t, "revert")) {
+                        if (eqlIgnoreCase(t, "inherit")) {
+                            freeSlice(alloc, val);
+                            return getParentComputedProp(ctx, alloc, el, prop);
+                        }
+                        return val;
+                    }
+                    freeSlice(alloc, val);
+                }
             }
-            return val;
         }
-        freeSlice(alloc, val);
     }
-    return null;
+
+    return resolveHtml5UaDefaultProp(ctx, alloc, el, prop, style_map);
 }
 
 fn resolveWideAndVars(
@@ -3009,7 +3206,7 @@ fn resolveWideAndVars(
     const r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
     if (!std.mem.startsWith(u8, kebab, "--")) {
         if (eqlIgnoreCase(trimAscii(r), "revert")) {
-            if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab)) {
+            if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab, underlying_map)) {
                 freeSlice(alloc, r);
                 return ua_v;
             }
@@ -5039,6 +5236,81 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
     * = unsafe { JS_SetPropertyStr(ctx, anim_obj, "onfinish", cb) };
 }
 
+fn appendUniqueCandidate(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged([]u8), prop: []const u8) {
+    for (existing of list.items) {
+        if (std.mem.eql(u8, existing, prop)) return;
+    }
+    if (pc := dupeStr(alloc, prop)) {
+        * = list.append(alloc, pc) catch freeSlice(alloc, pc);
+    }
+}
+
+fn appendExpandedTransitionProp(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged([]u8), prop: []const u8) {
+    if (std.mem.eql(u8, prop, "margin")) {
+        appendUniqueCandidate(alloc, list, "margin-top");
+        appendUniqueCandidate(alloc, list, "margin-right");
+        appendUniqueCandidate(alloc, list, "margin-bottom");
+        appendUniqueCandidate(alloc, list, "margin-left");
+    } else if (std.mem.eql(u8, prop, "padding")) {
+        appendUniqueCandidate(alloc, list, "padding-top");
+        appendUniqueCandidate(alloc, list, "padding-right");
+        appendUniqueCandidate(alloc, list, "padding-bottom");
+        appendUniqueCandidate(alloc, list, "padding-left");
+    } else if (std.mem.eql(u8, prop, "border-color")) {
+        appendUniqueCandidate(alloc, list, "border-top-color");
+        appendUniqueCandidate(alloc, list, "border-right-color");
+        appendUniqueCandidate(alloc, list, "border-bottom-color");
+        appendUniqueCandidate(alloc, list, "border-left-color");
+    } else if (std.mem.eql(u8, prop, "border-width")) {
+        appendUniqueCandidate(alloc, list, "border-top-width");
+        appendUniqueCandidate(alloc, list, "border-right-width");
+        appendUniqueCandidate(alloc, list, "border-bottom-width");
+        appendUniqueCandidate(alloc, list, "border-left-width");
+    } else if (std.mem.eql(u8, prop, "inset")) {
+        appendUniqueCandidate(alloc, list, "top");
+        appendUniqueCandidate(alloc, list, "right");
+        appendUniqueCandidate(alloc, list, "bottom");
+        appendUniqueCandidate(alloc, list, "left");
+    } else {
+        appendUniqueCandidate(alloc, list, prop);
+    }
+}
+
+fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
+    if (std.mem.eql(u8, spec_prop, longhand)) return true;
+    if (std.mem.eql(u8, spec_prop, "margin")) {
+        return std.mem.eql(u8, longhand, "margin-top") ||
+            std.mem.eql(u8, longhand, "margin-right") ||
+            std.mem.eql(u8, longhand, "margin-bottom") ||
+            std.mem.eql(u8, longhand, "margin-left");
+    }
+    if (std.mem.eql(u8, spec_prop, "padding")) {
+        return std.mem.eql(u8, longhand, "padding-top") ||
+            std.mem.eql(u8, longhand, "padding-right") ||
+            std.mem.eql(u8, longhand, "padding-bottom") ||
+            std.mem.eql(u8, longhand, "padding-left");
+    }
+    if (std.mem.eql(u8, spec_prop, "border-color")) {
+        return std.mem.eql(u8, longhand, "border-top-color") ||
+            std.mem.eql(u8, longhand, "border-right-color") ||
+            std.mem.eql(u8, longhand, "border-bottom-color") ||
+            std.mem.eql(u8, longhand, "border-left-color");
+    }
+    if (std.mem.eql(u8, spec_prop, "border-width")) {
+        return std.mem.eql(u8, longhand, "border-top-width") ||
+            std.mem.eql(u8, longhand, "border-right-width") ||
+            std.mem.eql(u8, longhand, "border-bottom-width") ||
+            std.mem.eql(u8, longhand, "border-left-width");
+    }
+    if (std.mem.eql(u8, spec_prop, "inset")) {
+        return std.mem.eql(u8, longhand, "top") ||
+            std.mem.eql(u8, longhand, "right") ||
+            std.mem.eql(u8, longhand, "bottom") ||
+            std.mem.eql(u8, longhand, "left");
+    }
+    return false;
+}
+
 @c fn qjs_sync_css_transitions_and_animations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -5124,9 +5396,7 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
         } else {
             for (sp of tr_specs.items) {
                 if (!std.mem.eql(u8, sp.prop, "all")) {
-                    if (pc := dupeStr(alloc, sp.prop)) {
-                        * = candidates.append(alloc, pc) catch freeSlice(alloc, pc);
-                    }
+                    appendExpandedTransitionProp(alloc, &candidates, sp.prop);
                 }
             }
         }
@@ -5138,9 +5408,9 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
             let spec_opt: (*const TransitionSpec)? = all_spec;
             let si_c: usize = 0;
             while (si_c < tr_specs.items.len) : (si_c += 1) {
-                if (std.mem.eql(u8, tr_specs.items[si_c].prop, prop)) {
+                if (transitionPropMatches(tr_specs.items[si_c].prop, prop)) {
                     spec_opt = &tr_specs.items[si_c];
-                    break;
+                    if (std.mem.eql(u8, tr_specs.items[si_c].prop, prop)) break;
                 }
             }
             const spec = spec_opt ?? continue;
@@ -5280,7 +5550,7 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
                                 let resolved_ua: ([]u8)? = null;
                                 defer if (ru := resolved_ua) freeSlice(alloc, ru);
                                 if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
-                                    resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop);
+                                    resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop, computed_map);
                                     if (ru := resolved_ua) val_to_set = ru;
                                 }
                                 * = unsafe { JS_SetPropertyStr(ctx, o, ck_z.ptr, newJsStr(ctx, val_to_set)) };

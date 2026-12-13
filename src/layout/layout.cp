@@ -1721,7 +1721,7 @@ pub struct LayoutTree {
     static fn spaceWidth(st: *const ComputedStyle): f32 {
         if (st.font_size_px <= 0.0) return 0.0;
         const base_sz = st.font_size_px;
-        if (st.hasFontFamily("ahem")) return base_sz;
+        if (st.hasFontFamily("ahem") || st.webfont.is_ahem) return base_sz;
         const wf_ratio = st.webfont.advanceRatioForCodepoint(@as(u32, ' '));
         if (wf_ratio > 0.0) return base_sz * wf_ratio * LayoutTree.weightWidthScale(st);
         if (LayoutTree.isMonospaceFont(st)) return base_sz * 0.60;
@@ -1731,7 +1731,7 @@ pub struct LayoutTree {
     static fn charWidthForStyle(ch: u8, st: *const ComputedStyle): f32 {
         if (st.font_size_px <= 0.0) return 0.0;
         const base_sz = st.font_size_px;
-        if (st.hasFontFamily("ahem")) return base_sz;
+        if (st.hasFontFamily("ahem") || st.webfont.is_ahem) return base_sz;
         const wf_ratio = st.webfont.advanceRatioForCodepoint(@as(u32, ch));
         if (wf_ratio > 0.0) return base_sz * wf_ratio * LayoutTree.weightWidthScale(st);
         if (LayoutTree.isMonospaceFont(st)) return base_sz * 0.60;
@@ -4083,7 +4083,7 @@ pub struct LayoutTree {
             if (!is_p_rep) {
                 let eff_auto_h = auto_h;
                 if (eff_auto_h == 0.0 && pstyle_blk.display.isListItem() && pstyle_blk.list_style_type != ListStyleType.None) {
-                    const default_lh = if (pstyle_blk.hasFontFamily("ahem")) pstyle_blk.font_size_px else (pstyle_blk.font_size_px * 1.2);
+                    const default_lh = if (pstyle_blk.hasFontFamily("ahem") || pstyle_blk.webfont.is_ahem) pstyle_blk.font_size_px else (pstyle_blk.font_size_px * 1.2);
                     eff_auto_h = if (pstyle_blk.has_line_height && pstyle_blk.line_height_px > 0.0) pstyle_blk.line_height_px else default_lh;
                 }
                 _.boxes.items[@as(usize, parent_id)].content_height = if (pstyle_blk.contain_size) 0.0 else eff_auto_h;
@@ -4563,7 +4563,7 @@ pub struct LayoutTree {
                 if (trimmed.len > 0 && item_count < 32) {
                     const tw = LayoutTree.estimateTextWidth(trimmed, pstyle);
                     const fs = if (pstyle.font_size_px > 0.0) pstyle.font_size_px else 16.0;
-                    const default_lh = if (pstyle.hasFontFamily("ahem")) fs else (fs * 1.2);
+                    const default_lh = if (pstyle.hasFontFamily("ahem") || pstyle.webfont.is_ahem) fs else (fs * 1.2);
                     const th = if (pstyle.has_line_height && pstyle.line_height_px > 0.0) pstyle.line_height_px else default_lh;
                     _.boxes.items[@as(usize, child)].content_width = tw;
                     _.boxes.items[@as(usize, child)].content_height = th;

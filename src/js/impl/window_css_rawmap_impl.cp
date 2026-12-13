@@ -3337,20 +3337,7 @@ fn collectElementOwnDeclarationsImpl(
 
     if (normalized_pseudo.len == 0 && rwIsValidObj(element) && rwHasMethod(ctx, element, "getAttribute")) {
         const el_tag_ua = rwGetTagLower(ctx, alloc, element);
-        if (std.mem.eql(u8, el_tag_ua, "font")) {
-            const fsz = rwTrim(rwGetAttribute(ctx, alloc, element, "size") ?? "");
-            let mapped: ([]const u8)? = null;
-            if (std.mem.eql(u8, fsz, "1")) mapped = "xx-small"
-            else if (std.mem.eql(u8, fsz, "2")) mapped = "small"
-            else if (std.mem.eql(u8, fsz, "3")) mapped = "medium"
-            else if (std.mem.eql(u8, fsz, "4")) mapped = "large"
-            else if (std.mem.eql(u8, fsz, "5")) mapped = "x-large"
-            else if (std.mem.eql(u8, fsz, "6")) mapped = "xx-large"
-            else if (std.mem.eql(u8, fsz, "7")) mapped = "xxx-large";
-            if (m := mapped) rwMapSetStr(ctx, target_map, "font-size", m);
-        } else if ((std.mem.eql(u8, el_tag_ua, "a") || std.mem.eql(u8, el_tag_ua, "area")) && rwHasAttribute(ctx, element, "href")) {
-            rwMapSetStr(ctx, target_map, "color", "rgb(0, 0, 238)");
-        }
+        rwApplyAttrUaDefaults(ctx, alloc, element, el_tag_ua, target_map);
     }
 
     const sheet_texts = JS_NewArray(ctx);
@@ -3938,28 +3925,14 @@ fn rwResolveCssWideKeywordsInMap(
                 ua_map_init = true;
                 ua_map = rwNewJsMap(ctx, global_obj, null);
                 if (rwIsValidObj(ua_map)) {
+                    if (normalized_pseudo.len == 0) {
+                        rwApplyHtml5UaMapDefaults(ctx, alloc, element, ua_map, target_map);
+                    }
                     const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
                     if (ua_css.len > 0) {
                         const j_ua = jsNewString(ctx, ua_css);
                         rwParseCssRulesInto(ctx, global_obj, element, j_ua, ua_map, normalized_pseudo, null);
                         JS_FreeValue(ctx, j_ua);
-                    }
-                    if (normalized_pseudo.len == 0 && rwIsValidObj(element) && rwHasMethod(ctx, element, "getAttribute")) {
-                        const el_tag_ua = rwGetTagLower(ctx, alloc, element);
-                        if (std.mem.eql(u8, el_tag_ua, "font")) {
-                            const fsz = rwTrim(rwGetAttribute(ctx, alloc, element, "size") ?? "");
-                            let mapped: ([]const u8)? = null;
-                            if (std.mem.eql(u8, fsz, "1")) mapped = "xx-small"
-                            else if (std.mem.eql(u8, fsz, "2")) mapped = "small"
-                            else if (std.mem.eql(u8, fsz, "3")) mapped = "medium"
-                            else if (std.mem.eql(u8, fsz, "4")) mapped = "large"
-                            else if (std.mem.eql(u8, fsz, "5")) mapped = "x-large"
-                            else if (std.mem.eql(u8, fsz, "6")) mapped = "xx-large"
-                            else if (std.mem.eql(u8, fsz, "7")) mapped = "xxx-large";
-                            if (m := mapped) rwMapSetStr(ctx, ua_map, "font-size", m);
-                        } else if ((std.mem.eql(u8, el_tag_ua, "a") || std.mem.eql(u8, el_tag_ua, "area")) && rwHasAttribute(ctx, element, "href")) {
-                            rwMapSetStr(ctx, ua_map, "color", "rgb(0, 0, 238)");
-                        }
                     }
                 }
             }
@@ -4121,6 +4094,221 @@ fn collectRawComputedMapReadonlyImpl(ctx: *JSContext, global_obj: JSValue, alloc
         JS_FreeValue(ctx, f_map);
     }
     return map;
+}
+
+fn rwFormatPxStr(alloc: std.mem.Allocator, raw_v: f64): ([]const u8)? {
+    if (@abs(raw_v) < 1e-7) return alloc.dupe(u8, "0px") catch null;
+    const rounded = @round(raw_v);
+    let buf: [64]u8 = [0; 64];
+    if (@abs(raw_v - rounded) < 1e-6) {
+        const iv: i64 = @intFromFloat(rounded);
+        const s = std.fmt.bufPrint(&buf, "{d}px", .{iv}) catch return null;
+        return alloc.dupe(u8, s) catch null;
+    }
+    const scaled = @round(raw_v * 1000000.0) / 1000000.0;
+    const s = std.fmt.bufPrint(&buf, "{d:.6}", .{scaled}) catch return null;
+    let end = s.len;
+    if (std.mem.indexOfScalar(u8, s, '.') != null) {
+        while (end > 0 && s[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && s[end - 1] == '.') end -= 1;
+    }
+    return std.fmt.allocPrint(alloc, "{s}px", .{s[0..end]}) catch null;
+}
+
+fn rwApplyAttrUaDefaults(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, el_tag_ua: []const u8, map: JSValue) {
+    if (std.mem.eql(u8, el_tag_ua, "font")) {
+        const fsz = rwTrim(rwGetAttribute(ctx, alloc, element, "size") ?? "");
+        let mapped: ([]const u8)? = null;
+        if (std.mem.eql(u8, fsz, "1")) mapped = "xx-small"
+        else if (std.mem.eql(u8, fsz, "2")) mapped = "small"
+        else if (std.mem.eql(u8, fsz, "3")) mapped = "medium"
+        else if (std.mem.eql(u8, fsz, "4")) mapped = "large"
+        else if (std.mem.eql(u8, fsz, "5")) mapped = "x-large"
+        else if (std.mem.eql(u8, fsz, "6")) mapped = "xx-large"
+        else if (std.mem.eql(u8, fsz, "7")) mapped = "xxx-large";
+        if (m := mapped) rwMapSetStr(ctx, map, "font-size", m);
+    } else if ((std.mem.eql(u8, el_tag_ua, "a") || std.mem.eql(u8, el_tag_ua, "area")) && rwHasAttribute(ctx, element, "href")) {
+        rwMapSetStr(ctx, map, "color", "rgb(0, 0, 238)");
+    }
+}
+
+fn rwApplyHtml5UaMapDefaults(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    ua_map: JSValue,
+    target_map: JSValue,
+) {
+    if (!rwIsValidObj(element)) return;
+    const tag = rwGetTagLower(ctx, alloc, element);
+    if (tag.len == 0) return;
+
+    // Display defaults
+    if (std.mem.eql(u8, tag, "head") || std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "script") ||
+        std.mem.eql(u8, tag, "meta") || std.mem.eql(u8, tag, "link") || std.mem.eql(u8, tag, "title") ||
+        std.mem.eql(u8, tag, "template") || std.mem.eql(u8, tag, "param") || std.mem.eql(u8, tag, "track") ||
+        std.mem.eql(u8, tag, "source") || std.mem.eql(u8, tag, "noscript") || std.mem.eql(u8, tag, "datalist"))
+    {
+        rwMapSetStr(ctx, ua_map, "display", "none");
+    } else if (std.mem.eql(u8, tag, "a") || std.mem.eql(u8, tag, "abbr") || std.mem.eql(u8, tag, "b") ||
+        std.mem.eql(u8, tag, "bdi") || std.mem.eql(u8, tag, "bdo") || std.mem.eql(u8, tag, "cite") ||
+        std.mem.eql(u8, tag, "code") || std.mem.eql(u8, tag, "data") || std.mem.eql(u8, tag, "dfn") ||
+        std.mem.eql(u8, tag, "em") || std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "kbd") ||
+        std.mem.eql(u8, tag, "mark") || std.mem.eql(u8, tag, "q") || std.mem.eql(u8, tag, "s") ||
+        std.mem.eql(u8, tag, "samp") || std.mem.eql(u8, tag, "small") || std.mem.eql(u8, tag, "span") ||
+        std.mem.eql(u8, tag, "strong") || std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup") ||
+        std.mem.eql(u8, tag, "time") || std.mem.eql(u8, tag, "u") || std.mem.eql(u8, tag, "var") ||
+        std.mem.eql(u8, tag, "wbr") || std.mem.eql(u8, tag, "label"))
+    {
+        rwMapSetStr(ctx, ua_map, "display", "inline");
+    } else if (std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "select") ||
+        std.mem.eql(u8, tag, "textarea") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "video") ||
+        std.mem.eql(u8, tag, "audio") || std.mem.eql(u8, tag, "canvas") || std.mem.eql(u8, tag, "iframe") ||
+        std.mem.eql(u8, tag, "embed") || std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "progress") ||
+        std.mem.eql(u8, tag, "meter"))
+    {
+        rwMapSetStr(ctx, ua_map, "display", "inline-block");
+    } else if (std.mem.eql(u8, tag, "table")) {
+        rwMapSetStr(ctx, ua_map, "display", "table");
+    } else if (std.mem.eql(u8, tag, "thead")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-header-group");
+    } else if (std.mem.eql(u8, tag, "tbody")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-row-group");
+    } else if (std.mem.eql(u8, tag, "tfoot")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-footer-group");
+    } else if (std.mem.eql(u8, tag, "tr")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-row");
+    } else if (std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-cell");
+    } else if (std.mem.eql(u8, tag, "caption")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-caption");
+    } else if (std.mem.eql(u8, tag, "col")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-column");
+    } else if (std.mem.eql(u8, tag, "colgroup")) {
+        rwMapSetStr(ctx, ua_map, "display", "table-column-group");
+    } else {
+        rwMapSetStr(ctx, ua_map, "display", "block");
+    }
+
+    // Resolve element font-size for em-based UA margins
+    let fs_px: f64 = 16.0;
+    let has_fs = false;
+    if (rwIsValidObj(target_map) && rwMapHas(ctx, target_map, "font-size")) {
+        const fs_raw = rwTrim(rwMapGetStr(ctx, alloc, target_map, "font-size") ?? "");
+        if (fs_raw.len > 2 && rwEndsWithIgnoreCase(fs_raw, "px")) {
+            if (v := std.fmt.parseFloat(f64, fs_raw[0 .. fs_raw.len - 2]) catch null) {
+                fs_px = v;
+                has_fs = true;
+            }
+        }
+    }
+    if (!has_fs) {
+        if (std.mem.eql(u8, tag, "h1")) fs_px = 32.0
+        else if (std.mem.eql(u8, tag, "h2")) fs_px = 24.0
+        else if (std.mem.eql(u8, tag, "h3")) fs_px = 18.72
+        else if (std.mem.eql(u8, tag, "h4")) fs_px = 16.0
+        else if (std.mem.eql(u8, tag, "h5")) fs_px = 13.28
+        else if (std.mem.eql(u8, tag, "h6")) fs_px = 10.72;
+    }
+
+    if (std.mem.eql(u8, tag, "body")) {
+        rwMapSetStr(ctx, ua_map, "margin-top", "8px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "8px");
+        rwMapSetStr(ctx, ua_map, "margin-bottom", "8px");
+        rwMapSetStr(ctx, ua_map, "margin-left", "8px");
+    } else if (std.mem.eql(u8, tag, "h1")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "32px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 0.67 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "h2")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "24px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 0.83 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "h3")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "18.72px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 1.0 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "h4")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "16px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 1.33 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "h5")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "13.28px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 1.67 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "h6")) {
+        rwMapSetStr(ctx, ua_map, "font-size", "10.72px");
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+        if (mv := rwFormatPxStr(alloc, 2.33 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "p") || std.mem.eql(u8, tag, "dl") || std.mem.eql(u8, tag, "pre")) {
+        if (mv := rwFormatPxStr(alloc, 1.0 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+    } else if (std.mem.eql(u8, tag, "ul") || std.mem.eql(u8, tag, "ol")) {
+        if (mv := rwFormatPxStr(alloc, 1.0 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+        rwMapSetStr(ctx, ua_map, "padding-left", "40px");
+    } else if (std.mem.eql(u8, tag, "blockquote") || std.mem.eql(u8, tag, "figure")) {
+        if (mv := rwFormatPxStr(alloc, 1.0 * fs_px)) {
+            rwMapSetStr(ctx, ua_map, "margin-top", mv);
+            rwMapSetStr(ctx, ua_map, "margin-bottom", mv);
+        }
+        rwMapSetStr(ctx, ua_map, "margin-left", "40px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "40px");
+    } else if (std.mem.eql(u8, tag, "hr")) {
+        rwMapSetStr(ctx, ua_map, "margin-top", "8px");
+        rwMapSetStr(ctx, ua_map, "margin-bottom", "8px");
+        rwMapSetStr(ctx, ua_map, "margin-left", "0px");
+        rwMapSetStr(ctx, ua_map, "margin-right", "0px");
+        rwMapSetStr(ctx, ua_map, "border-top-width", "1px");
+    } else if (std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong") || std.mem.eql(u8, tag, "th")) {
+        rwMapSetStr(ctx, ua_map, "font-weight", "700");
+    } else if (std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em") || std.mem.eql(u8, tag, "cite") ||
+        std.mem.eql(u8, tag, "var") || std.mem.eql(u8, tag, "dfn") || std.mem.eql(u8, tag, "address"))
+    {
+        rwMapSetStr(ctx, ua_map, "font-style", "italic");
+    }
+
+    if (rwHasMethod(ctx, element, "getAttribute")) {
+        rwApplyAttrUaDefaults(ctx, alloc, element, tag, ua_map);
+    }
 }
 
 fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8): JSValue {

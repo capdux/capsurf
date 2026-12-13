@@ -1552,6 +1552,16 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     callGlobal3(ctx, "__capsurf_rangeOnNodeRemoved", parent, child, jsInt(idx));
     arrayRemoveAt(ctx, children, idx);
     * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    if (getNodeType(ctx, child) == DOCUMENT_TYPE_NODE) {
+        * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
+        if (getNodeType(ctx, parent) == DOCUMENT_NODE) {
+            const cur_dt = JS_GetPropertyStr(ctx, parent, "_doctype");
+            if (jsSameObject(cur_dt, child)) {
+                * = JS_SetPropertyStr(ctx, parent, "_doctype", jsNull());
+            }
+            JS_FreeValue(ctx, cur_dt);
+        }
+    }
 
     if (s != null && JS_IsFunction(ctx, s.?.native_el_remove_child)) {
         let args: [1]JSValue = [child];
@@ -1965,6 +1975,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const doc_to_set = if (new_doc.tag == JS_TAG_OBJECT) new_doc else this_val;
     * = JS_SetPropertyStr(ctx, new_child, "parentNode", JS_DupValue(ctx, this_val));
     * = JS_SetPropertyStr(ctx, new_child, "ownerDocument", JS_DupValue(ctx, doc_to_set));
+    if (parent_nt == DOCUMENT_NODE && child_nt == DOCUMENT_TYPE_NODE) {
+        * = JS_SetPropertyStr(ctx, new_child, "_capsurfDtNormalized", jsBool(true));
+        * = JS_SetPropertyStr(ctx, this_val, "_doctype", JS_DupValue(ctx, new_child));
+    }
 
     const ref_idx_after = arrayIndexOf(ctx, children, ref_child);
     const ins_pos = if (ref_idx_after >= 0) ref_idx_after else getArrayLength(ctx, children);

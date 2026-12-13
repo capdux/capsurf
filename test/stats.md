@@ -377,7 +377,7 @@
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
-| `/dom/ranges/` (36 全量) | **29/36 (43,400+/43,784, Phase 1466 单测实测)** | Phase 1466 修复 `childIndexBySibling`、`qjs_ib_doc_child_nodes_get`、`replaceChild` 同父重插（`Range-cloneRange` **62/62**、`Range-mutations-insertBefore` **76/76** 全绿，`replaceChild` **59/60**） |
+| `/dom/ranges/` (36 全量) | **30/36 (43,401+/43,784, Phase 1472 单测实测)** | Phase 1472 `detachChildInternal` 同步清理 `_doctype`（**`Range-mutations-replaceChild` 60/60 全绿**，非 iframe 31 项全绿） | 5 项 iframe/async 测试 |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |

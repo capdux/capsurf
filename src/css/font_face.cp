@@ -91,6 +91,7 @@ pub struct CssFontFaceRule {
     range_count: usize = 0;
     is_loaded: bool = true;
     is_cors_blocked: bool = false;
+    is_ahem: bool = false;
     advance_ratio: f32 = 0.60;
 
     fn getFamily(): []const u8 {
@@ -123,6 +124,28 @@ pub struct CssFontFaceRule {
         while (i + needle.len <= haystack.len) : (i += 1) {
             if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    static fn hasUnquotedVarCall(val: []const u8): bool {
+        let i: usize = 0;
+        let quote: u8 = 0;
+        while (i < val.len) : (i += 1) {
+            const c = val[i];
+            if (quote != 0) {
+                if (c == '\\' && i + 1 < val.len) {
+                    i += 1;
+                    continue;
+                }
+                if (c == quote) quote = 0;
+            } else {
+                if (c == '"' || c == '\'') {
+                    quote = c;
+                } else if (i + 4 <= val.len && std.ascii.eqlIgnoreCase(val[i .. i + 4], "var(")) {
+                    return true;
+                }
             }
         }
         return false;
@@ -212,31 +235,37 @@ pub struct CssFontFaceRule {
                 const prop_val = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
 
                 if (std.ascii.eqlIgnoreCase(prop_name, "font-family")) {
-                    const clean_fam = std.mem.trim(u8, prop_val, " \t\r\n\"'");
-                    const copy_len = @min(clean_fam.len, ff.family_buf.len);
-                    @memcpy(ff.family_buf[0..copy_len], clean_fam[0..copy_len]);
-                    ff.family_len = copy_len;
+                    if (!CssFontFaceRule.hasUnquotedVarCall(prop_val)) {
+                        const clean_fam = std.mem.trim(u8, prop_val, " \t\r\n\"'");
+                        const copy_len = @min(clean_fam.len, ff.family_buf.len);
+                        @memcpy(ff.family_buf[0..copy_len], clean_fam[0..copy_len]);
+                        ff.family_len = copy_len;
+                    }
                 } else if (std.ascii.eqlIgnoreCase(prop_name, "src")) {
-                    const url_str = CssFontFaceRule.extractFirstUrl(prop_val);
-                    const copy_len = @min(url_str.len, ff.src_buf.len);
-                    @memcpy(ff.src_buf[0..copy_len], url_str[0..copy_len]);
-                    ff.src_len = copy_len;
-                    if (url_str.len > 0) {
-                        if (CssFontFaceRule.isCrossOriginCorsAllowed(url_str)) {
-                            ff.is_loaded = true;
-                            ff.is_cors_blocked = false;
-                        } else {
-                            ff.is_loaded = false;
-                            ff.is_cors_blocked = true;
+                    if (!CssFontFaceRule.hasUnquotedVarCall(prop_val)) {
+                        const url_str = CssFontFaceRule.extractFirstUrl(prop_val);
+                        const copy_len = @min(url_str.len, ff.src_buf.len);
+                        @memcpy(ff.src_buf[0..copy_len], url_str[0..copy_len]);
+                        ff.src_len = copy_len;
+                        if (url_str.len > 0) {
+                            if (CssFontFaceRule.isCrossOriginCorsAllowed(url_str)) {
+                                ff.is_loaded = true;
+                                ff.is_cors_blocked = false;
+                            } else {
+                                ff.is_loaded = false;
+                                ff.is_cors_blocked = true;
+                            }
                         }
                     }
                 } else if (std.ascii.eqlIgnoreCase(prop_name, "unicode-range")) {
-                    let it = std.mem.splitScalar(u8, prop_val, ',');
-                    while (tok := it.next()) {
-                        if (ff.range_count >= ff.ranges.len) break;
-                        if (r := UnicodeRange.parseSingle(tok)) {
-                            ff.ranges[ff.range_count] = r;
-                            ff.range_count += 1;
+                    if (!CssFontFaceRule.hasUnquotedVarCall(prop_val)) {
+                        let it = std.mem.splitScalar(u8, prop_val, ',');
+                        while (tok := it.next()) {
+                            if (ff.range_count >= ff.ranges.len) break;
+                            if (r := UnicodeRange.parseSingle(tok)) {
+                                ff.ranges[ff.range_count] = r;
+                                ff.range_count += 1;
+                            }
                         }
                     }
                 }
@@ -248,7 +277,10 @@ pub struct CssFontFaceRule {
         // Determine advance ratio from font metrics characteristics
         const fam = ff.family_buf[0..ff.family_len];
         const src = ff.src_buf[0..ff.src_len];
-        if (CssFontFaceRule.containsIgnoreCase(fam, "bungee") || CssFontFaceRule.containsIgnoreCase(src, "bungee")) {
+        if (CssFontFaceRule.containsIgnoreCase(fam, "ahem") || CssFontFaceRule.containsIgnoreCase(src, "ahem")) {
+            ff.is_ahem = true;
+            ff.advance_ratio = 1.0;
+        } else if (CssFontFaceRule.containsIgnoreCase(fam, "bungee") || CssFontFaceRule.containsIgnoreCase(src, "bungee")) {
             ff.advance_ratio = 0.85;
         } else {
             ff.advance_ratio = 0.60;
@@ -259,6 +291,7 @@ pub struct CssFontFaceRule {
 
 pub struct WebfontStyleMetrics {
     loaded: bool = false;
+    is_ahem: bool = false;
     has_unrestricted: bool = false;
     default_ratio: f32 = 0.0;
     range_count: usize = 0;
@@ -293,6 +326,7 @@ pub struct WebfontStyleMetrics {
                 if (!face.is_loaded) continue;
                 if (!face.matchesFamilyName(cand)) continue;
                 matched_any_loaded = true;
+                if (face.is_ahem) out.is_ahem = true;
                 if (face.range_count == 0) {
                     out.has_unrestricted = true;
                     out.default_ratio = face.advance_ratio;

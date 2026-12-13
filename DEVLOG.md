@@ -5008,3 +5008,10 @@
   - `css_values_valid_impl.cp`：`MathParser.parseF()` 支持 `sibling-index()`/`sibling-count()`（`hypot-` **124/127**）。
   - `cssom_style_decl_impl.cp` & `window_css_rules_impl.cp`：CSSOM `@font-face` `var(` 拒收与非法 `<dashed-ident>` 校验。
 - **验证**：`all-prop-revert-visited` **1/1**、`variable-reference-visited` **1/1**、`color-valid-lab` **142/150 (+26)**。
+
+## Phase 1472: `Range-mutations-replaceChild` 60/60 (100%)・`signs-abs-computed` 228/233 (+2)
+- **核心修复**：
+  - `node_core_impl.cp`：`detachChildInternal` 与 `qjs_node_insert_before` 同步维护 `parent._doctype` 与 `_capsurfDtNormalized`（`Range-mutations-replaceChild` **60/60**）。
+  - `dom_binding.cp` + `cp_agy` `lib/css/transition.cp`：`abs(-1s)`/`abs(-1ms)` 在 `transition-delay` 通过校验（`signs-abs-computed` **228/233**）。
+  - `font_face.cp` / `painter.cp` / `layout.cp` / `moli_adapter.cp` / `animations_css_impl.cp` / `window_css_rawmap_impl.cp`：`Ahem` 别名传递与 HTML5 UA 默认样式表回退。
+- **验证**：`Range-mutations-replaceChild` **60/60 (100%)**，`signs-abs-computed` **228/233 (+2)**。

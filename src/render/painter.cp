@@ -4650,7 +4650,7 @@ fn countUtf8Cols(s: []const u8): usize {
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const draw_color = if (is_placeholder) (if (style.has_placeholder_color) style.placeholder_color else CssColor.rgb(117, 117, 117)) else paint_style.text_color;
-            if (style.hasFontFamily("ahem")) {
+            if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(r.x + pad_l, draw_y, display_text, fsz, draw_color, active_clip);
@@ -4691,7 +4691,7 @@ fn countUtf8Cols(s: []const u8): usize {
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
-            if (style.hasFontFamily("ahem")) {
+            if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, paint_style.text_color, active_clip);
             } else if (fsz >= 14.0) {
@@ -4712,7 +4712,7 @@ fn countUtf8Cols(s: []const u8): usize {
             const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
-            const is_ahem = style.hasFontFamily("ahem");
+            const is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
             let inline_end_x = r.x + pad_l;
             let has_inline_content = (style.has_before_content && style.before_content_len > 0);
@@ -4833,7 +4833,7 @@ fn countUtf8Cols(s: []const u8): usize {
                 raw_color = ps.color;
                 raw_fill = if (ps.has_text_fill_color) ps.text_fill_color else ps.color;
                 fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
-                is_ahem = ps.hasFontFamily("ahem");
+                is_ahem = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
             }
             const txt_color = if (group_opacity < 1.0) scaleColorAlpha(raw_fill, group_opacity) else raw_fill;
             const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
