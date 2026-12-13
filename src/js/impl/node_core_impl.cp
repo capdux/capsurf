@@ -42,6 +42,8 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToCStringLenUTF16,
+    JS_FreeCStringUTF16,
     JS_FreeValue,
     JS_FreeValueRT,
     JS_MarkValue,
@@ -62,6 +64,7 @@ import {
     jsBool,
     jsToBool,
     jsNewString,
+    jsNewStringUTF16,
     jsUndefined,
     jsNull,
     jsException,
@@ -3223,34 +3226,62 @@ fn ncToDomString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy
     return jsValToAllocSlice(ctx, val, alloc);
 }
 
+fn ncToUtf16Alloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): ([]u16)? {
+    if (legacy_null_to_empty && jsIsNull(val)) {
+        return alloc.alloc(u16, 0) catch {
+            let empty: [0]u16 = [];
+            return empty[0..0];
+        };
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLenUTF16(ctx, &len, val);
+    if (ptr == null) return null;
+    defer JS_FreeCStringUTF16(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return alloc.dupe(u16, s) catch null;
+}
+
+fn ncUtf16OrEmpty(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): []u16 {
+    if (jsIsNull(val) || jsIsUndefined(val)) {
+        return alloc.alloc(u16, 0) catch {
+            let empty: [0]u16 = [];
+            return empty[0..0];
+        };
+    }
+    if (s := ncToUtf16Alloc(ctx, val, alloc, false)) {
+        return s;
+    }
+    clearPendingException(ctx);
+    let empty: [0]u16 = [];
+    return empty[0..0];
+}
+
 fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, count: u32, data_val: JSValue, legacy_null_to_empty: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const cur_val = JS_GetPropertyStr(ctx, node, "data");
-    const cur_str = jsStringOrEmpty(ctx, cur_val, alloc);
+    const cur_u16 = ncUtf16OrEmpty(ctx, cur_val, alloc);
     JS_FreeValue(ctx, cur_val);
-    defer alloc.free(cur_str);
+    defer alloc.free(cur_u16);
 
-    const len_u16 = utf16Len(cur_str);
+    const len_u16 = cur_u16.len;
     const off_u = @as(usize, offset);
     if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "IndexSizeError", "IndexSizeError", 1);
     }
     const cnt_u = @as(usize, count);
     const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
-    const start_byte = utf16OffsetToUtf8Byte(cur_str, off_u);
-    const end_byte = utf16OffsetToUtf8Byte(cur_str, end_u16);
-    const ins_str_opt = ncToDomString(ctx, data_val, alloc, legacy_null_to_empty);
-    if (ins_str_opt == null) return jsException();
-    const ins_str = ins_str_opt.?;
-    defer alloc.free(ins_str);
+    const ins_u16_opt = ncToUtf16Alloc(ctx, data_val, alloc, legacy_null_to_empty);
+    if (ins_u16_opt == null) return jsException();
+    const ins_u16 = ins_u16_opt.?;
+    defer alloc.free(ins_u16);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: std.ArrayListUnmanaged(u16) = .empty;
     defer out.deinit(alloc);
-    out.appendSlice(alloc, cur_str[0..start_byte]) catch {};
-    out.appendSlice(alloc, ins_str) catch {};
-    out.appendSlice(alloc, cur_str[end_byte..]) catch {};
+    out.appendSlice(alloc, cur_u16[0..off_u]) catch {};
+    out.appendSlice(alloc, ins_u16) catch {};
+    out.appendSlice(alloc, cur_u16[end_u16..]) catch {};
 
-    const new_js = jsNewString(ctx, out.items);
+    const new_js = jsNewStringUTF16(ctx, out.items);
     * = JS_SetPropertyStr(ctx, node, "_data", JS_DupValue(ctx, new_js));
     let s = getNodeCoreState(ctx);
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
@@ -3285,7 +3316,7 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     JS_FreeValue(ctx, parent);
 
     const actual_count_u16 = @as(i32, @intCast(end_u16 - off_u));
-    const ins_len_u16 = @as(i32, @intCast(utf16Len(ins_str)));
+    const ins_len_u16 = @as(i32, @intCast(ins_u16.len));
     callGlobal4(
         ctx,
         "__capsurf_rangeOnReplaceData",
@@ -3299,7 +3330,7 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     if (rec.tag == JS_TAG_OBJECT) {
         if (mr := getMutationRecordData(ctx, rec)) {
             JS_FreeValue(ctx, mr.old_value);
-            mr.old_value = jsNewString(ctx, cur_str);
+            mr.old_value = jsNewStringUTF16(ctx, cur_u16);
         }
         notifyMutation(ctx, rec);
     }
@@ -3347,11 +3378,11 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
     const d = JS_GetPropertyStr(ctx, this_val, "data");
     const alloc = std.heap.c_allocator;
-    const old_s = jsStringOrEmpty(ctx, d, alloc);
+    const old_s = ncUtf16OrEmpty(ctx, d, alloc);
     JS_FreeValue(ctx, d);
     defer alloc.free(old_s);
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const old_u16_len = @as(u32, @intCast(utf16Len(old_s)));
+    const old_u16_len = @as(u32, @intCast(old_s.len));
     return characterDataReplaceDataImpl(ctx, this_val, 0, old_u16_len, v, true);
 }
 
@@ -3361,9 +3392,9 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
-    const s = jsStringOrEmpty(ctx, d, alloc);
+    const s = ncUtf16OrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    return jsInt(@as(i32, @intCast(utf16Len(s))));
+    return jsInt(@as(i32, @intCast(s.len)));
 }
 
 @c fn qjs_char_data_substring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3375,18 +3406,16 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
-    const s = jsStringOrEmpty(ctx, d, alloc);
+    const s = ncUtf16OrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const len_u16 = utf16Len(s);
+    const len_u16 = s.len;
     const off_u = @as(usize, offset);
     if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "IndexSizeError", "IndexSizeError", 1);
     }
     const cnt_u = @as(usize, count);
     const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
-    const start_byte = utf16OffsetToUtf8Byte(s, off_u);
-    const end_byte = utf16OffsetToUtf8Byte(s, end_u16);
-    return jsNewString(ctx, s[start_byte..end_byte]);
+    return jsNewStringUTF16(ctx, s[off_u..end_u16]);
 }
 
 @c fn qjs_char_data_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3394,9 +3423,9 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
-    const s = jsStringOrEmpty(ctx, d, alloc);
+    const s = ncUtf16OrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const len_u16 = @as(u32, @intCast(utf16Len(s)));
+    const len_u16 = @as(u32, @intCast(s.len));
     return characterDataReplaceDataImpl(ctx, this_val, len_u16, 0, unsafe { argv[0] }, false);
 }
 
@@ -3434,16 +3463,15 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
-    const s = jsStringOrEmpty(ctx, d, alloc);
+    const s = ncUtf16OrEmpty(ctx, d, alloc);
     defer alloc.free(s);
-    const len_u16 = utf16Len(s);
+    const len_u16 = s.len;
     const off_u = @as(usize, offset);
     if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'splitText' on 'Text': The offset is larger than the Text node's length.", "IndexSizeError", 1);
     }
 
-    const split_byte = utf16OffsetToUtf8Byte(s, off_u);
-    const tail_s = jsNewString(ctx, s[split_byte..]);
+    const tail_s = jsNewStringUTF16(ctx, s[off_u..]);
     defer JS_FreeValue(ctx, tail_s);
     const global = JS_GetGlobalObject(ctx);
     const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
@@ -3466,7 +3494,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
         JS_FreeValue(ctx, kids);
     }
 
-    const head_s = jsNewString(ctx, s[0..split_byte]);
+    const head_s = jsNewStringUTF16(ctx, s[0..off_u]);
     * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, head_s));
     let st = getNodeCoreState(ctx);
     if (st != null && JS_IsFunction(ctx, st.?.native_el_set_text_content)) {

@@ -208,7 +208,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (251 全量) | **175+/251 (12,670+/12,729, Phase 1482 增量实测)** | Phase 1482 **`CharacterData-remove` (12/12)** 等 **`CharacterData-*` (8/9, 149/157)** 全绿；`ParentNode-append/prepend` (`18/25`, `20/22`) | `Element-setAttribute`、`getElementsByTagName` (31/33, 34/35) |
+| `/dom/nodes/` (251 全量) | **176+/251 (12,685+/12,729, Phase 1483 增量实测)** | Phase 1483 **`CharacterData-surrogates` (8/8)** 全绿（`CharacterData-*` **9/9 = 157/157 = 100%**）；`ParentNode-append/prepend` 跃升 (`24/25`, `21/22`) | `ParentNode-append/prepend` (各余 1 项 `removeChild`)、`Element-setAttribute` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
@@ -934,6 +934,8 @@
   - `batch71` (**已全过不再重测**): **8/8 PASS** (`2.49s`, PASS: `img-srcset-reload-complete`, `keyboard-demo`, `lifecycle-demo`, `mjs-import-demo`, `modules-demo`, `navigate-style-script-order`, `network-event-shape-probe`, `network-extra-headers-demo`)
   - `batch72` (**已全过不再重测**): **8/8 PASS** (`2.54s`, PASS: `network-stylesheet-headers-demo`, `offscreen-canvas-demo`, `oopif-detach-teardown`, `oopif-heap-usage`, `oopif-late-spawn`, `oopif-postmessage`, `oopif-runtime-evaluate`, `oopif-worker-budget`)
   - `batch73` (**已全过不再重测**): **9/9 PASS** (`6.21s`, PASS: `page-script-demo`, `script-execution-probe`, `svg-document-render`, `svg-overflow-clip`, `svg-sprite-sidebar`, `tla-import-iife-fix-probe`, `wasm-bake-demo`, `ws-boot-demo`, `xhr-boot-demo`)
+  - `batch74` (Phase 1483, `-m -d -o`, 4 线程 `6.82s`): **7/12 PASS** (PASS: `layout-cheap-demo`, `page-renderer-cjk`, `page-renderer-emoji`, `page-renderer-relaunch`, `font-heavy-eagerness`, `font-heavy-lazy-hook`, `page-renderer-screencast`; FAIL: `network-ua-override-demo`, `font-face-unicode-range-demo`, `font-face-variable-demo`, `page-renderer-parity`, `page-renderer-pdf`)
+  - `batch75` (Phase 1483 已转写 CP, 38 用例待测): `screencast-raf-pacing`, `screencast-idle-skip`, `screencast-partial-frames`, `boa-concurrent-import-demo`, `boa-heap-shape`, `boa-interner-reclaim`（全库非桥接专属 E2E 已 **100%** 转写 CP）
 - **`batch24`（按子用例统计）**：**22 / 30 子用例 PASS（73.3%）** (`7.15s`)
 
 ### 10.2 `bun test` 黑盒 E2E（Phase 1401–1405 最新 `bin/main` 新转绿 34 套件）

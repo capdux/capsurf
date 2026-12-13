@@ -4301,7 +4301,7 @@ pub struct WptNativeRunner {
                 step: workers,
                 out: &partials[wi],
             };
-            handles[wi] = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, wptWorkerMain, .{arg}) catch null;
+            handles[wi] = std.Thread.spawn(.{ .stack_size = 64 * 1024 * 1024 }, wptWorkerMain, .{arg}) catch null;
             if (handles[wi] == null) {
                 wptWorkerMain(arg);
             }

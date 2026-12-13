@@ -5081,3 +5081,11 @@
   - `node_core_impl.cp`：WebIDL `ToUint32`（`-1 -> 0xFFFFFFFF` 触发 `IndexSizeError`）与 `DOMString`/`[LegacyNullToEmptyString]` 语义。
   - `window_css_gcs_impl.cp`：SVG 内联 `--*` 兜底与 `clip` 属性绕过 `"auto"` 默认值分支。
 - **验证**：`CharacterData-remove` **12/12 (100%)**，`CharacterData-*` **8/9 (149/157)**。
+
+## Phase 1483: `CharacterData-*` 9/9 (157/157 = 100%) & E2E 全库非桥接用例 100% 转 CP (`batch74/75`)
+- **核心修复**：
+  - `qjs_engine.cp` / `node_core_impl.cp`：引入 `JS_NewStringUTF16` / `JS_ToCStringLenUTF16` / `JS_FreeCStringUTF16`，直接按 `u16` code units 切片拼接保留孤立代理对（`CharacterData-surrogates` **8/8**，`CharacterData-*` **9/9 = 100%**）。
+  - `fragment_shadow_impl.cp` / `index_doc_ext_impl.cp`：补全 `fsValidatePreInsertion`（Step 1~6 `HierarchyRequestError`/`NotFoundError`）与 `Document.append`/`prepend` 委托（`ParentNode-append` **24/25**、`ParentNode-prepend` **21/22**）。
+  - `wpt_native_runner.cp`：工作线程栈升至 `64MB`，消除 Debug `WPT_THREADS=16` 栈溢出。
+  - E2E 转 CP：`batch74`（12 用例，实测 **7/12 PASS**，6.82s）+ `batch75`（38 用例），全库非 Boa/V8 桥接专属 E2E 已 100% 转写为纯 CP 直连内核测试。
+- **验证**：`CharacterData-surrogates` **8/8 (100%)**，`ParentNode-append` **24/25**，`ParentNode-prepend` **21/22**，`batch74` **7/12**。

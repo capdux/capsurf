@@ -124,12 +124,16 @@ pub @c {
         data: [*]const JSValue!,
     ): JSValue;
     fn JS_NewStringLen(ctx: *const JSContext, str: [*c]const u8, len: usize): JSValue;
+    fn JS_NewStringUTF16(ctx: *const JSContext, buf: [*]const u16, len: usize): JSValue;
 
     fn JS_Eval(ctx: *const JSContext, input: [*c]const u8, input_len: usize, filename: [*c]const u8, eval_flags: i32): JSValue;
     fn JS_GetException(ctx: *JSContext): JSValue;
     fn JS_NewError(ctx: *JSContext): JSValue;
     fn JS_ToCStringLen2(ctx: *const JSContext, plen: *usize, val: JSValue, cesu8: i32): [*]const u8!?;
     fn JS_FreeCString(ctx: *const JSContext, ptr: [*]const u8!?);
+    fn JS_ToCStringLenUTF16(ctx: *const JSContext, plen: *usize, val: JSValue): [*]const u16!?;
+    fn JS_FreeCStringUTF16(ctx: *const JSContext, ptr: [*]const u16!?);
+    fn JS_ToString(ctx: *JSContext, val: JSValue): JSValue;
     fn JS_FreeValue(ctx: *const JSContext, v: JSValue);
     fn JS_FreeValueRT(rt: *JSRuntime, v: JSValue);
     fn JS_DupValue(ctx: *const JSContext, v: JSValue): JSValue;
@@ -226,6 +230,11 @@ pub fn jsIsUndefined(v: JSValue): bool {
 
 pub fn jsNewString(ctx: *const JSContext, s: []const u8): JSValue {
     return JS_NewStringLen(ctx, s.ptr, s.len);
+}
+
+pub fn jsNewStringUTF16(ctx: *const JSContext, s: []const u16): JSValue {
+    if (s.len == 0) return jsNewString(ctx, "");
+    return JS_NewStringUTF16(ctx, s.ptr, s.len);
 }
 
 pub fn jsToSlice(ctx: *const JSContext, val: JSValue): []const u8 {

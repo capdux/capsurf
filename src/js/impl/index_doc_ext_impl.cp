@@ -5,7 +5,7 @@
 // - Document.prototype.implementation wrapper (createHTMLDocument, createDocument, createDocumentType)
 // - markAllShimBuiltinsNative & __capsurf_install_index_tail dispatch
 
-import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
+import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -62,7 +62,7 @@ import {
     jsToBool,
 } from "../qjs_engine.cp";
 
-import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
+import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import {
     webidlThrowTypeError,
     webidlThrowDOMException,
@@ -2490,131 +2490,14 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
 
 @c fn qjs_de_doc_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
-    const global = unsafe { func_data[0] };
-    const converted = deConvertNodesArg(ctx, global, this_val, argc, argv);
-    defer JS_FreeValue(ctx, converted);
-
-    const val_fn = deGetGlobalOrFallback(ctx, global, "_validateDocumentChildren");
-    if (JS_IsFunction(ctx, val_fn)) {
-        const cn = JS_GetPropertyStr(ctx, this_val, "childNodes");
-        const arr_ctor = deGetGlobalOrFallback(ctx, global, "Array");
-        const from_fn = if (deIsObj(arr_ctor) || JS_IsFunction(ctx, arr_ctor)) JS_GetPropertyStr(ctx, arr_ctor, "from") else jsUndefined();
-        let existing = JS_NewArray(ctx);
-        if (JS_IsFunction(ctx, from_fn) && deIsObj(cn)) {
-            let fargs: [1]JSValue = [cn];
-            const res = deClearException(ctx, JS_Call(ctx, from_fn, arr_ctor, 1, &fargs));
-            if (deIsObj(res)) {
-                JS_FreeValue(ctx, existing);
-                existing = res;
-            } else {
-                JS_FreeValue(ctx, res);
-            }
-        }
-        JS_FreeValue(ctx, from_fn);
-        JS_FreeValue(ctx, arr_ctor);
-        JS_FreeValue(ctx, cn);
-
-        const concat_fn = JS_GetPropertyStr(ctx, existing, "concat");
-        if (JS_IsFunction(ctx, concat_fn)) {
-            let cargs: [1]JSValue = [converted];
-            const combined = deClearException(ctx, JS_Call(ctx, concat_fn, existing, 1, &cargs));
-            let vargs: [1]JSValue = [combined];
-            const vr = JS_Call(ctx, val_fn, jsUndefined(), 1, &vargs);
-            JS_FreeValue(ctx, combined);
-            if (jsIsException(vr)) {
-                JS_FreeValue(ctx, concat_fn);
-                JS_FreeValue(ctx, existing);
-                JS_FreeValue(ctx, val_fn);
-                return vr;
-            }
-            JS_FreeValue(ctx, vr);
-        }
-        JS_FreeValue(ctx, concat_fn);
-        JS_FreeValue(ctx, existing);
-    }
-    JS_FreeValue(ctx, val_fn);
-
-    if (deGetArrayLen(ctx, converted) > 0) {
-        const cnf = deGetGlobalOrFallback(ctx, global, "convertNodesToFragment");
-        defer JS_FreeValue(ctx, cnf);
-        const ac = JS_GetPropertyStr(ctx, this_val, "appendChild");
-        defer JS_FreeValue(ctx, ac);
-        if (JS_IsFunction(ctx, cnf) && JS_IsFunction(ctx, ac)) {
-            let fargs: [2]JSValue = [converted, this_val];
-            const frag = JS_Call(ctx, cnf, jsUndefined(), 2, &fargs);
-            if (jsIsException(frag)) return frag;
-            let aargs: [1]JSValue = [frag];
-            const r = JS_Call(ctx, ac, this_val, 1, &aargs);
-            JS_FreeValue(ctx, frag);
-            return r;
-        }
-    }
-    return jsUndefined();
+    * = func_data;
+    return parentAppendOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_de_doc_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
-    const global = unsafe { func_data[0] };
-    const converted = deConvertNodesArg(ctx, global, this_val, argc, argv);
-    defer JS_FreeValue(ctx, converted);
-
-    const val_fn = deGetGlobalOrFallback(ctx, global, "_validateDocumentChildren");
-    if (JS_IsFunction(ctx, val_fn)) {
-        const cn = JS_GetPropertyStr(ctx, this_val, "childNodes");
-        const arr_ctor = deGetGlobalOrFallback(ctx, global, "Array");
-        const from_fn = if (deIsObj(arr_ctor) || JS_IsFunction(ctx, arr_ctor)) JS_GetPropertyStr(ctx, arr_ctor, "from") else jsUndefined();
-        let existing = JS_NewArray(ctx);
-        if (JS_IsFunction(ctx, from_fn) && deIsObj(cn)) {
-            let fargs: [1]JSValue = [cn];
-            const res = deClearException(ctx, JS_Call(ctx, from_fn, arr_ctor, 1, &fargs));
-            if (deIsObj(res)) {
-                JS_FreeValue(ctx, existing);
-                existing = res;
-            } else {
-                JS_FreeValue(ctx, res);
-            }
-        }
-        JS_FreeValue(ctx, from_fn);
-        JS_FreeValue(ctx, arr_ctor);
-        JS_FreeValue(ctx, cn);
-
-        const concat_fn = JS_GetPropertyStr(ctx, converted, "concat");
-        if (JS_IsFunction(ctx, concat_fn)) {
-            let cargs: [1]JSValue = [existing];
-            const combined = deClearException(ctx, JS_Call(ctx, concat_fn, converted, 1, &cargs));
-            let vargs: [1]JSValue = [combined];
-            const vr = JS_Call(ctx, val_fn, jsUndefined(), 1, &vargs);
-            JS_FreeValue(ctx, combined);
-            if (jsIsException(vr)) {
-                JS_FreeValue(ctx, concat_fn);
-                JS_FreeValue(ctx, existing);
-                JS_FreeValue(ctx, val_fn);
-                return vr;
-            }
-            JS_FreeValue(ctx, vr);
-        }
-        JS_FreeValue(ctx, concat_fn);
-        JS_FreeValue(ctx, existing);
-    }
-    JS_FreeValue(ctx, val_fn);
-
-    const first = JS_GetPropertyStr(ctx, this_val, "firstChild");
-    defer JS_FreeValue(ctx, first);
-    const ib = JS_GetPropertyStr(ctx, this_val, "insertBefore");
-    defer JS_FreeValue(ctx, ib);
-    if (JS_IsFunction(ctx, ib)) {
-        const clen = deGetArrayLen(ctx, converted);
-        let i: i32 = 0;
-        while (i < clen) : (i += 1) {
-            const node = JS_GetPropertyUint32(ctx, converted, @as(u32, i));
-            let iargs: [2]JSValue = [node, first];
-            const r = JS_Call(ctx, ib, this_val, 2, &iargs);
-            JS_FreeValue(ctx, node);
-            if (jsIsException(r)) return r;
-            JS_FreeValue(ctx, r);
-        }
-    }
-    return jsUndefined();
+    * = func_data;
+    return parentPrependOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_de_doc_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

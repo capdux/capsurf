@@ -47,6 +47,7 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToString,
     JS_FreeValue,
     JS_FreeValueRT,
     JS_MarkValue,
@@ -328,17 +329,12 @@ fn fsEnsureChildren(ctx: *JSContext, node: JSValue): JSValue {
 
 fn fsToJsString(ctx: *JSContext, val: JSValue): JSValue {
     if (val.tag == JS_TAG_STRING) return JS_DupValue(ctx, val);
-    let len: usize = 0;
-    if (ptr := JS_ToCStringLen2(ctx, &len, val, 0)) {
-        defer JS_FreeCString(ctx, ptr);
-        const s = unsafe { ptr[0..len] };
-        return jsNewString(ctx, s);
-    }
-    return jsNewString(ctx, "");
+    return JS_ToString(ctx, val);
 }
 
 fn fsCreateTextNode(ctx: *JSContext, doc: JSValue, text_val: JSValue): JSValue {
     const str_val = fsToJsString(ctx, text_val);
+    if (jsIsException(str_val)) return jsException();
     defer JS_FreeValue(ctx, str_val);
 
     if (doc.tag == JS_TAG_OBJECT) {
@@ -394,6 +390,15 @@ fn fsResolveDoc(ctx: *JSContext, owner_doc: JSValue): JSValue {
     if (doc.tag == JS_TAG_OBJECT) return doc;
     JS_FreeValue(ctx, doc);
     return jsNull();
+}
+
+fn fsResolveNodeDoc(ctx: *JSContext, node: JSValue): JSValue {
+    if (node.tag == JS_TAG_OBJECT && fsGetIntProp(ctx, node, "nodeType", 0) == DOCUMENT_NODE) {
+        return JS_DupValue(ctx, node);
+    }
+    const owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+    defer JS_FreeValue(ctx, owner_doc);
+    return fsResolveDoc(ctx, owner_doc);
 }
 
 fn fsIsNode(ctx: *JSContext, val: JSValue): bool {
@@ -1085,32 +1090,175 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
     return jsUndefined();
 }
 
-@c fn qjs_parent_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+fn fsValidatePreInsertion(ctx: *JSContext, parent: JSValue, node: JSValue, ref_child: JSValue): bool {
+    const parent_nt = fsGetIntProp(ctx, parent, "nodeType", 0);
+    if (parent_nt != ELEMENT_NODE && parent_nt != DOCUMENT_NODE && parent_nt != DOCUMENT_FRAGMENT_NODE) {
+        * = webidlThrowDOMException(ctx, "This node type does not support this method.", "HierarchyRequestError");
+        return false;
+    }
+
+    let anc = JS_DupValue(ctx, parent);
+    let guard: i32 = 0;
+    while (anc.tag == JS_TAG_OBJECT && guard < 100000) : (guard += 1) {
+        if (fsStrictEq(anc, node)) {
+            JS_FreeValue(ctx, anc);
+            * = webidlThrowDOMException(ctx, "The new child element contains the parent.", "HierarchyRequestError");
+            return false;
+        }
+        let next = JS_GetPropertyStr(ctx, anc, "parentNode");
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, anc, "host");
+        }
+        JS_FreeValue(ctx, anc);
+        anc = next;
+    }
+    JS_FreeValue(ctx, anc);
+
+    if (ref_child.tag == JS_TAG_OBJECT) {
+        const ref_parent = JS_GetPropertyStr(ctx, ref_child, "parentNode");
+        const same_parent = fsStrictEq(ref_parent, parent);
+        JS_FreeValue(ctx, ref_parent);
+        if (!same_parent) {
+            * = webidlThrowDOMException(ctx, "The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+            return false;
+        }
+    }
+
+    const node_nt = fsGetIntProp(ctx, node, "nodeType", 0);
+    if (node_nt != DOCUMENT_FRAGMENT_NODE && node_nt != DOCUMENT_TYPE_NODE &&
+        node_nt != ELEMENT_NODE && node_nt != TEXT_NODE &&
+        node_nt != PROCESSING_INSTRUCTION_NODE && node_nt != COMMENT_NODE &&
+        node_nt != 4)
+    {
+        * = webidlThrowDOMException(ctx, "Nodes of this type cannot be inserted.", "HierarchyRequestError");
+        return false;
+    }
+
+    if (node_nt == TEXT_NODE && parent_nt == DOCUMENT_NODE) {
+        * = webidlThrowDOMException(ctx, "Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
+        return false;
+    }
+    if (node_nt == DOCUMENT_TYPE_NODE && parent_nt != DOCUMENT_NODE) {
+        * = webidlThrowDOMException(ctx, "Nodes of type '#documentType' may not be inserted inside non-document nodes.", "HierarchyRequestError");
+        return false;
+    }
+
+    if (parent_nt == DOCUMENT_NODE) {
+        const pkids = fsGetKidsArrayCopy(ctx, parent);
+        defer JS_FreeValue(ctx, pkids);
+        const plen = fsGetArrayLen(ctx, pkids);
+        let parent_has_elem = false;
+        let parent_has_doctype = false;
+        let seen_ref = false;
+        let doctype_following_child = false;
+        let elem_preceding_child = false;
+        const has_ref = ref_child.tag == JS_TAG_OBJECT;
+        const child_is_doctype = has_ref && fsGetIntProp(ctx, ref_child, "nodeType", 0) == DOCUMENT_TYPE_NODE;
+
+        let pi: u32 = 0;
+        while (pi < plen) : (pi += 1) {
+            const pk = JS_GetPropertyUint32(ctx, pkids, pi);
+            const pk_nt = fsGetIntProp(ctx, pk, "nodeType", 0);
+            const is_ref = has_ref && fsStrictEq(pk, ref_child);
+            JS_FreeValue(ctx, pk);
+            if (is_ref) {
+                seen_ref = true;
+            }
+            if (pk_nt == ELEMENT_NODE) {
+                parent_has_elem = true;
+                if (has_ref && !seen_ref) elem_preceding_child = true;
+            } else if (pk_nt == DOCUMENT_TYPE_NODE) {
+                parent_has_doctype = true;
+                if (seen_ref && !is_ref) doctype_following_child = true;
+            }
+        }
+
+        if (node_nt == DOCUMENT_FRAGMENT_NODE) {
+            const fkids = fsGetKidsArrayCopy(ctx, node);
+            defer JS_FreeValue(ctx, fkids);
+            const flen = fsGetArrayLen(ctx, fkids);
+            let frag_elem_count: i32 = 0;
+            let frag_has_text = false;
+            let frag_has_doctype = false;
+            let frag_doctype_after_elem = false;
+            let fi: u32 = 0;
+            while (fi < flen) : (fi += 1) {
+                const fk = JS_GetPropertyUint32(ctx, fkids, fi);
+                const fk_nt = fsGetIntProp(ctx, fk, "nodeType", 0);
+                JS_FreeValue(ctx, fk);
+                if (fk_nt == TEXT_NODE) {
+                    frag_has_text = true;
+                } else if (fk_nt == ELEMENT_NODE) {
+                    frag_elem_count += 1;
+                } else if (fk_nt == DOCUMENT_TYPE_NODE) {
+                    frag_has_doctype = true;
+                    if (frag_elem_count > 0) frag_doctype_after_elem = true;
+                }
+            }
+            if (frag_has_text || frag_elem_count > 1 || frag_doctype_after_elem) {
+                * = webidlThrowDOMException(ctx, "DocumentFragment cannot be inserted into Document.", "HierarchyRequestError");
+                return false;
+            }
+            if (frag_elem_count == 1 && (parent_has_elem || child_is_doctype || doctype_following_child)) {
+                * = webidlThrowDOMException(ctx, "Only one element on document allowed.", "HierarchyRequestError");
+                return false;
+            }
+            if (frag_has_doctype && (parent_has_doctype || (has_ref && elem_preceding_child) || (!has_ref && parent_has_elem))) {
+                * = webidlThrowDOMException(ctx, "Invalid doctype position on document.", "HierarchyRequestError");
+                return false;
+            }
+        } else if (node_nt == ELEMENT_NODE) {
+            if (parent_has_elem || child_is_doctype || doctype_following_child) {
+                * = webidlThrowDOMException(ctx, "Only one element on document allowed.", "HierarchyRequestError");
+                return false;
+            }
+        } else if (node_nt == DOCUMENT_TYPE_NODE) {
+            if (parent_has_doctype || (has_ref && elem_preceding_child) || (!has_ref && parent_has_elem)) {
+                * = webidlThrowDOMException(ctx, "Invalid doctype position on document.", "HierarchyRequestError");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+pub fn parentAppendOnNode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return jsUndefined();
-    const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, owner_doc);
-    const node = convertNodesToFragment(ctx, argc, argv, owner_doc);
+    const doc = fsResolveNodeDoc(ctx, this_val);
+    defer JS_FreeValue(ctx, doc);
+    const node = convertNodesToFragment(ctx, argc, argv, doc);
     if (jsIsException(node)) return node;
     defer JS_FreeValue(ctx, node);
+    if (!fsValidatePreInsertion(ctx, this_val, node, jsNull())) return jsException();
     const res = fsCallMethod1(ctx, this_val, "appendChild", node);
     if (jsIsException(res)) return res;
     JS_FreeValue(ctx, res);
     return jsUndefined();
 }
 
-@c fn qjs_parent_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+pub fn parentPrependOnNode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return jsUndefined();
-    const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, owner_doc);
-    const node = convertNodesToFragment(ctx, argc, argv, owner_doc);
+    const doc = fsResolveNodeDoc(ctx, this_val);
+    defer JS_FreeValue(ctx, doc);
+    const node = convertNodesToFragment(ctx, argc, argv, doc);
     if (jsIsException(node)) return node;
     defer JS_FreeValue(ctx, node);
     const first_child = JS_GetPropertyStr(ctx, this_val, "firstChild");
     defer JS_FreeValue(ctx, first_child);
+    if (!fsValidatePreInsertion(ctx, this_val, node, first_child)) return jsException();
     const res = fsCallMethod2(ctx, this_val, "insertBefore", node, first_child);
     if (jsIsException(res)) return res;
     JS_FreeValue(ctx, res);
     return jsUndefined();
+}
+
+@c fn qjs_parent_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return parentAppendOnNode(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_parent_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return parentPrependOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_parent_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
