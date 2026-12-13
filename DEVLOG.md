@@ -5244,3 +5244,8 @@
   - `window_css_rules_impl.cp`：`parseDeclarationsBlockInto` 补齐 `all: revert` 展开分支。
   - `window_css_rawmap_impl.cp`：移除 `rwResolveCssWideKeywordsInMap` `revert` 分支误覆盖 `target_map` 的多余 `rwApplyHtml5UaMapDefaults`。
 - **验证**：`revert-val-004` **1/1 (100%)**，`all-prop-revert-layer` **314/323 (+2)**。
+
+## Phase 1512: `/css/css-cascade/presentational-hints-rollback` 16/16 (100%)
+- **核心修复**：
+  - `src/layout/layout.cp`：`getReplacedSizeWithStyle` 改调 `getReplacedSizeEx`，按 `width_reverted_to_ua` / `height_reverted_to_ua` 忽略 HTML `width`/`height` 属性（**16/16 = 100%**）。
+- **验证**：`presentational-hints-rollback` **16/16 (100%)** (`906ms`)。

@@ -7471,3 +7471,8 @@
 - **修改**：
   - `src/js/impl/{window_css_rawmap_impl,window_css_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/revert-val-004` 1/1 (100%)**，`all-prop-revert-layer` **314/323 (+2)**）
+
+### Phase 1512 (2026-12-13)
+- **修改**：
+  - `src/layout/layout.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/presentational-hints-rollback` 16/16 (100%)** 全绿，`/css/css-cascade/` 达 **82+/90**）

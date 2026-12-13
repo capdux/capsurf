@@ -523,7 +523,9 @@ pub struct LayoutTree {
     }
 
     static fn getReplacedSizeWithStyle(node: *const NodeData, style: *const ComputedStyle): ReplacedSize? {
-        let rep = LayoutTree.getReplacedSize(node) ?? return null;
+        const ignore_attr_w = style.width_reverted_to_ua && !node.hasTag("canvas");
+        const ignore_attr_h = style.height_reverted_to_ua && !node.hasTag("canvas");
+        let rep = LayoutTree.getReplacedSizeEx(node, ignore_attr_w, ignore_attr_h) ?? return null;
         if (style.object_view_box.kind != ObjectViewBoxKind.None) {
             const vb = style.object_view_box.computeRect(rep.width, rep.height);
             rep.width = vb.width;
@@ -539,17 +541,25 @@ pub struct LayoutTree {
     }
 
     static fn getReplacedSize(node: *const NodeData): ReplacedSize? {
+        return LayoutTree.getReplacedSizeEx(node, false, false);
+    }
+
+    static fn getReplacedSizeEx(node: *const NodeData, ignore_attr_w: bool, ignore_attr_h: bool): ReplacedSize? {
         if (node.hasTag("canvas") || node.hasTag("video") || node.hasTag("iframe") || node.hasTag("frame")) {
             let nat_w: f32 = 300.0;
             let nat_h: f32 = 150.0;
-            if (w_attr := node.getAttribute("width")) {
-                if (w_val := LayoutTree.parseDimStr(w_attr)) {
-                    nat_w = w_val;
+            if (!ignore_attr_w) {
+                if (w_attr := node.getAttribute("width")) {
+                    if (w_val := LayoutTree.parseDimStr(w_attr)) {
+                        nat_w = w_val;
+                    }
                 }
             }
-            if (h_attr := node.getAttribute("height")) {
-                if (h_val := LayoutTree.parseDimStr(h_attr)) {
-                    nat_h = h_val;
+            if (!ignore_attr_h) {
+                if (h_attr := node.getAttribute("height")) {
+                    if (h_val := LayoutTree.parseDimStr(h_attr)) {
+                        nat_h = h_val;
+                    }
                 }
             }
             return ReplacedSize{
@@ -569,17 +579,21 @@ pub struct LayoutTree {
             let is_auth = false;
             let has_w = false;
             let has_h = false;
-            if (w_attr := node.getAttribute("width")) {
-                if (w_val := LayoutTree.parseDimStr(w_attr)) {
-                    nat_w = w_val;
-                    has_w = true;
-                    is_auth = true;
+            if (!ignore_attr_w) {
+                if (w_attr := node.getAttribute("width")) {
+                    if (w_val := LayoutTree.parseDimStr(w_attr)) {
+                        nat_w = w_val;
+                        has_w = true;
+                        is_auth = true;
+                    }
                 }
             }
-            if (h_attr := node.getAttribute("height")) {
-                if (h_val := LayoutTree.parseDimStr(h_attr)) {
-                    nat_h = h_val;
-                    has_h = true;
+            if (!ignore_attr_h) {
+                if (h_attr := node.getAttribute("height")) {
+                    if (h_val := LayoutTree.parseDimStr(h_attr)) {
+                        nat_h = h_val;
+                        has_h = true;
+                    }
                 }
             }
             let is_ratio_only = false;
