@@ -7381,3 +7381,8 @@
 - **修改**：
   - `src/js/impl/cssom_norm_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-relative-color` **1,146/1,147 (+26，仅余 1 项)**）
+
+### Phase 1494 (2026-12-13)
+- **修改**：
+  - `src/js/impl/html_shim_parser_impl.cp`
+  - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（补齐 `ParsedText`/`ParsedComment` `removeChild` 注册及参数校验）

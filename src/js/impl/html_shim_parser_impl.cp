@@ -1377,7 +1377,16 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
 }
 
 @c fn qjs_parsed_element_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1 || !jsIsObject(unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    const child = unsafe { argv[0] };
+    const nt_v = JS_GetPropertyStr(ctx, child, "nodeType");
+    const is_num = jsIsNumber(nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (!is_num) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
+    }
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     defer JS_FreeValue(ctx, kids);
     let found = false;
@@ -5253,6 +5262,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pt_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pt_proto, "tagName", qjs_get_undefined, null);
     webidlDefineGetterSetter(ctx, pt_proto, "childNodes", qjs_get_empty_nodelist, null);
+    webidlDefineMethod(ctx, pt_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     const pt_ctor = JS_NewCFunction2(ctx, qjs_parsed_text_ctor, "ParsedText", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pt_ctor, pt_proto);
     JS_FreeValue(ctx, pt_proto);
@@ -5265,6 +5275,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pc_proto, "length", qjs_char_data_get_length, null);
     webidlDefineGetterSetter(ctx, pc_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pc_proto, "childNodes", qjs_get_empty_nodelist, null);
+    webidlDefineMethod(ctx, pc_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     const pc_ctor = JS_NewCFunction2(ctx, qjs_parsed_comment_ctor, "ParsedComment", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pc_ctor, pc_proto);
     JS_FreeValue(ctx, pc_proto);

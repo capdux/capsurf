@@ -5149,3 +5149,7 @@
 - **核心修复**：
   - `cssom_norm_impl.cp`：`normalizeSingleColor` 为 `color(...)` 补充 `__capsurf_normalizeCssColor` 回退（解决 `display-p3-linear` 等百分比 alpha 规范化），`normalizeSpecifiedColor` 补齐 `in xyz -> in xyz-d65`。
 - **验证**：`color-valid-relative-color` **1,146/1,147 (+26)**。
+
+## Phase 1494: `ParsedText` / `ParsedComment` `removeChild` 补齐
+- **核心修复**：
+  - `html_shim_parser_impl.cp`：为 `ParsedText.prototype` 与 `ParsedComment.prototype` 注册 `removeChild` 并补全非 `Node` `TypeError` 校验。
