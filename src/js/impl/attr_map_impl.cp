@@ -177,6 +177,47 @@ fn newAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     return unsafe { JS_NewAtom(ctx, @ptrCast(buf.ptr)) };
 }
 
+fn hasAsciiUpper(s: []const u8): bool {
+    for (c of s) {
+        if (c >= 'A' && c <= 'Z') return true;
+    }
+    return false;
+}
+
+fn isHtmlElementInHtmlDoc(ctx: *JSContext, owner: JSValue): bool {
+    if (jsIsNull(owner) || jsIsUndefined(owner)) return false;
+    const od = unsafe { JS_GetPropertyStr(ctx, owner, "ownerDocument") };
+    if (od.tag == JS_TAG_OBJECT) {
+        const ct = unsafe { JS_GetPropertyStr(ctx, od, "contentType") };
+        if (!jsIsNull(ct) && !jsIsUndefined(ct)) {
+            let ct_len: usize = 0;
+            const ct_cstr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
+            if (ct_cstr != null) {
+                const ct_s = unsafe { ct_cstr.?[0..ct_len] };
+                const is_html_doc = std.mem.eql(u8, ct_s, "text/html");
+                JS_FreeCString(ctx, ct_cstr);
+                if (!is_html_doc) {
+                    JS_FreeValue(ctx, ct);
+                    JS_FreeValue(ctx, od);
+                    return false;
+                }
+            }
+        }
+        JS_FreeValue(ctx, ct);
+    }
+    JS_FreeValue(ctx, od);
+
+    const ns_val = unsafe { JS_GetPropertyStr(ctx, owner, "namespaceURI") };
+    defer JS_FreeValue(ctx, ns_val);
+    if (jsIsNull(ns_val) || jsIsUndefined(ns_val)) return false;
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, ns_val, 0);
+    if (cstr == null) return false;
+    defer JS_FreeCString(ctx, cstr);
+    const ns = unsafe { cstr.?[0..len] };
+    return std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
+}
+
 fn isHtmlNamespace(ctx: *JSContext, owner: JSValue): bool {
     if (jsIsNull(owner) || jsIsUndefined(owner)) return true;
     const ns_val = unsafe { JS_GetPropertyStr(ctx, owner, "namespaceURI") };
@@ -707,7 +748,6 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
     defer alloc.free(reused);
     @memset(reused, false);
 
-    const is_html = isHtmlNamespace(ctx, data.owner);
     const owner_doc = unsafe { JS_GetPropertyStr(ctx, data.owner, "ownerDocument") };
     defer JS_FreeValue(ctx, owner_doc);
 
@@ -725,7 +765,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
         JS_FreeValue(ctx, name_v);
         defer freeSliceAlloc(raw_name);
 
-        const eff_name = if (is_html) toAsciiLowerAlloc(raw_name) else dupSliceAlloc(raw_name);
+        const eff_name = dupSliceAlloc(raw_name);
         defer freeSliceAlloc(eff_name);
 
         const val_v = unsafe { JS_GetPropertyStr(ctx, item, "value") };
@@ -755,7 +795,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
         if (!jsIsUndefined(loc_v) && !jsIsNull(loc_v)) {
             const raw_loc = jsValToSliceAlloc(ctx, loc_v);
             if (rl := raw_loc) {
-                loc_s = if (is_html) toAsciiLowerAlloc(rl) else dupSliceAlloc(rl);
+                loc_s = dupSliceAlloc(rl);
                 freeSliceAlloc(rl);
             }
         } else if (c := colon) {
@@ -896,24 +936,11 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
         return 1;
     }
 
+    const is_html = isHtmlElementInHtmlDoc(ctx, data.owner);
+    if (is_html && hasAsciiUpper(s)) return 0;
+
     for (entry of data.entries.items) {
         if (std.mem.eql(u8, entry.key, s)) {
-            if (d := desc) {
-                unsafe {
-                    d.flags = JS_PROP_CONFIGURABLE;
-                    d.value = JS_DupValue(ctx, entry.attr);
-                    d.getter = jsUndefined();
-                    d.setter = jsUndefined();
-                }
-            }
-            return 1;
-        }
-    }
-
-    const lower = toAsciiLowerAlloc(s);
-    defer freeSliceAlloc(lower);
-    for (entry of data.entries.items) {
-        if (std.mem.eql(u8, entry.key, lower)) {
             if (d := desc) {
                 unsafe {
                     d.flags = JS_PROP_CONFIGURABLE;
@@ -964,14 +991,18 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
         count += 1;
     }
 
+    const is_html = isHtmlElementInHtmlDoc(ctx, data.owner);
     i = 0;
     while (i < n) : (i += 1) {
         const key = data.entries.items[i].key;
         if (key.len == 0) continue;
+        if (is_html && hasAsciiUpper(key)) continue;
         let dup = false;
         let j: usize = 0;
         while (j < i) : (j += 1) {
-            if (std.mem.eql(u8, data.entries.items[j].key, key)) {
+            const prev_key = data.entries.items[j].key;
+            if (is_html && hasAsciiUpper(prev_key)) continue;
+            if (std.mem.eql(u8, prev_key, key)) {
                 dup = true;
                 break;
             }
@@ -1067,7 +1098,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const raw_name = jsValToSliceAlloc(ctx, name_val) orelse return jsException();
     defer freeSliceAlloc(raw_name);
 
-    const is_html = isHtmlNamespace(ctx, data.owner);
+    const is_html = isHtmlElementInHtmlDoc(ctx, data.owner);
     const key = if (is_html) toAsciiLowerAlloc(raw_name) else dupSliceAlloc(raw_name);
     defer freeSliceAlloc(key);
 
@@ -1080,75 +1111,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_nnm_set_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
-
-    if (argc < 1) return webidlThrowTypeError(ctx, "Attr required");
-    const attr_val = unsafe { argv[0] };
-    const aptr = JS_GetOpaque(attr_val, g_attr_class_id);
-    if (aptr == null) return webidlThrowTypeError(ctx, "Attr required");
-    let adata = unsafe { @as(*AttrData, @ptrCast(aptr.?)) };
-
-    if (!jsIsNull(adata.owner_element) && !jsIsUndefined(adata.owner_element) && !jsValSame(adata.owner_element, data.owner)) {
-        return webidlThrowDOMException(ctx, "InUseAttributeError: Attr is already in use by another element", "InUseAttributeError");
-    }
-
-    let name_arg: [1]JSValue = [jsNewString(ctx, adata.name)];
-    const old = qjs_nnm_get_named_item(ctx, this_val, 1, unsafe { @ptrCast(&name_arg[0]) });
-    JS_FreeValue(ctx, name_arg[0]);
-    if (jsIsException(old)) return old;
-    if (jsValSame(old, attr_val)) return old;
-
-    if (!jsIsNull(old)) {
-        if (optr := JS_GetOpaque(old, g_attr_class_id)) {
-            let odata = unsafe { @as(*AttrData, @ptrCast(optr)) };
-            JS_FreeValue(ctx, odata.owner_element);
-            odata.owner_element = jsNull();
-        }
-    }
-
-    JS_FreeValue(ctx, adata.owner_element);
-    adata.owner_element = if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) JS_DupValue(ctx, data.owner) else jsNull();
-
-    if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) {
-        const set_fn = unsafe { JS_GetPropertyStr(ctx, data.owner, "setAttribute") };
-        defer JS_FreeValue(ctx, set_fn);
-        if (JS_IsFunction(ctx, set_fn)) {
-            let args: [2]JSValue = [jsNewString(ctx, adata.name), jsNewString(ctx, adata.value)];
-            const res = JS_Call(ctx, set_fn, data.owner, 2, unsafe { @ptrCast(&args[0]) });
-            JS_FreeValue(ctx, args[0]);
-            JS_FreeValue(ctx, args[1]);
-            if (jsIsException(res)) {
-                JS_FreeValue(ctx, old);
-                return res;
-            }
-            JS_FreeValue(ctx, res);
-        }
-    }
-
-    const is_html = isHtmlNamespace(ctx, data.owner);
-    const eff_key = if (is_html) toAsciiLowerAlloc(adata.name) else dupSliceAlloc(adata.name);
-    let replaced = false;
-    for (*entry of data.entries.items) {
-        if (std.mem.eql(u8, entry.key, eff_key)) {
-            JS_FreeValue(ctx, entry.attr);
-            entry.attr = JS_DupValue(ctx, attr_val);
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced) {
-        data.entries.append(std.heap.c_allocator, NnmEntry {
-            key: eff_key,
-            attr: JS_DupValue(ctx, attr_val),
-        }) catch {};
-    } else {
-        freeSliceAlloc(eff_key);
-    }
-
-    nnmSync(ctx, data);
-    return old;
+    return qjs_nnm_set_named_item_ns(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_nnm_remove_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1161,7 +1124,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const raw_name = jsValToSliceAlloc(ctx, name_val) orelse return jsException();
     defer freeSliceAlloc(raw_name);
 
-    const is_html = isHtmlNamespace(ctx, data.owner);
+    const is_html = isHtmlElementInHtmlDoc(ctx, data.owner);
     const key = if (is_html) toAsciiLowerAlloc(raw_name) else dupSliceAlloc(raw_name);
     defer freeSliceAlloc(key);
 
@@ -1315,8 +1278,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         }
     }
 
-    const is_html = isHtmlNamespace(ctx, data.owner);
-    const eff_key = if (is_html) toAsciiLowerAlloc(adata.name) else dupSliceAlloc(adata.name);
+    const eff_key = dupSliceAlloc(adata.name);
     let replaced = false;
     for (*entry of data.entries.items) {
         if (std.mem.eql(u8, entry.key, eff_key)) {

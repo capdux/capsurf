@@ -577,3 +577,4 @@
     - Debug 模式下运行深度 DOM/CSS 选择器或级联全量测试（如 `Element-matches`、`container-queries/`、`/dom/nodes/`）直接默认使用 `WPT_THREADS=1`，避免 4 线程在 64MB 栈溢出崩溃后被迫重跑浪费时间与 Token；
     - 配额重置重启后先执行 `git status -s` 核对在途改动，严禁向新子智能体重复派发已有未提交改动的同文件任务；若重开后发现旧子智能体已回传结单，应立即对后续增量任务改派新主题，避免双路撞车。
     - 多函数共尾模式的 `edit_file` 必须把下一函数签名首行（含 `(`）纳入 `Target` 锚点，防止多处误替换后被迫 `git checkout` 返工。
+    - **子智能体探测强制 `timeout` + 2s `gdb` 抓栈铁律**：子智能体运行 `wpt_native_cli` 探测必须带 `timeout 15s` + `systemd-run` 防卡死；遇到任何 WPT/JS 超时挂起，禁止多轮静态猜测，主智能体直接 `timeout -s INT 2s gdb -batch -ex 'run' -ex 'bt 20'` 在 2 秒内精确定位死循环或栈溢出调用链。

@@ -7574,3 +7574,10 @@
 - `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: `innerHTML` setter 标记 `ownerDocument._capsurfIdDirty = true`。
 - `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`, `src/cdp/session.cp`: 统一 `@container` content-box 基准、多轮 `cqh`/`cqw` 回流、`aspect-ratio`/`orientation` 与多容器名匹配，`container-queries/` 升至 **58/67 (249/258)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1530 进展。
+
+## Phase 1531: `Document-getElementById` (18/18) & `display-in-container` (1/1) (2026-12-14)
+- `src/js/impl/node_dom_core_impl.cp`: `qjs_ndc_inner_html_set` 清理 `__capsurf_nodeChildrenMap` 与 `_childNodesCache`，`Document-getElementById.html` **18/18 (100% PASS)**。
+- `src/js/impl/element_core_impl.cp` & `src/js/impl/attr_map_impl.cp`: 修复 HTML 元素命名空间与 `ownerDocument.contentType` 判定、`setAttributeNS` 保留原 `prefix` 及 `NamedNodeMap` 大写属性过滤，`attributes.html` 升至 **63/67 (+8)**。
+- `src/css/cascade.cp`: `appendContainerRule` 正确切分 `style(...)` 查询，`applyContainerDecl` 处理 `@container` 内 `display: revert`，`display-in-container.html` **1/1 (100% PASS)**、`style-container-invalidation-inheritance.html` **2/2** 子测。
+- `GEMINI.md`: 3 小时审计固化子智能体探测 `timeout` + 2s `gdb` 抓栈规则。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1531 进展。

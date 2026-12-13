@@ -2492,7 +2492,17 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
             if (jsIsException(sr)) return sr;
             JS_FreeValue(ctx, sr);
         }
+        if (st.node_children_map.tag == JS_TAG_OBJECT) {
+            const old_arr = callMethod1(ctx, st.node_children_map, "get", this_val);
+            if (JS_IsArray(old_arr)) {
+                * = JS_SetPropertyStr(ctx, old_arr, "length", jsInt(0));
+            }
+            if (jsIsException(old_arr)) clearExc(ctx) else JS_FreeValue(ctx, old_arr);
+            const dr = callMethod1(ctx, st.node_children_map, "delete", this_val);
+            if (jsIsException(dr)) clearExc(ctx) else JS_FreeValue(ctx, dr);
+        }
     }
+    * = JS_SetPropertyStr(ctx, this_val, "_childNodesCache", jsUndefined());
 
     const od_dirty = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     if (od_dirty.tag == JS_TAG_OBJECT) {

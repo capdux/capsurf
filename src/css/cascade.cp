@@ -11094,8 +11094,16 @@ pub struct StyleSheet {
         let cname: []const u8 = "";
         let cond: []const u8 = prel;
         if (lp := std.mem.indexOfScalar(u8, prel, '(')) {
-            const before = std.mem.trim(u8, prel[0..lp], " \t\r\n");
-            if (before.len > 0 && !std.ascii.eqlIgnoreCase(before, "not")) {
+            let cond_start: usize = lp;
+            if (cond_start >= 5 && std.ascii.eqlIgnoreCase(prel[cond_start - 5 .. cond_start], "style") &&
+                (cond_start == 5 || prel[cond_start - 6] == ' ' || prel[cond_start - 6] == '\t'))
+            {
+                cond_start -= 5;
+            }
+            const before = std.mem.trim(u8, prel[0..cond_start], " \t\r\n");
+            if (before.len == 0) {
+                cond = std.mem.trim(u8, prel[cond_start..], " \t\r\n");
+            } else if (!std.ascii.eqlIgnoreCase(before, "not")) {
                 if (before.len >= 4 && std.ascii.endsWithIgnoreCase(before, "not") &&
                     (before[before.len - 4] == ' ' || before[before.len - 4] == '\t'))
                 {
@@ -11104,7 +11112,7 @@ pub struct StyleSheet {
                     cond = std.mem.trim(u8, prel[not_start..], " \t\r\n");
                 } else {
                     cname = before;
-                    cond = std.mem.trim(u8, prel[lp..], " \t\r\n");
+                    cond = std.mem.trim(u8, prel[cond_start..], " \t\r\n");
                 }
             }
         }
@@ -14179,6 +14187,20 @@ pub struct Cascade {
         return false;
     }
 
+    static fn applyContainerDecl(st: *ComputedStyle, node: *const NodeData, decl: *const CssProperty, weight: u64, root_font_px: f32) {
+        const dname = std.mem.trim(u8, decl.name, " \t\r\n");
+        const dval = std.mem.trim(u8, decl.value, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(dname, "display") && std.ascii.eqlIgnoreCase(dval, "revert")) {
+            if (st.tryClaimSlot(PROP_DISPLAY, weight)) {
+                let ua_st = ComputedStyle{};
+                ua_st.initForNode(node, null);
+                st.display = ua_st.display;
+            }
+            return;
+        }
+        st.applyProperty(decl, weight, root_font_px);
+    }
+
     /// Recomputes styles including `@container` queries resolved against the laid-out ancestor container boxes.
     static fn computeStylesWithContainers(
         doc: *const Document,
@@ -14563,13 +14585,13 @@ pub struct Cascade {
                         while (di < rule.decl_count) : (di += 1) {
                             const w = Cascade.packWeight(false, false, best_spec, source_order);
                             source_order += 1;
-                            out_styles[nid].applyProperty(&rule.declarations[di], w, root_font_px);
+                            Cascade.applyContainerDecl(*out_styles[nid], node, &rule.declarations[di], w, root_font_px);
                         }
                         let ii: usize = 0;
                         while (ii < rule.important_count) : (ii += 1) {
                             const w = Cascade.packWeight(true, false, best_spec, source_order);
                             source_order += 1;
-                            out_styles[nid].applyProperty(&rule.important_declarations[ii], w, root_font_px);
+                            Cascade.applyContainerDecl(*out_styles[nid], node, &rule.important_declarations[ii], w, root_font_px);
                         }
                     }
                 }

@@ -5354,3 +5354,7 @@
 ## Phase 1530: `@container` Content-Box 基准统一与 `createAttribute` / `setAttributeNS` 规范化
 - **`@container` 基准与 `cqh`/`cqw` 多轮回流**：统一 `wpt_native_runner.cp` 与 `session.cp` 扣除 `border+padding` 传入 content-box，去除 `resolveContainerBoxDims` 二次扣除；拆出 `Cascade.computeStylesInternal` 让普通规则与内联样式中的 `cqh`/`cqw` 在无 `@container` 规则时也能获取已布局容器尺寸。
 - **DOM 属性与跨 Realm `Element`**：移除 `createAttrObject` 隐式冒号拆分修复 `Document-createAttribute`（36/36）；`createElement` / `createElementNS` 改用 `JS_DefinePropertyValueStr` 覆写只读 `ownerDocument` getter 并为 iframe `FrameElement` 挂载跨 Realm `Symbol.hasInstance`。
+
+## Phase 1531: `innerHTML` 缓存失效与 `@container` `style()` / `display: revert`
+- **`innerHTML` 缓存双清**：`deFindLightElementById` 依赖 `childNodes`；`qjs_ndc_inner_html_set` 在 `orig_set_inner_html` 成功后需同时删除 `__capsurf_nodeChildrenMap` 条目并清空 `_childNodesCache`，确保新增与移除的 `id` 即时生效。
+- **`@container style(...)` 与 `display: revert`**：`appendContainerRule` 避免将 `style(` 前的 `style` 关键字误并入 `container-name`；`applyContainerDecl` 在 `@container` 内遇到 `display: revert` 时通过 `initForNode(node, null)` 恢复元素 UA 默认 `display`。

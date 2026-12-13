@@ -10344,3 +10344,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/attributes.html`：**55/67 (+7, 170ms)**（`element_core_impl.cp` `qjs_element_set_attribute_ns` 补齐 `InvalidCharacterError`/`NamespaceError` 校验）。
   - `dom/nodes/Document-createElement.html`：**49/147 (+10, 478ms)**（`index_boot_impl.cp` 统一 `localName` 校验、`JS_DefinePropertyValueStr` 覆写 `ownerDocument` 与 `FrameElement` 跨 Realm 原型链；`index_doc_ext_impl.cp` `deSetOwnerDoc`）。
   - `css/css-conditional/container-queries/`：**58/67 PASS (249/258 subtests, +1 文件/+6 子测, 15.26s)** -> `/css/css-conditional/` 推进至 **126/135 (93.3%)**（`wpt_native_runner.cp` 与 `session.cp` 统一扣除 border+padding 传入 content-box、`cascade.cp` 拆出 `computeStylesInternal` 传 `box_widths`/`box_heights` 并支持 `aspect-ratio`/`orientation`/多 `container-name`）。
+
+---
+
+## [2026-12-14 08:03:00] Phase 1531: `Document-getElementById` (18/18) & `display-in-container` (1/1) 双全绿 + 3h 审计
+
+### **[Agent]**
+- **3 小时定时审计（`task-5821`）**：将「子智能体探测强制 `timeout` + 2s `gdb` 抓栈铁律」写入 `GEMINI.md`。
+- **Phase 1531 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 24.09s）**：
+  - `dom/nodes/Document-getElementById.html`：**1/1 PASS (18/18 subtests, 207ms)** -> `/dom/nodes/` 推进至 **220+/251**（`node_dom_core_impl.cp` `innerHTML` setter 同步清理 `__capsurf_nodeChildrenMap` 与 `_childNodesCache`）。
+  - `dom/nodes/attributes.html`：**63/67 (+8, 729ms)**（`element_core_impl.cp` & `attr_map_impl.cp` 修复 HTML 文档命名空间判断、`setAttributeNS` 保留已有 `prefix`/`name` 及 `NamedNodeMap` 自有属性大小写过滤）。
+  - `css/css-conditional/container-queries/display-in-container.html`：**1/1 PASS (1/1 subtest, 145ms)**；`style-container-invalidation-inheritance.html`：**2/2 subtests**（`cascade.cp` `appendContainerRule` 识别 `style(` 与 `applyContainerDecl` 处理 `display: revert`）-> `/css/css-conditional/` 推进至 **127/135 (94.1%, `container-queries/` 59/67)**。
