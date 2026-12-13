@@ -737,9 +737,10 @@ pub fn measureInlineText(
     }
 
     // Pass 2: Perform actual line breaking under `max_width` and track line-clamp metrics.
+    const LINE_WRAP_EPS: f32 = 1.0e-3;
     const has_limit: bool = allow_wrap && max_width != null;
     const limit_w: f32 = if (mw := max_width)
-        it_maxF32(mw, 0.0)
+        it_maxF32(mw, 0.0) + LINE_WRAP_EPS
     else
         std.math.inf(f32);
 

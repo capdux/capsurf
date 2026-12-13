@@ -2008,26 +2008,26 @@ fn cmNormalizeComputedLabColor(alloc: std.mem.Allocator, out: []const u8): []con
     return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{ fn_name, s0, s1, s2, a_suffix }) catch out;
 }
 
-fn cmNormalizeHwbPercent(alloc: std.mem.Allocator, out: []const u8): []const u8 {
-    if (!std.mem.startsWith(u8, out, "hwb(") || out[out.len - 1] != ')') return out;
-    const inner = cmTrim(out[4 .. out.len - 1]);
+fn cmNormalizeHslOrHwbPercent(alloc: std.mem.Allocator, out: []const u8, prefix: []const u8): []const u8 {
+    if (!std.mem.startsWith(u8, out, prefix) || out[out.len - 1] != ')') return out;
+    const inner = cmTrim(out[prefix.len .. out.len - 1]);
     let slash_idx: usize? = std.mem.indexOfScalar(u8, inner, '/');
     const main_part = if (si := slash_idx) cmTrim(inner[0..si]) else inner;
     const alpha_part = if (si := slash_idx) cmTrim(inner[si + 1 .. inner.len]) else "";
     const toks = cmSplitCssTokens(alloc, main_part);
     if (toks.len != 3) return out;
-    const w_str = if (cmIsPlainNumberStr(toks[1]))
+    const c1_str = if (cmIsPlainNumberStr(toks[1]))
         (std.fmt.allocPrint(alloc, "{s}%", .{toks[1]}) catch toks[1])
     else
         toks[1];
-    const b_str = if (cmIsPlainNumberStr(toks[2]))
+    const c2_str = if (cmIsPlainNumberStr(toks[2]))
         (std.fmt.allocPrint(alloc, "{s}%", .{toks[2]}) catch toks[2])
     else
         toks[2];
     if (alpha_part.len > 0) {
-        return std.fmt.allocPrint(alloc, "hwb({s} {s} {s} / {s})", .{ toks[0], w_str, b_str, alpha_part }) catch out;
+        return std.fmt.allocPrint(alloc, "{s}{s} {s} {s} / {s})", .{ prefix, toks[0], c1_str, c2_str, alpha_part }) catch out;
     }
-    return std.fmt.allocPrint(alloc, "hwb({s} {s} {s})", .{ toks[0], w_str, b_str }) catch out;
+    return std.fmt.allocPrint(alloc, "{s}{s} {s} {s})", .{ prefix, toks[0], c1_str, c2_str }) catch out;
 }
 
 fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val: []const u8, cur_color: []const u8): []const u8 {
@@ -2116,8 +2116,12 @@ fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val
     }
     const norm_out = cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", resolved_val) ?? resolved_val;
     if (std.mem.startsWith(u8, norm_out, "hwb(")) {
-        const hwb_s = cmNormalizeHwbPercent(alloc, norm_out);
+        const hwb_s = cmNormalizeHslOrHwbPercent(alloc, norm_out, "hwb(");
         return alloc.dupe(u8, hwb_s) catch norm_out;
+    }
+    if (std.mem.startsWith(u8, norm_out, "hsl(")) {
+        const hsl_s = cmNormalizeHslOrHwbPercent(alloc, norm_out, "hsl(");
+        return alloc.dupe(u8, hsl_s) catch norm_out;
     }
     if (cmIndexOfIgnoreCase(norm_out, "calc(") != null) {
         const lab_s = cmNormalizeComputedLabColor(alloc, norm_out);

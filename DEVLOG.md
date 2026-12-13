@@ -5029,3 +5029,10 @@
   - `wpt_native_runner.cp` / `cascade.cp` / `matcher.cp`：`#shadow-root` `<style>` 收集、`scope_shadow_root` 作用域隔离、`::slotted(*)`/`:host` 匹配与 Tree-of-Trees `@layer`/`revert-layer` 级联（**+4 reftest 全绿**）。
   - `window_css_rules_impl.cp` & `window_css_rawmap_impl.cp`：`attr()` 统一并入 `VarResolverState` 环检测管线（`attr-cycle` **24/37 (+11)**）。
 - **验证**：`layer-slotted-rule`、`revert-layer-004/013/014` **4/4 (100%)**，`/css/css-cascade/` **85/90**。
+
+## Phase 1475: `css-flexbox` 260/261 (+2)・`signs-abs-computed` 233/233・`color-valid-hsl/hwb` & `color-computed-hsl` 3,753/3,753 (**+6 文件全绿**)
+- **核心修复**：
+  - `inline_text.cp` & `taffy_driver.cp`：`LINE_WRAP_EPS` 容差、`at_ifc_end` 尾部空格裁剪与 `td_measureAhemText` `>= 0.0` 词边界折行（`flexbox-ignores-first-letter` **12/12**、`percent-height-flex-items-cross-sizes-with-mutations` **21/21**）。
+  - `window_css_used_p1_impl.cp`：`rotate` 含数学函数时延后至真实 `font_size` 解析（`signs-abs-computed` **233/233**）。
+  - `cssom_color_impl.cp` / `cssom_norm_impl.cp` / `cssom_computed_impl.cp`：`normalizeAlphaRelative`、`calc(±infinity)` hue/alpha 归一化与 `cmNormalizeHslOrHwbPercent`（`color-valid-hsl` **59/59**、`color-valid-hwb` **38/38**、`color-computed-hsl` **3,753/3,753**、`alpha-color-parsing-valid` **40/42**）。
+- **验证**：**+6 文件全绿 (4,156/4,158 子测)**。

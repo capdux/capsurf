@@ -1629,6 +1629,34 @@ fn evalColorExprInner(alloc: std.mem.Allocator, t: []const u8): []const u8 {
     return std.fmt.allocPrint(alloc, "{s}{s}", .{ formatJsNumber(alloc, res.val), res.unit }) catch t;
 }
 
+fn parseEvalColorNumPrefix(s: []const u8): ParsedNum? {
+    if (s.len >= 9 && eqlIgnoreCase(s[0..9], "-infinity")) {
+        return ParsedNum{ val: -std.math.inf(f64), end: 9 };
+    }
+    if (s.len >= 9 && eqlIgnoreCase(s[0..9], "+infinity")) {
+        return ParsedNum{ val: std.math.inf(f64), end: 9 };
+    }
+    if (s.len >= 8 && eqlIgnoreCase(s[0..8], "infinity")) {
+        return ParsedNum{ val: std.math.inf(f64), end: 8 };
+    }
+    return parseNumberPrefix(s);
+}
+
+fn parseEvalColorAlpha(a_str: []const u8): f64 {
+    if (a_str.len == 0) return 1.0;
+    if (eqlIgnoreCase(a_str, "infinity") ||
+        eqlIgnoreCase(a_str, "+infinity") ||
+        eqlIgnoreCase(a_str, "infinity%") ||
+        eqlIgnoreCase(a_str, "+infinity%"))
+    {
+        return std.math.inf(f64);
+    }
+    if (eqlIgnoreCase(a_str, "-infinity") || eqlIgnoreCase(a_str, "-infinity%")) {
+        return -std.math.inf(f64);
+    }
+    return parseColorAlpha(a_str);
+}
+
 fn parseColorAlpha(a_str: []const u8): f64 {
     if (a_str.len == 0) return 1.0;
     if (endsWithIgnoreCase(a_str, "%")) {
@@ -1825,7 +1853,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                     }
                 } else if (is_hwb) {
                     if (!is_comma && ch_parts.len == 3 && !startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
-                        if (hn := parseNumberPrefix(ev0)) {
+                        if (hn := parseEvalColorNumPrefix(ev0)) {
                             let h = hn.val;
                             const hu = ev0[hn.end..];
                             if (eqlIgnoreCase(hu, "rad")) h = h * 180.0 / std.math.pi
@@ -1837,7 +1865,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                             if (w_p != null && b_p != null) {
                                 const w = @max(0.0, w_p.?.val / 100.0);
                                 const bk = @max(0.0, b_p.?.val / 100.0);
-                                const a = parseColorAlpha(ev_a);
+                                const a = parseEvalColorAlpha(ev_a);
                                 if (!std.math.isNan(a)) {
                                     if (w + bk >= 1.0) {
                                         const g = (@round((w / (w + bk)) * 1.0e10) / 1.0e10) * 255.0;
@@ -1866,7 +1894,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                     }
                 } else {
                     if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
-                        if (hn := parseNumberPrefix(ev0)) {
+                        if (hn := parseEvalColorNumPrefix(ev0)) {
                             let h = hn.val;
                             const hu = ev0[hn.end..];
                             if (eqlIgnoreCase(hu, "rad")) h = h * 180.0 / std.math.pi
@@ -1879,7 +1907,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                                 const sat = @max(0.0, @min(1.0, sat_p.?.val / 100.0));
                                 const lit = @max(0.0, @min(1.0, lit_p.?.val / 100.0));
                                 const rgb = hslToRgb(h, sat, lit);
-                                const a = parseColorAlpha(ev_a);
+                                const a = parseEvalColorAlpha(ev_a);
                                 if (!std.math.isNan(a)) {
                                     return fmtRgbAlloc(nctx.alloc, rgb[0], rgb[1], rgb[2], a);
                                 }

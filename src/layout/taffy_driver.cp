@@ -985,15 +985,21 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
     let has_max_w = false;
     let max_w: f32 = 0.0;
     if (mw := max_w_opt) {
-        if (std.math.isFinite(mw) && mw > 0.0) {
+        if (std.math.isFinite(mw) && mw >= 0.0) {
             has_max_w = true;
             max_w = mw;
         }
     }
 
     let line_count: u32 = 1;
-    let cur_w: f32 = 0.0;
+    let cur_line_w: f32 = 0.0;
+    let pending_sp_w: f32 = 0.0;
+    let word_w: f32 = 0.0;
     let max_line_w: f32 = 0.0;
+    let min_content_w: f32 = 0.0;
+    let uncon_line_w: f32 = 0.0;
+    let uncon_sp_w: f32 = 0.0;
+    let max_content_w: f32 = 0.0;
     let ti: usize = 0;
     while (ti < text.len) {
         const b0 = text[ti];
@@ -1010,20 +1016,62 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
         ti += step;
         if (b0 == '\r') continue;
         if (b0 == '\n') {
-            if (cur_w > max_line_w) max_line_w = cur_w;
+            if (word_w > 0.0) {
+                if (word_w > min_content_w) min_content_w = word_w;
+                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+                    if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+                    line_count += 1;
+                    cur_line_w = word_w;
+                } else {
+                    cur_line_w += pending_sp_w + word_w;
+                }
+                uncon_line_w += uncon_sp_w + word_w;
+                word_w = 0.0;
+            }
+            pending_sp_w = 0.0;
+            uncon_sp_w = 0.0;
+            if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+            if (uncon_line_w > max_content_w) max_content_w = uncon_line_w;
             line_count += 1;
-            cur_w = 0.0;
+            cur_line_w = 0.0;
+            uncon_line_w = 0.0;
             continue;
         }
-        if (has_max_w && cur_w > 0.0 && cur_w + fsz > max_w) {
-            if (cur_w > max_line_w) max_line_w = cur_w;
-            line_count += 1;
-            cur_w = fsz;
-        } else {
-            cur_w += fsz;
+        if (b0 == ' ' || b0 == '\t') {
+            if (word_w > 0.0) {
+                if (word_w > min_content_w) min_content_w = word_w;
+                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+                    if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+                    line_count += 1;
+                    cur_line_w = word_w;
+                } else {
+                    cur_line_w += pending_sp_w + word_w;
+                }
+                uncon_line_w += uncon_sp_w + word_w;
+                word_w = 0.0;
+                pending_sp_w = fsz;
+                uncon_sp_w = fsz;
+            } else {
+                pending_sp_w += fsz;
+                uncon_sp_w += fsz;
+            }
+            continue;
         }
+        word_w += fsz;
     }
-    if (cur_w > max_line_w) max_line_w = cur_w;
+    if (word_w > 0.0) {
+        if (word_w > min_content_w) min_content_w = word_w;
+        if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+            if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+            line_count += 1;
+            cur_line_w = word_w;
+        } else {
+            cur_line_w += pending_sp_w + word_w;
+        }
+        uncon_line_w += uncon_sp_w + word_w;
+    }
+    if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+    if (uncon_line_w > max_content_w) max_content_w = uncon_line_w;
 
     const total_h = @as(f32, @floatFromInt(line_count)) * eff_lh;
     const half_leading = (eff_lh - fsz) * 0.5;
@@ -1032,8 +1080,8 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
     return TextMeasureResult{
         width: max_line_w,
         height: total_h,
-        min_content_width: if (max_line_w > 0.0) fsz else 0.0,
-        max_content_width: max_line_w,
+        min_content_width: min_content_w,
+        max_content_width: max_content_w,
         line_count: line_count,
         first_baseline: first_bl,
         last_baseline: last_bl,
@@ -1240,6 +1288,14 @@ fn td_applyTextLeafMeasurement(
                 && (td_isAtIfcStart(ctx, box_id) || td_prevInIfcEndsWithWhitespace(ctx, box_id)))
             {
                 text_to_measure = text_to_measure[1..];
+            }
+            if (node.kind == .Text
+                && is_collapsible_ws
+                && at_ifc_end
+                && text_to_measure.len > 0
+                && text_to_measure[text_to_measure.len - 1] == ' ')
+            {
+                text_to_measure = text_to_measure[0 .. text_to_measure.len - 1];
             }
         } else {
             // Whitespace collapsed completely.

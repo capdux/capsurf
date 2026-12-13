@@ -1833,12 +1833,75 @@ fn normalizeCurrentColorRelative(alloc: std.mem.Allocator, val: []const u8): []c
     return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_low, main_str }) catch toLowerAlloc(alloc, trimmed);
 }
 
+fn parseEvalColorAlpha(evA: []const u8): f64 {
+    if (std.ascii.eqlIgnoreCase(evA, "infinity") ||
+        std.ascii.eqlIgnoreCase(evA, "+infinity") ||
+        std.ascii.eqlIgnoreCase(evA, "infinity%") ||
+        std.ascii.eqlIgnoreCase(evA, "+infinity%"))
+    {
+        return std.math.inf(f64);
+    }
+    if (std.ascii.eqlIgnoreCase(evA, "-infinity") ||
+        std.ascii.eqlIgnoreCase(evA, "-infinity%"))
+    {
+        return -std.math.inf(f64);
+    }
+    return if (endsWithIgnoreCase(evA, "%")) jsParseFloat(evA) / 100.0 else jsParseFloat(evA);
+}
+
+fn normalizeAlphaRelative(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
+    const trimmed = trimCss(val);
+    const fb = parseColorFuncBody(trimmed) orelse return toLowerAlloc(alloc, trimmed);
+    const slash = splitTopSlash(alloc, fb.body);
+    if (slash.len == 0 || slash.len > 2) return toLowerAlloc(alloc, trimmed);
+
+    const main_trim = trimCss(slash[0]);
+    if (!startsWithIgnoreCase(main_trim, "from") || main_trim.len <= 4 || !isCssWs(main_trim[4])) {
+        return toLowerAlloc(alloc, trimmed);
+    }
+    const origin_raw = trimCss(main_trim[5..]);
+    const origin_low = toLowerAlloc(alloc, origin_raw);
+    let origin_norm = origin_low;
+    if (std.mem.indexOfScalar(u8, origin_low, '(') == null && origin_low.len > 0 && origin_low[0] != '#') {
+        origin_norm = origin_low;
+    } else if (startsWithIgnoreCase(origin_low, "color-mix(")) {
+        origin_norm = origin_low;
+    } else if (isRelativeColorStart(origin_low) && !startsWithIgnoreCase(origin_low, "alpha(")) {
+        origin_norm = normalizeCurrentColorRelative(alloc, origin_raw);
+    } else {
+        origin_norm = normalizeSingleColorImpl(alloc, origin_raw, depth + 1);
+    }
+
+    if (slash.len == 2) {
+        const a_raw = trimCss(slash[1]);
+        const a_low = toLowerAlloc(alloc, a_raw);
+        let a_norm = a_low;
+        if (containsIgnoreCase(a_raw, "var(")) {
+            a_norm = a_raw;
+        } else if (std.mem.eql(u8, a_low, "none") || std.mem.eql(u8, a_low, "alpha")) {
+            a_norm = a_low;
+        } else if (startsWithIgnoreCase(a_low, "calc(") && a_low[a_low.len - 1] == ')') {
+            a_norm = canonRelCalc(alloc, a_low);
+        } else if (parsePctToken(a_low) != null) {
+            a_norm = a_low;
+        } else if (isStrictJsNumber(a_low)) {
+            a_norm = fmtNum(alloc, jsParseFloat(a_low));
+        }
+        return std.fmt.allocPrint(alloc, "alpha(from {s} / {s})", .{ origin_norm, a_norm }) catch toLowerAlloc(alloc, trimmed);
+    }
+
+    return std.fmt.allocPrint(alloc, "alpha(from {s})", .{ origin_norm }) catch toLowerAlloc(alloc, trimmed);
+}
+
 fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
     if (depth > 16 || val.len == 0) return val;
     const s = toLowerAlloc(alloc, trimCss(val));
     if (s.len == 0) return val;
 
     if (isRelativeColorStart(s)) {
+        if (startsWithIgnoreCase(s, "alpha(")) {
+            return normalizeAlphaRelative(alloc, val, depth + 1);
+        }
         if (!containsWordIgnoreCase(s, "currentcolor")) {
             const rel = resolveRelativeColorImpl(alloc, val, "rgb(0, 0, 0)", depth + 1);
             if (!std.mem.eql(u8, rel, val)) return rel;
@@ -1961,7 +2024,7 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                 const lit = if (std.math.isNan(litRaw)) 0.0 else @max(0.0, @min(1.0, litRaw));
                 let a: f64 = 1.0;
                 if (evA.len > 0) {
-                    a = if (endsWithIgnoreCase(evA, "%")) jsParseFloat(evA) / 100.0 else jsParseFloat(evA);
+                    a = parseEvalColorAlpha(evA);
                 }
                 if (std.math.isFinite(h) && !std.math.isNan(sat) && !std.math.isNan(lit) && !std.math.isNan(a)) {
                     const c = (1.0 - @abs(2.0 * lit - 1.0)) * sat;
@@ -2015,7 +2078,7 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                 const bk = if (std.math.isNan(bkRaw)) 0.0 else @max(0.0, bkRaw);
                 let a: f64 = 1.0;
                 if (evA.len > 0) {
-                    a = if (endsWithIgnoreCase(evA, "%")) jsParseFloat(evA) / 100.0 else jsParseFloat(evA);
+                    a = parseEvalColorAlpha(evA);
                 }
                 if (std.math.isFinite(h) && !std.math.isNan(w) && !std.math.isNan(bk) && !std.math.isNan(a)) {
                     if (w + bk >= 1.0) {

@@ -7284,3 +7284,8 @@
 - **修改**：
   - `src/css/{matcher,cascade}.cp`、`src/eval/wpt_native_runner.cp`、`src/js/impl/{window_css_rules_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `layer-slotted-rule` & `revert-layer-004/013/014` **4/4 全绿**，`/css/css-cascade/` **85/90**，`attr-cycle` **24/37 (+11)**）
+
+### Phase 1475 (2026-12-13)
+- **修改**：
+  - `src/layout/{inline_text,taffy_driver}.cp`、`src/js/impl/{cssom_color_impl,cssom_norm_impl,cssom_computed_impl,window_css_used_p1_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `flexbox-ignores-first-letter` **12/12**、`percent-height-flex-items-cross-sizes-with-mutations` **21/21**、`signs-abs-computed` **233/233**、`color-valid-hsl` **59/59**、`color-valid-hwb` **38/38**、`color-computed-hsl` **3,753/3,753**，`/css/css-flexbox/` **260/261**、`/css/css-color/` **41/56**）

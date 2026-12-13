@@ -3206,10 +3206,12 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     }
 
     if (wpMapHas(wctx.ctx, wctx.computed_map, "rotate")) {
-        const rot_raw = wpMapGet(wctx, wctx.computed_map, "rotate");
-        if (deg := wpEvalCssAngleDeg(wctx, rot_raw)) {
-            if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
-                wpMapSet(wctx.ctx, wctx.computed_map, "rotate", std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, deg)}) catch rot_raw);
+        const rot_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "rotate"));
+        if (!wpHasMathFnPrefix(rot_raw) && !wpContainsCssMathFn(rot_raw)) {
+            if (deg := wpEvalCssAngleDeg(wctx, rot_raw)) {
+                if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
+                    wpMapSet(wctx.ctx, wctx.computed_map, "rotate", std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, deg)}) catch rot_raw);
+                }
             }
         }
     }
