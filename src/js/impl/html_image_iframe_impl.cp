@@ -3645,6 +3645,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (navOpts && navOpts.headers) fetchInit.headers = navOpts.headers;
             \\      if (navOpts && navOpts.referrerPolicy) fetchInit.referrerPolicy = navOpts.referrerPolicy;
             \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
+            \\        var finalResUrl = (res && res.url) ? String(res.url) : resolvedUrl;
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
             \\        var rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
             \\        var mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
@@ -3678,11 +3679,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            } else {
             \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
             \\            }
-            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp };
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, finalUrl: finalResUrl };
             \\          });
             \\        }
             \\        return res.text().then(function (txt) {
-            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp };
+            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, finalUrl: finalResUrl };
             \\        });
             \\      }).catch(function (err) {
             \\        var fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
@@ -3695,10 +3696,12 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          var htmlStr = String(body);
             \\          var hdrCharset = null;
             \\          var hdrMime = null;
+            \\          var hdrFinalUrl = resolvedUrl;
             \\          if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
             \\            try {
             \\              var meta = JSON.parse(body);
             \\              if (meta && typeof meta === "object" && typeof meta.status === "number" && typeof meta.bodyBase64 === "string") {
+            \\                if (typeof meta.url === "string" && meta.url) hdrFinalUrl = meta.url;
             \\                if (meta.headers && typeof meta.headers === "object") {
             \\                  var ct2 = meta.headers["content-type"] || meta.headers["Content-Type"];
             \\                  if (ct2) {
@@ -3727,17 +3730,18 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\              }
             \\            } catch (e) {}
             \\          }
-            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime };
+            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime, finalUrl: hdrFinalUrl };
             \\        }
             \\        throw err;
             \\      });
             \\    } else {
-            \\      loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null });
+            \\      loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null, finalUrl: resolvedUrl });
             \\    }
             \\  }
             \\  loadPromise.then(function (result) {
             \\    if (iframeEl._navSeq !== seq) return;
-            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
+            \\    var finalNavUrl = (result && result.finalUrl) ? result.finalUrl : resolvedUrl;
+            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      if (result && result.referrerPolicy) {
             \\        if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;

@@ -1261,6 +1261,32 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     JS_FreeValue(ctx, adata.owner_element);
     adata.owner_element = if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) JS_DupValue(ctx, data.owner) else jsNull();
 
+    // Update data.entries before setAttributeNS, because setAttributeNS calls
+    // syncAttributesMap -> nnmSync which would otherwise reuse `old` and reset
+    // old.owner_element back to data.owner.
+    const eff_key = dupSliceAlloc(adata.name);
+    let replaced = false;
+    let ei: usize = 0;
+    while (ei < data.entries.items.len) : (ei += 1) {
+        const match_old = !jsIsNull(old) && jsValSame(data.entries.items[ei].attr, old);
+        if (match_old || std.mem.eql(u8, data.entries.items[ei].key, eff_key)) {
+            freeSliceAlloc(data.entries.items[ei].key);
+            data.entries.items[ei].key = eff_key;
+            JS_FreeValue(ctx, data.entries.items[ei].attr);
+            data.entries.items[ei].attr = JS_DupValue(ctx, attr_val);
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        data.entries.append(std.heap.c_allocator, NnmEntry {
+            key: eff_key,
+            attr: JS_DupValue(ctx, attr_val),
+        }) catch {
+            freeSliceAlloc(eff_key);
+        };
+    }
+
     if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) {
         if (adata.namespace_uri == null && adata.prefix == null && std.mem.indexOfScalar(u8, adata.name, ':') != null) {
             let attr_list = unsafe { JS_GetPropertyStr(ctx, data.owner, "_attrList") };
@@ -1336,26 +1362,6 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
                 JS_FreeValue(ctx, res);
             }
         }
-    }
-
-    const eff_key = dupSliceAlloc(adata.name);
-    let replaced = false;
-    let ei: usize = 0;
-    while (ei < data.entries.items.len) : (ei += 1) {
-        if (std.mem.eql(u8, data.entries.items[ei].key, eff_key)) {
-            JS_FreeValue(ctx, data.entries.items[ei].attr);
-            data.entries.items[ei].attr = JS_DupValue(ctx, attr_val);
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced) {
-        data.entries.append(std.heap.c_allocator, NnmEntry {
-            key: eff_key,
-            attr: JS_DupValue(ctx, attr_val),
-        }) catch {};
-    } else {
-        freeSliceAlloc(eff_key);
     }
 
     nnmSync(ctx, data);

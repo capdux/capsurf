@@ -10383,3 +10383,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-conditional/container-queries/scrollbar-container-units-block.html`：**1/1 PASS (84ms)** -> `/css/css-conditional/` 推进至 **130/135 (96.3%, `container-queries/` 62/67)**：
     - `cascade.cp`：`resolveContainerBoxDims` 按 CSSWG #10043 对 `overflow: scroll` 或 `scrollbar-gutter: stable` 轴扣减滚动条厚度。
     - `layout.cp` / `moli_adapter.cp` / `taffy_driver.cp` / `dom_binding.cp` / `wpt_native_runner.cp`：实现 `cq_pass` 迭代期 `FreezeScrollbarsScope` 与尺寸收敛退出（`transition-scrollbars.html` 仍 `0/1`，转交 Phase 1534）。
+
+---
+
+## [2026-12-14 08:36:00] Phase 1534: `attributes` (67/67) & `resize-while-content-visibility-hidden` (1/1) 双全绿
+
+### **[Agent]**
+- **Phase 1534 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.90s）**：
+  - `dom/nodes/attributes.html`：**1/1 PASS (67/67 subtests, 159ms)** -> `/dom/nodes/` 推进至 **223+/251**（`attr_map_impl.cp` `qjs_nnm_set_named_item_ns` 在调用 `setAttributeNS` 前先更新 `data.entries`，防止 `nnmSync` 复用被替换的 `old`）。
+  - `css/css-conditional/container-queries/resize-while-content-visibility-hidden.html`：**1/1 PASS (1/1 subtest, 295ms)** -> `/css/css-conditional/` 推进至 **131/135 (97.0%, `container-queries/` 63/67)**，仅余最后 4 项（`wpt_native_runner.cp` `wptExecuteReftestScripts` 为 `reftest-wait` 文档补齐 `__capsurf_pump_timers()` 驱动 `requestAnimationFrame`）。
+  - `dom/nodes/Document-URL.html`：仍 `0/1`（`html_image_iframe_impl.cp` 已透传 `finalResUrl`，转交 Phase 1535 复查）。

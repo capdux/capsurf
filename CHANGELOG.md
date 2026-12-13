@@ -7594,3 +7594,9 @@
 - `src/css/cascade.cp`: `resolveContainerBoxDims` 按 CSSWG #10043 扣除 `overflow: scroll` / `scrollbar-gutter: stable` 滚动条尺寸，`scrollbar-container-units-inline` & `scrollbar-container-units-block` 双 **1/1 (100% PASS)**。
 - `src/layout/layout.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`, `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`: 实现容器查询迭代期 `FreezeScrollbarsScope` 与收敛早退。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1533 进展。
+
+## Phase 1534: `attributes` (67/67) & `resize-while-content-visibility-hidden` (1/1) (2026-12-14)
+- `src/js/impl/attr_map_impl.cp`: `qjs_nnm_set_named_item_ns` 先更新 `data.entries` 再触发 `setAttributeNS` 同步，彻底解决 `old.ownerElement` 回弹，`attributes.html` **67/67 (100% PASS)**。
+- `src/eval/wpt_native_runner.cp`: `wptExecuteReftestScripts` 补齐 `reftest-wait` 文档定时器/rAF pump 循环，`resize-while-content-visibility-hidden.html` **1/1 (100% PASS)**。
+- `src/js/impl/html_image_iframe_impl.cp`: iframe 重定向加载提取 `res.url` / `meta.url` 传入 `__capsurf_apply_iframe_html`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1534 进展。

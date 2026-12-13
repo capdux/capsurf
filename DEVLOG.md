@@ -5366,3 +5366,7 @@
 ## Phase 1533: CSSWG #10043 滚动条容器单位与 `createElementNS` 596/596 通关
 - **滚动条对 `cqw`/`cqh` 的影响**：按 CSSWG #10043，仅当容器具有 `overflow: scroll` 或 `overflow: auto` 且声明了 `scrollbar-gutter: stable` 时，才从 `box_widths`/`box_heights` 减去对应轴的滚动条厚度；纯 `overflow: auto` 不缩减容器查询单位，一举打通 `scrollbar-container-units-inline` 与 `scrollbar-container-units-block`。
 - **`createElementNS` 与 `attributes` 收尾**：HTML 命名空间中带前缀但 `localName` 含大写字母的元素仍应为 `HTMLUnknownElement`；`setAttribute` 与无命名空间 `Attr` 不按 `:` 拆分 `prefix`/`localName`，`getNamedItemNS` 严格区分大小写。
+
+## Phase 1534: `NamedNodeMap` 替换时序与 `reftest-wait` rAF Pump
+- **`setNamedItemNS` 替换时序**：`setAttributeNS` 内部会触发 `syncAttributesMap -> nnmSync`，若此时 `data.entries` 中仍存留 `old` 属性，则 `nnmSync` 会将 `old.owner_element` 重新设回宿主元素。将 `data.entries` 替换提前至 `setAttributeNS` 之前即实现 `attributes.html` 67/67 全绿。
+- **`reftest-wait` 异步驱动**：`wptExecuteReftestScripts` 此前仅调用 `ctx.drainJobs()`，导致使用 `requestAnimationFrame` 并在回调中移除 `reftest-wait` 的测试页无法推进；增加有界 `__capsurf_pump_timers()` + `drainJobs()` 循环后打通 `resize-while-content-visibility-hidden`。

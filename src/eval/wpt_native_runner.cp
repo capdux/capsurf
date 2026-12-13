@@ -2904,6 +2904,40 @@ fn wptExecuteReftestScripts(
         ctx.freeValue(dcl_val);
     }
     ctx.drainJobs();
+
+    let pump_iter: u32 = 0;
+    let total_slept_ms: u64 = 0;
+    while (pump_iter < 256) : (pump_iter += 1) {
+        const wait_val = ctx.eval("typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait');");
+        let is_waiting = false;
+        if (!jsIsException(wait_val)) {
+            is_waiting = jsToBool(ctx.raw_ctx, wait_val);
+            ctx.freeValue(wait_val);
+        } else {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        }
+        if (!is_waiting) break;
+
+        const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
+        let rem_ms: i32 = -1;
+        if (!jsIsException(pump_val)) {
+            * = JS_ToInt32(ctx.raw_ctx, &rem_ms, pump_val);
+            ctx.freeValue(pump_val);
+        } else {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        }
+        ctx.drainJobs();
+        if (rem_ms < 0) break;
+        if (rem_ms > 0 && total_slept_ms < 2000) {
+            const step_ms: i32 = if (rem_ms > 16) @as(i32, 16) else rem_ms;
+            * = usleep(@as(u32, @intCast(step_ms)) * 1000);
+            total_slept_ms += @as(u64, @intCast(step_ms));
+        } else if (rem_ms > 0) {
+            break;
+        }
+    }
 }
 
 fn wptHasSizeContainer(styles: []const ComputedStyle): bool {
