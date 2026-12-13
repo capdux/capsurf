@@ -9690,6 +9690,7 @@ pub struct MatchedDeclEntry {
     weight: u64 = 0;
     layer_order: u16 = UNLAYERED_ORDER;
     rule_id: u32 = 0;
+    scope_shadow_root: NodeId = NULL_NODE;
     is_inline: bool = false;
     important: bool = false;
     cancelled: bool = false;
@@ -9703,6 +9704,7 @@ pub struct StyleRuleEntry {
     important_declarations: [16]CssProperty = [CssProperty{}; 16];
     important_count: usize = 0;
     layer_order: u16 = UNLAYERED_ORDER;
+    scope_shadow_root: NodeId = NULL_NODE;
 }
 
 pub struct ContainerRuleEntry {
@@ -10882,6 +10884,27 @@ pub struct StyleSheet {
         return sheet;
     }
 
+    static fn appendScopedCss(
+        sheet: *StyleSheet,
+        allocator: std.mem.Allocator,
+        css_text: []const u8,
+        viewport_w: f32,
+        is_dark: bool,
+        scope_shadow_root: NodeId,
+    )! {
+        if (css_text.len == 0 || sheet.rule_count >= MAX_SHEET_RULES) return;
+        let sub_sheet = allocator.create(StyleSheet)?;
+        defer allocator.destroy(sub_sheet);
+        StyleSheet.parseInto(sub_sheet, css_text, viewport_w, is_dark);
+        let i: usize = 0;
+        while (i < sub_sheet.rule_count && sheet.rule_count < MAX_SHEET_RULES) : (i += 1) {
+            let entry = sub_sheet.rules[i];
+            entry.scope_shadow_root = scope_shadow_root;
+            sheet.rules[sheet.rule_count] = entry;
+            sheet.rule_count += 1;
+        }
+    }
+
     static fn fillStyleRuleEntry(entry: *StyleRuleEntry, r: *const CssRule) {
         entry.selectors = SelectorList.parse(r.prelude);
         entry.decl_count = 0;
@@ -11045,14 +11068,95 @@ pub struct Cascade {
     }
 
     static fn packWeightLayered(important: bool, is_inline: bool, layer_order: u16, specificity: u32, source_order: u32): u64 {
+        return Cascade.packWeightLayeredScoped(important, is_inline, false, layer_order, specificity, source_order);
+    }
+
+    static fn packWeightLayeredScoped(important: bool, is_inline: bool, is_shadow: bool, layer_order: u16, specificity: u32, source_order: u32): u64 {
         const imp_bit: u64 = if (important) (@as(u64, 1) << @as(u6, 63)) else 0;
         const inl_bit: u64 = if (is_inline) (@as(u64, 1) << @as(u6, 62)) else 0;
+        const tree_ctx_bit: u64 = if (important) (if (is_shadow) (@as(u64, 1) << @as(u6, 61)) else 0) else (if (is_shadow) 0 else (@as(u64, 1) << @as(u6, 61)));
         const clamped_layer = @min(layer_order, UNLAYERED_ORDER);
         const eff_layer: u64 = if (important) @as(u64, UNLAYERED_ORDER - clamped_layer) else @as(u64, clamped_layer);
-        const layer_bits: u64 = (eff_layer & 0x3FF) << @as(u6, 52);
-        const spec_bits: u64 = (@as(u64, specificity & 0x3FFFFFFF) << @as(u6, 22));
-        const ord_bits: u64 = @as(u64, source_order & 0x3FFFFF);
-        return imp_bit | inl_bit | layer_bits | spec_bits | ord_bits;
+        const layer_bits: u64 = (eff_layer & 0x3FF) << @as(u6, 51);
+        const spec_bits: u64 = (@as(u64, specificity & 0x3FFFFFFF) << @as(u6, 21));
+        const ord_bits: u64 = @as(u64, source_order & 0x1FFFFF);
+        return imp_bit | inl_bit | tree_ctx_bit | layer_bits | spec_bits | ord_bits;
+    }
+
+    static fn getNodeShadowRoot(doc: *const Document, node_id: NodeId): NodeId {
+        let cur = node_id;
+        let hops: usize = 0;
+        const total = doc.nodes.items.len;
+        while (cur != NULL_NODE && @as(usize, cur) < total && hops < 256) : (hops += 1) {
+            const n = &doc.nodes.items[@as(usize, cur)];
+            if (n.node_type == NodeType.Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
+                return cur;
+            }
+            cur = n.parent;
+        }
+        return NULL_NODE;
+    }
+
+    static fn matchHostSelector(doc: *const Document, node_id: NodeId, raw_sel: []const u8): u32? {
+        const t = std.mem.trim(u8, raw_sel, " \t\r\n");
+        if (t.len < 5 || !std.ascii.startsWithIgnoreCase(t, ":host")) return null;
+        if (t.len == 5) {
+            return @as(u32, 1) << @as(u5, 10);
+        }
+        if (t[5] == '(' && t[t.len - 1] == ')') {
+            let depth: usize = 0;
+            let i: usize = 5;
+            while (i < t.len) : (i += 1) {
+                if (t[i] == '(') {
+                    depth += 1;
+                } else if (t[i] == ')') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            if (i != t.len - 1) return null;
+            const inner = std.mem.trim(u8, t[6 .. t.len - 1], " \t\r\n");
+            if (inner.len == 0) return null;
+            const host_list = SelectorList.parse(inner);
+            if (sp := Matcher.matchBestSpecificity(doc, node_id, &host_list)) {
+                return (@as(u32, 1) << @as(u5, 10)) + sp;
+            }
+        }
+        return null;
+    }
+
+    static fn matchSlottedSelector(doc: *const Document, node_id: NodeId, scope_sr: NodeId, raw_sel: []const u8): u32? {
+        const t = std.mem.trim(u8, raw_sel, " \t\r\n");
+        if (t.len < 11 || !std.ascii.startsWithIgnoreCase(t, "::slotted(")) return null;
+        let depth: usize = 0;
+        let i: usize = 9;
+        while (i < t.len) : (i += 1) {
+            if (t[i] == '(') {
+                depth += 1;
+            } else if (t[i] == ')') {
+                depth -= 1;
+                if (depth == 0) break;
+            }
+        }
+        if (i != t.len - 1) return null;
+        const inner = std.mem.trim(u8, t[10 .. t.len - 1], " \t\r\n");
+        if (inner.len == 0) return null;
+
+        const total = doc.nodes.items.len;
+        if (node_id == NULL_NODE || @as(usize, node_id) >= total) return null;
+        const node = &doc.nodes.items[@as(usize, node_id)];
+        if (!node.isElement()) return null;
+        const flat_p = doc.resolveFlatTreeParent(node_id);
+        if (flat_p == NULL_NODE || @as(usize, flat_p) >= total || flat_p == node.parent) return null;
+        const flat_p_node = &doc.nodes.items[@as(usize, flat_p)];
+        if (!flat_p_node.isElement() || !flat_p_node.hasTag("slot")) return null;
+        if (Cascade.getNodeShadowRoot(doc, flat_p) != scope_sr) return null;
+
+        const sl_list = SelectorList.parse(inner);
+        if (sp := Matcher.matchBestSpecificity(doc, node_id, &sl_list)) {
+            return sp + 1;
+        }
+        return null;
     }
 
     static fn hasCqUnit(s: []const u8): bool {
@@ -11307,6 +11411,7 @@ pub struct Cascade {
         weight: u64,
         layer_order: u16,
         rule_id: u32,
+        scope_shadow_root: NodeId,
         is_inline: bool,
         important: bool,
     ) {
@@ -11339,6 +11444,7 @@ pub struct Cascade {
                         weight: weight,
                         layer_order: layer_order,
                         rule_id: rule_id,
+                        scope_shadow_root: scope_shadow_root,
                         is_inline: is_inline,
                         important: important,
                     };
@@ -11353,6 +11459,7 @@ pub struct Cascade {
                 weight: weight,
                 layer_order: layer_order,
                 rule_id: rule_id,
+                scope_shadow_root: scope_shadow_root,
                 is_inline: is_inline,
                 important: important,
             };
@@ -11717,7 +11824,7 @@ pub struct Cascade {
                     value: fill_attr,
                     important: false,
                 };
-                const w = Cascade.packWeight(false, false, 0, 0);
+                const w: u64 = 0;
                 style.applyProperty(&prop, w, effective_root_font_px);
             }
 
@@ -11732,9 +11839,77 @@ pub struct Cascade {
             let matched_specs: [64]u32 = [0; 64];
             let matched_rule_cnt: usize = 0;
 
+            const node_shadow_root = Cascade.getNodeShadowRoot(doc, node_id_u32);
             let r_i: usize = 0;
             while (r_i < sheet.rule_count) : (r_i += 1) {
                 const rule = &sheet.rules[r_i];
+                if (rule.scope_shadow_root != NULL_NODE) {
+                    let matched_shadow = false;
+                    let best_shadow_spec: u32 = 0;
+                    let si_s: usize = 0;
+                    while (si_s < rule.selectors.count) : (si_s += 1) {
+                        const raw_sel = rule.selectors.selectors[si_s].raw;
+                        if (node.shadow_root == rule.scope_shadow_root) {
+                            if (sp := Cascade.matchHostSelector(doc, node_id_u32, raw_sel)) {
+                                if (!matched_shadow || sp >= best_shadow_spec) {
+                                    best_shadow_spec = sp;
+                                }
+                                matched_shadow = true;
+                                continue;
+                            }
+                        }
+                        if (sp := Cascade.matchSlottedSelector(doc, node_id_u32, rule.scope_shadow_root, raw_sel)) {
+                            if (!matched_shadow || sp >= best_shadow_spec) {
+                                best_shadow_spec = sp;
+                            }
+                            matched_shadow = true;
+                            continue;
+                        }
+                        if (node_shadow_root == rule.scope_shadow_root) {
+                            if (Cascade.matchHostSelector(doc, node_id_u32, raw_sel) == null &&
+                                !std.ascii.startsWithIgnoreCase(std.mem.trim(u8, raw_sel, " \t\r\n"), "::slotted("))
+                            {
+                                const sel_ptr = &rule.selectors.selectors[si_s];
+                                if (Matcher.matchesSelector(doc, node_id_u32, sel_ptr)) {
+                                    const sp = sel_ptr.specificityU32();
+                                    if (!matched_shadow || sp >= best_shadow_spec) {
+                                        best_shadow_spec = sp;
+                                    }
+                                    matched_shadow = true;
+                                }
+                            }
+                        }
+                    }
+                    if (matched_shadow) {
+                        if (matched_rule_cnt < 64) {
+                            matched_rules[matched_rule_cnt] = r_i;
+                            matched_specs[matched_rule_cnt] = best_shadow_spec;
+                            matched_rule_cnt += 1;
+                        }
+                        if (!has_revert_or_all) {
+                            let cd_s: usize = 0;
+                            while (cd_s < rule.decl_count) : (cd_s += 1) {
+                                if (Cascade.isRevertOrAllDecl(&rule.declarations[cd_s])) {
+                                    has_revert_or_all = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!has_revert_or_all) {
+                            let ci_s: usize = 0;
+                            while (ci_s < rule.important_count) : (ci_s += 1) {
+                                if (Cascade.isRevertOrAllDecl(&rule.important_declarations[ci_s])) {
+                                    has_revert_or_all = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (node_shadow_root != NULL_NODE) {
+                    continue;
+                }
                 let has_range_thumb_pseudo = false;
                 let has_non_pseudo_sel = false;
                 let matched_range_thumb = false;
@@ -12075,7 +12250,7 @@ pub struct Cascade {
                     while (cd_i < rule.decl_count) : (cd_i += 1) {
                         const dname = std.mem.trim(u8, rule.declarations[cd_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, dname, "--")) {
-                            const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(cd_i)));
+                            const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(cd_i)));
                             style.applyProperty(&rule.declarations[cd_i], w, effective_root_font_px);
                         }
                     }
@@ -12083,7 +12258,7 @@ pub struct Cascade {
                     while (cimp_i < rule.important_count) : (cimp_i += 1) {
                         const iname = std.mem.trim(u8, rule.important_declarations[cimp_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, iname, "--")) {
-                            const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
+                            const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
                             style.applyProperty(&rule.important_declarations[cimp_i], w, effective_root_font_px);
                         }
                     }
@@ -12107,12 +12282,12 @@ pub struct Cascade {
                 if (node.node_type == NodeType.Element) {
                     if (sw_attr := node.getAttribute("stroke-width")) {
                         const sw_prop = CssProperty{ name: "stroke-width", value: sw_attr, important: false };
-                        const sw_w = Cascade.packWeight(false, false, 0, 0);
+                        const sw_w: u64 = 0;
                         style.applyProperty(&sw_prop, sw_w, effective_root_font_px);
                     }
                     if (clip_attr := node.getAttribute("clip")) {
                         const cl_prop = CssProperty{ name: "clip", value: clip_attr, important: false };
-                        const cl_w = Cascade.packWeight(false, false, 0, 0);
+                        const cl_w: u64 = 0;
                         style.applyProperty(&cl_prop, cl_w, effective_root_font_px);
                     }
                 }
@@ -12125,7 +12300,7 @@ pub struct Cascade {
                     // Normal declarations
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {
-                        const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, source_order);
+                        const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, dname, "--")) {
@@ -12135,7 +12310,7 @@ pub struct Cascade {
                     // !important declarations
                     let imp_i: usize = 0;
                     while (imp_i < rule.important_count) : (imp_i += 1) {
-                        const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, source_order);
+                        const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, iname, "--")) {
@@ -12169,15 +12344,15 @@ pub struct Cascade {
                     const rid: u32 = @intCast(matched_rules[mr_i] + 1);
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {
-                        const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, source_order);
+                        const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
-                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.declarations[d_i], w, rule.layer_order, rid, false, false);
+                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.declarations[d_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, false);
                     }
                     let imp_i: usize = 0;
                     while (imp_i < rule.important_count) : (imp_i += 1) {
-                        const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, source_order);
+                        const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
-                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.important_declarations[imp_i], w, rule.layer_order, rid, false, true);
+                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.important_declarations[imp_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, true);
                     }
                 }
                 if (node.inline_style.len > 0) {
@@ -12186,7 +12361,7 @@ pub struct Cascade {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
-                            Cascade.appendDeclForRevert(decls[0..], &decl_count, &prop, w, UNLAYERED_ORDER, 0x7FFFFFFF, true, prop.important);
+                            Cascade.appendDeclForRevert(decls[0..], &decl_count, &prop, w, UNLAYERED_ORDER, 0x7FFFFFFF, NULL_NODE, true, prop.important);
                         }
                     }
                 }
@@ -12306,7 +12481,7 @@ pub struct Cascade {
                                     if (decls[pj].is_inline) {
                                         decls[pj].cancelled = true;
                                     }
-                                } else if (!decls[pj].is_inline && decls[pj].layer_order >= cur.layer_order) {
+                                } else if (!decls[pj].is_inline && decls[pj].scope_shadow_root == cur.scope_shadow_root && decls[pj].layer_order >= cur.layer_order) {
                                     decls[pj].cancelled = true;
                                 }
                             } else {

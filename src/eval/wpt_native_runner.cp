@@ -2633,6 +2633,82 @@ fn wptCollectCssFromDoc(
     wptCollectCssFromDocFiltered(doc, allocator, wpt_root, rel_path, out_css, true)?;
 }
 
+fn wptCollectShadowStyleText(
+    doc: *const Document,
+    allocator: std.mem.Allocator,
+    sr_id: NodeId,
+    out_css: *std.ArrayListUnmanaged(u8),
+)! {
+    const total = doc.nodeCount();
+    if (sr_id == NULL_NODE || @as(usize, sr_id) >= total) return;
+
+    let stack = std.ArrayListUnmanaged(NodeId).empty;
+    defer stack.deinit(allocator);
+    let ch = doc.nodes.items[@as(usize, sr_id)].last_child;
+    while (ch != NULL_NODE && @as(usize, ch) < total) {
+        stack.append(allocator, ch)?;
+        ch = doc.nodes.items[@as(usize, ch)].prev_sibling;
+    }
+
+    while (stack.items.len > 0) {
+        const nid = stack.items[stack.items.len - 1];
+        stack.items.len -= 1;
+        if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
+        const node = &doc.nodes.items[@as(usize, nid)];
+        if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+            if (node.text_content.len > 0) {
+                out_css.appendSlice(allocator, node.text_content)?;
+                out_css.append(allocator, '\n')?;
+            }
+            let child = node.first_child;
+            while (child != NULL_NODE && @as(usize, child) < total) {
+                const cn = &doc.nodes.items[@as(usize, child)];
+                if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                    out_css.appendSlice(allocator, cn.text_content)?;
+                }
+                child = cn.next_sibling;
+            }
+            out_css.append(allocator, '\n')?;
+            continue;
+        }
+        let child = node.last_child;
+        while (child != NULL_NODE && @as(usize, child) < total) {
+            stack.append(allocator, child)?;
+            child = doc.nodes.items[@as(usize, child)].prev_sibling;
+        }
+    }
+}
+
+fn wptAppendShadowCssToSheet(
+    doc: *const Document,
+    allocator: std.mem.Allocator,
+    sheet: *StyleSheet,
+    vw: f32,
+    is_dark: bool,
+    shadow_css_bufs: *std.ArrayListUnmanaged([]u8),
+)! {
+    const total = doc.nodeCount();
+    let nid: usize = 1;
+    while (nid < total) : (nid += 1) {
+        const n = &doc.nodes.items[nid];
+        if (n.node_type == NodeType.Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
+            let sr_css = std.ArrayListUnmanaged(u8).empty;
+            errdefer sr_css.deinit(allocator);
+            wptCollectShadowStyleText(doc, allocator, @intCast(nid), &sr_css)?;
+            if (sr_css.items.len > 0) {
+                const owned = sr_css.toOwnedSlice(allocator)?;
+                shadow_css_bufs.append(allocator, owned) catch e => {
+                    allocator.free(owned);
+                    return e;
+                };
+                StyleSheet.appendScopedCss(sheet, allocator, owned, vw, is_dark, @intCast(nid))?;
+            } else {
+                sr_css.deinit(allocator);
+            }
+        }
+    }
+}
+
 fn wptExecuteReftestScripts(
     allocator: std.mem.Allocator,
     doc: *Document,
@@ -2844,11 +2920,19 @@ fn wptRenderHtmlToRgba(
 
     let css_buf = std.ArrayListUnmanaged(u8).empty;
     defer css_buf.deinit(allocator);
+    let shadow_css_bufs = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (sb of shadow_css_bufs.items) {
+            allocator.free(sb);
+        }
+        shadow_css_bufs.deinit(allocator);
+    }
     wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
 
     let sheet_ptr = allocator.create(StyleSheet)?;
     defer allocator.destroy(sheet_ptr);
     StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
+    wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
 
     let layout = LayoutTree.init(allocator, vw, vh)?;
     defer layout.deinit();
@@ -2875,6 +2959,7 @@ fn wptRenderHtmlToRgba(
             css_buf.clearRetainingCapacity();
             wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
             StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
+            wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
 
             const new_node_count = doc.nodeCount();
             if (new_node_count > alloc_count) {
@@ -4272,11 +4357,19 @@ pub struct WptNativeRunner {
         if (node_count > 0) {
             let css_buf = std.ArrayListUnmanaged(u8).empty;
             defer css_buf.deinit(allocator);
+            let shadow_css_bufs = std.ArrayListUnmanaged([]u8).empty;
+            defer {
+                for (sb of shadow_css_bufs.items) {
+                    allocator.free(sb);
+                }
+                shadow_css_bufs.deinit(allocator);
+            }
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &css_buf, true) catch {};
 
             let sheet_ptr = allocator.create(StyleSheet)?;
             defer allocator.destroy(sheet_ptr);
             StyleSheet.parseInto(sheet_ptr, css_buf.items, _.viewport_width, false);
+            wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, _.viewport_width, false, &shadow_css_bufs) catch {};
 
             let styles = allocator.alloc(ComputedStyle, node_count)?;
             defer allocator.free(styles);

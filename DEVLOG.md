@@ -5023,3 +5023,9 @@
   - `css_values_valid_impl.cp`：`isGridTrackBreadth` 放行 `fr` 数学函数（`signs-abs-computed` **231/233**）。
   - `collections_node_impl.cp` & `selector_impl.cp`：`HTMLCollection` 命名空间过滤与 `:target` 伪类。
 - **验证**：**+2 文件全绿**（`/css/css-color/` **38/56**），合计 **+182 子测**。
+
+## Phase 1474: Shadow DOM `layer-slotted-rule` & `revert-layer-004/013/014` 4/4 全绿 (`/css/css-cascade/` 85/90)・`attr-cycle` 24/37 (+11)
+- **核心修复**：
+  - `wpt_native_runner.cp` / `cascade.cp` / `matcher.cp`：`#shadow-root` `<style>` 收集、`scope_shadow_root` 作用域隔离、`::slotted(*)`/`:host` 匹配与 Tree-of-Trees `@layer`/`revert-layer` 级联（**+4 reftest 全绿**）。
+  - `window_css_rules_impl.cp` & `window_css_rawmap_impl.cp`：`attr()` 统一并入 `VarResolverState` 环检测管线（`attr-cycle` **24/37 (+11)**）。
+- **验证**：`layer-slotted-rule`、`revert-layer-004/013/014` **4/4 (100%)**，`/css/css-cascade/` **85/90**。

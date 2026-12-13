@@ -931,6 +931,7 @@ fn wcrIsCssWideKeyword(vl: []const u8): bool {
 fn wcrHasVarOrEnvCall(s: []const u8): bool {
     return wcrIndexOfIgnoreCase(s, "var(") != null ||
         wcrIndexOfIgnoreCase(s, "env(") != null ||
+        wcrIndexOfIgnoreCase(s, "attr(") != null ||
         wcrIndexOfIgnoreCase(s, "random-item(") != null ||
         wcrIndexOfIgnoreCase(s, "ident(") != null;
 }
@@ -1206,7 +1207,6 @@ fn wcrParseDeclarationsBlockInto(
         if (wcrEql(imp_filter, "normal") && is_imp) continue;
         if (wcrEql(imp_filter, "important") && !is_imp) continue;
 
-        val = wcrResolveAttrExpressions(wctx, element, val);
         const p_low = wcrToLowerAlloc(wctx.alloc, prop);
         const key = if (wcrStartsWith(prop, "--")) prop else if (wcrEql(p_low, "-webkit-border-radius")) "border-radius" else if (wcrEql(p_low, "word-wrap")) "overflow-wrap" else p_low;
         if (!wcrStartsWith(key, "--") && wcrHasInvalidVarCall(val)) continue;

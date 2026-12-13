@@ -7279,3 +7279,8 @@
 - **修改**：
   - `src/js/impl/{css_values_valid_impl,cssom_color_impl,cssom_norm_impl,cssom_impl,cssom_props_impl,selector_impl,collections_node_impl,cssom_computed_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-lab` **150/150**、`color-computed-lab` **120/120**、`color-computed-hsl` **3,749/3,753 (+72)**、`color-valid-relative-color` **1,006/1,147 (+74)**、`signs-abs-computed` **231/233 (+3)**）
+
+### Phase 1474 (2026-12-13)
+- **修改**：
+  - `src/css/{matcher,cascade}.cp`、`src/eval/wpt_native_runner.cp`、`src/js/impl/{window_css_rules_impl,window_css_rawmap_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `layer-slotted-rule` & `revert-layer-004/013/014` **4/4 全绿**，`/css/css-cascade/` **85/90**，`attr-cycle` **24/37 (+11)**）

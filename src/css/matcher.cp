@@ -167,6 +167,8 @@ pub enum PseudoKind {
     Checked,
     Disabled,
     Enabled,
+    Host,
+    Unknown,
 }
 
 pub enum ComponentKind {
@@ -860,7 +862,14 @@ pub struct SelectorParser {
                 } else if (std.ascii.eqlIgnoreCase(p_name, "before") || std.ascii.eqlIgnoreCase(p_name, "after") || std.ascii.eqlIgnoreCase(p_name, "first-letter") || std.ascii.eqlIgnoreCase(p_name, "first-line")) {
                     p_comp.kind = ComponentKind.PseudoElement;
                     spec.element_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "host")) {
+                    p_comp.pseudo_kind = PseudoKind.Host;
+                    spec.class_like_selectors += 1;
+                    if (arg_raw.len > 0) {
+                        spec.add(SelectorParser.maxSpecificityOfList(arg_raw));
+                    }
                 } else {
+                    p_comp.pseudo_kind = PseudoKind.Unknown;
                     spec.class_like_selectors += 1;
                 }
 
@@ -1376,6 +1385,7 @@ pub struct Matcher {
             .Checked => node_id != NULL_NODE && node.isChecked(),
             .Disabled => node_id != NULL_NODE && doc.isElementDisabled(node_id),
             .Enabled => node_id != NULL_NODE && doc.isElementEnabled(node_id),
+            .Host, .Unknown => false,
         };
     }
 
