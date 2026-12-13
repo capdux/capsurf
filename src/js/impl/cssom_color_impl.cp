@@ -293,6 +293,20 @@ fn splitTopSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
     return list.toOwnedSlice(alloc) catch empty_strs[0..0];
 }
 
+fn hasTopLevelComma(s: []const u8): bool {
+    let depth: i32 = 0;
+    for (ch of s) {
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')' && depth > 0) {
+            depth -= 1;
+        } else if (depth == 0 && ch == ',') {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn splitColorCh(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
     if (std.mem.indexOfScalar(u8, s, ',') != null) {
         let list : std.ArrayListUnmanaged([]const u8) = .empty;
@@ -1426,7 +1440,8 @@ fn parseAnyColorWithCC(alloc: std.mem.Allocator, cStr: []const u8, currentColorS
     }
     if ((startsWithIgnoreCase(raw, "rgb(") || startsWithIgnoreCase(raw, "rgba(")) &&
         raw[raw.len - 1] == ')' &&
-        containsWordIgnoreCase(raw, "none"))
+        containsWordIgnoreCase(raw, "none") &&
+        !hasTopLevelComma(raw[4 .. raw.len - 1]))
     {
         if (fb := parseColorFuncBody(raw)) {
             const slash = splitTopSlash(alloc, fb.body);
@@ -1567,8 +1582,8 @@ fn mixColorsWithCC(
 
     const sum = p1 + p2;
     const alphaMult = if (sum < 100.0) sum / 100.0 else 1.0;
-    const t1 = p1 / sum;
-    const t2 = p2 / sum;
+    const t1 = if (sum > 0.0) p1 / sum else 0.5;
+    const t2 = if (sum > 0.0) p2 / sum else 0.5;
     const a1 = c1[3];
     const a2 = c2[3];
     let a: f64? = null;
@@ -2162,7 +2177,8 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
         const body = trimCss(fb.body);
         // rgb() / rgba()
         if ((std.mem.eql(u8, fb.fn_name, "rgb") || std.mem.eql(u8, fb.fn_name, "rgba")) &&
-            !containsWordIgnoreCase(body, "from"))
+            !containsWordIgnoreCase(body, "from") &&
+            !(hasTopLevelComma(body) && containsWordIgnoreCase(body, "none")))
         {
             const slash = splitTopSlash(alloc, body);
             const chParts = splitColorCh(alloc, slash[0]);
@@ -2196,7 +2212,8 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
 
         // hsl() / hsla()
         if ((std.mem.eql(u8, fb.fn_name, "hsl") || std.mem.eql(u8, fb.fn_name, "hsla")) &&
-            !containsWordIgnoreCase(body, "from"))
+            !containsWordIgnoreCase(body, "from") &&
+            !(hasTopLevelComma(body) && containsWordIgnoreCase(body, "none")))
         {
             const slash = splitTopSlash(alloc, body);
             const chParts = splitColorCh(alloc, slash[0]);
@@ -2443,7 +2460,7 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                 }
                 const pv1 = p1.?;
                 const pv2 = p2.?;
-                if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 > 0.0) {
+                if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 >= 0.0) {
                     if (mixed := mixColorsWithCC(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, currentColorStr, depth + 1)) {
                         return mixed;
                     }
@@ -3224,7 +3241,8 @@ fn normalizeCssColorWithCC(alloc: std.mem.Allocator, val: []const u8, currentCol
     if ((startsWithIgnoreCase(trimmed, "rgb(") || startsWithIgnoreCase(trimmed, "rgba(")) &&
         trimmed.len > 0 &&
         trimmed[trimmed.len - 1] == ')' &&
-        containsWordIgnoreCase(trimmed, "none"))
+        containsWordIgnoreCase(trimmed, "none") &&
+        !hasTopLevelComma(trimmed[4 .. trimmed.len - 1]))
     {
         if (fb := parseColorFuncBody(trimmed)) {
             const slash = splitTopSlash(alloc, fb.body);

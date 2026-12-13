@@ -1304,8 +1304,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 return false;
             }
 
-            let pct1: f64? = null;
-            let pct2: f64? = null;
             let item_idx: usize = 0;
             while (item_idx < 2) : (item_idx += 1) {
                 const item_s = if (item_idx == 0) c1_str else c2_str;
@@ -1329,15 +1327,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                     if (isNumberWithExactUnit(pct_tok, "%")) {
                         const pv = std.fmt.parseFloat(f64, pct_tok[0 .. pct_tok.len - 1]) catch return false;
                         if (std.math.isNan(pv) || std.math.isInf(pv) || pv < 0.0 || pv > 100.0) return false;
-                        if (item_idx == 0) pct1 = pv else pct2 = pv;
                     }
                 } else {
                     return false;
-                }
-            }
-            if (p1 := pct1) {
-                if (p2 := pct2) {
-                    if (p1 + p2 == 0.0) return false;
                 }
             }
             return true;

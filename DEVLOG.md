@@ -5153,3 +5153,9 @@
 ## Phase 1494: `ParsedText` / `ParsedComment` `removeChild` 补齐
 - **核心修复**：
   - `html_shim_parser_impl.cp`：为 `ParsedText.prototype` 与 `ParsedComment.prototype` 注册 `removeChild` 并补全非 `Node` `TypeError` 校验。
+
+## Phase 1495: `Element-closest` 29/29 (100% 全绿)
+- **核心修复**：
+  - `element_ext_impl.cp`：覆盖 `dom_binding.cp` 早期 `closest` 占位，启用支持 `:scope` 与 `:invalid` 的 `qjs_element_closest`（**29/29 = 100%**）。
+  - `cssom_computed_impl.cp` / `cssom_color_impl.cp` / `cssom_props_impl.cp`：`cmGetParentColor`、`color-mix` `0% + 0%` 权重与 `!hasTopLevelComma` 守卫。
+- **验证**：`Element-closest` **29/29 (100%)**。

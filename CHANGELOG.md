@@ -7386,3 +7386,8 @@
 - **修改**：
   - `src/js/impl/html_shim_parser_impl.cp`
   - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（补齐 `ParsedText`/`ParsedComment` `removeChild` 注册及参数校验）
+
+### Phase 1495 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{element_ext_impl,cssom_computed_impl,cssom_color_impl,cssom_props_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Element-closest` 29/29 (100%)**）

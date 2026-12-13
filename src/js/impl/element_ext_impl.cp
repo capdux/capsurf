@@ -6720,9 +6720,7 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     st.orig_matches = JS_GetPropertyStr(ctx, proto, "matches");
     webidlDefineMethod(ctx, proto, "matches", qjs_element_matches, 1);
     webidlDefineMethod(ctx, proto, "webkitMatchesSelector", qjs_element_webkit_matches_selector, 1);
-    const cls_m = JS_GetPropertyStr(ctx, proto, "closest");
-    if (!extIsTruthy(ctx, cls_m)) webidlDefineMethod(ctx, proto, "closest", qjs_element_closest, 1);
-    JS_FreeValue(ctx, cls_m);
+    webidlDefineMethod(ctx, proto, "closest", qjs_element_closest, 1);
 
     // role
     if (!extIsPropInObj(ctx, proto, "role")) {

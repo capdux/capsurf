@@ -2780,6 +2780,27 @@ fn cmGetReceiverColor(cctx: CmCtx, receiver: JSValue): []const u8 {
     return cmGetPropStrAlloc(cctx, receiver, "color") ?? "";
 }
 
+fn cmGetParentColor(cctx: CmCtx, element: JSValue): []const u8 {
+    if (!cmIsObject(element)) return "rgb(0, 0, 0)";
+    const parent_el = JS_GetPropertyStr(cctx.ctx, element, "parentElement");
+    defer JS_FreeValue(cctx.ctx, parent_el);
+    const gcs_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "getComputedStyle");
+    defer JS_FreeValue(cctx.ctx, gcs_fn);
+    if (cmIsObject(parent_el) && JS_IsFunction(cctx.ctx, gcs_fn)) {
+        let g_args: [1]JSValue = [parent_el];
+        const pcs = JS_Call(cctx.ctx, gcs_fn, cctx.global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+        if (jsIsException(pcs)) {
+            cmClearException(cctx.ctx);
+        } else {
+            defer JS_FreeValue(cctx.ctx, pcs);
+            if (pc := cmGetPropStrAlloc(cctx, pcs, "color")) {
+                if (pc.len > 0) return pc;
+            }
+        }
+    }
+    return "rgb(0, 0, 0)";
+}
+
 fn cmFormatFloat6(alloc: std.mem.Allocator, val: f64): []const u8 {
     const scaled = @round(val * 1000000.0) / 1000000.0;
     const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{scaled}) catch return "0";
@@ -2870,7 +2891,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
         if (ov_raw := om.get(k)) {
             let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
             const cur_col = if (std.mem.eql(u8, k, "color"))
-                (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
+                cmGetParentColor(cctx, element)
             else
                 cmGetReceiverColor(cctx, receiver);
             if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
@@ -2937,12 +2958,13 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
                 vs = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             }
         }
-        if ((std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) && cmEqlIgnoreCase(cmTrim(vs), "currentcolor")) {
-            const rc = cmGetReceiverColor(cctx, receiver);
+        const is_color_prop = std.mem.eql(u8, k, "color");
+        if ((is_color_prop || std.mem.endsWith(u8, k, "-color")) && cmEqlIgnoreCase(cmTrim(vs), "currentcolor")) {
+            const rc = if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver);
             vs = if (rc.len > 0) rc else "rgb(0, 0, 0)";
         }
-        if ((std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) && cmContainsFromKeyword(vs)) {
-            const rc = cmGetReceiverColor(cctx, receiver);
+        if ((is_color_prop || std.mem.endsWith(u8, k, "-color")) && cmContainsFromKeyword(vs)) {
+            const rc = if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver);
             const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             vs = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", vs, eff) ?? vs;
         }
@@ -2954,8 +2976,8 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
             !std.mem.eql(u8, k, "clip-path") &&
             !std.mem.eql(u8, k, "offset-path"))
         {
-            const needs_cc = std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || cmNeedsCurColorNorm(vs);
-            const cc = if (needs_cc) cmGetReceiverColor(cctx, receiver) else "";
+            const needs_cc = is_color_prop || std.mem.endsWith(u8, k, "-color") || cmNeedsCurColorNorm(vs);
+            const cc = if (needs_cc) (if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver)) else "";
             return jsNewString(ctx, normalizePropColors(cctx, alloc, k, vs, cc));
         }
         return jsNewString(ctx, vs);
@@ -3025,7 +3047,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
         if (ov_raw := om.get(kebab)) {
             const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
             const cur_col = if (std.mem.eql(u8, kebab, "color"))
-                (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
+                cmGetParentColor(cctx, element)
             else
                 cmGetReceiverColor(cctx, receiver);
             const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow"))
@@ -3041,25 +3063,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
         const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "color", val0);
         if (val1.len > 0) {
             if (cmIsValidRgbColorFast(val1)) return jsNewString(ctx, val1);
-            let parent_col: []const u8 = "rgb(0, 0, 0)";
-            if (cmNeedsCurColorNorm(val1) && cmIsObject(element)) {
-                const parent_el = JS_GetPropertyStr(ctx, element, "parentElement");
-                defer JS_FreeValue(ctx, parent_el);
-                const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
-                defer JS_FreeValue(ctx, gcs_fn);
-                if (cmIsObject(parent_el) && JS_IsFunction(ctx, gcs_fn)) {
-                    let g_args: [1]JSValue = [parent_el];
-                    const pcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
-                    if (jsIsException(pcs)) {
-                        cmClearException(ctx);
-                    } else {
-                        defer JS_FreeValue(ctx, pcs);
-                        if (pc := cmGetPropStrAlloc(cctx, pcs, "color")) {
-                            if (pc.len > 0) parent_col = pc;
-                        }
-                    }
-                }
-            }
+            const parent_col = if (cmNeedsCurColorNorm(val1)) cmGetParentColor(cctx, element) else "rgb(0, 0, 0)";
             const val2 = normalizePropColors(cctx, alloc, "color", val1, parent_col);
             return jsNewString(ctx, if (val2.len > 0) val2 else "rgb(0, 0, 0)");
         }
