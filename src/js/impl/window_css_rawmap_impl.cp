@@ -318,11 +318,12 @@ fn rwIsCssWideKeyword(s: []const u8): bool {
         rwEqlIgnoreCase(t, "initial") ||
         rwEqlIgnoreCase(t, "unset") ||
         rwEqlIgnoreCase(t, "revert") ||
-        rwEqlIgnoreCase(t, "revert-layer");
+        rwEqlIgnoreCase(t, "revert-layer") ||
+        rwEqlIgnoreCase(t, "revert-rule");
 }
 
 fn rwContainsCssWideWord(s: []const u8): bool {
-    const words: [5][]const u8 = ["inherit", "initial", "unset", "revert-layer", "revert"];
+    const words: [6][]const u8 = ["inherit", "initial", "unset", "revert-layer", "revert-rule", "revert"];
     for (w of words) {
         let i: usize = 0;
         while (i + w.len <= s.len) : (i += 1) {
@@ -944,13 +945,13 @@ fn rwParseDeclarationsBlockInto(ctx: *JSContext, global_obj: JSValue, element: J
     }
 }
 
-fn rwParseDeclarationsBlockIntoWithSnap(ctx: *JSContext, global_obj: JSValue, element: JSValue, decl_block: []const u8, target_map: JSValue, imp_filter_opt: ([]const u8)?, prev_layer_snap: JSValue) {
+fn rwParseDeclarationsBlockIntoWithSnap(ctx: *JSContext, global_obj: JSValue, element: JSValue, decl_block: []const u8, target_map: JSValue, imp_filter_opt: ([]const u8)?, prev_layer_snap: JSValue, prev_rule_snap: JSValue) {
     const j_decl = jsNewString(ctx, decl_block);
     defer JS_FreeValue(ctx, j_decl);
     const j_imp = jsNewString(ctx, imp_filter_opt ?? "");
     defer JS_FreeValue(ctx, j_imp);
-    let args: [5]JSValue = [element, j_decl, target_map, j_imp, prev_layer_snap];
-    const r = rwCallWinHelper(ctx, global_obj, "__capsurf_win_parseDeclarationsBlockInto", "parseDeclarationsBlockInto", 5, unsafe { @ptrCast(&args[0]) });
+    let args: [6]JSValue = [element, j_decl, target_map, j_imp, prev_layer_snap, prev_rule_snap];
+    const r = rwCallWinHelper(ctx, global_obj, "__capsurf_win_parseDeclarationsBlockInto", "parseDeclarationsBlockInto", 6, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, r);
 }
 
@@ -1877,27 +1878,65 @@ fn canonicalizeRegisteredPropValImpl(
 // =========================================================================
 
 fn rwHasVarOrEnvCall(s: []const u8): bool {
-    let i: usize = 0;
-    while (i + 4 <= s.len) : (i += 1) {
-        if (rwEqlIgnoreCase(s[i .. i + 4], "var(") || rwEqlIgnoreCase(s[i .. i + 4], "env(")) {
-            if (i == 0 || !rwIsIdentChar(s[i - 1])) return true;
-        } else if (i + 6 <= s.len && rwEqlIgnoreCase(s[i .. i + 6], "ident(")) {
-            if (i == 0 || !rwIsIdentChar(s[i - 1])) return true;
-        }
-    }
-    return false;
+    return rwFindNextVarOrEnv(s, 0) != null;
 }
 
 fn rwFindNextVarOrEnv(s: []const u8, start: usize): usize? {
     let i = start;
-    while (i + 4 <= s.len) : (i += 1) {
-        if (rwEqlIgnoreCase(s[i .. i + 4], "var(") || rwEqlIgnoreCase(s[i .. i + 4], "env(")) {
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i + 4 <= s.len && (rwEqlIgnoreCase(s[i .. i + 4], "var(") || rwEqlIgnoreCase(s[i .. i + 4], "env("))) {
             if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
         } else if (i + 6 <= s.len && rwEqlIgnoreCase(s[i .. i + 6], "ident(")) {
+            if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
+        } else if (i + 12 <= s.len && rwEqlIgnoreCase(s[i .. i + 12], "random-item(")) {
             if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
         }
     }
     return null;
+}
+
+fn rwHasFontRelativeUnit(s: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i > 0 && rwIsDigit(s[i - 1])) {
+            if (i + 3 <= s.len && rwEqlIgnoreCase(s[i .. i + 3], "cap")) {
+                if (i + 3 == s.len || !rwIsIdentChar(s[i + 3])) return true;
+            }
+            if (i + 2 <= s.len && (rwEqlIgnoreCase(s[i .. i + 2], "em") || rwEqlIgnoreCase(s[i .. i + 2], "ex") ||
+                rwEqlIgnoreCase(s[i .. i + 2], "ch") || rwEqlIgnoreCase(s[i .. i + 2], "ic") || rwEqlIgnoreCase(s[i .. i + 2], "lh"))) {
+                if (i + 2 == s.len || !rwIsIdentChar(s[i + 2])) return true;
+            }
+        }
+    }
+    return false;
 }
 
 fn rwStripLeadingWsAndComments(s: []const u8): []const u8 {
@@ -1931,6 +1970,11 @@ fn rwHasMathOrSiblingOrAttrFn(s: []const u8): bool {
     return false;
 }
 
+const VisitedCustomProp = struct {
+    name: []const u8,
+    val: []const u8,
+};
+
 const VarResolverState = struct {
     ctx: *JSContext,
     global_obj: JSValue,
@@ -1940,11 +1984,15 @@ const VarResolverState = struct {
     has_inh_snap: bool,
     prev_layer_snap: JSValue,
     has_prev_layer_snap: bool,
+    prev_rule_snap: JSValue,
+    has_prev_rule_snap: bool,
     custom_raw: std.StringHashMapUnmanaged([]const u8),
     resolved_custom: std.StringHashMapUnmanaged([]const u8),
     cycled_custom: std.StringHashMapUnmanaged(u8),
     visiting_set: std.StringHashMapUnmanaged(u8),
     visiting_stack: std.ArrayListUnmanaged([]const u8),
+    track_visited: bool,
+    visited_custom_for_prop: std.ArrayListUnmanaged(VisitedCustomProp),
 };
 
 fn rwResolveRegisteredInitialValue(st: *VarResolverState, var_name: []const u8): ([]const u8)? {
@@ -2033,6 +2081,66 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
     return out.items;
 }
 
+fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let p_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let part_start: usize = 0;
+    let i: usize = 0;
+    while (i < inside.len) : (i += 1) {
+        const ch = inside[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < inside.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+        } else if (ch == '(') {
+            p_depth += 1;
+        } else if (ch == ')') {
+            if (p_depth > 0) p_depth -= 1;
+        } else if (ch == ',' && p_depth == 0) {
+            parts.append(st.alloc, inside[part_start..i]) catch return null;
+            part_start = i + 1;
+        }
+    }
+    parts.append(st.alloc, inside[part_start..]) catch return null;
+    if (parts.items.len < 2) return null;
+
+    const raw_opt = rwTrim(parts.items[0]);
+    const opt_sub: ([]const u8)? = if (rwHasVarOrEnvCall(raw_opt)) rwSubstituteStr(st, raw_opt, depth + 1) else raw_opt;
+    if (opt_sub == null) return null;
+    const opt_s = rwTrim(opt_sub.?);
+    if (opt_s.len == 0) return null;
+
+    const n = parts.items.len - 1;
+    let selected_idx: usize = 0;
+    if (opt_s.len > 6 && rwEqlIgnoreCase(opt_s[0..5], "fixed") && rwIsWs(opt_s[5])) {
+        const num_s = rwTrim(opt_s[5..]);
+        if (num_s.len == 0) return null;
+        const f = std.fmt.parseFloat(f64, num_s) catch return null;
+        if (std.math.isNan(f) || std.math.isInf(f)) return null;
+        if (f <= 0.0) {
+            selected_idx = 0;
+        } else if (f >= 1.0) {
+            selected_idx = n - 1;
+        } else {
+            const raw_idx = @as(usize, @intFromFloat(@floor(f * @as(f64, @floatFromInt(n)))));
+            selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
+        }
+    }
+
+    const chosen = rwTrim(parts.items[1 + selected_idx]);
+    if (rwHasVarOrEnvCall(chosen)) {
+        return rwSubstituteStr(st, chosen, depth + 1);
+    }
+    return chosen;
+}
+
 fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const u8)? {
     if (depth > 32) return val;
     if (!rwHasVarOrEnvCall(val)) return val;
@@ -2047,9 +2155,10 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
             break;
         }
         const idx = idx_opt.?;
-        const is_ident = idx + 6 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 6], "ident(");
-        const is_env = !is_ident && rwEqlIgnoreCase(val[idx .. idx + 4], "env(");
-        const prefix_len: usize = if (is_ident) 6 else 4;
+        const is_random_item = idx + 12 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 12], "random-item(");
+        const is_ident = !is_random_item && idx + 6 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 6], "ident(");
+        const is_env = !is_random_item && !is_ident && rwEqlIgnoreCase(val[idx .. idx + 4], "env(");
+        const prefix_len: usize = if (is_random_item) 12 else if (is_ident) 6 else 4;
         out.appendSlice(st.alloc, val[i..idx]) catch return null;
         if (out.items.len > MAX_VAR_LEN) return null;
 
@@ -2074,8 +2183,17 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
                 d -= 1;
             }
         }
-        if (is_ident && d != 0) return null;
+        if ((is_ident || is_random_item) && d != 0) return null;
         const inside = if (d == 0) val[idx + prefix_len .. j - 1] else val[idx + prefix_len .. j];
+
+        if (is_random_item) {
+            const ri_res_opt = rwEvalRandomItemFn(st, inside, depth);
+            if (ri_res_opt == null) return null;
+            out.appendSlice(st.alloc, ri_res_opt.?) catch return null;
+            if (out.items.len > MAX_VAR_LEN) return null;
+            i = j;
+            continue;
+        }
 
         if (is_ident) {
             const ident_res_opt = rwEvalIdentFn(st, inside, depth);
@@ -2138,6 +2256,9 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
             } else {
                 rep = rwResolveRegisteredInitialValue(st, var_name);
             }
+            if (st.track_visited && rep != null) {
+                st.visited_custom_for_prop.append(st.alloc, VisitedCustomProp{ name: var_name, val: rep.? }) catch {};
+            }
         }
 
         const empty_non_env = if (r_val := rep) (!is_env && r_val.len == 0) else true;
@@ -2181,7 +2302,9 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         return null;
     }
     if (st.cycled_custom.contains(name)) return null;
-    if (res_cached := st.resolved_custom.get(name)) return res_cached;
+    if (!st.track_visited) {
+        if (res_cached := st.resolved_custom.get(name)) return res_cached;
+    }
 
     let raw_opt = st.custom_raw.get(name);
     if (raw_opt == null) {
@@ -2218,8 +2341,9 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         let is_init = rwEqlIgnoreCase(kw, "initial");
         let is_inh = rwEqlIgnoreCase(kw, "inherit");
         const is_rl = rwEqlIgnoreCase(kw, "revert-layer");
+        const is_rr = rwEqlIgnoreCase(kw, "revert-rule");
         let reg_inh = true;
-        if (rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert") || is_rl) {
+        if (rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert") || is_rl || is_rr) {
             const reg = rwGetRegisteredProp(st.ctx, st.global_obj, name);
             defer JS_FreeValue(st.ctx, reg);
             if (rwIsValidObj(reg)) {
@@ -2229,7 +2353,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 }
                 JS_FreeValue(st.ctx, inh_v);
             }
-            if (!is_rl) {
+            if (!is_rl && !is_rr) {
                 if (reg_inh) {
                     is_inh = true;
                 } else {
@@ -2237,9 +2361,11 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 }
             }
         }
-        if (is_rl) {
-            if (st.has_prev_layer_snap && rwMapHas(st.ctx, st.prev_layer_snap, name)) {
-                const pv = rwMapGet(st.ctx, st.prev_layer_snap, name);
+        if (is_rl || is_rr) {
+            const snap = if (is_rr) st.prev_rule_snap else st.prev_layer_snap;
+            const has_snap = if (is_rr) st.has_prev_rule_snap else st.has_prev_layer_snap;
+            if (has_snap && rwMapHas(st.ctx, snap, name)) {
+                const pv = rwMapGet(st.ctx, snap, name);
                 defer JS_FreeValue(st.ctx, pv);
                 if (pv.tag == JS_TAG_STRING) {
                     if (pvs := rwToAllocStr(st.ctx, st.alloc, pv)) {
@@ -2299,6 +2425,10 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     defer JS_FreeValue(ctx, prev_layer_snap);
     const has_prev_layer_snap = rwIsValidObj(prev_layer_snap);
 
+    const prev_rule_snap = rwGetPropStr(ctx, computed_map, "_prevRuleSnap");
+    defer JS_FreeValue(ctx, prev_rule_snap);
+    const has_prev_rule_snap = rwIsValidObj(prev_rule_snap);
+
     let st = VarResolverState{
         ctx: ctx,
         global_obj: global_obj,
@@ -2308,11 +2438,15 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         has_inh_snap: has_inh_snap,
         prev_layer_snap: prev_layer_snap,
         has_prev_layer_snap: has_prev_layer_snap,
+        prev_rule_snap: prev_rule_snap,
+        has_prev_rule_snap: has_prev_rule_snap,
         custom_raw: .empty,
         resolved_custom: .empty,
         cycled_custom: .empty,
         visiting_set: .empty,
         visiting_stack: .empty,
+        track_visited: false,
+        visited_custom_for_prop: .empty,
     };
 
     const EntryItem = struct {
@@ -2352,6 +2486,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                 let is_init = rwEqlIgnoreCase(kw, "initial");
                 let is_inh = rwEqlIgnoreCase(kw, "inherit");
                 const is_rl = rwEqlIgnoreCase(kw, "revert-layer");
+                const is_rr = rwEqlIgnoreCase(kw, "revert-rule");
                 if (rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert")) {
                     const reg = rwGetRegisteredProp(ctx, global_obj, item.key);
                     defer JS_FreeValue(ctx, reg);
@@ -2369,9 +2504,11 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         is_init = true;
                     }
                 }
-                if (is_rl) {
-                    if (has_prev_layer_snap && rwMapHas(ctx, prev_layer_snap, item.key)) {
-                        const pv = rwMapGet(ctx, prev_layer_snap, item.key);
+                if (is_rl || is_rr) {
+                    const snap = if (is_rr) prev_rule_snap else prev_layer_snap;
+                    const has_snap = if (is_rr) has_prev_rule_snap else has_prev_layer_snap;
+                    if (has_snap && rwMapHas(ctx, snap, item.key)) {
+                        const pv = rwMapGet(ctx, snap, item.key);
                         defer JS_FreeValue(ctx, pv);
                         rwMapSetVal(ctx, computed_map, item.key, pv);
                         if (pv.tag == JS_TAG_STRING) {
@@ -2441,55 +2578,138 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     defer JS_FreeValue(ctx, exp_fn);
     const has_exp_fn = JS_IsFunction(ctx, exp_fn);
 
+    let restored_from_shorthand: std.StringHashMapUnmanaged(u8) = .empty;
+
     // Pass 2: Resolve standard properties
     for (item of items.items) {
         if (!rwStartsWith(item.key, "--") && item.is_str && rwHasVarOrEnvCall(item.str_val)) {
+            if (restored_from_shorthand.contains(item.key)) continue;
+            const is_font_size = rwEqlIgnoreCase(item.key, "font-size");
+            if (is_font_size) {
+                st.visited_custom_for_prop.items.len = 0;
+                st.track_visited = true;
+            }
             const res_opt = rwSubstituteStr(&st, item.str_val, 0);
+            st.track_visited = false;
             let invalid = false;
             if (res_opt == null) {
                 invalid = true;
-            } else if (rwIsCssWideKeyword(res_opt.?)) {
-                const kw = rwTrim(res_opt.?);
-                if (rwEqlIgnoreCase(kw, "revert-layer")) {
-                    if (has_prev_layer_snap && rwMapHas(ctx, prev_layer_snap, item.key)) {
-                        const pv = rwMapGet(ctx, prev_layer_snap, item.key);
-                        if (pv.tag == JS_TAG_STRING) {
-                            const pv_s = rwToAllocStr(ctx, alloc, pv) ?? "";
-                            if (rwHasVarOrEnvCall(pv_s)) {
-                                if (pv_sub := rwSubstituteStr(&st, pv_s, 0)) {
-                                    rwMapSetStr(ctx, computed_map, item.key, pv_sub);
-                                    JS_FreeValue(ctx, pv);
-                                    continue;
-                                } else {
-                                    JS_FreeValue(ctx, pv);
+            } else {
+                if (is_font_size) {
+                    for (vc of st.visited_custom_for_prop.items) {
+                        const reg = rwGetRegisteredProp(ctx, global_obj, vc.name);
+                        defer JS_FreeValue(ctx, reg);
+                        if (rwIsValidObj(reg)) {
+                            const syn = rwGetStrProp(ctx, alloc, reg, "syntax") ?? "*";
+                            if (rwIndexOfIgnoreCase(syn, "<length>") != null || rwIndexOfIgnoreCase(syn, "<length-percentage>") != null || rwIndexOf(syn, "*") != null) {
+                                if (rwHasFontRelativeUnit(vc.val)) {
                                     invalid = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!invalid) {
+                    if (rwIsCssWideKeyword(res_opt.?)) {
+                        const kw = rwTrim(res_opt.?);
+                        const is_rl = rwEqlIgnoreCase(kw, "revert-layer");
+                        const is_rr = rwEqlIgnoreCase(kw, "revert-rule");
+                        if (is_rl || is_rr) {
+                            const snap = if (is_rr) prev_rule_snap else prev_layer_snap;
+                            const has_snap = if (is_rr) has_prev_rule_snap else has_prev_layer_snap;
+                            if (has_snap && rwMapHas(ctx, snap, item.key)) {
+                                const pv = rwMapGet(ctx, snap, item.key);
+                                let restored_str_opt: ([]const u8)? = null;
+                                let restored_ok = false;
+                                if (pv.tag == JS_TAG_STRING) {
+                                    const pv_s = rwToAllocStr(ctx, alloc, pv) ?? "";
+                                    if (rwHasVarOrEnvCall(pv_s)) {
+                                        if (pv_sub := rwSubstituteStr(&st, pv_s, 0)) {
+                                            rwMapSetStr(ctx, computed_map, item.key, pv_sub);
+                                            restored_str_opt = pv_sub;
+                                            restored_ok = true;
+                                        } else {
+                                            invalid = true;
+                                        }
+                                    } else {
+                                        rwMapSetVal(ctx, computed_map, item.key, pv);
+                                        restored_str_opt = pv_s;
+                                        restored_ok = true;
+                                    }
+                                } else {
+                                    rwMapSetVal(ctx, computed_map, item.key, pv);
+                                    restored_ok = true;
+                                }
+                                JS_FreeValue(ctx, pv);
+                                if (restored_ok) {
+                                    if (r_str := restored_str_opt) {
+                                        if (has_exp_fn) {
+                                            const j_k = jsNewString(ctx, item.key);
+                                            const j_r = jsNewString(ctx, r_str);
+                                            let e_args: [2]JSValue = [j_k, j_r];
+                                            const exp = JS_Call(ctx, exp_fn, global_obj, 2, unsafe { @ptrCast(&e_args[0]) });
+                                            JS_FreeValue(ctx, j_k);
+                                            JS_FreeValue(ctx, j_r);
+                                            if (jsIsException(exp)) {
+                                                rwClearEx(ctx);
+                                            } else {
+                                                defer JS_FreeValue(ctx, exp);
+                                                if (JS_IsArray(exp)) {
+                                                    const elen = rwGetArrayLen(ctx, exp);
+                                                    let ei: u32 = 0;
+                                                    while (ei < elen) : (ei += 1) {
+                                                        const pair = JS_GetPropertyUint32(ctx, exp, ei);
+                                                        defer JS_FreeValue(ctx, pair);
+                                                        if (!rwIsValidObj(pair)) continue;
+                                                        const p0 = JS_GetPropertyUint32(ctx, pair, 0);
+                                                        const p1 = JS_GetPropertyUint32(ctx, pair, 1);
+                                                        defer JS_FreeValue(ctx, p0);
+                                                        defer JS_FreeValue(ctx, p1);
+                                                        if (JS_ToBool(ctx, p0) > 0 && p1.tag != JS_TAG_UNDEFINED) {
+                                                            const pk = rwToStringOrEmpty(ctx, alloc, p0);
+                                                            let can_overwrite = !rwMapHas(ctx, computed_map, pk);
+                                                            if (!can_overwrite) {
+                                                                const cur_v = rwMapGet(ctx, computed_map, pk);
+                                                                if (cur_v.tag == JS_TAG_STRING) {
+                                                                    const cur_s = rwToAllocStr(ctx, alloc, cur_v) ?? "";
+                                                                    if (std.mem.eql(u8, cur_s, item.str_val)) {
+                                                                        can_overwrite = true;
+                                                                    }
+                                                                }
+                                                                JS_FreeValue(ctx, cur_v);
+                                                            }
+                                                            if (can_overwrite) {
+                                                                const pval = rwToStringOrEmpty(ctx, alloc, p1);
+                                                                rwMapSetStr(ctx, computed_map, pk, pval);
+                                                                restored_from_shorthand.put(alloc, alloc.dupe(u8, pk) catch pk, 1) catch {};
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    continue;
                                 }
                             } else {
-                                rwMapSetVal(ctx, computed_map, item.key, pv);
-                                JS_FreeValue(ctx, pv);
+                                invalid = true;
+                            }
+                        } else if (rwEqlIgnoreCase(kw, "inherit") || ((rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert")) && rwIsInheritedCssProp(item.key))) {
+                            if (has_inh_snap && rwMapHas(ctx, inh_snap, item.key)) {
+                                const iv = rwMapGet(ctx, inh_snap, item.key);
+                                rwMapSetVal(ctx, computed_map, item.key, iv);
+                                JS_FreeValue(ctx, iv);
                                 continue;
                             }
+                            invalid = true;
                         } else {
-                            rwMapSetVal(ctx, computed_map, item.key, pv);
-                            JS_FreeValue(ctx, pv);
-                            continue;
+                            invalid = true;
                         }
-                    } else {
+                    } else if (rwIsStandardComputedLonghand(item.key) && !rwHasMathOrSiblingOrAttrFn(res_opt.?) && !rwCssSupports2(ctx, global_obj, item.key, res_opt.?)) {
                         invalid = true;
                     }
-                } else if (rwEqlIgnoreCase(kw, "inherit") || ((rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert")) && rwIsInheritedCssProp(item.key))) {
-                    if (has_inh_snap && rwMapHas(ctx, inh_snap, item.key)) {
-                        const iv = rwMapGet(ctx, inh_snap, item.key);
-                        rwMapSetVal(ctx, computed_map, item.key, iv);
-                        JS_FreeValue(ctx, iv);
-                        continue;
-                    }
-                    invalid = true;
-                } else {
-                    invalid = true;
                 }
-            } else if (rwIsStandardComputedLonghand(item.key) && !rwHasMathOrSiblingOrAttrFn(res_opt.?) && !rwCssSupports2(ctx, global_obj, item.key, res_opt.?)) {
-                invalid = true;
             }
 
             if (invalid) {
@@ -2935,11 +3155,15 @@ fn rwApplyScopedDeclsWithLayers(
     }
 
     let has_rl = false;
+    let has_rr = false;
     for (m of sorted) {
-        if (rwIndexOfIgnoreCase(m.decl, "revert-layer") != null || rwIndexOfIgnoreCase(m.decl, "revert-rule") != null || rwHasVarOrEnvCall(m.decl)) {
+        if (rwIndexOfIgnoreCase(m.decl, "revert-layer") != null || rwHasVarOrEnvCall(m.decl)) {
             has_rl = true;
-            break;
         }
+        if (rwIndexOfIgnoreCase(m.decl, "revert-rule") != null || rwHasVarOrEnvCall(m.decl)) {
+            has_rr = true;
+        }
+        if (has_rl && has_rr) break;
     }
 
     let cur_layer = sorted[0].layer;
@@ -2953,7 +3177,9 @@ fn rwApplyScopedDeclsWithLayers(
             JS_FreeValue(ctx, prev_layer_snap);
             prev_layer_snap = rwNewJsMap(ctx, global_obj, target_map);
         }
-        rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, m.decl, target_map, imp_mode, prev_layer_snap);
+        const prev_rule_snap = if (has_rr) rwNewJsMap(ctx, global_obj, target_map) else jsNull();
+        defer JS_FreeValue(ctx, prev_rule_snap);
+        rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, m.decl, target_map, imp_mode, prev_layer_snap, prev_rule_snap);
     }
 }
 
@@ -3637,6 +3863,10 @@ fn rwResolveCssWideKeywordsInMap(
     defer JS_FreeValue(ctx, prev_layer_snap);
     const has_prev_layer_snap = rwIsValidObj(prev_layer_snap);
 
+    const prev_rule_snap = rwGetPropStr(ctx, target_map, "_prevRuleSnap");
+    defer JS_FreeValue(ctx, prev_rule_snap);
+    const has_prev_rule_snap = rwIsValidObj(prev_rule_snap);
+
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const pair = JS_GetPropertyUint32(ctx, entries, i);
@@ -3657,6 +3887,15 @@ fn rwResolveCssWideKeywordsInMap(
         if (std.mem.eql(u8, low, "revert-layer")) {
             if (has_prev_layer_snap && rwMapHas(ctx, prev_layer_snap, ck)) {
                 const pv = rwMapGet(ctx, prev_layer_snap, ck);
+                rwMapSetVal(ctx, target_map, ck, pv);
+                JS_FreeValue(ctx, pv);
+                continue;
+            }
+            low = "unset";
+        }
+        if (std.mem.eql(u8, low, "revert-rule")) {
+            if (has_prev_rule_snap && rwMapHas(ctx, prev_rule_snap, ck)) {
+                const pv = rwMapGet(ctx, prev_rule_snap, ck);
                 rwMapSetVal(ctx, target_map, ck, pv);
                 JS_FreeValue(ctx, pv);
                 continue;
@@ -4265,7 +4504,24 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             }
         }
     } else {
+        let saved_inh_ts: JSValue = jsUndefined();
+        let has_saved_inh_ts = false;
+        if (rwMapHas(ctx, computed_map, "tab-size")) {
+            saved_inh_ts = rwMapGet(ctx, computed_map, "tab-size");
+            has_saved_inh_ts = true;
+            rwMapDelete(ctx, computed_map, "tab-size");
+        }
         collectElementOwnDeclarationsImpl(ctx, global_obj, alloc, element, style_nodes, normalized_pseudo, computed_map);
+        if (rwMapHas(ctx, computed_map, "tab-size")) {
+            const own_ts_s = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "tab-size") ?? "");
+            if (rwEqlIgnoreCase(own_ts_s, "inherit") || rwEqlIgnoreCase(own_ts_s, "unset") || rwEqlIgnoreCase(own_ts_s, "revert")) {
+                rwMapSetStr(ctx, computed_map, "__tabSizeInherited", "1");
+            }
+        } else if (has_saved_inh_ts) {
+            rwMapSetVal(ctx, computed_map, "tab-size", saved_inh_ts);
+            rwMapSetStr(ctx, computed_map, "__tabSizeInherited", "1");
+        }
+        JS_FreeValue(ctx, saved_inh_ts);
     }
 
     rwValidateValCheckProps(ctx, global_obj, alloc, computed_map, pre_own);
@@ -4296,7 +4552,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, element, cache_prop_opt.?, b_obj);
 
         if (raw_inline_self.len > 0) {
-            rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, raw_inline_self, computed_map, null, base_snap);
+            rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, raw_inline_self, computed_map, null, base_snap, base_snap);
             rwValidateValCheckProps(ctx, global_obj, alloc, computed_map, base_snap);
             if (rwContainsCssWideWord(raw_inline_self)) {
                 rwResolveCssWideKeywordsInMap(ctx, global_obj, alloc, computed_map, element, normalized_pseudo, ancestors.items);
@@ -4539,6 +4795,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     resolveVarsInMapImpl(ctx, global_obj, alloc, computed_map);
     rwDeletePropStr(ctx, computed_map, "_inheritedSnap");
     rwDeletePropStr(ctx, computed_map, "_prevLayerSnap");
+    rwDeletePropStr(ctx, computed_map, "_prevRuleSnap");
 
     // Canonicalize & validate registered custom properties at computed-value time
     {

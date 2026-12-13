@@ -1381,9 +1381,66 @@ fn isValidCalcSyntax(vctx: CssValCtx, tok: []const u8): bool {
     return true;
 }
 
+fn isValidRandomItemOpt(alloc: std.mem.Allocator, raw_opt: []const u8): bool {
+    const opt = trimCss(raw_opt);
+    if (opt.len == 0) return false;
+    if (eqlIgnoreCase(opt, "per-element") || eqlIgnoreCase(opt, "none")) return true;
+    if (startsWith(opt, "--") && isValidDashedIdent(opt)) return true;
+    if (opt.len > 6 && startsWithIgnoreCase(opt, "fixed") && isCssWs(opt[5])) {
+        const num_s = trimCss(opt[5..]);
+        return num_s.len > 0 && isPlainNumber(num_s);
+    }
+    const toks = splitCssTokens(alloc, opt);
+    if (toks.len == 2) {
+        if ((eqlIgnoreCase(toks[0], "per-element") && startsWith(toks[1], "--") && isValidDashedIdent(toks[1])) ||
+            (eqlIgnoreCase(toks[1], "per-element") && startsWith(toks[0], "--") && isValidDashedIdent(toks[0]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
+    const t = trimCss(raw_tok);
+    if (t.len < 15 || !startsWithIgnoreCase(t, "random-item(") || t[t.len - 1] != ')') return false;
+    let d: i32 = 1;
+    let i: usize = 12;
+    let in_q: u8 = 0;
+    let comma_count: usize = 0;
+    let first_comma: usize? = null;
+    while (i < t.len) : (i += 1) {
+        const ch = t[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < t.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+        } else if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            d -= 1;
+            if (d == 0) {
+                if (i != t.len - 1) return false;
+                break;
+            }
+        } else if (ch == ',' && d == 1) {
+            if (first_comma == null) first_comma = i;
+            comma_count += 1;
+        }
+    }
+    if (d != 0 || comma_count == 0) return false;
+    const fc = first_comma orelse return false;
+    return isValidRandomItemOpt(alloc, t[12..fc]);
+}
+
 fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bool {
     let tok = raw_tok;
-    if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "attr(")) return true;
+    if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "attr(") || isValidRandomItemCall(vctx.alloc, tok)) return true;
     if (startsWithIgnoreCase(tok, "anchor(") || startsWithIgnoreCase(tok, "anchor-size(")) {
         const open_idx = std.mem.indexOfScalar(u8, tok, '(') orelse return false;
         const close_idx = std.mem.lastIndexOfScalar(u8, tok, ')') orelse return false;
@@ -4225,11 +4282,12 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return true;
     }
     if (std.mem.eql(u8, prop, "z-index")) {
-        if (!(containsFuncIgnoreCase(v_lower, "clamp") && containsWordIgnoreCase(v_lower, "none"))) {
-            const z_arg = padRoundDefaultStep(vctx.alloc, v_lower);
+        const z_src = if (containsFuncIgnoreCase(v_lower, "sign")) replaceValidSignForZIndex(vctx, v_lower) else v_lower;
+        if (!(containsFuncIgnoreCase(z_src, "clamp") && containsWordIgnoreCase(z_src, "none"))) {
+            const z_arg = padRoundDefaultStep(vctx.alloc, z_src);
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;
         }
-        const toks = splitCssTokens(vctx.alloc, v_lower);
+        const toks = splitCssTokens(vctx.alloc, z_src);
         if (toks.len != 1) return false;
         if (std.mem.eql(u8, toks[0], "auto") || startsWithAnyFuncIgnoreCase(toks[0], SL_102[0..])) return true;
         return isSignedInt(toks[0]);
@@ -4405,6 +4463,37 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
 
 fn isRotateNum(t: []const u8): bool {
     return startsWithAnyFuncIgnoreCase(t, SL_115[0..]) || isPlainNumber(t);
+}
+
+fn replaceValidSignForZIndex(vctx: CssValCtx, s: []const u8): []const u8 {
+    if (!containsFuncIgnoreCase(s, "sign")) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 5 <= s.len && eqlIgnoreCase(s[i .. i + 5], "sign(") && (i == 0 || !isIdentChar(s[i - 1]))) {
+            let depth: i32 = 1;
+            let j: usize = i + 5;
+            while (j < s.len && depth > 0) : (j += 1) {
+                if (s[j] == '(') depth += 1
+                else if (s[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inner = trimCss(s[i + 5 .. j - 1]);
+                if (inner.len > 0) {
+                    const inner_rep = replaceValidSignForZIndex(vctx, inner);
+                    const wrapped = std.fmt.allocPrint(vctx.alloc, "calc({s})", .{inner_rep}) catch "";
+                    if (wrapped.len > 0 && isValidCalcSyntax(vctx, wrapped)) {
+                        out.append(vctx.alloc, '1') catch {};
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(vctx.alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
 }
 
 fn isAngleOrMathTok(t: []const u8): bool {

@@ -544,6 +544,47 @@ fn wmEvalCssLengthExpr(wctx: WmCtx, expr: []const u8, pct_base: f64?, font_size:
     }
 }
 
+fn wmJsToF64RawOpt(ctx: *JSContext, v: JSValue): f64? {
+    if (wmIsNullOrUndef(v)) return null;
+    if (v.tag == JS_TAG_BOOL) return null;
+    if (v.tag == JS_TAG_INT) {
+        let iv: i32 = 0;
+        if (JS_ToInt32(ctx, &iv, v) < 0) {
+            wmClearEx(ctx);
+            return null;
+        }
+        return @as(f64, @floatFromInt(iv));
+    }
+    let fv: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &fv, v) < 0) {
+        wmClearEx(ctx);
+        return null;
+    }
+    return fv;
+}
+
+fn wmEvalCssLengthExprRaw(wctx: WmCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
+    const j_expr = jsNewString(wctx.ctx, expr);
+    defer JS_FreeValue(wctx.ctx, j_expr);
+    const j_pct = if (pb := pct_base) jsFloat(pb) else jsNull();
+    defer JS_FreeValue(wctx.ctx, j_pct);
+    const j_fs = jsFloat(font_size);
+    defer JS_FreeValue(wctx.ctx, j_fs);
+    if (lh := line_height) {
+        const j_lh = jsFloat(lh);
+        defer JS_FreeValue(wctx.ctx, j_lh);
+        let args: [4]JSValue = [j_expr, j_pct, j_fs, j_lh];
+        const res = wmCallWinHelper(wctx.ctx, wctx.global_obj, "__capsurf_win_evalCssLengthExpr", "evalCssLengthExpr", 4, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(wctx.ctx, res);
+        return wmJsToF64RawOpt(wctx.ctx, res);
+    } else {
+        let args: [3]JSValue = [j_expr, j_pct, j_fs];
+        const res = wmCallWinHelper(wctx.ctx, wctx.global_obj, "__capsurf_win_evalCssLengthExpr", "evalCssLengthExpr", 3, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(wctx.ctx, res);
+        return wmJsToF64RawOpt(wctx.ctx, res);
+    }
+}
+
 fn wmFormatCssPx(wctx: WmCtx, px: f64): []const u8 {
     const j_px = jsFloat(px);
     defer JS_FreeValue(wctx.ctx, j_px);
@@ -1965,8 +2006,24 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
     }
 
     // 8. tab-size (6632..6677)
+    const ts_inh = wmMapHas(wctx.ctx, wctx.computed_map, "__tabSizeInherited");
+    if (ts_inh) {
+        wmMapDelete(wctx.ctx, wctx.computed_map, "__tabSizeInherited");
+    }
     const ts_raw = wmToLowerAlloc(wctx.alloc, wmTrim(wmMapGet(wctx, wctx.computed_map, "tab-size")));
-    if (ts_raw.len > 0 && !wmIsPlainNumber(ts_raw)) {
+    let ts_resolved_from_parent = false;
+    if (ts_inh && ts_raw.len > 0 && !wmIsPlainNumber(ts_raw)) {
+        const pe = wmGetPropStr(wctx.ctx, wctx.element, "parentElement");
+        defer JS_FreeValue(wctx.ctx, pe);
+        if (wmIsObj(pe)) {
+            const p_ts = wmGetComputedStyleProp(wctx, pe, "tab-size");
+            if (p_ts.len > 0) {
+                wmMapSet(wctx.ctx, wctx.computed_map, "tab-size", p_ts);
+                ts_resolved_from_parent = true;
+            }
+        }
+    }
+    if (!ts_resolved_from_parent && ts_raw.len > 0 && !wmIsPlainNumber(ts_raw)) {
         let ts_eval = ts_raw;
         if (std.mem.indexOf(u8, ts_raw, "sign(") != null && std.mem.startsWith(u8, ts_raw, "calc(") && ts_raw.len > 6) {
             const cw = wmResolveContainerW(wctx, wctx.element);
@@ -2466,7 +2523,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     }
                     norm = nb.items;
                 }
-                n_opt = wmEvalCssLengthExpr(wctx, norm, 0.0, font_size, null);
+                n_opt = wmEvalCssLengthExprRaw(wctx, norm, 0.0, font_size, null);
             }
             if (nv := n_opt) {
                 nums.append(wctx.alloc, nv) catch { all_ok = false; break; };
@@ -2484,7 +2541,13 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             }
             let out_strs: std.ArrayListUnmanaged([]const u8) = .empty;
             for (nv of nums.items) {
-                out_strs.append(wctx.alloc, wmFmtNum6(wctx.alloc, nv)) catch {};
+                if (std.math.isNan(nv)) {
+                    out_strs.append(wctx.alloc, "calc(NaN)") catch {};
+                } else if (std.math.isInf(nv)) {
+                    out_strs.append(wctx.alloc, if (nv > 0.0) "calc(infinity)" else "calc(-infinity)") catch {};
+                } else {
+                    out_strs.append(wctx.alloc, wmFmtNum6(wctx.alloc, nv)) catch {};
+                }
             }
             wmMapSet(wctx.ctx, wctx.computed_map, "scale", wmJoin(wctx.alloc, out_strs.items, " "));
         }

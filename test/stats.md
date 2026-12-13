@@ -477,7 +477,7 @@
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
-| `/css/css-variables/` | **210/224 PASS**, 14 FAIL, 0 TIMEOUT (631/698 subtests, Phase 1462 `wpt_native_cli`) | `var-ident-function` **5/5** 全绿 (+1/+2) | `variable-css-wide-keywords*`、`revert-*-in-fallback` |
+| `/css/css-variables/` | **212/224 PASS**, 12 FAIL, 0 TIMEOUT (631+/698 subtests, Phase 1463 `wpt_native_cli`) | `revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4** 全绿 (+2/+8) | `variable-css-wide-keywords*`、`variable-substitution-shorthands` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
 | `/css/css-color/` | **36/56 PASS (9,715+/10,897 subtests, Phase 1462 `wpt_native_cli`)** | **+1**：`alpha-color-computed` **29/29** 全绿 (`oklch` 直读通道免往返误差) | `color-valid-lab`, `alpha-color-parsing-valid` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
@@ -489,6 +489,7 @@
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
 | `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (120/127 subtests, Phase 1447 `wpt_native_cli`) | `hypot-pow-sqrt-invalid` 转绿 (+1/+4) | `hypot-pow-sqrt-computed` (`sibling-index()`) |
 | `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |
+| `/css/css-values/urls/url-request-modifiers-font-face-parsing` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (8/8 subtests, Phase 1463 `wpt_native_cli`) | `@font-face` `src` 重复 modifier 校验转绿 | — |
 
 ---
 

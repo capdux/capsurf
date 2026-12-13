@@ -815,6 +815,21 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
         return fb_val;
     }
 
+    if (type_part.len == 0 || wcrIndexOf(type_part, "string") != null) {
+        if (attr_val != null) {
+            out.append(wctx.alloc, '"') catch {};
+            for (ch of attr_val.?) {
+                if (ch == '"' || ch == '\\') {
+                    out.append(wctx.alloc, '\\') catch {};
+                }
+                out.append(wctx.alloc, ch) catch {};
+            }
+            out.append(wctx.alloc, '"') catch {};
+            return out.items;
+        }
+        return fb_val;
+    }
+
     if (attr_val != null) {
         out.appendSlice(wctx.alloc, attr_val.?) catch {};
         return out.items;
@@ -1046,24 +1061,39 @@ fn wcrSetDecl(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, k: []const 
     }
 }
 
-fn wcrRecordPrevLayerSnap(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, prev_layer_snap: JSValue, key: []const u8, val: []const u8, is_imp: bool) {
-    if (!wcrIsValidObj(prev_layer_snap) || !wcrHasVarOrEnvCall(val)) return;
+fn wcrRecordPrevSnapProp(wctx: WcrCtx, computed_map: JSValue, snap_prop: [*:0]const u8, imp_set: JSValue, prev_snap: JSValue, key: []const u8, val: []const u8, is_imp: bool) {
+    if (!wcrIsValidObj(prev_snap) || !wcrHasVarOrEnvCall(val)) return;
     if (std.mem.eql(u8, key, "--")) return;
     if (!is_imp && wcrSetHas(wctx.ctx, imp_set, key)) return;
-    let pls = JS_GetPropertyStr(wctx.ctx, computed_map, "_prevLayerSnap");
+    let pls = JS_GetPropertyStr(wctx.ctx, computed_map, snap_prop);
     if (!wcrIsValidObj(pls)) {
         JS_FreeValue(wctx.ctx, pls);
-        pls = JS_Eval(wctx.ctx, "new Map()", 9, "<prevlayersnap>", 0);
-        * = JS_SetPropertyStr(wctx.ctx, computed_map, "_prevLayerSnap", JS_DupValue(wctx.ctx, pls));
+        pls = JS_Eval(wctx.ctx, "new Map()", 9, "<prevsnap>", 0);
+        * = JS_SetPropertyStr(wctx.ctx, computed_map, snap_prop, JS_DupValue(wctx.ctx, pls));
     }
     defer JS_FreeValue(wctx.ctx, pls);
-    if (wcrMapHas(wctx.ctx, prev_layer_snap, key)) {
-        const pv = wcrMapGet(wctx.ctx, prev_layer_snap, key);
+    if (wcrMapHas(wctx.ctx, prev_snap, key)) {
+        const pv = wcrMapGet(wctx.ctx, prev_snap, key);
         defer JS_FreeValue(wctx.ctx, pv);
         wcrMapSetVal(wctx.ctx, pls, key, pv);
     } else {
         wcrMapDelete(wctx.ctx, pls, key);
     }
+}
+
+fn wcrSetDeclWithSnaps(
+    wctx: WcrCtx,
+    computed_map: JSValue,
+    imp_set: JSValue,
+    prev_layer_snap: JSValue,
+    prev_rule_snap: JSValue,
+    k: []const u8,
+    v: []const u8,
+    is_imp: bool,
+) {
+    wcrSetDecl(wctx, computed_map, imp_set, k, v, is_imp);
+    wcrRecordPrevSnapProp(wctx, computed_map, "_prevLayerSnap", imp_set, prev_layer_snap, k, v, is_imp);
+    wcrRecordPrevSnapProp(wctx, computed_map, "_prevRuleSnap", imp_set, prev_rule_snap, k, v, is_imp);
 }
 
 fn wcrNormAlignPart(alloc: std.mem.Allocator, parts: []const []const u8): []const u8 {
@@ -1234,8 +1264,7 @@ fn wcrParseDeclarationsBlockInto(
             if (JS_ToBool(wctx.ctx, ok) == 0) continue;
         }
 
-        wcrSetDecl(wctx, computed_map, imp_set, key, val, is_imp);
-        wcrRecordPrevLayerSnap(wctx, computed_map, imp_set, prev_layer_snap, key, val, is_imp);
+        wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, key, val, is_imp);
 
         if (has_expand_sh) {
             const jk = jsNewString(wctx.ctx, key);
@@ -1255,7 +1284,7 @@ fn wcrParseDeclarationsBlockInto(
                         defer JS_FreeValue(wctx.ctx, p0);
                         const p1 = JS_GetPropertyUint32(wctx.ctx, pair, 1);
                         defer JS_FreeValue(wctx.ctx, p1);
-                        wcrSetDecl(wctx, computed_map, imp_set, wcrJsToStr(wctx.ctx, wctx.alloc, p0), wcrJsToStr(wctx.ctx, wctx.alloc, p1), is_imp);
+                        wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, wcrJsToStr(wctx.ctx, wctx.alloc, p0), wcrJsToStr(wctx.ctx, wctx.alloc, p1), is_imp);
                     }
                 }
             }
@@ -1264,26 +1293,26 @@ fn wcrParseDeclarationsBlockInto(
         if (wcrEql(key, "inset")) {
             const toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, val);
             if (sides := wcrExpandFourSides(toks.items)) {
-                wcrSetDecl(wctx, computed_map, imp_set, "top", sides[0], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "right", sides[1], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "bottom", sides[2], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "left", sides[3], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "top", sides[0], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "right", sides[1], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "bottom", sides[2], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "left", sides[3], is_imp);
             }
         } else if (wcrEql(key, "margin")) {
             const toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, val);
             if (sides := wcrExpandFourSides(toks.items)) {
-                wcrSetDecl(wctx, computed_map, imp_set, "margin-top", sides[0], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "margin-right", sides[1], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "margin-bottom", sides[2], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "margin-left", sides[3], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "margin-top", sides[0], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "margin-right", sides[1], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "margin-bottom", sides[2], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "margin-left", sides[3], is_imp);
             }
         } else if (wcrEql(key, "padding")) {
             const toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, val);
             if (sides := wcrExpandFourSides(toks.items)) {
-                wcrSetDecl(wctx, computed_map, imp_set, "padding-top", sides[0], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "padding-right", sides[1], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "padding-bottom", sides[2], is_imp);
-                wcrSetDecl(wctx, computed_map, imp_set, "padding-left", sides[3], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "padding-top", sides[0], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "padding-right", sides[1], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "padding-bottom", sides[2], is_imp);
+                wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, "padding-left", sides[3], is_imp);
             }
         } else if (wcrEql(key, "padding-inline-start")) {
             wcrSetDecl(wctx, computed_map, imp_set, "padding-inline-start", val, is_imp);
@@ -3002,7 +3031,7 @@ fn wcrParseCssRulesInto(
     if (matched.items.len == 0) return;
 
     const has_revert_layer = wcrIndexOfIgnoreCase(clean_css, "revert-layer") != null || wcrHasVarOrEnvCall(clean_css);
-    const has_revert_rule = wcrIndexOf(clean_css, "revert-rule") != null;
+    const has_revert_rule = wcrIndexOfIgnoreCase(clean_css, "revert-rule") != null || wcrHasVarOrEnvCall(clean_css);
 
     if (!wcrEql(mode, "important")) {
         const normal_sorted = wctx.alloc.dupe(WcrMatchedRule, matched.items) catch return;

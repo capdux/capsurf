@@ -4945,3 +4945,10 @@
   - `cssom_color_impl.cp` & `cssom_cascade_impl.cp`：`oklch` 同空间直读（`alpha-color-computed` **29/29**）；`var(ident(...), fallback)`（`var-ident-function` **5/5**）。
   - `window_css_used_geom_impl.cp` & `window_css_used_p1_impl.cp`：`z-index` 读取元素 `font-size`、`sign(-0)` 保留（`signs-abs-computed` **201/233**）。
 - **验证**：`sibling-index-keyframe-*` **8/11**、`Node-compareDocumentPosition` **1,444/1,444**、`alpha-color-computed` **29/29**、`var-ident-function` **5/5**、`signs-abs-computed` **201/233**、`readable-byte-streams` **246/248**。
+
+## Phase 1463: `@font-face` url-modifier 校验 & `revert-layer/rule-in-fallback` 全绿 (**+3 文件全绿**)
+- **核心修复**：
+  - `cssom_style_decl_impl.cp`：`@font-face` `src` 重复 `url-request-modifier` 校验（`url-request-modifiers-font-face-parsing` **8/8**）。
+  - `window_css_rawmap_impl.cp` / `window_css_rules_impl.cp` / `css_values_valid_impl.cp`：`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4** 全绿（`/css/css-variables/` **212/224**）。
+  - `layout.cp` / `cascade.cp` / `window_css_used_mid_impl.cp`：`tab-size` 长度绝对化与 `advanceTabStop`（`tab-size-inheritance-001` 仍差 280px 待微调）。
+- **验证**：`url-request-modifiers-font-face-parsing` **8/8**、`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4**；`GEMINI.md` 固化 3h 审计优化规则。

@@ -565,3 +565,6 @@
   - **Zig 0.17 `std` 签名预检与 OpenSSL 3 SHA-1 兜底（2026-12-09 3h 审计新增）**：
     - 首次引入 Zig 0.17 `std` API（如 `std.c.open` 替代已移除的 `std.fs.cwd()`、`std.crypto.sign.mldsa` 返回值类型）或向 `JS_ParseJSON` 传切片前先确认 `\0` 结尾与真实签名，减少 300s+ ReleaseFast 编译打回；
     - OpenSSL 3 `libcrypto.so.3` 默认策略拒绝 `EVP_DigestSignInit(EVP_sha1())`，WebCrypto SHA-1 签名/验签统一走 `crypto_ext.cp` 的 `RSA_NO_PADDING` / `EVP_PKEY_sign` 原始摘要回退。
+  - **`cap build -m` 外部依赖 mtime 与 `WPT_FILTER` 环境变量铁律（2026-12-13 3h 审计新增）**：
+    - `cap build -m` 仅比对当前仓库 `.cp` 与二进制产物的时间戳：上游 `cp_agy` 结单更新 `/data/dev/cp/packages/*` 后，或子智能体在上一轮 `zig build` 链接期间落盘文件后，必须在下一轮 `cap build` 前 `touch` 对应本地依赖 `.cp` 文件（如 `src/layout/taffy_driver.cp`），杜绝 `[Up-to-date]` 误跳过；
+    - `wpt_native_cli` 仅读取环境变量 `WPT_FILTER="p1,p2"`（严禁传 `--filter` 命令行参数否则退回默认全量集合）；批跑验收时拆出已知超慢套件（如 `derived_bits_length`、`/encoding/legacy-mb-*`）单独限流跑批，确保常规验收 `< 60s` 闭环。

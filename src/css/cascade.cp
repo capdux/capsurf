@@ -3496,6 +3496,8 @@ pub struct ComputedStyle {
     white_space: WhiteSpace = WhiteSpace.Normal;
     tab_size: f32 = 8.0;
     tab_size_is_length: bool = false;
+    has_own_tab_size_lpa: bool = false;
+    own_tab_size_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     direction: Direction = Direction.Ltr;
     unicode_bidi: UnicodeBidi = UnicodeBidi.Normal;
     is_dir_auto: bool = false;
@@ -4235,6 +4237,16 @@ pub struct ComputedStyle {
     }
 
     /// Initializes UA default display, margins, paddings, and typography per W3C HTML5 spec.
+    fn finalizeTabSize(*_, root_font_px: f32) {
+        if (_.has_own_tab_size_lpa) {
+            const ts_px = _.own_tab_size_lpa.resolvePx(0.0, _.font_size_px, root_font_px, 0.0, 0.0);
+            if (std.math.isFinite(ts_px) && ts_px >= 0.0) {
+                _.tab_size = ts_px;
+                _.tab_size_is_length = true;
+            }
+        }
+    }
+
     fn initForNode(*_, node: *const NodeData, parent_style: (*const ComputedStyle)?) {
         // [hidden] attribute takes absolute precedence
         if (node.hasAttribute("hidden")) {
@@ -7839,12 +7851,14 @@ pub struct ComputedStyle {
                 if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
                     _.tab_size = 8.0;
                     _.tab_size_is_length = false;
+                    _.has_own_tab_size_lpa = false;
                 }
                 return;
             }
             if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
                     // Inherited by default; inheritFrom already copied parent's resolved value.
+                    _.has_own_tab_size_lpa = false;
                 }
                 return;
             }
@@ -7853,17 +7867,20 @@ pub struct ComputedStyle {
                     if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
                         _.tab_size = num;
                         _.tab_size_is_length = false;
+                        _.has_own_tab_size_lpa = false;
                     }
                 }
                 return;
             }
             if (lpa := LengthPercentageOrAuto.parse(tv)) {
                 if (!lpa.is_auto && !lpa.is_none && lpa.length.unit != CssUnit.Percent) {
-                    const px = lpa.resolvePx(0.0, _.font_size_px, 16.0, 0.0, 0.0);
+                    const px = lpa.resolvePx(0.0, _.font_size_px, root_font_px, 0.0, 0.0);
                     if (std.math.isFinite(px) && px >= 0.0) {
                         if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
                             _.tab_size = px;
                             _.tab_size_is_length = true;
+                            _.has_own_tab_size_lpa = true;
+                            _.own_tab_size_lpa = lpa;
                         }
                     }
                 }
@@ -12084,6 +12101,9 @@ pub struct Cascade {
                                         style.line_height_number = ps.line_height_number;
                                         style.line_height_px = if (ps.line_height_is_number) (style.font_size_px * ps.line_height_number) else ps.line_height_px;
                                         style.white_space = ps.white_space;
+                                        style.tab_size = ps.tab_size;
+                                        style.tab_size_is_length = ps.tab_size_is_length;
+                                        style.has_own_tab_size_lpa = false;
                                         style.writing_mode = ps.writing_mode;
                                         style.overflow_wrap = ps.overflow_wrap;
                                         style.list_style_type = ps.list_style_type;
@@ -12122,6 +12142,14 @@ pub struct Cascade {
                         style.placeholder_color = ph_col;
                         style.has_placeholder_color = true;
                     }
+                }
+            }
+
+            if (style.has_own_tab_size_lpa) {
+                const ts_px = style.own_tab_size_lpa.resolvePx(0.0, style.font_size_px, effective_root_font_px, 0.0, 0.0);
+                if (std.math.isFinite(ts_px) && ts_px >= 0.0) {
+                    style.tab_size = ts_px;
+                    style.tab_size_is_length = true;
                 }
             }
 
@@ -13029,6 +13057,9 @@ pub struct Cascade {
                         out_styles[nid].applyProperty(&prop, w, root_font_px);
                     }
                 }
+            }
+            if (out_styles[nid].has_own_tab_size_lpa) {
+                out_styles[nid].finalizeTabSize(root_font_px);
             }
         }
     }

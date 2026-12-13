@@ -1740,12 +1740,15 @@ pub struct LayoutTree {
         return w;
     }
 
-    static fn advanceTabStop(cur_x: f32, space_w: f32): f32 {
-        const tab_stop = space_w * 8.0;
-        if (tab_stop <= 0.0001) return space_w;
-        const stops_passed = @floor(cur_x / tab_stop);
+    static fn advanceTabStop(cur_x: f32, space_w: f32, st: *const ComputedStyle): f32 {
+        const tab_stop: f32 = if (st.tab_size_is_length)
+            st.tab_size
+        else
+            space_w * (if (st.tab_size >= 0.0) st.tab_size else 8.0);
+        if (tab_stop <= 0.0001) return if (st.tab_size_is_length) 0.0 else space_w;
+        const stops_passed = @floor((cur_x + 0.0001) / tab_stop);
         let next_stop = (stops_passed + 1.0) * tab_stop;
-        if (next_stop - cur_x < space_w * 0.5) {
+        if (!st.tab_size_is_length && next_stop - cur_x < space_w * 0.5) {
             next_stop += tab_stop;
         }
         return next_stop - cur_x;
@@ -1767,7 +1770,7 @@ pub struct LayoutTree {
             ti += 1;
             if (b0 == '\r') continue;
             if (b0 == '\t') {
-                cur_x += LayoutTree.advanceTabStop(cur_x, sp_w);
+                cur_x += LayoutTree.advanceTabStop(cur_x, sp_w, st);
             } else if (b0 == ' ') {
                 cur_x += sp_w;
             } else {
@@ -1994,7 +1997,7 @@ pub struct LayoutTree {
                 } else if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
                     if (preserve_sp) {
                         if (ch == '\t') {
-                            cur_w.* += LayoutTree.advanceTabStop(cur_w.*, space_w);
+                            cur_w.* += LayoutTree.advanceTabStop(cur_w.*, space_w, st);
                             trailing_ws_w.* = 0.0;
                             prev_ws.* = false;
                         } else if (ch != '\r') {

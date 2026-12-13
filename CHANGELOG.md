@@ -7224,3 +7224,8 @@
 - **修改**：
   - `src/js/impl/{streams_core_impl,node_core_impl,window_css_used_geom_impl,window_css_used_p1_impl,animations_css_impl,window_css_gcs_impl,element_ext_impl,cssom_color_impl,cssom_cascade_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `sibling-index-keyframe-*` **8/11 (+8)**、`Node-compareDocumentPosition` **1,444/1,444**、`alpha-color-computed` **29/29**、`var-ident-function` **5/5**、`signs-abs-computed` **201/233 (+110)**、`readable-byte-streams` **246/248**）
+
+### Phase 1463 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_style_decl_impl,window_css_used_mid_impl,window_css_rawmap_impl,window_css_rules_impl,css_values_valid_impl}.cp`、`src/layout/layout.cp`、`src/css/cascade.cp`、`GEMINI.md`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `url-request-modifiers-font-face-parsing` **8/8**、`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4**，`/css/css-variables/` **212/224**）

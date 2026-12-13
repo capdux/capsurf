@@ -1388,16 +1388,113 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
         const paren_pos = std.mem.indexOfScalar(u8, toks[0], '(') orelse continue;
         const u_inner = trimAscii(toks[0][paren_pos + 1 .. toks[0].len - 1]);
         if (u_inner.len == 0) continue;
-        const is_quoted = u_inner.len >= 2 && ((u_inner[0] == '"' && u_inner[u_inner.len - 1] == '"') || (u_inner[0] == '\'' && u_inner[u_inner.len - 1] == '\''));
-        if (!is_quoted) {
+        let url_end: usize = 0;
+        if (u_inner[0] == '"' || u_inner[0] == '\'') {
+            const q = u_inner[0];
+            let qi: usize = 1;
+            let closed = false;
+            while (qi < u_inner.len) {
+                if (u_inner[qi] == '\\' && qi + 1 < u_inner.len) {
+                    qi += 2;
+                    continue;
+                }
+                if (u_inner[qi] == q) {
+                    url_end = qi + 1;
+                    closed = true;
+                    break;
+                }
+                qi += 1;
+            }
+            if (!closed) continue;
+        } else {
+            let ui: usize = 0;
             let bad = false;
-            for (ch of u_inner) {
-                if (isWs(ch) || ch == '"' || ch == '\'' || ch == '(' || ch == ')') {
+            while (ui < u_inner.len) : (ui += 1) {
+                const ch = u_inner[ui];
+                if (isWs(ch)) break;
+                if (ch == '"' || ch == '\'' || ch == '(' || ch == ')') {
                     bad = true;
                     break;
                 }
             }
-            if (bad) continue;
+            if (bad || ui == 0) continue;
+            url_end = ui;
+        }
+        const u_rest = trimAscii(u_inner[url_end..]);
+        if (u_rest.len > 0) {
+            const mod_toks = splitCssTokens(alloc, u_rest);
+            if (mod_toks.len == 0) continue;
+            let seen_mods = std.ArrayListUnmanaged([]const u8).empty;
+            let mods_ok = true;
+            for (mt of mod_toks) {
+                const mp_opt = std.mem.indexOfScalar(u8, mt, '(');
+                if (mp_opt == null) {
+                    mods_ok = false;
+                    break;
+                }
+                const mp = mp_opt.?;
+                if (mp == 0 || mt[mt.len - 1] != ')') {
+                    mods_ok = false;
+                    break;
+                }
+                const mod_name = mt[0..mp];
+                const mn0 = mod_name[0];
+                if (!((mn0 >= 'a' && mn0 <= 'z') || (mn0 >= 'A' && mn0 <= 'Z') || mn0 == '_' || mn0 == '-' || mn0 >= 0x80)) {
+                    mods_ok = false;
+                    break;
+                }
+                for (mc of mod_name) {
+                    if (!((mc >= 'a' && mc <= 'z') || (mc >= 'A' && mc <= 'Z') || (mc >= '0' && mc <= '9') || mc == '_' || mc == '-' || mc >= 0x80)) {
+                        mods_ok = false;
+                        break;
+                    }
+                }
+                if (!mods_ok) break;
+                let pdepth: i32 = 0;
+                let mquote: u8 = 0;
+                let mi: usize = mp;
+                while (mi < mt.len) : (mi += 1) {
+                    const mc = mt[mi];
+                    if (mquote != 0) {
+                        if (mc == '\\' && mi + 1 < mt.len) {
+                            mi += 1;
+                            continue;
+                        }
+                        if (mc == mquote) mquote = 0;
+                    } else if (mc == '"' || mc == '\'') {
+                        mquote = mc;
+                    } else if (mc == '(') {
+                        pdepth += 1;
+                    } else if (mc == ')') {
+                        pdepth -= 1;
+                        if (pdepth < 0 || (pdepth == 0 && mi + 1 < mt.len)) {
+                            mods_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if (!mods_ok || pdepth != 0 || mquote != 0) {
+                    mods_ok = false;
+                    break;
+                }
+                const lname = std.ascii.allocLowerString(alloc, mod_name) catch {
+                    mods_ok = false;
+                    break;
+                };
+                let dup = false;
+                for (prev_m of seen_mods.items) {
+                    if (std.mem.eql(u8, prev_m, lname)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    mods_ok = false;
+                    break;
+                }
+                seen_mods.append(alloc, lname) catch {};
+            }
+            if (!mods_ok) continue;
         }
         let ok = true;
         let seen_fmt = false;
