@@ -1391,7 +1391,13 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
                 norm_args[idx] = sub;
             }
         } else {
-            norm_args[idx] = tr;
+            const wrapped = std.fmt.allocPrint(alloc, "calc({s})", .{ tr }) catch tr;
+            const sub = canonicalizeCalcToken(alloc, wrapped);
+            if (startsWithIgnoreCase(sub, "calc(") && sub.len > 6 && sub[sub.len - 1] == ')') {
+                norm_args[idx] = trimCss(sub[5 .. sub.len - 1]);
+            } else {
+                norm_args[idx] = tr;
+            }
         }
     }
     const out_fn = if (args.len == 1 && (std.mem.eql(u8, top_fn, "min") || std.mem.eql(u8, top_fn, "max"))) "calc" else top_fn;

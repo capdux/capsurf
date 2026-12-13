@@ -1032,6 +1032,10 @@ fn containsSlice(list: []const []const u8, target: []const u8): bool {
 }
 
 fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, out_str: *([]const u8)) {
+    formatStyleMapImpl(ctx, alloc, global_obj, map, out_str, false);
+}
+
+fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, out_str: *([]const u8), for_cascade: bool) {
     if (map.entries.items.len == 0) { out_str.* = ""; return; }
     if (map.entries.items.len == 1) {
         const e = map.entries.items[0];
@@ -1231,9 +1235,10 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
                 can_fold_pending = owner_lhs.len > 0;
                 for (lh of owner_lhs) {
                     if (le := map.get(lh)) {
-                        if (!std.mem.eql(u8, le.pending_owner, entry.pending_owner) ||
-                            !std.mem.eql(u8, le.pending_var, entry.pending_var) ||
-                            !std.mem.eql(u8, le.priority, entry.priority))
+                        if (!for_cascade &&
+                            (!std.mem.eql(u8, le.pending_owner, entry.pending_owner) ||
+                             !std.mem.eql(u8, le.pending_var, entry.pending_var) ||
+                             !std.mem.eql(u8, le.priority, entry.priority)))
                         {
                             can_fold_pending = false;
                             break;
@@ -1431,6 +1436,8 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
     const empty0 = jsNewString(ctx, "");
     * = JS_SetPropertyUint32(ctx, out, 1, empty0);
     * = JS_SetPropertyUint32(ctx, out, 2, jsInt(-1));
+    const empty3 = jsNewString(ctx, "");
+    * = JS_SetPropertyUint32(ctx, out, 3, empty3);
     if (argc < 3) return out;
     let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
@@ -1515,9 +1522,14 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
         if (prev.len > 0 || map.entries.items.len != size_before) {
             * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
             let fmt_s: []const u8 = "";
-    formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
-    const js_s = jsNewString(ctx, fmt_s);
-    * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+            formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
+            const js_s = jsNewString(ctx, fmt_s);
+            * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+            let fmt_c: []const u8 = "";
+            formatStyleMapImpl(ctx, alloc, global_obj, &map, &fmt_c, true);
+            if (!std.mem.eql(u8, fmt_c, fmt_s)) {
+                * = JS_SetPropertyUint32(ctx, out, 3, jsNewString(ctx, fmt_c));
+            }
         }
         return out;
     }
@@ -1542,6 +1554,11 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
     formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
     const js_s = jsNewString(ctx, fmt_s);
     * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+    let fmt_c: []const u8 = "";
+    formatStyleMapImpl(ctx, alloc, global_obj, &map, &fmt_c, true);
+    if (!std.mem.eql(u8, fmt_c, fmt_s)) {
+        * = JS_SetPropertyUint32(ctx, out, 3, jsNewString(ctx, fmt_c));
+    }
     return out;
 }
 
@@ -1554,6 +1571,8 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
     const empty2 = jsNewString(ctx, "");
     * = JS_SetPropertyUint32(ctx, out, 2, empty2);
     * = JS_SetPropertyUint32(ctx, out, 3, jsBool(false));
+    const empty4 = jsNewString(ctx, "");
+    * = JS_SetPropertyUint32(ctx, out, 4, empty4);
     if (argc < 2) return out;
     let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
@@ -1582,6 +1601,11 @@ fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue
         formatStyleMap(ctx, alloc, global_obj, &map, &fmt4);
         const js4 = jsNewString(ctx, fmt4);
         * = JS_SetPropertyUint32(ctx, out, 2, js4);
+        let fmt_c: []const u8 = "";
+        formatStyleMapImpl(ctx, alloc, global_obj, &map, &fmt_c, true);
+        if (!std.mem.eql(u8, fmt_c, fmt4)) {
+            * = JS_SetPropertyUint32(ctx, out, 4, jsNewString(ctx, fmt_c));
+        }
     }
     const prev_js = jsNewString(ctx, if (prev_lookup.len > 0) prev_lookup else prev);
     * = JS_SetPropertyUint32(ctx, out, 1, prev_js);

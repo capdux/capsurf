@@ -316,6 +316,15 @@ fn getStyleBaseURL(ctx: *JSContext, el: JSValue): JSValue {
 
 fn elStyleRaw(ctx: *JSContext, el: JSValue): JSValue {
     if (!isTruthyObj(el)) return jsNewString(ctx, "");
+    const cascade_v = JS_GetPropertyStr(ctx, el, "_styleCascadeText");
+    if (!jsIsException(cascade_v)) {
+        if (cascade_v.tag == JS_TAG_STRING && JS_ToBool(ctx, cascade_v) > 0) {
+            return cascade_v;
+        }
+        JS_FreeValue(ctx, cascade_v);
+    } else {
+        sdClearExc(ctx);
+    }
     const get_attr = JS_GetPropertyStr(ctx, el, "getAttribute");
     if (jsIsException(get_attr)) {
         sdClearExc(ctx);
@@ -339,7 +348,7 @@ fn elStyleRaw(ctx: *JSContext, el: JSValue): JSValue {
     return toJsStringVal(ctx, res);
 }
 
-fn commitStyleUpdate(ctx: *JSContext, el: JSValue, css_text: JSValue, display_none_state: i32) {
+fn commitStyleUpdate(ctx: *JSContext, el: JSValue, css_text: JSValue, display_none_state: i32, cascade_text: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
@@ -374,6 +383,9 @@ fn commitStyleUpdate(ctx: *JSContext, el: JSValue, css_text: JSValue, display_no
         * = JS_SetPropertyStr(ctx, el, "_displayNone", jsBool(true));
     } else if (display_none_state == 0) {
         * = JS_SetPropertyStr(ctx, el, "_displayNone", jsBool(false));
+    }
+    if (cascade_text.tag == JS_TAG_STRING && JS_ToBool(ctx, cascade_text) > 0) {
+        * = JS_SetPropertyStr(ctx, el, "_styleCascadeText", JS_DupValue(ctx, cascade_text));
     }
 }
 
@@ -449,13 +461,15 @@ fn callGlobalHelper(ctx: *JSContext, name: [*:0]const u8, argc: i32, argv: [*]co
         const r0 = JS_GetPropertyUint32(ctx, res, 0);
         const r1 = JS_GetPropertyUint32(ctx, res, 1);
         const r2 = JS_GetPropertyUint32(ctx, res, 2);
+        const r3 = JS_GetPropertyUint32(ctx, res, 3);
         defer JS_FreeValue(ctx, r0);
         defer JS_FreeValue(ctx, r1);
         defer JS_FreeValue(ctx, r2);
+        defer JS_FreeValue(ctx, r3);
         let r2_int: i32 = -1;
         * = JS_ToInt32(ctx, &r2_int, r2);
         if (JS_ToBool(ctx, r0) > 0) {
-            commitStyleUpdate(ctx, element, r1, r2_int);
+            commitStyleUpdate(ctx, element, r1, r2_int, r3);
         } else if (r2_int == 0) {
             * = JS_SetPropertyStr(ctx, element, "_displayNone", jsBool(false));
         }
@@ -482,14 +496,16 @@ fn callGlobalHelper(ctx: *JSContext, name: [*:0]const u8, argc: i32, argv: [*]co
         const r1 = JS_GetPropertyUint32(ctx, res, 1);
         const r2 = JS_GetPropertyUint32(ctx, res, 2);
         const r3 = JS_GetPropertyUint32(ctx, res, 3);
+        const r4 = JS_GetPropertyUint32(ctx, res, 4);
         defer JS_FreeValue(ctx, r0);
         defer JS_FreeValue(ctx, r2);
         defer JS_FreeValue(ctx, r3);
+        defer JS_FreeValue(ctx, r4);
         if (JS_ToBool(ctx, r3) > 0) {
             * = JS_SetPropertyStr(ctx, element, "_displayNone", jsBool(false));
         }
         if (JS_ToBool(ctx, r0) > 0) {
-            commitStyleUpdate(ctx, element, r2, -1);
+            commitStyleUpdate(ctx, element, r2, -1, r4);
         }
         return r1;
     }
@@ -694,7 +710,7 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
             if (hasDisplayNoneDecl(unsafe { vptr.?[0..vlen] })) is_none = 1;
             JS_FreeCString(ctx, vptr);
         }
-        commitStyleUpdate(ctx, element, formatted, is_none);
+        commitStyleUpdate(ctx, element, formatted, is_none, jsUndefined());
         return jsBool(true);
     }
 
@@ -713,13 +729,15 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
         const r0 = JS_GetPropertyUint32(ctx, res, 0);
         const r1 = JS_GetPropertyUint32(ctx, res, 1);
         const r2 = JS_GetPropertyUint32(ctx, res, 2);
+        const r3 = JS_GetPropertyUint32(ctx, res, 3);
         defer JS_FreeValue(ctx, r0);
         defer JS_FreeValue(ctx, r1);
         defer JS_FreeValue(ctx, r2);
+        defer JS_FreeValue(ctx, r3);
         let r2_int: i32 = -1;
         * = JS_ToInt32(ctx, &r2_int, r2);
         if (JS_ToBool(ctx, r0) > 0) {
-            commitStyleUpdate(ctx, element, r1, r2_int);
+            commitStyleUpdate(ctx, element, r1, r2_int, r3);
         } else if (r2_int == 0) {
             * = JS_SetPropertyStr(ctx, element, "_displayNone", jsBool(false));
         }

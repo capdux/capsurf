@@ -797,6 +797,24 @@ fn rwGetAttribute(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue, a
     return rwToAllocStr(ctx, alloc, res);
 }
 
+fn rwGetInlineStyleText(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue): []const u8 {
+    let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
+    if (rwIsValidObj(el)) {
+        const cascade_v = JS_GetPropertyStr(ctx, el, "_styleCascadeText");
+        if (!jsIsException(cascade_v)) {
+            defer JS_FreeValue(ctx, cascade_v);
+            if (cascade_v.tag == JS_TAG_STRING) {
+                if (s := rwToAllocStr(ctx, alloc, cascade_v)) {
+                    if (s.len > 0) return s;
+                }
+            }
+        } else {
+            rwClearEx(ctx);
+        }
+    }
+    return rwGetAttribute(ctx_raw, alloc, el, "style") ?? "";
+}
+
 fn rwHasAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
     if (!rwIsValidObj(el)) return false;
     if (!rwHasMethod(ctx, el, "hasAttribute")) return false;
@@ -3651,7 +3669,7 @@ fn collectElementOwnDeclarationsImpl(
             JS_FreeValue(ctx, cur_host);
 
             if (normalized_pseudo.len == 0) {
-                const raw_inline = resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetAttribute(ctx, alloc, element, "style") ?? "");
+                const raw_inline = resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetInlineStyleText(ctx, alloc, element));
                 if (raw_inline.len > 0) {
                     rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, "normal");
                 }
@@ -3693,7 +3711,7 @@ fn collectElementOwnDeclarationsImpl(
             }
 
             if (normalized_pseudo.len == 0 && !rwGetBoolProp(ctx, target_map, "_skipInline", false)) {
-                const raw_inline = resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetAttribute(ctx, alloc, element, "style") ?? "");
+                const raw_inline = resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetInlineStyleText(ctx, alloc, element));
                 if (raw_inline.len > 0 && rwIndexOfIgnoreCase(raw_inline, "!important") != null) {
                     rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, "important");
                 }
@@ -3712,7 +3730,7 @@ fn collectElementOwnDeclarationsImpl(
     }
 
     if (normalized_pseudo.len == 0 && !rwGetBoolProp(ctx, target_map, "_skipInline", false)) {
-        const raw_inline = if (rwHasMethod(ctx, element, "getAttribute")) resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetAttribute(ctx, alloc, element, "style") ?? "") else "";
+        const raw_inline = if (rwHasMethod(ctx, element, "getAttribute")) resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetInlineStyleText(ctx, alloc, element)) else "";
         if (raw_inline.len > 0) {
             rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline, target_map, null);
         }
@@ -4129,7 +4147,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     const full_cache_prop_opt = rwGetFullCacheProp(normalized_pseudo);
 
     const el_inline_self = if (rwIsValidObj(element) && rwHasMethod(ctx, element, "getAttribute"))
-        resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetAttribute(ctx, alloc, element, "style") ?? "")
+        resolveInlineStyleUrlsImpl(ctx, global_obj, alloc, element, rwGetInlineStyleText(ctx, alloc, element))
     else
         "";
     const raw_inline_self = if (normalized_pseudo.len == 0) el_inline_self else "";

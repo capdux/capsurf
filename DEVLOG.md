@@ -4958,3 +4958,10 @@
   - `window_css_gcs_impl.cp` & `window_css_used_p1_impl.cp`：`sibling-index-keyframe-*` `palette-mix` 与 `rotate` 转绿（**10/11, 28/40**）。
   - `streams_core_impl.cp`：新增 `rsDrainQueueToDefaultReads`，`readable-byte-streams` 升至 **9/10 (247/248)**。
 - **验证**：`sibling-index-keyframe-*` **10/11 (28/40)**、`readable-byte-streams` **9/10 (247/248)**。
+
+## Phase 1465: `minmax-` 19/19 (100%)・`variable-substitution-shorthands` 51/51・`dom-element-scroll` 4/4
+- **核心修复**：
+  - `cssom_norm_impl.cp` / `dom_binding.cp` / `window_css_used_p2_impl.cp` / `css_values_valid_impl.cp`：`minmax-length-percent-serialize` 规范排序、`fr`/`dpi` 求值、`sign(-0)` 保留（`minmax-` **19/19, 708/708**）。
+  - `css_style_decl_impl.cp` / `element_style_dir_impl.cp` / `element_core_impl.cp` / `window_css_rawmap_impl.cp` / `cssom_cascade_impl.cp`：`_styleCascadeText` 保留部分覆盖速记声明（`variable-substitution-shorthands` **51/51**、`variable-cssText` **11/11**）。
+  - `element_ext_impl.cp`：`extHasScrollBox` 检查 `overflow-x/y`（`dom-element-scroll` **4/4**）。
+- **验证**：`minmax-` **19/19 (708/708)**、`variable-substitution-shorthands` **51/51**、`variable-cssText` **11/11**、`dom-element-scroll` **4/4**。

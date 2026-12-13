@@ -1500,7 +1500,9 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
         !containsFuncIgnoreCase(tok, "media-progress") &&
         !containsFuncIgnoreCase(tok, "container-progress") &&
         !containsFuncIgnoreCase(tok, "calc-mix") &&
-        !containsFuncIgnoreCase(tok, "calc-size")) {
+        !containsFuncIgnoreCase(tok, "calc-size") &&
+        !containsFuncIgnoreCase(tok, "sibling-index") &&
+        !containsFuncIgnoreCase(tok, "sibling-count")) {
         if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_len_pct", tok, allow_negative)) return r;
     }
     if (startsWithIgnoreCase(tok, "env(")) return isValidEnvSyntax(vctx.alloc, tok);
@@ -4283,7 +4285,9 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "z-index")) {
         const z_src = if (containsFuncIgnoreCase(v_lower, "sign")) replaceValidSignForZIndex(vctx, v_lower) else v_lower;
-        if (!(containsFuncIgnoreCase(z_src, "clamp") && containsWordIgnoreCase(z_src, "none"))) {
+        if (!(containsFuncIgnoreCase(z_src, "clamp") && containsWordIgnoreCase(z_src, "none")) &&
+            !containsFuncIgnoreCase(z_src, "sibling-index") &&
+            !containsFuncIgnoreCase(z_src, "sibling-count")) {
             const z_arg = padRoundDefaultStep(vctx.alloc, z_src);
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;
         }

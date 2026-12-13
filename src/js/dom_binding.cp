@@ -1504,6 +1504,60 @@ fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     return jsNull();
 }
 
+fn evalCssMathIsIdentChar(c: u8): bool {
+    return std.ascii.isAlphanumeric(c) || c == '_' || c == '-';
+}
+
+fn evalCssMathContainsSignCI(s: []const u8): bool {
+    if (s.len < 5) return false;
+    let i: usize = 0;
+    while (i + 5 <= s.len) : (i += 1) {
+        if ((i == 0 || !evalCssMathIsIdentChar(s[i - 1])) && std.ascii.eqlIgnoreCase(s[i .. i + 5], "sign(")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
+    if (depth_guard >= 32 || !evalCssMathContainsSignCI(expr)) {
+        return evalCssMathExpr(expr);
+    }
+    const alloc = std.heap.page_allocator;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+    let i: usize = 0;
+    while (i < expr.len) {
+        if ((i == 0 || !evalCssMathIsIdentChar(expr[i - 1])) &&
+            i + 5 <= expr.len &&
+            std.ascii.eqlIgnoreCase(expr[i .. i + 5], "sign("))
+        {
+            let j: usize = i + 5;
+            let pdepth: i32 = 1;
+            while (j < expr.len && pdepth > 0) : (j += 1) {
+                if (expr[j] == '(') pdepth += 1
+                else if (expr[j] == ')') pdepth -= 1;
+            }
+            if (pdepth == 0) {
+                const inner = std.mem.trim(u8, expr[i + 5 .. j - 1], " \t\r\n");
+                if (sv := evalCssMathWithSignNegZero(inner, depth_guard + 1) catch null) {
+                    const rep: []const u8 = if (std.math.isNan(sv)) "NaN"
+                        else if (sv > 0.0) "1"
+                        else if (sv < 0.0) "-1"
+                        else if (std.math.signbit(sv)) "-0"
+                        else "0";
+                    out.appendSlice(alloc, rep) catch return evalCssMathExpr(expr);
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, expr[i]) catch return evalCssMathExpr(expr);
+        i += 1;
+    }
+    return evalCssMathExpr(out.items);
+}
+
 @c fn js_capsurf_eval_css_math(
     ctx: *JSContext,
     this_val: JSValue,
@@ -1516,7 +1570,7 @@ fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     defer if (expr_slice.len > 0) std.heap.page_allocator.free(expr_slice);
     const trimmed = std.mem.trim(u8, expr_slice, " \t\r\n");
     if (trimmed.len == 0) return jsNull();
-    const val = evalCssMathExpr(trimmed) catch return jsNull();
+    const val = evalCssMathWithSignNegZero(trimmed, 0) catch return jsNull();
     return jsFloat(val);
 }
 

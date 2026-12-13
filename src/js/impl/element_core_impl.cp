@@ -767,6 +767,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (std.ascii.eqlIgnoreCase(key, "style")) {
         bumpGlobalEpoch(ctx, "__capsurf_inlineStyleEpoch");
         * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(isDisplayNoneCss(val_str)));
+        * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
     } else if (std.ascii.eqlIgnoreCase(key, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     } else if (std.ascii.eqlIgnoreCase(key, "id")) {
@@ -915,6 +916,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         JS_FreeValue(ctx, p);
     } else if (std.ascii.eqlIgnoreCase(key, "style")) {
         * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(false));
+        * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
     } else if (std.ascii.eqlIgnoreCase(key, "class")) {
         const cls_v = JS_GetPropertyStr(ctx, this_val, "className");
         if (cls_v.tag == JS_TAG_STRING) {

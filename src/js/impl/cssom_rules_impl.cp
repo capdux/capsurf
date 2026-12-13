@@ -4390,6 +4390,34 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
             start = pos + 1;
         }
     }
+    if (depth > 0 && start < stripped.len) {
+        const rem = trimAscii(stripped[start..]);
+        if (rem.len > 0) {
+            let buf: std.ArrayListUnmanaged(u8) = .empty;
+            defer buf.deinit(std.heap.c_allocator);
+            buf.appendSlice(std.heap.c_allocator, rem) catch {};
+            if (quote != 0) {
+                buf.append(std.heap.c_allocator, quote) catch {};
+            }
+            let pd = paren_depth;
+            while (pd > 0) : (pd -= 1) {
+                buf.append(std.heap.c_allocator, ')') catch {};
+            }
+            let dd = depth;
+            while (dd > 0) : (dd -= 1) {
+                buf.append(std.heap.c_allocator, '}') catch {};
+            }
+            const seg_js = jsNewString(ctx, buf.items);
+            const rule = parseAndConstructRule(ctx, seg_js, sheet_val, jsNull(), jsUndefined());
+            JS_FreeValue(ctx, seg_js);
+            if (jsIsException(rule)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (!jsIsNull(rule) && !jsIsUndefined(rule)) {
+                ruleListAppendRule(ctx, data.rules_list, rule);
+            }
+            JS_FreeValue(ctx, rule);
+        }
+    }
     sheetNotifyRemirror(ctx, sheet_val, data);
 }
 

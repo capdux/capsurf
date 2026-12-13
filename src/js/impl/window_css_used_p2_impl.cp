@@ -860,7 +860,7 @@ fn p2EvalSignCalls(p: P2Ctx, expr: []const u8): []const u8 {
                 const inner = expr[i + 5 .. j - 1];
                 const rep = p2ReplaceSignUnitTokens(p.alloc, inner, cw, fs, root_fs);
                 if (v := p2EvalSimpleMath(rep)) {
-                    const sign_s = if (v > 0.0) "1" else if (v < 0.0) "-1" else "0";
+                    const sign_s: []const u8 = if (v > 0.0) "1" else if (v < 0.0) "-1" else if (std.math.signbit(v)) "-0" else "0";
                     out.appendSlice(p.alloc, sign_s) catch return expr;
                     i = j;
                     continue;
@@ -4438,6 +4438,34 @@ fn p2MakeGridItem(kind: u8, val: []const u8, is_auto_fit: bool): P2GridTrackItem
 
 fn p2ResolveNoGridTrack(p: P2Ctx, t: []const u8, pct_base: f64, fs_g: f64): []const u8 {
     if (p2IsZeroLiteral(t)) return "0px";
+    if (p2IsMathFuncStart(t) && p2IndexOfIC(t, "fr") != null) {
+        const s_eval = p2EvalSignCalls(p, t);
+        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let i: usize = 0;
+        let has_fr = false;
+        while (i < s_eval.len) {
+            const left_ok = i == 0 || (!p2IsAlpha(s_eval[i - 1]) && !p2IsDigit(s_eval[i - 1]));
+            if (left_ok) {
+                if (nu := p2ParseNumWithUnitAt(s_eval, i)) {
+                    if (p2EqlIC(nu.unit, "fr")) {
+                        has_fr = true;
+                        buf.appendSlice(p.alloc, s_eval[i .. nu.end - 2]) catch {};
+                        i = nu.end;
+                        continue;
+                    }
+                }
+            }
+            buf.append(p.alloc, s_eval[i]) catch {};
+            i += 1;
+        }
+        if (has_fr) {
+            if (fv := p2EvalCssMathGlobal(p, buf.items)) {
+                if (!std.math.isNan(fv) && !std.math.isInf(fv)) {
+                    return std.fmt.allocPrint(p.alloc, "{s}fr", .{p2FmtNum6(p.alloc, fv)}) catch t;
+                }
+            }
+        }
+    }
     if (p2IsGridLenOrCalc(t)) {
         if (p2EndsWith(t, "%")) return t;
         if (px := p2EvalCssLengthExpr(p, t, pct_base, fs_g)) {
@@ -4445,6 +4473,70 @@ fn p2ResolveNoGridTrack(p: P2Ctx, t: []const u8, pct_base: f64, fs_g: f64): []co
         }
     }
     return t;
+}
+
+fn p2ProcessImageResolution(p: P2Ctx) {
+    const raw = p2Trim(p2MapGet(p, p.cmap, "image-resolution"));
+    if (raw.len == 0) return;
+    if (!p2IsMathFuncStart(raw) && p2IndexOfIC(raw, "calc(") == null) return;
+    const toks = p2SplitTopLevelWs(p.alloc, raw);
+    if (toks.len == 0) return;
+    let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let changed = false;
+    for (tk of toks) {
+        if (p2IsMathFuncStart(tk)) {
+            const s_eval = p2EvalSignCalls(p, tk);
+            let buf: std.ArrayListUnmanaged(u8) = .empty;
+            let i: usize = 0;
+            let out_unit: []const u8 = "dppx";
+            let has_res_unit = false;
+            while (i < s_eval.len) {
+                const left_ok = i == 0 || (!p2IsAlpha(s_eval[i - 1]) && !p2IsDigit(s_eval[i - 1]));
+                if (left_ok) {
+                    if (nu := p2ParseNumWithUnitAt(s_eval, i)) {
+                        if (p2EqlIC(nu.unit, "dpi")) {
+                            has_res_unit = true;
+                            out_unit = "dpi";
+                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num}) catch "";
+                            buf.appendSlice(p.alloc, vs) catch {};
+                            i = nu.end;
+                            continue;
+                        } else if (p2EqlIC(nu.unit, "dpcm")) {
+                            has_res_unit = true;
+                            out_unit = "dpi";
+                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 2.54}) catch "";
+                            buf.appendSlice(p.alloc, vs) catch {};
+                            i = nu.end;
+                            continue;
+                        } else if (p2EqlIC(nu.unit, "dppx") || p2EqlIC(nu.unit, "x")) {
+                            has_res_unit = true;
+                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 96.0}) catch "";
+                            buf.appendSlice(p.alloc, vs) catch {};
+                            i = nu.end;
+                            continue;
+                        }
+                    }
+                }
+                buf.append(p.alloc, s_eval[i]) catch {};
+                i += 1;
+            }
+            if (has_res_unit) {
+                if (rv := p2EvalCssMathGlobal(p, buf.items)) {
+                    if (!std.math.isNan(rv) && !std.math.isInf(rv)) {
+                        const final_v = if (std.mem.eql(u8, out_unit, "dppx")) rv / 96.0 else rv;
+                        const s_res = std.fmt.allocPrint(p.alloc, "{s}{s}", .{ p2FmtNum6(p.alloc, final_v), out_unit }) catch tk;
+                        out_toks.append(p.alloc, s_res) catch {};
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out_toks.append(p.alloc, tk) catch {};
+    }
+    if (changed) {
+        p2MapSet(p, p.cmap, "image-resolution", p2JoinSlices(p.alloc, out_toks.items, " "));
+    }
 }
 
 // =========================================================================
@@ -4700,6 +4792,7 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     p2ProcessOffsetProps(p);
     p2ProcessCalcIntAndCounterProps(p);
     p2ProcessTimeAndTimingProps(p);
+    p2ProcessImageResolution(p);
     p2ProcessColorAndTextProps(&p);
     p2ProcessBorderImageProps(p);
     p2ProcessMiscLayoutAndFilterProps(p);

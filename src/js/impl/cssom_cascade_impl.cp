@@ -174,6 +174,19 @@ fn qjsToAllocStr(ctx: *JSContext, alloc: std.mem.Allocator, v: JSValue): ([]cons
     return alloc.dupe(u8, s) catch null;
 }
 
+fn ccGetInlineStyleText(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []const u8 {
+    if (qjsIsValidObj(el)) {
+        if (cs := qjsGetStrProp(ctx, alloc, el, "_styleCascadeText")) {
+            if (cs.len > 0) return cs;
+        }
+    }
+    const j_style_attr = jsNewString(ctx, "style");
+    const attr_js = qjsCallMethod1(ctx, el, "getAttribute", j_style_attr);
+    JS_FreeValue(ctx, j_style_attr);
+    defer JS_FreeValue(ctx, attr_js);
+    return qjsToAllocStr(ctx, alloc, attr_js) ?? "";
+}
+
 fn qjsGetStrProp(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, name: [*c]const u8): ([]const u8)? {
     if (!qjsIsValidObj(obj)) return null;
     const val = JS_GetPropertyStr(ctx, obj, name);
@@ -1993,11 +2006,7 @@ fn findWinningDeclFiltered(
     }
 
     if (max_layer_order >= 2.0e9 && max_rule_order >= 2000000000) {
-        const j_style_attr = jsNewString(cctx.ctx, "style");
-        const attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_style_attr);
-        JS_FreeValue(cctx.ctx, j_style_attr);
-        defer JS_FreeValue(cctx.ctx, attr_js);
-        const inline_attr = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js) ?? "";
+        const inline_attr = ccGetInlineStyleText(cctx.ctx, cctx.alloc, el);
         const has_inline_map = inline_attr.len > 0;
         let inline_map: std.StringHashMapUnmanaged(DeclEntry) = .empty;
         if (has_inline_map) {
@@ -3256,11 +3265,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
     const is_color_only_prop = std.mem.eql(u8, prop, "color") || ccEndsWith(prop, "-color");
 
     if (!maybe_authored_var) {
-        const j_style_attr = jsNewString(ctx, "style");
-        const attr_js = qjsCallMethod1(ctx, el, "getAttribute", j_style_attr);
-        JS_FreeValue(ctx, j_style_attr);
-        defer JS_FreeValue(ctx, attr_js);
-        const inline_attr = qjsToAllocStr(ctx, alloc, attr_js) ?? "";
+        const inline_attr = ccGetInlineStyleText(ctx, alloc, el);
 
         if (hasVarOrEnvCall(inline_attr) ||
             hasAdvColorOrAtRule(inline_attr) ||

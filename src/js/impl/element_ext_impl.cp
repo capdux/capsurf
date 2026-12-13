@@ -3809,6 +3809,32 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     return has_dv;
 }
 
+fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return true;
+
+    let gargs: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return true;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return true;
+
+    let buf: [32]u8 = [0; 32];
+    let ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, camel_prop, buf[0..]));
+    if (ov.len == 0) {
+        ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, kebab_prop, buf[0..]));
+    }
+    if (ov.len == 0) return true;
+    return std.ascii.eqlIgnoreCase(ov, "hidden") ||
+        std.ascii.eqlIgnoreCase(ov, "scroll") ||
+        std.ascii.eqlIgnoreCase(ov, "auto");
+}
+
 @c fn qjs_element_get_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3842,6 +3868,10 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     }
 
     const st_v = JS_GetPropertyStr(ctx, this_val, "_scrollTop");
+    if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowY", "overflow-y")) {
+        JS_FreeValue(ctx, st_v);
+        return jsInt(0);
+    }
     if (extIsTruthy(ctx, st_v)) return st_v;
     JS_FreeValue(ctx, st_v);
     return jsInt(0);
@@ -3865,12 +3895,6 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
         target = @min(target, @max(0.0, sh - ch));
     }
 
-    const prev_v = JS_GetPropertyStr(ctx, this_val, "_scrollTop");
-    const prev = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
-    JS_FreeValue(ctx, prev_v);
-
-    * = JS_SetPropertyStr(ctx, this_val, "_scrollTop", jsFloat(target));
-
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
@@ -3878,6 +3902,16 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     const is_doc_el = extIsSameObj(this_val, doc_el);
     JS_FreeValue(ctx, doc_el);
     JS_FreeValue(ctx, doc);
+
+    if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowY", "overflow-y")) {
+        target = 0.0;
+    }
+
+    const prev_v = JS_GetPropertyStr(ctx, this_val, "_scrollTop");
+    const prev = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+    JS_FreeValue(ctx, prev_v);
+
+    * = JS_SetPropertyStr(ctx, this_val, "_scrollTop", jsFloat(target));
 
     if (is_doc_el) {
         const win = JS_GetPropertyStr(ctx, global, "window");
@@ -3939,6 +3973,10 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     }
 
     const sl_v = JS_GetPropertyStr(ctx, this_val, "_scrollLeft");
+    if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowX", "overflow-x")) {
+        JS_FreeValue(ctx, sl_v);
+        return jsInt(0);
+    }
     if (extIsTruthy(ctx, sl_v)) return sl_v;
     JS_FreeValue(ctx, sl_v);
     return jsInt(0);
@@ -3962,12 +4000,6 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
         target = @min(target, @max(0.0, sw - cw));
     }
 
-    const prev_v = JS_GetPropertyStr(ctx, this_val, "_scrollLeft");
-    const prev = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
-    JS_FreeValue(ctx, prev_v);
-
-    * = JS_SetPropertyStr(ctx, this_val, "_scrollLeft", jsFloat(target));
-
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
@@ -3975,6 +4007,16 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     const is_doc_el = extIsSameObj(this_val, doc_el);
     JS_FreeValue(ctx, doc_el);
     JS_FreeValue(ctx, doc);
+
+    if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowX", "overflow-x")) {
+        target = 0.0;
+    }
+
+    const prev_v = JS_GetPropertyStr(ctx, this_val, "_scrollLeft");
+    const prev = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+    JS_FreeValue(ctx, prev_v);
+
+    * = JS_SetPropertyStr(ctx, this_val, "_scrollLeft", jsFloat(target));
 
     if (is_doc_el) {
         const win = JS_GetPropertyStr(ctx, global, "window");

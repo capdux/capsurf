@@ -7234,3 +7234,8 @@
 - **修改**：
   - `src/js/impl/{window_css_gcs_impl,window_css_used_p1_impl,streams_core_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `sibling-index-keyframe-*` **10/11 (+2)**、`readable-byte-streams` **247/248 (+1)**）
+
+### Phase 1465 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{css_values_valid_impl,cssom_norm_impl,window_css_used_p2_impl,cssom_rules_impl,element_ext_impl,css_style_decl_impl,element_style_dir_impl,element_core_impl,window_css_rawmap_impl,cssom_cascade_impl}.cp`、`src/js/dom_binding.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `minmax-` **19/19 (708/708)**、`variable-substitution-shorthands` **51/51**、`dom-element-scroll` **4/4**、`signs-abs-computed` **204/233**、`hypot-` **123/127**）
