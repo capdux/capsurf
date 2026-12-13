@@ -7451,3 +7451,8 @@
 - **修改**：
   - `src/js/impl/index_boot_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode*` 5/5 (143/143 = 100% 全系列通关)**）
+
+### Phase 1508 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_cascade_impl,window_css_rawmap_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/layer-important` 9/9 (100%)**，`revert-val-006/007` 打通 `21.44px` UA margin）

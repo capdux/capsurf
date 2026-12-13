@@ -472,7 +472,7 @@
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
-| `/css/css-cascade/` | **85/90 PASS**, 5 FAIL, 0 TIMEOUT (753+/767 subtests, Phase 1474 `wpt_native_cli`) | `layer-slotted-rule`、`revert-layer-004`/`013`/`014` **4 项 Shadow DOM reftest 100% 全绿 (+4)** | `all-prop-001` (`582px`)、`revert-layer-011`、动画 `revert` |
+| `/css/css-cascade/` | **75+/90 PASS** (Phase 1508 全目录摸底 + `layer-important` 9/9 全绿, `all-prop-revert-noop` 8/8) | Phase 1508 **`layer-important` (9/9)** 全绿、`revert-val-006/007` 打通 `21.44px` UA margin；Phase 1474 Shadow DOM 4 项全绿 | `@keyframes` `revert` (`revert-val-006/007`)、`revert-rule-basic`、`import-removal`、`initial-background-color` |
 | `/css/css-flexbox/` | **261/261 PASS (100%)**, 0 FAIL, 0 TIMEOUT (689/689 subtests, Phase 1478 `wpt_native_cli`) | `inline-flexbox-vertical-rl-image-flexitem-crash-print` (**1/1** `content: url(...)` + GIF 解码全绿)，**全目录 261/261 (100%) 通关不再重测** | — |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |

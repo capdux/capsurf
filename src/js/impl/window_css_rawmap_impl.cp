@@ -3158,10 +3158,16 @@ fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSVal
             }
             let txt: []const u8 = "";
             if (rwIsValidObj(sh)) {
+                const has_mut = rwGetBoolProp(c, sh, "_hasCssomMutation", false);
                 const ct = rwGetPropStr(c, sh, "_cascadeCssText");
                 defer JS_FreeValue(c, ct);
                 if (ct.tag == JS_TAG_STRING) {
-                    txt = rwToAllocStr(c, a, ct) ?? "";
+                    const ct_s = rwToAllocStr(c, a, ct) ?? "";
+                    if (has_mut || ct_s.len > 0) {
+                        txt = ct_s;
+                    } else {
+                        txt = rwGetStrProp(c, a, nd, "textContent") ?? "";
+                    }
                 } else {
                     txt = rwGetStrProp(c, a, nd, "textContent") ?? "";
                 }
@@ -3654,6 +3660,10 @@ fn collectElementOwnDeclarationsImpl(
     normalized_pseudo: []const u8,
     target_map: JSValue,
 ) {
+    if (normalized_pseudo.len == 0) {
+        rwApplyHtml5UaMapDefaults(ctx, alloc, element, target_map, target_map);
+    }
+
     const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
     if (ua_css.len > 0) {
         const j_ua = jsNewString(ctx, ua_css);
@@ -4254,7 +4264,11 @@ fn rwResolveCssWideKeywordsInMap(
                     if (normalized_pseudo.len == 0) {
                         rwApplyHtml5UaMapDefaults(ctx, alloc, element, ua_map, target_map);
                     }
-                    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
+                    if (normalized_pseudo.len == 0) {
+        rwApplyHtml5UaMapDefaults(ctx, alloc, element, target_map, target_map);
+    }
+
+    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
                     if (ua_css.len > 0) {
                         const j_ua = jsNewString(ctx, ua_css);
                         rwParseCssRulesInto(ctx, global_obj, element, j_ua, ua_map, normalized_pseudo, null);
@@ -4710,10 +4724,19 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             const sh = rwGetPropStr(ctx, sn, "_sheet");
             defer JS_FreeValue(ctx, sh);
             if (rwIsValidObj(sh)) {
+                const has_mut = rwGetBoolProp(ctx, sh, "_hasCssomMutation", false);
                 const ct = rwGetPropStr(ctx, sh, "_cascadeCssText");
                 defer JS_FreeValue(ctx, ct);
-                if (ct.tag == JS_TAG_STRING) t = rwToAllocStr(ctx, alloc, ct) ?? ""
-                else t = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
+                if (ct.tag == JS_TAG_STRING) {
+                    const ct_s = rwToAllocStr(ctx, alloc, ct) ?? "";
+                    if (has_mut || ct_s.len > 0) {
+                        t = ct_s;
+                    } else {
+                        t = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
+                    }
+                } else {
+                    t = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
+                }
             } else {
                 t = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
             }

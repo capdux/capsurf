@@ -1819,7 +1819,28 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
         while (i < slen) : (i += 1) {
             const st_el = JS_GetPropertyUint32(cctx.ctx, styles, @as(u32, @intCast(i)));
             defer JS_FreeValue(cctx.ctx, st_el);
-            const txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+            let txt: []const u8 = "";
+            const sh = JS_GetPropertyStr(cctx.ctx, st_el, "_sheet");
+            defer JS_FreeValue(cctx.ctx, sh);
+            if (qjsIsValidObj(sh)) {
+                const mut_v = JS_GetPropertyStr(cctx.ctx, sh, "_hasCssomMutation");
+                const has_mut = !qjsIsNullOrUndef(mut_v) && JS_ToBool(cctx.ctx, mut_v) > 0;
+                JS_FreeValue(cctx.ctx, mut_v);
+                const ct = JS_GetPropertyStr(cctx.ctx, sh, "_cascadeCssText");
+                defer JS_FreeValue(cctx.ctx, ct);
+                if (ct.tag == JS_TAG_STRING) {
+                    const ct_s = qjsToAllocStr(cctx.ctx, cctx.alloc, ct) ?? "";
+                    if (has_mut || ct_s.len > 0) {
+                        txt = ct_s;
+                    } else {
+                        txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                    }
+                } else {
+                    txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                }
+            } else {
+                txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+            }
             const ns_map = newNsMap(cctx, &data);
             walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
         }
@@ -1878,7 +1899,15 @@ fn cmpWinDecl(_: void, a: WinDecl, b: WinDecl): bool {
     const ai: i32 = if (std.mem.eql(u8, a.priority, "important")) 1 else 0;
     const bi: i32 = if (std.mem.eql(u8, b.priority, "important")) 1 else 0;
     if (ai != bi) return ai > bi;
-    if (a.layer_order != b.layer_order) return a.layer_order > b.layer_order;
+    if (a.layer_order != b.layer_order) {
+        if (ai == 1) {
+            const a_inline = a.layer_order >= 2.0e9;
+            const b_inline = b.layer_order >= 2.0e9;
+            if (a_inline != b_inline) return a_inline;
+            return a.layer_order < b.layer_order;
+        }
+        return a.layer_order > b.layer_order;
+    }
     if (a.spec.ids != b.spec.ids) return a.spec.ids > b.spec.ids;
     if (a.spec.cls != b.spec.cls) return a.spec.cls > b.spec.cls;
     if (a.spec.typ != b.spec.typ) return a.spec.typ > b.spec.typ;

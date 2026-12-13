@@ -5221,3 +5221,9 @@
 - **核心修复**：
   - `index_boot_impl.cp`：`qjs_ib_el_clone_node` 补充 `|| has_prefix` 分支条件，使带前缀 HTML NS 元素走 `cloneNodeImpl` -> `createElementNS` 保留 `"FOO:DIV"`。
 - **验证**：`Node-cloneNode*` **5/5 (143/143 = 100%)**。
+
+## Phase 1508: `/css/css-cascade/layer-important` 9/9 (100%) & `<h1>` UA margin 同步
+- **核心修复**：
+  - `cssom_cascade_impl.cp`：`cmpWinDecl` 实现 `!important` `@layer` 反转优先级，并修复动态 `<style>` `textContent` 读取。
+  - `window_css_rawmap_impl.cp`：`collectElementOwnDeclarationsImpl` 接入 `rwApplyHtml5UaMapDefaults`（`<h1>` `21.44px`）与 `_cascadeCssText` 空串回退。
+- **验证**：`layer-important` **9/9 (100%)**。
