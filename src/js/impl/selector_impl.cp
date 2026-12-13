@@ -292,7 +292,8 @@ fn isKnownPseudoElement(p: []const u8): bool {
 // ============================================================================
 
 fn consumeCssEscape(s: []const u8, i: usize): isize {
-    if (i >= s.len || s[i] != '\\' || i + 1 >= s.len) return -1;
+    if (i >= s.len || s[i] != '\\') return -1;
+    if (i + 1 >= s.len) return @as(isize, @intCast(i + 1));
     if (isHexDigit(s[i + 1])) {
         let j = i + 1;
         let count: usize = 0;
@@ -312,7 +313,12 @@ fn unescapeCssIdent(alloc: std.mem.Allocator, raw: []const u8): []u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
     while (i < raw.len) {
-        if (raw[i] == '\\' && i + 1 < raw.len) {
+        if (raw[i] == '\\') {
+            if (i + 1 >= raw.len) {
+                out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+                i += 1;
+                continue;
+            }
             if (isHexDigit(raw[i + 1])) {
                 let j = i + 1;
                 let count: usize = 0;
@@ -576,6 +582,10 @@ fn splitTopLevelSelectorList(alloc: std.mem.Allocator, str: []const u8): (std.Ar
             if (ch == quote) quote = 0;
             continue;
         }
+        if (ch == '\\' && i + 1 < str.len) {
+            i += 1;
+            continue;
+        }
         if (ch == '"' || ch == '\'') {
             quote = ch;
             continue;
@@ -625,6 +635,10 @@ fn splitSelectorList(alloc: std.mem.Allocator, sel: []const u8): std.ArrayListUn
                 continue;
             }
             if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < sel.len) {
+            i += 1;
             continue;
         }
         if (ch == '"' || ch == '\'') {

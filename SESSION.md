@@ -10453,3 +10453,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1539 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 21.99s）**：
   - `dom/nodes/querySelector-mixed-case.html`：**1/1 PASS (1/1 subtest, 139ms)** -> `/dom/nodes/` 推进至 **232+/251 (92.4%+)**（`matcher.cp` 区分 HTML 与 SVG/MathML 属性大小写敏感性，`html_shim_parser_impl.cp` `isHtmlDocContext` 校验 `namespaceURI`）。
   - `css/css-variables/test_variable_legal_values.html`：**19/23 (+3, 419ms)**（`cascade.cp` 为 `var_syntax_invalid`/`var_computed_invalid` 及 `background`/`background-color` 无效 `var()` 展开补齐 IACVT `unset` 回退）。
+
+---
+
+## [2026-12-14 10:02:00] Phase 1540: `ParentNode-querySelector-escapes` (68/68) 全绿
+
+### **[Agent]**
+- **Phase 1540 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.96s）**：
+  - `dom/nodes/ParentNode-querySelector-escapes.html`：**1/1 PASS (68/68 subtests, 142ms)** -> `/dom/nodes/` 推进至 **233+/251 (92.8%+)**（`selector_impl.cp` 修复引号外跳过 `\` 转义与 EOF 孤立 `\` 按 CSS Syntax 4.3.7 消费/解码为 `U+FFFD`）。
+  - 另：`cssom_rules_impl.cp` 与 `window_css_gcs_impl.cp` 的 `hasUnbalancedVar` 回退尝试使 `test_variable_legal_values` 从 `19/23` 退回 `18/23`，已立即 `git checkout` 回退以保零回归。

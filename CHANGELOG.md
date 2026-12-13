@@ -7629,3 +7629,7 @@
 - `src/css/matcher.cp` & `src/js/impl/html_shim_parser_impl.cp`: 新增 `Matcher.isHtmlElement` 与 `getAttributeCaseSensitive`，对 SVG/MathML 元素精确匹配属性大小写，`SelectorList.parse` 引号外跳过 `\` 转义，`querySelector-mixed-case.html` **1/1 (100% PASS)**。
 - `src/css/cascade.cp`: 补齐 `var_syntax_invalid`/`var_computed_invalid` 与 `background`/`background-color` 的 IACVT `unset` 回退，`test_variable_legal_values.html` 升至 **19/23 (+3)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1539 进展。
+
+## Phase 1540: `ParentNode-querySelector-escapes` (68/68) (2026-12-14)
+- `src/js/impl/selector_impl.cp`: `splitTopLevelSelectorList` / `splitSelectorList` 引号外跳过 `\` 转义，并按 CSS Syntax 4.3.7 将末尾孤立 `\` 消费/解码为 `U+FFFD`，`ParentNode-querySelector-escapes.html` **68/68 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1540 进展。

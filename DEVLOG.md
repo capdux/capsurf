@@ -5390,3 +5390,6 @@
 ## Phase 1539: SVG/MathML 属性大小写敏感匹配与 CSS 变量 IACVT 回退
 - **属性选择器命名空间区分**：`NodeData.getAttribute` 默认不区分大小写，导致 `[viewbox]` 误命中 `<svg viewBox>`；新增 `Matcher.isHtmlElement` 沿祖先判定 `svg`/`math`/`foreignobject`，非 HTML 元素走 `getAttributeCaseSensitive` 精确匹配后，`querySelector-mixed-case` 立即通关。
 - **IACVT `unset` 语义**：当 `var(...)` 展开为 `{ }`、`@foobar {}` 等语法/计算期无效值时，`background`/`background-color` 不得保留前序声明的红色，需重置为透明初始值 `CssColor.rgba(0, 0, 0, 0)`。
+
+## Phase 1540: CSS 转义选择器列表分隔与 EOF 反斜杠 `U+FFFD` 规范化
+- **`selector_impl.cp` 词法对齐**：在 `splitTopLevelSelectorList`/`splitSelectorList` 引号外遇 `\` 跳过下一字符（防止 `\,` 误拆），且 `consumeCssEscape`/`unescapeCssIdent` 将 EOF 处的孤立 `\` 解码为 `U+FFFD`（`\xEF\xBF\xBD`），使 `ParentNode-querySelector-escapes` 68/68 全绿。
