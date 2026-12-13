@@ -5115,3 +5115,8 @@
   - `cssom_color_impl.cp`：`parseExprMul` `deg / deg` 同量纲相除单位抵消。
   - `test_direct_cdp_e2e_batch74.cp` / `layout.cp` / `pdf.cp`：修正 `network-ua-override-demo` CapSurf 默认 UA 断言（`batch74` **8/12**），补齐 fallback 字重缩放与 PDF `renderDocumentToRgba` 光栅化路径。
 - **验证**：`Element-setAttribute*` **2/2 (100%)**，`DOMImplementation-*` **628/667**，`batch74` **8/12**。
+
+## Phase 1488: `DOMImplementation-*` 6/7 (666/667, +38 子测，仅余 1 条)
+- **核心修复**：
+  - `index_doc_ext_impl.cp`：`qjs_de_impl_create_doc` 补全 WHATWG DOM `validate and extract` `NamespaceError` 校验规则（`prefix && !ns`、`xml` 前缀、`xmlns` 前缀/限定名及 XMLNS 命名空间约束）。
+- **验证**：`DOMImplementation-*` **6/7 (666/667)**。

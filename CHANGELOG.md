@@ -7351,3 +7351,8 @@
   - `src/js/impl/{element_core_impl,index_boot_impl,index_doc_ext_impl,window_page_ops_impl,cssom_color_impl}.cp`
   - `src/layout/layout.cp`、`src/render/pdf.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch74.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Element-setAttribute*` 2/2 (3/3 = 100%)**、`DOMImplementation-*` **628/667 (+57)**、`color-computed-relative-color` **1,040/1,169**；E2E `batch74` **8/12**）
+
+### Phase 1488 (2026-12-13)
+- **修改**：
+  - `src/js/impl/index_doc_ext_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `DOMImplementation-*` **6/7 (666/667, +38)**）

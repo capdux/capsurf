@@ -866,6 +866,22 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
     }
     const is_html_ns = has_ns && std.mem.eql(u8, ns_slice, DE_HTML_NS);
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
+    const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
+    const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
+    const is_xml_ns = has_ns && std.mem.eql(u8, ns_slice, XML_NS);
+    const is_xmlns_ns = has_ns && std.mem.eql(u8, ns_slice, XMLNS_NS);
+    if (has_prefix && !has_ns) {
+        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': A prefix cannot be used when namespace is null.", "NamespaceError");
+    }
+    if (has_prefix && std.mem.eql(u8, prefix_slice, "xml") && !is_xml_ns) {
+        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The 'xml' prefix requires the XML namespace.", "NamespaceError");
+    }
+    if ((std.mem.eql(u8, qname, "xmlns") || (has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) && !is_xmlns_ns) {
+        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The 'xmlns' prefix/name requires the XMLNS namespace.", "NamespaceError");
+    }
+    if (is_xmlns_ns && !std.mem.eql(u8, qname, "xmlns") && !(has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) {
+        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The XMLNS namespace requires 'xmlns'.", "NamespaceError");
+    }
 
     let ns_args: [2]JSValue = [ns_arg, tag_arg];
     let el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
