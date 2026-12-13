@@ -3341,17 +3341,21 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
     defer alloc.free(raw_tag);
 
     let is_html_doc = false;
+    let is_xhtml_doc = false;
     const ih_v = JS_GetPropertyStr(ctx, this_val, "_isHtml");
     if (!jsIsUndefined(ih_v)) {
         is_html_doc = jsToBool(ctx, ih_v);
     } else {
         const ct = JS_GetPropertyStr(ctx, this_val, "contentType");
         is_html_doc = !jsToBool(ctx, ct);
-        if (!is_html_doc) {
-            if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
-                is_html_doc = std.mem.eql(u8, ct_s, "text/html");
-                alloc.free(ct_s);
-            }
+        JS_FreeValue(ctx, ct);
+    }
+    if (!is_html_doc) {
+        const ct = JS_GetPropertyStr(ctx, this_val, "contentType");
+        if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
+            is_html_doc = std.mem.eql(u8, ct_s, "text/html");
+            is_xhtml_doc = std.mem.eql(u8, ct_s, "application/xhtml+xml");
+            alloc.free(ct_s);
         }
         JS_FreeValue(ctx, ct);
     }
@@ -3396,8 +3400,8 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
             }
         } else {
             const cens = JS_GetPropertyStr(ctx, this_val, "_createElementNs");
-            let use_html_ns = false;
-            if (ibIsStr(cens)) {
+            let use_html_ns = is_xhtml_doc;
+            if (!use_html_ns && ibIsStr(cens)) {
                 if (cs := ibToOwnedSlice(ctx, alloc, cens) catch null) {
                     use_html_ns = std.mem.eql(u8, cs, IB_HTML_NS);
                     alloc.free(cs);
@@ -3619,6 +3623,9 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
             unsafe { * = JS_SetPropertyStr(ctx, t2, "ownerDocument", JS_DupValue(ctx, this_val)); }
         }
         return t2;
+    }
+    if (jsToBool(ctx, tn) && ibIsObj(this_val) && !(this_val.tag == gdoc.tag && this_val.u.uint64 == gdoc.u.uint64)) {
+        unsafe { * = JS_SetPropertyStr(ctx, tn, "ownerDocument", JS_DupValue(ctx, this_val)); }
     }
     return tn;
 }

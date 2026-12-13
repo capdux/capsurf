@@ -541,10 +541,10 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
     let args: [1]JSValue = [str_val];
     const cm = JS_Call(ctx, orig, this_val, 1, &args);
     if (jsIsException(cm)) return cm;
-    if (!jsToBool(ctx, cm) && deIsObj(this_val)) {
+    if (deIsObj(this_val)) {
         const gdoc = JS_GetPropertyStr(ctx, global, "document");
         defer JS_FreeValue(ctx, gdoc);
-        if (deIsObj(gdoc) && !deSameObj(this_val, gdoc)) {
+        if (!jsToBool(ctx, cm) && deIsObj(gdoc) && !deSameObj(this_val, gdoc)) {
             JS_FreeValue(ctx, cm);
             const c2 = JS_Call(ctx, orig, gdoc, 1, &args);
             if (jsIsException(c2)) return c2;
@@ -552,6 +552,9 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
                 * = JS_SetPropertyStr(ctx, c2, "ownerDocument", JS_DupValue(ctx, this_val));
             }
             return c2;
+        }
+        if (deIsObj(cm) && (!deIsObj(gdoc) || !deSameObj(this_val, gdoc))) {
+            * = JS_SetPropertyStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val));
         }
     }
     return cm;
@@ -4092,6 +4095,12 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     }
 
     if (deIsObj(doc)) {
+        const init_ch = JS_GetPropertyStr(ctx, doc, "_children");
+        if (!JS_IsArray(init_ch)) {
+            * = JS_SetPropertyStr(ctx, doc, "_children", JS_NewArray(ctx));
+        }
+        JS_FreeValue(ctx, init_ch);
+
         const de = JS_GetPropertyStr(ctx, doc, "documentElement");
         if (deIsObj(de)) {
             const rm = JS_GetPropertyStr(ctx, de, "remove");
@@ -4106,6 +4115,8 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         const ch = JS_GetPropertyStr(ctx, doc, "_children");
         if (JS_IsArray(ch)) {
             * = JS_SetPropertyStr(ctx, ch, "length", jsInt(0));
+        } else {
+            * = JS_SetPropertyStr(ctx, doc, "_children", JS_NewArray(ctx));
         }
         JS_FreeValue(ctx, ch);
 
@@ -4142,6 +4153,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         const is_html_ns = has_ns && std.mem.eql(u8, ns_slice, DE_HTML_NS);
         const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
         * = JS_SetPropertyStr(ctx, doc, "_isHtml", jsBool(false));
+        * = JS_SetPropertyStr(ctx, doc, "_isJsDocument", jsBool(true));
         * = JS_SetPropertyStr(ctx, doc, "_cookieAverse", jsBool(true));
         if (is_html_ns) {
             * = JS_SetPropertyStr(ctx, doc, "_createElementNs", jsNewString(ctx, DE_HTML_NS));
@@ -4202,7 +4214,9 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             }
             JS_FreeValue(ctx, ac);
         }
-        deDefineValuePropSafe(ctx, global, doc, "documentElement", root_el, true, true, false);
+        const de_atom = JS_NewAtom(ctx, "documentElement");
+        * = JS_DeleteProperty(ctx, doc, de_atom, 0);
+        JS_FreeAtom(ctx, de_atom);
         JS_FreeValue(ctx, root_el);
     }
     return doc;

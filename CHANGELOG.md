@@ -7366,3 +7366,8 @@
 - **修改**：
   - `src/js/impl/{cssom_props_impl,cssom_color_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode-document-with-doctype` 3/3 (100%)**、`color-valid-relative-color` **1,120/1,147 (+30)**、`color-computed-relative-color` **1,073/1,169 (+33)**）
+
+### Phase 1491 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{index_boot_impl,index_doc_ext_impl,node_core_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-replaceChild` 29/29 (100%)**、**`Node-insertBefore` 40/40 (100%)**）

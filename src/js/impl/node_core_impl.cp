@@ -1694,23 +1694,117 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
     return true;
 }
 
-fn checkDocumentElementChild(ctx: *JSContext, parent: JSValue, child: JSValue, method_name: []const u8): bool {
+fn validateDocumentPreInsertion(
+    ctx: *JSContext,
+    parent: JSValue,
+    new_child: JSValue,
+    ref_child: JSValue,
+    exclude_child: JSValue,
+    method_name: []const u8,
+): bool {
+    let buf: [192]u8 = undefined;
+    const child_nt = getNodeType(ctx, new_child);
+    let adds_element = false;
+    let adds_doctype = false;
+
+    if (child_nt == DOCUMENT_FRAGMENT_NODE) {
+        const frag_kids = ensureChildren(ctx, new_child);
+        defer JS_FreeValue(ctx, frag_kids);
+        const f_len = getArrayLength(ctx, frag_kids);
+        let elem_count: i32 = 0;
+        let fi: i32 = 0;
+        while (fi < f_len) : (fi += 1) {
+            const fk = JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(fi)));
+            const fnt = getNodeType(ctx, fk);
+            JS_FreeValue(ctx, fk);
+            if (fnt == TEXT_NODE) {
+                const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", .{method_name}) catch "HierarchyRequestError";
+                * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+                return false;
+            }
+            if (fnt == ELEMENT_NODE) {
+                elem_count += 1;
+                if (elem_count > 1) {
+                    const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Only one element on document allowed.", .{method_name}) catch "HierarchyRequestError";
+                    * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+                    return false;
+                }
+            }
+        }
+        adds_element = elem_count == 1;
+    } else if (child_nt == ELEMENT_NODE) {
+        adds_element = true;
+    } else if (child_nt == DOCUMENT_TYPE_NODE) {
+        adds_doctype = true;
+    } else {
+        return true;
+    }
+
+    if (!adds_element && !adds_doctype) return true;
+
     const kids = ensureChildren(ctx, parent);
     defer JS_FreeValue(ctx, kids);
     const klen = getArrayLength(ctx, kids);
+    const ref_idx = if (ref_child.tag == JS_TAG_OBJECT) arrayIndexOf(ctx, kids, ref_child) else -1;
+    const excl_idx = if (exclude_child.tag == JS_TAG_OBJECT) arrayIndexOf(ctx, kids, exclude_child) else -1;
+    const pivot_idx = if (ref_idx >= 0) ref_idx else excl_idx;
+
+    let has_other_element = false;
+    let has_other_doctype = false;
+    let has_doctype_following = false;
+    let has_element_preceding = false;
+
     let i: i32 = 0;
     while (i < klen) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        const is_excl = exclude_child.tag == JS_TAG_OBJECT && jsSameObject(k, exclude_child);
         const k_nt = getNodeType(ctx, k);
-        const same = jsSameObject(k, child);
         JS_FreeValue(ctx, k);
-        if (k_nt == ELEMENT_NODE && !same) {
-            let buf: [192]u8 = undefined;
+        if (is_excl) continue;
+        if (k_nt == ELEMENT_NODE) {
+            has_other_element = true;
+            if (pivot_idx >= 0 && i < pivot_idx) {
+                has_element_preceding = true;
+            }
+        } else if (k_nt == DOCUMENT_TYPE_NODE) {
+            has_other_doctype = true;
+            if (pivot_idx >= 0 && i > pivot_idx) {
+                has_doctype_following = true;
+            }
+        }
+    }
+
+    if (adds_element) {
+        if (has_other_element) {
             const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Only one element on document allowed.", .{method_name}) catch "HierarchyRequestError";
             * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
             return false;
         }
+        if (ref_child.tag == JS_TAG_OBJECT && getNodeType(ctx, ref_child) == DOCUMENT_TYPE_NODE) {
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Cannot insert an element before a doctype.", .{method_name}) catch "HierarchyRequestError";
+            * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+            return false;
+        }
+        if (has_doctype_following) {
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Cannot insert an element before a doctype.", .{method_name}) catch "HierarchyRequestError";
+            * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+            return false;
+        }
     }
+
+    if (adds_doctype) {
+        if (has_other_doctype) {
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Only one doctype on document allowed.", .{method_name}) catch "HierarchyRequestError";
+            * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+            return false;
+        }
+        if (has_element_preceding || (pivot_idx < 0 && has_other_element)) {
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Cannot insert a doctype after an element.", .{method_name}) catch "HierarchyRequestError";
+            * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -1752,8 +1846,8 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const child_nt = getNodeType(ctx, child);
     if (!validateInsertionTypes(ctx, parent_nt, child_nt, "appendChild")) return jsException();
     if (!checkHierarchyAncestor(ctx, this_val, child, "appendChild")) return jsException();
-    if (parent_nt == DOCUMENT_NODE && child_nt == ELEMENT_NODE) {
-        if (!checkDocumentElementChild(ctx, this_val, child, "appendChild")) return jsException();
+    if (parent_nt == DOCUMENT_NODE) {
+        if (!validateDocumentPreInsertion(ctx, this_val, child, jsNull(), jsNull(), "appendChild")) return jsException();
     }
 
     if (child_nt == DOCUMENT_FRAGMENT_NODE) {
@@ -1894,10 +1988,16 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     if (this_val.tag != JS_TAG_OBJECT) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const ref_child = if (argc >= 2) unsafe { argv[1] } else jsNull();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required.");
+    }
+    const new_child = unsafe { argv[0] };
+    const ref_child = unsafe { argv[1] };
     if (!isGenuineNode(ctx, new_child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    if (!jsIsNull(ref_child) && !jsIsUndefined(ref_child) && !isGenuineNode(ctx, ref_child)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': parameter 2 is not of type 'Node'.");
     }
     const parent_nt = getNodeType(ctx, this_val);
     const child_nt = getNodeType(ctx, new_child);
@@ -1919,8 +2019,8 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     }
 
     if (!validateInsertionTypes(ctx, parent_nt, child_nt, "insertBefore")) return jsException();
-    if (parent_nt == DOCUMENT_NODE && child_nt == ELEMENT_NODE) {
-        if (!checkDocumentElementChild(ctx, this_val, new_child, "insertBefore")) return jsException();
+    if (parent_nt == DOCUMENT_NODE) {
+        if (!validateDocumentPreInsertion(ctx, this_val, new_child, ref_child, jsNull(), "insertBefore")) return jsException();
     }
 
     if (jsIsNull(ref_child) || jsIsUndefined(ref_child)) {
@@ -2078,7 +2178,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     }
     const parent_nt = getNodeType(ctx, this_val);
     const child_nt = getNodeType(ctx, new_child);
-    if (!validateInsertionTypes(ctx, parent_nt, child_nt, "replaceChild")) return jsException();
+    if (parent_nt != ELEMENT_NODE && parent_nt != DOCUMENT_NODE && parent_nt != DOCUMENT_FRAGMENT_NODE) {
+        return throwDomErrorWithCode(ctx, "Failed to execute 'replaceChild' on 'Node': This node type does not support this method.", "HierarchyRequestError", 3);
+    }
     if (!checkHierarchyAncestor(ctx, this_val, new_child, "replaceChild")) return jsException();
 
     const children = ensureChildren(ctx, this_val);
@@ -2087,6 +2189,12 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     if (old_idx == -1) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.", "NotFoundError", 8);
     }
+    if (!validateInsertionTypes(ctx, parent_nt, child_nt, "replaceChild")) return jsException();
+    if (parent_nt == DOCUMENT_NODE) {
+        if (!validateDocumentPreInsertion(ctx, this_val, new_child, jsNull(), old_child, "replaceChild")) return jsException();
+    }
+    const prev_sib = if (old_idx > 0 && old_idx - 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx - 1))) else jsNull();
+    defer JS_FreeValue(ctx, prev_sib);
     const next_sib = if (old_idx + 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx + 1))) else jsNull();
     defer JS_FreeValue(ctx, next_sib);
 
@@ -2103,6 +2211,18 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         popSuppressTarget(ctx, this_val, sup_prev);
         if (jsIsException(ins_same)) return ins_same;
         JS_FreeValue(ctx, ins_same);
+    } else if (parent_nt == DOCUMENT_NODE) {
+        const rem_doc = detachChildInternal(ctx, this_val, old_child, false);
+        if (jsIsException(rem_doc)) {
+            popSuppressTarget(ctx, this_val, sup_prev);
+            return rem_doc;
+        }
+        JS_FreeValue(ctx, rem_doc);
+        let a_doc: [2]JSValue = [new_child, next_sib];
+        const ins_doc = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_doc[0]) });
+        popSuppressTarget(ctx, this_val, sup_prev);
+        if (jsIsException(ins_doc)) return ins_doc;
+        JS_FreeValue(ctx, ins_doc);
     } else {
         let a_ins: [2]JSValue = [new_child, next_sib];
         const ins_res = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_ins[0]) });
@@ -2117,8 +2237,6 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         JS_FreeValue(ctx, rem_res);
     }
 
-    const prev_sib = if (old_idx > 0 && old_idx - 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx - 1))) else jsNull();
-    defer JS_FreeValue(ctx, prev_sib);
     const rec = createMutationRecord(ctx, "childList", this_val);
     if (rec.tag == JS_TAG_OBJECT) {
         if (mr := getMutationRecordData(ctx, rec)) {
@@ -2962,11 +3080,17 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             defer JS_FreeValue(ctx, kids);
             const klen = getArrayLength(ctx, kids);
             let ki: i32 = 0;
+            let saw_doctype = false;
             while (ki < klen) : (ki += 1) {
                 const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+                const k_is_dt = getNodeType(ctx, k) == DOCUMENT_TYPE_NODE;
                 const ck = cloneNodeImpl(ctx, k, true);
                 JS_FreeValue(ctx, k);
                 if (!jsIsException(ck) && ck.tag == JS_TAG_OBJECT) {
+                    if (k_is_dt) {
+                        saw_doctype = true;
+                        * = JS_SetPropertyStr(ctx, c, "_doctype", JS_DupValue(ctx, ck));
+                    }
                     let a: [1]JSValue = [ck];
                     const r = qjs_node_append_child(ctx, c, 1, unsafe { @ptrCast(&a[0]) });
                     if (jsIsException(r)) clearPendingException(ctx);
@@ -2974,10 +3098,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                 }
                 JS_FreeValue(ctx, ck);
             }
-            const cur_dt = JS_GetPropertyStr(ctx, c, "doctype");
-            const has_cloned_dt = cur_dt.tag == JS_TAG_OBJECT && getNodeType(ctx, cur_dt) == DOCUMENT_TYPE_NODE;
-            JS_FreeValue(ctx, cur_dt);
-            if (!has_cloned_dt) {
+            if (!saw_doctype) {
                 const orig_dt = JS_GetPropertyStr(ctx, node, "doctype");
                 if (orig_dt.tag == JS_TAG_OBJECT && getNodeType(ctx, orig_dt) == DOCUMENT_TYPE_NODE) {
                     const ck_dt = cloneNodeImpl(ctx, orig_dt, true);

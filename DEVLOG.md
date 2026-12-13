@@ -5134,3 +5134,8 @@
   - `cssom_color_impl.cp`：`parseAnyColorWithCC` 补齐 `color(... none ...)` 快速解析分支以保留 `none` 通道。
   - `node_core_impl.cp`：修复 `cloneNodeImpl` 深克隆 `Document` 时 `doctype` 重复挂载（`Node-cloneNode-document-with-doctype` **3/3 = 100%**）。
 - **验证**：`Node-cloneNode-document-with-doctype` **3/3**，`color-valid-relative-color` **1,120/1,147 (+30)**，`color-computed-relative-color` **1,073/1,169 (+33)**。
+
+## Phase 1491: `Node-replaceChild` 29/29 & `Node-insertBefore` 40/40 (100% 全绿)
+- **核心修复**：
+  - `node_core_impl.cp` / `index_boot_impl.cp` / `index_doc_ext_impl.cp`：新增 `validateDocumentPreInsertion` 统一校验 `Document` 子节点唯一性与相对顺序，严格按规范重排 `qjs_node_replace_child` 与 `qjs_node_insert_before` 校验顺序并打通空 `createDocument` `firstChild` 同步。
+- **验证**：`Node-replaceChild` **29/29 (100%)**，`Node-insertBefore` **40/40 (100%)**。
