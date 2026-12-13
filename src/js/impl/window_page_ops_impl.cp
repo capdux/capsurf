@@ -70,7 +70,7 @@ fn poClearExc(ctx: *JSContext) {
 }
 
 fn poIsObj(v: JSValue): bool {
-    return v.tag == JS_TAG_OBJECT && !jsIsNull(v);
+    return v.tag == JS_TAG_OBJECT && !jsIsNull(v) && unsafe { v.u.uint64 != 0 };
 }
 
 fn poSameObj(a: JSValue, b: JSValue): bool {
@@ -1007,22 +1007,33 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
         stack.deinit(alloc);
     }
     let cur = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    if (jsIsException(cur)) { poClearExc(ctx); cur = jsNull(); }
     while (poIsObj(cur)) {
         let matched = false;
         const nt_v = unsafe { JS_GetPropertyStr(ctx, cur, "nodeType") };
         let nt: i32 = 0;
-        * = JS_ToInt32(ctx, &nt, nt_v);
-        JS_FreeValue(ctx, nt_v);
+        if (jsIsException(nt_v)) {
+            poClearExc(ctx);
+        } else {
+            if (JS_ToInt32(ctx, &nt, nt_v) < 0) poClearExc(ctx);
+            JS_FreeValue(ctx, nt_v);
+        }
         if (nt == 1) {
             if (mode == 0) {
                 if (std.mem.eql(u8, q, "*")) {
                     matched = true;
                 } else {
                     let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
-                    if (jsIsUndefined(tn) || jsIsNull(tn)) { JS_FreeValue(ctx, tn); tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") }; }
+                    if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
+                    if (jsIsUndefined(tn) || jsIsNull(tn)) {
+                        JS_FreeValue(ctx, tn);
+                        tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") };
+                        if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
+                    }
                     const ts = poToSlice(ctx, alloc, tn);
                     JS_FreeValue(ctx, tn);
-                    const ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                    let ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                    if (jsIsException(ns_v)) { poClearExc(ctx); ns_v = jsUndefined(); }
                     let is_html_el = jsIsUndefined(ns_v);
                     if (!is_html_el && !jsIsNull(ns_v)) {
                         const nss = poToSlice(ctx, alloc, ns_v);
@@ -1034,7 +1045,8 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     alloc.free(ts);
                 }
             } else if (mode == 1) {
-                const ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                let ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                if (jsIsException(ns_v)) { poClearExc(ctx); ns_v = jsUndefined(); }
                 let ns_match = false;
                 if (has_ns && std.mem.eql(u8, ns, "*")) {
                     ns_match = true;
@@ -1052,13 +1064,19 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     if (std.mem.eql(u8, q, "*")) {
                         matched = true;
                     } else {
-                        const ln_v = unsafe { JS_GetPropertyStr(ctx, cur, "localName") };
+                        let ln_v = unsafe { JS_GetPropertyStr(ctx, cur, "localName") };
+                        if (jsIsException(ln_v)) { poClearExc(ctx); ln_v = jsUndefined(); }
                         let lns: []u8 = undefined;
                         if (!jsIsUndefined(ln_v) && !jsIsNull(ln_v) && jsToBool(ctx, ln_v)) {
                             lns = poToSlice(ctx, alloc, ln_v);
                         } else {
                             let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
-                            if (jsIsUndefined(tn) || jsIsNull(tn)) { JS_FreeValue(ctx, tn); tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") }; }
+                            if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
+                            if (jsIsUndefined(tn) || jsIsNull(tn)) {
+                                JS_FreeValue(ctx, tn);
+                                tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") };
+                                if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
+                            }
                             lns = poToSlice(ctx, alloc, tn);
                             JS_FreeValue(ctx, tn);
                             let li: usize = 0;
@@ -1072,13 +1090,16 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
             } else {
                 const ga = unsafe { JS_GetPropertyStr(ctx, cur, "getAttribute") };
                 let cv = jsUndefined();
-                if (JS_IsFunction(ctx, ga)) {
+                if (jsIsException(ga)) {
+                    poClearExc(ctx);
+                } else if (JS_IsFunction(ctx, ga)) {
                     let gargs: [1]JSValue = [jsNewString(ctx, "class")];
                     cv = unsafe { JS_Call(ctx, ga, cur, 1, @ptrCast(&gargs[0])) };
                     JS_FreeValue(ctx, gargs[0]);
                     if (jsIsException(cv)) { poClearExc(ctx); cv = jsUndefined(); }
                 } else {
                     cv = unsafe { JS_GetPropertyStr(ctx, cur, "className") };
+                    if (jsIsException(cv)) { poClearExc(ctx); cv = jsUndefined(); }
                 }
                 JS_FreeValue(ctx, ga);
                 if (!jsIsUndefined(cv) && !jsIsNull(cv)) {
@@ -1112,20 +1133,41 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
             idx.* += 1;
         }
 
-        const fc = unsafe { JS_GetPropertyStr(ctx, cur, "firstChild") };
-        const nsib = unsafe { JS_GetPropertyStr(ctx, cur, "nextSibling") };
+        const cur_hold = JS_DupValue(ctx, cur);
+        let fc = jsNull();
+        let nsib = jsNull();
+        if (poIsObj(cur_hold)) {
+            fc = unsafe { JS_GetPropertyStr(ctx, cur_hold, "firstChild") };
+            if (jsIsException(fc)) { poClearExc(ctx); fc = jsNull(); }
+            if (poIsObj(cur_hold)) {
+                nsib = unsafe { JS_GetPropertyStr(ctx, cur_hold, "nextSibling") };
+                if (jsIsException(nsib)) { poClearExc(ctx); nsib = jsNull(); }
+            }
+        }
+        JS_FreeValue(ctx, cur_hold);
         JS_FreeValue(ctx, cur);
         if (poIsObj(fc)) {
-            if (poIsObj(nsib)) stack.append(alloc, nsib) catch JS_FreeValue(ctx, nsib);
+            if (poIsObj(nsib)) {
+                stack.append(alloc, nsib) catch JS_FreeValue(ctx, nsib);
+            } else {
+                JS_FreeValue(ctx, nsib);
+            }
             cur = fc;
         } else {
             JS_FreeValue(ctx, fc);
             if (poIsObj(nsib)) {
                 cur = nsib;
-            } else if (stack.items.len > 0) {
-                cur = stack.pop().?;
             } else {
+                JS_FreeValue(ctx, nsib);
                 cur = jsNull();
+                while (stack.items.len > 0) {
+                    const popped = stack.pop().?;
+                    if (poIsObj(popped)) {
+                        cur = popped;
+                        break;
+                    }
+                    JS_FreeValue(ctx, popped);
+                }
             }
         }
     }

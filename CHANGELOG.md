@@ -7289,3 +7289,8 @@
 - **修改**：
   - `src/layout/{inline_text,taffy_driver}.cp`、`src/js/impl/{cssom_color_impl,cssom_norm_impl,cssom_computed_impl,window_css_used_p1_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `flexbox-ignores-first-letter` **12/12**、`percent-height-flex-items-cross-sizes-with-mutations` **21/21**、`signs-abs-computed` **233/233**、`color-valid-hsl` **59/59**、`color-valid-hwb` **38/38**、`color-computed-hsl` **3,753/3,753**，`/css/css-flexbox/` **260/261**、`/css/css-color/` **41/56**）
+
+### Phase 1476 (2026-12-13)
+- **修改**：
+  - `src/css/cascade.cp`、`src/js/impl/{dom_binding_tail_impl,window_page_ops_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `var-evaluation` **1/1 (100%)**，`/css/css-conditional/` **113/135**）

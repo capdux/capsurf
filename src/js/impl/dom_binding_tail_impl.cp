@@ -3279,7 +3279,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         if (valid) return cv;
         JS_FreeValue(ctx, cv);
     }
-    if ((std.mem.eql(u8, ln_s, "padding-left") || std.mem.eql(u8, ln_s, "padding-right") || std.mem.eql(u8, ln_s, "padding-top") || std.mem.eql(u8, ln_s, "padding-bottom") || std.mem.eql(u8, ln_s, "color") || std.mem.eql(u8, ln_s, "background-color")) && dtlHasContainerRules(ctx, global)) {
+    if ((std.mem.eql(u8, ln_s, "padding-left") || std.mem.eql(u8, ln_s, "padding-right") || std.mem.eql(u8, ln_s, "padding-top") || std.mem.eql(u8, ln_s, "padding-bottom") || std.mem.eql(u8, ln_s, "color") || std.mem.eql(u8, ln_s, "background-color") || std.mem.eql(u8, ln_s, "border-color") || std.mem.eql(u8, ln_s, "border-top-color") || std.mem.eql(u8, ln_s, "border-right-color") || std.mem.eql(u8, ln_s, "border-bottom-color") || std.mem.eql(u8, ln_s, "border-left-color")) && dtlHasContainerRules(ctx, global)) {
         const cv = dtlCpProp(ctx, global, el, ln_s);
         if (dtlIsTruthy(ctx, cv)) return cv;
         JS_FreeValue(ctx, cv);
@@ -3384,7 +3384,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
             if (valid) return cv;
             JS_FreeValue(ctx, cv);
         }
-        if ((std.mem.eql(u8, prop, "paddingLeft") || std.mem.eql(u8, prop, "paddingRight") || std.mem.eql(u8, prop, "paddingTop") || std.mem.eql(u8, prop, "paddingBottom") || std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "backgroundColor")) && dtlHasContainerRules(ctx, global)) {
+        if ((std.mem.eql(u8, prop, "paddingLeft") || std.mem.eql(u8, prop, "paddingRight") || std.mem.eql(u8, prop, "paddingTop") || std.mem.eql(u8, prop, "paddingBottom") || std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "backgroundColor") || std.mem.eql(u8, prop, "borderColor") || std.mem.eql(u8, prop, "borderTopColor") || std.mem.eql(u8, prop, "borderRightColor") || std.mem.eql(u8, prop, "borderBottomColor") || std.mem.eql(u8, prop, "borderLeftColor") || std.mem.eql(u8, prop, "border-color") || std.mem.eql(u8, prop, "border-top-color") || std.mem.eql(u8, prop, "border-right-color") || std.mem.eql(u8, prop, "border-bottom-color") || std.mem.eql(u8, prop, "border-left-color")) && dtlHasContainerRules(ctx, global)) {
             const cv = dtlCpProp(ctx, global, el, prop);
             if (dtlIsTruthy(ctx, cv)) return cv;
             JS_FreeValue(ctx, cv);

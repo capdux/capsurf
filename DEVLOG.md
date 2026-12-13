@@ -5036,3 +5036,9 @@
   - `window_css_used_p1_impl.cp`：`rotate` 含数学函数时延后至真实 `font_size` 解析（`signs-abs-computed` **233/233**）。
   - `cssom_color_impl.cp` / `cssom_norm_impl.cp` / `cssom_computed_impl.cp`：`normalizeAlphaRelative`、`calc(±infinity)` hue/alpha 归一化与 `cmNormalizeHslOrHwbPercent`（`color-valid-hsl` **59/59**、`color-valid-hwb` **38/38**、`color-computed-hsl` **3,753/3,753**、`alpha-color-parsing-valid` **40/42**）。
 - **验证**：**+6 文件全绿 (4,156/4,158 子测)**。
+
+## Phase 1476: `/css/css-conditional/container-queries/var-evaluation` 1/1 (100%)・`/css/css-conditional/` 113/135
+- **核心修复**：
+  - `cascade.cp`：`parseContainerLengthPx` 支持 `var(...)` 展开与 `lh` 真实行高、`computeStylesWithContainers` 同步后代继承与 `style(--name)` 查询（`var-evaluation` **1/1**）。
+  - `dom_binding_tail_impl.cp` & `window_page_ops_impl.cp`：`border-color` 转发至原生计算样式与 `poWalkElementsUpgrade` 异常守卫。
+- **验证**：`var-evaluation` **1/1 (100%)**，`/css/css-conditional/` **113/135**。
