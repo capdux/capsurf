@@ -3200,6 +3200,28 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     if (std.mem.eql(u8, prop, "background-color")) {
         return jsNewString(ctx, formatCssColorVal(&out_buf, st.background_color));
     }
+    if (std.mem.eql(u8, prop, "border-color")) {
+        const tc = st.border_top_color;
+        const rc = st.border_right_color;
+        const bc = st.border_bottom_color;
+        const lc = st.border_left_color;
+        const all_same = (tc.r == rc.r && tc.g == rc.g && tc.b == rc.b && tc.a == rc.a) &&
+            (tc.r == bc.r && tc.g == bc.g && tc.b == bc.b && tc.a == bc.a) &&
+            (tc.r == lc.r && tc.g == lc.g && tc.b == lc.b && tc.a == lc.a);
+        return jsNewString(ctx, formatCssColorVal(&out_buf, if (all_same) tc else st.border_color));
+    }
+    if (std.mem.eql(u8, prop, "border-top-color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.border_top_color));
+    }
+    if (std.mem.eql(u8, prop, "border-right-color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.border_right_color));
+    }
+    if (std.mem.eql(u8, prop, "border-bottom-color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.border_bottom_color));
+    }
+    if (std.mem.eql(u8, prop, "border-left-color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.border_left_color));
+    }
 
     // CSS Grid resolved track sizes
     if (std.mem.eql(u8, prop, "grid-template-columns")) {

@@ -5067,3 +5067,10 @@
   - `cssom_norm_impl.cp` / `cssom_color_impl.cp` / `cssom_props_impl.cp`：相对颜色 `calc()` 括号/倒数/减法、`xyz -> xyz-d65` 归一化、`RelVar.val: f64?` `none` 透传与 `var()` 原点透传（`color-valid-relative-color` **1,067/1,147**）。
   - `GEMINI.md`：显式固化未完成 `.ts` 转 CP + 默认 `cap build -m -d -o` + 多线程直连 CapSurf 内核铁律。
 - **验证**：`NodeList-Iterable` **8/8 (100%)**，`color-valid-relative-color` **1,067/1,147**，`color-computed-relative-color` **1,055/1,169**。
+
+## Phase 1481: `DOMImplementation-*` 6/7 (571/667) & `-m -d -o` 快速构建落地 (55.74s)
+- **核心修复**：
+  - `index_doc_ext_impl.cp`：`qjs_de_impl_create_doctype` 与 `qjs_de_impl_create_doc` 补全 WebIDL/DOM `InvalidCharacterError`/`NamespaceError` 校验及多命名空间根元素挂载（**6/7 文件, 571/667 子测 PASS**）。
+  - `dom_binding.cp`：`js_get_computed_prop` 补齐 `border-color` 及四向边框颜色读取。
+  - 工程提效：切换 `cap build -m -d -o bin_wpt_dbg/wpt_native_cli` + `ulimit -s 65536` 运行 `wpt_native_cli`，首编 55.74s（6.6x 提速）且零栈溢出。
+- **验证**：`DOMImplementation-*` **6/7 (571/667)**。

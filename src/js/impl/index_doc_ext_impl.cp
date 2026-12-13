@@ -4034,12 +4034,46 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
 @c fn qjs_de_impl_create_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required.");
+    }
     const create_html_doc = unsafe { func_data[0] };
     const doc_proto = unsafe { func_data[1] };
     const global = unsafe { func_data[2] };
 
     const ns_arg = deGetArg(argc, argv, 0);
     const qn_arg = deGetArg(argc, argv, 1);
+    const dt_arg = deGetArg(argc, argv, 2);
+
+    const has_dt = argc >= 3 && !jsIsNull(dt_arg) && !jsIsUndefined(dt_arg);
+    if (has_dt) {
+        if (!deIsObj(dt_arg)) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
+        }
+        let is_dt = false;
+        let checked_proto = false;
+        const dt_ctor = deGetGlobalOrFallback(ctx, global, "DocumentType");
+        if (deIsObj(dt_ctor) || JS_IsFunction(ctx, dt_ctor)) {
+            const dt_proto = JS_GetPropertyStr(ctx, dt_ctor, "prototype");
+            if (deIsObj(dt_proto)) {
+                checked_proto = true;
+                is_dt = deIsInstanceOf(ctx, dt_proto, dt_arg);
+            }
+            JS_FreeValue(ctx, dt_proto);
+        }
+        JS_FreeValue(ctx, dt_ctor);
+        if (!checked_proto) {
+            const nt_v = JS_GetPropertyStr(ctx, dt_arg, "nodeType");
+            let nt: i32 = 0;
+            if (JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 10) {
+                is_dt = true;
+            }
+            JS_FreeValue(ctx, nt_v);
+        }
+        if (!is_dt) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
+        }
+    }
 
     const arena = std.heap.page_allocator;
     let ns_slice: []u8 = de_empty_u8[0..0];
@@ -4054,6 +4088,19 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         }
     }
     defer if (has_ns) arena.free(ns_slice);
+
+    let qn_s: []u8 = de_empty_u8[0..0];
+    let has_qn = false;
+    if (!jsIsNull(qn_arg)) {
+        const s = deToOwnedSlice(ctx, arena, qn_arg) catch return jsException();
+        if (s.len > 0) {
+            qn_s = s;
+            has_qn = true;
+        } else {
+            arena.free(s);
+        }
+    }
+    defer if (has_qn) arena.free(qn_s);
 
     let doc = jsUndefined();
     if (JS_IsFunction(ctx, create_html_doc)) {
@@ -4130,15 +4177,8 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         deDefineValuePropSafe(ctx, global, doc, "contentType", ct_js, true, true, false);
         JS_FreeValue(ctx, ct_js);
 
-        const dt_arg = deGetArg(argc, argv, 2);
-        if (deIsObj(dt_arg)) {
-            deAttachDoctype(ctx, global, doc, dt_arg);
-        } else {
-            * = JS_SetPropertyStr(ctx, doc, "_doctype", jsNull());
-        }
-
         let root_el = jsNull();
-        if (jsToBool(ctx, qn_arg)) {
+        if (has_qn) {
             let native_ns = JS_GetPropertyStr(ctx, global, "__capsurf_native_createElementNS");
             if (!JS_IsFunction(ctx, native_ns)) {
                 JS_FreeValue(ctx, native_ns);
@@ -4146,12 +4186,17 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             }
             if (JS_IsFunction(ctx, native_ns)) {
                 const ns_js = if (has_ns) jsNewString(ctx, ns_slice) else jsNull();
-                const qn_s = deToOwnedSlice(ctx, arena, qn_arg) catch "";
                 const qn_js = jsNewString(ctx, qn_s);
                 let cargs: [2]JSValue = [ns_js, qn_js];
                 JS_FreeValue(ctx, root_el);
-                root_el = deClearException(ctx, JS_Call(ctx, native_ns, doc, 2, &cargs));
+                root_el = JS_Call(ctx, native_ns, doc, 2, &cargs);
                 JS_FreeValue(ctx, ns_js);
+                if (jsIsException(root_el)) {
+                    JS_FreeValue(ctx, qn_js);
+                    JS_FreeValue(ctx, native_ns);
+                    JS_FreeValue(ctx, doc);
+                    return root_el;
+                }
                 if (deIsObj(root_el)) {
                     deSetOwnerDoc(ctx, global, root_el, doc);
                     if (is_html_ns) {
@@ -4160,17 +4205,24 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
                         * = JS_SetPropertyStr(ctx, root_el, "_namespaceURI", jsNewString(ctx, DE_HTML_NS));
                         * = JS_SetPropertyStr(ctx, root_el, "_qname", JS_DupValue(ctx, qn_js));
                     }
-                    const ac = JS_GetPropertyStr(ctx, doc, "appendChild");
-                    if (JS_IsFunction(ctx, ac)) {
-                        let aargs: [1]JSValue = [root_el];
-                        JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, doc, 1, &aargs)));
-                    }
-                    JS_FreeValue(ctx, ac);
                 }
                 JS_FreeValue(ctx, qn_js);
-                if (qn_s.len > 0) arena.free(qn_s);
             }
             JS_FreeValue(ctx, native_ns);
+        }
+
+        if (has_dt) {
+            deAttachDoctype(ctx, global, doc, dt_arg);
+        } else {
+            * = JS_SetPropertyStr(ctx, doc, "_doctype", jsNull());
+        }
+        if (deIsObj(root_el)) {
+            const ac = JS_GetPropertyStr(ctx, doc, "appendChild");
+            if (JS_IsFunction(ctx, ac)) {
+                let aargs: [1]JSValue = [root_el];
+                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, doc, 1, &aargs)));
+            }
+            JS_FreeValue(ctx, ac);
         }
         deDefineValuePropSafe(ctx, global, doc, "documentElement", root_el, true, true, false);
         JS_FreeValue(ctx, root_el);
@@ -4181,8 +4233,29 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 @c fn qjs_de_impl_create_doctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
+    if (argc < 3) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createDocumentType' on 'DOMImplementation': 3 arguments required.");
+    }
     const global = unsafe { func_data[0] };
     const owner_doc = unsafe { func_data[1] };
+
+    const arena = std.heap.page_allocator;
+    const qn_v = deGetArg(argc, argv, 0);
+    const pid_v = deGetArg(argc, argv, 1);
+    const sid_v = deGetArg(argc, argv, 2);
+
+    const qn_s = deToOwnedSlice(ctx, arena, qn_v) catch return jsException();
+    defer if (qn_s.len > 0) arena.free(qn_s);
+    const pid_s = deToOwnedSlice(ctx, arena, pid_v) catch return jsException();
+    defer if (pid_s.len > 0) arena.free(pid_s);
+    const sid_s = deToOwnedSlice(ctx, arena, sid_v) catch return jsException();
+    defer if (sid_s.len > 0) arena.free(sid_s);
+
+    for (ch of qn_s) {
+        if (ch == 0 || ch == '>' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == 0x0c) {
+            return deThrowDomEx(ctx, "Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided contains an invalid character.", "InvalidCharacterError");
+        }
+    }
 
     let proto = jsNull();
     const dt_ctor = deGetGlobalOrFallback(ctx, global, "DocumentType");
@@ -4201,15 +4274,6 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     const dt = if (deIsObj(proto)) deObjectCreate(ctx, global, proto) else JS_NewObject(ctx);
     JS_FreeValue(ctx, proto);
 
-    const arena = std.heap.page_allocator;
-    const qn_v = deGetArg(argc, argv, 0);
-    const pid_v = deGetArg(argc, argv, 1);
-    const sid_v = deGetArg(argc, argv, 2);
-
-    const qn_s = if (jsToBool(ctx, qn_v)) (deToOwnedSlice(ctx, arena, qn_v) catch "") else "";
-    const pid_s = if (jsToBool(ctx, pid_v)) (deToOwnedSlice(ctx, arena, pid_v) catch "") else "";
-    const sid_s = if (jsToBool(ctx, sid_v)) (deToOwnedSlice(ctx, arena, sid_v) catch "") else "";
-
     * = JS_SetPropertyStr(ctx, dt, "nodeType", jsInt(10));
     * = JS_SetPropertyStr(ctx, dt, "nodeName", jsNewString(ctx, qn_s));
     * = JS_SetPropertyStr(ctx, dt, "name", jsNewString(ctx, qn_s));
@@ -4218,9 +4282,6 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
-    if (qn_s.len > 0) arena.free(qn_s);
-    if (pid_s.len > 0) arena.free(pid_s);
-    if (sid_s.len > 0) arena.free(sid_s);
     return dt;
 }
 
