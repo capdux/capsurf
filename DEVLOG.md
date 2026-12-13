@@ -5196,3 +5196,8 @@
 ## Phase 1502: `cloneNodeImpl` 带前缀元素限定名规范化
 - **核心修复**：
   - `node_core_impl.cp`：`cloneNodeImpl` 改由 `prefix` 与 `localName` 拼接 `qname` 传给 `createElementNS`，避免 `tagName` 大写化导致 `localName` 失真。
+
+## Phase 1503: `color-computed-rgb` 82/99 (+8) & `none` 分量直接解析
+- **核心修复**：
+  - `cssom_color_impl.cp`：新增 `formatRgbWithNoneAsSrgb` 序列化现代 `rgb(... none ...)` 为 `color(srgb ...)`，并在 `parseAnyColorWithCC` 优先直解 `hsl`/`hwb` `none` 缺失分量（`color-computed-rgb` **82/99, +8**）。
+- **验证**：`color-computed-rgb` **82/99 (+8)**。
