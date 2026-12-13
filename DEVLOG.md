@@ -5331,3 +5331,7 @@
   - `range_impl.cp`：按 WHATWG DOM 规范实现 `qjs_range_insert_node`（支持 `Text.splitText` 与 `parent.insertBefore`）。
   - `node_core_impl.cp` & `fragment_shadow_impl.cp`：`childNodes` 缓存 `_childNodesCache`。
 - **验证**：`display-contents-inline-001` **1/1 (61ms)**，`MutationObserver-childList` **39/40**，`Node-childNodes` **5/8**。
+
+## Phase 1525: `NamedNodeMap` 对象复用与 `@container` 计数器重算
+- **`NamedNodeMap.setNamedItem` 对象复用**：`nnmSync` 会按 `data.entries` 中既有 `key` 复用 `Attr` 对象；在 `setAttribute`/`setAttributeNS` 后、`nnmSync` 前先用 `attr_val` 替换或插入 `data.entries` 对应键，即可在同步 DOM 属性值的同时保持 JS `Attr` 对象恒等性（`===`）。
+- **`@container` 规则后计数器重算**：`Cascade.computeStyles` 内部先调用的 `resolveCountersAndPseudo` 早于 `@container` 规则匹配；在 `computeStylesWithContainers` 末尾再次执行 `Cascade.resolveCountersAndPseudo(doc, out_styles)` 后，动态或静态命中的 `counter-reset` 能正确刷新 `::before`/`::after` 的 `counter()` 内容。

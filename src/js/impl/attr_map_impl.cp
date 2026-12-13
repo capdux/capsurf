@@ -1132,6 +1132,26 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         }
     }
 
+    const is_html = isHtmlNamespace(ctx, data.owner);
+    const eff_key = if (is_html) toAsciiLowerAlloc(adata.name) else dupSliceAlloc(adata.name);
+    let replaced = false;
+    for (*entry of data.entries.items) {
+        if (std.mem.eql(u8, entry.key, eff_key)) {
+            JS_FreeValue(ctx, entry.attr);
+            entry.attr = JS_DupValue(ctx, attr_val);
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        data.entries.append(std.heap.c_allocator, NnmEntry {
+            key: eff_key,
+            attr: JS_DupValue(ctx, attr_val),
+        }) catch {};
+    } else {
+        freeSliceAlloc(eff_key);
+    }
+
     nnmSync(ctx, data);
     return old;
 }
@@ -1298,6 +1318,26 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
             }
             JS_FreeValue(ctx, res);
         }
+    }
+
+    const is_html = isHtmlNamespace(ctx, data.owner);
+    const eff_key = if (is_html) toAsciiLowerAlloc(adata.name) else dupSliceAlloc(adata.name);
+    let replaced = false;
+    for (*entry of data.entries.items) {
+        if (std.mem.eql(u8, entry.key, eff_key)) {
+            JS_FreeValue(ctx, entry.attr);
+            entry.attr = JS_DupValue(ctx, attr_val);
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        data.entries.append(std.heap.c_allocator, NnmEntry {
+            key: eff_key,
+            attr: JS_DupValue(ctx, attr_val),
+        }) catch {};
+    } else {
+        freeSliceAlloc(eff_key);
     }
 
     nnmSync(ctx, data);

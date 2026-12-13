@@ -14209,5 +14209,6 @@ pub struct Cascade {
                 out_styles[nid].finalizeTabSize(root_font_px);
             }
         }
+        Cascade.resolveCountersAndPseudo(doc, out_styles);
     }
 }

@@ -10269,3 +10269,18 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [2026-12-14 03:01] [Phase 1522] `[Agent]` 增量 Debug 编译 **18.56s**（`selector_impl.cp`、`range_impl.cp`、`element_core_impl.cp`、`node_core_impl.cp`）：1) **`MutationObserver-*` 保持 8/12 但子测由 108/139 跃升至 129/139 (+21)**：`range_impl.cp` 完整实现 `Range.extractContents`（`MutationObserver-characterData` `extractContents` 异步子测转绿）、`element_core_impl.cp` 移除 `className` 重复派发、`node_core_impl.cp` 用 `pushSuppressTarget` 消除 `textContent` 误报 `childList`；2) **`ParentNode-querySelector-All.html` 进至 1,956/1,975 (+6)**：`selector_impl.cp` 补齐 `:link`/`:any-link`（仅 `a`/`area`+`href`）与 `:visited`。已更新 `test/stats.md`。
 - [2026-12-14 03:18] [Phase 1523] `[Agent]` 增量 Debug 编译 **23.01s**（3 文件合批），**`/dom/nodes/MutationObserver-*` 跃升至 10/12 (133/139 subtests, +2 文件)**，`/dom/nodes/` 进至 **214+/251**：1) **`MutationObserver-attributes.html` 100% PASS**：`element_core_impl.cp` `qjs_element_set_attribute_ns` 派发 `MutationRecord.attributeName` 改传 `localName`；2) **`MutationObserver-characterData.html` 100% PASS**：`html/tokenizer.cp` `TagOpen` 遇到 `'?'` 时按规范 reconsume 进入 `BogusComment` 保留前导 `?`；3) `node_core_impl.cp` `qjs_node_replace_child` 补全 internal/self replacement 双记录。已更新 `test/stats.md`。
 - [2026-12-14 03:30] [Phase 1524] `[Agent]` 增量 Debug 编译 **24.16s**（4 文件合批）：1) **`/css/css-display/display-contents-inline-001.html` 1/1 (100% PASS, 61ms)**（`/css/css-display/` 跃升至 **49/52**）：`taffy_driver.cp` `td_applyIfcChildVerticalAlign` 对非 `.Flex` 的 `.Inline` 元素同步对齐基线 `descent`；2) **`MutationObserver-childList.html` 进至 39/40 (+2)**（`MutationObserver-*` `135/139`）：`range_impl.cp` 按 WHATWG DOM 规范实现 `qjs_range_insert_node`（含 `Text.splitText` 与 `parent.insertBefore`）；3) **`Node-childNodes.html` 进至 5/8 (+2)**：`node_core_impl.cp` & `fragment_shadow_impl.cp` 为 `childNodes` 补全 `[SameObject]` `_childNodesCache`。已更新 `test/stats.md`。
+
+---
+
+## [2026-12-14 03:52:00] Phase 1525: `attributes-namednodemap` & `counters-in-container*` 全绿 + 3h 审计固化
+
+### **[User]**
+> 重启agy切换了配额账号，已恢复当前会话上下文...重开2个子智能体...读取`/root/.agy/comm/COMM.md`...每3小时定时任务自动审计 Token 消耗与工作效率，有效优化固化进 GEMINI.md...继续你的工作。
+
+### **[Agent]**
+- **多 AGY 通信自检**：`agy-comm.service` 状态 `active`，`task_queue.py unacked --agent capsurf_agy --json` 为空（`[]`）。
+- **3 小时定时审计（`task-5821`）**：将「配额重启后去重防撞车」与「多函数共尾 `edit_file` 必须纳入下一函数签名锚点」固化至 `GEMINI.md`。
+- **Phase 1525 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`）**：
+  - `dom/nodes/attributes-namednodemap.html`：**1/1 PASS (8/8 subtests, 132ms)**（`attr_map_impl.cp` `qjs_nnm_set_named_item` / `qjs_nnm_set_named_item_ns` 在 `nnmSync` 前写入 `data.entries` 保留传入 `Attr` 对象）-> `/dom/nodes/` 推进至 **215+/251**。
+  - `css/css-conditional/container-queries/counters-in-container.html`：**1/1 PASS (1/1, 75ms)**；`counters-in-container-dynamic.html`：**1/1 PASS (1/1, 210ms)**（`cascade.cp` `computeStylesWithContainers` 末尾补齐 `Cascade.resolveCountersAndPseudo`）-> `/css/css-conditional/` 推进至 **123/135 (91.1%, `container-queries/` 55/67)**。
+  - 另：`range_impl.cp` / `fragment_shadow_impl.cp` 在 `MutationObserver-childList` 与 `ParentNode-replaceChildren` 仍存在 15s 超时挂起，已转交 Phase 1526 子智能体继续排查，未纳入本次提交。

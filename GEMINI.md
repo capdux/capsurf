@@ -575,4 +575,5 @@
     - `cap build -m -d -o` 默认走 Zig `-fno-llvm` Native 后端，633 模块全内核增量构建仅 **17–24s**（较 ReleaseFast `~371s` 提速 **18x**）；运行 Debug 测试二进制时必须配合 `ulimit -s 65536`（且 `wpt_native_runner.cp` 工作线程栈保持 `64MB`），遇到深递归单测（如 `color-computed-relative-color`）必要时切 `WPT_THREADS=1` 走主线程 `64MB` 栈防溢出。
   - **Debug 深度 DOM/CSS 默认单线程与配额恢复去重铁律（2026-12-14 3h 审计新增）**：
     - Debug 模式下运行深度 DOM/CSS 选择器或级联全量测试（如 `Element-matches`、`container-queries/`、`/dom/nodes/`）直接默认使用 `WPT_THREADS=1`，避免 4 线程在 64MB 栈溢出崩溃后被迫重跑浪费时间与 Token；
-    - 配额重置重启后先执行 `git status -s` 核对在途改动，严禁向新子智能体重复派发已有未提交改动的同文件任务。
+    - 配额重置重启后先执行 `git status -s` 核对在途改动，严禁向新子智能体重复派发已有未提交改动的同文件任务；若重开后发现旧子智能体已回传结单，应立即对后续增量任务改派新主题，避免双路撞车。
+    - 多函数共尾模式的 `edit_file` 必须把下一函数签名首行（含 `(`）纳入 `Target` 锚点，防止多处误替换后被迫 `git checkout` 返工。

@@ -7540,3 +7540,9 @@
 - **修改**：
   - `src/layout/taffy_driver.cp`、`src/js/impl/{range_impl,node_core_impl,fragment_shadow_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`display-contents-inline-001` 1/1** -> `/css/css-display/` **49/52**、`MutationObserver-childList` **39/40**、`Node-childNodes` **5/8**）
+
+## Phase 1525: `attributes-namednodemap` & `counters-in-container*` (2026-12-14)
+- `src/js/impl/attr_map_impl.cp`: 修复 `qjs_nnm_set_named_item` 与 `qjs_nnm_set_named_item_ns` 在 `nnmSync` 前将传入 `attr_val` 写入 `data.entries`，保留原有 `Attr` 对象引用，`attributes-namednodemap.html` **8/8 (100% PASS)**。
+- `src/css/cascade.cp`: 在 `Cascade.computeStylesWithContainers` 应用 `@container` 规则后重新调用 `Cascade.resolveCountersAndPseudo(doc, out_styles)`，`counters-in-container.html` 与 `counters-in-container-dynamic.html` 双 **1/1 (100% PASS)**。
+- `GEMINI.md`: 3 小时定时审计固化重启去重与 `edit_file` 函数签名锚点两条工程提效规则。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1525 进展。
