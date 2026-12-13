@@ -7416,3 +7416,8 @@
 - **修改**：
   - `src/js/impl/{css_values_valid_impl,cssom_props_impl,cssom_norm_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`color-invalid-hsl` 23/23 (`color-invalid*` 11/11 = 100%)**、**`color-valid-color-mix-function` 677/677 (100%)**）
+
+### Phase 1501 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{html_classes_batch2_impl,index_boot_impl,html_shim_parser_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `Node-cloneNode*` **4/5 (142/143, +6，仅余 1 条)**）

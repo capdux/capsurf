@@ -5187,3 +5187,8 @@
   - `css_values_valid_impl.cp` / `cssom_props_impl.cp`：在 `is_comma_invalid` 与 `has_complex` 补齐 `hsl(`/`hsla(` 逗号语法守卫，拒收 `hsl(none, none, none)` 等非法逗号写法（`color-invalid-hsl` **23/23**，`color-invalid*` **11/11 = 100%**）。
   - `cssom_props_impl.cp` / `cssom_norm_impl.cp`：支持单色与多色项 `color-mix()`，并补全双 `50%` 省略序列化（`color-valid-color-mix-function` **677/677 = 100%**）。
 - **验证**：**2/2 文件、700/700 子测 100% PASS**，`/css/css-color/` **49/56**。
+
+## Phase 1501: `Node-cloneNode*` 4/5 (142/143, +6，仅余 1 条)
+- **核心修复**：
+  - `html_classes_batch2_impl.cp` / `index_boot_impl.cp` / `html_shim_parser_impl.cp`：注册并映射 `HTMLDataElement`、`HTMLDirectoryElement`、`HTMLFontElement`、`HTMLMapElement`、`HTMLObjectElement`、`HTMLModElement` 等标准 `HTML*Element` 接口（`Node-cloneNode` **142/143**）。
+- **验证**：`Node-cloneNode*` **4/5 (142/143)**。

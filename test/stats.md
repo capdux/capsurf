@@ -208,7 +208,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (251 全量) | **191+/251 (12,853+/12,729, Phase 1499 增量实测)** | Phase 1499 **`DOMImplementation-*` (7/7 = 667/667 = 100%)** 全系列通关；`Node-cloneNode*` **4/5 (136/143)**；Phase 1496 **`Node-removeChild` (28/28)** 全绿 | `Node-cloneNode` (`HTMLDataElement`/`HTMLModElement` 等)、`Document-getElementsByTagName-xhtml` |
+| `/dom/nodes/` (251 全量) | **191+/251 (12,859+/12,729, Phase 1501 增量实测)** | Phase 1501 `Node-cloneNode*` **4/5 (142/143, +6，仅余 1 条 `FOO:DIV`)**；Phase 1499 **`DOMImplementation-*` (7/7 = 667/667 = 100%)** 全系列通关 | `Node-cloneNode` (`FOO:DIV`)、`Document-getElementsByTagName-xhtml` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |

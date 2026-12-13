@@ -96,6 +96,11 @@ pub let g_html_canvas_element_class_id: u32 = 0;
 pub let g_html_script_element_class_id: u32 = 0;
 pub let g_html_style_element_class_id: u32 = 0;
 pub let g_html_link_element_class_id: u32 = 0;
+pub let g_html_data_element_class_id: u32 = 0;
+pub let g_html_directory_element_class_id: u32 = 0;
+pub let g_html_font_element_class_id: u32 = 0;
+pub let g_html_map_element_class_id: u32 = 0;
+pub let g_html_object_element_class_id: u32 = 0;
 
 const VALID_PNG_DATA_URL: []const u8 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=";
 
@@ -2793,6 +2798,26 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, link_proto, "sheet", qjs_link_sheet_get, null);
     defineAttrTokenList(ctx, link_proto, "blocking", 2);
     webidlDefineGetterSetter(ctx, link_proto, "fetchPriority", qjs_link_fetch_priority_get, qjs_link_fetch_priority_set);
+
+    // 9. HTMLDataElement
+    const data_proto = initBatch2Class(ctx, rt, global_obj, &g_html_data_element_class_id, "HTMLDataElement", "HTMLDataElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, data_proto);
+
+    // 10. HTMLDirectoryElement
+    const dir_proto = initBatch2Class(ctx, rt, global_obj, &g_html_directory_element_class_id, "HTMLDirectoryElement", "HTMLDirectoryElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, dir_proto);
+
+    // 11. HTMLFontElement
+    const font_proto = initBatch2Class(ctx, rt, global_obj, &g_html_font_element_class_id, "HTMLFontElement", "HTMLFontElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, font_proto);
+
+    // 12. HTMLMapElement
+    const map_proto = initBatch2Class(ctx, rt, global_obj, &g_html_map_element_class_id, "HTMLMapElement", "HTMLMapElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, map_proto);
+
+    // 13. HTMLObjectElement
+    const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, obj_proto);
 }
 
 @c fn qjs_reflect_bool_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
