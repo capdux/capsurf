@@ -3350,6 +3350,17 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         JS_FreeValue(ctx, dtp);
     }
     JS_FreeValue(ctx, dt_ctor);
+    const char_data_ctor = JS_GetPropertyStr(ctx, global, "CharacterData");
+    if (JS_IsFunction(ctx, icnm) && (char_data_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, char_data_ctor))) {
+        const char_data_proto = JS_GetPropertyStr(ctx, char_data_ctor, "prototype");
+        if (char_data_proto.tag == JS_TAG_OBJECT) {
+            let args: [1]JSValue = [char_data_proto];
+            const r = unsafe { JS_Call(ctx, icnm, global, 1, @ptrCast(&args[0])) };
+            if (jsIsException(r)) clearExc(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, char_data_proto);
+    }
+    JS_FreeValue(ctx, char_data_ctor);
     JS_FreeValue(ctx, icnm);
 
     const das = JS_GetPropertyStr(ctx, global, "__capsurf_defineAdoptedStyleSheets");

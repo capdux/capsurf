@@ -5060,3 +5060,10 @@
   - `dom_binding.cp` / `dom.cp` / `node_core_impl.cp` / `index_doc_ext_impl.cp`：`parentElement` 非 Element 归 null、`Document` 单元素 `HierarchyRequestError`、`cloneNode` 保留 `:` 前缀、`createDocument` 挂接 `doctype` 及 `<style>` `characterDataReplaceDataImpl` 同步原生文本（**+4 `/dom/nodes/` 文件全绿**、`test_variable_legal_values` **16/23**）。
   - `window_css_rules_impl.cp`：`wcrCollectNestedRules` 嵌套 `@layer` 压栈 `layer_prefix`（`variable-css-wide-keywords-after-substitution` **6/6**）。
 - **验证**：**+5 文件全绿**，`/dom/nodes/` **166+/251**、`/css/css-variables/` **219+/224**。
+
+## Phase 1480: `NodeList-Iterable` 8/8 (100%) & 相对颜色解析 +54 (`1,067/1,147`)
+- **核心修复**：
+  - `collections_node_impl.cp`：实时 `NodeList` 迭代器按规范跟踪动态增删索引（`NodeList-Iterable` **8/8** 全绿）。
+  - `cssom_norm_impl.cp` / `cssom_color_impl.cp` / `cssom_props_impl.cp`：相对颜色 `calc()` 括号/倒数/减法、`xyz -> xyz-d65` 归一化、`RelVar.val: f64?` `none` 透传与 `var()` 原点透传（`color-valid-relative-color` **1,067/1,147**）。
+  - `GEMINI.md`：显式固化未完成 `.ts` 转 CP + 默认 `cap build -m -d -o` + 多线程直连 CapSurf 内核铁律。
+- **验证**：`NodeList-Iterable` **8/8 (100%)**，`color-valid-relative-color` **1,067/1,147**，`color-computed-relative-color` **1,055/1,169**。

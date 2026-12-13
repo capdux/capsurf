@@ -568,3 +568,6 @@
   - **`cap build -m` 外部依赖 mtime 与 `WPT_FILTER` 环境变量铁律（2026-12-13 3h 审计新增）**：
     - `cap build -m` 仅比对当前仓库 `.cp` 与二进制产物的时间戳：上游 `cp_agy` 结单更新 `/data/dev/cp/packages/*` 后，或子智能体在上一轮 `zig build` 链接期间落盘文件后，必须在下一轮 `cap build` 前 `touch` 对应本地依赖 `.cp` 文件（如 `src/layout/taffy_driver.cp`），杜绝 `[Up-to-date]` 误跳过；
     - `wpt_native_cli` 仅读取环境变量 `WPT_FILTER="p1,p2"`（严禁传 `--filter` 命令行参数否则退回默认全量集合）；批跑验收时拆出已知超慢套件（如 `derived_bits_length`、`/encoding/legacy-mb-*`）单独限流跑批，确保常规验收 `< 60s` 闭环。
+  - **测试全转 CP + `-m -d -o` 优先 + 多线程直连内核铁律（2026-12-13 用户再次确认固化）**：
+    - 未完成且尚未转写为 CP 的 `.ts` 测试，优先转换为纯 CP 测试（已转 CP 则忽略不重复转换），全部通过 **CP 多线程直连 CapSurf 内核**执行（WPT 用 `wpt_native_cli` `WPT_THREADS=16`，E2E 用 `test/e2e/cp/` 多线程直连内核，零 Bun/外部框架拖累）；
+    - 编译 `wpt_native_cli.cp`、`src/main.cp` 及所有 CP 测试二进制时，**默认一律使用 `cap build -m -d -o <out>`（模块化增量 Debug 并行编译）**，严禁日常调试默认走 `-m -r -f`（3~5 分钟）；仅当 Debug 模式确实影响测试正确性或超时（必须 Release 才能通过/定速）时，才切回 `-m -r` Release 编译。

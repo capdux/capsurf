@@ -1218,6 +1218,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
 
     if (std.ascii.eqlIgnoreCase(clean, "bogus")) return false;
     if (std.ascii.eqlIgnoreCase(clean, "currentcolor") || std.ascii.eqlIgnoreCase(clean, "transparent")) return true;
+    if (std.ascii.startsWithIgnoreCase(clean, "var(") && clean[clean.len - 1] == ')') return true;
     if (clean[0] == '#') return isValidHexColor(clean);
 
     // Fast path via cap:css when no CSS4 relative/mix/calc/none expressions are present

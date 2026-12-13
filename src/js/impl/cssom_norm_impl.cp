@@ -4027,6 +4027,18 @@ fn normIsRelCalcNumLiteral(t: []const u8): bool {
     return normIsStrictNum(s);
 }
 
+fn normHasTopLevelMulDiv(s: []const u8): bool {
+    let d: i32 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') d += 1;
+        else if (c == ')' && d > 0) d -= 1;
+        else if (d == 0 && (c == '*' || c == '/')) return true;
+    }
+    return false;
+}
+
 fn normCanonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
     const t = trimCss(expr);
     if (t.len == 0) return t;
@@ -4082,11 +4094,48 @@ fn normCanonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8
         const rhs_raw = trimCss(t[si + 1 ..]);
         let lhs = normCanonRelCalcInner(alloc, lhs_raw);
         let rhs = normCanonRelCalcInner(alloc, rhs_raw);
+        if (split_op == '/' && normIsStrictNum(rhs)) {
+            if (v := std.fmt.parseFloat(f64, rhs) catch null) {
+                if (std.math.isFinite(v) && v != 0.0) {
+                    const inv_str = formatFixedTrim(alloc, 1.0 / v, 6);
+                    rhs = lhs;
+                    lhs = inv_str;
+                    split_op = '*';
+                }
+            }
+        }
+        if (split_op == '-' && normIsRelCalcNumLiteral(rhs)) {
+            if (normIsStrictNum(rhs)) {
+                if (v := std.fmt.parseFloat(f64, rhs) catch null) {
+                    if (std.math.isFinite(v)) {
+                        const nv = if (v == 0.0) @as(f64, 0.0) else -v;
+                        rhs = formatFixedTrim(alloc, nv, 6);
+                        split_op = '+';
+                    }
+                }
+            } else if (endsWithIgnoreCase(rhs, "%") && normIsStrictNum(rhs[0 .. rhs.len - 1])) {
+                if (v := std.fmt.parseFloat(f64, rhs[0 .. rhs.len - 1]) catch null) {
+                    if (std.math.isFinite(v)) {
+                        const nv = if (v == 0.0) @as(f64, 0.0) else -v;
+                        rhs = std.fmt.allocPrint(alloc, "{s}%", .{formatFixedTrim(alloc, nv, 6)}) catch rhs;
+                        split_op = '+';
+                    }
+                }
+            }
+        }
         if (split_op == '*' || split_op == '+') {
             if (normIsRelCalcNumLiteral(rhs) && !normIsRelCalcNumLiteral(lhs)) {
                 const tmp = lhs;
                 lhs = rhs;
                 rhs = tmp;
+            }
+        }
+        if (split_op == '+' || split_op == '-') {
+            if (normHasTopLevelMulDiv(lhs)) {
+                lhs = std.fmt.allocPrint(alloc, "({s})", .{lhs}) catch lhs;
+            }
+            if (normHasTopLevelMulDiv(rhs)) {
+                rhs = std.fmt.allocPrint(alloc, "({s})", .{rhs}) catch rhs;
             }
         }
         return std.fmt.allocPrint(alloc, "{s} {c} {s}", .{ lhs, split_op, rhs }) catch t;
@@ -4176,12 +4225,16 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 if (r_toks.len >= 4) {
                     const norm_orig = normalizeSpecifiedColor(nctx, r_toks[0]);
                     let rest_norm: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let r_idx: usize = 0;
                     for (rt of r_toks[1..]) {
-                        if (startsWithIgnoreCase(rt, "calc(") && rt[rt.len - 1] == ')') {
+                        if (r_idx == 0 && std.mem.eql(u8, fn_out, "color") && r_toks.len >= 5 && std.ascii.eqlIgnoreCase(rt, "xyz")) {
+                            rest_norm.append(nctx.alloc, "xyz-d65") catch {};
+                        } else if (startsWithIgnoreCase(rt, "calc(") && rt[rt.len - 1] == ')') {
                             rest_norm.append(nctx.alloc, normCanonRelCalc(nctx.alloc, rt)) catch {};
                         } else {
                             rest_norm.append(nctx.alloc, addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, rt))) catch {};
                         }
+                        r_idx += 1;
                     }
                     const rest_str = joinSlices(nctx.alloc, rest_norm.items, " ");
                     let a_str: []const u8 = "";

@@ -1713,6 +1713,18 @@ fn isCssNumericLiteral(t: []const u8): bool {
     return isStrictJsNumber(s);
 }
 
+fn hasTopLevelMulDiv(s: []const u8): bool {
+    let d: i32 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') d += 1;
+        else if (c == ')' && d > 0) d -= 1;
+        else if (d == 0 && (c == '*' || c == '/')) return true;
+    }
+    return false;
+}
+
 fn canonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
     const t = trimCss(expr);
     if (t.len == 0) return t;
@@ -1770,11 +1782,45 @@ fn canonRelCalcInner(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
         const rhs_raw = trimCss(t[si + 1 ..]);
         let lhs = canonRelCalcInner(alloc, lhs_raw);
         let rhs = canonRelCalcInner(alloc, rhs_raw);
+        if (split_op == '/' && isStrictJsNumber(rhs)) {
+            const v = jsParseFloat(rhs);
+            if (std.math.isFinite(v) && v != 0.0) {
+                const inv_str = fmtNum(alloc, 1.0 / v);
+                rhs = lhs;
+                lhs = inv_str;
+                split_op = '*';
+            }
+        }
+        if (split_op == '-' && isCssNumericLiteral(rhs)) {
+            if (isStrictJsNumber(rhs)) {
+                const v = jsParseFloat(rhs);
+                if (std.math.isFinite(v)) {
+                    const nv = if (v == 0.0) @as(f64, 0.0) else -v;
+                    rhs = fmtNum(alloc, nv);
+                    split_op = '+';
+                }
+            } else if (endsWithIgnoreCase(rhs, "%") && isStrictJsNumber(rhs[0 .. rhs.len - 1])) {
+                const v = jsParseFloat(rhs[0 .. rhs.len - 1]);
+                if (std.math.isFinite(v)) {
+                    const nv = if (v == 0.0) @as(f64, 0.0) else -v;
+                    rhs = std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, nv)}) catch rhs;
+                    split_op = '+';
+                }
+            }
+        }
         if (split_op == '*' || split_op == '+') {
             if (isCssNumericLiteral(rhs) && !isCssNumericLiteral(lhs)) {
                 const tmp = lhs;
                 lhs = rhs;
                 rhs = tmp;
+            }
+        }
+        if (split_op == '+' || split_op == '-') {
+            if (hasTopLevelMulDiv(lhs)) {
+                lhs = std.fmt.allocPrint(alloc, "({s})", .{lhs}) catch lhs;
+            }
+            if (hasTopLevelMulDiv(rhs)) {
+                rhs = std.fmt.allocPrint(alloc, "({s})", .{rhs}) catch rhs;
             }
         }
         return std.fmt.allocPrint(alloc, "{s} {c} {s}", .{ lhs, split_op, rhs }) catch t;
@@ -2263,14 +2309,24 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
 
 struct RelVar {
     name: []const u8;
-    val: f64;
+    val: f64?;
 }
 
-fn lookupRelVar(vars: []const RelVar, name: []const u8): f64? {
+fn lookupRelVar(vars: []const RelVar, name: []const u8): RelVar? {
     for (v of vars) {
-        if (std.mem.eql(u8, v.name, name)) return v.val;
+        if (std.mem.eql(u8, v.name, name)) return v;
     }
     return null;
+}
+
+fn isMissingCat(parsed: ParsedColor, targetCat: u8): bool {
+    if (cats := getSpaceCats(parsed.space)) {
+        let i: usize = 0;
+        while (i < 3) : (i += 1) {
+            if (parsed.ch[i] == null && cats[i] == targetCat) return true;
+        }
+    }
+    return false;
 }
 
 fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const RelVar, pctScale: f64): []const u8 {
@@ -2324,8 +2380,9 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
             const right_ok = j == inner.len || !isIdentChar(inner[j]);
             const word = toLowerAlloc(alloc, inner[i..j]);
             if (left_ok && right_ok) {
-                if (vv := lookupRelVar(vars, word)) {
-                    const s = std.fmt.allocPrint(alloc, "({s})", .{fmtNumPlain(alloc, vv)}) catch "0";
+                if (rv := lookupRelVar(vars, word)) {
+                    const v_num = rv.val ?? 0.0;
+                    const s = std.fmt.allocPrint(alloc, "({s})", .{fmtNumPlain(alloc, v_num)}) catch "0";
                     out.appendSlice(alloc, s) catch {};
                     i = j;
                     continue;
@@ -2354,7 +2411,7 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
 fn evalRelExpr(alloc: std.mem.Allocator, expr: []const u8, vars: []const RelVar, pctScale: f64, isAngle: bool): f64? {
     const e = toLowerAlloc(alloc, trimCss(expr));
     if (std.mem.eql(u8, e, "none")) return null;
-    if (vv := lookupRelVar(vars, e)) return vv;
+    if (rv := lookupRelVar(vars, e)) return rv.val;
     if (endsWithIgnoreCase(e, "%")) {
         const n = jsParseFloat(e);
         return if (std.math.isNan(n)) 0.0 else (n / 100.0) * pctScale;
@@ -2396,7 +2453,7 @@ fn fmtRelAlphaSuffix(alloc: std.mem.Allocator, aRes: f64?): []const u8 {
     return " / none";
 }
 
-fn resolveRelAlpha(a: std.mem.Allocator, ap: ([]const u8)?, oa: f64, vars: []const RelVar): f64? {
+fn resolveRelAlpha(a: std.mem.Allocator, ap: ([]const u8)?, oa: f64?, vars: []const RelVar): f64? {
     if (ap_str := ap) {
         const aVal = evalRelExpr(a, ap_str, vars, 1.0, false);
         if (av := aVal) return @max(0.0, @min(1.0, av));
@@ -2454,10 +2511,10 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
     originStr = normalizeCssColorImpl(alloc, originStr, depth + 1);
 
     const parsedOrigin = parseAnyColor(alloc, originStr, depth + 1) orelse return val;
-    const oa_v = chOrZero(parsedOrigin.ch[3]);
+    const oa_opt = parsedOrigin.ch[3];
     if (isAlphaFn) {
-        const alphaVars: [1]RelVar = [RelVar{ name: "alpha", val: oa_v }];
-        const resolvedAlpha: f64? = if (alphaPart != null) resolveRelAlpha(alloc, alphaPart, oa_v, alphaVars[0..]) else parsedOrigin.ch[3];
+        const alphaVars: [1]RelVar = [RelVar{ name: "alpha", val: oa_opt }];
+        const resolvedAlpha: f64? = if (alphaPart != null) resolveRelAlpha(alloc, alphaPart, oa_opt, alphaVars[0..]) else parsedOrigin.ch[3];
         const aSuffix = fmtRelAlphaSuffix(alloc, resolvedAlpha);
         const c0 = fmtNum(alloc, parsedOrigin.ch[0]);
         const c1 = fmtNum(alloc, parsedOrigin.ch[1]);
@@ -2481,11 +2538,17 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
     const ob_v = chOrZero(srgbOrigin[2]);
 
     if (std.mem.eql(u8, fn_low, "rgb") || std.mem.eql(u8, fn_low, "rgba")) {
+        let or_opt: f64? = null;
+        if (v := srgbOrigin[0]) or_opt = v * 255.0;
+        let og_opt: f64? = null;
+        if (v := srgbOrigin[1]) og_opt = v * 255.0;
+        let ob_opt: f64? = null;
+        if (v := srgbOrigin[2]) ob_opt = v * 255.0;
         const vars: [4]RelVar = [
-            RelVar{ name: "r", val: or_v * 255.0 },
-            RelVar{ name: "g", val: og_v * 255.0 },
-            RelVar{ name: "b", val: ob_v * 255.0 },
-            RelVar{ name: "alpha", val: oa_v },
+            RelVar{ name: "r", val: or_opt },
+            RelVar{ name: "g", val: og_opt },
+            RelVar{ name: "b", val: ob_opt },
+            RelVar{ name: "alpha", val: oa_opt },
         ];
         const c1 = evalRelExpr(alloc, toks[1], vars[0..], 255.0, false);
         const c2 = evalRelExpr(alloc, toks[2], vars[0..], 255.0, false);
@@ -2497,7 +2560,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         let cb: []const u8 = "none";
         if (v := c3) cb = fmtNum(alloc, v / 255.0);
         return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{
-            cr, cg, cb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+            cr, cg, cb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
         }) catch val;
     }
 
@@ -2514,27 +2577,44 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             else if (maxv == og_v) oh = ((ob_v - or_v) / diff + 2.0) * 60.0;
             else oh = ((or_v - og_v) / diff + 4.0) * 60.0;
         }
+        const oh_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hsl"))
+            parsedOrigin.ch[0]
+        else if (isMissingCat(parsedOrigin, 'H'))
+            null
+        else
+            oh;
+        const os_opt: f64? = if (isMissingCat(parsedOrigin, 'C')) null else os * 100.0;
+        const ol_opt: f64? = if (isMissingCat(parsedOrigin, 'L')) null else ol * 100.0;
         const vars: [4]RelVar = [
-            RelVar{ name: "h", val: oh },
-            RelVar{ name: "s", val: os * 100.0 },
-            RelVar{ name: "l", val: ol * 100.0 },
-            RelVar{ name: "alpha", val: oa_v },
+            RelVar{ name: "h", val: oh_opt },
+            RelVar{ name: "s", val: os_opt },
+            RelVar{ name: "l", val: ol_opt },
+            RelVar{ name: "alpha", val: oa_opt },
         ];
         const hVal = evalRelExpr(alloc, toks[1], vars[0..], 100.0, true);
         const sVal = evalRelExpr(alloc, toks[2], vars[0..], 100.0, false);
         const lVal = evalRelExpr(alloc, toks[3], vars[0..], 100.0, false);
-        let h: f64 = 0.0;
-        if (hv := hVal) h = @mod(@mod(hv, 360.0) + 360.0, 360.0);
-        let s: f64 = 0.0;
-        if (sv := sVal) s = @max(0.0, sv) / 100.0;
-        let l: f64 = 0.0;
-        if (lv := lVal) l = lv / 100.0;
+        const aRes = resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..]);
+        if (hVal == null || sVal == null || lVal == null || aRes == null) {
+            let sh: []const u8 = "none";
+            if (hv := hVal) sh = fmtNum(alloc, @mod(@mod(hv, 360.0) + 360.0, 360.0));
+            let ss: []const u8 = "none";
+            if (sv := sVal) ss = fmtNum(alloc, @max(0.0, sv));
+            let sl: []const u8 = "none";
+            if (lv := lVal) sl = fmtNum(alloc, lv);
+            return std.fmt.allocPrint(alloc, "hsl({s} {s} {s}{s})", .{
+                sh, ss, sl, fmtRelAlphaSuffix(alloc, aRes),
+            }) catch val;
+        }
+        const h = @mod(@mod(hVal.?, 360.0) + 360.0, 360.0);
+        const s = @max(0.0, sVal.?) / 100.0;
+        const l = lVal.? / 100.0;
         const a = s * @min(l, 1.0 - l);
         return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{
             fmtNum(alloc, hslChannel(0.0, h, l, a)),
             fmtNum(alloc, hslChannel(8.0, h, l, a)),
             fmtNum(alloc, hslChannel(4.0, h, l, a)),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+            fmtRelAlphaSuffix(alloc, aRes),
         }) catch val;
     }
 
@@ -2550,21 +2630,38 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         }
         const ow = minv * 100.0;
         const obk = (1.0 - maxv) * 100.0;
+        const oh_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hwb"))
+            parsedOrigin.ch[0]
+        else if (isMissingCat(parsedOrigin, 'H'))
+            null
+        else
+            oh;
+        const ow_opt: f64? = if (isMissingCat(parsedOrigin, 'W')) null else ow;
+        const ob_opt: f64? = if (isMissingCat(parsedOrigin, 'B')) null else obk;
         const vars: [4]RelVar = [
-            RelVar{ name: "h", val: oh },
-            RelVar{ name: "w", val: ow },
-            RelVar{ name: "b", val: obk },
-            RelVar{ name: "alpha", val: oa_v },
+            RelVar{ name: "h", val: oh_opt },
+            RelVar{ name: "w", val: ow_opt },
+            RelVar{ name: "b", val: ob_opt },
+            RelVar{ name: "alpha", val: oa_opt },
         ];
         const hVal = evalRelExpr(alloc, toks[1], vars[0..], 100.0, true);
         const wVal = evalRelExpr(alloc, toks[2], vars[0..], 100.0, false);
         const bVal = evalRelExpr(alloc, toks[3], vars[0..], 100.0, false);
-        let h: f64 = 0.0;
-        if (hv := hVal) h = @mod(@mod(hv, 360.0) + 360.0, 360.0);
-        let w: f64 = 0.0;
-        if (wv := wVal) w = wv / 100.0;
-        let bk: f64 = 0.0;
-        if (bv := bVal) bk = bv / 100.0;
+        const aRes = resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..]);
+        if (hVal == null || wVal == null || bVal == null || aRes == null) {
+            let sh: []const u8 = "none";
+            if (hv := hVal) sh = fmtNum(alloc, @mod(@mod(hv, 360.0) + 360.0, 360.0));
+            let sw: []const u8 = "none";
+            if (wv := wVal) sw = fmtNum(alloc, wv);
+            let sb: []const u8 = "none";
+            if (bv := bVal) sb = fmtNum(alloc, bv);
+            return std.fmt.allocPrint(alloc, "hwb({s} {s} {s}{s})", .{
+                sh, sw, sb, fmtRelAlphaSuffix(alloc, aRes),
+            }) catch val;
+        }
+        const h = @mod(@mod(hVal.?, 360.0) + 360.0, 360.0);
+        const w = wVal.? / 100.0;
+        const bk = bVal.? / 100.0;
         let rr: f64 = 0.0;
         let gg: f64 = 0.0;
         let bb: f64 = 0.0;
@@ -2583,7 +2680,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             fmtNum(alloc, rr),
             fmtNum(alloc, gg),
             fmtNum(alloc, bb),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+            fmtRelAlphaSuffix(alloc, aRes),
         }) catch val;
     }
 
@@ -2594,10 +2691,10 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         const obLab = chOrZero(labCh[2]);
         if (std.mem.eql(u8, fn_low, "lab")) {
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: oL },
-                RelVar{ name: "a", val: oaLab },
-                RelVar{ name: "b", val: obLab },
-                RelVar{ name: "alpha", val: oa_v },
+                RelVar{ name: "l", val: labCh[0] },
+                RelVar{ name: "a", val: labCh[1] },
+                RelVar{ name: "b", val: labCh[2] },
+                RelVar{ name: "alpha", val: oa_opt },
             ];
             const cL = evalRelExpr(alloc, toks[1], vars[0..], 100.0, false);
             const ca = evalRelExpr(alloc, toks[2], vars[0..], 125.0, false);
@@ -2607,25 +2704,27 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const sa = fmtNum(alloc, ca);
             const sb = fmtNum(alloc, cb);
             return std.fmt.allocPrint(alloc, "lab({s} {s} {s}{s})", .{
-                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
             }) catch val;
         } else {
-            let lchL = oL;
-            let oC: f64 = 0.0;
-            let oH: f64 = 0.0;
+            let lchL_opt: f64? = labCh[0];
+            let oC_opt: f64? = null;
+            let oH_opt: f64? = null;
             if (std.mem.eql(u8, parsedOrigin.space, "lch")) {
-                lchL = chOrZero(parsedOrigin.ch[0]);
-                oC = chOrZero(parsedOrigin.ch[1]);
-                oH = chOrZero(parsedOrigin.ch[2]);
+                lchL_opt = parsedOrigin.ch[0];
+                oC_opt = parsedOrigin.ch[1];
+                oH_opt = parsedOrigin.ch[2];
             } else {
-                oC = std.math.hypot(oaLab, obLab);
-                oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obLab, oaLab) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+                const oC = std.math.hypot(oaLab, obLab);
+                const oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obLab, oaLab) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+                if (!isMissingCat(parsedOrigin, 'C')) oC_opt = oC;
+                if (!isMissingCat(parsedOrigin, 'H')) oH_opt = oH;
             }
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: lchL },
-                RelVar{ name: "c", val: oC },
-                RelVar{ name: "h", val: oH },
-                RelVar{ name: "alpha", val: oa_v },
+                RelVar{ name: "l", val: lchL_opt },
+                RelVar{ name: "c", val: oC_opt },
+                RelVar{ name: "h", val: oH_opt },
+                RelVar{ name: "alpha", val: oa_opt },
             ];
             const cL = evalRelExpr(alloc, toks[1], vars[0..], 100.0, false);
             const cC = evalRelExpr(alloc, toks[2], vars[0..], 150.0, false);
@@ -2637,7 +2736,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             let sH: []const u8 = "none";
             if (v := cH) sH = fmtNum(alloc, @mod(@mod(v, 360.0) + 360.0, 360.0));
             return std.fmt.allocPrint(alloc, "lch({s} {s} {s}{s})", .{
-                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
             }) catch val;
         }
     }
@@ -2649,10 +2748,10 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         const obOk = chOrZero(okCh[2]);
         if (std.mem.eql(u8, fn_low, "oklab")) {
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: oL },
-                RelVar{ name: "a", val: oaOk },
-                RelVar{ name: "b", val: obOk },
-                RelVar{ name: "alpha", val: oa_v },
+                RelVar{ name: "l", val: okCh[0] },
+                RelVar{ name: "a", val: okCh[1] },
+                RelVar{ name: "b", val: okCh[2] },
+                RelVar{ name: "alpha", val: oa_opt },
             ];
             const cL = evalRelExpr(alloc, toks[1], vars[0..], 1.0, false);
             const ca = evalRelExpr(alloc, toks[2], vars[0..], 0.4, false);
@@ -2662,25 +2761,27 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const sa = fmtNum(alloc, ca);
             const sb = fmtNum(alloc, cb);
             return std.fmt.allocPrint(alloc, "oklab({s} {s} {s}{s})", .{
-                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
             }) catch val;
         } else {
-            let okL = oL;
-            let oC: f64 = 0.0;
-            let oH: f64 = 0.0;
+            let okL_opt: f64? = okCh[0];
+            let oC_opt: f64? = null;
+            let oH_opt: f64? = null;
             if (std.mem.eql(u8, parsedOrigin.space, "oklch")) {
-                okL = chOrZero(parsedOrigin.ch[0]);
-                oC = chOrZero(parsedOrigin.ch[1]);
-                oH = chOrZero(parsedOrigin.ch[2]);
+                okL_opt = parsedOrigin.ch[0];
+                oC_opt = parsedOrigin.ch[1];
+                oH_opt = parsedOrigin.ch[2];
             } else {
-                oC = std.math.hypot(oaOk, obOk);
-                oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obOk, oaOk) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+                const oC = std.math.hypot(oaOk, obOk);
+                const oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obOk, oaOk) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+                if (!isMissingCat(parsedOrigin, 'C')) oC_opt = oC;
+                if (!isMissingCat(parsedOrigin, 'H')) oH_opt = oH;
             }
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: okL },
-                RelVar{ name: "c", val: oC },
-                RelVar{ name: "h", val: oH },
-                RelVar{ name: "alpha", val: oa_v },
+                RelVar{ name: "l", val: okL_opt },
+                RelVar{ name: "c", val: oC_opt },
+                RelVar{ name: "h", val: oH_opt },
+                RelVar{ name: "alpha", val: oa_opt },
             ];
             const cL = evalRelExpr(alloc, toks[1], vars[0..], 1.0, false);
             const cC = evalRelExpr(alloc, toks[2], vars[0..], 0.4, false);
@@ -2692,7 +2793,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             let sH: []const u8 = "none";
             if (v := cH) sH = fmtNum(alloc, @mod(@mod(v, 360.0) + 360.0, 360.0));
             return std.fmt.allocPrint(alloc, "oklch({s} {s} {s}{s})", .{
-                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
             }) catch val;
         }
     }
@@ -2701,15 +2802,12 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         const space = toLowerAlloc(alloc, trimCss(toks[1]));
         const targetSp = if (std.mem.eql(u8, space, "xyz")) "xyz-d65" else space;
         const conv = convertColor(parsedOrigin, targetSp) orelse return val;
-        const v1 = chOrZero(conv[0]);
-        const v2 = chOrZero(conv[1]);
-        const v3 = chOrZero(conv[2]);
         const isXyz = std.mem.eql(u8, targetSp, "xyz-d65") || std.mem.eql(u8, targetSp, "xyz-d50");
         const vars: [4]RelVar = [
-            RelVar{ name: if (isXyz) "x" else "r", val: v1 },
-            RelVar{ name: if (isXyz) "y" else "g", val: v2 },
-            RelVar{ name: if (isXyz) "z" else "b", val: v3 },
-            RelVar{ name: "alpha", val: oa_v },
+            RelVar{ name: if (isXyz) "x" else "r", val: conv[0] },
+            RelVar{ name: if (isXyz) "y" else "g", val: conv[1] },
+            RelVar{ name: if (isXyz) "z" else "b", val: conv[2] },
+            RelVar{ name: "alpha", val: oa_opt },
         ];
         const c1 = evalRelExpr(alloc, toks[2], vars[0..], 1.0, false);
         const c2 = evalRelExpr(alloc, toks[3], vars[0..], 1.0, false);
@@ -2719,7 +2817,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             fmtNum(alloc, c1),
             fmtNum(alloc, c2),
             fmtNum(alloc, c3),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
+            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_opt, vars[0..])),
         }) catch val;
     }
 

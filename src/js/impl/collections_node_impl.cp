@@ -1631,24 +1631,19 @@ let NL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let cid: u32 = 0;
     const ptr = getNodeListDataAndId(this_val, &cid);
     if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
-    const list = evalCollectionList(ctx, data, cid);
-    if (jsIsException(list)) return list;
-    defer JS_FreeValue(ctx, list);
-
-    const arr = JS_NewArray(ctx);
-    if (jsIsException(arr)) return arr;
-    const len = getListLength(ctx, list);
-    let i: u32 = 0;
-    while (i < len) : (i += 1) {
-        * = JS_SetPropertyUint32(ctx, arr, i, JS_GetPropertyUint32(ctx, list, i));
-    }
-    const values_fn = unsafe { JS_GetPropertyStr(ctx, arr, "values") };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const array_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Array") };
+    if (jsIsException(array_ctor)) return array_ctor;
+    defer JS_FreeValue(ctx, array_ctor);
+    const array_proto = unsafe { JS_GetPropertyStr(ctx, array_ctor, "prototype") };
+    if (jsIsException(array_proto)) return array_proto;
+    defer JS_FreeValue(ctx, array_proto);
+    const values_fn = unsafe { JS_GetPropertyStr(ctx, array_proto, "values") };
+    if (jsIsException(values_fn)) return values_fn;
     defer JS_FreeValue(ctx, values_fn);
     let dummy: [1]JSValue = [jsUndefined()];
-    const iter = JS_Call(ctx, values_fn, arr, 0, unsafe { @ptrCast(&dummy[0]) });
-    JS_FreeValue(ctx, arr);
-    return iter;
+    return JS_Call(ctx, values_fn, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
 }
 
 @c fn qjs_nl_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

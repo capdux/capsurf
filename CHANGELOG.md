@@ -7309,3 +7309,8 @@
 - **修改**：
   - `src/dom/dom.cp`、`src/js/dom_binding.cp`、`src/js/impl/{node_core_impl,index_doc_ext_impl,window_css_rules_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-parentElement` 12/12**、**`Element-insertAdjacentElement` 6/6**、**`Element-tagName` 6/6**、**`Node-isEqualNode.html` 9/9**、**`variable-css-wide-keywords-after-substitution` 6/6**、`test_variable_legal_values` **16/23 (+16)**）
+
+### Phase 1480 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{collections_node_impl,node_dom_core_impl,cssom_norm_impl,cssom_color_impl,cssom_props_impl}.cp`
+  - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`NodeList-Iterable` 8/8 (100%)**，`color-valid-relative-color` **1,067/1,147 (+54)**，`color-computed-relative-color` **1,055/1,169**；固化测试全转 CP + `-m -d -o` 优先规则）
