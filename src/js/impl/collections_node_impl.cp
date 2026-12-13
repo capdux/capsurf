@@ -27,6 +27,7 @@ import {
     JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValue,
+    JS_DefinePropertyGetSet,
     JS_DefinePropertyValueStr,
     JS_ValueToAtom,
     JS_FreeAtom,
@@ -48,10 +49,12 @@ import {
     JS_AtomToCStringLen,
     JS_ToInt32,
     JS_ToFloat64,
+    JS_GetException,
     js_malloc,
     JS_PROP_C_W_E,
     JS_PROP_ENUMERABLE,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     jsInt,
     jsBool,
     jsToBool,
@@ -84,6 +87,7 @@ struct CollectionData {
     source: JSValue;
     owner: JSValue;
     filter_key: ([]u8)?;
+    expandos: JSValue;
 }
 
 // ============================================================================
@@ -172,6 +176,7 @@ fn freeCollectionData(rt: *JSRuntime, ptr: *!?) {
         const data = unsafe { @as(*CollectionData, @ptrCast(p)) };
         JS_FreeValueRT(rt, data.source);
         JS_FreeValueRT(rt, data.owner);
+        JS_FreeValueRT(rt, data.expandos);
         freeOptSliceAlloc(data.filter_key);
         std.heap.c_allocator.destroy(data);
     }
@@ -182,6 +187,7 @@ fn markCollectionData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(rt: *JSRuntime
         const data = unsafe { @as(*CollectionData, @ptrCast(p)) };
         JS_MarkValue(rt, data.source, mark_func);
         JS_MarkValue(rt, data.owner, mark_func);
+        JS_MarkValue(rt, data.expandos, mark_func);
     }
 }
 
@@ -539,6 +545,7 @@ fn createCollectionInstance(ctx: *JSContext, class_id: u32, source: JSValue, own
         source: JS_DupValue(ctx, source),
         owner: JS_DupValue(ctx, owner),
         filter_key: if (fk := filter_key) dupSliceAlloc(fk) else null,
+        expandos: jsUndefined(),
     };
     const obj = JS_NewObjectClass(ctx, class_id);
     if (jsIsException(obj)) {
@@ -626,6 +633,58 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     return findNamedItemInList(ctx, list, key);
 }
 
+fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc: (*JSPropertyDescriptor)?): bool {
+    if (jsIsUndefined(expandos) || jsIsNull(expandos)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
+    defer JS_FreeValue(ctx, gopd);
+    if (!JS_IsFunction(ctx, gopd)) return false;
+    const key_val = jsNewString(ctx, key_s);
+    defer JS_FreeValue(ctx, key_val);
+    let args: [2]JSValue = [expandos, key_val];
+    const res = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    if (jsIsUndefined(res) || jsIsNull(res)) return false;
+    if (d := desc) {
+        const val = JS_GetPropertyStr(ctx, res, "value");
+        const get_v = JS_GetPropertyStr(ctx, res, "get");
+        const set_v = JS_GetPropertyStr(ctx, res, "set");
+        const enum_v = JS_GetPropertyStr(ctx, res, "enumerable");
+        const conf_v = JS_GetPropertyStr(ctx, res, "configurable");
+        const writ_v = JS_GetPropertyStr(ctx, res, "writable");
+        let flags: i32 = 0;
+        if (jsToBool(ctx, conf_v)) flags |= JS_PROP_CONFIGURABLE;
+        if (jsToBool(ctx, enum_v)) flags |= JS_PROP_ENUMERABLE;
+        if (jsToBool(ctx, writ_v)) flags |= JS_PROP_WRITABLE;
+        JS_FreeValue(ctx, enum_v);
+        JS_FreeValue(ctx, conf_v);
+        JS_FreeValue(ctx, writ_v);
+        if (!jsIsUndefined(get_v) || !jsIsUndefined(set_v)) {
+            flags |= 16;
+            JS_FreeValue(ctx, val);
+            d.value = jsUndefined();
+            d.getter = get_v;
+            d.setter = set_v;
+        } else {
+            JS_FreeValue(ctx, get_v);
+            JS_FreeValue(ctx, set_v);
+            d.value = val;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
+        }
+        d.flags = flags;
+    }
+    return true;
+}
+
 @c fn qjs_hc_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(obj, &cid);
@@ -637,6 +696,8 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     if (cstr == null) return 0;
     defer JS_FreeCString(ctx, cstr);
     const s = unsafe { cstr.?[0..len] };
+
+    if (hcGetExpandoDesc(ctx, data.expandos, s, desc)) return 1;
 
     if (cid == g_html_options_collection_class_id) {
         if (isHocProtoProp(s)) return 0;
@@ -844,14 +905,81 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     return 1;
 }
 
+@c fn qjs_hc_define_own_property(
+    ctx: *JSContext,
+    this_obj: JSValue,
+    prop: u32,
+    val: JSValue,
+    getter: JSValue,
+    setter: JSValue,
+    flags: i32,
+): i32 {
+    let cid: u32 = 0;
+    const ptr = getCollectionDataAndId(this_obj, &cid);
+    if (ptr == null) return 0;
+    const data = unsafe { @as(*CollectionData, @ptrCast(ptr.?)) };
+
+    let len: usize = 0;
+    const cstr = JS_AtomToCStringLen(ctx, &len, prop);
+    if (cstr == null) return 0;
+    defer JS_FreeCString(ctx, cstr);
+    const s = unsafe { cstr.?[0..len] };
+
+    if (parseArrayIndexSlice(s) != null) {
+        if ((flags & (1 << 14)) != 0) {
+            * = webidlThrowTypeError(ctx, "Cannot define indexed property on HTMLCollection");
+            return -1;
+        }
+        return 0;
+    }
+
+    if (jsIsUndefined(data.expandos)) {
+        data.expandos = JS_NewObject(ctx);
+    }
+    if (!jsIsUndefined(getter) || !jsIsUndefined(setter)) {
+        * = JS_DefinePropertyGetSet(ctx, data.expandos, prop, JS_DupValue(ctx, getter), JS_DupValue(ctx, setter), flags & 7);
+    } else {
+        * = JS_DefinePropertyValue(ctx, data.expandos, prop, JS_DupValue(ctx, val), flags & 7);
+    }
+    return 1;
+}
+
+@c fn qjs_hc_set_property(ctx: *JSContext, obj: JSValue, atom: u32, val: JSValue, receiver: JSValue, flags: i32): i32 {
+    * = receiver;
+    let cid: u32 = 0;
+    const ptr = getCollectionDataAndId(obj, &cid);
+    if (ptr == null) return 0;
+    const data = unsafe { @as(*CollectionData, @ptrCast(ptr.?)) };
+
+    let len: usize = 0;
+    const cstr = JS_AtomToCStringLen(ctx, &len, atom);
+    if (cstr == null) return 0;
+    defer JS_FreeCString(ctx, cstr);
+    const s = unsafe { cstr.?[0..len] };
+
+    if (parseArrayIndexSlice(s) != null) {
+        if ((flags & ((1 << 14) | (1 << 15))) != 0) {
+            * = webidlThrowTypeError(ctx, "Cannot assign to read only property");
+            return -1;
+        }
+        return 0;
+    }
+
+    if (jsIsUndefined(data.expandos)) {
+        data.expandos = JS_NewObject(ctx);
+    }
+    * = JS_DefinePropertyValue(ctx, data.expandos, atom, JS_DupValue(ctx, val), JS_PROP_C_W_E);
+    return 1;
+}
+
 let HC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     get_own_property: qjs_hc_get_own_property,
     get_own_property_names: qjs_hc_get_own_property_names,
     delete_property: unsafe { @ptrCast(@constCast(&qjs_hc_delete_property)) },
-    define_own_property: null,
+    define_own_property: unsafe { @ptrCast(@constCast(&qjs_hc_define_own_property)) },
     has_property: null,
     get_property: null,
-    set_property: null,
+    set_property: unsafe { @ptrCast(@constCast(&qjs_hc_set_property)) },
 };
 
 @c fn qjs_hc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

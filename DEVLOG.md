@@ -4917,3 +4917,10 @@
   - `streams_core_impl.cp`：`strategy.size` 抛 `RangeError` 与 `autoAllocateChunkSize` 保留描述符（**235/248**）。
   - `element_ext_impl.cp`：`extHasSpecialChar` 放行非 ASCII 类选择器 `.台北Táiběi`（`Element-matches` **674/675**、`Element-webkitMatchesSelector` **668/669**）。
 - **验证**：`inline-flex` **100%**、`readable-byte-streams` **9/10 (235/248)**、`Element-matches` **674/675**、`Element-webkitMatchesSelector` **668/669**。
+
+## Phase 1459: DOM `Element-classlist` 1,420/1,420 & `Document-constructor` 5/5・`css-color` 34/56
+- **核心修复**：
+  - `index_doc_ext_impl.cp`：`qjs_de_doc_create_element_ns` 清除 `up_set` 标记使 `createElementNS(HTML, "a")` 升级为 `HTMLAnchorElement`（`Document-constructor` **5/5**）。
+  - `collections_impl.cp` & `collections_node_impl.cp` & `window_page_ops_impl.cp`：`qjs_dtl_remove`/`replace` 规范化与 `SyntaxError`、`HC_EXOTIC` expando（`Element-classlist` **1,420/1,420**）。
+  - `cssom_color_impl.cp` & `cssom_props_impl.cp`：`contrast-color()` 继承计算、`alpha()` 顶层逗号与 `alpha` 专属关键字（`contrast-color-currentcolor` **1/1**、`alpha-color-parsing-invalid` 全绿）。
+- **验证**：`Element-classlist` **1,420/1,420**、`Document-constructor` **5/5**、`contrast-color-currentcolor` **1/1**、`alpha-color-*` **84/94**。

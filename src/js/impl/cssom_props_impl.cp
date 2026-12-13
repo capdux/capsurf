@@ -1067,9 +1067,36 @@ fn isValidCalcColorArg(s: []const u8): bool {
     return isMathFuncCall(s) && isValidCalcSyntax(s);
 }
 
-fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
+fn hasTopLevelComma(s: []const u8): bool {
+    let depth: usize = 0;
+    let q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == q) q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            q = ch;
+        } else if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (ch == ',' && depth == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn isValidRelCalcColorArgImpl(alloc: std.mem.Allocator, s: []const u8, allow_channel_letters: bool): bool {
     if (!isMathFuncCall(s)) return false;
-    // Replace single-letter channel keywords / alpha with "1" for calc syntax check
+    // Replace allowed channel keywords / alpha with "1" for calc syntax check
     let out: std.ArrayListUnmanaged(u8) = .empty;
     defer out.deinit(alloc);
     let i: usize = 0;
@@ -1083,14 +1110,16 @@ fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
                     i += 5;
                     continue;
                 }
-                const ch_low = toLowerAscii(s[i]);
-                if ((ch_low == 'r' || ch_low == 'g' || ch_low == 'b' || ch_low == 'h' ||
-                    ch_low == 's' || ch_low == 'l' || ch_low == 'w' || ch_low == 'a' ||
-                    ch_low == 'c' || ch_low == 'x' || ch_low == 'y' || ch_low == 'z') &&
-                    (i + 1 == s.len || !isIdentChar(s[i + 1]))) {
-                    out.append(alloc, '1') catch return false;
-                    i += 1;
-                    continue;
+                if (allow_channel_letters) {
+                    const ch_low = toLowerAscii(s[i]);
+                    if ((ch_low == 'r' || ch_low == 'g' || ch_low == 'b' || ch_low == 'h' ||
+                        ch_low == 's' || ch_low == 'l' || ch_low == 'w' || ch_low == 'a' ||
+                        ch_low == 'c' || ch_low == 'x' || ch_low == 'y' || ch_low == 'z') &&
+                        (i + 1 == s.len || !isIdentChar(s[i + 1]))) {
+                        out.append(alloc, '1') catch return false;
+                        i += 1;
+                        continue;
+                    }
                 }
             }
         }
@@ -1098,6 +1127,14 @@ fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
         i += 1;
     }
     return isValidCalcSyntax(out.items);
+}
+
+fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
+    return isValidRelCalcColorArgImpl(alloc, s, true);
+}
+
+fn isValidRelAlphaCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
+    return isValidRelCalcColorArgImpl(alloc, s, false);
 }
 
 fn isValidHexColor(v: []const u8): bool {
@@ -1522,7 +1559,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         }
 
         if (std.ascii.eqlIgnoreCase(fn_raw, "alpha")) {
-            if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
+            if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
             defer slash_parts.deinit(alloc);
             if (slash_parts.items.len != 2) return false;
@@ -1538,7 +1575,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
                     std.ascii.eqlIgnoreCase(at, "alpha") ||
-                    isValidRelCalcColorArg(alloc, at) ||
+                    isValidRelAlphaCalcColorArg(alloc, at) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");
                 if (!ok_a) return false;

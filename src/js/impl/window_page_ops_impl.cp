@@ -1023,8 +1023,8 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     const ts = poToSlice(ctx, alloc, tn);
                     JS_FreeValue(ctx, tn);
                     const ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
-                    let is_html_el = jsIsUndefined(ns_v) || jsIsNull(ns_v) || !jsToBool(ctx, ns_v);
-                    if (!is_html_el) {
+                    let is_html_el = jsIsUndefined(ns_v);
+                    if (!is_html_el && !jsIsNull(ns_v)) {
                         const nss = poToSlice(ctx, alloc, ns_v);
                         is_html_el = std.mem.eql(u8, nss, "http://www.w3.org/1999/xhtml");
                         alloc.free(nss);

@@ -919,6 +919,7 @@ fn deIsValidPiTarget(t: []const u8): bool {
         }
 
         if (is_html_ns && local_is_lower) {
+            deWeakSetDelete(ctx, up_set, el);
             const registry = deGetGlobalOrFallback(ctx, global, "customElements");
             if (deIsObj(registry)) {
                 const get_fn = JS_GetPropertyStr(ctx, registry, "get");

@@ -1092,9 +1092,11 @@ pub struct LayoutTree {
 
         // Min/max height constraints
         if (!style.min_height.is_auto && !style.min_height.is_none) {
-            const min_h = style.min_height.resolvePx(parent_h, font_px, root_px, vw, vh);
-            if (box.content_height < min_h) {
-                box.content_height = min_h;
+            if (style.min_height.length.unit != CssUnit.Percent || parent_h_definite) {
+                const min_h = style.min_height.resolvePx(parent_h, font_px, root_px, vw, vh);
+                if (box.content_height < min_h) {
+                    box.content_height = min_h;
+                }
             }
         }
         if (!style.max_height.is_auto && !style.max_height.is_none) {
@@ -1309,9 +1311,11 @@ pub struct LayoutTree {
 
         // Re-enforce min/max constraints after child & text layout
         if (!style.min_height.is_auto && !style.min_height.is_none) {
-            const min_h = style.min_height.resolvePx(avail_h, style.font_size_px, _.root_font_px, _.viewport_width, _.viewport_height);
-            if (box_after.content_height < min_h) {
-                box_after.content_height = min_h;
+            if (style.min_height.length.unit != CssUnit.Percent || parent_h_definite) {
+                const min_h = style.min_height.resolvePx(avail_h, style.font_size_px, _.root_font_px, _.viewport_width, _.viewport_height);
+                if (box_after.content_height < min_h) {
+                    box_after.content_height = min_h;
+                }
             }
         }
         if (!style.max_height.is_auto && !style.max_height.is_none) {
@@ -4893,7 +4897,8 @@ pub struct LayoutTree {
                         },
                         * => rstyle.align_self,
                     };
-                    const is_pct_h = (!rstyle.height.is_auto && !rstyle.height.is_none && !rstyle.height.is_calc && rstyle.height.length.unit == CssUnit.Percent);
+                    const is_pct_h = (!rstyle.height.is_auto && !rstyle.height.is_none && !rstyle.height.is_calc && rstyle.height.length.unit == CssUnit.Percent) ||
+                        (!rstyle.min_height.is_auto && !rstyle.min_height.is_none && !rstyle.min_height.is_calc && rstyle.min_height.length.unit == CssUnit.Percent);
                     const is_stretch_auto_h = (r_eff_align == .Stretch && rstyle.height.is_auto && !rstyle.margin_top.is_auto && !rstyle.margin_bottom.is_auto);
                     if (is_pct_h || is_stretch_auto_h) {
                         const rbox = &_.boxes.items[@as(usize, rcid)];

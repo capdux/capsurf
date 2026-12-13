@@ -1627,7 +1627,12 @@ fn fmtWb(alloc: std.mem.Allocator, ev: []const u8): []const u8 {
     if (startsWithIgnoreCase(ev, "calc(")) return canonCalcColor(alloc, ev);
     if (std.ascii.eqlIgnoreCase(ev, "none")) return "none";
     const v = jsParseFloat(ev);
-    return if (std.math.isFinite(v)) fmtFixed(alloc, v, 6) else ev;
+    if (!std.math.isFinite(v)) return ev;
+    const num_str = fmtFixed(alloc, v, 6);
+    if (endsWithIgnoreCase(ev, "%")) {
+        return std.fmt.allocPrint(alloc, "{s}%", .{num_str}) catch ev;
+    }
+    return num_str;
 }
 
 fn parseLabL(alloc: std.mem.Allocator, raw: []const u8, ok: bool): []const u8 {
@@ -1842,7 +1847,10 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                     else if (h < 240.0) { g1 = x; b1 = c; }
                     else if (h < 300.0) { r1 = x; b1 = c; }
                     else { r1 = c; b1 = x; }
-                    return fmtRgbOut(alloc, (r1 + m) * 255.0, (g1 + m) * 255.0, (b1 + m) * 255.0, a);
+                    const rr = (@round((r1 + m) * 1.0e10) / 1.0e10) * 255.0;
+                    const gg = (@round((g1 + m) * 1.0e10) / 1.0e10) * 255.0;
+                    const bb = (@round((b1 + m) * 1.0e10) / 1.0e10) * 255.0;
+                    return fmtRgbOut(alloc, rr, gg, bb, a);
                 }
             }
         }
@@ -2043,6 +2051,14 @@ fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u3
                         return mixed;
                     }
                 }
+            }
+        }
+    }
+
+    if (startsWithIgnoreCase(s, "contrast-color(") && s[s.len - 1] == ')') {
+        if (!containsWordIgnoreCase(s, "currentcolor") && !containsIgnoreCase(s, "var(")) {
+            if (cc := evalContrastColor(alloc, s, depth + 1)) {
+                return cc;
             }
         }
     }

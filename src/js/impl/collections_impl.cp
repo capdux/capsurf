@@ -456,7 +456,6 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         const s = validateDomToken(ctx, unsafe { argv[i] }) orelse return jsException();
         validated.append(alloc, s) catch { alloc.free(s); return jsException(); };
     }
-    if (validated.items.len == 0) return jsUndefined();
 
     const el_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_el") };
     const attr_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_attr") };
@@ -529,10 +528,44 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     const alloc = std.heap.c_allocator;
 
-    const old_s = validateDomToken(ctx, if (argc >= 1) unsafe { argv[0] } else jsUndefined()) orelse return jsException();
-    defer alloc.free(old_s);
-    const new_s = validateDomToken(ctx, if (argc >= 2) unsafe { argv[1] } else jsUndefined()) orelse return jsException();
-    defer alloc.free(new_s);
+    const old_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const new_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    let old_len: usize = 0;
+    const old_cstr = JS_ToCStringLen2(ctx, &old_len, old_val, 0);
+    if (old_cstr == null) return jsException();
+    const old_s = alloc.alloc(u8, old_len) catch {
+        JS_FreeCString(ctx, old_cstr);
+        return jsException();
+    };
+    if (old_len > 0) @memcpy(old_s, unsafe { old_cstr.?[0..old_len] });
+    JS_FreeCString(ctx, old_cstr);
+    defer if (old_s.len > 0) alloc.free(old_s);
+
+    let new_len: usize = 0;
+    const new_cstr = JS_ToCStringLen2(ctx, &new_len, new_val, 0);
+    if (new_cstr == null) return jsException();
+    const new_s = alloc.alloc(u8, new_len) catch {
+        JS_FreeCString(ctx, new_cstr);
+        return jsException();
+    };
+    if (new_len > 0) @memcpy(new_s, unsafe { new_cstr.?[0..new_len] });
+    JS_FreeCString(ctx, new_cstr);
+    defer if (new_s.len > 0) alloc.free(new_s);
+
+    if (old_s.len == 0 || new_s.len == 0) {
+        return webidlThrowDOMException(ctx, "The token provided must not be empty.", "SyntaxError");
+    }
+    for (c of old_s) {
+        if (isHtmlSpace(c)) {
+            return webidlThrowDOMException(ctx, "The token provided contains HTML space characters, which are not valid in tokens.", "InvalidCharacterError");
+        }
+    }
+    for (c of new_s) {
+        if (isHtmlSpace(c)) {
+            return webidlThrowDOMException(ctx, "The token provided contains HTML space characters, which are not valid in tokens.", "InvalidCharacterError");
+        }
+    }
 
     const raw = dtlCallGetterAlloc(ctx, data);
     defer if (raw.len > 0) alloc.free(raw);

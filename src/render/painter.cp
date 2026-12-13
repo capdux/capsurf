@@ -2511,9 +2511,20 @@ fn paintSvgChildrenDirect(
                 root_fs = styles[1].font_size_px;
             }
         }
+        const diag_ref = @sqrt((vb_w * vb_w + vb_h * vb_h) * 0.5);
+        let sw_s: []const u8 = "";
+        if (styles := styles_opt) {
+            const ci = @as(usize, child);
+            if (ci < styles.len) {
+                sw_s = styles[ci].svg_stroke_width;
+            }
+        }
+        if (sw_s.len == 0) {
+            if (swa := cnode.getAttribute("stroke-width")) sw_s = swa;
+        }
         let stroke_w: f32 = 1.0 * scale;
-        if (swa := cnode.getAttribute("stroke-width")) {
-            if (v := parseSvgNum(swa)) stroke_w = v * scale;
+        if (sw_s.len > 0) {
+            if (v := parseSvgDimOrPctWithFs(sw_s, diag_ref, elem_fs, root_fs)) stroke_w = v * scale;
         }
         let dashes: [64]f32 = [0.0; 64];
         let dash_count: usize = 0;
@@ -2742,7 +2753,6 @@ fn paintSvgChildrenDirect(
             let cx: f32 = 0.0;
             let cy: f32 = 0.0;
             let cr: f32 = 0.0;
-            const diag_ref = @sqrt((vb_w * vb_w + vb_h * vb_h) * 0.5);
             let cx_s: []const u8 = "";
             let cy_s: []const u8 = "";
             let r_s: []const u8 = "";

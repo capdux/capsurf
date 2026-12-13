@@ -208,7 +208,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (251 全量) | **160+/251 (10,600+/12,729, Phase 1457 增量实测)** | Phase 1456-1457 修复 Quirks `getElementsByClassName-14` **1/1**、`DocumentType-literal` **2/2** 全绿、`Document-constructor` **4/5** |
+| `/dom/nodes/` (251 全量) | **162+/251 (12,020+/12,729, Phase 1459 增量实测)** | Phase 1459 修复 `Document-constructor` **5/5**、`Element-classlist` **1,420/1,420** 全绿（**+2 文件全绿 / +1,421 子测**），`getElementsByTagName` 29/33 & 32/35 |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
@@ -479,7 +479,7 @@
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **209/224 PASS**, 15 FAIL, 0 TIMEOUT (628/698 subtests, Phase 1456 `wpt_native_cli`) | **+1/+19**：`variables-animation-math-functions` 动画自定义属性 `calc(sign(...))` 全绿 | `variable-css-wide-keywords*`、`var-ident-function` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
-| `/css/css-color/` | **32/56 PASS (9,690/10,897 subtests, Phase 1455 `wpt_native_cli`)** | **+70 子测**：`color-invalid-relative-color` **161/161** 全绿 + `alpha(from ...)` 支持 | `color-valid-hsl` (`hsla`->`hsl`), `alpha-color-parsing-invalid` |
+| `/css/css-color/` | **34/56 PASS (9,700+/10,897 subtests, Phase 1459 `wpt_native_cli`)** | **+2/+10+**：`contrast-color-currentcolor` **1/1**、`alpha-color-parsing-invalid` 全绿（`alpha-color-*` **84/94**） | `color-valid-lab` (`50%->62.5`), `alpha-color-computed` (`119.999997`) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |
