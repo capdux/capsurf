@@ -5139,3 +5139,8 @@
 - **核心修复**：
   - `node_core_impl.cp` / `index_boot_impl.cp` / `index_doc_ext_impl.cp`：新增 `validateDocumentPreInsertion` 统一校验 `Document` 子节点唯一性与相对顺序，严格按规范重排 `qjs_node_replace_child` 与 `qjs_node_insert_before` 校验顺序并打通空 `createDocument` `firstChild` 同步。
 - **验证**：`Node-replaceChild` **29/29 (100%)**，`Node-insertBefore` **40/40 (100%)**。
+
+## Phase 1492: `Document-createElement-namespace` 51/51 (100% 全绿)
+- **核心修复**：
+  - `html_shim_parser_impl.cp`：`qjs_parsed_element_ctor` 对 `contentType == "application/xhtml+xml"` 文档的 `createElement` 赋予 HTML 命名空间并保留 `localName` 大小写。
+- **验证**：`Document-createElement-namespace` **51/51 (100%)**。

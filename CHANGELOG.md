@@ -7371,3 +7371,8 @@
 - **修改**：
   - `src/js/impl/{index_boot_impl,index_doc_ext_impl,node_core_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-replaceChild` 29/29 (100%)**、**`Node-insertBefore` 40/40 (100%)**）
+
+### Phase 1492 (2026-12-13)
+- **修改**：
+  - `src/js/impl/html_shim_parser_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Document-createElement-namespace` 51/51 (100%)**）

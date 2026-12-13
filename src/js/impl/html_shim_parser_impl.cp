@@ -1446,6 +1446,18 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         let ns_js = jsNull();
         if (has_ns_arg && jsToBool(ctx, unsafe { argv[2] })) {
             ns_js = JS_DupValue(ctx, unsafe { argv[2] });
+        } else if (!has_ns_arg && owner_js.tag == JS_TAG_OBJECT) {
+            const ct_v = JS_GetPropertyStr(ctx, owner_js, "contentType");
+            if (ct_v.tag == JS_TAG_STRING) {
+                const ct_s = jsValToOwnedSlice(ctx, alloc, ct_v) catch "";
+                if (ct_s.len > 0) {
+                    if (std.mem.eql(u8, ct_s, "application/xhtml+xml")) {
+                        ns_js = jsNewString(ctx, "http://www.w3.org/1999/xhtml");
+                    }
+                    alloc.free(ct_s);
+                }
+            }
+            JS_FreeValue(ctx, ct_v);
         }
         * = JS_SetPropertyStr(ctx, obj, "namespaceURI", ns_js);
     }
