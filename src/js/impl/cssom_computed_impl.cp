@@ -2858,6 +2858,454 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     return obj;
 }
 
+fn cmParseContainerLenPx(s_raw: []const u8, font_px: f64, vw: f64, vh: f64): f64? {
+    const s = cmTrim(s_raw);
+    if (s.len == 0) return null;
+    if (cmEqlIgnoreCase(s, "0")) return 0.0;
+    if (cmEndsWithIgnoreCase(s, "px")) {
+        const v = std.fmt.parseFloat(f64, cmTrim(s[0 .. s.len - 2])) catch return null;
+        if (std.math.isFinite(v)) return v;
+        return null;
+    }
+    if (cmEndsWithIgnoreCase(s, "rem")) {
+        const v = std.fmt.parseFloat(f64, cmTrim(s[0 .. s.len - 3])) catch return null;
+        if (std.math.isFinite(v)) return v * 16.0;
+        return null;
+    }
+    if (cmEndsWithIgnoreCase(s, "em")) {
+        const v = std.fmt.parseFloat(f64, cmTrim(s[0 .. s.len - 2])) catch return null;
+        if (std.math.isFinite(v)) return v * font_px;
+        return null;
+    }
+    if (cmEndsWithIgnoreCase(s, "vw")) {
+        const v = std.fmt.parseFloat(f64, cmTrim(s[0 .. s.len - 2])) catch return null;
+        if (std.math.isFinite(v)) return v * vw / 100.0;
+        return null;
+    }
+    if (cmEndsWithIgnoreCase(s, "vh")) {
+        const v = std.fmt.parseFloat(f64, cmTrim(s[0 .. s.len - 2])) catch return null;
+        if (std.math.isFinite(v)) return v * vh / 100.0;
+        return null;
+    }
+    return null;
+}
+
+fn cmFindNextCmpOp(s: []const u8, pos_out: *usize, len_out: *usize, kind_out: *u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (i + 1 < s.len && s[i] == '>' && s[i + 1] == '=') {
+            pos_out.* = i; len_out.* = 2; kind_out.* = 3; return true;
+        }
+        if (i + 1 < s.len && s[i] == '<' && s[i + 1] == '=') {
+            pos_out.* = i; len_out.* = 2; kind_out.* = 4; return true;
+        }
+        if (s[i] == '>') {
+            pos_out.* = i; len_out.* = 1; kind_out.* = 1; return true;
+        }
+        if (s[i] == '<') {
+            pos_out.* = i; len_out.* = 1; kind_out.* = 2; return true;
+        }
+        if (s[i] == '=') {
+            pos_out.* = i; len_out.* = 1; kind_out.* = 5; return true;
+        }
+    }
+    return false;
+}
+
+fn cmEvalCmp(lhs: f64, kind: u8, rhs: f64): bool {
+    if (kind == 1) return lhs > rhs;
+    if (kind == 2) return lhs < rhs;
+    if (kind == 3) return lhs >= rhs;
+    if (kind == 4) return lhs <= rhs;
+    if (kind == 5) return @abs(lhs - rhs) < 0.01;
+    return false;
+}
+
+fn cmEvalContainerAtom(raw_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+    let s = cmTrim(raw_in);
+    if (s.len == 0) return false;
+    if (cmStartsWithIgnoreCase(s, "not")) {
+        const after = cmTrim(s[3..]);
+        if (after.len > 0 && after[0] == '(') {
+            return !cmEvalContainerCond(after, cw, ch, has_block, font_px, vw, vh);
+        }
+    }
+    while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+        let depth: i32 = 0;
+        let matching = true;
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') depth += 1 else if (s[i] == ')') depth -= 1;
+            if (depth == 0 && i + 1 < s.len) {
+                matching = false;
+                break;
+            }
+        }
+        if (!matching) break;
+        s = cmTrim(s[1 .. s.len - 1]);
+    }
+    if (s.len == 0) return false;
+    if (cmIndexOfIgnoreCase(s, " and ") != null || cmIndexOfIgnoreCase(s, " or ") != null || cmIndexOfIgnoreCase(s, ")and(") != null || cmIndexOfIgnoreCase(s, ")or(") != null) {
+        return cmEvalContainerCond(s, cw, ch, has_block, font_px, vw, vh);
+    }
+
+    if (colon := std.mem.indexOfScalar(u8, s, ':')) {
+        const prop = cmTrim(s[0..colon]);
+        const val_s = cmTrim(s[colon + 1 ..]);
+        const rhs = cmParseContainerLenPx(val_s, font_px, vw, vh) orelse return false;
+        if (cmEqlIgnoreCase(prop, "min-width") || cmEqlIgnoreCase(prop, "min-inline-size")) return cw >= rhs;
+        if (cmEqlIgnoreCase(prop, "max-width") || cmEqlIgnoreCase(prop, "max-inline-size")) return cw <= rhs;
+        if (cmEqlIgnoreCase(prop, "width") || cmEqlIgnoreCase(prop, "inline-size")) return @abs(cw - rhs) < 0.01;
+        if (cmEqlIgnoreCase(prop, "min-height") || cmEqlIgnoreCase(prop, "min-block-size")) return has_block && ch >= rhs;
+        if (cmEqlIgnoreCase(prop, "max-height") || cmEqlIgnoreCase(prop, "max-block-size")) return has_block && ch <= rhs;
+        if (cmEqlIgnoreCase(prop, "height") || cmEqlIgnoreCase(prop, "block-size")) return has_block && @abs(ch - rhs) < 0.01;
+        return false;
+    }
+
+    let op1_pos: usize = 0;
+    let op1_len: usize = 0;
+    let op1_kind: u8 = 0;
+    if (!cmFindNextCmpOp(s, &op1_pos, &op1_len, &op1_kind)) return false;
+    const lhs_s = cmTrim(s[0..op1_pos]);
+    const rest_s = cmTrim(s[op1_pos + op1_len ..]);
+    let op2_pos: usize = 0;
+    let op2_len: usize = 0;
+    let op2_kind: u8 = 0;
+    if (cmFindNextCmpOp(rest_s, &op2_pos, &op2_len, &op2_kind)) {
+        const mid_s = cmTrim(rest_s[0..op2_pos]);
+        const rhs_s = cmTrim(rest_s[op2_pos + op2_len ..]);
+        let pval: f64 = 0.0;
+        if (cmEqlIgnoreCase(mid_s, "width") || cmEqlIgnoreCase(mid_s, "inline-size")) {
+            pval = cw;
+        } else if (cmEqlIgnoreCase(mid_s, "height") || cmEqlIgnoreCase(mid_s, "block-size")) {
+            if (!has_block) return false;
+            pval = ch;
+        } else {
+            return false;
+        }
+        const v1 = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
+        const v2 = cmParseContainerLenPx(rhs_s, font_px, vw, vh) orelse return false;
+        return cmEvalCmp(v1, op1_kind, pval) && cmEvalCmp(pval, op2_kind, v2);
+    }
+    if (cmEqlIgnoreCase(lhs_s, "width") || cmEqlIgnoreCase(lhs_s, "inline-size")) {
+        const rhs = cmParseContainerLenPx(rest_s, font_px, vw, vh) orelse return false;
+        return cmEvalCmp(cw, op1_kind, rhs);
+    }
+    if (cmEqlIgnoreCase(lhs_s, "height") || cmEqlIgnoreCase(lhs_s, "block-size")) {
+        if (!has_block) return false;
+        const rhs = cmParseContainerLenPx(rest_s, font_px, vw, vh) orelse return false;
+        return cmEvalCmp(ch, op1_kind, rhs);
+    }
+    if (cmEqlIgnoreCase(rest_s, "width") || cmEqlIgnoreCase(rest_s, "inline-size")) {
+        const lhs = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
+        return cmEvalCmp(lhs, op1_kind, cw);
+    }
+    if (cmEqlIgnoreCase(rest_s, "height") || cmEqlIgnoreCase(rest_s, "block-size")) {
+        if (!has_block) return false;
+        const lhs = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
+        return cmEvalCmp(lhs, op1_kind, ch);
+    }
+    return false;
+}
+
+fn cmIsContainerKwAt(s: []const u8, pos: usize, kw: []const u8): bool {
+    if (pos + kw.len > s.len) return false;
+    if (!cmEqlIgnoreCase(s[pos .. pos + kw.len], kw)) return false;
+    const before_ok = (pos == 0) || cmIsWs(s[pos - 1]) || s[pos - 1] == ')';
+    const after_ok = (pos + kw.len == s.len) || cmIsWs(s[pos + kw.len]) || s[pos + kw.len] == '(';
+    return before_ok && after_ok;
+}
+
+fn cmEvalContainerAnd(s_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+    const s = cmTrim(s_in);
+    if (s.len == 0) return false;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    while (pos < s.len) : (pos += 1) {
+        if (s[pos] == '(') {
+            depth += 1;
+        } else if (s[pos] == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 && cmIsContainerKwAt(s, pos, "and")) {
+            const seg = cmTrim(s[seg_start..pos]);
+            if (seg.len == 0 || !cmEvalContainerAtom(seg, cw, ch, has_block, font_px, vw, vh)) return false;
+            pos += 3;
+            seg_start = pos;
+            continue;
+        }
+    }
+    const tail = cmTrim(s[seg_start..]);
+    return tail.len > 0 && cmEvalContainerAtom(tail, cw, ch, has_block, font_px, vw, vh);
+}
+
+fn cmEvalContainerCond(cond_raw: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+    const s = cmTrim(cond_raw);
+    if (s.len == 0) return false;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    while (pos < s.len) : (pos += 1) {
+        if (s[pos] == '(') {
+            depth += 1;
+        } else if (s[pos] == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 && (s[pos] == ',' || cmIsContainerKwAt(s, pos, "or"))) {
+            const seg = cmTrim(s[seg_start..pos]);
+            if (seg.len > 0 && cmEvalContainerAnd(seg, cw, ch, has_block, font_px, vw, vh)) return true;
+            if (s[pos] != ',') pos += 2 else pos += 1;
+            seg_start = pos;
+            continue;
+        }
+    }
+    const tail = cmTrim(s[seg_start..]);
+    return tail.len > 0 && cmEvalContainerAnd(tail, cw, ch, has_block, font_px, vw, vh);
+}
+
+fn cmContainerNameMatches(cname_list: []const u8, target_name: []const u8): bool {
+    if (target_name.len == 0) return true;
+    const trimmed = cmTrim(cname_list);
+    if (trimmed.len == 0 || cmEqlIgnoreCase(trimmed, "none")) return false;
+    let it = std.mem.tokenizeAny(u8, trimmed, " \t\r\n");
+    while (tok := it.next()) {
+        if (std.mem.eql(u8, tok, target_name)) return true;
+    }
+    return false;
+}
+
+fn cmPseudoSelectorMatchBase(sel: []const u8, pseudo_norm: []const u8): ([]const u8)? {
+    const sp = cmTrim(sel);
+    if (sp.len >= pseudo_norm.len && cmEndsWithIgnoreCase(sp, pseudo_norm)) {
+        const base_raw = cmTrim(sp[0 .. sp.len - pseudo_norm.len]);
+        return if (base_raw.len > 0) base_raw else "*";
+    }
+    if (std.mem.eql(u8, pseudo_norm, "::before") && sp.len >= 7 && cmEndsWithIgnoreCase(sp, ":before")) {
+        if (sp.len == 7 || sp[sp.len - 8] != ':') {
+            const base_raw = cmTrim(sp[0 .. sp.len - 7]);
+            return if (base_raw.len > 0) base_raw else "*";
+        }
+    }
+    if (std.mem.eql(u8, pseudo_norm, "::after") && sp.len >= 6 && cmEndsWithIgnoreCase(sp, ":after")) {
+        if (sp.len == 6 || sp[sp.len - 7] != ':') {
+            const base_raw = cmTrim(sp[0 .. sp.len - 6]);
+            return if (base_raw.len > 0) base_raw else "*";
+        }
+    }
+    return null;
+}
+
+fn cmResolveContainerPseudoProp(
+    cctx: CmCtx,
+    element: JSValue,
+    pseudo_norm: []const u8,
+    prop_kebab: []const u8,
+): ([]const u8)? {
+    const ctx = cctx.ctx;
+    const global_obj = cctx.global_obj;
+    const alloc = cctx.alloc;
+    if (pseudo_norm.len == 0 || prop_kebab.len == 0 || !cmIsObject(element)) return null;
+
+    const nt_val = JS_GetPropertyStr(ctx, element, "nodeType");
+    let nt: i32 = 0;
+    const is_el = JS_ToInt32(ctx, &nt, nt_val) == 0 && nt == 1;
+    JS_FreeValue(ctx, nt_val);
+    if (!is_el) return null;
+
+    let doc = JS_GetPropertyStr(ctx, element, "ownerDocument");
+    if (!cmIsObject(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetPropertyStr(ctx, global_obj, "document");
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (!cmIsObject(doc)) return null;
+
+    const qsa_fn = JS_GetPropertyStr(ctx, doc, "querySelectorAll");
+    defer JS_FreeValue(ctx, qsa_fn);
+    if (!JS_IsFunction(ctx, qsa_fn)) return null;
+
+    const j_style_tag = jsNewString(ctx, "style");
+    defer JS_FreeValue(ctx, j_style_tag);
+    let q_args: [1]JSValue = [j_style_tag];
+    const styles = JS_Call(ctx, qsa_fn, doc, 1, unsafe { @ptrCast(&q_args[0]) });
+    if (jsIsException(styles)) {
+        cmClearException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, styles);
+
+    let styles_len: i32 = 0;
+    if (cmIsObject(styles)) {
+        const j_len = JS_GetPropertyStr(ctx, styles, "length");
+        defer JS_FreeValue(ctx, j_len);
+        * = JS_ToInt32(ctx, &styles_len, j_len);
+    }
+    if (styles_len <= 0) return null;
+
+    let style_texts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let has_cq = false;
+    let si: u32 = 0;
+    const sl_u = @as(u32, @intCast(styles_len));
+    while (si < sl_u) : (si += 1) {
+        const st = JS_GetPropertyUint32(ctx, styles, si);
+        defer JS_FreeValue(ctx, st);
+        const txt = cmGetPropStrAlloc(cctx, st, "textContent") ?? "";
+        if (txt.len > 0 && cmIndexOfIgnoreCase(txt, "@container") != null) {
+            has_cq = true;
+            style_texts.append(alloc, txt) catch {};
+        }
+    }
+    if (!has_cq) return null;
+
+    const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs_fn);
+    if (!JS_IsFunction(ctx, gcs_fn)) return null;
+
+    const dims = cmGetViewportDims(ctx, global_obj);
+    let winning_val: ([]const u8)? = null;
+    let winning_imp = false;
+
+    for (css_txt of style_texts.items) {
+        const clean = cmStripCssComments(alloc, css_txt);
+        const chunks = cmSplitStylesheetRules(alloc, clean);
+        for (raw_chunk of chunks) {
+            const chunk = cmTrim(raw_chunk);
+            if (chunk.len < 12 || !cmStartsWithIgnoreCase(chunk, "@container")) continue;
+            if (!cmIsWs(chunk[10]) && chunk[10] != '(') continue;
+            const brace = std.mem.indexOfScalar(u8, chunk, '{') orelse continue;
+            const close = std.mem.lastIndexOfScalar(u8, chunk, '}') orelse continue;
+            if (close <= brace) continue;
+
+            const prelude = cmTrim(chunk[10..brace]);
+            const body = cmTrim(chunk[brace + 1 .. close]);
+            let cname: []const u8 = "";
+            let cond: []const u8 = prelude;
+            if (lp := std.mem.indexOfScalar(u8, prelude, '(')) {
+                const before = cmTrim(prelude[0..lp]);
+                if (before.len > 0 && !cmEqlIgnoreCase(before, "not")) {
+                    if (before.len >= 4 && cmEndsWithIgnoreCase(before, "not") && cmIsWs(before[before.len - 4])) {
+                        cname = cmTrim(before[0 .. before.len - 3]);
+                        cond = cmTrim(prelude[before.len - 3 ..]);
+                    } else {
+                        cname = before;
+                        cond = cmTrim(prelude[lp..]);
+                    }
+                }
+            }
+
+            let cond_matched = false;
+            let cur = JS_DupValue(ctx, element);
+            while (cmIsObject(cur)) {
+                const cnt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+                let cnt: i32 = 0;
+                const ok_el = JS_ToInt32(ctx, &cnt, cnt_v) == 0 && cnt == 1;
+                JS_FreeValue(ctx, cnt_v);
+                if (!ok_el) {
+                    JS_FreeValue(ctx, cur);
+                    break;
+                }
+
+                let g_args: [1]JSValue = [cur];
+                const cs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+                if (jsIsException(cs)) {
+                    cmClearException(ctx);
+                } else {
+                    const ct = cmTrim(cmGetPropStrAlloc(cctx, cs, "containerType") ?? "");
+                    const is_size_c = cmEqlIgnoreCase(ct, "size") || cmEqlIgnoreCase(ct, "inline-size");
+                    if (is_size_c) {
+                        const cn = cmGetPropStrAlloc(cctx, cs, "containerName") ?? "";
+                        if (cmContainerNameMatches(cn, cname)) {
+                            const gbr = JS_GetPropertyStr(ctx, cur, "getBoundingClientRect");
+                            defer JS_FreeValue(ctx, gbr);
+                            if (JS_IsFunction(ctx, gbr)) {
+                                const r_val = JS_Call(ctx, gbr, cur, 0, cmDummyPtr());
+                                if (jsIsException(r_val)) {
+                                    cmClearException(ctx);
+                                } else {
+                                    if (rc := cmReadJsRect(ctx, r_val)) {
+                                        const pad_l = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "paddingLeft") ?? "");
+                                        const pad_r = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "paddingRight") ?? "");
+                                        const pad_t = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "paddingTop") ?? "");
+                                        const pad_b = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "paddingBottom") ?? "");
+                                        const b_l = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "borderLeftWidth") ?? "");
+                                        const b_r = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "borderRightWidth") ?? "");
+                                        const b_t = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "borderTopWidth") ?? "");
+                                        const b_b = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "borderBottomWidth") ?? "");
+                                        const cw = @max(0.0, rc.width - pad_l - pad_r - b_l - b_r);
+                                        const ch = @max(0.0, rc.height - pad_t - pad_b - b_t - b_b);
+                                        const has_block = cmEqlIgnoreCase(ct, "size");
+                                        let fpx = cmParsePxFloat(cmGetPropStrAlloc(cctx, cs, "fontSize") ?? "16px");
+                                        if (fpx <= 0.0) fpx = 16.0;
+                                        cond_matched = cmEvalContainerCond(cond, cw, ch, has_block, fpx, dims[0], dims[1]);
+                                    }
+                                    JS_FreeValue(ctx, r_val);
+                                }
+                            }
+                            JS_FreeValue(ctx, cs);
+                            JS_FreeValue(ctx, cur);
+                            break;
+                        }
+                    }
+                    JS_FreeValue(ctx, cs);
+                }
+                const next_cur = JS_GetPropertyStr(ctx, cur, "parentElement");
+                JS_FreeValue(ctx, cur);
+                cur = next_cur;
+            }
+            if (!cond_matched) continue;
+
+            const inner_chunks = cmSplitStylesheetRules(alloc, body);
+            for (raw_ir of inner_chunks) {
+                const ir = cmTrim(raw_ir);
+                if (ir.len == 0 || ir[0] == '@') continue;
+                const ib = std.mem.indexOfScalar(u8, ir, '{') orelse continue;
+                const ic = std.mem.lastIndexOfScalar(u8, ir, '}') orelse continue;
+                if (ib == 0 || ic <= ib) continue;
+                const sel_text = cmTrim(ir[0..ib]);
+                const decl_body = cmTrim(ir[ib + 1 .. ic]);
+                const sel_parts = cmSplitTopLevelComma(alloc, sel_text);
+                let matched_rule = false;
+                for (raw_sp of sel_parts) {
+                    if (base := cmPseudoSelectorMatchBase(raw_sp, pseudo_norm)) {
+                        if (cmElMatches(ctx, element, base)) {
+                            matched_rule = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched_rule) continue;
+
+                let it = std.mem.splitScalar(u8, decl_body, ';');
+                while (decl := it.next()) {
+                    const colon = std.mem.indexOfScalar(u8, decl, ':') orelse continue;
+                    if (colon == 0) continue;
+                    const pname = cmTrim(decl[0..colon]);
+                    if (!cmEqlIgnoreCase(pname, prop_kebab)) continue;
+                    const raw_v = cmTrim(decl[colon + 1 ..]);
+                    let is_imp = false;
+                    if (cmEndsWithIgnoreCase(raw_v, "!important")) {
+                        is_imp = true;
+                    } else if (bang := std.mem.lastIndexOfScalar(u8, raw_v, '!')) {
+                        if (cmEqlIgnoreCase(cmTrim(raw_v[bang + 1 ..]), "important")) is_imp = true;
+                    }
+                    const pval = cmStripTrailingImportant(raw_v);
+                    if (pval.len > 0 && (is_imp || !winning_imp)) {
+                        winning_val = alloc.dupe(u8, pval) catch null;
+                        if (is_imp) winning_imp = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (wv := winning_val) {
+        if (std.mem.eql(u8, prop_kebab, "content") && wv.len >= 2 && wv[0] == '\'' && wv[wv.len - 1] == '\'') {
+            return std.fmt.allocPrint(alloc, "\"{s}\"", .{wv[1 .. wv.len - 1]}) catch wv;
+        }
+        return wv;
+    }
+    return null;
+}
+
 @c fn qjs_computed_get_property_value(
     ctx: *JSContext,
     this_val: JSValue,
@@ -2875,6 +3323,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const element = unsafe { func_data[2] };
     const ov_obj = unsafe { func_data[3] };
     const has_pseudo = JS_ToBool(ctx, unsafe { func_data[4] }) != 0;
+    const pseudo_val = unsafe { func_data[5] };
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2886,6 +3335,17 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const raw_name = cmTrim(cmJsToStr(cctx, unsafe { argv[0] }));
     if (raw_name.len == 0) return jsNewString(ctx, "");
     const k = if (std.mem.startsWith(u8, raw_name, "--")) raw_name else cmToLowerAlloc(alloc, raw_name);
+
+    if (has_pseudo) {
+        const pseudo_s = cmJsToStr(cctx, pseudo_val);
+        if (cq_val := cmResolveContainerPseudoProp(cctx, element, pseudo_s, k)) {
+            if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) {
+                const rc = if (std.mem.eql(u8, k, "color")) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver);
+                return jsNewString(ctx, normalizePropColors(cctx, alloc, k, cq_val, rc));
+            }
+            return jsNewString(ctx, cq_val);
+        }
+    }
 
     const ov_map = cmOverridesObjToMap(cctx, ov_obj);
     if (om := ov_map) {
@@ -3010,6 +3470,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const element = unsafe { func_data[1] };
     const ov_obj = unsafe { func_data[2] };
     const has_pseudo = JS_ToBool(ctx, unsafe { func_data[3] }) != 0;
+    const pseudo_val = unsafe { func_data[4] };
 
     if (prop.tag != JS_TAG_STRING) {
         const atom = JS_ValueToAtom(ctx, prop);
@@ -3027,8 +3488,8 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     const prop_s = cmJsToStr(cctx, prop);
 
     if (std.mem.eql(u8, prop_s, "getPropertyValue")) {
-        let gpv_data: [5]JSValue = [target, receiver, element, ov_obj, unsafe { func_data[3] }];
-        return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 5, unsafe { @ptrCast(&gpv_data[0]) });
+        let gpv_data: [6]JSValue = [target, receiver, element, ov_obj, unsafe { func_data[3] }, pseudo_val];
+        return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 6, unsafe { @ptrCast(&gpv_data[0]) });
     }
 
     if (std.mem.eql(u8, prop_s, "cssFloat") || std.mem.eql(u8, prop_s, "float")) {
@@ -3062,6 +3523,14 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
     }
 
     if (std.mem.eql(u8, kebab, "color")) {
+        if (has_pseudo) {
+            const pseudo_s = cmJsToStr(cctx, pseudo_val);
+            if (cq_col := cmResolveContainerPseudoProp(cctx, element, pseudo_s, "color")) {
+                const parent_col = if (cmNeedsCurColorNorm(cq_col)) cmGetParentColor(cctx, element) else "rgb(0, 0, 0)";
+                const val2 = normalizePropColors(cctx, alloc, "color", cq_col, parent_col);
+                return jsNewString(ctx, if (val2.len > 0) val2 else "rgb(0, 0, 0)");
+            }
+        }
         const val0 = cmGetPropertyValueStr(cctx, target, "color") ?? "";
         const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "color", val0);
         if (val1.len > 0) {
@@ -3298,6 +3767,17 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
         }
     }
 
+    if (has_pseudo && !std.mem.startsWith(u8, prop_s, "--")) {
+        const pseudo_s = cmJsToStr(cctx, pseudo_val);
+        if (cq_val := cmResolveContainerPseudoProp(cctx, element, pseudo_s, kebab)) {
+            if (!cmIsColorSkipProp(kebab)) {
+                const rc = cmGetReceiverColor(cctx, receiver);
+                return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, cq_val, rc));
+            }
+            return jsNewString(ctx, cq_val);
+        }
+    }
+
     const prop_z = cmDupeZ(alloc, prop_s);
     const tval = JS_GetPropertyStr(ctx, target, prop_z.ptr);
     if (jsIsException(tval)) {
@@ -3385,6 +3865,16 @@ fn wrapComputedStyleDecl(
 
     const pseudo_s = cmTrim(cmJsToStr(cctx, pseudo_elt));
     const has_pseudo = pseudo_s.len > 0;
+    let pseudo_norm: []const u8 = "";
+    if (has_pseudo) {
+        let p_low = cmToLowerAlloc(alloc, pseudo_s);
+        if (std.mem.startsWith(u8, p_low, ":") && !std.mem.startsWith(u8, p_low, "::")) {
+            p_low = std.fmt.allocPrint(alloc, ":{s}", .{p_low}) catch p_low;
+        }
+        pseudo_norm = p_low;
+    }
+    const pseudo_val = if (has_pseudo) jsNewString(ctx, pseudo_norm) else jsNull();
+    defer JS_FreeValue(ctx, pseudo_val);
     let ov_obj = jsNull();
     if (!has_pseudo) {
         if (ov_map := getDynamicLinkOverrides(cctx, element)) {
@@ -3400,8 +3890,8 @@ fn wrapComputedStyleDecl(
     const handler = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, handler);
 
-    let trap_data: [4]JSValue = [decl, element, ov_obj, jsBool(has_pseudo)];
-    const get_trap = JS_NewCFunctionData2(ctx, qjs_computed_proxy_get, "get", 3, 0, 4, unsafe { @ptrCast(&trap_data[0]) });
+    let trap_data: [5]JSValue = [decl, element, ov_obj, jsBool(has_pseudo), pseudo_val];
+    const get_trap = JS_NewCFunctionData2(ctx, qjs_computed_proxy_get, "get", 3, 0, 5, unsafe { @ptrCast(&trap_data[0]) });
     const has_trap = JS_NewCFunction2(ctx, qjs_computed_proxy_has, "has", 2, JS_CFUNC_generic, 0);
     * = JS_SetPropertyStr(ctx, handler, "get", get_trap);
     * = JS_SetPropertyStr(ctx, handler, "has", has_trap);
@@ -3467,6 +3957,41 @@ fn wrapComputedStyleDecl(
     return wrapComputedStyleDecl(ctx, global_obj, raw, element, pseudo_elt);
 }
 
+@c fn qjs_gcs_dispatch(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const state = unsafe { func_data[0] };
+    const enhanced = unsafe { func_data[1] };
+    let has_pseudo = false;
+    if (argc >= 2) {
+        const pval = unsafe { argv[1] };
+        if (pval.tag != JS_TAG_NULL && pval.tag != JS_TAG_UNDEFINED) {
+            let plen: usize = 0;
+            const p_ptr = JS_ToCStringLen2(ctx, &plen, pval, 0);
+            if (p_ptr != null) {
+                const p_slice = unsafe { p_ptr.?[0..plen] };
+                has_pseudo = cmTrim(p_slice).len > 0;
+                JS_FreeCString(ctx, p_ptr);
+            }
+        }
+    }
+    if (has_pseudo) {
+        return JS_Call(ctx, enhanced, this_val, argc, argv);
+    }
+    const ov = JS_GetPropertyStr(ctx, state, "override");
+    defer JS_FreeValue(ctx, ov);
+    if (JS_IsFunction(ctx, ov)) {
+        return JS_Call(ctx, ov, this_val, argc, argv);
+    }
+    return JS_Call(ctx, enhanced, this_val, argc, argv);
+}
+
 @c fn qjs_gcs_getter(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3481,10 +4006,12 @@ fn wrapComputedStyleDecl(
     * = magic;
     const state = unsafe { func_data[0] };
     const enhanced = unsafe { func_data[1] };
+    const dispatch = unsafe { func_data[2] };
 
     const ov = JS_GetPropertyStr(ctx, state, "override");
-    if (ov.tag != JS_TAG_NULL && ov.tag != JS_TAG_UNDEFINED) return ov;
+    const has_ov = ov.tag != JS_TAG_NULL && ov.tag != JS_TAG_UNDEFINED;
     JS_FreeValue(ctx, ov);
+    if (has_ov) return JS_DupValue(ctx, dispatch);
 
     const cap = JS_GetPropertyStr(ctx, state, "captured");
     const has_cap = cap.tag != JS_TAG_NULL && cap.tag != JS_TAG_UNDEFINED;
@@ -3507,8 +4034,9 @@ fn wrapComputedStyleDecl(
     const fn_val = unsafe { argv[0] };
     const state = unsafe { func_data[0] };
     const enhanced = unsafe { func_data[1] };
+    const dispatch = unsafe { func_data[2] };
 
-    if (cmSameJsValue(fn_val, enhanced)) return jsUndefined();
+    if (cmSameJsValue(fn_val, enhanced) || cmSameJsValue(fn_val, dispatch)) return jsUndefined();
     const cap = JS_GetPropertyStr(ctx, state, "captured");
     defer JS_FreeValue(ctx, cap);
     if (cmSameJsValue(fn_val, cap)) return jsUndefined();
@@ -3537,11 +4065,12 @@ fn wrapComputedStyleDecl(
 
     const state = unsafe { func_data[0] };
     const enhanced = unsafe { func_data[1] };
+    const dispatch = unsafe { func_data[2] };
     const atom = JS_NewAtom(ctx, "getComputedStyle");
     defer JS_FreeAtom(ctx, atom);
 
     const existing = JS_GetProperty(ctx, target_obj, atom);
-    if (JS_IsFunction(ctx, existing) && !cmSameJsValue(existing, enhanced)) {
+    if (JS_IsFunction(ctx, existing) && !cmSameJsValue(existing, enhanced) && !cmSameJsValue(existing, dispatch)) {
         const cap = JS_GetPropertyStr(ctx, state, "captured");
         const has_cap = cap.tag != JS_TAG_NULL && cap.tag != JS_TAG_UNDEFINED;
         JS_FreeValue(ctx, cap);
@@ -3551,9 +4080,9 @@ fn wrapComputedStyleDecl(
     }
     JS_FreeValue(ctx, existing);
 
-    let data: [2]JSValue = [state, enhanced];
-    const getter = JS_NewCFunctionData2(ctx, qjs_gcs_getter, "get", 0, 0, 2, unsafe { @ptrCast(&data[0]) });
-    const setter = JS_NewCFunctionData2(ctx, qjs_gcs_setter, "set", 1, 0, 2, unsafe { @ptrCast(&data[0]) });
+    let data: [3]JSValue = [state, enhanced, dispatch];
+    const getter = JS_NewCFunctionData2(ctx, qjs_gcs_getter, "get", 0, 0, 3, unsafe { @ptrCast(&data[0]) });
+    const setter = JS_NewCFunctionData2(ctx, qjs_gcs_setter, "set", 1, 0, 3, unsafe { @ptrCast(&data[0]) });
     * = JS_DefinePropertyGetSet(ctx, target_obj, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     return jsUndefined();
 }
@@ -3577,6 +4106,10 @@ pub fn registerCssomComputedHelpers(ctx: *JSContext, global: JSValue) {
     const enhanced_fn = JS_NewCFunctionData2(ctx, qjs_enhanced_get_computed_style, "getComputedStyle", 2, 0, 1, unsafe { @ptrCast(&e_data[0]) });
     defer JS_FreeValue(ctx, enhanced_fn);
 
+    let d_data: [2]JSValue = [state, enhanced_fn];
+    const dispatch_fn = JS_NewCFunctionData2(ctx, qjs_gcs_dispatch, "getComputedStyle", 2, 0, 2, unsafe { @ptrCast(&d_data[0]) });
+    defer JS_FreeValue(ctx, dispatch_fn);
+
     const mark_fn = JS_GetPropertyStr(ctx, global, "markNative");
     defer JS_FreeValue(ctx, mark_fn);
     if (JS_IsFunction(ctx, mark_fn)) {
@@ -3585,12 +4118,15 @@ pub fn registerCssomComputedHelpers(ctx: *JSContext, global: JSValue) {
         let m_args: [2]JSValue = [enhanced_fn, j_name];
         const mr = JS_Call(ctx, mark_fn, global, 2, unsafe { @ptrCast(&m_args[0]) });
         if (jsIsException(mr)) cmClearException(ctx) else JS_FreeValue(ctx, mr);
+        let m_args2: [2]JSValue = [dispatch_fn, j_name];
+        const mr2 = JS_Call(ctx, mark_fn, global, 2, unsafe { @ptrCast(&m_args2[0]) });
+        if (jsIsException(mr2)) cmClearException(ctx) else JS_FreeValue(ctx, mr2);
     }
 
     * = JS_SetPropertyStr(ctx, global, "__capsurf_enhancedGetComputedStyle", JS_DupValue(ctx, enhanced_fn));
 
-    let i_data: [2]JSValue = [state, enhanced_fn];
-    const install_fn = JS_NewCFunctionData2(ctx, qjs_installGetComputedStyle, "__capsurf_installGetComputedStyle", 1, 0, 2, unsafe { @ptrCast(&i_data[0]) });
+    let i_data: [3]JSValue = [state, enhanced_fn, dispatch_fn];
+    const install_fn = JS_NewCFunctionData2(ctx, qjs_installGetComputedStyle, "__capsurf_installGetComputedStyle", 1, 0, 3, unsafe { @ptrCast(&i_data[0]) });
     * = JS_SetPropertyStr(ctx, global, "__capsurf_installGetComputedStyle", install_fn);
     defineMethod(ctx, global, "__capsurf_install_cssom_typed_tail", qjs_install_cssom_typed_tail, 0);
 }

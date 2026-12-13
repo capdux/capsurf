@@ -10296,3 +10296,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `index_boot_impl.cp`：`ibInstallDocumentEnhancements` 将 `NodeList.prototype` 的 `keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]` 对齐到 `Array.prototype` 对应方法。
   - `src/css/cascade.cp`：在 `Cascade.computeStylesWithContainers` 中补齐 `@container` 内部伪元素规则（`::before`/`::after`/`::marker`/`::placeholder`/`::-webkit-scrollbar`）匹配及 `applyPseudoRuleDecl`、`setWebkitScrollbarHidden` 等辅助函数，并修复 `out_styles[nid]` 直接字段赋值引发的 `E0201` 编译错误。
   - 另：`pseudo-elements-*`（0/2, 0/3）与 `MutationObserver-childList` / `ParentNode-replaceChildren` 超时挂起转交 Phase 1527 双路子智能体继续排查。
+
+---
+
+## [2026-12-14 04:29:00] Phase 1527: `container-queries/pseudo-elements-001` (2/2) 全绿
+
+### **[Agent]**
+- **Phase 1527 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.02s）**：
+  - `css/css-conditional/container-queries/pseudo-elements-001.html`：**1/1 PASS (2/2 subtests, 596ms)** -> `/css/css-conditional/` 推进至 **124/135 (91.9%, `container-queries/` 56/67)**：
+    - `src/js/impl/cssom_computed_impl.cp`：新增 `cmResolveContainerPseudoProp` 等 `@container` 伪元素计算样式求值链，并在 `qjs_gcs_dispatch` 对带非空 `pseudo` 参数的 `getComputedStyle(el, pseudo)` 直接走 `qjs_enhanced_get_computed_style` 绕过 `dtlGcsProxyGet` 宿主属性拦截，使 `::before`/`::after`/`::marker` 动态样式全部通过。
+  - 另：`pseudo-elements-002.html`（0/1 reftest）与 `MutationObserver-childList` / `ParentNode-replaceChildren` 超时问题继续转交 Phase 1528 双路子智能体排查。

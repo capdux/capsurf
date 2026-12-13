@@ -5339,3 +5339,6 @@
 ## Phase 1526: `Node.childNodes` Live 语义对齐与 `@container` 伪元素级联
 - **`NodeList.prototype` 迭代方法恒等性**：`Node-childNodes.html` 显式断言 `childNodes.keys === Array.prototype.keys` 等 5 项引用恒等；在 `ibInstallDocumentEnhancements` 将 `NodeList.prototype` 的 `keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]` 直接绑定到 `Array.prototype` 对应函数，结合 `Document.prototype.childNodes` 的 `_childNodesCache` 实现 6/6 全绿。
 - **`computeStylesWithContainers` 结构体字段修改规范**：对切片参数 `out_styles: []ComputedStyle` 的元素直接做字段赋值会在模块化检查中触发 `E0201`，通过传递 `*out_styles[nid]` 给 `*ComputedStyle` 辅助方法统一消解。
+
+## Phase 1527: `@container` 伪元素 `getComputedStyle` 绕过宿主拦截
+- **`dtlGcsProxyGet` 拦截冲突**：`dtlRegisterCssGcsPatches` 包装的 `getComputedStyle` 代理在检测到 `@container` 规则时直接拦截 `"color"` 等常见属性并回退到宿主元素的 `dtlCpProp(el, "color")`，覆盖了 `li::marker` 的计算颜色。在 `qjs_gcs_dispatch` 中对传入非空 `pseudo` 的调用直连 `qjs_enhanced_get_computed_style`（并通过 `trap_data[4]` 传入规范化 `pseudo_elt` 给 `cmResolveContainerPseudoProp`），彻底打通 `::before`/`::after`/`::marker` 在 `@container` 下的 `getComputedStyle` 求值。

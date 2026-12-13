@@ -7552,3 +7552,7 @@
 - `src/js/impl/index_boot_impl.cp`: 对齐 `NodeList.prototype` 迭代方法（`keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]`）至 `Array.prototype`，`Node-childNodes.html` **6/6 (100% PASS)**。
 - `src/css/cascade.cp`: 补齐 `computeStylesWithContainers` 内部 `@container` 伪元素规则匹配与应用，并将直接字段赋值封装为 `*ComputedStyle` 辅助方法。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1526 进展。
+
+## Phase 1527: `container-queries/pseudo-elements-001` (2/2) (2026-12-14)
+- `src/js/impl/cssom_computed_impl.cp`: 新增 `cmResolveContainerPseudoProp` 对 `@container` 下 `::before`/`::after`/`::marker` 规则求值，并在 `qjs_gcs_dispatch` 中对非空 `pseudo` 绕过 `dtlGcsProxyGet` 宿主拦截，`pseudo-elements-001.html` **2/2 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1527 进展。
