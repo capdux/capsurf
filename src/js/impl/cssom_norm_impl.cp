@@ -1955,6 +1955,39 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     }
     if (startsWithIgnoreCase(s, "color(") && s[s.len - 1] == ')' && !hasWordPrefixCI(s, "from ")) {
         if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
+        const body = trimCss(s[6 .. s.len - 1]);
+        const slash = splitTopLevelSlash(nctx.alloc, body);
+        if (slash.len <= 2) {
+            const ch_parts = splitCssTokens(nctx.alloc, slash[0]);
+            if (ch_parts.len == 4) {
+                let sp = toLowerAlloc(nctx.alloc, ch_parts[0]);
+                if (std.mem.eql(u8, sp, "xyz")) sp = "xyz-d65";
+                const c0 = normLabChannelTok(nctx.alloc, ch_parts[1]);
+                const c1 = normLabChannelTok(nctx.alloc, ch_parts[2]);
+                const c2 = normLabChannelTok(nctx.alloc, ch_parts[3]);
+                let a_out: []const u8 = "";
+                if (slash.len == 2) {
+                    const a_raw = trimCss(slash[1]);
+                    if (startsWithIgnoreCase(a_raw, "calc(")) {
+                        const a_tok = normLabChannelTok(nctx.alloc, a_raw);
+                        a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ a_tok }) catch "";
+                    } else if (eqlIgnoreCase(a_raw, "none")) {
+                        a_out = " / none";
+                    } else {
+                        const a_val = parseColorAlpha(a_raw);
+                        if (std.math.isFinite(a_val)) {
+                            const clamped = @max(0.0, @min(1.0, a_val));
+                            if (clamped < 1.0) {
+                                a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ formatFixedTrim(nctx.alloc, clamped, 6) }) catch "";
+                            }
+                        } else {
+                            a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, a_raw)) }) catch "";
+                        }
+                    }
+                }
+                return std.fmt.allocPrint(nctx.alloc, "color({s} {s} {s} {s}{s})", .{ sp, c0, c1, c2, a_out }) catch val;
+            }
+        }
     }
 
     return val;
@@ -1964,9 +1997,11 @@ fn normLabChannelTok(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
     if (startsWithIgnoreCase(tok, "calc(")) {
         const ev = evalColorExpr(alloc, tok);
         if (!startsWithIgnoreCase(ev, "calc(")) {
+            if (std.mem.eql(u8, ev, "Infinity")) return "calc(infinity)";
+            if (std.mem.eql(u8, ev, "-Infinity")) return "calc(-infinity)";
             return std.fmt.allocPrint(alloc, "calc({s})", .{ ev }) catch tok;
         }
-        return ev;
+        return canonicalizeCalcToken(alloc, ev);
     }
     return toLowerAlloc(alloc, tok);
 }
@@ -4521,7 +4556,7 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
 fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): []const u8 {
     if (raw.len == 0 || startsWithIgnoreCase(key, "--")) return raw;
     let s = trimCss(raw);
-    if (!std.mem.eql(u8, key, "content") && indexOfChar(s, '"') == null && indexOfChar(s, '\'') == null && indexOfStrIgnoreCase(s, "url(") == null) {
+    if (!std.mem.eql(u8, key, "content") && indexOfChar(s, '"') == null && indexOfChar(s, '\'') == null && indexOfStrIgnoreCase(s, "url(") == null && indexOfStrIgnoreCase(s, "var(") == null) {
         s = addLeadingZeroEverywhere(nctx.alloc, s);
     }
     if (isCssWideKeyword(s)) return toLowerAlloc(nctx.alloc, s);

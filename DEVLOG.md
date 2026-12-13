@@ -5164,3 +5164,8 @@
 - **核心修复**：
   - `dom_binding.cp` / `node_core_impl.cp`：新增 `attachOwnerDocIfNonGlobal` / `ncAttachOwnerDocIfNonGlobal`，为非全局 `Document`（`frames[0].document`）的 `createTextNode`/`createComment`/`createElement`/`createDocumentFragment` 及 `documentElement`/`head`/`body` 显式绑定 `ownerDocument`（`Node-removeChild` **28/28 = 100%**）。
 - **验证**：`Node-removeChild` **28/28 (100%)**。
+
+## Phase 1497: `color-valid-relative-color` (1,147/1,147)・`color-valid-color-function` (340/340)・`color-valid-contrast-color-function` (17/17) 三连 100% 全绿
+- **核心修复**：
+  - `cssom_norm_impl.cp`：`normalizeSingleColor` 补齐 `color(...)` `calc()` 常量折叠路径（`normLabChannelTok`），`normalizeCssSpecifiedValue` 对含 `var(` 声明跳过 `addLeadingZeroEverywhere` 保留原始字面量。
+- **验证**：**3/3 文件、1,504/1,504 子测 100% PASS**。

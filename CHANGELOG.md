@@ -7396,3 +7396,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/js/impl/node_core_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-removeChild` 28/28 (100%)**）
+
+### Phase 1497 (2026-12-13)
+- **修改**：
+  - `src/js/impl/cssom_norm_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`color-valid-relative-color` 1,147/1,147**、**`color-valid-color-function` 340/340**、**`color-valid-contrast-color-function` 17/17** 三连 100% 全绿）
