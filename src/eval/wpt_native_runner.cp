@@ -1196,7 +1196,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var origCreateDoc = impl.createDocument;\n" ++
     "      var implTarget = Object.getPrototypeOf(impl);\n" ++
     "      var wrappedCreateDoc = function(ns, qname, doctype) {\n" ++
-    "        var res = origCreateDoc.call(this, ns, qname, doctype);\n" ++
+    "        var res = origCreateDoc.apply(this, arguments);\n" ++
     "        if (res && typeof res === 'object' && typeof root.XMLDocument === 'function') {\n" ++
     "          try { Object.setPrototypeOf(res, root.XMLDocument.prototype); } catch (_e) {}\n" ++
     "        }\n" ++

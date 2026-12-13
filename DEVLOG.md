@@ -5175,3 +5175,9 @@
   - `window_css_gcs_impl.cp` / `window_css_used_p1_impl.cp` / `window_css_used_p2_impl.cp` / `dom_binding_tail_impl.cp`：`color` 属性展开 `light-dark(currentcolor, ...)` 后沿 `parentElement` 继承祖先计算色（`light-dark-currentcolor-in-color` **1/1**）。
   - `cssom_color_impl.cp`：`fmtColorFnComp` & `color()` alpha 去除 `calc()` 包装直接折算数值（`color-computed-color-function` **468/468**），并提前处理缺失色相继承（`color-computed-color-mix-function` **824/956, +61**）。
 - **验证**：**+2 文件 100% PASS**，`/css/css-color/` **47/56**。
+
+## Phase 1499: `DOMImplementation-*` 7/7 (667/667 = 100% 全系列通关)
+- **核心修复**：
+  - `wpt_native_runner.cp`：`wrappedCreateDoc` 改用 `origCreateDoc.apply(this, arguments)` 保留实参数量 `argc`（`DOMImplementation-createDocument` 缺参 `TypeError` 修复，**7/7 = 667/667 = 100%**）。
+  - `index_boot_impl.cp` / `html_shim_parser_impl.cp`：补齐 `HTMLTableCaptionElement`、`HTMLTableColElement`、`HTMLTableSectionElement` 映射（`Node-cloneNode` **136/143, +6**）。
+- **验证**：`DOMImplementation-*` **7/7 (667/667 = 100%)**。

@@ -2312,6 +2312,8 @@ fn ibLookupHtmlCtor(tag: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, tag, "tr")) return "HTMLTableRowElement";
     if (std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th")) return "HTMLTableCellElement";
     if (std.mem.eql(u8, tag, "thead") || std.mem.eql(u8, tag, "tbody") || std.mem.eql(u8, tag, "tfoot")) return "HTMLTableSectionElement";
+    if (std.mem.eql(u8, tag, "caption")) return "HTMLTableCaptionElement";
+    if (std.mem.eql(u8, tag, "col") || std.mem.eql(u8, tag, "colgroup")) return "HTMLTableColElement";
     if (std.mem.eql(u8, tag, "output")) return "HTMLOutputElement";
     if (std.mem.eql(u8, tag, "progress")) return "HTMLProgressElement";
     if (std.mem.eql(u8, tag, "meter")) return "HTMLMeterElement";

@@ -3396,6 +3396,9 @@ fn hasScopePseudo(s: []const u8): bool {
     if (std.mem.eql(u8, t, "table")) return jsNewString(ctx, "HTMLTableElement");
     if (std.mem.eql(u8, t, "tr")) return jsNewString(ctx, "HTMLTableRowElement");
     if (std.mem.eql(u8, t, "td") || std.mem.eql(u8, t, "th")) return jsNewString(ctx, "HTMLTableCellElement");
+    if (std.mem.eql(u8, t, "thead") || std.mem.eql(u8, t, "tbody") || std.mem.eql(u8, t, "tfoot")) return jsNewString(ctx, "HTMLTableSectionElement");
+    if (std.mem.eql(u8, t, "caption")) return jsNewString(ctx, "HTMLTableCaptionElement");
+    if (std.mem.eql(u8, t, "col") || std.mem.eql(u8, t, "colgroup")) return jsNewString(ctx, "HTMLTableColElement");
     if (std.mem.eql(u8, t, "ul")) return jsNewString(ctx, "HTMLUListElement");
     if (std.mem.eql(u8, t, "ol")) return jsNewString(ctx, "HTMLOListElement");
     if (std.mem.eql(u8, t, "dl")) return jsNewString(ctx, "HTMLDListElement");

@@ -7406,3 +7406,8 @@
 - **修改**：
   - `src/js/impl/{window_css_gcs_impl,window_css_used_p1_impl,window_css_used_p2_impl,dom_binding_tail_impl,cssom_color_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`light-dark-currentcolor-in-color` 1/1**、**`color-computed-color-function` 468/468 (+59)** 全绿；`color-computed-color-mix-function` **824/956 (+61)**）
+
+### Phase 1499 (2026-12-13)
+- **修改**：
+  - `src/eval/wpt_native_runner.cp`、`src/js/impl/{index_boot_impl,html_shim_parser_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`DOMImplementation-*` 7/7 (667/667 = 100%)** 全系列通关；`Node-cloneNode` **136/143 (+6)**）
