@@ -7493,3 +7493,8 @@
 - **修改**：
   - `src/js/impl/{element_ext_impl,cssom_color_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`svg-root-size-container` 1/1 (2/2) PASS**，`/css/css-conditional/` 达 **116/135**）
+
+### Phase 1516 (2026-12-14)
+- **修改**：
+  - `src/css/cascade.cp`、`src/js/impl/selection_impl.cp`、`src/layout/{inline_ifc,inline_text,taffy_driver}.cp`、`src/cdp/{session,css,accessibility,page}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch74` 12/12 (100%)**、**`batch75` 34/38 (+15)**、**`container-queries/` 53/67 (零崩溃)**，`/css/css-conditional/` 达 **121/135**）

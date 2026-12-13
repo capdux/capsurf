@@ -1173,6 +1173,7 @@ pub struct CssHandler {
             let styles = session.allocator.alloc(ComputedStyle, count) catch null;
             defer if (styles != null) session.allocator.free(styles.?);
             if (sheet_ptr != null && styles != null) {
+                sheet_ptr.?.* = StyleSheet{};
                 StyleSheet.parseInto(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme);
                 Cascade.computeStyles(&session.doc, sheet_ptr.?, styles.?, 16.0);
             }

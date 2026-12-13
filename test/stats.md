@@ -295,7 +295,7 @@
 | `/css/css-scroll-snap/scroll-initial-target/parsing/` (3 全量 / `wpt-tests.json` 1) | **1/1 (5/5 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `scroll-initial-target` 计算样式支持 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
-| `/css/css-conditional/container-queries/` (67 全量) | **46/67 (230/258, 68.7%)** | Phase 1204 修复 `@container` 容器 `em`/`rem`/`rex`/`rch` 与 `calc()` 递归求值（+4/+21，`calc-evaluation` 等全绿）；余 `ic`/`ric`、容器继承与 reftest |
+| `/css/css-conditional/container-queries/` (67 全量) | **53/67 (243/258, Phase 1516)** | Phase 1516 `cascade.cp` `container_rules` 扩至 64（**`font-relative-units` 全绿**）+ `selection_impl.cp` `@tls` 零崩溃；余 14 项 |
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
 | `/dom/observable/` (23 全量) | **14/23 (212/270, 78.5% subtests)** | Phase 1424 修复 `Subscriber.length == 0`、`take`/`drop` 负数回绕、`from` 禁字符串与 `error` 透传（**+2/+6**） |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
@@ -478,7 +478,7 @@
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **219+/224 PASS**, 5 FAIL, 0 TIMEOUT (668+/698 subtests, Phase 1479 `wpt_native_cli`) | **`variable-css-wide-keywords-after-substitution` (6/6)** 全绿；`test_variable_legal_values` **16/23 (+16)** | `test_variable_legal_values` (7 项)、`variable-presentation-attribute`、`variable-font-face-01/02` |
-| `/css/css-conditional/` | **116/135 PASS** (Phase 1515 `wpt_native_cli`, **`at-*` 67/67 = 100%**、`js/` **1/1**、`container-queries/` **48/67**) | Phase 1515 **`svg-root-size-container`** (1/1, `element_ext_impl` `<foreignObject>` 双重释放根治); `at-supports-048` (1/1) | `font-relative-units` (`ic`/`ric`), `multiple-conditions-001`, `flex-basis-with-container-type` |
+| `/css/css-conditional/` | **121/135 PASS (89.6%)** (Phase 1516 `wpt_native_cli`, **`at-*` 67/67 = 100%**、`js/` **1/1**、`container-queries/` **53/67**) | Phase 1516 **`font-relative-units`** 全绿 (`container_rules` `[8]->[64]`) & **`selection_impl` `@tls` 零崩溃** (+5 文件) | 14 项 `container-queries/`（`multiple-conditions-001`, `flex-basis-with-container-type` 等） |
 | `/css/css-color/` | **53/56 PASS (10,406+/10,897 subtests, Phase 1514 `wpt_native_cli`)** | Phase 1514 **`color-computed-rgb` 94/99 (+12)**；Phase 1513 **`color-computed-hsl` (3,753/3,753)** & **`color-computed-hwb` (56/56)** 双全绿 | `color-computed-color-mix-function` (868/956)、`color-computed-relative-color` (1,101/1,169)、`color-computed-rgb` (94/99) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |

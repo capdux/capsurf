@@ -631,6 +631,10 @@ pub fn measureCodepointAdvance(cp: u32, style: *const ParleyTextStyle, is_monosp
     if (style.synthetic_bold && cls != .Space && cls != .Tab) {
         adv *= 1.04;
     }
+    // Variable font / font-weight advance scaling.
+    if (style.font_weight.value != 400.0 && cls != .Space && cls != .Tab) {
+        adv *= 1.0 + (style.font_weight.value - 400.0) * 0.00015;
+    }
 
     // CSS Text 3: letter-spacing applies between typographic character units.
     adv += style.letter_spacing;
@@ -3100,6 +3104,7 @@ pub fn computeStyleHash(style: *const ParleyTextStyle): u64 {
     h = ifc_hashU32(h, @as(u32, @intFromEnum(style.overflow_wrap)));
     h = ifc_hashF32(h, style.letter_spacing);
     h = ifc_hashF32(h, style.word_spacing);
+    h = ifc_hashF32(h, style.font_weight.value);
     h = ifc_hashU32(h, if (style.synthetic_bold) 1 else 0);
     return h;
 }

@@ -3838,6 +3838,7 @@ pub struct CdpPageSession {
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
         defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
         if (sheet_ptr != null) {
+            sheet_ptr.?.* = StyleSheet{};
             sheet_ptr.?.dpr = _.device_scale_factor;
             StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme, _.emulated_media_print);
             const count = @max(@as(usize, 1), _.doc.nodeCount());
@@ -4273,6 +4274,7 @@ pub struct CdpPageSession {
                 let ext_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
                 defer if (ext_sheet_ptr != null) std.heap.c_allocator.destroy(ext_sheet_ptr.?);
                 if (ext_sheet_ptr != null) {
+                    ext_sheet_ptr.?.* = StyleSheet{};
                     StyleSheet.parseInto(ext_sheet_ptr.?, updated_css, _.viewport_width, _.dark_color_scheme);
                     const count = @max(@as(usize, 1), _.doc.nodeCount());
                     let ext_styles = _.allocator.alloc(ComputedStyle, count) catch null;
@@ -6874,6 +6876,10 @@ pub struct CdpPageSession {
         out_buf: []u8,
     ): usize {
         const sync_named_val = _.ctx.eval("(function(){if(typeof __capsurf_sync_named_elements==='function')__capsurf_sync_named_elements();if(typeof __capsurf_pump_timers==='function')__capsurf_pump_timers();})()");
+        if (jsIsException(sync_named_val)) {
+            const sync_exc = _.ctx.getException();
+            _.ctx.freeValue(sync_exc);
+        }
         _.ctx.freeValue(sync_named_val);
 
         let pre_cookie_seq: i64 = _.cookie_jar.seq;
@@ -7327,6 +7333,7 @@ pub struct CdpPageSession {
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
         defer std.heap.c_allocator.destroy(sheet_ptr);
+        sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
         let styles = _.allocator.alloc(ComputedStyle, count) catch return;
         defer _.allocator.free(styles);
@@ -7906,6 +7913,7 @@ pub struct CdpPageSession {
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return error.OutOfMemory;
         defer std.heap.c_allocator.destroy(sheet_ptr);
+        sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
 
         let anim_nids: [64]u32 = [0; 64];
@@ -8178,6 +8186,7 @@ pub struct CdpPageSession {
                 defer _.allocator.free(c_styles);
                 let c_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch continue;
                 defer std.heap.c_allocator.destroy(c_sheet_ptr);
+                c_sheet_ptr.* = StyleSheet{};
                 StyleSheet.parseInto(c_sheet_ptr, "", @as(f32, @floatFromInt(iw)), false);
                 Cascade.computeStyles(&child_doc, c_sheet_ptr, c_styles, 16.0);
                 c_layout.computeLayout(&child_doc, c_styles) catch {};

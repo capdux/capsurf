@@ -2073,6 +2073,7 @@ pub struct AXTree {
                 let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
                 defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
                 if (sheet_ptr != null) {
+                    sheet_ptr.?.* = StyleSheet{};
                     StyleSheet.parseInto(sheet_ptr.?, cb[0..css_len], session.viewport_width, session.dark_color_scheme);
                     const count = @max(@as(usize, 1), session.doc.nodeCount());
                     styles_buf = session.allocator.alloc(ComputedStyle, count) catch null;

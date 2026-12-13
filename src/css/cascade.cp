@@ -1678,7 +1678,7 @@ pub struct LengthPercentageOrAuto {
                 };
             }
         }
-        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric")) {
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric") && !std.ascii.isAlphabetic(s[s.len - 4])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
                 return LengthPercentageOrAuto {
@@ -1687,7 +1687,7 @@ pub struct LengthPercentageOrAuto {
                 };
             }
         }
-        if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "ic")) {
+        if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "ic") && !std.ascii.isAlphabetic(s[s.len - 3])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
                 return LengthPercentageOrAuto {
@@ -10455,7 +10455,7 @@ pub struct KeyframesRuleEntry {
 pub struct StyleSheet {
     rules: [512]StyleRuleEntry = [StyleRuleEntry{}; 512];
     rule_count: usize = 0;
-    container_rules: [8]ContainerRuleEntry = [ContainerRuleEntry{}; 8];
+    container_rules: [64]ContainerRuleEntry = [ContainerRuleEntry{}; 64];
     container_rule_count: usize = 0;
     font_faces: [16]CssFontFaceRule = [CssFontFaceRule{}; 16];
     font_face_count: usize = 0;
@@ -10887,7 +10887,7 @@ pub struct StyleSheet {
                     if (StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes)) {
                         StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1, current_layer);
                     }
-                } else if (nr.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
+                } else if (nr.kind == CssRuleKind.Container && sheet.container_rule_count < 64) {
                     StyleSheet.appendContainerRule(sheet, nr);
                 } else if (nr.kind == CssRuleKind.Keyframes) {
                     StyleSheet.appendKeyframesRule(sheet, nr, current_layer);
@@ -10997,7 +10997,7 @@ pub struct StyleSheet {
                 if (StyleSheet.evalSupportsConditionWithNs(r.prelude, ns_slice)) {
                     StyleSheet.appendNestedRulesWithNs(sheet, r.nested_body, ns_slice, viewport_w, is_dark, 0, -1);
                 }
-            } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
+            } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 64) {
                 StyleSheet.appendContainerRule(sheet, r);
             } else if (r.kind == CssRuleKind.Keyframes) {
                 StyleSheet.appendKeyframesRule(sheet, r, -1);
@@ -11086,7 +11086,7 @@ pub struct StyleSheet {
     }
 
     static fn appendContainerRule(sheet: *StyleSheet, r: *const CssRule) {
-        if (sheet.container_rule_count >= 8) return;
+        if (sheet.container_rule_count >= 64) return;
         let prel = std.mem.trim(u8, r.prelude, " \t\r\n");
         if (prel.len >= 10 && std.ascii.startsWithIgnoreCase(prel, "@container")) {
             prel = std.mem.trim(u8, prel[10..], " \t\r\n");
@@ -11096,8 +11096,16 @@ pub struct StyleSheet {
         if (lp := std.mem.indexOfScalar(u8, prel, '(')) {
             const before = std.mem.trim(u8, prel[0..lp], " \t\r\n");
             if (before.len > 0 && !std.ascii.eqlIgnoreCase(before, "not")) {
-                cname = before;
-                cond = std.mem.trim(u8, prel[lp..], " \t\r\n");
+                if (before.len >= 4 && std.ascii.endsWithIgnoreCase(before, "not") &&
+                    (before[before.len - 4] == ' ' || before[before.len - 4] == '\t'))
+                {
+                    cname = std.mem.trim(u8, before[0 .. before.len - 3], " \t\r\n");
+                    const not_start = before.len - 3;
+                    cond = std.mem.trim(u8, prel[not_start..], " \t\r\n");
+                } else {
+                    cname = before;
+                    cond = std.mem.trim(u8, prel[lp..], " \t\r\n");
+                }
             }
         }
         sheet.container_rules[sheet.container_rule_count] = ContainerRuleEntry {
@@ -13694,12 +13702,80 @@ pub struct Cascade {
         return false;
     }
 
-    static fn evalSingleContainerClause(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
-        let s = std.mem.trim(u8, clause_raw, " \t\r\n");
+    static fn stripOuterContainerParens(raw: []const u8): []const u8 {
+        let s = std.mem.trim(u8, raw, " \t\r\n");
         while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+            let d: i32 = 0;
+            let wraps = true;
+            let k: usize = 0;
+            while (k + 1 < s.len) : (k += 1) {
+                if (s[k] == '(') {
+                    d += 1;
+                } else if (s[k] == ')') {
+                    d -= 1;
+                    if (d == 0) {
+                        wraps = false;
+                        break;
+                    }
+                }
+            }
+            if (!wraps) break;
             s = std.mem.trim(u8, s[1 .. s.len - 1], " \t\r\n");
         }
+        return s;
+    }
+
+    static fn hasTopLevelContainerCombinator(s: []const u8): bool {
+        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
+            return true;
+        }
+        let depth: i32 = 0;
+        let pos: usize = 0;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+                if (depth == 0) {
+                    if (pos + 4 <= s.len && std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                        (pos + 4 == s.len || s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+                    {
+                        return true;
+                    }
+                    if (pos + 3 <= s.len && std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                        (pos + 3 == s.len || s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+                    {
+                        return true;
+                    }
+                }
+            } else if (depth == 0) {
+                if (s[pos] == ',') return true;
+                if (pos + 5 <= s.len &&
+                    (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                    (s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+                {
+                    return true;
+                }
+                if (pos + 4 <= s.len &&
+                    (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                    (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static fn evalSingleContainerClause(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+        const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
+        const s = Cascade.stripOuterContainerParens(trimmed);
         if (s.len == 0) return false;
+        if (s.len < trimmed.len && Cascade.hasTopLevelContainerCombinator(s)) {
+            return Cascade.evalContainerCondition(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+        }
 
         if (s.len >= 7 && std.ascii.startsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
             let inner = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
@@ -13831,7 +13907,7 @@ pub struct Cascade {
     static fn evalContainerAndClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
-        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '(')) {
+        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
             return !Cascade.evalContainerAndClause(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
         let pos: usize = 0;
@@ -13843,10 +13919,22 @@ pub struct Cascade {
                 depth += 1;
             } else if (s[pos] == ')') {
                 if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 4 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                    (pos + 4 == s.len || s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0) {
+                        any_clause = true;
+                        if (!Cascade.evalSingleContainerClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
+                    }
+                    seg_start = pos + 4;
+                    pos += 3;
+                }
             } else if (depth == 0 && pos + 5 <= s.len &&
-                (s[pos] == ' ' || s[pos] == '\t') &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
                 std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
-                (s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '(')) {
+                (s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '(')) {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
                     any_clause = true;
@@ -13875,10 +13963,19 @@ pub struct Cascade {
                 depth += 1;
             } else if (s[pos] == ')') {
                 if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 3 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                    (pos + 3 == s.len || s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
+                    seg_start = pos + 3;
+                    pos += 2;
+                }
             } else if (depth == 0 && pos + 4 <= s.len &&
-                (s[pos] == ' ' || s[pos] == '\t') &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
                 std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
-                (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '(')) {
+                (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '(')) {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
                 seg_start = pos + 3;

@@ -1739,6 +1739,7 @@ pub struct PageHandler {
             let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
             defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
             if (sheet_ptr != null) {
+                sheet_ptr.?.* = StyleSheet{};
                 StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme, true);
                 styles_opt = session.allocator.alloc(ComputedStyle, count) catch null;
                 if (styles_opt != null) {

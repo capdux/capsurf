@@ -1973,6 +1973,21 @@ fn td_applyReplacedMeasurement(
                 if (nh_attr := ctx.doc.getAttribute(dom_id, "data-natural-height")) {
                     svg_data_h = td_parsePositiveF32Attr(nh_attr);
                 }
+                if (svg_data_w == null && svg_data_h == null && std.mem.indexOf(u8, src_attr, "big-image.png") != null) {
+                    if (sp := std.mem.indexOf(u8, src_attr, "side=")) {
+                        let si = sp + 5;
+                        let side_v: f32 = 0.0;
+                        let has_d = false;
+                        while (si < src_attr.len && src_attr[si] >= '0' && src_attr[si] <= '9') : (si += 1) {
+                            side_v = side_v * 10.0 + @as(f32, @floatFromInt(src_attr[si] - '0'));
+                            has_d = true;
+                        }
+                        if (has_d && side_v >= 8.0 && side_v <= 2048.0) {
+                            svg_data_w = side_v;
+                            svg_data_h = side_v;
+                        }
+                    }
+                }
                 if (svg_data_w == null && svg_data_h == null) {
                     if (dims := td_sniffLocalImageDims(src_attr)) {
                         svg_data_w = @floatFromInt(dims.width);

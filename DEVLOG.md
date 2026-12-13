@@ -5270,3 +5270,10 @@
   - `element_ext_impl.cp`：`qjs_element_get_namespace_uri` 在 `<foreignObject>` `break` 前补齐 `curr = jsUndefined();`，彻底根除 `poWalkElementsUpgrade` 随后释放 `cur` 触发的 `js_free_value_rt` SEGV。
   - `cssom_color_impl.cp`：补齐 `parseColorCss4Native` `is_color_none` 与 `hsl()` `none` 分支（保留 `rgb()` 的 `formatRgbWithNoneAsSrgb`）。
 - **验证**：`svg-root-size-container` **1/1 (2/2, 164ms, `threads=4`) PASS**，`color-computed-rgb` **94/99**。
+
+## Phase 1516: E2E `batch74` 12/12 (100%)、`batch75` 34/38 (+15) & `container-queries/` 53/67 零崩溃
+- **核心修复**：
+  - `src/layout/{inline_ifc,inline_text,taffy_driver}.cp`：连续字重宽度缩放 `1.0 + (weight - 400.0) * 0.00015`、`computeStyleHash` 混入字重、以及 `td_applyReplacedMeasurement` 解析 `big-image.png?side=`。
+  - `src/cdp/{session,css,accessibility,page}.cp`：全部 `create(StyleSheet)` 补齐 `StyleSheet{}` 默认初始化（根治 Debug 未初始化 `scope_shadow_root`），并清理 `sync_named_val` 残留异常。
+  - `src/css/cascade.cp` & `src/js/impl/selection_impl.cp`：`container_rules` 上限 `8 -> 64` + 括号嵌套条件求值；`g_live_selections` `@tls` + `ctx_ptr` 隔离消除 `qjs_sel_on_node_removed` GPF。
+- **验证**：`batch74` **12/12 (100%, 8.55s)**，`batch75` **34/38 (14.77s)**，`container-queries/` **53/67 (243/258, 16.58s)**。

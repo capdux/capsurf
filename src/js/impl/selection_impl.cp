@@ -81,9 +81,10 @@ struct SelectionData {
     composed_end_node: JSValue,
     composed_end_offset: u32,
     has_composed: bool,
+    ctx_ptr: usize = 0,
 }
 
-let g_live_selections: std.ArrayListUnmanaged(*SelectionData) = .empty;
+@tls let g_live_selections: std.ArrayListUnmanaged(*SelectionData) = .empty;
 
 // ---- Small JS Helpers ----
 
@@ -812,6 +813,7 @@ fn createSelectionObject(ctx: *JSContext, proto_override: JSValue?, doc: JSValue
     data.composed_end_node = jsNull();
     data.composed_end_offset = 0;
     data.has_composed = false;
+    data.ctx_ptr = unsafe { @intFromPtr(ctx) };
     * = g_live_selections.append(std.heap.c_allocator, data) catch {};
 
     const obj = JS_NewObjectClass(ctx, g_selection_class_id);
@@ -1232,6 +1234,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     data.composed_end_node = jsNull();
     data.composed_end_offset = 0;
     data.has_composed = false;
+    data.ctx_ptr = unsafe { @intFromPtr(ctx) };
     * = g_live_selections.append(std.heap.c_allocator, data) catch {};
     selScheduleChange(ctx, data);
     return jsUndefined();
@@ -2079,7 +2082,7 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
     const removed_idx = jsToUint32(ctx, unsafe { argv[2] });
 
     for (data of g_live_selections.items) {
-        if (!data.has_composed) continue;
+        if (!data.has_composed || data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
         let changed = false;
         if (jsIsObj(data.composed_start_node) && isShadowIncludingInclusiveAncestor(ctx, removed, data.composed_start_node)) {
             JS_FreeValue(ctx, data.composed_start_node);

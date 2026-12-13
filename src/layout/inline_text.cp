@@ -547,6 +547,9 @@ fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
     if (style.synthetic_bold && code != ' ' && code != '\t' && code != 0x00A0) {
         adv *= 1.04;
     }
+    if (style.font_weight.value != 400.0 && code != ' ' && code != '\t' && code != 0x00A0) {
+        adv *= 1.0 + (style.font_weight.value - 400.0) * 0.00015;
+    }
     adv += style.letter_spacing;
     if (code == 0x20 || code == 0x09 || code == 0x00A0) {
         adv += style.word_spacing;
