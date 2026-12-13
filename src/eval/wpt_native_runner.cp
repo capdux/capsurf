@@ -3940,6 +3940,80 @@ fn wptMakeHttpMetaJson(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "<meta charset=utf-8>\n<body><script>parent.postMessage('action','*')</script></body>");
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/common/redirect.py")) {
+        if (loc := wptQueryParamAlloc(alloc, query, "location")) {
+            defer alloc.free(loc);
+            let status_code: u16 = 302;
+            let status_text: []const u8 = "Found";
+            if (st_str := wptQueryParamAlloc(alloc, query, "status")) {
+                defer alloc.free(st_str);
+                const parsed = std.fmt.parseInt(u16, st_str, 10) catch 302;
+                if (parsed == 301) {
+                    status_code = 301;
+                    status_text = "Moved Permanently";
+                } else if (parsed == 302) {
+                    status_code = 302;
+                    status_text = "Found";
+                } else if (parsed == 303) {
+                    status_code = 303;
+                    status_text = "See Other";
+                } else if (parsed == 307) {
+                    status_code = 307;
+                    status_text = "Temporary Redirect";
+                } else if (parsed == 308) {
+                    status_code = 308;
+                    status_text = "Permanent Redirect";
+                }
+            }
+            let loc_esc_buf: [2048]u8 = undefined;
+            const esc_loc = wptEscapeJsonString(loc, &loc_esc_buf);
+            let hdr_buf: [2400]u8 = undefined;
+            let hdr_json: []const u8 = "";
+            if (wptHasQueryFlag(query, "enable-cors")) {
+                const origin_hdr = wptExtractJsonHeaderField(headers_json, "origin") ?? "*";
+                let orig_esc_buf: [256]u8 = undefined;
+                const esc_orig = wptEscapeJsonString(origin_hdr, &orig_esc_buf);
+                hdr_json = std.fmt.bufPrint(
+                    &hdr_buf,
+                    "\"location\":\"{s}\",\"access-control-allow-origin\":\"{s}\",\"access-control-allow-credentials\":\"true\",\"content-type\":\"text/plain\"",
+                    .{ esc_loc, esc_orig },
+                ) catch "";
+            } else {
+                hdr_json = std.fmt.bufPrint(
+                    &hdr_buf,
+                    "\"location\":\"{s}\",\"access-control-allow-origin\":\"*\"",
+                    .{esc_loc},
+                ) catch "";
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_json, "");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "Missing location");
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/encoding.py")) {
+        const label_opt = wptQueryParamAlloc(alloc, query, "label");
+        defer if (lb := label_opt) alloc.free(lb);
+        let label_raw: []const u8 = "";
+        if (lb := label_opt) {
+            label_raw = lb;
+        }
+        let body_buf = std.ArrayListUnmanaged(u8).empty;
+        defer body_buf.deinit(alloc);
+        body_buf.appendSlice(alloc, "<!doctype html><meta charset=\"") catch return jsNull();
+        for (ch of label_raw) {
+            switch (ch) {
+                '&' => body_buf.appendSlice(alloc, "&amp;") catch return jsNull(),
+                '<' => body_buf.appendSlice(alloc, "&lt;") catch return jsNull(),
+                '>' => body_buf.appendSlice(alloc, "&gt;") catch return jsNull(),
+                '"' => body_buf.appendSlice(alloc, "&quot;") catch return jsNull(),
+                '\'' => body_buf.appendSlice(alloc, "&#x27;") catch return jsNull(),
+                else => body_buf.append(alloc, ch) catch return jsNull(),
+            }
+        }
+        body_buf.appendSlice(alloc, "\">") catch return jsNull();
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body_buf.items);
+    }
+
     // Fallback to static WPT fixture file
     if (g_wpt_fixture_root.len == 0) return jsNull();
     const path_opt = wptStripWptOriginPrefix(path_no_q);
@@ -3958,7 +4032,23 @@ fn wptMakeHttpMetaJson(
     if (sb := sub_buf) {
         body = sb;
     }
-    return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body);
+    let mime: []const u8 = wptXmlMimeFromPath(rel);
+    if (mime.len == 0) {
+        if (wptEndsWithIgnoreCase(rel, ".js") || wptEndsWithIgnoreCase(rel, ".mjs")) {
+            mime = "application/javascript";
+        } else if (wptEndsWithIgnoreCase(rel, ".css")) {
+            mime = "text/css";
+        } else if (wptEndsWithIgnoreCase(rel, ".json")) {
+            mime = "application/json";
+        } else if (wptEndsWithIgnoreCase(rel, ".txt")) {
+            mime = "text/plain";
+        } else {
+            mime = "text/html";
+        }
+    }
+    let static_hdr_buf: [256]u8 = undefined;
+    const static_hdr_json = std.fmt.bufPrint(&static_hdr_buf, "\"content-type\":\"{s}\",\"access-control-allow-origin\":\"*\"", .{mime}) catch "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"";
+    return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, static_hdr_json, body);
 }
 
 fn wptIsExecutableScriptType(script_type: []const u8): bool {

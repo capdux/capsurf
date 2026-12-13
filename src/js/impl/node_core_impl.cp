@@ -142,6 +142,8 @@ struct NodeCoreState {
     native_el_set_text_content: JSValue;
     native_el_first_child: JSValue;
     native_el_next_sibling: JSValue;
+    native_el_parent_node: JSValue;
+    native_el_parent_node_set: JSValue;
     active_observers: std.ArrayListUnmanaged(JSValue) = .empty;
     mutation_scheduled: bool;
     root_order_seq: i32;
@@ -172,6 +174,8 @@ struct NodeCoreState {
         JS_FreeValueRT(rt, s.native_el_set_text_content);
         JS_FreeValueRT(rt, s.native_el_first_child);
         JS_FreeValueRT(rt, s.native_el_next_sibling);
+        JS_FreeValueRT(rt, s.native_el_parent_node);
+        JS_FreeValueRT(rt, s.native_el_parent_node_set);
         for (obs of s.active_observers.items) {
             JS_FreeValueRT(rt, obs);
         }
@@ -200,6 +204,8 @@ struct NodeCoreState {
         JS_MarkValue(rt, s.native_el_set_text_content, mark_func);
         JS_MarkValue(rt, s.native_el_first_child, mark_func);
         JS_MarkValue(rt, s.native_el_next_sibling, mark_func);
+        JS_MarkValue(rt, s.native_el_parent_node, mark_func);
+        JS_MarkValue(rt, s.native_el_parent_node_set, mark_func);
         for (obs of s.active_observers.items) {
             JS_MarkValue(rt, obs, mark_func);
         }
@@ -734,10 +740,22 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
     if (nt == DOCUMENT_NODE) {
         const doctype = JS_GetPropertyStr(ctx, node, "doctype");
         if (doctype.tag == JS_TAG_OBJECT && getNodeType(ctx, doctype) == DOCUMENT_TYPE_NODE) {
+            const dpn = JS_GetPropertyStr(ctx, doctype, "_parentNode");
+            if (jsIsUndefined(dpn)) {
+                * = JS_DefinePropertyValueStr(ctx, doctype, "_parentNode", JS_DupValue(ctx, node), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            JS_FreeValue(ctx, dpn);
             arrayPush(ctx, kids, doctype);
         }
         JS_FreeValue(ctx, doctype);
         child = JS_GetPropertyStr(ctx, node, "documentElement");
+        if (child.tag == JS_TAG_OBJECT) {
+            const cpn = JS_GetPropertyStr(ctx, child, "_parentNode");
+            if (jsIsUndefined(cpn)) {
+                * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, node), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            JS_FreeValue(ctx, cpn);
+        }
     } else if (s != null && JS_IsFunction(ctx, s.?.native_el_first_child)) {
         let dummy: [1]JSValue = [jsUndefined()];
         child = unsafe { JS_Call(ctx, s.?.native_el_first_child, node, 0, @ptrCast(&dummy[0])) };
@@ -4125,6 +4143,31 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
     return doc;
 }
 
+@c fn qjs_el_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cp = JS_GetPropertyStr(ctx, this_val, "_parentNode");
+    if (!jsIsUndefined(cp)) {
+        return cp;
+    }
+    JS_FreeValue(ctx, cp);
+    if (s := getNodeCoreState(ctx)) {
+        if (JS_IsFunction(ctx, s.native_el_parent_node)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            return unsafe { JS_Call(ctx, s.native_el_parent_node, this_val, 0, @ptrCast(&dummy[0])) };
+        }
+    }
+    return jsNull();
+}
+
+@c fn qjs_el_set_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    * = JS_DefinePropertyValueStr(ctx, this_val, "_parentNode", JS_DupValue(ctx, v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    return jsUndefined();
+}
+
 @c fn qjs_patch_node_core(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const global = JS_GetGlobalObject(ctx);
@@ -4155,6 +4198,23 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
             s.native_el_insert_before = JS_GetPropertyStr(ctx, el_proto, "insertBefore");
             s.native_el_remove_child = JS_GetPropertyStr(ctx, el_proto, "removeChild");
             s.native_el_replace_child = JS_GetPropertyStr(ctx, el_proto, "replaceChild");
+        }
+        if (el_proto.tag == JS_TAG_OBJECT && jsIsUndefined(s.native_el_parent_node)) {
+            const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+            const gopd = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
+            if (JS_IsFunction(ctx, gopd)) {
+                const pn_key = jsNewString(ctx, "parentNode");
+                let gargs: [2]JSValue = [el_proto, pn_key];
+                const desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&gargs[0])) };
+                JS_FreeValue(ctx, pn_key);
+                if (desc.tag == JS_TAG_OBJECT) {
+                    s.native_el_parent_node = JS_GetPropertyStr(ctx, desc, "get");
+                    s.native_el_parent_node_set = JS_GetPropertyStr(ctx, desc, "set");
+                }
+                JS_FreeValue(ctx, desc);
+            }
+            JS_FreeValue(ctx, gopd);
+            JS_FreeValue(ctx, obj_ctor);
         }
         const pnr = JS_GetPropertyStr(ctx, global, "__parsedNodeRegistry");
         if (pnr.tag == JS_TAG_OBJECT && jsIsUndefined(s.parsed_ws)) {
@@ -4202,6 +4262,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, el_proto, "insertBefore", qjs_node_insert_before, 2);
         webidlDefineMethod(ctx, el_proto, "removeChild", qjs_node_remove_child, 1);
         webidlDefineMethod(ctx, el_proto, "replaceChild", qjs_node_replace_child, 2);
+        defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
@@ -4263,6 +4324,8 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
             native_el_set_text_content: jsUndefined(),
             native_el_first_child: jsUndefined(),
             native_el_next_sibling: jsUndefined(),
+            native_el_parent_node: jsUndefined(),
+            native_el_parent_node_set: jsUndefined(),
             active_observers: .empty,
             mutation_scheduled: false,
             root_order_seq: 0,

@@ -10402,3 +10402,20 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1535 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.70s）**：
   - `css/css-conditional/container-queries/style-container-invalidation-inheritance.html`：**1/1 PASS (2/2 subtests, 214ms)** -> `/css/css-conditional/` 推进至 **132/135 (97.8%, `container-queries/` 64/67)**，仅余最后 3 项（`cssom_rules_impl.cp` 新增 `CSSContainerRule` 类、`containerName`/`containerQuery` 与 `@container` 规则解析）。
   - `dom/nodes/Node-properties.html`：**723/726 (+2, 186ms)**（`node_core_impl.cp` 为 `Document.prototype` 覆写 `firstChild`/`lastChild`，`index_boot_impl.cp` `createTextNode` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`）。
+
+---
+
+## [2026-12-14 08:59:00] Phase 1536: `Document-URL` / `xhr_responseType_document` / `Node-parentNode` 三全绿 & `/dom/nodes/` 突破 90%
+
+### **[Agent]**
+- **Phase 1536 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.88s）**：
+  - `dom/nodes/Document-URL.html`：**1/1 PASS (1/1 subtest, 140ms)**；
+  - `dom/nodes/Document-contentType/contentType/xhr_responseType_document.html`：**1/1 PASS (1/1 subtest, 125ms)**；
+  - `dom/nodes/Node-parentNode.html`：**1/1 PASS (5/5 subtests, 142ms)**；
+  - `dom/nodes/Node-properties.html`：**725/726 (+2, 187ms，仅差最后 1 项)**；
+  - `dom/nodes/Document-characterSet-normalization-1.html`：**48/315**；`-2.html`：**183/339**（解锁 `/encoding.py` 路由）；
+  - `/dom/nodes/` 推进至 **226+/251 (90.0%+)**。
+  - **关键修复**：
+    1. `src/eval/wpt_native_runner.cp`：`wptNativeHttpRequest` 补齐 `/common/redirect.py`（302 重定向与 `location` 头）、`/encoding.py` 与 `.xml`（`application/xml`）静态 MIME 类型；
+    2. `src/js/impl/index_doc_ext_impl.cp`：`createComment`/`createCDATASection`/`createProcessingInstruction`/`createAttribute*` 改用 `JS_DefinePropertyValueStr` 覆写只读 `ownerDocument` getter；
+    3. `src/js/impl/node_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`：为 `Element.prototype.parentNode` 接管 `_parentNode`（`ensureChildren` 与 `DOMParser` 同步预设），打通 `Removed iframe`。

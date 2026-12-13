@@ -565,7 +565,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
             let cargs: [1]JSValue = [str_val];
             const cm = JS_CallConstructor(ctx, cmt_ctor, 1, &cargs);
             if (jsIsException(cm)) return cm;
-            * = JS_SetPropertyStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
             return cm;
         }
     }
@@ -581,12 +581,12 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
             const c2 = JS_Call(ctx, orig, gdoc, 1, &args);
             if (jsIsException(c2)) return c2;
             if (deIsObj(c2)) {
-                * = JS_SetPropertyStr(ctx, c2, "ownerDocument", JS_DupValue(ctx, this_val));
+                * = JS_DefinePropertyValueStr(ctx, c2, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
             }
             return c2;
         }
         if (deIsObj(cm) && (!deIsObj(gdoc) || !deSameObj(this_val, gdoc))) {
-            * = JS_SetPropertyStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
         }
     }
     return cm;
@@ -725,7 +725,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     const node = JS_CallConstructor(ctx, ctor, 1, &args);
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
-        * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
     }
     return node;
 }
@@ -800,7 +800,7 @@ fn deIsValidPiTarget(t: []const u8): bool {
     const node = JS_CallConstructor(ctx, ctor, 2, &args);
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
-        * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
     }
     return node;
 }
@@ -2559,7 +2559,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     const attr = JS_CallConstructor(ctx, ctor, 6, &args);
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
-        * = JS_SetPropertyStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
     }
     return attr;
 }
@@ -2602,7 +2602,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     const attr = JS_CallConstructor(ctx, ctor, 6, &args);
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
-        * = JS_SetPropertyStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
     }
     return attr;
 }

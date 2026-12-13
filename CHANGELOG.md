@@ -7605,3 +7605,9 @@
 - `src/js/impl/cssom_rules_impl.cp`: 新增 `CSSContainerRule`（`containerName`、`containerQuery`）及 `parseCSSRule` `@container` 规则解析，`style-container-invalidation-inheritance.html` **2/2 (100% PASS)**。
 - `src/js/impl/node_core_impl.cp` & `src/js/impl/index_boot_impl.cp`: 为 `Document.prototype` 补丁 `firstChild`/`lastChild` 并修复 `createTextNode` `ownerDocument` 定义，`Node-properties.html` 升至 **723/726 (+2)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1535 进展。
+
+## Phase 1536: `Document-URL` / `xhr_responseType_document` / `Node-parentNode` (2026-12-14)
+- `src/eval/wpt_native_runner.cp`: `wptNativeHttpRequest` 补齐 `/common/redirect.py`、`/encoding.py` 与 `.xml`/`.js`/`.css` MIME 类型推导，`Document-URL.html` 与 `xhr_responseType_document.html` 双 **1/1 (100% PASS)**。
+- `src/js/impl/index_doc_ext_impl.cp`: `createComment`/`createCDATASection`/`createProcessingInstruction`/`createAttribute*` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`，`Node-properties.html` 升至 **725/726 (+2)**。
+- `src/js/impl/node_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`: `Element.prototype.parentNode` 优先读取 `_parentNode` 并由 `ensureChildren`/`DOMParser` 预设，`Node-parentNode.html` **5/5 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1536 进展。

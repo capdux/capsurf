@@ -1785,6 +1785,18 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         }
     }
 
+    if (jsIsObject(doc)) {
+        const root_el = JS_GetPropertyStr(ctx, doc, "documentElement");
+        if (jsIsObject(root_el)) {
+            const cpn = JS_GetPropertyStr(ctx, root_el, "_parentNode");
+            if (jsIsUndefined(cpn)) {
+                * = JS_DefinePropertyValueStr(ctx, root_el, "_parentNode", JS_DupValue(ctx, doc), 3);
+            }
+            JS_FreeValue(ctx, cpn);
+        }
+        JS_FreeValue(ctx, root_el);
+    }
+
     return doc;
 }
 
@@ -1891,6 +1903,18 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
             * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, ru));
             * = JS_SetPropertyStr(ctx, doc, "baseURI", jsNewString(ctx, ru));
         }
+    }
+
+    if (jsIsObject(doc)) {
+        const root_el = JS_GetPropertyStr(ctx, doc, "documentElement");
+        if (jsIsObject(root_el)) {
+            const cpn = JS_GetPropertyStr(ctx, root_el, "_parentNode");
+            if (jsIsUndefined(cpn)) {
+                * = JS_DefinePropertyValueStr(ctx, root_el, "_parentNode", JS_DupValue(ctx, doc), 3);
+            }
+            JS_FreeValue(ctx, cpn);
+        }
+        JS_FreeValue(ctx, root_el);
     }
 
     return doc;

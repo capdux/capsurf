@@ -5374,3 +5374,7 @@
 ## Phase 1535: `CSSContainerRule` 补全与 `Document.prototype` 子节点访问器收敛
 - **`CSSContainerRule` 打通 `style()` 容器查询测试前置**：`cq-testcommon.js` 通过 `sheet.replaceSync('@container STYLE(--foo: bar){}')` 检查 `cssRules[0].containerQuery === "style(--foo: bar)"`；实现 `CSSContainerRule` 及 `@container` 序列化后，`style-container-invalidation-inheritance` 立即 2/2 全绿。
 - **`Document.prototype.firstChild/lastChild` 遮蔽修复**：`dom_binding.cp` 在 `Document.prototype` 上安装的原生 `firstChild`/`lastChild` 遮蔽了 `Node.prototype`，在 `qjs_patch_node_core` 同步覆写后打通 `foreignDoc.lastChild`。
+
+## Phase 1536: WPT 本地路由扩展与跨 Document `parentNode`/`ownerDocument` 收尾
+- **`wptNativeHttpRequest` 路由补齐**：此前所有 `.py` 请求均返回 `jsNull()` 且 `.xml` 返回 `text/html`；补齐 `/common/redirect.py`（302 + `location`）、`/encoding.py`（`<meta charset>` 模板）与 `wptXmlMimeFromPath` 后，`Document-URL`、`xhr_responseType_document` 与 `Document-characterSet-normalization-1/2` 全部解封。
+- **跨文档 `parentNode` 预设**：`DOMParser` 解析得到的 `documentElement` 原走原生 `Element.prototype.parentNode` 时会误返回 `global.document`，在 `node_core_impl.cp` 接管 `_parentNode` 后 `Node-parentNode` 5/5 全绿。
