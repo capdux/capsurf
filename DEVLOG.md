@@ -5201,3 +5201,8 @@
 - **核心修复**：
   - `cssom_color_impl.cp`：新增 `formatRgbWithNoneAsSrgb` 序列化现代 `rgb(... none ...)` 为 `color(srgb ...)`，并在 `parseAnyColorWithCC` 优先直解 `hsl`/`hwb` `none` 缺失分量（`color-computed-rgb` **82/99, +8**）。
 - **验证**：`color-computed-rgb` **82/99 (+8)**。
+
+## Phase 1504: `big-image.png` 合成渲染与替换尺寸解析
+- **核心修复**：
+  - `painter.cp` / `layout.cp`：`loadBgPngBytes` 支持 `__fixtures/big-image.png?seed=...` 图案合成，`getReplacedSize` 解析 `side=` 固有尺寸。
+- **验证**：`test_direct_cdp_e2e_batch74` **8/12 PASS (`6.07s`)**。

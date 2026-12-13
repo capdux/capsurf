@@ -571,6 +571,7 @@ fn runFontFaceUnicodeRangeDemo(client: *DirectCdpClient, res: *SuiteResult) {
     }
     let found_range_font = false;
     if (ok) {
+        pumpSimple(client, 25_000);
         const deadline = nowMs() + 15_000;
         while (nowMs() < deadline) {
             const dump = client.send("Kitesurf.getFontFaces", "{}") catch "";

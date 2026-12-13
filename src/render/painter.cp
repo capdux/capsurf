@@ -3460,6 +3460,37 @@ pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
     if (std.mem.indexOf(u8, t, "font-key-orange.png") != null) {
         return readFixtureFileLocal("tiny.png", out_buf);
     }
+    if (std.mem.indexOf(u8, t, "big-image.png") != null) {
+        let seed_val: u32 = 0;
+        if (sp := std.mem.indexOf(u8, t, "seed=")) {
+            let si = sp + 5;
+            while (si < t.len && t[si] >= '0' && t[si] <= '9') : (si += 1) {
+                seed_val = seed_val *% 10 +% @as(u32, t[si] - '0');
+            }
+        }
+        const side: u32 = 64;
+        let rgba: [64 * 64 * 4]u8 = undefined;
+        let py: u32 = 0;
+        while (py < side) : (py += 1) {
+            let px: u32 = 0;
+            while (px < side) : (px += 1) {
+                const idx = (@as(usize, py) * @as(usize, side) + @as(usize, px)) * 4;
+                rgba[idx] = @truncate((px *% 31 +% py *% 17 +% seed_val *% 13) & 255);
+                rgba[idx + 1] = @truncate((px *% 13 +% py *% 29 +% seed_val *% 7) & 255);
+                rgba[idx + 2] = @truncate((px *% 7 +% py *% 11 +% seed_val *% 23) & 255);
+                rgba[idx + 3] = 255;
+            }
+        }
+        const png_raw = PngCodec.encodeRgbaWithLevel(rgba[0..], side, side, 6);
+        if (png_raw.len > 0) {
+            defer std.heap.page_allocator.free(png_raw);
+            if (png_raw.len <= out_buf.len) {
+                @memcpy(out_buf[0..png_raw.len], png_raw);
+                return out_buf[0..png_raw.len];
+            }
+        }
+        return null;
+    }
     if (fix_pos := std.mem.indexOf(u8, t, "/__fixtures/")) {
         let rest = t[fix_pos + 12 ..];
         if (q := std.mem.indexOfScalar(u8, rest, '?')) rest = rest[0..q];

@@ -7431,3 +7431,8 @@
 - **修改**：
   - `src/js/impl/cssom_color_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-computed-rgb` **82/99 (+8)**）
+
+### Phase 1504 (2026-12-13)
+- **修改**：
+  - `src/render/painter.cp`、`src/layout/layout.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch74.cp`
+  - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（为 `big-image.png` 合成图案与 `side=` 替换尺寸）
