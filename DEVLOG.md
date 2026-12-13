@@ -5216,3 +5216,8 @@
 - **核心修复**：
   - `src/css/cascade.cp`：`StyleSheet.fillStyleRuleEntry` 显式初始化 `entry.layer_order = UNLAYERED_ORDER;` 与 `entry.scope_shadow_root = NULL_NODE;`，彻底消除 Debug 模式下未清零 `StyleSheet` 跳过 `<style>` 规则的隐疾。
 - **验证**：**`color-computed` (16/16 = 100%)**、**`color-computed-named-color` (455/455 = 100%)**、`/css/css-color/` **51/56**，`test_variable_legal_values` Debug 下恢复 **16/23**。
+
+## Phase 1507: `Node-cloneNode*` 5/5 (143/143 = 100% 全系列通关)
+- **核心修复**：
+  - `index_boot_impl.cp`：`qjs_ib_el_clone_node` 补充 `|| has_prefix` 分支条件，使带前缀 HTML NS 元素走 `cloneNodeImpl` -> `createElementNS` 保留 `"FOO:DIV"`。
+- **验证**：`Node-cloneNode*` **5/5 (143/143 = 100%)**。

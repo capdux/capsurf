@@ -7446,3 +7446,8 @@
 - **修改**：
   - `src/css/cascade.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（修复 `fillStyleRuleEntry` 未初始化 `scope_shadow_root`/`layer_order`，WPT **`color-computed` 16/16** & **`color-computed-named-color` 455/455** 双全绿，`/css/css-color/` 达 **51/56**）
+
+### Phase 1507 (2026-12-13)
+- **修改**：
+  - `src/js/impl/index_boot_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode*` 5/5 (143/143 = 100% 全系列通关)**）

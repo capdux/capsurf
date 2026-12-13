@@ -1141,6 +1141,16 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
         JS_FreeValue(ctx, xo);
     }
 
+    let has_prefix = false;
+    const pfx_val = JS_GetPropertyStr(ctx, this_val, "_prefix");
+    if (ibIsStr(pfx_val)) {
+        if (pfx_str := ibToOwnedSlice(ctx, std.heap.c_allocator, pfx_val) catch null) {
+            if (pfx_str.len > 0) has_prefix = true;
+            std.heap.c_allocator.free(pfx_str);
+        }
+    }
+    JS_FreeValue(ctx, pfx_val);
+
     let has_js_children = false;
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     if (JS_IsArray(kids)) {
@@ -1161,7 +1171,7 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     const up_fn = JS_GetPropertyStr(ctx, gt, "upgradeElement");
     defer JS_FreeValue(ctx, up_fn);
 
-    if (is_non_html_ns || is_xml_or_null_ns || has_js_children) {
+    if (is_non_html_ns || is_xml_or_null_ns || has_js_children || has_prefix) {
         const node_ctor = JS_GetPropertyStr(ctx, gt, "Node");
         defer JS_FreeValue(ctx, node_ctor);
         if (ibIsObj(node_ctor) || JS_IsFunction(ctx, node_ctor)) {
