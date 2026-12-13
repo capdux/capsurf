@@ -340,6 +340,37 @@ fn ibThrowDomEx(ctx: *JSContext, msg: []const u8, name: []const u8): JSValue {
     return webidlThrowDOMException(ctx, msg, name);
 }
 
+fn ibThrowDomExForDoc(ctx: *JSContext, doc: JSValue, msg: []const u8, name: []const u8): JSValue {
+    const gt = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, gt);
+    let ctor = jsUndefined();
+    if (ibIsObj(doc)) {
+        const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+        if (ibIsObj(dv)) {
+            ctor = JS_GetPropertyStr(ctx, dv, "DOMException");
+        }
+        JS_FreeValue(ctx, dv);
+    }
+    if (!JS_IsFunction(ctx, ctor)) {
+        JS_FreeValue(ctx, ctor);
+        ctor = JS_GetPropertyStr(ctx, gt, "DOMException");
+    }
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        const m = jsNewString(ctx, msg);
+        const n = jsNewString(ctx, name);
+        let args: [2]JSValue = [m, n];
+        const ex = JS_CallConstructor(ctx, ctor, 2, &args);
+        JS_FreeValue(ctx, m);
+        JS_FreeValue(ctx, n);
+        if (!jsIsException(ex)) {
+            return JS_Throw(ctx, ex);
+        }
+        JS_FreeValue(ctx, ex);
+    }
+    return webidlThrowDOMException(ctx, msg, name);
+}
+
 // ============================================================================
 // Global Exposure Helpers (Sections 1-8)
 // ============================================================================
@@ -3462,6 +3493,36 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
     return jsBool(false);
 }
 
+fn ibPatchRealmCtorHasInstance(ctx: *JSContext, gt: JSValue, dv: JSValue, ctor_name: [*:0]const u8) {
+    const dv_ctor = JS_GetPropertyStr(ctx, dv, ctor_name);
+    defer JS_FreeValue(ctx, dv_ctor);
+    const gt_ctor = JS_GetPropertyStr(ctx, gt, ctor_name);
+    defer JS_FreeValue(ctx, gt_ctor);
+    if (!JS_IsFunction(ctx, dv_ctor) || (dv_ctor.tag == gt_ctor.tag && dv_ctor.u.uint64 == gt_ctor.u.uint64)) return;
+
+    const patched = JS_GetPropertyStr(ctx, dv_ctor, "__capsurfHasInstance");
+    const is_patched = jsToBool(ctx, patched);
+    JS_FreeValue(ctx, patched);
+    if (is_patched) return;
+
+    const sym_ctor = JS_GetPropertyStr(ctx, gt, "Symbol");
+    const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
+    JS_FreeValue(ctx, sym_ctor);
+    if (!jsIsUndefined(hi_sym)) {
+        const gt_proto = JS_GetPropertyStr(ctx, gt_ctor, "prototype");
+        let hi_data: [2]JSValue = [dv, gt_proto];
+        const hi_fn = JS_NewCFunctionData2(ctx, qjs_ib_frame_element_has_instance, "Symbol.hasInstance", 1, 0, 2, unsafe { &hi_data });
+        const hi_atom = JS_ValueToAtom(ctx, hi_sym);
+        unsafe {
+            * = JS_DefinePropertyValue(ctx, dv_ctor, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
+            * = JS_DefinePropertyValueStr(ctx, dv_ctor, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
+        }
+        JS_FreeAtom(ctx, hi_atom);
+        JS_FreeValue(ctx, gt_proto);
+    }
+    JS_FreeValue(ctx, hi_sym);
+}
+
 fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSValue, set_proto_directly: bool) {
     if (!ibIsObj(doc) || !ibIsObj(el)) return;
     const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
@@ -3482,27 +3543,8 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         JS_FreeValue(ctx, dv_proto);
     }
 
-    const patched = JS_GetPropertyStr(ctx, dv_el, "__capsurfHasInstance");
-    const is_patched = jsToBool(ctx, patched);
-    JS_FreeValue(ctx, patched);
-    if (!is_patched) {
-        const sym_ctor = JS_GetPropertyStr(ctx, gt, "Symbol");
-        const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
-        JS_FreeValue(ctx, sym_ctor);
-        if (!jsIsUndefined(hi_sym)) {
-            const gt_el_proto = JS_GetPropertyStr(ctx, gt_el, "prototype");
-            let hi_data: [2]JSValue = [dv, gt_el_proto];
-            const hi_fn = JS_NewCFunctionData2(ctx, qjs_ib_frame_element_has_instance, "Symbol.hasInstance", 1, 0, 2, unsafe { &hi_data });
-            const hi_atom = JS_ValueToAtom(ctx, hi_sym);
-            unsafe {
-                * = JS_DefinePropertyValue(ctx, dv_el, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
-                * = JS_DefinePropertyValueStr(ctx, dv_el, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
-            }
-            JS_FreeAtom(ctx, hi_atom);
-            JS_FreeValue(ctx, gt_el_proto);
-        }
-        JS_FreeValue(ctx, hi_sym);
-    }
+    ibPatchRealmCtorHasInstance(ctx, gt, dv, "Element");
+    ibPatchRealmCtorHasInstance(ctx, gt, dv, "Node");
 }
 
 @c fn qjs_ib_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3545,7 +3587,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
         msg.appendSlice(alloc, raw_tag) catch {};
         msg.appendSlice(alloc, "') is not a valid name.") catch {};
-        return ibThrowDomEx(ctx, msg.items, "InvalidCharacterError");
+        return ibThrowDomExForDoc(ctx, this_val, msg.items, "InvalidCharacterError");
     }
 
     let c_args: [1]JSValue = [tag_name];
@@ -3729,6 +3771,63 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
         JS_FreeValue(ctx, mfa);
     }
+    return el;
+}
+
+@c fn qjs_ib_parsed_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const gt = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, gt);
+    const orig_pd_ce = unsafe { func_data[0] };
+
+    const tag_name = ibGetArg(argc, argv, 0);
+    const alloc = std.heap.c_allocator;
+    const raw_tag = ibToOwnedSlice(ctx, alloc, tag_name) catch return jsException();
+    defer alloc.free(raw_tag);
+
+    if (!ibIsValidElementLocalName(raw_tag)) {
+        let msg: std.ArrayListUnmanaged(u8) = .empty;
+        defer msg.deinit(alloc);
+        msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
+        msg.appendSlice(alloc, raw_tag) catch {};
+        msg.appendSlice(alloc, "') is not a valid name.") catch {};
+        return ibThrowDomExForDoc(ctx, this_val, msg.items, "InvalidCharacterError");
+    }
+
+    let c_args: [1]JSValue = [tag_name];
+    const el = JS_Call(ctx, orig_pd_ce, this_val, 1, &c_args);
+    if (jsIsException(el) || !ibIsObj(el)) return el;
+
+    let is_html_doc = false;
+    let is_xhtml_doc = false;
+    const ct = JS_GetPropertyStr(ctx, this_val, "contentType");
+    if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
+        is_html_doc = std.mem.eql(u8, ct_s, "text/html");
+        is_xhtml_doc = std.mem.eql(u8, ct_s, "application/xhtml+xml");
+        alloc.free(ct_s);
+    }
+    JS_FreeValue(ctx, ct);
+
+    if (is_html_doc) {
+        const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch return jsException();
+        defer alloc.free(lower_tag);
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, el, "localName", jsNewString(ctx, lower_tag), JS_PROP_C_W_E);
+            * = JS_DefinePropertyValueStr(ctx, el, "prefix", jsNull(), JS_PROP_C_W_E);
+            * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, lower_tag));
+            * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), JS_PROP_C_W_E);
+        }
+    } else {
+        const xml_ns = if (is_xhtml_doc) jsNewString(ctx, IB_HTML_NS) else jsNull();
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, el, "localName", jsNewString(ctx, raw_tag), JS_PROP_C_W_E);
+            * = JS_DefinePropertyValueStr(ctx, el, "prefix", jsNull(), JS_PROP_C_W_E);
+            * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, raw_tag));
+            * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", xml_ns, JS_PROP_C_W_E);
+        }
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
+    ibApplyRealmElementProto(ctx, gt, this_val, el, false);
     return el;
 }
 
@@ -4153,6 +4252,24 @@ fn ibInstallDocumentEnhancements(ctx: *JSContext, global: JSValue, up_set: JSVal
         JS_FreeValue(ctx, orig_ctn);
     }
     JS_FreeValue(ctx, orig_ce);
+
+    // ParsedDocument.prototype.createElement
+    const pd_ctor_ce = JS_GetPropertyStr(ctx, global, "ParsedDocument");
+    if (ibIsObj(pd_ctor_ce) || JS_IsFunction(ctx, pd_ctor_ce)) {
+        const pd_proto_ce = JS_GetPropertyStr(ctx, pd_ctor_ce, "prototype");
+        if (ibIsObj(pd_proto_ce)) {
+            const orig_pd_ce = JS_GetPropertyStr(ctx, pd_proto_ce, "createElement");
+            if (JS_IsFunction(ctx, orig_pd_ce)) {
+                let pd_ce_data: [1]JSValue = [orig_pd_ce];
+                const pd_ce_fn = JS_NewCFunctionData2(ctx, qjs_ib_parsed_doc_create_element, "createElement", 1, 0, 1, &pd_ce_data);
+                ibMarkNative(ctx, global, pd_ce_fn, "createElement");
+                unsafe { * = JS_SetPropertyStr(ctx, pd_proto_ce, "createElement", pd_ce_fn); }
+            }
+            JS_FreeValue(ctx, orig_pd_ce);
+        }
+        JS_FreeValue(ctx, pd_proto_ce);
+    }
+    JS_FreeValue(ctx, pd_ctor_ce);
 
     // Align NodeList.prototype iterator methods with Array.prototype
     const nl_ctor2 = ibGetGlobalOrFallback(ctx, global, "NodeList");

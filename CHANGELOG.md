@@ -7581,3 +7581,9 @@
 - `src/css/cascade.cp`: `appendContainerRule` 正确切分 `style(...)` 查询，`applyContainerDecl` 处理 `@container` 内 `display: revert`，`display-in-container.html` **1/1 (100% PASS)**、`style-container-invalidation-inheritance.html` **2/2** 子测。
 - `GEMINI.md`: 3 小时审计固化子智能体探测 `timeout` + 2s `gdb` 抓栈规则。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1531 进展。
+
+## Phase 1532: `Document-createElement` (147/147) & `container-inside-multicol-with-table` (2/2) (2026-12-14)
+- `src/js/impl/index_boot_impl.cp` & `src/js/impl/index_doc_ext_impl.cp`: 包装 `ParsedDocument.prototype.createElement`/`createElementNS`，补齐 `localName`/NS/QName 校验、`ownerDocument` 自有属性与跨 Realm `Element`/`Node` `Symbol.hasInstance`，`Document-createElement.html` **147/147 (100% PASS)**、`Document-createElementNS.html` **595/596 (+390)**。
+- `src/html/tree_builder.cp`: 新增 `isFosterParentTarget` 修复表格 foster parenting 后的子元素归属，`container-inside-multicol-with-table.html` **2/2 (100% PASS)**。
+- `src/layout/taffy_driver.cp`: 新增 `td_propagateScrollbarShrink` 递归传播滚动条缩减量。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1532 进展。

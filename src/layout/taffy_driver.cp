@@ -4472,6 +4472,53 @@ fn td_probeAllGridTracks(
 // Step 5: Overflow & Scroll Metrics Refresh
 // ============================================================================
 
+fn td_propagateScrollbarShrink(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    parent_id: u32,
+    old_cb_w: f32,
+    old_cb_h: f32,
+    dw: f32,
+    dh: f32,
+    depth: u32,
+) {
+    if (depth >= 64 || (dw <= 0.0 && dh <= 0.0)) return;
+    const total = layout_tree.boxes.items.len;
+    let gi: usize = @as(usize, parent_id) + 1;
+    while (gi < total) : (gi += 1) {
+        let g_old_cb_w: f32 = 0.0;
+        let g_old_cb_h: f32 = 0.0;
+        let g_dw: f32 = 0.0;
+        let g_dh: f32 = 0.0;
+        {
+            const gbox = &layout_tree.boxes.items[gi];
+            if (gbox.parent != parent_id || gbox.is_fixed) continue;
+            const c_cv = td_getComputedValues(ctx.styles, gbox.dom_node);
+            const allow_shrink_w = if (ccv := c_cv) (ccv.box.width.kind != .Px) else true;
+            const allow_shrink_h = if (ccv := c_cv) (ccv.box.height.kind != .Px) else true;
+            g_old_cb_w = gbox.content_box.width;
+            g_old_cb_h = gbox.content_box.height;
+            if (allow_shrink_w && dw > 0.0 && old_cb_w > dw && gbox.border_box.width >= old_cb_w - 0.5 && gbox.border_box.width <= old_cb_w + 0.5) {
+                gbox.border_box.width = @max(0.0, gbox.border_box.width - dw);
+                gbox.padding_box.width = @max(0.0, gbox.padding_box.width - dw);
+                gbox.content_box.width = @max(0.0, gbox.content_box.width - dw);
+                g_dw = dw;
+            }
+            if (allow_shrink_h && dh > 0.0 && old_cb_h > dh && gbox.border_box.height >= old_cb_h - 0.5 && gbox.border_box.height <= old_cb_h + 0.5) {
+                gbox.border_box.height = @max(0.0, gbox.border_box.height - dh);
+                gbox.padding_box.height = @max(0.0, gbox.padding_box.height - dh);
+                gbox.content_box.height = @max(0.0, gbox.content_box.height - dh);
+                g_dh = dh;
+            }
+        }
+        if (g_dw > 0.0 || g_dh > 0.0) {
+            const gid: u32 = @intCast(gi);
+            * = layout_tree.refreshScrollMetrics(gid);
+            td_propagateScrollbarShrink(ctx, layout_tree, gid, g_old_cb_w, g_old_cb_h, g_dw, g_dh, depth + 1);
+        }
+    }
+}
+
 /// Refreshes scrollable overflow metrics for all clipping / scrolling containers in
 /// bottom-up order (1:1 with `overflow.rs` post-projection pass).
 fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
@@ -4508,27 +4555,35 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             if (sb_w > 0.0 || sb_h > 0.0) {
                 let bi: usize = si + 1;
                 while (bi < total) : (bi += 1) {
-                    const cbox = &layout_tree.boxes.items[bi];
-                    if (cbox.parent == box_id && !cbox.is_fixed) {
+                    let c_old_cb_w: f32 = 0.0;
+                    let c_old_cb_h: f32 = 0.0;
+                    let c_dw: f32 = 0.0;
+                    let c_dh: f32 = 0.0;
+                    {
+                        const cbox = &layout_tree.boxes.items[bi];
+                        if (cbox.parent != box_id || cbox.is_fixed) continue;
                         const c_cv = td_getComputedValues(ctx.styles, cbox.dom_node);
                         const allow_shrink_w = if (ccv := c_cv) (ccv.box.width.kind != .Px) else true;
                         const allow_shrink_h = if (ccv := c_cv) (ccv.box.height.kind != .Px) else true;
-                        let shrunk = false;
+                        c_old_cb_w = cbox.content_box.width;
+                        c_old_cb_h = cbox.content_box.height;
                         if (allow_shrink_w && sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
                             cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
                             cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
                             cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
-                            shrunk = true;
+                            c_dw = sb_w;
                         }
                         if (allow_shrink_h && sb_h > 0.0 && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
                             cbox.border_box.height = @max(0.0, cbox.border_box.height - sb_h);
                             cbox.padding_box.height = @max(0.0, cbox.padding_box.height - sb_h);
                             cbox.content_box.height = @max(0.0, cbox.content_box.height - sb_h);
-                            shrunk = true;
+                            c_dh = sb_h;
                         }
-                        if (shrunk) {
-                            * = layout_tree.refreshScrollMetrics(@intCast(bi));
-                        }
+                    }
+                    if (c_dw > 0.0 || c_dh > 0.0) {
+                        const cid: u32 = @intCast(bi);
+                        * = layout_tree.refreshScrollMetrics(cid);
+                        td_propagateScrollbarShrink(ctx, layout_tree, cid, c_old_cb_w, c_old_cb_h, c_dw, c_dh, 0);
                     }
                 }
             }

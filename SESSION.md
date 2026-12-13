@@ -10355,3 +10355,16 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/Document-getElementById.html`：**1/1 PASS (18/18 subtests, 207ms)** -> `/dom/nodes/` 推进至 **220+/251**（`node_dom_core_impl.cp` `innerHTML` setter 同步清理 `__capsurf_nodeChildrenMap` 与 `_childNodesCache`）。
   - `dom/nodes/attributes.html`：**63/67 (+8, 729ms)**（`element_core_impl.cp` & `attr_map_impl.cp` 修复 HTML 文档命名空间判断、`setAttributeNS` 保留已有 `prefix`/`name` 及 `NamedNodeMap` 自有属性大小写过滤）。
   - `css/css-conditional/container-queries/display-in-container.html`：**1/1 PASS (1/1 subtest, 145ms)**；`style-container-invalidation-inheritance.html`：**2/2 subtests**（`cascade.cp` `appendContainerRule` 识别 `style(` 与 `applyContainerDecl` 处理 `display: revert`）-> `/css/css-conditional/` 推进至 **127/135 (94.1%, `container-queries/` 59/67)**。
+
+---
+
+## [2026-12-14 08:11:00] Phase 1532: `Document-createElement` (147/147) & `container-inside-multicol-with-table` (2/2) 双全绿
+
+### **[Agent]**
+- **Phase 1532 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.64s）**：
+  - `dom/nodes/Document-createElement.html`：**1/1 PASS (147/147 subtests, +98, 441ms)**；
+  - `dom/nodes/Document-createElementNS.html`：**595/596 subtests (+390, 1423ms，仅差 1 项)** -> `/dom/nodes/` 推进至 **221+/251**：
+    - `index_boot_impl.cp` & `index_doc_ext_impl.cp`：为 `ParsedDocument.prototype.createElement` / `createElementNS` 补齐 `localName`/NS/QName 校验、跨 Realm `win.Element`/`win.Node` `Symbol.hasInstance` 及 `ownerDocument` 自有属性定义。
+  - `css/css-conditional/container-queries/container-inside-multicol-with-table.html`：**1/1 PASS (2/2 subtests, 179ms)** -> `/css/css-conditional/` 推进至 **128/135 (94.8%, `container-queries/` 60/67)**：
+    - `src/html/tree_builder.cp`：新增 `isFosterParentTarget`，仅当栈顶为 `Table`/`Tbody`/`Tfoot`/`Thead`/`Tr` 时执行 foster parenting，修复 `<table><div class="container"><div id="t2"></div></div></table>` 嵌套丢祖先问题。
+    - `src/layout/taffy_driver.cp`：新增 `td_propagateScrollbarShrink` 递归传播滚动条宽度缩减（`transition-scrollbars.html` 仍 `0/1`，转交 Phase 1533 继续排查）。

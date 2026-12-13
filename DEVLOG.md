@@ -5358,3 +5358,7 @@
 ## Phase 1531: `innerHTML` 缓存失效与 `@container` `style()` / `display: revert`
 - **`innerHTML` 缓存双清**：`deFindLightElementById` 依赖 `childNodes`；`qjs_ndc_inner_html_set` 在 `orig_set_inner_html` 成功后需同时删除 `__capsurf_nodeChildrenMap` 条目并清空 `_childNodesCache`，确保新增与移除的 `id` 即时生效。
 - **`@container style(...)` 与 `display: revert`**：`appendContainerRule` 避免将 `style(` 前的 `style` 关键字误并入 `container-name`；`applyContainerDecl` 在 `@container` 内遇到 `display: revert` 时通过 `initForNode(node, null)` 恢复元素 UA 默认 `display`。
+
+## Phase 1532: `ParsedDocument` 跨 Realm 原型校验与表格 Foster Parenting 栈顶判定
+- **`ParsedDocument` 跨 Realm 兼容**：iframe 内的 XML/XHTML 文档由 `DOMParser` 创建（`ParsedDocument.prototype`），原直调路径绕过了 `localName`/NS 校验与 `win.Element`/`win.Node` 跨 Realm `Symbol.hasInstance` 注入，且 `JS_SetPropertyStr("ownerDocument")` 受只读原型 getter 拦截失败；统一收敛后 `Document-createElement` 147/147 全绿、`Document-createElementNS` 跃升至 595/596。
+- **Foster Parenting 仅作用于表格内部节点**：在 `InTable` 模式下已被 foster-parent 到 `<table>` 前的普通容器元素压入 `open_elements` 后，其内部子元素不得继续触发 foster parenting，通过 `isFosterParentTarget` 判定栈顶是否为 `Table`/`Tbody`/`Tfoot`/`Thead`/`Tr` 即可恢复正确父子层级。

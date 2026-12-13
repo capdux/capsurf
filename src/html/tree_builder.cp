@@ -470,20 +470,36 @@ pub struct TreeBuilder {
 
     // Node Insertion & Foster Parenting
 
+    static fn isFosterParentTarget(tag: HtmlTag): bool {
+        return tag == HtmlTag.Table || tag == HtmlTag.Tbody || tag == HtmlTag.Tfoot || tag == HtmlTag.Thead || tag == HtmlTag.Tr;
+    }
+
     fn currentAppropriatePlace(*_): NodeId {
         if (_.foster_parenting) {
-            let i = _.open_elements_len;
-            while (i > 0) {
-                i -= 1;
-                const sid = _.open_elements[i];
-                if (sid != NULL_NODE && @as(usize, sid) < _.doc.nodes.items.len) {
-                    if (HtmlTag.fromStr(_.doc.nodes.items[@as(usize, sid)].tag_name) == HtmlTag.Table) {
-                        const table_parent = _.doc.nodes.items[@as(usize, sid)].parent;
-                        if (table_parent != NULL_NODE) {
-                            return table_parent;
-                        }
-                        if (i > 0) {
-                            return _.open_elements[i - 1];
+            let foster = true;
+            if (_.open_elements_len > 0) {
+                const cur = _.currentNode();
+                if (cur != NULL_NODE && @as(usize, cur) < _.doc.nodes.items.len) {
+                    const cur_tag = HtmlTag.fromStr(_.doc.nodes.items[@as(usize, cur)].tag_name);
+                    if (!TreeBuilder.isFosterParentTarget(cur_tag)) {
+                        foster = false;
+                    }
+                }
+            }
+            if (foster) {
+                let i = _.open_elements_len;
+                while (i > 0) {
+                    i -= 1;
+                    const sid = _.open_elements[i];
+                    if (sid != NULL_NODE && @as(usize, sid) < _.doc.nodes.items.len) {
+                        if (HtmlTag.fromStr(_.doc.nodes.items[@as(usize, sid)].tag_name) == HtmlTag.Table) {
+                            const table_parent = _.doc.nodes.items[@as(usize, sid)].parent;
+                            if (table_parent != NULL_NODE) {
+                                return table_parent;
+                            }
+                            if (i > 0) {
+                                return _.open_elements[i - 1];
+                            }
                         }
                     }
                 }
@@ -499,6 +515,16 @@ pub struct TreeBuilder {
     }
 
     fn fosterParentInsert(*_, child_id: NodeId) {
+        if (_.open_elements_len > 0) {
+            const cur = _.currentNode();
+            if (cur != NULL_NODE && @as(usize, cur) < _.doc.nodes.items.len) {
+                const cur_tag = HtmlTag.fromStr(_.doc.nodes.items[@as(usize, cur)].tag_name);
+                if (!TreeBuilder.isFosterParentTarget(cur_tag)) {
+                    _.doc.appendChild(cur, child_id);
+                    return;
+                }
+            }
+        }
         let i = _.open_elements_len;
         while (i > 0) {
             i -= 1;

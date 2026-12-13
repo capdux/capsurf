@@ -244,6 +244,37 @@ fn deThrowDomEx(ctx: *JSContext, msg: []const u8, name: []const u8): JSValue {
     return webidlThrowDOMException(ctx, msg, name);
 }
 
+fn deThrowDomExForDoc(ctx: *JSContext, doc: JSValue, msg: []const u8, name: []const u8): JSValue {
+    const gt = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, gt);
+    let ctor = jsUndefined();
+    if (deIsObj(doc)) {
+        const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+        if (deIsObj(dv)) {
+            ctor = JS_GetPropertyStr(ctx, dv, "DOMException");
+        }
+        JS_FreeValue(ctx, dv);
+    }
+    if (!JS_IsFunction(ctx, ctor)) {
+        JS_FreeValue(ctx, ctor);
+        ctor = JS_GetPropertyStr(ctx, gt, "DOMException");
+    }
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        const m = jsNewString(ctx, msg);
+        const n = jsNewString(ctx, name);
+        let args: [2]JSValue = [m, n];
+        const ex = JS_CallConstructor(ctx, ctor, 2, &args);
+        JS_FreeValue(ctx, m);
+        JS_FreeValue(ctx, n);
+        if (!jsIsException(ex)) {
+            return JS_Throw(ctx, ex);
+        }
+        JS_FreeValue(ctx, ex);
+    }
+    return webidlThrowDOMException(ctx, msg, name);
+}
+
 fn deGetOwnPropDesc(ctx: *JSContext, global: JSValue, obj: JSValue, prop: []const u8): JSValue {
     const obj_ctor = deGetGlobalOrFallback(ctx, global, "Object");
     defer JS_FreeValue(ctx, obj_ctor);
@@ -852,6 +883,86 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
     return el;
 }
 
+struct DeValidatedNS {
+    ok: bool,
+    has_ns: bool,
+    ns_slice: []u8,
+    qname: []u8,
+    has_prefix: bool,
+    colon_idx: usize,
+}
+
+fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.Allocator, ns_arg: JSValue, tag_arg: JSValue): DeValidatedNS {
+    let res = DeValidatedNS{
+        ok: false,
+        has_ns: false,
+        ns_slice: de_empty_u8[0..0],
+        qname: de_empty_u8[0..0],
+        has_prefix: false,
+        colon_idx: 0,
+    };
+    if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
+        const s = deToOwnedSlice(ctx, arena, ns_arg) catch return res;
+        if (s.len > 0) {
+            res.has_ns = true;
+            res.ns_slice = s;
+        } else {
+            arena.free(s);
+        }
+    }
+    const qname = deToOwnedSlice(ctx, arena, tag_arg) catch {
+        if (res.has_ns) arena.free(res.ns_slice);
+        res.has_ns = false;
+        return res;
+    };
+    res.qname = qname;
+
+    const colon_opt = deIndexOfByte(qname, ':');
+    const prefix_slice: []const u8 = if (colon_opt != null) qname[0..colon_opt.?] else "";
+    const local_slice: []const u8 = if (colon_opt != null) qname[colon_opt.? + 1 .. qname.len] else qname;
+    const has_prefix = colon_opt != null;
+    if (colon_opt != null) {
+        res.has_prefix = true;
+        res.colon_idx = colon_opt.?;
+    }
+
+    if (has_prefix) {
+        if (!deIsValidNamespacePrefix(prefix_slice) || !deIsValidElementLocalName(local_slice)) {
+            * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
+            return res;
+        }
+    } else {
+        if (!deIsValidElementLocalName(qname)) {
+            * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
+            return res;
+        }
+    }
+
+    const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
+    const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
+    const is_xml_ns = res.has_ns && std.mem.eql(u8, res.ns_slice, XML_NS);
+    const is_xmlns_ns = res.has_ns && std.mem.eql(u8, res.ns_slice, XMLNS_NS);
+    if (has_prefix && !res.has_ns) {
+        * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': A prefix cannot be used when namespace is null.", "NamespaceError");
+        return res;
+    }
+    if (has_prefix && std.mem.eql(u8, prefix_slice, "xml") && !is_xml_ns) {
+        * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': The 'xml' prefix requires the XML namespace.", "NamespaceError");
+        return res;
+    }
+    if ((std.mem.eql(u8, qname, "xmlns") || (has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) && !is_xmlns_ns) {
+        * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': The 'xmlns' prefix/name requires the XMLNS namespace.", "NamespaceError");
+        return res;
+    }
+    if (is_xmlns_ns && !std.mem.eql(u8, qname, "xmlns") && !(has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) {
+        * = deThrowDomExForDoc(ctx, doc, "Failed to execute 'createElementNS' on 'Document': The XMLNS namespace requires 'xmlns'.", "NamespaceError");
+        return res;
+    }
+
+    res.ok = true;
+    return res;
+}
+
 @c fn qjs_de_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const orig_ns = unsafe { func_data[0] };
@@ -862,56 +973,22 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
     const tag_arg = deGetArg(argc, argv, 1);
 
     const arena = std.heap.page_allocator;
-    let ns_val = jsNull();
-    let has_ns = false;
-    let ns_slice: []u8 = de_empty_u8[0..0];
-    if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
-        const s = deToOwnedSlice(ctx, arena, ns_arg) catch return jsException();
-        if (s.len > 0) {
-            has_ns = true;
-            ns_slice = s;
-            ns_val = jsNewString(ctx, s);
-        } else {
-            arena.free(s);
-        }
-    }
-    defer if (has_ns) arena.free(ns_slice);
+    const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
+    defer if (v.has_ns) arena.free(v.ns_slice);
+    defer if (v.qname.len > 0) arena.free(v.qname);
+    if (!v.ok) return jsException();
+
+    const has_ns = v.has_ns;
+    const ns_slice = v.ns_slice;
+    const qname = v.qname;
+    const has_prefix = v.has_prefix;
+    const prefix_slice: []const u8 = if (has_prefix) qname[0..v.colon_idx] else "";
+    const local_slice: []const u8 = if (has_prefix) qname[v.colon_idx + 1 .. qname.len] else qname;
+    const ns_val = if (has_ns) jsNewString(ctx, ns_slice) else jsNull();
     defer JS_FreeValue(ctx, ns_val);
 
-    const qname = deToOwnedSlice(ctx, arena, tag_arg) catch return jsException();
-    defer arena.free(qname);
-
-    const colon_opt = deIndexOfByte(qname, ':');
-    const prefix_slice: []const u8 = if (colon_opt != null) qname[0..colon_opt.?] else "";
-    const local_slice: []const u8 = if (colon_opt != null) qname[colon_opt.? + 1 .. qname.len] else qname;
-    const has_prefix = colon_opt != null;
-    if (has_prefix) {
-        if (!deIsValidNamespacePrefix(prefix_slice) || !deIsValidElementLocalName(local_slice)) {
-            return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
-        }
-    } else {
-        if (!deIsValidElementLocalName(qname)) {
-            return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
-        }
-    }
     const is_html_ns = has_ns && std.mem.eql(u8, ns_slice, DE_HTML_NS);
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
-    const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
-    const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
-    const is_xml_ns = has_ns && std.mem.eql(u8, ns_slice, XML_NS);
-    const is_xmlns_ns = has_ns && std.mem.eql(u8, ns_slice, XMLNS_NS);
-    if (has_prefix && !has_ns) {
-        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': A prefix cannot be used when namespace is null.", "NamespaceError");
-    }
-    if (has_prefix && std.mem.eql(u8, prefix_slice, "xml") && !is_xml_ns) {
-        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The 'xml' prefix requires the XML namespace.", "NamespaceError");
-    }
-    if ((std.mem.eql(u8, qname, "xmlns") || (has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) && !is_xmlns_ns) {
-        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The 'xmlns' prefix/name requires the XMLNS namespace.", "NamespaceError");
-    }
-    if (is_xmlns_ns && !std.mem.eql(u8, qname, "xmlns") && !(has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) {
-        return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The XMLNS namespace requires 'xmlns'.", "NamespaceError");
-    }
 
     let ns_args: [2]JSValue = [ns_arg, tag_arg];
     let el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
@@ -1086,6 +1163,42 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
             JS_FreeValue(ctx, gt);
         }
     }
+    return el;
+}
+
+@c fn qjs_de_parsed_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_pd_ns = unsafe { func_data[0] };
+    const global = unsafe { func_data[1] };
+
+    const ns_arg = deGetArg(argc, argv, 0);
+    const tag_arg = deGetArg(argc, argv, 1);
+
+    const arena = std.heap.page_allocator;
+    const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
+    defer if (v.has_ns) arena.free(v.ns_slice);
+    defer if (v.qname.len > 0) arena.free(v.qname);
+    if (!v.ok) return jsException();
+
+    const ns_val = if (v.has_ns) jsNewString(ctx, v.ns_slice) else jsNull();
+    defer JS_FreeValue(ctx, ns_val);
+
+    let ns_args: [2]JSValue = [ns_arg, tag_arg];
+    const el = JS_Call(ctx, orig_pd_ns, this_val, 2, &ns_args);
+    if (jsIsException(el) || !deIsObj(el)) return el;
+
+    const prefix_slice: []const u8 = if (v.has_prefix) v.qname[0..v.colon_idx] else "";
+    const local_slice: []const u8 = if (v.has_prefix) v.qname[v.colon_idx + 1 .. v.qname.len] else v.qname;
+    const pfx_val = if (v.has_prefix) jsNewString(ctx, prefix_slice) else jsNull();
+    defer JS_FreeValue(ctx, pfx_val);
+    const local_val = jsNewString(ctx, local_slice);
+    defer JS_FreeValue(ctx, local_val);
+
+    deSetOwnerDoc(ctx, global, el, this_val);
+    deDefineValuePropSafe(ctx, global, el, "namespaceURI", ns_val, true, true, true);
+    deDefineValuePropSafe(ctx, global, el, "prefix", pfx_val, true, true, true);
+    deDefineValuePropSafe(ctx, global, el, "localName", local_val, true, true, true);
+    * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, v.qname));
     return el;
 }
 
@@ -4893,6 +5006,15 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
             * = JS_SetPropertyStr(ctx, pd_proto, "writeln", JS_GetPropertyStr(ctx, doc_proto, "writeln"));
         }
         JS_FreeValue(ctx, pd_writeln);
+
+        const orig_pd_ns = JS_GetPropertyStr(ctx, pd_proto, "createElementNS");
+        if (JS_IsFunction(ctx, orig_pd_ns)) {
+            let pnsdata: [2]JSValue = [orig_pd_ns, global];
+            const pns_fn = JS_NewCFunctionData2(ctx, qjs_de_parsed_doc_create_element_ns, "createElementNS", 2, 0, 2, &pnsdata);
+            deMarkNative(ctx, global, pns_fn, "createElementNS");
+            * = JS_SetPropertyStr(ctx, pd_proto, "createElementNS", pns_fn);
+        }
+        JS_FreeValue(ctx, orig_pd_ns);
     }
     JS_FreeValue(ctx, open_fn);
     JS_FreeValue(ctx, close_fn);
