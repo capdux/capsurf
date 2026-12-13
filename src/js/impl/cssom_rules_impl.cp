@@ -117,6 +117,7 @@ pub let g_css_style_rule_class_id: u32 = 0;
 pub let g_css_import_rule_class_id: u32 = 0;
 pub let g_css_media_rule_class_id: u32 = 0;
 pub let g_css_supports_rule_class_id: u32 = 0;
+pub let g_css_container_rule_class_id: u32 = 0;
 pub let g_css_keyframes_rule_class_id: u32 = 0;
 pub let g_css_keyframe_rule_class_id: u32 = 0;
 pub let g_css_font_face_rule_class_id: u32 = 0;
@@ -149,6 +150,7 @@ pub const CSS_FONT_FEATURE_VALUES_RULE: i32 = 14;
 pub const CSS_LAYER_BLOCK_RULE: i32 = 100;
 pub const CSS_LAYER_STATEMENT_RULE: i32 = 101;
 pub const CSS_PROPERTY_RULE: i32 = 102;
+pub const CSS_CONTAINER_RULE: i32 = 103;
 
 // ============================================================================
 // Memory & String Helpers
@@ -697,6 +699,7 @@ struct CSSRuleData {
 
     selector_text: ([]u8)?;
     condition_text: ([]u8)?;
+    container_query: ([]u8)?;
     href: ([]u8)?;
     layer_name: ([]u8)?;
     supports_text: ([]u8)?;
@@ -739,6 +742,7 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
 
         freeOptSliceAlloc(data.selector_text);
         freeOptSliceAlloc(data.condition_text);
+        freeOptSliceAlloc(data.container_query);
         freeOptSliceAlloc(data.href);
         freeOptSliceAlloc(data.layer_name);
         freeOptSliceAlloc(data.supports_text);
@@ -782,7 +786,7 @@ fn markCSSRuleData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(*JSRuntime, *JSGC
 }
 
 fn getCSSRuleOpaque(val: JSValue): *!? {
-    const cids: [18]u32 = [
+    const cids: [19]u32 = [
         g_css_rule_class_id,
         g_css_grouping_rule_class_id,
         g_css_condition_rule_class_id,
@@ -790,6 +794,7 @@ fn getCSSRuleOpaque(val: JSValue): *!? {
         g_css_import_rule_class_id,
         g_css_media_rule_class_id,
         g_css_supports_rule_class_id,
+        g_css_container_rule_class_id,
         g_css_keyframes_rule_class_id,
         g_css_keyframe_rule_class_id,
         g_css_font_face_rule_class_id,
@@ -840,6 +845,7 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         name_list: jsUndefined(),
         selector_text: null,
         condition_text: null,
+        container_query: null,
         href: null,
         layer_name: null,
         supports_text: null,
@@ -1021,6 +1027,14 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     }
     if (data.rule_type == CSS_SUPPORTS_RULE) {
         buf.appendSlice(alloc, "@supports ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
+        buf.appendSlice(alloc, " { ") catch {};
+        serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
+        buf.appendSlice(alloc, " }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_CONTAINER_RULE) {
+        buf.appendSlice(alloc, "@container ") catch {};
         buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
         buf.appendSlice(alloc, " { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
@@ -2159,6 +2173,72 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         return rule;
     }
 
+    if (crStartsWithAtKeyword(trimmed, "@container") || (trimmed.len > 10 && std.ascii.startsWithIgnoreCase(trimmed, "@container") && trimmed[10] == '(')) {
+        const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+            return webidlThrowDOMException(ctx, "Invalid @container rule.", "SyntaxError");
+        };
+        const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @container rule.", "SyntaxError");
+        };
+        const prel = trimAscii(trimmed[10..open_brace]);
+        const body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+        let cname: []const u8 = "";
+        let query_raw: []const u8 = prel;
+        if (lp := std.mem.indexOfScalar(u8, prel, '(')) {
+            let cond_start: usize = lp;
+            if (cond_start >= 5 && std.ascii.eqlIgnoreCase(prel[cond_start - 5 .. cond_start], "style") &&
+                (cond_start == 5 || prel[cond_start - 6] == ' ' || prel[cond_start - 6] == '\t'))
+            {
+                cond_start -= 5;
+            }
+            const before = trimAscii(prel[0..cond_start]);
+            if (before.len == 0) {
+                query_raw = trimAscii(prel[cond_start..]);
+            } else if (!std.ascii.eqlIgnoreCase(before, "not")) {
+                if (before.len >= 4 && std.ascii.endsWithIgnoreCase(before, "not") &&
+                    (before[before.len - 4] == ' ' || before[before.len - 4] == '\t'))
+                {
+                    cname = trimAscii(before[0 .. before.len - 3]);
+                    query_raw = trimAscii(prel[before.len - 3 ..]);
+                } else {
+                    cname = before;
+                    query_raw = trimAscii(prel[cond_start..]);
+                }
+            }
+        } else {
+            cname = prel;
+            query_raw = "";
+        }
+        const alloc = std.heap.c_allocator;
+        const norm_query = crNormalizeContainerQueryAlloc(query_raw, alloc);
+        defer alloc.free(norm_query);
+        let cond_buf = std.ArrayListUnmanaged(u8).empty;
+        defer cond_buf.deinit(alloc);
+        if (cname.len > 0) {
+            cond_buf.appendSlice(alloc, cname) catch {};
+            if (norm_query.len > 0) {
+                cond_buf.append(alloc, ' ') catch {};
+            }
+        }
+        if (norm_query.len > 0) {
+            cond_buf.appendSlice(alloc, norm_query) catch {};
+        }
+        const rule = createCSSRuleInstance(ctx, g_css_container_rule_class_id, CSS_CONTAINER_RULE);
+        if (jsIsException(rule)) return rule;
+        if (p := JS_GetOpaque(rule, g_css_container_rule_class_id)) {
+            let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+            rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+            rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+            rdata.css_rules = createCSSRuleListInstance(ctx);
+            setOptSlice(&rdata.name, cname);
+            setOptSlice(&rdata.container_query, norm_query);
+            setOptSlice(&rdata.condition_text, cond_buf.items);
+            rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+            crParseRuleListBody(ctx, body, parent_sheet, rule, on_mutate, rdata.css_rules);
+        }
+        return rule;
+    }
+
     if (crStartsWithAtKeyword(trimmed, "@keyframes")) {
         const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
             return webidlThrowDOMException(ctx, "Invalid @keyframes rule.", "SyntaxError");
@@ -2458,6 +2538,65 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         data.css_rules = createCSSRuleListInstance(ctx);
     }
     return obj;
+}
+
+// --- CSSContainerRule ---
+
+fn crNormalizeContainerQueryAlloc(raw: []const u8, alloc: std.mem.Allocator): []u8 {
+    let out = alloc.alloc(u8, raw.len) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+    @memcpy(out, raw);
+    let i: usize = 0;
+    let quote: u8 = 0;
+    while (i < out.len) : (i += 1) {
+        const ch = out[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < out.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            continue;
+        }
+        if (i + 6 <= out.len && std.ascii.eqlIgnoreCase(out[i .. i + 6], "style(")) {
+            const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(out[i - 1]) && out[i - 1] != '-' && out[i - 1] != '_');
+            if (prev_ok) {
+                @memcpy(out[i .. i + 5], "style");
+            }
+        }
+    }
+    return out;
+}
+
+@c fn qjs_css_container_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    const obj = createCSSRuleInstance(ctx, g_css_container_rule_class_id, CSS_CONTAINER_RULE);
+    if (jsIsException(obj)) return obj;
+    if (p := JS_GetOpaque(obj, g_css_container_rule_class_id)) {
+        let data = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        data.css_rules = createCSSRuleListInstance(ctx);
+    }
+    return obj;
+}
+
+@c fn qjs_css_container_rule_get_container_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_container_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.name));
+}
+
+@c fn qjs_css_container_rule_get_container_query(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_container_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.container_query));
 }
 
 // --- CSSStyleRule ---
@@ -5335,6 +5474,12 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     // 3.4 CSSSupportsRule (extends CSSConditionRule)
     const sup_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_supports_rule_class_id, g_css_condition_rule_class_id, cond_proto, "CSSSupportsRule", "CSSSupportsRule", qjs_css_supports_rule_ctor, null);
     JS_FreeValue(ctx, sup_proto);
+
+    // 3.4b CSSContainerRule (extends CSSConditionRule)
+    const cont_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_container_rule_class_id, g_css_condition_rule_class_id, cond_proto, "CSSContainerRule", "CSSContainerRule", qjs_css_container_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, cont_proto, "containerName", qjs_css_container_rule_get_container_name, null);
+    webidlDefineGetterSetter(ctx, cont_proto, "containerQuery", qjs_css_container_rule_get_container_query, null);
+    JS_FreeValue(ctx, cont_proto);
     JS_FreeValue(ctx, cond_proto);
 
     // 3.5 CSSStyleRule (extends CSSGroupingRule)

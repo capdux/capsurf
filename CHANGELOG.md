@@ -7600,3 +7600,8 @@
 - `src/eval/wpt_native_runner.cp`: `wptExecuteReftestScripts` 补齐 `reftest-wait` 文档定时器/rAF pump 循环，`resize-while-content-visibility-hidden.html` **1/1 (100% PASS)**。
 - `src/js/impl/html_image_iframe_impl.cp`: iframe 重定向加载提取 `res.url` / `meta.url` 传入 `__capsurf_apply_iframe_html`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1534 进展。
+
+## Phase 1535: `style-container-invalidation-inheritance` (2/2) & `Node-properties` 723/726 (2026-12-14)
+- `src/js/impl/cssom_rules_impl.cp`: 新增 `CSSContainerRule`（`containerName`、`containerQuery`）及 `parseCSSRule` `@container` 规则解析，`style-container-invalidation-inheritance.html` **2/2 (100% PASS)**。
+- `src/js/impl/node_core_impl.cp` & `src/js/impl/index_boot_impl.cp`: 为 `Document.prototype` 补丁 `firstChild`/`lastChild` 并修复 `createTextNode` `ownerDocument` 定义，`Node-properties.html` 升至 **723/726 (+2)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1535 进展。

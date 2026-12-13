@@ -4210,6 +4210,13 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, el_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
     }
 
+    const doc_proto = lookupProto(ctx, global, "Document");
+    defer JS_FreeValue(ctx, doc_proto);
+    if (doc_proto.tag == JS_TAG_OBJECT) {
+        defineGetterSetter(ctx, doc_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, doc_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
+    }
+
     if (char_proto.tag == JS_TAG_OBJECT) {
         defineGetterSetter(ctx, char_proto, "data", qjs_char_data_get_data, qjs_char_data_set_data, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, char_proto, "length", qjs_char_data_get_length, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);

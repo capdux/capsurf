@@ -5370,3 +5370,7 @@
 ## Phase 1534: `NamedNodeMap` 替换时序与 `reftest-wait` rAF Pump
 - **`setNamedItemNS` 替换时序**：`setAttributeNS` 内部会触发 `syncAttributesMap -> nnmSync`，若此时 `data.entries` 中仍存留 `old` 属性，则 `nnmSync` 会将 `old.owner_element` 重新设回宿主元素。将 `data.entries` 替换提前至 `setAttributeNS` 之前即实现 `attributes.html` 67/67 全绿。
 - **`reftest-wait` 异步驱动**：`wptExecuteReftestScripts` 此前仅调用 `ctx.drainJobs()`，导致使用 `requestAnimationFrame` 并在回调中移除 `reftest-wait` 的测试页无法推进；增加有界 `__capsurf_pump_timers()` + `drainJobs()` 循环后打通 `resize-while-content-visibility-hidden`。
+
+## Phase 1535: `CSSContainerRule` 补全与 `Document.prototype` 子节点访问器收敛
+- **`CSSContainerRule` 打通 `style()` 容器查询测试前置**：`cq-testcommon.js` 通过 `sheet.replaceSync('@container STYLE(--foo: bar){}')` 检查 `cssRules[0].containerQuery === "style(--foo: bar)"`；实现 `CSSContainerRule` 及 `@container` 序列化后，`style-container-invalidation-inheritance` 立即 2/2 全绿。
+- **`Document.prototype.firstChild/lastChild` 遮蔽修复**：`dom_binding.cp` 在 `Document.prototype` 上安装的原生 `firstChild`/`lastChild` 遮蔽了 `Node.prototype`，在 `qjs_patch_node_core` 同步覆写后打通 `foreignDoc.lastChild`。

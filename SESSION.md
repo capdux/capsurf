@@ -10393,3 +10393,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/attributes.html`：**1/1 PASS (67/67 subtests, 159ms)** -> `/dom/nodes/` 推进至 **223+/251**（`attr_map_impl.cp` `qjs_nnm_set_named_item_ns` 在调用 `setAttributeNS` 前先更新 `data.entries`，防止 `nnmSync` 复用被替换的 `old`）。
   - `css/css-conditional/container-queries/resize-while-content-visibility-hidden.html`：**1/1 PASS (1/1 subtest, 295ms)** -> `/css/css-conditional/` 推进至 **131/135 (97.0%, `container-queries/` 63/67)**，仅余最后 4 项（`wpt_native_runner.cp` `wptExecuteReftestScripts` 为 `reftest-wait` 文档补齐 `__capsurf_pump_timers()` 驱动 `requestAnimationFrame`）。
   - `dom/nodes/Document-URL.html`：仍 `0/1`（`html_image_iframe_impl.cp` 已透传 `finalResUrl`，转交 Phase 1535 复查）。
+
+---
+
+## [2026-12-14 08:47:00] Phase 1535: `style-container-invalidation-inheritance` (2/2) 全绿 & `Node-properties` 723/726
+
+### **[Agent]**
+- **Phase 1535 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.70s）**：
+  - `css/css-conditional/container-queries/style-container-invalidation-inheritance.html`：**1/1 PASS (2/2 subtests, 214ms)** -> `/css/css-conditional/` 推进至 **132/135 (97.8%, `container-queries/` 64/67)**，仅余最后 3 项（`cssom_rules_impl.cp` 新增 `CSSContainerRule` 类、`containerName`/`containerQuery` 与 `@container` 规则解析）。
+  - `dom/nodes/Node-properties.html`：**723/726 (+2, 186ms)**（`node_core_impl.cp` 为 `Document.prototype` 覆写 `firstChild`/`lastChild`，`index_boot_impl.cp` `createTextNode` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`）。
