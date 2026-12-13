@@ -3036,7 +3036,13 @@ fn gcsLookupInlineStyleCustomProp(ctx: *JSContext, alloc: std.mem.Allocator, ele
             }
         }
     }
-    const raw_style = gcsGetAttrStr(ctx, alloc, element, "style");
+    let raw_style = gcsGetAttrStr(ctx, alloc, element, "style");
+    if (raw_style.len == 0) {
+        raw_style = gcsGetStrProp(ctx, alloc, element, "_styleCascadeText");
+    }
+    if (raw_style.len == 0 && gcsIsObj(el_style)) {
+        raw_style = gcsGetStrProp(ctx, alloc, el_style, "cssText");
+    }
     if (raw_style.len == 0) return null;
     let found: ([]const u8)? = null;
     let it = std.mem.splitScalar(u8, raw_style, ';');
@@ -3046,7 +3052,12 @@ fn gcsLookupInlineStyleCustomProp(ctx: *JSContext, alloc: std.mem.Allocator, ele
         if (colon := std.mem.indexOfScalar(u8, d, ':')) {
             const prop = gcsTrim(d[0..colon]);
             if (std.mem.eql(u8, prop, vname)) {
-                const val = gcsTrim(d[colon + 1 ..]);
+                let val = gcsTrim(d[colon + 1 ..]);
+                if (bang := std.mem.lastIndexOfScalar(u8, val, '!')) {
+                    if (gcsEqlCI(gcsTrim(val[bang + 1 ..]), "important")) {
+                        val = gcsTrim(val[0..bang]);
+                    }
+                }
                 if (val.len > 0) found = val;
             }
         }
@@ -3318,12 +3329,13 @@ fn gcsIsSvgPresentationDefaultOverride(
     cv: []const u8,
 ): bool {
     if (normalized_pseudo.len != 0) return false;
-    const is_def_val = (std.mem.eql(u8, prop_low, "clip") && std.mem.eql(u8, cv, "auto")) ||
-        (std.mem.eql(u8, prop_low, "stroke-width") && std.mem.eql(u8, cv, "1px"));
-    if (!is_def_val) return false;
     if (!gcsIsSvgElement(ctx, alloc, element)) return false;
     if (!gcsIsSvgPresentationProp(prop_low)) return false;
-    return gcsGetAttrStr(ctx, alloc, element, prop_low).len > 0;
+    const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, prop_low));
+    if (attr_v.len == 0) return false;
+    if (gcsContainsAsciiCI(attr_v, "var(")) return true;
+    return (std.mem.eql(u8, prop_low, "clip") && std.mem.eql(u8, cv, "auto")) ||
+        (std.mem.eql(u8, prop_low, "stroke-width") && std.mem.eql(u8, cv, "1px"));
 }
 
 fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue, prop_raw: []const u8): JSValue {

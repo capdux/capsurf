@@ -3573,6 +3573,7 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     out.appendSlice(alloc, cur_u16[end_u16..]) catch {};
 
     const new_js = jsNewStringUTF16(ctx, out.items);
+    defer JS_FreeValue(ctx, new_js);
     * = JS_SetPropertyStr(ctx, node, "_data", JS_DupValue(ctx, new_js));
     let s = getNodeCoreState(ctx);
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
@@ -3581,7 +3582,6 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
         if (jsIsException(r)) clearPendingException(ctx);
         JS_FreeValue(ctx, r);
     }
-    JS_FreeValue(ctx, new_js);
 
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
     const parent = JS_GetPropertyStr(ctx, node, "parentNode");
@@ -3592,10 +3592,53 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
                 if (std.mem.eql(u8, ptag, "style")) {
                     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
                         const parent_tc = JS_GetPropertyStr(ctx, parent, "textContent");
-                        let pargs: [1]JSValue = [parent_tc];
+                        let tc_buf: std.ArrayListUnmanaged(u8) = .empty;
+                        defer tc_buf.deinit(alloc);
+                        let has_text_child = false;
+                        const cnodes = JS_GetPropertyStr(ctx, parent, "childNodes");
+                        if (cnodes.tag == JS_TAG_OBJECT) {
+                            const clen = getArrayLength(ctx, cnodes);
+                            let ci: i32 = 0;
+                            while (ci < clen) : (ci += 1) {
+                                const ch = JS_GetPropertyUint32(ctx, cnodes, @as(u32, @intCast(ci)));
+                                if (ch.tag == JS_TAG_OBJECT && getNodeType(ctx, ch) == TEXT_NODE) {
+                                    has_text_child = true;
+                                    let dv = JS_GetPropertyStr(ctx, ch, "_data");
+                                    if (dv.tag != JS_TAG_STRING) {
+                                        JS_FreeValue(ctx, dv);
+                                        dv = JS_GetPropertyStr(ctx, ch, "data");
+                                    }
+                                    if (dv.tag == JS_TAG_STRING) {
+                                        if (ds := jsValToAllocSlice(ctx, dv, alloc)) {
+                                            tc_buf.appendSlice(alloc, ds) catch {};
+                                            alloc.free(ds);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, dv);
+                                }
+                                JS_FreeValue(ctx, ch);
+                            }
+                        }
+                        JS_FreeValue(ctx, cnodes);
+
+                        let use_fallback = false;
+                        if (parent_tc.tag != JS_TAG_STRING) {
+                            use_fallback = true;
+                        } else if (ptc_s := jsValToAllocSlice(ctx, parent_tc, alloc)) {
+                            if (ptc_s.len == 0 || (has_text_child && !std.mem.eql(u8, ptc_s, tc_buf.items))) {
+                                use_fallback = true;
+                            }
+                            alloc.free(ptc_s);
+                        } else {
+                            use_fallback = true;
+                        }
+
+                        const final_tc = if (use_fallback) (if (has_text_child) jsNewString(ctx, tc_buf.items) else JS_DupValue(ctx, new_js)) else JS_DupValue(ctx, parent_tc);
+                        let pargs: [1]JSValue = [final_tc];
                         const pr = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, parent, 1, @ptrCast(&pargs[0])) };
                         if (jsIsException(pr)) clearPendingException(ctx);
                         JS_FreeValue(ctx, pr);
+                        JS_FreeValue(ctx, final_tc);
                         JS_FreeValue(ctx, parent_tc);
                     }
                     * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());

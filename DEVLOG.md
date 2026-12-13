@@ -5206,3 +5206,8 @@
 - **核心修复**：
   - `painter.cp` / `layout.cp`：`loadBgPngBytes` 支持 `__fixtures/big-image.png?seed=...` 图案合成，`getReplacedSize` 解析 `side=` 固有尺寸。
 - **验证**：`test_direct_cdp_e2e_batch74` **8/12 PASS (`6.07s`)**。
+
+## Phase 1505: `<style>` 文本兜底拼接与 SVG `var()` 属性覆盖扩展
+- **核心修复**：
+  - `node_core_impl.cp`：`characterDataReplaceDataImpl` 在 `style` 节点文本变更时兜底拼接 `childNodes` 文本。
+  - `window_css_gcs_impl.cp`：`gcsIsSvgPresentationDefaultOverride` 放行含 `var(` 的 SVG presentation 属性，`gcsLookupInlineStyleCustomProp` 剥离 `!important`。
