@@ -2238,9 +2238,125 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 // ============================================================================
 
 @c fn qjs_html_batch2_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
     * = argc;
     * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    if (isObjectOrFunction(new_target)) {
+        const stacks = unsafe { JS_GetPropertyStr(ctx, g, "_constructionStacks") };
+        defer JS_FreeValue(ctx, stacks);
+        if (isObjectOrFunction(stacks)) {
+            const get_fn = unsafe { JS_GetPropertyStr(ctx, stacks, "get") };
+            defer JS_FreeValue(ctx, get_fn);
+            if (JS_IsFunction(ctx, get_fn)) {
+                let gargs: [1]JSValue = [new_target];
+                const stack = unsafe { JS_Call(ctx, get_fn, stacks, 1, @ptrCast(&gargs[0])) };
+                defer JS_FreeValue(ctx, stack);
+                if (jsIsException(stack)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else if (isObjectOrFunction(stack)) {
+                    const len_v = unsafe { JS_GetPropertyStr(ctx, stack, "length") };
+                    let slen: i32 = 0;
+                    * = JS_ToInt32(ctx, &slen, len_v);
+                    JS_FreeValue(ctx, len_v);
+                    if (slen > 0) {
+                        const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };
+                        defer JS_FreeValue(ctx, pop_fn);
+                        if (JS_IsFunction(ctx, pop_fn)) {
+                            let dummy: [1]JSValue = [jsUndefined()];
+                            const el = unsafe { JS_Call(ctx, pop_fn, stack, 0, @ptrCast(&dummy[0])) };
+                            if (jsIsException(el)) {
+                                JS_FreeValue(ctx, JS_GetException(ctx));
+                                JS_FreeValue(ctx, el);
+                            } else {
+                                const up_targets = unsafe { JS_GetPropertyStr(ctx, g, "_upgradeTargets") };
+                                defer JS_FreeValue(ctx, up_targets);
+                                if (isObjectOrFunction(up_targets)) {
+                                    const idx_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "indexOf") };
+                                    defer JS_FreeValue(ctx, idx_fn);
+                                    if (JS_IsFunction(ctx, idx_fn)) {
+                                        let iargs: [1]JSValue = [el];
+                                        const idx_v = unsafe { JS_Call(ctx, idx_fn, up_targets, 1, @ptrCast(&iargs[0])) };
+                                        let uidx: i32 = -1;
+                                        if (!jsIsException(idx_v) && JS_ToInt32(ctx, &uidx, idx_v) == 0 && uidx >= 0) {
+                                            const sp_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "splice") };
+                                            if (JS_IsFunction(ctx, sp_fn)) {
+                                                let sargs: [2]JSValue = [jsInt(uidx), jsInt(1)];
+                                                const sr = unsafe { JS_Call(ctx, sp_fn, up_targets, 2, @ptrCast(&sargs[0])) };
+                                                if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                                                JS_FreeValue(ctx, sr);
+                                            }
+                                            JS_FreeValue(ctx, sp_fn);
+                                        } else if (jsIsException(idx_v)) {
+                                            JS_FreeValue(ctx, JS_GetException(ctx));
+                                        }
+                                        JS_FreeValue(ctx, idx_v);
+                                    }
+                                }
+                                return el;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const html_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+        defer JS_FreeValue(ctx, html_ctor);
+        if (isObjectOrFunction(html_ctor)) {
+            const target = unsafe { JS_GetPropertyStr(ctx, html_ctor, "_upgradeTarget") };
+            if (isObjectOrFunction(target)) {
+                unsafe { * = JS_SetPropertyStr(ctx, html_ctor, "_upgradeTarget", jsNull()); }
+                return target;
+            }
+            JS_FreeValue(ctx, target);
+        }
+
+        const get_ce = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementByCtor") };
+        defer JS_FreeValue(ctx, get_ce);
+        if (JS_IsFunction(ctx, get_ce)) {
+            let cargs: [1]JSValue = [new_target];
+            const def = unsafe { JS_Call(ctx, get_ce, g, 1, @ptrCast(&cargs[0])) };
+            defer JS_FreeValue(ctx, def);
+            if (jsIsException(def)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (isObjectOrFunction(def)) {
+                const ext_tag = unsafe { JS_GetPropertyStr(ctx, def, "extendsTag") };
+                defer JS_FreeValue(ctx, ext_tag);
+                if (!jsIsNull(ext_tag) && !jsIsUndefined(ext_tag) && JS_ToBool(ctx, ext_tag) > 0) {
+                    const create_raw = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createRawElement") };
+                    defer JS_FreeValue(ctx, create_raw);
+                    if (JS_IsFunction(ctx, create_raw)) {
+                        const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+                        defer JS_FreeValue(ctx, doc);
+                        const name_v = unsafe { JS_GetPropertyStr(ctx, def, "name") };
+                        defer JS_FreeValue(ctx, name_v);
+                        let rargs: [2]JSValue = [doc, ext_tag];
+                        const el = unsafe { JS_Call(ctx, create_raw, g, 2, @ptrCast(&rargs[0])) };
+                        if (jsIsException(el)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                            JS_FreeValue(ctx, el);
+                        } else if (isObjectOrFunction(el)) {
+                            const target_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+                            defer JS_FreeValue(ctx, target_proto);
+                            if (isObjectOrFunction(target_proto)) {
+                                * = JS_SetPrototype(ctx, el, target_proto);
+                            }
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, el, "_isValue", JS_DupValue(ctx, name_v));
+                                * = JS_SetPropertyStr(ctx, el, "_customElementState", jsNewString(ctx, "custom"));
+                            }
+                            return el;
+                        } else {
+                            JS_FreeValue(ctx, el);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 

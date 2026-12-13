@@ -396,6 +396,14 @@ fn callMethod2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue, 
     return unsafe { JS_Call(ctx, fn_val, obj, 2, @ptrCast(&args[0])) };
 }
 
+fn callMethod3(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue, a1: JSValue, a2: JSValue): JSValue {
+    const fn_val = JS_GetPropertyStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [3]JSValue = [a0, a1, a2];
+    return unsafe { JS_Call(ctx, fn_val, obj, 3, @ptrCast(&args[0])) };
+}
+
 fn callGlobal0(ctx: *JSContext, name: [*:0]const u8) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -2778,11 +2786,40 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             const at = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(ai)));
             const aname = JS_GetPropertyStr(ctx, at, "name");
             const aval = JS_GetPropertyStr(ctx, at, "value");
-            if (aname.tag == JS_TAG_STRING) {
+            const attr_ns = JS_GetPropertyStr(ctx, at, "namespaceURI");
+            const attr_ns_s = jsStringOrEmpty(ctx, attr_ns, alloc);
+            if (attr_ns.tag == JS_TAG_STRING && attr_ns_s.len > 0) {
+                const attr_prefix = JS_GetPropertyStr(ctx, at, "prefix");
+                const attr_local = JS_GetPropertyStr(ctx, at, "localName");
+                const pfx_s = jsStringOrEmpty(ctx, attr_prefix, alloc);
+                const loc_s = jsStringOrEmpty(ctx, attr_local, alloc);
+                let qn_val = jsUndefined();
+                if (attr_prefix.tag == JS_TAG_STRING && pfx_s.len > 0 && attr_local.tag == JS_TAG_STRING && loc_s.len > 0) {
+                    const qbuf = std.fmt.allocPrint(alloc, "{s}:{s}", .{ pfx_s, loc_s }) catch null;
+                    if (qb := qbuf) {
+                        qn_val = jsNewString(ctx, qb);
+                        alloc.free(qb);
+                    } else {
+                        qn_val = JS_DupValue(ctx, aname);
+                    }
+                } else {
+                    qn_val = JS_DupValue(ctx, aname);
+                }
+                alloc.free(pfx_s);
+                alloc.free(loc_s);
+                JS_FreeValue(ctx, attr_prefix);
+                JS_FreeValue(ctx, attr_local);
+                const r = callMethod3(ctx, clone, "setAttributeNS", attr_ns, qn_val, aval);
+                if (jsIsException(r)) clearPendingException(ctx);
+                JS_FreeValue(ctx, r);
+                JS_FreeValue(ctx, qn_val);
+            } else if (aname.tag == JS_TAG_STRING) {
                 const r = callMethod2(ctx, clone, "setAttribute", aname, aval);
                 if (jsIsException(r)) clearPendingException(ctx);
                 JS_FreeValue(ctx, r);
             }
+            alloc.free(attr_ns_s);
+            JS_FreeValue(ctx, attr_ns);
             JS_FreeValue(ctx, aname);
             JS_FreeValue(ctx, aval);
             JS_FreeValue(ctx, at);
@@ -2814,15 +2851,112 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         return clone;
     }
 
+    if (nt == DOCUMENT_TYPE_NODE) {
+        const dt_ctor = JS_GetPropertyStr(ctx, global, "DocumentType");
+        let proto = if (dt_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, dt_ctor)) JS_GetPropertyStr(ctx, dt_ctor, "prototype") else jsNull();
+        JS_FreeValue(ctx, dt_ctor);
+        if (proto.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, proto);
+            const node_ctor = JS_GetPropertyStr(ctx, global, "Node");
+            proto = if (node_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, node_ctor)) JS_GetPropertyStr(ctx, node_ctor, "prototype") else jsNull();
+            JS_FreeValue(ctx, node_ctor);
+        }
+        const dt = JS_NewObject(ctx);
+        if (proto.tag == JS_TAG_OBJECT) {
+            * = JS_SetPrototype(ctx, dt, proto);
+        }
+        JS_FreeValue(ctx, proto);
+
+        const dt_name = JS_GetPropertyStr(ctx, node, "name");
+        const dt_pid = JS_GetPropertyStr(ctx, node, "publicId");
+        const dt_sid = JS_GetPropertyStr(ctx, node, "systemId");
+        const dt_name_v = if (dt_name.tag == JS_TAG_STRING) JS_DupValue(ctx, dt_name) else jsNewString(ctx, "");
+        const dt_pid_v = if (dt_pid.tag == JS_TAG_STRING) JS_DupValue(ctx, dt_pid) else jsNewString(ctx, "");
+        const dt_sid_v = if (dt_sid.tag == JS_TAG_STRING) JS_DupValue(ctx, dt_sid) else jsNewString(ctx, "");
+        JS_FreeValue(ctx, dt_name);
+        JS_FreeValue(ctx, dt_pid);
+        JS_FreeValue(ctx, dt_sid);
+
+        * = JS_SetPropertyStr(ctx, dt, "nodeType", jsInt(DOCUMENT_TYPE_NODE));
+        * = JS_SetPropertyStr(ctx, dt, "nodeName", JS_DupValue(ctx, dt_name_v));
+        * = JS_SetPropertyStr(ctx, dt, "name", dt_name_v);
+        * = JS_SetPropertyStr(ctx, dt, "publicId", dt_pid_v);
+        * = JS_SetPropertyStr(ctx, dt, "systemId", dt_sid_v);
+        * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        return dt;
+    }
+
     if (nt == DOCUMENT_NODE) {
-        const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
-        defer JS_FreeValue(ctx, doc_ctor);
+        const xml_ctor = JS_GetPropertyStr(ctx, global, "XMLDocument");
+        defer JS_FreeValue(ctx, xml_ctor);
+        const xml_proto = if (JS_IsFunction(ctx, xml_ctor)) JS_GetPropertyStr(ctx, xml_ctor, "prototype") else jsUndefined();
+        defer JS_FreeValue(ctx, xml_proto);
+
+        let is_xml_doc = false;
+        if (xml_proto.tag == JS_TAG_OBJECT) {
+            const is_p = callMethod1(ctx, xml_proto, "isPrototypeOf", node);
+            is_xml_doc = jsToBool(ctx, is_p);
+            JS_FreeValue(ctx, is_p);
+        }
+        if (!is_xml_doc) {
+            const node_ctor_prop = JS_GetPropertyStr(ctx, node, "constructor");
+            if (JS_IsFunction(ctx, xml_ctor) && jsSameObject(node_ctor_prop, xml_ctor)) {
+                is_xml_doc = true;
+            }
+            JS_FreeValue(ctx, node_ctor_prop);
+        }
+        const orig_is_html = JS_GetPropertyStr(ctx, node, "_isHtml");
+        defer JS_FreeValue(ctx, orig_is_html);
+        const orig_ct = JS_GetPropertyStr(ctx, node, "contentType");
+        defer JS_FreeValue(ctx, orig_ct);
+        const alloc_doc = std.heap.c_allocator;
+        const orig_ct_s = jsStringOrEmpty(ctx, orig_ct, alloc_doc);
+        defer alloc_doc.free(orig_ct_s);
+        if (!is_xml_doc && orig_is_html.tag == JS_TAG_BOOL && !jsToBool(ctx, orig_is_html) &&
+            orig_ct.tag == JS_TAG_STRING && !std.mem.eql(u8, orig_ct_s, "text/html")) {
+            is_xml_doc = true;
+        }
+
+        let c = jsNull();
         let dummy: [1]JSValue = [jsUndefined()];
-        const c = if (JS_IsFunction(ctx, doc_ctor)) unsafe { JS_CallConstructor(ctx, doc_ctor, 0, @ptrCast(&dummy[0])) } else jsNull();
+        if (is_xml_doc && JS_IsFunction(ctx, xml_ctor)) {
+            c = unsafe { JS_CallConstructor(ctx, xml_ctor, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(c)) {
+                clearPendingException(ctx);
+                JS_FreeValue(ctx, c);
+                c = jsNull();
+            }
+        }
+        if (c.tag != JS_TAG_OBJECT) {
+            const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
+            defer JS_FreeValue(ctx, doc_ctor);
+            c = if (JS_IsFunction(ctx, doc_ctor)) unsafe { JS_CallConstructor(ctx, doc_ctor, 0, @ptrCast(&dummy[0])) } else jsNull();
+            if (c.tag == JS_TAG_OBJECT && is_xml_doc && xml_proto.tag == JS_TAG_OBJECT) {
+                * = JS_SetPrototype(ctx, c, xml_proto);
+            }
+        }
         if (c.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, c);
             return JS_DupValue(ctx, node);
         }
+
+        if (is_xml_doc) {
+            * = JS_SetPropertyStr(ctx, c, "_isHtml", jsBool(false));
+        }
+        if (orig_ct.tag == JS_TAG_STRING && orig_ct_s.len > 0) {
+            * = JS_SetPropertyStr(ctx, c, "_contentType", JS_DupValue(ctx, orig_ct));
+            if (is_xml_doc) {
+                * = JS_DefinePropertyValueStr(ctx, c, "contentType", JS_DupValue(ctx, orig_ct), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        }
+        const orig_compat = JS_GetPropertyStr(ctx, node, "compatMode");
+        if (orig_compat.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, c, "_compatMode", JS_DupValue(ctx, orig_compat));
+        }
+        JS_FreeValue(ctx, orig_compat);
+        * = JS_SetPropertyStr(ctx, c, "_doctype", jsNull());
+
         if (deep) {
             const kids = ensureChildren(ctx, node);
             defer JS_FreeValue(ctx, kids);
@@ -2839,6 +2973,23 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                     JS_FreeValue(ctx, r);
                 }
                 JS_FreeValue(ctx, ck);
+            }
+            const cur_dt = JS_GetPropertyStr(ctx, c, "doctype");
+            const has_cloned_dt = cur_dt.tag == JS_TAG_OBJECT && getNodeType(ctx, cur_dt) == DOCUMENT_TYPE_NODE;
+            JS_FreeValue(ctx, cur_dt);
+            if (!has_cloned_dt) {
+                const orig_dt = JS_GetPropertyStr(ctx, node, "doctype");
+                if (orig_dt.tag == JS_TAG_OBJECT && getNodeType(ctx, orig_dt) == DOCUMENT_TYPE_NODE) {
+                    const ck_dt = cloneNodeImpl(ctx, orig_dt, true);
+                    if (!jsIsException(ck_dt) && ck_dt.tag == JS_TAG_OBJECT) {
+                        let a: [1]JSValue = [ck_dt];
+                        const r = qjs_node_append_child(ctx, c, 1, unsafe { @ptrCast(&a[0]) });
+                        if (jsIsException(r)) clearPendingException(ctx);
+                        JS_FreeValue(ctx, r);
+                    }
+                    JS_FreeValue(ctx, ck_dt);
+                }
+                JS_FreeValue(ctx, orig_dt);
             }
         }
         return c;

@@ -5120,3 +5120,10 @@
 - **核心修复**：
   - `index_doc_ext_impl.cp`：`qjs_de_impl_create_doc` 补全 WHATWG DOM `validate and extract` `NamespaceError` 校验规则（`prefix && !ns`、`xml` 前缀、`xmlns` 前缀/限定名及 XMLNS 命名空间约束）。
 - **验证**：`DOMImplementation-*` **6/7 (666/667)**。
+
+## Phase 1489: `Node-cloneNode-XMLDocument` & `Node-cloneNode-svg` 全绿・`screencast-raf-pacing` 6/6 (100%)
+- **核心修复**：
+  - `node_core_impl.cp`：`cloneNodeImpl` 识别 `XMLDocument` 保留原型、使用 `setAttributeNS` 保留属性命名空间（`xmlns:xlink`/`xlink:href`）并支持 `DOCUMENT_TYPE_NODE` 克隆（`Node-cloneNode*` **3/5**）。
+  - `html_classes_batch2_impl.cp`：`qjs_html_batch2_ctor` 支持 customized built-in `new_target` 构造。
+  - `test_direct_cdp_e2e_batch75.cp`：补全 `screencast-raf-pacing` 驱动激活与 `pumpRaf` 泵帧（**6/6 = 100%**，`batch75` **19/38**）。
+- **验证**：`Node-cloneNode-XMLDocument` **1/1**、`Node-cloneNode-svg` **4/4**、`screencast-raf-pacing` **6/6**。

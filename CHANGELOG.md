@@ -7356,3 +7356,8 @@
 - **修改**：
   - `src/js/impl/index_doc_ext_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `DOMImplementation-*` **6/7 (666/667, +38)**）
+
+### Phase 1489 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{node_core_impl,html_classes_batch2_impl}.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch75.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode-XMLDocument` 1/1**、**`Node-cloneNode-svg` 4/4**；E2E **`screencast-raf-pacing` 6/6 (100%)**，`batch75` **19/38**）

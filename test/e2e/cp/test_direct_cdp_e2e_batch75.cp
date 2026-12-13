@@ -392,20 +392,47 @@ fn runRafPacingDriverTick(client: *DirectCdpClient, res: *SuiteResult) {
     if (ok) ok = client.setContent("<body>ready</body>");
     if (ok) {
         ok = client.evalTrue(
-            "(() => { window.rafs = 0; window.__rearmed = false; const step = () => { window.rafs++; setTimeout(() => { requestAnimationFrame(step); window.__rearmed = true; }, 10); }; requestAnimationFrame(step); return true; })()",
+            "(() => { window.rafs = 0; window.__rearmed = false; const step = () => { window.rafs++; window.__rearmed = false; setTimeout(() => { requestAnimationFrame(step); window.__rearmed = true; }, 30); }; requestAnimationFrame(step); return true; })()",
         );
+    }
+    if (ok) {
+        let init_round: usize = 0;
+        let has_initial_raf = false;
+        while (init_round < 50) : (init_round += 1) {
+            pumpSimple(client, 16_000);
+            if ((evalInt(client, "window.rafs") ?? 0) > 0) {
+                has_initial_raf = true;
+                break;
+            }
+        }
+        if (!has_initial_raf) ok = false;
+    }
+    if (ok) {
+        ok = sendCmdOk(client, "Kitesurf.recordScene", "{\"pumpRaf\":true,\"frameIntervalMs\":100}");
     }
     if (ok) {
         let tick: usize = 0;
         while (tick < 5) : (tick += 1) {
-            pumpSimple(client, 20_000);
+            let wait_round: usize = 0;
+            let rearmed = false;
+            while (wait_round < 50) : (wait_round += 1) {
+                pumpSimple(client, 10_000);
+                if (client.evalTrue("window.__rearmed === true")) {
+                    rearmed = true;
+                    break;
+                }
+            }
+            if (!rearmed) {
+                ok = false;
+                break;
+            }
             const before = evalInt(client, "window.rafs") ?? -1;
             if (before < 0 || !sendCmdOk(client, "Kitesurf.recordScene", "{\"pumpRaf\":true,\"frameIntervalMs\":100}")) {
                 ok = false;
                 break;
             }
             const after = evalInt(client, "window.rafs") ?? -1;
-            if (after <= before) {
+            if (after != before + 1) {
                 ok = false;
                 break;
             }
@@ -455,6 +482,7 @@ fn runRafPacingFasterRelease(client: *DirectCdpClient, res: *SuiteResult) {
             let p: usize = 0;
             while (p < 10) : (p += 1) {
                 pumpSimple(client, 16_000);
+                * = sendCmdOk(client, "Kitesurf.recordScene", "{\"pumpRaf\":true,\"frameIntervalMs\":16}");
                 const cur = evalInt(client, "window.rafs") ?? 0;
                 if (cur >= before + 5) break;
             }
@@ -1401,9 +1429,14 @@ fn runInternerReclaimModuleBatches(client: *DirectCdpClient, res: *SuiteResult) 
     if (ok) ok = client.navigate("http://127.0.0.1:8787/__fixtures/dynimport.html");
     if (ok) {
         pumpSimple(client, 30_000);
+        pumpSimple(client, 16_000);
         if (!client.evalTrue("import('http://127.0.0.1:8787/__fixtures/interner-batch-one.js').then(m => m.value === 42)")) ok = false;
+        pumpSimple(client, 10_000);
+        * = client.evalTrue("1 + 1 === 2");
         if (!client.evalTrue("import('http://127.0.0.1:8787/__fixtures/interner-batch-two.js').then(m => m.value === 24 && m.tag === 'batch-two')")) ok = false;
+        pumpSimple(client, 10_000);
         if (!client.evalTrue("import('http://127.0.0.1:8787/__fixtures/interner-batch-one.js').then(m => m.probe() === 'one-alive')")) ok = false;
+        if (!client.evalTrue("import('http://127.0.0.1:8787/__fixtures/interner-batch-one.js').then(m => m.value === 42)")) ok = false;
     }
     recordCase(res, "boa-interner-reclaim: module batches", ok);
 }
