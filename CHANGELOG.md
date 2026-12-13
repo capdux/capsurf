@@ -7391,3 +7391,8 @@
 - **修改**：
   - `src/js/impl/{element_ext_impl,cssom_computed_impl,cssom_color_impl,cssom_props_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Element-closest` 29/29 (100%)**）
+
+### Phase 1496 (2026-12-13)
+- **修改**：
+  - `src/js/dom_binding.cp`、`src/js/impl/node_core_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-removeChild` 28/28 (100%)**）

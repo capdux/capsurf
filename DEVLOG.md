@@ -5159,3 +5159,8 @@
   - `element_ext_impl.cp`：覆盖 `dom_binding.cp` 早期 `closest` 占位，启用支持 `:scope` 与 `:invalid` 的 `qjs_element_closest`（**29/29 = 100%**）。
   - `cssom_computed_impl.cp` / `cssom_color_impl.cp` / `cssom_props_impl.cp`：`cmGetParentColor`、`color-mix` `0% + 0%` 权重与 `!hasTopLevelComma` 守卫。
 - **验证**：`Element-closest` **29/29 (100%)**。
+
+## Phase 1496: `Node-removeChild` 28/28 (100% 全绿, `/dom/nodes/` 突破 190+/251)
+- **核心修复**：
+  - `dom_binding.cp` / `node_core_impl.cp`：新增 `attachOwnerDocIfNonGlobal` / `ncAttachOwnerDocIfNonGlobal`，为非全局 `Document`（`frames[0].document`）的 `createTextNode`/`createComment`/`createElement`/`createDocumentFragment` 及 `documentElement`/`head`/`body` 显式绑定 `ownerDocument`（`Node-removeChild` **28/28 = 100%**）。
+- **验证**：`Node-removeChild` **28/28 (100%)**。

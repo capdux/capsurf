@@ -5257,6 +5257,17 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return createJsElement(ctx, dom_ctx, target_id);
 }
 
+fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValue) {
+    if (node_val.tag != JS_TAG_OBJECT) return;
+    const g = JS_GetGlobalObject(ctx);
+    const gdoc = JS_GetPropertyStr(ctx, g, "document");
+    if (doc_val.u.uint64 != gdoc.u.uint64) {
+        * = JS_DefinePropertyValueStr(ctx, node_val, "ownerDocument", JS_DupValue(ctx, doc_val), 3);
+    }
+    JS_FreeValue(ctx, gdoc);
+    JS_FreeValue(ctx, g);
+}
+
 @c fn js_document_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -5267,15 +5278,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const tag_dup = dom_ctx.doc.allocString(tag_str) catch tag_str;
     const new_id = dom_ctx.doc.createElement(tag_dup) catch return jsNull();
     const el = createJsElement(ctx, dom_ctx, new_id);
-    if (el.tag == JS_TAG_OBJECT) {
-        const g = JS_GetGlobalObject(ctx);
-        const gdoc = JS_GetPropertyStr(ctx, g, "document");
-        if (this_val.u.uint64 != gdoc.u.uint64) {
-            * = JS_DefinePropertyValueStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val), 3);
-        }
-        JS_FreeValue(ctx, gdoc);
-        JS_FreeValue(ctx, g);
-    }
+    attachOwnerDocIfNonGlobal(ctx, this_val, el);
     return el;
 }
 
@@ -5286,7 +5289,9 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_id = dom_ctx.doc.createDocumentFragment() catch return jsNull();
-    return createJsElement(ctx, dom_ctx, new_id);
+    const frag = createJsElement(ctx, dom_ctx, new_id);
+    attachOwnerDocIfNonGlobal(ctx, this_val, frag);
+    return frag;
 }
 
 @c fn js_document_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5308,15 +5313,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         const node = &dom_ctx.doc.nodes.items[i];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "body")) {
             const body_el = createJsElement(ctx, dom_ctx, @intCast(i));
-            if (body_el.tag == JS_TAG_OBJECT) {
-                const g = JS_GetGlobalObject(ctx);
-                const gdoc = JS_GetPropertyStr(ctx, g, "document");
-                if (this_val.u.uint64 != gdoc.u.uint64) {
-                    * = JS_DefinePropertyValueStr(ctx, body_el, "ownerDocument", JS_DupValue(ctx, this_val), 3);
-                }
-                JS_FreeValue(ctx, gdoc);
-                JS_FreeValue(ctx, g);
-            }
+            attachOwnerDocIfNonGlobal(ctx, this_val, body_el);
             return body_el;
         }
     }
@@ -5324,7 +5321,9 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
         const node = &dom_ctx.doc.nodes.items[i];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "frameset")) {
-            return createJsElement(ctx, dom_ctx, @intCast(i));
+            const fs_el = createJsElement(ctx, dom_ctx, @intCast(i));
+            attachOwnerDocIfNonGlobal(ctx, this_val, fs_el);
+            return fs_el;
         }
     }
     return jsNull();
@@ -5466,7 +5465,9 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
         const node = &dom_ctx.doc.nodes.items[i];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "html")) {
-            return createJsElement(ctx, dom_ctx, @intCast(i));
+            const html_el = createJsElement(ctx, dom_ctx, @intCast(i));
+            attachOwnerDocIfNonGlobal(ctx, this_val, html_el);
+            return html_el;
         }
     }
     return jsNull();
@@ -5498,7 +5499,9 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const head_nid = findDocumentHead(dom_ctx.doc);
     if (head_nid != NULL_NODE) {
-        return createJsElement(ctx, dom_ctx, head_nid);
+        const head_el = createJsElement(ctx, dom_ctx, head_nid);
+        attachOwnerDocIfNonGlobal(ctx, this_val, head_el);
+        return head_el;
     }
     return jsNull();
 }

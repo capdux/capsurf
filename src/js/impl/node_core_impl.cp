@@ -4236,8 +4236,19 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn ncAttachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValue) {
+    if (doc_val.tag != JS_TAG_OBJECT || jsIsNull(doc_val)) return;
+    if (node_val.tag != JS_TAG_OBJECT || jsIsNull(node_val)) return;
+    const g = JS_GetGlobalObject(ctx);
+    const gdoc = JS_GetPropertyStr(ctx, g, "document");
+    if (doc_val.u.uint64 != gdoc.u.uint64) {
+        * = JS_DefinePropertyValueStr(ctx, node_val, "ownerDocument", JS_DupValue(ctx, doc_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    JS_FreeValue(ctx, gdoc);
+    JS_FreeValue(ctx, g);
+}
+
 @c fn qjs_nc_doc_create_text_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -4250,11 +4261,11 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
     let args: [1]JSValue = [s_val];
     const r = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, s_val);
+    ncAttachOwnerDocIfNonGlobal(ctx, this_val, r);
     return r;
 }
 
 @c fn qjs_nc_doc_create_comment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -4267,17 +4278,20 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
     let args: [1]JSValue = [s_val];
     const r = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, s_val);
+    ncAttachOwnerDocIfNonGlobal(ctx, this_val, r);
     return r;
 }
 
 @c fn qjs_nc_doc_create_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const ctor = JS_GetPropertyStr(ctx, g, "DocumentFragment");
     defer JS_FreeValue(ctx, ctor);
     let dummy: [1]JSValue = [jsUndefined()];
-    return unsafe { JS_CallConstructor(ctx, ctor, 0, @ptrCast(&dummy[0])) };
+    const r = unsafe { JS_CallConstructor(ctx, ctor, 0, @ptrCast(&dummy[0])) };
+    ncAttachOwnerDocIfNonGlobal(ctx, this_val, r);
+    return r;
 }
 
 fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue) {
