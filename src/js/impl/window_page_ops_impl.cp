@@ -1942,6 +1942,19 @@ fn poCheckXmlName(s: []const u8): bool {
     return true;
 }
 
+fn poIsValidElementLocalName(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let view = std.unicode.Utf8View.init(s) catch return false;
+    let it = view.iterator();
+    const first = it.nextCodepoint() orelse return false;
+    const first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':' || first >= 0x80;
+    if (!first_ok) return false;
+    while (cp := it.nextCodepoint()) {
+        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    }
+    return true;
+}
+
 @c fn qjs_po_is_xml_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING }) return jsBool(false);

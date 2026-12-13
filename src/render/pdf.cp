@@ -7,6 +7,7 @@ import { Document, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { StyleSheet, ComputedStyle } from "../css/cascade.cp";
 import { BreakValue, BreakInsideValue } from "../css/paged_media.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
+import { ScreenshotOptions, renderDocumentToRgba } from "./painter.cp";
 import { compress2, compressBound } from "cap:pack";
 
 pub struct PdfOptions {
@@ -386,6 +387,23 @@ pub fn renderPdfWithDocAlloc(
     let stream_buf = std.ArrayListUnmanaged(u8).empty;
     defer stream_buf.deinit(allocator);
 
+    // Rasterize the full multi-page document once via painter.cp (includes <img>, text, backgrounds, borders)
+    const node_count = doc.nodes.items.len;
+    let rects_buf = allocator.alloc(Rect, node_count)?;
+    defer allocator.free(rects_buf);
+    let ri: usize = 0;
+    while (ri < node_count) : (ri += 1) {
+        rects_buf[ri] = layout.getBoundingClientRect(@as(NodeId, @intCast(ri)));
+    }
+    const full_h_px: u32 = raster_pages * page_h_px;
+    const rgba_opts = ScreenshotOptions{
+        viewport_w: page_w_px,
+        viewport_h: full_h_px,
+        capture_beyond_viewport: true,
+    };
+    const full_rgba_opt = renderDocumentToRgba(allocator, doc, styles, rects_buf[0..node_count], rgba_opts) catch null;
+    defer if (fr := full_rgba_opt) allocator.free(fr);
+
     // Emit each page's Page object, Content stream, and Image XObject
     p = 0;
     while (p < n_pages) : (p += 1) {
@@ -403,47 +421,71 @@ pub fn renderPdfWithDocAlloc(
 
         if (p < raster_pages) {
             @memset(page_rgb, 255);
-            let nid: usize = 1;
-            while (nid < doc.nodes.items.len) : (nid += 1) {
-                const node = &doc.nodes.items[nid];
-                if (node.node_type != NodeType.Element) continue;
-                if (nid >= styles.len) continue;
-                const st = &styles[nid];
-                if (st.display.isNone()) continue;
-                const r = layout.getBoundingClientRect(@as(NodeId, @intCast(nid)));
-                if (r.width <= 0.0 || r.height <= 0.0) continue;
-                if (r.y + r.height <= page_top_px || r.y >= page_bot_px) continue;
-
-                const local_y = r.y - page_top_px;
-                if (st.background_color.a > 0) {
-                    fillRgbRect(
-                        page_rgb,
-                        page_w_px,
-                        page_h_px,
-                        r.x,
-                        local_y,
-                        r.width,
-                        r.height,
-                        st.background_color.r,
-                        st.background_color.g,
-                        st.background_color.b,
-                        st.background_color.a,
-                    );
+            if (full_rgba := full_rgba_opt) {
+                const page_px_count: usize = @as(usize, page_w_px) * @as(usize, page_h_px);
+                const page_rgba_off: usize = @as(usize, p) * page_px_count * 4;
+                if (page_rgba_off + page_px_count * 4 <= full_rgba.len) {
+                    let px_i: usize = 0;
+                    while (px_i < page_px_count) : (px_i += 1) {
+                        const s_idx = page_rgba_off + px_i * 4;
+                        const d_idx = px_i * 3;
+                        const a = full_rgba[s_idx + 3];
+                        if (a == 255) {
+                            page_rgb[d_idx] = full_rgba[s_idx];
+                            page_rgb[d_idx + 1] = full_rgba[s_idx + 1];
+                            page_rgb[d_idx + 2] = full_rgba[s_idx + 2];
+                        } else if (a > 0) {
+                            const alpha: u32 = @as(u32, a);
+                            const inv_alpha: u32 = 255 - alpha;
+                            page_rgb[d_idx] = @as(u8, @intCast((@as(u32, full_rgba[s_idx]) * alpha + @as(u32, 255) * inv_alpha) / 255));
+                            page_rgb[d_idx + 1] = @as(u8, @intCast((@as(u32, full_rgba[s_idx + 1]) * alpha + @as(u32, 255) * inv_alpha) / 255));
+                            page_rgb[d_idx + 2] = @as(u8, @intCast((@as(u32, full_rgba[s_idx + 2]) * alpha + @as(u32, 255) * inv_alpha) / 255));
+                        }
+                    }
                 }
-                if (st.border_top_width > 0.0 && st.border_top_color.a > 0) {
-                    fillRgbRect(
-                        page_rgb,
-                        page_w_px,
-                        page_h_px,
-                        r.x,
-                        local_y,
-                        r.width,
-                        st.border_top_width,
-                        st.border_top_color.r,
-                        st.border_top_color.g,
-                        st.border_top_color.b,
-                        st.border_top_color.a,
-                    );
+            } else {
+                let nid: usize = 1;
+                while (nid < doc.nodes.items.len) : (nid += 1) {
+                    const node = &doc.nodes.items[nid];
+                    if (node.node_type != NodeType.Element) continue;
+                    if (nid >= styles.len) continue;
+                    const st = &styles[nid];
+                    if (st.display.isNone()) continue;
+                    const r = layout.getBoundingClientRect(@as(NodeId, @intCast(nid)));
+                    if (r.width <= 0.0 || r.height <= 0.0) continue;
+                    if (r.y + r.height <= page_top_px || r.y >= page_bot_px) continue;
+
+                    const local_y = r.y - page_top_px;
+                    if (st.background_color.a > 0) {
+                        fillRgbRect(
+                            page_rgb,
+                            page_w_px,
+                            page_h_px,
+                            r.x,
+                            local_y,
+                            r.width,
+                            r.height,
+                            st.background_color.r,
+                            st.background_color.g,
+                            st.background_color.b,
+                            st.background_color.a,
+                        );
+                    }
+                    if (st.border_top_width > 0.0 && st.border_top_color.a > 0) {
+                        fillRgbRect(
+                            page_rgb,
+                            page_w_px,
+                            page_h_px,
+                            r.x,
+                            local_y,
+                            r.width,
+                            st.border_top_width,
+                            st.border_top_color.r,
+                            st.border_top_color.g,
+                            st.border_top_color.b,
+                            st.border_top_color.a,
+                        );
+                    }
                 }
             }
 

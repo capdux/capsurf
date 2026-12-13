@@ -1172,8 +1172,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     const loc_raw = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsNull();
     defer alloc.free(loc_raw);
-    const loc = asciiLowerAlloc(alloc, loc_raw) orelse return jsNull();
-    defer alloc.free(loc);
 
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
     defer JS_FreeValue(ctx, attr_list);
@@ -1202,7 +1200,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         let matched = false;
         if (il := item_loc) {
             const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
-            if (ns_eq && std.ascii.eqlIgnoreCase(il, loc)) matched = true;
+            if (ns_eq && std.mem.eql(u8, il, loc_raw)) matched = true;
             alloc.free(il);
         }
         if (in_s := item_ns) alloc.free(in_s);
@@ -1278,7 +1276,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             let matched = false;
             if (il := item_loc) {
                 const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
-                if (ns_eq && std.ascii.eqlIgnoreCase(il, local_name)) matched = true;
+                if (ns_eq && std.mem.eql(u8, il, local_name)) matched = true;
                 alloc.free(il);
             }
             if (in_s := item_ns) alloc.free(in_s);
@@ -1374,8 +1372,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const loc_raw = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsUndefined();
     defer alloc.free(loc_raw);
     if (loc_raw.len == 0) return jsUndefined();
-    const loc = asciiLowerAlloc(alloc, loc_raw) orelse return jsUndefined();
-    defer alloc.free(loc);
 
     ensureAttrsSynced(ctx, this_val);
 
@@ -1415,7 +1411,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             let matched = false;
             if (il := item_loc) {
                 const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
-                if (ns_eq && std.ascii.eqlIgnoreCase(il, loc)) matched = true;
+                if (ns_eq && std.mem.eql(u8, il, loc_raw)) matched = true;
                 alloc.free(il);
             }
             if (in_s := item_ns) alloc.free(in_s);
@@ -1449,13 +1445,13 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             }
             alloc.free(rn);
         }
-        const loc_js = jsNewString(ctx, loc);
+        const loc_js = jsNewString(ctx, loc_raw);
         mapDelete(ctx, attrs, loc_js);
         JS_FreeValue(ctx, loc_js);
     }
     JS_FreeValue(ctx, attrs);
 
-    if (std.mem.eql(u8, loc, "async")) {
+    if (std.mem.eql(u8, loc_raw, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     }
     if (core := getCoreState(ctx)) {
@@ -1469,7 +1465,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     syncAttributesMap(ctx, this_val);
     if (removed.tag == JS_TAG_OBJECT) {
         const ns_js = if (ns_s := ns_str) jsNewString(ctx, ns_s) else jsNull();
-        const loc_js = jsNewString(ctx, loc);
+        const loc_js = jsNewString(ctx, loc_raw);
         notifyAttrMutation(ctx, this_val, rem_name_js, ns_js, old_val);
         notifyCeAttrChanged(ctx, this_val, loc_js, old_val, jsNull(), ns_js);
         JS_FreeValue(ctx, ns_js);

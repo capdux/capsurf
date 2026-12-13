@@ -1734,8 +1734,8 @@ pub struct LayoutTree {
         if (st.hasFontFamily("ahem") || st.webfont.is_ahem) return base_sz;
         const wf_ratio = st.webfont.advanceRatioForCodepoint(@as(u32, ch));
         if (wf_ratio > 0.0) return base_sz * wf_ratio * LayoutTree.weightWidthScale(st);
-        if (LayoutTree.isMonospaceFont(st)) return base_sz * 0.60;
-        const w = LayoutTree.estimateCharWidth(ch, base_sz);
+        if (LayoutTree.isMonospaceFont(st)) return base_sz * 0.60 * LayoutTree.weightWidthScale(st);
+        const w = LayoutTree.estimateCharWidth(ch, base_sz) * LayoutTree.weightWidthScale(st);
         if (st.font_weight >= 600.0) return w * 1.06;
         return w;
     }

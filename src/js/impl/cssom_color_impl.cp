@@ -722,7 +722,8 @@ fn parseExprMul(p: *ExprParser): ExprVal? {
             const u = if (left.u.len > 0) left.u else right.u;
             left = ExprVal{ v: left.v * right.v, u: u };
         } else {
-            left = ExprVal{ v: left.v / right.v, u: left.u };
+            const u = if (left.u.len > 0 && std.ascii.eqlIgnoreCase(left.u, right.u)) "" else left.u;
+            left = ExprVal{ v: left.v / right.v, u: u };
         }
     }
     return left;

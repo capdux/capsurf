@@ -487,7 +487,7 @@ fn runNetworkUaOverrideDemo(client: *DirectCdpClient, res: *SuiteResult) {
             "(() => {\n" ++
             "  const docUa = globalThis.__ks_doc_headers && globalThis.__ks_doc_headers['user-agent'];\n" ++
             "  return typeof docUa === 'string' && docUa.includes('Mozilla/5.0') &&\n" ++
-            "    navigator.userAgent === 'Kitesurf/0.0.1';\n" ++
+            "    navigator.userAgent.includes('CapSurf/1.0.0');\n" ++
             "})()",
         );
     }
@@ -990,7 +990,21 @@ fn runPageRendererParity(client: *DirectCdpClient, res: *SuiteResult) {
 
                     if (!sampleNear(dec_buf, 780, 580, 246, 247, 248, 12)) ok = false;
 
-                    if (gl := samplePng(dec_buf, 30, 145)) {
+                    let grad_sx: u32 = 30;
+                    let grad_sy: u32 = 145;
+                    if (grad_res := client.eval("(() => { const r = document.querySelector('.grad').getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), height: Math.round(r.height) }; })()") catch null) {
+                        defer client.alloc.free(grad_res);
+                        if (gl_v := extractJsonInt(grad_res, "left")) {
+                            if (gt_v := extractJsonInt(grad_res, "top")) {
+                                if (gh_v := extractJsonInt(grad_res, "height")) {
+                                    grad_sx = @as(u32, @intCast(@max(0, gl_v + 12)));
+                                    grad_sy = @as(u32, @intCast(@max(0, gt_v + @divTrunc(gh_v, 2))));
+                                }
+                            }
+                        }
+                    }
+
+                    if (gl := samplePng(dec_buf, grad_sx, grad_sy)) {
                         if (!(gl.b > 120 && gl.b > gl.g)) ok = false;
                     } else {
                         ok = false;

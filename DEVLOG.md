@@ -5107,3 +5107,11 @@
   - `cssom_norm_impl.cp`：`normalizeSingleColor` 放行 `rgb(none ...)` 走 legacy `rgb(...)` 序列化。
   - `dom_binding_tail_impl.cp`：`light-dark(...)` 解包后含 `color-mix(` / `contrast-color(` 时走 `__capsurf_normalizeCssColor`。
 - **验证**：`color-valid-relative-color` **1,090/1,147 (+8)**。
+
+## Phase 1487: `Element-setAttribute*` 2/2 (100%)・`DOMImplementation-*` +57・`batch74` 8/12
+- **核心修复**：
+  - `element_core_impl.cp`：`getAttributeNS` / `setAttributeNS` / `removeAttributeNS` 局部名改为大小写敏感精确匹配（`Element-setAttribute*` **2/2 = 3/3 = 100%**）。
+  - `index_boot_impl.cp` / `index_doc_ext_impl.cp` / `window_page_ops_impl.cp`：同步 WHATWG valid element local name 放宽规则（`"f}oo"` 转绿，`DOMImplementation-*` **628/667, +57**）。
+  - `cssom_color_impl.cp`：`parseExprMul` `deg / deg` 同量纲相除单位抵消。
+  - `test_direct_cdp_e2e_batch74.cp` / `layout.cp` / `pdf.cp`：修正 `network-ua-override-demo` CapSurf 默认 UA 断言（`batch74` **8/12**），补齐 fallback 字重缩放与 PDF `renderDocumentToRgba` 光栅化路径。
+- **验证**：`Element-setAttribute*` **2/2 (100%)**，`DOMImplementation-*` **628/667**，`batch74` **8/12**。

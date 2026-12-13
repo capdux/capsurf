@@ -748,6 +748,29 @@ fn deIsValidPiTarget(t: []const u8): bool {
 // Section 3: createElementNS
 // ============================================================================
 
+fn deIsValidElementLocalName(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let view = std.unicode.Utf8View.init(s) catch return false;
+    let it = view.iterator();
+    const first = it.nextCodepoint() orelse return false;
+    const first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':' || first >= 0x80;
+    if (!first_ok) return false;
+    while (cp := it.nextCodepoint()) {
+        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    }
+    return true;
+}
+
+fn deIsValidNamespacePrefix(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let view = std.unicode.Utf8View.init(s) catch return false;
+    let it = view.iterator();
+    while (cp := it.nextCodepoint()) {
+        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    }
+    return true;
+}
+
 @c fn qjs_de_orig_create_element_ns_fallback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const orig_ce = unsafe { func_data[0] };
@@ -756,8 +779,18 @@ fn deIsValidPiTarget(t: []const u8): bool {
 
     let el = jsNull();
     if (JS_IsFunction(ctx, orig_ce)) {
-        let args: [1]JSValue = [tag_arg];
-        el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+        const arena_fb = std.heap.page_allocator;
+        const qn_fb = deToOwnedSlice(ctx, arena_fb, tag_arg) catch return jsException();
+        defer arena_fb.free(qn_fb);
+        if (colon_fb := deIndexOfByte(qn_fb, ':')) {
+            const loc_fb = jsNewString(ctx, qn_fb[colon_fb + 1 .. qn_fb.len]);
+            let args: [1]JSValue = [loc_fb];
+            el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+            JS_FreeValue(ctx, loc_fb);
+        } else {
+            let args: [1]JSValue = [tag_arg];
+            el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+        }
         if (jsIsException(el)) return el;
     }
     if (!jsToBool(ctx, el)) {
@@ -822,6 +855,15 @@ fn deIsValidPiTarget(t: []const u8): bool {
     const prefix_slice: []const u8 = if (colon_opt != null) qname[0..colon_opt.?] else "";
     const local_slice: []const u8 = if (colon_opt != null) qname[colon_opt.? + 1 .. qname.len] else qname;
     const has_prefix = colon_opt != null;
+    if (has_prefix) {
+        if (!deIsValidNamespacePrefix(prefix_slice) || !deIsValidElementLocalName(local_slice)) {
+            return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
+        }
+    } else {
+        if (!deIsValidElementLocalName(qname)) {
+            return deThrowDomEx(ctx, "Failed to execute 'createElementNS' on 'Document': The qualified name provided contains an invalid character.", "InvalidCharacterError");
+        }
+    }
     const is_html_ns = has_ns && std.mem.eql(u8, ns_slice, DE_HTML_NS);
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
 

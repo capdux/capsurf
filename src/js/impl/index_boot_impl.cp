@@ -3314,6 +3314,19 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     return el;
 }
 
+fn ibIsValidElementLocalName(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let view = std.unicode.Utf8View.init(s) catch return false;
+    let it = view.iterator();
+    const first = it.nextCodepoint() orelse return false;
+    const first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':' || first >= 0x80;
+    if (!first_ok) return false;
+    while (cp := it.nextCodepoint()) {
+        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    }
+    return true;
+}
+
 @c fn qjs_ib_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const gt = JS_GetGlobalObject(ctx);
@@ -3345,25 +3358,14 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     JS_FreeValue(ctx, ih_v);
 
     if (!is_html_doc) {
-        const ixn = JS_GetPropertyStr(ctx, gt, "isXmlName");
-        if (JS_IsFunction(ctx, ixn)) {
-            const rt_val = jsNewString(ctx, raw_tag);
-            let i_args: [1]JSValue = [rt_val];
-            const ir = JS_Call(ctx, ixn, jsUndefined(), 1, &i_args);
-            const valid = jsToBool(ctx, ir);
-            JS_FreeValue(ctx, ir);
-            JS_FreeValue(ctx, rt_val);
-            if (!valid) {
-                JS_FreeValue(ctx, ixn);
-                let msg: std.ArrayListUnmanaged(u8) = .empty;
-                defer msg.deinit(alloc);
-                msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
-                msg.appendSlice(alloc, raw_tag) catch {};
-                msg.appendSlice(alloc, "') is not a valid name.") catch {};
-                return ibThrowDomEx(ctx, msg.items, "InvalidCharacterError");
-            }
+        if (!ibIsValidElementLocalName(raw_tag)) {
+            let msg: std.ArrayListUnmanaged(u8) = .empty;
+            defer msg.deinit(alloc);
+            msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
+            msg.appendSlice(alloc, raw_tag) catch {};
+            msg.appendSlice(alloc, "') is not a valid name.") catch {};
+            return ibThrowDomEx(ctx, msg.items, "InvalidCharacterError");
         }
-        JS_FreeValue(ctx, ixn);
     }
 
     let c_args: [1]JSValue = [tag_name];
