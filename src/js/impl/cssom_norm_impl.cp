@@ -1748,6 +1748,9 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     if (val.len == 0) return val;
     const clean_val = stripCssCommentsAndUnescapeNormAlloc(nctx.alloc, val) ?? trimCss(val);
     const s = toLowerAlloc(nctx.alloc, clean_val);
+    if (startsWithIgnoreCase(s, "alpha(") || (indexOfStrIgnoreCase(s, "from ") != null && indexOfStrIgnoreCase(s, "currentcolor") != null)) {
+        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
+    }
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
     if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     if (s.len > 1 && s[0] == '#') {

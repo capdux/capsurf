@@ -2909,7 +2909,7 @@ fn resolvePropCascadeFiltered(
         }
         if (std.mem.eql(u8, low, "revert-rule")) {
             if (d.layer_order >= 2.0e9) {
-                return resolvePropCascade(cctx, el, prop, cascade, 1.0e9, 2000000000, visited, true, cyclic_set, skip_decls);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, 1.0e9, 2000000000, visited, true, cyclic_set, skip_decls, norm_lt, imp_gt, allow_imp);
             }
             let next_skip: std.StringHashMapUnmanaged(u8) = .empty;
             let sit = skip_decls.iterator();
@@ -2917,7 +2917,7 @@ fn resolvePropCascadeFiltered(
                 next_skip.put(cctx.alloc, sentry.key_ptr.*, 1) catch {};
             }
             next_skip.put(cctx.alloc, makeDeclKey(cctx.alloc, d), 1) catch {};
-            return resolvePropCascade(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &next_skip);
+            return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &next_skip, norm_lt, imp_gt, allow_imp);
         }
     }
 

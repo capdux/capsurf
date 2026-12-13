@@ -2192,7 +2192,7 @@ const P2DefaultEntry = struct {
     v: []const u8,
 };
 
-const P2_TEXT_DECOR_DEFS: [259]P2DefaultEntry = [
+const P2_TEXT_DECOR_DEFS: [261]P2DefaultEntry = [
     P2DefaultEntry{ k: "text-decoration-line", v: "none" },
     P2DefaultEntry{ k: "text-decoration-style", v: "solid" },
     P2DefaultEntry{ k: "text-emphasis-position", v: "auto" },
@@ -2391,6 +2391,7 @@ const P2_TEXT_DECOR_DEFS: [259]P2DefaultEntry = [
     P2DefaultEntry{ k: "hyphens", v: "manual" },
     P2DefaultEntry{ k: "letter-spacing", v: "normal" },
     P2DefaultEntry{ k: "line-break", v: "auto" },
+    P2DefaultEntry{ k: "line-height", v: "normal" },
     P2DefaultEntry{ k: "overflow-wrap", v: "normal" },
     P2DefaultEntry{ k: "tab-size", v: "8" },
     P2DefaultEntry{ k: "text-align", v: "start" },
@@ -2452,6 +2453,7 @@ const P2_TEXT_DECOR_DEFS: [259]P2DefaultEntry = [
     P2DefaultEntry{ k: "translate", v: "none" },
     P2DefaultEntry{ k: "reading-flow", v: "normal" },
     P2DefaultEntry{ k: "reading-order", v: "0" },
+    P2DefaultEntry{ k: "touch-action", v: "auto" },
 ];
 
 // =========================================================================

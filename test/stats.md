@@ -472,7 +472,7 @@
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
-| `/css/css-cascade/` | **78/90 PASS**, 12 FAIL, 0 TIMEOUT (744/767 subtests, Phase 1450 实测) | `revert-layer-005` (1/1)、`presentational-hints-rollback` (16/16)、`import-removal` (1/1) 全绿 (+3/+18) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
+| `/css/css-cascade/` | **79/90 PASS**, 11 FAIL, 0 TIMEOUT (747+/767 subtests, Phase 1467 `wpt_native_cli`) | `revert-rule-revert-layer` (**5/5** 全绿) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **258/261 PASS**, 3 FAIL, 0 TIMEOUT (675/667+ subtests, Phase 1466 `wpt_native_cli`) | `flexitem-stretch-image` (1/1)、`flexbox-baseline-and-last-baseline-groups-line-size` (2/2)、`flex-valid` (16/16)、`flex-computed` (14/14) 全部转绿 (+4 文件) | 仅余 3 项 |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |

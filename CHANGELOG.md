@@ -7244,3 +7244,8 @@
 - **修改**：
   - `src/js/impl/{range_impl,index_boot_impl,node_core_impl,cssom_color_impl,css_values_valid_impl,cssom_norm_impl,cssom_rules_impl,streams_core_impl}.cp`、`src/css/cascade.cp`、`src/layout/{taffy_driver,moli_adapter}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `readable-byte-streams` **10/10 (248/248 = 100%)**、`css-flexbox` **258/261 (+4)**、`Range-cloneRange` **62/62**、`container-inheritance` **4/4**、`variable-reference` **18/18**）
+
+### Phase 1467 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_norm_impl,window_css_used_p2_impl,cssom_cascade_impl}.cp`、`src/css/cascade.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `revert-rule-revert-layer` **5/5 (100%)**，`/css/css-cascade/` **79/90**）

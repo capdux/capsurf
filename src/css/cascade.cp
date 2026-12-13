@@ -12319,6 +12319,43 @@ pub struct Cascade {
         return matched;
     }
 
+    static fn getKeyframeColorProp(stop: *const KeyframeStop, canon_name: []const u8): CssColor? {
+        let i: usize = 0;
+        let found: CssColor? = null;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            if (p.important) continue;
+            const pn = canonicalizeCssPropertyName(std.mem.trim(u8, p.name, " \t\r\n"));
+            let matches = std.ascii.eqlIgnoreCase(pn, canon_name);
+            if (!matches && std.ascii.eqlIgnoreCase(canon_name, "background-color") && std.ascii.eqlIgnoreCase(pn, "background")) {
+                matches = true;
+            }
+            if (!matches && std.ascii.eqlIgnoreCase(pn, "border-color") &&
+                (std.ascii.eqlIgnoreCase(canon_name, "border-top-color") ||
+                std.ascii.eqlIgnoreCase(canon_name, "border-right-color") ||
+                std.ascii.eqlIgnoreCase(canon_name, "border-bottom-color") ||
+                std.ascii.eqlIgnoreCase(canon_name, "border-left-color")))
+            {
+                matches = true;
+            }
+            if (matches) {
+                if (c := CssColor.parse(std.mem.trim(u8, p.value, " \t\r\n"))) {
+                    found = c;
+                }
+            }
+        }
+        return found;
+    }
+
+    static fn interpolateCssColor(a: CssColor, b: CssColor, t: f32): CssColor {
+        const cl_t = if (t <= 0.0) 0.0 else if (t >= 1.0) 1.0 else t;
+        const r = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(a.r)) + (@as(f32, @floatFromInt(b.r)) - @as(f32, @floatFromInt(a.r))) * cl_t)));
+        const g = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(a.g)) + (@as(f32, @floatFromInt(b.g)) - @as(f32, @floatFromInt(a.g))) * cl_t)));
+        const bv = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(a.b)) + (@as(f32, @floatFromInt(b.b)) - @as(f32, @floatFromInt(a.b))) * cl_t)));
+        const av = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(a.a)) + (@as(f32, @floatFromInt(b.a)) - @as(f32, @floatFromInt(a.a))) * cl_t)));
+        return CssColor.rgba(r, g, bv, av);
+    }
+
     static fn applyAnimationKeyframes(style: *ComputedStyle, sheet: *const StyleSheet, root_font_px: f32) {
         if (style.animation_name_len == 0 || style.animation_duration_s <= 0.0 || sheet.keyframe_count == 0) return;
         if (style.animation_delay_s > 0.0) return;
@@ -12424,6 +12461,39 @@ pub struct Cascade {
             else if (pi == 15) style.right = interp
             else if (pi == 16) style.bottom = interp
             else if (pi == 17) style.left = interp;
+        }
+
+        const color_names: [6][]const u8 = [
+            "color", "background-color",
+            "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+        ];
+        const color_slots: [6]usize = [
+            PROP_COLOR, PROP_BG_COLOR,
+            PROP_BORDER_TOP_COLOR, PROP_BORDER_RIGHT_COLOR, PROP_BORDER_BOTTOM_COLOR, PROP_BORDER_LEFT_COLOR,
+        ];
+        let ci: usize = 0;
+        while (ci < color_names.len) : (ci += 1) {
+            const slot = color_slots[ci];
+            if ((style.weights[slot] >> 63) != 0) continue;
+            if (ci >= 2 && (style.weights[PROP_BORDER_COLOR] >> 63) != 0) continue;
+            const opt_a = Cascade.getKeyframeColorProp(stop_a, color_names[ci]);
+            const opt_b = Cascade.getKeyframeColorProp(stop_b, color_names[ci]);
+            if (opt_a == null && opt_b == null) continue;
+            let base_c = style.color;
+            if (ci == 1) base_c = style.background_color
+            else if (ci == 2) base_c = style.border_top_color
+            else if (ci == 3) base_c = style.border_right_color
+            else if (ci == 4) base_c = style.border_bottom_color
+            else if (ci == 5) base_c = style.border_left_color;
+            const ca = opt_a ?? base_c;
+            const cb = opt_b ?? base_c;
+            const ic = Cascade.interpolateCssColor(ca, cb, local_t);
+            if (ci == 0) style.color = ic
+            else if (ci == 1) style.background_color = ic
+            else if (ci == 2) { style.border_top_color = ic; style.has_border_top_color = true; }
+            else if (ci == 3) { style.border_right_color = ic; style.has_border_right_color = true; }
+            else if (ci == 4) { style.border_bottom_color = ic; style.has_border_bottom_color = true; }
+            else if (ci == 5) { style.border_left_color = ic; style.has_border_left_color = true; }
         }
     }
 

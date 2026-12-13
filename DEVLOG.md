@@ -4974,3 +4974,10 @@
   - `range_impl.cp` / `index_boot_impl.cp` / `node_core_impl.cp`：`childIndexBySibling`、`ibSameObj`、`replaceChild` 同父重插（`Range-cloneRange` **62/62**、`Range-mutations-insertBefore` **76/76**）。
   - `cascade.cp` & `cssom_rules_impl.cp`：`container-*` `inherit`（`container-inheritance` **4/4**）；EOF 规则保留不补 `)`（`variable-reference` **18/18**）。
 - **验证**：**+9 文件全绿**，`/streams/readable-byte-streams/` 100% 通关。
+
+## Phase 1467: `revert-rule-revert-layer` 5/5 (100%)・`/css/css-cascade/` 79/90
+- **核心修复**：
+  - `cssom_cascade_impl.cp`：`resolvePropCascadeFiltered` 在 `revert-rule` 分支保留 `norm_lt`/`imp_gt`/`allow_imp` 上界（`revert-rule-revert-layer` **5/5**）。
+  - `window_css_used_p2_impl.cp`：补齐 `line-height`/`touch-action` 默认表项。
+  - `cascade.cp`：`applyAnimationKeyframes` 支持 `color`/`background-color`/`border-*-color` 并跳过 `!important` 占位。
+- **验证**：`revert-rule-revert-layer` **5/5 (100%)**，`/css/css-cascade/` **79/90**。
