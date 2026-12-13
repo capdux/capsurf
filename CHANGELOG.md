@@ -7229,3 +7229,8 @@
 - **修改**：
   - `src/js/impl/{cssom_style_decl_impl,window_css_used_mid_impl,window_css_rawmap_impl,window_css_rules_impl,css_values_valid_impl}.cp`、`src/layout/layout.cp`、`src/css/cascade.cp`、`GEMINI.md`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `url-request-modifiers-font-face-parsing` **8/8**、`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4**，`/css/css-variables/` **212/224**）
+
+### Phase 1464 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{window_css_gcs_impl,window_css_used_p1_impl,streams_core_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `sibling-index-keyframe-*` **10/11 (+2)**、`readable-byte-streams` **247/248 (+1)**）

@@ -1791,6 +1791,7 @@ fn copyBytesIntoViewAtOffset(
             };
             s.queue_total_size += rsz;
         }
+        rsDrainQueueToDefaultReads(ctx, s);
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
         return jsUndefined();
     }
@@ -2017,12 +2018,28 @@ fn copyBytesIntoViewAtOffset(
     JS_FreeValue(ctx, breq.resolve_fn);
     JS_FreeValue(ctx, breq.reject_fn);
     rsDrainQueueToByobRequests(ctx, s);
+    rsDrainQueueToDefaultReads(ctx, s);
     if (s.close_requested && s.queue.items.len == 0) {
         rsFinishClose(ctx, s);
     } else {
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
     }
     return jsUndefined();
+}
+
+fn rsDrainQueueToDefaultReads(ctx: *JSContext, s: *ReadableStreamData) {
+    while (s.queue.items.len > 0 && s.read_requests.items.len > 0) {
+        const item = s.queue.orderedRemove(0);
+        s.queue_total_size -= item.size;
+        if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
+        const req = s.read_requests.orderedRemove(0);
+        const res = makeReadResult(ctx, item.value, false);
+        JS_FreeValue(ctx, item.value);
+        resolveFnCall(ctx, req.resolve_fn, res);
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, req.resolve_fn);
+        JS_FreeValue(ctx, req.reject_fn);
+    }
 }
 
 fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
@@ -2351,6 +2368,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
     JS_FreeValue(ctx, breq.resolve_fn);
     JS_FreeValue(ctx, breq.reject_fn);
     rsDrainQueueToByobRequests(ctx, s);
+    rsDrainQueueToDefaultReads(ctx, s);
     if (s.close_requested && s.queue.items.len == 0) {
         rsFinishClose(ctx, s);
     } else {

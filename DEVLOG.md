@@ -4952,3 +4952,9 @@
   - `window_css_rawmap_impl.cp` / `window_css_rules_impl.cp` / `css_values_valid_impl.cp`：`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4** 全绿（`/css/css-variables/` **212/224**）。
   - `layout.cp` / `cascade.cp` / `window_css_used_mid_impl.cp`：`tab-size` 长度绝对化与 `advanceTabStop`（`tab-size-inheritance-001` 仍差 280px 待微调）。
 - **验证**：`url-request-modifiers-font-face-parsing` **8/8**、`revert-layer-in-fallback` **4/4**、`revert-rule-in-fallback` **4/4**；`GEMINI.md` 固化 3h 审计优化规则。
+
+## Phase 1464: `sibling-index-keyframe-*` 10/11 (+2) & `readable-byte-streams` 247/248 (+1)
+- **核心修复**：
+  - `window_css_gcs_impl.cp` & `window_css_used_p1_impl.cp`：`sibling-index-keyframe-*` `palette-mix` 与 `rotate` 转绿（**10/11, 28/40**）。
+  - `streams_core_impl.cp`：新增 `rsDrainQueueToDefaultReads`，`readable-byte-streams` 升至 **9/10 (247/248)**。
+- **验证**：`sibling-index-keyframe-*` **10/11 (28/40)**、`readable-byte-streams` **9/10 (247/248)**。

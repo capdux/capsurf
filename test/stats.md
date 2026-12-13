@@ -316,7 +316,7 @@
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
-| `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |
+| `/css/css-values/tree-counting/` (23 全量) | **11+/23 (`sibling-index-keyframe-*` 10/11 PASS, 28/40 subtests, Phase 1464)** | `palette-mix` 与 `rotate` 转绿 (+2 文件/+4 子测)；仅余 `registered-properties-dynamic` (`--time`/`--angle` `calc`) |
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
 | `/css/css-position/static-position/` (26 全量) | **4/26 (4/26, 15.4%)** | Phase 1216 摸底；行内绝对定位静态位置与书写模式 reftest |
 | `/html/syntax/` (18 全量) | **6/18 (169/2,417, 33.3%)** | Phase 1217 摸底；`html5lib_url` (`dataset` TypeError)、SVG 大小写、命名字符实体与片段序列化 |
@@ -338,7 +338,7 @@
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 UTF-8 流式 BOM 剥离（`decode-ignore-bom` **12/12** 全绿），14 项中 13 项与全部 118 子测均过；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
-| `/streams/readable-byte-streams/` (10 全量) | **9/10 (246/248, 99.2% 子测, Phase 1462 `wpt_native_cli`)** | Phase 1462 修复 `qjs_rs_reader_release_lock` 保留 `pending_byob_req_obj` 与复用 `auto_alloc`（**+5 子测**）；仅余 `general.any.html` 2 子测 |
+| `/streams/readable-byte-streams/` (10 全量) | **9/10 (247/248, 99.6% 子测, Phase 1464 `wpt_native_cli`)** | Phase 1464 `rsDrainQueueToDefaultReads`（**+1 子测**）；仅余 `general.any.html` 1 子测 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |

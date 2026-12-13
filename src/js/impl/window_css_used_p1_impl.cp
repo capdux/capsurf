@@ -1603,6 +1603,33 @@ fn wpIsHueMethod(s: []const u8): bool {
         std.mem.eql(u8, s, "decreasing");
 }
 
+fn wpReplaceTimeUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < expr.len) {
+        const ch = expr[i];
+        const prev_ok = (i == 0) || (!wpIsAlpha(expr[i - 1]) && !wpIsDigit(expr[i - 1]) && expr[i - 1] != '.');
+        if (prev_ok && (wpIsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
+            if (p := wpParseNumWithUnitAt(expr, i)) {
+                if (wpEqlIgnoreCase(p.unit, "s")) {
+                    const s = std.fmt.allocPrint(alloc, "{d}", .{p.num}) catch "0";
+                    out.appendSlice(alloc, s) catch return expr;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "ms")) {
+                    const s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 1000.0}) catch "0";
+                    out.appendSlice(alloc, s) catch return expr;
+                    i = p.end;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, ch) catch return expr;
+        i += 1;
+    }
+    return out.items;
+}
+
 fn wpReplaceAngleUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
@@ -2281,6 +2308,14 @@ fn wpResolveMinMaxSizing(wctx: WpCtx, val: []const u8, f_size: f64): []const u8 
 // 5. CSS Math / Transform Helpers (lines 6127..6236)
 // =========================================================================
 
+fn wpContainsCssMathFn(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (wpHasCssMathFnAt(s, i) > 0) return true;
+    }
+    return false;
+}
+
 fn wpHasCssMathFnAt(s: []const u8, i: usize): usize {
     if (i > 0 && (wpIsAlpha(s[i - 1]) || wpIsDigit(s[i - 1]) || s[i - 1] == '_' || s[i - 1] == '-')) return 0;
     const fns: [9][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(" ];
@@ -2370,11 +2405,23 @@ fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []con
             const has_ang = wpHasAnyAngUnit(sub);
             const sub_no_unitless = wpStripSignAbsCalls(wctx.alloc, sub);
             const has_len = wpHasAnyLenUnit(sub_no_unitless);
+            const has_pct = (std.mem.indexOfScalar(u8, sub_no_unitless, '%') != null);
             if (has_ang) {
                 const norm_sub = wpReplaceAngleUnitsForArith(wctx.alloc, sub);
                 if (av := wpEvalCssLengthExpr(wctx, norm_sub, 0.0, font_size, null)) {
                     if (!std.math.isNan(av) && !std.math.isInf(av)) {
                         const s = std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, av)}) catch sub;
+                        out.appendSlice(wctx.alloc, s) catch return raw_val;
+                    } else {
+                        out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                    }
+                } else {
+                    out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                }
+            } else if (!has_len && has_pct) {
+                if (lv := wpEvalCssLengthExpr(wctx, sub, 100.0, font_size, null)) {
+                    if (!std.math.isNan(lv) && !std.math.isInf(lv)) {
+                        const s = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, lv)}) catch sub;
                         out.appendSlice(wctx.alloc, s) catch return raw_val;
                     } else {
                         out.appendSlice(wctx.alloc, sub) catch return raw_val;
@@ -2749,6 +2796,121 @@ fn wpReplacePctDiv100(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         i += 1;
     }
     return out.items;
+}
+
+fn wpLookupRegisteredProp(wctx: WpCtx, reg_map: JSValue, prop: []const u8): JSValue {
+    if (!wpIsObj(reg_map)) return jsNull();
+    const gf = wpGetPropStr(wctx.ctx, reg_map, "get");
+    defer JS_FreeValue(wctx.ctx, gf);
+    if (!JS_IsFunction(wctx.ctx, gf)) return jsNull();
+    const jp = jsNewString(wctx.ctx, prop);
+    defer JS_FreeValue(wctx.ctx, jp);
+    let args: [1]JSValue = [jp];
+    const rv = JS_Call(wctx.ctx, gf, reg_map, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(rv)) {
+        wpClearEx(wctx.ctx);
+        return jsNull();
+    }
+    return rv;
+}
+
+fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
+    const reg_props = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_registeredProperties");
+    defer JS_FreeValue(wctx.ctx, reg_props);
+    const at_props = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_atProperties");
+    defer JS_FreeValue(wctx.ctx, at_props);
+    if (!wpIsObj(reg_props) && !wpIsObj(at_props)) return;
+
+    const ent_fn = wpGetPropStr(wctx.ctx, wctx.computed_map, "entries");
+    defer JS_FreeValue(wctx.ctx, ent_fn);
+    if (!JS_IsFunction(wctx.ctx, ent_fn)) return;
+    const it = JS_Call(wctx.ctx, ent_fn, wctx.computed_map, 0, unsafe { @ptrCast(&wctx.element) });
+    if (jsIsException(it)) {
+        wpClearEx(wctx.ctx);
+        return;
+    }
+    defer JS_FreeValue(wctx.ctx, it);
+    const next_fn = wpGetPropStr(wctx.ctx, it, "next");
+    defer JS_FreeValue(wctx.ctx, next_fn);
+    if (!JS_IsFunction(wctx.ctx, next_fn)) return;
+
+    const canon_fn = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_canonicalizeRegisteredPropVal");
+    defer JS_FreeValue(wctx.ctx, canon_fn);
+
+    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    while (true) {
+        const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
+        if (jsIsException(step)) {
+            wpClearEx(wctx.ctx);
+            break;
+        }
+        defer JS_FreeValue(wctx.ctx, step);
+        const done_v = wpGetPropStr(wctx.ctx, step, "done");
+        const is_done = JS_ToBool(wctx.ctx, done_v) > 0;
+        JS_FreeValue(wctx.ctx, done_v);
+        if (is_done) break;
+        const pair = wpGetPropStr(wctx.ctx, step, "value");
+        defer JS_FreeValue(wctx.ctx, pair);
+        if (!wpIsObj(pair)) continue;
+        const j_k = JS_GetPropertyUint32(wctx.ctx, pair, 0);
+        const j_v = JS_GetPropertyUint32(wctx.ctx, pair, 1);
+        defer JS_FreeValue(wctx.ctx, j_k);
+        defer JS_FreeValue(wctx.ctx, j_v);
+        if (j_k.tag != JS_TAG_STRING || j_v.tag != JS_TAG_STRING) continue;
+        const key = wpJsToStr(wctx, j_k);
+        if (!std.mem.startsWith(u8, key, "--")) continue;
+        const raw_v = wpTrim(wpJsToStr(wctx, j_v));
+        if (raw_v.len == 0 || !wpContainsCssMathFn(raw_v)) continue;
+
+        let reg = wpLookupRegisteredProp(wctx, reg_props, key);
+        if (!wpIsObj(reg)) {
+            JS_FreeValue(wctx.ctx, reg);
+            reg = wpLookupRegisteredProp(wctx, at_props, key);
+        }
+        defer JS_FreeValue(wctx.ctx, reg);
+        if (!wpIsObj(reg)) continue;
+
+        const syn = wpTrim(wpGetStrProp(wctx, reg, "syntax"));
+        if (syn.len == 0 || std.mem.eql(u8, syn, "*")) continue;
+
+        if (std.mem.eql(u8, syn, "<time>")) {
+            const norm = wpReplaceTimeUnitsForArith(wctx.alloc, raw_v);
+            if (tv := wpEvalCssLengthExpr(wctx, norm, 0.0, font_size, null)) {
+                if (!std.math.isNan(tv) && !std.math.isInf(tv)) {
+                    const nv = std.fmt.allocPrint(wctx.alloc, "{s}s", .{wpFmtNum6(wctx.alloc, tv)}) catch raw_v;
+                    if (!std.mem.eql(u8, nv, raw_v)) {
+                        updates_k.append(wctx.alloc, key) catch break;
+                        updates_v.append(wctx.alloc, nv) catch break;
+                    }
+                }
+            }
+        } else if (JS_IsFunction(wctx.ctx, canon_fn)) {
+            const j_syn = jsNewString(wctx.ctx, syn);
+            const j_val = jsNewString(wctx.ctx, raw_v);
+            defer JS_FreeValue(wctx.ctx, j_syn);
+            defer JS_FreeValue(wctx.ctx, j_val);
+            let ca: [4]JSValue = [j_syn, j_val, jsFloat(font_size), wctx.element];
+            const cr = JS_Call(wctx.ctx, canon_fn, wctx.global_obj, 4, unsafe { @ptrCast(&ca[0]) });
+            if (!jsIsException(cr)) {
+                defer JS_FreeValue(wctx.ctx, cr);
+                if (cr.tag == JS_TAG_STRING) {
+                    const nv = wpJsToStr(wctx, cr);
+                    if (nv.len > 0 && !std.mem.eql(u8, nv, raw_v)) {
+                        updates_k.append(wctx.alloc, key) catch break;
+                        updates_v.append(wctx.alloc, nv) catch break;
+                    }
+                }
+            } else {
+                wpClearEx(wctx.ctx);
+            }
+        }
+    }
+
+    let ui: usize = 0;
+    while (ui < updates_k.items.len) : (ui += 1) {
+        wpMapSet(wctx.ctx, wctx.computed_map, updates_k.items[ui], updates_v.items[ui]);
+    }
 }
 
 fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
@@ -3970,11 +4132,12 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     }
 
     const rot_sign_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "rotate"));
-    if (rot_sign_raw.len > 0 && wpHasMathFnPrefix(rot_sign_raw)) {
-        if (wpContainsIgnoreCase(rot_sign_raw, "asin(") ||
+    if (rot_sign_raw.len > 0) {
+        if (wpHasMathFnPrefix(rot_sign_raw) && (
+            wpContainsIgnoreCase(rot_sign_raw, "asin(") ||
             wpContainsIgnoreCase(rot_sign_raw, "acos(") ||
             wpContainsIgnoreCase(rot_sign_raw, "atan(") ||
-            wpContainsIgnoreCase(rot_sign_raw, "atan2("))
+            wpContainsIgnoreCase(rot_sign_raw, "atan2(")))
         {
             const inp = if (wpContainsIgnoreCase(rot_sign_raw, "sign(")) wpEvalSignCalls(wctx, rot_sign_raw, wctx.element) else rot_sign_raw;
             if (deg := wpEvalCssAngleDeg(wctx, inp)) {
@@ -3982,8 +4145,18 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                     wpMapSet(wctx.ctx, wctx.computed_map, "rotate", std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, deg)}) catch rot_sign_raw);
                 }
             }
-        } else {
+        } else if (wpHasMathFnPrefix(rot_sign_raw) || wpContainsCssMathFn(rot_sign_raw)) {
             wpMapSet(wctx.ctx, wctx.computed_map, "rotate", wpEvalCssMathInValue(wctx, font_size, rot_sign_raw));
+        }
+    }
+
+    if (wpMapHas(wctx.ctx, wctx.computed_map, "font-palette")) {
+        const fp_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "font-palette"));
+        if (fp_raw.len > 0 && wpContainsCssMathFn(fp_raw)) {
+            const fp_eval = wpEvalCssMathInValue(wctx, font_size, fp_raw);
+            if (!std.mem.eql(u8, fp_eval, fp_raw)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "font-palette", fp_eval);
+            }
         }
     }
 
@@ -4238,6 +4411,8 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
         }
     }
+
+    wpEvalRegisteredCustomProps(wctx, font_size);
 
     // Export shared state for Part 2 via stateObj
     if (wpIsObj(wctx.state_obj)) {
