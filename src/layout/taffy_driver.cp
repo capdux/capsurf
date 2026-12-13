@@ -2348,6 +2348,35 @@ fn td_createPseudoTextLeaf(
     return tid;
 }
 
+fn td_applyPseudoLeafVerticalAlign(
+    ctx: *TaffyDriverCtx,
+    node: *const BoxNode,
+    pseudo_tid: taffy.NodeId,
+    text: []const u8,
+    parent_avail_w: f32,
+)! {
+    if (text.len == 0) return;
+    let max_w_opt: f32? = null;
+    if (std.math.isFinite(parent_avail_w) && parent_avail_w > 0.0) {
+        max_w_opt = parent_avail_w;
+    }
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+    const measured = td_measureLeafText(ctx, owner_dom, node, text, max_w_opt);
+    if (measured.line_count > 0 && measured.height > measured.first_baseline && measured.first_baseline >= 0.0) {
+        const descent = measured.height - measured.first_baseline;
+        if (descent > 0.0 && std.math.isFinite(descent)) {
+            if (c_style_val := ctx.taffy_tree.style(pseudo_tid) catch null) {
+                let c_style = c_style_val;
+                const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
+                const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
+                c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
+                c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
+                ctx.taffy_tree.setStyle(pseudo_tid, c_style)?;
+            }
+        }
+    }
+}
+
 fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool): taffy.AlignItems? {
     switch (k) {
         .Auto, .Normal => return null,
@@ -3150,6 +3179,15 @@ fn td_buildTaffySubtree(
         child_is_box_only.items.len = w_idx;
 
         td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
+        if (before_text.len > 0 && child_taffy_ids.items.len > 0 && child_box_ids.items[0] == NULL_BOX_ID) {
+            td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[0], before_text, cur_avail_w)?;
+        }
+        if (after_text.len > 0 && child_taffy_ids.items.len > 0) {
+            const last_idx = child_taffy_ids.items.len - 1;
+            if (child_box_ids.items[last_idx] == NULL_BOX_ID) {
+                td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[last_idx], after_text, cur_avail_w)?;
+            }
+        }
         let ifc_nowrap: bool = false;
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             const ws = cv.inherited_text.white_space;

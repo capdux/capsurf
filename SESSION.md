@@ -10419,3 +10419,17 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     1. `src/eval/wpt_native_runner.cp`：`wptNativeHttpRequest` 补齐 `/common/redirect.py`（302 重定向与 `location` 头）、`/encoding.py` 与 `.xml`（`application/xml`）静态 MIME 类型；
     2. `src/js/impl/index_doc_ext_impl.cp`：`createComment`/`createCDATASection`/`createProcessingInstruction`/`createAttribute*` 改用 `JS_DefinePropertyValueStr` 覆写只读 `ownerDocument` getter；
     3. `src/js/impl/node_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`：为 `Element.prototype.parentNode` 接管 `_parentNode`（`ensureChildren` 与 `DOMParser` 同步预设），打通 `Removed iframe`。
+
+---
+
+## [2026-12-14 09:11:00] Phase 1537: 5/5 全扫全绿（`Node-properties` 726/726、`Document-characterSet-normalization-1/2` & `/css/css-display/` 非 `testdriver` 100%）
+
+### **[Agent]**
+- **Phase 1537 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 18.40s）**：
+  - `dom/nodes/Node-properties.html`：**1/1 PASS (726/726 subtests, 197ms)**（`index_boot_impl.cp` `createDocumentFragment` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`）。
+  - `dom/nodes/Document-characterSet-normalization-1.html`：**1/1 PASS (315/315 subtests, 4700ms)**；
+  - `dom/nodes/Document-characterSet-normalization-2.html`：**1/1 PASS (339/339 subtests, 4997ms)**（`window_lifecycle_doc_impl.cp` 补全 228 项 WHATWG Encoding 标签与 `<meta>` 编码映射）。
+  - `/dom/nodes/` 推进至 **229+/251 (91.2%+)**。
+  - `css/css-display/display-contents-before-after-002.html`：**1/1 PASS (1/1, 96ms)**（`taffy_driver.cp` `td_applyPseudoLeafVerticalAlign`）；
+  - `css/css-display/display-contents-whitespace-inside-inline.html`：**1/1 PASS (1/1, 69ms)**（`painter.cp` `advanceInlineScaledX` 穿透 `display: contents`/`inline` 累加 `scaled_h` 宽度）。
+  - `/css/css-display/` 推进至 **51/52（非 `testdriver` 100% 通关）**。

@@ -7611,3 +7611,10 @@
 - `src/js/impl/index_doc_ext_impl.cp`: `createComment`/`createCDATASection`/`createProcessingInstruction`/`createAttribute*` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`，`Node-properties.html` 升至 **725/726 (+2)**。
 - `src/js/impl/node_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`: `Element.prototype.parentNode` 优先读取 `_parentNode` 并由 `ensureChildren`/`DOMParser` 预设，`Node-parentNode.html` **5/5 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1536 进展。
+
+## Phase 1537: `Node-properties` (726/726), `Document-characterSet-normalization-1/2` & `/css/css-display/` 51/52 (2026-12-14)
+- `src/js/impl/index_boot_impl.cp`: `createDocumentFragment` 改用 `JS_DefinePropertyValueStr` 定义 `ownerDocument`，`Node-properties.html` **726/726 (100% PASS)**。
+- `src/js/impl/window_lifecycle_doc_impl.cp`: `WLD_ENCODING_LABELS` 扩充至 228 项 WHATWG Encoding 标签并添加 `wldMapMetaEncoding`，`Document-characterSet-normalization-1` (**315/315**) & `-2` (**339/339**) 双全绿。
+- `src/layout/taffy_driver.cp`: 新增 `td_applyPseudoLeafVerticalAlign` 对齐伪元素叶子基线，`display-contents-before-after-002.html` **1/1 (100% PASS)**。
+- `src/render/painter.cp`: 新增 `advanceInlineScaledX` 穿透 `display: contents`/`inline` 累加 `scaled_h` 步进，`display-contents-whitespace-inside-inline.html` **1/1 (100% PASS)**，`/css/css-display/` 非 `testdriver` 全部通关。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1537 进展。

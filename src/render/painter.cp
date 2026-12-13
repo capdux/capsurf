@@ -4129,6 +4129,79 @@ fn hasElementCanvasBackground(style: *const ComputedStyle): bool {
     return false;
 }
 
+fn countUtf8Cols(s: []const u8): usize {
+    let cols: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if ((s[i] & 0xC0) != 0x80) {
+            cols += 1;
+        }
+    }
+    return cols;
+}
+
+fn advanceInlineScaledX(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    cur_node: NodeId,
+    target_node: NodeId,
+    target_y: f32,
+    fsz: f32,
+    scaled_h: f32,
+    eff_scroll_dx: f32,
+    cur_x: *f32,
+    have_item: *bool,
+    depth: usize,
+): bool {
+    if (cur_node == NULL_NODE || @as(usize, cur_node) >= doc.nodes.items.len || depth > 48) return false;
+    let cid = doc.nodes.items[@as(usize, cur_node)].first_child;
+    while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+        if (cid == target_node) return true;
+        const cn = &doc.nodes.items[@as(usize, cid)];
+        if (cn.node_type == NodeType.Text) {
+            if (@as(usize, cid) < rects.len) {
+                const cr = rects[@as(usize, cid)];
+                if (cr.visible && cr.width > 0.0 && @abs(cr.y - target_y) < fsz * 0.5) {
+                    const ctrim = std.mem.trim(u8, cn.text_content, " \t\r\n");
+                    const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
+                    if (ctrim.len > 0) {
+                        const last_b = cn.text_content[cn.text_content.len - 1];
+                        const has_trail = (last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r');
+                        const cols = countUtf8Cols(ctrim) + (if (has_trail) @as(usize, 1) else @as(usize, 0));
+                        cur_x.* = base_x + @as(f32, @floatFromInt(cols)) * scaled_h;
+                    } else {
+                        cur_x.* = base_x + scaled_h;
+                    }
+                    have_item.* = true;
+                }
+            }
+        } else if (cn.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
+            const cst = &styles[@as(usize, cid)];
+            if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed && cst.float_mode == FloatMode.None) {
+                const is_inline_flow = !cst.display.is_keyword && cst.display.pair.outside == .Inline && cst.display.pair.inside == .Flow;
+                if (cst.display.isContents() || is_inline_flow) {
+                    if (advanceInlineScaledX(doc, styles, rects, cid, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, depth + 1)) {
+                        return true;
+                    }
+                } else if (!cst.display.is_keyword && cst.display.pair.outside == .Inline && @as(usize, cid) < rects.len) {
+                    const cr = rects[@as(usize, cid)];
+                    if (cr.visible && cr.width > 0.0 && @abs(cr.y - target_y) < fsz * 0.5) {
+                        const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
+                        cur_x.* = base_x + cr.width;
+                        have_item.* = true;
+                    }
+                } else {
+                    have_item.* = false;
+                    cur_x.* = 0.0;
+                }
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return false;
+}
+
 fn paintNodeRecursive(
     canvas: *Canvas,
     doc: *const Document,
@@ -4392,17 +4465,6 @@ fn paintNodeRecursive(
     const child_scroll_dy = eff_scroll_dy + own_scroll_t;
     const child_abs_scroll_dx = if (style.position != CssPosition.Static) child_scroll_dx else abs_scroll_dx;
     const child_abs_scroll_dy = if (style.position != CssPosition.Static) child_scroll_dy else abs_scroll_dy;
-
-fn countUtf8Cols(s: []const u8): usize {
-    let cols: usize = 0;
-    let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        if ((s[i] & 0xC0) != 0x80) {
-            cols += 1;
-        }
-    }
-    return cols;
-}
 
     if (node.node_type == NodeType.Element && is_self_visible) {
         if ((node.hasTag("li") || style.display.isListItem()) && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
@@ -5020,6 +5082,26 @@ fn countUtf8Cols(s: []const u8): usize {
                                             }
                                             text_x = @max(text_x, cur_ix);
                                         }
+                                    }
+                                }
+                            } else {
+                                // Advance text_x past preceding inline / display:contents siblings on the same line
+                                // so scaled bitmap glyphs match single-node inline runs.
+                                let ifc_root = parent_id;
+                                let guard: usize = 0;
+                                while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
+                                    const ist = &styles[@as(usize, ifc_root)];
+                                    const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow);
+                                    if (!is_ifc_transparent) break;
+                                    const ip = doc.nodes.items[@as(usize, ifc_root)].parent;
+                                    if (ip == NULL_NODE) break;
+                                    ifc_root = ip;
+                                }
+                                let cur_ix: f32 = 0.0;
+                                let have_ix = false;
+                                if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
+                                    if (have_ix) {
+                                        text_x = @max(text_x, cur_ix);
                                     }
                                 }
                             }

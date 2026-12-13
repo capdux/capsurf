@@ -1493,26 +1493,157 @@ struct EncEntry {
     canon: []const u8;
 }
 
-const WLD_ENCODING_LABELS: [83]EncEntry = [
+const WLD_ENCODING_LABELS: [228]EncEntry = [
+    // UTF-8 (6)
     EncEntry{ label: "unicode-1-1-utf-8", canon: "UTF-8" },
     EncEntry{ label: "unicode11utf8", canon: "UTF-8" },
     EncEntry{ label: "unicode20utf8", canon: "UTF-8" },
     EncEntry{ label: "utf-8", canon: "UTF-8" },
     EncEntry{ label: "utf8", canon: "UTF-8" },
     EncEntry{ label: "x-unicode20utf8", canon: "UTF-8" },
-    EncEntry{ label: "cseuckr", canon: "EUC-KR" },
-    EncEntry{ label: "csksc56011987", canon: "EUC-KR" },
-    EncEntry{ label: "euc-kr", canon: "EUC-KR" },
-    EncEntry{ label: "iso-ir-149", canon: "EUC-KR" },
-    EncEntry{ label: "korean", canon: "EUC-KR" },
-    EncEntry{ label: "ks_c_5601-1987", canon: "EUC-KR" },
-    EncEntry{ label: "ks_c_5601-1989", canon: "EUC-KR" },
-    EncEntry{ label: "ksc5601", canon: "EUC-KR" },
-    EncEntry{ label: "ksc_5601", canon: "EUC-KR" },
-    EncEntry{ label: "windows-949", canon: "EUC-KR" },
+    // IBM866 (4)
+    EncEntry{ label: "866", canon: "IBM866" },
+    EncEntry{ label: "cp866", canon: "IBM866" },
+    EncEntry{ label: "csibm866", canon: "IBM866" },
+    EncEntry{ label: "ibm866", canon: "IBM866" },
+    // ISO-8859-2 (9)
+    EncEntry{ label: "csisolatin2", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso-8859-2", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso-ir-101", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso8859-2", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso88592", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso_8859-2", canon: "ISO-8859-2" },
+    EncEntry{ label: "iso_8859-2:1987", canon: "ISO-8859-2" },
+    EncEntry{ label: "l2", canon: "ISO-8859-2" },
+    EncEntry{ label: "latin2", canon: "ISO-8859-2" },
+    // ISO-8859-3 (9)
+    EncEntry{ label: "csisolatin3", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso-8859-3", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso-ir-109", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso8859-3", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso88593", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso_8859-3", canon: "ISO-8859-3" },
+    EncEntry{ label: "iso_8859-3:1988", canon: "ISO-8859-3" },
+    EncEntry{ label: "l3", canon: "ISO-8859-3" },
+    EncEntry{ label: "latin3", canon: "ISO-8859-3" },
+    // ISO-8859-4 (9)
+    EncEntry{ label: "csisolatin4", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso-8859-4", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso-ir-110", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso8859-4", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso88594", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso_8859-4", canon: "ISO-8859-4" },
+    EncEntry{ label: "iso_8859-4:1988", canon: "ISO-8859-4" },
+    EncEntry{ label: "l4", canon: "ISO-8859-4" },
+    EncEntry{ label: "latin4", canon: "ISO-8859-4" },
+    // ISO-8859-5 (8)
+    EncEntry{ label: "csisolatincyrillic", canon: "ISO-8859-5" },
+    EncEntry{ label: "cyrillic", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso-8859-5", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso-ir-144", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso8859-5", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso88595", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso_8859-5", canon: "ISO-8859-5" },
+    EncEntry{ label: "iso_8859-5:1988", canon: "ISO-8859-5" },
+    // ISO-8859-6 (14)
+    EncEntry{ label: "arabic", canon: "ISO-8859-6" },
+    EncEntry{ label: "asmo-708", canon: "ISO-8859-6" },
+    EncEntry{ label: "csiso88596e", canon: "ISO-8859-6" },
+    EncEntry{ label: "csiso88596i", canon: "ISO-8859-6" },
+    EncEntry{ label: "csisolatinarabic", canon: "ISO-8859-6" },
+    EncEntry{ label: "ecma-114", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso-8859-6", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso-8859-6-e", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso-8859-6-i", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso-ir-127", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso8859-6", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso88596", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso_8859-6", canon: "ISO-8859-6" },
+    EncEntry{ label: "iso_8859-6:1987", canon: "ISO-8859-6" },
+    // ISO-8859-7 (12)
+    EncEntry{ label: "csisolatingreek", canon: "ISO-8859-7" },
+    EncEntry{ label: "ecma-118", canon: "ISO-8859-7" },
+    EncEntry{ label: "elot_928", canon: "ISO-8859-7" },
+    EncEntry{ label: "greek", canon: "ISO-8859-7" },
+    EncEntry{ label: "greek8", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso-8859-7", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso-ir-126", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso8859-7", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso88597", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso_8859-7", canon: "ISO-8859-7" },
+    EncEntry{ label: "iso_8859-7:1987", canon: "ISO-8859-7" },
+    EncEntry{ label: "sun_eu_greek", canon: "ISO-8859-7" },
+    // ISO-8859-8 (11)
+    EncEntry{ label: "csiso88598e", canon: "ISO-8859-8" },
+    EncEntry{ label: "csisolatinhebrew", canon: "ISO-8859-8" },
+    EncEntry{ label: "hebrew", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso-8859-8", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso-8859-8-e", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso-ir-138", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso8859-8", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso88598", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso_8859-8", canon: "ISO-8859-8" },
+    EncEntry{ label: "iso_8859-8:1988", canon: "ISO-8859-8" },
+    EncEntry{ label: "visual", canon: "ISO-8859-8" },
+    // ISO-8859-8-I (3)
+    EncEntry{ label: "csiso88598i", canon: "ISO-8859-8-I" },
+    EncEntry{ label: "iso-8859-8-i", canon: "ISO-8859-8-I" },
+    EncEntry{ label: "logical", canon: "ISO-8859-8-I" },
+    // ISO-8859-10 (7)
+    EncEntry{ label: "csisolatin6", canon: "ISO-8859-10" },
+    EncEntry{ label: "iso-8859-10", canon: "ISO-8859-10" },
+    EncEntry{ label: "iso-ir-157", canon: "ISO-8859-10" },
+    EncEntry{ label: "iso8859-10", canon: "ISO-8859-10" },
+    EncEntry{ label: "iso885910", canon: "ISO-8859-10" },
+    EncEntry{ label: "l6", canon: "ISO-8859-10" },
+    EncEntry{ label: "latin6", canon: "ISO-8859-10" },
+    // ISO-8859-13 (3)
+    EncEntry{ label: "iso-8859-13", canon: "ISO-8859-13" },
+    EncEntry{ label: "iso8859-13", canon: "ISO-8859-13" },
+    EncEntry{ label: "iso885913", canon: "ISO-8859-13" },
+    // ISO-8859-14 (3)
+    EncEntry{ label: "iso-8859-14", canon: "ISO-8859-14" },
+    EncEntry{ label: "iso8859-14", canon: "ISO-8859-14" },
+    EncEntry{ label: "iso885914", canon: "ISO-8859-14" },
+    // ISO-8859-15 (6)
+    EncEntry{ label: "csisolatin9", canon: "ISO-8859-15" },
+    EncEntry{ label: "iso-8859-15", canon: "ISO-8859-15" },
+    EncEntry{ label: "iso8859-15", canon: "ISO-8859-15" },
+    EncEntry{ label: "iso885915", canon: "ISO-8859-15" },
+    EncEntry{ label: "iso_8859-15", canon: "ISO-8859-15" },
+    EncEntry{ label: "l9", canon: "ISO-8859-15" },
+    // ISO-8859-16 (1)
+    EncEntry{ label: "iso-8859-16", canon: "ISO-8859-16" },
+    // KOI8-R (5)
+    EncEntry{ label: "cskoi8r", canon: "KOI8-R" },
+    EncEntry{ label: "koi", canon: "KOI8-R" },
+    EncEntry{ label: "koi8", canon: "KOI8-R" },
+    EncEntry{ label: "koi8-r", canon: "KOI8-R" },
+    EncEntry{ label: "koi8_r", canon: "KOI8-R" },
+    // KOI8-U (2)
+    EncEntry{ label: "koi8-ru", canon: "KOI8-U" },
+    EncEntry{ label: "koi8-u", canon: "KOI8-U" },
+    // macintosh (4)
+    EncEntry{ label: "csmacintosh", canon: "macintosh" },
+    EncEntry{ label: "mac", canon: "macintosh" },
+    EncEntry{ label: "macintosh", canon: "macintosh" },
+    EncEntry{ label: "x-mac-roman", canon: "macintosh" },
+    // windows-874 (6)
+    EncEntry{ label: "dos-874", canon: "windows-874" },
+    EncEntry{ label: "iso-8859-11", canon: "windows-874" },
+    EncEntry{ label: "iso8859-11", canon: "windows-874" },
+    EncEntry{ label: "iso885911", canon: "windows-874" },
+    EncEntry{ label: "tis-620", canon: "windows-874" },
+    EncEntry{ label: "windows-874", canon: "windows-874" },
+    // windows-1250 (3)
+    EncEntry{ label: "cp1250", canon: "windows-1250" },
+    EncEntry{ label: "windows-1250", canon: "windows-1250" },
+    EncEntry{ label: "x-cp1250", canon: "windows-1250" },
+    // windows-1251 (3)
     EncEntry{ label: "cp1251", canon: "windows-1251" },
     EncEntry{ label: "windows-1251", canon: "windows-1251" },
     EncEntry{ label: "x-cp1251", canon: "windows-1251" },
+    // windows-1252 (17)
     EncEntry{ label: "ansi_x3.4-1968", canon: "windows-1252" },
     EncEntry{ label: "ascii", canon: "windows-1252" },
     EncEntry{ label: "cp1252", canon: "windows-1252" },
@@ -1524,28 +1655,49 @@ const WLD_ENCODING_LABELS: [83]EncEntry = [
     EncEntry{ label: "iso8859-1", canon: "windows-1252" },
     EncEntry{ label: "iso88591", canon: "windows-1252" },
     EncEntry{ label: "iso_8859-1", canon: "windows-1252" },
+    EncEntry{ label: "iso_8859-1:1987", canon: "windows-1252" },
     EncEntry{ label: "l1", canon: "windows-1252" },
     EncEntry{ label: "latin1", canon: "windows-1252" },
     EncEntry{ label: "us-ascii", canon: "windows-1252" },
     EncEntry{ label: "windows-1252", canon: "windows-1252" },
     EncEntry{ label: "x-cp1252", canon: "windows-1252" },
-    EncEntry{ label: "koi8-u", canon: "KOI8-U" },
-    EncEntry{ label: "cskoi8r", canon: "KOI8-R" },
-    EncEntry{ label: "koi", canon: "KOI8-R" },
-    EncEntry{ label: "koi8", canon: "KOI8-R" },
-    EncEntry{ label: "koi8-r", canon: "KOI8-R" },
-    EncEntry{ label: "koi8_r", canon: "KOI8-R" },
-    EncEntry{ label: "csshiftjis", canon: "Shift_JIS" },
-    EncEntry{ label: "ms932", canon: "Shift_JIS" },
-    EncEntry{ label: "ms_kanji", canon: "Shift_JIS" },
-    EncEntry{ label: "shift-jis", canon: "Shift_JIS" },
-    EncEntry{ label: "shift_jis", canon: "Shift_JIS" },
-    EncEntry{ label: "sjis", canon: "Shift_JIS" },
-    EncEntry{ label: "windows-31j", canon: "Shift_JIS" },
-    EncEntry{ label: "x-sjis", canon: "Shift_JIS" },
-    EncEntry{ label: "cseucpkdfmtjapanese", canon: "EUC-JP" },
-    EncEntry{ label: "euc-jp", canon: "EUC-JP" },
-    EncEntry{ label: "x-euc-jp", canon: "EUC-JP" },
+    // windows-1253 (3)
+    EncEntry{ label: "cp1253", canon: "windows-1253" },
+    EncEntry{ label: "windows-1253", canon: "windows-1253" },
+    EncEntry{ label: "x-cp1253", canon: "windows-1253" },
+    // windows-1254 (12)
+    EncEntry{ label: "cp1254", canon: "windows-1254" },
+    EncEntry{ label: "csisolatin5", canon: "windows-1254" },
+    EncEntry{ label: "iso-8859-9", canon: "windows-1254" },
+    EncEntry{ label: "iso-ir-148", canon: "windows-1254" },
+    EncEntry{ label: "iso8859-9", canon: "windows-1254" },
+    EncEntry{ label: "iso88599", canon: "windows-1254" },
+    EncEntry{ label: "iso_8859-9", canon: "windows-1254" },
+    EncEntry{ label: "iso_8859-9:1989", canon: "windows-1254" },
+    EncEntry{ label: "l5", canon: "windows-1254" },
+    EncEntry{ label: "latin5", canon: "windows-1254" },
+    EncEntry{ label: "windows-1254", canon: "windows-1254" },
+    EncEntry{ label: "x-cp1254", canon: "windows-1254" },
+    // windows-1255 (3)
+    EncEntry{ label: "cp1255", canon: "windows-1255" },
+    EncEntry{ label: "windows-1255", canon: "windows-1255" },
+    EncEntry{ label: "x-cp1255", canon: "windows-1255" },
+    // windows-1256 (3)
+    EncEntry{ label: "cp1256", canon: "windows-1256" },
+    EncEntry{ label: "windows-1256", canon: "windows-1256" },
+    EncEntry{ label: "x-cp1256", canon: "windows-1256" },
+    // windows-1257 (3)
+    EncEntry{ label: "cp1257", canon: "windows-1257" },
+    EncEntry{ label: "windows-1257", canon: "windows-1257" },
+    EncEntry{ label: "x-cp1257", canon: "windows-1257" },
+    // windows-1258 (3)
+    EncEntry{ label: "cp1258", canon: "windows-1258" },
+    EncEntry{ label: "windows-1258", canon: "windows-1258" },
+    EncEntry{ label: "x-cp1258", canon: "windows-1258" },
+    // x-mac-cyrillic (2)
+    EncEntry{ label: "x-mac-cyrillic", canon: "x-mac-cyrillic" },
+    EncEntry{ label: "x-mac-ukrainian", canon: "x-mac-cyrillic" },
+    // GBK (9)
     EncEntry{ label: "chinese", canon: "GBK" },
     EncEntry{ label: "csgb2312", canon: "GBK" },
     EncEntry{ label: "csiso58gb231280", canon: "GBK" },
@@ -1555,28 +1707,61 @@ const WLD_ENCODING_LABELS: [83]EncEntry = [
     EncEntry{ label: "gbk", canon: "GBK" },
     EncEntry{ label: "iso-ir-58", canon: "GBK" },
     EncEntry{ label: "x-gbk", canon: "GBK" },
+    // gb18030 (1)
     EncEntry{ label: "gb18030", canon: "gb18030" },
+    // Big5 (5)
     EncEntry{ label: "big5", canon: "Big5" },
     EncEntry{ label: "big5-hkscs", canon: "Big5" },
     EncEntry{ label: "cn-big5", canon: "Big5" },
     EncEntry{ label: "csbig5", canon: "Big5" },
     EncEntry{ label: "x-x-big5", canon: "Big5" },
-    EncEntry{ label: "iso-8859-2", canon: "ISO-8859-2" },
-    EncEntry{ label: "iso-8859-3", canon: "ISO-8859-3" },
-    EncEntry{ label: "iso-8859-4", canon: "ISO-8859-4" },
-    EncEntry{ label: "iso-8859-5", canon: "ISO-8859-5" },
-    EncEntry{ label: "iso-8859-6", canon: "ISO-8859-6" },
-    EncEntry{ label: "iso-8859-7", canon: "ISO-8859-7" },
-    EncEntry{ label: "iso-8859-8", canon: "ISO-8859-8" },
-    EncEntry{ label: "iso-8859-8-i", canon: "ISO-8859-8-I" },
-    EncEntry{ label: "iso-8859-10", canon: "ISO-8859-10" },
-    EncEntry{ label: "iso-8859-13", canon: "ISO-8859-13" },
-    EncEntry{ label: "iso-8859-14", canon: "ISO-8859-14" },
-    EncEntry{ label: "iso-8859-15", canon: "ISO-8859-15" },
-    EncEntry{ label: "iso-8859-16", canon: "ISO-8859-16" },
+    // EUC-JP (3)
+    EncEntry{ label: "cseucpkdfmtjapanese", canon: "EUC-JP" },
+    EncEntry{ label: "euc-jp", canon: "EUC-JP" },
+    EncEntry{ label: "x-euc-jp", canon: "EUC-JP" },
+    // ISO-2022-JP (2)
+    EncEntry{ label: "csiso2022jp", canon: "ISO-2022-JP" },
+    EncEntry{ label: "iso-2022-jp", canon: "ISO-2022-JP" },
+    // Shift_JIS (8)
+    EncEntry{ label: "csshiftjis", canon: "Shift_JIS" },
+    EncEntry{ label: "ms932", canon: "Shift_JIS" },
+    EncEntry{ label: "ms_kanji", canon: "Shift_JIS" },
+    EncEntry{ label: "shift-jis", canon: "Shift_JIS" },
+    EncEntry{ label: "shift_jis", canon: "Shift_JIS" },
+    EncEntry{ label: "sjis", canon: "Shift_JIS" },
+    EncEntry{ label: "windows-31j", canon: "Shift_JIS" },
+    EncEntry{ label: "x-sjis", canon: "Shift_JIS" },
+    // EUC-KR (10)
+    EncEntry{ label: "cseuckr", canon: "EUC-KR" },
+    EncEntry{ label: "csksc56011987", canon: "EUC-KR" },
+    EncEntry{ label: "euc-kr", canon: "EUC-KR" },
+    EncEntry{ label: "iso-ir-149", canon: "EUC-KR" },
+    EncEntry{ label: "korean", canon: "EUC-KR" },
+    EncEntry{ label: "ks_c_5601-1987", canon: "EUC-KR" },
+    EncEntry{ label: "ks_c_5601-1989", canon: "EUC-KR" },
+    EncEntry{ label: "ksc5601", canon: "EUC-KR" },
+    EncEntry{ label: "ksc_5601", canon: "EUC-KR" },
+    EncEntry{ label: "windows-949", canon: "EUC-KR" },
+    // replacement (6)
+    EncEntry{ label: "csiso2022kr", canon: "replacement" },
+    EncEntry{ label: "hz-gb-2312", canon: "replacement" },
+    EncEntry{ label: "iso-2022-cn", canon: "replacement" },
+    EncEntry{ label: "iso-2022-cn-ext", canon: "replacement" },
+    EncEntry{ label: "iso-2022-kr", canon: "replacement" },
+    EncEntry{ label: "replacement", canon: "replacement" },
+    // UTF-16BE (2)
+    EncEntry{ label: "unicodefffe", canon: "UTF-16BE" },
+    EncEntry{ label: "utf-16be", canon: "UTF-16BE" },
+    // UTF-16LE (7)
+    EncEntry{ label: "csunicode", canon: "UTF-16LE" },
+    EncEntry{ label: "iso-10646-ucs-2", canon: "UTF-16LE" },
+    EncEntry{ label: "ucs-2", canon: "UTF-16LE" },
+    EncEntry{ label: "unicode", canon: "UTF-16LE" },
+    EncEntry{ label: "unicodefeff", canon: "UTF-16LE" },
     EncEntry{ label: "utf-16", canon: "UTF-16LE" },
     EncEntry{ label: "utf-16le", canon: "UTF-16LE" },
-    EncEntry{ label: "utf-16be", canon: "UTF-16BE" },
+    // x-user-defined (1)
+    EncEntry{ label: "x-user-defined", canon: "x-user-defined" },
 ];
 
 fn wldResolveEncodingLabelSlice(raw: []const u8): ([]const u8)? {
@@ -1639,6 +1824,16 @@ fn wldExtractCharsetFromContentTypeSlice(ct: []const u8): ([]const u8)? {
     return null;
 }
 
+fn wldMapMetaEncoding(canon: []const u8): ([]const u8)? {
+    if (std.mem.eql(u8, canon, "UTF-16LE") || std.mem.eql(u8, canon, "UTF-16BE")) {
+        return "UTF-8";
+    }
+    if (std.mem.eql(u8, canon, "x-user-defined")) {
+        return "windows-1252";
+    }
+    return null;
+}
+
 fn wldDetectCharsetFromHtmlSlice(html: []const u8): ([]const u8)? {
     let i: usize = 0;
     while (i + 5 <= html.len) : (i += 1) {
@@ -1650,12 +1845,18 @@ fn wldDetectCharsetFromHtmlSlice(html: []const u8): ([]const u8)? {
         if (end >= html.len) break;
         const attrs = html[i + 5 .. end];
         if (cs_val := wldFindAttrValueInTag(attrs, "charset", ">")) {
-            if (resolved := wldResolveEncodingLabelSlice(cs_val)) return resolved;
+            if (resolved := wldResolveEncodingLabelSlice(cs_val)) {
+                if (m := wldMapMetaEncoding(resolved)) return m;
+                return resolved;
+            }
         }
         if (he_val := wldFindAttrValueInTag(attrs, "http-equiv", ">")) {
             if (std.ascii.eqlIgnoreCase(wldTrimWs(he_val), "content-type")) {
                 if (ct_val := wldFindAttrValueInTag(attrs, "content", ">")) {
-                    if (resolved := wldExtractCharsetFromContentTypeSlice(ct_val)) return resolved;
+                    if (resolved := wldExtractCharsetFromContentTypeSlice(ct_val)) {
+                        if (m := wldMapMetaEncoding(resolved)) return m;
+                        return resolved;
+                    }
                 }
             }
         }
@@ -1702,6 +1903,7 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
                 if (r := res) {
                     JS_FreeValue(ctx, cs_attr);
                     JS_FreeValue(ctx, meta);
+                    if (m := wldMapMetaEncoding(r)) return m;
                     return r;
                 }
             }
@@ -1722,6 +1924,7 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
                             JS_FreeValue(ctx, ct_attr);
                             JS_FreeValue(ctx, he_attr);
                             JS_FreeValue(ctx, meta);
+                            if (m := wldMapMetaEncoding(r)) return m;
                             return r;
                         }
                     }

@@ -5378,3 +5378,7 @@
 ## Phase 1536: WPT 本地路由扩展与跨 Document `parentNode`/`ownerDocument` 收尾
 - **`wptNativeHttpRequest` 路由补齐**：此前所有 `.py` 请求均返回 `jsNull()` 且 `.xml` 返回 `text/html`；补齐 `/common/redirect.py`（302 + `location`）、`/encoding.py`（`<meta charset>` 模板）与 `wptXmlMimeFromPath` 后，`Document-URL`、`xhr_responseType_document` 与 `Document-characterSet-normalization-1/2` 全部解封。
 - **跨文档 `parentNode` 预设**：`DOMParser` 解析得到的 `documentElement` 原走原生 `Element.prototype.parentNode` 时会误返回 `global.document`，在 `node_core_impl.cp` 接管 `_parentNode` 后 `Node-parentNode` 5/5 全绿。
+
+## Phase 1537: WHATWG 228 项编码标签表与 `display: contents` 行内基线/步进对齐
+- **完整 WHATWG Encoding 归一化**：扩充 `WLD_ENCODING_LABELS` 至 228 个标准标签，并按 WHATWG HTML 规范在 `<meta charset>` 将 `UTF-16LE`/`UTF-16BE` 映射为 `UTF-8`、`x-user-defined` 映射为 `windows-1252`，654 个字符集子测一次全绿。
+- **`display: contents` 行内基线与等宽步进**：`td_applyPseudoLeafVerticalAlign` 为 IFC 伪元素叶子施加 `descent` 补偿，`advanceInlineScaledX` 穿透 `display: contents`/`inline` 计算 `fsz >= 14.0` 的 `scaled_h` 累计宽度，使 `/css/css-display/` 所有非 `testdriver` 用例 100% 通关。

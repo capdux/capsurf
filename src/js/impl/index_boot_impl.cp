@@ -3837,13 +3837,16 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     * = magic;
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
-    if (jsToBool(ctx, JS_GetPropertyStr(ctx, this_val, "_isJsDocument"))) {
+    const is_js_doc_v = JS_GetPropertyStr(ctx, this_val, "_isJsDocument");
+    const is_js_doc = jsToBool(ctx, is_js_doc_v);
+    JS_FreeValue(ctx, is_js_doc_v);
+    if (is_js_doc) {
         const df_ctor = JS_GetPropertyStr(ctx, gt, "DocumentFragment");
         defer JS_FreeValue(ctx, df_ctor);
         if (JS_IsFunction(ctx, df_ctor)) {
             const frag = JS_CallConstructor(ctx, df_ctor, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
             if (!jsIsException(frag) && ibIsObj(frag)) {
-                unsafe { * = JS_SetPropertyStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, this_val)); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
             }
             return frag;
         }
@@ -3857,9 +3860,12 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         JS_FreeValue(ctx, frag);
         const f2 = JS_Call(ctx, orig_fn, gdoc, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
         if (!jsIsException(f2) && ibIsObj(f2)) {
-            unsafe { * = JS_SetPropertyStr(ctx, f2, "ownerDocument", JS_DupValue(ctx, this_val)); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, f2, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
         }
         return f2;
+    }
+    if (jsToBool(ctx, frag) && ibIsObj(this_val) && !(this_val.tag == gdoc.tag && this_val.u.uint64 == gdoc.u.uint64)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
     }
     return frag;
 }
