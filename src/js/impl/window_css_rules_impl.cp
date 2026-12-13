@@ -2462,6 +2462,22 @@ fn wcrRegisterLayerPath(alloc: std.mem.Allocator, ls: *WcrLayerState, full_path:
     return acc;
 }
 
+fn wcrPushLayer(alloc: std.mem.Allocator, ls: *WcrLayerState, layer_prefix: []const u8, raw_name: []const u8): []const u8 {
+    const nm = wcrTrim(raw_name);
+    let full_buf: std.ArrayListUnmanaged(u8) = .empty;
+    if (nm.len > 0) {
+        const fp = if (layer_prefix.len > 0) wcrJoin3(alloc, layer_prefix, ".", nm) else nm;
+        full_buf.appendSlice(alloc, wcrRegisterLayerPath(alloc, ls, fp)) catch {};
+    } else {
+        const anon_num = std.fmt.allocPrint(alloc, "{d}", .{ls.anon_seq}) catch "0";
+        ls.anon_seq += 1;
+        const anon_name = wcrJoin2(alloc, "__anon_", anon_num);
+        const fp = if (layer_prefix.len > 0) wcrJoin3(alloc, layer_prefix, ".", anon_name) else anon_name;
+        full_buf.appendSlice(alloc, wcrRegisterLayerPath(alloc, ls, fp)) catch {};
+    }
+    return full_buf.items;
+}
+
 fn wcrCmpLayer(alloc: std.mem.Allocator, ls: *WcrLayerState, a: []const u8, b: []const u8): i32 {
     if (wcrEql(a, b)) return 0;
     if (a.len == 0) return 1;
@@ -2587,6 +2603,7 @@ fn wcrCollectNestedRules(
     wctx: WcrCtx,
     element: JSValue,
     parse_fn: JSValue,
+    ls: *WcrLayerState,
     matched: *std.ArrayListUnmanaged(WcrMatchedRule),
     seq: *i32,
     layer_prefix: []const u8,
@@ -2662,16 +2679,18 @@ fn wcrCollectNestedRules(
         if (wcrStartsWithIgnoreCase(s_sel, "@media") && (s_sel.len == 6 || wcrIsWs(s_sel[6]))) {
             const mq = wcrTrim(s_sel[6..]);
             if (wcrEvalMediaQuery(wctx, mq) && s_decl.len < d_text.len) {
-                wcrCollectNestedRules(wctx, element, parse_fn, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
+                wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@supports") && (s_sel.len == 9 || wcrIsWs(s_sel[9]))) {
             const sc = wcrTrim(s_sel[9..]);
             if (wcrEvalSupports(wctx, sc) && s_decl.len < d_text.len) {
-                wcrCollectNestedRules(wctx, element, parse_fn, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
+                wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@layer") && (s_sel.len == 6 || wcrIsWs(s_sel[6]))) {
             if (s_decl.len < d_text.len) {
-                wcrCollectNestedRules(wctx, element, parse_fn, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
+                let next_buf: std.ArrayListUnmanaged(u8) = .empty;
+                next_buf.appendSlice(wctx.alloc, wcrPushLayer(wctx.alloc, ls, layer_prefix, wcrTrim(s_sel[6..]))) catch {};
+                wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, next_buf.items, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWith(s_sel, "@")) {
             continue;
@@ -2690,7 +2709,7 @@ fn wcrCollectNestedRules(
             }
             const full_sel = fb.items;
             if (s_decl.len < d_text.len) {
-                wcrCollectNestedRules(wctx, element, parse_fn, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, full_sel, s_decl, nest_depth + 1);
+                wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, full_sel, s_decl, nest_depth + 1);
             }
         } else {
             if (css_txt := wcrGetStrProp(wctx.ctx, wctx.alloc, sr, "cssText")) {
@@ -2831,19 +2850,9 @@ fn wcrCollectFromText(
                 continue;
             }
             if (wcrStartsWithIgnoreCase(sel, "@layer") && (sel.len == 6 || wcrIsWs(sel[6]))) {
-                const nm = wcrTrim(sel[6..]);
-                let full_buf: std.ArrayListUnmanaged(u8) = .empty;
-                if (nm.len > 0) {
-                    const fp = if (layer_prefix.len > 0) wcrJoin3(wctx.alloc, layer_prefix, ".", nm) else nm;
-                    full_buf.appendSlice(wctx.alloc, wcrRegisterLayerPath(wctx.alloc, ls, fp)) catch {};
-                } else {
-                    const anon_num = std.fmt.allocPrint(wctx.alloc, "{d}", .{ls.anon_seq}) catch "0";
-                    ls.anon_seq += 1;
-                    const anon_name = wcrJoin2(wctx.alloc, "__anon_", anon_num);
-                    const fp = if (layer_prefix.len > 0) wcrJoin3(wctx.alloc, layer_prefix, ".", anon_name) else anon_name;
-                    full_buf.appendSlice(wctx.alloc, wcrRegisterLayerPath(wctx.alloc, ls, fp)) catch {};
-                }
-                wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, full_buf.items, scope_root, scope_prox, depth + 1, ns_map);
+                let next_buf: std.ArrayListUnmanaged(u8) = .empty;
+                next_buf.appendSlice(wctx.alloc, wcrPushLayer(wctx.alloc, ls, layer_prefix, sel[6..])) catch {};
+                wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, next_buf.items, scope_root, scope_prox, depth + 1, ns_map);
             } else if (wcrStartsWithIgnoreCase(sel, "@media") && (sel.len == 6 || wcrIsWs(sel[6]))) {
                 const query = wcrTrim(sel[6..]);
                 if (wcrEvalMediaQuery(wctx, query)) {
@@ -2947,7 +2956,7 @@ fn wcrCollectFromText(
             } else if (wcrStartsWith(sel, "@")) {
                 continue;
             } else if (sel.len > 0) {
-                wcrCollectNestedRules(wctx, element, parse_fn, matched, seq, layer_prefix, scope_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, sel, decl_txt, 0);
+                wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, scope_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, sel, decl_txt, 0);
             }
         }
         return;

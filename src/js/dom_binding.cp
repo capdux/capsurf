@@ -906,11 +906,86 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+
+    let is_html_doc = true;
+    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    if (jsIsObject(od)) {
+        const ih = JS_GetPropertyStr(ctx, od, "_isHtml");
+        if (ih.tag == 1) {
+            is_html_doc = jsToBool(ctx, ih);
+        }
+        JS_FreeValue(ctx, ih);
+    }
+    JS_FreeValue(ctx, od);
+
+    let is_html_el = is_html_doc;
+    if (is_html_el) {
+        const ns_prop = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        if (ns_prop.tag == -7) {
+            let ns_len: usize = 0;
+            const ns_cstr = JS_ToCStringLen2(ctx, &ns_len, ns_prop, 0);
+            if (ns_cstr != null) {
+                const ns_slice = unsafe { ns_cstr.?[0..ns_len] };
+                if (!std.mem.eql(u8, ns_slice, "http://www.w3.org/1999/xhtml")) {
+                    is_html_el = false;
+                }
+                JS_FreeCString(ctx, ns_cstr.?);
+            }
+        } else if (ns_prop.tag == JS_TAG_NULL) {
+            is_html_el = false;
+        }
+        JS_FreeValue(ctx, ns_prop);
+        if (is_html_el && @as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
+            const doc = el.dom_ctx.doc;
+            let cur_id = el.node_id;
+            let depth: usize = 0;
+            while (cur_id != NULL_NODE && @as(usize, cur_id) < doc.nodes.items.len && depth < 64) : (depth += 1) {
+                const cn = &doc.nodes.items[@as(usize, cur_id)];
+                if (cn.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(cn.tag_name, "svg") || std.ascii.eqlIgnoreCase(cn.tag_name, "math")) {
+                        is_html_el = false;
+                        break;
+                    }
+                    if (cur_id != el.node_id && std.ascii.eqlIgnoreCase(cn.tag_name, "foreignobject")) {
+                        break;
+                    }
+                }
+                cur_id = cn.parent;
+            }
+        }
+    }
+
     const attr_name = jsToSlice(ctx, unsafe { argv[0] });
     defer std.heap.page_allocator.free(attr_name);
     const attr_val = jsToSlice(ctx, unsafe { argv[1] });
     defer std.heap.page_allocator.free(attr_val);
-    const attr_name_dup = el.dom_ctx.doc.allocString(attr_name) catch attr_name;
+
+    let effective_name = attr_name;
+    let lower_buf: [256]u8 = undefined;
+    let lower_heap: ([]u8)? = null;
+    defer if (lh := lower_heap) std.heap.page_allocator.free(lh);
+    if (is_html_el) {
+        if (attr_name.len <= lower_buf.len) {
+            let li: usize = 0;
+            while (li < attr_name.len) : (li += 1) {
+                lower_buf[li] = std.ascii.toLower(attr_name[li]);
+            }
+            effective_name = lower_buf[0..attr_name.len];
+        } else {
+            const heap_s = std.heap.page_allocator.alloc(u8, attr_name.len) catch null;
+            if (heap_s != null) {
+                let hs = heap_s.?;
+                let li: usize = 0;
+                while (li < attr_name.len) : (li += 1) {
+                    hs[li] = std.ascii.toLower(attr_name[li]);
+                }
+                lower_heap = hs;
+                effective_name = hs;
+            }
+        }
+    }
+
+    const attr_name_dup = el.dom_ctx.doc.allocString(effective_name) catch effective_name;
     const attr_val_dup = el.dom_ctx.doc.allocString(attr_val) catch attr_val;
     el.dom_ctx.doc.setAttribute(el.node_id, attr_name_dup, attr_val_dup);
     el.dom_ctx.recordAttrModified(el.node_id, attr_name_dup, attr_val_dup);
@@ -4892,7 +4967,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const parent_id = node.parent;
     if (parent_id == NULL_NODE || @as(usize, parent_id) >= doc.nodes.items.len) return jsNull();
     const parent_node = &doc.nodes.items[@as(usize, parent_id)];
-    if (parent_node.node_type == NodeType.Document) return jsNull();
+    if (parent_node.node_type != NodeType.Element) return jsNull();
     return createJsElement(ctx, el.dom_ctx, parent_id);
 }
 

@@ -3906,6 +3906,41 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     return jsNull();
 }
 
+fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) {
+    if (!deIsObj(dt)) return;
+    deSetParentNode(ctx, global, dt, doc);
+    deSetOwnerDoc(ctx, global, dt, doc);
+    * = JS_SetPropertyStr(ctx, dt, "_capsurfDtNormalized", jsBool(true));
+    * = JS_SetPropertyStr(ctx, doc, "_doctype", JS_DupValue(ctx, dt));
+    const ch = JS_GetPropertyStr(ctx, doc, "_children");
+    if (JS_IsArray(ch)) {
+        let found = false;
+        const len_v = JS_GetPropertyStr(ctx, ch, "length");
+        let clen: i32 = 0;
+        * = JS_ToInt32(ctx, &clen, len_v);
+        JS_FreeValue(ctx, len_v);
+        let ci: i32 = 0;
+        while (ci < clen) : (ci += 1) {
+            const item = JS_GetPropertyUint32(ctx, ch, @as(u32, @intCast(ci)));
+            const same = deSameObj(item, dt);
+            JS_FreeValue(ctx, item);
+            if (same) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            const unshift = JS_GetPropertyStr(ctx, ch, "unshift");
+            if (JS_IsFunction(ctx, unshift)) {
+                let uargs: [1]JSValue = [dt];
+                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, unshift, ch, 1, &uargs)));
+            }
+            JS_FreeValue(ctx, unshift);
+        }
+    }
+    JS_FreeValue(ctx, ch);
+}
+
 @c fn qjs_de_impl_create_html_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const orig = unsafe { func_data[0] };
@@ -3984,6 +4019,10 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
         JS_FreeValue(ctx, cached_body);
         JS_FreeValue(ctx, cached_head);
         JS_FreeValue(ctx, cached_de);
+
+        const dt = JS_GetPropertyStr(ctx, doc, "doctype");
+        deAttachDoctype(ctx, global, doc, dt);
+        JS_FreeValue(ctx, dt);
     }
     if (deIsObj(doc)) {
         const rs = jsNewString(ctx, "complete");
@@ -4090,6 +4129,13 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
         * = JS_SetPropertyStr(ctx, doc, "_contentType", JS_DupValue(ctx, ct_js));
         deDefineValuePropSafe(ctx, global, doc, "contentType", ct_js, true, true, false);
         JS_FreeValue(ctx, ct_js);
+
+        const dt_arg = deGetArg(argc, argv, 2);
+        if (deIsObj(dt_arg)) {
+            deAttachDoctype(ctx, global, doc, dt_arg);
+        } else {
+            * = JS_SetPropertyStr(ctx, doc, "_doctype", jsNull());
+        }
 
         let root_el = jsNull();
         if (jsToBool(ctx, qn_arg)) {

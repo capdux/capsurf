@@ -1683,6 +1683,26 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
     return true;
 }
 
+fn checkDocumentElementChild(ctx: *JSContext, parent: JSValue, child: JSValue, method_name: []const u8): bool {
+    const kids = ensureChildren(ctx, parent);
+    defer JS_FreeValue(ctx, kids);
+    const klen = getArrayLength(ctx, kids);
+    let i: i32 = 0;
+    while (i < klen) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        const k_nt = getNodeType(ctx, k);
+        const same = jsSameObject(k, child);
+        JS_FreeValue(ctx, k);
+        if (k_nt == ELEMENT_NODE && !same) {
+            let buf: [192]u8 = undefined;
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute '{s}' on 'Node': Only one element on document allowed.", .{method_name}) catch "HierarchyRequestError";
+            * = throwDomErrorWithCode(ctx, msg, "HierarchyRequestError", 3);
+            return false;
+        }
+    }
+    return true;
+}
+
 // ============================================================================
 // Node.prototype Core Methods
 // ============================================================================
@@ -1721,6 +1741,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const child_nt = getNodeType(ctx, child);
     if (!validateInsertionTypes(ctx, parent_nt, child_nt, "appendChild")) return jsException();
     if (!checkHierarchyAncestor(ctx, this_val, child, "appendChild")) return jsException();
+    if (parent_nt == DOCUMENT_NODE && child_nt == ELEMENT_NODE) {
+        if (!checkDocumentElementChild(ctx, this_val, child, "appendChild")) return jsException();
+    }
 
     if (child_nt == DOCUMENT_FRAGMENT_NODE) {
         const frag_kids = ensureChildren(ctx, child);
@@ -1885,6 +1908,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     }
 
     if (!validateInsertionTypes(ctx, parent_nt, child_nt, "insertBefore")) return jsException();
+    if (parent_nt == DOCUMENT_NODE && child_nt == ELEMENT_NODE) {
+        if (!checkDocumentElementChild(ctx, this_val, new_child, "insertBefore")) return jsException();
+    }
 
     if (jsIsNull(ref_child) || jsIsUndefined(ref_child)) {
         let a: [1]JSValue = [new_child];
@@ -2722,9 +2748,12 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const alloc = std.heap.c_allocator;
         const ns_str = jsStringOrEmpty(ctx, ns, alloc);
         defer alloc.free(ns_str);
+        const qname_str = jsStringOrEmpty(ctx, qname, alloc);
+        defer alloc.free(qname_str);
+        const has_prefix = std.mem.indexOfScalar(u8, qname_str, ':') != null;
 
         let clone = jsNull();
-        if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && !std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml")) {
+        if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);
         } else {
             const tag = getLowerTagName(ctx, node, alloc);
@@ -3210,6 +3239,14 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
             if (ptag := getLowerTagName(ctx, parent, alloc)) {
                 defer alloc.free(ptag);
                 if (std.mem.eql(u8, ptag, "style")) {
+                    if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+                        const parent_tc = JS_GetPropertyStr(ctx, parent, "textContent");
+                        let pargs: [1]JSValue = [parent_tc];
+                        const pr = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, parent, 1, @ptrCast(&pargs[0])) };
+                        if (jsIsException(pr)) clearPendingException(ctx);
+                        JS_FreeValue(ctx, pr);
+                        JS_FreeValue(ctx, parent_tc);
+                    }
                     * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                     bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
                 }

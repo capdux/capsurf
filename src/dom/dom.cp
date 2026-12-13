@@ -257,7 +257,7 @@ pub struct NodeData {
             if (idx := std.mem.indexOfScalar(u8, attr_name, ':')) {
                 attr_local = attr_name[idx + 1 ..];
             }
-            if (!std.ascii.eqlIgnoreCase(attr_local, local_name)) {
+            if (!std.mem.eql(u8, attr_local, local_name)) {
                 continue;
             }
             if (_.attrs[i].namespace.len > 0) {
@@ -383,7 +383,7 @@ pub struct NodeData {
             if (idx := std.mem.indexOfScalar(u8, attr_name, ':')) {
                 attr_local = attr_name[idx + 1 ..];
             }
-            if (!std.ascii.eqlIgnoreCase(attr_local, target_local)) {
+            if (!std.mem.eql(u8, attr_local, target_local)) {
                 continue;
             }
             let ns_match = false;
@@ -467,7 +467,7 @@ pub struct NodeData {
             if (idx := std.mem.indexOfScalar(u8, attr_name, ':')) {
                 attr_local = attr_name[idx + 1 ..];
             }
-            if (!std.ascii.eqlIgnoreCase(attr_local, local_name)) {
+            if (!std.mem.eql(u8, attr_local, local_name)) {
                 continue;
             }
             let ns_match = false;

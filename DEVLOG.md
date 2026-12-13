@@ -5054,3 +5054,9 @@
   - `cascade.cp` / `moli_adapter.cp` / `box_builder.cp` / `taffy_driver.cp` / `painter.cp`：普通元素 `content: url(...)` 识别为 `.Replaced` 替换元素并支持 GIF 尺寸嗅探与绘制（`inline-flexbox-vertical-rl-image-flexitem-crash-print` **1/1**，`/css/css-flexbox/` **261/261 = 100%**）。
   - `collections_node_impl.cp` & `window_page_ops_impl.cp`：`JS_PROP_THROW_STRICT` 严格模式区分与 `localName` 匹配（`Document-getElementsByTagName` **31/33**、`Element-getElementsByTagName` **34/35**）。
 - **验证**：`/css/css-flexbox/` **261/261 (100%)**。
+
+## Phase 1479: `Node-parentElement` 12/12・`Element-insertAdjacentElement` 6/6・`Element-tagName` 6/6・`Node-isEqualNode` 9/9・`variable-css-wide-keywords-after-substitution` 6/6 (**+5 文件全绿**)
+- **核心修复**：
+  - `dom_binding.cp` / `dom.cp` / `node_core_impl.cp` / `index_doc_ext_impl.cp`：`parentElement` 非 Element 归 null、`Document` 单元素 `HierarchyRequestError`、`cloneNode` 保留 `:` 前缀、`createDocument` 挂接 `doctype` 及 `<style>` `characterDataReplaceDataImpl` 同步原生文本（**+4 `/dom/nodes/` 文件全绿**、`test_variable_legal_values` **16/23**）。
+  - `window_css_rules_impl.cp`：`wcrCollectNestedRules` 嵌套 `@layer` 压栈 `layer_prefix`（`variable-css-wide-keywords-after-substitution` **6/6**）。
+- **验证**：**+5 文件全绿**，`/dom/nodes/` **166+/251**、`/css/css-variables/` **219+/224**。

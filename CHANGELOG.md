@@ -7304,3 +7304,8 @@
 - **修改**：
   - `src/css/cascade.cp`、`src/layout/{moli_adapter,box_builder,taffy_driver}.cp`、`src/render/painter.cp`、`src/js/impl/{collections_node_impl,window_page_ops_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-flexbox/` 261/261 (689/689 = 100% 全目录通关)**，`getElementsByTagName` 31/33 & 34/35）
+
+### Phase 1479 (2026-12-13)
+- **修改**：
+  - `src/dom/dom.cp`、`src/js/dom_binding.cp`、`src/js/impl/{node_core_impl,index_doc_ext_impl,window_css_rules_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-parentElement` 12/12**、**`Element-insertAdjacentElement` 6/6**、**`Element-tagName` 6/6**、**`Node-isEqualNode.html` 9/9**、**`variable-css-wide-keywords-after-substitution` 6/6**、`test_variable_legal_values` **16/23 (+16)**）
