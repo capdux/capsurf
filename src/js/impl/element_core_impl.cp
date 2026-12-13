@@ -1113,6 +1113,15 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     * = argc;
     * = argv;
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     ensureAttrsSynced(ctx, this_val);
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
     defer JS_FreeValue(ctx, attr_list);
@@ -1122,8 +1131,23 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (attrs.tag == JS_TAG_OBJECT) {
         const sz = JS_GetPropertyStr(ctx, attrs, "size");
         defer JS_FreeValue(ctx, sz);
+        if (sz.tag == JS_TAG_INT || sz.tag == JS_TAG_FLOAT64) {
+            let n: i32 = 0;
+            * = JS_ToInt32(ctx, &n, sz);
+            if (n > 0) return jsBool(true);
+        }
+    }
+    const named_map = JS_GetPropertyStr(ctx, this_val, "attributes");
+    if (jsIsException(named_map)) {
+        clearPendingException(ctx);
+        return jsBool(false);
+    }
+    defer JS_FreeValue(ctx, named_map);
+    if (named_map.tag == JS_TAG_OBJECT) {
+        const len_val = JS_GetPropertyStr(ctx, named_map, "length");
+        defer JS_FreeValue(ctx, len_val);
         let n: i32 = 0;
-        * = JS_ToInt32(ctx, &n, sz);
+        * = JS_ToInt32(ctx, &n, len_val);
         return jsBool(n > 0);
     }
     return jsBool(false);

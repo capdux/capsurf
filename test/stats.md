@@ -338,7 +338,7 @@
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 UTF-8 流式 BOM 剥离（`decode-ignore-bom` **12/12** 全绿），14 项中 13 项与全部 118 子测均过；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
-| `/streams/readable-byte-streams/` (10 全量) | **9/10 (235/248, 94.8% 子测, Phase 1458 `wpt_native_cli`)** | Phase 1458 修复 `strategy.size` `RangeError` 与 `autoAllocateChunkSize` 保留描述符（**+2 子测**）；仅余 `general.any.html` |
+| `/streams/readable-byte-streams/` (10 全量) | **9/10 (241/248, 97.2% 子测, Phase 1460 `wpt_native_cli`)** | Phase 1460 修复 `enqueue` 丢弃 `auto_alloc` 与 `releaseLock` 保留 `pending_byob_req_obj`（**+6 子测**）；仅余 `general.any.html` 2 子测 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
@@ -473,13 +473,13 @@
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
 | `/css/css-cascade/` | **78/90 PASS**, 12 FAIL, 0 TIMEOUT (744/767 subtests, Phase 1450 实测) | `revert-layer-005` (1/1)、`presentational-hints-rollback` (16/16)、`import-removal` (1/1) 全绿 (+3/+18) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
-| `/css/css-flexbox/` | **253/261 PASS**, 8 FAIL, 0 TIMEOUT (641/667 subtests, Phase 1458 `wpt_native_cli`) | `inline-flex.html` 全绿 (`cp_agy` 修复 `packages/taffy/src/flexbox.cp`) | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image`、`hittest-before-pseudo` |
+| `/css/css-flexbox/` | **254/261 PASS**, 7 FAIL, 0 TIMEOUT (642/667 subtests, Phase 1460 `wpt_native_cli`) | `hittest-before-pseudo.html` 全绿（伪元素独立字体/边框命中框） | `flex-computed`/`flex-valid` (`calc(-10em)`)、`flexitem-stretch-image` |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
 | `/css/css-variables/` | **209/224 PASS**, 15 FAIL, 0 TIMEOUT (628/698 subtests, Phase 1456 `wpt_native_cli`) | **+1/+19**：`variables-animation-math-functions` 动画自定义属性 `calc(sign(...))` 全绿 | `variable-css-wide-keywords*`、`var-ident-function` |
 | `/css/css-conditional/` | **38/135 PASS** -> **39/135 PASS** | `container-type-computed` (5/5), `container-computed` (14/14) | `container-name-computed`, `container-inheritance`, `container-{parsing,name-parsing,type-parsing}`, `CSS-supports-CSSStyleDeclaration` |
-| `/css/css-color/` | **34/56 PASS (9,700+/10,897 subtests, Phase 1459 `wpt_native_cli`)** | **+2/+10+**：`contrast-color-currentcolor` **1/1**、`alpha-color-parsing-invalid` 全绿（`alpha-color-*` **84/94**） | `color-valid-lab` (`50%->62.5`), `alpha-color-computed` (`119.999997`) |
+| `/css/css-color/` | **35/56 PASS (9,710+/10,897 subtests, Phase 1460 `wpt_native_cli`)** | **+1**：`opacity-valid` **30/30** 全绿 (`clamp()` 移至 `isNumNormProp` 前) | `color-valid-lab`, `alpha-color-computed` (`119.999997`) |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
 | `/css/css-lists/` | **116/182 PASS** (332/422 subtests, Phase 1441 `wpt_native_cli`) | **+2/+8** 提升 | `counter-002`、`counter-set-001` 等 reftest |
 | `/css/css-multicol/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (197/197 subtests, Phase 1441 `wpt_native_cli`) | `column-pseudo-valid` 链式伪元素转绿，已全过不再重测 | — |

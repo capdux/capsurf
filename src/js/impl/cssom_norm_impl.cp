@@ -1654,7 +1654,10 @@ fn hslToRgb(h_deg: f64, s_val: f64, l_val: f64): [3]f64 {
     else if (hp < 5.0) { r1 = x; b1 = c; }
     else { r1 = c; b1 = x; }
     const m = l_val - c / 2.0;
-    const out: [3]f64 = [ (r1 + m) * 255.0, (g1 + m) * 255.0, (b1 + m) * 255.0 ];
+    const r_unit = @round((r1 + m) * 1.0e10) / 1.0e10;
+    const g_unit = @round((g1 + m) * 1.0e10) / 1.0e10;
+    const b_unit = @round((b1 + m) * 1.0e10) / 1.0e10;
+    const out: [3]f64 = [ r_unit * 255.0, g_unit * 255.0, b_unit * 255.0 ];
     return out;
 }
 
@@ -1878,7 +1881,45 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
             }
         }
     }
+    const is_lab_family = (startsWithIgnoreCase(s, "lab(") ||
+        startsWithIgnoreCase(s, "oklab(") ||
+        startsWithIgnoreCase(s, "lch(") ||
+        startsWithIgnoreCase(s, "oklch(")) && s[s.len - 1] == ')';
+    if (is_lab_family && !hasWordPrefixCI(s, "from ")) {
+        const open = indexOfChar(s, '(').?;
+        const fn_name = toLowerAlloc(nctx.alloc, s[0..open]);
+        const body = trimCss(s[open + 1 .. s.len - 1]);
+        if (indexOfStrIgnoreCase(body, "from ") == null) {
+            const slash = splitTopLevelSlash(nctx.alloc, body);
+            if (slash.len <= 2) {
+                const ch_parts = splitCssTokens(nctx.alloc, slash[0]);
+                if (ch_parts.len == 3) {
+                    const c0 = normLabChannelTok(nctx.alloc, ch_parts[0]);
+                    const c1 = normLabChannelTok(nctx.alloc, ch_parts[1]);
+                    const c2 = normLabChannelTok(nctx.alloc, ch_parts[2]);
+                    let a_out: []const u8 = "";
+                    if (slash.len == 2) {
+                        const a_tok = normLabChannelTok(nctx.alloc, trimCss(slash[1]));
+                        a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ a_tok }) catch "";
+                    }
+                    return std.fmt.allocPrint(nctx.alloc, "{s}({s} {s} {s}{s})", .{ fn_name, c0, c1, c2, a_out }) catch val;
+                }
+            }
+        }
+    }
+
     return val;
+}
+
+fn normLabChannelTok(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
+    if (startsWithIgnoreCase(tok, "calc(")) {
+        const ev = evalColorExpr(alloc, tok);
+        if (!startsWithIgnoreCase(ev, "calc(")) {
+            return std.fmt.allocPrint(alloc, "calc({s})", .{ ev }) catch tok;
+        }
+        return ev;
+    }
+    return toLowerAlloc(alloc, tok);
 }
 
 // ============================================================================
@@ -4299,48 +4340,6 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             return reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, s));
         }
     }
-    if (isNumNormProp(key) && isCalcLikePrefix(s)) {
-        return canonicalizeCalcToken(nctx.alloc, s);
-    }
-    if (isNumNormProp(key)) {
-        if (n := parseFullNumber(s)) {
-            if (std.math.isFinite(n)) return formatJsNumber(nctx.alloc, n);
-        }
-    }
-    if (std.mem.eql(u8, key, "font-style")) {
-        if (startsWithIgnoreCase(s, "oblique")) {
-            const rest = trimCss(s[7..]);
-            if (std.mem.eql(u8, rest, "0") || eqlIgnoreCase(rest, "0deg") || eqlIgnoreCase(rest, "0rad") || eqlIgnoreCase(rest, "0grad") || eqlIgnoreCase(rest, "0turn")) {
-                return "normal";
-            }
-            if (startsWithIgnoreCase(rest, "calc(")) {
-                const folded = reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, rest));
-                return std.fmt.allocPrint(nctx.alloc, "oblique {s}", .{ folded }) catch s;
-            }
-        }
-    }
-    if (std.mem.eql(u8, key, "text-size-adjust") && isCalcMinMaxClampPrefix(s)) {
-        return canonicalizeCalcToken(nctx.alloc, s);
-    }
-    if (std.mem.eql(u8, key, "font-size-adjust")) {
-        const fsa_toks = splitCssTokens(nctx.alloc, s);
-        let fsa_i: usize = 0;
-        if (fsa_toks.len == 2 && eqlIgnoreCase(fsa_toks[0], "ex-height")) {
-            fsa_i = 1;
-        }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        while (fsa_i < fsa_toks.len) : (fsa_i += 1) {
-            const tk = fsa_toks[fsa_i];
-            if (startsWithIgnoreCase(tk, "calc(")) {
-                out.append(nctx.alloc, reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk))) catch {};
-            } else if (isPureAlphaHyphen(tk)) {
-                out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
-            } else {
-                out.append(nctx.alloc, tk) catch {};
-            }
-        }
-        return joinSlices(nctx.alloc, out.items, " ");
-    }
     if (std.mem.eql(u8, key, "opacity")) {
         if (endsWithIgnoreCase(s, "%")) {
             if (pv := parseFullNumber(s[0 .. s.len - 1])) {
@@ -4388,6 +4387,48 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 }
             }
         }
+    }
+    if (isNumNormProp(key) && isCalcLikePrefix(s)) {
+        return canonicalizeCalcToken(nctx.alloc, s);
+    }
+    if (isNumNormProp(key)) {
+        if (n := parseFullNumber(s)) {
+            if (std.math.isFinite(n)) return formatJsNumber(nctx.alloc, n);
+        }
+    }
+    if (std.mem.eql(u8, key, "font-style")) {
+        if (startsWithIgnoreCase(s, "oblique")) {
+            const rest = trimCss(s[7..]);
+            if (std.mem.eql(u8, rest, "0") || eqlIgnoreCase(rest, "0deg") || eqlIgnoreCase(rest, "0rad") || eqlIgnoreCase(rest, "0grad") || eqlIgnoreCase(rest, "0turn")) {
+                return "normal";
+            }
+            if (startsWithIgnoreCase(rest, "calc(")) {
+                const folded = reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, rest));
+                return std.fmt.allocPrint(nctx.alloc, "oblique {s}", .{ folded }) catch s;
+            }
+        }
+    }
+    if (std.mem.eql(u8, key, "text-size-adjust") && isCalcMinMaxClampPrefix(s)) {
+        return canonicalizeCalcToken(nctx.alloc, s);
+    }
+    if (std.mem.eql(u8, key, "font-size-adjust")) {
+        const fsa_toks = splitCssTokens(nctx.alloc, s);
+        let fsa_i: usize = 0;
+        if (fsa_toks.len == 2 && eqlIgnoreCase(fsa_toks[0], "ex-height")) {
+            fsa_i = 1;
+        }
+        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        while (fsa_i < fsa_toks.len) : (fsa_i += 1) {
+            const tk = fsa_toks[fsa_i];
+            if (startsWithIgnoreCase(tk, "calc(")) {
+                out.append(nctx.alloc, reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk))) catch {};
+            } else if (isPureAlphaHyphen(tk)) {
+                out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+            } else {
+                out.append(nctx.alloc, tk) catch {};
+            }
+        }
+        return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "zoom") && isCalcLikePrefix(s)) {
         return canonicalizeCalcToken(nctx.alloc, s);

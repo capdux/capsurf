@@ -2066,9 +2066,16 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 }
 
 @c fn qjs_node_contains(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return jsBool(false);
+    if (this_val.tag != JS_TAG_OBJECT || getNodeType(ctx, this_val) <= 0) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     if (argc < 1) return jsBool(false);
-    return jsBool(nodeContains(ctx, this_val, unsafe { argv[0] }));
+    const other = unsafe { argv[0] };
+    if (jsIsNull(other) || jsIsUndefined(other)) return jsBool(false);
+    if (other.tag != JS_TAG_OBJECT || getNodeType(ctx, other) <= 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    return jsBool(nodeContains(ctx, this_val, other));
 }
 
 @c fn qjs_node_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2387,11 +2394,14 @@ fn getRootOrder(ctx: *JSContext, root: JSValue): i32 {
 }
 
 @c fn qjs_node_compare_document_position(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const other = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    if (jsSameObject(this_val, other)) return jsInt(0);
-    if (other.tag != JS_TAG_OBJECT || getNodeType(ctx, other) == 0) {
-        return jsInt(DOCUMENT_POSITION_DISCONNECTED);
+    if (this_val.tag != JS_TAG_OBJECT || getNodeType(ctx, this_val) <= 0) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
     }
+    const other = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (other.tag != JS_TAG_OBJECT || getNodeType(ctx, other) <= 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'compareDocumentPosition' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    if (jsSameObject(this_val, other)) return jsInt(0);
     if (nodeContains(ctx, this_val, other)) {
         return jsInt(DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING);
     }
@@ -2447,7 +2457,12 @@ fn getRootOrder(ctx: *JSContext, root: JSValue): i32 {
     if (!jsSameObject(root_a, root_b)) {
         const ord_a = getRootOrder(ctx, root_a);
         const ord_b = getRootOrder(ctx, root_b);
-        const dir = if (ord_a < ord_b) DOCUMENT_POSITION_FOLLOWING else DOCUMENT_POSITION_PRECEDING;
+        let dir: i32 = DOCUMENT_POSITION_PRECEDING;
+        if (ord_a < ord_b) {
+            dir = DOCUMENT_POSITION_FOLLOWING;
+        } else if (ord_a == ord_b && unsafe { root_a.u.uint64 < root_b.u.uint64 }) {
+            dir = DOCUMENT_POSITION_FOLLOWING;
+        }
         return jsInt(DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | dir);
     }
 

@@ -681,6 +681,39 @@ fn isTransferableAB(ctx: *JSContext, ab: JSValue): bool {
     return true;
 }
 
+fn rsEnqueueViewPrefixToQueue(ctx: *JSContext, s: *ReadableStreamData, view: JSValue, nbytes: usize) {
+    if (nbytes == 0) return;
+    let off: usize = 0;
+    let blen: usize = 0;
+    let bpe: usize = 1;
+    const ab = getViewByteInfo(ctx, view, &off, &blen, &bpe);
+    if (jsIsException(ab)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    defer JS_FreeValue(ctx, ab);
+    const copy_len = if (nbytes < blen) nbytes else blen;
+    if (copy_len == 0) return;
+    let full_len: usize = 0;
+    if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, ab)) {
+        if (off + copy_len <= full_len) {
+            const u8_copy = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&full_ptr[off]), copy_len) };
+            if (!jsIsException(u8_copy)) {
+                const sz = @as(f64, @floatFromInt(copy_len));
+                s.queue.append(std.heap.c_allocator, QueueItem{ value: u8_copy, size: sz }) catch {
+                    JS_FreeValue(ctx, u8_copy);
+                    return;
+                };
+                s.queue_total_size += sz;
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+        }
+    }
+}
+
 fn enqueueOddRemainder(ctx: *JSContext, s: *ReadableStreamData, view: JSValue, total_filled: usize): usize {
     const is_dv = !isArrayBufferViewNonDataView(ctx, view);
     if (is_dv) return total_filled;
@@ -1596,8 +1629,43 @@ fn copyBytesIntoViewAtOffset(
     JS_DetachArrayBuffer(ctx, chunk_ab);
     JS_FreeValue(ctx, chunk_ab);
 
-    const skip_byob_for_auto = s.read_requests.items.len > 0 && s.byob_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc;
-    if (s.byob_requests.items.len > 0 && !skip_byob_for_auto) {
+    while (s.byob_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc) {
+        rsInvalidatePendingByobReq(ctx, s);
+        const auto_breq = s.byob_requests.orderedRemove(0);
+        JS_FreeValue(ctx, auto_breq.view_obj);
+        if (!jsIsUndefined(auto_breq.resolve_fn)) {
+            let u8_chunk = cloned_chunk;
+            let qoff: usize = 0;
+            let qlen: usize = 0;
+            let qbpe: usize = 1;
+            const qab = getViewByteInfo(ctx, cloned_chunk, &qoff, &qlen, &qbpe);
+            if (!jsIsException(qab)) {
+                const g = JS_GetGlobalObject(ctx);
+                const u8_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Uint8Array") };
+                JS_FreeValue(ctx, g);
+                let u8_args: [3]JSValue = [qab, jsFloat(@as(f64, @floatFromInt(qoff))), jsFloat(@as(f64, @floatFromInt(qlen)))];
+                const nv = JS_CallConstructor(ctx, u8_ctor, 3, unsafe { @ptrCast(&u8_args[0]) });
+                JS_FreeValue(ctx, u8_ctor);
+                if (!jsIsException(nv)) {
+                    JS_FreeValue(ctx, cloned_chunk);
+                    u8_chunk = nv;
+                }
+            }
+            JS_FreeValue(ctx, qab);
+            const res = makeReadResult(ctx, u8_chunk, false);
+            JS_FreeValue(ctx, u8_chunk);
+            resolveFnCall(ctx, auto_breq.resolve_fn, res);
+            JS_FreeValue(ctx, res);
+            JS_FreeValue(ctx, auto_breq.resolve_fn);
+            JS_FreeValue(ctx, auto_breq.reject_fn);
+            rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, auto_breq.resolve_fn);
+        JS_FreeValue(ctx, auto_breq.reject_fn);
+    }
+
+    if (s.byob_requests.items.len > 0) {
         // Verify head pull-into descriptor buffer is not detached before proceeding
         const head_breq = s.byob_requests.items[0];
         let hoff: usize = 0;
@@ -1685,10 +1753,16 @@ fn copyBytesIntoViewAtOffset(
         rsInvalidatePendingByobReq(ctx, s);
 
         let ri: usize = 0;
+        let enqueued_released = false;
         while (ri < pending_resolutions.items.len) : (ri += 1) {
             const breq = pending_resolutions.items[ri];
             const val = pending_vals.items[ri];
-            if (pending_errs.items[ri]) {
+            if (jsIsUndefined(breq.resolve_fn)) {
+                if (!pending_errs.items[ri]) {
+                    rsEnqueueViewPrefixToQueue(ctx, s, val, 0xFFFFFFFF);
+                    enqueued_released = true;
+                }
+            } else if (pending_errs.items[ri]) {
                 resolveFnCall(ctx, breq.reject_fn, val);
             } else {
                 const res = makeReadResult(ctx, val, false);
@@ -1699,6 +1773,9 @@ fn copyBytesIntoViewAtOffset(
             JS_FreeValue(ctx, breq.view_obj);
             JS_FreeValue(ctx, breq.resolve_fn);
             JS_FreeValue(ctx, breq.reject_fn);
+        }
+        if (enqueued_released) {
+            rsDrainQueueToByobRequests(ctx, s);
         }
 
         if (!jsIsUndefined(cur_chunk)) {
@@ -1919,18 +1996,22 @@ fn copyBytesIntoViewAtOffset(
         return jsUndefined();
     }
     const breq = s.byob_requests.orderedRemove(0);
-    const commit_bytes = enqueueOddRemainder(ctx, s, breq.view_obj, total_filled);
-    const out_view = makeViewSliceCopy(ctx, breq.view_obj, commit_bytes);
     rsInvalidatePendingByobReq(ctx, s);
-    if (jsIsException(out_view)) {
-        const exc = JS_GetException(ctx);
-        resolveFnCall(ctx, breq.reject_fn, exc);
-        JS_FreeValue(ctx, exc);
+    if (jsIsUndefined(breq.resolve_fn)) {
+        rsEnqueueViewPrefixToQueue(ctx, s, breq.view_obj, total_filled);
     } else {
-        const res = makeReadResult(ctx, out_view, false);
-        resolveFnCall(ctx, breq.resolve_fn, res);
-        JS_FreeValue(ctx, res);
-        JS_FreeValue(ctx, out_view);
+        const commit_bytes = enqueueOddRemainder(ctx, s, breq.view_obj, total_filled);
+        const out_view = makeViewSliceCopy(ctx, breq.view_obj, commit_bytes);
+        if (jsIsException(out_view)) {
+            const exc = JS_GetException(ctx);
+            resolveFnCall(ctx, breq.reject_fn, exc);
+            JS_FreeValue(ctx, exc);
+        } else {
+            const res = makeReadResult(ctx, out_view, false);
+            resolveFnCall(ctx, breq.resolve_fn, res);
+            JS_FreeValue(ctx, res);
+            JS_FreeValue(ctx, out_view);
+        }
     }
     JS_FreeValue(ctx, breq.view_obj);
     JS_FreeValue(ctx, breq.resolve_fn);
@@ -2253,8 +2334,13 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
     rsInvalidatePendingByobReq(ctx, s);
     if (jsIsException(out_view)) {
         const exc = JS_GetException(ctx);
-        resolveFnCall(ctx, breq.reject_fn, exc);
+        if (!jsIsUndefined(breq.reject_fn)) {
+            resolveFnCall(ctx, breq.reject_fn, exc);
+        }
         JS_FreeValue(ctx, exc);
+    } else if (jsIsUndefined(breq.resolve_fn)) {
+        rsEnqueueViewPrefixToQueue(ctx, s, out_view, total_filled);
+        JS_FreeValue(ctx, out_view);
     } else {
         const res = makeReadResult(ctx, out_view, false);
         resolveFnCall(ctx, breq.resolve_fn, res);
@@ -2792,14 +2878,24 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
     if (sdata_opt != null) {
         let s = sdata_opt.?;
         const rel_err = makeTypeErrorObj(ctx, "Reader lock released");
-        while (s.byob_requests.items.len > 0) {
-            const breq = s.byob_requests.orderedRemove(0);
-            resolveFnCall(ctx, breq.reject_fn, rel_err);
-            JS_FreeValue(ctx, breq.view_obj);
-            JS_FreeValue(ctx, breq.resolve_fn);
-            JS_FreeValue(ctx, breq.reject_fn);
+        if (s.byob_requests.items.len > 0) {
+            if (!jsIsUndefined(s.byob_requests.items[0].reject_fn)) {
+                resolveFnCall(ctx, s.byob_requests.items[0].reject_fn, rel_err);
+                JS_FreeValue(ctx, s.byob_requests.items[0].resolve_fn);
+                JS_FreeValue(ctx, s.byob_requests.items[0].reject_fn);
+                s.byob_requests.items[0].resolve_fn = jsUndefined();
+                s.byob_requests.items[0].reject_fn = jsUndefined();
+            }
+            while (s.byob_requests.items.len > 1) {
+                const extra_breq = s.byob_requests.orderedRemove(1);
+                if (!jsIsUndefined(extra_breq.reject_fn)) {
+                    resolveFnCall(ctx, extra_breq.reject_fn, rel_err);
+                }
+                JS_FreeValue(ctx, extra_breq.view_obj);
+                JS_FreeValue(ctx, extra_breq.resolve_fn);
+                JS_FreeValue(ctx, extra_breq.reject_fn);
+            }
         }
-        rsInvalidatePendingByobReq(ctx, s);
         JS_FreeValue(ctx, s.reader_obj);
         s.reader_obj = jsNull();
         if (s.state != .readable) {

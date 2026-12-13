@@ -2134,7 +2134,8 @@ pub const PROP_SVG_RX: usize = 140;
 pub const PROP_SVG_RY: usize = 141;
 pub const PROP_SVG_X: usize = 142;
 pub const PROP_SVG_Y: usize = 143;
-pub const TOTAL_PROP_SLOTS: usize = 144;
+pub const PROP_SVG_STROKE_WIDTH: usize = 144;
+pub const TOTAL_PROP_SLOTS: usize = 145;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3510,6 +3511,19 @@ pub struct ComputedStyle {
     has_before_content: bool = false,
     before_visibility: Visibility? = null,
     before_display: Display? = null,
+    before_font_size_px: f32? = null,
+    before_line_height_px: f32? = null,
+    before_line_height_is_normal: bool = false,
+    before_border_top: f32 = 0.0,
+    before_border_right: f32 = 0.0,
+    before_border_bottom: f32 = 0.0,
+    before_border_left: f32 = 0.0,
+    before_padding_top: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    before_padding_right: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    before_padding_bottom: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    before_padding_left: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    before_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
+    before_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
     before_content_expr_buf: [128]u8 = [0; 128],
     before_content_expr_len: usize = 0,
     after_content_buf: [64]u8 = [0; 64],
@@ -3517,6 +3531,19 @@ pub struct ComputedStyle {
     has_after_content: bool = false,
     after_visibility: Visibility? = null,
     after_display: Display? = null,
+    after_font_size_px: f32? = null,
+    after_line_height_px: f32? = null,
+    after_line_height_is_normal: bool = false,
+    after_border_top: f32 = 0.0,
+    after_border_right: f32 = 0.0,
+    after_border_bottom: f32 = 0.0,
+    after_border_left: f32 = 0.0,
+    after_padding_top: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    after_padding_right: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    after_padding_bottom: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    after_padding_left: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
+    after_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
+    after_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
     after_content_expr_buf: [128]u8 = [0; 128],
     after_content_expr_len: usize = 0,
     list_style_type: ListStyleType = ListStyleType.Decimal,
@@ -3580,6 +3607,7 @@ pub struct ComputedStyle {
     svg_y: []const u8 = "",
     svg_width: []const u8 = "",
     svg_height: []const u8 = "",
+    svg_stroke_width: []const u8 = "",
     opacity: f32 = 1.0;
     z_index: i32 = 0;
     has_z_index: bool = false;
@@ -3984,6 +4012,228 @@ pub struct ComputedStyle {
         return _.line_height_px;
     }
 
+    fn applyPseudoStyleDecl(*_, is_before: bool, is_after: bool, name: []const u8, val: []const u8, root_font_px: f32) {
+        if (std.ascii.eqlIgnoreCase(name, "font-size")) {
+            const trimmed_fs = std.mem.trim(u8, val, " \t\r\n");
+            let parsed_fs: f32? = null;
+            if (std.ascii.eqlIgnoreCase(trimmed_fs, "initial")) {
+                parsed_fs = 16.0;
+            } else if (std.ascii.eqlIgnoreCase(trimmed_fs, "inherit") || std.ascii.eqlIgnoreCase(trimmed_fs, "unset")) {
+                parsed_fs = _.font_size_px;
+            } else if (kw_px := parseFontSizeKeywordPx(trimmed_fs, _.font_size_px)) {
+                parsed_fs = kw_px;
+            } else if (l := CssLength.parse(trimmed_fs)) {
+                if (l.value >= 0.0 && !(l.unit == CssUnit.Unitless && l.value != 0.0)) {
+                    let fs: f32 = 16.0;
+                    if (l.unit == CssUnit.Percent) {
+                        const ratio: f32 = @floatCast(l.value / 100.0);
+                        fs = _.font_size_px * ratio;
+                    } else if (l.unit == CssUnit.Em) {
+                        const mult: f32 = @floatCast(l.value);
+                        fs = _.font_size_px * mult;
+                    } else {
+                        fs = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                    }
+                    parsed_fs = @max(@as(f32, 0.0), fs);
+                }
+            } else if (vp_fs := parseViewportLength(trimmed_fs)) {
+                const fs: f32 = @floatCast(resolveViewportUnitPx(vp_fs.value, vp_fs.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
+                parsed_fs = @max(@as(f32, 0.0), fs);
+            }
+            if (fs := parsed_fs) {
+                if (is_before) _.before_font_size_px = fs;
+                if (is_after) _.after_font_size_px = fs;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "line-height")) {
+            const trimmed_lh = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_lh, "normal")) {
+                if (is_before) { _.before_line_height_is_normal = true; _.before_line_height_px = null; }
+                if (is_after) { _.after_line_height_is_normal = true; _.after_line_height_px = null; }
+            } else if (l := CssLength.parse(trimmed_lh)) {
+                if (is_before) {
+                    const base_fs = _.before_font_size_px ?? _.font_size_px;
+                    let lh_px: f32 = 0.0;
+                    if (l.unit == CssUnit.Unitless || l.unit == CssUnit.Em) {
+                        const mult: f32 = @floatCast(l.value);
+                        lh_px = base_fs * mult;
+                    } else if (l.unit == CssUnit.Percent) {
+                        const ratio: f32 = @floatCast(l.value / 100.0);
+                        lh_px = base_fs * ratio;
+                    } else {
+                        lh_px = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                    }
+                    _.before_line_height_is_normal = false;
+                    _.before_line_height_px = lh_px;
+                }
+                if (is_after) {
+                    const base_fs = _.after_font_size_px ?? _.font_size_px;
+                    let lh_px: f32 = 0.0;
+                    if (l.unit == CssUnit.Unitless || l.unit == CssUnit.Em) {
+                        const mult: f32 = @floatCast(l.value);
+                        lh_px = base_fs * mult;
+                    } else if (l.unit == CssUnit.Percent) {
+                        const ratio: f32 = @floatCast(l.value / 100.0);
+                        lh_px = base_fs * ratio;
+                    } else {
+                        lh_px = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                    }
+                    _.after_line_height_is_normal = false;
+                    _.after_line_height_px = lh_px;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "font")) {
+            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
+            let found_size = false;
+            let expect_lh = false;
+            while (tok := it.next()) {
+                if (!found_size) {
+                    if (slash_idx := std.mem.indexOfScalar(u8, tok, '/')) {
+                        const sz_str = tok[0..slash_idx];
+                        const lh_str = tok[slash_idx + 1 ..];
+                        _.applyPseudoStyleDecl(is_before, is_after, "font-size", sz_str, root_font_px);
+                        found_size = true;
+                        if (lh_str.len == 0) {
+                            expect_lh = true;
+                        } else {
+                            _.applyPseudoStyleDecl(is_before, is_after, "line-height", lh_str, root_font_px);
+                        }
+                    } else if (std.ascii.endsWithIgnoreCase(tok, "deg") || std.ascii.endsWithIgnoreCase(tok, "rad") || std.ascii.endsWithIgnoreCase(tok, "grad") || std.ascii.endsWithIgnoreCase(tok, "turn")) {
+                        continue;
+                    } else if (l := CssLength.parse(tok)) {
+                        if (l.unit != CssUnit.Unitless) {
+                            _.applyPseudoStyleDecl(is_before, is_after, "font-size", tok, root_font_px);
+                            if (is_before) { _.before_line_height_is_normal = true; _.before_line_height_px = null; }
+                            if (is_after) { _.after_line_height_is_normal = true; _.after_line_height_px = null; }
+                            found_size = true;
+                        }
+                    } else if (parseFontSizeKeywordPx(tok, _.font_size_px) != null) {
+                        _.applyPseudoStyleDecl(is_before, is_after, "font-size", tok, root_font_px);
+                        if (is_before) { _.before_line_height_is_normal = true; _.before_line_height_px = null; }
+                        if (is_after) { _.after_line_height_is_normal = true; _.after_line_height_px = null; }
+                        found_size = true;
+                    }
+                } else if (expect_lh) {
+                    _.applyPseudoStyleDecl(is_before, is_after, "line-height", tok, root_font_px);
+                    expect_lh = false;
+                } else {
+                    break;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border")) {
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            if (is_before) { _.before_border_top = bw; _.before_border_right = bw; _.before_border_bottom = bw; _.before_border_left = bw; }
+            if (is_after) { _.after_border_top = bw; _.after_border_right = bw; _.after_border_bottom = bw; _.after_border_left = bw; }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-width")) {
+            let bws: [4]f32 = [0.0; 4];
+            let cnt: usize = 0;
+            let pos: usize = 0;
+            while (cnt < 4) {
+                const tok_opt = nextCssValueToken(val, &pos);
+                if (tok_opt == null) break;
+                bws[cnt] = Cascade.parseBorderWidthToken(tok_opt.?, root_font_px);
+                cnt += 1;
+            }
+            if (cnt > 0) {
+                const t_w = bws[0];
+                const r_w = if (cnt >= 2) bws[1] else bws[0];
+                const b_w = if (cnt >= 3) bws[2] else bws[0];
+                const l_w = if (cnt >= 4) bws[3] else r_w;
+                if (is_before) { _.before_border_top = t_w; _.before_border_right = r_w; _.before_border_bottom = b_w; _.before_border_left = l_w; }
+                if (is_after) { _.after_border_top = t_w; _.after_border_right = r_w; _.after_border_bottom = b_w; _.after_border_left = l_w; }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-top") || std.ascii.eqlIgnoreCase(name, "border-top-width")) {
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            if (is_before) _.before_border_top = bw;
+            if (is_after) _.after_border_top = bw;
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-right") || std.ascii.eqlIgnoreCase(name, "border-right-width")) {
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            if (is_before) _.before_border_right = bw;
+            if (is_after) _.after_border_right = bw;
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-bottom") || std.ascii.eqlIgnoreCase(name, "border-bottom-width")) {
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            if (is_before) _.before_border_bottom = bw;
+            if (is_after) _.after_border_bottom = bw;
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-left") || std.ascii.eqlIgnoreCase(name, "border-left-width")) {
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            if (is_before) _.before_border_left = bw;
+            if (is_after) _.after_border_left = bw;
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding")) {
+            if (quad := Cascade.parseBoxQuad(val)) {
+                if (is_before) { _.before_padding_top = quad.top; _.before_padding_right = quad.right; _.before_padding_bottom = quad.bottom; _.before_padding_left = quad.left; }
+                if (is_after) { _.after_padding_top = quad.top; _.after_padding_right = quad.right; _.after_padding_bottom = quad.bottom; _.after_padding_left = quad.left; }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-top")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_padding_top = lpa;
+                if (is_after) _.after_padding_top = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-right")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_padding_right = lpa;
+                if (is_after) _.after_padding_right = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-bottom")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_padding_bottom = lpa;
+                if (is_after) _.after_padding_bottom = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-left")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_padding_left = lpa;
+                if (is_after) _.after_padding_left = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "width")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (is_before) _.before_width = LengthPercentageOrAuto.autoVal();
+                if (is_after) _.after_width = LengthPercentageOrAuto.autoVal();
+            } else if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_width = lpa;
+                if (is_after) _.after_width = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "height")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (is_before) _.before_height = LengthPercentageOrAuto.autoVal();
+                if (is_after) _.after_height = LengthPercentageOrAuto.autoVal();
+            } else if (lpa := LengthPercentageOrAuto.parse(val)) {
+                if (is_before) _.before_height = lpa;
+                if (is_after) _.after_height = lpa;
+            }
+            return;
+        }
+    }
+
     /// Initializes UA default display, margins, paddings, and typography per W3C HTML5 spec.
     fn initForNode(*_, node: *const NodeData, parent_style: (*const ComputedStyle)?) {
         // [hidden] attribute takes absolute precedence
@@ -4290,6 +4540,7 @@ pub struct ComputedStyle {
             _.caret_color = p.caret_color;
             _.has_caret_color = p.has_caret_color;
             _.pointer_events_none = p.pointer_events_none;
+            _.svg_stroke_width = p.svg_stroke_width;
             if (p.has_fill_current_color) {
                 _.has_fill_current_color = true;
                 _.background_color = p.color;
@@ -8346,6 +8597,17 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "stroke-width")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (_.tryClaimSlot(PROP_SVG_STROKE_WIDTH, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                    _.svg_stroke_width = "";
+                } else if (!std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.svg_stroke_width = tv;
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
             const trimmed_bg = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(name, "background")) {
@@ -11417,6 +11679,8 @@ pub struct Cascade {
                                 while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
                                 style.after_counter_inc_count = take;
                             }
+                        } else {
+                            style.applyPseudoStyleDecl(matched_before_pseudo, matched_after_pseudo, decl.name, decl.value, effective_root_font_px);
                         }
                     }
                     let pi_i: usize = 0;
@@ -11479,6 +11743,8 @@ pub struct Cascade {
                                 while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
                                 style.after_counter_inc_count = take;
                             }
+                        } else {
+                            style.applyPseudoStyleDecl(matched_before_pseudo, matched_after_pseudo, decl.name, decl.value, effective_root_font_px);
                         }
                     }
                 }

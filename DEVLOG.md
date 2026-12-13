@@ -4924,3 +4924,11 @@
   - `collections_impl.cp` & `collections_node_impl.cp` & `window_page_ops_impl.cp`：`qjs_dtl_remove`/`replace` 规范化与 `SyntaxError`、`HC_EXOTIC` expando（`Element-classlist` **1,420/1,420**）。
   - `cssom_color_impl.cp` & `cssom_props_impl.cp`：`contrast-color()` 继承计算、`alpha()` 顶层逗号与 `alpha` 专属关键字（`contrast-color-currentcolor` **1/1**、`alpha-color-parsing-invalid` 全绿）。
 - **验证**：`Element-classlist` **1,420/1,420**、`Document-constructor` **5/5**、`contrast-color-currentcolor` **1/1**、`alpha-color-*` **84/94**。
+
+## Phase 1460: `opacity-valid` 30/30・`hittest-before-pseudo` 1/1・`Node-contains` 1,482/1,482・Streams BYOB 241/248
+- **核心修复**：
+  - `cssom_norm_impl.cp`：`opacity` 百分比折叠移至 `isNumNormProp` 之前（`opacity-valid` **30/30** 全绿）。
+  - `cascade.cp` & `dom_binding.cp`：`ComputedStyle` 补充 `before_*`/`after_*` 字体与盒模型字段并在 `elementFromPoint` 接入（`hittest-before-pseudo` **1/1** 全绿，`/css/css-flexbox/` **254/261**）。
+  - `streams_core_impl.cp`：`enqueue` 丢弃 `auto_alloc` 与 `releaseLock` 保留 `pending_byob_req_obj`（**9/10, 241/248**）。
+  - `node_core_impl.cp` & `element_core_impl.cp`：WebIDL `Node`/`Element` 类型校验与断连反对称性（`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**）。
+- **验证**：`opacity-valid` **30/30**、`hittest-before-pseudo` **1/1**、`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**、`readable-byte-streams` **9/10 (241/248)**。

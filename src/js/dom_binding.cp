@@ -4209,24 +4209,77 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 if (cs_slice := dom_ctx.cached_styles) {
                     if (nid < cs_slice.len) {
                         const st = cs_slice[nid];
-                        const has_pseudo = (st.has_before_content && st.before_content_len > 0) ||
-                            (st.has_after_content && st.after_content_len > 0);
-                        if (has_pseudo && !st.display.isNone() && st.visibility == Visibility.Visible) {
+                        const has_pseudo = st.has_before_content || st.has_after_content;
+                        if (has_pseudo && !st.display.isNone()) {
                             const pinfo = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
                             const base_r = pinfo.rect;
                             let pw: f32 = base_r.width;
                             let ph: f32 = base_r.height;
-                            if (st.has_before_content && st.before_content_len > 0) {
-                                const bw = LayoutTree.measureTextSegmentWithTabs(st.getBeforeContent(), &st, 0.0);
-                                const bh = st.naturalLineHeight();
-                                pw = @max(pw, bw + box.padding_left + box.padding_right + box.border_left + box.border_right);
-                                ph = @max(ph, bh + box.padding_top + box.padding_bottom + box.border_top + box.border_bottom);
+                            let before_not_none = true;
+                            if (bd := st.before_display) {
+                                before_not_none = !bd.isNone();
                             }
-                            if (st.has_after_content && st.after_content_len > 0) {
-                                const aw = LayoutTree.measureTextSegmentWithTabs(st.getAfterContent(), &st, 0.0);
-                                const ah = st.naturalLineHeight();
-                                pw = @max(pw, aw + box.padding_left + box.padding_right + box.border_left + box.border_right);
-                                ph = @max(ph, ah + box.padding_top + box.padding_bottom + box.border_top + box.border_bottom);
+                            const before_vis = st.before_visibility ?? st.visibility;
+                            if (st.has_before_content && before_not_none && before_vis == Visibility.Visible) {
+                                let bst = st;
+                                if (bfs := st.before_font_size_px) bst.font_size_px = bfs;
+                                if (st.before_line_height_is_normal) {
+                                    bst.has_line_height = false;
+                                    bst.line_height_is_number = false;
+                                    bst.line_height_number = 0.0;
+                                    bst.line_height_px = 0.0;
+                                } else if (blh := st.before_line_height_px) {
+                                    bst.has_line_height = true;
+                                    bst.line_height_is_number = false;
+                                    bst.line_height_px = blh;
+                                }
+                                const b_pad_l = st.before_padding_left.resolvePx(base_r.width, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const b_pad_r = st.before_padding_right.resolvePx(base_r.width, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const b_pad_t = st.before_padding_top.resolvePx(base_r.height, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const b_pad_b = st.before_padding_bottom.resolvePx(base_r.height, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                let bw: f32 = if (st.before_content_len > 0) LayoutTree.measureTextSegmentWithTabs(st.getBeforeContent(), &bst, 0.0) else 0.0;
+                                let bh: f32 = if (st.before_content_len > 0) bst.resolvedLineHeight() else 0.0;
+                                if (!st.before_width.is_auto) {
+                                    bw = st.before_width.resolvePx(base_r.width, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                }
+                                if (!st.before_height.is_auto) {
+                                    bh = st.before_height.resolvePx(base_r.height, bst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                }
+                                pw = @max(pw, bw + b_pad_l + b_pad_r + st.before_border_left + st.before_border_right);
+                                ph = @max(ph, bh + b_pad_t + b_pad_b + st.before_border_top + st.before_border_bottom);
+                            }
+                            let after_not_none = true;
+                            if (ad := st.after_display) {
+                                after_not_none = !ad.isNone();
+                            }
+                            const after_vis = st.after_visibility ?? st.visibility;
+                            if (st.has_after_content && after_not_none && after_vis == Visibility.Visible) {
+                                let ast = st;
+                                if (afs := st.after_font_size_px) ast.font_size_px = afs;
+                                if (st.after_line_height_is_normal) {
+                                    ast.has_line_height = false;
+                                    ast.line_height_is_number = false;
+                                    ast.line_height_number = 0.0;
+                                    ast.line_height_px = 0.0;
+                                } else if (alh := st.after_line_height_px) {
+                                    ast.has_line_height = true;
+                                    ast.line_height_is_number = false;
+                                    ast.line_height_px = alh;
+                                }
+                                const a_pad_l = st.after_padding_left.resolvePx(base_r.width, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const a_pad_r = st.after_padding_right.resolvePx(base_r.width, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const a_pad_t = st.after_padding_top.resolvePx(base_r.height, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                const a_pad_b = st.after_padding_bottom.resolvePx(base_r.height, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                let aw: f32 = if (st.after_content_len > 0) LayoutTree.measureTextSegmentWithTabs(st.getAfterContent(), &ast, 0.0) else 0.0;
+                                let ah: f32 = if (st.after_content_len > 0) ast.resolvedLineHeight() else 0.0;
+                                if (!st.after_width.is_auto) {
+                                    aw = st.after_width.resolvePx(base_r.width, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                }
+                                if (!st.after_height.is_auto) {
+                                    ah = st.after_height.resolvePx(base_r.height, ast.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                }
+                                pw = @max(pw, aw + a_pad_l + a_pad_r + st.after_border_left + st.after_border_right);
+                                ph = @max(ph, ah + a_pad_t + a_pad_b + st.after_border_top + st.after_border_bottom);
                             }
                             if (pw > 0.0 && ph > 0.0 &&
                                 px >= @floor(base_r.x) && px < @ceil(base_r.x + pw) &&

@@ -7209,3 +7209,8 @@
 - **修改**：
   - `src/render/painter.cp`、`src/layout/layout.cp`、`src/js/impl/{index_doc_ext_impl,window_page_ops_impl,collections_node_impl,collections_impl,cssom_color_impl,cssom_props_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `Element-classlist` **1,420/1,420**、`Document-constructor` **5/5**、`contrast-color-currentcolor` **1/1**、`alpha-color-*` **84/94**）
+
+### Phase 1460 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{streams_core_impl,cssom_norm_impl,node_core_impl,element_core_impl}.cp`、`src/css/cascade.cp`、`src/js/dom_binding.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `opacity-valid` **30/30**、`hittest-before-pseudo` **1/1**、`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**、`readable-byte-streams` **241/248**）
