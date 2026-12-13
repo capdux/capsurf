@@ -13,6 +13,7 @@ pub struct HtmlParser {
         let tb = std.heap.c_allocator.create(TreeBuilder) catch return error.OutOfMemory;
         defer std.heap.c_allocator.destroy(tb);
         TreeBuilder.initInPlace(tb, doc);
+        tb.is_xhtml = tok.is_xhtml;
 
         while (t := tok.next()) {
             const next_state = tb.processToken(t);

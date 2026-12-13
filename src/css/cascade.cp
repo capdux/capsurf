@@ -1633,6 +1633,51 @@ pub struct LengthPercentageOrAuto {
                 vp_unit: vp.kind,
             };
         }
+        if (s.len > 4 && std.ascii.endsWithIgnoreCase(s, "rcap")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 4], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v * 0.8, unit: CssUnit.Rem },
+                };
+            }
+        }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "cap")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v * 0.8, unit: CssUnit.Em },
+                };
+            }
+        }
+        if (s.len > 3 && (std.ascii.endsWithIgnoreCase(s, "rex") || std.ascii.endsWithIgnoreCase(s, "rch"))) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v * 0.5, unit: CssUnit.Rem },
+                };
+            }
+        }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "rlh")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v, unit: CssUnit.Rem },
+                };
+            }
+        }
+        if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "lh") && !std.ascii.isAlphabetic(s[s.len - 3])) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v * 1.2, unit: CssUnit.Em },
+                };
+            }
+        }
         if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric")) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
@@ -5554,6 +5599,17 @@ pub struct ComputedStyle {
                 }
                 return;
             }
+            if (tv.len > 2 && std.ascii.endsWithIgnoreCase(tv, "lh") && !std.ascii.isAlphabetic(tv[tv.len - 3])) {
+                const num_s = std.mem.trim(u8, tv[0 .. tv.len - 2], " \t\r\n");
+                if (lh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (_.tryClaimSlot(PROP_WIDTH, weight)) {
+                        _.width = LengthPercentageOrAuto.px(lh_v * _.resolvedLineHeight());
+                        _.width_reverted_to_ua = false;
+                        if (std.ascii.eqlIgnoreCase(name, "width")) _.svg_width = tv;
+                    }
+                    return;
+                }
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
                     _.width = lpa;
@@ -5579,6 +5635,17 @@ pub struct ComputedStyle {
                     if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = "";
                 }
                 return;
+            }
+            if (tv.len > 2 && std.ascii.endsWithIgnoreCase(tv, "lh") && !std.ascii.isAlphabetic(tv[tv.len - 3])) {
+                const num_s = std.mem.trim(u8, tv[0 .. tv.len - 2], " \t\r\n");
+                if (lh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
+                        _.height = LengthPercentageOrAuto.px(lh_v * _.resolvedLineHeight());
+                        _.height_reverted_to_ua = false;
+                        if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = tv;
+                    }
+                    return;
+                }
             }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
@@ -9716,6 +9783,7 @@ pub struct MatchedDeclEntry {
     is_inline: bool = false;
     important: bool = false;
     cancelled: bool = false;
+    is_visited_only: bool = false;
 }
 
 pub struct StyleRuleEntry {
@@ -10545,6 +10613,58 @@ pub struct StyleSheet {
         return s[0..i];
     }
 
+    static fn parseDeclsFromBody(body: []const u8, rule: *CssRule) {
+        let i: usize = 0;
+        let start: usize = 0;
+        let p_depth: usize = 0;
+        let b_depth: usize = 0;
+        let in_q: u8 = 0;
+        while (i <= body.len && rule.prop_count < 16) {
+            let is_split = false;
+            if (i == body.len) {
+                is_split = true;
+            } else {
+                const c = body[i];
+                if (in_q != 0) {
+                    if (c == '\\' && i + 1 < body.len) {
+                        i += 2;
+                        continue;
+                    }
+                    if (c == in_q) in_q = 0;
+                } else {
+                    if (i + 1 < body.len && c == '/' && body[i + 1] == '*') {
+                        const was_leading = (std.mem.trim(u8, body[start..i], " \t\r\n").len == 0);
+                        i += 2;
+                        while (i + 1 < body.len && !(body[i] == '*' && body[i + 1] == '/')) : (i += 1) {}
+                        if (i + 1 < body.len) {
+                            i += 2;
+                        } else {
+                            i = body.len;
+                        }
+                        if (was_leading) start = i;
+                        continue;
+                    }
+                    if (c == '"' || c == '\'') { in_q = c; }
+                    else if (c == '(') { p_depth += 1; }
+                    else if (c == ')' && p_depth > 0) { p_depth -= 1; }
+                    else if (c == '{') { b_depth += 1; }
+                    else if (c == '}' && b_depth > 0) { b_depth -= 1; }
+                    else if (c == ';' && p_depth == 0 && b_depth == 0) { is_split = true; }
+                }
+            }
+            if (is_split) {
+                if (b_depth == 0) {
+                    if (p := CssProperty.parse(body[start..i])) {
+                        rule.properties[rule.prop_count] = p;
+                        rule.prop_count += 1;
+                    }
+                }
+                start = i + 1;
+            }
+            i += 1;
+        }
+    }
+
     static fn appendNestedStyleConditionals(
         sheet: *StyleSheet,
         parent_sel: []const u8,
@@ -10553,6 +10673,19 @@ pub struct StyleSheet {
         viewport_w: f32,
         is_dark: bool,
     ) {
+        StyleSheet.appendNestedStyleConditionalsDepth(sheet, parent_sel, nested_body, ns_prefixes, viewport_w, is_dark, 0);
+    }
+
+    static fn appendNestedStyleConditionalsDepth(
+        sheet: *StyleSheet,
+        parent_sel: []const u8,
+        nested_body: []const u8,
+        ns_prefixes: []const []const u8,
+        viewport_w: f32,
+        is_dark: bool,
+        depth: u8,
+    ) {
+        if (depth >= 8) return;
         const at_idx = std.mem.indexOfScalar(u8, nested_body, '@') orelse return;
         let parse_slice = nested_body;
         if (at_idx > 0) {
@@ -10580,20 +10713,16 @@ pub struct StyleSheet {
                 matched = StyleSheet.evalMediaPreludeWithMediaAndDpr(nr, viewport_w, is_dark, sheet.is_print, sheet.dpr);
             }
             if (matched && sheet.rule_count < MAX_SHEET_RULES) {
-                let synth_buf: [2048]u8 = [0; 2048];
-                if (parent_sel.len + nr.nested_body.len + 4 <= synth_buf.len) {
-                    let pos: usize = 0;
-                    @memcpy(synth_buf[pos .. pos + parent_sel.len], parent_sel);
-                    pos += parent_sel.len;
-                    synth_buf[pos] = '{';
-                    pos += 1;
-                    @memcpy(synth_buf[pos .. pos + nr.nested_body.len], nr.nested_body);
-                    pos += nr.nested_body.len;
-                    synth_buf[pos] = '}';
-                    pos += 1;
-                    if (sr := CssStylesheetParser.parseRule(synth_buf[0..pos])) {
-                        StyleSheet.appendStyleRule(sheet, &sr);
-                    }
+                let sr = CssRule{};
+                sr.kind = CssRuleKind.Style;
+                sr.prelude = parent_sel;
+                sr.nested_body = nr.nested_body;
+                StyleSheet.parseDeclsFromBody(nr.nested_body, &sr);
+                if (sr.prop_count > 0) {
+                    StyleSheet.appendStyleRule(sheet, &sr);
+                }
+                if (std.mem.indexOfScalar(u8, nr.nested_body, '@') != null) {
+                    StyleSheet.appendNestedStyleConditionalsDepth(sheet, parent_sel, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
                 }
             }
         }
@@ -11428,6 +11557,24 @@ pub struct Cascade {
         return false;
     }
 
+    static fn isVisitedAllowedProp(name: []const u8): bool {
+        const n = std.mem.trim(u8, name, " \t\r\n");
+        return std.ascii.eqlIgnoreCase(n, "color") ||
+            std.ascii.eqlIgnoreCase(n, "background-color") ||
+            std.ascii.eqlIgnoreCase(n, "border-color") ||
+            std.ascii.eqlIgnoreCase(n, "border-top-color") ||
+            std.ascii.eqlIgnoreCase(n, "border-right-color") ||
+            std.ascii.eqlIgnoreCase(n, "border-bottom-color") ||
+            std.ascii.eqlIgnoreCase(n, "border-left-color") ||
+            std.ascii.eqlIgnoreCase(n, "outline-color") ||
+            std.ascii.eqlIgnoreCase(n, "column-rule-color") ||
+            std.ascii.eqlIgnoreCase(n, "text-decoration-color") ||
+            std.ascii.eqlIgnoreCase(n, "text-emphasis-color") ||
+            std.ascii.eqlIgnoreCase(n, "caret-color") ||
+            std.ascii.eqlIgnoreCase(n, "fill") ||
+            std.ascii.eqlIgnoreCase(n, "stroke");
+    }
+
     static fn appendDeclForRevert(
         decls: []MatchedDeclEntry,
         decl_count: *usize,
@@ -11438,6 +11585,7 @@ pub struct Cascade {
         scope_shadow_root: NodeId,
         is_inline: bool,
         important: bool,
+        is_visited_only: bool,
     ) {
         const dname = std.mem.trim(u8, prop.name, " \t\r\n");
         const dval = std.mem.trim(u8, prop.value, " \t\r\n");
@@ -11471,6 +11619,7 @@ pub struct Cascade {
                         scope_shadow_root: scope_shadow_root,
                         is_inline: is_inline,
                         important: important,
+                        is_visited_only: is_visited_only,
                     };
                     decl_count.* += 1;
                 }
@@ -11486,6 +11635,7 @@ pub struct Cascade {
                 scope_shadow_root: scope_shadow_root,
                 is_inline: is_inline,
                 important: important,
+                is_visited_only: is_visited_only,
             };
             decl_count.* += 1;
         }
@@ -11861,6 +12011,7 @@ pub struct Cascade {
             let has_revert_or_all = false;
             let matched_rules: [64]usize = [0; 64];
             let matched_specs: [64]u32 = [0; 64];
+            let matched_visited: [64]bool = [false; 64];
             let matched_rule_cnt: usize = 0;
 
             const node_shadow_root = Cascade.getNodeShadowRoot(doc, node_id_u32);
@@ -12224,10 +12375,12 @@ pub struct Cascade {
                 if (!has_non_pseudo_sel && rule.selectors.count > 0) {
                     continue;
                 }
-                if (best_spec := Matcher.matchBestSpecificity(doc, node_id_u32, &rule.selectors)) {
+                let vis_only = false;
+                if (best_spec := Matcher.matchBestSpecificityWithVisited(doc, node_id_u32, &rule.selectors, &vis_only)) {
                     if (matched_rule_cnt < 64) {
                         matched_rules[matched_rule_cnt] = r_i;
                         matched_specs[matched_rule_cnt] = best_spec;
+                        matched_visited[matched_rule_cnt] = vis_only;
                         matched_rule_cnt += 1;
                     }
                     if (!has_revert_or_all) {
@@ -12321,13 +12474,14 @@ pub struct Cascade {
                 while (mr_i < matched_rule_cnt) : (mr_i += 1) {
                     const rule = &sheet.rules[matched_rules[mr_i]];
                     const best_spec = matched_specs[mr_i];
+                    const rule_vis_only = matched_visited[mr_i];
                     // Normal declarations
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {
                         const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
-                        if (!std.mem.startsWith(u8, dname, "--")) {
+                        if (!std.mem.startsWith(u8, dname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
                             Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                         }
                     }
@@ -12337,7 +12491,7 @@ pub struct Cascade {
                         const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
-                        if (!std.mem.startsWith(u8, iname, "--")) {
+                        if (!std.mem.startsWith(u8, iname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
                             Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                         }
                     }
@@ -12365,18 +12519,19 @@ pub struct Cascade {
                 while (mr_i < matched_rule_cnt) : (mr_i += 1) {
                     const rule = &sheet.rules[matched_rules[mr_i]];
                     const best_spec = matched_specs[mr_i];
+                    const rule_vis_only = matched_visited[mr_i];
                     const rid: u32 = @intCast(matched_rules[mr_i] + 1);
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {
                         const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
-                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.declarations[d_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, false);
+                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.declarations[d_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, false, rule_vis_only);
                     }
                     let imp_i: usize = 0;
                     while (imp_i < rule.important_count) : (imp_i += 1) {
                         const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
-                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.important_declarations[imp_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, true);
+                        Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.important_declarations[imp_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, true, rule_vis_only);
                     }
                 }
                 if (node.inline_style.len > 0) {
@@ -12385,7 +12540,7 @@ pub struct Cascade {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
-                            Cascade.appendDeclForRevert(decls[0..], &decl_count, &prop, w, UNLAYERED_ORDER, 0x7FFFFFFF, NULL_NODE, true, prop.important);
+                            Cascade.appendDeclForRevert(decls[0..], &decl_count, &prop, w, UNLAYERED_ORDER, 0x7FFFFFFF, NULL_NODE, true, prop.important, false);
                         }
                     }
                 }
@@ -12490,6 +12645,13 @@ pub struct Cascade {
                         while (pj < di) : (pj += 1) {
                             if (decls[pj].cancelled) continue;
                             const pname = std.mem.trim(u8, decls[pj].prop.name, " \t\r\n");
+                            if (cur.is_visited_only) {
+                                if (is_all) {
+                                    if (!Cascade.isVisitedAllowedProp(pname)) continue;
+                                } else if (!Cascade.isVisitedAllowedProp(dname)) {
+                                    continue;
+                                }
+                            }
                             if (is_all && (std.mem.startsWith(u8, pname, "--") || std.ascii.eqlIgnoreCase(pname, "direction") || std.ascii.eqlIgnoreCase(pname, "unicode-bidi"))) {
                                 continue;
                             }
@@ -12532,6 +12694,34 @@ pub struct Cascade {
                     if (!std.mem.startsWith(u8, dname, "--")) {
                         if (std.ascii.eqlIgnoreCase(dname, "all")) {
                             const aval = std.mem.trim(u8, decls[r_p].prop.value, " \t\r\n");
+                            if (decls[r_p].is_visited_only) {
+                                if (std.ascii.eqlIgnoreCase(aval, "initial") || std.ascii.eqlIgnoreCase(aval, "unset")) {
+                                    if (std.ascii.eqlIgnoreCase(aval, "unset")) {
+                                        if (ps := parent_style_ptr) {
+                                            style.color = ps.color;
+                                            style.inherited_color = ps.color;
+                                        } else {
+                                            style.color = CssColor.rgb(0, 0, 0);
+                                        }
+                                    } else {
+                                        style.color = CssColor.rgb(0, 0, 0);
+                                    }
+                                    style.background_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.border_top_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.border_right_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.border_bottom_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.border_left_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.has_border_top_color = false;
+                                    style.has_border_right_color = false;
+                                    style.has_border_bottom_color = false;
+                                    style.has_border_left_color = false;
+                                    style.text_decoration_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.has_text_decoration_color = false;
+                                    style.caret_color = CssColor.rgba(0, 0, 0, 0);
+                                    style.has_caret_color = false;
+                                }
+                                continue;
+                            }
                             if (std.ascii.eqlIgnoreCase(aval, "initial") || std.ascii.eqlIgnoreCase(aval, "unset")) {
                                 const saved_dir = style.direction;
                                 const saved_exp_dir = style.has_explicit_direction;
@@ -12581,6 +12771,9 @@ pub struct Cascade {
                                 style.custom_prop_count = saved_cp_cnt;
                                 style.has_all_shorthand = true;
                             }
+                            continue;
+                        }
+                        if (decls[r_p].is_visited_only && !Cascade.isVisitedAllowedProp(dname)) {
                             continue;
                         }
                         Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
@@ -12681,7 +12874,7 @@ pub struct Cascade {
                 }
             }
 
-            Cascade.applyAnimationKeyframes(&style, sheet, effective_root_font_px);
+            Cascade.applyAnimationKeyframes(&style, sheet, effective_root_font_px, matched_rules[0..matched_rule_cnt], matched_specs[0..matched_rule_cnt], doc, node_id_u32, out_styles);
 
             out_styles[nid] = style;
             if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
@@ -12779,7 +12972,28 @@ pub struct Cascade {
         return CssColor.rgba(r, g, bv, av);
     }
 
-    static fn applyAnimationKeyframes(style: *ComputedStyle, sheet: *const StyleSheet, root_font_px: f32) {
+    static fn getKeyframeRawProp(stop: *const KeyframeStop, name: []const u8): ([]const u8)? {
+        let i: usize = 0;
+        let found: ([]const u8)? = null;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            if (ComputedStyle.eqlCssCustomPropName(p.name, name)) {
+                found = std.mem.trim(u8, p.value, " \t\r\n");
+            }
+        }
+        return found;
+    }
+
+    static fn applyAnimationKeyframes(
+        style: *ComputedStyle,
+        sheet: *const StyleSheet,
+        root_font_px: f32,
+        matched_rules: []const usize,
+        matched_specs: []const u32,
+        doc: *const Document,
+        node_id: NodeId,
+        out_styles: []const ComputedStyle,
+    ) {
         if (style.animation_name_len == 0 || style.animation_duration_s <= 0.0 || sheet.keyframe_count == 0) return;
         if (style.animation_delay_s > 0.0) return;
         const anim_name = style.animation_name_buf[0..style.animation_name_len];
@@ -12917,6 +13131,110 @@ pub struct Cascade {
             else if (ci == 3) { style.border_right_color = ic; style.has_border_right_color = true; }
             else if (ci == 4) { style.border_bottom_color = ic; style.has_border_bottom_color = true; }
             else if (ci == 5) { style.border_left_color = ic; style.has_border_left_color = true; }
+        }
+
+        // Custom properties (--*) in @keyframes (supports revert / revert-layer to underlying value)
+        let cp_names: [8][]const u8 = [""; 8];
+        let cp_cnt: usize = 0;
+        let sa_i: usize = 0;
+        while (sa_i < stop_a.prop_count) : (sa_i += 1) {
+            const pn = std.mem.trim(u8, stop_a.properties[sa_i].name, " \t\r\n");
+            if (std.mem.startsWith(u8, pn, "--") && cp_cnt < 8) {
+                let dup = false;
+                let di: usize = 0;
+                while (di < cp_cnt) : (di += 1) {
+                    if (ComputedStyle.eqlCssCustomPropName(cp_names[di], pn)) { dup = true; break; }
+                }
+                if (!dup) { cp_names[cp_cnt] = pn; cp_cnt += 1; }
+            }
+        }
+        let sb_i: usize = 0;
+        while (sb_i < stop_b.prop_count) : (sb_i += 1) {
+            const pn = std.mem.trim(u8, stop_b.properties[sb_i].name, " \t\r\n");
+            if (std.mem.startsWith(u8, pn, "--") && cp_cnt < 8) {
+                let dup = false;
+                let di: usize = 0;
+                while (di < cp_cnt) : (di += 1) {
+                    if (ComputedStyle.eqlCssCustomPropName(cp_names[di], pn)) { dup = true; break; }
+                }
+                if (!dup) { cp_names[cp_cnt] = pn; cp_cnt += 1; }
+            }
+        }
+        if (cp_cnt > 0) {
+            const saved_cp = style.custom_props;
+            const saved_cp_cnt = style.custom_prop_count;
+            let anim_cp_bufs: [8][48]u8 = [[0; 48]; 8];
+            let animated_any_cp = false;
+            let cpi: usize = 0;
+            while (cpi < cp_cnt) : (cpi += 1) {
+                const cp_name = cp_names[cpi];
+                const under_opt = style.getCustomProp(cp_name);
+                const raw_a = Cascade.getKeyframeRawProp(stop_a, cp_name);
+                const raw_b = Cascade.getKeyframeRawProp(stop_b, cp_name);
+                let val_a_opt: ([]const u8)? = under_opt;
+                if (ra := raw_a) {
+                    if (!isCssRevertKeyword(ra)) val_a_opt = ra;
+                }
+                let val_b_opt: ([]const u8)? = under_opt;
+                if (rb := raw_b) {
+                    if (!isCssRevertKeyword(rb)) val_b_opt = rb;
+                }
+                if (val_a_opt != null && val_b_opt != null) {
+                    if (lpa_a := LengthPercentageOrAuto.parse(val_a_opt.?)) {
+                        if (lpa_b := LengthPercentageOrAuto.parse(val_b_opt.?)) {
+                            const interp_lpa = interpolateLpa(lpa_a, lpa_b, local_t, fs, root_font_px, vw, vh, is_vert);
+                            const px_v = interp_lpa.resolvePx(0.0, fs, root_font_px, vw, vh);
+                            const formatted = std.fmt.bufPrint(anim_cp_bufs[cpi][0..], "{d}px", .{px_v}) catch "";
+                            if (formatted.len > 0) {
+                                style.setCustomProp(cp_name, formatted, 0xFFFF_FFFF_FFFF_FFFF);
+                                animated_any_cp = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (animated_any_cp) {
+                let empty_bw: [0]f32 = [];
+                let empty_bh: [0]f32 = [];
+                let mr_i: usize = 0;
+                while (mr_i < matched_rules.len) : (mr_i += 1) {
+                    const rule = &sheet.rules[matched_rules[mr_i]];
+                    const best_spec = matched_specs[mr_i];
+                    let d_i: usize = 0;
+                    while (d_i < rule.decl_count) : (d_i += 1) {
+                        const decl = &rule.declarations[d_i];
+                        const dname = std.mem.trim(u8, decl.name, " \t\r\n");
+                        if (!std.mem.startsWith(u8, dname, "--") && ComputedStyle.hasVarCallIgnoreCase(decl.value)) {
+                            const rw = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, 0x00FF_FFFF) | (@as(u64, 1) << 61);
+                            Cascade.applyPropertyWithCq(style, decl, rw, doc, node_id, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                        }
+                    }
+                    let imp_i: usize = 0;
+                    while (imp_i < rule.important_count) : (imp_i += 1) {
+                        const decl = &rule.important_declarations[imp_i];
+                        const iname = std.mem.trim(u8, decl.name, " \t\r\n");
+                        if (!std.mem.startsWith(u8, iname, "--") && ComputedStyle.hasVarCallIgnoreCase(decl.value)) {
+                            const rw = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, 0x00FF_FFFF);
+                            Cascade.applyPropertyWithCq(style, decl, rw, doc, node_id, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                        }
+                    }
+                }
+                const cnode = &doc.nodes.items[@as(usize, node_id)];
+                if (cnode.inline_style.len > 0) {
+                    let it = std.mem.splitScalar(u8, cnode.inline_style, ';');
+                    while (raw_decl := it.next()) {
+                        if (prop := CssProperty.parse(raw_decl)) {
+                            const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                            if (!std.mem.startsWith(u8, pname, "--") && ComputedStyle.hasVarCallIgnoreCase(prop.value)) {
+                                const rw = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, 0x00FF_FFFF);
+                                Cascade.applyPropertyWithCq(style, &prop, rw, doc, node_id, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                            }
+                        }
+                    }
+                }
+            }
+            style.custom_props = saved_cp;
+            style.custom_prop_count = saved_cp_cnt;
         }
     }
 
@@ -13202,7 +13520,7 @@ pub struct Cascade {
         Cascade.resolveCountersRecursive(doc, styles, root_id, &stack, 0);
     }
 
-    static fn evalContainerCalcExpr(expr_raw: []const u8, container_style: *const ComputedStyle, container_font_px: f32, root_font_px: f32): f32? {
+    static fn evalContainerCalcExpr(expr_raw: []const u8, container_style: *const ComputedStyle, container_font_px: f32, root_font_px: f32, root_lh_px: f32): f32? {
         let s = std.mem.trim(u8, expr_raw, " \t\r\n");
         if (s.len == 0) return null;
         while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
@@ -13228,8 +13546,8 @@ pub struct Cascade {
             if (c == ')') depth += 1
             else if (c == '(') { if (depth > 0) depth -= 1; }
             else if (depth == 0 && (c == '+' || c == '-') && i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == ')') && i + 1 < s.len && (s[i + 1] == ' ' || s[i + 1] == '\t' || s[i + 1] == '(')) {
-                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_style, container_font_px, root_font_px)) {
-                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_style, container_font_px, root_font_px)) {
+                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_style, container_font_px, root_font_px, root_lh_px)) {
+                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_style, container_font_px, root_font_px, root_lh_px)) {
                         return if (c == '+') (lhs + rhs) else (lhs - rhs);
                     }
                 }
@@ -13245,8 +13563,8 @@ pub struct Cascade {
             if (c == ')') depth += 1
             else if (c == '(') { if (depth > 0) depth -= 1; }
             else if (depth == 0 && (c == '*' || c == '/') && i > 0 && i + 1 < s.len) {
-                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_style, container_font_px, root_font_px)) {
-                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_style, container_font_px, root_font_px)) {
+                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_style, container_font_px, root_font_px, root_lh_px)) {
+                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_style, container_font_px, root_font_px, root_lh_px)) {
                         if (c == '*') return lhs * rhs;
                         if (rhs == 0.0) return null;
                         return lhs / rhs;
@@ -13255,10 +13573,10 @@ pub struct Cascade {
                 return null;
             }
         }
-        return Cascade.parseContainerLengthPx(s, container_style, container_font_px, root_font_px);
+        return Cascade.parseContainerLengthPx(s, container_style, container_font_px, root_font_px, root_lh_px);
     }
 
-    static fn parseContainerLengthPx(raw: []const u8, container_style: *const ComputedStyle, container_font_px: f32, root_font_px: f32): f32? {
+    static fn parseContainerLengthPx(raw: []const u8, container_style: *const ComputedStyle, container_font_px: f32, root_font_px: f32, root_lh_px: f32): f32? {
         let var_buf: [1024]u8 = undefined;
         let syn_inv = false;
         let comp_inv = false;
@@ -13269,7 +13587,13 @@ pub struct Cascade {
         }
         if (s.len == 0) return null;
         if (s.len >= 6 && std.ascii.startsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
-            return Cascade.evalContainerCalcExpr(s[5 .. s.len - 1], container_style, container_font_px, root_font_px);
+            return Cascade.evalContainerCalcExpr(s[5 .. s.len - 1], container_style, container_font_px, root_font_px, root_lh_px);
+        }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "rlh") && !std.ascii.isAlphabetic(s[s.len - 4])) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * root_lh_px;
+            }
         }
         if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "lh") && !std.ascii.isAlphabetic(s[s.len - 3])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
@@ -13277,13 +13601,25 @@ pub struct Cascade {
                 return v * container_style.resolvedLineHeight();
             }
         }
-        if (s.len > 3 && (std.ascii.endsWithIgnoreCase(s, "rex") || std.ascii.endsWithIgnoreCase(s, "rch"))) {
+        if (s.len > 4 && std.ascii.endsWithIgnoreCase(s, "rcap") && !std.ascii.isAlphabetic(s[s.len - 5])) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 4], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * root_font_px * 0.8;
+            }
+        }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "cap") && !std.ascii.isAlphabetic(s[s.len - 4])) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * container_font_px * 0.8;
+            }
+        }
+        if (s.len > 3 && (std.ascii.endsWithIgnoreCase(s, "rex") || std.ascii.endsWithIgnoreCase(s, "rch")) && !std.ascii.isAlphabetic(s[s.len - 4])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
                 return v * root_font_px * 0.5;
             }
         }
-        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric")) {
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric") && !std.ascii.isAlphabetic(s[s.len - 4])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
                 return v * root_font_px;
@@ -13320,7 +13656,45 @@ pub struct Cascade {
         return false;
     }
 
-    static fn evalSingleContainerClause(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+    static fn evalContainerCompare(a: f32, op_kind: u8, b: f32): bool {
+        return switch (op_kind) {
+            1 => a > b,
+            2 => a < b,
+            3 => a >= b,
+            4 => a <= b,
+            5 => @abs(a - b) < 0.01,
+            * => false,
+        };
+    }
+
+    static fn findNextContainerCmpOp(s: []const u8, out_pos: *usize, out_len: *usize, out_kind: *u8): bool {
+        let i: usize = 0;
+        let p_depth: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') { p_depth += 1; continue; }
+            if (s[i] == ')' && p_depth > 0) { p_depth -= 1; continue; }
+            if (p_depth > 0) continue;
+            if (s[i] == '>') {
+                out_pos.* = i;
+                if (i + 1 < s.len && s[i + 1] == '=') { out_len.* = 2; out_kind.* = 3; } else { out_len.* = 1; out_kind.* = 1; }
+                return true;
+            }
+            if (s[i] == '<') {
+                out_pos.* = i;
+                if (i + 1 < s.len && s[i + 1] == '=') { out_len.* = 2; out_kind.* = 4; } else { out_len.* = 1; out_kind.* = 2; }
+                return true;
+            }
+            if (s[i] == '=') {
+                out_pos.* = i;
+                out_len.* = 1;
+                out_kind.* = 5;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn evalSingleContainerClause(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         let s = std.mem.trim(u8, clause_raw, " \t\r\n");
         while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
             s = std.mem.trim(u8, s[1 .. s.len - 1], " \t\r\n");
@@ -13371,7 +13745,7 @@ pub struct Cascade {
         if (colon := std.mem.indexOfScalar(u8, s, ':')) {
             const prop = std.mem.trim(u8, s[0..colon], " \t\r\n");
             const val_s = std.mem.trim(u8, s[colon + 1 ..], " \t\r\n");
-            const rhs_opt = Cascade.parseContainerLengthPx(val_s, container_style, container_font_px, root_font_px);
+            const rhs_opt = Cascade.parseContainerLengthPx(val_s, container_style, container_font_px, root_font_px, root_lh_px);
             if (rhs_opt == null) return false;
             const rhs = rhs_opt.?;
             if (std.ascii.eqlIgnoreCase(prop, "min-width") || std.ascii.eqlIgnoreCase(prop, "min-inline-size")) {
@@ -13395,32 +13769,36 @@ pub struct Cascade {
             return false;
         }
 
-        // Range syntax: width > 730px, width < 300px, width >= 400px, width <= 400px, width = 400px
-        let op_pos: usize = 0;
-        let op_len: usize = 0;
-        let op_kind: u8 = 0; // 1=>, 2=<, 3=>=, 4=<=, 5==
-        let i: usize = 0;
-        while (i < s.len) : (i += 1) {
-            if (s[i] == '>') {
-                op_pos = i;
-                if (i + 1 < s.len && s[i + 1] == '=') { op_len = 2; op_kind = 3; } else { op_len = 1; op_kind = 1; }
-                break;
+        // Range syntax: width > 730px, 75px <= width <= 150px, etc.
+        let op1_pos: usize = 0;
+        let op1_len: usize = 0;
+        let op1_kind: u8 = 0; // 1=>, 2=<, 3=>=, 4=<=, 5==
+        if (!Cascade.findNextContainerCmpOp(s, &op1_pos, &op1_len, &op1_kind)) return false;
+        const lhs_s = std.mem.trim(u8, s[0..op1_pos], " \t\r\n");
+        const rest_s = std.mem.trim(u8, s[op1_pos + op1_len ..], " \t\r\n");
+
+        let op2_pos: usize = 0;
+        let op2_len: usize = 0;
+        let op2_kind: u8 = 0;
+        if (Cascade.findNextContainerCmpOp(rest_s, &op2_pos, &op2_len, &op2_kind)) {
+            const both_lt = (op1_kind == 2 || op1_kind == 4) && (op2_kind == 2 || op2_kind == 4);
+            const both_gt = (op1_kind == 1 || op1_kind == 3) && (op2_kind == 1 || op2_kind == 3);
+            if (!both_lt && !both_gt) return false;
+            const mid_s = std.mem.trim(u8, rest_s[0..op2_pos], " \t\r\n");
+            const rhs_s = std.mem.trim(u8, rest_s[op2_pos + op2_len ..], " \t\r\n");
+            let prop_val: f32 = 0.0;
+            if (std.ascii.eqlIgnoreCase(mid_s, "width") || std.ascii.eqlIgnoreCase(mid_s, "inline-size")) {
+                prop_val = cw;
+            } else if (std.ascii.eqlIgnoreCase(mid_s, "height") || std.ascii.eqlIgnoreCase(mid_s, "block-size")) {
+                if (!has_block) return false;
+                prop_val = ch;
+            } else {
+                return false;
             }
-            if (s[i] == '<') {
-                op_pos = i;
-                if (i + 1 < s.len && s[i + 1] == '=') { op_len = 2; op_kind = 4; } else { op_len = 1; op_kind = 2; }
-                break;
-            }
-            if (s[i] == '=') {
-                op_pos = i;
-                op_len = 1;
-                op_kind = 5;
-                break;
-            }
+            const v1 = Cascade.parseContainerLengthPx(lhs_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
+            const v2 = Cascade.parseContainerLengthPx(rhs_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
+            return Cascade.evalContainerCompare(v1, op1_kind, prop_val) && Cascade.evalContainerCompare(prop_val, op2_kind, v2);
         }
-        if (op_kind == 0) return false;
-        const lhs_s = std.mem.trim(u8, s[0..op_pos], " \t\r\n");
-        const rhs_s = std.mem.trim(u8, s[op_pos + op_len ..], " \t\r\n");
 
         let lhs_is_prop = false;
         let prop_val: f32 = 0.0;
@@ -13434,45 +13812,27 @@ pub struct Cascade {
         }
 
         if (lhs_is_prop) {
-            const cmp_opt = Cascade.parseContainerLengthPx(rhs_s, container_style, container_font_px, root_font_px);
-            if (cmp_opt == null) return false;
-            const cmp_v = cmp_opt.?;
-            return switch (op_kind) {
-                1 => prop_val > cmp_v,
-                2 => prop_val < cmp_v,
-                3 => prop_val >= cmp_v,
-                4 => prop_val <= cmp_v,
-                5 => @abs(prop_val - cmp_v) < 0.01,
-                * => false,
-            };
+            const cmp_v = Cascade.parseContainerLengthPx(rest_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
+            return Cascade.evalContainerCompare(prop_val, op1_kind, cmp_v);
         } else {
-            const cmp_opt = Cascade.parseContainerLengthPx(lhs_s, container_style, container_font_px, root_font_px);
-            if (cmp_opt == null) return false;
-            const cmp_v = cmp_opt.?;
-            if (std.ascii.eqlIgnoreCase(rhs_s, "width") || std.ascii.eqlIgnoreCase(rhs_s, "inline-size")) {
+            const cmp_v = Cascade.parseContainerLengthPx(lhs_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
+            if (std.ascii.eqlIgnoreCase(rest_s, "width") || std.ascii.eqlIgnoreCase(rest_s, "inline-size")) {
                 prop_val = cw;
-            } else if (std.ascii.eqlIgnoreCase(rhs_s, "height") || std.ascii.eqlIgnoreCase(rhs_s, "block-size")) {
+            } else if (std.ascii.eqlIgnoreCase(rest_s, "height") || std.ascii.eqlIgnoreCase(rest_s, "block-size")) {
                 if (!has_block) return false;
                 prop_val = ch;
             } else {
                 return false;
             }
-            return switch (op_kind) {
-                1 => cmp_v > prop_val,
-                2 => cmp_v < prop_val,
-                3 => cmp_v >= prop_val,
-                4 => cmp_v <= prop_val,
-                5 => @abs(cmp_v - prop_val) < 0.01,
-                * => false,
-            };
+            return Cascade.evalContainerCompare(cmp_v, op1_kind, prop_val);
         }
     }
 
-    static fn evalContainerAndClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+    static fn evalContainerAndClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '(')) {
-            return !Cascade.evalContainerAndClause(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px);
+            return !Cascade.evalContainerAndClause(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
         let pos: usize = 0;
         let seg_start: usize = 0;
@@ -13490,7 +13850,7 @@ pub struct Cascade {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
                     any_clause = true;
-                    if (!Cascade.evalSingleContainerClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px)) return false;
+                    if (!Cascade.evalSingleContainerClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
                 }
                 seg_start = pos + 4;
                 pos += 3;
@@ -13499,12 +13859,12 @@ pub struct Cascade {
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
             any_clause = true;
-            if (!Cascade.evalSingleContainerClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px)) return false;
+            if (!Cascade.evalSingleContainerClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
         }
         return any_clause;
     }
 
-    static fn evalContainerOrClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+    static fn evalContainerOrClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         let pos: usize = 0;
@@ -13520,16 +13880,16 @@ pub struct Cascade {
                 std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
                 (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '(')) {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
-                if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px)) return true;
+                if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
                 seg_start = pos + 3;
                 pos += 2;
             }
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
-        return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px);
+        return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
-    static fn evalContainerCondition(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+    static fn evalContainerCondition(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         let pos: usize = 0;
@@ -13542,12 +13902,12 @@ pub struct Cascade {
                 if (depth > 0) depth -= 1;
             } else if (depth == 0 && s[pos] == ',') {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
-                if (seg.len > 0 && Cascade.evalContainerOrClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px)) return true;
+                if (seg.len > 0 && Cascade.evalContainerOrClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
                 seg_start = pos + 1;
             }
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
-        return tail.len > 0 && Cascade.evalContainerOrClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px);
+        return tail.len > 0 && Cascade.evalContainerOrClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
     /// Recomputes styles including `@container` queries resolved against the laid-out ancestor container boxes.
@@ -13564,8 +13924,10 @@ pub struct Cascade {
 
         const total = doc.nodes.items.len;
         let effective_root_font_px: f32 = root_font_px;
+        let effective_root_lh_px: f32 = root_font_px * 1.2;
         if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < out_styles.len) {
             effective_root_font_px = out_styles[@as(usize, doc.root_element)].font_size_px;
+            effective_root_lh_px = out_styles[@as(usize, doc.root_element)].resolvedLineHeight();
         }
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
@@ -13696,7 +14058,7 @@ pub struct Cascade {
                 const ch = if (anc_idx < box_heights.len) box_heights[anc_idx] else 0.0;
                 const has_block = (out_styles[anc_idx].container_type == ContainerType.Size);
                 const container_font_px = out_styles[anc_idx].font_size_px;
-                if (!Cascade.evalContainerCondition(cr.condition, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px)) continue;
+                if (!Cascade.evalContainerCondition(cr.condition, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px)) continue;
 
                 const nested_opt = std.heap.page_allocator.alloc(CssRule, 8) catch null;
                 if (nested_opt == null) continue;

@@ -5249,3 +5249,11 @@
 - **核心修复**：
   - `src/layout/layout.cp`：`getReplacedSizeWithStyle` 改调 `getReplacedSizeEx`，按 `width_reverted_to_ua` / `height_reverted_to_ua` 忽略 HTML `width`/`height` 属性（**16/16 = 100%**）。
 - **验证**：`presentational-hints-rollback` **16/16 (100%)** (`906ms`)。
+
+## Phase 1513: 合批通关 10 项 WPT（Cascade 88/90、Conditional at-* 100%、Color 53/56、DOM/Nodes +4）
+- **核心修复**：
+  - **Cascade 88/90**：`matcher.cp` (`selectorHasVisited`) + `cascade.cp` (`:visited` 白名单过滤与 `@keyframes --*` 自定义属性插值回退) + `animations_css_impl.cp` (`transitionPropMatches`)。
+  - **Conditional `at-*` 67/67 (100%)**：`cascade.cp` (`parseDeclsFromBody` 消除悬垂栈切片、`parseContainerLengthPx` 字体单位) + `taffy_driver.cp`/`moli_adapter.cp` (`container-type` 尺寸包含) + `wpt_native_runner.cp` (`wptComputeStylesAndLayout`)。
+  - **Color 53/56**：`cssom_norm_impl.cp` & `cssom_color_impl.cp`（`hsl`/`hwb` `none` 分量保留与同源组传播，`color-computed-hsl` **3,753/3,753**、`color-computed-hwb` **56/56**）。
+  - **DOM/Nodes +4**：`wpt_native_runner.cp`（XML 实体解码、`_isHtml=false`）、`window_page_ops_impl.cp`、`node_core_impl.cp`（Fragment 先脚本后 CE 回调）、`node_dom_core_impl.cp`（`_isValue`）、`index_doc_ext_impl.cp`、`element_ext_impl.cp`、`parser.cp`/`tree_builder.cp`（XHTML 自闭合标签）。
+- **验证**：`wpt_native_cli` Debug 增量构建 `17.74s`，`cascade` 3/3、`dom/nodes` 4/5、`color-computed-hsl` 3,753/3,753、`color-computed-hwb` 56/56 全绿。

@@ -2824,7 +2824,7 @@ fn wptExecuteReftestScripts(
             }
         }
         if (code_to_eval.len == 0) {
-            wptCollectScriptCode(doc, sid, allocator, &script_buf)?;
+            wptCollectScriptCode(doc, sid, allocator, &script_buf, wptXmlMimeFromPath(rel_path).len > 0)?;
             code_to_eval = script_buf.items;
         }
         const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");
@@ -2906,6 +2906,29 @@ fn wptExecuteReftestScripts(
     ctx.drainJobs();
 }
 
+fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet_ptr: *StyleSheet, styles: []ComputedStyle, layout: *LayoutTree) {
+    Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
+    layout.computeLayout(doc, styles) catch {};
+    if (sheet_ptr.container_rule_count == 0 || styles.len == 0) return;
+
+    let box_w = allocator.alloc(f32, styles.len) catch return;
+    defer allocator.free(box_w);
+    let box_h = allocator.alloc(f32, styles.len) catch return;
+    defer allocator.free(box_h);
+
+    let cq_pass: usize = 0;
+    while (cq_pass < 3) : (cq_pass += 1) {
+        let bi: usize = 0;
+        while (bi < styles.len) : (bi += 1) {
+            const br = layout.getBoundingClientRect(@as(u32, @intCast(bi)));
+            box_w[bi] = br.width;
+            box_h[bi] = br.height;
+        }
+        Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w, box_h, 16.0);
+        layout.computeLayout(doc, styles) catch {};
+    }
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -2941,9 +2964,9 @@ fn wptRenderHtmlToRgba(
     let alloc_count = @max(node_count, @as(usize, 1));
     let styles = allocator.alloc(ComputedStyle, alloc_count)?;
     defer allocator.free(styles);
+
     if (node_count > 0) {
-        Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
-        layout.computeLayout(&doc, styles[0..node_count]) catch {};
+        wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
     }
 
     if (std.mem.indexOf(u8, html, "<script") != null || std.mem.indexOf(u8, html, "<SCRIPT") != null) {
@@ -2969,8 +2992,7 @@ fn wptRenderHtmlToRgba(
             }
             node_count = new_node_count;
             if (node_count > 0) {
-                Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
-                layout.computeLayout(&doc, styles[0..node_count]) catch {};
+                wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
             }
         }
     }
@@ -3904,7 +3926,51 @@ fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out
     }
 }
 
-fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8))! {
+fn wptDecodeXmlEntitiesInPlace(out: *std.ArrayListUnmanaged(u8)) {
+    let src = out.items;
+    let r: usize = 0;
+    let w: usize = 0;
+    while (r < src.len) {
+        if (src[r] == '&') {
+            if (r + 4 <= src.len && std.mem.eql(u8, src[r .. r + 4], "&lt;")) {
+                src[w] = '<';
+                w += 1;
+                r += 4;
+                continue;
+            }
+            if (r + 4 <= src.len && std.mem.eql(u8, src[r .. r + 4], "&gt;")) {
+                src[w] = '>';
+                w += 1;
+                r += 4;
+                continue;
+            }
+            if (r + 5 <= src.len && std.mem.eql(u8, src[r .. r + 5], "&amp;")) {
+                src[w] = '&';
+                w += 1;
+                r += 5;
+                continue;
+            }
+            if (r + 6 <= src.len && std.mem.eql(u8, src[r .. r + 6], "&quot;")) {
+                src[w] = '"';
+                w += 1;
+                r += 6;
+                continue;
+            }
+            if (r + 6 <= src.len && std.mem.eql(u8, src[r .. r + 6], "&apos;")) {
+                src[w] = '\'';
+                w += 1;
+                r += 6;
+                continue;
+            }
+        }
+        src[w] = src[r];
+        w += 1;
+        r += 1;
+    }
+    out.items.len = w;
+}
+
+fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), is_xml: bool)! {
     out.items.len = 0;
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
     const n = &doc.nodes.items[@as(usize, node_id)];
@@ -3925,6 +3991,8 @@ fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.me
         const inner = trimmed[9 .. trimmed.len - 3];
         std.mem.copyForwards(u8, out.items[0..inner.len], inner);
         out.items.len = inner.len;
+    } else if (is_xml) {
+        wptDecodeXmlEntitiesInPlace(out);
     }
 }
 
@@ -4373,8 +4441,7 @@ pub struct WptNativeRunner {
 
             let styles = allocator.alloc(ComputedStyle, node_count)?;
             defer allocator.free(styles);
-            Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
-            layout.computeLayout(&doc, styles) catch {};
+            wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
         }
 
         let link_css_buf = std.ArrayListUnmanaged(u8).empty;
@@ -4473,6 +4540,7 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "_contentType", ct_val1);
                 const ct_val2 = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
                 * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "contentType", ct_val2);
+                * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "_isHtml", ctx.eval("false"));
             }
         }
         const shim_val = ctx.evalWithFilename(WPT_TESTHARNESS_SHIM, "testharness.js");
@@ -4547,7 +4615,7 @@ pub struct WptNativeRunner {
             const nonce_attr = doc.getAttribute(sid, "nonce") ?? "";
             if (is_importmap) {
                 if (doc.getAttribute(sid, "src") != null) continue;
-                wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
+                wptCollectScriptCode(&doc, sid, allocator, &script_buf, xml_mime.len > 0)?;
                 const im_code = std.mem.trim(u8, script_buf.items, " \t\r\n");
                 if (im_code.len == 0) continue;
                 let csp_ok = true;
@@ -4614,7 +4682,7 @@ pub struct WptNativeRunner {
                 }
             }
             if (code_to_eval.len == 0) {
-                wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
+                wptCollectScriptCode(&doc, sid, allocator, &script_buf, xml_mime.len > 0)?;
                 code_to_eval = script_buf.items;
                 if (g_wpt_csp_count > 0) {
                     let csp_ok = true;

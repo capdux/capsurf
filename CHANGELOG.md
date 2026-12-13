@@ -7476,3 +7476,10 @@
 - **修改**：
   - `src/layout/layout.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/presentational-hints-rollback` 16/16 (100%)** 全绿，`/css/css-cascade/` 达 **82+/90**）
+
+### Phase 1513 (2026-12-13)
+- **修改**：
+  - `src/css/{cascade,matcher}.cp`、`src/layout/{taffy_driver,moli_adapter}.cp`
+  - `src/js/impl/{animations_css_impl,cssom_norm_impl,cssom_color_impl,node_core_impl,node_dom_core_impl,window_page_ops_impl,index_doc_ext_impl,element_ext_impl}.cp`
+  - `src/html/{parser,tree_builder}.cp`、`src/eval/wpt_native_runner.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（合批通关 **10 个 WPT 文件**：`/css/css-cascade/` **88/90**、`/css/css-conditional/at-*` **67/67 (100%)**、`/css/css-color/` **53/56**、`/dom/nodes/` **196+/251**）

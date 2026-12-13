@@ -1559,17 +1559,29 @@ pub struct Matcher {
         return Matcher.matchesSelectorListPtr(doc, node_id, &list);
     }
 
-    /// Evaluates a `SelectorList` against `node_id` and returns `(matched, max_specificity_u32)`.
-    /// Per W3C Selectors Level 4, when multiple selectors in a selector list match an element,
-    /// the most specific matching selector's specificity applies in cascade resolution.
-    static fn matchBestSpecificity(doc: *const Document, node_id: NodeId, list: *const SelectorList): u32? {
+    static fn selectorHasVisited(sel: *const Selector): bool {
+        let i: usize = 0;
+        while (i < sel.comp_count) : (i += 1) {
+            const comp = &sel.components[i];
+            if (comp.kind == ComponentKind.Pseudo && comp.pseudo_kind == PseudoKind.Visited) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn matchBestSpecificityWithVisited(doc: *const Document, node_id: NodeId, list: *const SelectorList, out_visited_only: *bool): u32? {
         let matched = false;
+        let matched_non_visited = false;
         let max_spec: u32 = 0;
         let i: usize = 0;
         while (i < list.count) : (i += 1) {
             const sel = &list.selectors[i];
             if (Matcher.matchesSelector(doc, node_id, sel)) {
                 matched = true;
+                if (!Matcher.selectorHasVisited(sel)) {
+                    matched_non_visited = true;
+                }
                 const sp = sel.specificityU32();
                 if (sp >= max_spec) {
                     max_spec = sp;
@@ -1577,9 +1589,19 @@ pub struct Matcher {
             }
         }
         if (!matched) {
+            out_visited_only.* = false;
             return null;
         }
+        out_visited_only.* = !matched_non_visited;
         return max_spec;
+    }
+
+    /// Evaluates a `SelectorList` against `node_id` and returns `(matched, max_specificity_u32)`.
+    /// Per W3C Selectors Level 4, when multiple selectors in a selector list match an element,
+    /// the most specific matching selector's specificity applies in cascade resolution.
+    static fn matchBestSpecificity(doc: *const Document, node_id: NodeId, list: *const SelectorList): u32? {
+        let dummy_vis = false;
+        return Matcher.matchBestSpecificityWithVisited(doc, node_id, list, &dummy_vis);
     }
 
     static fn stripPseudoColons(name: []const u8): []const u8 {

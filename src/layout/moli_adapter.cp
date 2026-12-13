@@ -33,6 +33,7 @@ import {
     ListStyleType,
     ListStylePosition,
     VerticalAlignKind,
+    ContainerType,
 } from "../css/cascade.cp";
 import {
     MoliLayoutTree,
@@ -784,7 +785,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     }
     cv.containment.contain_layout = cs.contain_layout;
     cv.containment.contain_paint = cs.contain_paint;
-    cv.containment.contain_size = cs.contain_size || cs.contain_inline_size;
+    cv.containment.contain_size = cs.contain_size || cs.contain_inline_size || (cs.container_type == ContainerType.Size);
     cv.containment.contain_style = cs.contain_style;
     const eff_sb_w: u8 = if (cs.scrollbar_width == 0 && cs.webkit_scrollbar_hidden && !cs.scrollbar_color_non_auto) 2 else cs.scrollbar_width;
     cv.containment.scrollbar_width = if (eff_sb_w == 1) .Thin else if (eff_sb_w == 2) .None else .Auto;
@@ -933,6 +934,10 @@ pub fn computeMoliProjectedBoxes(
                 gap_calcs = ma_extractGapCalcsFromStyleAttr(style_attr, font_px, root_font_px);
             }
         }
+        const is_vert_ct = cs.writing_mode.isVertical();
+        const has_inline_contain = cs.contain_size || cs.contain_inline_size
+            || (cs.container_type == ContainerType.Size) || (cs.container_type == ContainerType.InlineSize);
+        const has_block_contain = cs.contain_size || (cs.container_type == ContainerType.Size);
         grid_placements[si] = MoliGridItemPlacement{
             col_start: cs.grid_col_start,
             col_end: cs.grid_col_end,
@@ -992,6 +997,8 @@ pub fn computeMoliProjectedBoxes(
             margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             webfont: cs.webfont,
             line_clamp: if (cs.is_line_clamped && cs.webkit_line_clamp > 0) cs.webkit_line_clamp else 0,
+            contain_width: if (is_vert_ct) has_block_contain else has_inline_contain,
+            contain_height: if (is_vert_ct) has_inline_contain else has_block_contain,
         };
     }
 

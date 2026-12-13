@@ -2079,6 +2079,9 @@ fn extMakeAttrEntry(
     defer JS_FreeValue(ctx, attr_list);
 
     const is_html = extIsHtmlElement(ctx, this_val);
+    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    const is_html_doc = extIsHtmlDocNode(ctx, od);
+    JS_FreeValue(ctx, od);
     let ns_buf: [128]u8 = [0; 128];
     const ns_str = extGetPropStringAlloc(ctx, this_val, "namespaceURI", ns_buf[0..]);
     const is_svg = std.mem.eql(u8, ns_str, "http://www.w3.org/2000/svg");
@@ -2112,7 +2115,7 @@ fn extMakeAttrEntry(
                             const ascii_lower = extAsciiLowerBuf(raw_name, lower_dst);
 
                             let adj_name = raw_name;
-                            if (is_html) {
+                            if (is_html && is_html_doc) {
                                 adj_name = ascii_lower;
                             } else if (is_svg) {
                                 if (mapped := svgAttrCaseLookup(ascii_lower)) {
@@ -2133,7 +2136,7 @@ fn extMakeAttrEntry(
                             }
 
                             let ns_val = jsNull();
-                            if (!is_html) {
+                            if (!is_html || !is_html_doc) {
                                 if (std.mem.eql(u8, pfx_slice, "xml")) {
                                     ns_val = jsNewString(ctx, "http://www.w3.org/XML/1998/namespace");
                                 } else if (std.mem.eql(u8, pfx_slice, "xmlns") || std.mem.eql(u8, adj_name, "xmlns")) {
@@ -2151,7 +2154,7 @@ fn extMakeAttrEntry(
                             * = JS_SetPropertyUint32(ctx, attr_list, list_idx, JS_DupValue(ctx, entry));
                             list_idx += 1;
 
-                            const map_key = if (is_html) jsNewString(ctx, ascii_lower) else jsNewString(ctx, adj_name);
+                            const map_key = if (is_html && is_html_doc) jsNewString(ctx, ascii_lower) else jsNewString(ctx, adj_name);
                             let margs: [2]JSValue = [map_key, entry];
                             const mr = unsafe { JS_Call(ctx, st.map_set, attrs_map, 2, @ptrCast(&margs[0])) };
                             JS_FreeValue(ctx, map_key);

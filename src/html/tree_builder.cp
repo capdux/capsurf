@@ -60,6 +60,7 @@ pub struct TreeBuilder {
 
     frameset_ok: bool = true,
     foster_parenting: bool = false,
+    is_xhtml: bool = false,
 
     static fn initInPlace(tb: *TreeBuilder, doc: *Document) {
         tb.doc = doc;
@@ -1115,19 +1116,31 @@ pub struct TreeBuilder {
             .Tag => |*tag_tok| {
                 if (tag_tok.kind == TagKind.Start) {
                     if (tag_tok.tag == HtmlTag.Title) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.InHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.RcData;
                         return NextTokenizerState.RcData;
                     } else if (tag_tok.tag == HtmlTag.Style) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.InHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.RawText;
                         return NextTokenizerState.RawText;
                     } else if (tag_tok.tag == HtmlTag.Script) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.InHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.ScriptData;
@@ -1177,19 +1190,31 @@ pub struct TreeBuilder {
                         _.mode = InsertionMode.InFrameset;
                         return NextTokenizerState.Data;
                     } else if (tag_tok.tag == HtmlTag.Title) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.AfterHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.RcData;
                         return NextTokenizerState.RcData;
                     } else if (tag_tok.tag == HtmlTag.Style) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.AfterHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.RawText;
                         return NextTokenizerState.RawText;
                     } else if (tag_tok.tag == HtmlTag.Script) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.AfterHead;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.ScriptData;
@@ -1332,13 +1357,21 @@ pub struct TreeBuilder {
                         _.mode = InsertionMode.InTable;
                         return NextTokenizerState.Data;
                     } else if (tag == HtmlTag.Style || tag == HtmlTag.Xmp || tag == HtmlTag.Iframe) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.InBody;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.RawText;
                         return NextTokenizerState.RawText;
                     } else if (tag == HtmlTag.Script) {
-                        _.insertElement(tag_tok);
+                        * = _.insertElement(tag_tok);
+                        if (_.is_xhtml && tag_tok.self_closing) {
+                            * = _.popElement();
+                            return NextTokenizerState.Data;
+                        }
                         _.orig_mode = InsertionMode.InBody;
                         _.mode = InsertionMode.Text;
                         _.text_tokenizer_state = NextTokenizerState.ScriptData;

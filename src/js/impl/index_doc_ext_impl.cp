@@ -698,17 +698,43 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     return node;
 }
 
+fn deIsXmlNameStartChar(cp: u21): bool {
+    return cp == ':' ||
+        (cp >= 'A' && cp <= 'Z') ||
+        cp == '_' ||
+        (cp >= 'a' && cp <= 'z') ||
+        (cp >= 0xC0 && cp <= 0xD6) ||
+        (cp >= 0xD8 && cp <= 0xF6) ||
+        (cp >= 0xF8 && cp <= 0x2FF) ||
+        (cp >= 0x370 && cp <= 0x37D) ||
+        (cp >= 0x37F && cp <= 0x1FFF) ||
+        (cp >= 0x200C && cp <= 0x200D) ||
+        (cp >= 0x2070 && cp <= 0x218F) ||
+        (cp >= 0x2C00 && cp <= 0x2FEF) ||
+        (cp >= 0x3001 && cp <= 0xD7FF) ||
+        (cp >= 0xF900 && cp <= 0xFDCF) ||
+        (cp >= 0xFDF0 && cp <= 0xFFFD) ||
+        (cp >= 0x10000 && cp <= 0xEFFFF);
+}
+
+fn deIsXmlNameChar(cp: u21): bool {
+    return deIsXmlNameStartChar(cp) ||
+        cp == '-' ||
+        cp == '.' ||
+        (cp >= '0' && cp <= '9') ||
+        cp == 0xB7 ||
+        (cp >= 0x0300 && cp <= 0x036F) ||
+        (cp >= 0x203F && cp <= 0x2040);
+}
+
 fn deIsValidPiTarget(t: []const u8): bool {
     if (t.len == 0) return false;
-    const b0 = t[0];
-    const first_ok = (b0 >= 'A' && b0 <= 'Z') || (b0 >= 'a' && b0 <= 'z') || b0 == '_' || b0 >= 0xC0;
-    if (!first_ok) return false;
-    let i: usize = 1;
-    while (i < t.len) : (i += 1) {
-        const b = t[i];
-        const ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') ||
-            b == '.' || b == '_' || b == ':' || b == '-' || b >= 0x80;
-        if (!ok) return false;
+    let view = std.unicode.Utf8View.init(t) catch return false;
+    let it = view.iterator();
+    const first = it.nextCodepoint() orelse return false;
+    if (!deIsXmlNameStartChar(first)) return false;
+    while (cp := it.nextCodepoint()) {
+        if (!deIsXmlNameChar(cp)) return false;
     }
     return true;
 }

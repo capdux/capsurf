@@ -671,7 +671,7 @@ fn getSpaceCats(sp: []const u8): ([3]u8)? {
         { const _r: [3]u8 = ['L', 'C', 'H']; return _r; }
     }
     if (std.mem.eql(u8, sp, "hsl")) {
-        { const _r: [3]u8 = ['H', 'C', 'L']; return _r; }
+        { const _r: [3]u8 = ['H', 'S', 'L']; return _r; }
     }
     if (std.mem.eql(u8, sp, "hwb")) {
         { const _r: [3]u8 = ['H', 'W', 'B']; return _r; }
@@ -1441,7 +1441,9 @@ fn convertColor(parsed: ParsedColor, targetSpace: []const u8): ([4](f64?))? {
     let missing_b = false;
     let missing_L = false;
     let missing_a = false;
+    let missing_ab_b = false;
     let missing_C = false;
+    let missing_S = false;
     let missing_H = false;
     let missing_W = false;
     let missing_B = false;
@@ -1455,7 +1457,9 @@ fn convertColor(parsed: ParsedColor, targetSpace: []const u8): ([4](f64?))? {
                 else if (cat == 'b') missing_b = true;
                 else if (cat == 'L') missing_L = true;
                 else if (cat == 'a') missing_a = true;
+                else if (cat == 'b' && (std.mem.eql(u8, parsed.space, "lab") || std.mem.eql(u8, parsed.space, "oklab"))) missing_ab_b = true;
                 else if (cat == 'C') missing_C = true;
+                else if (cat == 'S') missing_S = true;
                 else if (cat == 'H') missing_H = true;
                 else if (cat == 'W') missing_W = true;
                 else if (cat == 'B') missing_B = true;
@@ -1464,20 +1468,54 @@ fn convertColor(parsed: ParsedColor, targetSpace: []const u8): ([4](f64?))? {
     }
     const xyz = toXyzD65(parsed);
     let out = fromXyzD65(xyz, sp);
+    const src_is_lab = std.mem.eql(u8, parsed.space, "lab") || std.mem.eql(u8, parsed.space, "oklab");
+    const src_is_lch = std.mem.eql(u8, parsed.space, "lch") || std.mem.eql(u8, parsed.space, "oklch");
+    const src_is_hsl = std.mem.eql(u8, parsed.space, "hsl");
+    const src_is_hwb = std.mem.eql(u8, parsed.space, "hwb");
     if (dstCats := getSpaceCats(sp)) {
         let i: usize = 0;
         while (i < 3) : (i += 1) {
             const cat = dstCats[i];
-            const is_missing =
+            let is_missing =
                 (cat == 'r' && missing_r) ||
                 (cat == 'g' && missing_g) ||
                 (cat == 'b' && missing_b) ||
-                (cat == 'L' && missing_L) ||
-                (cat == 'a' && missing_a) ||
+                (cat == 'L' && (missing_L && !src_is_hsl)) ||
+                (cat == 'H' && (missing_H && !src_is_lch)) ||
                 (cat == 'C' && missing_C) ||
-                (cat == 'H' && missing_H) ||
+                (cat == 'S' && missing_S) ||
                 (cat == 'W' && missing_W) ||
                 (cat == 'B' && missing_B);
+            if ((cat == 'a' || cat == 'b') && (std.mem.eql(u8, sp, "lab") || std.mem.eql(u8, sp, "oklab"))) {
+                if (src_is_lab) {
+                    is_missing = if (cat == 'a') missing_a else missing_ab_b;
+                } else if (src_is_lch) {
+                    is_missing = missing_C && missing_H;
+                }
+            }
+            if ((cat == 'C' || cat == 'H') && (std.mem.eql(u8, sp, "lch") || std.mem.eql(u8, sp, "oklch"))) {
+                if (src_is_lch) {
+                    is_missing = if (cat == 'C') missing_C else missing_H;
+                } else if (src_is_lab) {
+                    is_missing = missing_a && missing_ab_b;
+                }
+            }
+            if ((cat == 'S' || cat == 'L') && std.mem.eql(u8, sp, "hsl")) {
+                if (src_is_hwb) {
+                    is_missing = missing_W && missing_B;
+                } else if (src_is_hsl) {
+                    is_missing = if (cat == 'S') missing_S else missing_L;
+                } else if (cat == 'L') {
+                    is_missing = missing_L;
+                }
+            }
+            if ((cat == 'W' || cat == 'B') && std.mem.eql(u8, sp, "hwb")) {
+                if (src_is_hsl) {
+                    is_missing = missing_S && missing_L;
+                } else if (src_is_hwb) {
+                    is_missing = if (cat == 'W') missing_W else missing_B;
+                }
+            }
             if (is_missing) out[i] = null;
         }
     }
@@ -1739,7 +1777,9 @@ fn mixColorsWithCC(
 
     let outSpace = space;
     let outCh: [3](f64?) = res;
-    if (std.mem.eql(u8, space, "hsl") || std.mem.eql(u8, space, "hwb")) {
+    const keep_cyl_none = (std.mem.eql(u8, space, "hsl") || std.mem.eql(u8, space, "hwb")) &&
+        (res[0] == null || res[1] == null || res[2] == null || a == null);
+    if ((std.mem.eql(u8, space, "hsl") || std.mem.eql(u8, space, "hwb")) && !keep_cyl_none) {
         const tmp = convertColor(ParsedColor{ space: space, ch: [res[0], res[1], res[2], a] }, "srgb") orelse return null;
         outSpace = "srgb";
         outCh = arr3Opt(tmp[0], tmp[1], tmp[2]);
@@ -1757,6 +1797,11 @@ fn mixColorsWithCC(
         aStr = " / none";
     }
     const s0 = fmtNum(alloc, outCh[0]);
+    if (keep_cyl_none) {
+        const s1 = if (v1 := outCh[1]) (std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, v1)}) catch "none") else "none";
+        const s2 = if (v2 := outCh[2]) (std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, v2)}) catch "none") else "none";
+        return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{ outSpace, s0, s1, s2, aStr }) catch null;
+    }
     const s1 = fmtNum(alloc, outCh[1]);
     const s2 = fmtNum(alloc, outCh[2]);
     if (std.mem.eql(u8, outSpace, "lab") ||
@@ -1787,6 +1832,142 @@ fn evalContrastColor(alloc: std.mem.Allocator, val: []const u8, depth: u32): ([]
 // =========================================================================
 // 8. normalizeSingleColor
 // =========================================================================
+
+fn mixManyColorsWithCC(
+    alloc: std.mem.Allocator,
+    rawSpace: []const u8,
+    item_strs: []const []const u8,
+    currentColorStr: []const u8,
+    depth: u32,
+): ([]const u8)? {
+    if (item_strs.len == 0) return null;
+    const space = if (std.mem.eql(u8, rawSpace, "xyz")) "xyz-d65" else rawSpace;
+    const cats = getSpaceCats(space) orelse return null;
+
+    let convs: std.ArrayListUnmanaged([4](f64?)) = .empty;
+    let pcts: std.ArrayListUnmanaged(f64?) = .empty;
+    let spec_sum: f64 = 0.0;
+    let unspec_cnt: usize = 0;
+
+    for (raw_item of item_strs) {
+        const mi = parseMixItem(alloc, raw_item);
+        const parsed = parseAnyColorWithCC(alloc, mi.col, currentColorStr, depth + 1) orelse return null;
+        const conv = convertColor(parsed, space) orelse return null;
+        convs.append(alloc, conv) catch return null;
+        pcts.append(alloc, mi.pct) catch return null;
+        if (pv := mi.pct) {
+            if (pv < 0.0) return null;
+            spec_sum += pv;
+        } else {
+            unspec_cnt += 1;
+        }
+    }
+
+    let resolved_pcts: std.ArrayListUnmanaged(f64) = .empty;
+    let total_sum: f64 = 0.0;
+    for (p_opt of pcts.items) {
+        let pv: f64 = 0.0;
+        if (p := p_opt) {
+            pv = p;
+        } else if (item_strs.len == 1) {
+            pv = 100.0;
+        } else {
+            pv = (100.0 - spec_sum) / @as(f64, @floatFromInt(unspec_cnt));
+        }
+        if (pv < 0.0) return null;
+        resolved_pcts.append(alloc, pv) catch return null;
+        total_sum += pv;
+    }
+
+    const alphaMult = if (total_sum < 100.0) total_sum / 100.0 else 1.0;
+    let weights: std.ArrayListUnmanaged(f64) = .empty;
+    const n_f = @as(f64, @floatFromInt(item_strs.len));
+    for (pv of resolved_pcts.items) {
+        const w = if (total_sum > 0.0) pv / total_sum else 1.0 / n_f;
+        weights.append(alloc, w) catch return null;
+    }
+
+    let a_sum: f64 = 0.0;
+    let a_wsum: f64 = 0.0;
+    let idx: usize = 0;
+    while (idx < convs.items.len) : (idx += 1) {
+        if (av := convs.items[idx][3]) {
+            a_sum += av * weights.items[idx];
+            a_wsum += weights.items[idx];
+        }
+    }
+    const a: f64? = if (a_wsum > 0.0) a_sum / a_wsum else null;
+    const pa: f64 = a ?? 1.0;
+
+    let res: [3](f64?) = [0.0, 0.0, 0.0];
+    let k: usize = 0;
+    while (k < 3) : (k += 1) {
+        let num_p: f64 = 0.0;
+        let den_p: f64 = 0.0;
+        let num_u: f64 = 0.0;
+        let den_u: f64 = 0.0;
+        let any_present = false;
+        let j: usize = 0;
+        while (j < convs.items.len) : (j += 1) {
+            if (v := convs.items[j][k]) {
+                any_present = true;
+                const w = weights.items[j];
+                const paj: f64 = convs.items[j][3] ?? pa;
+                num_p += v * paj * w;
+                den_p += paj * w;
+                num_u += v * w;
+                den_u += w;
+            }
+        }
+        if (!any_present) {
+            res[k] = null;
+        } else if (cats[k] == 'H') {
+            res[k] = @mod(@mod(num_u / den_u, 360.0) + 360.0, 360.0);
+        } else if (den_p > 0.0) {
+            res[k] = num_p / den_p;
+        } else {
+            res[k] = num_u / den_u;
+        }
+    }
+
+    let outSpace = space;
+    let outCh: [3](f64?) = res;
+    const keep_cyl_none = (std.mem.eql(u8, space, "hsl") || std.mem.eql(u8, space, "hwb")) &&
+        (res[0] == null || res[1] == null || res[2] == null || a == null);
+    if ((std.mem.eql(u8, space, "hsl") || std.mem.eql(u8, space, "hwb")) && !keep_cyl_none) {
+        const tmp = convertColor(ParsedColor{ space: space, ch: [res[0], res[1], res[2], a] }, "srgb") orelse return null;
+        outSpace = "srgb";
+        outCh = arr3Opt(tmp[0], tmp[1], tmp[2]);
+    }
+    let fa: f64? = null;
+    if (av := a) {
+        fa = av * alphaMult;
+    }
+    let aStr: []const u8 = "";
+    if (fav := fa) {
+        if (fav < 1.0 - 1e-6) {
+            aStr = std.fmt.allocPrint(alloc, " / {s}", .{fmtNum(alloc, fav)}) catch "";
+        }
+    } else {
+        aStr = " / none";
+    }
+    const s0 = fmtNum(alloc, outCh[0]);
+    if (keep_cyl_none) {
+        const s1 = if (v1 := outCh[1]) (std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, v1)}) catch "none") else "none";
+        const s2 = if (v2 := outCh[2]) (std.fmt.allocPrint(alloc, "{s}%", .{fmtNum(alloc, v2)}) catch "none") else "none";
+        return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{ outSpace, s0, s1, s2, aStr }) catch null;
+    }
+    const s1 = fmtNum(alloc, outCh[1]);
+    const s2 = fmtNum(alloc, outCh[2]);
+    if (std.mem.eql(u8, outSpace, "lab") ||
+        std.mem.eql(u8, outSpace, "lch") ||
+        std.mem.eql(u8, outSpace, "oklab") ||
+        std.mem.eql(u8, outSpace, "oklch"))
+    {
+        return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{ outSpace, s0, s1, s2, aStr }) catch null;
+    }
+    return std.fmt.allocPrint(alloc, "color({s} {s} {s} {s}{s})", .{ outSpace, s0, s1, s2, aStr }) catch null;
+}
 
 fn clamp255(x: f64): i32 {
     if (std.math.isNan(x)) return 0;
@@ -2371,9 +2552,19 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                     std.ascii.eqlIgnoreCase(ev2, "none") ||
                     (evA.len > 0 && std.ascii.eqlIgnoreCase(evA, "none"))))
                 {
-                    if (srgbStr := formatRgbWithNoneAsSrgb(alloc, ev0, ev1, ev2, evA)) {
-                        return srgbStr;
-                    }
+                    const hStr = normHueDeg(alloc, ev0);
+                    const sRaw = fmtSl(alloc, ev1, true);
+                    const sStr = if (!std.mem.eql(u8, sRaw, "none") && !startsWithIgnoreCase(sRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{sRaw}) catch sRaw)
+                    else
+                        sRaw;
+                    const lRaw = fmtSl(alloc, ev2, false);
+                    const lStr = if (!std.mem.eql(u8, lRaw, "none") && !startsWithIgnoreCase(lRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{lRaw}) catch lRaw)
+                    else
+                        lRaw;
+                    const aOut = if (evA.len > 0) normAlphaOut(alloc, if (slash.len == 2) slash[1] else chParts[3]) else "";
+                    return std.fmt.allocPrint(alloc, "hsl({s} {s} {s}{s})", .{ hStr, sStr, lStr, aOut }) catch val;
                 }
                 if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
@@ -2416,9 +2607,19 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                     std.ascii.eqlIgnoreCase(ev2, "none") ||
                     (evA.len > 0 && std.ascii.eqlIgnoreCase(evA, "none"))))
                 {
-                    if (srgbStr := formatRgbWithNoneAsSrgb(alloc, ev0, ev1, ev2, evA)) {
-                        return srgbStr;
-                    }
+                    const hStr = normHueDeg(alloc, ev0);
+                    const sRaw = fmtSl(alloc, ev1, true);
+                    const sStr = if (!std.mem.eql(u8, sRaw, "none") && !startsWithIgnoreCase(sRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{sRaw}) catch sRaw)
+                    else
+                        sRaw;
+                    const lRaw = fmtSl(alloc, ev2, false);
+                    const lStr = if (!std.mem.eql(u8, lRaw, "none") && !startsWithIgnoreCase(lRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{lRaw}) catch lRaw)
+                    else
+                        lRaw;
+                    const aOut = if (evA.len > 0) normAlphaOut(alloc, if (slash.len == 2) slash[1] else chParts[3]) else "";
+                    return std.fmt.allocPrint(alloc, "hsl({s} {s} {s}{s})", .{ hStr, sStr, lStr, aOut }) catch val;
                 }
                 if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
@@ -2475,6 +2676,26 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                 const ev1 = evalColorExpr(alloc, chParts[1]);
                 const ev2 = evalColorExpr(alloc, chParts[2]);
                 const evA = if (slash.len == 2) evalColorExpr(alloc, slash[1]) else "";
+                if (!hasTopLevelComma(body) &&
+                    (std.ascii.eqlIgnoreCase(ev0, "none") ||
+                    std.ascii.eqlIgnoreCase(ev1, "none") ||
+                    std.ascii.eqlIgnoreCase(ev2, "none") ||
+                    (evA.len > 0 && std.ascii.eqlIgnoreCase(evA, "none"))))
+                {
+                    const hStr = normHueDeg(alloc, ev0);
+                    const wRaw = fmtWb(alloc, ev1);
+                    const wStr = if (!std.mem.eql(u8, wRaw, "none") && !startsWithIgnoreCase(wRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{wRaw}) catch wRaw)
+                    else
+                        wRaw;
+                    const bRaw = fmtWb(alloc, ev2);
+                    const bStr = if (!std.mem.eql(u8, bRaw, "none") && !startsWithIgnoreCase(bRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{bRaw}) catch bRaw)
+                    else
+                        bRaw;
+                    const aOut = if (evA.len > 0) normAlphaOut(alloc, slash[1]) else "";
+                    return std.fmt.allocPrint(alloc, "hwb({s} {s} {s}{s})", .{ hStr, wStr, bStr, aOut }) catch val;
+                }
                 if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
                     startsWithIgnoreCase(ev2, "calc(") ||
@@ -2618,10 +2839,9 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
 
             let space: ([]const u8)? = null;
             let hueMethod: []const u8 = "shorter hue";
-            let item1: []const u8 = "";
-            let item2: []const u8 = "";
+            let start_idx: usize = 0;
 
-            if (parts.items.len == 3 && startsWithIgnoreCase(parts.items[0], "in") && parts.items[0].len > 2 && isCssWs(parts.items[0][2])) {
+            if (parts.items.len >= 2 && startsWithIgnoreCase(parts.items[0], "in") && parts.items[0].len > 2 && isCssWs(parts.items[0][2])) {
                 const spStr = toLowerAlloc(alloc, trimCss(parts.items[0][3..]));
                 const spTokens = splitCssTokens(alloc, spStr);
                 if (spTokens.len > 0) {
@@ -2629,33 +2849,38 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                     if (spTokens.len > 1) {
                         hueMethod = joinSpace(alloc, spTokens[1..]);
                     }
-                    item1 = parts.items[1];
-                    item2 = parts.items[2];
+                    start_idx = 1;
                 }
-            } else if (parts.items.len == 2 && !(startsWithIgnoreCase(parts.items[0], "in") && parts.items[0].len > 2 && isCssWs(parts.items[0][2]))) {
+            } else if (parts.items.len >= 1 && !(startsWithIgnoreCase(parts.items[0], "in") && parts.items[0].len > 2 && isCssWs(parts.items[0][2]))) {
                 space = "oklab";
                 hueMethod = "shorter hue";
-                item1 = parts.items[0];
-                item2 = parts.items[1];
+                start_idx = 0;
             }
 
             if (sp := space) {
-                const m1 = parseMixItem(alloc, item1);
-                const m2 = parseMixItem(alloc, item2);
-                let p1 = m1.pct;
-                let p2 = m2.pct;
-                if (p1 == null && p2 == null) {
-                    p1 = 50.0;
-                    p2 = 50.0;
-                } else if (p1 == null) {
-                    p1 = 100.0 - p2.?;
-                } else if (p2 == null) {
-                    p2 = 100.0 - p1.?;
-                }
-                const pv1 = p1.?;
-                const pv2 = p2.?;
-                if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 >= 0.0) {
-                    if (mixed := mixColorsWithCC(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, currentColorStr, depth + 1)) {
+                const n_items = parts.items.len - start_idx;
+                if (n_items == 2) {
+                    const m1 = parseMixItem(alloc, parts.items[start_idx]);
+                    const m2 = parseMixItem(alloc, parts.items[start_idx + 1]);
+                    let p1 = m1.pct;
+                    let p2 = m2.pct;
+                    if (p1 == null && p2 == null) {
+                        p1 = 50.0;
+                        p2 = 50.0;
+                    } else if (p1 == null) {
+                        p1 = 100.0 - p2.?;
+                    } else if (p2 == null) {
+                        p2 = 100.0 - p1.?;
+                    }
+                    const pv1 = p1.?;
+                    const pv2 = p2.?;
+                    if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 >= 0.0) {
+                        if (mixed := mixColorsWithCC(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, currentColorStr, depth + 1)) {
+                            return mixed;
+                        }
+                    }
+                } else if (n_items == 1 || n_items >= 3) {
+                    if (mixed := mixManyColorsWithCC(alloc, sp, parts.items[start_idx..], currentColorStr, depth + 1)) {
                         return mixed;
                     }
                 }
@@ -2968,8 +3193,18 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             null
         else
             oh;
-        const os_opt: f64? = if (isMissingCat(parsedOrigin, 'C')) null else os * 100.0;
-        const ol_opt: f64? = if (isMissingCat(parsedOrigin, 'L')) null else ol * 100.0;
+        const os_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hsl"))
+            parsedOrigin.ch[1]
+        else if (isMissingCat(parsedOrigin, 'S'))
+            null
+        else
+            os * 100.0;
+        const ol_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hsl"))
+            parsedOrigin.ch[2]
+        else if (isMissingCat(parsedOrigin, 'L'))
+            null
+        else
+            ol * 100.0;
         const vars: [4]RelVar = [
             RelVar{ name: "h", val: oh_opt },
             RelVar{ name: "s", val: os_opt },
@@ -3021,8 +3256,18 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             null
         else
             oh;
-        const ow_opt: f64? = if (isMissingCat(parsedOrigin, 'W')) null else ow;
-        const ob_opt: f64? = if (isMissingCat(parsedOrigin, 'B')) null else obk;
+        const ow_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hwb"))
+            parsedOrigin.ch[1]
+        else if (isMissingCat(parsedOrigin, 'W'))
+            null
+        else
+            ow;
+        const ob_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hwb"))
+            parsedOrigin.ch[2]
+        else if (isMissingCat(parsedOrigin, 'B'))
+            null
+        else
+            obk;
         const vars: [4]RelVar = [
             RelVar{ name: "h", val: oh_opt },
             RelVar{ name: "w", val: ow_opt },

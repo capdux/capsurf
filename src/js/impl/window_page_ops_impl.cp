@@ -978,7 +978,7 @@ fn poGetOwnerDocHtmlFlag(ctx: *JSContext, root: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const ct = poToSlice(ctx, alloc, ct_v);
     defer alloc.free(ct);
-    return !std.mem.eql(u8, ct, "application/xml") && !std.mem.eql(u8, ct, "text/xml");
+    return !std.mem.eql(u8, ct, "application/xml") && !std.mem.eql(u8, ct, "text/xml") && !std.mem.eql(u8, ct, "application/xhtml+xml") && !std.mem.eql(u8, ct, "image/svg+xml");
 }
 
 fn poGetOwnerDocQuirksFlag(ctx: *JSContext, root: JSValue): bool {

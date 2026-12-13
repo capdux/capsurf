@@ -264,6 +264,8 @@ pub struct MoliGridItemPlacement {
     margin_bottom_calc: MoliCalcDim = MoliCalcDim{},
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
     line_clamp: u32 = 0,
+    contain_width: bool = false,
+    contain_height: bool = false,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -2242,22 +2244,27 @@ fn td_applyIntrinsicSizing(
 
     const has_w_intr = td_isContentIntrinsic(gp.width_intrinsic) || td_isContentIntrinsic(gp.min_width_intrinsic) || td_isContentIntrinsic(gp.max_width_intrinsic);
     if (has_w_intr) {
-        const min_sz = td_measureContentSize(ctx, tid, style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
-        const max_sz = td_measureContentSize(ctx, tid, style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
-        const inset_w: f32 = if (style.box_sizing == .ContentBox)
-            (style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
-                + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w))
-        else
-            0.0;
-        const min_w = @max(0.0, min_sz[0] - inset_w);
-        const max_w = @max(0.0, max_sz[0] - inset_w);
-        const ml = style.margin.left.resolveOrZero(avail_w);
-        const mr = style.margin.right.resolveOrZero(avail_w);
-        const eff_avail = if (std.math.isFinite(avail_w) && avail_w > 0.0)
-            @max(0.0, avail_w - ml - mr - inset_w)
-        else
-            max_w;
-        const fit_w = @min(max_w, @max(min_w, eff_avail));
+        let min_w: f32 = 0.0;
+        let max_w: f32 = 0.0;
+        let fit_w: f32 = 0.0;
+        if (!(gp.contain_width && style.aspect_ratio == null)) {
+            const min_sz = td_measureContentSize(ctx, tid, style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
+            const max_sz = td_measureContentSize(ctx, tid, style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
+            const inset_w: f32 = if (style.box_sizing == .ContentBox)
+                (style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
+                    + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w))
+            else
+                0.0;
+            min_w = @max(0.0, min_sz[0] - inset_w);
+            max_w = @max(0.0, max_sz[0] - inset_w);
+            const ml = style.margin.left.resolveOrZero(avail_w);
+            const mr = style.margin.right.resolveOrZero(avail_w);
+            const eff_avail = if (std.math.isFinite(avail_w) && avail_w > 0.0)
+                @max(0.0, avail_w - ml - mr - inset_w)
+            else
+                max_w;
+            fit_w = @min(max_w, @max(min_w, eff_avail));
+        }
 
         if (gp.width_intrinsic == .MinContent) { style.size.width = taffy.Dimension.length(min_w); changed = true; }
         else if (gp.width_intrinsic == .MaxContent) { style.size.width = taffy.Dimension.length(max_w); changed = true; }
@@ -2274,19 +2281,22 @@ fn td_applyIntrinsicSizing(
 
     const has_h_intr = td_isContentIntrinsic(gp.height_intrinsic) || td_isContentIntrinsic(gp.min_height_intrinsic) || td_isContentIntrinsic(gp.max_height_intrinsic);
     if (has_h_intr) {
-        const w_avail = if (style.size.width.kind == .Length)
-            TAvail.definite(style.size.width.value)
-        else if (std.math.isFinite(avail_w) && avail_w > 0.0)
-            TAvail.definite(avail_w)
-        else
-            TAvail.maxContent();
-        const h_sz = td_measureContentSize(ctx, tid, style, w_avail, TAvail.maxContent(), false, true)?;
-        const inset_h: f32 = if (style.box_sizing == .ContentBox)
-            (style.padding.top.resolveOrZero(avail_w) + style.padding.bottom.resolveOrZero(avail_w)
-                + style.border.top.resolveOrZero(avail_w) + style.border.bottom.resolveOrZero(avail_w))
-        else
-            0.0;
-        const content_h = @max(0.0, h_sz[1] - inset_h);
+        let content_h: f32 = 0.0;
+        if (!(gp.contain_height && style.aspect_ratio == null)) {
+            const w_avail = if (style.size.width.kind == .Length)
+                TAvail.definite(style.size.width.value)
+            else if (std.math.isFinite(avail_w) && avail_w > 0.0)
+                TAvail.definite(avail_w)
+            else
+                TAvail.maxContent();
+            const h_sz = td_measureContentSize(ctx, tid, style, w_avail, TAvail.maxContent(), false, true)?;
+            const inset_h: f32 = if (style.box_sizing == .ContentBox)
+                (style.padding.top.resolveOrZero(avail_w) + style.padding.bottom.resolveOrZero(avail_w)
+                    + style.border.top.resolveOrZero(avail_w) + style.border.bottom.resolveOrZero(avail_w))
+            else
+                0.0;
+            content_h = @max(0.0, h_sz[1] - inset_h);
+        }
 
         if (td_isContentIntrinsic(gp.height_intrinsic)) { style.size.height = taffy.Dimension.length(content_h); changed = true; }
         if (td_isContentIntrinsic(gp.min_height_intrinsic)) { style.min_size.height = taffy.Dimension.length(content_h); changed = true; }
@@ -2780,6 +2790,54 @@ fn td_buildTaffySubtree(
             }
             if (gp_val.max_height_calc.has_calc) {
                 style.max_size.height = taffy.Dimension.length(gp_val.max_height_calc.resolve(ph));
+            }
+        }
+    }
+
+    // Enforce size / inline-size containment (including `container-type: size | inline-size`)
+    // on flex items so `flex-basis: auto` and automatic `min-size: auto` do not measure
+    // descendants on contained axes, while preserving `aspect-ratio` transfer from a definite cross size.
+    if (has_gp && parent_is_flex && style.position != .Absolute && style.position != .Fixed
+        && (gp_val.contain_width || gp_val.contain_height))
+    {
+        const contain_main = if (parent_flex_is_row) gp_val.contain_width else gp_val.contain_height;
+        const contain_cross = if (parent_flex_is_row) gp_val.contain_height else gp_val.contain_width;
+        const eff_stretch = ((style.align_self == .Stretch)
+            || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)))
+            && (if (parent_flex_is_row)
+                (!style.margin.top.isAuto() && !style.margin.bottom.isAuto())
+            else
+                (!style.margin.left.isAuto() && !style.margin.right.isAuto()));
+        if (contain_main) {
+            if (parent_flex_is_row) {
+                if (style.min_size.width.isAuto() && !gp_val.min_width_calc.has_calc) {
+                    style.min_size.width = taffy.Dimension.length(0.0);
+                }
+                if (style.flex_basis.isAuto() && style.size.width.isAuto() && !gp_val.width_calc.has_calc) {
+                    if (style.aspect_ratio == null || (!eff_stretch && style.size.height.isAuto() && contain_cross)) {
+                        style.flex_basis = taffy.Dimension.length(0.0);
+                    }
+                }
+            } else {
+                if (style.min_size.height.isAuto() && !gp_val.min_height_calc.has_calc) {
+                    style.min_size.height = taffy.Dimension.length(0.0);
+                }
+                if (style.flex_basis.isAuto() && style.size.height.isAuto() && !gp_val.height_calc.has_calc) {
+                    if (style.aspect_ratio == null || (!eff_stretch && style.size.width.isAuto() && contain_cross)) {
+                        style.flex_basis = taffy.Dimension.length(0.0);
+                    }
+                }
+            }
+        }
+        if (contain_cross && !eff_stretch && style.aspect_ratio == null) {
+            if (parent_flex_is_row) {
+                if (style.size.height.isAuto() && !gp_val.height_calc.has_calc) {
+                    style.size.height = taffy.Dimension.length(0.0);
+                }
+            } else {
+                if (style.size.width.isAuto() && !gp_val.width_calc.has_calc) {
+                    style.size.width = taffy.Dimension.length(0.0);
+                }
             }
         }
     }
@@ -3343,29 +3401,38 @@ fn td_buildTaffySubtree(
     }
     const has_w_intr = has_gp && (td_isContentIntrinsic(gp_val.width_intrinsic) || gp_val.width_intrinsic == .Stretch);
     if ((is_atomic_inline || is_non_stretched_col_flex_item) && style.size.width.isAuto() && !has_w_intr) {
-        const TAvail = taffy.AvailableSpace;
-        const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
-        const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
-        const inset_w: f32 = if (style.box_sizing == .ContentBox)
-            (style.padding.left.resolveOrZero(cur_avail_w) + style.padding.right.resolveOrZero(cur_avail_w)
-                + style.border.left.resolveOrZero(cur_avail_w) + style.border.right.resolveOrZero(cur_avail_w))
-        else
-            0.0;
-        const min_w = @max(0.0, min_sz[0] - inset_w);
-        const max_w = @max(0.0, max_sz[0] - inset_w);
-        const ml = style.margin.left.resolveOrZero(parent_avail_w);
-        const mr = style.margin.right.resolveOrZero(parent_avail_w);
-        const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0)
-            @max(0.0, parent_avail_w - ml - mr - inset_w)
-        else
-            max_w;
-        const fit_w = @min(max_w, @max(min_w, eff_avail));
-        style.size.width = taffy.Dimension.length(fit_w);
-        if (!parent_is_flex && style.min_size.width.isAuto()) {
-            style.min_size.width = taffy.Dimension.length(0.0);
-            style.flex_shrink = 0.0;
+        if (has_gp && gp_val.contain_width && style.aspect_ratio == null) {
+            style.size.width = taffy.Dimension.length(0.0);
+            if (!parent_is_flex && style.min_size.width.isAuto()) {
+                style.min_size.width = taffy.Dimension.length(0.0);
+                style.flex_shrink = 0.0;
+            }
+            ctx.taffy_tree.setStyle(tid, style)?;
+        } else {
+            const TAvail = taffy.AvailableSpace;
+            const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
+            const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
+            const inset_w: f32 = if (style.box_sizing == .ContentBox)
+                (style.padding.left.resolveOrZero(cur_avail_w) + style.padding.right.resolveOrZero(cur_avail_w)
+                    + style.border.left.resolveOrZero(cur_avail_w) + style.border.right.resolveOrZero(cur_avail_w))
+            else
+                0.0;
+            const min_w = @max(0.0, min_sz[0] - inset_w);
+            const max_w = @max(0.0, max_sz[0] - inset_w);
+            const ml = style.margin.left.resolveOrZero(parent_avail_w);
+            const mr = style.margin.right.resolveOrZero(parent_avail_w);
+            const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0)
+                @max(0.0, parent_avail_w - ml - mr - inset_w)
+            else
+                max_w;
+            const fit_w = @min(max_w, @max(min_w, eff_avail));
+            style.size.width = taffy.Dimension.length(fit_w);
+            if (!parent_is_flex && style.min_size.width.isAuto()) {
+                style.min_size.width = taffy.Dimension.length(0.0);
+                style.flex_shrink = 0.0;
+            }
+            ctx.taffy_tree.setStyle(tid, style)?;
         }
-        ctx.taffy_tree.setStyle(tid, style)?;
     }
 
     if (cpct := cleared_pct_val) {

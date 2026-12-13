@@ -1883,6 +1883,8 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         if (prev_depth == 0) {
             for (k of saved.items) {
                 callGlobal1(ctx, "executeConnectedScripts", k);
+            }
+            for (k of saved.items) {
                 if (will_be_conn) callGlobal1(ctx, "notifyConnectedCustomElements", k);
                 if (getNodeType(ctx, k) == ELEMENT_NODE && nodeIsConnected(ctx, k)) {
                     if (tag := getLowerTagName(ctx, k, alloc)) {
@@ -2090,6 +2092,8 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         if (prev_depth == 0) {
             for (k of saved.items) {
                 callGlobal1(ctx, "executeConnectedScripts", k);
+            }
+            for (k of saved.items) {
                 if (will_be_conn) callGlobal1(ctx, "notifyConnectedCustomElements", k);
             }
         }

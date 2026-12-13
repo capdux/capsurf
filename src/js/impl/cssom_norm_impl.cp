@@ -1845,11 +1845,14 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
 
                 if (is_rgb) {
                     const allow_none = !is_comma && ch_parts.len == 3;
+                    if (allow_none && (eqlIgnoreCase(ev0, "none") || eqlIgnoreCase(ev1, "none") || eqlIgnoreCase(ev2, "none") || (ev_a.len > 0 && eqlIgnoreCase(ev_a, "none")))) {
+                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
+                    }
                     if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(")) {
-                        const r = if (allow_none && eqlIgnoreCase(ev0, "none")) 0.0 else parseColorChannel255(ev0);
-                        const g = if (allow_none && eqlIgnoreCase(ev1, "none")) 0.0 else parseColorChannel255(ev1);
-                        const b = if (allow_none && eqlIgnoreCase(ev2, "none")) 0.0 else parseColorChannel255(ev2);
-                        const a = if (allow_none && eqlIgnoreCase(ev_a, "none")) 0.0 else parseColorAlpha(ev_a);
+                        const r = parseColorChannel255(ev0);
+                        const g = parseColorChannel255(ev1);
+                        const b = parseColorChannel255(ev2);
+                        const a = parseColorAlpha(ev_a);
                         if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
                             return fmtRgbAlloc(nctx.alloc, r, g, b, a);
                         }

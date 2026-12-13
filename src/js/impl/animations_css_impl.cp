@@ -5368,9 +5368,9 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             let matched_spec: (*const TransitionSpec)? = all_spec;
             let si_m: usize = 0;
             while (si_m < tr_specs.items.len) : (si_m += 1) {
-                if (std.mem.eql(u8, tr_specs.items[si_m].prop, prop)) {
+                if (transitionPropMatches(tr_specs.items[si_m].prop, prop)) {
                     matched_spec = &tr_specs.items[si_m];
-                    break;
+                    if (std.mem.eql(u8, tr_specs.items[si_m].prop, prop)) break;
                 }
             }
             if (matched_spec == null || matched_spec.?.duration_ms <= 0.0) {

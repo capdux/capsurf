@@ -1459,7 +1459,11 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     defer if (t := tag_opt) alloc.free(t);
     const tag_str = tag_opt orelse "";
 
-    const is_attr = nodeGetAttr(ctx, node, "is");
+    let is_attr = nodeGetAttr(ctx, node, "is");
+    if (jsIsNull(is_attr) || jsIsUndefined(is_attr)) {
+        JS_FreeValue(ctx, is_attr);
+        is_attr = JS_GetPropertyStr(ctx, node, "_isValue");
+    }
     defer JS_FreeValue(ctx, is_attr);
 
     const g = JS_GetGlobalObject(ctx);
