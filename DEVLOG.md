@@ -5227,3 +5227,8 @@
   - `cssom_cascade_impl.cp`：`cmpWinDecl` 实现 `!important` `@layer` 反转优先级，并修复动态 `<style>` `textContent` 读取。
   - `window_css_rawmap_impl.cp`：`collectElementOwnDeclarationsImpl` 接入 `rwApplyHtml5UaMapDefaults`（`<h1>` `21.44px`）与 `_cascadeCssText` 空串回退。
 - **验证**：`layer-important` **9/9 (100%)**。
+
+## Phase 1509: `revert-val-006` & `revert-val-007` 双全绿 (`/css/css-cascade/` 78+/90)
+- **核心修复**：
+  - `animations_css_impl.cp`：`@keyframes` `revert`/`revert-layer` 回退至 `resolveUaPropValue` / 非动画层叠值，并在输出阶段过滤字面量 `"revert"`。
+- **验证**：`revert-val-006` **1/1**、`revert-val-007` **1/1** (`519ms`)。

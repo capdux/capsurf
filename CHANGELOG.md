@@ -7456,3 +7456,8 @@
 - **修改**：
   - `src/js/impl/{cssom_cascade_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-cascade/layer-important` 9/9 (100%)**，`revert-val-006/007` 打通 `21.44px` UA margin）
+
+### Phase 1509 (2026-12-13)
+- **修改**：
+  - `src/js/impl/animations_css_impl.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`revert-val-006` (1/1)** & **`revert-val-007` (1/1)** 双全绿）

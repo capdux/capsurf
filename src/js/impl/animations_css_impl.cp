@@ -4828,7 +4828,15 @@ fn evalCssAnimationStyles(
                 if (std.mem.eql(u8, d.prop, "animation-composition")) comp_s = d.val;
             }
             if (v := val_s) {
-                const resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
+                const tv = trimAscii(v);
+                let resolved_v: []const u8 = "";
+                if (eqlIgnoreCase(tv, "revert")) {
+                    resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
+                } else if (eqlIgnoreCase(tv, "revert-layer")) {
+                    resolved_v = mapGetStr(ctx, alloc, base_styles, prop) ?? (dupeStr(alloc, v) ?? "");
+                } else {
+                    resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
+                }
                 * = prop_frames.append(alloc, PropFrame{
                     offset: fr.offset,
                     val: resolved_v,
@@ -5685,6 +5693,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             }
             for (pv of vals.items) {
                 if (is_marker && isMarkerUnsupportedProp(pv.prop)) continue;
+                const pvt = trimAscii(pv.val);
+                if (eqlIgnoreCase(pvt, "revert") || eqlIgnoreCase(pvt, "revert-layer")) continue;
                 mapSetStr(ctx, computed_map, pv.prop, pv.val);
                 if (std.mem.eql(u8, pv.prop, "font-stretch")) {
                     mapSetStr(ctx, computed_map, "font-width", pv.val);
@@ -6093,6 +6103,8 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                     vals.deinit(alloc);
                 }
                 for (pv of vals.items) {
+                    const pvt = trimAscii(pv.val);
+                    if (eqlIgnoreCase(pvt, "revert") || eqlIgnoreCase(pvt, "revert-layer")) continue;
                     if (decls.items.len > 0) * = decls.append(alloc, ';') catch {};
                     * = decls.appendSlice(alloc, pv.prop) catch {};
                     * = decls.append(alloc, ':') catch {};
@@ -6183,6 +6195,8 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                 vals.deinit(alloc);
             }
             for (pv of vals.items) {
+                const pvt = trimAscii(pv.val);
+                if (eqlIgnoreCase(pvt, "revert") || eqlIgnoreCase(pvt, "revert-layer")) continue;
                 if (k_z := dupeZStr(alloc, pv.prop)) {
                     defer alloc.free(k_z);
                     * = unsafe { JS_SetPropertyStr(ctx, out, k_z.ptr, newJsStr(ctx, pv.val)) };
