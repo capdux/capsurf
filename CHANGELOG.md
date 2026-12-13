@@ -7556,3 +7556,7 @@
 ## Phase 1527: `container-queries/pseudo-elements-001` (2/2) (2026-12-14)
 - `src/js/impl/cssom_computed_impl.cp`: 新增 `cmResolveContainerPseudoProp` 对 `@container` 下 `::before`/`::after`/`::marker` 规则求值，并在 `qjs_gcs_dispatch` 中对非空 `pseudo` 绕过 `dtlGcsProxyGet` 宿主拦截，`pseudo-elements-001.html` **2/2 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1527 进展。
+
+## Phase 1528: `container-queries/pseudo-elements-002` (1/1) (2026-12-14)
+- `src/render/painter.cp`: 修正 `::after` 伪元素在无前置行内内容时的水平起点 `draw_x = inline_end_x`，`pseudo-elements-002.html` **1/1 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1528 进展。

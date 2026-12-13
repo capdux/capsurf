@@ -5342,3 +5342,7 @@
 
 ## Phase 1527: `@container` 伪元素 `getComputedStyle` 绕过宿主拦截
 - **`dtlGcsProxyGet` 拦截冲突**：`dtlRegisterCssGcsPatches` 包装的 `getComputedStyle` 代理在检测到 `@container` 规则时直接拦截 `"color"` 等常见属性并回退到宿主元素的 `dtlCpProp(el, "color")`，覆盖了 `li::marker` 的计算颜色。在 `qjs_gcs_dispatch` 中对传入非空 `pseudo` 的调用直连 `qjs_enhanced_get_computed_style`（并通过 `trap_data[4]` 传入规范化 `pseudo_elt` 给 `cmResolveContainerPseudoProp`），彻底打通 `::before`/`::after`/`::marker` 在 `@container` 下的 `getComputedStyle` 求值。
+
+## Phase 1528: `::after` 伪元素流式起点对齐与 `gdb` 定位 `childNodes` 递归环
+- **`::after` 伪元素水平定位**：当元素仅有 `::after` 而无 `::before` 及文本/行内子节点时，`painter.cp` 原先将 `draw_x` 推至容器右边缘（`r.x + r.width - pad_r - after_w`），统一改为从 `inline_end_x`（`r.x + pad_l`）起始绘制后，与参考页 `<div>PASS</div>` 像素级一致。
+- **2s `gdb` 精准定位**：对 `MutationObserver-childList.html` 抓栈发现 `qjs_de_doc_child_nodes_eval` -> `qjs_ib_doc_child_nodes_get` -> `js_array_from` -> `qjs_de_doc_child_nodes_eval` 形成无限递归，为 Phase 1529 瞬间指明修复点。

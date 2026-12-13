@@ -10306,3 +10306,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-conditional/container-queries/pseudo-elements-001.html`：**1/1 PASS (2/2 subtests, 596ms)** -> `/css/css-conditional/` 推进至 **124/135 (91.9%, `container-queries/` 56/67)**：
     - `src/js/impl/cssom_computed_impl.cp`：新增 `cmResolveContainerPseudoProp` 等 `@container` 伪元素计算样式求值链，并在 `qjs_gcs_dispatch` 对带非空 `pseudo` 参数的 `getComputedStyle(el, pseudo)` 直接走 `qjs_enhanced_get_computed_style` 绕过 `dtlGcsProxyGet` 宿主属性拦截，使 `::before`/`::after`/`::marker` 动态样式全部通过。
   - 另：`pseudo-elements-002.html`（0/1 reftest）与 `MutationObserver-childList` / `ParentNode-replaceChildren` 超时问题继续转交 Phase 1528 双路子智能体排查。
+
+---
+
+## [2026-12-14 04:41:00] Phase 1528: `container-queries/pseudo-elements-002` (1/1) 全绿 + `gdb` 秒级定位 `document.childNodes` 递归环
+
+### **[Agent]**
+- **Phase 1528 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 19.04s）**：
+  - `css/css-conditional/container-queries/pseudo-elements-002.html`：**1/1 PASS (1/1 subtest, 213ms)** -> `/css/css-conditional/` 推进至 **125/135 (92.6%, `container-queries/` 57/67)**：
+    - `src/render/painter.cp`：修复 `::after` 伪元素在无前置行内内容（`has_inline_content == false`）时 `draw_x` 误靠容器右边缘对齐的问题，统一改用 `inline_end_x`。
+  - 回归验证 `css/css-display/display-contents-inline-001.html`：**1/1 PASS (67ms)**。
+  - **2s `gdb` 栈回溯定位超时根因**：`MutationObserver-childList` 与 `ParentNode-replaceChildren` 超时实为 `qjs_de_doc_child_nodes_eval`（`index_doc_ext_impl.cp`）调用原 `qjs_ib_doc_child_nodes_get`（`index_boot_impl.cp`）触发 `js_array_from` 递归访问 `document.childNodes` 引发 `RangeError: Maximum call stack size exceeded`，已转交 Phase 1529 子智能体根治。

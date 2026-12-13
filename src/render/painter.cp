@@ -4773,7 +4773,6 @@ fn countUtf8Cols(s: []const u8): usize {
         if (after_vis && r.visible && style.has_after_content && style.after_content_len > 0 && paint_style.text_color.a > 0) {
             const after_pseudo_txt = style.after_content_buf[0..style.after_content_len];
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
-            const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             const is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
@@ -4831,8 +4830,7 @@ fn countUtf8Cols(s: []const u8): usize {
                 }
                 cid = cnode.next_sibling;
             }
-            const after_w = LayoutTree.measureTextSegmentWithTabs(after_pseudo_txt, style, 0.0);
-            const draw_x = if (has_inline_content) inline_end_x else @max(r.x + pad_l, r.x + r.width - pad_r - after_w);
+            const draw_x = inline_end_x;
             if (is_ahem) {
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(draw_x, draw_y, after_pseudo_txt, fsz, paint_style.text_color, active_clip);
