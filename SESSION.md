@@ -10333,3 +10333,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     1. `src/js/impl/index_boot_impl.cp`：`qjs_ib_doc_child_nodes_get` 改读 `__capsurf_nodeChildrenMap` / `_children` 彻底切断与 `qjs_de_doc_child_nodes_eval` 的 `_childNodesCache` 递归环；
     2. `src/js/impl/range_impl.cp`：`qjs_range_surround_contents` 按 WHATWG DOM 规范实现 `extractContents` -> 清空 `newParent` -> `insertNode` -> `appendChild(frag)` -> `selectNode`；
     3. `src/js/impl/fragment_shadow_impl.cp`：`qjs_df_remove_child` 触发 `childList` `MutationRecord`（`rem_arr` 原生数组 + 异常清理），`qjs_df_get_child_nodes` 绑定 `fsEnsureChildren`，`replaceChildrenImpl` 补齐祖先环校验。
+
+---
+
+## [2026-12-14 06:15:00] Phase 1530: `Document-createAttribute` (36/36) 全绿 & `container-queries/` 推进至 58/67
+
+### **[Agent]**
+- **Phase 1530 合批编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 27.06s）**：
+  - `dom/nodes/Document-createAttribute.html`：**1/1 PASS (36/36 subtests, +10, 208ms)** -> `/dom/nodes/` 推进至 **219+/251**（`attr_map_impl.cp` `createAttrObject` 保留 `pfx == null`）。
+  - `dom/nodes/attributes.html`：**55/67 (+7, 170ms)**（`element_core_impl.cp` `qjs_element_set_attribute_ns` 补齐 `InvalidCharacterError`/`NamespaceError` 校验）。
+  - `dom/nodes/Document-createElement.html`：**49/147 (+10, 478ms)**（`index_boot_impl.cp` 统一 `localName` 校验、`JS_DefinePropertyValueStr` 覆写 `ownerDocument` 与 `FrameElement` 跨 Realm 原型链；`index_doc_ext_impl.cp` `deSetOwnerDoc`）。
+  - `css/css-conditional/container-queries/`：**58/67 PASS (249/258 subtests, +1 文件/+6 子测, 15.26s)** -> `/css/css-conditional/` 推进至 **126/135 (93.3%)**（`wpt_native_runner.cp` 与 `session.cp` 统一扣除 border+padding 传入 content-box、`cascade.cp` 拆出 `computeStylesInternal` 传 `box_widths`/`box_heights` 并支持 `aspect-ratio`/`orientation`/多 `container-name`）。

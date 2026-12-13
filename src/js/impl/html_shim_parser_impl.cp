@@ -3006,6 +3006,9 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     const target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, target_doc);
     const has_target_doc = jsToBool(ctx, target_doc);
+    if (has_target_doc) {
+        * = JS_SetPropertyStr(ctx, target_doc, "_capsurfIdDirty", jsBool(true));
+    }
     let i: u32 = 0;
     while (i < ni) : (i += 1) {
         const n = JS_GetPropertyUint32(ctx, nodes, i);

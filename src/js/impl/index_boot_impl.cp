@@ -3423,6 +3423,88 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
     return true;
 }
 
+@c fn qjs_ib_frame_element_has_instance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    if (argc < 1) return jsBool(false);
+    const inst = unsafe { argv[0] };
+    if (!ibIsObj(inst)) return jsBool(false);
+    const dv = unsafe { func_data[0] };
+    const gt_el_proto = unsafe { func_data[1] };
+
+    const proto = JS_GetPropertyStr(ctx, this_val, "prototype");
+    if (ibIsObj(proto)) {
+        let cur = JS_GetPrototype(ctx, inst);
+        while (ibIsObj(cur)) {
+            if (cur.tag == proto.tag && cur.u.uint64 == proto.u.uint64) {
+                JS_FreeValue(ctx, cur);
+                JS_FreeValue(ctx, proto);
+                return jsBool(true);
+            }
+            const next = JS_GetPrototype(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+    JS_FreeValue(ctx, proto);
+
+    const od = JS_GetPropertyStr(ctx, inst, "ownerDocument");
+    if (ibIsObj(od)) {
+        const od_dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        const same_dv = ibIsObj(od_dv) && od_dv.tag == dv.tag && od_dv.u.uint64 == dv.u.uint64;
+        JS_FreeValue(ctx, od_dv);
+        if (same_dv && ibIsObj(gt_el_proto) && ibIsInstanceOf(ctx, gt_el_proto, inst)) {
+            JS_FreeValue(ctx, od);
+            return jsBool(true);
+        }
+    }
+    JS_FreeValue(ctx, od);
+    return jsBool(false);
+}
+
+fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSValue, set_proto_directly: bool) {
+    if (!ibIsObj(doc) || !ibIsObj(el)) return;
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    defer JS_FreeValue(ctx, dv);
+    if (!ibIsObj(dv) || (dv.tag == gt.tag && dv.u.uint64 == gt.u.uint64)) return;
+
+    const dv_el = JS_GetPropertyStr(ctx, dv, "Element");
+    defer JS_FreeValue(ctx, dv_el);
+    const gt_el = JS_GetPropertyStr(ctx, gt, "Element");
+    defer JS_FreeValue(ctx, gt_el);
+    if (!JS_IsFunction(ctx, dv_el) || (dv_el.tag == gt_el.tag && dv_el.u.uint64 == gt_el.u.uint64)) return;
+
+    if (set_proto_directly) {
+        const dv_proto = JS_GetPropertyStr(ctx, dv_el, "prototype");
+        if (ibIsObj(dv_proto)) {
+            unsafe { * = JS_SetPrototype(ctx, el, dv_proto); }
+        }
+        JS_FreeValue(ctx, dv_proto);
+    }
+
+    const patched = JS_GetPropertyStr(ctx, dv_el, "__capsurfHasInstance");
+    const is_patched = jsToBool(ctx, patched);
+    JS_FreeValue(ctx, patched);
+    if (!is_patched) {
+        const sym_ctor = JS_GetPropertyStr(ctx, gt, "Symbol");
+        const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
+        JS_FreeValue(ctx, sym_ctor);
+        if (!jsIsUndefined(hi_sym)) {
+            const gt_el_proto = JS_GetPropertyStr(ctx, gt_el, "prototype");
+            let hi_data: [2]JSValue = [dv, gt_el_proto];
+            const hi_fn = JS_NewCFunctionData2(ctx, qjs_ib_frame_element_has_instance, "Symbol.hasInstance", 1, 0, 2, unsafe { &hi_data });
+            const hi_atom = JS_ValueToAtom(ctx, hi_sym);
+            unsafe {
+                * = JS_DefinePropertyValue(ctx, dv_el, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
+                * = JS_DefinePropertyValueStr(ctx, dv_el, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeAtom(ctx, hi_atom);
+            JS_FreeValue(ctx, gt_el_proto);
+        }
+        JS_FreeValue(ctx, hi_sym);
+    }
+}
+
 @c fn qjs_ib_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const gt = JS_GetGlobalObject(ctx);
@@ -3457,15 +3539,13 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
     }
     JS_FreeValue(ctx, ih_v);
 
-    if (!is_html_doc) {
-        if (!ibIsValidElementLocalName(raw_tag)) {
-            let msg: std.ArrayListUnmanaged(u8) = .empty;
-            defer msg.deinit(alloc);
-            msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
-            msg.appendSlice(alloc, raw_tag) catch {};
-            msg.appendSlice(alloc, "') is not a valid name.") catch {};
-            return ibThrowDomEx(ctx, msg.items, "InvalidCharacterError");
-        }
+    if (!ibIsValidElementLocalName(raw_tag)) {
+        let msg: std.ArrayListUnmanaged(u8) = .empty;
+        defer msg.deinit(alloc);
+        msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
+        msg.appendSlice(alloc, raw_tag) catch {};
+        msg.appendSlice(alloc, "') is not a valid name.") catch {};
+        return ibThrowDomEx(ctx, msg.items, "InvalidCharacterError");
     }
 
     let c_args: [1]JSValue = [tag_name];
@@ -3479,12 +3559,13 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
         if (jsIsException(el)) return el;
     }
     if (jsToBool(ctx, el) && ibIsObj(this_val) && !(this_val.tag == gdoc.tag && this_val.u.uint64 == gdoc.u.uint64)) {
-        unsafe { * = JS_SetPropertyStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val)); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
     }
 
     const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch return jsException();
     defer alloc.free(lower_tag);
 
+    let is_xml_non_html_ns = false;
     if (ibIsObj(el)) {
         if (is_html_doc) {
             unsafe {
@@ -3505,6 +3586,7 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
             }
             JS_FreeValue(ctx, cens);
             const xml_ns = if (use_html_ns) jsNewString(ctx, IB_HTML_NS) else jsNull();
+            is_xml_non_html_ns = !use_html_ns;
             unsafe {
                 * = JS_SetPropertyStr(ctx, el, "_namespaceURI", JS_DupValue(ctx, xml_ns));
                 * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
@@ -3635,6 +3717,8 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
         el = ur;
     }
     JS_FreeValue(ctx, up_fn);
+
+    ibApplyRealmElementProto(ctx, gt, this_val, el, is_xml_non_html_ns);
 
     if (jsToBool(ctx, el) && std.mem.eql(u8, lower_tag, "script")) {
         const mfa = JS_GetPropertyStr(ctx, gt, "__capsurf_markScriptForceAsync");

@@ -1235,6 +1235,37 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const has_prefix = colon != null;
     const local_name = if (c := colon) qname[c + 1..] else qname;
 
+    if (has_prefix) {
+        if (!isValidAttrName(prefix) || !isValidAttrName(local_name) || std.mem.indexOfScalar(u8, local_name, ':') != null) {
+            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid qualified name.", .{qname}) catch "Invalid qualified name";
+            defer if (!std.mem.eql(u8, msg, "Invalid qualified name")) alloc.free(msg);
+            return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
+        }
+    } else {
+        if (!isValidAttrName(qname)) {
+            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid attribute name.", .{qname}) catch "Invalid attribute name";
+            defer if (!std.mem.eql(u8, msg, "Invalid attribute name")) alloc.free(msg);
+            return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
+        }
+    }
+
+    const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
+    const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
+    const is_xml_ns = if (ns_s := ns_str) std.mem.eql(u8, ns_s, XML_NS) else false;
+    const is_xmlns_ns = if (ns_s := ns_str) std.mem.eql(u8, ns_s, XMLNS_NS) else false;
+    if (has_prefix && ns_str == null) {
+        return throwDomErrorWithCode(ctx, "Failed to execute 'setAttributeNS' on 'Element': A prefix cannot be used when namespace is null.", "NamespaceError", 14);
+    }
+    if (has_prefix && std.mem.eql(u8, prefix, "xml") && !is_xml_ns) {
+        return throwDomErrorWithCode(ctx, "Failed to execute 'setAttributeNS' on 'Element': The 'xml' prefix requires the XML namespace.", "NamespaceError", 14);
+    }
+    if ((std.mem.eql(u8, qname, "xmlns") || (has_prefix && std.mem.eql(u8, prefix, "xmlns"))) && !is_xmlns_ns) {
+        return throwDomErrorWithCode(ctx, "Failed to execute 'setAttributeNS' on 'Element': The 'xmlns' prefix/name requires the XMLNS namespace.", "NamespaceError", 14);
+    }
+    if (is_xmlns_ns && !std.mem.eql(u8, qname, "xmlns") && !(has_prefix && std.mem.eql(u8, prefix, "xmlns"))) {
+        return throwDomErrorWithCode(ctx, "Failed to execute 'setAttributeNS' on 'Element': The XMLNS namespace requires 'xmlns'.", "NamespaceError", 14);
+    }
+
     ensureAttrsSynced(ctx, this_val);
 
     let existing = jsNull();

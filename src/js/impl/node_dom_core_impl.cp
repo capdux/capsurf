@@ -2494,6 +2494,12 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         }
     }
 
+    const od_dirty = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    if (od_dirty.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(ctx, od_dirty, "_capsurfIdDirty", jsBool(true));
+    }
+    JS_FreeValue(ctx, od_dirty);
+
     const alloc = std.heap.c_allocator;
     const ctx_tag_opt = getTagLower(ctx, this_val, alloc);
     defer if (t := ctx_tag_opt) alloc.free(t);

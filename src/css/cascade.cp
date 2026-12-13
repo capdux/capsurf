@@ -11367,9 +11367,7 @@ pub struct Cascade {
                 if (!found_inline && (ast.container_type == ContainerType.InlineSize || ast.container_type == ContainerType.Size)) {
                     let w_px: f32 = 0.0;
                     if (aidx < box_widths.len && box_widths[aidx] > 0.0) {
-                        const pl = ast.padding_left.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
-                        const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
-                        w_px = @max(0.0, box_widths[aidx] - pl - pr - ast.border_left_width - ast.border_right_width);
+                        w_px = box_widths[aidx];
                     } else if (!ast.width.is_auto && !ast.width.is_none && !ast.width.isIntrinsic()) {
                         if (ast.width.is_calc || ast.width.length.unit != CssUnit.Percent) {
                             w_px = ast.width.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
@@ -11392,9 +11390,7 @@ pub struct Cascade {
                 if (!found_block && ast.container_type == ContainerType.Size) {
                     let h_px: f32 = 0.0;
                     if (aidx < box_heights.len && box_heights[aidx] > 0.0) {
-                        const pt = ast.padding_top.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
-                        const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
-                        h_px = @max(0.0, box_heights[aidx] - pt - pb - ast.border_top_width - ast.border_bottom_width);
+                        h_px = box_heights[aidx];
                     } else if (!ast.height.is_auto && !ast.height.is_none && !ast.height.isIntrinsic()) {
                         if (ast.height.is_calc || ast.height.length.unit != CssUnit.Percent) {
                             h_px = ast.height.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
@@ -11923,6 +11919,19 @@ pub struct Cascade {
         out_styles: []ComputedStyle,
         root_font_px: f32,
     ) {
+        let empty_bw: [0]f32 = [];
+        let empty_bh: [0]f32 = [];
+        Cascade.computeStylesInternal(doc, sheet, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+    }
+
+    static fn computeStylesInternal(
+        doc: *const Document,
+        sheet: *const StyleSheet,
+        out_styles: []ComputedStyle,
+        box_widths: []const f32,
+        box_heights: []const f32,
+        root_font_px: f32,
+    ) {
         const prev_vw = g_cascade_viewport_w;
         const prev_vh = g_cascade_viewport_h;
         g_cascade_viewport_w = if (std.math.isFinite(sheet.viewport_w) && sheet.viewport_w > 0.0) sheet.viewport_w else 800.0;
@@ -12014,8 +12023,6 @@ pub struct Cascade {
             const is_range_input = node.hasTag("input") && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "range");
             let placeholder_color_raw: []const u8 = "";
             let placeholder_color_weight: u64 = 0;
-            let empty_bw: [0]f32 = [];
-            let empty_bh: [0]f32 = [];
             let has_revert_or_all = false;
             let matched_rules: [64]usize = [0; 64];
             let matched_specs: [64]u32 = [0; 64];
@@ -12490,7 +12497,7 @@ pub struct Cascade {
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, dname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
-                            Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                            Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
                     // !important declarations
@@ -12500,7 +12507,7 @@ pub struct Cascade {
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, iname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
-                            Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                            Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
                 }
@@ -12514,7 +12521,7 @@ pub struct Cascade {
                             source_order += 1;
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
                             if (!std.mem.startsWith(u8, pname, "--")) {
-                                Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                                Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                             }
                         }
                     }
@@ -12784,7 +12791,7 @@ pub struct Cascade {
                         if (decls[r_p].is_visited_only && !Cascade.isVisitedAllowedProp(dname)) {
                             continue;
                         }
-                        Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                        Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                     }
                 }
             }
@@ -13655,6 +13662,33 @@ pub struct Cascade {
         return std.fmt.parseFloat(f32, s) catch null;
     }
 
+    static fn parseContainerRatio(raw: []const u8): f32? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (s.len == 0) return null;
+        if (slash := std.mem.indexOfScalar(u8, s, '/')) {
+            const num_s = std.mem.trim(u8, s[0..slash], " \t\r\n");
+            const den_s = std.mem.trim(u8, s[slash + 1 ..], " \t\r\n");
+            const num = std.fmt.parseFloat(f32, num_s) catch return null;
+            const den = std.fmt.parseFloat(f32, den_s) catch return null;
+            if (den <= 0.0 || num < 0.0) return null;
+            return num / den;
+        }
+        const v = std.fmt.parseFloat(f32, s) catch return null;
+        if (v < 0.0) return null;
+        return v;
+    }
+
+    static fn evalContainerRatioCompare(a: f32, op_kind: u8, b: f32): bool {
+        return switch (op_kind) {
+            1 => a > b + 0.0001,
+            2 => a < b - 0.0001,
+            3 => a >= b - 0.0001,
+            4 => a <= b + 0.0001,
+            5 => @abs(a - b) < 0.0001,
+            * => false,
+        };
+    }
+
     static fn hasStyleQueryIgnoreCase(raw: []const u8): bool {
         if (raw.len < 6) return false;
         let i: usize = 0;
@@ -13817,10 +13851,31 @@ pub struct Cascade {
 
         if (container_style.container_type == ContainerType.Normal) return false;
 
-        // Colon syntax: min-width: 500px, max-width: 800px, width: 500px, min-inline-size: ...
+        // Colon syntax: min-width: 500px, max-width: 800px, width: 500px, aspect-ratio: 16/9, orientation: landscape
         if (colon := std.mem.indexOfScalar(u8, s, ':')) {
             const prop = std.mem.trim(u8, s[0..colon], " \t\r\n");
             const val_s = std.mem.trim(u8, s[colon + 1 ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(prop, "orientation")) {
+                if (!has_block) return false;
+                if (std.ascii.eqlIgnoreCase(val_s, "portrait")) return ch >= cw;
+                if (std.ascii.eqlIgnoreCase(val_s, "landscape")) return cw > ch;
+                return false;
+            }
+            if (std.ascii.eqlIgnoreCase(prop, "min-aspect-ratio")) {
+                if (!has_block || ch <= 0.0) return false;
+                const rhs = Cascade.parseContainerRatio(val_s) orelse return false;
+                return (cw / ch) >= rhs - 0.0001;
+            }
+            if (std.ascii.eqlIgnoreCase(prop, "max-aspect-ratio")) {
+                if (!has_block || ch <= 0.0) return false;
+                const rhs = Cascade.parseContainerRatio(val_s) orelse return false;
+                return (cw / ch) <= rhs + 0.0001;
+            }
+            if (std.ascii.eqlIgnoreCase(prop, "aspect-ratio")) {
+                if (!has_block || ch <= 0.0) return false;
+                const rhs = Cascade.parseContainerRatio(val_s) orelse return false;
+                return @abs((cw / ch) - rhs) < 0.0001;
+            }
             const rhs_opt = Cascade.parseContainerLengthPx(val_s, container_style, container_font_px, root_font_px, root_lh_px);
             if (rhs_opt == null) return false;
             const rhs = rhs_opt.?;
@@ -13862,6 +13917,13 @@ pub struct Cascade {
             if (!both_lt && !both_gt) return false;
             const mid_s = std.mem.trim(u8, rest_s[0..op2_pos], " \t\r\n");
             const rhs_s = std.mem.trim(u8, rest_s[op2_pos + op2_len ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(mid_s, "aspect-ratio")) {
+                if (!has_block || ch <= 0.0) return false;
+                const ratio_val = cw / ch;
+                const r1 = Cascade.parseContainerRatio(lhs_s) orelse return false;
+                const r2 = Cascade.parseContainerRatio(rhs_s) orelse return false;
+                return Cascade.evalContainerRatioCompare(r1, op1_kind, ratio_val) && Cascade.evalContainerRatioCompare(ratio_val, op2_kind, r2);
+            }
             let prop_val: f32 = 0.0;
             if (std.ascii.eqlIgnoreCase(mid_s, "width") || std.ascii.eqlIgnoreCase(mid_s, "inline-size")) {
                 prop_val = cw;
@@ -13874,6 +13936,17 @@ pub struct Cascade {
             const v1 = Cascade.parseContainerLengthPx(lhs_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
             const v2 = Cascade.parseContainerLengthPx(rhs_s, container_style, container_font_px, root_font_px, root_lh_px) orelse return false;
             return Cascade.evalContainerCompare(v1, op1_kind, prop_val) && Cascade.evalContainerCompare(prop_val, op2_kind, v2);
+        }
+
+        if (std.ascii.eqlIgnoreCase(lhs_s, "aspect-ratio")) {
+            if (!has_block || ch <= 0.0) return false;
+            const r_cmp = Cascade.parseContainerRatio(rest_s) orelse return false;
+            return Cascade.evalContainerRatioCompare(cw / ch, op1_kind, r_cmp);
+        }
+        if (std.ascii.eqlIgnoreCase(rest_s, "aspect-ratio")) {
+            if (!has_block || ch <= 0.0) return false;
+            const r_cmp = Cascade.parseContainerRatio(lhs_s) orelse return false;
+            return Cascade.evalContainerRatioCompare(r_cmp, op1_kind, cw / ch);
         }
 
         let lhs_is_prop = false;
@@ -14096,6 +14169,16 @@ pub struct Cascade {
         st.has_placeholder_color = true;
     }
 
+    static fn containerMatchesName(anc_cname: []const u8, req_name: []const u8): bool {
+        if (req_name.len == 0) return true;
+        if (anc_cname.len == 0) return false;
+        let it = std.mem.tokenizeAny(u8, anc_cname, " \t\r\n");
+        while (tok := it.next()) {
+            if (std.mem.eql(u8, tok, req_name)) return true;
+        }
+        return false;
+    }
+
     /// Recomputes styles including `@container` queries resolved against the laid-out ancestor container boxes.
     static fn computeStylesWithContainers(
         doc: *const Document,
@@ -14105,7 +14188,7 @@ pub struct Cascade {
         box_heights: []const f32,
         root_font_px: f32,
     ) {
-        Cascade.computeStyles(doc, sheet, out_styles, root_font_px);
+        Cascade.computeStylesInternal(doc, sheet, out_styles, box_widths, box_heights, root_font_px);
         if (sheet.container_rule_count == 0) return;
 
         const total = doc.nodes.items.len;
@@ -14234,7 +14317,7 @@ pub struct Cascade {
                     const is_size_container = (anc_st.container_type != ContainerType.Normal);
                     if (is_size_container || has_style_query) {
                         const anc_cname = anc_st.container_name_buf[0..anc_st.container_name_len];
-                        if (cr.name.len == 0 || std.mem.eql(u8, anc_cname, cr.name)) {
+                        if (Cascade.containerMatchesName(anc_cname, cr.name)) {
                             found_anc = anc;
                             break;
                         }
@@ -14257,7 +14340,7 @@ pub struct Cascade {
                 const self_is_size_container = (self_st.container_type != ContainerType.Normal);
                 if (self_is_size_container || has_style_query) {
                     const self_cname = self_st.container_name_buf[0..self_st.container_name_len];
-                    if (cr.name.len == 0 || std.mem.eql(u8, self_cname, cr.name)) {
+                    if (Cascade.containerMatchesName(self_cname, cr.name)) {
                         pseudo_anc = node_id_u32;
                     }
                 }

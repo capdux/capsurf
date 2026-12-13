@@ -2906,10 +2906,18 @@ fn wptExecuteReftestScripts(
     ctx.drainJobs();
 }
 
+fn wptHasSizeContainer(styles: []const ComputedStyle): bool {
+    for (st of styles) {
+        if (st.container_type != .Normal) return true;
+    }
+    return false;
+}
+
 fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet_ptr: *StyleSheet, styles: []ComputedStyle, layout: *LayoutTree) {
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     layout.computeLayout(doc, styles) catch {};
-    if (sheet_ptr.container_rule_count == 0 || styles.len == 0) return;
+    if (styles.len == 0) return;
+    if (sheet_ptr.container_rule_count == 0 && !wptHasSizeContainer(styles)) return;
 
     let box_w = allocator.alloc(f32, styles.len) catch return;
     defer allocator.free(box_w);
@@ -2921,8 +2929,15 @@ fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet
         let bi: usize = 0;
         while (bi < styles.len) : (bi += 1) {
             const br = layout.getBoundingClientRect(@as(u32, @intCast(bi)));
-            box_w[bi] = br.width;
-            box_h[bi] = br.height;
+            let cw = br.width;
+            let ch = br.height;
+            if (bi < layout.boxes.items.len) {
+                const lbox = &layout.boxes.items[bi];
+                cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
+                ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+            }
+            box_w[bi] = cw;
+            box_h[bi] = ch;
         }
         Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w, box_h, 16.0);
         layout.computeLayout(doc, styles) catch {};

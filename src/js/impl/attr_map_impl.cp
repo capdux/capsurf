@@ -227,20 +227,15 @@ fn createAttrObject(
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let data = alloc.create(AttrData) catch return jsException();
-    const colon = std.mem.indexOfScalar(u8, name, ':');
 
     let final_pfx: ([]u8)? = null;
     if (p := pfx) {
         final_pfx = dupSliceAlloc(p);
-    } else if (c := colon) {
-        final_pfx = dupSliceAlloc(name[0..c]);
     }
 
     let final_loc: ([]u8)? = null;
     if (l := loc) {
         final_loc = dupSliceAlloc(l);
-    } else if (c := colon) {
-        final_loc = dupSliceAlloc(name[c + 1 ..]);
     } else {
         final_loc = dupSliceAlloc(name);
     }

@@ -917,17 +917,17 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
     let el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
     if (jsIsException(el)) return el;
 
+    const gdoc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, gdoc);
     if (!jsToBool(ctx, el) && deIsObj(this_val)) {
-        const gdoc = JS_GetPropertyStr(ctx, global, "document");
-        defer JS_FreeValue(ctx, gdoc);
         if (deIsObj(gdoc) && !deSameObj(this_val, gdoc)) {
             JS_FreeValue(ctx, el);
             el = JS_Call(ctx, orig_ns, gdoc, 2, &ns_args);
             if (jsIsException(el)) return el;
-            if (deIsObj(el)) {
-                * = JS_SetPropertyStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val));
-            }
         }
+    }
+    if (deIsObj(el) && deIsObj(this_val) && (!deIsObj(gdoc) || !deSameObj(this_val, gdoc))) {
+        deSetOwnerDoc(ctx, global, el, this_val);
     }
 
     if (deIsObj(el)) {
@@ -974,15 +974,32 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
             }
 
             if (!is_html_ns) {
-                const el_ctor = deGetGlobalOrFallback(ctx, global, "Element");
-                if (deIsObj(el_ctor) || JS_IsFunction(ctx, el_ctor)) {
-                    const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
-                    if (deIsObj(el_proto)) {
-                        * = JS_SetPrototype(ctx, el, el_proto);
+                let target_el_proto = jsUndefined();
+                if (deIsObj(this_val)) {
+                    const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
+                    if (deIsObj(dv) && !deSameObj(dv, global)) {
+                        const dv_el = JS_GetPropertyStr(ctx, dv, "Element");
+                        const gt_el = deGetGlobalOrFallback(ctx, global, "Element");
+                        if ((deIsObj(dv_el) || JS_IsFunction(ctx, dv_el)) && !deSameObj(dv_el, gt_el)) {
+                            target_el_proto = JS_GetPropertyStr(ctx, dv_el, "prototype");
+                        }
+                        JS_FreeValue(ctx, dv_el);
+                        JS_FreeValue(ctx, gt_el);
                     }
-                    JS_FreeValue(ctx, el_proto);
+                    JS_FreeValue(ctx, dv);
                 }
-                JS_FreeValue(ctx, el_ctor);
+                if (!deIsObj(target_el_proto)) {
+                    JS_FreeValue(ctx, target_el_proto);
+                    const el_ctor = deGetGlobalOrFallback(ctx, global, "Element");
+                    if (deIsObj(el_ctor) || JS_IsFunction(ctx, el_ctor)) {
+                        target_el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+                    }
+                    JS_FreeValue(ctx, el_ctor);
+                }
+                if (deIsObj(target_el_proto)) {
+                    * = JS_SetPrototype(ctx, el, target_el_proto);
+                }
+                JS_FreeValue(ctx, target_el_proto);
             } else if (has_prefix) {
                 const up_el = deCallUpgradeElement(ctx, global, el);
                 JS_FreeValue(ctx, el);

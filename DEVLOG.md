@@ -5350,3 +5350,7 @@
 ## Phase 1529: `document.childNodes` 递归环根治与 `surroundContents` / `replaceChildren` 闭环
 - **递归环根因与消除**：`index_doc_ext_impl.cp` 将 live `NodeList` 写入 `doc._childNodesCache` 后，`qjs_de_doc_child_nodes_eval` 调用 `qjs_ib_doc_child_nodes_get`，后者再调 `qjs_node_get_child_nodes` 又读回同一个 `_childNodesCache` 并执行 `Array.from`，导致无限重入。改为在 `qjs_ib_doc_child_nodes_get` 直接读取 `__capsurf_nodeChildrenMap` / `_children` 后彻底切断递归。
 - **`surroundContents` 与 `DocumentFragment` 变更记录**：`Range.surroundContents` 严格按 `extractContents` -> 清空 -> `insertNode` -> `appendChild` -> `selectNode` 执行，配合 `qjs_df_remove_child` 传递原生数组 `rem_arr` 给 `__capsurf_notifyMutation`，打通 `MutationObserver-childList`（40/40）与 `ParentNode-replaceChildren`（31/31）。
+
+## Phase 1530: `@container` Content-Box 基准统一与 `createAttribute` / `setAttributeNS` 规范化
+- **`@container` 基准与 `cqh`/`cqw` 多轮回流**：统一 `wpt_native_runner.cp` 与 `session.cp` 扣除 `border+padding` 传入 content-box，去除 `resolveContainerBoxDims` 二次扣除；拆出 `Cascade.computeStylesInternal` 让普通规则与内联样式中的 `cqh`/`cqw` 在无 `@container` 规则时也能获取已布局容器尺寸。
+- **DOM 属性与跨 Realm `Element`**：移除 `createAttrObject` 隐式冒号拆分修复 `Document-createAttribute`（36/36）；`createElement` / `createElementNS` 改用 `JS_DefinePropertyValueStr` 覆写只读 `ownerDocument` getter 并为 iframe `FrameElement` 挂载跨 Realm `Symbol.hasInstance`。

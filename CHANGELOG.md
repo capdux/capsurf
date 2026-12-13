@@ -7566,3 +7566,11 @@
 - `src/js/impl/range_impl.cp`: 按 WHATWG DOM 规范完整实现 `qjs_range_surround_contents`，`MutationObserver-childList.html` **40/40 (100% PASS)**。
 - `src/js/impl/fragment_shadow_impl.cp`: `qjs_df_remove_child` 补充 `childList` `MutationRecord` 通知（`rem_arr` 原生数组 + 异常清理），`replaceChildrenImpl` 补齐 `HierarchyRequestError` 祖先环校验，`ParentNode-replaceChildren.html` **31/31 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1529 进展。
+
+## Phase 1530: `Document-createAttribute` (36/36) & `container-queries/` 58/67 (2026-12-14)
+- `src/js/impl/attr_map_impl.cp`: `createAttrObject` 移除多余 `:` 拆分，保留调用方传入的 `pfx == null`，`Document-createAttribute.html` **36/36 (100% PASS)**。
+- `src/js/impl/element_core_impl.cp`: `qjs_element_set_attribute_ns` 补齐 Name/QName `InvalidCharacterError` 与 XML/XMLNS `NamespaceError` 校验，`attributes.html` 升至 **55/67 (+7)**。
+- `src/js/impl/index_boot_impl.cp` & `src/js/impl/index_doc_ext_impl.cp`: 统一 `createElement` `localName` 校验、`ownerDocument` 只读 getter 覆写与 `FrameElement` 跨 Realm `Symbol.hasInstance`，`Document-createElement.html` 升至 **49/147 (+10)**。
+- `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: `innerHTML` setter 标记 `ownerDocument._capsurfIdDirty = true`。
+- `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`, `src/cdp/session.cp`: 统一 `@container` content-box 基准、多轮 `cqh`/`cqw` 回流、`aspect-ratio`/`orientation` 与多容器名匹配，`container-queries/` 升至 **58/67 (249/258)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1530 进展。
