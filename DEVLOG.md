@@ -4932,3 +4932,8 @@
   - `streams_core_impl.cp`：`enqueue` 丢弃 `auto_alloc` 与 `releaseLock` 保留 `pending_byob_req_obj`（**9/10, 241/248**）。
   - `node_core_impl.cp` & `element_core_impl.cp`：WebIDL `Node`/`Element` 类型校验与断连反对称性（`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**）。
 - **验证**：`opacity-valid` **30/30**、`hittest-before-pseudo` **1/1**、`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**、`readable-byte-streams` **9/10 (241/248)**。
+
+## Phase 1461: CSS `variables` `ident()` 链路打通 (629/698)
+- **核心修复**：
+  - `cssom_cascade_impl.cp` & `window_css_rawmap_impl.cp`：新增 `ccEvalIdentFn`、`resolvePropCascadeFiltered`、`rwResolveCustomProp` CSS-wide 预回退及 `rwGetRegPropWideMeta`（`var-ident-function` `ident()` 引用传参转绿，**209/224, 629/698**）。
+- **验证**：`/css/css-variables/` **209/224 (629/698)**；`window_css_used_p2_impl.cp` 回退已还原。

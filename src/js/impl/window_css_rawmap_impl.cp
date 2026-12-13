@@ -1936,6 +1936,10 @@ const VarResolverState = struct {
     global_obj: JSValue,
     alloc: std.mem.Allocator,
     computed_map: JSValue,
+    inh_snap: JSValue,
+    has_inh_snap: bool,
+    prev_layer_snap: JSValue,
+    has_prev_layer_snap: bool,
     custom_raw: std.StringHashMapUnmanaged([]const u8),
     resolved_custom: std.StringHashMapUnmanaged([]const u8),
     cycled_custom: std.StringHashMapUnmanaged(u8),
@@ -2208,8 +2212,76 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         st.cycled_custom.put(st.alloc, name, 1) catch {};
         return null;
     }
-    st.resolved_custom.put(st.alloc, name, res.?) catch {};
-    return res.?;
+    const resolved_val = res.?;
+    if (rwIsCssWideKeyword(resolved_val)) {
+        const kw = rwTrim(resolved_val);
+        let is_init = rwEqlIgnoreCase(kw, "initial");
+        let is_inh = rwEqlIgnoreCase(kw, "inherit");
+        const is_rl = rwEqlIgnoreCase(kw, "revert-layer");
+        let reg_inh = true;
+        if (rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert") || is_rl) {
+            const reg = rwGetRegisteredProp(st.ctx, st.global_obj, name);
+            defer JS_FreeValue(st.ctx, reg);
+            if (rwIsValidObj(reg)) {
+                const inh_v = rwGetPropStr(st.ctx, reg, "inherits");
+                if (inh_v.tag == JS_TAG_BOOL && JS_ToBool(st.ctx, inh_v) == 0) {
+                    reg_inh = false;
+                }
+                JS_FreeValue(st.ctx, inh_v);
+            }
+            if (!is_rl) {
+                if (reg_inh) {
+                    is_inh = true;
+                } else {
+                    is_init = true;
+                }
+            }
+        }
+        if (is_rl) {
+            if (st.has_prev_layer_snap && rwMapHas(st.ctx, st.prev_layer_snap, name)) {
+                const pv = rwMapGet(st.ctx, st.prev_layer_snap, name);
+                defer JS_FreeValue(st.ctx, pv);
+                if (pv.tag == JS_TAG_STRING) {
+                    if (pvs := rwToAllocStr(st.ctx, st.alloc, pv)) {
+                        const final_pvs: ([]const u8)? = if (rwHasVarOrEnvCall(pvs)) rwSubstituteStr(st, pvs, depth + 1) else pvs;
+                        if (fp := final_pvs) {
+                            st.resolved_custom.put(st.alloc, name, fp) catch {};
+                            return fp;
+                        }
+                    }
+                }
+                return null;
+            }
+            if (reg_inh && st.has_inh_snap && rwMapHas(st.ctx, st.inh_snap, name)) {
+                const iv = rwMapGet(st.ctx, st.inh_snap, name);
+                defer JS_FreeValue(st.ctx, iv);
+                if (iv.tag == JS_TAG_STRING) {
+                    if (ivs := rwToAllocStr(st.ctx, st.alloc, iv)) {
+                        st.resolved_custom.put(st.alloc, name, ivs) catch {};
+                        return ivs;
+                    }
+                }
+            }
+            return null;
+        }
+        if (is_inh) {
+            if (st.has_inh_snap && rwMapHas(st.ctx, st.inh_snap, name)) {
+                const iv = rwMapGet(st.ctx, st.inh_snap, name);
+                defer JS_FreeValue(st.ctx, iv);
+                if (iv.tag == JS_TAG_STRING) {
+                    if (ivs := rwToAllocStr(st.ctx, st.alloc, iv)) {
+                        st.resolved_custom.put(st.alloc, name, ivs) catch {};
+                        return ivs;
+                    }
+                }
+            }
+            return null;
+        }
+        if (is_init) return null;
+        return null;
+    }
+    st.resolved_custom.put(st.alloc, name, resolved_val) catch {};
+    return resolved_val;
 }
 
 fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, computed_map: JSValue) {
@@ -2219,11 +2291,23 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     defer JS_FreeValue(ctx, entries);
     const len = rwGetArrayLen(ctx, entries);
 
+    const inh_snap = rwGetPropStr(ctx, computed_map, "_inheritedSnap");
+    defer JS_FreeValue(ctx, inh_snap);
+    const has_inh_snap = rwIsValidObj(inh_snap);
+
+    const prev_layer_snap = rwGetPropStr(ctx, computed_map, "_prevLayerSnap");
+    defer JS_FreeValue(ctx, prev_layer_snap);
+    const has_prev_layer_snap = rwIsValidObj(prev_layer_snap);
+
     let st = VarResolverState{
         ctx: ctx,
         global_obj: global_obj,
         alloc: alloc,
         computed_map: computed_map,
+        inh_snap: inh_snap,
+        has_inh_snap: has_inh_snap,
+        prev_layer_snap: prev_layer_snap,
+        has_prev_layer_snap: has_prev_layer_snap,
         custom_raw: .empty,
         resolved_custom: .empty,
         cycled_custom: .empty,
@@ -2254,14 +2338,6 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         }
         items.append(alloc, EntryItem{ key: key_s, str_val: val_s, is_str: is_str }) catch {};
     }
-
-    const inh_snap = rwGetPropStr(ctx, computed_map, "_inheritedSnap");
-    defer JS_FreeValue(ctx, inh_snap);
-    const has_inh_snap = rwIsValidObj(inh_snap);
-
-    const prev_layer_snap = rwGetPropStr(ctx, computed_map, "_prevLayerSnap");
-    defer JS_FreeValue(ctx, prev_layer_snap);
-    const has_prev_layer_snap = rwIsValidObj(prev_layer_snap);
 
     // Pass 1: Resolve custom properties
     for (item of items.items) {
@@ -2377,11 +2453,30 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                 if (rwEqlIgnoreCase(kw, "revert-layer")) {
                     if (has_prev_layer_snap && rwMapHas(ctx, prev_layer_snap, item.key)) {
                         const pv = rwMapGet(ctx, prev_layer_snap, item.key);
-                        rwMapSetVal(ctx, computed_map, item.key, pv);
-                        JS_FreeValue(ctx, pv);
-                        continue;
+                        if (pv.tag == JS_TAG_STRING) {
+                            const pv_s = rwToAllocStr(ctx, alloc, pv) ?? "";
+                            if (rwHasVarOrEnvCall(pv_s)) {
+                                if (pv_sub := rwSubstituteStr(&st, pv_s, 0)) {
+                                    rwMapSetStr(ctx, computed_map, item.key, pv_sub);
+                                    JS_FreeValue(ctx, pv);
+                                    continue;
+                                } else {
+                                    JS_FreeValue(ctx, pv);
+                                    invalid = true;
+                                }
+                            } else {
+                                rwMapSetVal(ctx, computed_map, item.key, pv);
+                                JS_FreeValue(ctx, pv);
+                                continue;
+                            }
+                        } else {
+                            rwMapSetVal(ctx, computed_map, item.key, pv);
+                            JS_FreeValue(ctx, pv);
+                            continue;
+                        }
+                    } else {
+                        invalid = true;
                     }
-                    invalid = true;
                 } else if (rwEqlIgnoreCase(kw, "inherit") || ((rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert")) && rwIsInheritedCssProp(item.key))) {
                     if (has_inh_snap && rwMapHas(ctx, inh_snap, item.key)) {
                         const iv = rwMapGet(ctx, inh_snap, item.key);
@@ -3495,6 +3590,32 @@ fn rwValidateValCheckProps(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.
     }
 }
 
+const RegPropWideMeta = struct {
+    inherits: bool,
+    has_init: bool,
+    init_val: []const u8,
+};
+
+fn rwGetRegPropWideMeta(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, prop: []const u8): RegPropWideMeta {
+    let meta = RegPropWideMeta{ inherits: true, has_init: false, init_val: "" };
+    if (!rwStartsWith(prop, "--")) return meta;
+    const reg = rwGetRegisteredProp(ctx, global_obj, prop);
+    defer JS_FreeValue(ctx, reg);
+    if (!rwIsValidObj(reg)) return meta;
+    const inh_v = rwGetPropStr(ctx, reg, "inherits");
+    if (inh_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, inh_v) == 0) {
+        meta.inherits = false;
+    }
+    JS_FreeValue(ctx, inh_v);
+    const iv_v = rwGetPropStr(ctx, reg, "initialValue");
+    defer JS_FreeValue(ctx, iv_v);
+    if (!rwIsNullOrUndef(iv_v)) {
+        meta.has_init = true;
+        meta.init_val = rwToStringOrEmpty(ctx, alloc, iv_v);
+    }
+    return meta;
+}
+
 fn rwResolveCssWideKeywordsInMap(
     ctx: *JSContext,
     global_obj: JSValue,
@@ -3512,6 +3633,10 @@ fn rwResolveCssWideKeywordsInMap(
     let ua_map_init = false;
     defer if (ua_map_init) JS_FreeValue(ctx, ua_map);
 
+    const prev_layer_snap = rwGetPropStr(ctx, target_map, "_prevLayerSnap");
+    defer JS_FreeValue(ctx, prev_layer_snap);
+    const has_prev_layer_snap = rwIsValidObj(prev_layer_snap);
+
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const pair = JS_GetPropertyUint32(ctx, entries, i);
@@ -3523,9 +3648,23 @@ fn rwResolveCssWideKeywordsInMap(
 
         const ck = rwToStringOrEmpty(ctx, alloc, ck_v);
         let low = rwToLowerAlloc(alloc, rwTrim(rwToStringOrEmpty(ctx, alloc, cv_v)));
-        const inh = rwIsInheritedCssProp(ck);
+        const is_custom = rwStartsWith(ck, "--");
+        const reg_meta = rwGetRegPropWideMeta(ctx, global_obj, alloc, ck);
+        const has_reg_init = reg_meta.has_init;
+        const reg_init_val = reg_meta.init_val;
+        const inh = if (is_custom) reg_meta.inherits else rwIsInheritedCssProp(ck);
 
-        if (std.mem.eql(u8, low, "revert")) {
+        if (std.mem.eql(u8, low, "revert-layer")) {
+            if (has_prev_layer_snap && rwMapHas(ctx, prev_layer_snap, ck)) {
+                const pv = rwMapGet(ctx, prev_layer_snap, ck);
+                rwMapSetVal(ctx, target_map, ck, pv);
+                JS_FreeValue(ctx, pv);
+                continue;
+            }
+            low = "unset";
+        }
+
+        if (!is_custom && std.mem.eql(u8, low, "revert")) {
             if (!ua_map_init) {
                 ua_map_init = true;
                 ua_map = rwNewJsMap(ctx, global_obj, null);
@@ -3593,6 +3732,8 @@ fn rwResolveCssWideKeywordsInMap(
             }
             if (r_val := resolved) {
                 rwMapSetStr(ctx, target_map, ck, r_val);
+            } else if (has_reg_init) {
+                rwMapSetStr(ctx, target_map, ck, reg_init_val);
             } else {
                 rwMapDelete(ctx, target_map, ck);
             }
@@ -3601,6 +3742,8 @@ fn rwResolveCssWideKeywordsInMap(
                 rwMapSetStr(ctx, target_map, "display", "inline");
             } else if (std.mem.eql(u8, ck, "direction")) {
                 rwMapSetStr(ctx, target_map, "direction", "ltr");
+            } else if (has_reg_init) {
+                rwMapSetStr(ctx, target_map, ck, reg_init_val);
             } else {
                 rwMapDelete(ctx, target_map, ck);
             }
@@ -4153,7 +4296,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, element, cache_prop_opt.?, b_obj);
 
         if (raw_inline_self.len > 0) {
-            rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline_self, computed_map, null);
+            rwParseDeclarationsBlockIntoWithSnap(ctx, global_obj, element, raw_inline_self, computed_map, null, base_snap);
             rwValidateValCheckProps(ctx, global_obj, alloc, computed_map, base_snap);
             if (rwContainsCssWideWord(raw_inline_self)) {
                 rwResolveCssWideKeywordsInMap(ctx, global_obj, alloc, computed_map, element, normalized_pseudo, ancestors.items);

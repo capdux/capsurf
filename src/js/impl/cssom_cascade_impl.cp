@@ -937,6 +937,7 @@ struct WinDecl {
 
 struct VarCall {
     is_env: bool;
+    is_ident: bool;
     start: usize;
     end: usize;
     name: []const u8;
@@ -1969,6 +1970,21 @@ fn findWinningDecl(
     max_rule_order: i32,
     skip_decls: *const std.StringHashMapUnmanaged(u8),
 ): WinDecl? {
+    return findWinningDeclFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, skip_decls, 1.0e12, -1.0e12, true);
+}
+
+fn findWinningDeclFiltered(
+    cctx: CascadeCtx,
+    el: JSValue,
+    prop: []const u8,
+    cascade: *const CascadeData,
+    max_layer_order: f64,
+    max_rule_order: i32,
+    skip_decls: *const std.StringHashMapUnmanaged(u8),
+    norm_lt: f64,
+    imp_gt: f64,
+    allow_imp: bool,
+): WinDecl? {
     let candidates: std.ArrayListUnmanaged(WinDecl) = .empty;
     let sh_buf: [6][]const u8 = ["", "", "", "", "", ""];
     let sh_count: usize = 0;
@@ -2049,10 +2065,19 @@ fn findWinningDecl(
     if (candidates.items.len == 0) return null;
     std.mem.sort(WinDecl, candidates.items, {}, cmpWinDecl);
 
-    if (skip_decls.count() > 0) {
+    if (skip_decls.count() > 0 || !allow_imp || norm_lt < 1.0e12 || imp_gt > -1.0e12) {
         for (c of candidates.items) {
-            const key = makeDeclKey(cctx.alloc, c);
-            if (!skip_decls.contains(key)) return c;
+            const c_imp = std.mem.eql(u8, c.priority, "important");
+            if (c_imp) {
+                if (!allow_imp || c.layer_order <= imp_gt) continue;
+            } else {
+                if (c.layer_order >= norm_lt) continue;
+            }
+            if (skip_decls.count() > 0) {
+                const key = makeDeclKey(cctx.alloc, c);
+                if (skip_decls.contains(key)) continue;
+            }
+            return c;
         }
         return null;
     }
@@ -2082,6 +2107,8 @@ fn hasVarOrEnvCall(s: []const u8): bool {
         const ch = s[i];
         if ((ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
             (ccStartsWithIgnoreCase(s[i..], "var(") || ccStartsWithIgnoreCase(s[i..], "env("))) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         }
     }
@@ -2114,18 +2141,22 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
     while (i + 3 < s.len) : (i += 1) {
         let is_env = false;
         let is_var = false;
+        let is_ident = false;
         if (i + 4 <= s.len && (s[i] == 'v' || s[i] == 'V') && ccStartsWithIgnoreCase(s[i..], "var(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) is_var = true;
         } else if (i + 4 <= s.len && (s[i] == 'e' || s[i] == 'E') && ccStartsWithIgnoreCase(s[i..], "env(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) is_env = true;
+        } else if (i + 6 <= s.len && (s[i] == 'i' || s[i] == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) is_ident = true;
         }
-        if (is_var || is_env) {
+        if (is_var || is_env || is_ident) {
+            const prefix_len: usize = if (is_ident) 6 else 4;
             let depth: i32 = 1;
             let in_sq = false;
             let in_dq = false;
             let has_comma = false;
             let comma_idx: usize = 0;
-            let j: usize = i + 4;
+            let j: usize = i + prefix_len;
             while (j < s.len && depth > 0) : (j += 1) {
                 const c = s[j];
                 if (in_sq) {
@@ -2157,7 +2188,7 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
                 } else if (c == ')') {
                     depth -= 1;
                     if (depth == 0) break;
-                } else if (c == ',' && depth == 1 && !has_comma) {
+                } else if (!is_ident && c == ',' && depth == 1 && !has_comma) {
                     has_comma = true;
                     comma_idx = j;
                 }
@@ -2165,6 +2196,17 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
             const closed = depth == 0;
             const end_pos = if (closed) j + 1 else s.len;
             const inner_end = if (closed) j else s.len;
+            if (is_ident) {
+                return VarCall{
+                    is_env: false,
+                    is_ident: true,
+                    start: i,
+                    end: end_pos,
+                    name: s[i + 6 .. inner_end],
+                    has_fb: closed,
+                    fb: "",
+                };
+            }
             const raw_name = if (has_comma) s[i + 4 .. comma_idx] else s[i + 4 .. inner_end];
             const name = ccTrim(stripCssComments(alloc, raw_name));
             let fb: []const u8 = if (has_comma) s[comma_idx + 1 .. inner_end] else "";
@@ -2179,6 +2221,7 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
             }
             return VarCall{
                 is_env: is_env,
+                is_ident: false,
                 start: i,
                 end: end_pos,
                 name: name,
@@ -2380,6 +2423,113 @@ fn getParentEl(ctx: *JSContext, el: JSValue): JSValue {
 // 12. Core Cascade & Variable Substitution (Mutual Recursion)
 // =========================================================================
 
+fn ccEvalLengthExpr(cctx: CascadeCtx, expr: []const u8, fs_px: f64): f64? {
+    const eval_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_win_evalCssLengthExpr");
+    defer JS_FreeValue(cctx.ctx, eval_fn);
+    if (!JS_IsFunction(cctx.ctx, eval_fn)) return null;
+    const j_expr = jsNewString(cctx.ctx, expr);
+    defer JS_FreeValue(cctx.ctx, j_expr);
+    let args: [3]JSValue = [j_expr, jsFloat(0.0), jsFloat(fs_px)];
+    const res = JS_Call(cctx.ctx, eval_fn, cctx.global_obj, 3, unsafe { @ptrCast(&args[0]) });
+    defer JS_FreeValue(cctx.ctx, res);
+    if (jsIsException(res)) {
+        qjsClearException(cctx.ctx);
+        return null;
+    }
+    if (qjsIsNullOrUndef(res)) return null;
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(cctx.ctx, &out, res) != 0) {
+        qjsClearException(cctx.ctx);
+        return null;
+    }
+    if (std.math.isNan(out) || std.math.isInf(out)) return null;
+    return out;
+}
+
+fn ccEvalIdentFn(
+    cctx: CascadeCtx,
+    el: JSValue,
+    inside: []const u8,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    owner_prop: ([]const u8)?,
+): ([]const u8)? {
+    const exp_opt: ([]const u8)? = if (hasVarOrEnvCall(inside))
+        substituteVarsWithCascade(cctx, el, inside, cascade, visited, cyclic_set, owner_prop)
+    else
+        inside;
+    if (exp_opt == null) return null;
+    const expanded = exp_opt.?;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let count: usize = 0;
+    let i: usize = 0;
+    while (i < expanded.len) {
+        while (i < expanded.len && ccIsWs(expanded[i])) : (i += 1) {}
+        if (i >= expanded.len) break;
+        const start = i;
+        let p_depth: i32 = 0;
+        let in_q: u8 = 0;
+        while (i < expanded.len) : (i += 1) {
+            const ch = expanded[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < expanded.len) {
+                    i += 1;
+                } else if (ch == in_q) {
+                    in_q = 0;
+                }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                in_q = ch;
+            } else if (ch == '(') {
+                p_depth += 1;
+            } else if (ch == ')') {
+                if (p_depth > 0) p_depth -= 1;
+            } else if (p_depth == 0 && ccIsWs(ch)) {
+                break;
+            }
+        }
+        const tok = ccTrim(expanded[start..i]);
+        if (tok.len == 0) continue;
+        count += 1;
+
+        if (tok.len >= 2 && (tok[0] == '"' || tok[0] == '\'') && tok[tok.len - 1] == tok[0]) {
+            const inner_s = tok[1 .. tok.len - 1];
+            let si: usize = 0;
+            while (si < inner_s.len) : (si += 1) {
+                if (inner_s[si] == '\\' && si + 1 < inner_s.len) {
+                    si += 1;
+                }
+                out.append(cctx.alloc, inner_s[si]) catch return null;
+            }
+        } else if (std.mem.indexOfScalar(u8, tok, '(') != null) {
+            let fs_px: f64 = 16.0;
+            if (!visited.contains("font-size")) {
+                let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
+                if (fs_raw := resolvePropCascade(cctx, el, "font-size", cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip)) {
+                    fs_px = parsePxFloat(fs_raw);
+                }
+            }
+            const num_opt = ccEvalLengthExpr(cctx, tok, fs_px);
+            if (num_opt == null) return null;
+            const iv = @as(i64, @intFromFloat(@round(num_opt.?)));
+            const num_str = std.fmt.allocPrint(cctx.alloc, "{d}", .{iv}) catch return null;
+            out.appendSlice(cctx.alloc, num_str) catch return null;
+        } else if (iv := std.fmt.parseInt(i64, tok, 10) catch null) {
+            const num_str = std.fmt.allocPrint(cctx.alloc, "{d}", .{iv}) catch return null;
+            out.appendSlice(cctx.alloc, num_str) catch return null;
+        } else {
+            if (tok[0] >= '0' && tok[0] <= '9') return null;
+            if (tok[0] == '-' && tok.len > 1 && tok[1] >= '0' && tok[1] <= '9') return null;
+            out.appendSlice(cctx.alloc, tok) catch return null;
+        }
+        if (out.items.len > 65536) return null;
+    }
+    if (count == 0 || out.items.len == 0) return null;
+    return out.items;
+}
+
 fn substituteVarsWithCascade(
     cctx: CascadeCtx,
     el: JSValue,
@@ -2401,16 +2551,30 @@ fn substituteVarsWithCascade(
         let has_rep = false;
         replacement = "";
 
-        if (call.is_env) {
+        if (call.is_ident) {
+            if (!call.has_fb) return null;
+            if (ident_res := ccEvalIdentFn(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop)) {
+                replacement = ident_res;
+                has_rep = true;
+            } else {
+                return null;
+            }
+        } else if (call.is_env) {
             if (!isValidEnvName(call.name)) return null;
             if (!call.has_fb) return null;
             const fb_trim = ccTrim(call.fb);
             replacement = if (call.start == 0 && call.end == res.len && fb_trim.len > 0) fb_trim else call.fb;
             has_rep = true;
         } else {
-            if (!ccStartsWith(call.name, "--")) return null;
-            if (std.mem.eql(u8, call.name, "--") && !call.has_fb) return null;
-            if (start_depth := visited.get(call.name)) {
+            const sub_vn_opt: ([]const u8)? = if (hasVarOrEnvCall(call.name))
+                substituteVarsWithCascade(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop)
+            else
+                call.name;
+            if (sub_vn_opt == null) return null;
+            const var_name = ccTrim(sub_vn_opt.?);
+            if (!ccStartsWith(var_name, "--")) return null;
+            if (std.mem.eql(u8, var_name, "--") && !call.has_fb) return null;
+            if (start_depth := visited.get(var_name)) {
                 let it = visited.iterator();
                 while (entry := it.next()) {
                     if (entry.value_ptr.* >= start_depth) {
@@ -2419,9 +2583,9 @@ fn substituteVarsWithCascade(
                 }
                 return null;
             }
-            if (ccStartsWith(call.name, "--") && call.name.len > 2) {
+            if (ccStartsWith(var_name, "--") && var_name.len > 2) {
                 let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
-                if (resolved := resolvePropCascade(cctx, el, call.name, cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip)) {
+                if (resolved := resolvePropCascade(cctx, el, var_name, cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip)) {
                     replacement = resolved;
                     has_rep = true;
                 }
@@ -2564,6 +2728,24 @@ fn resolvePropCascade(
     cyclic_set: *std.StringHashMapUnmanaged(u8),
     skip_decls: *const std.StringHashMapUnmanaged(u8),
 ): ([]const u8)? {
+    return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, is_inherited_walk, cyclic_set, skip_decls, 1.0e12, -1.0e12, true);
+}
+
+fn resolvePropCascadeFiltered(
+    cctx: CascadeCtx,
+    el: JSValue,
+    prop: []const u8,
+    cascade: *const CascadeData,
+    max_layer_order: f64,
+    max_rule_order: i32,
+    visited: *std.StringHashMapUnmanaged(u8),
+    is_inherited_walk: bool,
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    skip_decls: *const std.StringHashMapUnmanaged(u8),
+    norm_lt: f64,
+    imp_gt: f64,
+    allow_imp: bool,
+): ([]const u8)? {
     if (qjsGetIntProp(cctx.ctx, el, "nodeType", 0) != 1) return null;
     const is_custom = ccStartsWith(prop, "--");
     let pushed_visited = false;
@@ -2578,7 +2760,7 @@ fn resolvePropCascade(
     }
 
     const reg_opt = if (is_custom) getRegisteredPropertyInfo(cctx, prop, cascade) else null;
-    const d_opt = findWinningDecl(cctx, el, prop, cascade, max_layer_order, max_rule_order, skip_decls);
+    const d_opt = findWinningDeclFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, skip_decls, norm_lt, imp_gt, allow_imp);
 
     if (d_opt == null) {
         if (is_custom) {
@@ -2647,8 +2829,8 @@ fn resolvePropCascade(
     if (isWideKw(low)) {
         if (std.mem.eql(u8, low, "initial")) {
             if (is_custom) {
-                if (reg_opt != null && reg_opt.?.has_initial) return reg_opt.?.initial_value;
-                return null;
+                const init_opt: ([]const u8)? = if (reg_opt != null && reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
             }
             return getStdInitialValue(prop);
         }
@@ -2660,15 +2842,16 @@ fn resolvePropCascade(
                 return resolvePropCascade(cctx, parent, prop, cascade, 2.0e9, 2000000000, visited, true, cyclic_set, &empty_skip);
             }
             if (is_custom) {
-                if (reg_opt != null && reg_opt.?.has_initial) return reg_opt.?.initial_value;
-                return null;
+                const init_opt: ([]const u8)? = if (reg_opt != null && reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
             }
             return getStdInitialValue(prop);
         }
         if (std.mem.eql(u8, low, "unset")) {
             if (is_custom) {
                 if (reg_opt != null && !reg_opt.?.inherits) {
-                    return if (reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                    const init_opt: ([]const u8)? = if (reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                    return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
                 }
                 const parent = getParentEl(cctx.ctx, el);
                 defer JS_FreeValue(cctx.ctx, parent);
@@ -2676,8 +2859,8 @@ fn resolvePropCascade(
                     let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
                     return resolvePropCascade(cctx, parent, prop, cascade, 2.0e9, 2000000000, visited, true, cyclic_set, &empty_skip);
                 }
-                if (reg_opt != null && reg_opt.?.has_initial) return reg_opt.?.initial_value;
-                return null;
+                const init_opt: ([]const u8)? = if (reg_opt != null && reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
             }
             if (isInheritedStdProp(prop)) {
                 const parent = getParentEl(cctx.ctx, el);
@@ -2692,7 +2875,8 @@ fn resolvePropCascade(
         if (std.mem.eql(u8, low, "revert")) {
             if (is_custom) {
                 if (reg_opt != null && !reg_opt.?.inherits) {
-                    return if (reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                    const init_opt: ([]const u8)? = if (reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                    return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
                 }
                 const parent = getParentEl(cctx.ctx, el);
                 defer JS_FreeValue(cctx.ctx, parent);
@@ -2700,14 +2884,21 @@ fn resolvePropCascade(
                     let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
                     return resolvePropCascade(cctx, parent, prop, cascade, 2.0e9, 2000000000, visited, true, cyclic_set, &empty_skip);
                 }
-                if (reg_opt != null && reg_opt.?.has_initial) return reg_opt.?.initial_value;
-                return null;
+                const init_opt: ([]const u8)? = if (reg_opt != null && reg_opt.?.has_initial) reg_opt.?.initial_value else null;
+                return canonicalizeRegisteredPropVal(cctx, el, prop, reg_opt, init_opt, cascade, visited, cyclic_set);
             }
             return getUaDefaultValue(cctx, el, prop);
         }
         if (std.mem.eql(u8, low, "revert-layer")) {
             let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
-            return resolvePropCascade(cctx, el, prop, cascade, d.layer_order - 1.0, 2000000000, visited, true, cyclic_set, &empty_skip);
+            const d_imp = std.mem.eql(u8, d.priority, "important");
+            if (d_imp) {
+                const next_imp_gt = @max(imp_gt, d.layer_order);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, norm_lt, next_imp_gt, true);
+            } else {
+                const next_norm_lt = @min(norm_lt, d.layer_order);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, next_norm_lt, imp_gt, false);
+            }
         }
         if (std.mem.eql(u8, low, "revert-rule")) {
             if (d.layer_order >= 2.0e9) {

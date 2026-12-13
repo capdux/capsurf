@@ -7214,3 +7214,8 @@
 - **修改**：
   - `src/js/impl/{streams_core_impl,cssom_norm_impl,node_core_impl,element_core_impl}.cp`、`src/css/cascade.cp`、`src/js/dom_binding.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `opacity-valid` **30/30**、`hittest-before-pseudo` **1/1**、`Node-contains` **1,482/1,482**、`Element-hasAttributes` **2/2**、`readable-byte-streams` **241/248**）
+
+### Phase 1461 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_cascade_impl,window_css_rawmap_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-variables` **209/224 (629/698)**）
