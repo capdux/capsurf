@@ -7461,3 +7461,8 @@
 - **修改**：
   - `src/js/impl/animations_css_impl.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`revert-val-006` (1/1)** & **`revert-val-007` (1/1)** 双全绿）
+
+### Phase 1510 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_cascade_impl,cssom_rules_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`import-removal` (1/1)** & **`revert-rule-basic` (4/4)** 双全绿，`/css/css-cascade/` 达 **80+/90**）

@@ -5232,3 +5232,9 @@
 - **核心修复**：
   - `animations_css_impl.cp`：`@keyframes` `revert`/`revert-layer` 回退至 `resolveUaPropValue` / 非动画层叠值，并在输出阶段过滤字面量 `"revert"`。
 - **验证**：`revert-val-006` **1/1**、`revert-val-007` **1/1** (`519ms`)。
+
+## Phase 1510: `import-removal` 1/1 & `revert-rule-basic` 4/4 双全绿 (`/css/css-cascade/` 80+/90)
+- **核心修复**：
+  - `cssom_cascade_impl.cp`：`checkDocAdvColorCache` 识别 `revert-rule` 与 `revert-layer` 关键字以进入 `resolvePropCascade` 回滚。
+  - `cssom_rules_impl.cp`：`sheetNotifyRemirror` 恢复 `owner_node._sheet` 引用。
+- **验证**：`import-removal` **1/1**、`revert-rule-basic` **4/4** (`401ms`)。

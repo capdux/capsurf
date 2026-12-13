@@ -4192,6 +4192,7 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
             if (nt_i == 3 && is_single) {
                 const new_data = jsNewString(ctx, buf.items);
                 * = unsafe { JS_SetPropertyStr(ctx, fc_chk, "data", JS_DupValue(ctx, new_data)) };
+                * = unsafe { JS_SetPropertyStr(ctx, data.owner_node, "_sheet", JS_DupValue(ctx, sheet_val)) };
                 nodeCoreSyncNativeTextContent(ctx, data.owner_node, new_data);
                 JS_FreeValue(ctx, new_data);
                 updated_in_place = true;

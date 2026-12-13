@@ -3094,7 +3094,8 @@ fn checkDocAdvColorCache(cctx: CascadeCtx, el: JSValue, is_color_only: bool): bo
             const st = JS_GetPropertyUint32(cctx.ctx, styles, @as(u32, @intCast(i)));
             defer JS_FreeValue(cctx.ctx, st);
             const txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st, "textContent") ?? "";
-            if (hasVarOrEnvCall(txt) || hasAdvColorOrAtRule(txt)) {
+            if (hasVarOrEnvCall(txt) || hasAdvColorOrAtRule(txt) ||
+                ccContainsIgnoreCaseWord(txt, "revert-rule") || ccContainsIgnoreCaseWord(txt, "revert-layer")) {
                 has_adv = true;
                 break;
             }
