@@ -1137,6 +1137,13 @@ fn isValidRelAlphaCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
     return isValidRelCalcColorArgImpl(alloc, s, false);
 }
 
+fn isRelChannelKw(t: []const u8, k1: []const u8, k2: []const u8, k3: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(t, k1) ||
+        std.ascii.eqlIgnoreCase(t, k2) ||
+        std.ascii.eqlIgnoreCase(t, k3) ||
+        std.ascii.eqlIgnoreCase(t, "alpha");
+}
+
 fn isValidHexColor(v: []const u8): bool {
     if (v.len < 4 || v[0] != '#') return false;
     const hex_len = v.len - 1;
@@ -1364,9 +1371,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                     while (ti < 5) : (ti += 1) {
                         const t = main_toks.items[ti];
                         const ok = std.ascii.eqlIgnoreCase(t, "none") ||
-                            std.ascii.eqlIgnoreCase(t, "r") ||
-                            std.ascii.eqlIgnoreCase(t, "g") ||
-                            std.ascii.eqlIgnoreCase(t, "b") ||
+                            isRelChannelKw(t, "r", "g", "b") ||
                             isValidRelCalcColorArg(alloc, t) ||
                             isPureNumber(t) ||
                             isNumberWithExactUnit(t, "%");
@@ -1375,9 +1380,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 } else {
                     const t2 = main_toks.items[2];
                     const ok_h = std.ascii.eqlIgnoreCase(t2, "none") ||
-                        std.ascii.eqlIgnoreCase(t2, "h") ||
-                        std.ascii.eqlIgnoreCase(t2, "s") ||
-                        std.ascii.eqlIgnoreCase(t2, "l") ||
+                        isRelChannelKw(t2, "h", "s", "l") ||
                         isValidRelCalcColorArg(alloc, t2) ||
                         isPureNumber(t2) ||
                         isNumberWithAngleUnit(t2);
@@ -1386,9 +1389,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                     while (ti < 5) : (ti += 1) {
                         const t = main_toks.items[ti];
                         const ok = std.ascii.eqlIgnoreCase(t, "none") ||
-                            std.ascii.eqlIgnoreCase(t, "h") ||
-                            std.ascii.eqlIgnoreCase(t, "s") ||
-                            std.ascii.eqlIgnoreCase(t, "l") ||
+                            isRelChannelKw(t, "h", "s", "l") ||
                             isValidRelCalcColorArg(alloc, t) ||
                             isPureNumber(t) ||
                             isNumberWithExactUnit(t, "%");
@@ -1421,8 +1422,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_calc = if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at);
+                const ok_rel_kw = is_from && (if (is_rgb) isRelChannelKw(at, "r", "g", "b") else isRelChannelKw(at, "h", "s", "l"));
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
-                    (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
+                    ok_rel_kw ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%") ||
                     ok_calc;
@@ -1450,7 +1452,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             while (ti < 3) : (ti += 1) {
                 const t = main_toks.items[off + ti];
                 const ok_ch = std.ascii.eqlIgnoreCase(t, "none") ||
-                    (is_from && (std.ascii.eqlIgnoreCase(t, "h") || std.ascii.eqlIgnoreCase(t, "w") || std.ascii.eqlIgnoreCase(t, "b"))) ||
+                    (is_from && isRelChannelKw(t, "h", "w", "b")) ||
                     (if (isMathFuncCall(t)) (if (is_from) isValidRelCalcColorArg(alloc, t) else isValidCalcColorArg(t)) else false) ||
                     isPureNumber(t) ||
                     (if (ti == 0) isNumberWithAngleUnit(t) else isNumberWithExactUnit(t, "%"));
@@ -1462,7 +1464,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
-                    (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
+                    (is_from && isRelChannelKw(at, "h", "w", "b")) ||
                     (if (isMathFuncCall(at)) (if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at)) else false) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");
@@ -1493,9 +1495,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 const t = main_toks.items[off + ti];
                 const allow_pct = if (ti == 2) !is_lch else true;
                 const allow_ang = if (ti == 2) is_lch else false;
+                const ok_rel_kw = is_from && (if (is_lch) isRelChannelKw(t, "l", "c", "h") else isRelChannelKw(t, "l", "a", "b"));
                 const ok = std.ascii.eqlIgnoreCase(t, "none") ||
-                    (is_from && (std.ascii.eqlIgnoreCase(t, "l") || std.ascii.eqlIgnoreCase(t, "a") ||
-                    std.ascii.eqlIgnoreCase(t, "b") || std.ascii.eqlIgnoreCase(t, "c") || std.ascii.eqlIgnoreCase(t, "h"))) ||
+                    ok_rel_kw ||
                     (if (isMathFuncCall(t)) (if (is_from) isValidRelCalcColorArg(alloc, t) else true) else false) ||
                     isPureNumber(t) ||
                     (allow_pct && isNumberWithExactUnit(t, "%")) ||
@@ -1507,8 +1509,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
+                const ok_rel_kw = is_from && (if (is_lch) isRelChannelKw(at, "l", "c", "h") else isRelChannelKw(at, "l", "a", "b"));
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
-                    (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
+                    ok_rel_kw ||
                     (if (isMathFuncCall(at)) (if (is_from) isValidRelCalcColorArg(alloc, at) else true) else false) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");
@@ -1537,8 +1540,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             let ti: usize = 1;
             while (ti <= 3) : (ti += 1) {
                 const t = main_toks.items[sp_idx + ti];
-                const ok_rel_id = is_from && (if (is_xyz) (std.ascii.eqlIgnoreCase(t, "x") || std.ascii.eqlIgnoreCase(t, "y") || std.ascii.eqlIgnoreCase(t, "z"))
-                    else (std.ascii.eqlIgnoreCase(t, "r") || std.ascii.eqlIgnoreCase(t, "g") || std.ascii.eqlIgnoreCase(t, "b")));
+                const ok_rel_id = is_from && (if (is_xyz) isRelChannelKw(t, "x", "y", "z") else isRelChannelKw(t, "r", "g", "b"));
                 const ok_calc = if (isMathFuncCall(t)) (if (is_from) isValidRelCalcColorArg(alloc, t) else isValidCalcColorArg(t)) else false;
                 const ok_num = isPureNumber(t) || isNumberWithExactUnit(t, "%");
                 if (!(std.ascii.eqlIgnoreCase(t, "none") || ok_rel_id || ok_calc || ok_num)) return false;
@@ -1548,8 +1550,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
+                const ok_rel_id = is_from && (if (is_xyz) isRelChannelKw(at, "x", "y", "z") else isRelChannelKw(at, "r", "g", "b"));
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
-                    (is_from && std.ascii.eqlIgnoreCase(at, "alpha")) ||
+                    ok_rel_id ||
                     (if (isMathFuncCall(at)) (if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at)) else false) ||
                     isPureNumber(at) ||
                     isNumberWithExactUnit(at, "%");

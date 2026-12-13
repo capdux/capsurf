@@ -7274,3 +7274,8 @@
 - **修改**：
   - `src/css/font_face.cp`、`src/render/painter.cp`、`src/layout/{layout,moli_adapter}.cp`、`src/js/dom_binding.cp`、`src/js/impl/{node_core_impl,animations_css_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `Range-mutations-replaceChild` **60/60 (100%)**，`/dom/ranges/` **30/36**，`signs-abs-computed` **228/233 (+2)**）
+
+### Phase 1473 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{css_values_valid_impl,cssom_color_impl,cssom_norm_impl,cssom_impl,cssom_props_impl,selector_impl,collections_node_impl,cssom_computed_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `color-valid-lab` **150/150**、`color-computed-lab` **120/120**、`color-computed-hsl` **3,749/3,753 (+72)**、`color-valid-relative-color` **1,006/1,147 (+74)**、`signs-abs-computed` **231/233 (+3)**）

@@ -1861,6 +1861,8 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                                 }
                             }
                         }
+                    } else if (hasWordPrefixCI(body, "none") || startsWithIgnoreCase(ev0, "calc(") || startsWithIgnoreCase(ev1, "calc(") || startsWithIgnoreCase(ev2, "calc(") || startsWithIgnoreCase(ev_a, "calc(")) {
+                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
                     }
                 } else {
                     if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
@@ -1883,8 +1885,11 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                                 }
                             }
                         }
-                    } else if (!is_comma && ch_parts.len == 3 && hasWordPrefixCI(body, "none") && startsWithIgnoreCase(s, "hsla(")) {
-                        return std.fmt.allocPrint(nctx.alloc, "hsl({s}", .{ s[5..] }) catch val;
+                    } else if (hasWordPrefixCI(body, "none") || startsWithIgnoreCase(ev0, "calc(") || startsWithIgnoreCase(ev1, "calc(") || startsWithIgnoreCase(ev2, "calc(") || startsWithIgnoreCase(ev_a, "calc(")) {
+                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
+                        if (!is_comma && ch_parts.len == 3 && hasWordPrefixCI(body, "none") && startsWithIgnoreCase(s, "hsla(")) {
+                            return std.fmt.allocPrint(nctx.alloc, "hsl({s}", .{ s[5..] }) catch val;
+                        }
                     }
                 }
             }
@@ -3954,7 +3959,7 @@ fn isColorFuncToken(tl: []const u8): bool {
         startsWithIgnoreCase(tl, "hsl(") || startsWithIgnoreCase(tl, "hsla(") || startsWithIgnoreCase(tl, "hwb(") ||
         startsWithIgnoreCase(tl, "lab(") || startsWithIgnoreCase(tl, "lch(") || startsWithIgnoreCase(tl, "oklab(") ||
         startsWithIgnoreCase(tl, "oklch(") || startsWithIgnoreCase(tl, "color(") || startsWithIgnoreCase(tl, "color-mix(") ||
-        startsWithIgnoreCase(tl, "contrast-color(");
+        startsWithIgnoreCase(tl, "contrast-color(") || startsWithIgnoreCase(tl, "alpha(");
 }
 
 fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
@@ -4130,7 +4135,7 @@ fn normColorListProp(nctx: NormCtx, cs: []const u8): []const u8 {
         startsWithIgnoreCase(cs, "hsl(") || startsWithIgnoreCase(cs, "hsla(") || startsWithIgnoreCase(cs, "hwb(") ||
         startsWithIgnoreCase(cs, "lab(") || startsWithIgnoreCase(cs, "lch(") || startsWithIgnoreCase(cs, "oklab(") ||
         startsWithIgnoreCase(cs, "oklch(") || startsWithIgnoreCase(cs, "color(") || startsWithIgnoreCase(cs, "color-mix(") ||
-        startsWithIgnoreCase(cs, "contrast-color("))) {
+        startsWithIgnoreCase(cs, "contrast-color(") || startsWithIgnoreCase(cs, "alpha("))) {
         return normalizeSpecifiedColor(nctx, cs);
     }
     let out: std.ArrayListUnmanaged([]const u8) = .empty;

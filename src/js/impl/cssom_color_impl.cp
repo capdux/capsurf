@@ -924,8 +924,8 @@ fn evalSpecCalc(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     const ev = evalColorExpr(alloc, t);
     if (std.mem.eql(u8, ev, t)) return canonCalcColor(alloc, t);
     const body = trimCss(t[5 .. t.len - 1]);
-    if (std.mem.eql(u8, ev, "0") && (containsWordIgnoreCase(body, "nan") || containsIgnoreCase(body, "0/0") || containsIgnoreCase(body, "0 / 0"))) {
-        return null;
+    if (std.ascii.eqlIgnoreCase(ev, "nan") || (std.mem.eql(u8, ev, "0") && (containsWordIgnoreCase(body, "nan") || containsIgnoreCase(body, "0/0") || containsIgnoreCase(body, "0 / 0")))) {
+        return "calc(NaN)";
     }
     if (std.mem.eql(u8, ev, "Infinity")) return "calc(infinity)";
     if (std.mem.eql(u8, ev, "-Infinity")) return "calc(-infinity)";
@@ -1619,9 +1619,6 @@ fn fmtSl(alloc: std.mem.Allocator, ev: []const u8, clampZero: bool): []const u8 
     if (!std.math.isFinite(v)) return "0";
     if (clampZero && v < 0.0) v = 0.0;
     const num_str = fmtFixed(alloc, v, 8);
-    if (endsWithIgnoreCase(ev, "%")) {
-        return std.fmt.allocPrint(alloc, "{s}%", .{num_str}) catch ev;
-    }
     return num_str;
 }
 
@@ -1631,9 +1628,6 @@ fn fmtWb(alloc: std.mem.Allocator, ev: []const u8): []const u8 {
     const v = jsParseFloat(ev);
     if (!std.math.isFinite(v)) return ev;
     const num_str = fmtFixed(alloc, v, 6);
-    if (endsWithIgnoreCase(ev, "%")) {
-        return std.fmt.allocPrint(alloc, "{s}%", .{num_str}) catch ev;
-    }
     return num_str;
 }
 
@@ -2340,10 +2334,9 @@ fn fmtRelAlphaSuffix(alloc: std.mem.Allocator, aRes: f64?): []const u8 {
     return " / none";
 }
 
-fn resolveRelAlpha(a: std.mem.Allocator, ap: ([]const u8)?, oa: f64): f64? {
+fn resolveRelAlpha(a: std.mem.Allocator, ap: ([]const u8)?, oa: f64, vars: []const RelVar): f64? {
     if (ap_str := ap) {
-        const alphaVars: [1]RelVar = [RelVar{ name: "alpha", val: oa }];
-        const aVal = evalRelExpr(a, ap_str, alphaVars[0..], 1.0, false);
+        const aVal = evalRelExpr(a, ap_str, vars, 1.0, false);
         if (av := aVal) return @max(0.0, @min(1.0, av));
         return null;
     }
@@ -2401,7 +2394,8 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
     const parsedOrigin = parseAnyColor(alloc, originStr, depth + 1) orelse return val;
     const oa_v = chOrZero(parsedOrigin.ch[3]);
     if (isAlphaFn) {
-        const resolvedAlpha: f64? = if (alphaPart != null) resolveRelAlpha(alloc, alphaPart, oa_v) else parsedOrigin.ch[3];
+        const alphaVars: [1]RelVar = [RelVar{ name: "alpha", val: oa_v }];
+        const resolvedAlpha: f64? = if (alphaPart != null) resolveRelAlpha(alloc, alphaPart, oa_v, alphaVars[0..]) else parsedOrigin.ch[3];
         const aSuffix = fmtRelAlphaSuffix(alloc, resolvedAlpha);
         const c0 = fmtNum(alloc, parsedOrigin.ch[0]);
         const c1 = fmtNum(alloc, parsedOrigin.ch[1]);
@@ -2441,7 +2435,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
         let cb: []const u8 = "none";
         if (v := c3) cb = fmtNum(alloc, v / 255.0);
         return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{
-            cr, cg, cb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+            cr, cg, cb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
         }) catch val;
     }
 
@@ -2478,7 +2472,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             fmtNum(alloc, hslChannel(0.0, h, l, a)),
             fmtNum(alloc, hslChannel(8.0, h, l, a)),
             fmtNum(alloc, hslChannel(4.0, h, l, a)),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
         }) catch val;
     }
 
@@ -2527,7 +2521,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             fmtNum(alloc, rr),
             fmtNum(alloc, gg),
             fmtNum(alloc, bb),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
         }) catch val;
     }
 
@@ -2551,7 +2545,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const sa = fmtNum(alloc, ca);
             const sb = fmtNum(alloc, cb);
             return std.fmt.allocPrint(alloc, "lab({s} {s} {s}{s})", .{
-                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
             }) catch val;
         } else {
             let lchL = oL;
@@ -2581,7 +2575,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             let sH: []const u8 = "none";
             if (v := cH) sH = fmtNum(alloc, @mod(@mod(v, 360.0) + 360.0, 360.0));
             return std.fmt.allocPrint(alloc, "lch({s} {s} {s}{s})", .{
-                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
             }) catch val;
         }
     }
@@ -2606,7 +2600,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             const sa = fmtNum(alloc, ca);
             const sb = fmtNum(alloc, cb);
             return std.fmt.allocPrint(alloc, "oklab({s} {s} {s}{s})", .{
-                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+                sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
             }) catch val;
         } else {
             let okL = oL;
@@ -2636,7 +2630,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             let sH: []const u8 = "none";
             if (v := cH) sH = fmtNum(alloc, @mod(@mod(v, 360.0) + 360.0, 360.0));
             return std.fmt.allocPrint(alloc, "oklch({s} {s} {s}{s})", .{
-                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+                sL, sC, sH, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
             }) catch val;
         }
     }
@@ -2663,7 +2657,7 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             fmtNum(alloc, c1),
             fmtNum(alloc, c2),
             fmtNum(alloc, c3),
-            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
+            fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v, vars[0..])),
         }) catch val;
     }
 

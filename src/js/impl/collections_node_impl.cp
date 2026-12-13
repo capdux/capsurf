@@ -241,10 +241,11 @@ fn isHtmlNsElement(ctx: *JSContext, el: JSValue): bool {
     if (jsIsNull(el) || jsIsUndefined(el)) return true;
     const ns_val = unsafe { JS_GetPropertyStr(ctx, el, "namespaceURI") };
     defer JS_FreeValue(ctx, ns_val);
-    if (jsIsNull(ns_val) || jsIsUndefined(ns_val) || jsIsException(ns_val)) return true;
+    if (jsIsUndefined(ns_val)) return true;
+    if (jsIsNull(ns_val) || jsIsException(ns_val)) return false;
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, ns_val, 0);
-    if (cstr == null) return true;
+    if (cstr == null) return false;
     defer JS_FreeCString(ctx, cstr);
     const ns = unsafe { cstr.?[0..len] };
     return std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
@@ -944,6 +945,25 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
     return 1;
 }
 
+fn hcRejectIndexedSet(ctx: *JSContext, flags: i32): i32 {
+    if ((flags & (1 << 14)) != 0) {
+        * = webidlThrowTypeError(ctx, "Cannot assign to read only property");
+        return -1;
+    }
+    if ((flags & (1 << 15)) != 0) {
+        const dummy = JS_NewObject(ctx);
+        if (!jsIsException(dummy)) {
+            const prop = JS_NewAtom(ctx, "x");
+            * = JS_DefinePropertyValue(ctx, dummy, prop, jsUndefined(), 0);
+            JS_FreeAtom(ctx, prop);
+            const r = JS_SetPropertyStr(ctx, dummy, "x", jsUndefined());
+            JS_FreeValue(ctx, dummy);
+            return r;
+        }
+    }
+    return 0;
+}
+
 @c fn qjs_hc_set_property(ctx: *JSContext, obj: JSValue, atom: u32, val: JSValue, receiver: JSValue, flags: i32): i32 {
     * = receiver;
     let cid: u32 = 0;
@@ -958,11 +978,7 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
     const s = unsafe { cstr.?[0..len] };
 
     if (parseArrayIndexSlice(s) != null) {
-        if ((flags & ((1 << 14) | (1 << 15))) != 0) {
-            * = webidlThrowTypeError(ctx, "Cannot assign to read only property");
-            return -1;
-        }
-        return 0;
+        return hcRejectIndexedSet(ctx, flags);
     }
 
     if (jsIsUndefined(data.expandos)) {

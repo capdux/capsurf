@@ -526,7 +526,7 @@ const SL_101: [6][]const u8 = ["content", "auto", "min-content", "max-content", 
 const SL_102: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
 const SL_103: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_104: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_105: [4][]const u8 = ["calc", "min", "max", "clamp"];
+const SL_105: [21][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign"];
 const SL_106: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_107: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_108: [6][]const u8 = ["auto", "content", "min-content", "max-content", "fit-content", "stretch"];
@@ -2239,7 +2239,11 @@ fn isGridInflex(vctx: CssValCtx, t: []const u8): bool {
 }
 
 fn isGridTrackBreadth(vctx: CssValCtx, t: []const u8): bool {
-    return isGridInflex(vctx, t) || isGridFr(t);
+    if (isGridInflex(vctx, t) || isGridFr(t)) return true;
+    if (startsWithAnyFuncIgnoreCase(t, SL_115[0..]) && containsIgnoreCase(t, "fr")) {
+        return isValidCalcSyntax(vctx, t);
+    }
+    return false;
 }
 
 fn isGridTrackSize(vctx: CssValCtx, t: []const u8): bool {
@@ -4385,7 +4389,11 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         std.mem.eql(u8, prop, "animation-delay") || std.mem.eql(u8, prop, "transition-delay")) {
         const allow_neg = endsWith(prop, "-delay");
         const allow_auto = std.mem.eql(u8, prop, "animation-duration");
-        if (!containsFuncIgnoreCase(v_lower, "sign") && !containsIgnoreCase(v_lower, "cqw") && !containsIgnoreCase(v_lower, "cqh") &&
+        let has_extra_math = false;
+        for (mf of SL_105[4..]) {
+            if (containsFuncIgnoreCase(v_lower, mf)) { has_extra_math = true; break; }
+        }
+        if (!has_extra_math && !containsIgnoreCase(v_lower, "cqw") && !containsIgnoreCase(v_lower, "cqh") &&
             !(std.mem.eql(u8, prop, "transition-duration") && (containsFuncIgnoreCase(v_lower, "calc") || containsFuncIgnoreCase(v_lower, "min") || containsFuncIgnoreCase(v_lower, "max") || containsFuncIgnoreCase(v_lower, "clamp")))) {
             if (r := callGlobalBool1Bool2(vctx, "__capsurf_is_valid_css_time_list", v_lower, allow_neg, allow_auto)) return r;
         }

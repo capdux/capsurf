@@ -181,16 +181,15 @@ fn cssomContainsCI(hay: []const u8, needle: []const u8): bool {
 
     // Complex expressions (color-mix, contrast-color, relative color 'from', var/env, backslash escape) fall back to JS _c4
     if (std.mem.indexOfScalar(u8, trimmed, '\\') != null) return jsNull();
-    const is_hsl_none = (std.ascii.startsWithIgnoreCase(trimmed, "hsl(") ||
-        std.ascii.startsWithIgnoreCase(trimmed, "hsla(")) &&
-        cssomContainsCI(trimmed, "none");
+    const is_hsl = std.ascii.startsWithIgnoreCase(trimmed, "hsl(") ||
+        std.ascii.startsWithIgnoreCase(trimmed, "hsla(");
     const is_lch_angle = (std.ascii.startsWithIgnoreCase(trimmed, "lch(") ||
         std.ascii.startsWithIgnoreCase(trimmed, "oklch(")) &&
         (cssomContainsCI(trimmed, "rad") || cssomContainsCI(trimmed, "grad") || cssomContainsCI(trimmed, "turn"));
     if (std.mem.indexOf(u8, trimmed, "from") != null ||
         std.mem.indexOf(u8, trimmed, "FROM") != null ||
         std.ascii.startsWithIgnoreCase(trimmed, "hwb(") ||
-        is_hsl_none ||
+        is_hsl ||
         is_lch_angle ||
         std.mem.indexOf(u8, trimmed, "color-mix") != null ||
         std.mem.indexOf(u8, trimmed, "contrast-color") != null ||

@@ -5015,3 +5015,11 @@
   - `dom_binding.cp` + `cp_agy` `lib/css/transition.cp`：`abs(-1s)`/`abs(-1ms)` 在 `transition-delay` 通过校验（`signs-abs-computed` **228/233**）。
   - `font_face.cp` / `painter.cp` / `layout.cp` / `moli_adapter.cp` / `animations_css_impl.cp` / `window_css_rawmap_impl.cp`：`Ahem` 别名传递与 HTML5 UA 默认样式表回退。
 - **验证**：`Range-mutations-replaceChild` **60/60 (100%)**，`signs-abs-computed` **228/233 (+2)**。
+
+## Phase 1473: `color-valid-lab` 150/150・`color-computed-lab` 120/120・`color-computed-hsl` +72・`color-valid-relative-color` +74・`signs-abs-computed` 231/233
+- **核心修复**：
+  - `cssom_color_impl.cp` & `cssom_computed_impl.cp`：`calc(NaN)` 保留、计算值 `lab`/`oklab`/`lch`/`oklch` `calc(...)` 解包钳位（`color-valid-lab` **150/150**、`color-computed-lab` **120/120**）及 `resolveRelAlpha` 传入 `vars`。
+  - `cssom_impl.cp` / `cssom_props_impl.cp` / `cssom_norm_impl.cp`：`hsl` 精确计算、`alpha`/通道关键字校验（`color-computed-hsl` **3,749/3,753**、`color-valid-relative-color` **1,006/1,147**、`color-valid-hsl` **55/59**）。
+  - `css_values_valid_impl.cp`：`isGridTrackBreadth` 放行 `fr` 数学函数（`signs-abs-computed` **231/233**）。
+  - `collections_node_impl.cp` & `selector_impl.cp`：`HTMLCollection` 命名空间过滤与 `:target` 伪类。
+- **验证**：**+2 文件全绿**（`/css/css-color/` **38/56**），合计 **+182 子测**。

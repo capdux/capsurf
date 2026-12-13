@@ -2446,6 +2446,81 @@ fn matchHasPseudo(
     return false;
 }
 
+fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
+    const ic_v = jsGetProp(ctx, el, "isConnected");
+    const is_conn = if (jsIsUndefined(ic_v)) true else (JS_ToBool(ctx, ic_v) > 0);
+    JS_FreeValue(ctx, ic_v);
+    if (!is_conn) return false;
+
+    const doc = jsGetOwnerDocOrGlobal(ctx, el);
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+
+    let frag_opt: ([]u8)? = null;
+    defer if (f := frag_opt) alloc.free(f);
+
+    let loc = jsGetProp(ctx, doc, "location");
+    if (loc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, loc);
+        const dv = jsGetProp(ctx, doc, "defaultView");
+        if (dv.tag == JS_TAG_OBJECT) {
+            loc = jsGetProp(ctx, dv, "location");
+        } else {
+            loc = jsNull();
+        }
+        JS_FreeValue(ctx, dv);
+    }
+    if (loc.tag == JS_TAG_OBJECT) {
+        if (hash_s := jsGetPropStrAlloc(ctx, loc, "hash", alloc)) {
+            if (hash_s.len > 1 && hash_s[0] == '#') {
+                frag_opt = alloc.dupe(u8, hash_s[1..]) catch null;
+            }
+            alloc.free(hash_s);
+        }
+    }
+    JS_FreeValue(ctx, loc);
+
+    if (frag_opt == null) {
+        let url_opt = jsGetPropStrAlloc(ctx, doc, "URL", alloc);
+        if (url_opt == null) {
+            url_opt = jsGetPropStrAlloc(ctx, doc, "documentURI", alloc);
+        }
+        if (url_s := url_opt) {
+            if (hpos := std.mem.indexOfScalar(u8, url_s, '#')) {
+                if (hpos + 1 < url_s.len) {
+                    frag_opt = alloc.dupe(u8, url_s[hpos + 1 ..]) catch null;
+                }
+            }
+            alloc.free(url_s);
+        }
+    }
+
+    if (frag := frag_opt) {
+        if (frag.len == 0) return false;
+        if (id_s := jsGetPropStrAlloc(ctx, el, "id", alloc)) {
+            const eq = std.mem.eql(u8, id_s, frag);
+            alloc.free(id_s);
+            if (eq) return true;
+        }
+        const tag_s = jsGetElTagLower(ctx, el, alloc);
+        const is_a = std.mem.eql(u8, tag_s, "a");
+        if (tag_s.len > 0) alloc.free(tag_s);
+        if (is_a) {
+            if (nm_s := jsGetPropStrAlloc(ctx, el, "name", alloc)) {
+                const eq = std.mem.eql(u8, nm_s, frag);
+                alloc.free(nm_s);
+                if (eq) return true;
+            }
+            if (nm_attr := jsGetAttr(ctx, el, "name", alloc)) {
+                const eq = std.mem.eql(u8, nm_attr, frag);
+                alloc.free(nm_attr);
+                if (eq) return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn matchesCompoundSelector(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2750,6 +2825,8 @@ fn matchesCompoundSelector(
                 }
                 defer JS_FreeValue(ctx, ae);
                 if (!jsSameNode(ctx, ae, el)) return false;
+            } else if (std.mem.eql(u8, pseudo, ":target")) {
+                if (!matchesTargetPseudo(ctx, alloc, el)) return false;
             } else if (std.mem.eql(u8, pseudo, ":hover")) {
                 const g = JS_GetGlobalObject(ctx);
                 defer JS_FreeValue(ctx, g);

@@ -1728,6 +1728,286 @@ fn cmIsPlainNumberStr(s: []const u8): bool {
     return has_digit && i == s.len;
 }
 
+struct CmCalcVal {
+    v: f64;
+    is_pct: bool;
+    is_angle: bool;
+}
+
+struct CmCalcParser {
+    s: []const u8;
+    pos: usize;
+}
+
+fn cmCalcSkipWs(p: *CmCalcParser) {
+    while (p.pos < p.s.len && cmIsWs(p.s[p.pos])) : (p.pos += 1) {}
+}
+
+fn cmCalcMatchIdent(p: *CmCalcParser, kw: []const u8): bool {
+    if (p.pos + kw.len > p.s.len) return false;
+    if (!cmEqlIgnoreCase(p.s[p.pos .. p.pos + kw.len], kw)) return false;
+    if (p.pos + kw.len < p.s.len) {
+        const next = p.s[p.pos + kw.len];
+        if (cmIsAlpha(next) || cmIsDigit(next) || next == '_' || next == '-') return false;
+    }
+    p.pos += kw.len;
+    return true;
+}
+
+fn cmCalcParsePrimary(p: *CmCalcParser): CmCalcVal? {
+    cmCalcSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+    if (p.s[p.pos] == '+') {
+        p.pos += 1;
+        return cmCalcParsePrimary(p);
+    }
+    if (p.s[p.pos] == '-') {
+        // Check if this is unary minus before non-digit or parenthesized expr
+        if (p.pos + 1 < p.s.len && (p.s[p.pos + 1] == '(' || cmIsAlpha(p.s[p.pos + 1]))) {
+            p.pos += 1;
+            if (inner := cmCalcParsePrimary(p)) {
+                return CmCalcVal{ v: -inner.v, is_pct: inner.is_pct, is_angle: inner.is_angle };
+            }
+            return null;
+        }
+    }
+    if (p.s[p.pos] == '(') {
+        p.pos += 1;
+        const inner = cmCalcParseAdd(p) orelse return null;
+        cmCalcSkipWs(p);
+        if (p.pos >= p.s.len || p.s[p.pos] != ')') return null;
+        p.pos += 1;
+        return inner;
+    }
+    if (cmCalcMatchIdent(p, "nan")) {
+        return CmCalcVal{ v: std.math.nan(f64), is_pct: false, is_angle: false };
+    }
+    if (cmCalcMatchIdent(p, "infinity")) {
+        return CmCalcVal{ v: std.math.inf(f64), is_pct: false, is_angle: false };
+    }
+    if (cmCalcMatchIdent(p, "pi")) {
+        return CmCalcVal{ v: std.math.pi, is_pct: false, is_angle: false };
+    }
+    if (cmCalcMatchIdent(p, "e")) {
+        return CmCalcVal{ v: std.math.e, is_pct: false, is_angle: false };
+    }
+    const start = p.pos;
+    if (p.s[p.pos] == '-') p.pos += 1;
+    let has_digit = false;
+    while (p.pos < p.s.len && cmIsDigit(p.s[p.pos])) : (p.pos += 1) has_digit = true;
+    if (p.pos < p.s.len && p.s[p.pos] == '.') {
+        p.pos += 1;
+        while (p.pos < p.s.len && cmIsDigit(p.s[p.pos])) : (p.pos += 1) has_digit = true;
+    }
+    if (!has_digit) {
+        p.pos = start;
+        return null;
+    }
+    if (p.pos < p.s.len && (p.s[p.pos] == 'e' || p.s[p.pos] == 'E')) {
+        const exp_pos = p.pos;
+        p.pos += 1;
+        if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) p.pos += 1;
+        let has_exp = false;
+        while (p.pos < p.s.len && cmIsDigit(p.s[p.pos])) : (p.pos += 1) has_exp = true;
+        if (!has_exp) p.pos = exp_pos;
+    }
+    let val = std.fmt.parseFloat(f64, p.s[start..p.pos]) catch return null;
+    let is_pct = false;
+    let is_angle = false;
+    if (p.pos < p.s.len && p.s[p.pos] == '%') {
+        p.pos += 1;
+        is_pct = true;
+    } else if (cmCalcMatchIdent(p, "deg")) {
+        is_angle = true;
+    } else if (cmCalcMatchIdent(p, "rad")) {
+        val = val * 180.0 / std.math.pi;
+        is_angle = true;
+    } else if (cmCalcMatchIdent(p, "grad")) {
+        val = val * 0.9;
+        is_angle = true;
+    } else if (cmCalcMatchIdent(p, "turn")) {
+        val = val * 360.0;
+        is_angle = true;
+    }
+    return CmCalcVal{ v: val, is_pct: is_pct, is_angle: is_angle };
+}
+
+fn cmCalcParseMul(p: *CmCalcParser): CmCalcVal? {
+    let lhs = cmCalcParsePrimary(p) orelse return null;
+    while (true) {
+        cmCalcSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op != '*' && op != '/') break;
+        p.pos += 1;
+        const rhs = cmCalcParsePrimary(p) orelse return null;
+        if (op == '*') {
+            lhs = CmCalcVal{
+                v: lhs.v * rhs.v,
+                is_pct: lhs.is_pct || rhs.is_pct,
+                is_angle: lhs.is_angle || rhs.is_angle,
+            };
+        } else {
+            lhs = CmCalcVal{
+                v: lhs.v / rhs.v,
+                is_pct: lhs.is_pct,
+                is_angle: lhs.is_angle,
+            };
+        }
+    }
+    return lhs;
+}
+
+fn cmCalcParseAdd(p: *CmCalcParser): CmCalcVal? {
+    let lhs = cmCalcParseMul(p) orelse return null;
+    while (true) {
+        cmCalcSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op != '+' && op != '-') break;
+        p.pos += 1;
+        const rhs = cmCalcParseMul(p) orelse return null;
+        const v = if (op == '+') lhs.v + rhs.v else lhs.v - rhs.v;
+        lhs = CmCalcVal{
+            v: v,
+            is_pct: lhs.is_pct || rhs.is_pct,
+            is_angle: lhs.is_angle || rhs.is_angle,
+        };
+    }
+    return lhs;
+}
+
+fn cmEvalLabCalcToken(tok: []const u8): CmCalcVal? {
+    const t = cmTrim(tok);
+    if (!cmStartsWithIgnoreCase(t, "calc(") || t.len < 6 || t[t.len - 1] != ')') return null;
+    let p = CmCalcParser{ s: t[5 .. t.len - 1], pos: 0 };
+    const res = cmCalcParseAdd(&p) orelse return null;
+    cmCalcSkipWs(&p);
+    if (p.pos != p.s.len) return null;
+    return res;
+}
+
+fn cmFormatLabNum(alloc: std.mem.Allocator, val: f64): []const u8 {
+    if (std.math.isNan(val)) return "0";
+    if (!std.math.isFinite(val)) {
+        return if (val > 0.0) "infinity" else "-infinity";
+    }
+    const scaled = @round(val * 1000000.0) / 1000000.0;
+    const clean = if (scaled == 0.0) 0.0 else scaled;
+    return cmFormatFloat6(alloc, clean);
+}
+
+fn cmNormalizeComputedLabColor(alloc: std.mem.Allocator, out: []const u8): []const u8 {
+    if (out.len < 6 || out[out.len - 1] != ')') return out;
+    if (cmIndexOfIgnoreCase(out, "calc(") == null) return out;
+
+    let prefix_len: usize = 0;
+    let fn_name: []const u8 = "";
+    let is_ok = false;
+    let is_lch = false;
+    if (cmStartsWithIgnoreCase(out, "oklab(")) {
+        prefix_len = 6;
+        fn_name = "oklab";
+        is_ok = true;
+    } else if (cmStartsWithIgnoreCase(out, "oklch(")) {
+        prefix_len = 6;
+        fn_name = "oklch";
+        is_ok = true;
+        is_lch = true;
+    } else if (cmStartsWithIgnoreCase(out, "lab(")) {
+        prefix_len = 4;
+        fn_name = "lab";
+    } else if (cmStartsWithIgnoreCase(out, "lch(")) {
+        prefix_len = 4;
+        fn_name = "lch";
+        is_lch = true;
+    } else {
+        return out;
+    }
+
+    const inner = cmTrim(out[prefix_len .. out.len - 1]);
+    let slash_idx: usize? = null;
+    let depth: i32 = 0;
+    let idx: usize = 0;
+    while (idx < inner.len) : (idx += 1) {
+        const ch = inner[idx];
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')' && depth > 0) {
+            depth -= 1;
+        } else if (ch == '/' && depth == 0) {
+            slash_idx = idx;
+            break;
+        }
+    }
+
+    const main_part = if (si := slash_idx) cmTrim(inner[0..si]) else inner;
+    const alpha_part = if (si := slash_idx) cmTrim(inner[si + 1 .. inner.len]) else "";
+    const toks = cmSplitCssTokens(alloc, main_part);
+    if (toks.len != 3) return out;
+    if (cmEqlIgnoreCase(toks[0], "from")) return out;
+
+    // Channel 0: L
+    let s0 = toks[0];
+    if (cv0 := cmEvalLabCalcToken(toks[0])) {
+        let v0 = if (std.math.isNan(cv0.v)) 0.0 else cv0.v;
+        if (is_ok) {
+            if (cv0.is_pct) v0 = v0 / 100.0;
+            v0 = @max(0.0, @min(1.0, v0));
+        } else {
+            v0 = @max(0.0, @min(100.0, v0));
+        }
+        s0 = cmFormatLabNum(alloc, v0);
+    }
+
+    // Channel 1: a (lab/oklab) or C (lch/oklch)
+    let s1 = toks[1];
+    if (cv1 := cmEvalLabCalcToken(toks[1])) {
+        let v1 = if (std.math.isNan(cv1.v)) 0.0 else cv1.v;
+        if (cv1.is_pct) {
+            v1 = if (is_ok) v1 * 0.004 else if (is_lch) v1 * 1.5 else v1 * 1.25;
+        }
+        if (is_lch) v1 = @max(0.0, v1);
+        s1 = cmFormatLabNum(alloc, v1);
+    }
+
+    // Channel 2: b (lab/oklab) or H (lch/oklch)
+    let s2 = toks[2];
+    if (cv2 := cmEvalLabCalcToken(toks[2])) {
+        let v2 = if (std.math.isNan(cv2.v)) 0.0 else cv2.v;
+        if (is_lch) {
+            if (!std.math.isFinite(v2)) {
+                v2 = 0.0;
+            } else {
+                v2 = @mod(@mod(v2, 360.0) + 360.0, 360.0);
+                if (v2 >= 360.0) v2 = 0.0;
+            }
+        } else if (cv2.is_pct) {
+            v2 = if (is_ok) v2 * 0.004 else v2 * 1.25;
+        }
+        s2 = cmFormatLabNum(alloc, v2);
+    }
+
+    // Alpha
+    let a_suffix: []const u8 = "";
+    if (alpha_part.len > 0) {
+        if (cmEqlIgnoreCase(alpha_part, "none")) {
+            a_suffix = " / none";
+        } else if (cva := cmEvalLabCalcToken(alpha_part)) {
+            let va = if (std.math.isNan(cva.v)) 0.0 else cva.v;
+            if (cva.is_pct) va = va / 100.0;
+            va = @max(0.0, @min(1.0, va));
+            if (va < 1.0) {
+                a_suffix = std.fmt.allocPrint(alloc, " / {s}", .{cmFormatLabNum(alloc, va)}) catch "";
+            }
+        } else {
+            a_suffix = std.fmt.allocPrint(alloc, " / {s}", .{alpha_part}) catch "";
+        }
+    }
+
+    return std.fmt.allocPrint(alloc, "{s}({s} {s} {s}{s})", .{ fn_name, s0, s1, s2, a_suffix }) catch out;
+}
+
 fn cmNormalizeHwbPercent(alloc: std.mem.Allocator, out: []const u8): []const u8 {
     if (!std.mem.startsWith(u8, out, "hwb(") || out[out.len - 1] != ')') return out;
     const inner = cmTrim(out[4 .. out.len - 1]);
@@ -1838,6 +2118,10 @@ fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val
     if (std.mem.startsWith(u8, norm_out, "hwb(")) {
         const hwb_s = cmNormalizeHwbPercent(alloc, norm_out);
         return alloc.dupe(u8, hwb_s) catch norm_out;
+    }
+    if (cmIndexOfIgnoreCase(norm_out, "calc(") != null) {
+        const lab_s = cmNormalizeComputedLabColor(alloc, norm_out);
+        return alloc.dupe(u8, lab_s) catch norm_out;
     }
     return norm_out;
 }
