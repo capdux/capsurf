@@ -7411,3 +7411,8 @@
 - **修改**：
   - `src/eval/wpt_native_runner.cp`、`src/js/impl/{index_boot_impl,html_shim_parser_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`DOMImplementation-*` 7/7 (667/667 = 100%)** 全系列通关；`Node-cloneNode` **136/143 (+6)**）
+
+### Phase 1500 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{css_values_valid_impl,cssom_props_impl,cssom_norm_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`color-invalid-hsl` 23/23 (`color-invalid*` 11/11 = 100%)**、**`color-valid-color-mix-function` 677/677 (100%)**）

@@ -198,6 +198,7 @@ fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
     const is_comma_invalid = (startsWithIgnoreCase(t, "rgb(") || startsWithIgnoreCase(t, "rgba(") ||
+        startsWithIgnoreCase(t, "hsl(") || startsWithIgnoreCase(t, "hsla(") ||
         startsWithIgnoreCase(t, "color(") || startsWithIgnoreCase(t, "hwb(") ||
         startsWithIgnoreCase(t, "lab(") || startsWithIgnoreCase(t, "lch(") ||
         startsWithIgnoreCase(t, "oklab(") || startsWithIgnoreCase(t, "oklch(")) &&

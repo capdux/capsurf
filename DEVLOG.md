@@ -5181,3 +5181,9 @@
   - `wpt_native_runner.cp`：`wrappedCreateDoc` 改用 `origCreateDoc.apply(this, arguments)` 保留实参数量 `argc`（`DOMImplementation-createDocument` 缺参 `TypeError` 修复，**7/7 = 667/667 = 100%**）。
   - `index_boot_impl.cp` / `html_shim_parser_impl.cp`：补齐 `HTMLTableCaptionElement`、`HTMLTableColElement`、`HTMLTableSectionElement` 映射（`Node-cloneNode` **136/143, +6**）。
 - **验证**：`DOMImplementation-*` **7/7 (667/667 = 100%)**。
+
+## Phase 1500: `color-invalid*` 11/11 (100% 全系列通关)・`color-valid-color-mix-function` 677/677 (100%)
+- **核心修复**：
+  - `css_values_valid_impl.cp` / `cssom_props_impl.cp`：在 `is_comma_invalid` 与 `has_complex` 补齐 `hsl(`/`hsla(` 逗号语法守卫，拒收 `hsl(none, none, none)` 等非法逗号写法（`color-invalid-hsl` **23/23**，`color-invalid*` **11/11 = 100%**）。
+  - `cssom_props_impl.cp` / `cssom_norm_impl.cp`：支持单色与多色项 `color-mix()`，并补全双 `50%` 省略序列化（`color-valid-color-mix-function` **677/677 = 100%**）。
+- **验证**：**2/2 文件、700/700 子测 100% PASS**，`/css/css-color/` **49/56**。

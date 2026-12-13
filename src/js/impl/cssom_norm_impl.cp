@@ -4210,9 +4210,8 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
     if (startsWithIgnoreCase(c, "color-mix(") && c[c.len - 1] == ')') {
         const parts = splitTopLevelComma(nctx.alloc, c[10 .. c.len - 1]);
         let method_str: ([]const u8)? = null;
-        let item1: ([]const u8)? = null;
-        let item2: ([]const u8)? = null;
-        if (parts.len == 3 && startsWithIgnoreCase(parts[0], "in") && parts[0].len > 2 && isCssWs(parts[0][2])) {
+        let start_idx: usize = 0;
+        if (parts.len >= 2 && startsWithIgnoreCase(parts[0], "in") && parts[0].len > 2 && isCssWs(parts[0][2])) {
             const sp_toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, trimCss(parts[0][2..])));
             const sp0 = if (sp_toks.len >= 1 && std.mem.eql(u8, sp_toks[0], "xyz")) "xyz-d65" else if (sp_toks.len >= 1) sp_toks[0] else "";
             if (sp_toks.len == 1 && std.mem.eql(u8, sp0, "oklab")) {
@@ -4225,39 +4224,75 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
             } else {
                 method_str = std.fmt.allocPrint(nctx.alloc, "in {s}", .{ joinSlices(nctx.alloc, sp_toks, " ") }) catch null;
             }
-            item1 = parts[1];
-            item2 = parts[2];
-        } else if (parts.len == 2 && !(startsWithIgnoreCase(parts[0], "in") && parts[0].len > 2 && isCssWs(parts[0][2]))) {
-            item1 = parts[0];
-            item2 = parts[1];
+            start_idx = 1;
         }
-        if (item1 != null && item2 != null) {
-            const m1 = parseSpecMixItem(nctx.alloc, item1.?);
-            const m2 = parseSpecMixItem(nctx.alloc, item2.?);
-            let p1_out: []const u8 = "";
-            let p2_out: []const u8 = "";
-            if (m1.pct == null && m2.pct == null) {
-                p1_out = ""; p2_out = "";
-            } else if (m1.pct_num != null && m2.pct == null) {
-                if (m1.pct_num.? != 50.0) {
-                    p1_out = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, m1.pct_num.?, 6) }) catch "";
-                    p2_out = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, 100.0 - m1.pct_num.?, 6) }) catch "";
-                }
-            } else if (m1.pct == null && m2.pct_num != null) {
-                if (m2.pct_num.? != 50.0) {
-                    p1_out = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, 100.0 - m2.pct_num.?, 6) }) catch "";
-                    p2_out = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, m2.pct_num.?, 6) }) catch "";
-                }
-            } else {
-                if (p1 := m1.pct) {
-                    p1_out = if (pn := m1.pct_num) (std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, pn, 6) }) catch "") else (std.fmt.allocPrint(nctx.alloc, " {s}", .{ p1 }) catch "");
-                }
-                if (p2 := m2.pct) {
-                    p2_out = if (pn := m2.pct_num) (std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, pn, 6) }) catch "") else (std.fmt.allocPrint(nctx.alloc, " {s}", .{ p2 }) catch "");
+        const n_items = if (parts.len > start_idx) parts.len - start_idx else 0;
+        if (n_items >= 1 && parts.len >= 2) {
+            let items_list = std.ArrayListUnmanaged(ColorMixItem).empty;
+            let idx: usize = start_idx;
+            let all_pct_null = true;
+            let all_spec_lit = true;
+            let spec_sum: f64 = 0.0;
+            let unspec_cnt: usize = 0;
+            while (idx < parts.len) : (idx += 1) {
+                const mi = parseSpecMixItem(nctx.alloc, parts[idx]);
+                items_list.append(nctx.alloc, mi) catch break;
+                if (mi.pct != null) {
+                    all_pct_null = false;
+                    if (pn := mi.pct_num) {
+                        spec_sum += pn;
+                    } else {
+                        all_spec_lit = false;
+                    }
+                } else {
+                    unspec_cnt += 1;
                 }
             }
+            const items = items_list.items;
+            let pct_outs = std.ArrayListUnmanaged([]const u8).empty;
+            let resolved_nums = std.ArrayListUnmanaged(f64?).empty;
+            for (mi of items) {
+                if (pn := mi.pct_num) {
+                    resolved_nums.append(nctx.alloc, pn) catch {};
+                } else if (mi.pct == null && !all_pct_null && all_spec_lit && unspec_cnt > 0 && items.len >= 2) {
+                    const fill_v = @round(((100.0 - spec_sum) / @as(f64, @floatFromInt(unspec_cnt))) * 1000000.0) / 1000000.0;
+                    resolved_nums.append(nctx.alloc, fill_v) catch {};
+                } else {
+                    resolved_nums.append(nctx.alloc, null) catch {};
+                }
+            }
+            const omit_both_50 = items.len == 2 && resolved_nums.items.len == 2 &&
+                resolved_nums.items[0] != null && resolved_nums.items[1] != null &&
+                resolved_nums.items[0].? == 50.0 && resolved_nums.items[1].? == 50.0;
+            let i_out: usize = 0;
+            while (i_out < items.len) : (i_out += 1) {
+                const mi = items[i_out];
+                let pout: []const u8 = "";
+                if (all_pct_null || omit_both_50) {
+                    pout = "";
+                } else if (items.len == 1) {
+                    if (pn := mi.pct_num) {
+                        if (pn != 100.0) {
+                            pout = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, pn, 6) }) catch "";
+                        }
+                    } else if (p := mi.pct) {
+                        pout = std.fmt.allocPrint(nctx.alloc, " {s}", .{ p }) catch "";
+                    }
+                } else if (rn := resolved_nums.items[i_out]) {
+                    pout = std.fmt.allocPrint(nctx.alloc, " {s}%", .{ formatFixedTrim(nctx.alloc, rn, 6) }) catch "";
+                } else if (p := mi.pct) {
+                    pout = std.fmt.allocPrint(nctx.alloc, " {s}", .{ p }) catch "";
+                }
+                pct_outs.append(nctx.alloc, pout) catch {};
+            }
+            let out_items = std.ArrayListUnmanaged([]const u8).empty;
+            let oi: usize = 0;
+            while (oi < items.len) : (oi += 1) {
+                const s_item = std.fmt.allocPrint(nctx.alloc, "{s}{s}", .{ normalizeSpecifiedColor(nctx, items[oi].col), pct_outs.items[oi] }) catch items[oi].col;
+                out_items.append(nctx.alloc, s_item) catch {};
+            }
             const m_pfx = if (ms := method_str) (std.fmt.allocPrint(nctx.alloc, "{s}, ", .{ ms }) catch "") else "";
-            return std.fmt.allocPrint(nctx.alloc, "color-mix({s}{s}{s}, {s}{s})", .{ m_pfx, normalizeSpecifiedColor(nctx, m1.col), p1_out, normalizeSpecifiedColor(nctx, m2.col), p2_out }) catch c;
+            return std.fmt.allocPrint(nctx.alloc, "color-mix({s}{s})", .{ m_pfx, joinSlices(nctx.alloc, out_items.items, ", ") }) catch c;
         }
     }
     const rel_fns: [10][]const u8 = [ "rgba", "rgb", "hsla", "hsl", "hwb", "lab", "lch", "oklab", "oklch", "color" ];

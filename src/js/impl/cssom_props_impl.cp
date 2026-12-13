@@ -1245,6 +1245,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         containsFuncIgnoreCase(clean, "max") ||
         containsFuncIgnoreCase(clean, "clamp") ||
         ((std.ascii.startsWithIgnoreCase(clean, "rgb(") || std.ascii.startsWithIgnoreCase(clean, "rgba(") ||
+            std.ascii.startsWithIgnoreCase(clean, "hsl(") || std.ascii.startsWithIgnoreCase(clean, "hsla(") ||
             std.ascii.startsWithIgnoreCase(clean, "color(") || std.ascii.startsWithIgnoreCase(clean, "hwb(") ||
             std.ascii.startsWithIgnoreCase(clean, "lab(") || std.ascii.startsWithIgnoreCase(clean, "lch(") ||
             std.ascii.startsWithIgnoreCase(clean, "oklab(") || std.ascii.startsWithIgnoreCase(clean, "oklch(")) &&
@@ -1276,9 +1277,9 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         if (std.ascii.eqlIgnoreCase(fn_raw, "color-mix")) {
             let parts = splitTopLevelComma(alloc, inner);
             defer parts.deinit(alloc);
-            let c1_str: []const u8 = "";
-            let c2_str: []const u8 = "";
-            if (parts.items.len == 3 && parts.items[0].len >= 3 &&
+            if (parts.items.len < 2) return false;
+            let start_idx: usize = 0;
+            if (parts.items[0].len >= 3 &&
                 std.ascii.eqlIgnoreCase(parts.items[0][0..2], "in") && isCssWs(parts.items[0][2])) {
                 const sp_rest = trimCss(parts.items[0][3..]);
                 let sp_toks = splitCssTokens(alloc, sp_rest);
@@ -1294,19 +1295,12 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
                 } else {
                     return false;
                 }
-                c1_str = parts.items[1];
-                c2_str = parts.items[2];
-            } else if (parts.items.len == 2 &&
-                !(parts.items[0].len >= 3 && std.ascii.eqlIgnoreCase(parts.items[0][0..2], "in") && isCssWs(parts.items[0][2]))) {
-                c1_str = parts.items[0];
-                c2_str = parts.items[1];
-            } else {
-                return false;
+                start_idx = 1;
             }
 
-            let item_idx: usize = 0;
-            while (item_idx < 2) : (item_idx += 1) {
-                const item_s = if (item_idx == 0) c1_str else c2_str;
+            let item_idx: usize = start_idx;
+            while (item_idx < parts.items.len) : (item_idx += 1) {
+                const item_s = parts.items[item_idx];
                 let toks = splitCssTokens(alloc, trimCss(item_s));
                 defer toks.deinit(alloc);
                 if (toks.items.len == 1) {
