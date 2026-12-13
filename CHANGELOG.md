@@ -7535,3 +7535,8 @@
 - **修改**：
   - `src/js/impl/{element_core_impl,node_core_impl}.cp`、`src/html/tokenizer.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 10/12 (+2 文件: `attributes` & `characterData` 全绿, `133/139`)**，`/dom/nodes/` 达 **214+/251**）
+
+### Phase 1524 (2026-12-14)
+- **修改**：
+  - `src/layout/taffy_driver.cp`、`src/js/impl/{range_impl,node_core_impl,fragment_shadow_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`display-contents-inline-001` 1/1** -> `/css/css-display/` **49/52**、`MutationObserver-childList` **39/40**、`Node-childNodes` **5/8**）

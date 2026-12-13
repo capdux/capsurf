@@ -2497,9 +2497,33 @@ fn td_applyIfcChildVerticalAlign(
         if (c_node.dom_node == NULL_NODE) continue;
         if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
             const va_kind = cv.text_extra.vertical_align;
-            if (va_kind == .Baseline) continue;
-
             const c_tid = child_taffy_ids[ci];
+            if (va_kind == .Baseline) {
+                if (c_node.style.display == .Inline && c_node.kind != .Replaced && c_node.first_child != NULL_BOX_ID) {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        if (c_style_val.display == .Block) {
+                            const p_strut = td_measureLeafText(ctx, c_node.dom_node, c_node, " ", null);
+                            if (p_strut.line_count > 0 && p_strut.height > p_strut.first_baseline && p_strut.first_baseline >= 0.0) {
+                                const pb_bottom = c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
+                                    + c_style_val.border.bottom.resolveOrZero(parent_avail_w);
+                                const descent = (p_strut.height - p_strut.first_baseline) + pb_bottom;
+                                if (descent > 0.0 && std.math.isFinite(descent)) {
+                                    let c_style = c_style_val;
+                                    const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
+                                    const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
+                                    c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
+                                    c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
+                                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                                    if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
+                                        ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                 let c_style = c_style_val;
                 if (va_kind == .Top) {

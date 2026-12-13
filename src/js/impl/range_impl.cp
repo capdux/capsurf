@@ -1616,15 +1616,96 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
-    if (argc < 1) return jsUndefined();
-    const app_fn = jsGetProp(ctx, data.start_container, "appendChild");
-    defer JS_FreeValue(ctx, app_fn);
-    if (JS_IsFunction(ctx, app_fn)) {
-        let args: [1]JSValue = [unsafe { argv[0] }];
-        const r = JS_Call(ctx, app_fn, data.start_container, 1, unsafe { @ptrCast(&args[0]) });
-        if (jsIsException(r)) return r;
-        JS_FreeValue(ctx, r);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'insertNode' on 'Range': 1 argument required, but only 0 present.");
+    const node = unsafe { argv[0] };
+    if (!isNode(ctx, node)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertNode' on 'Range': parameter 1 is not of type 'Node'.");
     }
+
+    const sc = data.start_container;
+    const sc_type = getNodeType(ctx, sc);
+    const sc_parent = getParentNode(ctx, sc);
+    defer JS_FreeValue(ctx, sc_parent);
+
+    // Step 1: HierarchyRequestError checks
+    if (sc_type == 7 || sc_type == 8 || (sc_type == 3 && !jsIsObj(sc_parent)) || jsSameObj(sc, node)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
+    }
+
+    // Steps 2-5: Determine referenceNode and parent
+    let reference_node = jsNull();
+    defer JS_FreeValue(ctx, reference_node);
+    let parent = jsNull();
+    defer JS_FreeValue(ctx, parent);
+
+    if (sc_type == 3) {
+        reference_node = JS_DupValue(ctx, sc);
+        parent = JS_DupValue(ctx, sc_parent);
+    } else {
+        const cn = getChildNodesProp(ctx, sc);
+        defer JS_FreeValue(ctx, cn);
+        const clen = getArrayLen(ctx, cn);
+        if (data.start_offset < clen) {
+            reference_node = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, data.start_offset));
+        }
+        parent = JS_DupValue(ctx, sc);
+    }
+
+    // Step 6: Ensure pre-insert validity before splitting Text node
+    const parent_type = getNodeType(ctx, parent);
+    const node_type = getNodeType(ctx, node);
+    if ((parent_type != 1 && parent_type != 9 && parent_type != 11) ||
+        isInclusiveAncestorNode(ctx, node, parent) ||
+        node_type == 9 ||
+        (parent_type != 9 && node_type == 10)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
+    }
+
+    // Step 7: If startContainer is a Text node, split it at startOffset
+    if (sc_type == 3) {
+        const split_fn = jsGetProp(ctx, sc, "splitText");
+        defer JS_FreeValue(ctx, split_fn);
+        if (!JS_IsFunction(ctx, split_fn)) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': splitText is not available.", "InvalidStateError");
+        }
+        let sargs: [1]JSValue = [jsInt(@as(i32, @intCast(data.start_offset)))];
+        const split_res = JS_Call(ctx, split_fn, sc, 1, unsafe { @ptrCast(&sargs[0]) });
+        if (jsIsException(split_res)) return split_res;
+        JS_FreeValue(ctx, reference_node);
+        reference_node = split_res;
+    }
+
+    // Steps 8-9: Compute newOffset before insertBefore (DocumentFragment is emptied by insertBefore)
+    let new_offset: u32 = 0;
+    if (!jsIsObj(reference_node)) {
+        new_offset = getNodeLength(ctx, parent);
+    } else {
+        const idx = getChildIndexInParent(ctx, reference_node);
+        new_offset = if (idx >= 0) @as(u32, @intCast(idx)) else getNodeLength(ctx, parent);
+    }
+    const count: u32 = if (node_type == 11) getNodeLength(ctx, node) else 1;
+    new_offset += count;
+
+    // Step 10: Pre-insert node into parent before referenceNode
+    const ins_fn = jsGetProp(ctx, parent, "insertBefore");
+    defer JS_FreeValue(ctx, ins_fn);
+    if (!JS_IsFunction(ctx, ins_fn)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': parent does not support insertBefore.", "HierarchyRequestError");
+    }
+    let iargs: [2]JSValue = [node, reference_node];
+    const ins_res = JS_Call(ctx, ins_fn, parent, 2, unsafe { @ptrCast(&iargs[0]) });
+    if (jsIsException(ins_res)) return ins_res;
+    JS_FreeValue(ctx, ins_res);
+
+    // Step 11: If range is collapsed, set range's end to (parent, newOffset)
+    if (data.collapsed) {
+        JS_FreeValue(ctx, data.end_container);
+        data.end_container = JS_DupValue(ctx, parent);
+        data.end_offset = new_offset;
+        updateRangeCollapsed(data);
+        notifySelectionMutated(ctx, this_val);
+    }
+
     return jsUndefined();
 }
 

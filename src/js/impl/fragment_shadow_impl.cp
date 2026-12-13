@@ -719,6 +719,10 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
 @c fn qjs_df_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
+    if (cached.tag == JS_TAG_OBJECT) return cached;
+    JS_FreeValue(ctx, cached);
+
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     defer JS_FreeValue(ctx, kids);
     const global = JS_GetGlobalObject(ctx);
@@ -727,7 +731,11 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     defer JS_FreeValue(ctx, nl_ctor);
     if (JS_IsFunction(ctx, nl_ctor)) {
         let args: [1]JSValue = [kids];
-        return unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        if (nl.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        }
+        return nl;
     }
     return JS_DupValue(ctx, kids);
 }

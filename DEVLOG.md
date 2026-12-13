@@ -5324,3 +5324,10 @@
   - `src/html/tokenizer.cp`：`TagOpen` 遇到 `'?'` 直接转 `BogusComment` 并 `continue` 保留前导 `?`。
   - `node_core_impl.cp`：`qjs_node_replace_child` 补全 internal/self replacement 双条记录。
 - **验证**：`MutationObserver-*` **10/12 (133/139)**，`attributes` & `characterData` 全绿。
+
+## Phase 1524: `display-contents-inline-001` 1/1 (`/css/css-display/` 49/52)、`MutationObserver-childList` 39/40 & `Node-childNodes` 5/8
+- **核心修复**：
+  - `taffy_driver.cp`：`td_applyIfcChildVerticalAlign` 对 `.Block` 形态的 `.Inline` 元素同步对齐 `descent`，消除 `display: contents` 扁平化文本的 `5px` 基线差。
+  - `range_impl.cp`：按 WHATWG DOM 规范实现 `qjs_range_insert_node`（支持 `Text.splitText` 与 `parent.insertBefore`）。
+  - `node_core_impl.cp` & `fragment_shadow_impl.cp`：`childNodes` 缓存 `_childNodesCache`。
+- **验证**：`display-contents-inline-001` **1/1 (61ms)**，`MutationObserver-childList` **39/40**，`Node-childNodes` **5/8**。
