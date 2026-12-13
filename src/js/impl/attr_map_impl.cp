@@ -778,14 +778,21 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
         JS_FreeValue(ctx, val_v);
         defer freeSliceAlloc(val_s);
 
+        const ns_v = unsafe { JS_GetPropertyStr(ctx, item, "namespaceURI") };
+        const ns_s = jsValToOptSliceAlloc(ctx, ns_v);
+        JS_FreeValue(ctx, ns_v);
+        defer freeOptSliceAlloc(ns_s);
+
         const colon = std.mem.indexOfScalar(u8, eff_name, ':');
 
         const pfx_v = unsafe { JS_GetPropertyStr(ctx, item, "prefix") };
         let pfx_s: ([]u8)? = null;
         if (!jsIsUndefined(pfx_v)) {
             pfx_s = jsValToOptSliceAlloc(ctx, pfx_v);
-        } else if (c := colon) {
-            pfx_s = dupSliceAlloc(eff_name[0..c]);
+        } else if (ns_s != null) {
+            if (c := colon) {
+                pfx_s = dupSliceAlloc(eff_name[0..c]);
+            }
         }
         JS_FreeValue(ctx, pfx_v);
         defer freeOptSliceAlloc(pfx_s);
@@ -798,18 +805,17 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
                 loc_s = dupSliceAlloc(rl);
                 freeSliceAlloc(rl);
             }
-        } else if (c := colon) {
-            loc_s = dupSliceAlloc(eff_name[c + 1 ..]);
+        } else if (ns_s != null) {
+            if (c := colon) {
+                loc_s = dupSliceAlloc(eff_name[c + 1 ..]);
+            } else {
+                loc_s = dupSliceAlloc(eff_name);
+            }
         } else {
             loc_s = dupSliceAlloc(eff_name);
         }
         JS_FreeValue(ctx, loc_v);
         defer freeOptSliceAlloc(loc_s);
-
-        const ns_v = unsafe { JS_GetPropertyStr(ctx, item, "namespaceURI") };
-        const ns_s = jsValToOptSliceAlloc(ctx, ns_v);
-        JS_FreeValue(ctx, ns_v);
-        defer freeOptSliceAlloc(ns_s);
 
         let reused_attr: JSValue = jsUndefined();
         let k: usize = 0;
@@ -1191,8 +1197,6 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const loc_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const raw_loc = jsValToSliceAlloc(ctx, loc_val) orelse return jsException();
     defer freeSliceAlloc(raw_loc);
-    const loc = toAsciiLowerAlloc(raw_loc);
-    defer freeSliceAlloc(loc);
 
     for (entry of data.entries.items) {
         if (aptr := JS_GetOpaque(entry.attr, g_attr_class_id)) {
@@ -1211,10 +1215,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
             if (l := adata.local_name) {
                 a_loc_src = l;
             }
-            const a_loc = toAsciiLowerAlloc(a_loc_src);
-            const loc_match = std.mem.eql(u8, a_loc, loc);
-            freeSliceAlloc(a_loc);
-            if (loc_match) {
+            if (std.mem.eql(u8, a_loc_src, raw_loc)) {
                 return JS_DupValue(ctx, entry.attr);
             }
         }
@@ -1261,29 +1262,89 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     adata.owner_element = if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) JS_DupValue(ctx, data.owner) else jsNull();
 
     if (!jsIsNull(data.owner) && !jsIsUndefined(data.owner)) {
-        const set_fn = unsafe { JS_GetPropertyStr(ctx, data.owner, "setAttributeNS") };
-        defer JS_FreeValue(ctx, set_fn);
-        if (JS_IsFunction(ctx, set_fn)) {
-            const arg_ns = if (n := adata.namespace_uri) jsNewString(ctx, n) else jsNull();
-            let args: [3]JSValue = [arg_ns, jsNewString(ctx, adata.name), jsNewString(ctx, adata.value)];
-            const res = JS_Call(ctx, set_fn, data.owner, 3, unsafe { @ptrCast(&args[0]) });
-            JS_FreeValue(ctx, args[0]);
-            JS_FreeValue(ctx, args[1]);
-            JS_FreeValue(ctx, args[2]);
-            if (jsIsException(res)) {
-                JS_FreeValue(ctx, old);
-                return res;
+        if (adata.namespace_uri == null && adata.prefix == null && std.mem.indexOfScalar(u8, adata.name, ':') != null) {
+            let attr_list = unsafe { JS_GetPropertyStr(ctx, data.owner, "_attrList") };
+            if (!JS_IsArray(attr_list)) {
+                JS_FreeValue(ctx, attr_list);
+                attr_list = JS_NewArray(ctx);
+                unsafe { * = JS_SetPropertyStr(ctx, data.owner, "_attrList", JS_DupValue(ctx, attr_list)); }
             }
-            JS_FreeValue(ctx, res);
+            const name_js = jsNewString(ctx, adata.name);
+            const val_js = jsNewString(ctx, adata.value);
+            const len_v = unsafe { JS_GetPropertyStr(ctx, attr_list, "length") };
+            let len_i: i32 = 0;
+            * = JS_ToInt32(ctx, &len_i, len_v);
+            JS_FreeValue(ctx, len_v);
+            let found_entry = false;
+            let li: i32 = 0;
+            while (li < len_i) : (li += 1) {
+                const it = JS_GetPropertyUint32(ctx, attr_list, @as(u32, @intCast(li)));
+                const it_ns = unsafe { JS_GetPropertyStr(ctx, it, "namespaceURI") };
+                const it_loc = unsafe { JS_GetPropertyStr(ctx, it, "localName") };
+                const ns_null = jsIsNull(it_ns) || jsIsUndefined(it_ns);
+                JS_FreeValue(ctx, it_ns);
+                if (ns_null) {
+                    if (loc_s := jsValToSliceAlloc(ctx, it_loc)) {
+                        const eq = std.mem.eql(u8, loc_s, adata.name);
+                        freeSliceAlloc(loc_s);
+                        if (eq) {
+                            unsafe { * = JS_SetPropertyStr(ctx, it, "value", JS_DupValue(ctx, val_js)); }
+                            found_entry = true;
+                            JS_FreeValue(ctx, it_loc);
+                            JS_FreeValue(ctx, it);
+                            break;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, it_loc);
+                JS_FreeValue(ctx, it);
+            }
+            if (!found_entry) {
+                const entry = JS_NewObject(ctx);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, entry, "name", JS_DupValue(ctx, name_js));
+                    * = JS_SetPropertyStr(ctx, entry, "value", JS_DupValue(ctx, val_js));
+                    * = JS_SetPropertyStr(ctx, entry, "namespaceURI", jsNull());
+                    * = JS_SetPropertyStr(ctx, entry, "localName", JS_DupValue(ctx, name_js));
+                    * = JS_SetPropertyStr(ctx, entry, "prefix", jsNull());
+                }
+                const push_fn = unsafe { JS_GetPropertyStr(ctx, attr_list, "push") };
+                if (JS_IsFunction(ctx, push_fn)) {
+                    let pargs: [1]JSValue = [entry];
+                    JS_FreeValue(ctx, JS_Call(ctx, push_fn, attr_list, 1, unsafe { @ptrCast(&pargs[0]) }));
+                }
+                JS_FreeValue(ctx, push_fn);
+                JS_FreeValue(ctx, entry);
+            }
+            JS_FreeValue(ctx, attr_list);
+            JS_FreeValue(ctx, name_js);
+            JS_FreeValue(ctx, val_js);
+        } else {
+            const set_fn = unsafe { JS_GetPropertyStr(ctx, data.owner, "setAttributeNS") };
+            defer JS_FreeValue(ctx, set_fn);
+            if (JS_IsFunction(ctx, set_fn)) {
+                const arg_ns = if (n := adata.namespace_uri) jsNewString(ctx, n) else jsNull();
+                let args: [3]JSValue = [arg_ns, jsNewString(ctx, adata.name), jsNewString(ctx, adata.value)];
+                const res = JS_Call(ctx, set_fn, data.owner, 3, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+                JS_FreeValue(ctx, args[2]);
+                if (jsIsException(res)) {
+                    JS_FreeValue(ctx, old);
+                    return res;
+                }
+                JS_FreeValue(ctx, res);
+            }
         }
     }
 
     const eff_key = dupSliceAlloc(adata.name);
     let replaced = false;
-    for (*entry of data.entries.items) {
-        if (std.mem.eql(u8, entry.key, eff_key)) {
-            JS_FreeValue(ctx, entry.attr);
-            entry.attr = JS_DupValue(ctx, attr_val);
+    let ei: usize = 0;
+    while (ei < data.entries.items.len) : (ei += 1) {
+        if (std.mem.eql(u8, data.entries.items[ei].key, eff_key)) {
+            JS_FreeValue(ctx, data.entries.items[ei].attr);
+            data.entries.items[ei].attr = JS_DupValue(ctx, attr_val);
             replaced = true;
             break;
         }

@@ -303,6 +303,7 @@ struct TaffyDriverCtx {
     styles: []const stylo.ComputedValues,
     grid_placements: []const MoliGridItemPlacement = [],
     grid_tracks_out: []MoliGridUsedTracks = [],
+    sticky_sb: []const u8 = [],
     box_tree: *const BoxTree,
     taffy_tree: taffy.TaffyTree,
     box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
@@ -4546,11 +4547,12 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             const pb_h = lbox.padding_box.height;
             const is_root_box = (lbox.parent == NULL_BOX);
             if (is_root_box) continue;
+            const sticky_mask: u8 = if (@as(usize, lbox.dom_node) < ctx.sticky_sb.len) ctx.sticky_sb[@as(usize, lbox.dom_node)] else 0;
             let has_vbar: bool = false;
-            has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || lbox.scroll.scroll_height > pb_h + 0.5));
+            has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || (sticky_mask & 1) != 0 || lbox.scroll.scroll_height > pb_h + 0.5));
             const sb_w: f32 = if (has_vbar) thickness else 0.0;
             let has_hbar: bool = false;
-            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5);
+            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5));
             const sb_h: f32 = if (has_hbar) thickness else 0.0;
             if (sb_w > 0.0 || sb_h > 0.0) {
                 let bi: usize = si + 1;
@@ -4637,6 +4639,29 @@ pub fn computeMoliLayoutWithGridTracks(
     viewport_w: f32,
     viewport_h: f32,
 ): MoliLayoutTree! {
+    return computeMoliLayoutWithGridTracksAndSticky(
+        allocator,
+        doc,
+        styles,
+        grid_placements,
+        grid_tracks_out,
+        viewport_w,
+        viewport_h,
+        [],
+    );
+}
+
+/// Extended Moli layout pipeline entry point with sticky scrollbar mask for container query convergence.
+pub fn computeMoliLayoutWithGridTracksAndSticky(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    grid_placements: []const MoliGridItemPlacement,
+    grid_tracks_out: []MoliGridUsedTracks,
+    viewport_w: f32,
+    viewport_h: f32,
+    sticky_sb: []const u8,
+): MoliLayoutTree! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
 
@@ -4677,6 +4702,7 @@ pub fn computeMoliLayoutWithGridTracks(
         styles: styles,
         grid_placements: grid_placements,
         grid_tracks_out: grid_tracks_out,
+        sticky_sb: sticky_sb,
         box_tree: &box_tree,
         taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
         viewport_w: eff_vw,

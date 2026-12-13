@@ -774,13 +774,8 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         * = JS_SetPropertyStr(ctx, entry, "name", JS_DupValue(ctx, key_js));
         * = JS_SetPropertyStr(ctx, entry, "value", JS_DupValue(ctx, val_js));
         * = JS_SetPropertyStr(ctx, entry, "namespaceURI", jsNull());
-        if (colon_idx := std.mem.indexOfScalar(u8, key, ':')) {
-            * = JS_SetPropertyStr(ctx, entry, "prefix", jsNewString(ctx, key[0..colon_idx]));
-            * = JS_SetPropertyStr(ctx, entry, "localName", jsNewString(ctx, key[colon_idx + 1..]));
-        } else {
-            * = JS_SetPropertyStr(ctx, entry, "prefix", jsNull());
-            * = JS_SetPropertyStr(ctx, entry, "localName", JS_DupValue(ctx, key_js));
-        }
+        * = JS_SetPropertyStr(ctx, entry, "prefix", jsNull());
+        * = JS_SetPropertyStr(ctx, entry, "localName", JS_DupValue(ctx, key_js));
         if (!JS_IsArray(attr_list)) {
             JS_FreeValue(ctx, attr_list);
             attr_list = JS_NewArray(ctx);

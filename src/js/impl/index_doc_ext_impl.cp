@@ -1077,7 +1077,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
                     * = JS_SetPrototype(ctx, el, target_el_proto);
                 }
                 JS_FreeValue(ctx, target_el_proto);
-            } else if (has_prefix) {
+            } else if (has_prefix && local_is_lower) {
                 const up_el = deCallUpgradeElement(ctx, global, el);
                 JS_FreeValue(ctx, el);
                 el = up_el;

@@ -11372,6 +11372,8 @@ pub struct Cascade {
                     ast.writing_mode == WritingMode.VerticalLr ||
                     ast.writing_mode == WritingMode.SidewaysRl ||
                     ast.writing_mode == WritingMode.SidewaysLr);
+                const eff_sb_w: u8 = if (ast.scrollbar_width == 0 && ast.webkit_scrollbar_hidden && !ast.scrollbar_color_non_auto) 2 else ast.scrollbar_width;
+                const sb_thickness: f32 = if (eff_sb_w == 2) 0.0 else if (eff_sb_w == 1) 8.0 else 15.0;
                 if (!found_inline && (ast.container_type == ContainerType.InlineSize || ast.container_type == ContainerType.Size)) {
                     let w_px: f32 = 0.0;
                     if (aidx < box_widths.len && box_widths[aidx] > 0.0) {
@@ -11384,6 +11386,13 @@ pub struct Cascade {
                                 const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                                 w_px = @max(0.0, w_px - pl - pr - ast.border_left_width - ast.border_right_width);
                             }
+                        }
+                    }
+                    if (sb_thickness > 0.0) {
+                        const inline_sb_ov = if (is_vert) ast.overflow_x else ast.overflow_y;
+                        const has_forced_inline_sb = (inline_sb_ov == OverflowMode.Scroll) || (inline_sb_ov == OverflowMode.Auto && ast.scrollbar_gutter_stable);
+                        if (has_forced_inline_sb) {
+                            w_px = @max(0.0, w_px - sb_thickness);
                         }
                     }
                     if (is_vert) {
@@ -11407,6 +11416,13 @@ pub struct Cascade {
                                 const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                                 h_px = @max(0.0, h_px - pt - pb - ast.border_top_width - ast.border_bottom_width);
                             }
+                        }
+                    }
+                    if (sb_thickness > 0.0) {
+                        const block_sb_ov = if (is_vert) ast.overflow_y else ast.overflow_x;
+                        const has_forced_block_sb = (block_sb_ov == OverflowMode.Scroll) || (block_sb_ov == OverflowMode.Auto && ast.scrollbar_gutter_stable);
+                        if (has_forced_block_sb) {
+                            h_px = @max(0.0, h_px - sb_thickness);
                         }
                     }
                     if (is_vert) {

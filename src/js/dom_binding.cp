@@ -2509,11 +2509,27 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
             let box_h = std.heap.page_allocator.alloc(f32, count) catch null;
+            let prev_w = std.heap.page_allocator.alloc(f32, count) catch null;
+            let prev_h = std.heap.page_allocator.alloc(f32, count) catch null;
+            let sticky_sb = std.heap.page_allocator.alloc(u8, count) catch null;
             defer if (box_w != null) std.heap.page_allocator.free(box_w.?);
             defer if (box_h != null) std.heap.page_allocator.free(box_h.?);
-            if (box_w != null && box_h != null) {
+            defer if (prev_w != null) std.heap.page_allocator.free(prev_w.?);
+            defer if (prev_h != null) std.heap.page_allocator.free(prev_h.?);
+            defer if (sticky_sb != null) std.heap.page_allocator.free(sticky_sb.?);
+            if (box_w != null && box_h != null && prev_w != null && prev_h != null && sticky_sb != null) {
+                @memset(sticky_sb.?, 0);
+                let pi: usize = 0;
+                while (pi < count) : (pi += 1) {
+                    prev_w.?[pi] = -1.0;
+                    prev_h.?[pi] = -1.0;
+                }
+                lt.cq_sticky_sb = sticky_sb.?;
+                defer lt.cq_sticky_sb = [];
+
                 let cq_pass: usize = 0;
                 while (cq_pass < 3) : (cq_pass += 1) {
+                    let converged = (cq_pass > 0);
                     let bi: usize = 0;
                     while (bi < count) : (bi += 1) {
                         const br = lt.getBoundingClientRect(@as(u32, @intCast(bi)));
@@ -2521,12 +2537,28 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                         let ch = br.height;
                         if (bi < lt.boxes.items.len) {
                             const lbox = &lt.boxes.items[bi];
-                            cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
-                            ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+                            const inner_w = @max(0.0, br.width - lbox.border_left - lbox.border_right);
+                            const inner_h = @max(0.0, br.height - lbox.border_top - lbox.border_bottom);
+                            if (lbox.client_width >= 0.0 && lbox.client_width + 0.5 < inner_w) {
+                                sticky_sb.?[bi] |= 1;
+                            }
+                            if (lbox.client_height >= 0.0 && lbox.client_height + 0.5 < inner_h) {
+                                sticky_sb.?[bi] |= 2;
+                            }
+                            cw = @max(0.0, inner_w - lbox.padding_left - lbox.padding_right);
+                            ch = @max(0.0, inner_h - lbox.padding_top - lbox.padding_bottom);
                         }
                         box_w.?[bi] = cw;
                         box_h.?[bi] = ch;
+                        if (converged && styles[bi].container_type != .Normal) {
+                            if (@abs(cw - prev_w.?[bi]) >= 0.01 || @abs(ch - prev_h.?[bi]) >= 0.01) {
+                                converged = false;
+                            }
+                        }
+                        prev_w.?[bi] = cw;
+                        prev_h.?[bi] = ch;
                     }
+                    if (converged) break;
                     Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
                     lt.computeLayout(doc, styles) catch {};
                 }

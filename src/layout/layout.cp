@@ -5,7 +5,7 @@
 // powering element.getBoundingClientRect() and AI Agent vision/action automation.
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { computeMoliProjectedBoxes } from "./moli_adapter.cp";
+import { computeMoliProjectedBoxes, computeMoliProjectedBoxesWithSticky } from "./moli_adapter.cp";
 import { decodeUtf8Next, isBidiFormatControl } from "../css/bidi.cp";
 import { sniffPng } from "../render/image_dims.cp";
 import {
@@ -242,6 +242,7 @@ pub struct LayoutTree {
     bfc_float_left_bottom: f32 = 0.0;
     bfc_float_right_bottom: f32 = 0.0;
     use_moli_engine: bool = true;
+    cq_sticky_sb: []const u8 = [];
 
     static fn parseSvgTranslate(attr: []const u8): [2]f32 {
         let tx: f32 = 0.0;
@@ -5052,12 +5053,13 @@ pub struct LayoutTree {
         doc: *const Document,
         styles: []const ComputedStyle,
     )! {
-        let projected = computeMoliProjectedBoxes(
+        let projected = computeMoliProjectedBoxesWithSticky(
             _.allocator,
             doc,
             styles,
             _.viewport_width,
             _.viewport_height,
+            _.cq_sticky_sb,
         )?;
         defer projected.deinit(_.allocator);
 

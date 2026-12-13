@@ -7587,3 +7587,10 @@
 - `src/html/tree_builder.cp`: 新增 `isFosterParentTarget` 修复表格 foster parenting 后的子元素归属，`container-inside-multicol-with-table.html` **2/2 (100% PASS)**。
 - `src/layout/taffy_driver.cp`: 新增 `td_propagateScrollbarShrink` 递归传播滚动条缩减量。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1532 进展。
+
+## Phase 1533: `Document-createElementNS` (596/596) & `scrollbar-container-units-*` (2/2) (2026-12-14)
+- `src/js/impl/index_doc_ext_impl.cp`: 修复 HTML 命名空间带前缀且含大写 `localName` 升级为 `HTMLUnknownElement`，`Document-createElementNS.html` **596/596 (100% PASS)**。
+- `src/js/impl/element_core_impl.cp` & `src/js/impl/attr_map_impl.cp`: `setAttribute` 与 `nnmSync` 对无命名空间属性禁用 `:` 拆分、`getNamedItemNS` 严格区分大小写，`attributes.html` 升至 **66/67 (+3)**。
+- `src/css/cascade.cp`: `resolveContainerBoxDims` 按 CSSWG #10043 扣除 `overflow: scroll` / `scrollbar-gutter: stable` 滚动条尺寸，`scrollbar-container-units-inline` & `scrollbar-container-units-block` 双 **1/1 (100% PASS)**。
+- `src/layout/layout.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`, `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`: 实现容器查询迭代期 `FreezeScrollbarsScope` 与收敛早退。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1533 进展。

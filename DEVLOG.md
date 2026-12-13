@@ -5362,3 +5362,7 @@
 ## Phase 1532: `ParsedDocument` 跨 Realm 原型校验与表格 Foster Parenting 栈顶判定
 - **`ParsedDocument` 跨 Realm 兼容**：iframe 内的 XML/XHTML 文档由 `DOMParser` 创建（`ParsedDocument.prototype`），原直调路径绕过了 `localName`/NS 校验与 `win.Element`/`win.Node` 跨 Realm `Symbol.hasInstance` 注入，且 `JS_SetPropertyStr("ownerDocument")` 受只读原型 getter 拦截失败；统一收敛后 `Document-createElement` 147/147 全绿、`Document-createElementNS` 跃升至 595/596。
 - **Foster Parenting 仅作用于表格内部节点**：在 `InTable` 模式下已被 foster-parent 到 `<table>` 前的普通容器元素压入 `open_elements` 后，其内部子元素不得继续触发 foster parenting，通过 `isFosterParentTarget` 判定栈顶是否为 `Table`/`Tbody`/`Tfoot`/`Thead`/`Tr` 即可恢复正确父子层级。
+
+## Phase 1533: CSSWG #10043 滚动条容器单位与 `createElementNS` 596/596 通关
+- **滚动条对 `cqw`/`cqh` 的影响**：按 CSSWG #10043，仅当容器具有 `overflow: scroll` 或 `overflow: auto` 且声明了 `scrollbar-gutter: stable` 时，才从 `box_widths`/`box_heights` 减去对应轴的滚动条厚度；纯 `overflow: auto` 不缩减容器查询单位，一举打通 `scrollbar-container-units-inline` 与 `scrollbar-container-units-block`。
+- **`createElementNS` 与 `attributes` 收尾**：HTML 命名空间中带前缀但 `localName` 含大写字母的元素仍应为 `HTMLUnknownElement`；`setAttribute` 与无命名空间 `Attr` 不按 `:` 拆分 `prefix`/`localName`，`getNamedItemNS` 严格区分大小写。

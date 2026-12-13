@@ -44,6 +44,7 @@ import {
 } from "./layout_model.cp";
 import {
     computeMoliLayoutWithGridTracks,
+    computeMoliLayoutWithGridTracksAndSticky,
     MoliGridItemPlacement,
     MoliCalcDim,
     MoliGridUsedTracks,
@@ -870,6 +871,17 @@ pub fn computeMoliProjectedBoxes(
     viewport_w: f32,
     viewport_h: f32,
 ): std.ArrayList(MoliProjectedBox)! {
+    return computeMoliProjectedBoxesWithSticky(allocator, doc, styles, viewport_w, viewport_h, []);
+}
+
+pub fn computeMoliProjectedBoxesWithSticky(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    viewport_w: f32,
+    viewport_h: f32,
+    sticky_sb: []const u8,
+): std.ArrayList(MoliProjectedBox)! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 600.0;
 
@@ -1009,7 +1021,7 @@ pub fn computeMoliProjectedBoxes(
         grid_tracks_out[gti] = MoliGridUsedTracks{};
     }
 
-    let moli_tree: MoliLayoutTree = computeMoliLayoutWithGridTracks(
+    let moli_tree: MoliLayoutTree = computeMoliLayoutWithGridTracksAndSticky(
         allocator,
         doc,
         stylo_styles,
@@ -1017,6 +1029,7 @@ pub fn computeMoliProjectedBoxes(
         grid_tracks_out,
         eff_vw,
         eff_vh,
+        sticky_sb,
     )?;
     defer moli_tree.deinit();
 

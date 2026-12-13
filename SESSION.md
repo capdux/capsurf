@@ -10368,3 +10368,18 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-conditional/container-queries/container-inside-multicol-with-table.html`：**1/1 PASS (2/2 subtests, 179ms)** -> `/css/css-conditional/` 推进至 **128/135 (94.8%, `container-queries/` 60/67)**：
     - `src/html/tree_builder.cp`：新增 `isFosterParentTarget`，仅当栈顶为 `Table`/`Tbody`/`Tfoot`/`Thead`/`Tr` 时执行 foster parenting，修复 `<table><div class="container"><div id="t2"></div></div></table>` 嵌套丢祖先问题。
     - `src/layout/taffy_driver.cp`：新增 `td_propagateScrollbarShrink` 递归传播滚动条宽度缩减（`transition-scrollbars.html` 仍 `0/1`，转交 Phase 1533 继续排查）。
+
+---
+
+## [2026-12-14 08:23:00] Phase 1533: `Document-createElementNS` (596/596) & `scrollbar-container-units-*` (2/2) 全绿
+
+### **[Agent]**
+- **Phase 1533 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 18.36s）**：
+  - `dom/nodes/Document-createElementNS.html`：**1/1 PASS (596/596 subtests, 1210ms)**；
+  - `dom/nodes/attributes.html`：**66/67 (+3, 160ms，仅差 1 项)** -> `/dom/nodes/` 推进至 **222+/251**：
+    - `index_doc_ext_impl.cp`：修复 HTML 命名空间带前缀且含大写 `localName`（如 `foo:SPAN`）走 `HTMLUnknownElement`。
+    - `element_core_impl.cp` & `attr_map_impl.cp`：移除 `setAttribute`/`nnmSync` 对无命名空间属性的冒号拆分、`getNamedItemNS` 严格区分大小写、`setNamedItemNS` 支持含 `:` 但无命名空间 `Attr` 并修复 `E0200`。
+  - `css/css-conditional/container-queries/scrollbar-container-units-inline.html`：**1/1 PASS (103ms)**；
+  - `css/css-conditional/container-queries/scrollbar-container-units-block.html`：**1/1 PASS (84ms)** -> `/css/css-conditional/` 推进至 **130/135 (96.3%, `container-queries/` 62/67)**：
+    - `cascade.cp`：`resolveContainerBoxDims` 按 CSSWG #10043 对 `overflow: scroll` 或 `scrollbar-gutter: stable` 轴扣减滚动条厚度。
+    - `layout.cp` / `moli_adapter.cp` / `taffy_driver.cp` / `dom_binding.cp` / `wpt_native_runner.cp`：实现 `cq_pass` 迭代期 `FreezeScrollbarsScope` 与尺寸收敛退出（`transition-scrollbars.html` 仍 `0/1`，转交 Phase 1534）。

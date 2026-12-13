@@ -2923,9 +2923,24 @@ fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet
     defer allocator.free(box_w);
     let box_h = allocator.alloc(f32, styles.len) catch return;
     defer allocator.free(box_h);
+    let prev_w = allocator.alloc(f32, styles.len) catch return;
+    defer allocator.free(prev_w);
+    let prev_h = allocator.alloc(f32, styles.len) catch return;
+    defer allocator.free(prev_h);
+    let sticky_sb = allocator.alloc(u8, styles.len) catch return;
+    defer allocator.free(sticky_sb);
+    @memset(sticky_sb, 0);
+    let pi: usize = 0;
+    while (pi < styles.len) : (pi += 1) {
+        prev_w[pi] = -1.0;
+        prev_h[pi] = -1.0;
+    }
+    layout.cq_sticky_sb = sticky_sb;
+    defer layout.cq_sticky_sb = [];
 
     let cq_pass: usize = 0;
     while (cq_pass < 3) : (cq_pass += 1) {
+        let converged = (cq_pass > 0);
         let bi: usize = 0;
         while (bi < styles.len) : (bi += 1) {
             const br = layout.getBoundingClientRect(@as(u32, @intCast(bi)));
@@ -2933,12 +2948,28 @@ fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet
             let ch = br.height;
             if (bi < layout.boxes.items.len) {
                 const lbox = &layout.boxes.items[bi];
-                cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
-                ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+                const inner_w = @max(0.0, br.width - lbox.border_left - lbox.border_right);
+                const inner_h = @max(0.0, br.height - lbox.border_top - lbox.border_bottom);
+                if (lbox.client_width >= 0.0 && lbox.client_width + 0.5 < inner_w) {
+                    sticky_sb[bi] |= 1;
+                }
+                if (lbox.client_height >= 0.0 && lbox.client_height + 0.5 < inner_h) {
+                    sticky_sb[bi] |= 2;
+                }
+                cw = @max(0.0, inner_w - lbox.padding_left - lbox.padding_right);
+                ch = @max(0.0, inner_h - lbox.padding_top - lbox.padding_bottom);
             }
             box_w[bi] = cw;
             box_h[bi] = ch;
+            if (converged && styles[bi].container_type != .Normal) {
+                if (@abs(cw - prev_w[bi]) >= 0.01 || @abs(ch - prev_h[bi]) >= 0.01) {
+                    converged = false;
+                }
+            }
+            prev_w[bi] = cw;
+            prev_h[bi] = ch;
         }
+        if (converged) break;
         Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w, box_h, 16.0);
         layout.computeLayout(doc, styles) catch {};
     }
