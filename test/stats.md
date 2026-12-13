@@ -472,12 +472,12 @@
 | `/css/css-shapes/parsing/` | **13/13 PASS (100%)**, 0 FAIL, 0 TIMEOUT (121/121 subtests, Phase 1427 `wpt_native_cli`) | `shape-outside-computed` (`sign(1em - 1px)`) 转绿，已全过不再重测 | — |
 | `/css/css-masking/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (474/474 subtests, Phase 1428 `wpt_native_cli`) | `mask-image-computed` 转绿，已全过不再重测 | — |
 | `/css/selectors/` | **45/67 PASS** (`dir-*` **20/23, 67/70 subtests**, Phase 1424) | `dir-selector-querySelector` (`:dir()` 语法校验) 转绿 | `dir-style-{01a,01b,04}` (reftest) |
-| `/css/css-cascade/` | **80/90 PASS**, 10 FAIL, 0 TIMEOUT (748+/767 subtests, Phase 1470 `wpt_native_cli`) | `important-prop` (**1/1** 全绿) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
+| `/css/css-cascade/` | **81/90 PASS**, 9 FAIL, 0 TIMEOUT (749+/767 subtests, Phase 1471 `wpt_native_cli`) | `all-prop-revert-visited` (**1/1** 全绿)、`all-prop-001` (`819 -> 582px`) | Shadow DOM `:host`/`::slotted`、动画 `revert` |
 | `/css/css-flexbox/` | **258/261 PASS**, 3 FAIL, 0 TIMEOUT (675/667+ subtests, Phase 1466 `wpt_native_cli`) | `flexitem-stretch-image` (1/1)、`flexbox-baseline-and-last-baseline-groups-line-size` (2/2)、`flex-valid` (16/16)、`flex-computed` (14/14) 全部转绿 (+4 文件) | 仅余 3 项 |
 | `/css/css-position/` | **108/269 PASS**, 161 FAIL, 0 TIMEOUT (320/504 subtests, Phase 1418 `wpt_native_cli`) | `parsing/` 22/22, `inheritance` 12/12 | `sticky/*`、`static-position/*`、`multicol/*` |
 | `/css/css-fonts/parsing/` | **82/82 PASS (100%)**, 0 FAIL, 0 TIMEOUT (1,569/1,569 subtests, Phase 1446 `wpt_native_cli`) | `font-valid` (`caption`/`icon`) 转绿 (+1/+6)，已全过不再重测 | — |
 | `/css/css-syntax/` | **23/24 PASS (有效用例 100%)**, 1 FAIL, 0 TIMEOUT (232/233 subtests, Phase 1445 `wpt_native_cli`) | **+8/+12**：`input-preprocessing` (`\ud800`->`\ufffd`) 与 `charset/*` 7 项全部转绿 | `non-ascii-codepoints` (上游 WPT 语法缺逗号笔误) |
-| `/css/css-variables/` | **217+/224 PASS**, 7 FAIL, 0 TIMEOUT (650+/698 subtests, Phase 1470 `wpt_native_cli`) | `variable-css-wide-keywords`、**`missing-closing-nested-fallback` (1/1)**、**`variable-animation-guaranteed-invalid` (6/6)** 全绿 (+3) | `variable-css-wide-keywords-after-substitution`、`variable-reference-visited` |
+| `/css/css-variables/` | **218+/224 PASS**, 6 FAIL, 0 TIMEOUT (651+/698 subtests, Phase 1471 `wpt_native_cli`) | **`variable-reference-visited` (1/1)** 全绿 (`variable-reference*` **46/46**) | `variable-css-wide-keywords-after-substitution`、`variable-font-face-01/02` |
 | `/css/css-conditional/` | **106+/135 PASS** (Phase 1466 `wpt_native_cli`) | `container-name-computed` (10/10)、`container-inheritance` (4/4)、`CSS-supports-CSSStyleDeclaration` (**1,495/1,495**) 全绿 | `container-{parsing,name-parsing,type-parsing}` |
 | `/css/css-color/` | **36/56 PASS (9,715+/10,897 subtests, Phase 1462 `wpt_native_cli`)** | **+1**：`alpha-color-computed` **29/29** 全绿 (`oklch` 直读通道免往返误差) | `color-valid-lab`, `alpha-color-parsing-valid` |
 | `/css/css-display/` | **46/52 PASS**, 6 FAIL, 0 TIMEOUT (455/572 subtests, Phase 1420 `wpt_native_cli`) | `display-contents-root-background` 等转绿 | `display-contents` 行内空白步进/伪元素、`testdriver` 2 项 |
@@ -487,7 +487,7 @@
 | `/css/css-values/minmax-` | **19/19 PASS (100%)**, 0 FAIL, 0 TIMEOUT (708/708 subtests, Phase 1465 `wpt_native_cli`) | `minmax-length-percent-serialize` 转绿 (+1/+2)，已全过不再重测 | — |
 | `/css/css-values/round-` | **4/4 PASS (100%)**, 0 FAIL, 0 TIMEOUT (566/566 subtests, Phase 1447 `wpt_native_cli`) | `round-mod-rem-serialize` (`calc(NaN)`/`calc(±inf)` -> `matrix(0,...)`) 转绿 (+1/+3)，已全过不再重测 | — |
 | `/css/css-logical/` | **58/58 PASS (100%)**, 0 FAIL, 0 TIMEOUT (635/635 subtests, Phase 1438 `wpt_native_cli`) | `border-{block,inline}-color-invalid` 拦截混用 `rgb()`，已全过不再重测 | — |
-| `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (123/127 subtests, Phase 1465 `wpt_native_cli`) | `hypot-pow-sqrt-computed` **+3** | `hypot-pow-sqrt-computed` (`sibling-index()`) |
+| `/css/css-values/hypot-` | **2/3 PASS**, 1 FAIL, 0 TIMEOUT (124/127 subtests, Phase 1471 `wpt_native_cli`) | `hypot-pow-sqrt-computed` **+1** (`margin-left: calc(1px * sqrt(sibling-index()))` 转绿) | `hypot-pow-sqrt-computed` (`z-index`) |
 | `/css/css-text/tab-size/tab-size-inheritance-001` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (Phase 1468 `wpt_native_cli`) | 等宽字体度量与 IFC `.Baseline` 叶子文本 `descent` 对齐修复 | — |
 | `/css/cssom-view/dom-element-scroll` | **1/1 PASS (100%)**, 0 FAIL, 0 TIMEOUT (4/4 subtests, Phase 1465 `wpt_native_cli`) | `overflow: visible` 无 scrolling box 时 `scrollTop`/`scrollLeft` 归零 | — |
 | `/css/css-overscroll-behavior/` | **2/2 PASS (100%)**, 0 FAIL, 0 TIMEOUT (23/23 subtests, Phase 1437 `wpt_native_cli`) | 已全过不再重测 | — |

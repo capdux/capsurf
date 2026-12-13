@@ -343,21 +343,55 @@ fn containsCallIgnoreCase(hay: []const u8, fn_prefix: []const u8): bool {
     return false;
 }
 
-fn hasEmptyVarCall(hay: []const u8): bool {
+fn isCssIdentChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '_' || c == '-' || c >= 0x80;
+}
+
+fn hasInvalidVarCall(hay: []const u8): bool {
     let i: usize = 0;
-    while (i + 4 <= hay.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(hay[i .. i + 4], "var(")) {
+    let quote: u8 = 0;
+    while (i < hay.len) : (i += 1) {
+        const ch = hay[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < hay.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            continue;
+        }
+        if (i + 4 <= hay.len && std.ascii.eqlIgnoreCase(hay[i .. i + 4], "var(")) {
             let valid_prev = true;
             if (i > 0) {
-                const prev = hay[i - 1];
-                const is_ident = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') ||
-                    (prev >= '0' && prev <= '9') || prev == '_' || prev == '-';
-                if (is_ident) valid_prev = false;
+                if (isCssIdentChar(hay[i - 1])) valid_prev = false;
             }
             if (valid_prev) {
                 let j = i + 4;
                 while (j < hay.len && isWs(hay[j])) : (j += 1) {}
-                if (j < hay.len && hay[j] == ')') return true;
+                if (j + 2 >= hay.len || hay[j] != '-' || hay[j + 1] != '-') return true;
+                j += 2;
+                let name_len: usize = 0;
+                while (j < hay.len) {
+                    const c = hay[j];
+                    if (isWs(c) || c == ',' || c == ')') break;
+                    if (c == '\\') {
+                        if (j + 1 >= hay.len || hay[j + 1] == '\n' || hay[j + 1] == '\r') return true;
+                        j += 2;
+                        name_len += 1;
+                        continue;
+                    }
+                    if (!isCssIdentChar(c)) return true;
+                    j += 1;
+                    name_len += 1;
+                }
+                if (name_len == 0) return true;
+                while (j < hay.len && isWs(hay[j])) : (j += 1) {}
+                if (j < hay.len && hay[j] != ',' && hay[j] != ')') return true;
             }
         }
     }
@@ -1566,8 +1600,13 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
 
         let lower_name = std.ascii.allocLowerString(alloc, raw_name) catch raw_name;
         if (std.mem.eql(u8, lower_name, "-webkit-appearance")) lower_name = "appearance";
-        if (std.mem.eql(u8, data.context, "font-face") && std.mem.eql(u8, lower_name, "font-width")) {
-            lower_name = "font-stretch";
+        if (std.mem.eql(u8, data.context, "font-face")) {
+            if (std.mem.startsWith(u8, raw_name, "--")) continue;
+            if (!isFontFaceDescriptor(alloc, lower_name)) continue;
+            if (containsCallIgnoreCase(v0, "var(")) continue;
+            if (std.mem.eql(u8, lower_name, "font-width")) {
+                lower_name = "font-stretch";
+            }
         }
         if (std.mem.eql(u8, data.context, "keyframe")) {
             if (stripped.important || std.mem.eql(u8, lower_name, "animation") ||
@@ -1625,7 +1664,7 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
         }
         const key = if (std.mem.startsWith(u8, raw_name, "--")) raw_name else lower_name;
         if (std.mem.eql(u8, key, "--")) continue;
-        if (!std.mem.startsWith(u8, key, "--") && hasEmptyVarCall(v5)) continue;
+        if (!std.mem.startsWith(u8, key, "--") && hasInvalidVarCall(v5)) continue;
         if (!std.mem.startsWith(u8, key, "--") && containsCallIgnoreCase(v5, "env(") && !isValidEnvCalls(v5)) continue;
         if (!std.mem.startsWith(u8, key, "--") && hasUnquotedBracesAndInvalidBlock(v5)) continue;
         if (std.mem.eql(u8, data.context, "style") && !std.mem.startsWith(u8, key, "--") &&
@@ -1884,9 +1923,15 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
         is_legacy_alias = true;
         key = alias;
     }
-    if (std.mem.eql(u8, data.context, "font-face") && std.mem.eql(u8, key, "font-width")) key = "font-stretch";
+    if (std.mem.eql(u8, data.context, "font-face")) {
+        if (std.mem.startsWith(u8, p, "--")) return;
+        if (!isFontFaceDescriptor(alloc, key)) return;
+        if (containsCallIgnoreCase(v0, "var(")) return;
+        if (std.mem.eql(u8, key, "font-width")) key = "font-stretch";
+    }
     let v = v0;
     if (!std.mem.startsWith(u8, p, "--")) {
+        if (hasInvalidVarCall(v0)) return;
         if (std.mem.eql(u8, data.context, "page") && std.mem.eql(u8, key, "size")) {
             let cs: []const u8 = "";
             canonicalizePageSizeOut(ctx, alloc, global_obj, v0, &cs);
@@ -2481,9 +2526,9 @@ fn isBuiltinDeclMethodOrProp(prop: []const u8): bool {
     const allow_prop = if (std.mem.eql(u8, data.context, "font-face"))
         isFontFaceDescriptor(alloc, prop)
     else
-        isCssPropertySupported(ctx, global_obj, prop);
+        (is_custom || isCssPropertySupported(ctx, global_obj, prop));
 
-    if (!is_custom && !allow_prop) {
+    if (!allow_prop) {
         const extra = JS_GetProperty(ctx, data.extra_props, atom);
         if (!jsIsUndefined(extra)) return extra;
         JS_FreeValue(ctx, extra);

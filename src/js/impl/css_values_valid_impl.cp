@@ -3249,6 +3249,14 @@ struct MathParser {
                     }
                     return if (d == 0) MathRes{ ok: true, dim: .unknown } else MathRes{ ok: false, dim: .unknown };
                 }
+                if (std.mem.eql(u8, fn_name, "sibling-index") || std.mem.eql(u8, fn_name, "sibling-count")) {
+                    _.skip();
+                    if (_.p < _.src.len && _.src[_.p] == ')') {
+                        _.p += 1;
+                        return MathRes{ ok: true, dim: .number };
+                    }
+                    return MathRes{ ok: false, dim: .unknown };
+                }
                 let args: std.ArrayListUnmanaged(MathRes) = .empty;
                 _.skip();
                 if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };

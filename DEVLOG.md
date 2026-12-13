@@ -5000,3 +5000,11 @@
   - `cssom_cascade_impl.cp` / `cssom_computed_impl.cp` / `window_css_rawmap_impl.cp` / `node_core_impl.cp`：豁免 `var()` 展开后 CSS-wide 关键字、修复 `box-shadow` 序列化与 `Text.data` 样式表失效（`variable-css-wide-keywords`、`missing-closing-nested-fallback` **1/1**）。
   - `window_css_gcs_impl.cp`：SVG 表示属性与 `vertical-align`/`fill` 默认值（`variable-animation-guaranteed-invalid` **6/6**、`variable-presentation-attribute` **31/48**）。
 - **验证**：**+4 文件全绿**，`/css/css-cascade/` **80/90**，`/css/css-variables/` **217+/224**。
+
+## Phase 1471: `all-prop-revert-visited` 1/1・`variable-reference-visited` 1/1・`color-valid-lab` 142/150 (+26)
+- **核心修复**：
+  - `matcher.cp` & `cascade.cp`：`:visited` 链接匹配、`.A` UA 默认样式、`border-inline*`/`border-block*` 逻辑边框与 `all: initial` `display: inline`（`all-prop-revert-visited` **1/1**、`variable-reference-visited` **1/1**）。
+  - `cssom_color_impl.cp`：`evalSpecCalc` 保留 `calc(...)` 包装并跳过指定值钳位（`color-valid-lab` **116 -> 142/150**）。
+  - `css_values_valid_impl.cp`：`MathParser.parseF()` 支持 `sibling-index()`/`sibling-count()`（`hypot-` **124/127**）。
+  - `cssom_style_decl_impl.cp` & `window_css_rules_impl.cp`：CSSOM `@font-face` `var(` 拒收与非法 `<dashed-ident>` 校验。
+- **验证**：`all-prop-revert-visited` **1/1**、`variable-reference-visited` **1/1**、`color-valid-lab` **142/150 (+26)**。

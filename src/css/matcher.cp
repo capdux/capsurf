@@ -1370,13 +1370,22 @@ pub struct Matcher {
             .Hover => Matcher.isHovered(doc, node_id),
             .Dir => doc.matchesDir(node_id, comp.sub_selector_raw),
             .Lang => doc.matchesLang(node_id, comp.sub_selector_raw),
-            .Link => (std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area") || std.ascii.eqlIgnoreCase(node.tag_name, "link")) && node.getAttribute("href") != null,
-            .Visited => false,
+            .Link => (std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area") || std.ascii.eqlIgnoreCase(node.tag_name, "link")) && node.getAttribute("href") != null && !Matcher.isVisitedLink(node),
+            .Visited => Matcher.isVisitedLink(node),
             .PopoverOpen => node_id != NULL_NODE && node.popover_open,
             .Checked => node_id != NULL_NODE && node.isChecked(),
             .Disabled => node_id != NULL_NODE && doc.isElementDisabled(node_id),
             .Enabled => node_id != NULL_NODE && doc.isElementEnabled(node_id),
         };
+    }
+
+    static fn isVisitedLink(node: *const NodeData): bool {
+        if (!(std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area"))) return false;
+        if (href := node.getAttribute("href")) {
+            const trimmed = std.mem.trim(u8, href, " \t\r\n");
+            return trimmed.len == 0 || trimmed[0] == '#';
+        }
+        return false;
     }
 
     static fn isHovered(doc: *const Document, node_id: NodeId): bool {

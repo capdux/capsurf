@@ -929,7 +929,9 @@ fn evalSpecCalc(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     }
     if (std.mem.eql(u8, ev, "Infinity")) return "calc(infinity)";
     if (std.mem.eql(u8, ev, "-Infinity")) return "calc(-infinity)";
-    if (isCalcResultPlainNumber(ev)) return null;
+    if (isCalcResultPlainNumber(ev)) {
+        return std.fmt.allocPrint(alloc, "calc({s})", .{ev}) catch return null;
+    }
     return canonCalcColor(alloc, t);
 }
 

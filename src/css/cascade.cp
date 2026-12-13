@@ -4604,6 +4604,17 @@ pub struct ComputedStyle {
         if (tag == .B || tag == .Strong) {
             _.font_weight = 700.0;
         }
+        if (tag == .A) {
+            if (href := node.getAttribute("href")) {
+                const trimmed = std.mem.trim(u8, href, " \t\r\n");
+                if (trimmed.len == 0 || trimmed[0] == '#') {
+                    _.color = CssColor.rgb(85, 26, 139);
+                } else {
+                    _.color = CssColor.rgb(0, 0, 238);
+                }
+                _.text_decoration_underline = true;
+            }
+        }
     }
 
     fn getFontFamily(): []const u8 {
@@ -4637,6 +4648,59 @@ pub struct ComputedStyle {
             return true;
         }
         return false;
+    }
+
+    /// Maps logical side (0=block-start, 1=block-end, 2=inline-start, 3=inline-end)
+    /// to physical side (0=top, 1=right, 2=bottom, 3=left) per writing-mode and direction.
+    fn resolveLogicalSide(logical: u8): u8 {
+        const is_rtl = _.direction == Direction.Rtl;
+        if (_.writing_mode == WritingMode.HorizontalTb) {
+            if (logical == 0) return 0;
+            if (logical == 1) return 2;
+            if (logical == 2) return if (is_rtl) @as(u8, 1) else @as(u8, 3);
+            return if (is_rtl) @as(u8, 3) else @as(u8, 1);
+        }
+        if (_.writing_mode == WritingMode.VerticalRl || _.writing_mode == WritingMode.SidewaysRl) {
+            if (logical == 0) return 1;
+            if (logical == 1) return 3;
+            if (logical == 2) return if (is_rtl) @as(u8, 2) else @as(u8, 0);
+            return if (is_rtl) @as(u8, 0) else @as(u8, 2);
+        }
+        if (_.writing_mode == WritingMode.SidewaysLr) {
+            if (logical == 0) return 3;
+            if (logical == 1) return 1;
+            if (logical == 2) return if (is_rtl) @as(u8, 0) else @as(u8, 2);
+            return if (is_rtl) @as(u8, 2) else @as(u8, 0);
+        }
+        // VerticalLr
+        if (logical == 0) return 3;
+        if (logical == 1) return 1;
+        if (logical == 2) return if (is_rtl) @as(u8, 2) else @as(u8, 0);
+        return if (is_rtl) @as(u8, 0) else @as(u8, 2);
+    }
+
+    fn applyPhysicalBorderWidth(*_, side: u8, bw: f32, weight: u64) {
+        if (side == 0) {
+            if (_.tryClaimSlot(PROP_BORDER_TOP, weight)) _.border_top_width = bw;
+        } else if (side == 1) {
+            if (_.tryClaimSlot(PROP_BORDER_RIGHT, weight)) _.border_right_width = bw;
+        } else if (side == 2) {
+            if (_.tryClaimSlot(PROP_BORDER_BOTTOM, weight)) _.border_bottom_width = bw;
+        } else {
+            if (_.tryClaimSlot(PROP_BORDER_LEFT, weight)) _.border_left_width = bw;
+        }
+    }
+
+    fn applyPhysicalBorderColor(*_, side: u8, c: CssColor, weight: u64) {
+        if (side == 0) {
+            if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) { _.border_top_color = c; _.has_border_top_color = true; }
+        } else if (side == 1) {
+            if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) { _.border_right_color = c; _.has_border_right_color = true; }
+        } else if (side == 2) {
+            if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) { _.border_bottom_color = c; _.has_border_bottom_color = true; }
+        } else {
+            if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) { _.border_left_color = c; _.has_border_left_color = true; }
+        }
     }
 
     /// Extracts resolved visual paint parameters for software rasterization (`painter.cp`).
@@ -5908,6 +5972,122 @@ pub struct ComputedStyle {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(trimmed, "none") || std.ascii.eqlIgnoreCase(trimmed, "hidden")) {
                 if (_.tryClaimSlot(PROP_BORDER_LEFT, weight)) _.border_left_width = 0.0;
+            }
+            return;
+        }
+        // Logical border properties (mapped via writing_mode + direction)
+        if (std.ascii.eqlIgnoreCase(name, "border-block-start") || std.ascii.eqlIgnoreCase(name, "border-block-start-width") ||
+            std.ascii.eqlIgnoreCase(name, "border-block-end") || std.ascii.eqlIgnoreCase(name, "border-block-end-width") ||
+            std.ascii.eqlIgnoreCase(name, "border-inline-start") || std.ascii.eqlIgnoreCase(name, "border-inline-start-width") ||
+            std.ascii.eqlIgnoreCase(name, "border-inline-end") || std.ascii.eqlIgnoreCase(name, "border-inline-end-width"))
+        {
+            const lside: u8 = if (std.ascii.startsWithIgnoreCase(name, "border-block-start"))
+                @as(u8, 0)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-block-end"))
+                @as(u8, 1)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-inline-start"))
+                @as(u8, 2)
+            else
+                @as(u8, 3);
+            const pside = _.resolveLogicalSide(lside);
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            _.applyPhysicalBorderWidth(pside, bw, weight);
+            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+                _.applyPhysicalBorderColor(pside, c, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block-start-color") || std.ascii.eqlIgnoreCase(name, "border-block-end-color") ||
+            std.ascii.eqlIgnoreCase(name, "border-inline-start-color") || std.ascii.eqlIgnoreCase(name, "border-inline-end-color"))
+        {
+            const lside: u8 = if (std.ascii.startsWithIgnoreCase(name, "border-block-start"))
+                @as(u8, 0)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-block-end"))
+                @as(u8, 1)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-inline-start"))
+                @as(u8, 2)
+            else
+                @as(u8, 3);
+            const pside = _.resolveLogicalSide(lside);
+            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+                _.applyPhysicalBorderColor(pside, c, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block-start-style") || std.ascii.eqlIgnoreCase(name, "border-block-end-style") ||
+            std.ascii.eqlIgnoreCase(name, "border-inline-start-style") || std.ascii.eqlIgnoreCase(name, "border-inline-end-style"))
+        {
+            const lside: u8 = if (std.ascii.startsWithIgnoreCase(name, "border-block-start"))
+                @as(u8, 0)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-block-end"))
+                @as(u8, 1)
+            else if (std.ascii.startsWithIgnoreCase(name, "border-inline-start"))
+                @as(u8, 2)
+            else
+                @as(u8, 3);
+            const pside = _.resolveLogicalSide(lside);
+            const trimmed = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed, "none") || std.ascii.eqlIgnoreCase(trimmed, "hidden")) {
+                _.applyPhysicalBorderWidth(pside, 0.0, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block") || std.ascii.eqlIgnoreCase(name, "border-inline")) {
+            const is_block = std.ascii.eqlIgnoreCase(name, "border-block");
+            const p_start = _.resolveLogicalSide(if (is_block) @as(u8, 0) else @as(u8, 2));
+            const p_end = _.resolveLogicalSide(if (is_block) @as(u8, 1) else @as(u8, 3));
+            const bw = Cascade.parseBorderWidthToken(val, root_font_px);
+            _.applyPhysicalBorderWidth(p_start, bw, weight);
+            _.applyPhysicalBorderWidth(p_end, bw, weight);
+            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+                _.applyPhysicalBorderColor(p_start, c, weight);
+                _.applyPhysicalBorderColor(p_end, c, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block-width") || std.ascii.eqlIgnoreCase(name, "border-inline-width")) {
+            const is_block = std.ascii.eqlIgnoreCase(name, "border-block-width");
+            const p_start = _.resolveLogicalSide(if (is_block) @as(u8, 0) else @as(u8, 2));
+            const p_end = _.resolveLogicalSide(if (is_block) @as(u8, 1) else @as(u8, 3));
+            let pos: usize = 0;
+            if (tok0 := nextCssValueToken(val, &pos)) {
+                const w0 = Cascade.parseBorderWidthToken(tok0, root_font_px);
+                const w1 = if (tok1 := nextCssValueToken(val, &pos)) Cascade.parseBorderWidthToken(tok1, root_font_px) else w0;
+                _.applyPhysicalBorderWidth(p_start, w0, weight);
+                _.applyPhysicalBorderWidth(p_end, w1, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block-color") || std.ascii.eqlIgnoreCase(name, "border-inline-color")) {
+            const is_block = std.ascii.eqlIgnoreCase(name, "border-block-color");
+            const p_start = _.resolveLogicalSide(if (is_block) @as(u8, 0) else @as(u8, 2));
+            const p_end = _.resolveLogicalSide(if (is_block) @as(u8, 1) else @as(u8, 3));
+            let pos: usize = 0;
+            if (tok0 := nextCssValueToken(val, &pos)) {
+                if (c0 := CssColor.parse(tok0)) {
+                    let c1 = c0;
+                    if (tok1 := nextCssValueToken(val, &pos)) {
+                        if (parsed_c1 := CssColor.parse(tok1)) c1 = parsed_c1;
+                    }
+                    _.applyPhysicalBorderColor(p_start, c0, weight);
+                    _.applyPhysicalBorderColor(p_end, c1, weight);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-block-style") || std.ascii.eqlIgnoreCase(name, "border-inline-style")) {
+            const is_block = std.ascii.eqlIgnoreCase(name, "border-block-style");
+            const p_start = _.resolveLogicalSide(if (is_block) @as(u8, 0) else @as(u8, 2));
+            const p_end = _.resolveLogicalSide(if (is_block) @as(u8, 1) else @as(u8, 3));
+            let pos: usize = 0;
+            if (tok0 := nextCssValueToken(val, &pos)) {
+                const none0 = std.ascii.eqlIgnoreCase(tok0, "none") || std.ascii.eqlIgnoreCase(tok0, "hidden");
+                let none1 = none0;
+                if (tok1 := nextCssValueToken(val, &pos)) {
+                    none1 = std.ascii.eqlIgnoreCase(tok1, "none") || std.ascii.eqlIgnoreCase(tok1, "hidden");
+                }
+                if (none0) _.applyPhysicalBorderWidth(p_start, 0.0, weight);
+                if (none1) _.applyPhysicalBorderWidth(p_end, 0.0, weight);
             }
             return;
         }
@@ -11885,16 +12065,17 @@ pub struct Cascade {
             }
 
             if (!has_revert_or_all) {
-                let mr_i: usize = 0;
-                while (mr_i < matched_rule_cnt) : (mr_i += 1) {
-                    const rule = &sheet.rules[matched_rules[mr_i]];
-                    const best_spec = matched_specs[mr_i];
-                    // Pass 1: custom properties (--*) before regular properties so var() sees final cascaded values
+                // Pass 1: custom properties (--*) across all matched rules and inline style before regular properties
+                let cp_order: u32 = source_order;
+                let cp_mr_i: usize = 0;
+                while (cp_mr_i < matched_rule_cnt) : (cp_mr_i += 1) {
+                    const rule = &sheet.rules[matched_rules[cp_mr_i]];
+                    const best_spec = matched_specs[cp_mr_i];
                     let cd_i: usize = 0;
                     while (cd_i < rule.decl_count) : (cd_i += 1) {
                         const dname = std.mem.trim(u8, rule.declarations[cd_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, dname, "--")) {
-                            const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, source_order + @as(u32, @intCast(cd_i)));
+                            const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(cd_i)));
                             style.applyProperty(&rule.declarations[cd_i], w, effective_root_font_px);
                         }
                     }
@@ -11902,10 +12083,45 @@ pub struct Cascade {
                     while (cimp_i < rule.important_count) : (cimp_i += 1) {
                         const iname = std.mem.trim(u8, rule.important_declarations[cimp_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, iname, "--")) {
-                            const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, source_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
+                            const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
                             style.applyProperty(&rule.important_declarations[cimp_i], w, effective_root_font_px);
                         }
                     }
+                    cp_order += @as(u32, @intCast(rule.decl_count + rule.important_count));
+                }
+                if (node.inline_style.len > 0) {
+                    let it_cp = std.mem.splitScalar(u8, node.inline_style, ';');
+                    while (raw_decl := it_cp.next()) {
+                        if (prop := CssProperty.parse(raw_decl)) {
+                            const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                            if (std.mem.startsWith(u8, pname, "--")) {
+                                const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, cp_order);
+                                style.applyProperty(&prop, w, effective_root_font_px);
+                            }
+                            cp_order += 1;
+                        }
+                    }
+                }
+
+                // SVG presentation attributes with var() support (weight 0 so author CSS overrides)
+                if (node.node_type == NodeType.Element) {
+                    if (sw_attr := node.getAttribute("stroke-width")) {
+                        const sw_prop = CssProperty{ name: "stroke-width", value: sw_attr, important: false };
+                        const sw_w = Cascade.packWeight(false, false, 0, 0);
+                        style.applyProperty(&sw_prop, sw_w, effective_root_font_px);
+                    }
+                    if (clip_attr := node.getAttribute("clip")) {
+                        const cl_prop = CssProperty{ name: "clip", value: clip_attr, important: false };
+                        const cl_w = Cascade.packWeight(false, false, 0, 0);
+                        style.applyProperty(&cl_prop, cl_w, effective_root_font_px);
+                    }
+                }
+
+                // Pass 2: regular declarations across all matched rules
+                let mr_i: usize = 0;
+                while (mr_i < matched_rule_cnt) : (mr_i += 1) {
+                    const rule = &sheet.rules[matched_rules[mr_i]];
+                    const best_spec = matched_specs[mr_i];
                     // Normal declarations
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {
@@ -11928,14 +12144,17 @@ pub struct Cascade {
                     }
                 }
 
-                // 2. Apply inline `style="..."` declarations (`is_inline = true`, bit 62 set)
+                // 2. Apply inline `style="..."` regular declarations (`is_inline = true`, bit 62 set)
                 if (node.inline_style.len > 0) {
                     let it = std.mem.splitScalar(u8, node.inline_style, ';');
                     while (raw_decl := it.next()) {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
-                            Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                            const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                            if (!std.mem.startsWith(u8, pname, "--")) {
+                                Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
+                            }
                         }
                     }
                 }
@@ -12120,9 +12339,12 @@ pub struct Cascade {
                                 const saved_dir_auto = style.is_dir_auto;
                                 const saved_p_dir = style.parent_direction;
                                 const saved_bidi = style.unicode_bidi;
+                                const saved_dir_w = style.weights[PROP_DIRECTION];
+                                const saved_bidi_w = style.weights[PROP_UNICODE_BIDI];
                                 const saved_cp = style.custom_props;
                                 const saved_cp_cnt = style.custom_prop_count;
                                 style = ComputedStyle{};
+                                style.display = Display.inlineFlow();
                                 if (std.ascii.eqlIgnoreCase(aval, "unset")) {
                                     if (ps := parent_style_ptr) {
                                         style.visibility = ps.visibility;
@@ -12154,6 +12376,8 @@ pub struct Cascade {
                                 style.is_dir_auto = saved_dir_auto;
                                 style.parent_direction = saved_p_dir;
                                 style.unicode_bidi = saved_bidi;
+                                style.weights[PROP_DIRECTION] = saved_dir_w;
+                                style.weights[PROP_UNICODE_BIDI] = saved_bidi_w;
                                 style.custom_props = saved_cp;
                                 style.custom_prop_count = saved_cp_cnt;
                                 style.has_all_shorthand = true;

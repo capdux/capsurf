@@ -935,6 +935,57 @@ fn wcrHasVarOrEnvCall(s: []const u8): bool {
         wcrIndexOfIgnoreCase(s, "ident(") != null;
 }
 
+fn wcrHasInvalidVarCall(hay: []const u8): bool {
+    let i: usize = 0;
+    let quote: u8 = 0;
+    while (i < hay.len) : (i += 1) {
+        const ch = hay[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < hay.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            continue;
+        }
+        if (i + 4 <= hay.len && std.ascii.eqlIgnoreCase(hay[i .. i + 4], "var(")) {
+            let valid_prev = true;
+            if (i > 0) {
+                const prev = hay[i - 1];
+                if (wcrIsIdentChar(prev) || prev >= 0x80) valid_prev = false;
+            }
+            if (valid_prev) {
+                let j = i + 4;
+                while (j < hay.len && wcrIsWs(hay[j])) : (j += 1) {}
+                if (j + 2 >= hay.len || hay[j] != '-' || hay[j + 1] != '-') return true;
+                j += 2;
+                let name_len: usize = 0;
+                while (j < hay.len) {
+                    const c = hay[j];
+                    if (wcrIsWs(c) || c == ',' || c == ')') break;
+                    if (c == '\\') {
+                        if (j + 1 >= hay.len || hay[j + 1] == '\n' || hay[j + 1] == '\r') return true;
+                        j += 2;
+                        name_len += 1;
+                        continue;
+                    }
+                    if (!wcrIsIdentChar(c) && c < 0x80) return true;
+                    j += 1;
+                    name_len += 1;
+                }
+                if (name_len == 0) return true;
+                while (j < hay.len && wcrIsWs(hay[j])) : (j += 1) {}
+                if (j < hay.len && hay[j] != ',' && hay[j] != ')') return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn wcrIsFlexNum(alloc: std.mem.Allocator, s: []const u8): bool {
     let t = s;
     if (t.len > 0 && t[0] == '+') t = t[1..];
@@ -1158,6 +1209,7 @@ fn wcrParseDeclarationsBlockInto(
         val = wcrResolveAttrExpressions(wctx, element, val);
         const p_low = wcrToLowerAlloc(wctx.alloc, prop);
         const key = if (wcrStartsWith(prop, "--")) prop else if (wcrEql(p_low, "-webkit-border-radius")) "border-radius" else if (wcrEql(p_low, "word-wrap")) "overflow-wrap" else p_low;
+        if (!wcrStartsWith(key, "--") && wcrHasInvalidVarCall(val)) continue;
         const val_low = wcrToLowerAlloc(wctx.alloc, wcrTrim(val));
 
         if (wcrEql(key, "all")) {
