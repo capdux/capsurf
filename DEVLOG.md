@@ -4987,3 +4987,9 @@
   - `inline_text.cp`：等宽字体 `nat_ascent = 0.80 * font_size`、`nat_descent = 0.20 * font_size`。
   - `taffy_driver.cp`：`td_applyIfcChildVerticalAlign` 按 `TextMeasureResult.first_baseline` 调整 `margin.top`/`bottom` 与 `box_va_shift`，对齐 IFC `.Baseline` 叶子文本基线。
 - **验证**：`tab-size-inheritance-001` **1/1 (100%)**。
+
+## Phase 1469: `signs-abs-computed` 226/233 (+22)・`color-valid-lab` 116/150 (+10)
+- **核心修复**：
+  - `dom_binding.cp` / `cssom_norm_impl.cp` / `window_css_used_geom_impl.cp` / `window_css_used_p1_impl.cp` + `cp_agy` `lib/css/mathFunc.cp`：`sign(-0)` 保留负零、IEEE 754 `±inf`、`wpEvalSignCallsInner` 嵌套括号求值（`signs-abs-computed` **226/233 (+22)**）；`is_lab_family` 委派 `__capsurf_normalizeCssColor`（`color-valid-lab` **116/150 (+10)**）。
+  - `index_doc_ext_impl.cp` / `html_image_iframe_impl.cp` / `window_css_rules_impl.cp` / `css_values_valid_impl.cp` / `cssom_style_decl_impl.cp`：`documentElement` WeakMap 查找与 `random-item(` 校验放行。
+- **验证**：`signs-abs-computed` **226/233 (+22)**、`color-valid-lab` **116/150 (+10)**；`window_css_used_p2_impl.cp` 回退已还原。

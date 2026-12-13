@@ -929,7 +929,10 @@ fn wcrIsCssWideKeyword(vl: []const u8): bool {
 }
 
 fn wcrHasVarOrEnvCall(s: []const u8): bool {
-    return wcrIndexOfIgnoreCase(s, "var(") != null || wcrIndexOfIgnoreCase(s, "env(") != null;
+    return wcrIndexOfIgnoreCase(s, "var(") != null ||
+        wcrIndexOfIgnoreCase(s, "env(") != null ||
+        wcrIndexOfIgnoreCase(s, "random-item(") != null ||
+        wcrIndexOfIgnoreCase(s, "ident(") != null;
 }
 
 fn wcrIsFlexNum(alloc: std.mem.Allocator, s: []const u8): bool {

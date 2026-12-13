@@ -1121,7 +1121,7 @@ fn ugParseMulDiv(p: *UgExprParser): f64? {
             const right_opt = ugParsePrimary(p);
             if (right_opt == null) return null;
             const right = right_opt.?;
-            left = if (op == '*') (left * right) else (if (right != 0.0) (left / right) else 0.0);
+            left = if (op == '*') (left * right) else (left / right);
         } else {
             break;
         }

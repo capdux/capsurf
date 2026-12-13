@@ -924,6 +924,7 @@ fn wpIsReplacedInlineTag(tag: []const u8): bool {
 const WpArithParser = struct {
     s: []const u8,
     pos: usize,
+    allow_div_zero: bool,
 
     fn skipWs(*_) {
         while (_.pos < _.s.len && wpIsWs(_.s[_.pos])) : (_.pos += 1) {}
@@ -955,7 +956,7 @@ const WpArithParser = struct {
             if (op == '*') {
                 left *= right;
             } else {
-                if (right == 0.0) return null;
+                if (!_.allow_div_zero && right == 0.0) return null;
                 left /= right;
             }
         }
@@ -1010,11 +1011,20 @@ const WpArithParser = struct {
 };
 
 fn wpEvalArith(s: []const u8): f64? {
-    let p = WpArithParser{ s: s, pos: 0 };
+    let p = WpArithParser{ s: s, pos: 0, allow_div_zero: false };
     const val = p.parseExpr() ?? return null;
     p.skipWs();
     if (p.pos != s.len) return null;
     if (std.math.isNan(val) || std.math.isInf(val)) return null;
+    return val;
+}
+
+fn wpEvalArithAllowInf(s: []const u8): f64? {
+    let p = WpArithParser{ s: s, pos: 0, allow_div_zero: true };
+    const val = p.parseExpr() ?? return null;
+    p.skipWs();
+    if (p.pos != s.len) return null;
+    if (std.math.isNan(val)) return null;
     return val;
 }
 
@@ -1320,25 +1330,30 @@ fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
     }
     const root_fs = wpGetRootFontSize(wctx, el, fs);
 
+    return wpEvalSignCallsInner(wctx, cur, cw, fs, root_fs);
+}
+
+fn wpEvalSignCallsInner(wctx: WpCtx, cur: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
+    if (!wpContainsIgnoreCase(cur, "sign(")) return cur;
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
     while (i < cur.len) {
-        if (wpStartsWithIgnoreCase(cur[i..], "sign(")) {
-            let j = i + 5;
-            let has_nested = false;
-            while (j < cur.len && cur[j] != ')') : (j += 1) {
-                if (cur[j] == '(') {
-                    has_nested = true;
-                    break;
-                }
+        const left_ok = i == 0 || (!wpIsAlpha(cur[i - 1]) && !wpIsDigit(cur[i - 1]) && cur[i - 1] != '-');
+        if (left_ok && wpStartsWithIgnoreCase(cur[i..], "sign(")) {
+            let depth: usize = 1;
+            let j: usize = i + 5;
+            while (j < cur.len && depth > 0) : (j += 1) {
+                if (cur[j] == '(') depth += 1
+                else if (cur[j] == ')') depth -= 1;
             }
-            if (!has_nested && j < cur.len && cur[j] == ')') {
-                const inner = cur[i + 5 .. j];
-                const rep = wpReplaceSignUnitTokens(wctx.alloc, inner, cw, fs, root_fs);
-                if (v := wpEvalArith(rep)) {
+            if (depth == 0) {
+                const inner = cur[i + 5 .. j - 1];
+                const inner_eval = wpEvalSignCallsInner(wctx, inner, cw, fs, root_fs);
+                const rep = wpReplaceSignUnitTokens(wctx.alloc, inner_eval, cw, fs, root_fs);
+                if (v := wpEvalArithAllowInf(rep)) {
                     const sign_s: []const u8 = if (v > 0.0) "1" else if (v < 0.0) "-1" else if (v == 0.0 && std.math.signbit(v)) "-0" else "0";
                     out.appendSlice(wctx.alloc, sign_s) catch return cur;
-                    i = j + 1;
+                    i = j;
                     continue;
                 }
             }

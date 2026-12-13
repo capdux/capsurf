@@ -620,7 +620,8 @@ fn hasUnquotedBracesAndInvalidBlock(val: []const u8): bool {
         }
     }
     if (!has_brace) return false;
-    if (!containsCallIgnoreCase(val, "var(") && !containsCallIgnoreCase(val, "env(")) return true;
+    if (!containsCallIgnoreCase(val, "var(") && !containsCallIgnoreCase(val, "env(") &&
+        !containsCallIgnoreCase(val, "random-item(") && !containsCallIgnoreCase(val, "ident(")) return true;
     const vt = trimAscii(val);
     if (vt.len < 2 || vt[0] != '{' || vt[vt.len - 1] != '}') return true;
     let bd: i32 = 0;
@@ -1630,6 +1631,7 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
         if (std.mem.eql(u8, data.context, "style") && !std.mem.startsWith(u8, key, "--") &&
             !isCssWideKeyword(trimAscii(v5)) &&
             !containsCallIgnoreCase(v5, "var(") && !containsCallIgnoreCase(v5, "env(") &&
+            !containsCallIgnoreCase(v5, "random-item(") && !containsCallIgnoreCase(v5, "ident(") &&
             !callGlobalBool2(ctx, global_obj, "__capsurf_isValidCssValue", key, v5, true)) {
             continue;
         }

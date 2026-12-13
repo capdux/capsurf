@@ -2276,9 +2276,10 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "ReferenceError", "URIError", "EvalError",
             \\    "Array", "Object", "String", "Number", "Boolean", "Symbol",
             \\    "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
-            \\    "JSON", "Math", "Node", "Element", "Document", "DocumentFragment",
+            \\    "JSON", "Math", "Node", "Element", "Document", "HTMLDocument", "XMLDocument", "DocumentFragment",
+            \\    "Text", "Comment", "CharacterData", "DocumentType", "Attr",
             \\    "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "BroadcastChannel", "NodeList", "HTMLCollection",
-            \\    "DOMParser", "Range", "StaticRange", "URL", "URLSearchParams",
+            \\    "DOMParser", "Range", "StaticRange", "Selection", "URL", "URLSearchParams",
             \\    "Blob", "FormData", "Headers", "Request", "Response",
             \\    "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
             \\    "setTimeout", "clearTimeout", "setInterval", "clearInterval",
@@ -2447,6 +2448,13 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  if (win.onmessageerror === undefined) win.onmessageerror = null;
             \\  if (win.onload === undefined) win.onload = null;
             \\  if (win.onerror === undefined) win.onerror = null;
+            \\  if (win.getSelection === undefined) {
+            \\    win.getSelection = function () {
+            \\      if (win.document && typeof win.document.getSelection === "function") return win.document.getSelection();
+            \\      if (typeof pageGlobal.getSelection === "function") return pageGlobal.getSelection.call(pageGlobal);
+            \\      return null;
+            \\    };
+            \\  }
             \\  if (win.open === undefined && typeof pageGlobal.open === "function") {
             \\    win.open = function (url, target, features) { return pageGlobal.open.call(win, url, target, features); };
             \\  }

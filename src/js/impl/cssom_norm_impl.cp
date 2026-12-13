@@ -835,7 +835,7 @@ struct CalcParser {
             if (std.mem.eql(u8, fn_name, "sign")) {
                 if (args.items.len != 1) return null;
                 const su = getSingleUnitEntry(args.items[0]) ?? return null;
-                const sv: f64 = if (std.math.isNan(su.val)) std.math.nan(f64) else if (su.val > 0.0) 1.0 else if (su.val < 0.0) -1.0 else 0.0;
+                const sv: f64 = if (std.math.isNan(su.val)) std.math.nan(f64) else if (su.val > 0.0) 1.0 else if (su.val < 0.0) -1.0 else if (std.math.signbit(su.val)) @as(f64, -0.0) else 0.0;
                 return LinearMap{ items: makeSingleUnitList(_.alloc, "", sv) ?? return null };
             }
             if (std.mem.eql(u8, fn_name, "sin") || std.mem.eql(u8, fn_name, "cos") || std.mem.eql(u8, fn_name, "tan")) {
@@ -1895,6 +1895,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
         startsWithIgnoreCase(s, "lch(") ||
         startsWithIgnoreCase(s, "oklch(")) && s[s.len - 1] == ')';
     if (is_lab_family && !hasWordPrefixCI(s, "from ")) {
+        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
         const open = indexOfChar(s, '(').?;
         const fn_name = toLowerAlloc(nctx.alloc, s[0..open]);
         const body = trimCss(s[open + 1 .. s.len - 1]);

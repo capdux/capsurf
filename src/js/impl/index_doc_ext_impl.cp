@@ -3719,6 +3719,34 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     }
     JS_FreeValue(ctx, kids);
 
+    const ncm = JS_GetPropertyStr(ctx, global, "__capsurf_nodeChildrenMap");
+    if (deIsObj(ncm)) {
+        const wm_get = JS_GetPropertyStr(ctx, ncm, "get");
+        if (JS_IsFunction(ctx, wm_get)) {
+            let gargs: [1]JSValue = [this_val];
+            const wm_kids = deClearException(ctx, JS_Call(ctx, wm_get, ncm, 1, &gargs));
+            if (deIsObj(wm_kids)) {
+                const wlen = deGetArrayLen(ctx, wm_kids);
+                let wi: i32 = 0;
+                while (wi < wlen) : (wi += 1) {
+                    const wk = JS_GetPropertyUint32(ctx, wm_kids, @as(u32, wi));
+                    if (deGetNodeType(ctx, wk) == 1) {
+                        const up = deCallUpgradeElement(ctx, global, wk);
+                        JS_FreeValue(ctx, wk);
+                        JS_FreeValue(ctx, wm_kids);
+                        JS_FreeValue(ctx, wm_get);
+                        JS_FreeValue(ctx, ncm);
+                        return up;
+                    }
+                    JS_FreeValue(ctx, wk);
+                }
+            }
+            JS_FreeValue(ctx, wm_kids);
+        }
+        JS_FreeValue(ctx, wm_get);
+    }
+    JS_FreeValue(ctx, ncm);
+
     if (!deHasTruthyProp(ctx, state, "removed") && deIsObj(cached_de)) {
         const pn = JS_GetPropertyStr(ctx, cached_de, "parentNode");
         const same = deSameObj(pn, this_val);

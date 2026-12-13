@@ -3717,6 +3717,16 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (containsFuncIgnoreCase(trimmed, "var")) {
         return isValidCustomDeclValue(trimmed, false);
     }
+    if (containsFuncIgnoreCase(trimmed, "random-item")) {
+        if (!isValidCustomDeclValue(trimmed, false)) return false;
+        if (startsWithIgnoreCase(trimmed, "random-item(") && splitCssTokens(vctx.alloc, trimmed).len == 1) {
+            return isValidRandomItemCall(vctx.alloc, trimmed);
+        }
+        return true;
+    }
+    if (containsFuncIgnoreCase(trimmed, "ident")) {
+        return isValidCustomDeclValue(trimmed, false);
+    }
 
     if (std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "background-color") ||
         (endsWith(prop, "-color") && !std.mem.eql(u8, prop, "outline-color") && !std.mem.eql(u8, prop, "caret-color") &&
