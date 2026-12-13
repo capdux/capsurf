@@ -1187,6 +1187,8 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
     const is_rgb_none = (startsWithIgnoreCase(trimmed, "rgb(") ||
         startsWithIgnoreCase(trimmed, "rgba(")) &&
         containsIgnoreCase(trimmed, "none");
+    const is_color_none = startsWithIgnoreCase(trimmed, "color(") &&
+        containsIgnoreCase(trimmed, "none");
     const is_hsl_none = (startsWithIgnoreCase(trimmed, "hsl(") ||
         startsWithIgnoreCase(trimmed, "hsla(")) &&
         containsIgnoreCase(trimmed, "none");
@@ -1196,6 +1198,7 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
     if (containsIgnoreCase(trimmed, "from") ||
         containsIgnoreCase(trimmed, "hwb(") ||
         is_rgb_none ||
+        is_color_none ||
         is_hsl_none ||
         is_lch_angle ||
         containsIgnoreCase(trimmed, "color-mix") ||

@@ -1059,6 +1059,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 
         if (!extIsSameObj(curr, this_val) && std.mem.eql(u8, tag, "foreignobject")) {
             JS_FreeValue(ctx, curr);
+            curr = jsUndefined();
             break;
         }
         if (std.mem.eql(u8, tag, "svg")) {

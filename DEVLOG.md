@@ -5264,3 +5264,9 @@
   - `html_shim_parser_impl.cp`：为 `ParsedDocumentType`/`ParsedDocument` 挂载 `isEqualNode` 代理。
   - `cssom_color_impl.cp`：修复 `rgb(none)` 误输出 `hsl()` 与 `lch` 无彩度阈值 `1.5e-5`。
 - **验证**：`Node-isEqualNode-xhtml` **14/14**、`Node-normalize` **4/4**（`threads=4`）、`color-computed-rgb` **94/99 (+12)**。
+
+## Phase 1515: `svg-root-size-container` 1/1 (2/2) 根治 `<foreignObject>` 双重释放 SEGV
+- **核心修复**：
+  - `element_ext_impl.cp`：`qjs_element_get_namespace_uri` 在 `<foreignObject>` `break` 前补齐 `curr = jsUndefined();`，彻底根除 `poWalkElementsUpgrade` 随后释放 `cur` 触发的 `js_free_value_rt` SEGV。
+  - `cssom_color_impl.cp`：补齐 `parseColorCss4Native` `is_color_none` 与 `hsl()` `none` 分支（保留 `rgb()` 的 `formatRgbWithNoneAsSrgb`）。
+- **验证**：`svg-root-size-container` **1/1 (2/2, 164ms, `threads=4`) PASS**，`color-computed-rgb` **94/99**。

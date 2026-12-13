@@ -7488,3 +7488,8 @@
 - **修改**：
   - `src/js/impl/{range_impl,html_shim_parser_impl,cssom_color_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`Node-isEqualNode-xhtml` 14/14**、**`Node-normalize` 4/4**、`/dom/nodes/` `.xhtml` **25/25 (100%)**、`color-computed-rgb` **94/99 (+12)**）
+
+### Phase 1515 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{element_ext_impl,cssom_color_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`svg-root-size-container` 1/1 (2/2) PASS**，`/css/css-conditional/` 达 **116/135**）
