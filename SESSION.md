@@ -10444,3 +10444,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/name-validation.html`：**1/1 PASS (5/5 subtests, 4.89s)**（`index_doc_ext_impl.cp`、`index_boot_impl.cp`、`element_core_impl.cp` 补全 WHATWG DOM Name/Prefix 校验）。
   - `dom/nodes/adoption.window.html`：**1/1 PASS (6/6 subtests, 122ms)**（`fragment_shadow_impl.cp` `ShadowRoot` 继承 `host.ownerDocument`、`node_core_impl.cp` `appendChild`/`insertBefore` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`）。
   - `/dom/nodes/` 推进至 **231+/251 (92.0%+)**。
+
+---
+
+## [2026-12-14 09:40:00] Phase 1539: `querySelector-mixed-case` (1/1) 全绿 & `test_variable_legal_values` 推进至 19/23
+
+### **[Agent]**
+- **Phase 1539 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 21.99s）**：
+  - `dom/nodes/querySelector-mixed-case.html`：**1/1 PASS (1/1 subtest, 139ms)** -> `/dom/nodes/` 推进至 **232+/251 (92.4%+)**（`matcher.cp` 区分 HTML 与 SVG/MathML 属性大小写敏感性，`html_shim_parser_impl.cp` `isHtmlDocContext` 校验 `namespaceURI`）。
+  - `css/css-variables/test_variable_legal_values.html`：**19/23 (+3, 419ms)**（`cascade.cp` 为 `var_syntax_invalid`/`var_computed_invalid` 及 `background`/`background-color` 无效 `var()` 展开补齐 IACVT `unset` 回退）。

@@ -5428,7 +5428,26 @@ pub struct ComputedStyle {
         let var_syntax_invalid = false;
         let var_computed_invalid = false;
         const val = _.resolveVarExprBuf(prop.value, &var_buf, &var_syntax_invalid, &var_computed_invalid);
-        if (var_syntax_invalid || var_computed_invalid) return;
+        if (var_syntax_invalid || var_computed_invalid) {
+            if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
+                if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                    _.has_bg_light_dark = false;
+                    _.background_color = CssColor.rgba(0, 0, 0, 0);
+                }
+                if (std.ascii.eqlIgnoreCase(name, "background") && _.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                    _.bg_image_url_len = 0;
+                    _.conic_gradient = ConicGradient{};
+                    _.bg_gradient = BgGradient{};
+                    _.bg_gradient_layer_idx = 0;
+                }
+            } else if (std.ascii.eqlIgnoreCase(name, "color")) {
+                if (_.tryClaimSlot(PROP_COLOR, weight)) {
+                    _.has_color_light_dark = false;
+                    _.color = _.inherited_color;
+                }
+            }
+            return;
+        }
 
         if (std.ascii.eqlIgnoreCase(name, "all")) {
             _.has_all_shorthand = true;
@@ -9067,6 +9086,17 @@ pub struct ComputedStyle {
                             _.bg_gradient_layer_idx = 0;
                         }
                     }
+                } else if (!has_color && !has_img && ComputedStyle.hasVarCallIgnoreCase(prop.value)) {
+                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                        _.has_bg_light_dark = false;
+                        _.background_color = CssColor.rgba(0, 0, 0, 0);
+                    }
+                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                        _.bg_image_url_len = 0;
+                        _.conic_gradient = ConicGradient{};
+                        _.bg_gradient = BgGradient{};
+                        _.bg_gradient_layer_idx = 0;
+                    }
                 }
                 return;
             }
@@ -9092,6 +9122,11 @@ pub struct ComputedStyle {
                 if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                     _.has_bg_light_dark = false;
                     _.background_color = c;
+                }
+            } else if (ComputedStyle.hasVarCallIgnoreCase(prop.value)) {
+                if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                    _.has_bg_light_dark = false;
+                    _.background_color = CssColor.rgba(0, 0, 0, 0);
                 }
             }
             return;

@@ -292,13 +292,24 @@ fn newProtoInstance(ctx: *JSContext, new_target: JSValue, global_ctor_name: [*c]
 }
 
 fn isHtmlDocContext(ctx: *JSContext, node: JSValue): bool {
+    const ns = JS_GetPropertyStr(ctx, node, "namespaceURI");
+    defer JS_FreeValue(ctx, ns);
+    const alloc = std.heap.c_allocator;
+    if (jsIsString(ns)) {
+        const ns_s = jsValToOwnedSlice(ctx, alloc, ns) catch return false;
+        defer alloc.free(ns_s);
+        if (!std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml")) {
+            return false;
+        }
+    } else if (jsIsNull(ns)) {
+        return false;
+    }
     const owner = JS_GetPropertyStr(ctx, node, "ownerDocument");
     defer JS_FreeValue(ctx, owner);
     if (jsIsNull(owner) || jsIsUndefined(owner) || !jsIsObject(owner)) return true;
     const ct = JS_GetPropertyStr(ctx, owner, "contentType");
     defer JS_FreeValue(ctx, ct);
     if (!jsIsString(ct)) return true;
-    const alloc = std.heap.c_allocator;
     const s = jsValToOwnedSlice(ctx, alloc, ct) catch return true;
     defer alloc.free(s);
     return std.mem.eql(u8, s, "text/html");
@@ -1579,16 +1590,6 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     if (has_b) {
         return callMethod1(ctx, attrs, "get", k_js);
     }
-    if (!is_html) {
-        const kl = toLowerAlloc(alloc, k) catch return jsException();
-        defer alloc.free(kl);
-        const kl_js = jsNewString(ctx, kl);
-        defer JS_FreeValue(ctx, kl_js);
-        const has_kl = callMethod1(ctx, attrs, "has", kl_js);
-        const has_kl_b = jsToBool(ctx, has_kl);
-        JS_FreeValue(ctx, has_kl);
-        if (has_kl_b) return callMethod1(ctx, attrs, "get", kl_js);
-    }
     return jsNull();
 }
 
@@ -1642,18 +1643,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     const has_k = callMethod1(ctx, attrs, "has", k_js);
     const has_b = jsToBool(ctx, has_k);
     JS_FreeValue(ctx, has_k);
-    if (has_b) return jsBool(true);
-    if (!is_html) {
-        const kl = toLowerAlloc(alloc, k) catch return jsException();
-        defer alloc.free(kl);
-        const kl_js = jsNewString(ctx, kl);
-        defer JS_FreeValue(ctx, kl_js);
-        const has_kl = callMethod1(ctx, attrs, "has", kl_js);
-        const b = jsToBool(ctx, has_kl);
-        JS_FreeValue(ctx, has_kl);
-        return jsBool(b);
-    }
-    return jsBool(false);
+    return jsBool(has_b);
 }
 
 @c fn qjs_parsed_element_remove_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

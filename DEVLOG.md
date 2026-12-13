@@ -5386,3 +5386,7 @@
 ## Phase 1538: `/css/css-cascade/` 90/90 全目录通关与 WHATWG Name/Adoption 收尾
 - **`/css/css-cascade/` 100% 通关**：`ALL_COMPUTED_PROPS` 中 9 个 SVG 属性在 `gcsGetComputedDefaultValue` 缺失初始值映射返回 `""` 导致 `all-prop-revert-layer` 差 9 项；补齐初始值并在 `ulimit -s 65536` 下运行 `all-prop-001` 后全目录 90/90 达成 100%。
 - **WHATWG Name 与 `ShadowRoot.ownerDocument`**：收窄 `localName` 非法控制字符与 `namespacePrefix`（允许 `'='`）、`ShadowRoot` 继承 `host.ownerDocument` 并用 `JS_DefinePropertyValueStr` 覆盖只读原型 getter，打通 `name-validation` 与 `adoption.window`。
+
+## Phase 1539: SVG/MathML 属性大小写敏感匹配与 CSS 变量 IACVT 回退
+- **属性选择器命名空间区分**：`NodeData.getAttribute` 默认不区分大小写，导致 `[viewbox]` 误命中 `<svg viewBox>`；新增 `Matcher.isHtmlElement` 沿祖先判定 `svg`/`math`/`foreignobject`，非 HTML 元素走 `getAttributeCaseSensitive` 精确匹配后，`querySelector-mixed-case` 立即通关。
+- **IACVT `unset` 语义**：当 `var(...)` 展开为 `{ }`、`@foobar {}` 等语法/计算期无效值时，`background`/`background-color` 不得保留前序声明的红色，需重置为透明初始值 `CssColor.rgba(0, 0, 0, 0)`。

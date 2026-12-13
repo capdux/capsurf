@@ -7624,3 +7624,8 @@
 - `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/element_core_impl.cp`: 严格按 WHATWG DOM 规范校验 `localName` 与 `namespacePrefix`（含 `'='` 合法前缀），`name-validation.html` **5/5 (100% PASS)**。
 - `src/js/impl/fragment_shadow_impl.cp`, `src/js/impl/node_core_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`: `ShadowRoot` 与 `appendChild`/`insertBefore` 统一用 `JS_DefinePropertyValueStr` 更新 `ownerDocument`，`adoption.window.html` **6/6 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1538 进展。
+
+## Phase 1539: `querySelector-mixed-case` (1/1) & `test_variable_legal_values` 19/23 (2026-12-14)
+- `src/css/matcher.cp` & `src/js/impl/html_shim_parser_impl.cp`: 新增 `Matcher.isHtmlElement` 与 `getAttributeCaseSensitive`，对 SVG/MathML 元素精确匹配属性大小写，`SelectorList.parse` 引号外跳过 `\` 转义，`querySelector-mixed-case.html` **1/1 (100% PASS)**。
+- `src/css/cascade.cp`: 补齐 `var_syntax_invalid`/`var_computed_invalid` 与 `background`/`background-color` 的 IACVT `unset` 回退，`test_variable_legal_values.html` 升至 **19/23 (+3)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1539 进展。

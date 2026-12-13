@@ -278,6 +278,10 @@ pub struct SelectorList {
                 }
                 continue;
             }
+            if (c == '\\' && i + 1 < input.len) {
+                i += 1;
+                continue;
+            }
             if (c == '"' || c == '\'') {
                 quote = c;
             } else if (c == '(') {
@@ -1055,8 +1059,47 @@ pub struct Matcher {
         return std.mem.eql(u8, a, b);
     }
 
-    static fn matchesAttribute(node: *const NodeData, comp: *const Component): bool {
-        const val_opt = node.getAttribute(comp.ident);
+    static fn isHtmlElement(doc: *const Document, node_id: NodeId): bool {
+        let cur_id = node_id;
+        let depth: usize = 0;
+        while (cur_id != NULL_NODE && @as(usize, cur_id) < doc.nodes.items.len && depth < 64) : (depth += 1) {
+            const cn = &doc.nodes.items[@as(usize, cur_id)];
+            if (cn.node_type == NodeType.Element) {
+                if (std.ascii.eqlIgnoreCase(cn.tag_name, "svg") || std.ascii.eqlIgnoreCase(cn.tag_name, "math")) {
+                    return false;
+                }
+                if (cur_id != node_id && std.ascii.eqlIgnoreCase(cn.tag_name, "foreignobject")) {
+                    return true;
+                }
+            }
+            cur_id = cn.parent;
+        }
+        return true;
+    }
+
+    static fn getAttributeCaseSensitive(node: *const NodeData, attr_name: []const u8): ([]const u8)? {
+        if (std.mem.eql(u8, attr_name, "id") && node.id_attr.len > 0) {
+            return node.id_attr;
+        }
+        if (std.mem.eql(u8, attr_name, "class") && node.class_attr.len > 0) {
+            return node.class_attr;
+        }
+        if (std.mem.eql(u8, attr_name, "style") && node.inline_style.len > 0) {
+            return node.inline_style;
+        }
+        let i: usize = 0;
+        while (i < node.attr_count) : (i += 1) {
+            if (std.mem.eql(u8, node.attrs[i].name, attr_name)) {
+                return node.attrs[i].value;
+            }
+        }
+        return null;
+    }
+
+    static fn matchesAttribute(doc: *const Document, node_id: NodeId, node: *const NodeData, comp: *const Component): bool {
+        let ident_buf: [256]u8 = [0; 256];
+        const attr_name = unescapeCssIdent(comp.ident, &ident_buf);
+        const val_opt = if (Matcher.isHtmlElement(doc, node_id)) node.getAttribute(attr_name) else Matcher.getAttributeCaseSensitive(node, attr_name);
         if (val_opt == null) {
             return false;
         }
@@ -1479,7 +1522,7 @@ pub struct Matcher {
                 }
                 return node.hasClass(target_cls);
             },
-            .Attribute => Matcher.matchesAttribute(node, comp),
+            .Attribute => Matcher.matchesAttribute(doc, node_id, node, comp),
             .Pseudo => Matcher.matchesPseudo(doc, node_id, comp),
             .PseudoElement => false,
             .CombinatorComp => false,
