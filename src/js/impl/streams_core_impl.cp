@@ -2481,6 +2481,12 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
     const prom = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
     if (jsIsException(prom)) return prom;
     if (s.is_byte_stream && s.auto_allocate_chunk_size > 0.0) {
+        if (s.byob_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc && jsIsUndefined(s.byob_requests.items[0].resolve_fn)) {
+            s.byob_requests.items[0].resolve_fn = funcs[0];
+            s.byob_requests.items[0].reject_fn = funcs[1];
+            rsCallPullIfNeeded(ctx, rd.stream_obj, s);
+            return prom;
+        }
         const alloc_sz = @as(usize, @intFromFloat(s.auto_allocate_chunk_size));
         const g = JS_GetGlobalObject(ctx);
         const u8_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Uint8Array") };
@@ -2540,6 +2546,24 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
             resolveFnCall(ctx, req.reject_fn, rel_err);
             JS_FreeValue(ctx, req.resolve_fn);
             JS_FreeValue(ctx, req.reject_fn);
+        }
+        if (s.byob_requests.items.len > 0) {
+            if (!jsIsUndefined(s.byob_requests.items[0].reject_fn)) {
+                resolveFnCall(ctx, s.byob_requests.items[0].reject_fn, rel_err);
+                JS_FreeValue(ctx, s.byob_requests.items[0].resolve_fn);
+                JS_FreeValue(ctx, s.byob_requests.items[0].reject_fn);
+                s.byob_requests.items[0].resolve_fn = jsUndefined();
+                s.byob_requests.items[0].reject_fn = jsUndefined();
+            }
+            while (s.byob_requests.items.len > 1) {
+                const extra_breq = s.byob_requests.orderedRemove(1);
+                if (!jsIsUndefined(extra_breq.reject_fn)) {
+                    resolveFnCall(ctx, extra_breq.reject_fn, rel_err);
+                }
+                JS_FreeValue(ctx, extra_breq.view_obj);
+                JS_FreeValue(ctx, extra_breq.resolve_fn);
+                JS_FreeValue(ctx, extra_breq.reject_fn);
+            }
         }
         JS_FreeValue(ctx, s.reader_obj);
         s.reader_obj = jsNull();

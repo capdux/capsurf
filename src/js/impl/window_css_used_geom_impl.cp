@@ -847,35 +847,62 @@ fn ugGetRootFontSize(uctx: UgCtx): f64 {
     return r_fs;
 }
 
+fn ugContainsLhOrRlhUnit(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (ugIsDigit(s[i]) || s[i] == '.') {
+            while (i < s.len && (ugIsDigit(s[i]) || s[i] == '.')) : (i += 1) {}
+            if (i < s.len && ugIsAlpha(s[i])) {
+                const us = i;
+                while (i < s.len && ugIsAlpha(s[i])) : (i += 1) {}
+                const u = s[us..i];
+                if (ugEqlIgnoreCase(u, "lh") || ugEqlIgnoreCase(u, "rlh")) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn ugHasNonAsciiWs(s: []const u8): bool {
+    for (c of s) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0c && c != 0x0b) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
+    if (ug_in_root_lh || ug_in_root_fs) return 16.0 * 1.2;
     const r_fs = ugGetRootFontSize(uctx);
     let r_lh = r_fs * 1.2;
-    if (!ug_in_root_lh) {
-        const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
-        defer JS_FreeValue(uctx.ctx, doc);
-        if (ugIsValidObj(doc)) {
-            const doc_el = ugGetPropStr(uctx.ctx, doc, "documentElement");
-            defer JS_FreeValue(uctx.ctx, doc_el);
-            if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
-                ug_in_root_lh = true;
-                defer ug_in_root_lh = false;
-                const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
-                defer JS_FreeValue(uctx.ctx, r_map);
-                ugSyncRootAnimMap(uctx, doc_el, r_map);
-                let r_lh_raw = ugMapGetStr(uctx, r_map, "line-height");
-                r_lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(r_lh_raw));
-                if (r_lh_raw.len > 0 && !std.mem.eql(u8, r_lh_raw, "normal")) {
-                    if (nu := ugParseNumberPrefix(r_lh_raw, 0)) {
-                        if (nu.end_pos == r_lh_raw.len && nu.unit.len == 0) {
-                            if (!std.math.isNan(nu.num) && !std.math.isInf(nu.num) && nu.num >= 0.0) {
-                                return nu.num * r_fs;
-                            }
+    const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+    defer JS_FreeValue(uctx.ctx, doc);
+    if (ugIsValidObj(doc)) {
+        const doc_el = ugGetPropStr(uctx.ctx, doc, "documentElement");
+        defer JS_FreeValue(uctx.ctx, doc_el);
+        if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
+            ug_in_root_lh = true;
+            defer ug_in_root_lh = false;
+            const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
+            defer JS_FreeValue(uctx.ctx, r_map);
+            ugSyncRootAnimMap(uctx, doc_el, r_map);
+            let r_lh_raw = ugMapGetStr(uctx, r_map, "line-height");
+            r_lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(r_lh_raw));
+            if (r_lh_raw.len > 0 && !std.mem.eql(u8, r_lh_raw, "normal")) {
+                if (nu := ugParseNumberPrefix(r_lh_raw, 0)) {
+                    if (nu.end_pos == r_lh_raw.len && nu.unit.len == 0) {
+                        if (!std.math.isNan(nu.num) && !std.math.isInf(nu.num) && nu.num >= 0.0) {
+                            return nu.num * r_fs;
                         }
                     }
-                    if (v := ugEvalCssLengthExpr(uctx, r_lh_raw, r_fs, r_fs, r_fs * 1.2)) {
-                        if (!std.math.isNan(v) && !std.math.isInf(v) && v >= 0.0) {
-                            r_lh = v;
-                        }
+                }
+                const uses_lh = ugContainsLhOrRlhUnit(r_lh_raw);
+                const eval_fs = if (uses_lh) 16.0 else r_fs;
+                const eval_lh = if (uses_lh) 19.2 else r_fs * 1.2;
+                if (v := ugEvalCssLengthExpr(uctx, r_lh_raw, r_fs, eval_fs, eval_lh)) {
+                    if (!std.math.isNan(v) && !std.math.isInf(v) && v >= 0.0) {
+                        r_lh = v;
                     }
                 }
             }
@@ -1811,13 +1838,60 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
     const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
     defer JS_FreeValue(uctx.ctx, ch_arr);
     let sum: f64 = 0.0;
+    let elem_len: i32 = 0;
     if (ugIsValidObj(ch_arr)) {
-        const len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
+        elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
         let i: i32 = 0;
-        while (i < len) : (i += 1) {
+        while (i < elem_len) : (i += 1) {
             const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
             defer JS_FreeValue(uctx.ctx, child);
             sum += ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
+        }
+    }
+    if (elem_len == 0 && sum == 0.0) {
+        const cn_arr = ugGetPropStr(uctx.ctx, element, "childNodes");
+        defer JS_FreeValue(uctx.ctx, cn_arr);
+        if (ugIsValidObj(cn_arr)) {
+            const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
+            let has_non_ws_text = false;
+            let ci: i32 = 0;
+            while (ci < cn_len) : (ci += 1) {
+                const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+                defer JS_FreeValue(uctx.ctx, cn);
+                if (ugGetIntProp(uctx.ctx, cn, "nodeType", 0) == 3) {
+                    const txt = ugGetStrProp(uctx, cn, "nodeValue");
+                    if (ugHasNonAsciiWs(txt)) {
+                        has_non_ws_text = true;
+                        break;
+                    }
+                }
+            }
+            if (has_non_ws_text) {
+                const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+                defer JS_FreeValue(uctx.ctx, doc);
+                const doc_el = if (ugIsValidObj(doc)) ugGetPropStr(uctx.ctx, doc, "documentElement") else jsNull();
+                defer JS_FreeValue(uctx.ctx, doc_el);
+                if (ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el)) {
+                    return ugGetRootLineHeightPx(uctx);
+                }
+                let lh_px = font_size * 1.2;
+                const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
+                if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
+                    let parsed_num = false;
+                    if (nu := ugParseNumberPrefix(lh_raw, 0)) {
+                        if (nu.end_pos == lh_raw.len && nu.unit.len == 0) {
+                            lh_px = nu.num * font_size;
+                            parsed_num = true;
+                        }
+                    }
+                    if (!parsed_num) {
+                        if (lp := ugEvalCssLengthExpr(uctx, lh_raw, font_size, font_size, null)) {
+                            if (lp > 0.0) lh_px = lp;
+                        }
+                    }
+                }
+                return lh_px;
+            }
         }
     }
     return sum;
@@ -2255,6 +2329,7 @@ fn ugResolveSignFns(uctx: UgCtx, s: []const u8, font_size: f64, ch_unit_text: f6
                     if (!std.math.isNan(v)) {
                         if (v > 0.0) out.appendSlice(uctx.alloc, "1") catch {}
                         else if (v < 0.0) out.appendSlice(uctx.alloc, "-1") catch {}
+                        else if (std.math.signbit(v)) out.appendSlice(uctx.alloc, "-0") catch {}
                         else out.appendSlice(uctx.alloc, "0") catch {};
                         i = j;
                         continue;

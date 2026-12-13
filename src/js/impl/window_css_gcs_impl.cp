@@ -900,6 +900,35 @@ struct GcsState {
     last_cssom_epoch: f64,
     last_hovered_nid: i32,
     last_anim_tick: f64,
+    last_vw: f64,
+    last_vh: f64,
+}
+
+struct GcsVpDims {
+    vw: f64,
+    vh: f64,
+}
+
+fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): GcsVpDims {
+    let vw: f64 = 0.0;
+    let vh: f64 = 0.0;
+    let view = jsNull();
+    if (gcsIsObj(live_doc)) {
+        view = JS_GetPropertyStr(ctx, live_doc, "defaultView");
+        if (jsIsException(view)) {
+            gcsClearEx(ctx);
+            view = jsNull();
+        }
+    }
+    defer JS_FreeValue(ctx, view);
+    const target = if (gcsIsObj(view)) view else global_obj;
+    if (gcsIsObj(target)) {
+        vw = gcsGetNumProp(ctx, target, "innerWidth");
+        vh = gcsGetNumProp(ctx, target, "innerHeight");
+        if (std.math.isNan(vw)) vw = 0.0;
+        if (std.math.isNan(vh)) vh = 0.0;
+    }
+    return GcsVpDims{ vw: vw, vh: vh };
 }
 
 @c fn qjs_gcs_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -2150,6 +2179,46 @@ fn gcsBuildLiveComputedMap(
             }
         }
     }
+
+    const anim_re_map = gcsNewMap(ctx, global_obj, jsNull());
+    defer JS_FreeValue(ctx, anim_re_map);
+    let anim_re_keys = std.ArrayListUnmanaged([]const u8).empty;
+    defer anim_re_keys.deinit(alloc);
+    let mki_anim: usize = 0;
+    while (mki_anim < mk_len) : (mki_anim += 1) {
+        const kv = JS_GetPropertyUint32(ctx, map_keys, u32(mki_anim));
+        const ks = gcsToStr(ctx, alloc, kv);
+        JS_FreeValue(ctx, kv);
+        if (ks.len == 0) continue;
+        const mv_opt = gcsMapGetOpt(ctx, alloc, map, ks);
+        if (mv_opt == null) continue;
+        const mv = mv_opt.?;
+        if (!gcsContainsAsciiCI(mv, "calc(") && !gcsContainsAsciiCI(mv, "sibling-")) continue;
+        const pv_opt = gcsMapGetOpt(ctx, alloc, pre_snapshot, ks);
+        const changed_by_anim = (pv_opt == null) || !std.mem.eql(u8, mv, pv_opt.?);
+        const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, ks);
+        if (changed_by_anim || in_ak) {
+            gcsMapSetStr(ctx, anim_re_map, ks, mv);
+            * = anim_re_keys.append(alloc, ks) catch {};
+        }
+    }
+    if (anim_re_keys.items.len > 0) {
+        if (pfs := post_fs) { if (pfs.len > 0) gcsMapSetStr(ctx, anim_re_map, "font-size", pfs); }
+        if (plh := post_lh) { if (plh.len > 0) gcsMapSetStr(ctx, anim_re_map, "line-height", plh); }
+        if (gcsMapHas(ctx, map, "display")) {
+            if (dv := gcsMapGetOpt(ctx, alloc, map, "display")) {
+                gcsMapSetStr(ctx, anim_re_map, "display", dv);
+            }
+        }
+        let ap3_args: [3]JSValue = [element, anim_re_map, jp];
+        const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
+        JS_FreeValue(ctx, ap3_r);
+        for (ks of anim_re_keys.items) {
+            if (uv := gcsMapGetOpt(ctx, alloc, anim_re_map, ks)) {
+                gcsMapSetStr(ctx, map, ks, uv);
+            }
+        }
+    }
     return map;
 }
 
@@ -2206,11 +2275,15 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     const cur_hovered_nid = @as(i32, @intFromFloat(@trunc(gcsGetNumProp(ctx, global_obj, "__capsurf_hovered_nid"))));
     const has_active_anim = gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true);
     const cur_anim_tick: f64 = if (has_active_anim) gcsGetPerfNow(ctx, global_obj) else -1.0;
+    const vp = gcsGetViewportDims(ctx, global_obj, live_doc);
+    const cur_vw = vp.vw;
+    const cur_vh = vp.vh;
 
     const active_changed = (cur_active_el.u.uint64 != last_active_el.u.uint64) || (cur_active_el.tag != last_active_el.tag);
     if (gcsIsNullOrUndef(computed_map) || !std.mem.eql(u8, cur_style_attr, st.last_style_attr) ||
         active_changed || cur_dom_epoch != st.last_dom_epoch || cur_cssom_epoch != st.last_cssom_epoch ||
-        cur_hovered_nid != st.last_hovered_nid || cur_anim_tick != st.last_anim_tick) {
+        cur_hovered_nid != st.last_hovered_nid || cur_anim_tick != st.last_anim_tick ||
+        cur_vw != st.last_vw || cur_vh != st.last_vh) {
         JS_FreeValue(ctx, computed_map);
         gcsReplaceOwnedStr(&st.last_style_attr, cur_style_attr);
         * = JS_SetPropertyStr(ctx, state_obj, "act", JS_DupValue(ctx, cur_active_el));
@@ -2218,6 +2291,8 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
         st.last_cssom_epoch = cur_cssom_epoch;
         st.last_hovered_nid = cur_hovered_nid;
         st.last_anim_tick = cur_anim_tick;
+        st.last_vw = cur_vw;
+        st.last_vh = cur_vh;
         * = JS_SetPropertyStr(ctx, state_obj, "plist", jsNull());
 
         const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");
@@ -2250,9 +2325,12 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
                 const e_de = gcsGetNumProp(ctx, entry, "domEpoch");
                 const e_ce = gcsGetNumProp(ctx, entry, "cssomEpoch");
                 const e_hn = @as(i32, @intFromFloat(@trunc(gcsGetNumProp(ctx, entry, "hoveredNid"))));
+                const e_vw = gcsGetNumProp(ctx, entry, "vw");
+                const e_vh = gcsGetNumProp(ctx, entry, "vh");
                 if (std.mem.eql(u8, e_style, cur_style_attr) &&
                     e_act.u.uint64 == cur_active_el.u.uint64 && e_act.tag == cur_active_el.tag &&
-                    e_de == cur_dom_epoch && e_ce == cur_cssom_epoch && e_hn == cur_hovered_nid) {
+                    e_de == cur_dom_epoch && e_ce == cur_cssom_epoch && e_hn == cur_hovered_nid &&
+                    e_vw == cur_vw && e_vh == cur_vh) {
                     const sync_at = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncAtProperties");
                     if (JS_IsFunction(ctx, sync_at)) {
                         let sa: [1]JSValue = [live_doc];
@@ -2276,6 +2354,8 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
                 * = JS_SetPropertyStr(ctx, entry, "domEpoch", jsFloat(cur_dom_epoch));
                 * = JS_SetPropertyStr(ctx, entry, "cssomEpoch", jsFloat(cur_cssom_epoch));
                 * = JS_SetPropertyStr(ctx, entry, "hoveredNid", jsInt(cur_hovered_nid));
+                * = JS_SetPropertyStr(ctx, entry, "vw", jsFloat(cur_vw));
+                * = JS_SetPropertyStr(ctx, entry, "vh", jsFloat(cur_vh));
                 * = JS_SetPropertyStr(ctx, entry, "map", JS_DupValue(ctx, computed_map));
                 * = JS_SetPropertyStr(ctx, cache_map, unsafe { @ptrCast(c_key_z.ptr) }, entry);
             }
@@ -3704,6 +3784,7 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
     const last_dom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_domMutationEpoch");
     const last_cssom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_cssom_epoch");
     const last_hovered_nid = @as(i32, @intFromFloat(@trunc(gcsGetNumProp(ctx, global_obj, "__capsurf_hovered_nid"))));
+    const init_vp = gcsGetViewportDims(ctx, global_obj, live_doc);
 
     const state_obj = JS_NewObjectClass(ctx, g_gcs_state_class_id);
     if (jsIsException(state_obj)) return state_obj;
@@ -3717,6 +3798,8 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
         last_cssom_epoch: last_cssom_epoch,
         last_hovered_nid: last_hovered_nid,
         last_anim_tick: -1.0,
+        last_vw: init_vp.vw,
+        last_vh: init_vp.vh,
     };
     * = JS_SetOpaque(state_obj, native_st);
 

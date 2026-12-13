@@ -7219,3 +7219,8 @@
 - **修改**：
   - `src/js/impl/{cssom_cascade_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `css-variables` **209/224 (629/698)**）
+
+### Phase 1462 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{streams_core_impl,node_core_impl,window_css_used_geom_impl,window_css_used_p1_impl,animations_css_impl,window_css_gcs_impl,element_ext_impl,cssom_color_impl,cssom_cascade_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `sibling-index-keyframe-*` **8/11 (+8)**、`Node-compareDocumentPosition` **1,444/1,444**、`alpha-color-computed` **29/29**、`var-ident-function` **5/5**、`signs-abs-computed` **201/233 (+110)**、`readable-byte-streams` **246/248**）

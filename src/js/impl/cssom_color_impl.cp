@@ -2419,10 +2419,19 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
                 sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
             }) catch val;
         } else {
-            const oC = std.math.hypot(oaLab, obLab);
-            const oH: f64 = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obLab, oaLab) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+            let lchL = oL;
+            let oC: f64 = 0.0;
+            let oH: f64 = 0.0;
+            if (std.mem.eql(u8, parsedOrigin.space, "lch")) {
+                lchL = chOrZero(parsedOrigin.ch[0]);
+                oC = chOrZero(parsedOrigin.ch[1]);
+                oH = chOrZero(parsedOrigin.ch[2]);
+            } else {
+                oC = std.math.hypot(oaLab, obLab);
+                oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obLab, oaLab) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+            }
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: oL },
+                RelVar{ name: "l", val: lchL },
                 RelVar{ name: "c", val: oC },
                 RelVar{ name: "h", val: oH },
                 RelVar{ name: "alpha", val: oa_v },
@@ -2465,10 +2474,19 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
                 sL, sa, sb, fmtRelAlphaSuffix(alloc, resolveRelAlpha(alloc, alphaPart, oa_v)),
             }) catch val;
         } else {
-            const oC = std.math.hypot(oaOk, obOk);
-            const oH: f64 = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obOk, oaOk) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+            let okL = oL;
+            let oC: f64 = 0.0;
+            let oH: f64 = 0.0;
+            if (std.mem.eql(u8, parsedOrigin.space, "oklch")) {
+                okL = chOrZero(parsedOrigin.ch[0]);
+                oC = chOrZero(parsedOrigin.ch[1]);
+                oH = chOrZero(parsedOrigin.ch[2]);
+            } else {
+                oC = std.math.hypot(oaOk, obOk);
+                oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obOk, oaOk) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
+            }
             const vars: [4]RelVar = [
-                RelVar{ name: "l", val: oL },
+                RelVar{ name: "l", val: okL },
                 RelVar{ name: "c", val: oC },
                 RelVar{ name: "h", val: oH },
                 RelVar{ name: "alpha", val: oa_v },

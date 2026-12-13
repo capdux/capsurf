@@ -4251,13 +4251,199 @@ fn findKfFrames(map: *const std.ArrayListUnmanaged(KfEntry), name: []const u8): 
 
 struct PropFrame {
     offset: f64,
-    val: []u8,
+    val: []const u8,
     composite: []u8,
 }
 
 struct PropValPair {
     prop: []u8,
     val: []u8,
+}
+
+fn animGetIntProp(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8, def: i32): i32 {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return def;
+    }
+    defer JS_FreeValue(ctx, v);
+    let d: f64 = 0.0;
+    if (jsValToDouble(ctx, v, &d)) {
+        return @as(i32, @intFromFloat(@trunc(d)));
+    }
+    return def;
+}
+
+fn animHasSiblingCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (startsWithIgnoreCase(s[i..], "sibling-index") || startsWithIgnoreCase(s[i..], "sibling-count")) {
+            let j = i + 13;
+            while (j < s.len && isAsciiSpace(s[j])) : (j += 1) {}
+            if (j < s.len && s[j] == '(') {
+                j += 1;
+                while (j < s.len && isAsciiSpace(s[j])) : (j += 1) {}
+                if (j < s.len && s[j] == ')') return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn animResolveSiblingCalls(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    el: JSValue,
+    val: []const u8,
+    cached_si: *i32,
+    cached_sc: *i32,
+): []const u8 {
+    if (!animHasSiblingCall(val)) return dupeStr(alloc, val) ?? "";
+
+    if (cached_si.* <= 0 || cached_sc.* <= 0) {
+        let si: i32 = 1;
+        let sc: i32 = 1;
+        if (el.tag == JS_TAG_OBJECT) {
+            let sib_list = jsNull();
+            let has_sib_list = false;
+            const slot = unsafe { JS_GetPropertyStr(ctx, el, "assignedSlot") };
+            if (jsIsException(slot)) {
+                clearPendingException(ctx);
+            } else {
+                defer JS_FreeValue(ctx, slot);
+                if (slot.tag == JS_TAG_OBJECT) {
+                    const an_fn = unsafe { JS_GetPropertyStr(ctx, slot, "assignedNodes") };
+                    if (jsIsException(an_fn)) {
+                        clearPendingException(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, an_fn);
+                        if (JS_IsFunction(ctx, an_fn)) {
+                            const opts = JS_NewObject(ctx);
+                            defer JS_FreeValue(ctx, opts);
+                            * = unsafe { JS_SetPropertyStr(ctx, opts, "flatten", jsBool(true)) };
+                            const nodes = callJsOneArg(ctx, an_fn, slot, opts);
+                            if (!jsIsException(nodes)) {
+                                defer JS_FreeValue(ctx, nodes);
+                                const arr = JS_NewArray(ctx);
+                                let out_idx: u32 = 0;
+                                const n_len = animGetIntProp(ctx, nodes, "length", 0);
+                                let k: i32 = 0;
+                                while (k < n_len) : (k += 1) {
+                                    const nd = JS_GetPropertyUint32(ctx, nodes, @as(u32, @intCast(k)));
+                                    if (jsIsException(nd)) {
+                                        clearPendingException(ctx);
+                                        continue;
+                                    }
+                                    if (nd.tag == JS_TAG_OBJECT && animGetIntProp(ctx, nd, "nodeType", 0) == 1) {
+                                        * = JS_SetPropertyUint32(ctx, arr, out_idx, nd);
+                                        out_idx += 1;
+                                    } else {
+                                        JS_FreeValue(ctx, nd);
+                                    }
+                                }
+                                sib_list = arr;
+                                has_sib_list = true;
+                            } else {
+                                clearPendingException(ctx);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!has_sib_list) {
+                let pn = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+                if (jsIsException(pn)) {
+                    clearPendingException(ctx);
+                    pn = jsNull();
+                } else if (jsIsNull(pn) || jsIsUndefined(pn)) {
+                    JS_FreeValue(ctx, pn);
+                    pn = unsafe { JS_GetPropertyStr(ctx, el, "parentNode") };
+                    if (jsIsException(pn)) {
+                        clearPendingException(ctx);
+                        pn = jsNull();
+                    }
+                }
+                defer JS_FreeValue(ctx, pn);
+                if (pn.tag == JS_TAG_OBJECT) {
+                    const ch = unsafe { JS_GetPropertyStr(ctx, pn, "children") };
+                    if (jsIsException(ch)) {
+                        clearPendingException(ctx);
+                    } else {
+                        sib_list = ch;
+                        has_sib_list = (sib_list.tag == JS_TAG_OBJECT);
+                    }
+                }
+            }
+            defer JS_FreeValue(ctx, sib_list);
+            if (has_sib_list) {
+                const s_len = animGetIntProp(ctx, sib_list, "length", 0);
+                if (s_len > 0) {
+                    sc = s_len;
+                    let k: i32 = 0;
+                    while (k < s_len) : (k += 1) {
+                        const item = JS_GetPropertyUint32(ctx, sib_list, @as(u32, @intCast(k)));
+                        if (jsIsException(item)) {
+                            clearPendingException(ctx);
+                            continue;
+                        }
+                        defer JS_FreeValue(ctx, item);
+                        if (sameJsObj(item, el)) {
+                            si = k + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        cached_si.* = si;
+        cached_sc.* = sc;
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < val.len) {
+        if (startsWithIgnoreCase(val[i..], "sibling-index")) {
+            let j = i + 13;
+            while (j < val.len && isAsciiSpace(val[j])) : (j += 1) {}
+            if (j < val.len && val[j] == '(') {
+                j += 1;
+                while (j < val.len && isAsciiSpace(val[j])) : (j += 1) {}
+                if (j < val.len && val[j] == ')') {
+                    let num_buf: [24]u8 = undefined;
+                    const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_si.*}) catch "1";
+                    out.appendSlice(alloc, num_s) catch {
+                        out.deinit(alloc);
+                        return dupeStr(alloc, val) ?? "";
+                    };
+                    i = j + 1;
+                    continue;
+                }
+            }
+        } else if (startsWithIgnoreCase(val[i..], "sibling-count")) {
+            let j = i + 13;
+            while (j < val.len && isAsciiSpace(val[j])) : (j += 1) {}
+            if (j < val.len && val[j] == '(') {
+                j += 1;
+                while (j < val.len && isAsciiSpace(val[j])) : (j += 1) {}
+                if (j < val.len && val[j] == ')') {
+                    let num_buf: [24]u8 = undefined;
+                    const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_sc.*}) catch "1";
+                    out.appendSlice(alloc, num_s) catch {
+                        out.deinit(alloc);
+                        return dupeStr(alloc, val) ?? "";
+                    };
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, val[i]) catch {
+            out.deinit(alloc);
+            return dupeStr(alloc, val) ?? "";
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch dupeStr(alloc, val) ?? "";
 }
 
 fn evalCssAnimationStyles(
@@ -4419,6 +4605,9 @@ fn evalCssAnimationStyles(
         }
     }
 
+    let cached_si: i32 = 0;
+    let cached_sc: i32 = 0;
+
     for (prop of all_props.items) {
         if (std.mem.eql(u8, prop, "text-combine-upright") || std.mem.eql(u8, prop, "unicode-bidi") ||
             std.mem.eql(u8, prop, "direction") || std.mem.eql(u8, prop, "animation-composition"))
@@ -4442,9 +4631,10 @@ fn evalCssAnimationStyles(
                 if (std.mem.eql(u8, d.prop, "animation-composition")) comp_s = d.val;
             }
             if (v := val_s) {
+                const resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
                 * = prop_frames.append(alloc, PropFrame{
                     offset: fr.offset,
-                    val: dupeStr(alloc, v) ?? "",
+                    val: resolved_v,
                     composite: dupeStr(alloc, comp_s) ?? "",
                 }) catch {};
             }

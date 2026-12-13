@@ -1336,7 +1336,7 @@ fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
                 const inner = cur[i + 5 .. j];
                 const rep = wpReplaceSignUnitTokens(wctx.alloc, inner, cw, fs, root_fs);
                 if (v := wpEvalArith(rep)) {
-                    const sign_s = if (v > 0.0) "1" else if (v < 0.0) "-1" else "0";
+                    const sign_s: []const u8 = if (v > 0.0) "1" else if (v < 0.0) "-1" else if (v == 0.0 && std.math.signbit(v)) "-0" else "0";
                     out.appendSlice(wctx.alloc, sign_s) catch return cur;
                     i = j + 1;
                     continue;
@@ -2898,7 +2898,13 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             !std.mem.eql(u8, fst, "revert-layer"))
         {
             const parent_fs = wpGetParentFontSize(wctx);
-            if (fpx := wpEvalCssLengthExpr(wctx, wpTrim(fs_raw), parent_fs, parent_fs, null)) {
+            const fs_owner_doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
+            defer JS_FreeValue(wctx.ctx, fs_owner_doc);
+            const fs_doc_el = wpGetPropStr(wctx.ctx, fs_owner_doc, "documentElement");
+            defer JS_FreeValue(wctx.ctx, fs_doc_el);
+            const is_root_el = wpIsObj(fs_doc_el) && wpSameJs(wctx.element, fs_doc_el);
+            const fs_lh_opt: f64? = if (is_root_el) 19.2 else null;
+            if (fpx := wpEvalCssLengthExpr(wctx, wpTrim(fs_raw), parent_fs, parent_fs, fs_lh_opt)) {
                 if (!std.math.isNan(fpx) && !std.math.isInf(fpx)) {
                     wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, if (fpx < 0.0) 0.0 else fpx));
                 }
@@ -2914,6 +2920,12 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     } else {
         const zi_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "z-index"));
         if (wpHasMathFnPrefix(zi_raw)) {
+            let zi_fs: f64 = 16.0;
+            if (fs_str := wpMapGetOpt(wctx, wctx.computed_map, "font-size")) {
+                if (fsv := wpEvalCssLengthExpr(wctx, wpTrim(fs_str), 16.0, 16.0, null)) {
+                    if (!std.math.isNan(fsv) && !std.math.isInf(fsv) && fsv >= 0.0) zi_fs = fsv;
+                }
+            }
             let zi_num: f64? = null;
             if (wpStartsWithIgnoreCase(zi_raw, "clamp(") && zi_raw[zi_raw.len - 1] == ')') {
                 const inn = zi_raw[6 .. zi_raw.len - 1];
@@ -2934,9 +2946,9 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                         const s0 = wpTrim(inn[0..idx1]);
                         const s1 = wpTrim(inn[idx1 + 1 .. idx2]);
                         const s2 = wpTrim(inn[idx2 + 1 ..]);
-                        const a0_opt: f64? = if (wpEqlIgnoreCase(s0, "none")) -std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s0, 0.0, 16.0, null);
-                        const a1_opt: f64? = wpEvalCssLengthExpr(wctx, s1, 0.0, 16.0, null);
-                        const a2_opt: f64? = if (wpEqlIgnoreCase(s2, "none")) std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s2, 0.0, 16.0, null);
+                        const a0_opt: f64? = if (wpEqlIgnoreCase(s0, "none")) -std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s0, 0.0, zi_fs, null);
+                        const a1_opt: f64? = wpEvalCssLengthExpr(wctx, s1, 0.0, zi_fs, null);
+                        const a2_opt: f64? = if (wpEqlIgnoreCase(s2, "none")) std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s2, 0.0, zi_fs, null);
                         if (a0 := a0_opt) {
                             if (a1 := a1_opt) {
                                 if (a2 := a2_opt) {
@@ -2950,7 +2962,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                     }
                 }
             } else {
-                zi_num = wpEvalCssLengthExpr(wctx, zi_raw, 0.0, 16.0, null);
+                zi_num = wpEvalCssLengthExpr(wctx, zi_raw, 0.0, zi_fs, null);
             }
             if (zn := zi_num) {
                 if (!std.math.isNan(zn) && !std.math.isInf(zn)) {

@@ -2572,18 +2572,16 @@ fn substituteVarsWithCascade(
                 call.name;
             if (sub_vn_opt == null) return null;
             const var_name = ccTrim(sub_vn_opt.?);
-            if (!ccStartsWith(var_name, "--")) return null;
-            if (std.mem.eql(u8, var_name, "--") && !call.has_fb) return null;
-            if (start_depth := visited.get(var_name)) {
-                let it = visited.iterator();
-                while (entry := it.next()) {
-                    if (entry.value_ptr.* >= start_depth) {
-                        cyclic_set.put(cctx.alloc, entry.key_ptr.*, 1) catch {};
-                    }
-                }
-                return null;
-            }
             if (ccStartsWith(var_name, "--") && var_name.len > 2) {
+                if (start_depth := visited.get(var_name)) {
+                    let it = visited.iterator();
+                    while (entry := it.next()) {
+                        if (entry.value_ptr.* >= start_depth) {
+                            cyclic_set.put(cctx.alloc, entry.key_ptr.*, 1) catch {};
+                        }
+                    }
+                    return null;
+                }
                 let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
                 if (resolved := resolvePropCascade(cctx, el, var_name, cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip)) {
                     replacement = resolved;

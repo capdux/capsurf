@@ -4937,3 +4937,11 @@
 - **核心修复**：
   - `cssom_cascade_impl.cp` & `window_css_rawmap_impl.cp`：新增 `ccEvalIdentFn`、`resolvePropCascadeFiltered`、`rwResolveCustomProp` CSS-wide 预回退及 `rwGetRegPropWideMeta`（`var-ident-function` `ident()` 引用传参转绿，**209/224, 629/698**）。
 - **验证**：`/css/css-variables/` **209/224 (629/698)**；`window_css_used_p2_impl.cp` 回退已还原。
+
+## Phase 1462: `sibling-index-keyframe-*` 8/11 (+8)・`Node-compareDocumentPosition` 1,444/1,444・`alpha-color-computed` 29/29・`var-ident-function` 5/5
+- **核心修复**：
+  - `animations_css_impl.cp` & `window_css_gcs_impl.cp`：`animResolveSiblingCalls` 与 `gcsBuildLiveComputedMap` 动画后简化（`sibling-index-keyframe-*` **8/11** 转绿）。
+  - `node_core_impl.cp` & `streams_core_impl.cp`：`ensureChildren` 补 `doctype`（`Node-compareDocumentPosition` **1,444/1,444**）；`qjs_rs_reader_release_lock` 复用 `auto_alloc`（**246/248**）。
+  - `cssom_color_impl.cp` & `cssom_cascade_impl.cp`：`oklch` 同空间直读（`alpha-color-computed` **29/29**）；`var(ident(...), fallback)`（`var-ident-function` **5/5**）。
+  - `window_css_used_geom_impl.cp` & `window_css_used_p1_impl.cp`：`z-index` 读取元素 `font-size`、`sign(-0)` 保留（`signs-abs-computed` **201/233**）。
+- **验证**：`sibling-index-keyframe-*` **8/11**、`Node-compareDocumentPosition` **1,444/1,444**、`alpha-color-computed` **29/29**、`var-ident-function` **5/5**、`signs-abs-computed` **201/233**、`readable-byte-streams` **246/248**。

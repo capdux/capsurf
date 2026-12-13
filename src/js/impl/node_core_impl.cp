@@ -721,6 +721,11 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
     const nt = getNodeType(ctx, node);
     let child = jsNull();
     if (nt == DOCUMENT_NODE) {
+        const doctype = JS_GetPropertyStr(ctx, node, "doctype");
+        if (doctype.tag == JS_TAG_OBJECT && getNodeType(ctx, doctype) == DOCUMENT_TYPE_NODE) {
+            arrayPush(ctx, kids, doctype);
+        }
+        JS_FreeValue(ctx, doctype);
         child = JS_GetPropertyStr(ctx, node, "documentElement");
     } else if (s != null && JS_IsFunction(ctx, s.?.native_el_first_child)) {
         let dummy: [1]JSValue = [jsUndefined()];
