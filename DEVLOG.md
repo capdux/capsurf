@@ -5335,3 +5335,7 @@
 ## Phase 1525: `NamedNodeMap` 对象复用与 `@container` 计数器重算
 - **`NamedNodeMap.setNamedItem` 对象复用**：`nnmSync` 会按 `data.entries` 中既有 `key` 复用 `Attr` 对象；在 `setAttribute`/`setAttributeNS` 后、`nnmSync` 前先用 `attr_val` 替换或插入 `data.entries` 对应键，即可在同步 DOM 属性值的同时保持 JS `Attr` 对象恒等性（`===`）。
 - **`@container` 规则后计数器重算**：`Cascade.computeStyles` 内部先调用的 `resolveCountersAndPseudo` 早于 `@container` 规则匹配；在 `computeStylesWithContainers` 末尾再次执行 `Cascade.resolveCountersAndPseudo(doc, out_styles)` 后，动态或静态命中的 `counter-reset` 能正确刷新 `::before`/`::after` 的 `counter()` 内容。
+
+## Phase 1526: `Node.childNodes` Live 语义对齐与 `@container` 伪元素级联
+- **`NodeList.prototype` 迭代方法恒等性**：`Node-childNodes.html` 显式断言 `childNodes.keys === Array.prototype.keys` 等 5 项引用恒等；在 `ibInstallDocumentEnhancements` 将 `NodeList.prototype` 的 `keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]` 直接绑定到 `Array.prototype` 对应函数，结合 `Document.prototype.childNodes` 的 `_childNodesCache` 实现 6/6 全绿。
+- **`computeStylesWithContainers` 结构体字段修改规范**：对切片参数 `out_styles: []ComputedStyle` 的元素直接做字段赋值会在模块化检查中触发 `E0201`，通过传递 `*out_styles[nid]` 给 `*ComputedStyle` 辅助方法统一消解。

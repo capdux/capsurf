@@ -2594,6 +2594,87 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
     return parentPrependOnNode(ctx, this_val, argc, argv);
 }
 
+@c fn qjs_de_doc_child_nodes_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const doc_obj = unsafe { func_data[0] };
+    const orig_get = unsafe { func_data[1] };
+    if (!JS_IsFunction(ctx, orig_get)) {
+        const kids = JS_GetPropertyStr(ctx, doc_obj, "_children");
+        if (JS_IsArray(kids)) return kids;
+        JS_FreeValue(ctx, kids);
+        return JS_NewArray(ctx);
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    const raw = JS_Call(ctx, orig_get, doc_obj, 0, unsafe { @ptrCast(&dummy[0]) });
+    if (jsIsException(raw)) return raw;
+    defer JS_FreeValue(ctx, raw);
+
+    const arr = JS_NewArray(ctx);
+    const len_v = JS_GetPropertyStr(ctx, raw, "length");
+    let len_i: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i, len_v);
+    JS_FreeValue(ctx, len_v);
+    if (len_i > 0) {
+        let i: i32 = 0;
+        while (i < len_i) : (i += 1) {
+            const item = JS_GetPropertyUint32(ctx, raw, @as(u32, @intCast(i)));
+            * = JS_SetPropertyUint32(ctx, arr, @as(u32, @intCast(i)), item);
+        }
+    }
+    return arr;
+}
+
+@c fn qjs_de_doc_child_nodes_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    if (!deIsObj(this_val)) return jsUndefined();
+    const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
+    if (cached.tag == JS_TAG_OBJECT) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const nl_ctor = deGetGlobalOrFallback(ctx, global, "NodeList");
+    defer JS_FreeValue(ctx, nl_ctor);
+
+    if (deIsJsDocument(ctx, this_val)) {
+        let kids = JS_GetPropertyStr(ctx, this_val, "_children");
+        if (!JS_IsArray(kids)) {
+            JS_FreeValue(ctx, kids);
+            kids = JS_NewArray(ctx);
+            * = JS_DefinePropertyValueStr(ctx, this_val, "_children", JS_DupValue(ctx, kids), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        }
+        defer JS_FreeValue(ctx, kids);
+        if (JS_IsFunction(ctx, nl_ctor)) {
+            let args: [1]JSValue = [kids];
+            const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+            if (nl.tag == JS_TAG_OBJECT) {
+                * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+            }
+            return nl;
+        }
+        return JS_DupValue(ctx, kids);
+    }
+
+    const orig_get = unsafe { func_data[0] };
+    if (JS_IsFunction(ctx, nl_ctor)) {
+        let eval_data: [2]JSValue = [this_val, orig_get];
+        const eval_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_de_doc_child_nodes_eval, "evalChildNodes", 0, 0, 2, @ptrCast(&eval_data[0])) };
+        defer JS_FreeValue(ctx, eval_fn);
+        let args: [1]JSValue = [eval_fn];
+        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        if (nl.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        }
+        return nl;
+    }
+    return JS_NewArray(ctx);
+}
+
 @c fn qjs_de_doc_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     * = func_data;
@@ -4873,6 +4954,15 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     const rc_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_replace_children, "replaceChildren", 0, 0, 1, &ce_data);
     deMarkNative(ctx, global, rc_fn, "replaceChildren");
     * = JS_SetPropertyStr(ctx, doc_proto, "replaceChildren", rc_fn);
+
+    // childNodes (cached live NodeList on Document.prototype)
+    const cn_desc = deGetOwnPropDesc(ctx, global, doc_proto, "childNodes");
+    const cn_orig_get = if (deIsObj(cn_desc)) JS_GetPropertyStr(ctx, cn_desc, "get") else jsNull();
+    let cn_data: [1]JSValue = [cn_orig_get];
+    const cn_get = JS_NewCFunctionData2(ctx, qjs_de_doc_child_nodes_get, "get childNodes", 0, 0, 1, &cn_data);
+    deDefineGetSet(ctx, doc_proto, "childNodes", cn_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeValue(ctx, cn_orig_get);
+    JS_FreeValue(ctx, cn_desc);
 
     // all
     if (!deHasOwnProp(ctx, global, doc_proto, "all")) {

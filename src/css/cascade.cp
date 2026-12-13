@@ -14007,6 +14007,95 @@ pub struct Cascade {
         return tail.len > 0 && Cascade.evalContainerOrClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
+    static fn applyPseudoRuleDecl(
+        st: *ComputedStyle,
+        matched_before: bool,
+        matched_after: bool,
+        decl: *const CssProperty,
+        effective_root_font_px: f32,
+    ) {
+        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+            if (matched_before) {
+                if (hasDynamicPseudoContent(decl.value)) {
+                    const elen = @min(decl.value.len, 128);
+                    std.mem.copyForwards(u8, st.before_content_expr_buf[0..elen], decl.value[0..elen]);
+                    st.before_content_expr_len = elen;
+                    st.has_before_content = true;
+                } else if (clen := parsePseudoContentValue(decl.value, st.before_content_buf[0..])) {
+                    st.before_content_len = clen;
+                    st.before_content_expr_len = 0;
+                    st.has_before_content = true;
+                } else {
+                    st.before_content_len = 0;
+                    st.before_content_expr_len = 0;
+                    st.has_before_content = false;
+                }
+            }
+            if (matched_after) {
+                if (hasDynamicPseudoContent(decl.value)) {
+                    const elen = @min(decl.value.len, 128);
+                    std.mem.copyForwards(u8, st.after_content_expr_buf[0..elen], decl.value[0..elen]);
+                    st.after_content_expr_len = elen;
+                    st.has_after_content = true;
+                } else if (clen := parsePseudoContentValue(decl.value, st.after_content_buf[0..])) {
+                    st.after_content_len = clen;
+                    st.after_content_expr_len = 0;
+                    st.has_after_content = true;
+                } else {
+                    st.after_content_len = 0;
+                    st.after_content_expr_len = 0;
+                    st.has_after_content = false;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(decl.name, "visibility")) {
+            if (v := Visibility.parse(decl.value)) {
+                if (matched_before) st.before_visibility = v;
+                if (matched_after) st.after_visibility = v;
+            }
+        } else if (std.ascii.eqlIgnoreCase(decl.name, "display")) {
+            if (d := Display.parse(decl.value)) {
+                if (matched_before) st.before_display = d;
+                if (matched_after) st.after_display = d;
+            }
+        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
+            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+            const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
+            const take = @min(cnt, 2);
+            if (matched_before) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.before_counter_incs[ci_op] = tmp_ops[ci_op];
+                st.before_counter_inc_count = take;
+            }
+            if (matched_after) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.after_counter_incs[ci_op] = tmp_ops[ci_op];
+                st.after_counter_inc_count = take;
+            }
+        } else {
+            st.applyPseudoStyleDecl(matched_before, matched_after, decl.name, decl.value, effective_root_font_px);
+        }
+    }
+
+    static fn setWebkitScrollbarHidden(st: *ComputedStyle) {
+        st.webkit_scrollbar_hidden = true;
+    }
+
+    static fn setMarkerContentNone(st: *ComputedStyle, v: bool) {
+        st.has_marker_content_none = v;
+    }
+
+    static fn setAccentColorSlot(st: *ComputedStyle, w: u64, c: CssColor) {
+        if (st.tryClaimSlot(PROP_ACCENT_COLOR, w)) {
+            st.has_accent_color = true;
+            st.accent_color = c;
+        }
+    }
+
+    static fn setPlaceholderColor(st: *ComputedStyle, c: CssColor) {
+        st.placeholder_color = c;
+        st.has_placeholder_color = true;
+    }
+
     /// Recomputes styles including `@container` queries resolved against the laid-out ancestor container boxes.
     static fn computeStylesWithContainers(
         doc: *const Document,
@@ -14130,6 +14219,9 @@ pub struct Cascade {
             const node_id_u32: NodeId = @intCast(nid);
             let source_order: u32 = 100000;
             let matched_any = false;
+            const is_range_input = node.hasTag("input") && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "range");
+            let placeholder_color_raw: []const u8 = "";
+            let placeholder_color_weight: u64 = 0;
 
             let ci: usize = 0;
             while (ci < sheet.container_rule_count) : (ci += 1) {
@@ -14149,13 +14241,39 @@ pub struct Cascade {
                     }
                     anc = doc.nodes.items[@as(usize, anc)].parent;
                 }
-                if (found_anc == NULL_NODE) continue;
-                const anc_idx = @as(usize, found_anc);
-                const cw = if (anc_idx < box_widths.len) box_widths[anc_idx] else 0.0;
-                const ch = if (anc_idx < box_heights.len) box_heights[anc_idx] else 0.0;
-                const has_block = (out_styles[anc_idx].container_type == ContainerType.Size);
-                const container_font_px = out_styles[anc_idx].font_size_px;
-                if (!Cascade.evalContainerCondition(cr.condition, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px)) continue;
+                let normal_cond_ok = false;
+                if (found_anc != NULL_NODE) {
+                    const anc_idx = @as(usize, found_anc);
+                    const cw = if (anc_idx < box_widths.len) box_widths[anc_idx] else 0.0;
+                    const ch = if (anc_idx < box_heights.len) box_heights[anc_idx] else 0.0;
+                    const has_block = (out_styles[anc_idx].container_type == ContainerType.Size);
+                    const container_font_px = out_styles[anc_idx].font_size_px;
+                    normal_cond_ok = Cascade.evalContainerCondition(cr.condition, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px);
+                }
+
+                // Pseudo-elements can query their originating element as a container.
+                let pseudo_anc: NodeId = found_anc;
+                const self_st = &out_styles[nid];
+                const self_is_size_container = (self_st.container_type != ContainerType.Normal);
+                if (self_is_size_container || has_style_query) {
+                    const self_cname = self_st.container_name_buf[0..self_st.container_name_len];
+                    if (cr.name.len == 0 || std.mem.eql(u8, self_cname, cr.name)) {
+                        pseudo_anc = node_id_u32;
+                    }
+                }
+                let pseudo_cond_ok = false;
+                if (pseudo_anc == found_anc) {
+                    pseudo_cond_ok = normal_cond_ok;
+                } else if (pseudo_anc != NULL_NODE) {
+                    const p_anc_idx = @as(usize, pseudo_anc);
+                    const pcw = if (p_anc_idx < box_widths.len) box_widths[p_anc_idx] else 0.0;
+                    const pch = if (p_anc_idx < box_heights.len) box_heights[p_anc_idx] else 0.0;
+                    const p_has_block = (out_styles[p_anc_idx].container_type == ContainerType.Size);
+                    const p_container_font_px = out_styles[p_anc_idx].font_size_px;
+                    pseudo_cond_ok = Cascade.evalContainerCondition(cr.condition, &out_styles[p_anc_idx], pcw, pch, p_has_block, p_container_font_px, effective_root_font_px, effective_root_lh_px);
+                }
+
+                if (!normal_cond_ok && !pseudo_cond_ok) continue;
 
                 const nested_opt = std.heap.page_allocator.alloc(CssRule, 8) catch null;
                 if (nested_opt == null) continue;
@@ -14177,6 +14295,185 @@ pub struct Cascade {
                     tmp_entry_slice[0] = StyleRuleEntry{};
                     StyleSheet.fillStyleRuleEntry(&tmp_entry_slice[0], &nested_rules[ri]);
                     const rule = &tmp_entry_slice[0];
+
+                    let has_range_thumb_pseudo = false;
+                    let has_non_pseudo_sel = false;
+                    let matched_range_thumb = false;
+                    let matched_before_pseudo = false;
+                    let matched_after_pseudo = false;
+                    let matched_marker_pseudo = false;
+                    let matched_webkit_scrollbar_pseudo = false;
+                    let matched_placeholder_pseudo = false;
+                    let placeholder_spec: u32 = 0;
+                    let si_p: usize = 0;
+                    while (si_p < rule.selectors.count) : (si_p += 1) {
+                        const raw_sel = rule.selectors.selectors[si_p].raw;
+                        let thumb_pos: usize? = std.mem.indexOf(u8, raw_sel, "::-webkit-slider-thumb");
+                        if (thumb_pos == null) {
+                            thumb_pos = std.mem.indexOf(u8, raw_sel, "::-moz-range-thumb");
+                        }
+                        if (tp := thumb_pos) {
+                            has_range_thumb_pseudo = true;
+                            if (pseudo_cond_ok && is_range_input && !matched_range_thumb) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..tp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_range_thumb = true;
+                                }
+                            }
+                        } else if (pp := Cascade.findPlaceholderPseudo(raw_sel)) {
+                            if (pseudo_cond_ok) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..pp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
+                                    if (!matched_placeholder_pseudo || sp > placeholder_spec) {
+                                        placeholder_spec = sp;
+                                    }
+                                    matched_placeholder_pseudo = true;
+                                }
+                            }
+                        } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_before_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..bp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_before_pseudo = true;
+                                }
+                            }
+                        } else if (ap := Cascade.findAfterPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_after_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..ap], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_after_pseudo = true;
+                                }
+                            }
+                        } else if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_webkit_scrollbar_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_webkit_scrollbar_pseudo = true;
+                                }
+                            }
+                        } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_marker_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_marker_pseudo = true;
+                                }
+                            }
+                        } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null) {
+                            has_non_pseudo_sel = true;
+                        }
+                    }
+
+                    if (pseudo_cond_ok) {
+                        if (matched_webkit_scrollbar_pseudo) {
+                            let wd_i: usize = 0;
+                            while (wd_i < rule.decl_count) : (wd_i += 1) {
+                                const decl = &rule.declarations[wd_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "display")) {
+                                    const dv = std.mem.trim(u8, decl.value, " \t\r\n");
+                                    if (std.ascii.eqlIgnoreCase(dv, "none")) {
+                                        Cascade.setWebkitScrollbarHidden(*out_styles[nid]);
+                                    }
+                                }
+                            }
+                        }
+                        if (matched_placeholder_pseudo) {
+                            let pd_i: usize = 0;
+                            while (pd_i < rule.decl_count) : (pd_i += 1) {
+                                const decl = &rule.declarations[pd_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "color")) {
+                                    const w = Cascade.packWeightLayered(false, false, rule.layer_order, placeholder_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= placeholder_color_weight) {
+                                        placeholder_color_weight = w;
+                                        placeholder_color_raw = decl.value;
+                                    }
+                                }
+                            }
+                            let pi_i: usize = 0;
+                            while (pi_i < rule.important_count) : (pi_i += 1) {
+                                const decl = &rule.important_declarations[pi_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "color")) {
+                                    const w = Cascade.packWeightLayered(true, false, rule.layer_order, placeholder_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= placeholder_color_weight) {
+                                        placeholder_color_weight = w;
+                                        placeholder_color_raw = decl.value;
+                                    }
+                                }
+                            }
+                        }
+                        if (matched_before_pseudo || matched_after_pseudo) {
+                            let pd_i: usize = 0;
+                            while (pd_i < rule.decl_count) : (pd_i += 1) {
+                                Cascade.applyPseudoRuleDecl(*out_styles[nid], matched_before_pseudo, matched_after_pseudo, &rule.declarations[pd_i], effective_root_font_px);
+                            }
+                            let pi_i: usize = 0;
+                            while (pi_i < rule.important_count) : (pi_i += 1) {
+                                Cascade.applyPseudoRuleDecl(*out_styles[nid], matched_before_pseudo, matched_after_pseudo, &rule.important_declarations[pi_i], effective_root_font_px);
+                            }
+                        }
+                        if (matched_marker_pseudo) {
+                            let md_i: usize = 0;
+                            while (md_i < rule.decl_count) : (md_i += 1) {
+                                const decl = &rule.declarations[md_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                                    const mv = std.mem.trim(u8, decl.value, " \t\r\n");
+                                    Cascade.setMarkerContentNone(*out_styles[nid], std.ascii.eqlIgnoreCase(mv, "none"));
+                                }
+                            }
+                            let mi_i: usize = 0;
+                            while (mi_i < rule.important_count) : (mi_i += 1) {
+                                const decl = &rule.important_declarations[mi_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                                    const mv = std.mem.trim(u8, decl.value, " \t\r\n");
+                                    Cascade.setMarkerContentNone(*out_styles[nid], std.ascii.eqlIgnoreCase(mv, "none"));
+                                }
+                            }
+                        }
+                        if (has_range_thumb_pseudo && !has_non_pseudo_sel) {
+                            if (matched_range_thumb) {
+                                let d_i: usize = 0;
+                                while (d_i < rule.decl_count) : (d_i += 1) {
+                                    const decl = &rule.declarations[d_i];
+                                    if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                                        if (c := Cascade.parseColorTokenFromShorthand(decl.value)) {
+                                            const w = Cascade.packWeight(false, false, 0, source_order);
+                                            source_order += 1;
+                                            Cascade.setAccentColorSlot(*out_styles[nid], w, c);
+                                        }
+                                    }
+                                }
+                                let imp_i: usize = 0;
+                                while (imp_i < rule.important_count) : (imp_i += 1) {
+                                    const decl = &rule.important_declarations[imp_i];
+                                    if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                                        if (c := Cascade.parseColorTokenFromShorthand(decl.value)) {
+                                            const w = Cascade.packWeight(false, false, 0, source_order);
+                                            source_order += 1;
+                                            Cascade.setAccentColorSlot(*out_styles[nid], w, c);
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+
+                    if (!normal_cond_ok) continue;
+                    if (!has_non_pseudo_sel && rule.selectors.count > 0) continue;
+
                     if (best_spec := Matcher.matchBestSpecificity(doc, node_id_u32, &rule.selectors)) {
                         matched_any = true;
                         let di: usize = 0;
@@ -14192,6 +14489,13 @@ pub struct Cascade {
                             out_styles[nid].applyProperty(&rule.important_declarations[ii], w, root_font_px);
                         }
                     }
+                }
+            }
+
+            if (placeholder_color_raw.len > 0) {
+                const ph_v1 = out_styles[nid].resolveVarValue(placeholder_color_raw);
+                if (ph_col := CssColor.parse(ph_v1)) {
+                    Cascade.setPlaceholderColor(*out_styles[nid], ph_col);
                 }
             }
 

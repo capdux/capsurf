@@ -7546,3 +7546,9 @@
 - `src/css/cascade.cp`: 在 `Cascade.computeStylesWithContainers` 应用 `@container` 规则后重新调用 `Cascade.resolveCountersAndPseudo(doc, out_styles)`，`counters-in-container.html` 与 `counters-in-container-dynamic.html` 双 **1/1 (100% PASS)**。
 - `GEMINI.md`: 3 小时定时审计固化重启去重与 `edit_file` 函数签名锚点两条工程提效规则。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1525 进展。
+
+## Phase 1526: `Node-childNodes` (6/6) & `@container` Pseudo-Elements (2026-12-14)
+- `src/js/impl/index_doc_ext_impl.cp`: 为 `Document.prototype.childNodes` 增加 `_childNodesCache` 缓存与 `_isJsDocument` live `NodeList` 支持。
+- `src/js/impl/index_boot_impl.cp`: 对齐 `NodeList.prototype` 迭代方法（`keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]`）至 `Array.prototype`，`Node-childNodes.html` **6/6 (100% PASS)**。
+- `src/css/cascade.cp`: 补齐 `computeStylesWithContainers` 内部 `@container` 伪元素规则匹配与应用，并将直接字段赋值封装为 `*ComputedStyle` 辅助方法。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1526 进展。

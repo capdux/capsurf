@@ -10284,3 +10284,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/attributes-namednodemap.html`：**1/1 PASS (8/8 subtests, 132ms)**（`attr_map_impl.cp` `qjs_nnm_set_named_item` / `qjs_nnm_set_named_item_ns` 在 `nnmSync` 前写入 `data.entries` 保留传入 `Attr` 对象）-> `/dom/nodes/` 推进至 **215+/251**。
   - `css/css-conditional/container-queries/counters-in-container.html`：**1/1 PASS (1/1, 75ms)**；`counters-in-container-dynamic.html`：**1/1 PASS (1/1, 210ms)**（`cascade.cp` `computeStylesWithContainers` 末尾补齐 `Cascade.resolveCountersAndPseudo`）-> `/css/css-conditional/` 推进至 **123/135 (91.1%, `container-queries/` 55/67)**。
   - 另：`range_impl.cp` / `fragment_shadow_impl.cp` 在 `MutationObserver-childList` 与 `ParentNode-replaceChildren` 仍存在 15s 超时挂起，已转交 Phase 1526 子智能体继续排查，未纳入本次提交。
+
+---
+
+## [2026-12-14 04:08:00] Phase 1526: `Node-childNodes` (6/6) 全绿 + `@container` 伪元素规则匹配补齐
+
+### **[Agent]**
+- **Phase 1526 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 21.98s）**：
+  - `dom/nodes/Node-childNodes.html`：**1/1 PASS (6/6 subtests, 144ms)** -> `/dom/nodes/` 推进至 **216+/251**：
+    - `index_doc_ext_impl.cp`：`installDocumentExt` 为 `Document.prototype.childNodes` 绑定 `_childNodesCache` 缓存与 `_isJsDocument` live `NodeList` getter。
+    - `index_boot_impl.cp`：`ibInstallDocumentEnhancements` 将 `NodeList.prototype` 的 `keys`/`values`/`entries`/`forEach`/`[Symbol.iterator]` 对齐到 `Array.prototype` 对应方法。
+  - `src/css/cascade.cp`：在 `Cascade.computeStylesWithContainers` 中补齐 `@container` 内部伪元素规则（`::before`/`::after`/`::marker`/`::placeholder`/`::-webkit-scrollbar`）匹配及 `applyPseudoRuleDecl`、`setWebkitScrollbarHidden` 等辅助函数，并修复 `out_styles[nid]` 直接字段赋值引发的 `E0201` 编译错误。
+  - 另：`pseudo-elements-*`（0/2, 0/3）与 `MutationObserver-childList` / `ParentNode-replaceChildren` 超时挂起转交 Phase 1527 双路子智能体继续排查。

@@ -3169,15 +3169,26 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     const nl_ctor = JS_GetPropertyStr(ctx, gt, "NodeList");
     defer JS_FreeValue(ctx, nl_ctor);
 
-    if (jsToBool(ctx, JS_GetPropertyStr(ctx, this_val, "_isJsDocument"))) {
+    const is_js_doc_v = JS_GetPropertyStr(ctx, this_val, "_isJsDocument");
+    const is_js_doc = jsToBool(ctx, is_js_doc_v);
+    JS_FreeValue(ctx, is_js_doc_v);
+    if (is_js_doc) {
+        const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
+        if (ibIsObj(cached)) return cached;
+        JS_FreeValue(ctx, cached);
+
         let kids = JS_GetPropertyStr(ctx, this_val, "_children");
-        if (!ibIsObj(kids)) {
+        if (!JS_IsArray(kids)) {
             JS_FreeValue(ctx, kids);
             kids = JS_NewArray(ctx);
+            * = JS_DefinePropertyValueStr(ctx, this_val, "_children", JS_DupValue(ctx, kids), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         }
         let args: [1]JSValue = [kids];
         const res = JS_CallConstructor(ctx, nl_ctor, 1, &args);
         JS_FreeValue(ctx, kids);
+        if (ibIsObj(res)) {
+            * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, res), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        }
         return res;
     }
 
@@ -3206,6 +3217,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         JS_FreeValue(ctx, from_fn);
         JS_FreeValue(ctx, arr_ctor);
     }
+    let prepended_dt = false;
     const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
     if (jsToBool(ctx, dt)) {
         const alen = ibGetArrayLen(ctx, arr);
@@ -3234,11 +3246,16 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
                 let u_args: [1]JSValue = [dt];
                 const ur = JS_Call(ctx, us_fn, arr, 1, &u_args);
                 JS_FreeValue(ctx, ur);
+                prepended_dt = true;
             }
             JS_FreeValue(ctx, us_fn);
         }
     }
     JS_FreeValue(ctx, dt);
+    if (!prepended_dt && ibIsObj(orig)) {
+        JS_FreeValue(ctx, arr);
+        return JS_DupValue(ctx, orig);
+    }
     let n_args: [1]JSValue = [arr];
     const res = JS_CallConstructor(ctx, nl_ctor, 1, &n_args);
     JS_FreeValue(ctx, arr);
@@ -4039,6 +4056,60 @@ fn ibInstallDocumentEnhancements(ctx: *JSContext, global: JSValue, up_set: JSVal
         JS_FreeValue(ctx, orig_ctn);
     }
     JS_FreeValue(ctx, orig_ce);
+
+    // Align NodeList.prototype iterator methods with Array.prototype
+    const nl_ctor2 = ibGetGlobalOrFallback(ctx, global, "NodeList");
+    const arr_ctor2 = ibGetGlobalOrFallback(ctx, global, "Array");
+    const sym_ctor2 = ibGetGlobalOrFallback(ctx, global, "Symbol");
+    if (ibIsObj(nl_ctor2) && ibIsObj(arr_ctor2)) {
+        const nl_proto = JS_GetPropertyStr(ctx, nl_ctor2, "prototype");
+        const arr_proto = JS_GetPropertyStr(ctx, arr_ctor2, "prototype");
+        if (ibIsObj(nl_proto) && ibIsObj(arr_proto)) {
+            const keys_fn = JS_GetPropertyStr(ctx, arr_proto, "keys");
+            if (JS_IsFunction(ctx, keys_fn)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "keys", keys_fn, IB_PROP_C_W); }
+            } else {
+                JS_FreeValue(ctx, keys_fn);
+            }
+            const vals_fn = JS_GetPropertyStr(ctx, arr_proto, "values");
+            if (JS_IsFunction(ctx, vals_fn)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "values", vals_fn, IB_PROP_C_W); }
+            } else {
+                JS_FreeValue(ctx, vals_fn);
+            }
+            const ents_fn = JS_GetPropertyStr(ctx, arr_proto, "entries");
+            if (JS_IsFunction(ctx, ents_fn)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "entries", ents_fn, IB_PROP_C_W); }
+            } else {
+                JS_FreeValue(ctx, ents_fn);
+            }
+            const fe_fn = JS_GetPropertyStr(ctx, arr_proto, "forEach");
+            if (JS_IsFunction(ctx, fe_fn)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "forEach", fe_fn, IB_PROP_C_W); }
+            } else {
+                JS_FreeValue(ctx, fe_fn);
+            }
+            if (ibIsObj(sym_ctor2) || JS_IsFunction(ctx, sym_ctor2)) {
+                const it_sym = JS_GetPropertyStr(ctx, sym_ctor2, "iterator");
+                if (!jsIsUndefined(it_sym) && !jsIsException(it_sym)) {
+                    const it_atom = JS_ValueToAtom(ctx, it_sym);
+                    const arr_it = JS_GetProperty(ctx, arr_proto, it_atom);
+                    if (JS_IsFunction(ctx, arr_it)) {
+                        unsafe { * = JS_DefinePropertyValue(ctx, nl_proto, it_atom, arr_it, IB_PROP_C_W); }
+                    } else {
+                        JS_FreeValue(ctx, arr_it);
+                    }
+                    JS_FreeAtom(ctx, it_atom);
+                }
+                JS_FreeValue(ctx, it_sym);
+            }
+        }
+        JS_FreeValue(ctx, nl_proto);
+        JS_FreeValue(ctx, arr_proto);
+    }
+    JS_FreeValue(ctx, nl_ctor2);
+    JS_FreeValue(ctx, arr_ctor2);
+    JS_FreeValue(ctx, sym_ctor2);
 }
 
 // ============================================================================
