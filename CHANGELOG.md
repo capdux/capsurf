@@ -7483,3 +7483,8 @@
   - `src/js/impl/{animations_css_impl,cssom_norm_impl,cssom_color_impl,node_core_impl,node_dom_core_impl,window_page_ops_impl,index_doc_ext_impl,element_ext_impl}.cp`
   - `src/html/{parser,tree_builder}.cp`、`src/eval/wpt_native_runner.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（合批通关 **10 个 WPT 文件**：`/css/css-cascade/` **88/90**、`/css/css-conditional/at-*` **67/67 (100%)**、`/css/css-color/` **53/56**、`/dom/nodes/` **196+/251**）
+
+### Phase 1514 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{range_impl,html_shim_parser_impl,cssom_color_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`Node-isEqualNode-xhtml` 14/14**、**`Node-normalize` 4/4**、`/dom/nodes/` `.xhtml` **25/25 (100%)**、`color-computed-rgb` **94/99 (+12)**）

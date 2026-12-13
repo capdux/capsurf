@@ -5257,3 +5257,10 @@
   - **Color 53/56**：`cssom_norm_impl.cp` & `cssom_color_impl.cp`（`hsl`/`hwb` `none` 分量保留与同源组传播，`color-computed-hsl` **3,753/3,753**、`color-computed-hwb` **56/56**）。
   - **DOM/Nodes +4**：`wpt_native_runner.cp`（XML 实体解码、`_isHtml=false`）、`window_page_ops_impl.cp`、`node_core_impl.cp`（Fragment 先脚本后 CE 回调）、`node_dom_core_impl.cp`（`_isValue`）、`index_doc_ext_impl.cp`、`element_ext_impl.cp`、`parser.cp`/`tree_builder.cp`（XHTML 自闭合标签）。
 - **验证**：`wpt_native_cli` Debug 增量构建 `17.74s`，`cascade` 3/3、`dom/nodes` 4/5、`color-computed-hsl` 3,753/3,753、`color-computed-hwb` 56/56 全绿。
+
+## Phase 1514: `Node-isEqualNode-xhtml` 14/14（`.xhtml` 25/25 100%）、`Node-normalize` 4/4 & `color-computed-rgb` 94/99
+- **核心修复**：
+  - `range_impl.cp`：`g_live_ranges` 改为 `@tls` 并增加 `RangeData.ctx_ptr` 隔离，消除多线程 `qjs_range_on_node_removed` SEGV。
+  - `html_shim_parser_impl.cp`：为 `ParsedDocumentType`/`ParsedDocument` 挂载 `isEqualNode` 代理。
+  - `cssom_color_impl.cp`：修复 `rgb(none)` 误输出 `hsl()` 与 `lch` 无彩度阈值 `1.5e-5`。
+- **验证**：`Node-isEqualNode-xhtml` **14/14**、`Node-normalize` **4/4**（`threads=4`）、`color-computed-rgb` **94/99 (+12)**。

@@ -78,11 +78,13 @@ struct RangeData {
     end_offset: u32,
     collapsed: bool,
     is_live: bool,
+    ctx_ptr: usize = 0,
 }
 
-let g_live_ranges: std.ArrayListUnmanaged(*RangeData) = .empty;
+@tls let g_live_ranges: std.ArrayListUnmanaged(*RangeData) = .empty;
 
-fn liveRangeAdd(ptr: *RangeData) {
+fn liveRangeAdd(ctx: *JSContext, ptr: *RangeData) {
+    ptr.ctx_ptr = unsafe { @intFromPtr(ctx) };
     * = g_live_ranges.append(std.heap.c_allocator, ptr) catch return;
 }
 
@@ -668,7 +670,7 @@ fn createRangeObject(ctx: *JSContext, proto_override: JSValue?, sc: JSValue, so:
         }
     }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
-    liveRangeAdd(data);
+    liveRangeAdd(ctx, data);
     return obj;
 }
 
@@ -2282,6 +2284,7 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     const inserted = jsToUint32(ctx, unsafe { argv[3] });
 
     for (data of g_live_ranges.items) {
+        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
         let changed = false;
         if (jsSameObj(data.start_container, node)) {
             if (data.start_offset > off && data.start_offset <= off + count) {
@@ -2317,6 +2320,7 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     * = JS_ToInt32(ctx, &node_idx, unsafe { argv[4] });
 
     for (data of g_live_ranges.items) {
+        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
         let changed = false;
         if (jsIsObj(parent) && node_idx >= 0) {
             if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
@@ -2363,6 +2367,7 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     const delta: u32 = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) jsToUint32(ctx, unsafe { argv[2] }) else 1;
 
     for (data of g_live_ranges.items) {
+        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
         let changed = false;
         if (jsSameObj(data.start_container, parent) && data.start_offset > insert_idx) {
             data.start_offset += delta;
@@ -2385,6 +2390,7 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     const removed_idx = jsToUint32(ctx, unsafe { argv[2] });
 
     for (data of g_live_ranges.items) {
+        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
         let changed = false;
         if (jsIsObj(data.start_container) && isInclusiveAncestorNode(ctx, removed, data.start_container)) {
             JS_FreeValue(ctx, data.start_container);

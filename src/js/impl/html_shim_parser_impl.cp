@@ -1165,6 +1165,19 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     return obj;
 }
 
+@c fn qjs_parsed_node_is_equal_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const node_ctor = JS_GetPropertyStr(ctx, g, "Node");
+    defer JS_FreeValue(ctx, node_ctor);
+    const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
+    defer JS_FreeValue(ctx, node_proto);
+    const eq_fn = JS_GetPropertyStr(ctx, node_proto, "isEqualNode");
+    defer JS_FreeValue(ctx, eq_fn);
+    if (!JS_IsFunction(ctx, eq_fn)) return jsBool(false);
+    return unsafe { JS_Call(ctx, eq_fn, this_val, argc, argv) };
+}
+
 @c fn qjs_parsed_doctype_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const obj = newProtoInstance(ctx, new_target, "ParsedDocumentType");
     if (jsIsException(obj)) return obj;
@@ -5316,6 +5329,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
 
     // 3. ParsedDocumentType
     const pdt_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, pdt_proto, "isEqualNode", qjs_parsed_node_is_equal_node, 1);
     const pdt_ctor = JS_NewCFunction2(ctx, qjs_parsed_doctype_ctor, "ParsedDocumentType", 4, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pdt_ctor, pdt_proto);
     JS_FreeValue(ctx, pdt_proto);
@@ -5476,6 +5490,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     defineMagicMethod(ctx, pd_proto, "createNodeIterator", 3, 0, qjs_parsed_document_create_traversal);
     defineMagicMethod(ctx, pd_proto, "createTreeWalker", 3, 1, qjs_parsed_document_create_traversal);
 
+    webidlDefineMethod(ctx, pd_proto, "isEqualNode", qjs_parsed_node_is_equal_node, 1);
     const pd_ctor = JS_NewCFunction2(ctx, qjs_parsed_document_ctor, "ParsedDocument", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pd_ctor, pd_proto);
     JS_FreeValue(ctx, pd_proto);
