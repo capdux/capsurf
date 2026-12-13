@@ -29,6 +29,7 @@ import {
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetRuntime,
+    JS_GetProperty,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
@@ -1371,6 +1372,16 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
             }
             JS_FreeValue(ctx, val_res);
         }
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const nl_ctor = JS_GetPropertyStr(ctx, global, "NodeList");
+        defer JS_FreeValue(ctx, nl_ctor);
+        if (JS_IsFunction(ctx, nl_ctor)) {
+            let args: [1]JSValue = [out];
+            const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, out);
+            return nl;
+        }
         return out;
     }
     return fsCallProtoMethod1(ctx, "Element", "querySelectorAll", this_val, sel);
@@ -1511,6 +1522,28 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
     return jsUndefined();
 }
 
+fn fsGetOrCreateUnscopables(ctx: *JSContext, proto: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
+    defer JS_FreeValue(ctx, sym_ctor);
+    const unscopables_sym = JS_GetPropertyStr(ctx, sym_ctor, "unscopables");
+    defer JS_FreeValue(ctx, unscopables_sym);
+    if (jsIsUndefined(unscopables_sym) || jsIsNull(unscopables_sym)) return jsUndefined();
+    const atom = JS_ValueToAtom(ctx, unscopables_sym);
+    defer JS_FreeAtom(ctx, atom);
+
+    const existing = JS_GetProperty(ctx, proto, atom);
+    if (existing.tag == JS_TAG_OBJECT) {
+        return existing;
+    }
+    JS_FreeValue(ctx, existing);
+
+    const obj = JS_NewObject(ctx);
+    * = JS_DefinePropertyValue(ctx, proto, atom, JS_DupValue(ctx, obj), JS_PROP_CONFIGURABLE);
+    return obj;
+}
+
 fn installChildNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
     if (proto.tag != JS_TAG_OBJECT) return;
 
@@ -1526,6 +1559,15 @@ fn installChildNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
     if (!fsHasProp(ctx, proto, "remove")) {
         webidlDefineMethod(ctx, proto, "remove", qjs_child_remove, 0);
     }
+
+    const unscopables = fsGetOrCreateUnscopables(ctx, proto);
+    if (unscopables.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(ctx, unscopables, "before", jsBool(true));
+        * = JS_SetPropertyStr(ctx, unscopables, "after", jsBool(true));
+        * = JS_SetPropertyStr(ctx, unscopables, "replaceWith", jsBool(true));
+        * = JS_SetPropertyStr(ctx, unscopables, "remove", jsBool(true));
+    }
+    JS_FreeValue(ctx, unscopables);
 }
 
 fn installParentNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
@@ -1546,6 +1588,14 @@ fn installParentNodeMethodsOnProto(ctx: *JSContext, proto: JSValue) {
     if (!fsHasProp(ctx, proto, "querySelectorAll")) {
         webidlDefineMethod(ctx, proto, "querySelectorAll", qjs_parent_query_selector_all, 1);
     }
+
+    const unscopables = fsGetOrCreateUnscopables(ctx, proto);
+    if (unscopables.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(ctx, unscopables, "prepend", jsBool(true));
+        * = JS_SetPropertyStr(ctx, unscopables, "append", jsBool(true));
+        * = JS_SetPropertyStr(ctx, unscopables, "replaceChildren", jsBool(true));
+    }
+    JS_FreeValue(ctx, unscopables);
 }
 
 @c fn qjs_install_child_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2750,6 +2800,19 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
     return jsNull();
 }
 
+@c fn qjs_df_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT || fsGetIntProp(ctx, this_val, "nodeType", 0) != DOCUMENT_FRAGMENT_NODE) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getElementById' on 'DocumentFragment': 1 argument required, but only 0 present.");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const id_s = unsafe { ptr.?[0..len] };
+    return fsFindElementById(ctx, this_val, id_s);
+}
+
 @c fn qjs_sr_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNull();
@@ -2836,6 +2899,8 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, df_proto, "replaceChildren", qjs_parent_replace_children, 0);
     webidlDefineMethod(ctx, df_proto, "querySelector", qjs_parent_query_selector, 1);
     webidlDefineMethod(ctx, df_proto, "querySelectorAll", qjs_parent_query_selector_all, 1);
+    webidlDefineMethod(ctx, df_proto, "getElementById", qjs_df_get_element_by_id, 1);
+    installParentNodeMethodsOnProto(ctx, df_proto);
 
     const df_ctor = JS_NewCFunction2(ctx, qjs_document_fragment_ctor, "DocumentFragment", 0, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, df_ctor, df_proto);
@@ -2934,6 +2999,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     if (el_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, el_ctor)) {
         const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
         installParentNodeMethodsOnProto(ctx, el_proto);
+        installChildNodeMethodsOnProto(ctx, el_proto);
         JS_FreeValue(ctx, el_proto);
     }
     JS_FreeValue(ctx, el_ctor);

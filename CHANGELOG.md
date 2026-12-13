@@ -7498,3 +7498,8 @@
 - **修改**：
   - `src/css/cascade.cp`、`src/js/impl/selection_impl.cp`、`src/layout/{inline_ifc,inline_text,taffy_driver}.cp`、`src/cdp/{session,css,accessibility,page}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch74` 12/12 (100%)**、**`batch75` 34/38 (+15)**、**`container-queries/` 53/67 (零崩溃)**，`/css/css-conditional/` 达 **121/135**）
+
+### Phase 1517 (2026-12-14)
+- **修改**：
+  - `src/js/impl/{fragment_shadow_impl,node_core_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（通关 **7 个 `/dom/nodes/` 文件**：**`ChildNode-*` 3/3 (123/123)**、**`DocumentFragment-*` 3/3 (7/7)**、**`Node-textContent` 81/81**、**`remove-unscopable` 6/6**、**`remove-next-sibling-during-replace-with` 1/1**）

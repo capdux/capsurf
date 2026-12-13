@@ -3391,6 +3391,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
         const k = JS_GetPropertyUint32(ctx, old_kids_arr, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
             * = JS_SetPropertyStr(ctx, k, "parentNode", jsNull());
+            * = JS_SetPropertyStr(ctx, k, "_ownerFragment", jsNull());
         }
         if (need_mutation_record) {
             old_kids.append(alloc, k) catch {
@@ -4006,6 +4007,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "nodeValue", qjs_node_get_node_value, qjs_node_set_node_value, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, node_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
     }
 
     if (el_proto.tag == JS_TAG_OBJECT) {
@@ -4112,13 +4114,6 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_doc_node_methods", qjs_nc_install_doc_node_methods, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_char_subclasses", qjs_nc_install_char_subclasses, 0);
     webidlDefineMethod(ctx, global_obj, "characterDataReplaceData", qjs_nc_character_data_replace_data, 4);
-    const node_ctor = JS_GetPropertyStr(ctx, global_obj, "Node");
-    const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
-    if (node_proto.tag == JS_TAG_OBJECT) {
-        defineGetterSetter(ctx, node_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
-    }
-    JS_FreeValue(ctx, node_proto);
-    JS_FreeValue(ctx, node_ctor);
 }
 
 // ============================================================================

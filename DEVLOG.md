@@ -5277,3 +5277,9 @@
   - `src/cdp/{session,css,accessibility,page}.cp`：全部 `create(StyleSheet)` 补齐 `StyleSheet{}` 默认初始化（根治 Debug 未初始化 `scope_shadow_root`），并清理 `sync_named_val` 残留异常。
   - `src/css/cascade.cp` & `src/js/impl/selection_impl.cp`：`container_rules` 上限 `8 -> 64` + 括号嵌套条件求值；`g_live_selections` `@tls` + `ctx_ptr` 隔离消除 `qjs_sel_on_node_removed` GPF。
 - **验证**：`batch74` **12/12 (100%, 8.55s)**，`batch75` **34/38 (14.77s)**，`container-queries/` **53/67 (243/258, 16.58s)**。
+
+## Phase 1517: 通关 7 个 `/dom/nodes/` WPT 文件（`ChildNode-*` & `DocumentFragment-*` 全系列 100%）
+- **核心修复**：
+  - `src/js/impl/node_core_impl.cp`：将 `Node.prototype.baseURI` 移入 `qjs_patch_node_core`，并在 `qjs_element_set_text_content` 清空子节点时置空 `_ownerFragment`。
+  - `src/js/impl/fragment_shadow_impl.cp`：为 `el_proto` 补充 `installChildNodeMethodsOnProto` 与 `[Symbol.unscopables]`（`fsGetOrCreateUnscopables`），为 `df_proto` 补充 `getElementById` 并包装 `querySelectorAll` 返回 `NodeList`。
+- **验证**：`ChildNode-{after,before,replaceWith}` (123/123)、`DocumentFragment-getElementById` (5/5)、`Node-textContent` (81/81)、`remove-unscopable` (6/6)、`remove-next-sibling-during-replace-with` (1/1) 全绿。
