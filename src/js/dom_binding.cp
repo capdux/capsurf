@@ -6358,6 +6358,15 @@ pub fn mountDom(
     const doc_val = JS_NewObjectClass(raw_ctx, g_document_class_id);
     * = JS_SetOpaque(doc_val, unsafe { @ptrCast(dom_ctx) });
     * = JS_SetPropertyStr(raw_ctx, doc_val, "_nid", jsInt(0));
+    if (doc.has_doctype) {
+        const dt_info = JS_NewObject(raw_ctx);
+        * = JS_SetPropertyStr(raw_ctx, dt_info, "name", jsNewString(raw_ctx, doc.doctype_name));
+        * = JS_SetPropertyStr(raw_ctx, dt_info, "publicId", jsNewString(raw_ctx, doc.doctype_public_id));
+        * = JS_SetPropertyStr(raw_ctx, dt_info, "systemId", jsNewString(raw_ctx, doc.doctype_system_id));
+        * = JS_SetPropertyStr(raw_ctx, doc_val, "_doctypeInfo", dt_info);
+    } else {
+        * = JS_SetPropertyStr(raw_ctx, doc_val, "_doctypeInfo", jsNull());
+    }
 
     // Register globals
     const global_obj = ctx.getGlobal();

@@ -1616,7 +1616,11 @@ fn fmtSl(alloc: std.mem.Allocator, ev: []const u8, clampZero: bool): []const u8 
     let v = jsParseFloat(ev);
     if (!std.math.isFinite(v)) return "0";
     if (clampZero && v < 0.0) v = 0.0;
-    return fmtFixed(alloc, v, 8);
+    const num_str = fmtFixed(alloc, v, 8);
+    if (endsWithIgnoreCase(ev, "%")) {
+        return std.fmt.allocPrint(alloc, "{s}%", .{num_str}) catch ev;
+    }
+    return num_str;
 }
 
 fn fmtWb(alloc: std.mem.Allocator, ev: []const u8): []const u8 {

@@ -208,7 +208,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (251 全量) | **157/251 (10,589/12,729, 83.2% subtests, Phase 1446 `wpt_native_cli`)** | Phase 1446 `wpt_native_cli` 8 线程实测基线刷新 |
+| `/dom/nodes/` (251 全量) | **160+/251 (10,600+/12,729, Phase 1457 增量实测)** | Phase 1456-1457 修复 Quirks `getElementsByClassName-14` **1/1**、`DocumentType-literal` **2/2** 全绿、`Document-constructor` **4/5** |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
@@ -355,7 +355,7 @@
 | `/WebCryptoAPI/digest/` (5 全量) | **5/5 (535/535, 100.0% 全绿, Phase 1452 `wpt_native_cli`)** | Phase 1452 接入 Zig `std.crypto.hash.sha3` 补齐 `SHA3-256/384/512`、`cSHAKE128/256`、`TurboSHAKE128/256`、`KT128/256`（**+4/+419**），全量收官（已全过不再重测） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
-| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **28+/49 (11,810+/11,982, Phase 1455 `wpt_native_cli`)** | Phase 1455 修复 `Big5` `[0x81, 0x40]` 边界与 `encodeInto` `Uint8ClampedArray` 拒绝：`textdecoder-eof` **2/2** 全绿、`encodeInto` **110/111** |
+| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **30+/49 (11,820+/11,982, Phase 1457 `wpt_native_cli`)** | Phase 1457 修复 `xhr_sse_impl.cp` `overrideMimeType`/BOM/`Replacement` 与 `encodeInto` detached buffer：`replacement-encodings` **12/12**、`encodeInto` **111/111** 全绿（**+2 文件全绿**） |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
 | `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |

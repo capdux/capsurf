@@ -2589,7 +2589,7 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
         ibSetProtoFromCtorName(ctx, gt, el, "MathMLElement", "MathMLElement");
         return JS_DupValue(ctx, el);
     }
-    if (ns_s.len > 0 && !std.mem.eql(u8, ns_s, IB_HTML_NS)) {
+    if (!std.mem.eql(u8, ns_s, IB_HTML_NS)) {
         return JS_DupValue(ctx, el);
     }
 

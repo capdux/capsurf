@@ -1871,6 +1871,8 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                                 }
                             }
                         }
+                    } else if (!is_comma && ch_parts.len == 3 && hasWordPrefixCI(body, "none") && startsWithIgnoreCase(s, "hsla(")) {
+                        return std.fmt.allocPrint(nctx.alloc, "hsl({s}", .{ s[5..] }) catch val;
                     }
                 }
             }

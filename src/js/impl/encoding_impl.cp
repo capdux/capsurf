@@ -1598,10 +1598,14 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
     let dst_len: usize = 0;
     const dst_ptr = JS_GetUint8Array(ctx, &dst_len, dst_arg);
-    if (dst_ptr == null) {
-        return webidlThrowTypeError(ctx, "Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+    let empty_dst: [0]u8 = [];
+    let dst: []u8 = empty_dst[0..0];
+    if (dst_ptr != null) {
+        dst = unsafe { dst_ptr.?[0..dst_len] };
+    } else {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
     }
-    let dst = unsafe { dst_ptr.?[0..dst_len] };
     let src_len: usize = 0;
     const src_ptr = JS_ToCStringLen2(ctx, &src_len, unsafe { argv[0] }, 0);
     if (src_ptr == null) return jsException();

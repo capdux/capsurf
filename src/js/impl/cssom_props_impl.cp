@@ -1525,7 +1525,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
             defer slash_parts.deinit(alloc);
-            if (slash_parts.items.len != 1 && slash_parts.items.len != 2) return false;
+            if (slash_parts.items.len != 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
             defer main_toks.deinit(alloc);
             if (main_toks.items.len != 2) return false;

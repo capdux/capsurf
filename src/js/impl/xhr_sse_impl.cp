@@ -3,6 +3,10 @@
 // XMLHttpRequest, and EventSource.
 
 import {
+    lookupEncodingLabel,
+    EncodingLabel,
+} from "cap:encoding";
+import {
     isValidHeaderName,
     isValidHeaderValue,
     stripHttpWhitespace,
@@ -49,6 +53,7 @@ import {
     JS_CallConstructor,
     JS_NewStringLen,
     JS_NewArrayBufferCopy,
+    JS_NewUint8ArrayCopy,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
     JS_ParseJSON,
@@ -1191,6 +1196,138 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
     return jsUndefined();
 }
 
+fn xhrEqAsciiIgnoreCase(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        const ca = if (a[i] >= 'A' && a[i] <= 'Z') a[i] + 32 else a[i];
+        const cb = if (b[i] >= 'A' && b[i] <= 'Z') b[i] + 32 else b[i];
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+fn xhrIsReplacementEncoding(charset: []const u8): bool {
+    if (lbl := lookupEncodingLabel(charset)) {
+        if (lbl == EncodingLabel.Replacement) return true;
+    }
+    return xhrEqAsciiIgnoreCase(charset, "replacement") ||
+        xhrEqAsciiIgnoreCase(charset, "csiso2022kr") ||
+        xhrEqAsciiIgnoreCase(charset, "hz-gb-2312") ||
+        xhrEqAsciiIgnoreCase(charset, "iso-2022-kr") ||
+        xhrEqAsciiIgnoreCase(charset, "iso-2022-cn") ||
+        xhrEqAsciiIgnoreCase(charset, "iso-2022-cn-ext");
+}
+
+fn xhrExtractCharsetFromMime(mime: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i < mime.len) : (i += 1) {
+        if (mime[i] == ';') {
+            let j = i + 1;
+            while (j < mime.len && (mime[j] == ' ' || mime[j] == '\t')) : (j += 1) {}
+            if (j + 7 <= mime.len && xhrEqAsciiIgnoreCase(mime[j..j + 7], "charset")) {
+                j += 7;
+                while (j < mime.len && (mime[j] == ' ' || mime[j] == '\t')) : (j += 1) {}
+                if (j < mime.len && mime[j] == '=') {
+                    j += 1;
+                    while (j < mime.len && (mime[j] == ' ' || mime[j] == '\t')) : (j += 1) {}
+                    if (j < mime.len && mime[j] == '"') {
+                        j += 1;
+                        let end = j;
+                        while (end < mime.len && mime[end] != '"') : (end += 1) {}
+                        if (end > j) return mime[j..end];
+                    } else {
+                        let end = j;
+                        while (end < mime.len && mime[end] != ';' && mime[end] != ' ' && mime[end] != '\t') : (end += 1) {}
+                        if (end > j) return mime[j..end];
+                    }
+                }
+            }
+        }
+    }
+    return null;
+}
+
+fn xhrTryTextDecoder(ctx: *JSContext, charset: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const td_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TextDecoder") };
+    defer JS_FreeValue(ctx, td_ctor);
+    if (!JS_IsFunction(ctx, td_ctor)) return jsUndefined();
+    const enc_val = newJsStr(ctx, charset);
+    defer JS_FreeValue(ctx, enc_val);
+    let args: [1]JSValue = [enc_val];
+    const td = unsafe { JS_CallConstructor(ctx, td_ctor, 1, @ptrCast(&args)) };
+    if (jsIsException(td)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return td;
+}
+
+fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8): []u8 {
+    let td = jsUndefined();
+
+    if (d.override_mime.len > 0) {
+        if (cs := xhrExtractCharsetFromMime(d.override_mime)) {
+            if (xhrIsReplacementEncoding(cs)) {
+                return dupSlice(if (bytes.len > 0) "\xEF\xBF\xBD" else "");
+            }
+            td = xhrTryTextDecoder(ctx, cs);
+        }
+    }
+
+    if (jsIsUndefined(td)) {
+        if (ct := findHeaderValue(&d.resp_headers, "content-type")) {
+            if (cs := xhrExtractCharsetFromMime(ct)) {
+                if (xhrIsReplacementEncoding(cs)) {
+                    return dupSlice(if (bytes.len > 0) "\xEF\xBF\xBD" else "");
+                }
+                td = xhrTryTextDecoder(ctx, cs);
+            }
+        }
+    }
+
+    if (jsIsUndefined(td)) {
+        let bom_enc: []const u8 = "utf-8";
+        if (bytes.len >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf) {
+            bom_enc = "utf-8";
+        } else if (bytes.len >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff) {
+            bom_enc = "utf-16be";
+        } else if (bytes.len >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe) {
+            bom_enc = "utf-16le";
+        }
+        td = xhrTryTextDecoder(ctx, bom_enc);
+    }
+
+    if (jsIsUndefined(td)) return dupSlice("");
+    defer JS_FreeValue(ctx, td);
+
+    const dec_fn = unsafe { JS_GetPropertyStr(ctx, td, "decode") };
+    defer JS_FreeValue(ctx, dec_fn);
+    if (!JS_IsFunction(ctx, dec_fn)) return dupSlice("");
+
+    const u8_arr = if (bytes.len > 0) unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(bytes.ptr), bytes.len) } else unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast("".ptr), 0) };
+    if (jsIsException(u8_arr)) {
+        clearPendingException(ctx);
+        return dupSlice("");
+    }
+    defer JS_FreeValue(ctx, u8_arr);
+
+    let dargs: [1]JSValue = [u8_arr];
+    const out = unsafe { JS_Call(ctx, dec_fn, td, 1, @ptrCast(&dargs)) };
+    if (jsIsException(out)) {
+        clearPendingException(ctx);
+        return dupSlice("");
+    }
+    defer JS_FreeValue(ctx, out);
+
+    if (decoded := jsValToOwnedSlice(ctx, out)) {
+        return decoded;
+    }
+    return dupSlice("");
+}
+
 @c fn qjs_xhr_on_fetch_buf(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -1200,19 +1337,34 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
     if (d.aborted) return jsUndefined();
 
-    d.ready_state = 3;
-    xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
-    if (d.aborted) return jsUndefined();
+    if (std.mem.eql(u8, d.response_type, "arraybuffer")) {
+        d.ready_state = 3;
+        xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
+        if (d.aborted) return jsUndefined();
 
-    freeSlice(d.response_text);
-    d.response_text = dupSlice("");
-    JS_FreeValue(ctx, d.response_val);
-    d.response_val = if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
+        freeSlice(d.response_text);
+        d.response_text = dupSlice("");
+        JS_FreeValue(ctx, d.response_val);
+        d.response_val = if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
 
-    d.ready_state = 4;
-    xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
-    xhrEmit(ctx, xhr_obj, d, "load", 4);
-    xhrEmit(ctx, xhr_obj, d, "loadend", 6);
+        d.ready_state = 4;
+        xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
+        xhrEmit(ctx, xhr_obj, d, "load", 4);
+        xhrEmit(ctx, xhr_obj, d, "loadend", 6);
+        return jsUndefined();
+    }
+
+    let ab_size: usize = 0;
+    let bytes: []const u8 = "";
+    if (argc >= 1) {
+        const ab_ptr = unsafe { JS_GetArrayBuffer(ctx, &ab_size, argv[0]) };
+        if (ab_ptr != null && ab_size > 0) {
+            bytes = unsafe { ab_ptr.?[0..ab_size] };
+        }
+    }
+    const decoded = xhrDecodeResponseBytes(ctx, d, bytes);
+    defer freeSlice(decoded);
+    finalizeXhrTextResponse(ctx, xhr_obj, d, decoded);
     return jsUndefined();
 }
 
@@ -1322,32 +1474,30 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
     if (d.aborted) return jsUndefined();
 
-    if (std.mem.eql(u8, d.response_type, "arraybuffer")) {
-        const ab_fn = unsafe { JS_GetPropertyStr(ctx, resp, "arrayBuffer") };
-        if (JS_IsFunction(ctx, ab_fn)) {
-            const p = unsafe { JS_Call(ctx, ab_fn, resp, 0, @ptrCast(&xhr_obj)) };
-            JS_FreeValue(ctx, ab_fn);
-            if (!jsIsException(p)) {
-                const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
-                if (JS_IsFunction(ctx, then_fn)) {
-                    let fdata: [1]JSValue = [xhr_obj];
-                    const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_buf, "xhrBuf", 1, 0, 1, @ptrCast(&fdata)) };
-                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, 0, 1, @ptrCast(&fdata)) };
-                    let t_args: [2]JSValue = [on_ok, on_err];
-                    const pr = unsafe { JS_Call(ctx, then_fn, p, 2, @ptrCast(&t_args)) };
-                    JS_FreeValue(ctx, on_ok);
-                    JS_FreeValue(ctx, on_err);
-                    if (jsIsException(pr)) clearPendingException(ctx) else JS_FreeValue(ctx, pr);
-                }
-                if (jsIsException(then_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, then_fn);
-                JS_FreeValue(ctx, p);
-                return jsUndefined();
-            } else {
-                clearPendingException(ctx);
+    const ab_fn = unsafe { JS_GetPropertyStr(ctx, resp, "arrayBuffer") };
+    if (JS_IsFunction(ctx, ab_fn)) {
+        const p = unsafe { JS_Call(ctx, ab_fn, resp, 0, @ptrCast(&xhr_obj)) };
+        JS_FreeValue(ctx, ab_fn);
+        if (!jsIsException(p)) {
+            const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+            if (JS_IsFunction(ctx, then_fn)) {
+                let fdata: [1]JSValue = [xhr_obj];
+                const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_buf, "xhrBuf", 1, 0, 1, @ptrCast(&fdata)) };
+                const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, 0, 1, @ptrCast(&fdata)) };
+                let t_args: [2]JSValue = [on_ok, on_err];
+                const pr = unsafe { JS_Call(ctx, then_fn, p, 2, @ptrCast(&t_args)) };
+                JS_FreeValue(ctx, on_ok);
+                JS_FreeValue(ctx, on_err);
+                if (jsIsException(pr)) clearPendingException(ctx) else JS_FreeValue(ctx, pr);
             }
+            if (jsIsException(then_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, then_fn);
+            JS_FreeValue(ctx, p);
+            return jsUndefined();
         } else {
-            if (jsIsException(ab_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, ab_fn);
+            clearPendingException(ctx);
         }
+    } else {
+        if (jsIsException(ab_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, ab_fn);
     }
 
     const txt_fn = unsafe { JS_GetPropertyStr(ctx, resp, "text") };
@@ -1595,7 +1745,13 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         }
     }
 
-    finalizeXhrTextResponse(ctx, xhr_obj, d, body_bytes);
+    if (std.mem.eql(u8, d.response_type, "arraybuffer")) {
+        finalizeXhrTextResponse(ctx, xhr_obj, d, body_bytes);
+    } else {
+        const decoded = xhrDecodeResponseBytes(ctx, d, body_bytes);
+        defer freeSlice(decoded);
+        finalizeXhrTextResponse(ctx, xhr_obj, d, decoded);
+    }
     return true;
 }
 

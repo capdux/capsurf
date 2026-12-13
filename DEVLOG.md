@@ -4903,3 +4903,10 @@
   - `animations_css_impl.cp`：`canonicalizeRegisteredTokenAlloc` 对含括号数学表达式先求值再插值（`variables-animation-math-functions` 全绿，**209/224, 628/698**）。
   - `window_page_ops_impl.cp`：Quirks Mode `getElementsByClassName` ASCII 大小写不敏感（`getElementsByClassName-14` **1/1**）。
 - **验证**：`readable-byte-streams` **9/10 (233/248)**、`css-variables` **209/224 (628/698)**、`getElementsByClassName-14` **1/1**。
+
+## Phase 1457: Encoding `replacement-encodings` 12/12 & `encodeInto` 111/111・DOM `DocumentType-literal` 2/2
+- **核心修复**：
+  - `xhr_sse_impl.cp` & `encoding_impl.cp`：`overrideMimeType`/`Content-Type`/BOM 响应字节解码与 `Replacement` 直出 `\xEF\xBF\xBD`、`encodeInto` detached `Uint8Array` 返回 `{read:0, written:0}`（`replacement-encodings` **12/12**、`encodeInto` **111/111**）。
+  - `dom_binding.cp` & `index_boot_impl.cp` & `window_lifecycle_doc_impl.cp`：主文档 `_doctypeInfo` 挂载、非 HTML 命名空间不升级 `HTMLElement`、`JS_CallConstructor2` 透传 `new_target`（`DocumentType-literal` **2/2**、`Document-constructor` **4/5**）。
+  - `cssom_props_impl.cp` & `cssom_norm_impl.cp` & `cssom_color_impl.cp`：`alpha(from ...)` 必填 `/`、`hsla`->`hsl`（`alpha-color-*` **77/94**）。
+- **验证**：`replacement-encodings` **12/12**、`encodeInto` **111/111**、`DocumentType-literal` **2/2**、`Document-constructor` **4/5**、`alpha-color-*` **77/94**。

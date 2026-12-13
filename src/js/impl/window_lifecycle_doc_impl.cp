@@ -63,6 +63,7 @@ import {
 @c {
     "quickjs.h",
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
 }
 
 // ============================================================================
@@ -1153,10 +1154,11 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 }
 
 @c fn qjs_wld_wrapped_doc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = new_target; * = argc; * = argv; * = magic;
+    * = argc; * = argv; * = magic;
     const orig_ctor = unsafe { func_data[0] };
     let d_a: [1]JSValue = [jsUndefined()];
-    const inst = unsafe { JS_CallConstructor(ctx, orig_ctor, 0, @ptrCast(&d_a[0])) };
+    const target = if (jsIsUndefined(new_target)) orig_ctor else new_target;
+    const inst = unsafe { JS_CallConstructor2(ctx, orig_ctor, target, 0, @ptrCast(&d_a[0])) };
     if (jsIsException(inst)) return inst;
     if (wldIsObj(inst) && !wldGetPropBool(ctx, inst, "_nid")) {
         unsafe { * = JS_SetPropertyStr(ctx, inst, "_isJsDocument", jsBool(true)); }
