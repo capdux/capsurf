@@ -7618,3 +7618,9 @@
 - `src/layout/taffy_driver.cp`: 新增 `td_applyPseudoLeafVerticalAlign` 对齐伪元素叶子基线，`display-contents-before-after-002.html` **1/1 (100% PASS)**。
 - `src/render/painter.cp`: 新增 `advanceInlineScaledX` 穿透 `display: contents`/`inline` 累加 `scaled_h` 步进，`display-contents-whitespace-inside-inline.html` **1/1 (100% PASS)**，`/css/css-display/` 非 `testdriver` 全部通关。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1537 进展。
+
+## Phase 1538: `/css/css-cascade/` 90/90 (100%), `name-validation` (5/5) & `adoption.window` (6/6) (2026-12-14)
+- `src/js/impl/window_css_gcs_impl.cp`: `gcsGetComputedDefaultValue` 补齐 `stroke`、`color-interpolation`、`marker-*`、`paint-order`、`shape-rendering`、`stop-color`、`vector-effect` 9 项 SVG 属性初始值，`all-prop-revert-layer.html` **323/323 (100% PASS)**，`/css/css-cascade/` **90/90 (100%)** 全目录通关。
+- `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/element_core_impl.cp`: 严格按 WHATWG DOM 规范校验 `localName` 与 `namespacePrefix`（含 `'='` 合法前缀），`name-validation.html` **5/5 (100% PASS)**。
+- `src/js/impl/fragment_shadow_impl.cp`, `src/js/impl/node_core_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`: `ShadowRoot` 与 `appendChild`/`insertBefore` 统一用 `JS_DefinePropertyValueStr` 更新 `ownerDocument`，`adoption.window.html` **6/6 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1538 进展。

@@ -814,10 +814,18 @@ fn deIsValidElementLocalName(s: []const u8): bool {
     let view = std.unicode.Utf8View.init(s) catch return false;
     let it = view.iterator();
     const first = it.nextCodepoint() orelse return false;
-    const first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':' || first >= 0x80;
-    if (!first_ok) return false;
-    while (cp := it.nextCodepoint()) {
-        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    const is_ascii_alpha = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+    const is_other_start = first == '_' || first == ':' || first >= 0x80;
+    if (!is_ascii_alpha && !is_other_start) return false;
+    if (is_ascii_alpha) {
+        while (cp := it.nextCodepoint()) {
+            if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+        }
+    } else {
+        while (cp := it.nextCodepoint()) {
+            const ok = (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '-' || cp == '.' || cp == ':' || cp == '_' || cp >= 0x80;
+            if (!ok) return false;
+        }
     }
     return true;
 }
@@ -2586,8 +2594,61 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     defer JS_FreeValue(ctx, ns_js);
 
     const colon_opt = deIndexOfByte(qn, ':');
-    const prefix_js = if (colon_opt != null) jsNewString(ctx, qn[0..colon_opt.?]) else jsNull();
-    const local_js = if (colon_opt != null) jsNewString(ctx, qn[colon_opt.? + 1 .. qn.len]) else jsNewString(ctx, qn);
+    const has_prefix = colon_opt != null;
+    const prefix_slice: []const u8 = if (colon_opt != null) qn[0..colon_opt.?] else "";
+    const local_slice: []const u8 = if (colon_opt != null) qn[colon_opt.? + 1 .. qn.len] else qn;
+
+    if (has_prefix) {
+        if (!deIsValidNamespacePrefix(prefix_slice) || deIsInvalidAttrName(local_slice) || deIndexOfByte(local_slice, ':') != null) {
+            const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttributeNS' on 'Document': '{s}' is not a valid qualified name.", .{qn}) catch return jsException();
+            defer arena.free(msg);
+            * = deThrowDomEx(ctx, msg, "InvalidCharacterError");
+            const exc = JS_GetException(ctx);
+            if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(5), false, true, false);
+            return JS_Throw(ctx, exc);
+        }
+    } else {
+        if (deIsInvalidAttrName(qn)) {
+            const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttributeNS' on 'Document': '{s}' is not a valid attribute name.", .{qn}) catch return jsException();
+            defer arena.free(msg);
+            * = deThrowDomEx(ctx, msg, "InvalidCharacterError");
+            const exc = JS_GetException(ctx);
+            if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(5), false, true, false);
+            return JS_Throw(ctx, exc);
+        }
+    }
+
+    const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
+    const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
+    const is_xml_ns = has_ns && std.mem.eql(u8, ns_slice, XML_NS);
+    const is_xmlns_ns = has_ns && std.mem.eql(u8, ns_slice, XMLNS_NS);
+    if (has_prefix && !has_ns) {
+        * = deThrowDomEx(ctx, "Failed to execute 'createAttributeNS' on 'Document': A prefix cannot be used when namespace is null.", "NamespaceError");
+        const exc = JS_GetException(ctx);
+        if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(14), false, true, false);
+        return JS_Throw(ctx, exc);
+    }
+    if (has_prefix && std.mem.eql(u8, prefix_slice, "xml") && !is_xml_ns) {
+        * = deThrowDomEx(ctx, "Failed to execute 'createAttributeNS' on 'Document': The 'xml' prefix requires the XML namespace.", "NamespaceError");
+        const exc = JS_GetException(ctx);
+        if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(14), false, true, false);
+        return JS_Throw(ctx, exc);
+    }
+    if ((std.mem.eql(u8, qn, "xmlns") || (has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) && !is_xmlns_ns) {
+        * = deThrowDomEx(ctx, "Failed to execute 'createAttributeNS' on 'Document': The 'xmlns' prefix/name requires the XMLNS namespace.", "NamespaceError");
+        const exc = JS_GetException(ctx);
+        if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(14), false, true, false);
+        return JS_Throw(ctx, exc);
+    }
+    if (is_xmlns_ns && !std.mem.eql(u8, qn, "xmlns") && !(has_prefix && std.mem.eql(u8, prefix_slice, "xmlns"))) {
+        * = deThrowDomEx(ctx, "Failed to execute 'createAttributeNS' on 'Document': The XMLNS namespace requires 'xmlns'.", "NamespaceError");
+        const exc = JS_GetException(ctx);
+        if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(14), false, true, false);
+        return JS_Throw(ctx, exc);
+    }
+
+    const prefix_js = if (has_prefix) jsNewString(ctx, prefix_slice) else jsNull();
+    const local_js = jsNewString(ctx, local_slice);
     const qn_js = jsNewString(ctx, qn);
     const empty_s = jsNewString(ctx, "");
     defer JS_FreeValue(ctx, prefix_js);

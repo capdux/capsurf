@@ -3198,7 +3198,9 @@ fn gcsGetComputedDefaultValue(
         std.mem.eql(u8, lower, "text-combine-upright") || std.mem.eql(u8, lower, "bookmark-level") ||
         std.mem.eql(u8, lower, "scroll-snap-type") || std.mem.eql(u8, lower, "scroll-snap-align") ||
         std.mem.eql(u8, lower, "counter-set") || std.mem.eql(u8, lower, "offset-path") ||
-        std.mem.eql(u8, lower, "d")) return "none";
+        std.mem.eql(u8, lower, "d") || std.mem.eql(u8, lower, "stroke") ||
+        std.mem.eql(u8, lower, "marker-start") || std.mem.eql(u8, lower, "marker-mid") ||
+        std.mem.eql(u8, lower, "marker-end") || std.mem.eql(u8, lower, "vector-effect")) return "none";
     if (std.mem.eql(u8, lower, "flood-opacity") || std.mem.eql(u8, lower, "fill-opacity") ||
         std.mem.eql(u8, lower, "stroke-opacity") || std.mem.eql(u8, lower, "stop-opacity")) return "1";
     if (std.mem.eql(u8, lower, "content-visibility") || std.mem.eql(u8, lower, "visibility")) return "visible";
@@ -3211,14 +3213,14 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "position-anchor") || std.mem.eql(u8, lower, "color-scheme") ||
         std.mem.eql(u8, lower, "background-blend-mode") || std.mem.eql(u8, lower, "mix-blend-mode") ||
         std.mem.eql(u8, lower, "scroll-snap-stop") || std.mem.eql(u8, lower, "offset-position") ||
-        std.mem.eql(u8, lower, "font-variant-alternates")) return "normal";
+        std.mem.eql(u8, lower, "font-variant-alternates") || std.mem.eql(u8, lower, "paint-order")) return "normal";
     if (std.mem.eql(u8, lower, "text-box-edge") || std.mem.eql(u8, lower, "quotes") ||
         std.mem.eql(u8, lower, "overflow-anchor") || std.mem.eql(u8, lower, "forced-color-adjust") ||
         std.mem.eql(u8, lower, "isolation") || std.mem.eql(u8, lower, "scroll-axis-lock") ||
         std.mem.eql(u8, lower, "offset-anchor") || std.mem.eql(u8, lower, "offset-rotate") ||
         std.mem.eql(u8, lower, "scroll-behavior") || std.mem.eql(u8, lower, "text-rendering") ||
         std.mem.eql(u8, lower, "text-size-adjust") || std.mem.eql(u8, lower, "rx") ||
-        std.mem.eql(u8, lower, "ry")) return "auto";
+        std.mem.eql(u8, lower, "ry") || std.mem.eql(u8, lower, "shape-rendering")) return "auto";
     if (std.mem.eql(u8, lower, "text-orientation")) return "mixed";
     if (std.mem.eql(u8, lower, "perspective-origin") || std.mem.eql(u8, lower, "transform-origin")) {
         return gcsGetDefaultOriginComputed(ctx, alloc, global_obj, element, cmap);
@@ -3228,8 +3230,10 @@ fn gcsGetComputedDefaultValue(
         return if (std.mem.eql(u8, normalized_pseudo, "::before") || std.mem.eql(u8, normalized_pseudo, "::after")) "none" else "normal";
     }
     if (std.mem.eql(u8, lower, "bookmark-state")) return "open";
+    if (std.mem.eql(u8, lower, "color-interpolation")) return "srgb";
     if (std.mem.eql(u8, lower, "color-interpolation-filters")) return "linearrgb";
-    if (std.mem.eql(u8, lower, "flood-color") || std.mem.eql(u8, lower, "fill")) return "rgb(0, 0, 0)";
+    if (std.mem.eql(u8, lower, "flood-color") || std.mem.eql(u8, lower, "fill") ||
+        std.mem.eql(u8, lower, "stop-color")) return "rgb(0, 0, 0)";
     if (std.mem.eql(u8, lower, "lighting-color")) return "rgb(255, 255, 255)";
     if (std.mem.eql(u8, lower, "shape-image-threshold")) return "0";
     if (std.mem.eql(u8, lower, "shape-margin") || std.mem.eql(u8, lower, "offset-distance") ||

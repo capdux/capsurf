@@ -5382,3 +5382,7 @@
 ## Phase 1537: WHATWG 228 项编码标签表与 `display: contents` 行内基线/步进对齐
 - **完整 WHATWG Encoding 归一化**：扩充 `WLD_ENCODING_LABELS` 至 228 个标准标签，并按 WHATWG HTML 规范在 `<meta charset>` 将 `UTF-16LE`/`UTF-16BE` 映射为 `UTF-8`、`x-user-defined` 映射为 `windows-1252`，654 个字符集子测一次全绿。
 - **`display: contents` 行内基线与等宽步进**：`td_applyPseudoLeafVerticalAlign` 为 IFC 伪元素叶子施加 `descent` 补偿，`advanceInlineScaledX` 穿透 `display: contents`/`inline` 计算 `fsz >= 14.0` 的 `scaled_h` 累计宽度，使 `/css/css-display/` 所有非 `testdriver` 用例 100% 通关。
+
+## Phase 1538: `/css/css-cascade/` 90/90 全目录通关与 WHATWG Name/Adoption 收尾
+- **`/css/css-cascade/` 100% 通关**：`ALL_COMPUTED_PROPS` 中 9 个 SVG 属性在 `gcsGetComputedDefaultValue` 缺失初始值映射返回 `""` 导致 `all-prop-revert-layer` 差 9 项；补齐初始值并在 `ulimit -s 65536` 下运行 `all-prop-001` 后全目录 90/90 达成 100%。
+- **WHATWG Name 与 `ShadowRoot.ownerDocument`**：收窄 `localName` 非法控制字符与 `namespacePrefix`（允许 `'='`）、`ShadowRoot` 继承 `host.ownerDocument` 并用 `JS_DefinePropertyValueStr` 覆盖只读原型 getter，打通 `name-validation` 与 `adoption.window`。

@@ -186,6 +186,16 @@ fn isValidAttrName(name: []const u8): bool {
     return true;
 }
 
+fn isValidNamespacePrefix(name: []const u8): bool {
+    if (name.len == 0) return false;
+    for (c of name) {
+        if (c == '\t' || c == '\n' || c == '\x0c' || c == '\r' || c == ' ' || c == 0 || c == '/' || c == '>') {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn throwDomErrorWithCode(ctx: *JSContext, msg: []const u8, dom_name: []const u8, code: i32): JSValue {
     const res = webidlThrowDOMException(ctx, msg, dom_name);
     if (code > 0) {
@@ -1271,7 +1281,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const local_name = if (c := colon) qname[c + 1..] else qname;
 
     if (has_prefix) {
-        if (!isValidAttrName(prefix) || !isValidAttrName(local_name) || std.mem.indexOfScalar(u8, local_name, ':') != null) {
+        if (!isValidNamespacePrefix(prefix) || !isValidAttrName(local_name) || std.mem.indexOfScalar(u8, local_name, ':') != null) {
             const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid qualified name.", .{qname}) catch "Invalid qualified name";
             defer if (!std.mem.eql(u8, msg, "Invalid qualified name")) alloc.free(msg);
             return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);

@@ -896,7 +896,7 @@ fn collectParsedTextAlloc(ctx: *JSContext, alloc: std.mem.Allocator, out: *std.A
 
 fn adoptParsedSubtree(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc: JSValue) {
     if (!jsIsObject(node)) return;
-    * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, new_doc));
+    * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_C_W_E);
 
     if (getNodeTypeInt(ctx, node) == NODE_DOCUMENT_FRAGMENT) {
         const host = JS_GetPropertyStr(ctx, node, "host");
@@ -961,7 +961,7 @@ fn adoptParsedSubtree(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc:
 
 fn setSubtreeOwnerDocument(ctx: *JSContext, node: JSValue, doc: JSValue) {
     if (!jsIsObject(node)) return;
-    * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, doc));
+    * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_C_W_E);
     let kids = JS_GetPropertyStr(ctx, node, "_children");
     if (!jsToBool(ctx, kids)) {
         JS_FreeValue(ctx, kids);
@@ -2581,7 +2581,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     if (!jsSameValue(old_doc, new_doc)) {
         adoptParsedSubtree(ctx, child, old_doc, new_doc);
     } else {
-        * = JS_SetPropertyStr(ctx, child, "ownerDocument", JS_DupValue(ctx, new_doc));
+        * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, old_doc);
     JS_FreeValue(ctx, new_doc);
@@ -2683,7 +2683,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     if (!jsSameValue(old_doc, new_doc)) {
         adoptParsedSubtree(ctx, new_child, old_doc, new_doc);
     } else {
-        * = JS_SetPropertyStr(ctx, new_child, "ownerDocument", JS_DupValue(ctx, new_doc));
+        * = JS_DefinePropertyValueStr(ctx, new_child, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, old_doc);
     JS_FreeValue(ctx, new_doc);

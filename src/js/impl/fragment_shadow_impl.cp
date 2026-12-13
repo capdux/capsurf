@@ -1753,6 +1753,14 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
         nid: jsUndefined(),
     };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    if (host_val.tag == JS_TAG_OBJECT) {
+        const host_doc = JS_GetPropertyStr(ctx, host_val, "ownerDocument");
+        if (host_doc.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", host_doc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        } else {
+            JS_FreeValue(ctx, host_doc);
+        }
+    }
     return obj;
 }
 

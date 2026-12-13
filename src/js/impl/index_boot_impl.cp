@@ -3446,10 +3446,18 @@ fn ibIsValidElementLocalName(s: []const u8): bool {
     let view = std.unicode.Utf8View.init(s) catch return false;
     let it = view.iterator();
     const first = it.nextCodepoint() orelse return false;
-    const first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':' || first >= 0x80;
-    if (!first_ok) return false;
-    while (cp := it.nextCodepoint()) {
-        if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+    const is_ascii_alpha = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+    const is_other_start = first == '_' || first == ':' || first >= 0x80;
+    if (!is_ascii_alpha && !is_other_start) return false;
+    if (is_ascii_alpha) {
+        while (cp := it.nextCodepoint()) {
+            if (cp == 0 || cp == '\t' || cp == '\n' || cp == 0x0C || cp == '\r' || cp == ' ' || cp == '/' || cp == '>') return false;
+        }
+    } else {
+        while (cp := it.nextCodepoint()) {
+            const ok = (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '-' || cp == '.' || cp == ':' || cp == '_' || cp >= 0x80;
+            if (!ok) return false;
+        }
     }
     return true;
 }

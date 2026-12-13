@@ -10433,3 +10433,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-display/display-contents-before-after-002.html`：**1/1 PASS (1/1, 96ms)**（`taffy_driver.cp` `td_applyPseudoLeafVerticalAlign`）；
   - `css/css-display/display-contents-whitespace-inside-inline.html`：**1/1 PASS (1/1, 69ms)**（`painter.cp` `advanceInlineScaledX` 穿透 `display: contents`/`inline` 累加 `scaled_h` 宽度）。
   - `/css/css-display/` 推进至 **51/52（非 `testdriver` 100% 通关）**。
+
+---
+
+## [2026-12-14 09:24:00] Phase 1538: `/css/css-cascade/` 90/90 (100%) 全目录通关 & `name-validation` / `adoption.window` 双全绿
+
+### **[Agent]**
+- **Phase 1538 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.50s）**：
+  - `css/css-cascade/all-prop-revert-layer.html`：**1/1 PASS (323/323 subtests, 21.43s)**；连同 `all-prop-001.html`（**1/1, 70ms** under `ulimit -s 65536`），**`/css/css-cascade/` 达成 90/90 (100% PASS) 全目录通关**（`window_css_gcs_impl.cp` `gcsGetComputedDefaultValue` 补齐 9 项 SVG 属性初始值）。
+  - `dom/nodes/name-validation.html`：**1/1 PASS (5/5 subtests, 4.89s)**（`index_doc_ext_impl.cp`、`index_boot_impl.cp`、`element_core_impl.cp` 补全 WHATWG DOM Name/Prefix 校验）。
+  - `dom/nodes/adoption.window.html`：**1/1 PASS (6/6 subtests, 122ms)**（`fragment_shadow_impl.cp` `ShadowRoot` 继承 `host.ownerDocument`、`node_core_impl.cp` `appendChild`/`insertBefore` 改用 `JS_DefinePropertyValueStr` 写入 `ownerDocument`）。
+  - `/dom/nodes/` 推进至 **231+/251 (92.0%+)**。
