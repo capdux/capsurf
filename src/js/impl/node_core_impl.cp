@@ -2312,9 +2312,18 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     if (parent_nt == DOCUMENT_NODE) {
         if (!validateDocumentPreInsertion(ctx, this_val, new_child, jsNull(), old_child, "replaceChild")) return jsException();
     }
-    const prev_sib = if (old_idx > 0 && old_idx - 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx - 1))) else jsNull();
+    const is_self_replace = jsSameObject(new_child, old_child);
+    if (!is_self_replace && child_nt != DOCUMENT_FRAGMENT_NODE) {
+        if (arrayIndexOf(ctx, children, new_child) != -1) {
+            const rem_internal = detachChildInternal(ctx, this_val, new_child, false);
+            if (jsIsException(rem_internal)) return rem_internal;
+            JS_FreeValue(ctx, rem_internal);
+        }
+    }
+    const cur_old_idx = arrayIndexOf(ctx, children, old_child);
+    const prev_sib = if (cur_old_idx > 0 && cur_old_idx - 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(cur_old_idx - 1))) else jsNull();
     defer JS_FreeValue(ctx, prev_sib);
-    const next_sib = if (old_idx + 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx + 1))) else jsNull();
+    const next_sib = if (cur_old_idx >= 0 && cur_old_idx + 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(cur_old_idx + 1))) else jsNull();
     defer JS_FreeValue(ctx, next_sib);
 
     const alloc = std.heap.c_allocator;
@@ -2333,23 +2342,35 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         }
     }
 
-    const sup_prev = pushSuppressTarget(ctx, this_val);
-    const sup_frag = if (child_nt == DOCUMENT_FRAGMENT_NODE) pushSuppressTarget(ctx, new_child) else 0;
-    if (jsSameObject(new_child, old_child)) {
+    if (is_self_replace) {
         const rem_same = detachChildInternal(ctx, this_val, old_child, false);
-        if (jsIsException(rem_same)) {
-            if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
-            popSuppressTarget(ctx, this_val, sup_prev);
-            return rem_same;
-        }
+        if (jsIsException(rem_same)) return rem_same;
         JS_FreeValue(ctx, rem_same);
+        const sup_same = pushSuppressTarget(ctx, this_val);
         let a_same: [2]JSValue = [new_child, next_sib];
         const ins_same = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_same[0]) });
-        if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
-        popSuppressTarget(ctx, this_val, sup_prev);
+        popSuppressTarget(ctx, this_val, sup_same);
         if (jsIsException(ins_same)) return ins_same;
         JS_FreeValue(ctx, ins_same);
-    } else if (parent_nt == DOCUMENT_NODE) {
+
+        const rec_same = createMutationRecord(ctx, "childList", this_val);
+        if (rec_same.tag == JS_TAG_OBJECT) {
+            if (mr := getMutationRecordData(ctx, rec_same)) {
+                arrayPush(ctx, mr.added_nodes, new_child);
+                JS_FreeValue(ctx, mr.previous_sibling);
+                mr.previous_sibling = JS_DupValue(ctx, prev_sib);
+                JS_FreeValue(ctx, mr.next_sibling);
+                mr.next_sibling = JS_DupValue(ctx, next_sib);
+            }
+            notifyMutation(ctx, rec_same);
+        }
+        JS_FreeValue(ctx, rec_same);
+        return JS_DupValue(ctx, old_child);
+    }
+
+    const sup_prev = pushSuppressTarget(ctx, this_val);
+    const sup_frag = if (child_nt == DOCUMENT_FRAGMENT_NODE) pushSuppressTarget(ctx, new_child) else 0;
+    if (parent_nt == DOCUMENT_NODE) {
         const rem_doc = detachChildInternal(ctx, this_val, old_child, false);
         if (jsIsException(rem_doc)) {
             if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
@@ -3560,10 +3581,12 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     const val_js = jsNewString(ctx, val_str);
 
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+        const sup_prev = pushSuppressTarget(ctx, this_val);
         let args: [1]JSValue = [val_js];
         const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, this_val, 1, @ptrCast(&args[0])) };
         if (jsIsException(r)) clearPendingException(ctx);
         JS_FreeValue(ctx, r);
+        popSuppressTarget(ctx, this_val, sup_prev);
     }
     JS_FreeValue(ctx, val_js);
 
@@ -3735,10 +3758,12 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     * = JS_SetPropertyStr(ctx, node, "_data", JS_DupValue(ctx, new_js));
     let s = getNodeCoreState(ctx);
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+        const sup_prev = pushSuppressTarget(ctx, node);
         let args: [1]JSValue = [new_js];
         const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, node, 1, @ptrCast(&args[0])) };
         if (jsIsException(r)) clearPendingException(ctx);
         JS_FreeValue(ctx, r);
+        popSuppressTarget(ctx, node, sup_prev);
     }
 
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
@@ -3792,10 +3817,12 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
                         }
 
                         const final_tc = if (use_fallback) (if (has_text_child) jsNewString(ctx, tc_buf.items) else JS_DupValue(ctx, new_js)) else JS_DupValue(ctx, parent_tc);
+                        const sup_parent = pushSuppressTarget(ctx, parent);
                         let pargs: [1]JSValue = [final_tc];
                         const pr = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, parent, 1, @ptrCast(&pargs[0])) };
                         if (jsIsException(pr)) clearPendingException(ctx);
                         JS_FreeValue(ctx, pr);
+                        popSuppressTarget(ctx, parent, sup_parent);
                         JS_FreeValue(ctx, final_tc);
                         JS_FreeValue(ctx, parent_tc);
                     }

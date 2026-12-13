@@ -5317,3 +5317,10 @@
   - `range_impl.cp`：实现 `extractRangeInto` 与 `qjs_range_extract_contents`（支持同/跨容器提取与 `characterData`/`childList` 变更通知）。
   - `selector_impl.cp`：补齐 `:link`/`:any-link`（`a`/`area`+`href`）与 `:visited`。
 - **验证**：`MutationObserver-*` **129/139 (+21)**，`ParentNode-querySelector-All` **1,956/1,975 (+6)**。
+
+## Phase 1523: `MutationObserver-*` 10/12 (+2 文件：`attributes` & `characterData` 全绿)
+- **核心修复**：
+  - `element_core_impl.cp`：`qjs_element_set_attribute_ns` 派发 `MutationRecord.attributeName` 改传 `localName`。
+  - `src/html/tokenizer.cp`：`TagOpen` 遇到 `'?'` 直接转 `BogusComment` 并 `continue` 保留前导 `?`。
+  - `node_core_impl.cp`：`qjs_node_replace_child` 补全 internal/self replacement 双条记录。
+- **验证**：`MutationObserver-*` **10/12 (133/139)**，`attributes` & `characterData` 全绿。

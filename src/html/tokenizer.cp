@@ -358,7 +358,6 @@ pub struct Tokenizer {
                         continue;
                     }
                     if (ch == '?') {
-                        _.pos += 1;
                         _.state = State.BogusComment;
                         continue;
                     }

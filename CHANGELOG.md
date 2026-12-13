@@ -7530,3 +7530,8 @@
 - **修改**：
   - `src/js/impl/{selector_impl,range_impl}.cp`（及 `element_core_impl.cp`/`node_core_impl.cp` 并入下轮）
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 129/139 (+21)**、`Range.extractContents` 全绿、**`ParentNode-querySelector-All` 1,956/1,975 (+6)**）
+
+### Phase 1523 (2026-12-14)
+- **修改**：
+  - `src/js/impl/{element_core_impl,node_core_impl}.cp`、`src/html/tokenizer.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 10/12 (+2 文件: `attributes` & `characterData` 全绿, `133/139`)**，`/dom/nodes/` 达 **214+/251**）

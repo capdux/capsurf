@@ -778,12 +778,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         if (isElementConnected(ctx, this_val)) {
             callGlobal0(ctx, "__capsurf_syncNamedGlobals");
         }
-    } else if (std.ascii.eqlIgnoreCase(key, "class")) {
-        const cls_v = JS_GetPropertyStr(ctx, this_val, "className");
-        if (cls_v.tag == JS_TAG_STRING) {
-            * = JS_SetPropertyStr(ctx, this_val, "className", JS_DupValue(ctx, val_js));
-        }
-        JS_FreeValue(ctx, cls_v);
     } else if (std.ascii.eqlIgnoreCase(key, "selected")) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
             defer alloc.free(tag_l);
@@ -917,12 +911,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     } else if (std.ascii.eqlIgnoreCase(key, "style")) {
         * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(false));
         * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
-    } else if (std.ascii.eqlIgnoreCase(key, "class")) {
-        const cls_v = JS_GetPropertyStr(ctx, this_val, "className");
-        if (cls_v.tag == JS_TAG_STRING) {
-            * = JS_SetPropertyStr(ctx, this_val, "className", jsNewString(ctx, ""));
-        }
-        JS_FreeValue(ctx, cls_v);
     } else if (std.ascii.eqlIgnoreCase(key, "selected")) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
             defer alloc.free(tag_l);
@@ -1357,7 +1345,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         }
     }
     syncAttributesMap(ctx, this_val);
-    notifyAttrMutation(ctx, this_val, qname_js, ns_js, old_val);
+    notifyAttrMutation(ctx, this_val, local_js, ns_js, old_val);
     notifyCeAttrChanged(ctx, this_val, local_js, old_val, val_js, ns_js);
     JS_FreeValue(ctx, old_val);
     return jsUndefined();
