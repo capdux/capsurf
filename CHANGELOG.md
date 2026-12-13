@@ -7560,3 +7560,9 @@
 ## Phase 1528: `container-queries/pseudo-elements-002` (1/1) (2026-12-14)
 - `src/render/painter.cp`: 修正 `::after` 伪元素在无前置行内内容时的水平起点 `draw_x = inline_end_x`，`pseudo-elements-002.html` **1/1 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1528 进展。
+
+## Phase 1529: `MutationObserver-childList` (40/40) & `ParentNode-replaceChildren` (31/31) (2026-12-14)
+- `src/js/impl/index_boot_impl.cp`: `qjs_ib_doc_child_nodes_get` 绕开 `qjs_node_get_child_nodes` 的 `_childNodesCache` 读取，消除 `document.childNodes` 无限递归。
+- `src/js/impl/range_impl.cp`: 按 WHATWG DOM 规范完整实现 `qjs_range_surround_contents`，`MutationObserver-childList.html` **40/40 (100% PASS)**。
+- `src/js/impl/fragment_shadow_impl.cp`: `qjs_df_remove_child` 补充 `childList` `MutationRecord` 通知（`rem_arr` 原生数组 + 异常清理），`replaceChildrenImpl` 补齐 `HierarchyRequestError` 祖先环校验，`ParentNode-replaceChildren.html` **31/31 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1529 进展。

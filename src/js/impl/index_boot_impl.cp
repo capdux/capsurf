@@ -3164,6 +3164,8 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     * = argc;
     * = argv;
     * = magic;
+    * = func_data;
+    if (!ibIsObj(this_val)) return jsUndefined();
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const nl_ctor = JS_GetPropertyStr(ctx, gt, "NodeList");
@@ -3192,32 +3194,47 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         return res;
     }
 
-    const orig_get = unsafe { func_data[0] };
-    let orig = jsNull();
-    if (JS_IsFunction(ctx, orig_get)) {
-        orig = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
-        if (jsIsException(orig)) return orig;
-    }
-    defer JS_FreeValue(ctx, orig);
-
-    let arr = JS_NewArray(ctx);
-    if (jsToBool(ctx, orig)) {
-        const arr_ctor = JS_GetPropertyStr(ctx, gt, "Array");
-        const from_fn = JS_GetPropertyStr(ctx, arr_ctor, "from");
-        if (JS_IsFunction(ctx, from_fn)) {
-            let f_args: [1]JSValue = [orig];
-            const fa = JS_Call(ctx, from_fn, arr_ctor, 1, &f_args);
-            if (!jsIsException(fa) && ibIsObj(fa)) {
-                JS_FreeValue(ctx, arr);
-                arr = fa;
+    // Read underlying children directly from __capsurf_nodeChildrenMap or _children
+    // instead of calling orig_get (qjs_node_get_child_nodes), which reads
+    // _childNodesCache and recurses back into Document.prototype.childNodes.
+    let base_arr = jsUndefined();
+    const wm = JS_GetPropertyStr(ctx, gt, "__capsurf_nodeChildrenMap");
+    if (ibIsObj(wm)) {
+        const wm_get = JS_GetPropertyStr(ctx, wm, "get");
+        if (JS_IsFunction(ctx, wm_get)) {
+            let g_args: [1]JSValue = [this_val];
+            const wk = JS_Call(ctx, wm_get, wm, 1, &g_args);
+            if (JS_IsArray(wk)) {
+                base_arr = wk;
             } else {
-                JS_FreeValue(ctx, fa);
+                JS_FreeValue(ctx, wk);
             }
         }
-        JS_FreeValue(ctx, from_fn);
-        JS_FreeValue(ctx, arr_ctor);
+        JS_FreeValue(ctx, wm_get);
     }
-    let prepended_dt = false;
+    JS_FreeValue(ctx, wm);
+    if (!JS_IsArray(base_arr)) {
+        JS_FreeValue(ctx, base_arr);
+        const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+        if (JS_IsArray(kids)) {
+            base_arr = kids;
+        } else {
+            JS_FreeValue(ctx, kids);
+            base_arr = jsUndefined();
+        }
+    }
+
+    let arr = JS_NewArray(ctx);
+    if (JS_IsArray(base_arr)) {
+        const blen = ibGetArrayLen(ctx, base_arr);
+        let bi: u32 = 0;
+        while (bi < blen) : (bi += 1) {
+            const item = JS_GetPropertyUint32(ctx, base_arr, bi);
+            * = JS_SetPropertyUint32(ctx, arr, bi, item);
+        }
+    }
+    JS_FreeValue(ctx, base_arr);
+
     const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
     if (jsToBool(ctx, dt)) {
         const alen = ibGetArrayLen(ctx, arr);
@@ -3246,16 +3263,12 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
                 let u_args: [1]JSValue = [dt];
                 const ur = JS_Call(ctx, us_fn, arr, 1, &u_args);
                 JS_FreeValue(ctx, ur);
-                prepended_dt = true;
             }
             JS_FreeValue(ctx, us_fn);
         }
     }
     JS_FreeValue(ctx, dt);
-    if (!prepended_dt && ibIsObj(orig)) {
-        JS_FreeValue(ctx, arr);
-        return JS_DupValue(ctx, orig);
-    }
+    if (!JS_IsFunction(ctx, nl_ctor)) return arr;
     let n_args: [1]JSValue = [arr];
     const res = JS_CallConstructor(ctx, nl_ctor, 1, &n_args);
     JS_FreeValue(ctx, arr);

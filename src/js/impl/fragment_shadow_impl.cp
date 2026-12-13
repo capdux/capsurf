@@ -608,7 +608,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     const was_connected = jsToBool(ctx, ic_v);
     JS_FreeValue(ctx, ic_v);
 
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     const idx = if (JS_IsArray(kids)) fsArrayIndexOf(ctx, kids, child) else -1;
 
@@ -622,9 +622,16 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
         return webidlThrowDOMException(ctx, "NotFoundError: Node was not found", "NotFoundError");
     }
 
+    let prev_sib = jsNull();
+    let next_sib = jsNull();
     if (idx >= 0) {
+        const klen = fsGetArrayLen(ctx, kids);
+        if (idx > 0) prev_sib = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(idx - 1)));
+        if (@as(u32, @intCast(idx)) + 1 < klen) next_sib = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(idx)) + 1);
         fsArraySpliceOne(ctx, kids, @intCast(idx));
     }
+    defer JS_FreeValue(ctx, prev_sib);
+    defer JS_FreeValue(ctx, next_sib);
 
     const cur_owner = JS_GetPropertyStr(ctx, child, "_ownerFragment");
     if (fsStrictEq(cur_owner, this_val)) {
@@ -699,6 +706,33 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
         JS_FreeValue(ctx, rm_native);
     }
 
+    if (idx >= 0) {
+        const notify_fn = JS_GetPropertyStr(ctx, global, "__capsurf_notifyMutation");
+        const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
+        if (JS_IsFunction(ctx, notify_fn) && JS_IsFunction(ctx, mr_ctor)) {
+            const type_s = jsNewString(ctx, "childList");
+            let c_args: [2]JSValue = [type_s, this_val];
+            const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&c_args[0])) };
+            JS_FreeValue(ctx, type_s);
+            if (jsIsException(rec)) {
+                fsClearException(ctx);
+            } else if (rec.tag == JS_TAG_OBJECT) {
+                const rem_arr = JS_NewArray(ctx);
+                fsArrayPush(ctx, rem_arr, child);
+                * = JS_SetPropertyStr(ctx, rec, "removedNodes", rem_arr);
+                * = JS_SetPropertyStr(ctx, rec, "previousSibling", JS_DupValue(ctx, prev_sib));
+                * = JS_SetPropertyStr(ctx, rec, "nextSibling", JS_DupValue(ctx, next_sib));
+                let n_args: [1]JSValue = [rec];
+                const nr = unsafe { JS_Call(ctx, notify_fn, global, 1, @ptrCast(&n_args[0])) };
+                if (jsIsException(nr)) fsClearException(ctx);
+                JS_FreeValue(ctx, nr);
+            }
+            JS_FreeValue(ctx, rec);
+        }
+        JS_FreeValue(ctx, notify_fn);
+        JS_FreeValue(ctx, mr_ctor);
+    }
+
     return JS_DupValue(ctx, child);
 }
 
@@ -723,7 +757,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     if (cached.tag == JS_TAG_OBJECT) return cached;
     JS_FreeValue(ctx, cached);
 
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -744,7 +778,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     * = argc;
     * = argv;
     const list = JS_NewArray(ctx);
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
         const len = fsGetArrayLen(ctx, kids);
@@ -773,7 +807,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
 @c fn qjs_df_get_first_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
         const len = fsGetArrayLen(ctx, kids);
@@ -790,7 +824,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
 @c fn qjs_df_get_last_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
         const len = fsGetArrayLen(ctx, kids);
@@ -809,7 +843,7 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     * = argc;
     * = argv;
     let count: i32 = 0;
-    const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+    const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
         const len = fsGetArrayLen(ctx, kids);
@@ -1002,7 +1036,24 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
     while (i < argc) : (i += 1) {
         const n = unsafe { argv[i] };
         if (fsIsNode(ctx, n)) {
-            if (fsGetIntProp(ctx, n, "nodeType", 0) == DOCUMENT_FRAGMENT_NODE) {
+            const n_raw_nt = fsGetIntProp(ctx, n, "nodeType", 0);
+            if (n_raw_nt == DOCUMENT_FRAGMENT_NODE) {
+                let fanc = JS_DupValue(ctx, parent);
+                let fguard: i32 = 0;
+                while (fanc.tag == JS_TAG_OBJECT && fguard < 100000) : (fguard += 1) {
+                    if (fsStrictEq(fanc, n)) {
+                        JS_FreeValue(ctx, fanc);
+                        return webidlThrowDOMException(ctx, "The new child element contains the parent.", "HierarchyRequestError");
+                    }
+                    let next_fanc = JS_GetPropertyStr(ctx, fanc, "parentNode");
+                    if (next_fanc.tag != JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, next_fanc);
+                        next_fanc = JS_GetPropertyStr(ctx, fanc, "host");
+                    }
+                    JS_FreeValue(ctx, fanc);
+                    fanc = next_fanc;
+                }
+                JS_FreeValue(ctx, fanc);
                 const fkids = fsGetKidsArrayCopy(ctx, n);
                 const flen = fsGetArrayLen(ctx, fkids);
                 let j: u32 = 0;
@@ -1034,6 +1085,12 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
         const n = JS_GetPropertyUint32(ctx, converted, ci);
         defer JS_FreeValue(ctx, n);
         const n_nt = fsGetIntProp(ctx, n, "nodeType", 0);
+        if (n_nt != ELEMENT_NODE && n_nt != TEXT_NODE && n_nt != 4 &&
+            n_nt != PROCESSING_INSTRUCTION_NODE && n_nt != COMMENT_NODE &&
+            n_nt != DOCUMENT_TYPE_NODE && n_nt != DOCUMENT_FRAGMENT_NODE)
+        {
+            return webidlThrowDOMException(ctx, "Nodes of this type cannot be inserted.", "HierarchyRequestError");
+        }
         if (n_nt == DOCUMENT_TYPE_NODE && parent_nt != DOCUMENT_NODE) {
             return webidlThrowDOMException(ctx, "DocumentType may not be inserted inside an Element or DocumentFragment.", "HierarchyRequestError");
         }
@@ -1041,12 +1098,17 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
             return webidlThrowDOMException(ctx, "Document may not be inserted.", "HierarchyRequestError");
         }
         let anc = JS_DupValue(ctx, parent);
-        while (anc.tag == JS_TAG_OBJECT) {
+        let aguard: i32 = 0;
+        while (anc.tag == JS_TAG_OBJECT && aguard < 100000) : (aguard += 1) {
             if (fsStrictEq(anc, n)) {
                 JS_FreeValue(ctx, anc);
                 return webidlThrowDOMException(ctx, "The new child element contains the parent.", "HierarchyRequestError");
             }
-            const next_anc = JS_GetPropertyStr(ctx, anc, "parentNode");
+            let next_anc = JS_GetPropertyStr(ctx, anc, "parentNode");
+            if (next_anc.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, next_anc);
+                next_anc = JS_GetPropertyStr(ctx, anc, "host");
+            }
             JS_FreeValue(ctx, anc);
             anc = next_anc;
         }

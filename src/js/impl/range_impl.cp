@@ -1713,15 +1713,105 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
-    if (argc < 1 || !jsIsObj(unsafe { argv[0] })) return jsUndefined();
-    const app_fn = jsGetProp(ctx, data.start_container, "appendChild");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'surroundContents' on 'Range': 1 argument required, but only 0 present.");
+    }
+    const new_parent = unsafe { argv[0] };
+    if (!isNode(ctx, new_parent)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'surroundContents' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+
+    // Step 1: If a non-Text node is partially contained in the context object, throw InvalidStateError.
+    if (!jsSameObj(data.start_container, data.end_container)) {
+        let cur = JS_DupValue(ctx, data.start_container);
+        let g1: usize = 0;
+        while (jsIsObj(cur) && g1 < 4096) : (g1 += 1) {
+            if (getNodeType(ctx, cur) != 3 && !isInclusiveAncestorNode(ctx, cur, data.end_container)) {
+                JS_FreeValue(ctx, cur);
+                return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.", "InvalidStateError");
+            }
+            const next = getParentNode(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+
+        cur = JS_DupValue(ctx, data.end_container);
+        let g2: usize = 0;
+        while (jsIsObj(cur) && g2 < 4096) : (g2 += 1) {
+            if (getNodeType(ctx, cur) != 3 && !isInclusiveAncestorNode(ctx, cur, data.start_container)) {
+                JS_FreeValue(ctx, cur);
+                return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.", "InvalidStateError");
+            }
+            const next = getParentNode(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+
+    // Step 2: If newParent is a Document, DocumentType, or DocumentFragment node, throw InvalidNodeTypeError.
+    const np_type = getNodeType(ctx, new_parent);
+    if (np_type == 9 || np_type == 10 || np_type == 11) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The node provided is of an invalid type.", "InvalidNodeTypeError");
+    }
+
+    // Step 3: Let fragment be the result of extracting the context object.
+    let dummy_args: [1]JSValue = [jsUndefined()];
+    const frag = qjs_range_extract_contents(ctx, this_val, 0, unsafe { @ptrCast(&dummy_args[0]) });
+    if (jsIsException(frag)) return frag;
+    defer JS_FreeValue(ctx, frag);
+
+    // Step 4: If newParent has children, replace all with null within newParent.
+    let guard: i32 = 0;
+    while (guard < 10000) : (guard += 1) {
+        const fc = jsGetProp(ctx, new_parent, "firstChild");
+        if (!jsIsObj(fc)) {
+            JS_FreeValue(ctx, fc);
+            break;
+        }
+        const rm_fn = jsGetProp(ctx, new_parent, "removeChild");
+        if (!JS_IsFunction(ctx, rm_fn)) {
+            JS_FreeValue(ctx, rm_fn);
+            JS_FreeValue(ctx, fc);
+            break;
+        }
+        let rargs: [1]JSValue = [fc];
+        const rr = JS_Call(ctx, rm_fn, new_parent, 1, unsafe { @ptrCast(&rargs[0]) });
+        JS_FreeValue(ctx, rm_fn);
+        if (jsIsException(rr)) {
+            JS_FreeValue(ctx, fc);
+            return rr;
+        }
+        JS_FreeValue(ctx, rr);
+        const fc2 = jsGetProp(ctx, new_parent, "firstChild");
+        const stuck = jsSameObj(fc2, fc);
+        JS_FreeValue(ctx, fc2);
+        JS_FreeValue(ctx, fc);
+        if (stuck) break;
+    }
+
+    // Step 5: Insert newParent into the context object.
+    let np_args: [1]JSValue = [new_parent];
+    const ins_res = qjs_range_insert_node(ctx, this_val, 1, unsafe { @ptrCast(&np_args[0]) });
+    if (jsIsException(ins_res)) return ins_res;
+    JS_FreeValue(ctx, ins_res);
+
+    // Step 6: Append fragment to newParent.
+    const app_fn = jsGetProp(ctx, new_parent, "appendChild");
     defer JS_FreeValue(ctx, app_fn);
     if (JS_IsFunction(ctx, app_fn)) {
-        let args: [1]JSValue = [unsafe { argv[0] }];
-        const r = JS_Call(ctx, app_fn, data.start_container, 1, unsafe { @ptrCast(&args[0]) });
+        let args: [1]JSValue = [frag];
+        const r = JS_Call(ctx, app_fn, new_parent, 1, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(r)) return r;
         JS_FreeValue(ctx, r);
     }
+
+    // Step 7: Select newParent within the context object.
+    const sel_res = qjs_range_select_node(ctx, this_val, 1, unsafe { @ptrCast(&np_args[0]) });
+    if (jsIsException(sel_res)) return sel_res;
+    JS_FreeValue(ctx, sel_res);
+
     return jsUndefined();
 }
 

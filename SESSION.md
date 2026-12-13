@@ -10317,3 +10317,19 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `src/render/painter.cp`：修复 `::after` 伪元素在无前置行内内容（`has_inline_content == false`）时 `draw_x` 误靠容器右边缘对齐的问题，统一改用 `inline_end_x`。
   - 回归验证 `css/css-display/display-contents-inline-001.html`：**1/1 PASS (67ms)**。
   - **2s `gdb` 栈回溯定位超时根因**：`MutationObserver-childList` 与 `ParentNode-replaceChildren` 超时实为 `qjs_de_doc_child_nodes_eval`（`index_doc_ext_impl.cp`）调用原 `qjs_ib_doc_child_nodes_get`（`index_boot_impl.cp`）触发 `js_array_from` 递归访问 `document.childNodes` 引发 `RangeError: Maximum call stack size exceeded`，已转交 Phase 1529 子智能体根治。
+
+---
+
+## [2026-12-14 06:01:00] Phase 1529: `MutationObserver-childList` (40/40) & `ParentNode-replaceChildren` (31/31) 双全绿
+
+### **[Agent]**
+- **卡死子智能体恢复**：终止阻塞 1h19m 的 `283be176`（未破坏 `src/css/cascade.cp`）。
+- **Phase 1529 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 19.38s）**：
+  - `dom/nodes/MutationObserver-childList.html`：**1/1 PASS (40/40 subtests, 1114ms)**；
+  - `dom/nodes/ParentNode-replaceChildren.html`：**1/1 PASS (31/31 subtests, 157ms)**；
+  - `dom/nodes/Node-childNodes.html`：**1/1 PASS (6/6 subtests, 145ms)**；
+  - `/dom/nodes/` 推进至 **218+/251**（`MutationObserver-*` **11/12, 138/139**）。
+  - **关键修复**：
+    1. `src/js/impl/index_boot_impl.cp`：`qjs_ib_doc_child_nodes_get` 改读 `__capsurf_nodeChildrenMap` / `_children` 彻底切断与 `qjs_de_doc_child_nodes_eval` 的 `_childNodesCache` 递归环；
+    2. `src/js/impl/range_impl.cp`：`qjs_range_surround_contents` 按 WHATWG DOM 规范实现 `extractContents` -> 清空 `newParent` -> `insertNode` -> `appendChild(frag)` -> `selectNode`；
+    3. `src/js/impl/fragment_shadow_impl.cp`：`qjs_df_remove_child` 触发 `childList` `MutationRecord`（`rem_arr` 原生数组 + 异常清理），`qjs_df_get_child_nodes` 绑定 `fsEnsureChildren`，`replaceChildrenImpl` 补齐祖先环校验。

@@ -5346,3 +5346,7 @@
 ## Phase 1528: `::after` 伪元素流式起点对齐与 `gdb` 定位 `childNodes` 递归环
 - **`::after` 伪元素水平定位**：当元素仅有 `::after` 而无 `::before` 及文本/行内子节点时，`painter.cp` 原先将 `draw_x` 推至容器右边缘（`r.x + r.width - pad_r - after_w`），统一改为从 `inline_end_x`（`r.x + pad_l`）起始绘制后，与参考页 `<div>PASS</div>` 像素级一致。
 - **2s `gdb` 精准定位**：对 `MutationObserver-childList.html` 抓栈发现 `qjs_de_doc_child_nodes_eval` -> `qjs_ib_doc_child_nodes_get` -> `js_array_from` -> `qjs_de_doc_child_nodes_eval` 形成无限递归，为 Phase 1529 瞬间指明修复点。
+
+## Phase 1529: `document.childNodes` 递归环根治与 `surroundContents` / `replaceChildren` 闭环
+- **递归环根因与消除**：`index_doc_ext_impl.cp` 将 live `NodeList` 写入 `doc._childNodesCache` 后，`qjs_de_doc_child_nodes_eval` 调用 `qjs_ib_doc_child_nodes_get`，后者再调 `qjs_node_get_child_nodes` 又读回同一个 `_childNodesCache` 并执行 `Array.from`，导致无限重入。改为在 `qjs_ib_doc_child_nodes_get` 直接读取 `__capsurf_nodeChildrenMap` / `_children` 后彻底切断递归。
+- **`surroundContents` 与 `DocumentFragment` 变更记录**：`Range.surroundContents` 严格按 `extractContents` -> 清空 -> `insertNode` -> `appendChild` -> `selectNode` 执行，配合 `qjs_df_remove_child` 传递原生数组 `rem_arr` 给 `__capsurf_notifyMutation`，打通 `MutationObserver-childList`（40/40）与 `ParentNode-replaceChildren`（31/31）。
