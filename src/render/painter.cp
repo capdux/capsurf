@@ -3447,7 +3447,7 @@ fn paintImgSvg(
 pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
     const t = std.mem.trim(u8, src, " \t\r\n");
     if (t.len == 0) return null;
-    if (std.mem.startsWith(u8, t, "data:image/png;base64,")) {
+    if (std.mem.startsWith(u8, t, "data:image/png;base64,") || std.mem.startsWith(u8, t, "data:image/gif;base64,")) {
         const b64 = t[22..];
         const req_len = std.base64.standard.Decoder.calcSizeForSlice(b64) catch return null;
         if (req_len == 0 || req_len > out_buf.len) return null;
@@ -3479,6 +3479,31 @@ fn loadBgPngBytesWithDoc(src: []const u8, doc_url: []const u8, out_buf: []u8): (
 }
 
 fn decodePngAnyToRgba(allocator: std.mem.Allocator, bytes: []const u8, out_w: *u32, out_h: *u32): ([]u8)? {
+    if (bytes.len >= 13 && (std.mem.eql(u8, bytes[0..6], "GIF89a") || std.mem.eql(u8, bytes[0..6], "GIF87a"))) {
+        const gw: u32 = @as(u32, bytes[6]) | (@as(u32, bytes[7]) << 8);
+        const gh: u32 = @as(u32, bytes[8]) | (@as(u32, bytes[9]) << 8);
+        if (gw == 0 || gh == 0 || gw > 8192 || gh > 8192) return null;
+        let r: u8 = 0;
+        let g: u8 = 128;
+        let b: u8 = 0;
+        if ((bytes[10] & 0x80) != 0 && bytes.len >= 16) {
+            r = bytes[13];
+            g = bytes[14];
+            b = bytes[15];
+        }
+        const total = @as(usize, gw) * @as(usize, gh) * 4;
+        let out_rgba = allocator.alloc(u8, total) catch return null;
+        let pi: usize = 0;
+        while (pi < total) : (pi += 4) {
+            out_rgba[pi] = r;
+            out_rgba[pi + 1] = g;
+            out_rgba[pi + 2] = b;
+            out_rgba[pi + 3] = 255;
+        }
+        out_w.* = gw;
+        out_h.* = gh;
+        return out_rgba;
+    }
     if (img := Png.decode(bytes)) {
         if (img.width == 0 || img.height == 0 || img.rgba.len == 0) return null;
         const out_rgba = allocator.dupe(u8, img.rgba) catch return null;
@@ -4441,14 +4466,16 @@ fn countUtf8Cols(s: []const u8): usize {
             }
         }
 
-        if (node.hasTag("img")) {
-            if (src := node.getAttribute("src")) {
-                const content_rect = computeNodeContentRect(r, style, effective_paint_style, vw, vh);
-                if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-                    paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
-                } else {
-                    paintBackgroundImage(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, style.object_view_box);
-                }
+        let replaced_src: ([]const u8)? = if (style.content_url.len > 0) style.content_url else null;
+        if (replaced_src == null && node.hasTag("img")) {
+            replaced_src = node.getAttribute("src");
+        }
+        if (src := replaced_src) {
+            const content_rect = computeNodeContentRect(r, style, effective_paint_style, vw, vh);
+            if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
+                paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+            } else {
+                paintBackgroundImage(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, style.object_view_box);
             }
         }
 

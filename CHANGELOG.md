@@ -7299,3 +7299,8 @@
 - **修改**：
   - `src/js/impl/{cssom_props_impl,cssom_norm_impl,cssom_color_impl,window_css_gcs_impl,selector_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `alpha-color-parsing-valid` **42/42 (100%)**、`hypot-` **3/3 (127/127 = 100%)**，`/css/css-color/` **42/56**，`color-valid-relative-color` **1,013/1,147 (+7)**）
+
+### Phase 1478 (2026-12-13)
+- **修改**：
+  - `src/css/cascade.cp`、`src/layout/{moli_adapter,box_builder,taffy_driver}.cp`、`src/render/painter.cp`、`src/js/impl/{collections_node_impl,window_page_ops_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`/css/css-flexbox/` 261/261 (689/689 = 100% 全目录通关)**，`getElementsByTagName` 31/33 & 34/35）

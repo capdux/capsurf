@@ -23,6 +23,7 @@ import {
     NULL_BOX_ID,
     buildBoxTree,
     buildBoxTreeWithCaptionFlags,
+    buildBoxTreeWithFlags,
 } from "./box_builder.cp";
 import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
@@ -239,6 +240,7 @@ pub struct MoliGridItemPlacement {
     height_reverted_to_ua: bool = false,
     before_content: []const u8 = "",
     after_content: []const u8 = "",
+    content_url: []const u8 = "",
     is_ahem: bool = false,
     is_monospace: bool = false,
     x_height_ratio: f32 = 0.50,
@@ -1913,12 +1915,27 @@ fn td_applyReplacedMeasurement(
         return null;
     }
 
+    let content_url_val: []const u8 = "";
+    if (dom_id != NULL_NODE) {
+        const gp_idx = @as(usize, dom_id);
+        if (gp_idx < ctx.grid_placements.len) {
+            content_url_val = ctx.grid_placements[gp_idx].content_url;
+        }
+    }
+    const is_content_replaced = content_url_val.len > 0;
+    const eff_tag: []const u8 = if (is_content_replaced) "img" else tag;
+    let img_src_opt: ([]const u8)? = null;
+    if (is_content_replaced) {
+        img_src_opt = content_url_val;
+    } else if (td_eqlIgnoreCaseAscii(tag, "img") && dom_id != NULL_NODE) {
+        img_src_opt = ctx.doc.getAttribute(dom_id, "src");
+    }
+
     let is_svg_data_img = false;
     let svg_data_w: f32? = null;
     let svg_data_h: f32? = null;
     let svg_data_ratio: f32? = null;
-    if (td_eqlIgnoreCaseAscii(tag, "img") && dom_id != NULL_NODE) {
-        if (src_attr := ctx.doc.getAttribute(dom_id, "src")) {
+    if (src_attr := img_src_opt) {
             if (std.mem.indexOf(u8, src_attr, "image/svg+xml") != null) {
                 is_svg_data_img = true;
                 if (root_tag := td_extractSvgRootTag(src_attr)) {
@@ -1947,7 +1964,7 @@ fn td_applyReplacedMeasurement(
                         }
                     }
                 }
-            } else {
+            } else if (dom_id != NULL_NODE) {
                 if (nw_attr := ctx.doc.getAttribute(dom_id, "data-natural-width")) {
                     svg_data_w = td_parsePositiveF32Attr(nw_attr);
                 }
@@ -1961,12 +1978,11 @@ fn td_applyReplacedMeasurement(
                     }
                 }
             }
-        }
     }
 
-    const eff_attr_w: f32? = if (width_reverted_to_ua && !td_eqlIgnoreCaseAscii(tag, "canvas")) null else attr_w;
-    const eff_attr_h: f32? = if (height_reverted_to_ua && !td_eqlIgnoreCaseAscii(tag, "canvas")) null else attr_h;
-    let intrinsic = resolveReplacedIntrinsicSize(tag, eff_attr_w, eff_attr_h, svg_data_w, svg_data_h);
+    const eff_attr_w: f32? = if (width_reverted_to_ua && !td_eqlIgnoreCaseAscii(eff_tag, "canvas")) null else attr_w;
+    const eff_attr_h: f32? = if (height_reverted_to_ua && !td_eqlIgnoreCaseAscii(eff_tag, "canvas")) null else attr_h;
+    let intrinsic = resolveReplacedIntrinsicSize(eff_tag, eff_attr_w, eff_attr_h, svg_data_w, svg_data_h);
     if (is_svg_data_img) {
         if (svg_data_w == null && svg_data_h == null && attr_w == null && attr_h == null) {
             if (sr := svg_data_ratio) {
@@ -2011,7 +2027,7 @@ fn td_applyReplacedMeasurement(
     }
 
     let eff_max_w = max_w;
-    if (td_eqlIgnoreCaseAscii(tag, "img")
+    if (td_eqlIgnoreCaseAscii(eff_tag, "img")
         && !parent_is_flex
         && style.position != .Absolute
         && style.max_size.width.isAuto()
@@ -2024,10 +2040,10 @@ fn td_applyReplacedMeasurement(
         eff_max_w = parent_avail_w;
     }
 
-    const use_attr_hints = td_eqlIgnoreCaseAscii(tag, "img")
-        || td_eqlIgnoreCaseAscii(tag, "canvas")
-        || td_eqlIgnoreCaseAscii(tag, "video")
-        || td_eqlIgnoreCaseAscii(tag, "iframe");
+    const use_attr_hints = td_eqlIgnoreCaseAscii(eff_tag, "img")
+        || td_eqlIgnoreCaseAscii(eff_tag, "canvas")
+        || td_eqlIgnoreCaseAscii(eff_tag, "video")
+        || td_eqlIgnoreCaseAscii(eff_tag, "iframe");
     const derive_w_from_h = style.size.width.isAuto() && !style.size.height.isAuto() && eff_pref_ratio != null;
     const derive_h_from_w = style.size.height.isAuto() && !style.size.width.isAuto() && eff_pref_ratio != null;
     const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h && !width_reverted_to_ua) (css_w ?? attr_w) else css_w;
@@ -4466,14 +4482,18 @@ pub fn computeMoliLayoutWithGridTracks(
     // Step 1: Build normalized BoxTree.
     let caption_flags = std.ArrayListUnmanaged(bool).empty;
     defer caption_flags.deinit(allocator);
+    let replaced_content_flags = std.ArrayListUnmanaged(bool).empty;
+    defer replaced_content_flags.deinit(allocator);
     if (grid_placements.len > 0) {
         caption_flags.resize(allocator, grid_placements.len)?;
+        replaced_content_flags.resize(allocator, grid_placements.len)?;
         let cfi: usize = 0;
         while (cfi < grid_placements.len) : (cfi += 1) {
             caption_flags.items[cfi] = grid_placements[cfi].is_table_caption;
+            replaced_content_flags.items[cfi] = grid_placements[cfi].content_url.len > 0;
         }
     }
-    let box_tree = buildBoxTreeWithCaptionFlags(allocator, doc, styles, caption_flags.items)?;
+    let box_tree = buildBoxTreeWithFlags(allocator, doc, styles, caption_flags.items, replaced_content_flags.items)?;
     defer box_tree.deinit();
     * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 

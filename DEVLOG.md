@@ -5048,3 +5048,9 @@
   - `cssom_props_impl.cp` / `cssom_norm_impl.cp` / `cssom_color_impl.cp`：放行 `sibling-index()`/`sibling-count()` 与相对颜色 `calc(...)` 常量前置（`alpha-color-parsing-valid` **42/42**、`color-valid-relative-color` **1,013/1,147**）。
   - `window_css_gcs_impl.cp`：`z-index` 原生 `"auto"` 回退 `used_p1` 求值（`hypot-pow-sqrt-computed` **53/53**、`/css/css-values/hypot-` **3/3, 127/127 = 100%**）。
 - **验证**：**+2 文件全绿**（`/css/css-values/hypot-` 全目录 100% 通关）。
+
+## Phase 1478: `/css/css-flexbox/` 261/261 (100% 全目录通关)
+- **核心修复**：
+  - `cascade.cp` / `moli_adapter.cp` / `box_builder.cp` / `taffy_driver.cp` / `painter.cp`：普通元素 `content: url(...)` 识别为 `.Replaced` 替换元素并支持 GIF 尺寸嗅探与绘制（`inline-flexbox-vertical-rl-image-flexitem-crash-print` **1/1**，`/css/css-flexbox/` **261/261 = 100%**）。
+  - `collections_node_impl.cp` & `window_page_ops_impl.cp`：`JS_PROP_THROW_STRICT` 严格模式区分与 `localName` 匹配（`Document-getElementsByTagName` **31/33**、`Element-getElementsByTagName` **34/35**）。
+- **验证**：`/css/css-flexbox/` **261/261 (100%)**。

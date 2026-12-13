@@ -76,6 +76,10 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 
+@c {
+    fn JS_SetPropertyValue(ctx: *JSContext, this_obj: JSValue, prop: JSValue, val: JSValue, flags: i32): i32;
+}
+
 pub let g_html_collection_class_id: u32 = 0;
 pub let g_html_form_controls_class_id: u32 = 0;
 pub let g_radio_node_list_class_id: u32 = 0;
@@ -956,7 +960,7 @@ fn hcRejectIndexedSet(ctx: *JSContext, flags: i32): i32 {
             const prop = JS_NewAtom(ctx, "x");
             * = JS_DefinePropertyValue(ctx, dummy, prop, jsUndefined(), 0);
             JS_FreeAtom(ctx, prop);
-            const r = JS_SetPropertyStr(ctx, dummy, "x", jsUndefined());
+            const r = JS_SetPropertyValue(ctx, dummy, jsNewString(ctx, "x"), jsUndefined(), (1 << 15));
             JS_FreeValue(ctx, dummy);
             return r;
         }

@@ -2135,7 +2135,8 @@ pub const PROP_SVG_RY: usize = 141;
 pub const PROP_SVG_X: usize = 142;
 pub const PROP_SVG_Y: usize = 143;
 pub const PROP_SVG_STROKE_WIDTH: usize = 144;
-pub const TOTAL_PROP_SLOTS: usize = 145;
+pub const PROP_CONTENT: usize = 145;
+pub const TOTAL_PROP_SLOTS: usize = 146;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3621,6 +3622,7 @@ pub struct ComputedStyle {
     background_clip: BackgroundClip = BackgroundClip.BorderBox;
     bg_image_url_buf: [256]u8 = [0; 256];
     bg_image_url_len: usize = 0;
+    content_url: []const u8 = "";
     bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
     bg_size_w_kind: u8 = 0; // 0=auto, 1=px, 2=pct
     bg_size_w_val: f32 = 0.0;
@@ -8835,6 +8837,26 @@ pub struct ComputedStyle {
                     _.svg_stroke_width = "";
                 } else if (!std.ascii.eqlIgnoreCase(tv, "inherit")) {
                     _.svg_stroke_width = tv;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "content")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "normal") || std.ascii.eqlIgnoreCase(tv, "none") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_CONTENT, weight)) {
+                    _.content_url = "";
+                }
+                return;
+            }
+            if (tv.len >= 5 && std.ascii.startsWithIgnoreCase(tv, "url(")) {
+                if (end_p := std.mem.lastIndexOfScalar(u8, tv, ')')) {
+                    if (end_p >= 4) {
+                        const raw_u = std.mem.trim(u8, tv[4..end_p], " \t\r\n\"'");
+                        if (_.tryClaimSlot(PROP_CONTENT, weight)) {
+                            _.content_url = raw_u;
+                        }
+                    }
                 }
             }
             return;

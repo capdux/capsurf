@@ -684,6 +684,7 @@ struct BoxBuilderCtx {
     doc: *const Document,
     styles: []const stylo.ComputedValues,
     table_caption_flags: []const bool = [],
+    replaced_content_flags: []const bool = [],
     tree: BoxTree,
 
     fn flushInlineRun(
@@ -1275,7 +1276,10 @@ struct BoxBuilderCtx {
         }
 
         // 3. Allocate principal box for this element.
-        const box_kind = classifyBoxKind(node_data.tag_name, resolved_style.display);
+        let box_kind = classifyBoxKind(node_data.tag_name, resolved_style.display);
+        if (dom_idx < _.replaced_content_flags.len && _.replaced_content_flags[dom_idx]) {
+            box_kind = .Replaced;
+        }
         let item_list_index: i32 = 0;
         if (resolved_style.display.isListItem()) {
             if (val_str := node_data.getAttribute("value")) {
@@ -1390,11 +1394,22 @@ pub fn buildBoxTreeWithCaptionFlags(
     styles: []const stylo.ComputedValues,
     table_caption_flags: []const bool,
 ): BoxTree! {
+    return buildBoxTreeWithFlags(allocator, doc, styles, table_caption_flags, []);
+}
+
+pub fn buildBoxTreeWithFlags(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool,
+    replaced_content_flags: []const bool,
+): BoxTree! {
     let ctx = BoxBuilderCtx{
         allocator: allocator,
         doc: doc,
         styles: styles,
         table_caption_flags: table_caption_flags,
+        replaced_content_flags: replaced_content_flags,
         tree: BoxTree.init(allocator)?,
     };
     errdefer ctx.tree.deinit();
