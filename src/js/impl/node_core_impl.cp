@@ -3189,6 +3189,21 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
     }
     JS_FreeValue(ctx, new_js);
 
+    bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
+    const parent = JS_GetPropertyStr(ctx, node, "parentNode");
+    if (parent.tag == JS_TAG_OBJECT) {
+        if (getNodeType(ctx, parent) == ELEMENT_NODE) {
+            if (ptag := getLowerTagName(ctx, parent, alloc)) {
+                defer alloc.free(ptag);
+                if (std.mem.eql(u8, ptag, "style")) {
+                    * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
+                    bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+                }
+            }
+        }
+    }
+    JS_FreeValue(ctx, parent);
+
     const actual_count_u16 = end_u16 - offset;
     const ins_len_u16 = @as(i32, @intCast(utf16Len(ins_str)));
     callGlobal4(

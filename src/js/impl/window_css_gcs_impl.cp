@@ -2961,6 +2961,151 @@ fn gcsGetDefaultOriginComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, g
     return std.fmt.allocPrint(alloc, "{s} {s}", .{ ox, oy }) catch "0px 0px";
 }
 
+fn gcsIsSvgElement(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue): bool {
+    if (!gcsIsObj(element)) return false;
+    let tag = gcsGetStrProp(ctx, alloc, element, "localName");
+    if (tag.len == 0) tag = gcsGetStrProp(ctx, alloc, element, "tagName");
+    const low = gcsToLowerAlloc(alloc, tag);
+    const svg_tags: [24][]const u8 = [
+        "svg", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path",
+        "text", "tspan", "g", "use", "symbol", "defs", "lineargradient", "radialgradient",
+        "stop", "marker", "pattern", "mask", "clippath", "image", "switch", "foreignobject",
+    ];
+    for (st_tag of svg_tags) {
+        if (std.mem.eql(u8, low, st_tag)) return true;
+    }
+    return false;
+}
+
+fn gcsIsSvgPresentationProp(lower: []const u8): bool {
+    const props: [44][]const u8 = [
+        "alignment-baseline", "baseline-shift", "clip", "clip-path", "clip-rule", "color",
+        "color-interpolation-filters", "cursor", "direction", "display", "dominant-baseline",
+        "fill", "fill-opacity", "fill-rule", "filter", "flood-color", "flood-opacity",
+        "font-family", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-weight",
+        "glyph-orientation-vertical", "kerning", "letter-spacing", "lighting-color", "opacity",
+        "overflow", "pointer-events", "stop-color", "stop-opacity", "stroke", "stroke-dasharray",
+        "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+        "stroke-opacity", "stroke-width", "text-anchor", "visibility", "word-spacing", "writing-mode",
+    ];
+    for (p of props) {
+        if (std.mem.eql(u8, lower, p)) return true;
+    }
+    return false;
+}
+
+fn gcsResolveVarInAttrDepth(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue, raw: []const u8, depth_pass: usize): ([]const u8)? {
+    const cur = gcsTrim(raw);
+    if (depth_pass >= 8) return cur;
+    let var_pos: usize? = null;
+    let i: usize = 0;
+    while (i + 4 <= cur.len) : (i += 1) {
+        if (gcsEqlCI(cur[i .. i + 4], "var(")) {
+            var_pos = i;
+            break;
+        }
+    }
+    if (var_pos == null) return cur;
+    const vp = var_pos.?;
+    let depth: usize = 1;
+    let j: usize = vp + 4;
+    let comma_pos: usize? = null;
+    while (j < cur.len && depth > 0) : (j += 1) {
+        const c = cur[j];
+        if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            depth -= 1;
+            if (depth == 0) break;
+        } else if (c == ',' && depth == 1 && comma_pos == null) {
+            comma_pos = j;
+        }
+    }
+    if (depth != 0) return null;
+    const name_end = comma_pos ?? j;
+    const vname = gcsTrim(cur[vp + 4 .. name_end]);
+    if (!std.mem.startsWith(u8, vname, "--")) return null;
+    let rep_opt = gcsMapGetOpt(ctx, alloc, cmap, vname);
+    if (rep_opt != null && gcsTrim(rep_opt.?).len == 0) rep_opt = null;
+    if (rep_opt == null) {
+        if (cp := comma_pos) {
+            rep_opt = gcsTrim(cur[cp + 1 .. j]);
+        } else {
+            return null;
+        }
+    }
+    const rep = rep_opt.?;
+    const next_s = std.fmt.allocPrint(alloc, "{s}{s}{s}", .{ cur[0..vp], rep, cur[j + 1 ..] }) catch return null;
+    return gcsResolveVarInAttrDepth(ctx, alloc, cmap, next_s, depth_pass + 1);
+}
+
+fn gcsResolveVarInAttr(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue, raw: []const u8): ([]const u8)? {
+    return gcsResolveVarInAttrDepth(ctx, alloc, cmap, raw, 0);
+}
+
+fn gcsFormatClipLengthPx(alloc: std.mem.Allocator, tok: []const u8, fs_px: f64): ([]const u8)? {
+    const t = gcsTrim(tok);
+    if (gcsEqlCI(t, "auto")) return "auto";
+    if (std.mem.eql(u8, t, "0")) return "0px";
+    let unit_len: usize = 0;
+    let mult: f64 = 1.0;
+    if (std.ascii.endsWithIgnoreCase(t, "px")) {
+        unit_len = 2;
+        mult = 1.0;
+    } else if (std.ascii.endsWithIgnoreCase(t, "rem")) {
+        unit_len = 3;
+        mult = 16.0;
+    } else if (std.ascii.endsWithIgnoreCase(t, "em")) {
+        unit_len = 2;
+        mult = fs_px;
+    } else if (std.ascii.endsWithIgnoreCase(t, "ch")) {
+        unit_len = 2;
+        mult = fs_px * 0.5;
+    } else {
+        return null;
+    }
+    if (t.len <= unit_len) return null;
+    const num_s = t[0 .. t.len - unit_len];
+    const num_v = std.fmt.parseFloat(f64, num_s) catch return null;
+    const px = num_v * mult;
+    const rounded = @round(px);
+    if (@abs(px - rounded) < 1e-4) {
+        const iv: i64 = @intFromFloat(rounded);
+        return std.fmt.allocPrint(alloc, "{d}px", .{iv}) catch null;
+    }
+    return std.fmt.allocPrint(alloc, "{d}px", .{px}) catch null;
+}
+
+fn gcsNormalizeClipRectStr(alloc: std.mem.Allocator, val: []const u8, fs_px: f64): ([]const u8)? {
+    const s = gcsTrim(val);
+    if (s.len < 6 || !gcsStartsWithCI(s, "rect(") || s[s.len - 1] != ')') return null;
+    const inner = gcsTrim(s[5 .. s.len - 1]);
+    let parts: [4][]const u8 = ["", "", "", ""];
+    let cnt: usize = 0;
+    if (std.mem.indexOfScalar(u8, inner, ',') != null) {
+        let it = std.mem.splitScalar(u8, inner, ',');
+        while (seg := it.next()) {
+            const ts = gcsTrim(seg);
+            if (ts.len == 0 || cnt >= 4) return null;
+            parts[cnt] = ts;
+            cnt += 1;
+        }
+    } else {
+        let it = std.mem.tokenizeAny(u8, inner, " \t\r\n");
+        while (seg := it.next()) {
+            if (cnt >= 4) return null;
+            parts[cnt] = seg;
+            cnt += 1;
+        }
+    }
+    if (cnt != 4) return null;
+    const p0 = gcsFormatClipLengthPx(alloc, parts[0], fs_px) ?? return null;
+    const p1 = gcsFormatClipLengthPx(alloc, parts[1], fs_px) ?? return null;
+    const p2 = gcsFormatClipLengthPx(alloc, parts[2], fs_px) ?? return null;
+    const p3 = gcsFormatClipLengthPx(alloc, parts[3], fs_px) ?? return null;
+    return std.fmt.allocPrint(alloc, "rect({s}, {s}, {s}, {s})", .{ p0, p1, p2, p3 }) catch null;
+}
+
 fn gcsGetComputedDefaultValue(
     ctx_raw: *JSContext!,
     alloc: std.mem.Allocator,
@@ -2978,7 +3123,7 @@ fn gcsGetComputedDefaultValue(
         std.mem.eql(u8, lower, "counter-set") || std.mem.eql(u8, lower, "offset-path") ||
         std.mem.eql(u8, lower, "d")) return "none";
     if (std.mem.eql(u8, lower, "flood-opacity") || std.mem.eql(u8, lower, "fill-opacity") ||
-        std.mem.eql(u8, lower, "stroke-opacity")) return "1";
+        std.mem.eql(u8, lower, "stroke-opacity") || std.mem.eql(u8, lower, "stop-opacity")) return "1";
     if (std.mem.eql(u8, lower, "content-visibility") || std.mem.eql(u8, lower, "visibility")) return "visible";
     if (std.mem.startsWith(u8, lower, "contain-intrinsic-")) {
         if (std.mem.eql(u8, lower, "contain-intrinsic-size")) {
@@ -3007,7 +3152,7 @@ fn gcsGetComputedDefaultValue(
     }
     if (std.mem.eql(u8, lower, "bookmark-state")) return "open";
     if (std.mem.eql(u8, lower, "color-interpolation-filters")) return "linearrgb";
-    if (std.mem.eql(u8, lower, "flood-color")) return "rgb(0, 0, 0)";
+    if (std.mem.eql(u8, lower, "flood-color") || std.mem.eql(u8, lower, "fill")) return "rgb(0, 0, 0)";
     if (std.mem.eql(u8, lower, "lighting-color")) return "rgb(255, 255, 255)";
     if (std.mem.eql(u8, lower, "shape-image-threshold")) return "0";
     if (std.mem.eql(u8, lower, "shape-margin") || std.mem.eql(u8, lower, "offset-distance") ||
@@ -3024,6 +3169,17 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "min-block-size") || std.mem.eql(u8, lower, "min-inline-size")) return "0px";
     if (std.mem.eql(u8, lower, "max-block-size") || std.mem.eql(u8, lower, "max-inline-size")) return "none";
     if (std.mem.eql(u8, lower, "fill-rule")) return "nonzero";
+    if (std.mem.eql(u8, lower, "vertical-align") || std.mem.eql(u8, lower, "alignment-baseline") ||
+        std.mem.eql(u8, lower, "baseline-shift")) return "baseline";
+    if (std.mem.eql(u8, lower, "clip-rule")) return "nonzero";
+    if (std.mem.eql(u8, lower, "dominant-baseline") || std.mem.eql(u8, lower, "glyph-orientation-vertical") ||
+        std.mem.eql(u8, lower, "kerning")) return "auto";
+    if (std.mem.eql(u8, lower, "font-size-adjust") || std.mem.eql(u8, lower, "stroke-dasharray")) return "none";
+    if (std.mem.eql(u8, lower, "stroke-dashoffset")) return "0px";
+    if (std.mem.eql(u8, lower, "stroke-linejoin")) return "miter";
+    if (std.mem.eql(u8, lower, "stroke-width")) return "1px";
+    if (std.mem.eql(u8, lower, "text-anchor")) return "start";
+    if (std.mem.eql(u8, lower, "pointer-events") && gcsIsSvgElement(ctx, alloc, element)) return "visiblePainted";
     if (std.mem.eql(u8, lower, "dynamic-range-limit")) return "no-limit";
     if (std.mem.eql(u8, lower, "stroke-linecap")) return "butt";
     if (std.mem.eql(u8, lower, "stroke-miterlimit")) return "4";
@@ -3224,6 +3380,25 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         if (cv.len > 0) {
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
             return jsNewString(ctx, cv);
+        }
+    }
+    if (st.normalized_pseudo.len == 0 && gcsIsSvgElement(ctx, alloc, element) && gcsIsSvgPresentationProp(lower)) {
+        const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, lower));
+        if (attr_v.len > 0) {
+            if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, cmap, attr_v)) {
+                if (std.mem.eql(u8, lower, "clip")) {
+                    let fs_px: f64 = 16.0;
+                    if (fs_s := gcsMapGetOpt(ctx, alloc, cmap, "font-size")) {
+                        if (std.ascii.endsWithIgnoreCase(fs_s, "px") && fs_s.len > 2) {
+                            fs_px = std.fmt.parseFloat(f64, fs_s[0 .. fs_s.len - 2]) catch 16.0;
+                        }
+                    }
+                    if (norm_clip := gcsNormalizeClipRectStr(alloc, resolved_attr, fs_px)) {
+                        return jsNewString(ctx, norm_clip);
+                    }
+                }
+                return jsNewString(ctx, resolved_attr);
+            }
         }
     }
     return jsNewString(ctx, gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, cmap, st.normalized_pseudo, lower));

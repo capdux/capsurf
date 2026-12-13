@@ -2585,7 +2585,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
                 (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
             else
                 cmGetReceiverColor(cctx, receiver);
-            if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) {
+            if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
                 ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
             }
             ov = cmNormalizeAlignKeywords(alloc, k, ov);
@@ -2740,7 +2740,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
                 (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
             else
                 cmGetReceiverColor(cctx, receiver);
-            const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color"))
+            const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow"))
                 normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
             else
                 ov0;
@@ -3019,7 +3019,7 @@ fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.Strin
             vs1;
         if (!std.mem.startsWith(u8, prop_s, "--") && !cmIsColorSkipProp(kebab)) {
             const rc = cmGetReceiverColor(cctx, receiver);
-            return jsNewString(ctx, normalizePropColors(cctx, alloc, "background-color", vs2, rc));
+            return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, vs2, rc));
         }
         return jsNewString(ctx, vs2);
     }

@@ -1145,6 +1145,7 @@ pub struct Canvas {
         const half_w = rect.width * 0.5;
         const half_h = rect.height * 0.5;
         const r = @min(r_tl, @min(half_w, half_h));
+        const uniform_bc = style.border_top_color;
 
         let py = y0;
         while (py < y1) : (py += 1) {
@@ -1160,7 +1161,7 @@ pub struct Canvas {
                     const edge_cov = std.math.clamp(0.5 - out_dist, 0.0, 1.0);
                     const neg_bw = 0.0 - style.border_width;
                     if (style.border_width > 0.0 && out_dist >= neg_bw) {
-                        const bc = style.border_color;
+                        const bc = uniform_bc;
                         if (bc.a > 0) {
                             const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
                             _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));

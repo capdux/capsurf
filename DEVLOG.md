@@ -4993,3 +4993,10 @@
   - `dom_binding.cp` / `cssom_norm_impl.cp` / `window_css_used_geom_impl.cp` / `window_css_used_p1_impl.cp` + `cp_agy` `lib/css/mathFunc.cp`：`sign(-0)` 保留负零、IEEE 754 `±inf`、`wpEvalSignCallsInner` 嵌套括号求值（`signs-abs-computed` **226/233 (+22)**）；`is_lab_family` 委派 `__capsurf_normalizeCssColor`（`color-valid-lab` **116/150 (+10)**）。
   - `index_doc_ext_impl.cp` / `html_image_iframe_impl.cp` / `window_css_rules_impl.cp` / `css_values_valid_impl.cp` / `cssom_style_decl_impl.cp`：`documentElement` WeakMap 查找与 `random-item(` 校验放行。
 - **验证**：`signs-abs-computed` **226/233 (+22)**、`color-valid-lab` **116/150 (+10)**；`window_css_used_p2_impl.cp` 回退已还原。
+
+## Phase 1470: `important-prop` 1/1・`variable-css-wide-keywords`・`missing-closing-nested-fallback` 1/1・`variable-animation-guaranteed-invalid` 6/6
+- **核心修复**：
+  - `painter.cp`：统一边框取色使用 `style.border_top_color`（`important-prop` **1/1**）。
+  - `cssom_cascade_impl.cp` / `cssom_computed_impl.cp` / `window_css_rawmap_impl.cp` / `node_core_impl.cp`：豁免 `var()` 展开后 CSS-wide 关键字、修复 `box-shadow` 序列化与 `Text.data` 样式表失效（`variable-css-wide-keywords`、`missing-closing-nested-fallback` **1/1**）。
+  - `window_css_gcs_impl.cp`：SVG 表示属性与 `vertical-align`/`fill` 默认值（`variable-animation-guaranteed-invalid` **6/6**、`variable-presentation-attribute` **31/48**）。
+- **验证**：**+4 文件全绿**，`/css/css-cascade/` **80/90**，`/css/css-variables/` **217+/224**。

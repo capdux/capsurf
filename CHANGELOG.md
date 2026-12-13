@@ -7259,3 +7259,8 @@
 - **修改**：
   - `src/js/dom_binding.cp`、`src/js/impl/{index_doc_ext_impl,html_image_iframe_impl,window_css_used_geom_impl,window_css_used_p1_impl,window_css_rules_impl,css_values_valid_impl,cssom_style_decl_impl,cssom_norm_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `signs-abs-computed` **226/233 (+22)**、`color-valid-lab` **116/150 (+10)**）
+
+### Phase 1470 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{window_css_rawmap_impl,cssom_cascade_impl,cssom_computed_impl,node_core_impl,window_css_gcs_impl}.cp`、`src/render/painter.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT `important-prop` **1/1**、`variable-css-wide-keywords`、`missing-closing-nested-fallback` **1/1**、`variable-animation-guaranteed-invalid` **6/6**，`/css/css-cascade/` **80/90**，`/css/css-variables/` **217+/224**）

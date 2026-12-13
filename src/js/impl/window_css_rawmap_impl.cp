@@ -2279,12 +2279,9 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
             }
         }
 
-        const empty_non_env = if (r_val := rep) (!is_env && r_val.len == 0) else true;
-        if (rep == null || empty_non_env) {
-            if (rep == null) {
-                const cur_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
-                if (cur_cycled) return null;
-            }
+        if (rep == null) {
+            const cur_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
+            if (cur_cycled) return null;
             if (has_fallback) {
                 rep = if (rwHasVarOrEnvCall(fallback)) rwSubstituteStr(st, fallback, depth + 1) else fallback;
                 if (rep == null) return null;
@@ -2580,8 +2577,23 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         * = st.resolved_custom.remove(item.key);
                     }
                 } else if (is_init) {
-                    rwMapDelete(ctx, computed_map, item.key);
-                    * = st.resolved_custom.remove(item.key);
+                    const reg = rwGetRegisteredProp(ctx, global_obj, item.key);
+                    defer JS_FreeValue(ctx, reg);
+                    let set_reg_init = false;
+                    if (rwIsValidObj(reg)) {
+                        const iv = rwGetPropStr(ctx, reg, "initialValue");
+                        defer JS_FreeValue(ctx, iv);
+                        if (!rwIsNullOrUndef(iv)) {
+                            const iv_s = rwToStringOrEmpty(ctx, alloc, iv);
+                            rwMapSetStr(ctx, computed_map, item.key, iv_s);
+                            st.resolved_custom.put(alloc, item.key, iv_s) catch {};
+                            set_reg_init = true;
+                        }
+                    }
+                    if (!set_reg_init) {
+                        rwMapDelete(ctx, computed_map, item.key);
+                        * = st.resolved_custom.remove(item.key);
+                    }
                 } else {
                     rwMapDelete(ctx, computed_map, item.key);
                     * = st.resolved_custom.remove(item.key);

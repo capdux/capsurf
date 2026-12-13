@@ -2815,7 +2815,8 @@ fn resolvePropCascadeFiltered(
             const sub = sub_opt.?;
             if (is_custom && reg_opt != null) {
                 const syn_t = ccTrim(reg_opt.?.syntax);
-                if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub, false)) {
+                const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub));
+                if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub, false)) {
                     val = "unset";
                 } else {
                     val = sub;
