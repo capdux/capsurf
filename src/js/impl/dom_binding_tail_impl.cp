@@ -3086,7 +3086,10 @@ fn dtlResolveLightDark(
         dtlContainsIgnoreCase(cur, "hwb(") ||
         dtlContainsIgnoreCase(cur, "color("))
     {
-        if (dtlContainsIgnoreCase(cur, "from ")) {
+        if (dtlContainsIgnoreCase(cur, "from ") &&
+            !std.ascii.startsWithIgnoreCase(cur, "color-mix(") &&
+            !std.ascii.startsWithIgnoreCase(cur, "contrast-color("))
+        {
             const rel_fn = JS_GetPropertyStr(ctx, global, "__capsurf_resolveRelativeColor");
             defer JS_FreeValue(ctx, rel_fn);
             if (JS_IsFunction(ctx, rel_fn)) {

@@ -1780,7 +1780,10 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
         if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
     }
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
-    if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
+    const is_rgb_none = (startsWithIgnoreCase(s, "rgb(") || startsWithIgnoreCase(s, "rgba(")) && indexOfStrIgnoreCase(s, "none") != null;
+    if (!is_rgb_none) {
+        if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
+    }
     if (s.len > 1 && s[0] == '#') {
         const hex = s[1..];
         if (hex.len == 3) {

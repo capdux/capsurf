@@ -5101,3 +5101,9 @@
   - `index_doc_ext_impl.cp`：`qjs_de_impl_create_html_doc` 同步维护 `doc._children` 中的 `cached_de`（替换 `raw_de` 或追加），彻底打通 `doc.documentElement.remove()`（`ParentNode-append` **25/25**、`ParentNode-prepend` **22/22**）。
   - `window_page_ops_impl.cp`：`poWalkElementsUpgrade` 在 HTML 文档匹配 `prefix + ":" + localName` 限定名（`Element-getElementsByTagName` **3/3 = 35/35**，`Document-getElementsByTagName` **2/3 = 32/33**）。
 - **验证**：`ParentNode-append` **25/25**、`ParentNode-prepend` **22/22**、`Element-getElementsByTagName` **3/3 (35/35)**。
+
+## Phase 1486: `color-valid-relative-color` +8 (`1,090/1,147`)
+- **核心修复**：
+  - `cssom_norm_impl.cp`：`normalizeSingleColor` 放行 `rgb(none ...)` 走 legacy `rgb(...)` 序列化。
+  - `dom_binding_tail_impl.cp`：`light-dark(...)` 解包后含 `color-mix(` / `contrast-color(` 时走 `__capsurf_normalizeCssColor`。
+- **验证**：`color-valid-relative-color` **1,090/1,147 (+8)**。
