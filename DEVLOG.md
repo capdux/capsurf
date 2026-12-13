@@ -5127,3 +5127,10 @@
   - `html_classes_batch2_impl.cp`：`qjs_html_batch2_ctor` 支持 customized built-in `new_target` 构造。
   - `test_direct_cdp_e2e_batch75.cp`：补全 `screencast-raf-pacing` 驱动激活与 `pumpRaf` 泵帧（**6/6 = 100%**，`batch75` **19/38**）。
 - **验证**：`Node-cloneNode-XMLDocument` **1/1**、`Node-cloneNode-svg` **4/4**、`screencast-raf-pacing` **6/6**。
+
+## Phase 1490: `Node-cloneNode-document-with-doctype` 3/3・相对颜色解析/计算 +63 子测 (`1,120/1,147`, `1,073/1,169`)
+- **核心修复**：
+  - `cssom_props_impl.cp`：`hwb`/`lab`/`oklab`/`lch`/`oklch`/`color` 分支改用 `hasTopLevelComma(inner)`，放行 `from rgb(20%, 40%, 60%, 80%)` 等嵌套逗号语法。
+  - `cssom_color_impl.cp`：`parseAnyColorWithCC` 补齐 `color(... none ...)` 快速解析分支以保留 `none` 通道。
+  - `node_core_impl.cp`：修复 `cloneNodeImpl` 深克隆 `Document` 时 `doctype` 重复挂载（`Node-cloneNode-document-with-doctype` **3/3 = 100%**）。
+- **验证**：`Node-cloneNode-document-with-doctype` **3/3**，`color-valid-relative-color` **1,120/1,147 (+30)**，`color-computed-relative-color` **1,073/1,169 (+33)**。

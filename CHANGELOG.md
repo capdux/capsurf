@@ -7361,3 +7361,8 @@
 - **修改**：
   - `src/js/impl/{node_core_impl,html_classes_batch2_impl}.cp`、`test/e2e/cp/test_direct_cdp_e2e_batch75.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode-XMLDocument` 1/1**、**`Node-cloneNode-svg` 4/4**；E2E **`screencast-raf-pacing` 6/6 (100%)**，`batch75` **19/38**）
+
+### Phase 1490 (2026-12-13)
+- **修改**：
+  - `src/js/impl/{cssom_props_impl,cssom_color_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（WPT **`Node-cloneNode-document-with-doctype` 3/3 (100%)**、`color-valid-relative-color` **1,120/1,147 (+30)**、`color-computed-relative-color` **1,073/1,169 (+33)**）

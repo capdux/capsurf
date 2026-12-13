@@ -1458,7 +1458,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         }
 
         if (std.ascii.eqlIgnoreCase(fn_raw, "hwb")) {
-            if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
+            if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
             defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
@@ -1500,7 +1500,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         const is_lab = std.ascii.eqlIgnoreCase(fn_raw, "lab") || std.ascii.eqlIgnoreCase(fn_raw, "oklab");
         const is_lch = std.ascii.eqlIgnoreCase(fn_raw, "lch") || std.ascii.eqlIgnoreCase(fn_raw, "oklch");
         if (is_lab || is_lch) {
-            if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
+            if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
             defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
@@ -1545,7 +1545,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         }
 
         if (std.ascii.eqlIgnoreCase(fn_raw, "color")) {
-            if (std.mem.indexOfScalar(u8, inner, ',') != null) return false;
+            if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
             defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;

@@ -1444,6 +1444,30 @@ fn parseAnyColorWithCC(alloc: std.mem.Allocator, cStr: []const u8, currentColorS
             }
         }
     }
+    if (startsWithIgnoreCase(raw, "color(") &&
+        raw[raw.len - 1] == ')' &&
+        containsWordIgnoreCase(raw, "none"))
+    {
+        if (fb := parseColorFuncBody(raw)) {
+            const slash = splitTopSlash(alloc, fb.body);
+            if (slash.len <= 2) {
+                const toks = splitCssTokens(alloc, slash[0]);
+                if (toks.len == 4) {
+                    const sp = toLowerAlloc(alloc, toks[0]);
+                    const norm_sp = if (std.mem.eql(u8, sp, "xyz")) "xyz-d65" else sp;
+                    if (getSpaceCats(norm_sp) != null) {
+                        const c0 = parseNumOrNone(alloc, toks[1]);
+                        const c1 = parseNumOrNone(alloc, toks[2]);
+                        const c2 = parseNumOrNone(alloc, toks[3]);
+                        const ca = if (slash.len == 2) parseNumOrNone(alloc, slash[1]) else @as(f64?, 1.0);
+                        if (!isNanOpt(c0) && !isNanOpt(c1) && !isNanOpt(c2) && !isNanOpt(ca)) {
+                            return ParsedColor{ space: norm_sp, ch: [c0, c1, c2, ca] };
+                        }
+                    }
+                }
+            }
+        }
+    }
     const nc = normalizeSingleColorWithCC(alloc, raw, currentColorStr, depth + 1);
     const low = toLowerAlloc(alloc, trimCss(nc));
     if (std.mem.eql(u8, low, "transparent")) {
