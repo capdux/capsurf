@@ -1374,11 +1374,11 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
         JS_FreeValue(ctx, af_v);
         return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
     }
-    if ((aov_true || af_defined) && !has_attr) {
+    if ((aov_defined || af_defined) && !has_attr) {
         JS_FreeValue(ctx, af_v);
         return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' or 'attributeFilter' when 'attributes' is true or omitted.");
     }
-    if (cdov_true && !has_cd) {
+    if (cdov_defined && !has_cd) {
         JS_FreeValue(ctx, af_v);
         return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' when 'characterData' is true or omitted.");
     }
@@ -1934,7 +1934,15 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
             saved.append(alloc, JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
         }
 
+        const append_kids = ensureChildren(ctx, this_val);
+        defer JS_FreeValue(ctx, append_kids);
+        const prev_len = getArrayLength(ctx, append_kids);
+        const prev_sib = if (prev_len > 0) JS_GetPropertyUint32(ctx, append_kids, @as(u32, @intCast(prev_len - 1))) else jsNull();
+        defer JS_FreeValue(ctx, prev_sib);
+
         const will_be_conn = nodeIsConnected(ctx, this_val);
+        const sup_parent = pushSuppressTarget(ctx, this_val);
+        const sup_frag = pushSuppressTarget(ctx, child);
         const prev_depth = getGlobalInt(ctx, "__capsurf_deferPostInsertionDepth");
         setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth + 1);
         for (k of saved.items) {
@@ -1942,12 +1950,38 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
             const r = qjs_node_append_child(ctx, this_val, 1, unsafe { @ptrCast(&a[0]) });
             if (jsIsException(r)) {
                 setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth);
+                popSuppressTarget(ctx, child, sup_frag);
+                popSuppressTarget(ctx, this_val, sup_parent);
                 return r;
             }
             JS_FreeValue(ctx, r);
         }
         * = JS_SetPropertyStr(ctx, frag_kids, "length", jsInt(0));
         setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth);
+        popSuppressTarget(ctx, child, sup_frag);
+        popSuppressTarget(ctx, this_val, sup_parent);
+
+        if (saved.items.len > 0) {
+            const rem_rec = createMutationRecord(ctx, "childList", child);
+            if (rem_rec.tag == JS_TAG_OBJECT) {
+                if (mr := getMutationRecordData(ctx, rem_rec)) {
+                    for (k of saved.items) arrayPush(ctx, mr.removed_nodes, k);
+                }
+                notifyMutation(ctx, rem_rec);
+            }
+            JS_FreeValue(ctx, rem_rec);
+
+            const rec = createMutationRecord(ctx, "childList", this_val);
+            if (rec.tag == JS_TAG_OBJECT) {
+                if (mr := getMutationRecordData(ctx, rec)) {
+                    for (k of saved.items) arrayPush(ctx, mr.added_nodes, k);
+                    JS_FreeValue(ctx, mr.previous_sibling);
+                    mr.previous_sibling = JS_DupValue(ctx, prev_sib);
+                }
+                notifyMutation(ctx, rec);
+            }
+            JS_FreeValue(ctx, rec);
+        }
 
         if (prev_depth == 0) {
             for (k of saved.items) {
@@ -2128,6 +2162,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         const will_be_conn = nodeIsConnected(ctx, this_val);
 
         const sup_prev = pushSuppressTarget(ctx, this_val);
+        const sup_frag = pushSuppressTarget(ctx, new_child);
         const prev_depth = getGlobalInt(ctx, "__capsurf_deferPostInsertionDepth");
         setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth + 1);
         for (k of saved.items) {
@@ -2135,16 +2170,27 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
             const r = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a[0]) });
             if (jsIsException(r)) {
                 setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth);
+                popSuppressTarget(ctx, new_child, sup_frag);
                 popSuppressTarget(ctx, this_val, sup_prev);
                 return r;
             }
             JS_FreeValue(ctx, r);
         }
         setGlobalInt(ctx, "__capsurf_deferPostInsertionDepth", prev_depth);
+        popSuppressTarget(ctx, new_child, sup_frag);
         popSuppressTarget(ctx, this_val, sup_prev);
         * = JS_SetPropertyStr(ctx, frag_kids, "length", jsInt(0));
 
         if (saved.items.len > 0) {
+            const rem_rec = createMutationRecord(ctx, "childList", new_child);
+            if (rem_rec.tag == JS_TAG_OBJECT) {
+                if (mr := getMutationRecordData(ctx, rem_rec)) {
+                    for (k of saved.items) arrayPush(ctx, mr.removed_nodes, k);
+                }
+                notifyMutation(ctx, rem_rec);
+            }
+            JS_FreeValue(ctx, rem_rec);
+
             const rec = createMutationRecord(ctx, "childList", this_val);
             if (rec.tag == JS_TAG_OBJECT) {
                 if (mr := getMutationRecordData(ctx, rec)) {
@@ -2271,28 +2317,49 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const next_sib = if (old_idx + 1 < getArrayLength(ctx, children)) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(old_idx + 1))) else jsNull();
     defer JS_FreeValue(ctx, next_sib);
 
+    const alloc = std.heap.c_allocator;
+    let frag_saved: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (k of frag_saved.items) JS_FreeValue(ctx, k);
+        frag_saved.deinit(alloc);
+    }
+    if (child_nt == DOCUMENT_FRAGMENT_NODE) {
+        const frag_kids = ensureChildren(ctx, new_child);
+        defer JS_FreeValue(ctx, frag_kids);
+        const klen = getArrayLength(ctx, frag_kids);
+        let ki: i32 = 0;
+        while (ki < klen) : (ki += 1) {
+            frag_saved.append(alloc, JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
+        }
+    }
+
     const sup_prev = pushSuppressTarget(ctx, this_val);
+    const sup_frag = if (child_nt == DOCUMENT_FRAGMENT_NODE) pushSuppressTarget(ctx, new_child) else 0;
     if (jsSameObject(new_child, old_child)) {
         const rem_same = detachChildInternal(ctx, this_val, old_child, false);
         if (jsIsException(rem_same)) {
+            if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
             popSuppressTarget(ctx, this_val, sup_prev);
             return rem_same;
         }
         JS_FreeValue(ctx, rem_same);
         let a_same: [2]JSValue = [new_child, next_sib];
         const ins_same = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_same[0]) });
+        if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
         popSuppressTarget(ctx, this_val, sup_prev);
         if (jsIsException(ins_same)) return ins_same;
         JS_FreeValue(ctx, ins_same);
     } else if (parent_nt == DOCUMENT_NODE) {
         const rem_doc = detachChildInternal(ctx, this_val, old_child, false);
         if (jsIsException(rem_doc)) {
+            if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
             popSuppressTarget(ctx, this_val, sup_prev);
             return rem_doc;
         }
         JS_FreeValue(ctx, rem_doc);
         let a_doc: [2]JSValue = [new_child, next_sib];
         const ins_doc = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_doc[0]) });
+        if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
         popSuppressTarget(ctx, this_val, sup_prev);
         if (jsIsException(ins_doc)) return ins_doc;
         JS_FreeValue(ctx, ins_doc);
@@ -2300,20 +2367,37 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         let a_ins: [2]JSValue = [new_child, next_sib];
         const ins_res = qjs_node_insert_before(ctx, this_val, 2, unsafe { @ptrCast(&a_ins[0]) });
         if (jsIsException(ins_res)) {
+            if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
             popSuppressTarget(ctx, this_val, sup_prev);
             return ins_res;
         }
         JS_FreeValue(ctx, ins_res);
         const rem_res = detachChildInternal(ctx, this_val, old_child, false);
+        if (child_nt == DOCUMENT_FRAGMENT_NODE) popSuppressTarget(ctx, new_child, sup_frag);
         popSuppressTarget(ctx, this_val, sup_prev);
         if (jsIsException(rem_res)) return rem_res;
         JS_FreeValue(ctx, rem_res);
     }
 
+    if (child_nt == DOCUMENT_FRAGMENT_NODE && frag_saved.items.len > 0) {
+        const rem_rec = createMutationRecord(ctx, "childList", new_child);
+        if (rem_rec.tag == JS_TAG_OBJECT) {
+            if (mr := getMutationRecordData(ctx, rem_rec)) {
+                for (k of frag_saved.items) arrayPush(ctx, mr.removed_nodes, k);
+            }
+            notifyMutation(ctx, rem_rec);
+        }
+        JS_FreeValue(ctx, rem_rec);
+    }
+
     const rec = createMutationRecord(ctx, "childList", this_val);
     if (rec.tag == JS_TAG_OBJECT) {
         if (mr := getMutationRecordData(ctx, rec)) {
-            arrayPush(ctx, mr.added_nodes, new_child);
+            if (child_nt == DOCUMENT_FRAGMENT_NODE) {
+                for (k of frag_saved.items) arrayPush(ctx, mr.added_nodes, k);
+            } else {
+                arrayPush(ctx, mr.added_nodes, new_child);
+            }
             arrayPush(ctx, mr.removed_nodes, old_child);
             JS_FreeValue(ctx, mr.previous_sibling);
             mr.previous_sibling = JS_DupValue(ctx, prev_sib);

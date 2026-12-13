@@ -946,6 +946,46 @@ fn wcrHasVarOrEnvCall(s: []const u8): bool {
         wcrIndexOfIgnoreCase(s, "ident(") != null;
 }
 
+fn wcrIsValidCustomPropValue(raw: []const u8): bool {
+    let stack: [64]u8 = undefined;
+    let sp: usize = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < raw.len) : (i += 1) {
+        const c = raw[i];
+        if (in_q != 0) {
+            if (c == '\\' && i + 1 < raw.len) {
+                i += 1;
+                continue;
+            }
+            if (c == in_q) in_q = 0;
+            continue;
+        }
+        if (c == '\\' && i + 1 < raw.len) {
+            i += 1;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_q = c;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            if (sp >= 64) return false;
+            stack[sp] = c;
+            sp += 1;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (sp == 0) return false;
+            const open = stack[sp - 1];
+            if ((c == ')' && open != '(') || (c == ']' && open != '[') || (c == '}' && open != '{')) return false;
+            sp -= 1;
+            continue;
+        }
+    }
+    return in_q == 0 && sp == 0;
+}
+
 fn wcrHasInvalidVarCall(hay: []const u8): bool {
     let i: usize = 0;
     let quote: u8 = 0;
@@ -1220,6 +1260,7 @@ fn wcrParseDeclarationsBlockInto(
         const p_low = wcrToLowerAlloc(wctx.alloc, prop);
         const key = if (wcrStartsWith(prop, "--")) prop else if (wcrEql(p_low, "-webkit-border-radius")) "border-radius" else if (wcrEql(p_low, "word-wrap")) "overflow-wrap" else p_low;
         if (!wcrStartsWith(key, "--") && wcrHasInvalidVarCall(val)) continue;
+        if (wcrStartsWith(key, "--") && !wcrIsValidCustomPropValue(val)) continue;
         const val_low = wcrToLowerAlloc(wctx.alloc, wcrTrim(val));
 
         if (wcrEql(key, "all")) {

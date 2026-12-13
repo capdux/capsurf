@@ -2415,6 +2415,51 @@ fn extSyncAttrEntry(ctx: *JSContext, st: *ElementExtState, el: JSValue, attr_nam
     JS_FreeValue(ctx, amap);
 }
 
+fn extGetOldAttrOrNull(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    const has_v = extCallMethod1(ctx, el, "hasAttribute", k);
+    const has = !jsIsException(has_v) && extIsTruthy(ctx, has_v);
+    if (jsIsException(has_v)) extClearExc(ctx);
+    JS_FreeValue(ctx, has_v);
+    if (!has) return jsNull();
+    const val = extCallMethod1(ctx, el, "getAttribute", k);
+    if (jsIsException(val)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, val);
+        return jsNull();
+    }
+    return if (jsIsUndefined(val)) jsNull() else val;
+}
+
+fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, old_val: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const nm = JS_GetPropertyStr(ctx, global, "notifyMutation");
+    const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
+    defer JS_FreeValue(ctx, nm);
+    defer JS_FreeValue(ctx, mr_ctor);
+    if (!JS_IsFunction(ctx, nm) || !JS_IsFunction(ctx, mr_ctor)) return;
+
+    const kind = jsNewString(ctx, "attributes");
+    let cargs: [2]JSValue = [kind, el];
+    const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, kind);
+    if (jsIsException(rec)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, rec);
+        return;
+    }
+    * = JS_SetPropertyStr(ctx, rec, "attributeName", jsNewString(ctx, attr_name));
+    * = JS_SetPropertyStr(ctx, rec, "attributeNamespace", jsNull());
+    * = JS_SetPropertyStr(ctx, rec, "oldValue", JS_DupValue(ctx, old_val));
+    let margs: [1]JSValue = [rec];
+    const mres = unsafe { JS_Call(ctx, nm, global, 1, @ptrCast(&margs[0])) };
+    if (jsIsException(mres)) extClearExc(ctx);
+    JS_FreeValue(ctx, mres);
+    JS_FreeValue(ctx, rec);
+}
+
 @c fn qjs_element_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -2429,6 +2474,8 @@ fn extSyncAttrEntry(ctx: *JSContext, st: *ElementExtState, el: JSValue, attr_nam
 @c fn qjs_element_set_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const st = getExtState(ctx) orelse return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const old_val = extGetOldAttrOrNull(ctx, this_val, "id");
+    defer JS_FreeValue(ctx, old_val);
     if (JS_IsFunction(ctx, st.orig_id_set)) {
         let sargs: [1]JSValue = [v];
         const r = unsafe { JS_Call(ctx, st.orig_id_set, this_val, 1, @ptrCast(&sargs[0])) };
@@ -2438,6 +2485,7 @@ fn extSyncAttrEntry(ctx: *JSContext, st: *ElementExtState, el: JSValue, attr_nam
     const str_val = extToStringVal(ctx, v);
     defer JS_FreeValue(ctx, str_val);
     extSyncAttrEntry(ctx, st, this_val, "id", str_val, false);
+    extNotifyAttrMutation(ctx, this_val, "id", old_val);
 
     const ic = JS_GetPropertyStr(ctx, this_val, "isConnected");
     const is_conn = extIsTruthy(ctx, ic);
@@ -2567,6 +2615,8 @@ fn extSyncAttrEntry(ctx: *JSContext, st: *ElementExtState, el: JSValue, attr_nam
     defer if (v_owned) JS_FreeValue(ctx, v);
 
     const st = getExtState(ctx) orelse return jsUndefined();
+    const old_val = extGetOldAttrOrNull(ctx, this_val, "class");
+    defer JS_FreeValue(ctx, old_val);
     if (JS_IsFunction(ctx, st.orig_cls_set)) {
         let sargs: [1]JSValue = [v];
         const r = unsafe { JS_Call(ctx, st.orig_cls_set, this_val, 1, @ptrCast(&sargs[0])) };
@@ -2584,6 +2634,7 @@ fn extSyncAttrEntry(ctx: *JSContext, st: *ElementExtState, el: JSValue, attr_nam
     const str_val = extToStringVal(ctx, v);
     defer JS_FreeValue(ctx, str_val);
     extSyncAttrEntry(ctx, st, this_val, "class", str_val, true);
+    extNotifyAttrMutation(ctx, this_val, "class", old_val);
 
     const ncs = extCallGlobal1(ctx, "__capsurf_notifyCssStyleChange", this_val);
     if (jsIsException(ncs)) extClearExc(ctx);

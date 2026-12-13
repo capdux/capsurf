@@ -2973,9 +2973,32 @@ fn matchesCompoundSelector(
                 if (!matchesNthChild(ctx, alloc, el, "1", false, true, scope_root, ns_map) ||
                     !matchesNthChild(ctx, alloc, el, "1", true, true, scope_root, ns_map)) return false;
             } else if (std.mem.eql(u8, pseudo, ":empty")) {
-                const fc = jsGetProp(ctx, el, "firstChild");
-                defer JS_FreeValue(ctx, fc);
-                if (fc.tag == JS_TAG_OBJECT) return false;
+                let ech = jsGetProp(ctx, el, "firstChild");
+                let has_content = false;
+                while (ech.tag == JS_TAG_OBJECT) {
+                    const cnt = jsGetPropInt(ctx, ech, "nodeType", 0);
+                    if (cnt == 1) {
+                        has_content = true;
+                        JS_FreeValue(ctx, ech);
+                        break;
+                    }
+                    if (cnt == 3) {
+                        if (txt := jsGetPropStrAlloc(ctx, ech, "data", alloc)) {
+                            const non_empty = txt.len > 0;
+                            alloc.free(txt);
+                            if (non_empty) {
+                                has_content = true;
+                                JS_FreeValue(ctx, ech);
+                                break;
+                            }
+                        }
+                    }
+                    const nx = jsGetProp(ctx, ech, "nextSibling");
+                    JS_FreeValue(ctx, ech);
+                    ech = nx;
+                }
+                if (!has_content) JS_FreeValue(ctx, ech);
+                if (has_content) return false;
             } else if (std.mem.eql(u8, pseudo, ":defined")) {
                 if (jsHasGlobalFn(ctx, "__capsurf_isElementDefined")) {
                     const r = jsCallGlobal1(ctx, "__capsurf_isElementDefined", el);

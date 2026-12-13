@@ -5303,3 +5303,11 @@
   - `src/js/impl/node_dom_core_impl.cp`：非元素节点 `lookupNamespaceURI` 仅委派 `parentElement`。
   - `src/js/impl/{cssom_computed_impl,window_css_rawmap_impl}.cp`：伪元素跳过宿主二次级联覆盖，并从宿主已计算映射拷贝继承属性。
 - **验证**：`batch75` **38/38 (14.09s)**，`Node-lookupNamespaceURI` **75/75**，`variable-pseudo-element` **3/3**。
+
+## Phase 1521: `MutationObserver-*` 8/12 (+5 文件) & `ParentNode-querySelector-All` 1,950/1,975
+- **核心修复**：
+  - `element_ext_impl.cp`：`id` / `className` setter 补齐 `attributes` `MutationRecord`。
+  - `node_core_impl.cp` / `index_boot_impl.cp`：`DocumentFragment` 批量插入/替换与 `outerHTML` 合并为单条 `MutationRecord`。
+  - `html_shim_parser_impl.cp`：`ParsedElement.textContent` 补全 `CDATASection` 与 `childList` `MutationRecord`。
+  - `selector_impl.cp`：`:empty` 忽略注释与空文本节点。
+- **验证**：`MutationObserver-*` **8/12 (108/139)**，`ParentNode-querySelector-All` **1,950/1,975 (+6)**。

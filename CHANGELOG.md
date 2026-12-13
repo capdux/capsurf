@@ -7520,3 +7520,8 @@
 - **修改**：
   - `src/cdp/{session,session_hooks}.cp`、`src/js/impl/{node_dom_core_impl,cssom_computed_impl,window_css_rawmap_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`batch75` 38/38 (100% -> `batch74..75` 50/50)**、**`Node-lookupNamespaceURI` 75/75 (100%)**、**`variable-pseudo-element` 3/3 (100%)**）
+
+### Phase 1521 (2026-12-14)
+- **修改**：
+  - `src/js/impl/{element_ext_impl,node_core_impl,html_shim_parser_impl,index_boot_impl,selector_impl,window_css_rules_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`MutationObserver-*` 8/12 (+5 文件)**、`/dom/nodes/` **212+/251**、`ParentNode-querySelector-All` `1,950/1,975 (+6)`）

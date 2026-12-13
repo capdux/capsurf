@@ -1508,10 +1508,55 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
         alloc.free(s);
     }
 
+    const cdf = JS_GetPropertyStr(ctx, doc, "createDocumentFragment");
+    let dummy_cdf: [1]JSValue = [jsUndefined()];
+    const frag = if (JS_IsFunction(ctx, cdf)) JS_Call(ctx, cdf, doc, 0, &dummy_cdf) else jsUndefined();
+    JS_FreeValue(ctx, cdf);
+    defer JS_FreeValue(ctx, frag);
+
     const temp_rem = JS_GetPropertyStr(ctx, temp, "removeChild");
+    const frag_app = if (ibIsObj(frag)) JS_GetPropertyStr(ctx, frag, "appendChild") else jsUndefined();
+    const par_rep = JS_GetPropertyStr(ctx, parent, "replaceChild");
+    defer JS_FreeValue(ctx, temp_rem);
+    defer JS_FreeValue(ctx, frag_app);
+    defer JS_FreeValue(ctx, par_rep);
+
+    if (ibIsObj(frag) && JS_IsFunction(ctx, frag_app) && JS_IsFunction(ctx, par_rep)) {
+        while (true) {
+            const ch = JS_GetPropertyStr(ctx, temp, "firstChild");
+            if (!ibIsObj(ch)) {
+                JS_FreeValue(ctx, ch);
+                break;
+            }
+            if (JS_IsFunction(ctx, temp_rem)) {
+                let r_args: [1]JSValue = [ch];
+                const rr = JS_Call(ctx, temp_rem, temp, 1, &r_args);
+                if (jsIsException(rr)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    JS_FreeValue(ctx, rr);
+                }
+            }
+            let a_args: [1]JSValue = [ch];
+            const ar = JS_Call(ctx, frag_app, frag, 1, &a_args);
+            if (jsIsException(ar)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, ar);
+            }
+            JS_FreeValue(ctx, ch);
+        }
+        let rep_args: [2]JSValue = [frag, this_val];
+        const repr = JS_Call(ctx, par_rep, parent, 2, &rep_args);
+        if (jsIsException(repr)) return repr;
+        JS_FreeValue(ctx, repr);
+        return jsUndefined();
+    }
+
     const par_ins = JS_GetPropertyStr(ctx, parent, "insertBefore");
     const par_rem = JS_GetPropertyStr(ctx, parent, "removeChild");
-    defer JS_FreeValue(ctx, temp_rem);
     defer JS_FreeValue(ctx, par_ins);
     defer JS_FreeValue(ctx, par_rem);
 

@@ -49,6 +49,7 @@ import {
     jsUndefined,
     jsNull,
     jsException,
+    JS_GetException,
     jsIsUndefined,
     jsIsNull,
     jsIsException,
@@ -870,7 +871,7 @@ fn getScopeElForNode(ctx: *JSContext, node: JSValue): JSValue {
 
 fn collectParsedTextAlloc(ctx: *JSContext, alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), node: JSValue): ! {
     const nt = getNodeTypeInt(ctx, node);
-    if (nt == NODE_TEXT) {
+    if (nt == NODE_TEXT || nt == NODE_CDATA_SECTION) {
         const data_v = JS_GetPropertyStr(ctx, node, "data");
         defer JS_FreeValue(ctx, data_v);
         if (!jsIsUndefined(data_v) && !jsIsNull(data_v)) {
@@ -2385,11 +2386,25 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
 }
 
 @c fn qjs_parsed_element_set_text_content(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const old_kids_raw = JS_GetPropertyStr(ctx, this_val, "_children");
+    const old_len = if (JS_IsArray(old_kids_raw)) jsArrayLen(ctx, old_kids_raw) else 0;
+    const removed_arr = JS_NewArray(ctx);
+    let ri: u32 = 0;
+    while (ri < old_len) : (ri += 1) {
+        const ok = JS_GetPropertyUint32(ctx, old_kids_raw, ri);
+        if (jsIsObject(ok)) {
+            * = JS_SetPropertyStr(ctx, ok, "parentNode", jsNull());
+        }
+        * = JS_SetPropertyUint32(ctx, removed_arr, ri, ok);
+    }
+    JS_FreeValue(ctx, old_kids_raw);
+
     const kids = JS_NewArray(ctx);
     const alloc = std.heap.c_allocator;
     const raw = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = jsValToOwnedSlice(ctx, alloc, raw) catch {
         JS_FreeValue(ctx, kids);
+        JS_FreeValue(ctx, removed_arr);
         return jsException();
     };
     defer alloc.free(s);
@@ -2413,7 +2428,35 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         }
         JS_FreeValue(ctx, t);
     }
-    * = JS_SetPropertyStr(ctx, this_val, "_children", kids);
+    * = JS_SetPropertyStr(ctx, this_val, "_children", JS_DupValue(ctx, kids));
+
+    const new_len = jsArrayLen(ctx, kids);
+    if (old_len > 0 || new_len > 0) {
+        const nm = getGlobalProp(ctx, "__capsurf_notifyMutation");
+        const mr_ctor = getGlobalProp(ctx, "MutationRecord");
+        if (JS_IsFunction(ctx, nm) && JS_IsFunction(ctx, mr_ctor)) {
+            const kind = jsNewString(ctx, "childList");
+            let cargs: [2]JSValue = [kind, this_val];
+            const rec = JS_CallConstructor(ctx, mr_ctor, 2, unsafe { @ptrCast(&cargs[0]) });
+            JS_FreeValue(ctx, kind);
+            if (!jsIsException(rec)) {
+                * = JS_SetPropertyStr(ctx, rec, "removedNodes", JS_DupValue(ctx, removed_arr));
+                * = JS_SetPropertyStr(ctx, rec, "addedNodes", JS_DupValue(ctx, kids));
+                let margs: [1]JSValue = [rec];
+                const global = JS_GetGlobalObject(ctx);
+                const mres = JS_Call(ctx, nm, global, 1, unsafe { @ptrCast(&margs[0]) });
+                if (jsIsException(mres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, mres);
+                JS_FreeValue(ctx, global);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, rec);
+        }
+        JS_FreeValue(ctx, nm);
+        JS_FreeValue(ctx, mr_ctor);
+    }
+    JS_FreeValue(ctx, kids);
+    JS_FreeValue(ctx, removed_arr);
     return jsUndefined();
 }
 
