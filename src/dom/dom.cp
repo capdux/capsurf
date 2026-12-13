@@ -771,6 +771,7 @@ pub struct Document {
     root_element: NodeId = NULL_NODE;
     focused_node: NodeId = NULL_NODE;
     hovered_node: NodeId = NULL_NODE;
+    target_fragment: []const u8 = "";
     in_quirks_mode: bool = false;
     has_doctype: bool = false;
     doctype_name: []const u8 = "";
@@ -1249,6 +1250,21 @@ pub struct Document {
             return p_node.parent;
         }
         return p;
+    }
+
+    fn isTargetElement(node_id: NodeId): bool {
+        if (_.target_fragment.len == 0 || node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) return false;
+        const node = &_.nodes.items[@as(usize, node_id)];
+        if (!node.isElement()) return false;
+        if (id_val := node.getAttribute("id")) {
+            if (std.mem.eql(u8, id_val, _.target_fragment)) return true;
+        }
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "a")) {
+            if (nm := node.getAttribute("name")) {
+                if (std.mem.eql(u8, nm, _.target_fragment)) return true;
+            }
+        }
+        return false;
     }
 
     pub fn matchesDir(node_id: NodeId, raw_want: []const u8): bool {

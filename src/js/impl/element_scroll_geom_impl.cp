@@ -718,6 +718,10 @@ fn sgGetBorderWidthPx(ctx: *JSContext, el: JSValue, side: []const u8): f64 {
     defer JS_FreeValue(ctx, cs);
     if (!sgIsObj(cs)) return 0.0;
 
+    let disp_buf: [32]u8 = [0; 32];
+    const disp_len = sgCssGetPropLowerLen(ctx, cs, "display", "display", disp_buf[0..]);
+    if (std.mem.eql(u8, disp_buf[0..disp_len], "contents")) return 0.0;
+
     const gpv = sgGetPropSafe(ctx, cs, "getPropertyValue");
     defer JS_FreeValue(ctx, gpv);
     if (!JS_IsFunction(ctx, gpv)) return 0.0;

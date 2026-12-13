@@ -36,6 +36,7 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToString,
     JS_ToFloat64,
     JS_ToInt32,
     JS_FreeValue,
@@ -1384,9 +1385,12 @@ fn deIsSimpleIdSelector(sel: []const u8): ([]const u8)? {
 
 @c fn qjs_de_doc_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
-    const sel_arg = deGetArg(argc, argv, 0);
+    const sel_arg = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(sel_arg)) return sel_arg;
+    defer JS_FreeValue(ctx, sel_arg);
 
     const arena = std.heap.page_allocator;
     let sel_str: []u8 = de_empty_u8[0..0];
@@ -1510,9 +1514,12 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
 
 @c fn qjs_de_doc_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
-    const sel_arg = deGetArg(argc, argv, 0);
+    const sel_arg = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(sel_arg)) return sel_arg;
+    defer JS_FreeValue(ctx, sel_arg);
 
     const arena = std.heap.page_allocator;
     let sel_str: []u8 = de_empty_u8[0..0];

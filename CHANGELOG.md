@@ -7503,3 +7503,9 @@
 - **修改**：
   - `src/js/impl/{fragment_shadow_impl,node_core_impl}.cp`
   - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（通关 **7 个 `/dom/nodes/` 文件**：**`ChildNode-*` 3/3 (123/123)**、**`DocumentFragment-*` 3/3 (7/7)**、**`Node-textContent` 81/81**、**`remove-unscopable` 6/6**、**`remove-next-sibling-during-replace-with` 1/1**）
+
+### Phase 1518 (2026-12-14)
+- **修改**：
+  - `src/dom/dom.cp`、`src/css/matcher.cp`
+  - `src/js/impl/{attr_map_impl,element_scroll_geom_impl,selector_impl,index_boot_impl,index_doc_ext_impl,fragment_shadow_impl,element_ext_impl,window_css_rawmap_impl,window_css_rules_impl}.cp`
+  - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`（**`Node-baseURI` 9/9**、**`display-contents-focusable-001` 1/1**、**`display-contents-focus` 5/5**、`ParentNode-querySelector-All` `1,944/1,975`）

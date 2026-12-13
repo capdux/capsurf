@@ -2768,6 +2768,10 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     const el_ref = rwGetPropStr(ctx, computed_map, "_element");
     defer JS_FreeValue(ctx, el_ref);
 
+    let ua_map: JSValue = jsNull();
+    let ua_map_init = false;
+    defer if (ua_map_init) JS_FreeValue(ctx, ua_map);
+
     let st = VarResolverState{
         ctx: ctx,
         global_obj: global_obj,
@@ -3059,6 +3063,42 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 continue;
                             }
                             invalid = true;
+                        } else if (rwEqlIgnoreCase(kw, "revert")) {
+                            if (!ua_map_init && rwIsValidObj(el_ref)) {
+                                ua_map_init = true;
+                                ua_map = rwNewJsMap(ctx, global_obj, null);
+                                if (rwIsValidObj(ua_map)) {
+                                    rwApplyHtml5UaMapDefaults(ctx, alloc, el_ref, ua_map, computed_map);
+                                    const ua_css = rwGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text") ?? "";
+                                    if (ua_css.len > 0) {
+                                        const j_ua = jsNewString(ctx, ua_css);
+                                        rwParseCssRulesInto(ctx, global_obj, el_ref, j_ua, ua_map, "", null);
+                                        JS_FreeValue(ctx, j_ua);
+                                    }
+                                }
+                            }
+                            if (rwIsValidObj(ua_map) && rwMapHas(ctx, ua_map, item.key)) {
+                                const ua_val = rwTrim(rwMapGetStr(ctx, alloc, ua_map, item.key) ?? "");
+                                const ua_low = rwToLowerAlloc(alloc, ua_val);
+                                if (ua_val.len > 0 && !std.mem.eql(u8, ua_low, "unset") && !std.mem.eql(u8, ua_low, "revert") && !std.mem.eql(u8, ua_low, "initial")) {
+                                    if (std.mem.eql(u8, ua_low, "inherit")) {
+                                        if (has_inh_snap && rwMapHas(ctx, inh_snap, item.key)) {
+                                            const iv = rwMapGet(ctx, inh_snap, item.key);
+                                            rwMapSetVal(ctx, computed_map, item.key, iv);
+                                            JS_FreeValue(ctx, iv);
+                                            continue;
+                                        }
+                                        invalid = true;
+                                    } else {
+                                        rwMapSetStr(ctx, computed_map, item.key, ua_val);
+                                        continue;
+                                    }
+                                } else {
+                                    invalid = true;
+                                }
+                            } else {
+                                invalid = true;
+                            }
                         } else {
                             invalid = true;
                         }

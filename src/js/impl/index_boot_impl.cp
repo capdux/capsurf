@@ -40,6 +40,7 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToString,
     JS_ToFloat64,
     JS_ToInt32,
     JS_FreeValue,
@@ -1647,7 +1648,10 @@ fn ibHasComplexPseudoOrNonAscii(sel: []const u8): bool {
 
 @c fn qjs_ib_el_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     const is_all = magic != 0;
-    const sel = ibGetArg(argc, argv, 0);
+    if (argc == 0) return webidlThrowTypeError(ctx, if (is_all) "querySelectorAll: 1 argument required" else "querySelector: 1 argument required");
+    const sel = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(sel)) return sel;
+    defer JS_FreeValue(ctx, sel);
     const orig_qs = unsafe { func_data[0] };
 
     if (ibIsStr(sel) && JS_IsFunction(ctx, orig_qs)) {

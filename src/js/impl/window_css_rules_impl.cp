@@ -593,7 +593,9 @@ fn wcrGetDefaultDisplayForElement(wctx: WcrCtx, el: JSValue): []const u8 {
 
 fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): std.ArrayListUnmanaged([]const u8) {
     let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-    let depth: i32 = 0;
+    let paren_depth: i32 = 0;
+    let brace_depth: i32 = 0;
+    let bracket_depth: i32 = 0;
     let in_quote: u8 = 0;
     let start: usize = 0;
     let i: usize = 0;
@@ -610,10 +612,18 @@ fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): std.Arr
         } else if (c == '"' || c == '\'') {
             in_quote = c;
         } else if (c == '(') {
-            depth += 1;
+            paren_depth += 1;
         } else if (c == ')') {
-            if (depth > 0) depth -= 1;
-        } else if (c == ';' && depth == 0) {
+            if (paren_depth > 0) paren_depth -= 1;
+        } else if (c == '{') {
+            brace_depth += 1;
+        } else if (c == '}') {
+            if (brace_depth > 0) brace_depth -= 1;
+        } else if (c == '[') {
+            bracket_depth += 1;
+        } else if (c == ']') {
+            if (bracket_depth > 0) bracket_depth -= 1;
+        } else if (c == ';' && paren_depth == 0 && brace_depth == 0 && bracket_depth == 0) {
             parts.append(alloc, block[start..i]) catch {};
             start = i + 1;
         }
@@ -2612,6 +2622,50 @@ fn wcrHasElementClass(fast_classes: []const []const u8, cls: []const u8): bool {
     return false;
 }
 
+fn wcrHasRealNestedBlock(d_text: []const u8): bool {
+    let paren_depth: i32 = 0;
+    let brace_depth: i32 = 0;
+    let bracket_depth: i32 = 0;
+    let in_quote: u8 = 0;
+    let stmt_start: usize = 0;
+    let i: usize = 0;
+    while (i < d_text.len) : (i += 1) {
+        const c = d_text[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < d_text.len) {
+                i += 1;
+                continue;
+            }
+            if (c == in_quote) in_quote = 0;
+        } else if (c == '\\' && i + 1 < d_text.len) {
+            i += 1;
+        } else if (c == '"' || c == '\'') {
+            in_quote = c;
+        } else if (c == '(') {
+            paren_depth += 1;
+        } else if (c == ')') {
+            if (paren_depth > 0) paren_depth -= 1;
+        } else if (c == '[') {
+            bracket_depth += 1;
+        } else if (c == ']') {
+            if (bracket_depth > 0) bracket_depth -= 1;
+        } else if (c == '{') {
+            if (brace_depth == 0 && paren_depth == 0 && bracket_depth == 0) {
+                const prefix = wcrTrim(d_text[stmt_start..i]);
+                if (!(wcrStartsWith(prefix, "--") && wcrIndexOfByte(prefix, ':') != null)) {
+                    return true;
+                }
+            }
+            brace_depth += 1;
+        } else if (c == '}') {
+            if (brace_depth > 0) brace_depth -= 1;
+        } else if (c == ';' && paren_depth == 0 && brace_depth == 0 && bracket_depth == 0) {
+            stmt_start = i + 1;
+        }
+    }
+    return false;
+}
+
 fn wcrCollectNestedRules(
     wctx: WcrCtx,
     element: JSValue,
@@ -2636,7 +2690,7 @@ fn wcrCollectNestedRules(
     const cur_sel = if (implicit_scope) wcrJoin2(wctx.alloc, ":scope ", raw_cur_sel) else raw_cur_sel;
     const spec_sel = if (implicit_scope) raw_cur_sel else cur_sel;
 
-    if (wcrIndexOfByte(d_text, '{') == null) {
+    if (wcrIndexOfByte(d_text, '{') == null || !wcrHasRealNestedBlock(d_text)) {
         if (fast_el && !wcrIsValidObj(scope_root)) {
             if (wcrIsSimpleClassOrId(cur_sel, '.')) {
                 if (wcrHasElementClass(fast_classes, cur_sel[1..])) {

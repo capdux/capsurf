@@ -452,6 +452,37 @@ fn createAttrObject(
     return jsUndefined();
 }
 
+@c fn qjs_attr_get_base_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
+    if (ptr == null) return jsException();
+    const od = qjs_attr_get_owner_document(ctx, this_val, 0, argv);
+    if (jsIsException(od)) return od;
+    if (!jsIsNull(od) && !jsIsUndefined(od)) {
+        const bu = unsafe { JS_GetPropertyStr(ctx, od, "baseURI") };
+        JS_FreeValue(ctx, od);
+        if (jsIsException(bu)) return bu;
+        if (!jsIsUndefined(bu) && !jsIsNull(bu)) return bu;
+        JS_FreeValue(ctx, bu);
+    } else {
+        JS_FreeValue(ctx, od);
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (jsIsException(doc)) return doc;
+    if (!jsIsNull(doc) && !jsIsUndefined(doc)) {
+        const bu = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+        JS_FreeValue(ctx, doc);
+        if (jsIsException(bu)) return bu;
+        if (!jsIsUndefined(bu) && !jsIsNull(bu)) return bu;
+        JS_FreeValue(ctx, bu);
+    } else {
+        JS_FreeValue(ctx, doc);
+    }
+    return jsNewString(ctx, "about:blank");
+}
+
 @c fn qjs_attr_get_local_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
@@ -1313,6 +1344,7 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
     webidlDefineGetterSetter(ctx, attr_proto, "textContent", qjs_attr_get_value, qjs_attr_set_value);
     webidlDefineGetterSetter(ctx, attr_proto, "ownerElement", qjs_attr_get_owner_element, qjs_attr_set_owner_element);
     webidlDefineGetterSetter(ctx, attr_proto, "ownerDocument", qjs_attr_get_owner_document, qjs_attr_set_owner_document);
+    webidlDefineGetterSetter(ctx, attr_proto, "baseURI", qjs_attr_get_base_uri, null);
     webidlDefineGetterSetter(ctx, attr_proto, "localName", qjs_attr_get_local_name, null);
     webidlDefineGetterSetter(ctx, attr_proto, "prefix", qjs_attr_get_prefix, null);
     webidlDefineGetterSetter(ctx, attr_proto, "namespaceURI", qjs_attr_get_namespace_uri, null);

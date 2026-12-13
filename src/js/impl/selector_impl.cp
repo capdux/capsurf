@@ -39,6 +39,7 @@ import {
     jsIsNull,
     jsIsUndefined,
     jsIsException,
+    jsException,
     defineMethod,
 } from "../qjs_engine.cp";
 import {
@@ -697,6 +698,15 @@ fn stripPseudoElementSelectors(alloc: std.mem.Allocator, s: []const u8): []u8 {
 // ============================================================================
 // JS Property & Helper Accessors
 // ============================================================================
+
+fn jsToDomStringAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return dupSlice(alloc, s);
+}
 
 fn jsToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     if (jsIsNull(val) || jsIsUndefined(val)) return null;
@@ -3909,7 +3919,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
 @c fn qjs_validateSelector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const sel = if (argc >= 1) (jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse dupSlice(alloc, "")) else dupSlice(alloc, "");
+    const sel = if (argc >= 1) (jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException()) else dupSlice(alloc, "undefined");
     defer alloc.free(sel);
     const res = canonicalizeSelectorList(ctx, alloc, sel, false, false, jsUndefined()) orelse {
         return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
@@ -3942,7 +3952,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     * = magic;
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
     const alloc = std.heap.c_allocator;
-    const raw_sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse dupSlice(alloc, "");
+    const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
     defer alloc.free(raw_sel);
     const s = trimCssWs(raw_sel);
     const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
@@ -4031,7 +4041,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     * = magic;
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
     const alloc = std.heap.c_allocator;
-    const raw_sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse dupSlice(alloc, "");
+    const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
     defer alloc.free(raw_sel);
     const s = trimCssWs(raw_sel);
     const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
@@ -4274,7 +4284,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     * = this_val;
     if (argc < 2) return jsBool(false);
     const alloc = std.heap.c_allocator;
-    const sel = jsToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
+    const sel = jsToDomStringAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
     defer alloc.free(sel);
     const sr = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const no_nf = argc >= 4 && JS_ToBool(ctx, unsafe { argv[3] }) > 0;

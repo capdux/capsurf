@@ -2973,7 +2973,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     defer JS_FreeValue(ctx, matches_el_sel);
     const has_mes = JS_IsFunction(ctx, matches_el_sel);
 
-    if (has_amp && has_mes) {
+    if ((has_amp || extContainsAsciiIgnoreCase(s, ":target")) && has_mes) {
         const doc = extGetDoc(ctx, this_val);
         const sr = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsNull();
         JS_FreeValue(ctx, doc);

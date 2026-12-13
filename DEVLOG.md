@@ -5283,3 +5283,10 @@
   - `src/js/impl/node_core_impl.cp`：将 `Node.prototype.baseURI` 移入 `qjs_patch_node_core`，并在 `qjs_element_set_text_content` 清空子节点时置空 `_ownerFragment`。
   - `src/js/impl/fragment_shadow_impl.cp`：为 `el_proto` 补充 `installChildNodeMethodsOnProto` 与 `[Symbol.unscopables]`（`fsGetOrCreateUnscopables`），为 `df_proto` 补充 `getElementById` 并包装 `querySelectorAll` 返回 `NodeList`。
 - **验证**：`ChildNode-{after,before,replaceWith}` (123/123)、`DocumentFragment-getElementById` (5/5)、`Node-textContent` (81/81)、`remove-unscopable` (6/6)、`remove-next-sibling-during-replace-with` (1/1) 全绿。
+
+## Phase 1518: `Node-baseURI` 9/9、`display-contents-focus*` 消除崩溃 & `querySelectorAll` +14
+- **核心修复**：
+  - `attr_map_impl.cp`：为 `Attr.prototype` 挂载 `baseURI` getter（`Node-baseURI` **9/9 = 100%**）。
+  - `element_scroll_geom_impl.cp`：`sgGetBorderWidthPx` 跳过 `display: contents` 消除整数溢出崩溃（`display-contents-focusable-001` **1/1**、`display-contents-focus` **5/5**）。
+  - `selector_impl.cp` / `index_boot_impl.cp` / `index_doc_ext_impl.cp` / `fragment_shadow_impl.cp`：按 WebIDL `DOMString` 转换 `null`/`undefined`（`ParentNode-querySelector-All` `1,944/1,975`）。
+- **验证**：`Node-baseURI` 9/9、`display-contents-focusable-001` 1/1、`display-contents-focus` 5/5、`ParentNode-querySelector-All` 1,944/1,975。

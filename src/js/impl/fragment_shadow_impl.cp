@@ -1333,7 +1333,10 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_parent_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const sel = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
+    const sel = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(sel)) return sel;
+    defer JS_FreeValue(ctx, sel);
     const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
         let visited_any = false;
@@ -1353,7 +1356,10 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_parent_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const sel = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
+    const sel = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(sel)) return sel;
+    defer JS_FreeValue(ctx, sel);
     const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
         const out = JS_NewArray(ctx);
