@@ -4905,9 +4905,27 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    let ns_hint: u8 = 0;
+    const ns_prop = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+    if (ns_prop.tag == -7) {
+        let ns_len: usize = 0;
+        const ns_cstr = JS_ToCStringLen2(ctx, &ns_len, ns_prop, 0);
+        if (ns_cstr != null) {
+            const ns_slice = unsafe { ns_cstr.?[0..ns_len] };
+            if (std.mem.eql(u8, ns_slice, "http://www.w3.org/2000/svg")) {
+                ns_hint = 1;
+            } else if (std.mem.eql(u8, ns_slice, "http://www.w3.org/1998/Math/MathML")) {
+                ns_hint = 2;
+            } else if (std.mem.eql(u8, ns_slice, "http://www.w3.org/1999/xhtml")) {
+                ns_hint = 3;
+            }
+            JS_FreeCString(ctx, ns_cstr.?);
+        }
+    }
+    JS_FreeValue(ctx, ns_prop);
     const html = jsToSlice(ctx, unsafe { argv[0] });
     defer std.heap.page_allocator.free(html);
-    el.dom_ctx.doc.setInnerHtml(el.node_id, html) catch return jsUndefined();
+    el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, html, ns_hint) catch return jsUndefined();
     el.dom_ctx.recordInnerHtmlRebuilt(el.node_id);
     el.dom_ctx.layout_dirty = true;
     return jsUndefined();
@@ -5688,6 +5706,80 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
         * = JS_DefinePropertyValueStr(ctx, doc_val, "baseURI", jsNewString(ctx, "about:blank"), 7);
     }
     return doc_val;
+}
+
+@c fn js_capsurf_parse_html_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    const parent_opaque = JS_GetContextOpaque(ctx);
+    if (parent_opaque == null) return jsNull();
+    const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
+
+    const html_str = jsToSlice(ctx, unsafe { argv[0] });
+    defer std.heap.page_allocator.free(html_str);
+    const ctx_tag = jsToSlice(ctx, unsafe { argv[1] });
+    defer std.heap.page_allocator.free(ctx_tag);
+
+    let ns_hint: u8 = 0;
+    if (argc >= 3 && unsafe { argv[2] }.tag == 0) {
+        const iv: i32 = @bitCast(@as(u32, @truncate(unsafe { argv[2].u.uint64 })));
+        if (iv == 1 || iv == 2 || iv == 3) ns_hint = @intCast(iv);
+    }
+
+    const alloc = std.heap.c_allocator;
+    let new_doc = alloc.create(Document) catch return jsNull();
+    new_doc.* = Document.init(alloc) catch {
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    const owned_html = new_doc.allocString(html_str) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    const owned_tag = new_doc.allocString(ctx_tag) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    new_doc.parseHtmlFragment(owned_tag, ns_hint == 1, ns_hint == 2, owned_html) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+
+    let new_ctx = alloc.create(JsDomContext) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    new_ctx.* = JsDomContext {
+        doc: new_doc,
+        layout: null,
+        element_class_id: parent_ctx.element_class_id,
+        document_class_id: parent_ctx.document_class_id,
+        raw_ctx: ctx,
+    };
+
+    const doc_val = JS_NewObjectClass(ctx, parent_ctx.document_class_id);
+    * = JS_SetOpaque(doc_val, unsafe { @ptrCast(new_ctx) });
+    * = JS_SetPropertyStr(ctx, doc_val, "_nid", jsInt(0));
+    * = JS_SetPropertyStr(ctx, doc_val, "_isHtml", jsTrue());
+
+    const kids = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    if (new_doc.root_element != NULL_NODE && @as(usize, new_doc.root_element) < new_doc.nodes.items.len) {
+        let c = new_doc.nodes.items[@as(usize, new_doc.root_element)].first_child;
+        while (c != NULL_NODE) {
+            const c_val = createJsElement(ctx, new_ctx, c);
+            * = JS_SetPropertyStr(ctx, c_val, "ownerDocument", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyUint32(ctx, kids, idx, c_val);
+            idx += 1;
+            c = new_doc.nodes.items[@as(usize, c)].next_sibling;
+        }
+    }
+    JS_FreeValue(ctx, doc_val);
+    return kids;
 }
 
 @c fn js_document_get_implementation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6853,6 +6945,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_register_indexeddb_classes", js_capsurf_register_indexeddb_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_custom_element_and_dialog", js_capsurf_register_custom_element_and_dialog, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_fragment", js_capsurf_parse_html_fragment, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_abort_classes", js_capsurf_register_abort_classes, 0);

@@ -1102,6 +1102,58 @@ let FILELIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     return it;
 }
 
+pub fn cloneBlobOrFileJS(ctx: *JSContext, v: JSValue): JSValue {
+    let class_id: u32 = 0;
+    let src_ptr: *!? = null;
+    if (g_file_class_id != 0) {
+        if (p := JS_GetOpaque(v, g_file_class_id)) {
+            class_id = g_file_class_id;
+            src_ptr = p;
+        }
+    }
+    if (class_id == 0 && g_blob_class_id != 0) {
+        if (p := JS_GetOpaque(v, g_blob_class_id)) {
+            class_id = g_blob_class_id;
+            src_ptr = p;
+        }
+    }
+    if (class_id == 0 || src_ptr == null) return jsUndefined();
+
+    const src = unsafe { @as(*BlobData!, @ptrCast(src_ptr.?)) };
+    const alloc = std.heap.c_allocator;
+    const bytes_copy = bfAllocDupe(src.bytes) orelse return jsException();
+    const mime_copy = bfAllocDupe(src.mime_type) orelse {
+        if (bytes_copy.len > 0) alloc.free(bytes_copy);
+        return jsException();
+    };
+    const name_copy = bfAllocDupe(src.name) orelse {
+        if (bytes_copy.len > 0) alloc.free(bytes_copy);
+        if (mime_copy.len > 0) alloc.free(mime_copy);
+        return jsException();
+    };
+    const rel_copy = bfAllocDupe(src.webkit_relative_path) orelse {
+        if (bytes_copy.len > 0) alloc.free(bytes_copy);
+        if (mime_copy.len > 0) alloc.free(mime_copy);
+        if (name_copy.len > 0) alloc.free(name_copy);
+        return jsException();
+    };
+    const data_opt = bfAllocBlobData(bytes_copy, mime_copy, name_copy, src.last_modified, rel_copy);
+    if (data_opt == null) {
+        if (bytes_copy.len > 0) alloc.free(bytes_copy);
+        if (mime_copy.len > 0) alloc.free(mime_copy);
+        if (name_copy.len > 0) alloc.free(name_copy);
+        if (rel_copy.len > 0) alloc.free(rel_copy);
+        return jsException();
+    }
+    const out = JS_NewObjectClass(ctx, class_id);
+    if (jsIsException(out)) {
+        bfFreeBlobData(data_opt.?);
+        return out;
+    }
+    * = JS_SetOpaque(out, data_opt.?);
+    return out;
+}
+
 pub fn createFileListJS(ctx: *JSContext, files: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     let data = alloc.create(FileListData) catch return jsException();

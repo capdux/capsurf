@@ -11310,3 +11310,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`html/semantics/forms/textfieldselection/selection-start-end-extra.html`**: `10/11` → **`11/11 PASS (147ms)`**（`node_core_impl.cp` `detachChildInternal` 对 `<textarea>` `kids_len == 0` 同步清空 `native_el_set_text_content`）；目录升至 **11/14**！
   - **`/html/syntax/parsing/`**: **`2,463/2,517` → `2,492/2,517 (99.0%!, +29 子测试!)`** — `tests_innerHTML_1` **`51 → 77/81` (+26，仅剩 4 项!)**、`foreign-fragment` **`42 → 45/66` (+3，仅剩 21 项!)**。
   - SQLite `test/stats.db`: **`PASS = 7,253 / 11,795 (61.5%!)`** | `FAIL = 3,207` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,155 / 513,654`**。
+
+- [2026-12-15 Phase 1650] [Agent] 合批编译 6 文件（`temp/fast_build.sh`, 23s, 修复 `dom_binding.cp` `ctx` 借用顺序与 `uint64` truncate）并验收入库（**+4 子测试**）:
+  - **`/html/syntax/parsing/`**: **`2,492/2,517` → `2,495/2,517 (99.1%!, +3)`** — `foreign-fragment` **`45 → 48/66`**、`tests_innerHTML_1` **`77/81`**（`dom.cp` + `tree_builder.cp` + `dom_binding.cp` + `html_shim_parser_impl.cp`）。
+  - **`webmessaging/broadcastchannel/blobs.html`**: **`0/2` → `1/2`**（`blob_file_impl.cp` 新增 `cloneBlobOrFileJS` + `messaging_impl.cp` `@tls g_bc_slots` 与 `seq` 排序）。
+  - SQLite `test/stats.db`: **`PASS = 7,253 / 11,795 (61.5%!)`** | `FAIL = 3,207` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,159 / 513,654`**。

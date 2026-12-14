@@ -84,6 +84,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { cloneBlobOrFileJS } from "./blob_file_impl.cp";
 
 @c {
     fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
@@ -1096,6 +1097,14 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         return arr;
     }
 
+    // Blob / File
+    const cloned_blob = cloneBlobOrFileJS(ctx, v);
+    if (!jsIsUndefined(cloned_blob)) {
+        if (jsIsException(cloned_blob)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, cloned_blob) }) catch {};
+        return cloned_blob;
+    }
+
     // DOMException
     if (isInstanceOfGlobal(ctx, v, "DOMException")) {
         const global = JS_GetGlobalObject(ctx);
@@ -1370,6 +1379,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
 struct BroadcastChannelData {
     slot_id: u32,
     bc_id: i64,
+    seq: u64,
     name: []u8,
     origin: []u8,
     closed: bool,
@@ -1384,7 +1394,8 @@ struct BcSlot {
     data_ptr: (*BroadcastChannelData)?,
 }
 
-let g_bc_slots: std.ArrayListUnmanaged(BcSlot) = std.ArrayListUnmanaged(BcSlot).empty;
+@tls let g_bc_slots: std.ArrayListUnmanaged(BcSlot) = std.ArrayListUnmanaged(BcSlot).empty;
+@tls let g_bc_next_seq: u64 = 1;
 
 fn allocBcSlot(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData): u32 {
     const alloc = std.heap.c_allocator;
@@ -1526,9 +1537,12 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
         JS_FreeValue(ctx, obj);
         return webidlThrowTypeError(ctx, "Out of memory");
     };
+    const my_seq = g_bc_next_seq;
+    g_bc_next_seq += 1;
     data.* = BroadcastChannelData{
         slot_id: 0,
         bc_id: bc_id,
+        seq: my_seq,
         name: name_owned,
         origin: origin_owned,
         closed: false,
@@ -1684,12 +1698,15 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
         JS_FreeValue(ctx, global);
     }
 
-    // Same-context peers
+    // Same-context peers (delivered in strict creation order, oldest first)
     const origin_val = newJsStr(ctx, data.origin);
     defer JS_FreeValue(ctx, origin_val);
 
-    let first_peer = true;
-    for (slot of g_bc_slots.items) {
+    let peer_indices: std.ArrayListUnmanaged(usize) = std.ArrayListUnmanaged(usize).empty;
+    defer peer_indices.deinit(std.heap.c_allocator);
+    let si: usize = 0;
+    while (si < g_bc_slots.items.len) : (si += 1) {
+        const slot = g_bc_slots.items[si];
         if (!slot.active) continue;
         if (slot_ctx := slot.ctx) {
             if (slot_ctx != ctx) continue;
@@ -1700,26 +1717,42 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
             if (pdata.slot_id == data.slot_id || pdata.closed) continue;
             if (!std.mem.eql(u8, pdata.origin, data.origin)) continue;
             if (!std.mem.eql(u8, pdata.name, data.name)) continue;
-
-            let peer_data = jsUndefined();
-            if (first_peer) {
-                peer_data = JS_DupValue(ctx, cloned_base);
-                first_peer = false;
-            } else {
-                const c2 = structuredCloneInternal(ctx, cloned_base, jsUndefined(), jsUndefined());
-                if (!c2.ok) {
-                    clearPendingException(ctx);
-                    continue;
-                }
-                JS_FreeValue(ctx, c2.ports);
-                peer_data = c2.data;
-            }
-            let fdata: [3]JSValue = [slot.bc_obj, peer_data, origin_val];
-            const task_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_bc_deliver_task, "bcDeliver", 0, 0, 3, @ptrCast(&fdata)) };
-            JS_FreeValue(ctx, peer_data);
-            enqueueMessageTask(ctx, task_fn);
-            JS_FreeValue(ctx, task_fn);
+            peer_indices.append(std.heap.c_allocator, si) catch {};
         }
+    }
+    // Insertion sort by creation seq ascending (peer count is typically tiny)
+    let pi: usize = 1;
+    while (pi < peer_indices.items.len) : (pi += 1) {
+        const cur_idx = peer_indices.items[pi];
+        const cur_seq = g_bc_slots.items[cur_idx].data_ptr.?.seq;
+        let pj = pi;
+        while (pj > 0 && g_bc_slots.items[peer_indices.items[pj - 1]].data_ptr.?.seq > cur_seq) : (pj -= 1) {
+            peer_indices.items[pj] = peer_indices.items[pj - 1];
+        }
+        peer_indices.items[pj] = cur_idx;
+    }
+
+    let first_peer = true;
+    for (idx of peer_indices.items) {
+        const slot = g_bc_slots.items[idx];
+        let peer_data = jsUndefined();
+        if (first_peer) {
+            peer_data = JS_DupValue(ctx, cloned_base);
+            first_peer = false;
+        } else {
+            const c2 = structuredCloneInternal(ctx, cloned_base, jsUndefined(), jsUndefined());
+            if (!c2.ok) {
+                clearPendingException(ctx);
+                continue;
+            }
+            JS_FreeValue(ctx, c2.ports);
+            peer_data = c2.data;
+        }
+        let fdata: [3]JSValue = [slot.bc_obj, peer_data, origin_val];
+        const task_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_bc_deliver_task, "bcDeliver", 0, 0, 3, @ptrCast(&fdata)) };
+        JS_FreeValue(ctx, peer_data);
+        enqueueMessageTask(ctx, task_fn);
+        JS_FreeValue(ctx, task_fn);
     }
 
     return jsUndefined();

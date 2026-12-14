@@ -1,6 +1,6 @@
 # CapSurf 测试统计汇总（由 `test/stats.db` 自动生成，请勿手改）
 
-> 更新时间：`2026-12-14T18:46:59Z` | 数据源：`test/stats.db` (SQLite) | 管理脚本：`python3 scripts/stats_db.py`
+> 更新时间：`2026-12-14T18:53:20Z` | 数据源：`test/stats.db` (SQLite) | 管理脚本：`python3 scripts/stats_db.py`
 
 ## 1. WPT 全局精确去重汇总（按文件唯一主键 `suite, path`，零父子重叠）
 
@@ -11,7 +11,7 @@
 | `FAIL`（逐文件实测失败） | **3207** | 27.2% |
 | `UPSTREAM_BUG`（上游缺陷） | **0** | 0.0% |
 | `PENDING`（待逐文件入库） | **1288** | 10.9% |
-| 逐测试点（`test_subtests`） | **300155/513654** | 58.4% |
+| 逐测试点（`test_subtests`） | **300159/513654** | 58.4% |
 
 ## 2. 历史目录级快照（来自 `dir_snapshots`，已按唯一目录去重）
 

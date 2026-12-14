@@ -1838,6 +1838,10 @@ pub struct Document {
         HtmlParser.parse(_, html)?;
     }
 
+    fn parseHtmlFragment(*_, context_tag: []const u8, context_is_svg: bool, context_is_math: bool, html: []const u8)! {
+        HtmlParser.parseFragment(_, context_tag, context_is_svg, context_is_math, html)?;
+    }
+
     // 深拷贝 src 文档中的 src_id 子树到本文档并挂到 parent_id 下（字符串全部经 str_arena 分配）
     fn copySubtreeFrom(*_, src: *Document, src_id: NodeId, parent_id: NodeId)! {
         const sn = &src.nodes.items[@as(usize, src_id)];
@@ -1875,6 +1879,11 @@ pub struct Document {
 
     // innerHTML setter：清空子节点，解析片段并拷贝进 node_id
     fn setInnerHtml(*_, node_id: NodeId, html: []const u8)! {
+        return _.setInnerHtmlWithNs(node_id, html, 0);
+    }
+
+    // ns_hint: 0=自动向上遍历 parent, 1=SVG, 2=MathML, 3=HTML
+    fn setInnerHtmlWithNs(*_, node_id: NodeId, html: []const u8, ns_hint: u8)! {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
             return;
         }
@@ -1887,21 +1896,27 @@ pub struct Document {
         }
         let context_is_svg = false;
         let context_is_math = false;
-        let walk_id = node_id;
-        while (walk_id != NULL_NODE && @as(usize, walk_id) < _.nodes.items.len) {
-            const wt = _.nodes.items[@as(usize, walk_id)].tag_name;
-            if (std.ascii.eqlIgnoreCase(wt, "svg")) {
-                context_is_svg = true;
-                break;
+        if (ns_hint == 1) {
+            context_is_svg = true;
+        } else if (ns_hint == 2) {
+            context_is_math = true;
+        } else if (ns_hint == 0) {
+            let walk_id = node_id;
+            while (walk_id != NULL_NODE && @as(usize, walk_id) < _.nodes.items.len) {
+                const wt = _.nodes.items[@as(usize, walk_id)].tag_name;
+                if (std.ascii.eqlIgnoreCase(wt, "svg")) {
+                    context_is_svg = true;
+                    break;
+                }
+                if (std.ascii.eqlIgnoreCase(wt, "math")) {
+                    context_is_math = true;
+                    break;
+                }
+                if (walk_id != node_id && (std.ascii.eqlIgnoreCase(wt, "foreignobject") || std.ascii.eqlIgnoreCase(wt, "desc") || std.ascii.eqlIgnoreCase(wt, "title"))) {
+                    break;
+                }
+                walk_id = _.nodes.items[@as(usize, walk_id)].parent;
             }
-            if (std.ascii.eqlIgnoreCase(wt, "math")) {
-                context_is_math = true;
-                break;
-            }
-            if (walk_id != node_id && (std.ascii.eqlIgnoreCase(wt, "foreignobject") || std.ascii.eqlIgnoreCase(wt, "desc") || std.ascii.eqlIgnoreCase(wt, "title"))) {
-                break;
-            }
-            walk_id = _.nodes.items[@as(usize, walk_id)].parent;
         }
         let tmp = Document.init(_.allocator)?;
         defer tmp.deinit();

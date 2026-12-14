@@ -2228,6 +2228,9 @@ pub struct TreeBuilder {
             },
             .Tag => |*tag_tok| {
                 if (tag_tok.kind == TagKind.End && tag_tok.tag == HtmlTag.Html) {
+                    if (_.is_fragment) {
+                        return NextTokenizerState.Data;
+                    }
                     _.mode = InsertionMode.AfterAfterBody;
                     return NextTokenizerState.Data;
                 }

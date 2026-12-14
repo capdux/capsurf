@@ -5817,3 +5817,7 @@
 ### Phase 1649 (2026-12-15)
 - Clearing stale native text on non-dirty `<textarea>` child removal closed `selection-start-end-extra.html` (**11/11 PASS**, `textfieldselection/` **11/14**).
 - Table/caption/row/foreign-fragment parser fixes pushed `/html/syntax/parsing/` to **2,492/2,517 (99.0%)** — only **4** subtests left in `tests_innerHTML_1` (`77/81`) and **21** in `foreign-fragment` (`45/66`), both pinpointed to `src/js/` namespace forwarding and `innerHTML in html` unwrapping.
+
+### Phase 1650 (2026-12-15)
+- Added `ns_hint` propagation and `__capsurf_parse_html_fragment`, pushing `/html/syntax/parsing/` to **2,495/2,517 (99.1%)**.
+- Implemented `Blob`/`File` structured cloning and creation-order delivery for `BroadcastChannel` (`blobs.html` `0/2 → 1/2`).

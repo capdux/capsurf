@@ -8232,3 +8232,8 @@
 - `src/js/impl/node_core_impl.cp`: clear `native_el_set_text_content(parent, "")` on non-dirty `<textarea>` when last JS child is removed (`selection-start-end-extra.html` **11/11 PASS**; `textfieldselection/` **11/14**).
 - `src/dom/dom.cp` & `src/html/tree_builder.cp`: `InCaption`, `InTableBody`, `InRow`, `processForeignFragment` breakout, `keygen`, `textarea` RcData, `</br>` (`tests_innerHTML_1` **`51 → 77 / 81`**, `foreign-fragment` **`42 → 45 / 66`**; dir **2,492/2,517 = 99.0%**).
 - `test/stats.md`: **PASS = 7,253 / 11,795 (61.5%)**, **`subtests PASS = 300,155 / 513,654`**.
+
+### Phase 1650 (2026-12-15) — `html/syntax/parsing` **2,495/2,517 (99.1%!)** & `BroadcastChannel` `Blob` clone
+- `src/dom/dom.cp`, `src/html/tree_builder.cp`, `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: added `setInnerHtmlWithNs`, `parseHtmlFragment`, `__capsurf_parse_html_fragment`, and fragment `AfterBody` `</html>` handling (`foreign-fragment` **`45 → 48 / 66`**, `html/syntax/parsing/` **2,495/2,517 = 99.1%**).
+- `src/js/impl/blob_file_impl.cp` & `src/js/impl/messaging_impl.cp`: added `cloneBlobOrFileJS` structured cloning, `@tls g_bc_slots`, and creation-order `seq` delivery (`blobs.html` **`0/2 → 1/2`**).
+- `test/stats.md`: **PASS = 7,253 / 11,795 (61.5%)**, **`subtests PASS = 300,159 / 513,654`**.

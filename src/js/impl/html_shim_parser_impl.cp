@@ -2985,6 +2985,66 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     defer alloc.free(str);
     if (str.len == 0) return jsUndefined();
 
+    // W3C HTML5 fragment parsing for <html> element (preserves <head>, <body>, <frameset>, trailing comments)
+    let is_html_root_frag = false;
+    const ln_v = JS_GetPropertyStr(ctx, this_val, "localName");
+    if (!jsIsNull(ln_v) && !jsIsUndefined(ln_v)) {
+        const ln_s = jsValToOwnedSlice(ctx, alloc, ln_v) catch "";
+        if (ln_s.len > 0) {
+            if (std.ascii.eqlIgnoreCase(ln_s, "html")) is_html_root_frag = true;
+            alloc.free(ln_s);
+        }
+    }
+    JS_FreeValue(ctx, ln_v);
+    if (is_html_root_frag) {
+        const ns_v = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
+            const ns_s = jsValToOwnedSlice(ctx, alloc, ns_v) catch "";
+            if (ns_s.len > 0) {
+                if (!std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml")) is_html_root_frag = false;
+                alloc.free(ns_s);
+            }
+        }
+        JS_FreeValue(ctx, ns_v);
+    }
+    if (is_html_root_frag) {
+        const frag_fn = JS_GetPropertyStr(ctx, g, "__capsurf_parse_html_fragment");
+        defer JS_FreeValue(ctx, frag_fn);
+        if (JS_IsFunction(ctx, frag_fn)) {
+            const html_js = jsNewString(ctx, str);
+            defer JS_FreeValue(ctx, html_js);
+            const tag_js = jsNewString(ctx, "html");
+            defer JS_FreeValue(ctx, tag_js);
+            let fargs: [3]JSValue = [html_js, tag_js, jsInt(3)];
+            const frag_nodes = JS_Call(ctx, frag_fn, g, 3, unsafe { @ptrCast(&fargs[0]) });
+            if (jsIsException(frag_nodes)) return frag_nodes;
+            if (JS_IsArray(frag_nodes)) {
+                defer JS_FreeValue(ctx, frag_nodes);
+                const target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+                defer JS_FreeValue(ctx, target_doc);
+                const has_target_doc = jsToBool(ctx, target_doc);
+                if (has_target_doc) {
+                    * = JS_SetPropertyStr(ctx, target_doc, "_capsurfIdDirty", jsBool(true));
+                }
+                const flen = jsArrayLen(ctx, frag_nodes);
+                let fi: u32 = 0;
+                while (fi < flen) : (fi += 1) {
+                    const fn_node = JS_GetPropertyUint32(ctx, frag_nodes, fi);
+                    const r = callMethod1(ctx, this_val, "appendChild", fn_node);
+                    if (jsIsException(r)) {
+                        JS_FreeValue(ctx, fn_node);
+                        return r;
+                    }
+                    JS_FreeValue(ctx, r);
+                    if (has_target_doc) setSubtreeOwnerDocument(ctx, fn_node, target_doc);
+                    JS_FreeValue(ctx, fn_node);
+                }
+                return jsUndefined();
+            }
+            JS_FreeValue(ctx, frag_nodes);
+        }
+    }
+
     const str_js = jsNewString(ctx, str);
     defer JS_FreeValue(ctx, str_js);
     const mime_js = jsNewString(ctx, "text/html");
