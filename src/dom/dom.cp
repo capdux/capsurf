@@ -150,6 +150,7 @@ pub struct NodeData {
 
     // Element identity & attributes
     tag_name: []const u8 = "";
+    namespace: []const u8 = "";
     id_attr: []const u8 = "";
     class_attr: []const u8 = "";
     inline_style: []const u8 = "";
@@ -1849,6 +1850,9 @@ pub struct Document {
         if (sn.node_type == NodeType.Element) {
             const tag = _.allocString(sn.tag_name)?;
             new_id = _.createElement(tag)?;
+            if (sn.namespace.len > 0) {
+                _.nodes.items[@as(usize, new_id)].namespace = _.allocString(sn.namespace)?;
+            }
             let ai: usize = 0;
             while (ai < sn.attr_count) : (ai += 1) {
                 const an = _.allocString(sn.attrs[ai].name)?;

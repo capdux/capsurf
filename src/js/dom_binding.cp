@@ -815,6 +815,12 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     * = JS_SetOpaque(el_val, unsafe { @ptrCast(el) });
     * = JS_DefinePropertyValueStr(ctx, el_val, "_nid", jsInt(@intCast(node_id)), 3);
     * = JS_DefinePropertyValueStr(ctx, el_val, "_id", jsInt(@intCast(node_id)), 3);
+    if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len) {
+        const node_ns = dom_ctx.doc.nodes.items[@as(usize, node_id)].namespace;
+        if (node_ns.len > 0) {
+            * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, node_ns));
+        }
+    }
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
         dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.DocumentFragment)
     {
@@ -1091,6 +1097,9 @@ fn cloneCrossDocSubtree(
         dst.selected_state = src.selected_state;
         dst.disabled_state = src.disabled_state;
         dst.source_line = src.source_line;
+        if (src.namespace.len > 0) {
+            dst.namespace = dst_doc.allocString(src.namespace) catch "";
+        }
         dst.class_count = @min(src.class_count, 16);
         let ci: usize = 0;
         while (ci < dst.class_count) : (ci += 1) {

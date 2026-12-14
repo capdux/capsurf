@@ -1154,6 +1154,26 @@ pub fn cloneBlobOrFileJS(ctx: *JSContext, v: JSValue): JSValue {
     return out;
 }
 
+pub fn encodeBlobToPayloadJS(ctx: *JSContext, v: JSValue): JSValue {
+    const src_ptr = bfGetBlobDataFromAny(v) orelse return jsUndefined();
+    const src = src_ptr;
+    const obj = JS_NewObject(ctx);
+    if (jsIsException(obj)) return jsUndefined();
+    const tag_val = jsNewString(ctx, "blob");
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", tag_val) };
+    const mime_val = jsNewString(ctx, src.mime_type);
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "t", mime_val) };
+    const arr = JS_NewArray(ctx);
+    if (!jsIsException(arr)) {
+        let i: usize = 0;
+        while (i < src.bytes.len) : (i += 1) {
+            * = JS_SetPropertyUint32(ctx, arr, @intCast(i), jsInt(@intCast(src.bytes[i])));
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "d", arr) };
+    }
+    return obj;
+}
+
 pub fn createFileListJS(ctx: *JSContext, files: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     let data = alloc.create(FileListData) catch return jsException();

@@ -1756,6 +1756,7 @@ struct BroadcastChannelEntry {
 
 struct BroadcastPendingMsg {
     used: bool = false,
+    seq: u64 = 0,
     target_channel_id: i32 = 0,
     target_ctx: (*JSContext)? = null,
     origin: [256]u8 = [0; 256],
@@ -1766,6 +1767,7 @@ struct BroadcastPendingMsg {
 @tls let g_bc_channels: [MAX_BC_CHANNELS]BroadcastChannelEntry = [BroadcastChannelEntry{}; MAX_BC_CHANNELS];
 @tls let g_bc_next_id: i32 = 1;
 @tls let g_bc_pending: [MAX_BC_PENDING]BroadcastPendingMsg = [BroadcastPendingMsg{}; MAX_BC_PENDING];
+@tls let g_bc_pending_next_seq: u64 = 1;
 
 fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
     if (target_ctx := target_ctx_opt) {
@@ -1884,6 +1886,8 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
     const src_origin = g_bc_channels[src_idx].origin[0..g_bc_channels[src_idx].origin_len];
     const src_name = g_bc_channels[src_idx].name[0..g_bc_channels[src_idx].name_len];
 
+    let target_indices: [MAX_BC_CHANNELS]usize = [0; MAX_BC_CHANNELS];
+    let target_count: usize = 0;
     let ti: usize = 0;
     while (ti < MAX_BC_CHANNELS) : (ti += 1) {
         if (!g_bc_channels[ti].active || g_bc_channels[ti].channel_id == src_id) continue;
@@ -1896,16 +1900,36 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
         const t_origin = g_bc_channels[ti].origin[0..g_bc_channels[ti].origin_len];
         const t_name = g_bc_channels[ti].name[0..g_bc_channels[ti].name_len];
         if (!std.mem.eql(u8, src_origin, t_origin) || !std.mem.eql(u8, src_name, t_name)) continue;
+        target_indices[target_count] = ti;
+        target_count += 1;
+    }
+    // Insertion sort targets by channel_id ascending (creation order, oldest first)
+    let si2: usize = 1;
+    while (si2 < target_count) : (si2 += 1) {
+        const cur = target_indices[si2];
+        const cur_cid = g_bc_channels[cur].channel_id;
+        let sj = si2;
+        while (sj > 0 && g_bc_channels[target_indices[sj - 1]].channel_id > cur_cid) : (sj -= 1) {
+            target_indices[sj] = target_indices[sj - 1];
+        }
+        target_indices[sj] = cur;
+    }
 
+    let k: usize = 0;
+    while (k < target_count) : (k += 1) {
+        const idx = target_indices[k];
         let pi: usize = 0;
         while (pi < MAX_BC_PENDING) : (pi += 1) {
             if (!g_bc_pending[pi].used) {
                 const copy = std.heap.page_allocator.alloc(u8, pslice.len) catch break;
                 @memcpy(copy, pslice);
+                const msg_seq = g_bc_pending_next_seq;
+                g_bc_pending_next_seq += 1;
                 let msg = BroadcastPendingMsg{
                     used: true,
-                    target_channel_id: g_bc_channels[ti].channel_id,
-                    target_ctx: g_bc_channels[ti].owner_ctx,
+                    seq: msg_seq,
+                    target_channel_id: g_bc_channels[idx].channel_id,
+                    target_ctx: g_bc_channels[idx].owner_ctx,
                     origin_len: src_origin.len,
                     payload: copy,
                 };
@@ -1923,30 +1947,42 @@ fn drainBroadcastPendingForCtx(target_ctx: *JSContext): bool {
     const fn_val = getGlobalProp(target_ctx, "__capsurf_bc_deliver");
     const has_fn = JS_IsFunction(target_ctx, fn_val);
     const gobj = JS_GetGlobalObject(target_ctx);
-    let i: usize = 0;
-    while (i < MAX_BC_PENDING) : (i += 1) {
-        if (g_bc_pending[i].used) {
-            if (tc := g_bc_pending[i].target_ctx) {
-                if (tc == target_ctx) {
-                    const item = g_bc_pending[i];
-                    g_bc_pending[i] = BroadcastPendingMsg{};
-                    if (has_fn) {
-                        let dargs: [3]JSValue = [
-                            jsInt(item.target_channel_id),
-                            jsNewString(target_ctx, item.origin[0..item.origin_len]),
-                            jsNewString(target_ctx, item.payload),
-                        ];
-                        const r = JS_Call(target_ctx, fn_val, gobj, 3, &dargs);
-                        JS_FreeValue(target_ctx, r);
-                        JS_FreeValue(target_ctx, dargs[1]);
-                        JS_FreeValue(target_ctx, dargs[2]);
-                        any_delivered = true;
-                    }
-                    if (item.payload.len > 0) {
-                        std.heap.page_allocator.free(item.payload);
+    while (true) {
+        let best_idx: (usize)? = null;
+        let best_seq: u64 = 0;
+        let i: usize = 0;
+        while (i < MAX_BC_PENDING) : (i += 1) {
+            if (g_bc_pending[i].used) {
+                if (tc := g_bc_pending[i].target_ctx) {
+                    if (tc == target_ctx) {
+                        if (best_idx == null || g_bc_pending[i].seq < best_seq) {
+                            best_idx = i;
+                            best_seq = g_bc_pending[i].seq;
+                        }
                     }
                 }
             }
+        }
+        if (bi := best_idx) {
+            const item = g_bc_pending[bi];
+            g_bc_pending[bi] = BroadcastPendingMsg{};
+            if (has_fn) {
+                let dargs: [3]JSValue = [
+                    jsInt(item.target_channel_id),
+                    jsNewString(target_ctx, item.origin[0..item.origin_len]),
+                    jsNewString(target_ctx, item.payload),
+                ];
+                const r = JS_Call(target_ctx, fn_val, gobj, 3, &dargs);
+                JS_FreeValue(target_ctx, r);
+                JS_FreeValue(target_ctx, dargs[1]);
+                JS_FreeValue(target_ctx, dargs[2]);
+                any_delivered = true;
+            }
+            if (item.payload.len > 0) {
+                std.heap.page_allocator.free(item.payload);
+            }
+        } else {
+            break;
         }
     }
     JS_FreeValue(target_ctx, gobj);
@@ -2542,6 +2578,61 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  URL.prototype.toString = function() { return this.href; };\n" ++
     "  g.URL = URL;\n" ++
+    "  function _strToUtf8(s) {\n" ++
+    "    var out = [];\n" ++
+    "    for (var i = 0; i < s.length; i++) {\n" ++
+    "      var c = s.charCodeAt(i);\n" ++
+    "      if (c < 0x80) out.push(c);\n" ++
+    "      else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f)); }\n" ++
+    "      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {\n" ++
+    "        var c2 = s.charCodeAt(++i);\n" ++
+    "        var cp = 0x10000 + (((c & 0x3ff) << 10) | (c2 & 0x3ff));\n" ++
+    "        out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));\n" ++
+    "      } else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)); }\n" ++
+    "    }\n" ++
+    "    return new Uint8Array(out);\n" ++
+    "  }\n" ++
+    "  function _utf8ToStr(u8) {\n" ++
+    "    var s = '';\n" ++
+    "    for (var i = 0; i < u8.length; i++) {\n" ++
+    "      var b = u8[i];\n" ++
+    "      if (b < 0x80) s += String.fromCharCode(b);\n" ++
+    "      else if (b < 0xe0) { s += String.fromCharCode(((b & 0x1f) << 6) | (u8[++i] & 0x3f)); }\n" ++
+    "      else if (b < 0xf0) { s += String.fromCharCode(((b & 0x0f) << 12) | ((u8[++i] & 0x3f) << 6) | (u8[++i] & 0x3f)); }\n" ++
+    "      else { var cp = ((b & 0x07) << 18) | ((u8[++i] & 0x3f) << 12) | ((u8[++i] & 0x3f) << 6) | (u8[++i] & 0x3f); cp -= 0x10000; s += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff)); }\n" ++
+    "    }\n" ++
+    "    return s;\n" ++
+    "  }\n" ++
+    "  function Blob(parts, opts) {\n" ++
+    "    var chunks = []; var total = 0;\n" ++
+    "    if (parts !== undefined && parts !== null) {\n" ++
+    "      var arr = Array.isArray(parts) ? parts : Array.from(parts);\n" ++
+    "      for (var i = 0; i < arr.length; i++) {\n" ++
+    "        var p = arr[i]; var u8;\n" ++
+    "        if (p instanceof Blob) u8 = p._bytes;\n" ++
+    "        else if (p instanceof ArrayBuffer) u8 = new Uint8Array(p.slice(0));\n" ++
+    "        else if (ArrayBuffer.isView(p)) u8 = new Uint8Array(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength));\n" ++
+    "        else u8 = _strToUtf8(String(p));\n" ++
+    "        chunks.push(u8); total += u8.length;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var merged = new Uint8Array(total); var off = 0;\n" ++
+    "    for (var j = 0; j < chunks.length; j++) { merged.set(chunks[j], off); off += chunks[j].length; }\n" ++
+    "    this._bytes = merged;\n" ++
+    "    this.size = total;\n" ++
+    "    this.type = (opts && opts.type !== undefined) ? String(opts.type).toLowerCase() : '';\n" ++
+    "  }\n" ++
+    "  Blob.prototype._getBytes = function() { return this._bytes.slice(0); };\n" ++
+    "  Blob.prototype.slice = function(start, end, contentType) {\n" ++
+    "    var len = this.size;\n" ++
+    "    var s = start === undefined ? 0 : (start < 0 ? Math.max(len + start, 0) : Math.min(start, len));\n" ++
+    "    var e = end === undefined ? len : (end < 0 ? Math.max(len + end, 0) : Math.min(end, len));\n" ++
+    "    return new Blob([this._bytes.slice(s, Math.max(s, e))], { type: contentType === undefined ? '' : String(contentType) });\n" ++
+    "  };\n" ++
+    "  Blob.prototype.arrayBuffer = function() { return Promise.resolve(this._bytes.slice(0).buffer); };\n" ++
+    "  Blob.prototype.bytes = function() { return Promise.resolve(this._bytes.slice(0)); };\n" ++
+    "  Blob.prototype.text = function() { return Promise.resolve(_utf8ToStr(this._bytes)); };\n" ++
+    "  g.Blob = Blob;\n" ++
     "  function ImageData(a, b, c) {\n" ++
     "    if (a instanceof Uint8ClampedArray) {\n" ++
     "      if (a.length === 0 || a.length % 4 !== 0) throw new DOMException('Invalid length', 'InvalidStateError');\n" ++
@@ -2752,6 +2843,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      if (v instanceof Date) { var t = v.getTime(); return { __t: 'date', v: Number.isNaN(t) ? null : t }; }\n" ++
     "      if (v instanceof RegExp) return { __t: 're', s: v.source, f: v.flags };\n" ++
+    "      if (typeof Blob !== 'undefined' && v instanceof Blob) return { __t: 'blob', t: v.type || '', d: Array.from(v._getBytes ? v._getBytes() : []) };\n" ++
     "      if (Array.isArray(v)) return v.map(enc);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = enc(v[ks[j]]); return o;\n" ++
     "    }\n" ++
@@ -2771,6 +2863,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v.__t === 're') return new RegExp(v.s, v.f);\n" ++
     "      if (v.__t === 'ab') { var ab = new ArrayBuffer(v.d.length); new Uint8Array(ab).set(v.d); return ab; }\n" ++
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
+    "      if (v.__t === 'blob' && typeof Blob !== 'undefined') return new Blob([new Uint8Array(v.d || [])], { type: v.t || '' });\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
     "    }\n" ++
     "    return dec(raw);\n" ++
@@ -2783,6 +2876,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.close = function() {\n" ++
     "    if (_closing) return;\n" ++
     "    _closing = true;\n" ++
+    "    _workerBcMap.forEach(function(ch) { ch._closed = true; if (ch._bcId > 0 && typeof g.__capsurf_bc_close === 'function') g.__capsurf_bc_close(ch._bcId); ch._bcId = 0; });\n" ++
+    "    _workerBcMap.clear();\n" ++
     "    g.__capsurf_worker_close(_workerId);\n" ++
     "    Promise.resolve().then(function() { g.__capsurf_worker_emit(_workerId, 'worker.closed', '{}'); });\n" ++
     "  };\n" ++
@@ -2883,7 +2978,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this._closed = false;\n" ++
     "    this._listeners = new Map();\n" ++
     "    this.onmessage = null; this.onmessageerror = null;\n" ++
-    "    this._bcId = typeof g.__capsurf_bc_open === 'function' ? g.__capsurf_bc_open(this._origin, this.name) : 0;\n" ++
+    "    this._bcId = (!_closing && typeof g.__capsurf_bc_open === 'function') ? g.__capsurf_bc_open(this._origin, this.name) : 0;\n" ++
     "    if (this._bcId > 0) _workerBcMap.set(this._bcId, this);\n" ++
     "  }\n" ++
     "  BroadcastChannel.prototype.addEventListener = function(type, fn) {\n" ++
@@ -2910,6 +3005,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  BroadcastChannel.prototype.postMessage = function(msg) {\n" ++
     "    if (arguments.length === 0) throw new TypeError(\"1 argument required\");\n" ++
     "    if (this._closed) throw new DOMException('Channel is closed', 'InvalidStateError');\n" ++
+    "    if (_closing) return;\n" ++
     "    var enc = _encodePayload(msg);\n" ++
     "    if (this._bcId > 0 && typeof g.__capsurf_bc_post === 'function') g.__capsurf_bc_post(this._bcId, enc);\n" ++
     "    var selfCh = this;\n" ++
@@ -3308,6 +3404,9 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_http_get", js_capsurf_http_get, 1);
     defineMethod(w_ctx, wg, "__capsurf_http_request", js_capsurf_http_request, 5);
     defineMethod(w_ctx, wg, "__capsurf_sync_xhr", js_capsurf_sync_xhr, 5);
+    defineMethod(w_ctx, wg, "__capsurf_bc_open", js_capsurf_bc_open, 2);
+    defineMethod(w_ctx, wg, "__capsurf_bc_post", js_capsurf_bc_post, 2);
+    defineMethod(w_ctx, wg, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_hr_now", js_capsurf_hr_now, 0);
     defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);

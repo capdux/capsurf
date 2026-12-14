@@ -8237,3 +8237,8 @@
 - `src/dom/dom.cp`, `src/html/tree_builder.cp`, `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: added `setInnerHtmlWithNs`, `parseHtmlFragment`, `__capsurf_parse_html_fragment`, and fragment `AfterBody` `</html>` handling (`foreign-fragment` **`45 → 48 / 66`**, `html/syntax/parsing/` **2,495/2,517 = 99.1%**).
 - `src/js/impl/blob_file_impl.cp` & `src/js/impl/messaging_impl.cp`: added `cloneBlobOrFileJS` structured cloning, `@tls g_bc_slots`, and creation-order `seq` delivery (`blobs.html` **`0/2 → 1/2`**).
 - `test/stats.md`: **PASS = 7,253 / 11,795 (61.5%)**, **`subtests PASS = 300,159 / 513,654`**.
+
+### Phase 1651 (2026-12-15) — `foreign-fragment` **66/66 PASS** (`html/syntax/parsing/` **11/12, 2,513/2,517 = 99.84%!**)
+- `src/dom/dom.cp`, `src/html/parser.cp`, `src/html/tree_builder.cp`, `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: added `NodeData.namespace`, `Token{ Eof: true }` flush for empty `html` fragments, MathML `mglyph`/`malignmark` handling, and MathML-scoped `self_closing` guard (`foreign-fragment` **`48 → 66 / 66 PASS`**, `Document.getElementsByTagName-foreign-01.html` **37/37 PASS**; dir **11/12, 2,513/2,517 = 99.84%**).
+- `src/cdp/session_hooks.cp`, `src/js/impl/blob_file_impl.cp`, `src/js/impl/messaging_impl.cp`: Worker `__capsurf_bc_*` bridge, creation-order `channel_id`/`seq` delivery, Worker `Blob` encode/decode, and closed-worker isolation.
+- `test/stats.md`: **PASS = 7,254 / 11,795 (61.5%)**, **`subtests PASS = 300,177 / 513,654`**.

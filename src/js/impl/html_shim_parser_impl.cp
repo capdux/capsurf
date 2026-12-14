@@ -2983,7 +2983,6 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     const raw = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const str = jsValToOwnedSlice(ctx, alloc, raw) catch return jsException();
     defer alloc.free(str);
-    if (str.len == 0) return jsUndefined();
 
     // W3C HTML5 fragment parsing for <html> element (preserves <head>, <body>, <frameset>, trailing comments)
     let is_html_root_frag = false;
@@ -2997,7 +2996,11 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     }
     JS_FreeValue(ctx, ln_v);
     if (is_html_root_frag) {
-        const ns_v = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        let ns_v = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        if (jsIsNull(ns_v) || jsIsUndefined(ns_v)) {
+            JS_FreeValue(ctx, ns_v);
+            ns_v = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
+        }
         if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
             const ns_s = jsValToOwnedSlice(ctx, alloc, ns_v) catch "";
             if (ns_s.len > 0) {
@@ -3007,6 +3010,7 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
         }
         JS_FreeValue(ctx, ns_v);
     }
+    if (!is_html_root_frag && str.len == 0) return jsUndefined();
     if (is_html_root_frag) {
         const frag_fn = JS_GetPropertyStr(ctx, g, "__capsurf_parse_html_fragment");
         defer JS_FreeValue(ctx, frag_fn);

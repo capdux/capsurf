@@ -84,7 +84,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { cloneBlobOrFileJS } from "./blob_file_impl.cp";
+import { cloneBlobOrFileJS, encodeBlobToPayloadJS } from "./blob_file_impl.cp";
 
 @c {
     fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
@@ -1659,6 +1659,230 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
     return jsUndefined();
 }
 
+fn encodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
+    if (depth > 16) return JS_DupValue(ctx, v);
+    const blob_enc = encodeBlobToPayloadJS(ctx, v);
+    if (!jsIsUndefined(blob_enc)) return blob_enc;
+    if (jsIsUndefined(v)) {
+        const obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "undef")) };
+        return obj;
+    }
+    if (JS_IsArray(v)) {
+        const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
+        let alen_i: i32 = 0;
+        if (JS_ToInt32(ctx, &alen_i, len_val) < 0) clearPendingException(ctx);
+        JS_FreeValue(ctx, len_val);
+        const alen: u32 = if (alen_i > 0) @intCast(alen_i) else 0;
+        const out = JS_NewArray(ctx);
+        let i: u32 = 0;
+        while (i < alen) : (i += 1) {
+            const elem = JS_GetPropertyUint32(ctx, v, i);
+            const enc_elem = encodeBcCrossCtxValue(ctx, elem, depth + 1);
+            JS_FreeValue(ctx, elem);
+            * = JS_SetPropertyUint32(ctx, out, i, enc_elem);
+        }
+        return out;
+    }
+    if (v.tag == JS_TAG_OBJECT && !jsIsNull(v)) {
+        let ptab: [*]JSPropertyEnum!? = null;
+        let plen: u32 = 0;
+        if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+            clearPendingException(ctx);
+            return JS_DupValue(ctx, v);
+        }
+        const out = JS_NewObject(ctx);
+        let i: u32 = 0;
+        while (i < plen) : (i += 1) {
+            const atom = unsafe { ptab.?[i].atom };
+            const pv = JS_GetProperty(ctx, v, atom);
+            if (!jsIsException(pv)) {
+                const enc_pv = encodeBcCrossCtxValue(ctx, pv, depth + 1);
+                JS_FreeValue(ctx, pv);
+                * = JS_DefinePropertyValue(ctx, out, atom, enc_pv, JS_PROP_C_W_E);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        JS_FreePropertyEnum(ctx, ptab, plen);
+        return out;
+    }
+    return JS_DupValue(ctx, v);
+}
+
+fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
+    if (depth > 16) return JS_DupValue(ctx, v);
+    if (JS_IsArray(v)) {
+        const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
+        let alen_i: i32 = 0;
+        if (JS_ToInt32(ctx, &alen_i, len_val) < 0) clearPendingException(ctx);
+        JS_FreeValue(ctx, len_val);
+        const alen: u32 = if (alen_i > 0) @intCast(alen_i) else 0;
+        const out = JS_NewArray(ctx);
+        let i: u32 = 0;
+        while (i < alen) : (i += 1) {
+            const elem = JS_GetPropertyUint32(ctx, v, i);
+            const dec_elem = decodeBcCrossCtxValue(ctx, elem, depth + 1);
+            JS_FreeValue(ctx, elem);
+            * = JS_SetPropertyUint32(ctx, out, i, dec_elem);
+        }
+        return out;
+    }
+    if (v.tag == JS_TAG_OBJECT && !jsIsNull(v)) {
+        const tag_val = unsafe { JS_GetPropertyStr(ctx, v, "__t") };
+        if (tag_val.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            if (tptr := JS_ToCStringLen2(ctx, &tlen, tag_val, 0)) {
+                const tslice = unsafe { tptr[0..tlen] };
+                if (std.mem.eql(u8, tslice, "undef")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    return jsUndefined();
+                }
+                if (std.mem.eql(u8, tslice, "blob")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    const d_val = unsafe { JS_GetPropertyStr(ctx, v, "d") };
+                    let blen: u32 = 0;
+                    if (JS_IsArray(d_val)) {
+                        const lval = unsafe { JS_GetPropertyStr(ctx, d_val, "length") };
+                        let blen_i: i32 = 0;
+                        if (JS_ToInt32(ctx, &blen_i, lval) < 0) clearPendingException(ctx);
+                        if (blen_i > 0) blen = @intCast(blen_i);
+                        JS_FreeValue(ctx, lval);
+                    }
+                    const alloc = std.heap.c_allocator;
+                    let bytes: []u8 = [];
+                    if (blen > 0) {
+                        bytes = alloc.alloc(u8, blen) catch [];
+                        if (bytes.len == blen) {
+                            let bi: u32 = 0;
+                            while (bi < blen) : (bi += 1) {
+                                const bv = JS_GetPropertyUint32(ctx, d_val, bi);
+                                let bnum: i32 = 0;
+                                if (JS_ToInt32(ctx, &bnum, bv) < 0) clearPendingException(ctx);
+                                JS_FreeValue(ctx, bv);
+                                bytes[bi] = @intCast(bnum & 0xff);
+                            }
+                        }
+                    }
+                    JS_FreeValue(ctx, d_val);
+                    let empty_byte: [1]u8 = [0];
+                    const ab = if (bytes.len > 0)
+                        JS_NewArrayBufferCopy(ctx, bytes.ptr, bytes.len)
+                    else
+                        unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty_byte), 0) };
+                    if (bytes.len > 0) alloc.free(bytes);
+
+                    const mime_val = unsafe { JS_GetPropertyStr(ctx, v, "t") };
+                    const opts = JS_NewObject(ctx);
+                    if (mime_val.tag == JS_TAG_STRING) {
+                        * = unsafe { JS_SetPropertyStr(ctx, opts, "type", JS_DupValue(ctx, mime_val)) };
+                    }
+                    JS_FreeValue(ctx, mime_val);
+
+                    const parts = JS_NewArray(ctx);
+                    * = JS_SetPropertyUint32(ctx, parts, 0, ab);
+
+                    const global = JS_GetGlobalObject(ctx);
+                    const blob_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Blob") };
+                    JS_FreeValue(ctx, global);
+                    let blob_obj = jsUndefined();
+                    if (JS_IsFunction(ctx, blob_ctor)) {
+                        let ctor_args: [2]JSValue = [parts, opts];
+                        blob_obj = unsafe { JS_CallConstructor(ctx, blob_ctor, 2, @ptrCast(&ctor_args)) };
+                        if (jsIsException(blob_obj)) {
+                            clearPendingException(ctx);
+                            blob_obj = jsUndefined();
+                        }
+                    }
+                    JS_FreeValue(ctx, blob_ctor);
+                    JS_FreeValue(ctx, parts);
+                    JS_FreeValue(ctx, opts);
+                    return blob_obj;
+                }
+                if (std.mem.eql(u8, tslice, "num")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    const nv = unsafe { JS_GetPropertyStr(ctx, v, "v") };
+                    let nlen: usize = 0;
+                    let out_num = jsFloat(std.math.nan(f64));
+                    if (nptr := JS_ToCStringLen2(ctx, &nlen, nv, 0)) {
+                        const nslice = unsafe { nptr[0..nlen] };
+                        if (std.mem.eql(u8, nslice, "Inf")) out_num = jsFloat(std.math.inf(f64))
+                        else if (std.mem.eql(u8, nslice, "-Inf")) out_num = jsFloat(-std.math.inf(f64))
+                        else if (std.mem.eql(u8, nslice, "-0")) out_num = jsFloat(-0.0);
+                        JS_FreeCString(ctx, nptr);
+                    }
+                    JS_FreeValue(ctx, nv);
+                    return out_num;
+                }
+                if (std.mem.eql(u8, tslice, "ab")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    const d_val = unsafe { JS_GetPropertyStr(ctx, v, "d") };
+                    let blen: u32 = 0;
+                    if (JS_IsArray(d_val)) {
+                        const lval = unsafe { JS_GetPropertyStr(ctx, d_val, "length") };
+                        let blen_i: i32 = 0;
+                        if (JS_ToInt32(ctx, &blen_i, lval) < 0) clearPendingException(ctx);
+                        if (blen_i > 0) blen = @intCast(blen_i);
+                        JS_FreeValue(ctx, lval);
+                    }
+                    const alloc = std.heap.c_allocator;
+                    let bytes: []u8 = [];
+                    if (blen > 0) {
+                        bytes = alloc.alloc(u8, blen) catch [];
+                        if (bytes.len == blen) {
+                            let bi: u32 = 0;
+                            while (bi < blen) : (bi += 1) {
+                                const bv = JS_GetPropertyUint32(ctx, d_val, bi);
+                                let bnum: i32 = 0;
+                                if (JS_ToInt32(ctx, &bnum, bv) < 0) clearPendingException(ctx);
+                                JS_FreeValue(ctx, bv);
+                                bytes[bi] = @intCast(bnum & 0xff);
+                            }
+                        }
+                    }
+                    JS_FreeValue(ctx, d_val);
+                    let empty_byte: [1]u8 = [0];
+                    const ab = if (bytes.len > 0)
+                        JS_NewArrayBufferCopy(ctx, bytes.ptr, bytes.len)
+                    else
+                        unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty_byte), 0) };
+                    if (bytes.len > 0) alloc.free(bytes);
+                    return ab;
+                }
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tag_val);
+
+        let ptab: [*]JSPropertyEnum!? = null;
+        let plen: u32 = 0;
+        if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+            clearPendingException(ctx);
+            return JS_DupValue(ctx, v);
+        }
+        const out = JS_NewObject(ctx);
+        let i: u32 = 0;
+        while (i < plen) : (i += 1) {
+            const atom = unsafe { ptab.?[i].atom };
+            const pv = JS_GetProperty(ctx, v, atom);
+            if (!jsIsException(pv)) {
+                const dec_pv = decodeBcCrossCtxValue(ctx, pv, depth + 1);
+                JS_FreeValue(ctx, pv);
+                * = JS_DefinePropertyValue(ctx, out, atom, dec_pv, JS_PROP_C_W_E);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        JS_FreePropertyEnum(ctx, ptab, plen);
+        return out;
+    }
+    return JS_DupValue(ctx, v);
+}
+
 @c fn qjs_broadcastchannel_postmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
     if (ptr == null) return jsException();
@@ -1682,7 +1906,9 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
         const global = JS_GetGlobalObject(ctx);
         const bc_post = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_post") };
         if (JS_IsFunction(ctx, bc_post)) {
-            let json_val = JS_JSONStringify(ctx, cloned_base, jsUndefined(), jsUndefined());
+            const encoded_base = encodeBcCrossCtxValue(ctx, cloned_base, 0);
+            let json_val = JS_JSONStringify(ctx, encoded_base, jsUndefined(), jsUndefined());
+            JS_FreeValue(ctx, encoded_base);
             if (jsIsException(json_val)) {
                 clearPendingException(ctx);
                 json_val = newJsStr(ctx, "null");
@@ -1817,10 +2043,13 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
     let msg_data = jsUndefined();
     let jlen: usize = 0;
     if (jptr := JS_ToCStringLen2(ctx, &jlen, json_arg, 0)) {
-        msg_data = unsafe { JS_ParseJSON(ctx, @ptrCast(jptr), jlen, "<bc>") };
-        if (jsIsException(msg_data)) {
+        const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(jptr), jlen, "<bc>") };
+        if (jsIsException(parsed)) {
             clearPendingException(ctx);
             msg_data = JS_DupValue(ctx, json_arg);
+        } else {
+            msg_data = decodeBcCrossCtxValue(ctx, parsed, 0);
+            JS_FreeValue(ctx, parsed);
         }
         JS_FreeCString(ctx, jptr);
     } else {

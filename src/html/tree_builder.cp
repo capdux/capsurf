@@ -1205,6 +1205,11 @@ pub struct TreeBuilder {
                     const nid = _.doc.createElement(elem_name) catch NULL_NODE;
                     if (nid != NULL_NODE) {
                         _.doc.nodes.items[@as(usize, nid)].source_line = tag_tok.start_line;
+                        if (_.context_is_svg) {
+                            _.doc.nodes.items[@as(usize, nid)].namespace = "http://www.w3.org/2000/svg";
+                        } else if (_.context_is_math) {
+                            _.doc.nodes.items[@as(usize, nid)].namespace = "http://www.w3.org/1998/Math/MathML";
+                        }
                         let ai: usize = 0;
                         while (ai < tag_tok.attr_count) : (ai += 1) {
                             const decoded_val = TreeBuilder.decodeAttrValue(_.doc, tag_tok.attrs[ai].value);
@@ -1401,7 +1406,7 @@ pub struct TreeBuilder {
                 if (tag_tok.kind == TagKind.Start) {
                     if (tag_tok.tag == HtmlTag.Title) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1411,7 +1416,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.RcData;
                     } else if (tag_tok.tag == HtmlTag.Style) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1421,7 +1426,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.RawText;
                     } else if (tag_tok.tag == HtmlTag.Script) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1475,7 +1480,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.Data;
                     } else if (tag_tok.tag == HtmlTag.Title) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1485,7 +1490,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.RcData;
                     } else if (tag_tok.tag == HtmlTag.Style) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1495,7 +1500,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.RawText;
                     } else if (tag_tok.tag == HtmlTag.Script) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1556,6 +1561,29 @@ pub struct TreeBuilder {
                         }
                     }
                     if (_.is_fragment && _.context_tag == HtmlTag.Select && tag == HtmlTag.Input) {
+                        return NextTokenizerState.Data;
+                    }
+                    // HTML5 13.2.6.5: inside a MathML text integration point, mglyph and malignmark stay in MathML namespace.
+                    if (_.is_fragment && _.context_is_math && TreeBuilder.isMathTextIntegrationPoint(_.context_name) &&
+                        (std.ascii.eqlIgnoreCase(tag_tok.name, "mglyph") || std.ascii.eqlIgnoreCase(tag_tok.name, "malignmark")))
+                    {
+                        const mnid = _.doc.createElement(tag_tok.name) catch NULL_NODE;
+                        if (mnid != NULL_NODE) {
+                            _.doc.nodes.items[@as(usize, mnid)].source_line = tag_tok.start_line;
+                            _.doc.nodes.items[@as(usize, mnid)].namespace = "http://www.w3.org/1998/Math/MathML";
+                            let ai: usize = 0;
+                            while (ai < tag_tok.attr_count) : (ai += 1) {
+                                const decoded_val = TreeBuilder.decodeAttrValue(_.doc, tag_tok.attrs[ai].value);
+                                _.doc.setAttribute(mnid, tag_tok.attrs[ai].name, decoded_val);
+                            }
+                            const parent_id = _.currentAppropriatePlace();
+                            if (parent_id != NULL_NODE) {
+                                _.doc.appendChild(parent_id, mnid);
+                            }
+                            if (!tag_tok.self_closing) {
+                                _.pushElement(mnid);
+                            }
+                        }
                         return NextTokenizerState.Data;
                     }
 
@@ -1666,7 +1694,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.Data;
                     } else if (tag == HtmlTag.Style || tag == HtmlTag.Xmp || tag == HtmlTag.Iframe) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1676,7 +1704,7 @@ pub struct TreeBuilder {
                         return NextTokenizerState.RawText;
                     } else if (tag == HtmlTag.Script) {
                         * = _.insertElement(tag_tok);
-                        if (_.is_xhtml && tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                             return NextTokenizerState.Data;
                         }
@@ -1729,7 +1757,7 @@ pub struct TreeBuilder {
                         }
                         _.reconstructActiveFormattingElements();
                         const nid = _.insertElement(tag_tok);
-                        if (tag_tok.self_closing) {
+                        if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
                         } else if (tag == HtmlTag.Textarea) {
                             _.ignore_leading_lf = true;

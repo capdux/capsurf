@@ -5821,3 +5821,7 @@
 ### Phase 1650 (2026-12-15)
 - Added `ns_hint` propagation and `__capsurf_parse_html_fragment`, pushing `/html/syntax/parsing/` to **2,495/2,517 (99.1%)**.
 - Implemented `Blob`/`File` structured cloning and creation-order delivery for `BroadcastChannel` (`blobs.html` `0/2 → 1/2`).
+
+### Phase 1651 (2026-12-15)
+- Adding `NodeData.namespace`, `Token{ Eof: true }` flush, and scoping `self_closing` pop suppression to MathML fragments closed `foreign-fragment` (**66/66 PASS**) with zero regression on `Document.getElementsByTagName-foreign-01.html` (**37/37**). `/html/syntax/parsing/` is now **11/12 (2,513/2,517 = 99.84%)** — only **4** subtests left in `tests_innerHTML_1`!
+- Added full Worker `BroadcastChannel` bridge and `Blob` payload codec across `session_hooks.cp`, `blob_file_impl.cp`, and `messaging_impl.cp`.

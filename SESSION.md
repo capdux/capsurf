@@ -11315,3 +11315,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/syntax/parsing/`**: **`2,492/2,517` → `2,495/2,517 (99.1%!, +3)`** — `foreign-fragment` **`45 → 48/66`**、`tests_innerHTML_1` **`77/81`**（`dom.cp` + `tree_builder.cp` + `dom_binding.cp` + `html_shim_parser_impl.cp`）。
   - **`webmessaging/broadcastchannel/blobs.html`**: **`0/2` → `1/2`**（`blob_file_impl.cp` 新增 `cloneBlobOrFileJS` + `messaging_impl.cp` `@tls g_bc_slots` 与 `seq` 排序）。
   - SQLite `test/stats.db`: **`PASS = 7,253 / 11,795 (61.5%!)`** | `FAIL = 3,207` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,159 / 513,654`**。
+
+- [2026-12-15 Phase 1651] [Agent] 合批编译 8 文件（`temp/fast_build.sh`, 18s, 修复 `parser.cp` `Token{ Eof: true }` 与 `tree_builder.cp` `self_closing` 非 MathML 片段兼容性）并验收 **+1 文件、+18 子测试**:
+  - **`html/syntax/parsing/html5lib_url.html?file=foreign-fragment`**: `48/66` → **`66/66 PASS (100.0%!, +18!)`**（`Document.getElementsByTagName-foreign-01.html` **37/37 PASS 零回归**！）。
+  - **`/html/syntax/parsing/`**: **`10/12` → `11/12 (2,513/2,517 = 99.84%!)`**，仅剩 `tests_innerHTML_1` 最后 **4 个**子测试！
+  - `session_hooks.cp` + `blob_file_impl.cp` + `messaging_impl.cp`: 补齐 Worker `__capsurf_bc_*` 桥梁、跨上下文 `channel_id`/`seq` 创建序投递、Worker `Blob` 编解码与已关闭 Worker 隔离。
+  - SQLite `test/stats.db`: **`PASS = 7,254 / 11,795 (61.5%!)`** | `FAIL = 3,206` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,177 / 513,654`**。
