@@ -7999,3 +7999,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`: 新增 `iiSvgHasNoNaturalDims` / `iiDataUrlSvgHasNoNaturalDims` / `iiSetImageLoadedStateEx` / `computeUnrenderedIntrinsicSize`，实现无固有尺寸 SVG 跳过 density 缩放及未渲染 `<img>` `width`/`height` 返回原始像素尺寸（`/the-img-element/` **219 → 261/285, +42!**）。
 - `src/js/impl/html_innertext_slot_impl.cp`: 过滤 `table`/`thead`/`tbody`/`tfoot`/`tr`/`colgroup` 纯空白直接文本节点，新增 `itsHasRenderedRow` / `itsHasNextRenderedRowGroupWithRow` 跨 row-group 输出 `.Br`（`getter.html` **267 → 269/276**, 仅余 7 子测）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1607 进展。
+
+## Phase 1608: `the-img-element` 261→277/285 (8 left!) & `innerText/getter.html` 269→270/276 (6 left!) (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: 升级为逐轴位掩码 `no_density_mask: u8`（`noDensityW`/`noDensityH`），仅跳过无显式 px 属性轴的 density 除法（`/the-img-element/` **261 → 277/285, +16!**，仅余 8 子测）。
+- `src/js/impl/html_innertext_slot_impl.cp`: 移除对 `script`/`style` 等标签的无条件提前跳过，交由 `itsGetElDisplayWithCs` 判定 `display == "none"`（保留 `noembed`/`noframes` 兜底）（`getter.html` **269 → 270/276**, 仅余 6 子测）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1608 进展。

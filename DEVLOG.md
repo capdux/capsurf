@@ -5647,3 +5647,7 @@
 ## Phase 1607: 单轮 +44 子测 — 双目录逼近 100.0% 终点
 - **`the-img-element/` (261/285, 仅余 24 子测)**：仅剩 SVG 默认回退 `width=300`/`height=150` 在无显式 px 属性时应跳过 `2x` 密度除法。
 - **`innerText/getter.html` (269/276, 仅余 7 子测)**：表格空白与 `visibility:collapse` 全绿，下一轮即可扫平 `display:block <script>/<style>` 冲刺 **20/20 (100.0%)**！
+
+## Phase 1608: 距双 100.0% 仅剩最后 8 + 6 子测！
+- **`the-img-element/` (277/285, 仅余 8 子测)**：仅剩 `width + viewBox` 比例推导出的 `naturalHeight` 也需随显式 `width` 除以 `2x` density。
+- **`innerText/getter.html` (270/276, 仅余 6 子测)**：下一轮修复 `<noscript>`（脚本启用时不渲染）与单独 `<br>` 返回 `""` 即可冲刺 **20/20 (100.0%)**！

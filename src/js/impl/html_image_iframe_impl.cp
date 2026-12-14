@@ -742,26 +742,31 @@ fn iiSniffSvgAspectRatioOnly(svg_text: []const u8): f64 {
     return 0.0;
 }
 
-fn iiSvgHasNoNaturalDims(svg_text: []const u8): bool {
-    const svg_tag = iiFindSvgOpenTag(svg_text) orelse return true;
+fn iiSvgNoDensityMask(svg_text: []const u8): u8 {
+    const svg_tag = iiFindSvgOpenTag(svg_text) orelse return 3;
+    let has_w = false;
     if (ws := iiExtractSvgAttrValue(svg_tag, "width")) {
         if (wv := iiParsePxFloat(ws)) {
-            if (wv >= 0.0) return false;
+            if (wv >= 0.0) has_w = true;
         }
     }
+    let has_h = false;
     if (hs := iiExtractSvgAttrValue(svg_tag, "height")) {
         if (hv := iiParsePxFloat(hs)) {
-            if (hv >= 0.0) return false;
+            if (hv >= 0.0) has_h = true;
         }
     }
-    return true;
+    let mask: u8 = 0;
+    if (!has_w) mask |= 1;
+    if (!has_h) mask |= 2;
+    return mask;
 }
 
-fn iiDataUrlSvgHasNoNaturalDims(url: []const u8, alloc: std.mem.Allocator): bool {
-    if (!std.mem.startsWith(u8, url, "data:")) return false;
-    const comma = std.mem.indexOfScalar(u8, url, ',') orelse return false;
+fn iiDataUrlSvgNoDensityMask(url: []const u8, alloc: std.mem.Allocator): u8 {
+    if (!std.mem.startsWith(u8, url, "data:")) return 0;
+    const comma = std.mem.indexOfScalar(u8, url, ',') orelse return 0;
     const meta = url[5..comma];
-    if (!iiAsciiContainsIgnoreCase(meta, "image/svg+xml")) return false;
+    if (!iiAsciiContainsIgnoreCase(meta, "image/svg+xml")) return 0;
     const raw_data = url[(comma + 1)..];
     let owned: ([]u8)? = null;
     defer {
@@ -773,13 +778,13 @@ fn iiDataUrlSvgHasNoNaturalDims(url: []const u8, alloc: std.mem.Allocator): bool
             owned = dec_bytes;
             svg_text = dec_bytes;
         } else {
-            return true;
+            return 3;
         }
     } else if (dec_str := iiDecodeUriComponentAlloc(raw_data, alloc)) {
         owned = dec_str;
         svg_text = dec_str;
     }
-    return iiSvgHasNoNaturalDims(svg_text);
+    return iiSvgNoDensityMask(svg_text);
 }
 
 fn iiSniffDataUrlSvgAspectRatioOnly(url: []const u8, alloc: std.mem.Allocator): f64 {
@@ -1537,9 +1542,9 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
 
     const raw_w: i32 = if (d.ok) d.w else 0;
     const raw_h: i32 = if (d.ok) d.h else 0;
-    const skip_density = d.ok && iiDataUrlSvgHasNoNaturalDims(cand, alloc);
-    const rw: i32 = if (skip_density) raw_w else iiApplyPixelDensity(raw_w, density);
-    const rh: i32 = if (skip_density) raw_h else iiApplyPixelDensity(raw_h, density);
+    const no_density_mask: u8 = if (d.ok) iiDataUrlSvgNoDensityMask(cand, alloc) else 0;
+    const rw: i32 = if ((no_density_mask & 1) != 0) raw_w else iiApplyPixelDensity(raw_w, density);
+    const rh: i32 = if ((no_density_mask & 2) != 0) raw_h else iiApplyPixelDensity(raw_h, density);
     const ld_obj = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "width", jsInt(rw)); }
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "height", jsInt(rh)); }
@@ -1634,16 +1639,18 @@ fn iiGetLoadedImageCache(ctx: *JSContext, create_if_missing: bool): JSValue {
 }
 
 fn iiSetImageLoadedState(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32, h: i32, exif_swap: bool, is_error: bool) {
-    iiSetImageLoadedStateEx(ctx, img, src_val, w, h, exif_swap, is_error, false);
+    iiSetImageLoadedStateEx(ctx, img, src_val, w, h, exif_swap, is_error, 0);
 }
 
-fn iiSetImageLoadedStateEx(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32, h: i32, exif_swap: bool, is_error: bool, skip_density: bool) {
+fn iiSetImageLoadedStateEx(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32, h: i32, exif_swap: bool, is_error: bool, no_density_mask: u8) {
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(true)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(is_error)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_lastCandidate", JS_DupValue(ctx, src_val)); }
-    const density = if (!is_error && !skip_density && (w > 0 || h > 0)) iiGetImageDensity(ctx, img, std.heap.c_allocator) else 1.0;
-    const adj_w = if (skip_density) w else iiApplyPixelDensity(w, density);
-    const adj_h = if (skip_density) h else iiApplyPixelDensity(h, density);
+    const skip_w = (no_density_mask & 1) != 0;
+    const skip_h = (no_density_mask & 2) != 0;
+    const density = if (!is_error && (!skip_w || !skip_h) && (w > 0 || h > 0)) iiGetImageDensity(ctx, img, std.heap.c_allocator) else 1.0;
+    const adj_w = if (skip_w) w else iiApplyPixelDensity(w, density);
+    const adj_h = if (skip_h) h else iiApplyPixelDensity(h, density);
     const ld_obj = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "width", jsInt(adj_w)); }
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "height", jsInt(adj_h)); }
@@ -1673,8 +1680,14 @@ fn iiSetImageLoadedStateEx(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i
                         if (exif_swap) {
                             unsafe { * = JS_SetPropertyStr(ctx, entry, "exifSwap", jsBool(true)); }
                         }
-                        if (skip_density) {
+                        if (skip_w && skip_h) {
                             unsafe { * = JS_SetPropertyStr(ctx, entry, "noDensity", jsBool(true)); }
+                        }
+                        if (skip_w) {
+                            unsafe { * = JS_SetPropertyStr(ctx, entry, "noDensityW", jsBool(true)); }
+                        }
+                        if (skip_h) {
+                            unsafe { * = JS_SetPropertyStr(ctx, entry, "noDensityH", jsBool(true)); }
                         }
                         unsafe { * = JS_SetPropertyStr(ctx, cache, @ptrCast(rkey_z.ptr), entry); }
                     }
@@ -1789,8 +1802,8 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     if (iiAsciiStartsWithIgnoreCase(src, "data:")) {
         const d = iiSniffDataUrlDims(src, alloc);
         if (d.ok) {
-            const skip_d = iiDataUrlSvgHasNoNaturalDims(src, alloc);
-            iiSetImageLoadedStateEx(ctx, img, src_val, d.w, d.h, d.exif_swap, false, skip_d);
+            const no_d_mask = iiDataUrlSvgNoDensityMask(src, alloc);
+            iiSetImageLoadedStateEx(ctx, img, src_val, d.w, d.h, d.exif_swap, false, no_d_mask);
             iiDispatchImageEvent(ctx, img, "load");
         } else {
             iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
@@ -1853,11 +1866,11 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         }
                         if (std.mem.indexOf(u8, fbytes, "<svg") != null || std.mem.indexOf(u8, fbytes, "<SVG") != null) {
                             const svg_dims = iiSniffSvgDims(fbytes);
-                            const svg_no_nat = iiSvgHasNoNaturalDims(fbytes);
+                            const svg_no_d_mask = iiSvgNoDensityMask(fbytes);
                             if (svg_dims.ok) {
-                                iiSetImageLoadedStateEx(ctx, img, src_val, svg_dims.w, svg_dims.h, false, false, svg_no_nat);
+                                iiSetImageLoadedStateEx(ctx, img, src_val, svg_dims.w, svg_dims.h, false, false, svg_no_d_mask);
                             } else {
-                                iiSetImageLoadedStateEx(ctx, img, src_val, 300, 150, false, false, true);
+                                iiSetImageLoadedStateEx(ctx, img, src_val, 300, 150, false, false, 3);
                             }
                             iiDispatchImageEvent(ctx, img, "load");
                             return jsUndefined();
@@ -1956,24 +1969,33 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         let cw: i32 = 0;
                         let ch: i32 = 0;
                         let cswap = false;
-                        let cno_density = false;
+                        let cno_density_mask: u8 = 0;
                         const wv = unsafe { JS_GetPropertyStr(ctx, entry_c, "width") };
                         const hv = unsafe { JS_GetPropertyStr(ctx, entry_c, "height") };
                         const sv = unsafe { JS_GetPropertyStr(ctx, entry_c, "exifSwap") };
                         const ndv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensity") };
+                        const ndwv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensityW") };
+                        const ndhv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensityH") };
                         * = JS_ToInt32(ctx, &cw, wv);
                         * = JS_ToInt32(ctx, &ch, hv);
                         cswap = iiIsTruthy(ctx, sv);
-                        cno_density = iiIsTruthy(ctx, ndv);
+                        if (iiIsTruthy(ctx, ndv)) {
+                            cno_density_mask = 3;
+                        } else {
+                            if (iiIsTruthy(ctx, ndwv)) cno_density_mask |= 1;
+                            if (iiIsTruthy(ctx, ndhv)) cno_density_mask |= 2;
+                        }
                         JS_FreeValue(ctx, wv);
                         JS_FreeValue(ctx, hv);
                         JS_FreeValue(ctx, sv);
                         JS_FreeValue(ctx, ndv);
+                        JS_FreeValue(ctx, ndwv);
+                        JS_FreeValue(ctx, ndhv);
                         JS_FreeValue(ctx, entry_c);
                         alloc.free(rkey_c);
                         JS_FreeValue(ctx, resolved_val_c);
                         JS_FreeValue(ctx, cache);
-                        iiSetImageLoadedStateEx(ctx, img, src_val, cw, ch, cswap, false, cno_density);
+                        iiSetImageLoadedStateEx(ctx, img, src_val, cw, ch, cswap, false, cno_density_mask);
                         const is_async_hit = if (argc >= 3) iiIsTruthy(ctx, unsafe { argv[2] }) else true;
                         if (is_async_hit) {
                             const g_hit = JS_GetGlobalObject(ctx);
@@ -5149,7 +5171,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\    }).then(function(ab) {
         \\      if (!ab || img._imgLoadSeq !== seq) return;
         \\      var b = new Uint8Array(ab);
-        \\      var w = 0, h = 0, ok = false, isSvgNoNat = false;
+        \\      var w = 0, h = 0, ok = false, isSvgNoNatW = false, isSvgNoNatH = false;
         \\      if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
         \\          b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52) {
         \\        w = ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0;
@@ -5204,9 +5226,10 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\          var svgStart = head.search(/<svg[\s>]/i);
         \\          var svgEnd = svgStart !== -1 ? head.indexOf(">", svgStart) : -1;
         \\          var svgTag = (svgStart !== -1 && svgEnd !== -1) ? head.slice(svgStart, svgEnd + 1) : head;
-        \\          var hasSvgW = /\bwidth\s*=\s*["']\s*\d/i.test(svgTag);
-        \\          var hasSvgH = /\bheight\s*=\s*["']\s*\d/i.test(svgTag);
-        \\          if (!hasSvgW && !hasSvgH) isSvgNoNat = true;
+        \\          var hasSvgW = /\bwidth\s*=\s*["']\s*\d+(?:\.\d+)?(?:px)?\s*["']/i.test(svgTag);
+        \\          var hasSvgH = /\bheight\s*=\s*["']\s*\d+(?:\.\d+)?(?:px)?\s*["']/i.test(svgTag);
+        \\          if (!hasSvgW) isSvgNoNatW = true;
+        \\          if (!hasSvgH) isSvgNoNatH = true;
         \\        }
         \\      }
         \\      img._imgComplete = true;
@@ -5214,16 +5237,18 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      if (ok) {
         \\        img._imgError = false;
         \\        var density = 1;
-        \\        if (!isSvgNoNat && typeof globalThis.__capsurf_getImageDensity === "function") {
+        \\        if ((!isSvgNoNatW || !isSvgNoNatH) && typeof globalThis.__capsurf_getImageDensity === "function") {
         \\          var imgD = globalThis.__capsurf_getImageDensity(img);
         \\          if (typeof imgD === "number" && Number.isFinite(imgD) && imgD > 0) density = imgD;
         \\        }
-        \\        var natW = (!isSvgNoNat && density !== 1) ? Math.round(w / density) : w;
-        \\        var natH = (!isSvgNoNat && density !== 1) ? Math.round(h / density) : h;
+        \\        var natW = (!isSvgNoNatW && density !== 1) ? Math.round(w / density) : w;
+        \\        var natH = (!isSvgNoNatH && density !== 1) ? Math.round(h / density) : h;
         \\        img._lastDims = { width: natW, height: natH };
         \\        if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
         \\        var cacheEntry = { width: w, height: h };
-        \\        if (isSvgNoNat) cacheEntry.noDensity = true;
+        \\        if (isSvgNoNatW && isSvgNoNatH) cacheEntry.noDensity = true;
+        \\        if (isSvgNoNatW) cacheEntry.noDensityW = true;
+        \\        if (isSvgNoNatH) cacheEntry.noDensityH = true;
         \\        globalThis.__capsurf_loadedImages[resolvedSrc] = cacheEntry;
         \\        img.dispatchEvent(new Event("load"));
         \\      } else {

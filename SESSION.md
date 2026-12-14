@@ -11087,3 +11087,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1607 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**219/285 → 261/285 (+42 子测!! 仅余 24 个!)**（非渲染 `img.width=320` 与无固有尺寸 SVG 不除 `2x` 全绿；新暴露默认 `height=150` 回退同样不除 `2x`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**267/276 → 269/276 (+2 子测!! 仅余 **7** 个!)**（表格空白与 `visibility:collapse` 全绿；新暴露 `display:block <script>/<style>`）。
+
+### **[Agent]**
+- **Phase 1608 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**261/285 → 277/285 (+16 子测!! 仅余 **8** 个!)**（逐轴 `no_density_mask` 生效；仅余 `width + viewBox` 推导出的 `naturalHeight` 也应除 `2x`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**269/276 → 270/276 (仅余 **6** 个!)**（`display:block <script>/<style>` 正常渲染；新暴露 `<noscript>` 与单独 `<br>`）。

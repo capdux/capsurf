@@ -2172,7 +2172,18 @@ fn itsWalkRenderedText(
     const tag = itsGetLowerTagAlloc(ctx, node, alloc) orelse return;
     defer alloc.free(tag);
 
-    if (!is_root && itsIsHiddenTag(tag)) return;
+    if (!is_root && (std.mem.eql(u8, tag, "noembed") || std.mem.eql(u8, tag, "noframes"))) {
+        let has_override = false;
+        const st = unsafe { JS_GetPropertyStr(ctx, node, "style") };
+        if (itsIsObject(st)) {
+            if (d := itsGetPropStrAlloc(ctx, st, "display", alloc)) {
+                defer alloc.free(d);
+                if (itsTrimSlice(d).len > 0) has_override = true;
+            }
+        }
+        JS_FreeValue(ctx, st);
+        if (!has_override) return;
+    }
     if (!is_root && in_svg && itsIsSvgHiddenTag(tag)) return;
     if (!is_root) {
         const hid = unsafe { JS_GetPropertyStr(ctx, node, "hidden") };
