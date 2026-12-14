@@ -454,7 +454,7 @@ fn notifySelectionMutated(ctx: *JSContext, range_obj: JSValue) {
     }
 }
 
-fn notifySelectionMutatedPoints(ctx: *JSContext, range_obj: JSValue, sc: JSValue, so: u32, ec: JSValue, eo: u32) {
+fn notifySelectionMutatedPoints(ctx: *JSContext, range_obj: JSValue, sc: JSValue, so: u32, ec: JSValue, eo: u32, is_set_start: bool) {
     const sel = jsGetProp(ctx, range_obj, "_selection");
     defer JS_FreeValue(ctx, sel);
     if (!jsIsObj(sel)) return;
@@ -463,8 +463,8 @@ fn notifySelectionMutatedPoints(ctx: *JSContext, range_obj: JSValue, sc: JSValue
     const cb = jsGetProp(ctx, global, "selOnRangeMutated");
     defer JS_FreeValue(ctx, cb);
     if (JS_IsFunction(ctx, cb)) {
-        let args: [6]JSValue = [sel, range_obj, sc, jsInt(@intCast(so)), ec, jsInt(@intCast(eo))];
-        const r = jsClearException(ctx, JS_Call(ctx, cb, jsUndefined(), 6, unsafe { @ptrCast(&args[0]) }));
+        let args: [7]JSValue = [sel, range_obj, sc, jsInt(@intCast(so)), ec, jsInt(@intCast(eo)), jsBool(is_set_start)];
+        const r = jsClearException(ctx, JS_Call(ctx, cb, jsUndefined(), 7, unsafe { @ptrCast(&args[0]) }));
         JS_FreeValue(ctx, r);
     }
 }
@@ -785,7 +785,7 @@ fn rangeSetStartInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, 
         data.end_container = JS_DupValue(ctx, node);
         data.end_offset = off;
         updateRangeCollapsed(data);
-        notifySelectionMutatedPoints(ctx, range_obj, node, off, old_ec, old_eo);
+        notifySelectionMutatedPoints(ctx, range_obj, node, off, old_ec, old_eo, true);
         JS_FreeValue(ctx, old_ec);
         return jsUndefined();
     }
@@ -829,7 +829,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
         data.start_container = JS_DupValue(ctx, node);
         data.start_offset = off;
         updateRangeCollapsed(data);
-        notifySelectionMutatedPoints(ctx, range_obj, old_sc, old_so, node, off);
+        notifySelectionMutatedPoints(ctx, range_obj, old_sc, old_so, node, off, false);
         JS_FreeValue(ctx, old_sc);
         return jsUndefined();
     }

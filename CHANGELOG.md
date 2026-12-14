@@ -7988,3 +7988,9 @@
 - `src/js/impl/html_image_iframe_impl.cp`: 新增 `iiSniffSvgAspectRatioOnly` / `qjs_ii_get_svg_aspect_ratio_only` 并包装 `HTMLImageElement.prototype.width`/`height` getter 实现 CSS 2.1 §10.3.2 仅 `viewBox` 纵横比 SVG 包含块宽度推导（`/the-img-element/` **229 → 247/285, +18!**）。
 - `src/js/impl/html_innertext_slot_impl.cp`: `itsWalkSelectContents` 递归穿透 `<select>`/`<optgroup>` 内包裹元素；`visibility:hidden`/`collapse` 的 `<p>` 仅输出 `Rb(1)`（`getter.html` **263 → 265/276**, 仅余 11 子测）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1605 进展。
+
+## Phase 1606: `innerText/getter.html` 265→267/276 (9 left!), `shadow-dom` 51/58 & `srcset` 密度缩放 (2026-12-14)
+- `src/html/entities.cp`: 补齐命名实体 `&shy;` (`U+00AD`)（`getter.html` **265 → 267/276**, 仅余 9 子测）。
+- `src/js/impl/range_impl.cp`, `src/js/impl/selection_impl.cp`: `notifySelectionMutatedPoints` 传入 `is_set_start`，跨 shadow `cmp > 0` 按移动端点塌缩（`/selection/shadow-dom/` **50 → 51/58**）。
+- `src/js/impl/html_image_iframe_impl.cp`: 新增 `SrcsetCandidate`/`iiApplyPixelDensity`/`iiSelectImageSourceWithDensity`/`qjs_ii_get_image_density`，保留缓存原始像素宽高（`raster 2x naturalWidth=160` 通过）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1606 进展。

@@ -817,7 +817,21 @@ fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
     return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
 }
 
-fn iiPickSrcsetCandidateWithWidth(srcset: []const u8, target_w: f64): ([]const u8)? {
+struct SrcsetCandidate {
+    url: []const u8,
+    density: f64,
+}
+
+fn iiApplyPixelDensity(dim: i32, density: f64): i32 {
+    if (dim <= 0 || density <= 0.0 || std.math.isNan(density) || std.math.isInf(density) || density == 1.0) {
+        return dim;
+    }
+    const scaled = std.math.round(@as(f64, @floatFromInt(dim)) / density);
+    if (scaled <= 0.0) return 0;
+    return @as(i32, @intFromFloat(scaled));
+}
+
+fn iiPickSrcsetCandidateInfoWithWidth(srcset: []const u8, target_w: f64): SrcsetCandidate? {
     if (srcset.len == 0) return null;
     let has_best = false;
     let best_url: []const u8 = "";
@@ -903,9 +917,17 @@ fn iiPickSrcsetCandidateWithWidth(srcset: []const u8, target_w: f64): ([]const u
         }
     }
 
-    if (has_ge && best_is_width) return best_ge_url;
+    if (has_ge && best_is_width) return SrcsetCandidate{ url: best_ge_url, density: 1.0 };
     if (!has_best) return null;
-    return best_url;
+    const density: f64 = if (best_is_width) 1.0 else best_val;
+    return SrcsetCandidate{ url: best_url, density: density };
+}
+
+fn iiPickSrcsetCandidateWithWidth(srcset: []const u8, target_w: f64): ([]const u8)? {
+    if (cand := iiPickSrcsetCandidateInfoWithWidth(srcset, target_w)) {
+        return cand.url;
+    }
+    return null;
 }
 
 fn iiPickSrcsetCandidate(srcset: []const u8): ([]const u8)? {
@@ -1066,8 +1088,16 @@ fn iiGetSrcsetSlice(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]
     return iiGetPropStrSlice(ctx, el, "srcset", alloc);
 }
 
-fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): ([]u8)? {
-    if (!iiIsObjectOrFunction(img)) return alloc.dupe(u8, "") catch null;
+struct SelectedImageSource {
+    url: []u8,
+    density: f64,
+}
+
+fn iiSelectImageSourceWithDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): SelectedImageSource? {
+    if (!iiIsObjectOrFunction(img)) {
+        const empty = alloc.dupe(u8, "") catch return null;
+        return SelectedImageSource{ url: empty, density: 1.0 };
+    }
 
     const parent = unsafe { JS_GetPropertyStr(ctx, img, "parentElement") };
     defer JS_FreeValue(ctx, parent);
@@ -1128,12 +1158,13 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
                     if (ss := iiGetSrcsetSlice(ctx, child, alloc)) {
                         defer alloc.free(ss);
                         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
-                        if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {
-                            return alloc.dupe(u8, cand) catch null;
+                        if (cand := iiPickSrcsetCandidateInfoWithWidth(ss, slot_w)) {
+                            const dup = alloc.dupe(u8, cand.url) catch return null;
+                            return SelectedImageSource{ url: dup, density: cand.density };
                         }
                     }
                     if (s := iiGetAttrOrPropSlice(ctx, child, "src", "src", alloc)) {
-                        if (s.len > 0) return s;
+                        if (s.len > 0) return SelectedImageSource{ url: s, density: 1.0 };
                         alloc.free(s);
                     }
                 }
@@ -1144,15 +1175,32 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
     if (ss := iiGetSrcsetSlice(ctx, img, alloc)) {
         defer alloc.free(ss);
         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
-        if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {
-            return alloc.dupe(u8, cand) catch null;
+        if (cand := iiPickSrcsetCandidateInfoWithWidth(ss, slot_w)) {
+            const dup = alloc.dupe(u8, cand.url) catch return null;
+            return SelectedImageSource{ url: dup, density: cand.density };
         }
     }
     if (s := iiGetAttrOrPropSlice(ctx, img, "src", "src", alloc)) {
-        if (s.len > 0) return s;
+        if (s.len > 0) return SelectedImageSource{ url: s, density: 1.0 };
         alloc.free(s);
     }
-    return alloc.dupe(u8, "") catch null;
+    const empty = alloc.dupe(u8, "") catch return null;
+    return SelectedImageSource{ url: empty, density: 1.0 };
+}
+
+fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    if (sel := iiSelectImageSourceWithDensity(ctx, img, alloc)) {
+        return sel.url;
+    }
+    return null;
+}
+
+fn iiGetImageDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): f64 {
+    if (sel := iiSelectImageSourceWithDensity(ctx, img, alloc)) {
+        alloc.free(sel.url);
+        return sel.density;
+    }
+    return 1.0;
 }
 
 fn iiCleanUrlPath(candidate: []const u8): []const u8 {
@@ -1358,12 +1406,21 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
     return true;
 }
 
+@c fn qjs_ii_get_image_density(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFloat(1.0);
+    const alloc = std.heap.c_allocator;
+    return jsFloat(iiGetImageDensity(ctx, unsafe { argv[0] }, alloc));
+}
+
 @c fn qjs_ii_get_image_resolved_dims(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
     const img = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
-    const cand = iiSelectImageSource(ctx, img, alloc) orelse return jsNull();
+    const sel = iiSelectImageSourceWithDensity(ctx, img, alloc) orelse return jsNull();
+    const cand = sel.url;
+    const density = sel.density;
     defer alloc.free(cand);
 
     const complete_v = unsafe { JS_GetPropertyStr(ctx, img, "_imgComplete") };
@@ -1438,8 +1495,10 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
         }
     }
 
-    const rw: i32 = if (d.ok) d.w else 0;
-    const rh: i32 = if (d.ok) d.h else 0;
+    const raw_w: i32 = if (d.ok) d.w else 0;
+    const raw_h: i32 = if (d.ok) d.h else 0;
+    const rw: i32 = iiApplyPixelDensity(raw_w, density);
+    const rh: i32 = iiApplyPixelDensity(raw_h, density);
     const ld_obj = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "width", jsInt(rw)); }
     unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "height", jsInt(rh)); }
@@ -1537,9 +1596,12 @@ fn iiSetImageLoadedState(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(true)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(is_error)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_lastCandidate", JS_DupValue(ctx, src_val)); }
+    const density = if (!is_error && (w > 0 || h > 0)) iiGetImageDensity(ctx, img, std.heap.c_allocator) else 1.0;
+    const adj_w = iiApplyPixelDensity(w, density);
+    const adj_h = iiApplyPixelDensity(h, density);
     const ld_obj = JS_NewObject(ctx);
-    unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "width", jsInt(w)); }
-    unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "height", jsInt(h)); }
+    unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "width", jsInt(adj_w)); }
+    unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "height", jsInt(adj_h)); }
     if (exif_swap) {
         unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "exifSwap", jsBool(true)); }
     }
@@ -5008,6 +5070,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_selectImageSource", qjs_ii_select_image_source, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getKnownFixtureImageInfo", qjs_ii_get_known_fixture_info, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getImageResolvedDimensions", qjs_ii_get_image_resolved_dims, 1);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getImageDensity", qjs_ii_get_image_density, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getSvgAspectRatioOnly", qjs_ii_get_svg_aspect_ratio_only, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_isImgDisplayNone", qjs_ii_is_img_display_none, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_triggerImageLoad", qjs_ii_trigger_image_load, 3);
@@ -5090,7 +5153,14 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img._lastCandidate = rawSrc;
         \\      if (ok) {
         \\        img._imgError = false;
-        \\        img._lastDims = { width: w, height: h };
+        \\        var density = 1;
+        \\        if (typeof globalThis.__capsurf_getImageDensity === "function") {
+        \\          var imgD = globalThis.__capsurf_getImageDensity(img);
+        \\          if (typeof imgD === "number" && Number.isFinite(imgD) && imgD > 0) density = imgD;
+        \\        }
+        \\        var natW = density !== 1 ? Math.round(w / density) : w;
+        \\        var natH = density !== 1 ? Math.round(h / density) : h;
+        \\        img._lastDims = { width: natW, height: natH };
         \\        if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
         \\        globalThis.__capsurf_loadedImages[resolvedSrc] = { width: w, height: h };
         \\        img.dispatchEvent(new Event("load"));

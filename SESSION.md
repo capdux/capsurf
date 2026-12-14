@@ -11076,3 +11076,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1605 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**229/285 → 247/285 (+18 子测，仅余 38 个!)**（CSS 2.1 §10.3.2 仅 `viewBox` SVG 渲染宽度 `720×240` 全绿，新暴露 `srcset/2x` 密度除法 `320/2=160`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**263/276 → 265/276 (+2 子测，仅余 **11** 个!)**（`<select>` 穿透 `<div><optgroup>` 与 `visibility:hidden <p>` 全绿，新暴露 `entities.cp` 缺失 `&shy;` `U+00AD`）。
+
+### **[Agent]**
+- **Phase 1606 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`the-innertext-and-outertext-properties/getter.html`**：**265/276 → 267/276 (+2 子测，仅余 **9** 个!)**（`entities.cp` 补齐 `&shy;`，新暴露 `table` 空白与 `visibility:collapse`）；
+  - **`/selection/shadow-dom/`**：**16/19 (50/58 → 51/58, +1)**（`range_impl.cp`/`selection_impl.cp` 跨 shadow `setStart`/`setEnd` 塌缩；余 3 项为 variant 清单与 tentative 规范冲突）；
+  - **`/html/semantics/embedded-content/the-img-element/`**：**4/5 (219/285)**（`raster 2x naturalWidth=160` 已过，待 Phase 1607 修复非渲染 `img.width=320` 与无固有尺寸 SVG 不除 `2x`）。

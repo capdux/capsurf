@@ -5639,3 +5639,7 @@
 
 ## Phase 1605: SVG `viewBox` §10.3.2 渲染宽 (+18) 与 `innerText` 仅余 11 子测
 - **双线冲刺终点线**：`the-img-element/` 仅余 38 个 `srcset/2x` 密度除法子测；`innerText/getter.html` 仅余 11 个子测（首当其冲是 `entities.cp` 缺失 `&shy;`）。
+
+## Phase 1606: `&shy;` 实体、`innerText` 仅余 9 子测与 `srcset` 密度规范边界
+- **`innerText/getter.html` (267/276)**：补齐 `&shy;` 后仅余最后 9 个子测（表格空白与 `visibility:collapse`），下一轮即可冲刺 **20/20 (100%)**。
+- **`the-img-element/` (`219/285`)**：`srcset/2x` 的 `naturalWidth` 已按密度缩放为 `160`，同时暴露两条精准规范边界：① 非渲染状态 `img.width` 应返回未缩放原始值 `320`；② 无固有尺寸 SVG 不除以 `2x` 密度（保持 `300`）。

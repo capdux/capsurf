@@ -2050,7 +2050,12 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
                 } else {
                     const cmp = compareShadowIncludingBoundaryPoints(ctx, p_sc, p_so, p_ec, p_eo);
                     if (cmp > 0) {
-                        setComposedRange(ctx, data, p_ec, p_eo, p_sc, p_so);
+                        const is_set_start = argc >= 7 && jsToBool(ctx, unsafe { argv[6] });
+                        if (is_set_start) {
+                            setComposedRange(ctx, data, p_sc, p_so, p_sc, p_so);
+                        } else {
+                            setComposedRange(ctx, data, p_ec, p_eo, p_ec, p_eo);
+                        }
                     } else {
                         setComposedRange(ctx, data, p_sc, p_so, p_ec, p_eo);
                     }
