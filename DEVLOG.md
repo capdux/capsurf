@@ -5776,3 +5776,7 @@
 ### Phase 1639 (2026-12-15)
 - `grid-lanes` is a lossy shorthand (serializes only the active axis tracks); folding it prematurely in `formatStyleMapImpl` discarded the other axis when longhands were assigned sequentially. Removing the eager fold closed **`/css/css-grid/grid-lanes/tentative/parsing/` at 14/14 (178/178, 100.0%)** — the **15th** full 100.0% WPT directory closed this session!
 - Letting `window` inherit `EventTarget.prototype.*` directly closed `dom/window-extends-event-target.html` (**3/3**). Every non-`idlharness` file in `dom/` root is now **100% PASS (6/6)**!
+
+### Phase 1640 (2026-12-15)
+- `fonts_impl.cp` previously marked every `FontFace` as `"loaded"` and stubbed `FontFaceSet.check()` to `true`. Adding CORS header validation for `cross-origin(...)` + `pipe=header(...)` closed **`/css/css-values/urls/cross-origin/` at 7/7 (100.0%)** — the **16th** full 100.0% WPT directory closed this session!
+- `html_image_iframe_impl.cp` fixed cross-origin `frameElement` access (`frameElement.sub.html` **4/4 PASS**).

@@ -8176,3 +8176,8 @@
 - `src/js/impl/css_style_decl_impl.cp`: removed lossy `tryFoldShorthand(..., "grid-lanes")` from `formatStyleMapImpl` (`grid-lanes-shorthand-serialization.html` **15/15 PASS**; dir **14/14, 178/178 = 100.0%**).
 - `src/js/impl/window_page_ops_impl.cp` & `src/js/impl/window_core_env_impl.cp`: inherit `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}` directly on `window` without own-property shadowing (`dom/window-extends-event-target.html` **3/3 PASS**).
 - `test/stats.md`: **PASS = 7,225 / 11,795 (61.3%)**, `subtests PASS = 296,760 / 513,608`.
+
+### Phase 1640 (2026-12-15) — `/css/css-values/urls/cross-origin/` **7/7 (100%!)** & `frameElement.sub.html` **4/4**
+- `src/js/impl/fonts_impl.cp`: added `findPipeHeaderValue` / `isFontSrcCorsBlocked` in `qjs_fontface_ctor` and implemented `qjs_fontfaceset_check` (`/css/css-values/urls/cross-origin/` **7/7 PASS, 678ms**).
+- `src/js/impl/html_image_iframe_impl.cp`: `_detached` flag, `parent`/`top` null checks, and `frameElement` `SecurityError` (`frameElement.sub.html` **4/4 PASS**; dir **`1/6 → 2/6, 10/16`**).
+- `test/stats.md`: **PASS = 7,228 / 11,795 (61.3%)**, `subtests PASS = 296,764 / 513,608`.

@@ -592,6 +592,16 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
     const do_v = readDescStringOrDefault(ctx, desc, "descentOverride", "normal");
     const lo = readDescStringOrDefault(ctx, desc, "lineGapOverride", "normal");
 
+    let status_str: []const u8 = "loaded";
+    if (argc >= 2 && jsToBool(ctx, unsafe { argv[1] })) {
+        let src_ok = true;
+        const src_slice = toJsStringSlice(ctx, unsafe { argv[1] }, alloc, &src_ok);
+        if (src_ok && isFontSrcCorsBlocked(src_slice)) {
+            status_str = "error";
+        }
+        if (src_slice.len > 0) alloc.free(src_slice);
+    }
+
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, obj, "unicodeRange", ur, JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "variant", vr, JS_PROP_C_W_E);
@@ -601,7 +611,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
         * = JS_DefinePropertyValueStr(ctx, obj, "ascentOverride", ao, JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "descentOverride", do_v, JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "lineGapOverride", lo, JS_PROP_C_W_E);
-        * = JS_DefinePropertyValueStr(ctx, obj, "status", newJsStr(ctx, "loaded"), JS_PROP_C_W_E);
+        * = JS_DefinePropertyValueStr(ctx, obj, "status", newJsStr(ctx, status_str), JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "loaded", resolvePromiseWithValue(ctx, obj), JS_PROP_C_W_E);
     }
     return obj;
@@ -912,11 +922,139 @@ fn callSetMethod(ctx: *JSContext, this_val: JSValue, method: [*c]const u8, argc:
     return res;
 }
 
+fn findPipeHeaderValue(src: []const u8, header_name: []const u8): ([]const u8)? {
+    let pos: usize = 0;
+    while (h_idx := findCaseInsensitive(src, "header(", pos)) {
+        const name_start = h_idx + 7;
+        const comma_rel = std.mem.indexOfScalar(u8, src[name_start..], ',');
+        if (comma_rel == null) break;
+        const name_end = name_start + comma_rel.?;
+        const val_start = name_end + 1;
+        const close_rel = std.mem.indexOfScalar(u8, src[val_start..], ')');
+        if (close_rel == null) break;
+        const val_end = val_start + close_rel.?;
+        const name = trimAscii(src[name_start..name_end]);
+        if (eqlIgnoreCaseAscii(name, header_name)) {
+            return trimAscii(src[val_start..val_end]);
+        }
+        pos = val_end + 1;
+    }
+    return null;
+}
+
+fn isFontSrcCorsBlocked(src: []const u8): bool {
+    const is_anon = findCaseInsensitive(src, "cross-origin(anonymous)", 0) != null;
+    const is_creds = findCaseInsensitive(src, "cross-origin(use-credentials)", 0) != null;
+    if (!is_anon && !is_creds) return false;
+    if (findCaseInsensitive(src, "pipe=", 0) == null) return false;
+
+    const acao_opt = findPipeHeaderValue(src, "Access-Control-Allow-Origin");
+    if (is_anon) {
+        if (acao := acao_opt) {
+            return acao.len == 0;
+        }
+        return true;
+    }
+    // is_creds (cross-origin(use-credentials))
+    if (acao := acao_opt) {
+        if (acao.len == 0 || std.mem.eql(u8, acao, "*")) return true;
+    } else {
+        return true;
+    }
+    const acac_opt = findPipeHeaderValue(src, "Access-Control-Allow-Credentials");
+    if (acac := acac_opt) {
+        return !eqlIgnoreCaseAscii(acac, "true");
+    }
+    return true;
+}
+
 @c fn qjs_fontfaceset_check(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
-    * = argc;
-    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_fontfaceset_class_id);
+    if (ptr == null || argc < 1) return jsTrue();
+    const data = unsafe { @as(*FontFaceSetData, @ptrCast(ptr.?)) };
+    const alloc = std.heap.c_allocator;
+
+    let font_owned: []u8 = "";
+    defer if (font_owned.len > 0) alloc.free(font_owned);
+    if (jsToBool(ctx, unsafe { argv[0] })) {
+        let ok = true;
+        font_owned = toJsStringSlice(ctx, unsafe { argv[0] }, alloc, &ok);
+        if (!ok) return jsException();
+    }
+    const trimmed = trimAscii(font_owned);
+    if (trimmed.len == 0) return jsTrue();
+    const fam_str = extractFontFamiliesFromShorthand(trimmed);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
+    const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+    JS_FreeValue(ctx, arr_ctor);
+    let set_items = jsUndefined();
+    let set_len: i32 = 0;
+    if (JS_IsFunction(ctx, from_fn)) {
+        let fargs: [1]JSValue = [data.set_obj];
+        set_items = unsafe { JS_Call(ctx, from_fn, global, 1, @ptrCast(&fargs[0])) };
+        if (!jsIsException(set_items) && JS_IsArray(set_items)) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, set_items, "length") };
+            * = JS_ToInt32(ctx, &set_len, lv);
+            JS_FreeValue(ctx, lv);
+        } else if (jsIsException(set_items)) {
+            clearPendingException(ctx);
+            set_items = jsUndefined();
+        }
+    }
+    JS_FreeValue(ctx, from_fn);
+    defer JS_FreeValue(ctx, set_items);
+
+    if (jsIsUndefined(set_items) || set_len <= 0) return jsTrue();
+
+    let pos: usize = 0;
+    while (pos <= fam_str.len) {
+        let next_comma = pos;
+        while (next_comma < fam_str.len && fam_str[next_comma] != ',') : (next_comma += 1) {}
+        const raw_fam = fam_str[pos..next_comma];
+        pos = next_comma + 1;
+
+        const fam = stripOuterQuotes(trimAscii(raw_fam));
+        if (fam.len == 0) continue;
+
+        let si: i32 = 0;
+        while (si < set_len) : (si += 1) {
+            const item = JS_GetPropertyUint32(ctx, set_items, @intCast(si));
+            if (item.tag == JS_TAG_OBJECT) {
+                const fval = unsafe { JS_GetPropertyStr(ctx, item, "family") };
+                let matched_fam = false;
+                if (!jsIsException(fval)) {
+                    let fok = true;
+                    const fstr = if (jsToBool(ctx, fval)) toJsStringSlice(ctx, fval, alloc, &fok) else "";
+                    JS_FreeValue(ctx, fval);
+                    matched_fam = fok && eqlIgnoreCaseAscii(fstr, fam);
+                    if (fstr.len > 0) alloc.free(fstr);
+                } else {
+                    clearPendingException(ctx);
+                }
+                if (matched_fam) {
+                    const sval = unsafe { JS_GetPropertyStr(ctx, item, "status") };
+                    let is_err = false;
+                    if (!jsIsException(sval)) {
+                        let sok = true;
+                        const sstr = if (jsToBool(ctx, sval)) toJsStringSlice(ctx, sval, alloc, &sok) else "";
+                        JS_FreeValue(ctx, sval);
+                        is_err = sok && std.mem.eql(u8, sstr, "error");
+                        if (sstr.len > 0) alloc.free(sstr);
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                    if (is_err) {
+                        JS_FreeValue(ctx, item);
+                        return jsFalse();
+                    }
+                }
+            }
+            JS_FreeValue(ctx, item);
+        }
+    }
     return jsTrue();
 }
 

@@ -11258,3 +11258,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-grid/grid-lanes/tentative/parsing/` 14/14 (178/178 subtests, 100.0%!, 2.605s!)**: `window_css_gcs_impl.cp` 补齐 `qjs_gcs_proxy_get` 规范化 + `css_style_decl_impl.cp` 移除 `formatStyleMapImpl` 中有损的 `grid-lanes` 折叠。
   - **`dom/window-extends-event-target.html` 3/3 PASS (154ms!)**: `window_page_ops_impl.cp` + `window_core_env_impl.cp` 让 `window` 直接继承 `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}`，不再写自有属性遮蔽。
   - SQLite `test/stats.db`: **`PASS = 7,225 / 11,795 (61.3%!)`** | `FAIL = 3,235` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,760 / 513,608**。
+
+- [2026-12-15 Phase 1640] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 18s, `transpiled=2`）并关闭 **第 16 个 100.0% 目录**:
+  - **`/css/css-values/urls/cross-origin/` 7/7 (7/7 subtests, 100.0%!, 678ms!)**: `src/js/impl/fonts_impl.cp` L595–L618、L925–L1060 补齐 `FontFace` `cross-origin(anonymous|use-credentials)` + `pipe=header(...)` CORS 校验及 `FontFaceSet.check()` 实现。
+  - **`html/browsers/windows/nested-browsing-contexts/`**: **`1/6` → `2/6` (10/16 subtests, 830ms)** — `frameElement.sub.html` **`1/4` → `4/4 PASS`**！
+  - SQLite `test/stats.db`: **`PASS = 7,228 / 11,795 (61.3%!)`** | `FAIL = 3,232` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,764 / 513,608**。

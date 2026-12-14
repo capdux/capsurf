@@ -3543,12 +3543,58 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    return fn;
             \\  }
             \\  FrameFunction.prototype = Function.prototype;
+            \\  function getWinDomainInfo(w) {
+            \\    var cur = w;
+            \\    var orig = "null";
+            \\    for (var depth = 0; cur && depth < 16; depth++) {
+            \\      try { orig = String((cur && cur.origin) || (cur && cur.location && cur.location.origin) || "null"); } catch (e) { orig = "null"; }
+            \\      if (orig && orig !== "null") break;
+            \\      if (cur._opaqueSandbox) break;
+            \\      try {
+            \\        var href = String((cur.location && cur.location.href) || "");
+            \\        if (href && href !== "about:blank" && href !== "about:srcdoc") break;
+            \\        var pw = cur.parent;
+            \\        if (!pw || pw === cur) break;
+            \\        cur = pw;
+            \\      } catch (e) { break; }
+            \\    }
+            \\    var d = cur && cur.document;
+            \\    var dom = "";
+            \\    var hasSet = false;
+            \\    try {
+            \\      if (d) {
+            \\        hasSet = Boolean(d._capsurf_domain_set || d.__capsurf_domain_set);
+            \\        if (hasSet && typeof d.domain === "string") dom = d.domain.toLowerCase();
+            \\      }
+            \\    } catch (e) {}
+            \\    var proto = "";
+            \\    try {
+            \\      if (cur && cur.location && typeof cur.location.protocol === "string") proto = cur.location.protocol.toLowerCase();
+            \\    } catch (e) {}
+            \\    return { orig: orig, dom: dom, hasSet: hasSet, proto: proto };
+            \\  }
+            \\  function isSameOriginDomainWin(w1, w2) {
+            \\    if (!w1 || !w2) return false;
+            \\    if (w1 === w2) return true;
+            \\    var a = getWinDomainInfo(w1);
+            \\    var b = getWinDomainInfo(w2);
+            \\    if (a.hasSet && b.hasSet) {
+            \\      return a.proto === b.proto && a.dom !== "" && a.dom === b.dom;
+            \\    }
+            \\    if (!a.orig || !b.orig || a.orig === "null" || b.orig === "null") return false;
+            \\    return a.orig === b.orig;
+            \\  }
             \\  var rawContentWindow = {
             \\    document: initialDoc,
-            \\    get parent() { return (iframeEl && iframeEl.isConnected) ? parentWin : null; },
+            \\    get parent() {
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (parentWin && parentWin.parent === null) return null;
+            \\      return parentWin || null;
+            \\    },
             \\    get top() {
-            \\      if (!iframeEl || !iframeEl.isConnected) return null;
-            \\      return (parentWin && parentWin.top) || (g.window && g.window.top) || g;
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (!parentWin) return null;
+            \\      return parentWin.top;
             \\    },
             \\    frames: [],
             \\    onmessage: null,
@@ -3561,9 +3607,14 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return d.querySelectorAll("iframe, frame").length;
             \\    },
             \\    get frameElement() {
-            \\      if (!iframeEl || !iframeEl.isConnected) return null;
-            \\      if (iframeEl.__capsurf_is_oopif) {
+            \\      var stack = g.__capsurf_active_window_stack;
+            \\      var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : (g.window || g);
+            \\      if (callerWin && callerWin !== contentWindow && !isSameOriginDomainWin(callerWin, contentWindow)) {
             \\        throw new DOMException("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
+            \\      }
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (parentWin && parentWin !== contentWindow && !isSameOriginDomainWin(contentWindow, parentWin)) {
+            \\        return null;
             \\      }
             \\      return iframeEl;
             \\    },
@@ -4692,6 +4743,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             JS_FreeValue(ctx, disp);
         }
         JS_FreeValue(ctx, ul_ev);
+    }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, cw, "_detached", jsBool(true));
+        * = JS_SetPropertyStr(ctx, iframe_el, "_contentWindow", jsNull());
+        * = JS_SetPropertyStr(ctx, iframe_el, "_contentDocument", jsNull());
+        * = JS_SetPropertyStr(ctx, iframe_el, "_hasLoadedDocument", jsBool(false));
+        * = JS_SetPropertyStr(ctx, iframe_el, "_navSeq", jsInt(0));
     }
     return jsUndefined();
 }
