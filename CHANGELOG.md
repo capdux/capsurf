@@ -7966,3 +7966,9 @@
 ## Phase 1601: `innerText/getter.html` 246→248/276 (`<svg>` 过滤) & `naturalWidth` 双根因锁定 (2026-12-14)
 - `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsIsSvgHiddenTag` / `itsIsSvgTextTag`，`itsWalkRenderedText` 维护 `in_svg` / `in_svg_text` 状态并在 `foreignobject` 复位（`getter.html` **246 → 248/276**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `naturalWidth-naturalHeight-width-height.html` 探针发现（`window.onload` 早于动态 `<img>` 完成、`srcSet` 大小写属性）。
+
+## Phase 1602: `innerText/getter.html` 248→257/276 (+9, 仅余 19 子测!) & 图片 eager load 轮询 (2026-12-14)
+- `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsIsSelectOptionHidden` / `itsWalkSelectContents`，仅遍历 `<option>`/`<optgroup>` 并插入 `.Rb(1)`（`getter.html` **248 → 257/276, +9!**）。
+- `src/js/impl/window_lifecycle_doc_impl.cp`: 新增 `wldHasPendingEagerImages`、`wldDispatchWindowLoadAndPageshow`、`qjs_wld_poll_window_load`，并在 `window load`/`pageshow` 前执行步骤 11/12 eager `<img>`/`<iframe>` 加载。
+- `src/js/impl/html_image_iframe_impl.cp`: 新增 `iiGetSrcsetSlice` 支持 `srcset`/`srcSet` 大小写回退（`the-img-element/` **4/5, 57/285** 零回归）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1602 进展。

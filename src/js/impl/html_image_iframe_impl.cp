@@ -987,6 +987,18 @@ fn iiGetAttrOrPropSlice(ctx: *JSContext, el: JSValue, attr: []const u8, prop: [*
     return iiGetPropStrSlice(ctx, el, prop, alloc);
 }
 
+fn iiGetSrcsetSlice(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    if (ss := iiGetAttrOrPropSlice(ctx, el, "srcset", "srcset", alloc)) {
+        if (ss.len > 0) return ss;
+        alloc.free(ss);
+    }
+    if (ss2 := iiGetAttrOrPropSlice(ctx, el, "srcSet", "srcset", alloc)) {
+        if (ss2.len > 0) return ss2;
+        alloc.free(ss2);
+    }
+    return iiGetPropStrSlice(ctx, el, "srcset", alloc);
+}
+
 fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     if (!iiIsObjectOrFunction(img)) return alloc.dupe(u8, "") catch null;
 
@@ -1046,7 +1058,7 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
                         defer alloc.free(tp);
                         if (!iiIsSupportedPictureSourceType(tp)) continue;
                     }
-                    if (ss := iiGetAttrOrPropSlice(ctx, child, "srcset", "srcset", alloc)) {
+                    if (ss := iiGetSrcsetSlice(ctx, child, alloc)) {
                         defer alloc.free(ss);
                         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
                         if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {
@@ -1062,7 +1074,7 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
         }
     }
 
-    if (ss := iiGetAttrOrPropSlice(ctx, img, "srcset", "srcset", alloc)) {
+    if (ss := iiGetSrcsetSlice(ctx, img, alloc)) {
         defer alloc.free(ss);
         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
         if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {

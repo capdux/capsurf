@@ -5624,3 +5624,7 @@
 ## Phase 1601: `innerText` `<svg>` 子树过滤与 `naturalWidth` 运行时探针定案
 - **`innerText/getter.html` (248/276)**：`<svg><defs>`/`<svg><stop>` 非渲染文本清零，仅余 28 子测。
 - **`naturalWidth-naturalHeight-width-height.html` 定案**：探针证明 `cat.jpg` 已正确解析为 `320x240`；真正阻塞在于 `window.onload` 未等待动态 `<img>` 加载完成及 `srcSet` 属性大小写处理。
+
+## Phase 1602: `<select>` `innerText` +9（仅余 19 子测）与 `window.onload` eager 图片等待基建
+- **`innerText/getter.html` 跃升至 257/276**：`<select>` 仅序列化可见 `<option>`/`<optgroup>` 并在项间插入 `.Rb(1)`，一次清零 9 个失败子测；距离 `the-innertext-and-outertext-properties/` **20/20 (100%)** 仅差最后 19 子测。
+- **`window_lifecycle_doc_impl.cp`**：完成 `wldHasPendingEagerImages` + `qjs_wld_poll_window_load` 与 `iiGetSrcsetSlice` 大小写回退；下轮排查 `wpt_native_runner.cp` 实际派发 `load` 的时机及 `element_core_impl.cp` `getAttribute` 大小写敏感性。

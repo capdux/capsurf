@@ -357,6 +357,152 @@ fn wldCompileEventHandler(ctx: *JSContext, g: JSValue, body_val: JSValue): JSVal
 // Section 13: HTML5 Lifecycle Events Dispatcher & Window Scroll / Viewport
 // ============================================================================
 
+fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): bool {
+    const img_arg = jsNewString(ctx, "img");
+    const imgs = wldCallMethod1(ctx, doc, "querySelectorAll", img_arg);
+    JS_FreeValue(ctx, img_arg);
+    defer JS_FreeValue(ctx, imgs);
+    if (!wldIsObj(imgs)) return false;
+
+    const len = @as(u32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, imgs, "length", 0.0))));
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const im = JS_GetPropertyUint32(ctx, imgs, i);
+        defer JS_FreeValue(ctx, im);
+        if (!wldIsObj(im)) continue;
+
+        const comp_v = unsafe { JS_GetPropertyStr(ctx, im, "_imgComplete") };
+        const is_comp_false = (comp_v.tag == 1 && !jsToBool(ctx, comp_v));
+        JS_FreeValue(ctx, comp_v);
+        if (!is_comp_false) continue;
+
+        const load_v = wldGetAttr(ctx, im, "loading");
+        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+        JS_FreeValue(ctx, load_v);
+        const is_lazy = std.mem.eql(u8, la, "lazy");
+        alloc.free(la);
+        if (is_lazy) continue;
+
+        const src_v = wldGetAttr(ctx, im, "src");
+        const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else alloc.dupe(u8, "") catch unreachable;
+        JS_FreeValue(ctx, src_v);
+
+        let has_srcset = false;
+        if (rs.len == 0) {
+            const ss_v = wldGetAttr(ctx, im, "srcset");
+            if (!jsIsNull(ss_v) && !jsIsUndefined(ss_v)) {
+                const ss = wldToSlice(ctx, alloc, ss_v);
+                has_srcset = ss.len > 0;
+                alloc.free(ss);
+            }
+            JS_FreeValue(ctx, ss_v);
+            if (!has_srcset) {
+                const ss_v2 = wldGetAttr(ctx, im, "srcSet");
+                if (!jsIsNull(ss_v2) && !jsIsUndefined(ss_v2)) {
+                    const ss2 = wldToSlice(ctx, alloc, ss_v2);
+                    has_srcset = ss2.len > 0;
+                    alloc.free(ss2);
+                }
+                JS_FreeValue(ctx, ss_v2);
+            }
+        }
+
+        const is_slow = rs.len > 0 && (std.mem.indexOf(u8, rs, "dripping-") != null || std.mem.indexOf(u8, rs, "ms=45000") != null);
+        const has_url = rs.len > 0 || has_srcset;
+        alloc.free(rs);
+
+        if (has_url && !is_slow) return true;
+    }
+    return false;
+}
+
+fn wldDispatchWindowLoadAndPageshow(ctx: *JSContext, g: JSValue, doc: JSValue, has_doc: bool) {
+    if (wldGetPropBool(ctx, g, "__capsurf_windowLoadDispatched")) return;
+    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowLoadDispatched", jsBool(true)); }
+
+    // 9. window load event
+    {
+        const de = unsafe { JS_GetPropertyStr(ctx, g, "dispatchEvent") };
+        if (JS_IsFunction(ctx, de)) {
+            const load_ev = wldNewEvent(ctx, g, "load", false, false);
+            if (wldIsObj(load_ev)) {
+                if (has_doc) {
+                    unsafe { * = JS_SetPropertyStr(ctx, load_ev, "_overrideTarget", JS_DupValue(ctx, doc)); }
+                }
+                let args: [1]JSValue = [load_ev];
+                const r = unsafe { JS_Call(ctx, de, g, 1, @ptrCast(&args[0])) };
+                if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, load_ev);
+        }
+        JS_FreeValue(ctx, de);
+    }
+
+    // 10. window pageshow event
+    {
+        const de = unsafe { JS_GetPropertyStr(ctx, g, "dispatchEvent") };
+        if (JS_IsFunction(ctx, de)) {
+            const pt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "PageTransitionEvent") };
+            let ps_ev = jsUndefined();
+            if (JS_IsFunction(ctx, pt_ctor)) {
+                const init_obj = JS_NewObject(ctx);
+                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(false)); }
+                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)); }
+                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "persisted", jsBool(false)); }
+                let args: [2]JSValue = [jsNewString(ctx, "pageshow"), init_obj];
+                ps_ev = unsafe { JS_CallConstructor(ctx, pt_ctor, 2, @ptrCast(&args[0])) };
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+                if (jsIsException(ps_ev)) {
+                    wldClearExc(ctx);
+                    ps_ev = jsUndefined();
+                }
+            } else {
+                ps_ev = wldNewEvent(ctx, g, "pageshow", false, false);
+            }
+            JS_FreeValue(ctx, pt_ctor);
+            if (wldIsObj(ps_ev)) {
+                let args: [1]JSValue = [ps_ev];
+                const r = unsafe { JS_Call(ctx, de, g, 1, @ptrCast(&args[0])) };
+                if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, ps_ev);
+        }
+        JS_FreeValue(ctx, de);
+    }
+}
+
+@c fn qjs_wld_poll_window_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const alloc = std.heap.c_allocator;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (wldGetPropBool(ctx, g, "__capsurf_windowLoadDispatched")) return jsUndefined();
+
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    const has_doc = wldIsObj(doc);
+    const polls = @as(i32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, g, "__capsurf_windowLoadPollCount", 0.0))));
+
+    if (has_doc && polls < 200 && wldHasPendingEagerImages(ctx, doc, alloc)) {
+        const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
+        const poll_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_pollWindowLoad") };
+        defer JS_FreeValue(ctx, st_fn);
+        defer JS_FreeValue(ctx, poll_fn);
+        if (JS_IsFunction(ctx, st_fn) && JS_IsFunction(ctx, poll_fn)) {
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowLoadPollCount", jsInt(polls + 1)); }
+            let st_args: [2]JSValue = [poll_fn, jsInt(10)];
+            const tid = unsafe { JS_Call(ctx, st_fn, g, 2, @ptrCast(&st_args[0])) };
+            if (jsIsException(tid)) wldClearExc(ctx); else JS_FreeValue(ctx, tid);
+            return jsUndefined();
+        }
+    }
+
+    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowLoadPollCount", jsInt(0)); }
+    wldDispatchWindowLoadAndPageshow(ctx, g, doc, has_doc);
+    return jsUndefined();
+}
+
 fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
     const alloc = std.heap.c_allocator;
 
@@ -629,62 +775,12 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
         JS_FreeValue(ctx, links);
     }
 
-    // 9. window load event
-    {
-        const de = unsafe { JS_GetPropertyStr(ctx, g, "dispatchEvent") };
-        if (JS_IsFunction(ctx, de)) {
-            const load_ev = wldNewEvent(ctx, g, "load", false, false);
-            if (wldIsObj(load_ev)) {
-                if (has_doc) {
-                    unsafe { * = JS_SetPropertyStr(ctx, load_ev, "_overrideTarget", JS_DupValue(ctx, doc)); }
-                }
-                let args: [1]JSValue = [load_ev];
-                const r = unsafe { JS_Call(ctx, de, g, 1, @ptrCast(&args[0])) };
-                if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
-            }
-            JS_FreeValue(ctx, load_ev);
-        }
-        JS_FreeValue(ctx, de);
-    }
-
-    // 10. window pageshow event
-    {
-        const de = unsafe { JS_GetPropertyStr(ctx, g, "dispatchEvent") };
-        if (JS_IsFunction(ctx, de)) {
-            const pt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "PageTransitionEvent") };
-            let ps_ev = jsUndefined();
-            if (JS_IsFunction(ctx, pt_ctor)) {
-                const init_obj = JS_NewObject(ctx);
-                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(false)); }
-                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)); }
-                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "persisted", jsBool(false)); }
-                let args: [2]JSValue = [jsNewString(ctx, "pageshow"), init_obj];
-                ps_ev = unsafe { JS_CallConstructor(ctx, pt_ctor, 2, @ptrCast(&args[0])) };
-                JS_FreeValue(ctx, args[0]);
-                JS_FreeValue(ctx, args[1]);
-                if (jsIsException(ps_ev)) {
-                    wldClearExc(ctx);
-                    ps_ev = jsUndefined();
-                }
-            } else {
-                ps_ev = wldNewEvent(ctx, g, "pageshow", false, false);
-            }
-            JS_FreeValue(ctx, pt_ctor);
-            if (wldIsObj(ps_ev)) {
-                let args: [1]JSValue = [ps_ev];
-                const r = unsafe { JS_Call(ctx, de, g, 1, @ptrCast(&args[0])) };
-                if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
-            }
-            JS_FreeValue(ctx, ps_ev);
-        }
-        JS_FreeValue(ctx, de);
-    }
-
-    // 11. img[src] eager image loading
+    // 11. img[src], img[srcset] eager image loading (before window load event)
     if (has_doc) {
         const load_img = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad") };
+        const sel_img = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_selectImageSource") };
         if (JS_IsFunction(ctx, load_img)) {
-            const img_arg = jsNewString(ctx, "img[src]");
+            const img_arg = jsNewString(ctx, "img");
             const imgs = wldCallMethod1(ctx, doc, "querySelectorAll", img_arg);
             JS_FreeValue(ctx, img_arg);
             if (wldIsObj(imgs)) {
@@ -697,7 +793,19 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         const is_comp_false = (comp_v.tag == 1 && !jsToBool(ctx, comp_v));
                         JS_FreeValue(ctx, comp_v);
                         if (!is_comp_false) {
-                            const src_v = wldGetAttr(ctx, im, "src");
+                            let src_v = wldGetAttr(ctx, im, "src");
+                            if ((jsIsNull(src_v) || jsIsUndefined(src_v)) && JS_IsFunction(ctx, sel_img)) {
+                                let sargs: [1]JSValue = [im];
+                                const cand = unsafe { JS_Call(ctx, sel_img, g, 1, @ptrCast(&sargs[0])) };
+                                if (jsIsException(cand)) {
+                                    wldClearExc(ctx);
+                                } else if (!jsIsNull(cand) && !jsIsUndefined(cand)) {
+                                    JS_FreeValue(ctx, src_v);
+                                    src_v = cand;
+                                } else {
+                                    JS_FreeValue(ctx, cand);
+                                }
+                            }
                             const load_v = wldGetAttr(ctx, im, "loading");
                             const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else alloc.dupe(u8, "") catch unreachable;
                             const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
@@ -717,6 +825,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
             }
             JS_FreeValue(ctx, imgs);
         }
+        JS_FreeValue(ctx, sel_img);
         JS_FreeValue(ctx, load_img);
     }
 
@@ -760,6 +869,22 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
         }
         JS_FreeValue(ctx, on_iframe);
     }
+
+    // 9 & 10. window load & pageshow (delay if eager non-slow images are still loading)
+    if (has_doc && wldHasPendingEagerImages(ctx, doc, alloc)) {
+        const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
+        const poll_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_pollWindowLoad") };
+        defer JS_FreeValue(ctx, st_fn);
+        defer JS_FreeValue(ctx, poll_fn);
+        if (JS_IsFunction(ctx, st_fn) && JS_IsFunction(ctx, poll_fn)) {
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowLoadPollCount", jsInt(0)); }
+            let st_args: [2]JSValue = [poll_fn, jsInt(10)];
+            const tid = unsafe { JS_Call(ctx, st_fn, g, 2, @ptrCast(&st_args[0])) };
+            if (jsIsException(tid)) wldClearExc(ctx); else JS_FreeValue(ctx, tid);
+            return;
+        }
+    }
+    wldDispatchWindowLoadAndPageshow(ctx, g, doc, has_doc);
 }
 
 @c fn qjs_wld_flush_deferred_lifecycle(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2316,6 +2441,10 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     const disp_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_dispatch_lifecycle, "__capsurf_dispatch_lifecycle", 0, JS_CFUNC_generic, 0) };
     wldSetGlobalOnlyGt(ctx, g, "__capsurf_dispatch_lifecycle", disp_fn);
     JS_FreeValue(ctx, disp_fn);
+
+    const poll_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_poll_window_load, "__capsurf_pollWindowLoad", 0, JS_CFUNC_generic, 0) };
+    wldSetGlobalOnlyGt(ctx, g, "__capsurf_pollWindowLoad", poll_fn);
+    JS_FreeValue(ctx, poll_fn);
 
     const trig_scroll_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_trigger_window_scroll, "__capsurf_triggerWindowScrollEvents", 0, JS_CFUNC_generic, 0) };
     unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_triggerWindowScrollEvents", trig_scroll_fn); }

@@ -11056,3 +11056,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1601 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`the-innertext-and-outertext-properties/getter.html`**：**246/276 → 248/276**（`<svg>` 非渲染文本过滤全绿，仅余 28 子测，下个 `<select><option>`）；
   - **探针锁定 `naturalWidth-naturalHeight-width-height.html` 双根因**：① `window.onload` 在动态插入的 43 个 `<img>` `setTimeout`/`fetch` 完成前就已触发（`cat.jpg` 实际解码为 `320x240`！）；② `img.setAttribute("srcSet", ...)` 大小写属性路径导致 86 个 srcset 克隆 `ss: null, nw: 0`。
+
+### **[Agent]**
+- **Phase 1602 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`the-innertext-and-outertext-properties/getter.html`**：**248/276 → 257/276 (+9 子测!)**（`<select size='1/2'>` 全绿，仅余 **19** 子测！下个空 `<optgroup>`/`<option>`）；
+  - **`the-img-element/`**：**4/5 (57/285)**（`window_lifecycle_doc_impl.cp` `wldHasPendingEagerImages` + `iiGetSrcsetSlice` 已合入，零回归；下轮直接查 `wpt_native_runner.cp` 生命周期派发路径）。

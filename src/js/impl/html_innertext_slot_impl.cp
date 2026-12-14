@@ -1803,6 +1803,98 @@ fn itsCollapseSpaces(alloc: std.mem.Allocator, src: []const u8, include_newlines
     return out.toOwnedSlice(alloc) catch null;
 }
 
+fn itsIsSelectOptionHidden(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): bool {
+    const hid = unsafe { JS_GetPropertyStr(ctx, el, "hidden") };
+    const is_hid = hid.tag == JS_TAG_BOOL && itsIsTruthy(ctx, hid);
+    JS_FreeValue(ctx, hid);
+    if (is_hid) return true;
+
+    const has_attr_fn = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, has_attr_fn);
+    if (JS_IsFunction(ctx, has_attr_fn)) {
+        const h_str = jsNewString(ctx, "hidden");
+        const hr = itsCall1(ctx, has_attr_fn, el, h_str);
+        JS_FreeValue(ctx, h_str);
+        const has_h = !jsIsException(hr) && itsIsTruthy(ctx, hr);
+        if (jsIsException(hr)) itsClearException(ctx);
+        JS_FreeValue(ctx, hr);
+        if (has_h) return true;
+    }
+
+    const cs = itsGetComputedStyleSafe(ctx, el);
+    defer JS_FreeValue(ctx, cs);
+    if (disp := itsGetElDisplayWithCs(ctx, el, cs, alloc)) {
+        defer alloc.free(disp);
+        if (std.mem.eql(u8, disp, "none")) return true;
+    }
+    if (itsIsContentVisibilitySkipped(ctx, el, cs)) return true;
+    return false;
+}
+
+fn itsWalkSelectContents(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    items: *std.ArrayList(RenderedItem),
+    node: JSValue,
+    inherited_vis: []const u8,
+    inherited_ws: []const u8,
+    inherited_tt: []const u8,
+    seen_option: bool,
+): bool {
+    let seen = seen_option;
+    const kids = itsGetChildrenArray(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    const klen = itsGetArrayLength(ctx, kids);
+    if (klen > 0) {
+        let ki: u32 = 0;
+        while (ki < klen) : (ki += 1) {
+            const child = JS_GetPropertyUint32(ctx, kids, ki);
+            defer JS_FreeValue(ctx, child);
+            if (!itsIsObject(child) || itsGetNodeType(ctx, child) != 1) continue;
+            const ctag = itsGetLowerTagAlloc(ctx, child, alloc) orelse continue;
+            defer alloc.free(ctag);
+            if (std.mem.eql(u8, ctag, "optgroup")) {
+                if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
+                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, seen);
+            } else if (std.mem.eql(u8, ctag, "option")) {
+                if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
+                if (seen) {
+                    * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                }
+                seen = true;
+                itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+            }
+        }
+    } else {
+        let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+        while (itsIsObject(ch)) {
+            const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
+            if (itsGetNodeType(ctx, ch) == 1) {
+                if (ctag := itsGetLowerTagAlloc(ctx, ch, alloc)) {
+                    defer alloc.free(ctag);
+                    if (std.mem.eql(u8, ctag, "optgroup")) {
+                        if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
+                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, seen);
+                        }
+                    } else if (std.mem.eql(u8, ctag, "option")) {
+                        if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
+                            if (seen) {
+                                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                            }
+                            seen = true;
+                            itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+                        }
+                    }
+                }
+            }
+            JS_FreeValue(ctx, ch);
+            ch = next;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return seen;
+}
+
 fn itsWalkRenderedText(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1994,6 +2086,17 @@ fn itsWalkRenderedText(
         const skip_cv = std.mem.eql(u8, own_cv, "hidden");
         alloc.free(own_cv);
         if (skip_cv) return;
+    }
+
+    if (std.mem.eql(u8, tag, "select")) {
+        * = itsWalkSelectContents(ctx, alloc, items, node, vis, ws, tt, false);
+        if (!is_root && is_block) {
+            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+        }
+        if (is_atomic_inline && !vis_hidden) {
+            * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+        }
+        return;
     }
 
     const is_block_container = is_block || (is_root && itsIsBlockDisplay(disp));
