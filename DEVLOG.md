@@ -5440,3 +5440,6 @@
 ## Phase 1552: 滚动条度量顺序与根视口显式样式扣减
 - **顺序回归根治**：`roundLayoutToCssSubpixels` 内部的 `syncBoxesFromBorderBox` 会覆盖 `scroll.client_width/height`，移至 `td_refreshAllScrollMetrics` 之前执行后一次性修复 9 项容器滚动条测试。
 - **根视口条件扣减**：通过 `has_explicit_scrollbar_style` 仅对显式声明 `scrollbar-width`/`scrollbar-gutter`/`scrollbar-color` 的根视口扣减滚动条，兼顾 WPT 7 项视口用例与默认 `root-element-metrics` 行为。
+
+## Phase 1553: `/css/css-scrollbars/` 57/57 全目录通关
+- **RTL 左侧溢出与 `vertical-rl` 右对齐**：在 `td_refreshAllScrollMetrics` 中对称计算 `min_left` 得出 RTL `scroll_width`，并对 `vertical-rl` 容器内左对齐的流式直接子元素执行 `td_shiftSubtreeX` 右对齐，彻底打通 `scrollbar-width-003` 与 `scrollbar-width-004`。

@@ -7699,3 +7699,7 @@
 ## Phase 1552: `/css/css-scrollbars/` 55/57 (+14 文件/+24 子测) (2026-12-14)
 - `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: 透传 `has_explicit_scrollbar_style` 解禁根视口显式滚动条扣减，并调整 `roundLayoutToCssSubpixels` 至 `td_refreshAllScrollMetrics` 之前，`/css/css-scrollbars/` 跃升至 **55/57 (108/114, 96.5%)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1552 进展。
+
+## Phase 1553: `/css/css-scrollbars/` 57/57 (100% PASS) (2026-12-14)
+- `src/layout/taffy_driver.cp`: 新增 `td_shiftSubtreeX`、`td_accumulateSubtreeMinLeft`、`td_rtlScrollWidth`，修复 RTL 左侧溢出 `scrollWidth` 与 `vertical-rl` 右边缘对齐，`/css/css-scrollbars/` **57/57 (114/114, 100% PASS)** 全目录通关。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1553 进展。

@@ -4605,6 +4605,62 @@ fn td_propagateScrollbarShrink(
     }
 }
 
+fn td_shiftSubtreeX(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32, depth: u32) {
+    if (depth >= 128 || dx == 0.0 || !layout_tree.isValidBox(box_id)) return;
+    {
+        const b = &layout_tree.boxes.items[@as(usize, box_id)];
+        b.border_box.x += dx;
+        b.padding_box.x += dx;
+        b.content_box.x += dx;
+    }
+    let child = layout_tree.boxes.items[@as(usize, box_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(child) && guard < 65536) : (guard += 1) {
+        const c_fixed = layout_tree.boxes.items[@as(usize, child)].is_fixed;
+        const next = layout_tree.boxes.items[@as(usize, child)].next_sibling;
+        if (!c_fixed) {
+            td_shiftSubtreeX(layout_tree, child, dx, depth + 1);
+        }
+        if (next == child) break;
+        child = next;
+    }
+}
+
+fn td_accumulateSubtreeMinLeft(layout_tree: *const MoliLayoutTree, box_id: u32, min_left: *f32, depth: u32) {
+    if (!layout_tree.isValidBox(box_id) || depth > 256) return;
+    let child = layout_tree.boxes.items[@as(usize, box_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(child) && guard < 65536) : (guard += 1) {
+        const cnode = layout_tree.boxes.items[@as(usize, child)];
+        if (!cnode.is_fixed) {
+            const cl = cnode.border_box.x;
+            if (cl < min_left.*) {
+                min_left.* = cl;
+            }
+            if (!cnode.clipsAnyOverflow()) {
+                td_accumulateSubtreeMinLeft(layout_tree, child, min_left, depth + 1);
+            }
+        }
+        const next = cnode.next_sibling;
+        if (next == child) break;
+        child = next;
+    }
+}
+
+fn td_rtlScrollWidth(layout_tree: *const MoliLayoutTree, box_id: u32, sb_w: f32): f32 {
+    if (!layout_tree.isValidBox(box_id)) return 0.0;
+    const node = layout_tree.boxes.items[@as(usize, box_id)];
+    const pb = node.padding_box;
+    const pb_right = pb.x + pb.width;
+    let min_left = pb.x + sb_w;
+    td_accumulateSubtreeMinLeft(layout_tree, box_id, &min_left, 0);
+    const pad_l = @max(0.0, node.content_box.x - pb.x);
+    const extra_l = if (min_left < node.content_box.x - 0.5) pad_l else 0.0;
+    const raw_scroll_w = pb_right - (min_left - extra_l);
+    const client_w = @max(0.0, pb.width - sb_w);
+    return if (raw_scroll_w > client_w) raw_scroll_w else client_w;
+}
+
 /// Refreshes scrollable overflow metrics for all clipping / scrolling containers in
 /// bottom-up order (1:1 with `overflow.rs` post-projection pass).
 fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
@@ -4629,6 +4685,8 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
         let is_rtl = false;
         let pb_w: f32 = 0.0;
         let pb_h: f32 = 0.0;
+        let cb_x: f32 = 0.0;
+        let cb_w: f32 = 0.0;
         let is_root_box = false;
         let cur_scroll_w: f32 = 0.0;
         let cur_scroll_h: f32 = 0.0;
@@ -4637,6 +4695,8 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             dom_node = lbox.dom_node;
             pb_w = lbox.padding_box.width;
             pb_h = lbox.padding_box.height;
+            cb_x = lbox.content_box.x;
+            cb_w = lbox.content_box.width;
             is_root_box = (lbox.parent == NULL_BOX);
             cur_scroll_w = lbox.scroll.scroll_width;
             cur_scroll_h = lbox.scroll.scroll_height;
@@ -4644,10 +4704,48 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
         if (cv := td_getComputedValues(ctx.styles, dom_node)) {
             ov_x = cv.box.overflow_x;
             ov_y = cv.box.overflow_y;
+            const wm = cv.inherited_box.writing_mode;
+            const is_vert_rl = (wm == .VerticalRl);
+            is_rtl = (cv.inherited_box.direction == .Rtl && wm == .HorizontalTb) || is_vert_rl;
+            // In vertical-rl writing mode, block progression is right-to-left; align
+            // direct flow children to the container's right content edge when Taffy
+            // left-aligned them.
+            if (!is_root_box && is_vert_rl) {
+                const cb_right = cb_x + cb_w;
+                let child = layout_tree.boxes.items[si].first_child;
+                let guard: u32 = 0;
+                while (layout_tree.isValidBox(child) && guard < 65536) : (guard += 1) {
+                    let shift_dx: f32 = 0.0;
+                    let next_c: u32 = NULL_BOX;
+                    {
+                        const cnode = &layout_tree.boxes.items[@as(usize, child)];
+                        next_c = cnode.next_sibling;
+                        if (!cnode.is_fixed && cnode.border_box.x >= cb_x - 0.5 && cnode.border_box.x <= cb_x + 0.5) {
+                            const c_right = cnode.border_box.right();
+                            if (@abs(c_right - cb_right) > 0.5) {
+                                shift_dx = cb_right - c_right;
+                            }
+                        }
+                    }
+                    if (shift_dx != 0.0) {
+                        td_shiftSubtreeX(layout_tree, child, shift_dx, 0);
+                    }
+                    if (next_c == child) break;
+                    child = next_c;
+                }
+            }
             thickness = if (cv.containment.scrollbar_width == .None) 0.0 else if (cv.containment.scrollbar_width == .Thin) 8.0 else 15.0;
-            if (thickness <= 0.0) continue;
+            if (thickness <= 0.0) {
+                if (!is_root_box && is_rtl && (ov_x == .Scroll || ov_x == .Auto)) {
+                    const rtl_sw = td_rtlScrollWidth(layout_tree, box_id, 0.0);
+                    const rbox = &layout_tree.boxes.items[si];
+                    if (rtl_sw > rbox.scroll.scroll_width) {
+                        rbox.scroll.scroll_width = rtl_sw;
+                    }
+                }
+                continue;
+            }
             gutter_stable = cv.containment.scrollbar_gutter_stable;
-            is_rtl = (cv.inherited_box.direction == .Rtl);
             const has_explicit_sb = if (dom_node != NULL_NODE && @as(usize, dom_node) < ctx.grid_placements.len)
                 ctx.grid_placements[@as(usize, dom_node)].has_explicit_scrollbar_style
             else
@@ -4678,8 +4776,15 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             let has_vbar: bool = false;
             has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || (sticky_mask & 1) != 0 || cur_scroll_h > pb_h + 0.5));
             const sb_w: f32 = if (has_vbar) thickness else 0.0;
+            let eff_scroll_w: f32 = cur_scroll_w;
+            if (is_rtl) {
+                const rtl_sw = td_rtlScrollWidth(layout_tree, box_id, sb_w);
+                if (rtl_sw > eff_scroll_w) {
+                    eff_scroll_w = rtl_sw;
+                }
+            }
             let has_hbar: bool = false;
-            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || cur_scroll_w > (pb_w - sb_w) + 0.5));
+            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || eff_scroll_w > (pb_w - sb_w) + 0.5));
             const sb_h: f32 = if (has_hbar) thickness else 0.0;
             if (sb_w > 0.0 || sb_h > 0.0) {
                 let bi: usize = si + 1;
@@ -4718,6 +4823,13 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             }
             if (sb_w > 0.0 || sb_h > 0.0) {
                 * = layout_tree.refreshScrollMetricsWithScrollbars(box_id, sb_w, sb_h, is_rtl);
+                if (is_rtl) {
+                    const rtl_sw = td_rtlScrollWidth(layout_tree, box_id, sb_w);
+                    const rbox = &layout_tree.boxes.items[si];
+                    if (rtl_sw > rbox.scroll.scroll_width) {
+                        rbox.scroll.scroll_width = rtl_sw;
+                    }
+                }
             }
         }
     }

@@ -10607,3 +10607,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **关键修复**：
     1. `src/layout/taffy_driver.cp`：调整为先执行 `roundLayoutToCssSubpixels` 再执行 `td_refreshAllScrollMetrics`，根治 `syncBoxesFromBorderBox` 覆盖 `clientWidth`/`scrollWidth` 为 `200` 的回归；
     2. `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`：透传 `has_explicit_scrollbar_style`，仅在根视口显式声明 scrollbar 样式时扣减视口滚动条并同步缩减满宽后代。
+
+---
+
+## [2026-12-14 19:16:00] Phase 1553: `/css/css-scrollbars/` 达成 57/57 (100% PASS, 114/114 子测) 全目录通关！
+
+### **[Agent]**
+- **Phase 1553 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.48s）**：
+  - 全量 57 项 `css/css-scrollbars/`（`temp/wpt_scrollbars.txt`）：**57/57 PASS (114/114 subtests, 9.22s)**，**100% 全目录通关不再重测！**
+  - **关键修复**（`src/layout/taffy_driver.cp`）：新增 `td_shiftSubtreeX`、`td_accumulateSubtreeMinLeft` 与 `td_rtlScrollWidth`，补齐 RTL 左侧溢出 `scrollWidth` 计算与 `vertical-rl` 容器直接子元素右对齐。

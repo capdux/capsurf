@@ -211,7 +211,7 @@
 | `/dom/nodes/` (251 全量) | **237+/251 (94.4%+, 14,547+/12,729, Phase 1543 增量实测)** | Phase 1543 **`insertion-removing-steps/Node-appendChild-script-and-style` 5/5 (139ms)** 全绿；Phase 1542 **`Document-createEvent.https` 279/279** & **`query-target-in-load-event` 1/1** | `contenttype_datauri_02`, `remove-and-adopt-thcrash` (1/2), `Element-matches` (674/675) |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **254/256 (99.2%, 非 harness 100% 全绿, Phase 1551 `wpt_native_cli`)** | Phase 1551 **`background-size` (35/35, 528ms)** 全绿（`isLengthOrPercentOnlyProperty` 补齐）；Phase 1549 **+3**；Phase 1548 **+6**；Phase 1547 **+10** | 仅余 2 项上游 harness `<position>`（不再重测） |
-| `/css/css-scrollbars/` (57 全量) | **55/57 (108/114, 96.5%, Phase 1552 `wpt_native_cli`)** | Phase 1552 **+14 文件/+24 子测**（修复 `roundLayoutToCssSubpixels` 顺序覆写与根视口显式滚动条扣减） | 仅余 2 项：`scrollbar-width-003`, `scrollbar-width-004` |
+| `/css/css-scrollbars/` (57 全量) | **57/57 PASS (100%)**, 0 FAIL, 0 TIMEOUT (114/114 subtests, Phase 1553 `wpt_native_cli`) | Phase 1553 **`scrollbar-width-003`** & **`scrollbar-width-004`** 双全绿（RTL 左侧溢出 `scrollWidth` + `vertical-rl` 右对齐），**全目录 57/57 (100%) 通关不再重测** | — |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
