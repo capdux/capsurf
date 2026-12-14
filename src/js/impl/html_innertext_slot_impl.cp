@@ -2172,6 +2172,7 @@ fn itsWalkRenderedText(
     const tag = itsGetLowerTagAlloc(ctx, node, alloc) orelse return;
     defer alloc.free(tag);
 
+    if (!is_root && std.mem.eql(u8, tag, "noscript")) return;
     if (!is_root && (std.mem.eql(u8, tag, "noembed") || std.mem.eql(u8, tag, "noframes"))) {
         let has_override = false;
         const st = unsafe { JS_GetPropertyStr(ctx, node, "style") };
@@ -2227,7 +2228,7 @@ fn itsWalkRenderedText(
     const vis_hidden = std.mem.eql(u8, vis, "hidden") || std.mem.eql(u8, vis, "collapse");
 
     if (std.mem.eql(u8, tag, "br")) {
-        if (!vis_hidden) {
+        if (!is_root && !vis_hidden) {
             * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;

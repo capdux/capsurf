@@ -756,6 +756,29 @@ fn iiSvgNoDensityMask(svg_text: []const u8): u8 {
             if (hv >= 0.0) has_h = true;
         }
     }
+    if (has_w && has_h) return 0;
+    let has_vb = false;
+    if (has_w || has_h) {
+        if (vbs := iiExtractSvgAttrValue(svg_tag, "viewBox")) {
+            let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+            let nc: usize = 0;
+            let vi: usize = 0;
+            while (vi < vbs.len && nc < 4) {
+                while (vi < vbs.len && (vbs[vi] <= 32 || vbs[vi] == ',')) : (vi += 1) {}
+                if (vi >= vbs.len) break;
+                const ns = vi;
+                while (vi < vbs.len && vbs[vi] > 32 && vbs[vi] != ',') : (vi += 1) {}
+                if (nv := std.fmt.parseFloat(f64, vbs[ns..vi]) catch null) {
+                    nums[nc] = nv;
+                    nc += 1;
+                } else {
+                    break;
+                }
+            }
+            if (nc == 4 && nums[2] > 0.0 && nums[3] > 0.0) has_vb = true;
+        }
+    }
+    if (has_vb && (has_w || has_h)) return 0;
     let mask: u8 = 0;
     if (!has_w) mask |= 1;
     if (!has_h) mask |= 2;
@@ -5228,8 +5251,23 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\          var svgTag = (svgStart !== -1 && svgEnd !== -1) ? head.slice(svgStart, svgEnd + 1) : head;
         \\          var hasSvgW = /\bwidth\s*=\s*["']\s*\d+(?:\.\d+)?(?:px)?\s*["']/i.test(svgTag);
         \\          var hasSvgH = /\bheight\s*=\s*["']\s*\d+(?:\.\d+)?(?:px)?\s*["']/i.test(svgTag);
-        \\          if (!hasSvgW) isSvgNoNatW = true;
-        \\          if (!hasSvgH) isSvgNoNatH = true;
+        \\          var hasSvgVb = false;
+        \\          var vbMatch = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(svgTag);
+        \\          if (vbMatch) {
+        \\            var vbParts = vbMatch[1].trim().split(/[\s,]+/);
+        \\            if (vbParts.length === 4) {
+        \\              var vbW = parseFloat(vbParts[2]);
+        \\              var vbH = parseFloat(vbParts[3]);
+        \\              if (Number.isFinite(vbW) && Number.isFinite(vbH) && vbW > 0 && vbH > 0) hasSvgVb = true;
+        \\            }
+        \\          }
+        \\          if (hasSvgVb && (hasSvgW || hasSvgH)) {
+        \\            isSvgNoNatW = false;
+        \\            isSvgNoNatH = false;
+        \\          } else {
+        \\            if (!hasSvgW) isSvgNoNatW = true;
+        \\            if (!hasSvgH) isSvgNoNatH = true;
+        \\          }
         \\        }
         \\      }
         \\      img._imgComplete = true;

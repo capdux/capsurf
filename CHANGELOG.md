@@ -8004,3 +8004,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`: 升级为逐轴位掩码 `no_density_mask: u8`（`noDensityW`/`noDensityH`），仅跳过无显式 px 属性轴的 density 除法（`/the-img-element/` **261 → 277/285, +16!**，仅余 8 子测）。
 - `src/js/impl/html_innertext_slot_impl.cp`: 移除对 `script`/`style` 等标签的无条件提前跳过，交由 `itsGetElDisplayWithCs` 判定 `display == "none"`（保留 `noembed`/`noframes` 兜底）（`getter.html` **269 → 270/276**, 仅余 6 子测）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1608 进展。
+
+## Phase 1609: `/html/semantics/embedded-content/the-img-element/` 5/5 (285/285 = 100%) & `innerText/getter` 272/276 (4 left!) (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: `iiSvgNoDensityMask` 与 `img_fetch_js` 在 SVG 具备有效 `viewBox` 且任一轴有显式 px 属性时两轴均参加 `density` 缩放（`/the-img-element/` **5/5, 285/285 = 100.0% PASS!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: 非根 `<noscript>` 即使 `display:block` 也跳过；根 `<br>` 返回 `""`（`getter.html` **270 → 272/276**, 仅余 4 子测）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1609 进展。

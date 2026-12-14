@@ -11092,3 +11092,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1608 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**261/285 → 277/285 (+16 子测!! 仅余 **8** 个!)**（逐轴 `no_density_mask` 生效；仅余 `width + viewBox` 推导出的 `naturalHeight` 也应除 `2x`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**269/276 → 270/276 (仅余 **6** 个!)**（`display:block <script>/<style>` 正常渲染；新暴露 `<noscript>` 与单独 `<br>`）。
+
+### **[Agent]**
+- **Phase 1609 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**4/5 (277/285) → 5/5 (285/285 = 100.0% PASS, 16.2s!!)**（SVG `viewBox` + 单轴显式 px 两轴均除 `density`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**270/276 → 272/276 (仅余 **4** 个!)**（`<noscript>` 忽略与根 `<br>` 返回 `""` 全绿，新暴露 `<details>` 与土耳其语 `lang='tr'` `i/ı`）。

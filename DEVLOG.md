@@ -5651,3 +5651,7 @@
 ## Phase 1608: 距双 100.0% 仅剩最后 8 + 6 子测！
 - **`the-img-element/` (277/285, 仅余 8 子测)**：仅剩 `width + viewBox` 比例推导出的 `naturalHeight` 也需随显式 `width` 除以 `2x` density。
 - **`innerText/getter.html` (270/276, 仅余 6 子测)**：下一轮修复 `<noscript>`（脚本启用时不渲染）与单独 `<br>` 返回 `""` 即可冲刺 **20/20 (100.0%)**！
+
+## Phase 1609: `the-img-element/` 5/5 (285/285) 满分收官！
+- **`/html/semantics/embedded-content/the-img-element/` 达成 100.0%**：从 Phase 1596 的 `2/5 (18/28)` 一路攻克至 **`5/5 (285/285 = 100.0%)`**，覆盖图片嗅探、缓存、异步事件、惰性 `<template>` `dataset`、`window.onload` 等待、`srcSet` 大小写、SVG `0`/`viewBox` §10.3.2 尺寸与 `srcset` 逐轴密度缩放！
+- **`innerText/getter.html` (272/276)**：仅余最后 **4** 个子测（未展开 `<details>` 与土耳其语 `lang='tr'` `i/ı`），下一轮即可拿下第 **14** 个 100.0% 满贯目录！
