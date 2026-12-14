@@ -10970,3 +10970,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **4/4 PASS (158/158 subtests, 3.87s)**：
     - **`/css/css-shapes/`**：**68/70 → 70/70 (100.0% PASS, 2,408/2,408!)**（`shape-function-computed` **35/35**, `shape-function-valid` **51/51**，`cssom_norm_impl.cp` 新增 `normalizeShapeCommandSeg`）；
     - **`/css/css-backgrounds/`**：**110/115 → 112/115 (97.4%)**（`inheritance.sub.html` **64/64**, `border-color-computed.html` **8/8**，余 3 个：`background-shorthand-serialization`, `border-image-{outset,slice}-computed`）。
+
+### **[Agent]**
+- **Phase 1588 编译与实测（`temp/fast_build.sh` `/dev/shm` **23s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-backgrounds/`**：**112/115 → 115/115 (100.0% PASS!!)**（最后 3 个文件 `background-shorthand-serialization.html`、`border-image-outset-computed.html`、`border-image-slice-computed.html` **3/3 PASS, 25/25 subtests, 663ms**！）；
+  - **`/css/css-lists/`**：**129/182 (345/422, 0 回归, 20.5s)**（补齐 `list-style-type` 字符串转义解码、`disclosure-open/closed`、`::before`/`::after` `display: list-item` 隐式递增、空 `<ol reversed>` 兄弟作用域与 `-webkit-text-fill-color` 渲染）；
+  - **定位 `/css/css-variables/` 剩余 2 项**：`variable-presentation-attribute.html` 37/48 多为旧版 Edge 断言与现代 CSS/SVG 规范冲突（仅 `display` on `<rect>` 属规范问题）；`test_variable_legal_values.html` 19/23 需排查原生解析链路对 `--test: ];` / `--test: );` 的处理。

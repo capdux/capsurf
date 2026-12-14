@@ -3745,7 +3745,6 @@ fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnmanaged(
                     sz_used = 2;
                     const s1 = if (eqlIgnoreCase(right_toks[1], "auto")) "auto" else normZeroPx(right_toks[1]);
                     ps.st.size = if (std.mem.eql(u8, s0, "auto") && std.mem.eql(u8, s1, "auto")) "auto"
-                        else if (std.mem.eql(u8, s1, "auto")) s0
                         else std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ s0, s1 }) catch s0;
                 } else {
                     ps.st.size = if (std.mem.eql(u8, s0, "auto")) "auto" else std.fmt.allocPrint(nctx.alloc, "{s} auto", .{ s0 }) catch s0;
@@ -3901,7 +3900,6 @@ fn parseBackgroundLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnma
                     sz_used = 2;
                     const s1 = if (eqlIgnoreCase(right_toks[1], "auto")) "auto" else normZeroPx(right_toks[1]);
                     ps.st.size = if (std.mem.eql(u8, s0, "auto") && std.mem.eql(u8, s1, "auto")) "auto"
-                        else if (std.mem.eql(u8, s1, "auto")) s0
                         else std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ s0, s1 }) catch s0;
                 } else {
                     ps.st.size = if (std.mem.eql(u8, s0, "auto")) "auto" else std.fmt.allocPrint(nctx.alloc, "{s} auto", .{ s0 }) catch s0;

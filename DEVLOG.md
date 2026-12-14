@@ -5567,3 +5567,7 @@
 ## Phase 1587: `shape()` 命令规范化与 `border-*-color: currentcolor` 计算态
 - **`/css/css-shapes/` 回归 100% (70/70, 2,408/2,408)**：通过 `normalizeShapeCommandSeg` 统一 `shape()` 内各命令段序列化格式，`shape-function-computed` (35/35) 与 `shape-function-valid` (51/51) 全绿。
 - **`/css/css-backgrounds/` 推进至 112/115 (97.4%)**：`border-*-color` 初始值改为 `currentcolor` 并在 `getComputedStyle` 走 `gcsResolveBoxSide` 展开当前 `color`，一举拿下 `inheritance.sub.html` (64/64) 与 `border-color-computed.html` (8/8)；仅余 3 个文件即可 100% 收官。
+
+## Phase 1588: `/css/css-backgrounds/` 115/115 满分收官与 `css-lists` 4 项共性修复
+- **100% 满贯达成**：修复双值 `background-size` 误删 `auto` 及 `border-image-{outset,slice}` 拒收纯数值 `calc()` 后，`/css/css-backgrounds/` 最后 3 个用例 **3/3 (25/25, 663ms)** 全绿，正式达成 **115/115 (100.0%)**！
+- **`css-lists` 基建补齐**：完成 Unicode 转义解码、`disclosure-open/closed`、`-webkit-text-fill-color`、伪元素 `display: list-item` 隐式计数与空 `<ol reversed>` 兄弟作用域，全目录 **129/182** 零回归；后续可精准攻克 `parsing/content-invalid.html`、`parsing/list-style-valid.html` 与 `counter-*` 布局度量。

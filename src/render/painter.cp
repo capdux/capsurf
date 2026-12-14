@@ -5269,7 +5269,8 @@ fn paintNodeRecursive(
                 const marker_cols = countUtf8Cols(marker_str);
                 const is_explicit_str = style.has_list_style_string || style.has_marker_content;
                 const is_rtl_m = (style.direction == Direction.Rtl);
-                const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square) && !is_explicit_str;
+                const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square || style.list_style_type == ListStyleType.DisclosureOpen || style.list_style_type == ListStyleType.DisclosureClosed) && !is_explicit_str;
+                const marker_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
                 const marker_x = if (is_inside)
                     (r.x + effective_paint_style.border_left_width + pad_l)
                 else if (is_rtl_m)
@@ -5280,15 +5281,17 @@ fn paintNodeRecursive(
                     (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
                 else
                     @max(2.0, r.x - 24.0);
-                if (is_ahem_m) {
-                    const draw_y = marker_y + @max(0.0, (line_h - marker_fsz) * 0.5);
-                    canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, marker_fsz, paint_style.text_color, active_clip);
-                } else if (marker_fsz >= 14.0) {
-                    const scaled_h = marker_fsz * 0.75;
-                    const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
-                    canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, paint_style.text_color, active_clip);
-                } else {
-                    canvas.drawTextClipped(marker_x, marker_y + 2.0, marker_str, paint_style.text_color, active_clip);
+                if (marker_color.a > 0) {
+                    if (is_ahem_m) {
+                        const draw_y = marker_y + @max(0.0, (line_h - marker_fsz) * 0.5);
+                        canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, marker_fsz, marker_color, active_clip);
+                    } else if (marker_fsz >= 14.0) {
+                        const scaled_h = marker_fsz * 0.75;
+                        const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
+                        canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, marker_color, active_clip);
+                    } else {
+                        canvas.drawTextClipped(marker_x, marker_y + 2.0, marker_str, marker_color, active_clip);
+                    }
                 }
             }
         }
@@ -5608,14 +5611,15 @@ fn paintNodeRecursive(
         if (bv := style.before_visibility) {
             before_vis = before_vis && (bv == Visibility.Visible);
         }
-        if (before_vis && r.visible && style.has_before_content && style.before_content_len > 0 && paint_style.text_color.a > 0) {
+        const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
+        if (before_vis && r.visible && style.has_before_content && style.before_content_len > 0 && before_color.a > 0) {
             const before_pseudo_txt = style.before_content_buf[0..style.before_content_len];
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
-                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, paint_style.text_color, active_clip);
+                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
@@ -5639,9 +5643,9 @@ fn paintNodeRecursive(
                         }
                     }
                 }
-                canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
+                canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
             } else {
-                canvas.drawTextClipped(r.x + pad_l + 1.0, r.y + pad_t + 2.0, before_pseudo_txt, paint_style.text_color, active_clip);
+                canvas.drawTextClipped(r.x + pad_l + 1.0, r.y + pad_t + 2.0, before_pseudo_txt, before_color, active_clip);
             }
         }
         let after_vis = is_self_visible;

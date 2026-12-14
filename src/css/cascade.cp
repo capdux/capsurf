@@ -311,6 +311,8 @@ pub enum ListStyleType {
     LowerGreek,
     Armenian,
     Georgian,
+    DisclosureOpen,
+    DisclosureClosed,
     None,
 
     static fn parse(raw: []const u8): ListStyleType? {
@@ -328,6 +330,8 @@ pub enum ListStyleType {
         if (std.ascii.eqlIgnoreCase(s, "lower-greek")) return ListStyleType.LowerGreek;
         if (std.ascii.eqlIgnoreCase(s, "armenian")) return ListStyleType.Armenian;
         if (std.ascii.eqlIgnoreCase(s, "georgian")) return ListStyleType.Georgian;
+        if (std.ascii.eqlIgnoreCase(s, "disclosure-open")) return ListStyleType.DisclosureOpen;
+        if (std.ascii.eqlIgnoreCase(s, "disclosure-closed")) return ListStyleType.DisclosureClosed;
         return null;
     }
 }
@@ -558,6 +562,8 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     if (eff_lt == ListStyleType.Disc) return "\xE2\x80\xA2";
     if (eff_lt == ListStyleType.Circle) return "\xE2\x97\xA6";
     if (eff_lt == ListStyleType.Square) return "\xE2\x96\xAA";
+    if (eff_lt == ListStyleType.DisclosureOpen) return "\xE2\x96\xBE";
+    if (eff_lt == ListStyleType.DisclosureClosed) return "\xE2\x96\xB8";
 
     let cur_num: i32 = 1;
     if (style.has_resolved_list_item_val) {
@@ -6342,11 +6348,7 @@ pub struct ComputedStyle {
             if (trimmed_lt.len >= 2 && ((trimmed_lt[0] == '"' && trimmed_lt[trimmed_lt.len - 1] == '"') || (trimmed_lt[0] == '\'' && trimmed_lt[trimmed_lt.len - 1] == '\''))) {
                 if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
                     const inner = trimmed_lt[1 .. trimmed_lt.len - 1];
-                    const take = @min(inner.len, 128);
-                    if (take > 0) {
-                        std.mem.copyForwards(u8, _.list_style_string_buf[0..take], inner[0..take]);
-                    }
-                    _.list_style_string_len = take;
+                    _.list_style_string_len = decodeCssStringInto(inner, _.list_style_string_buf[0..]);
                     _.has_list_style_string = true;
                     _.custom_list_style_len = 0;
                     _.list_style_type = ListStyleType.Decimal;
@@ -6432,14 +6434,17 @@ pub struct ComputedStyle {
                 const qch = val[li_pos];
                 if (qch == '"' || qch == '\'') {
                     let qend = li_pos + 1;
-                    while (qend < val.len && val[qend] != qch) : (qend += 1) {}
+                    while (qend < val.len) {
+                        if (val[qend] == '\\' && qend + 1 < val.len) {
+                            qend += 2;
+                            continue;
+                        }
+                        if (val[qend] == qch) break;
+                        qend += 1;
+                    }
                     const inner = val[li_pos + 1 .. qend];
                     if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
-                        const take = @min(inner.len, 128);
-                        if (take > 0) {
-                            std.mem.copyForwards(u8, _.list_style_string_buf[0..take], inner[0..take]);
-                        }
-                        _.list_style_string_len = take;
+                        _.list_style_string_len = decodeCssStringInto(inner, _.list_style_string_buf[0..]);
                         _.has_list_style_string = true;
                         _.custom_list_style_len = 0;
                         _.list_style_type = ListStyleType.Decimal;
@@ -15987,8 +15992,8 @@ pub struct Cascade {
                         if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
                         let rval = op.val;
                         if (op.reversed && !op.has_val) {
-                            const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
-                            rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
+                            const include_sibs = !Cascade.stackHasCounterBefore(stack, cname, scope_base);
+                            rval = Cascade.computeReversedStart(doc, styles, node_id, cname, include_sibs);
                         }
                         if (!op.reversed && Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
                             has_shadowing_reset = true;
@@ -16004,7 +16009,8 @@ pub struct Cascade {
                             const s_parsed = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
                             init_val = if (is_rev) s_parsed + 1 else s_parsed - 1;
                         } else if (is_rev) {
-                            init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
+                            const include_sibs_ol = !Cascade.stackHasCounterBefore(stack, "list-item", scope_base);
+                            init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", include_sibs_ol);
                         }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
@@ -16101,10 +16107,20 @@ pub struct Cascade {
                     stack.pushResetScoped(bop.name[0..bop.name_len], bop.val, bop.reversed, pre_before_scope);
                 }
             }
+            let before_inc_list_item = false;
             let bci: usize = 0;
             while (bci < st.before_counter_inc_count) : (bci += 1) {
                 const bop = &st.before_counter_incs[bci];
+                if (std.mem.eql(u8, bop.name[0..bop.name_len], "list-item")) before_inc_list_item = true;
                 stack.increment(bop.name[0..bop.name_len], bop.val);
+            }
+            if (!before_inc_list_item && st.has_before_content) {
+                if (bd := st.before_display) {
+                    if (bd.isListItem()) {
+                        const b_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
+                        stack.increment("list-item", b_delta);
+                    }
+                }
             }
             if (st.before_counter_set_count > 0) {
                 let bsi: usize = 0;
@@ -16159,7 +16175,13 @@ pub struct Cascade {
             }
             if (node.node_type == NodeType.Element) {
                 let st_after = &styles[@as(usize, node_id)];
-                if (st_after.after_counter_reset_count > 0 || st_after.after_counter_inc_count > 0 || st_after.after_counter_set_count > 0) {
+                let after_is_li = false;
+                if (st_after.has_after_content) {
+                    if (ad := st_after.after_display) {
+                        after_is_li = ad.isListItem();
+                    }
+                }
+                if (after_is_li || st_after.after_counter_reset_count > 0 || st_after.after_counter_inc_count > 0 || st_after.after_counter_set_count > 0) {
                     const pre_after_scope = stack.count;
                     let has_after_reset = false;
                     if (st_after.after_counter_reset_count > 0) {
@@ -16170,10 +16192,16 @@ pub struct Cascade {
                             stack.pushResetScoped(aop.name[0..aop.name_len], aop.val, aop.reversed, pre_after_scope);
                         }
                     }
+                    let after_inc_list_item = false;
                     let aci: usize = 0;
                     while (aci < st_after.after_counter_inc_count) : (aci += 1) {
                         const aop = &st_after.after_counter_incs[aci];
+                        if (std.mem.eql(u8, aop.name[0..aop.name_len], "list-item")) after_inc_list_item = true;
                         stack.increment(aop.name[0..aop.name_len], aop.val);
+                    }
+                    if (after_is_li && !after_inc_list_item) {
+                        const a_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
+                        stack.increment("list-item", a_delta);
                     }
                     if (st_after.after_counter_set_count > 0) {
                         let asi: usize = 0;

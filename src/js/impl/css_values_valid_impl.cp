@@ -3383,6 +3383,14 @@ struct MathParser {
     }
 }
 
+fn isValidCalcNumber(vctx: CssValCtx, tok: []const u8): bool {
+    if (!startsWithIgnoreCase(tok, "calc(") && !startsWithIgnoreCase(tok, "min(") &&
+        !startsWithIgnoreCase(tok, "max(") && !startsWithIgnoreCase(tok, "clamp(")) return false;
+    if (!isValidCalcSyntax(vctx, tok)) return false;
+    const mres = checkMathExprDim(vctx.alloc, tok);
+    return mres.ok && mres.dim == .number;
+}
+
 fn checkMathExprDim(alloc: std.mem.Allocator, expr_src: []const u8): MathRes {
     let parser = MathParser{ src: expr_src, p: 0, alloc: alloc };
     const res = parser.parseE();
@@ -6388,7 +6396,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len < 1 || toks.len > 4) return false;
         for (t of toks) {
-            if ((!startsWith(t, "-") && isPlainNumber(t)) || (!containsStr(t, "%") && isValidLenPct(vctx, t, false))) continue;
+            if ((!startsWith(t, "-") && isPlainNumber(t)) || (!containsStr(t, "%") && isValidLenPct(vctx, t, false)) || isValidCalcNumber(vctx, t)) continue;
             return false;
         }
         return true;
@@ -6411,8 +6419,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             if (std.mem.eql(u8, t, "fill")) {
                 if (has_fill || (i != 0 && i != toks.len - 1)) return false;
                 has_fill = true;
-            } else if (startsWith(t, "calc(")) {
-                if (!isValidLenPct(vctx, t, false)) return false;
+            } else if (startsWith(t, "calc(") || startsWith(t, "min(") || startsWith(t, "max(") || startsWith(t, "clamp(")) {
+                if (!isValidLenPct(vctx, t, false) && !isValidCalcNumber(vctx, t)) return false;
                 num_cnt += 1;
             } else if (!startsWith(t, "-") && ((endsWith(t, "%") && isPlainNumber(t[0 .. t.len - 1])) || isPlainNumber(t))) {
                 num_cnt += 1;

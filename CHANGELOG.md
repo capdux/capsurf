@@ -7884,3 +7884,9 @@
 - `src/js/impl/cssom_cascade_impl.cp`: 将 `border-*-color` 初始值设为 `"currentcolor"`。
 - `src/js/impl/window_css_gcs_impl.cp`: `border-*-color` 跳过快路径并在 `gcsResolveBoxSide` 中解析 `currentcolor`（`/css/css-backgrounds/` **112/115 = 97.4%**，`inheritance.sub.html` **64/64**，`border-color-computed.html` **8/8**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1587 进展。
+
+## Phase 1588: `/css/css-backgrounds/` 115/115 (100.0%!) & `/css/css-lists/` 4 项基建修复 (2026-12-14)
+- `src/js/impl/cssom_norm_impl.cp`: 移除 `parseMaskLayers` 与 `parseBackgroundLayers` 中双值 `size` 第二项为 `auto` 时误删 `auto` 的分支，保留 `10rem auto`（csswg-drafts#7802）。
+- `src/js/impl/css_values_valid_impl.cp`: 新增 `isValidCalcNumber`，打通 `border-image-outset` / `border-image-slice` 的纯数值 `calc(... sign(2cqw - 10px) ...)` 校验（`/css/css-backgrounds/` **115/115 = 100.0% PASS!**）。
+- `src/css/cascade.cp`, `src/render/painter.cp`: 解码 `list-style-type`/`list-style` 字符串 Unicode 转义；新增 `disclosure-open`/`disclosure-closed` 列表标记与 marker/`::before` 的 `-webkit-text-fill-color` 渲染；`::before`/`::after` `display: list-item` 隐式递增 `list-item`；空 `<ol reversed>` 在祖先无同名计数器时计入后续兄弟作用域（`/css/css-lists/` **129/182**, 0 回归）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1588 进展。

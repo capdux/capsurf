@@ -182,7 +182,7 @@
 | `/css/css-display/animations/` | **2/2 (2/2)** | Phase 1288 |
 | `/css/css-flexbox/alignment/` | **1/1 (1/1)** | Phase 1288 |
 | `/css/css-display/focus/` | **1/1 (1/1)** | Phase 1288 |
-| `/css/css-backgrounds/` | **112/115** | Phase 1587 (`inheritance.sub.html` **64/64**, `border-color-computed.html` **8/8** 全绿；余 3 个: `background-shorthand-serialization`, `border-image-{outset,slice}-computed`) |
+| `/css/css-backgrounds/` | **115/115 (100.0%)** | Phase 1588 (`background-shorthand-serialization`, `border-image-{outset,slice}-computed` 全绿 **3/3, 25/25**，100% 满贯收官!) |
 | `/css/css-color/parsing/color-invalid*` | **12/12 (811/811)** | Phase 1289 |
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
