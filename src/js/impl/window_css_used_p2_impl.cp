@@ -2328,7 +2328,7 @@ const P2_TEXT_DECOR_DEFS: [261]P2DefaultEntry = [
     P2DefaultEntry{ k: "ry", v: "auto" },
     P2DefaultEntry{ k: "d", v: "none" },
     P2DefaultEntry{ k: "alignment-baseline", v: "baseline" },
-    P2DefaultEntry{ k: "baseline-shift", v: "0px" },
+    P2DefaultEntry{ k: "baseline-shift", v: "baseline" },
     P2DefaultEntry{ k: "clear", v: "none" },
     P2DefaultEntry{ k: "float", v: "none" },
     P2DefaultEntry{ k: "column-count", v: "auto" },
@@ -2636,7 +2636,7 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
     }
 
     const bsft_raw = p2Trim(p2MapGet(p, p.cmap, "baseline-shift"));
-    if (bsft_raw.len > 0 && !p2EqlIC(bsft_raw, "sub") && !p2EqlIC(bsft_raw, "super") &&
+    if (bsft_raw.len > 0 && !p2EqlIC(bsft_raw, "baseline") && !p2EqlIC(bsft_raw, "sub") && !p2EqlIC(bsft_raw, "super") &&
         !p2EqlIC(bsft_raw, "top") && !p2EqlIC(bsft_raw, "center") && !p2EqlIC(bsft_raw, "bottom")) {
         p2MapSet(p, p.cmap, "baseline-shift", p2EvalLinLenPctTok(p, bsft_raw));
     }
@@ -3676,7 +3676,7 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
 
     const cif_val = p2MapGet(p, p.cmap, "color-interpolation-filters");
     if (cif_val.len == 0 || std.mem.eql(u8, cif_val, "initial") || std.mem.eql(u8, cif_val, "revert") || std.mem.eql(u8, cif_val, "revert-layer")) {
-        p2MapSet(p, p.cmap, "color-interpolation-filters", "linearrgb");
+        p2MapSet(p, p.cmap, "color-interpolation-filters", "");
     } else {
         p2MapSet(p, p.cmap, "color-interpolation-filters", p2ToLowerAlloc(p.alloc, cif_val));
     }

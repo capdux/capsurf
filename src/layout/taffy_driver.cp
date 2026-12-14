@@ -4041,6 +4041,77 @@ fn td_computeInlineAbsStaticX(
     return if (is_rtl) (anchor_x - box_w) else anchor_x;
 }
 
+struct StaticPosOverride {
+    has_x: bool = false,
+    x: f32 = 0.0,
+    has_y: bool = false,
+    y: f32 = 0.0,
+}
+
+fn td_computeInlineParentAbsStaticPos(
+    layout_tree: *const MoliLayoutTree,
+    parent_lbox_id: u32,
+    is_inline_abs: bool,
+    box_w: f32,
+    pcv: *const stylo.ComputedValues,
+    auto_x: bool,
+    auto_y: bool,
+): StaticPosOverride {
+    let out = StaticPosOverride{};
+    if (!auto_x && !auto_y) {
+        return out;
+    }
+    if (parent_lbox_id == NULL_BOX || @as(usize, parent_lbox_id) >= layout_tree.boxes.items.len) {
+        return out;
+    }
+    const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+    const p_cb = p_lbox.content_box;
+    let found_prev: bool = false;
+    let prev_x: f32 = p_cb.x;
+    let prev_y: f32 = p_cb.y;
+    let prev_r: f32 = p_cb.x;
+    let prev_b: f32 = p_cb.y;
+
+    let cid = p_lbox.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX && @as(usize, cid) < layout_tree.boxes.items.len && guard < 4096) : (guard += 1) {
+        const cbox = &layout_tree.boxes.items[@as(usize, cid)];
+        if (!cbox.is_out_of_flow) {
+            found_prev = true;
+            prev_x = cbox.border_box.x;
+            prev_y = cbox.border_box.y;
+            prev_r = cbox.border_box.x + cbox.border_box.width;
+            prev_b = cbox.border_box.y + cbox.border_box.height;
+        }
+        cid = cbox.next_sibling;
+    }
+    if (!found_prev) {
+        return out;
+    }
+
+    const is_rtl = (pcv.inherited_box.direction == .Rtl);
+    if (is_inline_abs) {
+        if (auto_x) {
+            out.has_x = true;
+            out.x = if (is_rtl) (prev_x - box_w) else prev_r;
+        }
+        if (auto_y) {
+            out.has_y = true;
+            out.y = prev_y;
+        }
+    } else {
+        if (auto_x) {
+            out.has_x = true;
+            out.x = if (is_rtl) (p_cb.x + p_cb.width - box_w) else p_cb.x;
+        }
+        if (auto_y) {
+            out.has_y = true;
+            out.y = prev_b;
+        }
+    }
+    return out;
+}
+
 fn td_projectSubtree(
     ctx: *TaffyDriverCtx,
     layout_tree: *MoliLayoutTree,
@@ -4199,6 +4270,28 @@ fn td_projectSubtree(
                                 abs_x,
                                 pcv,
                             );
+                        }
+                    }
+                }
+            }
+        } else if (parent_display == .Inline && parent_lbox_id != NULL_BOX) {
+            if (pnode := parent_node_opt) {
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    const auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                    const auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                    if (auto_x || auto_y) {
+                        if (pcv := td_getComputedValues(ctx.styles, pnode.dom_node)) {
+                            const spos = td_computeInlineParentAbsStaticPos(
+                                layout_tree,
+                                parent_lbox_id,
+                                node.style.display.isInlineLevel(),
+                                box_w,
+                                pcv,
+                                auto_x,
+                                auto_y,
+                            );
+                            if (spos.has_x) abs_x = spos.x;
+                            if (spos.has_y) abs_y = spos.y;
                         }
                     }
                 }

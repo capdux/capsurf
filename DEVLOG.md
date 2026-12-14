@@ -5525,3 +5525,6 @@
 
 ## Phase 1575: `CssTextAlign` 解析继承与百分比 `transform: translateX/Y(%)` 渲染矩阵回填
 - **一次打通 8 个用例**：在 `cascade.cp` 接入 `PROP_TEXT_ALIGN`（命名 `CssTextAlign` 规避与 `cap:css` `TextAlign` 的枚举冲突）并在 `moli_adapter.cp` 布局后用真实 `border_box` 尺寸回填百分比 `transform_tx`/`transform_ty` 至 `lbox.transform_matrix`，一次性将 `static-position/` 从 `6/26` 拉升至 **`14/26`（`inline-level-absolute-in-block-level-context-001..012` 12/12 满贯）**。
+
+## Phase 1576: SVG 默认值校准 (`baseline-shift` / `color-interpolation-filters`)
+- **消除 `cmap` 覆盖默认值偏差**：在 `window_css_used_p2_impl.cp` 同步将 `baseline-shift` 设为 `"baseline"`（避免被 `p2EvalLinLenPctTok` 转成 `"0px"`）并将 `color-interpolation-filters` 初始值改为 `""`，`variable-presentation-attribute.html` 推进至 **37/48**（累计 `+6`）。

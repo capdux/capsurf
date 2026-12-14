@@ -10850,3 +10850,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1575 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-position/static-position/`**：**6/26 → 14/26 (+8 files, 2.78s, 53.8%)**，**12/12 `inline-level-absolute-in-block-level-context-001..012.html` 全部 100% PASS！**（`cascade.cp` 新增 `PROP_TEXT_ALIGN = 152` / `CssTextAlign` 枚举避开 `cap:css` 重名 + `moli_adapter.cp` 映射 `text_align` 并回填百分比 `transform_tx`/`transform_ty` 至 `lbox.transform_matrix`）；
   - `window_css_gcs_impl.cp`：修正 `stroke`/`color-interpolation-filters`/`flood-color`/`stop-color`/`lighting-color` 默认值（`variable-presentation-attribute` 仍 `35/48`，余 `cmap` 覆盖）。
+
+---
+
+## [2026-12-14 21:57:00] Phase 1576: `variable-presentation-attribute` 35→37/48 (累计 +6!)
+
+### **[Agent]**
+- **Phase 1576 编译与实测（`temp/fast_build.sh` `/dev/shm` **20s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-variables/variable-presentation-attribute.html`：**35/48 → 37/48 (+2 subtests, 3.47s)**，`baseline-shift` 与 `color-interpolation-filters` 转绿（`window_css_used_p2_impl.cp` `+3/-3` 行）；
+  - `/css/css-position/static-position/`：零回归保持 **14/26 (2.58s)**（12/12 `inline-level-absolute-in-block-level-context` 全绿；`taffy_driver.cp` 新增 `td_computeInlineParentAbsStaticPos`，`htb-rtl-ltr` `2112→1824px`）。

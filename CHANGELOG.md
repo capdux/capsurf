@@ -7820,3 +7820,8 @@
 - `src/layout/moli_adapter.cp`: 新增 `ma_mapTextAlign` 映射至 `cv.inherited_text.text_align`，并在布局完成后的回填循环以实际 `rect.width`/`rect.height` 解析百分比 `transform_tx`/`transform_ty` 写入 `lbox.transform_matrix`；**全部 12/12 `inline-level-absolute-in-block-level-context-001..012.html` 100% 通关**。
 - `src/js/impl/window_css_gcs_impl.cp`: 修正 `stroke`/`color-interpolation-filters`/`flood-color`/`stop-color`/`lighting-color` 默认值回退至 `""`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1575 进展。
+
+## Phase 1576: `variable-presentation-attribute` 35→37/48 (2026-12-14)
+- `src/js/impl/window_css_used_p2_impl.cp`: 将 `baseline-shift` 默认值改为 `"baseline"` 并加守卫；将 `color-interpolation-filters` 空/重置默认值改为 `""`（`+3/-3` 行），`variable-presentation-attribute.html` 升至 **37/48 (+2)**。
+- `src/layout/taffy_driver.cp`: 新增 `td_computeInlineParentAbsStaticPos` 处理 `parent_display == .Inline` 下的 abspos 静态位置（`/css/css-position/static-position/` 零回归 **14/26**，`htb-rtl-ltr` `2112→1824px`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1576 进展。
