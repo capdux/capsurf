@@ -3462,6 +3462,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const embed_proto = initBatch3Class(ctx, rt, global_obj, &g_html_embed_element_class_id, "HTMLEmbedElement", "HTMLEmbedElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
     defer JS_FreeValue(ctx, embed_proto);
     webidlDefineGetterSetter(ctx, embed_proto, "src", qjs_source_src_get, qjs_source_src_set);
+    webidlDefineGetterSetter(ctx, embed_proto, "contentWindow", qjs_embed_content_window_get, null);
     defineB3ReflectStr(ctx, embed_proto, "type", 2);
     defineB3ReflectStr(ctx, embed_proto, "width", 5);
     defineB3ReflectStr(ctx, embed_proto, "height", 6);
@@ -3565,6 +3566,60 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineB3ReflectBool(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5);
     defineB3ReflectBool(ctx, tmpl_proto, "shadowRootClonable", 6);
     defineB3ReflectBool(ctx, tmpl_proto, "shadowRootSerializable", 7);
+}
+
+@c fn qjs_embed_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+    if (cached.tag == JS_TAG_OBJECT) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
+    const is_conn = JS_ToBool(ctx, conn_v) > 0;
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return jsNull();
+
+    const src_v = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, src_v);
+    if (src_v.tag != JS_TAG_STRING) return jsNull();
+    let src_len: usize = 0;
+    const src_c = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
+    if (src_c == null) return jsNull();
+    defer JS_FreeCString(ctx, src_c);
+    const src_s = std.mem.trim(u8, unsafe { src_c.?[0..src_len] }, " \t\r\n");
+    if (src_s.len == 0) return jsNull();
+
+    const type_v = callGetAttribute(ctx, this_val, "type");
+    defer JS_FreeValue(ctx, type_v);
+    if (type_v.tag != JS_TAG_STRING) return jsNull();
+    let type_len: usize = 0;
+    const type_c = JS_ToCStringLen2(ctx, &type_len, type_v, 0);
+    if (type_c == null) return jsNull();
+    defer JS_FreeCString(ctx, type_c);
+    const trimmed = std.mem.trim(u8, unsafe { type_c.?[0..type_len] }, " \t\r\n");
+    const semi = std.mem.indexOfScalar(u8, trimmed, ';') ?? trimmed.len;
+    const mime = std.mem.trim(u8, trimmed[0..semi], " \t\r\n");
+    const is_doc_mime = std.ascii.eqlIgnoreCase(mime, "text/html") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml") ||
+        std.ascii.eqlIgnoreCase(mime, "image/svg+xml") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xml") ||
+        std.ascii.eqlIgnoreCase(mime, "text/xml");
+    if (!is_doc_mime) return jsNull();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getOrCreateIframeWindow") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsNull();
+    let args: [1]JSValue = [ this_val ];
+    const cw = unsafe { JS_Call(ctx, get_fn, g, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cw)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    return cw;
 }
 
 @c fn qjs_register_html_classes_batch3(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

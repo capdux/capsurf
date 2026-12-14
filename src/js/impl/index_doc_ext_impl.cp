@@ -1840,6 +1840,14 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     if (deIsDynamicMarkupBlocked(ctx)) {
         return deThrowDomEx(ctx, "Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
     }
+    if (argc > 0) {
+        let len: usize = 0;
+        const cs = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+        if (cs != null) {
+            defer JS_FreeCString(ctx, cs);
+            deUpdateCompatModeFromWrite(ctx, this_val, unsafe { cs.?[0..len] });
+        }
+    }
     const orig = unsafe { func_data[0] };
     return JS_Call(ctx, orig, this_val, argc, argv);
 }
@@ -2352,6 +2360,56 @@ fn deResolveWriteInsertionPoint(ctx: *JSContext, global: JSValue, doc: JSValue, 
     return false;
 }
 
+fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8) {
+    let i: usize = 0;
+    while (i < markup.len && (markup[i] == ' ' || markup[i] == '\t' || markup[i] == '\r' || markup[i] == '\n')) : (i += 1) {}
+    if (i + 9 > markup.len || !std.ascii.eqlIgnoreCase(markup[i .. i + 9], "<!doctype")) return;
+    let end = i + 9;
+    while (end < markup.len && markup[end] != '>') : (end += 1) {}
+    if (end >= markup.len) return;
+    let rest = std.mem.trim(u8, markup[i + 9 .. end], " \t\r\n");
+    if (rest.len < 4 || !std.ascii.eqlIgnoreCase(rest[0..4], "html")) return;
+    if (rest.len > 4 && rest[4] != ' ' && rest[4] != '\t' && rest[4] != '\r' && rest[4] != '\n') return;
+    const after_html = std.mem.trim(u8, rest[4..], " \t\r\n");
+    let is_strict = false;
+    if (after_html.len == 0) {
+        is_strict = true;
+    } else if (after_html.len >= 6 && std.ascii.eqlIgnoreCase(after_html[0..6], "public")) {
+        const pub_rest = std.mem.trim(u8, after_html[6..], " \t\r\n");
+        if (pub_rest.len > 0 && (pub_rest[0] == '"' || pub_rest[0] == '\'')) {
+            const q = pub_rest[0];
+            let p_end: usize = 1;
+            while (p_end < pub_rest.len && pub_rest[p_end] != q) : (p_end += 1) {}
+            const pub_id = pub_rest[1..p_end];
+            const sys_rest = if (p_end < pub_rest.len) std.mem.trim(u8, pub_rest[p_end + 1 ..], " \t\r\n") else "";
+            const has_sys = sys_rest.len > 0 && (sys_rest[0] == '"' || sys_rest[0] == '\'');
+            if (std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.01//") ||
+                std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.0//") ||
+                std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD XHTML 1.0 Strict//") ||
+                std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD XHTML 1.1//")) {
+                is_strict = true;
+            } else if ((std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.01 Transitional//") ||
+                std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.01 Frameset//")) && has_sys) {
+                is_strict = true;
+            } else if (std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD XHTML 1.0 Transitional//") ||
+                std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD XHTML 1.0 Frameset//")) {
+                is_strict = true;
+            }
+        }
+    } else if (after_html.len >= 6 && std.ascii.eqlIgnoreCase(after_html[0..6], "system")) {
+        const sys_rest = std.mem.trim(u8, after_html[6..], " \t\r\n");
+        if (sys_rest.len > 0 && (sys_rest[0] == '"' || sys_rest[0] == '\'')) {
+            const q = sys_rest[0];
+            let s_end: usize = 1;
+            while (s_end < sys_rest.len && sys_rest[s_end] != q) : (s_end += 1) {}
+            const sys_id = sys_rest[1..s_end];
+            if (std.ascii.eqlIgnoreCase(sys_id, "about:legacy-compat")) is_strict = true;
+        }
+    }
+    const mode_s = if (is_strict) "CSS1Compat" else "BackCompat";
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "compatMode", jsNewString(ctx, mode_s)); }
+}
+
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (deIsDynamicMarkupBlocked(ctx)) {
@@ -2373,6 +2431,7 @@ fn deResolveWriteInsertionPoint(ctx: *JSContext, global: JSValue, doc: JSValue, 
         arena.free(part);
     }
     const markup = buf.items;
+    deUpdateCompatModeFromWrite(ctx, this_val, markup);
 
     const had_scripts = deEnqueueWrittenScripts(ctx, global, state, markup);
     const non_script = if (had_scripts) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;

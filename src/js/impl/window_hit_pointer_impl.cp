@@ -525,7 +525,7 @@ fn whpGetElAttrStr(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8): JSVa
 fn whpIsFrameLikeEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
     const tag = whpGetElTagLower(ctx, alloc, el);
     if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) return true;
-    if (std.mem.eql(u8, tag, "object")) {
+    if (std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "embed")) {
         const cw = unsafe { JS_GetPropertyStr(ctx, el, "contentWindow") };
         const ok = jsToBool(ctx, cw);
         JS_FreeValue(ctx, cw);

@@ -3543,7 +3543,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    return fn;
             \\  }
             \\  FrameFunction.prototype = Function.prototype;
-            \\  var contentWindow = {
+            \\  var rawContentWindow = {
             \\    document: initialDoc,
             \\    get parent() { return (iframeEl && iframeEl.isConnected) ? parentWin : null; },
             \\    get top() {
@@ -3676,6 +3676,36 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return !evt.defaultPrevented;
             \\    }
             \\  };
+            \\  var contentWindow = (typeof Proxy === "function") ? new Proxy(rawContentWindow, {
+            \\    get: function (target, prop, receiver) {
+            \\      if (typeof prop === "string" && (prop === "0" || /^[1-9]\d*$/.test(prop))) {
+            \\        var idx = parseInt(prop, 10);
+            \\        if (idx >= 0 && idx < 4294967295) {
+            \\          var d = target.document;
+            \\          if (d && d.documentElement && typeof d.querySelectorAll === "function") {
+            \\            var nl = d.querySelectorAll("iframe, frame");
+            \\            if (nl && idx < nl.length) {
+            \\              var arr = [];
+            \\              for (var i = 0; i < nl.length; i++) {
+            \\                arr.push({ el: nl[i], idx: i, ord: (typeof nl[i]._capsurf_bc_order === "number" ? nl[i]._capsurf_bc_order : -1) });
+            \\              }
+            \\              arr.sort(function (a, b) {
+            \\                var aHas = a.ord >= 0;
+            \\                var bHas = b.ord >= 0;
+            \\                if (aHas && bHas && a.ord !== b.ord) return a.ord - b.ord;
+            \\                if (aHas !== bHas) return aHas ? 1 : -1;
+            \\                return a.idx - b.idx;
+            \\              });
+            \\              var fe = arr[idx].el;
+            \\              return fe ? fe.contentWindow : undefined;
+            \\            }
+            \\            return undefined;
+            \\          }
+            \\        }
+            \\      }
+            \\      return Reflect.get(target, prop, receiver);
+            \\    }
+            \\  }) : rawContentWindow;
             \\  Object.defineProperty(contentWindow, "event", {
             \\    get: function () { return frameCurrentEvent; },
             \\    set: function (v) { frameCurrentEvent = v; },
@@ -4414,6 +4444,24 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     const iframe_el = unsafe { argv[0] };
     if (!iiIsObjectOrFunction(iframe_el)) return jsUndefined();
     const opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    // Record monotonic insertion order into Document for indexed child browsing contexts.
+    const ord_existing = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_capsurf_bc_order") };
+    const has_ord = ord_existing.tag == JS_TAG_INT || ord_existing.tag == JS_TAG_FLOAT64;
+    JS_FreeValue(ctx, ord_existing);
+    if (!has_ord) {
+        const g_ord = JS_GetGlobalObject(ctx);
+        const seq_v = unsafe { JS_GetPropertyStr(ctx, g_ord, "__capsurf_bc_order_seq") };
+        let seq_n: i32 = 0;
+        * = JS_ToInt32(ctx, &seq_n, seq_v);
+        JS_FreeValue(ctx, seq_v);
+        const next_seq = seq_n + 1;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, g_ord, "__capsurf_bc_order_seq", jsInt(next_seq));
+            * = JS_SetPropertyStr(ctx, iframe_el, "_capsurf_bc_order", jsInt(next_seq));
+        }
+        JS_FreeValue(ctx, g_ord);
+    }
 
     const alloc = std.heap.c_allocator;
     let force_lazy = false;

@@ -11222,3 +11222,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/semantics/document-metadata/the-link-element/` 8/8 (8/8 subtests, 100.0%!, 1.496s)**: `html_classes_batch2_impl.cp` (`<link>.relList` 专用 `dtl_idx=3`)、`cssom_rules_impl.cp` (快照 `href`)、`node_dom_core_impl.cp` + `window_lifecycle_doc_impl.cp` + `wpt_native_runner.cp` (`.asis` 状态行校验与 `stylesheet.py` 计数)。
   - **`quirks/unitless-length/quirks.html` 1,590/1,590 PASS (100.0%!)**: `cssom_computed_impl.cp` + `window_css_used_geom_impl.cp` 修复无单位 `calc(1)` 与顶层裸数字求值（目录升至 **4/6, 4,399/4,819**；`limited-quirks.html` / `no-quirks.html` 均升至 `1,371/1,581`）。
   - SQLite `test/stats.db`: **`PASS = 7,209 / 11,795 (61.1%!)`** | `FAIL = 3,251` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,223 / 513,608**。
+
+- [2026-12-15 Phase 1633] [Agent] 合批编译 6 文件（`temp/fast_build.sh`, 18s, 修复 `JS_ToCStringLen2` 参数类型）并验收入库:
+  - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/`**: **`4/8` → `6/8` (13/15 subtests, 1.097s!)** — `indexed-browsing-contexts-01.html` **PASS**、`window_length.html` **PASS (7/7)**、`indexed-browsing-contexts-02.html` **`0/3` → `2/3`**！
+  - `src/js/impl/index_doc_ext_impl.cp`: 新增 `deUpdateCompatModeFromWrite` 接入 `qjs_de_doc_write_impl` / `qjs_de_doc_write_wrap`（`limited-quirks` / `no-quirks` 仍为 `1,371/1,581`，待探针实测 `iframe.contentWindow.document.compatMode` 与 `write` 路径）。
+  - SQLite `test/stats.db`: **`PASS = 7,211 / 11,795 (61.1%!)`** | `FAIL = 3,249` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,228 / 513,608**。

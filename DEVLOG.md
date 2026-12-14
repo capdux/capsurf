@@ -5747,3 +5747,7 @@
 ### Phase 1632 (2026-12-15)
 - Closed **`/html/semantics/document-metadata/the-link-element/` 8/8 (100.0%)** — the **11th** full 100.0% WPT directory closed this session.
 - Fixed `calc(1)` and top-level bare number handling in `cssom_computed_impl.cp` / `window_css_used_geom_impl.cp`, closing `quirks/unitless-length/quirks.html` at **1,590/1,590 (100.0%)**.
+
+### Phase 1633 (2026-12-15)
+- `accessing-other-browsing-contexts/`: jumped **4/8 → 6/8 (13/15)** (`indexed-browsing-contexts-01.html` & `window_length.html` PASS; `02` at `2/3`). Remaining 2 both need `<object>`/`<embed>` child BC container wiring.
+- `deUpdateCompatModeFromWrite` added to `document.write` paths; next step probes actual `win.document.compatMode` inside `test-ref-iframe.js` for `limited-quirks.html` / `no-quirks.html`.

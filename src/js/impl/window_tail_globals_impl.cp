@@ -1996,6 +1996,32 @@ fn wtgHasNoopenerFeature(s: []const u8): bool {
     return jsBool(true);
 }
 
+@c fn wtgPopupLengthGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const doc = unsafe { JS_GetPropertyStr(ctx, this_val, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (!wtgIsObj(doc)) return jsInt(0);
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return jsInt(0);
+    const sel = jsNewString(ctx, "iframe, frame");
+    defer JS_FreeValue(ctx, sel);
+    let args: [1]JSValue = [ sel ];
+    const list = unsafe { JS_Call(ctx, qsa, doc, 1, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, list);
+    if (jsIsException(list)) {
+        wtgClearExc(ctx);
+        return jsInt(0);
+    }
+    if (!wtgIsObj(list)) return jsInt(0);
+    const len_v = unsafe { JS_GetPropertyStr(ctx, list, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    let n: i32 = 0;
+    * = JS_ToInt32(ctx, &n, len_v);
+    return jsInt(n);
+}
+
 @c fn wtgPopupFetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -2578,6 +2604,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
         * = JS_SetPropertyStr(ctx, popup_win, "parent", JS_DupValue(ctx, popup_win));
         * = JS_SetPropertyStr(ctx, popup_win, "top", JS_DupValue(ctx, popup_win));
     }
+    webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
     webidlDefineMethod(ctx, popup_win, "focus", wtgPopupNoop, 0);
     webidlDefineMethod(ctx, popup_win, "blur", wtgPopupNoop, 0);
     webidlDefineMethod(ctx, popup_win, "alert", wtgPopupAlert, 1);

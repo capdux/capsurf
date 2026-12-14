@@ -52,6 +52,7 @@ import {
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_TAG_UNDEFINED,
     JS_TAG_NULL,
     JS_TAG_BOOL,
@@ -2832,6 +2833,73 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 13. HTMLObjectElement
     const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, obj_proto);
+    webidlDefineGetterSetter(ctx, obj_proto, "contentWindow", qjs_object_content_window_get, null);
+}
+
+fn isNestedBCDocMime(raw: []const u8): bool {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0) return false;
+    const semi = std.mem.indexOfScalar(u8, trimmed, ';') ?? trimmed.len;
+    const mime = std.mem.trim(u8, trimmed[0..semi], " \t\r\n");
+    return std.ascii.eqlIgnoreCase(mime, "text/html") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml") ||
+        std.ascii.eqlIgnoreCase(mime, "text/plain") ||
+        std.ascii.eqlIgnoreCase(mime, "text/xml") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xml") ||
+        std.ascii.eqlIgnoreCase(mime, "image/svg+xml");
+}
+
+@c fn qjs_object_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+    if (cached.tag == JS_TAG_OBJECT) {
+        return cached;
+    }
+    JS_FreeValue(ctx, cached);
+
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
+    const is_conn = JS_ToBool(ctx, conn_v) > 0;
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return jsNull();
+
+    const data_v = callGetAttribute(ctx, this_val, "data");
+    defer JS_FreeValue(ctx, data_v);
+    if (data_v.tag != JS_TAG_STRING) return jsNull();
+    let data_len: usize = 0;
+    const data_c = JS_ToCStringLen2(ctx, &data_len, data_v, 0);
+    if (data_c == null) return jsNull();
+    defer JS_FreeCString(ctx, data_c);
+    const data_s = unsafe { data_c.?[0..data_len] };
+    if (std.mem.trim(u8, data_s, " \t\r\n").len == 0) return jsNull();
+
+    let type_ok = true;
+    const type_v = callGetAttribute(ctx, this_val, "type");
+    defer JS_FreeValue(ctx, type_v);
+    if (type_v.tag == JS_TAG_STRING) {
+        let type_len: usize = 0;
+        const type_c = JS_ToCStringLen2(ctx, &type_len, type_v, 0);
+        if (type_c != null) {
+            defer JS_FreeCString(ctx, type_c);
+            const type_s = std.mem.trim(u8, unsafe { type_c.?[0..type_len] }, " \t\r\n");
+            if (type_s.len > 0) type_ok = isNestedBCDocMime(type_s);
+        }
+    }
+    if (!type_ok) return jsNull();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getOrCreateIframeWindow") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsNull();
+    let args: [1]JSValue = [ this_val ];
+    const cw = unsafe { JS_Call(ctx, get_fn, g, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cw)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    return cw;
 }
 
 @c fn qjs_reflect_bool_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

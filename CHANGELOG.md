@@ -8132,3 +8132,10 @@
 - `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`, `src/eval/wpt_native_runner.cp`: `.asis` HTTP status check & `stylesheet.py` counter (`stylesheet-non-OK-status.html` & `document-without-browsing-context.html` **PASS**; dir **8/8 = 100.0%**).
 - `src/js/impl/cssom_computed_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`: reject unitless `calc(1)` in border-width computation & top-level non-zero bare numbers in `ugEvalCssLengthExpr` (`quirks.html` **1,590/1,590 PASS**, dir **4/6, 4,399/4,819**).
 - `test/stats.md`: **PASS = 7,209 / 11,795 (61.1%)**, `subtests PASS = 296,223 / 513,608`.
+
+### Phase 1633 (2026-12-15) — `accessing-other-browsing-contexts` `4/8 → 6/8` (13/15) & `deUpdateCompatModeFromWrite`
+- `src/js/impl/html_image_iframe_impl.cp`: `Proxy` indexed access on `contentWindow` ordered by `_capsurf_bc_order` (`indexed-browsing-contexts-01.html` **PASS**).
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/window_hit_pointer_impl.cp`: added `HTMLObjectElement`/`HTMLEmbedElement.prototype.contentWindow` and `embed` in `whpIsFrameLikeEl` (fixed `JS_ToCStringLen2` `&len`).
+- `src/js/impl/window_tail_globals_impl.cp`: `popup_win.length` getter (`window_length.html` **7/7 PASS**).
+- `src/js/impl/index_doc_ext_impl.cp`: added `deUpdateCompatModeFromWrite` in `qjs_de_doc_write_impl` and `qjs_de_doc_write_wrap`.
+- `test/stats.md`: **PASS = 7,211 / 11,795 (61.1%)**, `subtests PASS = 296,228 / 513,608`.
