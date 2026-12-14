@@ -2442,7 +2442,8 @@ pub const PROP_ANIMATION_TIMING_FUNCTION: usize = 146;
 pub const PROP_ANIMATION_FILL_MODE: usize = 147;
 pub const PROP_LIST_STYLE_IMAGE: usize = 148;
 pub const PROP_QUOTES: usize = 149;
-pub const TOTAL_PROP_SLOTS: usize = 150;
+pub const PROP_ZOOM: usize = 150;
+pub const TOTAL_PROP_SLOTS: usize = 151;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -4179,6 +4180,8 @@ pub struct ComputedStyle {
 
     // 64-bit packed cascade weight per property slot
     weights: [TOTAL_PROP_SLOTS]u64 = [0; TOTAL_PROP_SLOTS];
+    zoom: f32 = 1.0;
+    parent_zoom: f32 = 1.0;
 
     // Inherited CSS custom properties (`--*`)
     custom_props: [16]CustomProp = [CustomProp{}; 16],
@@ -4925,6 +4928,7 @@ pub struct ComputedStyle {
             }
             _.parent_font_size_px = p.font_size_px;
             _.parent_font_weight = p.font_weight;
+            _.parent_zoom = p.parent_zoom * p.zoom;
             _.parent_width = p.width;
             _.parent_height = p.height;
             _.parent_min_width = p.min_width;
@@ -5949,6 +5953,28 @@ pub struct ComputedStyle {
                     _.has_quotes = false;
                     _.quote_open_len = 0;
                     _.quote_close_len = 0;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "zoom")) {
+            const trimmed_z = std.mem.trim(u8, val, " \t\r\n");
+            if (_.tryClaimSlot(PROP_ZOOM, weight)) {
+                if (std.ascii.eqlIgnoreCase(trimmed_z, "normal") || std.ascii.eqlIgnoreCase(trimmed_z, "reset")) {
+                    _.zoom = 1.0;
+                } else if (trimmed_z.len > 1 && trimmed_z[trimmed_z.len - 1] == '%') {
+                    const num_s = std.mem.trim(u8, trimmed_z[0 .. trimmed_z.len - 1], " \t\r\n");
+                    if (pz := std.fmt.parseFloat(f32, num_s) catch null) {
+                        if (std.math.isFinite(pz) && pz > 0.0) {
+                            _.zoom = pz / 100.0;
+                        }
+                    }
+                } else {
+                    if (nz := std.fmt.parseFloat(f32, trimmed_z) catch null) {
+                        if (std.math.isFinite(nz) && nz > 0.0) {
+                            _.zoom = nz;
+                        }
+                    }
                 }
             }
             return;
@@ -14173,6 +14199,41 @@ pub struct Cascade {
             }
 
             Cascade.applyAnimationKeyframes(&style, sheet, effective_root_font_px, matched_rules[0..matched_rule_cnt], matched_specs[0..matched_rule_cnt], doc, node_id_u32, out_styles);
+
+            const eff_zoom = style.parent_zoom * style.zoom;
+            if (eff_zoom != 1.0 && std.math.isFinite(eff_zoom) && eff_zoom > 0.0) {
+                if (!style.width.is_auto && !style.width.is_none && !style.width.is_calc && style.width.length.unit == CssUnit.Px) {
+                    style.width.length.value *= eff_zoom;
+                }
+                if (!style.height.is_auto && !style.height.is_none && !style.height.is_calc && style.height.length.unit == CssUnit.Px) {
+                    style.height.length.value *= eff_zoom;
+                }
+                if (style.clip_path.kind == ClipPathKind.Polygon) {
+                    let zpi: usize = 0;
+                    const zpcnt = @min(@as(usize, style.clip_path.point_count), 32);
+                    while (zpi < zpcnt) : (zpi += 1) {
+                        if (!style.clip_path.points[zpi].x.is_auto && !style.clip_path.points[zpi].x.is_none && !style.clip_path.points[zpi].x.is_calc && style.clip_path.points[zpi].x.length.unit == CssUnit.Px) {
+                            style.clip_path.points[zpi].x.length.value *= eff_zoom;
+                        }
+                        if (!style.clip_path.points[zpi].y.is_auto && !style.clip_path.points[zpi].y.is_none && !style.clip_path.points[zpi].y.is_calc && style.clip_path.points[zpi].y.length.unit == CssUnit.Px) {
+                            style.clip_path.points[zpi].y.length.value *= eff_zoom;
+                        }
+                    }
+                } else if (style.clip_path.kind == ClipPathKind.Circle || style.clip_path.kind == ClipPathKind.Ellipse) {
+                    if (!style.clip_path.cx.is_auto && !style.clip_path.cx.is_none && !style.clip_path.cx.is_calc && style.clip_path.cx.length.unit == CssUnit.Px) {
+                        style.clip_path.cx.length.value *= eff_zoom;
+                    }
+                    if (!style.clip_path.cy.is_auto && !style.clip_path.cy.is_none && !style.clip_path.cy.is_calc && style.clip_path.cy.length.unit == CssUnit.Px) {
+                        style.clip_path.cy.length.value *= eff_zoom;
+                    }
+                    if (style.clip_path.rx.kind == ClipRadiusKind.Length && !style.clip_path.rx.value.is_auto && !style.clip_path.rx.value.is_none && !style.clip_path.rx.value.is_calc && style.clip_path.rx.value.length.unit == CssUnit.Px) {
+                        style.clip_path.rx.value.length.value *= eff_zoom;
+                    }
+                    if (style.clip_path.ry.kind == ClipRadiusKind.Length && !style.clip_path.ry.value.is_auto && !style.clip_path.ry.value.is_none && !style.clip_path.ry.value.is_calc && style.clip_path.ry.value.length.unit == CssUnit.Px) {
+                        style.clip_path.ry.value.length.value *= eff_zoom;
+                    }
+                }
+            }
 
             out_styles[nid] = style;
             if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {

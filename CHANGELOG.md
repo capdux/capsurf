@@ -7774,3 +7774,8 @@
 - `src/css/cascade.cp`: 复用 `ClipPathKind.Polygon` 实现 `clip-path: shape(...)` 与 `path(...)` 解析（`parseClipShape`/`parseClipPathFn`），`clip-path-shape-hline-vline-keywords.html` **1/1 PASS**（清零 30k px），`shape-interpolation-with-zoom` 误差 `80k→42.6k px`。
 - `src/js/impl/animations_css_impl.cp`: `evalCssAnimationStyles` 与 `CSSAnimation` keyframe 创建补充 `clip-path: initial → "none"`（修复 `val_to_set: []const u8`），`clip-path-interpolation-discrete.html` 新增 **+4** 子测通过。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1566 进展。
+
+## Phase 1567: `/css/css-masking/clip-path/` 57/61 (93.4%, 223/230) (2026-12-14)
+- `src/css/cascade.cp`: 新增 `PROP_ZOOM = 150`（`TOTAL_PROP_SLOTS = 151`）与 `eff_zoom` 对 `width`/`height`/`clip_path` 像素坐标缩放（`+62/-1` 行），`clip-path-shape-hittest.html` 与 `clip-path-path-with-zoom-hittest.html` 双 **1/1 PASS**。
+- `src/js/impl/animations_css_impl.cp`: 在 `resolveWideAndVars`、`evalCssAnimationStyles`、`CSSAnimation` keyframe 创建 3 处复用 `getParentComputedProp` 解析 `clip-path: inherit`，`clip-path-interpolation-discrete.html` `from [inherit]` 转绿（仅余 `unset`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1567 进展。

@@ -3215,6 +3215,14 @@ fn resolveWideAndVars(
             freeSlice(alloc, r);
             return dupeStr(alloc, "none");
         }
+        if (eqlIgnoreCase(tr, "inherit") && std.mem.eql(u8, kebab, "clip-path")) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "none");
+        }
         if (eqlIgnoreCase(tr, "revert")) {
             if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab, underlying_map)) {
                 freeSlice(alloc, r);
@@ -4842,6 +4850,8 @@ fn evalCssAnimationStyles(
                 let resolved_v: []const u8 = "";
                 if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = dupeStr(alloc, "none") ?? "";
+                } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
                 } else if (eqlIgnoreCase(tv, "revert")) {
                     resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
                 } else if (eqlIgnoreCase(tv, "revert-layer")) {
@@ -5571,6 +5581,13 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                 defer if (ru := resolved_ua) freeSlice(alloc, ru);
                                 if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "clip-path")) {
                                     val_to_set = "none";
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "inherit") && std.mem.eql(u8, d.prop, "clip-path")) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = "none";
+                                    }
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
                                     resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop, computed_map);
                                     if (ru := resolved_ua) val_to_set = ru;

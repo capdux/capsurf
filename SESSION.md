@@ -10762,3 +10762,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `clip-path-shape-interpolation-with-zoom.html`：`diff_pixels` `80,000 → 42,638`；
   - `clip-path-interpolation-discrete.html`：`from [initial]` 已通过（`animations_css_impl.cp` L4843 & L5569），余 `from [inherit] to [circle()]`；
   - 余 6 项：`clip-path-interpolation-discrete`, `clip-path-shape-hittest`, `clip-path-shape-interpolation-with-zoom`, `clip-path-path-with-zoom-hittest`, `clip-path-svg-text-backdrop-filter`, `interpolation`。
+
+---
+
+## [2026-12-14 21:10:00] Phase 1567: `/css/css-masking/clip-path/` 跃升至 57/61 (93.4%, 223/230)!
+
+### **[Agent]**
+- **Phase 1567 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `/css/css-masking/clip-path/`：**55/61 → 57/61 (+2 files, +8 subtests: 215→223/230, 23.03s, 93.4%)**；
+  - `animations/clip-path-shape-hittest.html`：**1/1 PASS**（`cascade.cp` `PROP_ZOOM` + `eff_zoom` 缩放 `width`/`height`/`clip_path`）；
+  - `clip-path-path-with-zoom-hittest.html`：**1/1 PASS**；
+  - `animations/clip-path-interpolation-discrete.html`：`from [inherit]` 已通过（`animations_css_impl.cp` 复用 `getParentComputedProp`），仅余 `from [unset]`；
+  - 仅余 4 项：`clip-path-interpolation-discrete` (`unset`), `clip-path-shape-interpolation-with-zoom`, `clip-path-svg-text-backdrop-filter`, `interpolation`。

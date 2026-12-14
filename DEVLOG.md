@@ -5495,3 +5495,7 @@
 ## Phase 1566: `clip-path: shape()`/`path()` 复用 Polygon 与 CSS Animations `initial` 映射
 - **零渲染层改动支持 `shape()`/`path()`**：直接将 `from`/`line`/`hline`/`vline`/`close` 及 SVG `M/L/H/V/Z` 命令采样为 `ClipPathKind.Polygon` 顶点，零改动 `painter.cp` 即清零 `clip-path-shape-hline-vline-keywords.html` 全部 `30,000px` 误差。
 - **`@keyframes` `clip-path: initial` 映射**：此前仅 `resolveWideAndVars` 处理了 `initial → "none"`；补齐 `evalCssAnimationStyles` 与 keyframe 创建路径后立即推进 `+4` 子测。
+
+## Phase 1567: `PROP_ZOOM` 像素坐标缩放与 `clip-path: inherit` 动画解析
+- **最小 `zoom` 支持**：在 `cascade.cp` 解析 `zoom` 并按累积 `eff_zoom = parent_zoom * zoom` 缩放 `width`/`height` 与 `clip_path`（`Polygon`/`Circle`/`Ellipse`）的 `CssUnit.Px` 坐标，一次打通 `clip-path-shape-hittest` 与 `clip-path-path-with-zoom-hittest`。
+- **动画 `inherit` 解析**：复用 `getParentComputedProp` 后 `clip-path-interpolation-discrete.html` 推进至仅剩 `from [unset]`。
