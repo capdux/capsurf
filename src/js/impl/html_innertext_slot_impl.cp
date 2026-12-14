@@ -1113,6 +1113,38 @@ fn itsIsHiddenTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "base");
 }
 
+fn itsIsSvgHiddenTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "defs") ||
+        std.mem.eql(u8, tag, "title") ||
+        std.mem.eql(u8, tag, "desc") ||
+        std.mem.eql(u8, tag, "stop") ||
+        std.mem.eql(u8, tag, "metadata") ||
+        std.mem.eql(u8, tag, "symbol") ||
+        std.mem.eql(u8, tag, "clippath") ||
+        std.mem.eql(u8, tag, "mask") ||
+        std.mem.eql(u8, tag, "pattern") ||
+        std.mem.eql(u8, tag, "marker") ||
+        std.mem.eql(u8, tag, "lineargradient") ||
+        std.mem.eql(u8, tag, "radialgradient") ||
+        std.mem.eql(u8, tag, "filter") ||
+        std.mem.eql(u8, tag, "script") ||
+        std.mem.eql(u8, tag, "style") ||
+        std.mem.eql(u8, tag, "animate") ||
+        std.mem.eql(u8, tag, "animatetransform") ||
+        std.mem.eql(u8, tag, "animatemotion") ||
+        std.mem.eql(u8, tag, "set") ||
+        std.mem.eql(u8, tag, "mpath") ||
+        std.mem.eql(u8, tag, "view") ||
+        std.mem.eql(u8, tag, "cursor") ||
+        std.mem.eql(u8, tag, "font");
+}
+
+fn itsIsSvgTextTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "text") ||
+        std.mem.eql(u8, tag, "tspan") ||
+        std.mem.eql(u8, tag, "textpath");
+}
+
 fn itsIsBlockDisplay(disp: []const u8): bool {
     return std.mem.eql(u8, disp, "block") ||
         std.mem.eql(u8, disp, "flex") ||
@@ -1780,10 +1812,13 @@ fn itsWalkRenderedText(
     inherited_ws: []const u8,
     inherited_tt: []const u8,
     is_root: bool,
+    in_svg: bool,
+    in_svg_text: bool,
 ) {
     if (!itsIsObject(node)) return;
     const nt = itsGetNodeType(ctx, node);
     if (nt == 3) {
+        if (in_svg && !in_svg_text) return;
         if (std.mem.eql(u8, inherited_vis, "hidden") || std.mem.eql(u8, inherited_vis, "collapse")) return;
 
         let raw_opt: ([]u8)? = null;
@@ -1876,6 +1911,7 @@ fn itsWalkRenderedText(
     defer alloc.free(tag);
 
     if (!is_root && itsIsHiddenTag(tag)) return;
+    if (!is_root && in_svg && itsIsSvgHiddenTag(tag)) return;
     if (!is_root) {
         const hid = unsafe { JS_GetPropertyStr(ctx, node, "hidden") };
         const is_hid = hid.tag == JS_TAG_BOOL && itsIsTruthy(ctx, hid);
@@ -1963,6 +1999,18 @@ fn itsWalkRenderedText(
     const is_block_container = is_block || (is_root && itsIsBlockDisplay(disp));
     const items_start = items.items.len;
 
+    let child_in_svg = in_svg;
+    let child_in_svg_text = in_svg_text;
+    if (std.mem.eql(u8, tag, "svg")) {
+        child_in_svg = true;
+        child_in_svg_text = false;
+    } else if (in_svg && std.mem.eql(u8, tag, "foreignobject")) {
+        child_in_svg = false;
+        child_in_svg_text = false;
+    } else if (in_svg && itsIsSvgTextTag(tag)) {
+        child_in_svg_text = true;
+    }
+
     const kids = itsGetChildrenArray(ctx, node);
     defer JS_FreeValue(ctx, kids);
     const klen = itsGetArrayLength(ctx, kids);
@@ -1970,13 +2018,13 @@ fn itsWalkRenderedText(
         let ki: u32 = 0;
         while (ki < klen) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, ki);
-            itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, false);
+            itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, false, child_in_svg, child_in_svg_text);
             JS_FreeValue(ctx, child);
         }
     } else {
         let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
         while (itsIsObject(ch)) {
-            itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, false);
+            itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, false, child_in_svg, child_in_svg_text);
             const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
             JS_FreeValue(ctx, ch);
             ch = next;
@@ -2068,7 +2116,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     defer if (t := root_tt_owned) alloc.free(t);
     const root_tt: []const u8 = root_tt_owned ?? "none";
 
-    itsWalkRenderedText(ctx, alloc, &items, root, root_vis, root_ws, root_tt, true);
+    itsWalkRenderedText(ctx, alloc, &items, root, root_vis, root_ws, root_tt, true, false, false);
 
     // 1. Merge consecutive collapsible text items and collapse adjacent spaces
     let merged: std.ArrayList(RenderedItem) = .empty;

@@ -5620,3 +5620,7 @@
 ## Phase 1600: `innerText` 嵌入/隐藏标签忽略 (+8) 与 WebP/JPEG 尺寸嗅探
 - **`innerText/getter.html` 跃升至 246/276**：一次扫平 `iframe`/`audio`/`video`/`object`/`noembed`/`noframes` 8 项用例，仅余 30 子测。
 - **`the-img-element/`**：`__capsurf_fetchImageLoad` 已具备完整 `cat.jpg` (`320x240`) 解析能力，下轮运行时探针定位 `naturalWidth` 仍为 0 的实际数据流路径。
+
+## Phase 1601: `innerText` `<svg>` 子树过滤与 `naturalWidth` 运行时探针定案
+- **`innerText/getter.html` (248/276)**：`<svg><defs>`/`<svg><stop>` 非渲染文本清零，仅余 28 子测。
+- **`naturalWidth-naturalHeight-width-height.html` 定案**：探针证明 `cat.jpg` 已正确解析为 `320x240`；真正阻塞在于 `window.onload` 未等待动态 `<img>` 加载完成及 `srcSet` 属性大小写处理。

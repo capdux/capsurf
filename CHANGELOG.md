@@ -7962,3 +7962,7 @@
 - `src/js/impl/html_innertext_slot_impl.cp`: `itsIsHiddenTag` 补充 `noembed`/`noframes`，`itsWalkRenderedText` 提前截断列表补充 `iframe`/`audio`/`video`/`object`（`getter.html` **238 → 246/276, +8!**）。
 - `src/js/impl/html_image_iframe_impl.cp`: `__capsurf_fetchImageLoad` 补齐 WebP (`VP8 `/`VP8L`/`VP8X`) 与 JPEG (`SOF0..SOF3`) 尺寸嗅探。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1600 进展。
+
+## Phase 1601: `innerText/getter.html` 246→248/276 (`<svg>` 过滤) & `naturalWidth` 双根因锁定 (2026-12-14)
+- `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsIsSvgHiddenTag` / `itsIsSvgTextTag`，`itsWalkRenderedText` 维护 `in_svg` / `in_svg_text` 状态并在 `foreignobject` 复位（`getter.html` **246 → 248/276**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `naturalWidth-naturalHeight-width-height.html` 探针发现（`window.onload` 早于动态 `<img>` 完成、`srcSet` 大小写属性）。
