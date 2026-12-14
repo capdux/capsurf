@@ -5616,3 +5616,7 @@
 ## Phase 1599: 惰性 `<template>` 文档原型链修复与 `::first-letter`/`<textarea>` 忽略
 - **`the-img-element/` (+30 子测)**：`<template>.content.cloneNode(true)` 走 `inert_doc.createElement("img")` 时因 `_isHtml === undefined` 误入 XML 分支丢失 `dataset`；修复后 `naturalWidth-naturalHeight-width-height.html` 解封全部 257 子测。
 - **`innerText/getter.html` (238/276)**：`::first-letter` 与 `<textarea>` 全绿，下步推进 `<iframe>` 内容忽略。
+
+## Phase 1600: `innerText` 嵌入/隐藏标签忽略 (+8) 与 WebP/JPEG 尺寸嗅探
+- **`innerText/getter.html` 跃升至 246/276**：一次扫平 `iframe`/`audio`/`video`/`object`/`noembed`/`noframes` 8 项用例，仅余 30 子测。
+- **`the-img-element/`**：`__capsurf_fetchImageLoad` 已具备完整 `cat.jpg` (`320x240`) 解析能力，下轮运行时探针定位 `naturalWidth` 仍为 0 的实际数据流路径。

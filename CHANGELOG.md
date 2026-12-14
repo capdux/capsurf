@@ -7957,3 +7957,8 @@
 - `src/js/impl/index_boot_impl.cp`: `qjs_ib_doc_create_element` 将惰性模板文档（`_isInertTemplateDocument || _isTemplateDoc`）且 `_isHtml === undefined` 视为 HTML 文档，避免克隆 `<img>` 走 XML 分支丢失 `HTMLElement.prototype.dataset`（`/the-img-element/` **27/28 → 57/285, +30!**）。
 - `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsApplyFirstLetterTransform` 并在早退条件加入 `textarea`（`getter.html` **235 → 238/276**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1599 进展。
+
+## Phase 1600: `innerText/getter.html` 238→246/276 (+8) & WebP/JPEG 尺寸嗅探 (2026-12-14)
+- `src/js/impl/html_innertext_slot_impl.cp`: `itsIsHiddenTag` 补充 `noembed`/`noframes`，`itsWalkRenderedText` 提前截断列表补充 `iframe`/`audio`/`video`/`object`（`getter.html` **238 → 246/276, +8!**）。
+- `src/js/impl/html_image_iframe_impl.cp`: `__capsurf_fetchImageLoad` 补齐 WebP (`VP8 `/`VP8L`/`VP8X`) 与 JPEG (`SOF0..SOF3`) 尺寸嗅探。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1600 进展。

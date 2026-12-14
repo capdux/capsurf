@@ -1103,6 +1103,8 @@ fn itsIsHiddenTag(tag: []const u8): bool {
     return std.mem.eql(u8, tag, "script") ||
         std.mem.eql(u8, tag, "style") ||
         std.mem.eql(u8, tag, "noscript") ||
+        std.mem.eql(u8, tag, "noembed") ||
+        std.mem.eql(u8, tag, "noframes") ||
         std.mem.eql(u8, tag, "template") ||
         std.mem.eql(u8, tag, "head") ||
         std.mem.eql(u8, tag, "title") ||
@@ -1942,7 +1944,10 @@ fn itsWalkRenderedText(
     if (is_block) {
         * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
     }
-    if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas")) {
+    if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
+        std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas") ||
+        std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "audio") ||
+        std.mem.eql(u8, tag, "video") || std.mem.eql(u8, tag, "object")) {
         if (is_atomic_inline && !vis_hidden) {
             * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }

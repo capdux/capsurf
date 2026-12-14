@@ -4947,8 +4947,35 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        ok = true;
         \\      } else if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
         \\                 b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+        \\        if (b.length >= 30 && b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x20) {
+        \\          w = b[26] | ((b[27] & 0x3f) << 8);
+        \\          h = b[28] | ((b[29] & 0x3f) << 8);
+        \\        } else if (b.length >= 25 && b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x4c) {
+        \\          w = (b[21] | ((b[22] & 0x3f) << 8)) + 1;
+        \\          h = ((b[22] >> 6) | (b[23] << 2) | ((b[24] & 0x0f) << 10)) + 1;
+        \\        } else if (b.length >= 30 && b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x58) {
+        \\          w = (b[24] | (b[25] << 8) | (b[26] << 16)) + 1;
+        \\          h = (b[27] | (b[28] << 8) | (b[29] << 16)) + 1;
+        \\        }
         \\        ok = true;
         \\      } else if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+        \\        var pos = 2;
+        \\        while (pos + 3 < b.length) {
+        \\          if (b[pos] !== 0xff) { pos++; continue; }
+        \\          while (pos < b.length && b[pos] === 0xff) pos++;
+        \\          if (pos >= b.length) break;
+        \\          var marker = b[pos++];
+        \\          if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) continue;
+        \\          if (pos + 1 >= b.length) break;
+        \\          var segLen = (b[pos] << 8) | b[pos + 1];
+        \\          if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) && pos + 6 < b.length) {
+        \\            h = (b[pos + 3] << 8) | b[pos + 4];
+        \\            w = (b[pos + 5] << 8) | b[pos + 6];
+        \\            break;
+        \\          }
+        \\          if (segLen < 2 || pos + segLen > b.length) break;
+        \\          pos += segLen;
+        \\        }
         \\        ok = true;
         \\      } else if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) {
         \\        ok = true;

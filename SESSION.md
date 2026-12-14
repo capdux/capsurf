@@ -11046,3 +11046,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1599 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**4/5 (27/28 → 57/285, +30 子测!)**（`index_boot_impl.cp` 修复惰性 `<template>` 文档 `createElement("img")` XML 误判，`naturalWidth-naturalHeight-width-height.html` 解封全 257 子测！）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**235/276 → 238/276 (+3 子测!)**（`::first-letter` 与 `<textarea>` 全绿，新暴露 `<iframe>` 忽略）。
+
+### **[Agent]**
+- **Phase 1600 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`the-innertext-and-outertext-properties/getter.html`**：**238/276 → 246/276 (+8 子测!)**（`iframe`/`audio`/`video`/`object`/`noembed`/`noframes` 忽略全绿，新暴露 `<svg><defs>`/`<svg><stop>` 非渲染文本）；
+  - **`the-img-element/`**：`4/5` (**57/285**，`__capsurf_fetchImageLoad` 补齐 WebP/JPEG SOF0..SOF3 尺寸嗅探，但 `cat.jpg` 仍为 0，下轮探针定位实际分支）。
