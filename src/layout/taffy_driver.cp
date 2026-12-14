@@ -3356,7 +3356,9 @@ fn td_buildTaffySubtree(
                     if (is_break) {
                         let br_s = taffy.Style{};
                         br_s.size.width = taffy.Dimension.length(0.0);
-                        br_s.size.height = taffy.Dimension.length(0.0);
+                        br_s.size.height = taffy.Dimension.length(
+                            if (seg_len == 0 && parent_strut_h > 0.0) parent_strut_h else 0.0,
+                        );
                         ctx.taffy_tree.setStyle(child_taffy_ids.items[ci], br_s)?;
                         line_ids.append(ctx.allocator, child_taffy_ids.items[ci])?;
                     }
@@ -4150,6 +4152,49 @@ fn td_computeInlineParentAbsStaticPos(
     return out;
 }
 
+fn td_maxFloatedDescBottom(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+    box_id: u32,
+    depth: u32,
+): f32 {
+    if (box_id == NULL_BOX_ID || depth > 64) {
+        return 0.0;
+    }
+    let max_b: f32 = 0.0;
+    let cid = ctx.box_tree.nodes.items[@as(usize, box_id)].first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && guard < 4096) : (guard += 1) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cnode.style.out_of_flow) {
+            if (cnode.style.taffy_style.float != .None) {
+                if (cnode.dom_node != NULL_NODE) {
+                    const dom_idx: usize = @as(usize, cnode.dom_node);
+                    if (dom_idx < layout_tree.dom_to_box.items.len) {
+                        const clb = layout_tree.dom_to_box.items[dom_idx];
+                        if (clb != NULL_BOX && @as(usize, clb) < layout_tree.boxes.items.len) {
+                            const cbox = &layout_tree.boxes.items[@as(usize, clb)];
+                            const cb_end = cbox.border_box.y + cbox.border_box.height + cbox.margin.bottom;
+                            if (cb_end > max_b) {
+                                max_b = cb_end;
+                            }
+                        }
+                    }
+                }
+            } else if (cnode.style.display == .Inline || cnode.style.display == .Block) {
+                if (cnode.style.overflow_y == .Visible) {
+                    const sub_b = td_maxFloatedDescBottom(ctx, layout_tree, cid, depth + 1);
+                    if (sub_b > max_b) {
+                        max_b = sub_b;
+                    }
+                }
+            }
+        }
+        cid = cnode.next_sibling;
+    }
+    return max_b;
+}
+
 fn td_projectSubtree(
     ctx: *TaffyDriverCtx,
     layout_tree: *MoliLayoutTree,
@@ -4252,7 +4297,27 @@ fn td_projectSubtree(
         } else {
             abs_x = p_cb.x + p_cb.width - box_w - t_layout.margin.right;
         }
-        abs_y = p_cb.y + t_layout.margin.top;
+        let float_base_y: f32 = p_cb.y;
+        if (pnode := parent_node_opt) {
+            let sib_id = pnode.first_child;
+            let sguard: u32 = 0;
+            while (sib_id != NULL_BOX_ID && sib_id != box_id && sguard < 4096) : (sguard += 1) {
+                const snode = &ctx.box_tree.nodes.items[@as(usize, sib_id)];
+                if (snode.kind == .Replaced && td_eqlIgnoreCaseAscii(snode.tag_name, "br")) {
+                    const s_tid = ctx.box_to_taffy.items[@as(usize, sib_id)];
+                    if (s_tid != NULL_TAFFY_NODE) {
+                        if (s_layout := ctx.taffy_tree.layout(s_tid) catch null) {
+                            const br_bottom = parent_y + s_layout.location.y + s_layout.size.height;
+                            if (br_bottom > float_base_y) {
+                                float_base_y = br_bottom;
+                            }
+                        }
+                    }
+                }
+                sib_id = snode.next_sibling;
+            }
+        }
+        abs_y = float_base_y + t_layout.margin.top;
         if (node.style.position == .Relative) {
             if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
                 const rel = td_computeRelativeOffsets(cv, p_cb.width, block_cb_h);
@@ -4659,6 +4724,21 @@ fn td_projectSubtree(
                 depth + 1,
             )?;
             child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
+        }
+    }
+    if (!is_root
+        && node.style.taffy_style.size.height.isAuto()
+        && node.style.clipsDescendantPaint(containment_eligible))
+    {
+        const cur_bottom = layout_tree.boxes.items[@as(usize, lbox_id)].content_box.y
+            + layout_tree.boxes.items[@as(usize, lbox_id)].content_box.height;
+        const max_fl_b = td_maxFloatedDescBottom(ctx, layout_tree, box_id, 0);
+        if (max_fl_b > cur_bottom) {
+            const grow = max_fl_b - cur_bottom;
+            const lb = &layout_tree.boxes.items[@as(usize, lbox_id)];
+            lb.content_box.height += grow;
+            lb.padding_box.height += grow;
+            lb.border_box.height += grow;
         }
     }
 }

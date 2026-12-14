@@ -5596,3 +5596,7 @@
 ## Phase 1594: `the-textarea-element` 17/17 满分收官与逻辑偏移/RTL IFC 基建
 - **6 行修复达成全目录 100%**：`textarea-newline-bidi-ref.html` 中的 `&lrm;` 未解码导致作为 5 字符字面量渲染，补齐 `&lrm;`/`&rlm;` 后 `/html/semantics/forms/the-textarea-element/` 立即 **17/17 (21/21, 2.2s)** 满贯收官。
 - **`static-position` RTL 大幅收敛**：同步 `direction: .Rtl` 与 `inset-block*`/`inset-inline*` 后，3 项 RTL `htb-*` 像素差削减 **50%–81%**。
+
+## Phase 1595: `form-submission-0` & `FileAPI/file` 双满分收官与 `static-inside-float-inside-inline` 清零 50,800px
+- **Forms / FileAPI 双 100%**：CESU-8 孤立代理项转 `U+FFFD`、multipart CRLF/百分号转义与 `/echo-content.py` 本地路由联手拿下 `form-submission-0` (**5/5, 30/30**) 与 `FileAPI/file` (**5/5, 97/97**)。
+- **CSS2 `abspos` 推进至 9/10**：修复 `<br>` strut 高度、前置 `<br>` 对 `is_ifc_float` 的基准推进以及 `overflow: hidden` BFC 随 float 扩高后，一次性清零 `50,800px`；仅余 `static-inside-table-cell` 的 `painter.cp` 层序（Layer 6 vs Layer 3）。

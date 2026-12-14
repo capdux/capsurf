@@ -174,13 +174,57 @@ fn ffIsInstanceOfGlobalCtor(ctx: *JSContext, val: JSValue, ctor_name: [*c]const 
     return ok;
 }
 
+fn ffHasCesu8Surrogate(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 2 < s.len) : (i += 1) {
+        if (s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn ffSanitizeUSVSlice(s: []const u8): ([]u8)? {
+    if (!ffHasCesu8Surrogate(s)) return ffDupSlice(s);
+    const alloc = std.heap.c_allocator;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 2 < s.len && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
 fn ffToUSVSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (cstr == null) return null;
     defer JS_FreeCString(ctx, cstr);
     const slice = unsafe { cstr.?[0..len] };
-    return ffDupSlice(slice);
+    return ffSanitizeUSVSlice(slice);
 }
 
 fn ffToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
@@ -189,7 +233,10 @@ fn ffToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     if (cstr == null) return jsException();
     defer JS_FreeCString(ctx, cstr);
     const slice = unsafe { cstr.?[0..len] };
-    return ffNewJsStr(ctx, slice);
+    if (!ffHasCesu8Surrogate(slice)) return ffNewJsStr(ctx, slice);
+    const san = ffSanitizeUSVSlice(slice) ?? return jsException();
+    defer ffFreeSlice(san);
+    return ffNewJsStr(ctx, san);
 }
 
 fn ffEqAsciiIgnoreCase(a: []const u8, b: []const u8): bool {

@@ -1368,6 +1368,64 @@ struct RrFormDataCtOut {
     ct: []u8;
 }
 
+fn rrAppendNormalizedCRLF(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '\r') {
+            * = buf.appendSlice(alloc, "\r\n") catch {};
+            if (i + 1 < s.len && s[i + 1] == '\n') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if (s[i] == '\n') {
+            * = buf.appendSlice(alloc, "\r\n") catch {};
+            i += 1;
+        } else {
+            * = buf.append(alloc, s[i]) catch {};
+            i += 1;
+        }
+    }
+}
+
+fn rrAppendEscapedFdName(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '\r') {
+            * = buf.appendSlice(alloc, "%0D%0A") catch {};
+            if (i + 1 < s.len && s[i + 1] == '\n') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if (s[i] == '\n') {
+            * = buf.appendSlice(alloc, "%0D%0A") catch {};
+            i += 1;
+        } else if (s[i] == '"') {
+            * = buf.appendSlice(alloc, "%22") catch {};
+            i += 1;
+        } else {
+            * = buf.append(alloc, s[i]) catch {};
+            i += 1;
+        }
+    }
+}
+
+fn rrAppendEscapedFdFilename(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '\r') {
+            * = buf.appendSlice(alloc, "%0D") catch {};
+        } else if (s[i] == '\n') {
+            * = buf.appendSlice(alloc, "%0A") catch {};
+        } else if (s[i] == '"') {
+            * = buf.appendSlice(alloc, "%22") catch {};
+        } else {
+            * = buf.append(alloc, s[i]) catch {};
+        }
+    }
+}
+
 fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOut, alloc: std.mem.Allocator): JSValue {
     const boundary = "----CapSurfFormBoundary7MA4YWxkTrZu0gW";
     if (ct_s := std.fmt.allocPrint(alloc, "multipart/form-data; boundary={s}", .{boundary}) catch null) {
@@ -1414,7 +1472,7 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
                 * = buf.appendSlice(alloc, "--") catch {};
                 * = buf.appendSlice(alloc, boundary) catch {};
                 * = buf.appendSlice(alloc, "\r\nContent-Disposition: form-data; name=\"") catch {};
-                * = buf.appendSlice(alloc, k_str) catch {};
+                rrAppendEscapedFdName(alloc, &buf, k_str);
                 * = buf.appendSlice(alloc, "\"") catch {};
 
                 const is_file = JS_IsFunction(ctx, file_ctor) && JS_IsInstanceOf(ctx, v_val, file_ctor) > 0;
@@ -1432,7 +1490,7 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
                         JS_FreeValue(ctx, fn_val);
                     }
                     * = buf.appendSlice(alloc, "; filename=\"") catch {};
-                    * = buf.appendSlice(alloc, fname) catch {};
+                    rrAppendEscapedFdFilename(alloc, &buf, fname);
                     * = buf.appendSlice(alloc, "\"\r\nContent-Type: ") catch {};
                     if (fn_ptr != null) JS_FreeCString(ctx, fn_ptr);
 
@@ -1457,7 +1515,7 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
                     let v_len: usize = 0;
                     const v_ptr = rrToStringSlice(ctx, v_val, &v_len);
                     if (v_ptr != null) {
-                        * = buf.appendSlice(alloc, unsafe { v_ptr.?[0..v_len] }) catch {};
+                        rrAppendNormalizedCRLF(alloc, &buf, unsafe { v_ptr.?[0..v_len] });
                         JS_FreeCString(ctx, v_ptr);
                     }
                     * = buf.appendSlice(alloc, "\r\n") catch {};

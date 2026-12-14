@@ -4015,6 +4015,49 @@ fn wptMakeHttpMetaJson(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body_buf.items);
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/echo-content.py") || std.mem.endsWith(u8, path_no_q, "/echo-content.h2.py")) {
+        let m_len: usize = 0;
+        let m_ptr: ([*]const u8)? = null;
+        let req_method: []const u8 = "GET";
+        if (argc >= 2) {
+            m_ptr = JS_ToCStringLen2(raw_ctx, &m_len, unsafe { argv[1] }, 0);
+            if (m_ptr != null && m_len > 0) req_method = unsafe { m_ptr.?[0..m_len] };
+        }
+        defer if (m_ptr != null) JS_FreeCString(raw_ctx, m_ptr);
+
+        let b_len: usize = 0;
+        let b_ptr: ([*]const u8)? = null;
+        let req_body: []const u8 = "";
+        if (argc >= 3) {
+            b_ptr = JS_ToCStringLen2(raw_ctx, &b_len, unsafe { argv[2] }, 0);
+            if (b_ptr != null) req_body = unsafe { b_ptr.?[0..b_len] };
+        }
+        defer if (b_ptr != null) JS_FreeCString(raw_ctx, b_ptr);
+
+        let ct_len: usize = 0;
+        let ct_ptr: ([*]const u8)? = null;
+        let req_ct: []const u8 = "NO";
+        if (argc >= 4) {
+            ct_ptr = JS_ToCStringLen2(raw_ctx, &ct_len, unsafe { argv[3] }, 0);
+            if (ct_ptr != null && ct_len > 0) req_ct = unsafe { ct_ptr.?[0..ct_len] };
+        }
+        defer if (ct_ptr != null) JS_FreeCString(raw_ctx, ct_ptr);
+
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        hdr_buf.appendSlice(alloc, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"x-request-method\":\"") catch return jsNull();
+        let esc_buf: [512]u8 = undefined;
+        hdr_buf.appendSlice(alloc, wptEscapeJsonString(req_method, esc_buf[0..])) catch return jsNull();
+        hdr_buf.appendSlice(alloc, "\",\"x-request-content-type\":\"") catch return jsNull();
+        hdr_buf.appendSlice(alloc, wptEscapeJsonString(req_ct, esc_buf[0..])) catch return jsNull();
+        hdr_buf.appendSlice(alloc, "\",\"x-request-content-length\":\"") catch return jsNull();
+        let cl_tmp: [32]u8 = undefined;
+        const cl_str = std.fmt.bufPrint(&cl_tmp, "{d}", .{req_body.len}) catch "0";
+        hdr_buf.appendSlice(alloc, cl_str) catch return jsNull();
+        hdr_buf.append(alloc, '"') catch return jsNull();
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, req_body);
+    }
+
     // Fallback to static WPT fixture file
     if (g_wpt_fixture_root.len == 0) return jsNull();
     const path_opt = wptStripWptOriginPrefix(path_no_q);

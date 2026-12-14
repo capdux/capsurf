@@ -308,7 +308,7 @@
 | `/html/semantics/grouping-content/` (27 全量) | **24/27 (57/60, 88.9%)** | Phase 1298 修复 `cascade.cp` 祖先列表查找与 `box_builder.cp` 非列表容器透传计数器及 `painter.cp` `<pre>` 换行（`list-owner-ul/ol`、`not-being-rendered`、`reversed-1d`、`pre-reftest-001` 通过） |
 | `/css/CSS2/bidi-text/` (48 全量) | **6/48 (6/48, 12.5%)** | Phase 1208 摸底；`bidi-box-model-*.xht` reftest |
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |
-| `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
+| `/css/CSS2/abspos/` (10 全量) | **9/10 (9/10, 90.0%, Phase 1595 `wpt_native_cli`)** | Phase 1595 `taffy_driver.cp` 修复 `static-inside-float-inside-inline`（清零 50,800px 全绿）；仅余 `static-inside-table-cell`（`painter.cp` 层序 10,000px） |
 | `/html/semantics/forms/the-textarea-element/` (17 全量) | **17/17 (100.0%, 21/21, Phase 1594 `wpt_native_cli`)** | Phase 1594 `src/html/entities.cp` 补齐命名实体 `&lrm;`/`&rlm;`（`textarea-newline-bidi.html` 全绿） | **100% 满贯收官!** |
 | `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
@@ -360,7 +360,7 @@
 | `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
-| `/FileAPI/file/` (5 全量) | **4/5 (94/97, 80.0%)** | Phase 1276 补 `serializeFormDataBody` `Uint8Array` 读取 `val._bytes` 与参数转义（**+3/+43**）；仅余 `send-file-formdata-controls` 3 条 CRLF 规范化 |
+| `/FileAPI/file/` (5 全量) | **5/5 (100.0%, 97/97, Phase 1595 `wpt_native_cli`)** | Phase 1595 `request_response_impl.cp` multipart CRLF/转义 + `wpt_native_runner.cp` `/echo-content.py` 本地路由（**+4/+46**） | **100% 满贯收官!** |
 | `/svg/coordinate-systems/` (15 全量) | **8/15 (53.3%)** | Phase 1429 复测 `8/15 (8/15 subtests)`（`url(#pattern)` 未命中渐变返回透明） |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
@@ -371,7 +371,7 @@
 | `/close-watcher/` (3 全量) | **0/3 (0/3, 0.0%)** | Phase 1266 摸底；`CloseWatcher` 接口未定义 |
 | `/mimesniff/` (1 全量) | **0/1 (530/1,898, 0.0%)** | Phase 1266 摸底；MIME 嗅探与脚本类型匹配 |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
-| `/html/semantics/forms/form-submission-0/` (5 全量) | **4/5 (28/30, 80.0%)** | Phase 1250 兼容 `ParsedElement` 自有 `action` 及默认 `_self` 导航当前 iframe（`getactionurl` 通过，**+1/+1**）；仅余 `form-data-set-usv.html` |
+| `/html/semantics/forms/form-submission-0/` (5 全量) | **5/5 (100.0%, 30/30, Phase 1595 `wpt_native_cli`)** | Phase 1595 `formdata_filereader_impl.cp` CESU-8 孤立代理项转 U+FFFD（`form-data-set-usv.html` 全绿） | **100% 满贯收官!** |
 | `/selection/caret/` (7 全量) | **4/7 (12/31, 57.1%)** | Phase 1279 补 `action_sequence` `key` 动作（**+6 子测**）；余 `contenteditable` 方向键与 `after-designMode-off` reftest |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |

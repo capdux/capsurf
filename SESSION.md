@@ -11018,3 +11018,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1594 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/forms/the-textarea-element/`**：**16/17 → 17/17 (100.0% PASS, 21/21 subtests, 2.2s!)**（`src/html/entities.cp` 补齐 `&lrm;`/`&rlm;`）；
   - **`/css/css-position/static-position/`**：**14/26**（0 回归，`taffy_driver.cp` 改用 `computeLayoutWithMeasure` + IFC `direction: rtl` 同步；`cascade.cp` 补齐 `inset-block*`/`inset-inline*`；像素差大幅下降：`htb-ltr-rtl` `3,240→1,620px` **-50%**、`htb-rtl-ltr` `9,504→1,824px` **-81%**、`htb-rtl-rtl` `3,804→1,380px` **-64%**）。
+
+### **[Agent]**
+- **Phase 1595 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **DOUBLE 100.0% + 清零 50,800px!**
+    - **`/html/semantics/forms/form-submission-0/`**：**4/5 → 5/5 (100.0% PASS, 30/30 subtests, 921ms!)**（`formdata_filereader_impl.cp` CESU-8 孤立代理项转 U+FFFD）；
+    - **`/FileAPI/file/`**：**1/5 → 5/5 (100.0% PASS, 97/97 subtests, 643ms!)**（`request_response_impl.cp` multipart CRLF/`%0D`/`%0A`/`%22` + `wpt_native_runner.cp` `/echo-content.py` 本地路由）；
+    - **`/css/CSS2/abspos/`**：**8/10 → 9/10**（`taffy_driver.cp` 修复 `static-inside-float-inside-inline.html` **50,800px → 0px PASS!**，仅余 `static-inside-table-cell` `10,000px` `painter.cp` 层序）。

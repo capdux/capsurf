@@ -7927,3 +7927,10 @@
 - `src/layout/taffy_driver.cp`: `td_resolveOutOfFlowBox` 改为 `computeLayoutWithMeasure`；`td_buildTaffySubtree` 在 `row_style`/IFC `style` 同步 `direction: .Rtl`。
 - `src/css/cascade.cp`: 新增 `applyPhysicalInset`，补齐 `inset-block*`/`inset-inline*` 逻辑偏移解析（`htb-ltr-rtl` `-50%`、`htb-rtl-ltr` `-81%`、`htb-rtl-rtl` `-64%`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1594 进展。
+
+## Phase 1595: DOUBLE 100%! `form-submission-0` 5/5, `FileAPI/file` 5/5 & `abspos` 9/10 (2026-12-14)
+- `src/js/impl/formdata_filereader_impl.cp`: 新增 `ffHasCesu8Surrogate`/`ffSanitizeUSVSlice`，在 `ffToUSVSlice`/`ffToUSVStringVal` 中将孤立 CESU-8 代理项替换为 `U+FFFD`（`/html/semantics/forms/form-submission-0/` **5/5, 30/30 = 100.0% PASS!**）。
+- `src/js/impl/request_response_impl.cp`: `rrSerializeFormDataBody` 补齐 `\r\n?|\n -> \r\n` 规范化与 `name`/`filename` `%0D`/`%0A`/`%22` 转义。
+- `src/eval/wpt_native_runner.cp`: `wptNativeHttpRequest` 补齐 `/echo-content.py`（`echo-content.h2.py`）本地路由（`/FileAPI/file/` **5/5, 97/97 = 100.0% PASS!**）。
+- `src/layout/taffy_driver.cp`: 修复空 `<br>` 行段保留 `parent_strut_h`、`is_ifc_float` 避让前置 `<br>` 行盒、`overflow: hidden` BFC 自动高度随剥离 float 扩展（`static-inside-float-inside-inline.html` 清零 **50,800px**，`/css/CSS2/abspos/` **9/10**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1595 进展。
