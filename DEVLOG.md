@@ -5796,3 +5796,7 @@
 ### Phase 1644 (2026-12-15)
 - `painter.cp` previously disabled rendering on negative `viewBox` dimensions (`<= 0.0`). Distinguishing `== 0.0` (disable) from `< 0.0` (ignore) closed `viewBox-baseVal-change-invalid.html`.
 - Propagated `has_before_content`/`has_after_content` from `moli_adapter.cp` to `taffy_driver.cp` so empty `content: ""` pseudo-elements create grid/flex items.
+
+### Phase 1645 (2026-12-15)
+- Fixed lone surrogates, `{{GET[encoding]}}`, WebSocket `/echo-query`, and `resource.py` to lift `query-encoding/` from **10/16 → 14/16 (87.5%)**.
+- Fixed negative SVG `width`/`height` disabling synthesized `viewBox` (exact `2 × 720 = 1,440px`), closing `viewBox-synthesized-in-img-001.tentative.html` (**11/15** in `svg/coordinate-systems/`).

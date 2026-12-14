@@ -8203,3 +8203,9 @@
 - `src/render/painter.cp`: added `parseSvgViewBoxAttr` (ignore negative `viewBox` width/height, disable only on `0`), `<img>` viewBox synthesis validation, and `#viewId` fragment override (`viewBox-baseVal-change-invalid.html` **PASS**; dir **`9/15 → 10/15`**).
 - `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: propagated `has_before_content`/`has_after_content` and generated empty `::before`/`::after` grid/flex leaf nodes.
 - `test/stats.md`: **PASS = 7,237 / 11,795 (61.4%)**, `subtests PASS = 297,498 / 513,608`.
+
+### Phase 1645 (2026-12-15) — `query-encoding/` `10/16 → 14/16` & `viewBox-synthesized-in-img-001` **PASS** (**+5 files**)
+- `src/js/impl/window_lifecycle_doc_impl.cp`: CESU-8 lone surrogate encoding (`%EF%BF%BD` / `%26%2365533%3B`).
+- `src/eval/wpt_native_runner.cp` & `src/js/impl/locks_ws_impl.cp`: `{{GET[encoding]}}`, `{{ports[ws][0]}}`, `/echo-query`, and `/query-encoding/resources/resource.py` (`query-encoding/` **`10/16 → 14/16, 55/61`**).
+- `src/render/painter.cp`: only disable synthesized `viewBox` when `width == 0.0 || height == 0.0` (ignore negative values) and pass `doc_url` in `paintBackgroundImage` (`viewBox-synthesized-in-img-001.tentative.html` **PASS**; `svg/coordinate-systems/` **`10/15 → 11/15`**).
+- `test/stats.md`: **PASS = 7,242 / 11,795 (61.4%)**, `subtests PASS = 297,502 / 513,609`.

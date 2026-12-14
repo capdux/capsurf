@@ -2192,6 +2192,7 @@ fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator,
     const cs_raw = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) wldToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "UTF-8") catch unreachable;
     defer alloc.free(cs_raw);
     const cs = wldResolveEncodingLabelSlice(cs_raw) orelse "UTF-8";
+    const is_utf8 = std.mem.eql(u8, cs, "UTF-8") || std.mem.eql(u8, cs, "UTF-16LE") || std.mem.eql(u8, cs, "UTF-16BE");
     const is_euc_kr = std.mem.eql(u8, cs, "EUC-KR");
     const for_form = if (argc >= 3) jsToBool(ctx, unsafe { argv[2] }) else false;
 
@@ -2200,6 +2201,16 @@ fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator,
 
     let i: usize = 0;
     while (i < raw_q.len) {
+        // Lone CESU-8 surrogate (0xED 0xA0..0xBF 0x80..0xBF): replace with U+FFFD
+        if (raw_q[i] == 0xED && i + 2 < raw_q.len && raw_q[i + 1] >= 0xA0 && raw_q[i + 1] <= 0xBF && raw_q[i + 2] >= 0x80 && raw_q[i + 2] <= 0xBF) {
+            if (is_utf8) {
+                out.appendSlice(alloc, "%EF%BF%BD") catch {};
+            } else {
+                out.appendSlice(alloc, "%26%2365533%3B") catch {};
+            }
+            i += 3;
+            continue;
+        }
         const seq_len = std.unicode.utf8ByteSequenceLength(raw_q[i]) catch 1;
         const end = @min(i + seq_len, raw_q.len);
         const cp: u21 = if (end - i == seq_len) (std.unicode.utf8Decode(raw_q[i..end]) catch @as(u21, raw_q[i])) else @as(u21, raw_q[i]);

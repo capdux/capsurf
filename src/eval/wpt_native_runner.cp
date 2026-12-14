@@ -3661,6 +3661,10 @@ fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
                             repl = "8443";
                         } else if (std.mem.eql(u8, key, "ports[https][1]")) {
                             repl = "8444";
+                        } else if (std.mem.eql(u8, key, "ports[ws][0]")) {
+                            repl = "9001";
+                        } else if (std.mem.eql(u8, key, "ports[wss][0]")) {
+                            repl = "9443";
                         } else if (std.mem.eql(u8, key, "location[server]")) {
                             repl = "http://web-platform.test:8000";
                         } else if (std.mem.eql(u8, key, "location[host]")) {
@@ -3892,6 +3896,27 @@ fn wptMakeHttpMetaJson(
     out.appendSlice(alloc, b64) catch return jsNull();
     out.appendSlice(alloc, "\"}") catch return jsNull();
     return JS_NewStringLen(raw_ctx, out.items.ptr, out.items.len);
+}
+
+@c fn wptNativeWsEchoQuery(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsNull();
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = unsafe { u_ptr.?[0..u_len] };
+
+    if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
+        const path_no_q = raw_url[0..q_idx];
+        if (std.mem.endsWith(u8, path_no_q, "/echo-query")) {
+            const after_q = raw_url[q_idx + 1 ..];
+            const h_idx = std.mem.indexOfScalar(u8, after_q, '#') orelse after_q.len;
+            const query = after_q[0..h_idx];
+            return JS_NewStringLen(raw_ctx, query.ptr, query.len);
+        }
+    }
+    return jsNull();
 }
 
 @c fn wptNativeHttpRequest(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4163,6 +4188,23 @@ fn wptMakeHttpMetaJson(
                 g_wpt_http_stash.append(alloc, new_e) catch {};
             }
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/css\",\"access-control-allow-origin\":\"*\"", "body {color: red;}");
+        }
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/query-encoding/resources/resource.py")) {
+        const type_opt = wptQueryParamAlloc(alloc, query, "type");
+        if (type_opt != null) {
+            const type_val = type_opt.?;
+            defer alloc.free(type_val);
+            if (std.mem.eql(u8, type_val, "html")) {
+                let raw_q: []const u8 = "";
+                if (q_idx := std.mem.indexOf(u8, query, "q=")) {
+                    const after_q = query[q_idx + 2 ..];
+                    const amp_idx = std.mem.indexOfScalar(u8, after_q, '&') orelse after_q.len;
+                    raw_q = after_q[0..amp_idx];
+                }
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html; charset=utf-8\",\"access-control-allow-origin\":\"*\"", raw_q);
+            }
         }
     }
 
@@ -4480,7 +4522,7 @@ pub struct WptNativeRunner {
             }
             let sub_html_opt: ([]u8)? = null;
             if (is_sub) {
-                sub_html_opt = wptSubstSubVarsAlloc(allocator, html);
+                sub_html_opt = wptApplySubVarsAlloc(allocator, rel_path, html);
                 if (sh := sub_html_opt) html = sh;
             }
             defer if (sh := sub_html_opt) allocator.free(sh);
@@ -4825,6 +4867,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
             const http_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeHttpRequest, "__capsurf_http_request", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
+            const ws_echo_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeWsEchoQuery, "__capsurf_ws_echo_query", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_ws_echo_query", ws_echo_fn);
             let base_buf = std.ArrayListUnmanaged(u8).empty;
             defer base_buf.deinit(allocator);
             let trimmed_name = name;

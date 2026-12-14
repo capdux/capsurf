@@ -9,6 +9,7 @@ import {
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
@@ -1175,6 +1176,39 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     JS_FreeValue(ctx, disp);
 }
 
+@c fn qjs_ws_async_echo_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const ws_obj = unsafe { func_data[0] };
+    const payload = unsafe { func_data[1] };
+    const rs_val = unsafe { JS_GetPropertyStr(ctx, ws_obj, "readyState") };
+    let rs: i32 = 0;
+    if (rs_val.tag == 0) {
+        * = JS_ToInt32(ctx, &rs, rs_val);
+    }
+    JS_FreeValue(ctx, rs_val);
+    if (rs == 3 || rs == 2) return jsUndefined();
+
+    * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(1)) };
+
+    const open_evt = lwCreateEvent(ctx, "open");
+    * = unsafe { JS_SetPropertyStr(ctx, open_evt, "target", JS_DupValue(ctx, ws_obj)) };
+    * = unsafe { JS_SetPropertyStr(ctx, open_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+    lwCallHandlerAndDispatch(ctx, ws_obj, "onopen", open_evt);
+    JS_FreeValue(ctx, open_evt);
+
+    const msg_evt = lwCreateEvent(ctx, "message");
+    * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "data", JS_DupValue(ctx, payload)) };
+    * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "target", JS_DupValue(ctx, ws_obj)) };
+    * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+    lwCallHandlerAndDispatch(ctx, ws_obj, "onmessage", msg_evt);
+    JS_FreeValue(ctx, msg_evt);
+
+    return jsUndefined();
+}
+
 @c fn qjs_ws_async_fail_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -1335,6 +1369,26 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
 
     const pna_blocked = lwIsPublicPageLocation(ctx, loc) && lwIsLoopbackHostname(host_s);
     * = pna_blocked;
+
+    const ws_echo_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_ws_echo_query") };
+    if (JS_IsFunction(ctx, ws_echo_fn)) {
+        const href_prop = unsafe { JS_GetPropertyStr(ctx, obj, "url") };
+        let eargs: [1]JSValue = [href_prop];
+        const echo_res = unsafe { JS_Call(ctx, ws_echo_fn, g, 1, @ptrCast(&eargs[0])) };
+        JS_FreeValue(ctx, href_prop);
+        JS_FreeValue(ctx, ws_echo_fn);
+        if (!jsIsException(echo_res) && echo_res.tag == JS_TAG_STRING) {
+            let efd: [2]JSValue = [obj, echo_res];
+            const echo_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_echo_cb, "wsAsyncEcho", 0, 0, 2, @ptrCast(&efd[0])) };
+            lwScheduleTimeout0(ctx, echo_cb);
+            JS_FreeValue(ctx, echo_cb);
+            JS_FreeValue(ctx, echo_res);
+            return obj;
+        }
+        if (jsIsException(echo_res)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, echo_res);
+    } else {
+        JS_FreeValue(ctx, ws_echo_fn);
+    }
 
     let fd: [1]JSValue = [obj];
     const fail_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_fail_cb, "wsAsyncFail", 0, 0, 1, @ptrCast(&fd[0])) };

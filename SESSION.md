@@ -11285,3 +11285,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`svg/coordinate-systems/`**: **`9/15` → `10/15` (2.606s)** — `viewBox-baseVal-change-invalid.html` **PASS**（`painter.cp` 新增 `parseSvgViewBoxAttr` 区分 `viewBox` 负值忽略与 0 值禁用渲染）。
   - `moli_adapter.cp` + `taffy_driver.cp`: 打通 `has_before_content` / `has_after_content` 语义透传与空内容 `::before`/`::after` 网格/Flex 叶节点生成。
   - SQLite `test/stats.db`: **`PASS = 7,237 / 11,795 (61.4%!)`** | `FAIL = 3,223` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,498 / 513,608**。
+
+- [2026-12-15 Phase 1645] [Agent] 合批编译 4 文件（`temp/fast_build.sh`, 19s, `transpiled=4`）并验收 **+5 文件**:
+  - **`html/infrastructure/urls/resolving-urls/query-encoding/`**: **`10/16` → `14/16 (87.5%, 55/61 subtests, 2.355s)`** — `window_lifecycle_doc_impl.cp` + `wpt_native_runner.cp` + `locks_ws_impl.cp`（孤立代理项、`{{GET[encoding]}}`、`{{ports[ws][0]}}`、`/echo-query`、`resource.py` 全过；仅余 `windows-1251/1252.html?include=submit` `<form action>` 字符集编码）。
+  - **`svg/coordinate-systems/`**: **`10/15` → `11/15`** — `viewBox-synthesized-in-img-001.tentative.html` **PASS**（`painter.cp` `wv == 0.0` / `hv == 0.0` 精确修复 1,440px！）。
+  - SQLite `test/stats.db`: **`PASS = 7,242 / 11,795 (61.4%!)`** | `FAIL = 3,218` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,502 / 513,609**。

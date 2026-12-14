@@ -3337,12 +3337,12 @@ fn paintSvgContainerRefWithViewBox(
         let synth_ok = true;
         if (wa := cnode.getAttribute("width")) {
             if (wv := parseSvgNum(wa)) {
-                if (wv <= 0.0) synth_ok = false;
+                if (wv == 0.0) synth_ok = false;
             }
         }
         if (ha := cnode.getAttribute("height")) {
             if (hv := parseSvgNum(ha)) {
-                if (hv <= 0.0) synth_ok = false;
+                if (hv == 0.0) synth_ok = false;
             }
         }
         if (synth_ok) {
@@ -4099,7 +4099,7 @@ fn paintBackgroundImage(
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
     if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-        paintImgSvg(canvas, allocator, src, box_rect, parent_clip);
+        paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, parent_clip, fit, pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
         return;
     }
     const file_buf = allocator.alloc(u8, 65536) catch return;
