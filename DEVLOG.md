@@ -5632,3 +5632,7 @@
 ## Phase 1603: `the-img-element` 单轮 +142 子测 (57→199/285) & `innerText` 仅余 17 子测
 - **单轮 +142 子测突破**：打通 `wpt_native_runner.cp` 的 `window.onload` eager 图片等待与 HTML `getAttribute` 大小写不敏感匹配后，`naturalWidth-naturalHeight-width-height.html` 从 `30/258` 一举飙升至 `172/258`；下步攻克 SVG `naturalWidth === 0` 边界。
 - **`innerText/getter.html` (259/276)**：仅余最后 17 子测，距离 **20/20 (100%)** 咫尺之遥。
+
+## Phase 1604: SVG 零尺寸修复 (+30) 与 `innerText` 仅余 13 子测
+- **`the-img-element/` (229/285)**：保留显式 `width="0"`/`height="0"` 后，`SVG natural width of 0` 全绿，距 **5/5 (100%)** 仅剩 56 子测（主要是无固有尺寸/百分比尺寸 SVG 的 `viewBox` 纵横比宽度推导）。
+- **`innerText/getter.html` (263/276)**：距 **20/20 (100%)** 仅剩最后 13 子测。

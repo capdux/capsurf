@@ -1175,7 +1175,8 @@ fn itsIsBlockTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "pre") || std.mem.eql(u8, tag, "hr") ||
         std.mem.eql(u8, tag, "figure") || std.mem.eql(u8, tag, "figcaption") ||
         std.mem.eql(u8, tag, "address") || std.mem.eql(u8, tag, "details") ||
-        std.mem.eql(u8, tag, "summary") || std.mem.eql(u8, tag, "dialog");
+        std.mem.eql(u8, tag, "summary") || std.mem.eql(u8, tag, "dialog") ||
+        std.mem.eql(u8, tag, "optgroup") || std.mem.eql(u8, tag, "option");
 }
 
 fn itsGetLowerTagAlloc(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]u8)? {
@@ -2055,7 +2056,8 @@ fn itsWalkRenderedText(
     }
 
     const is_p = std.mem.eql(u8, tag, "p");
-    const is_block = !is_root && (itsIsBlockDisplay(disp) || is_p);
+    const is_opt = std.mem.eql(u8, tag, "optgroup") || std.mem.eql(u8, tag, "option");
+    const is_block = !is_root && (itsIsBlockDisplay(disp) || is_p || is_opt);
     const is_atomic_inline = !is_root && !is_block && (
         std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "button") ||

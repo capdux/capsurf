@@ -7978,3 +7978,8 @@
 - `src/js/impl/element_core_impl.cp`: HTML 元素 `qjs_element_get_attribute` 改为 `std.ascii.eqlIgnoreCase`（匹配 `setAttribute`）（`/the-img-element/` **57 → 199/285, +142!**）。
 - `src/js/impl/html_innertext_slot_impl.cp`: `itsWalkSelectContents` 在非隐藏 `<optgroup>`/`<option>` 前后对称插入 `.Rb(1)`（`getter.html` **257 → 259/276**, 仅余 17 子测）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1603 进展。
+
+## Phase 1604: `the-img-element` 199→229/285 (+30!) & `innerText/getter.html` 259→263/276 (13 left!) (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: 提取 `iiSniffSvgDims` 保留 `width="0"`/`height="0"`（`>= 0.0`），并接入 SVG fixture 分支（`/the-img-element/` **199 → 229/285, +30!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: `itsIsBlockTag` 与 `itsWalkRenderedText` 将 `optgroup`/`option` 纳入块级断行（`getter.html` **259 → 263/276**, 仅余 13 子测）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1604 进展。

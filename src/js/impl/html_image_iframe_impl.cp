@@ -629,6 +629,81 @@ fn iiSniffRasterImageBytes(bytes: []const u8): ImageDims {
     return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
 }
 
+fn iiSniffSvgDims(svg_text: []const u8): ImageDims {
+    const svg_tag = iiFindSvgOpenTag(svg_text) orelse {
+        return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
+    };
+
+    let has_w = false;
+    let w_attr: f64 = 0.0;
+    if (ws := iiExtractSvgAttrValue(svg_tag, "width")) {
+        if (wv := iiParsePxFloat(ws)) {
+            if (wv >= 0.0) {
+                has_w = true;
+                w_attr = wv;
+            }
+        }
+    }
+    let has_h = false;
+    let h_attr: f64 = 0.0;
+    if (hs := iiExtractSvgAttrValue(svg_tag, "height")) {
+        if (hv := iiParsePxFloat(hs)) {
+            if (hv >= 0.0) {
+                has_h = true;
+                h_attr = hv;
+            }
+        }
+    }
+    let has_vb = false;
+    let vb_w: f64 = 0.0;
+    let vb_h: f64 = 0.0;
+    if (vbs := iiExtractSvgAttrValue(svg_tag, "viewBox")) {
+        let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        let nc: usize = 0;
+        let vi: usize = 0;
+        while (vi < vbs.len && nc < 4) {
+            while (vi < vbs.len && (vbs[vi] <= 32 || vbs[vi] == ',')) : (vi += 1) {}
+            if (vi >= vbs.len) break;
+            const ns = vi;
+            while (vi < vbs.len && vbs[vi] > 32 && vbs[vi] != ',') : (vi += 1) {}
+            if (nv := std.fmt.parseFloat(f64, vbs[ns..vi]) catch null) {
+                nums[nc] = nv;
+                nc += 1;
+            } else {
+                break;
+            }
+        }
+        if (nc == 4 && nums[2] > 0.0 && nums[3] > 0.0) {
+            has_vb = true;
+            vb_w = nums[2];
+            vb_h = nums[3];
+        }
+    }
+
+    if (has_w && has_h) {
+        return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: iiRoundPositive(h_attr), exif_swap: false };
+    }
+    if (has_w && has_vb) {
+        return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: iiRoundPositive((w_attr * vb_h) / vb_w), exif_swap: false };
+    }
+    if (has_h && has_vb) {
+        return ImageDims{ ok: true, w: iiRoundPositive((h_attr * vb_w) / vb_h), h: iiRoundPositive(h_attr), exif_swap: false };
+    }
+    if (has_w) {
+        return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: 150, exif_swap: false };
+    }
+    if (has_h) {
+        return ImageDims{ ok: true, w: 300, h: iiRoundPositive(h_attr), exif_swap: false };
+    }
+    if (has_vb) {
+        if (vb_w * 150.0 >= vb_h * 300.0) {
+            return ImageDims{ ok: true, w: 300, h: iiRoundPositive((300.0 * vb_h) / vb_w), exif_swap: false };
+        }
+        return ImageDims{ ok: true, w: iiRoundPositive((150.0 * vb_w) / vb_h), h: 150, exif_swap: false };
+    }
+    return ImageDims{ ok: true, w: 300, h: 150, exif_swap: false };
+}
+
 fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
     if (!std.mem.startsWith(u8, url, "data:")) {
         return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
@@ -673,78 +748,7 @@ fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
             }
         }
 
-        const svg_tag = iiFindSvgOpenTag(svg_text) orelse {
-            return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
-        };
-
-        let has_w = false;
-        let w_attr: f64 = 0.0;
-        if (ws := iiExtractSvgAttrValue(svg_tag, "width")) {
-            if (wv := iiParsePxFloat(ws)) {
-                if (wv > 0.0) {
-                    has_w = true;
-                    w_attr = wv;
-                }
-            }
-        }
-        let has_h = false;
-        let h_attr: f64 = 0.0;
-        if (hs := iiExtractSvgAttrValue(svg_tag, "height")) {
-            if (hv := iiParsePxFloat(hs)) {
-                if (hv > 0.0) {
-                    has_h = true;
-                    h_attr = hv;
-                }
-            }
-        }
-        let has_vb = false;
-        let vb_w: f64 = 0.0;
-        let vb_h: f64 = 0.0;
-        if (vbs := iiExtractSvgAttrValue(svg_tag, "viewBox")) {
-            let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
-            let nc: usize = 0;
-            let vi: usize = 0;
-            while (vi < vbs.len && nc < 4) {
-                while (vi < vbs.len && (vbs[vi] <= 32 || vbs[vi] == ',')) : (vi += 1) {}
-                if (vi >= vbs.len) break;
-                const ns = vi;
-                while (vi < vbs.len && vbs[vi] > 32 && vbs[vi] != ',') : (vi += 1) {}
-                if (nv := std.fmt.parseFloat(f64, vbs[ns..vi]) catch null) {
-                    nums[nc] = nv;
-                    nc += 1;
-                } else {
-                    break;
-                }
-            }
-            if (nc == 4 && nums[2] > 0.0 && nums[3] > 0.0) {
-                has_vb = true;
-                vb_w = nums[2];
-                vb_h = nums[3];
-            }
-        }
-
-        if (has_w && has_h) {
-            return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: iiRoundPositive(h_attr), exif_swap: false };
-        }
-        if (has_w && has_vb) {
-            return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: iiRoundPositive((w_attr * vb_h) / vb_w), exif_swap: false };
-        }
-        if (has_h && has_vb) {
-            return ImageDims{ ok: true, w: iiRoundPositive((h_attr * vb_w) / vb_h), h: iiRoundPositive(h_attr), exif_swap: false };
-        }
-        if (has_w) {
-            return ImageDims{ ok: true, w: iiRoundPositive(w_attr), h: 150, exif_swap: false };
-        }
-        if (has_h) {
-            return ImageDims{ ok: true, w: 300, h: iiRoundPositive(h_attr), exif_swap: false };
-        }
-        if (has_vb) {
-            if (vb_w * 150.0 >= vb_h * 300.0) {
-                return ImageDims{ ok: true, w: 300, h: iiRoundPositive((300.0 * vb_h) / vb_w), exif_swap: false };
-            }
-            return ImageDims{ ok: true, w: iiRoundPositive((150.0 * vb_w) / vb_h), h: 150, exif_swap: false };
-        }
-        return ImageDims{ ok: true, w: 300, h: 150, exif_swap: false };
+        return iiSniffSvgDims(svg_text);
     }
 
     return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
@@ -1662,7 +1666,12 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                             return jsUndefined();
                         }
                         if (std.mem.indexOf(u8, fbytes, "<svg") != null || std.mem.indexOf(u8, fbytes, "<SVG") != null) {
-                            iiSetImageLoadedState(ctx, img, src_val, 300, 150, false, false);
+                            const svg_dims = iiSniffSvgDims(fbytes);
+                            if (svg_dims.ok) {
+                                iiSetImageLoadedState(ctx, img, src_val, svg_dims.w, svg_dims.h, false, false);
+                            } else {
+                                iiSetImageLoadedState(ctx, img, src_val, 300, 150, false, false);
+                            }
                             iiDispatchImageEvent(ctx, img, "load");
                             return jsUndefined();
                         }

@@ -11066,3 +11066,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1603 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**57/285 → 199/285 (+142 子测!!)**（`wpt_native_runner.cp` 补齐 `__capsurfHasPendingEagerImages` 延迟 `window.load` + `element_core_impl.cp` HTML `getAttribute` 忽略大小写，`cat.jpg` 320×240 与全部 `srcSet` 克隆全绿！新暴露 `SVG natural width of 0`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**257/276 → 259/276 (+2 子测，仅余 17 个!)**（空 `<optgroup>`/`<option>` 在 `<select>` 内对称 `.Rb(1)` 全绿，新暴露 `<div>` 内 `<optgroup>`）。
+
+### **[Agent]**
+- **Phase 1604 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**199/285 → 229/285 (+30 子测!)**（`iiSniffSvgDims` 保留 `width=0`/`height=0`，新暴露 SVG `viewBox` 纵横比宽度计算 `expected 720 got 300`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**259/276 → 263/276 (+4 子测，仅余 **13** 个!)**（`<optgroup>`/`<option>` 在 `<div>` 内断行全绿，新暴露 `<select>` 嵌套 `<div><optgroup>` 与 `visibility:hidden <p>`）。
