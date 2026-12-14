@@ -11174,3 +11174,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/selectors/dir-style-04.html`: `diff_pixels` **5,728 → 870 (-84.8%!)**（`needsBidiParagraphPaint` 不再将纯 LTR 块强制送入简化 bidi 路径，`paintBlockBidiParagraphs` 非 `pre` 模式折叠连续空白）。
   - `selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html`: `collapse() collapses all ranges.` → **PASS (8/9)**（`range_impl.cp` `qjs_range_collapse`/`qjs_range_delete_contents` 补 `notifySelectionMutated`）。
   - 已派发 `WPT Selectors DirStyle Round2` 继续收尾剩余 870px / 2,966px。
+
+- [2026-12-15 Phase 1624] [Agent] **`/css/css-properties-values-api/` 14/14 (27/27 subtests, 100.0%!)**: `temp/fast_build.sh` (23s, `-fno-llvm`, `transpiled=2`) → 1.932s 全绿：
+  - `src/css/cascade.cp` L12081–L12085: `CssPropertyRule.isValidValue()` `<color>` 放行 `parseSystemOrLightDarkPair(val)`，修复 `registered-property-computation-color-001/002/003.html`。
+  - `src/js/impl/css_values_valid_impl.cp` L3088 & L3171: `isValidGradientFull()` 支持 CSS Images 4 单色标渐变，修复 `registered-property-dependency-through-fallback.html`。
+  - SQLite `test/stats.db`: **PASS = 6,018 / 11,795 (51.0%)** | `PENDING = 4,011` | **Subtests PASS = 142,988 / 173,014**。

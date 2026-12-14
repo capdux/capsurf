@@ -3085,7 +3085,7 @@ fn isValidGradientFull(vctx: CssValCtx, s: []const u8): bool {
     const inner = trimCss(s[lp + 1 .. s.len - 1]);
     if (inner.len == 0) return false;
     const parts = splitTopLevelComma(vctx.alloc, inner);
-    if (parts.len < 2) return false;
+    if (parts.len < 1) return false;
     for (pt of parts) {
         if (trimCss(pt).len == 0) return false;
     }
@@ -3168,7 +3168,7 @@ fn isValidGradientFull(vctx: CssValCtx, s: []const u8): bool {
     }
 
     const stop_start: usize = if (has_prelude) 1 else 0;
-    if (parts.len - stop_start < 2) return false;
+    if (parts.len - stop_start < 1) return false;
     let si: usize = stop_start;
     while (si < parts.len) : (si += 1) {
         const stoks = splitCssTokens(vctx.alloc, trimCss(parts[si]));

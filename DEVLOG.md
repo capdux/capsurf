@@ -5709,3 +5709,7 @@
 ### Phase 1623b (2026-12-15)
 - `needsBidiParagraphPaint` previously routed pure-LTR `<div dir="ltr">` into `paintBlockBidiParagraphs` (no whitespace collapsing / line-wrap mismatch vs `-ref.html`). Collapsing whitespace and narrowing entry dropped `dir-style-04.html` diff pixels by 84.8% (5,728 → 870).
 - `qjs_range_collapse` and `qjs_range_delete_contents` mutated live ranges without notifying `Selection`, leaving `composedRange` uncollapsed. Added `notifySelectionMutated`.
+
+### Phase 1624 (2026-12-15)
+- `CssPropertyRule.isValidValue()` for `syntax: "<color>"` rejected `light-dark(...)` and system colors like `Canvas`, falling back to `initial-value: black`. Adding `parseSystemOrLightDarkPair(val) != null` fixed all 3 `registered-property-computation-color-00*` reftests.
+- `isValidGradientFull()` required 2+ gradient stops, rejecting valid CSS Images 4 single-stop `linear-gradient(rgb(0, 0, 255))`. Relaxing `< 2` to `< 1` fixed `registered-property-dependency-through-fallback.html`.

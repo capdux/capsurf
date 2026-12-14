@@ -12080,6 +12080,7 @@ pub struct CssPropertyRule {
         if (val.len == 0) return false;
         if (std.ascii.eqlIgnoreCase(syn, "<color>")) {
             if (std.ascii.eqlIgnoreCase(val, "currentcolor")) return true;
+            if (parseSystemOrLightDarkPair(val) != null) return true;
             return CssColor.parse(val) != null;
         }
         return true;
