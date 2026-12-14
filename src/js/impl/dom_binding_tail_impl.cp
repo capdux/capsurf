@@ -2692,6 +2692,41 @@ fn dtlHasContainerRules(ctx: *JSContext, global: JSValue): bool {
     return false;
 }
 
+fn dtlHasTransitionRules(ctx: *JSContext, global: JSValue): bool {
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (!dtlIsObj(doc)) return false;
+    const qsa = JS_GetPropertyStr(ctx, doc, "querySelectorAll");
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return false;
+    const s_arg = jsNewString(ctx, "style");
+    let args: [1]JSValue = [s_arg];
+    const styles = JS_Call(ctx, qsa, doc, 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, s_arg);
+    if (jsIsException(styles)) {
+        dtlClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, styles);
+    const lv = JS_GetPropertyStr(ctx, styles, "length");
+    let slen: i32 = 0;
+    * = JS_ToInt32(ctx, &slen, lv);
+    JS_FreeValue(ctx, lv);
+    const alloc = std.heap.c_allocator;
+    let i: i32 = 0;
+    while (i < slen) : (i += 1) {
+        const st = JS_GetPropertyUint32(ctx, styles, u32(i));
+        const tc = JS_GetPropertyStr(ctx, st, "textContent");
+        const txt = if (dtlIsTruthy(ctx, tc)) dtlToOwnedSlice(ctx, alloc, tc) else dtlEmptyU8();
+        JS_FreeValue(ctx, tc);
+        JS_FreeValue(ctx, st);
+        const has = std.mem.indexOf(u8, txt, "transition") != null;
+        if (txt.len > 0) alloc.free(txt);
+        if (has) return true;
+    }
+    return false;
+}
+
 fn dtlCpProp(ctx: *JSContext, global: JSValue, el: JSValue, name: []const u8): JSValue {
     const nid = dtlGetNid(ctx, el);
     if (nid <= 0) return jsNewString(ctx, "");
@@ -3384,9 +3419,12 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         JS_FreeValue(ctx, cv);
     }
     if ((std.mem.eql(u8, ln_s, "padding-left") || std.mem.eql(u8, ln_s, "padding-right") || std.mem.eql(u8, ln_s, "padding-top") || std.mem.eql(u8, ln_s, "padding-bottom") || std.mem.eql(u8, ln_s, "color") || std.mem.eql(u8, ln_s, "background-color") || std.mem.eql(u8, ln_s, "border-color") || std.mem.eql(u8, ln_s, "border-top-color") || std.mem.eql(u8, ln_s, "border-right-color") || std.mem.eql(u8, ln_s, "border-bottom-color") || std.mem.eql(u8, ln_s, "border-left-color")) && dtlHasContainerRules(ctx, global)) {
-        const cv = dtlCpProp(ctx, global, el, ln_s);
-        if (dtlIsTruthy(ctx, cv)) return cv;
-        JS_FreeValue(ctx, cv);
+        const is_cq_trans_prop = std.mem.eql(u8, ln_s, "color") || std.mem.eql(u8, ln_s, "background-color");
+        if (!is_cq_trans_prop || !dtlHasTransitionRules(ctx, global)) {
+            const cv = dtlCpProp(ctx, global, el, ln_s);
+            if (dtlIsTruthy(ctx, cv)) return cv;
+            JS_FreeValue(ctx, cv);
+        }
     }
 
     const gpv = JS_GetPropertyStr(ctx, target, "getPropertyValue");
@@ -3489,9 +3527,12 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
             JS_FreeValue(ctx, cv);
         }
         if ((std.mem.eql(u8, prop, "paddingLeft") || std.mem.eql(u8, prop, "paddingRight") || std.mem.eql(u8, prop, "paddingTop") || std.mem.eql(u8, prop, "paddingBottom") || std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "backgroundColor") || std.mem.eql(u8, prop, "borderColor") || std.mem.eql(u8, prop, "borderTopColor") || std.mem.eql(u8, prop, "borderRightColor") || std.mem.eql(u8, prop, "borderBottomColor") || std.mem.eql(u8, prop, "borderLeftColor") || std.mem.eql(u8, prop, "border-color") || std.mem.eql(u8, prop, "border-top-color") || std.mem.eql(u8, prop, "border-right-color") || std.mem.eql(u8, prop, "border-bottom-color") || std.mem.eql(u8, prop, "border-left-color")) && dtlHasContainerRules(ctx, global)) {
-            const cv = dtlCpProp(ctx, global, el, prop);
-            if (dtlIsTruthy(ctx, cv)) return cv;
-            JS_FreeValue(ctx, cv);
+            const is_cq_trans_prop = std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "backgroundColor");
+            if (!is_cq_trans_prop || !dtlHasTransitionRules(ctx, global)) {
+                const cv = dtlCpProp(ctx, global, el, prop);
+                if (dtlIsTruthy(ctx, cv)) return cv;
+                JS_FreeValue(ctx, cv);
+            }
         }
     }
 

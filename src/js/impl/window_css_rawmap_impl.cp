@@ -3096,6 +3096,19 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 } else {
                                     invalid = true;
                                 }
+                            } else if (std.mem.eql(u8, item.key, "margin") && rwIsValidObj(ua_map)) {
+                                const m_lhs: [4][]const u8 = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
+                                for (mk of m_lhs) {
+                                    if (rwMapHas(ctx, ua_map, mk)) {
+                                        const uv = rwTrim(rwMapGetStr(ctx, alloc, ua_map, mk) ?? "");
+                                        if (uv.len > 0) {
+                                            rwMapSetStr(ctx, computed_map, mk, uv);
+                                            restored_from_shorthand.put(alloc, alloc.dupe(u8, mk) catch mk, 1) catch {};
+                                        }
+                                    }
+                                }
+                                rwMapDelete(ctx, computed_map, item.key);
+                                continue;
                             } else {
                                 invalid = true;
                             }

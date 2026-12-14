@@ -5143,7 +5143,8 @@ fn paintNodeRecursive(
                                         const cols = countUtf8Cols(mstr_t) + (if (has_sp) @as(usize, 0) else @as(usize, 1));
                                         const p_ps = ps.extractPaintStyle(p_rect_w, 16.0, vw, vh);
                                         const m_fsz = if (ps.has_marker_font_size && ps.marker_font_size_px > 0.0) ps.marker_font_size_px else fsz;
-                                        const m_scaled_h = if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0;
+                                        const is_ahem_m = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
+                                        const m_scaled_h = if (is_ahem_m) m_fsz else (if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0);
                                         text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * m_scaled_h;
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {

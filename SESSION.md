@@ -10661,3 +10661,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-conditional/container-queries/transition-scrollbars.html`：**1/1 PASS (172ms)**，`/css/css-conditional/` 推进至 **133/135 (98.5%)**，仅余 `multiple-conditions-001` 与 `transition-style-change-event-002`；
   - `src/css/cascade.cp`：`isRevertOrAllDecl` 与 revert 消除循环扩展至普通属性 `var(--unknown, revert)` 展开判定（`revert-in-fallback.html` 仍 `2/4`，`margin` 返回 `"0px"` 而非 `"8px"`，需排查 `window_css_gcs_impl.cp` UA `margin` 回退）；
   - `src/js/dom_binding.cp`：`offsetLeft`/`offsetTop` 新增 `ensureCssTransitionSnapshotsOnFlush`（`transition-style-change-event-002` 仍 `0/1`）。
+
+---
+
+## [2026-12-14 19:48:30] Phase 1558: `/css/css-conditional/` 推进至 134/135 (99.3%)，仅余最后 1 项！
+
+### **[Agent]**
+- **Phase 1558 编译与实测（`bin_wpt_dbg/wpt_native_cli`, 24.65s, `WPT_THREADS=1`, `systemd-run`）**：
+  - `css/css-conditional/container-queries/transition-style-change-event-002.html`：**1/1 PASS (216ms)**，`/css/css-conditional/` 推进至 **134/135 (99.3%)**，仅余最后 1 项 `container-queries/multiple-conditions-001`（`dom_binding_tail_impl.cp` 遇 `transition` 跳过 `@container` 短路 + `window_css_gcs_impl.cp` 在 `gcsSyncAnimStateAfterUsed` 前同步原生 `@container` 的 `color`/`background-color`）；
+  - `css/css-variables/revert-in-fallback.html`：仍 `2/4`（`margin` 返回 `"0px"` 而非 `"8px"`，`window_css_rawmap_impl.cp` 已补齐 `margin` 简写 `revert` 恢复四方向长属性）；
+  - `css/css-lists/`：实测 **118/182 (334/422, 20.0s)** 零回归（`layout.cp`/`painter.cp` 已补齐 `list-style-position: inside` 的 `display: list-item`、128B 缓冲与 Ahem 度量对齐，余项集中于 `cascade.cp` `counter-*`）。

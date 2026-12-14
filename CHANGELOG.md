@@ -7724,3 +7724,10 @@
 - `src/css/cascade.cp`: `isRevertOrAllDecl` 与 revert 消除循环支持普通属性中 `var(--unknown, revert)` 先展开再判定 `revert`（已过 4 门禁）。
 - `src/js/dom_binding.cp`: `js_element_get_offset_left`/`js_element_get_offset_top` 新增 `ensureCssTransitionSnapshotsOnFlush` 触发首次过渡快照初始化（已过 4 门禁）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `container-queries/transition-scrollbars` **1/1 PASS**，`/css/css-conditional/` 升至 **133/135 (98.5%)**。
+
+## Phase 1558: `/css/css-conditional/` 134/135 (99.3%) (2026-12-14)
+- `src/js/impl/dom_binding_tail_impl.cp`: 新增 `dtlHasTransitionRules`，在 `dtlHasContainerRules` 命中 `color`/`background-color` 且存在 `transition` 规则时跳过短路，回落到过渡链路。
+- `src/js/impl/window_css_gcs_impl.cp`: `gcsSyncAnimStateAfterUsed` 前同步原生 `@container` 的 `color`/`background-color`（`transition-style-change-event-002.html` **1/1 PASS**）；`has_anim_css` 纳入 `"revert"`。
+- `src/js/impl/window_css_rawmap_impl.cp`: `kw == "revert"` 补齐 `"margin"` 简写从 `ua_map` 恢复四方向长属性。
+- `src/layout/layout.cp` & `src/render/painter.cp`: 对齐 `list-style-position: inside` 的 `display: list-item` 识别、128B 缓冲与 Ahem 字体度量（`css/css-lists/` 零回归 **118/182**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1558 进展。

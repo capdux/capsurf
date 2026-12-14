@@ -3918,14 +3918,19 @@ pub struct LayoutTree {
             // Break items into lines and flush each line
             let line_start: usize = 0;
             let line_x: f32 = 0.0;
-            if (doc.nodes.items[@as(usize, parent_id)].hasTag("li") && pstyle_blk.list_style_position == ListStylePosition.Inside && run_start_y == content_y) {
-                let mbuf: [32]u8 = undefined;
+            if ((doc.nodes.items[@as(usize, parent_id)].hasTag("li") || pstyle_blk.display.isListItem()) && pstyle_blk.list_style_position == ListStylePosition.Inside && run_start_y == content_y) {
+                let mbuf: [128]u8 = undefined;
                 const mstr = formatListMarker(doc, styles, parent_id, &mbuf);
                 if (mstr.len > 0) {
-                    let mbuf_sp: [33]u8 = undefined;
-                    std.mem.copyForwards(u8, mbuf_sp[0..mstr.len], mstr);
-                    mbuf_sp[mstr.len] = ' ';
-                    line_x = LayoutTree.measureTextSegmentWithTabs(mbuf_sp[0 .. mstr.len + 1], pstyle_blk, 0.0);
+                    const has_sp = pstyle_blk.has_list_style_string || pstyle_blk.has_marker_content || mstr[mstr.len - 1] == ' ';
+                    if (has_sp) {
+                        line_x = LayoutTree.measureTextSegmentWithTabs(mstr, pstyle_blk, 0.0);
+                    } else {
+                        let mbuf_sp: [129]u8 = undefined;
+                        std.mem.copyForwards(u8, mbuf_sp[0..mstr.len], mstr);
+                        mbuf_sp[mstr.len] = ' ';
+                        line_x = LayoutTree.measureTextSegmentWithTabs(mbuf_sp[0 .. mstr.len + 1], pstyle_blk, 0.0);
+                    }
                 }
             }
             let line_has_inflow = false;

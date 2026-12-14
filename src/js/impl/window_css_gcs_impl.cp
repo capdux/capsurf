@@ -1455,7 +1455,8 @@ fn gcsTryNativeComputedProp(
                 if (!has_anim_css && (std.mem.indexOf(u8, txt, "animation") != null ||
                     std.mem.indexOf(u8, txt, "transition") != null ||
                     std.mem.indexOf(u8, txt, "keyframes") != null ||
-                    gcsContainsAsciiCI(txt, "env("))) {
+                    gcsContainsAsciiCI(txt, "env(") ||
+                    gcsContainsAsciiCI(txt, "revert"))) {
                     has_anim_css = true;
                 }
                 if (!has_imp_col && std.mem.indexOf(u8, txt, "!important") != null && std.mem.indexOf(u8, txt, "color") != null) {
@@ -2011,6 +2012,44 @@ fn gcsBuildLiveComputedMap(
 
     const pre_snapshot = gcsNewMap(ctx, global_obj, map);
     defer JS_FreeValue(ctx, pre_snapshot);
+
+    if (normalized_pseudo.len == 0 &&
+        (gcsMapHas(ctx, map, "transition-property") ||
+         gcsMapHas(ctx, map, "transition-duration") ||
+         gcsMapHas(ctx, map, "transition") ||
+         gcsCheckAnimState(ctx, global_obj, element, normalized_pseudo, true)))
+    {
+        const cq_nid = gcsGetNid(ctx, element);
+        if (cq_nid > 0) {
+            let has_cq_rule = false;
+            let cq_sn_args: [1]JSValue = [element];
+            const cq_sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&cq_sn_args[0]) });
+            defer JS_FreeValue(ctx, cq_sns);
+            const cq_sn_len = gcsGetArrayLen(ctx, cq_sns);
+            let cq_si: usize = 0;
+            while (cq_si < cq_sn_len) : (cq_si += 1) {
+                const sn = JS_GetPropertyUint32(ctx, cq_sns, u32(cq_si));
+                defer JS_FreeValue(ctx, sn);
+                const txt = gcsGetStrProp(ctx, alloc, sn, "textContent");
+                if (std.mem.indexOf(u8, txt, "@container") != null) {
+                    has_cq_rule = true;
+                    break;
+                }
+            }
+            if (has_cq_rule) {
+                const get_prop_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_get_computed_prop");
+                defer JS_FreeValue(ctx, get_prop_fn);
+                if (JS_IsFunction(ctx, get_prop_fn)) {
+                    if (cv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "color")) {
+                        if (cv.len > 0) gcsMapSetStr(ctx, map, "color", cv);
+                    }
+                    if (bgv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "background-color")) {
+                        if (bgv.len > 0) gcsMapSetStr(ctx, map, "background-color", bgv);
+                    }
+                }
+            }
+        }
+    }
 
     gcsSyncAnimStateAfterUsed(ctx, global_obj, element, map, normalized_pseudo);
 

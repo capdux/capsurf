@@ -5459,3 +5459,6 @@
 ## Phase 1557: `container-queries/transition-scrollbars` 全绿与 `var(--unknown, revert)` 展开判定
 - **常规属性 `var(..., revert)` 展开**：原先 `cascade.cp` 仅在 `--*` 属性上触发 `resolveVarExprBuf` 判定 `revert`；放开普通属性后 `margin: -1px` 不再穿透，后续只需在 `window_css_gcs_impl.cp` 补齐 `body` UA `8px` margin 回退。
 - **`offsetLeft`/`offsetTop` 过渡快照**：在内联 `<script>` 早于 `DOMContentLoaded` 的强制布局读取点触发 `__capsurf_initCssTransitionSnapshots()`。
+
+## Phase 1558: `@container` 与 CSS Transition 联动闭环
+- **短路绕行与快照同步**：此前 `dtlHasContainerRules` 会直接返回原生 `cascade.cp` 的 `color`/`background-color` 绕过 `gcsSyncAnimStateAfterUsed`，且 `window_css_rules_impl.cp` 跳过 `@container` 规则；解除短路并在过渡采样前同步原生 `@container` 样式后，`transition-style-change-event-002.html` 立即 **1/1 PASS (216ms)**。
