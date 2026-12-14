@@ -1314,8 +1314,13 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
     if (std.mem.eql(u8, s, "0")) return 0.0;
 
     if (nu := ugParseNumberPrefix(s, 0)) {
-        if (nu.end_pos == s.len && (nu.unit.len == 0 || ugIsKnownLengthUnit(nu.unit))) {
-            return ugResolveUnitPx(uctx, nu.num, nu.unit, ref_px_opt, font_size_px, lh_px_opt);
+        if (nu.end_pos == s.len) {
+            if (nu.unit.len == 0) {
+                return if (nu.num == 0.0) 0.0 else null;
+            }
+            if (ugIsKnownLengthUnit(nu.unit)) {
+                return ugResolveUnitPx(uctx, nu.num, nu.unit, ref_px_opt, font_size_px, lh_px_opt);
+            }
         }
     }
 

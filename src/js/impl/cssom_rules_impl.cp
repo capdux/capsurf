@@ -4833,8 +4833,24 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         }
     }
 
+    let init_href: ([]u8)? = null;
+    if (!is_constructed && sheetIsLinkElement(ctx, init_owner)) {
+        const hv = unsafe { JS_GetPropertyStr(ctx, init_owner, "href") };
+        defer JS_FreeValue(ctx, hv);
+        if (hv.tag == JS_TAG_STRING) {
+            if (hs := jsValToSliceAlloc(ctx, hv)) {
+                if (hs.len > 0) {
+                    init_href = hs;
+                } else {
+                    freeSliceAlloc(hs);
+                }
+            }
+        }
+    }
+
     const alloc = std.heap.c_allocator;
     let data = alloc.create(CSSStyleSheetData) catch {
+        freeOptSliceAlloc(init_href);
         JS_FreeValue(ctx, init_owner);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -4846,7 +4862,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         media: createMediaListInstance(ctx, getOptSliceOrEmpty(init_media), jsUndefined()),
         rules_list: createCSSRuleListInstance(ctx),
         title: if (t := init_title) dupSliceAlloc(t) else null,
-        href: null,
+        href: init_href,
         base_url: null,
         last_parsed_text: null,
         loaded_href: null,

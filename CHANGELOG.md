@@ -8125,3 +8125,10 @@
 - `src/js/impl/cssom_computed_impl.cp`: added `cmResolveShapeComputedLengths` for `offset-path: shape(...)` length conversion to `px` (`[2]f64` typing fix at L2841). Full dir **`css/motion/parsing/` 7/7 (61/61, 100.0%)**.
 - `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/dom_parser_impl.cp`, `src/js/impl/window_css_rules_impl.cp`: `isDoctypeLimitedQuirks`, comment separator preservation, and declaration-time validation/normalization for 33 unitless-length properties (`limited-quirks.html`: `TIMEOUT → 1,367/1,581`, `no-quirks.html`: `147 → 1,367/1,581`, `quirks.html`: `343 → 1,586/1,590`).
 - `test/stats.md`: **PASS = 7,204 / 11,795 (61.1%)**, `subtests PASS = 296,207 / 513,608`.
+
+### Phase 1632 (2026-12-15) — `/html/semantics/document-metadata/the-link-element/` 8/8 (100%!) & `quirks.html` 1,590/1,590 (100%!)
+- `src/js/impl/html_classes_batch2_impl.cp`: dedicated `dtl_idx=3` for `<link>.relList` with 11 `<link>` tokens (`link-rellist.html` **PASS**).
+- `src/js/impl/cssom_rules_impl.cp`: snapshot `href` on `<link>` `CSSStyleSheet` creation (`stylesheet-not-removed-until-next-stylesheet-loads.html` **PASS**).
+- `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`, `src/eval/wpt_native_runner.cp`: `.asis` HTTP status check & `stylesheet.py` counter (`stylesheet-non-OK-status.html` & `document-without-browsing-context.html` **PASS**; dir **8/8 = 100.0%**).
+- `src/js/impl/cssom_computed_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`: reject unitless `calc(1)` in border-width computation & top-level non-zero bare numbers in `ugEvalCssLengthExpr` (`quirks.html` **1,590/1,590 PASS**, dir **4/6, 4,399/4,819**).
+- `test/stats.md`: **PASS = 7,209 / 11,795 (61.1%)**, `subtests PASS = 296,223 / 513,608`.

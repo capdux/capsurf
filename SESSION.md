@@ -11217,3 +11217,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/motion/parsing/` 7/7 (61/61 subtests, 100.0%!, 1.237s)**: `css_values_valid_impl.cp` (`ray(...)` 校验 + `offset-rotate: 0` 拒绝) + `cssom_computed_impl.cp` (`shape(...)` 长度单位转 `px`)。
   - **`/quirks/unitless-length/` 4,387/4,819 (+3,830 subtests!)**: `limited-quirks.html` `TIMEOUT` → **`1,367/1,581` (16.8s)**，`no-quirks.html` `147/1,581` → **`1,367/1,581`**，`quirks.html` `343/1,590` → **`1,586/1,590`**（仅差 4 个 `calc(1)` 子测试！）。
   - SQLite `test/stats.db`: **`PASS = 7,204 / 11,795 (61.1%!)`** | `FAIL = 3,256` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,207 / 513,608**。
+
+- [2026-12-15 Phase 1632] [Agent] 合批编译 7 文件（`temp/fast_build.sh`, 18s, `transpiled=7`）并验收入库:
+  - **`/html/semantics/document-metadata/the-link-element/` 8/8 (8/8 subtests, 100.0%!, 1.496s)**: `html_classes_batch2_impl.cp` (`<link>.relList` 专用 `dtl_idx=3`)、`cssom_rules_impl.cp` (快照 `href`)、`node_dom_core_impl.cp` + `window_lifecycle_doc_impl.cp` + `wpt_native_runner.cp` (`.asis` 状态行校验与 `stylesheet.py` 计数)。
+  - **`quirks/unitless-length/quirks.html` 1,590/1,590 PASS (100.0%!)**: `cssom_computed_impl.cp` + `window_css_used_geom_impl.cp` 修复无单位 `calc(1)` 与顶层裸数字求值（目录升至 **4/6, 4,399/4,819**；`limited-quirks.html` / `no-quirks.html` 均升至 `1,371/1,581`）。
+  - SQLite `test/stats.db`: **`PASS = 7,209 / 11,795 (61.1%!)`** | `FAIL = 3,251` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,223 / 513,608**。

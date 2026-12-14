@@ -680,16 +680,18 @@ fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, at
 // DOMTokenList Property Helper (relList, sizes, blocking)
 // ============================================================================
 
-const DTL_ATTRS: [3][]const u8 = [
-    "rel",      // 0
+const DTL_ATTRS: [4][]const u8 = [
+    "rel",      // 0 (a, area)
     "sizes",    // 1
     "blocking", // 2
+    "rel",      // 3 (link)
 ];
 
-const DTL_SLOT_NAMES: [3]cstring = [
+const DTL_SLOT_NAMES: [4]cstring = [
     "_dtl_relList",
     "_dtl_sizes",
     "_dtl_blocking",
+    "_dtl_relList",
 ];
 
 @c fn qjs_dtl_cb_get(
@@ -757,7 +759,7 @@ const DTL_SLOT_NAMES: [3]cstring = [
     defer JS_FreeValue(ctx, setter_fn);
 
     let sup_set = jsNull();
-    if (idx == 0 || idx == 2) {
+    if (idx == 0 || idx == 2 || idx == 3) {
         const set_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Set") };
         defer JS_FreeValue(ctx, set_ctor);
         if (JS_IsFunction(ctx, set_ctor)) {
@@ -766,6 +768,18 @@ const DTL_SLOT_NAMES: [3]cstring = [
                 * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "noopener"));
                 * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "noreferrer"));
                 * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "opener"));
+            } else if (idx == 3) {
+                * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "stylesheet"));
+                * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "icon"));
+                * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "preload"));
+                * = JS_SetPropertyUint32(ctx, arr, 3, jsNewString(ctx, "prefetch"));
+                * = JS_SetPropertyUint32(ctx, arr, 4, jsNewString(ctx, "preconnect"));
+                * = JS_SetPropertyUint32(ctx, arr, 5, jsNewString(ctx, "dns-prefetch"));
+                * = JS_SetPropertyUint32(ctx, arr, 6, jsNewString(ctx, "modulepreload"));
+                * = JS_SetPropertyUint32(ctx, arr, 7, jsNewString(ctx, "canonical"));
+                * = JS_SetPropertyUint32(ctx, arr, 8, jsNewString(ctx, "manifest"));
+                * = JS_SetPropertyUint32(ctx, arr, 9, jsNewString(ctx, "alternate"));
+                * = JS_SetPropertyUint32(ctx, arr, 10, jsNewString(ctx, "pingback"));
             } else {
                 * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "render"));
             }
@@ -2788,7 +2802,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, link_proto, "disabled", qjs_reflect_bool_disabled_get, qjs_link_disabled_set);
     webidlDefineGetterSetter(ctx, link_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
     defineReflectStr(ctx, link_proto, "rel", 3);
-    defineAttrTokenList(ctx, link_proto, "relList", 0);
+    defineAttrTokenList(ctx, link_proto, "relList", 3);
     defineReflectStr(ctx, link_proto, "media", 10);
     defineReflectStr(ctx, link_proto, "hreflang", 4);
     defineReflectStr(ctx, link_proto, "type", 5);

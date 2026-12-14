@@ -679,6 +679,77 @@ const LenParser = struct {
     }
 };
 
+fn cmIsValidLengthUnitLower(unit: []const u8): bool {
+    if (unit.len == 0) return false;
+    if (std.mem.eql(u8, unit, "%")) return true;
+    return std.mem.eql(u8, unit, "px") || std.mem.eql(u8, unit, "em") || std.mem.eql(u8, unit, "rem") ||
+        std.mem.eql(u8, unit, "ex") || std.mem.eql(u8, unit, "rex") || std.mem.eql(u8, unit, "cap") || std.mem.eql(u8, unit, "rcap") ||
+        std.mem.eql(u8, unit, "ch") || std.mem.eql(u8, unit, "rch") || std.mem.eql(u8, unit, "ic") || std.mem.eql(u8, unit, "ric") ||
+        std.mem.eql(u8, unit, "lh") || std.mem.eql(u8, unit, "rlh") ||
+        std.mem.eql(u8, unit, "vw") || std.mem.eql(u8, unit, "vh") || std.mem.eql(u8, unit, "vi") || std.mem.eql(u8, unit, "vb") ||
+        std.mem.eql(u8, unit, "vmin") || std.mem.eql(u8, unit, "vmax") ||
+        std.mem.eql(u8, unit, "svw") || std.mem.eql(u8, unit, "svh") || std.mem.eql(u8, unit, "svi") || std.mem.eql(u8, unit, "svb") ||
+        std.mem.eql(u8, unit, "svmin") || std.mem.eql(u8, unit, "svmax") ||
+        std.mem.eql(u8, unit, "lvw") || std.mem.eql(u8, unit, "lvh") || std.mem.eql(u8, unit, "lvi") || std.mem.eql(u8, unit, "lvb") ||
+        std.mem.eql(u8, unit, "lvmin") || std.mem.eql(u8, unit, "lvmax") ||
+        std.mem.eql(u8, unit, "dvw") || std.mem.eql(u8, unit, "dvh") || std.mem.eql(u8, unit, "dvi") || std.mem.eql(u8, unit, "dvb") ||
+        std.mem.eql(u8, unit, "dvmin") || std.mem.eql(u8, unit, "dvmax") ||
+        std.mem.eql(u8, unit, "cqw") || std.mem.eql(u8, unit, "cqh") || std.mem.eql(u8, unit, "cqi") || std.mem.eql(u8, unit, "cqb") ||
+        std.mem.eql(u8, unit, "cqmin") || std.mem.eql(u8, unit, "cqmax") ||
+        std.mem.eql(u8, unit, "cm") || std.mem.eql(u8, unit, "mm") || std.mem.eql(u8, unit, "q") ||
+        std.mem.eql(u8, unit, "in") || std.mem.eql(u8, unit, "pc") || std.mem.eql(u8, unit, "pt");
+}
+
+fn cmHasLengthUnitInExpr(tl: []const u8): bool {
+    if (std.mem.startsWith(u8, tl, "calc-size(") || std.mem.startsWith(u8, tl, "anchor-size(") ||
+        std.mem.startsWith(u8, tl, "fit-content(") || std.mem.startsWith(u8, tl, "attr("))
+    {
+        return true;
+    }
+    let i: usize = 0;
+    while (i < tl.len) {
+        if (cmIsDigit(tl[i]) || (tl[i] == '.' && i + 1 < tl.len && cmIsDigit(tl[i + 1]))) {
+            while (i < tl.len && (cmIsDigit(tl[i]) || tl[i] == '.')) : (i += 1) {}
+            if (i < tl.len && tl[i] == '%') return true;
+            const u_start = i;
+            while (i < tl.len && cmIsAlpha(tl[i])) : (i += 1) {}
+            if (i > u_start && cmIsValidLengthUnitLower(tl[u_start..i])) return true;
+            continue;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn cmIsNonZeroBareNumber(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digits = false;
+    while (i < s.len && cmIsDigit(s[i])) : (i += 1) {
+        has_digits = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && cmIsDigit(s[i])) : (i += 1) {
+            has_digits = true;
+        }
+    }
+    if (!has_digits) return false;
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1;
+        if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+        let has_exp = false;
+        while (i < s.len && cmIsDigit(s[i])) : (i += 1) {
+            has_exp = true;
+        }
+        if (!has_exp) return false;
+    }
+    if (i != s.len) return false;
+    const v = std.fmt.parseFloat(f64, s) catch return false;
+    return std.math.isFinite(v) && v != 0.0;
+}
+
 fn evalComputedLengthExprPx(alloc: std.mem.Allocator, expr: []const u8, font_px: f64, root_px: f64, vw: f64, vh: f64): f64? {
     const s = cmToLowerAlloc(alloc, cmTrim(expr));
     if (s.len == 0) return null;
@@ -3836,15 +3907,23 @@ fn cmResolveContainerPseudoProp(
         if (authored.len > 0) authored = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, authored);
         const auth_low = cmToLowerAlloc(alloc, cmTrim(authored));
         if ((auth_low.len == 0 || std.mem.eql(u8, auth_low, "initial") || std.mem.eql(u8, auth_low, "unset") ||
-            std.mem.eql(u8, auth_low, "revert") || std.mem.eql(u8, auth_low, "medium")) &&
+            std.mem.eql(u8, auth_low, "revert") || std.mem.eql(u8, auth_low, "medium") ||
+            cmIsNonZeroBareNumber(auth_low)) &&
             (val.len == 0 || std.mem.eql(u8, val, "0px")))
         {
             return jsNewString(ctx, "3px");
         }
-        if (authored.len > 0 && (cmStartsWithIgnoreCase(cmTrim(authored), "calc(") ||
-            cmStartsWithIgnoreCase(cmTrim(authored), "min(") ||
-            cmStartsWithIgnoreCase(cmTrim(authored), "max(") ||
-            cmStartsWithIgnoreCase(cmTrim(authored), "clamp(")))
+        const auth_is_math = auth_low.len > 0 && (cmStartsWithIgnoreCase(auth_low, "calc(") ||
+            cmStartsWithIgnoreCase(auth_low, "min(") ||
+            cmStartsWithIgnoreCase(auth_low, "max(") ||
+            cmStartsWithIgnoreCase(auth_low, "clamp("));
+        if (auth_is_math && !cmHasLengthUnitInExpr(auth_low)) {
+            if (val.len == 0 || std.mem.eql(u8, val, "0px")) {
+                return jsNewString(ctx, "3px");
+            }
+            return jsNewString(ctx, val);
+        }
+        if (auth_is_math)
         {
             const fs_raw = cmGetPropStrAlloc(cctx, receiver, "fontSize") ??
                 (cmGetPropertyValueStr(cctx, target, "font-size") ?? "16px");

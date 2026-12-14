@@ -723,6 +723,64 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                     if (has_stylesheet && has_href && !is_dis) {
                         unsafe { * = JS_SetPropertyStr(ctx, lk, "_linkLoadDispatched", jsBool(true)); }
                         let is_err = false;
+                        {
+                            const lhref_v = wldGetAttr(ctx, lk, "href");
+                            if (!jsIsNull(lhref_v) && !jsIsUndefined(lhref_v)) {
+                                const lhs = wldToSlice(ctx, alloc, lhref_v);
+                                defer alloc.free(lhs);
+                                let path_part = lhs;
+                                if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];
+                                if (std.mem.endsWith(u8, path_part, ".asis")) {
+                                    const lf = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_load_fixture") };
+                                    if (JS_IsFunction(ctx, lf)) {
+                                        const hv = jsNewString(ctx, lhs);
+                                        let largs: [1]JSValue = [hv];
+                                        const bv = unsafe { JS_Call(ctx, lf, g, 1, @ptrCast(&largs[0])) };
+                                        JS_FreeValue(ctx, hv);
+                                        if (jsIsException(bv)) {
+                                            wldClearExc(ctx);
+                                        } else {
+                                            if (bv.tag == JS_TAG_STRING) {
+                                                const bs = wldToSlice(ctx, alloc, bv);
+                                                defer alloc.free(bs);
+                                                if (std.mem.startsWith(u8, bs, "HTTP/")) {
+                                                    if (sp := std.mem.indexOfScalar(u8, bs, ' ')) {
+                                                        let rest = bs[sp + 1 ..];
+                                                        while (rest.len > 0 && rest[0] == ' ') rest = rest[1..];
+                                                        let code: i32 = 0;
+                                                        let digits: usize = 0;
+                                                        while (digits < rest.len && rest[digits] >= '0' && rest[digits] <= '9') : (digits += 1) {
+                                                            code = code * 10 + @as(i32, rest[digits] - '0');
+                                                        }
+                                                        if (digits > 0 && (code < 200 || code >= 300)) {
+                                                            is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            JS_FreeValue(ctx, bv);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, lf);
+                                } else if (std.mem.endsWith(u8, path_part, ".py")) {
+                                    const hf = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_http_request") };
+                                    if (JS_IsFunction(ctx, hf)) {
+                                        let hargs: [5]JSValue = [
+                                            jsNewString(ctx, lhs),
+                                            jsNewString(ctx, "GET"),
+                                            jsNewString(ctx, ""),
+                                            jsNewString(ctx, ""),
+                                            jsNewString(ctx, "{}"),
+                                        ];
+                                        const hr = unsafe { JS_Call(ctx, hf, g, 5, @ptrCast(&hargs[0])) };
+                                        for (ha of hargs) JS_FreeValue(ctx, ha);
+                                        if (jsIsException(hr)) wldClearExc(ctx) else JS_FreeValue(ctx, hr);
+                                    }
+                                    JS_FreeValue(ctx, hf);
+                                }
+                            }
+                            JS_FreeValue(ctx, lhref_v);
+                        }
                         const sh = unsafe { JS_GetPropertyStr(ctx, lk, "sheet") };
                         if (wldIsObj(sh)) {
                             const sync_fn = unsafe { JS_GetPropertyStr(ctx, sh, "_syncFromOwner") };

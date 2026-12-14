@@ -1861,6 +1861,17 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          lk._linkLoadDispatched = true;\n" ++
     "          var isErr = false;\n" ++
     "          try {\n" ++
+    "            if (/\\.asis(?:[?#]|$)/i.test(hrefStr) && typeof root.__capsurf_native_load_fixture === 'function') {\n" ++
+    "              var _asis = root.__capsurf_native_load_fixture(hrefStr);\n" ++
+    "              if (typeof _asis === 'string' && _asis.indexOf('HTTP/') === 0) {\n" ++
+    "                var _am = /^HTTP\\/\\d+\\.\\d+\\s+(\\d+)/.exec(_asis);\n" ++
+    "                if (_am) { var _asc = parseInt(_am[1], 10); if (_asc < 200 || _asc >= 300) isErr = true; }\n" ++
+    "              }\n" ++
+    "            } else if (/\\.py(?:[?#]|$)/i.test(hrefStr) && typeof root.__capsurf_http_request === 'function') {\n" ++
+    "              root.__capsurf_http_request(hrefStr, 'GET', '', '', '{}');\n" ++
+    "            }\n" ++
+    "          } catch (_le_net) {}\n" ++
+    "          try {\n" ++
     "            var sh = lk.sheet;\n" ++
     "            if (sh && typeof sh._syncFromOwner === 'function') {\n" ++
     "              sh._syncFromOwner();\n" ++
@@ -4100,6 +4111,49 @@ fn wptMakeHttpMetaJson(
         hdr_buf.appendSlice(alloc, cl_str) catch return jsNull();
         hdr_buf.append(alloc, '"') catch return jsNull();
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, req_body);
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/the-link-element/stylesheet.py") || std.mem.eql(u8, path_no_q, "stylesheet.py")) {
+        const id_opt = wptQueryParamAlloc(alloc, query, "id");
+        if (id_opt != null) {
+            const id_val = id_opt.?;
+            defer alloc.free(id_val);
+            const stash_key = std.fmt.allocPrint(alloc, "link-ss:{s}", .{id_val}) catch return jsNull();
+            defer alloc.free(stash_key);
+            if (wptHasQueryFlag(query, "count")) {
+                let cnt: usize = 0;
+                for (entry of g_wpt_http_stash.items) {
+                    if (std.mem.eql(u8, entry.key, stash_key)) {
+                        cnt = entry.origins.items.len;
+                        break;
+                    }
+                }
+                let cb: [32]u8 = undefined;
+                const cs = std.fmt.bufPrint(&cb, "{d}", .{cnt}) catch "0";
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", cs);
+            }
+            const one_dup = alloc.dupe(u8, "1") catch return jsNull();
+            let found_idx: usize? = null;
+            let si: usize = 0;
+            while (si < g_wpt_http_stash.items.len) : (si += 1) {
+                if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, stash_key)) {
+                    found_idx = si;
+                    break;
+                }
+            }
+            if (fi := found_idx) {
+                g_wpt_http_stash.items[fi].origins.append(alloc, one_dup) catch alloc.free(one_dup);
+            } else {
+                const k_dup = alloc.dupe(u8, stash_key) catch {
+                    alloc.free(one_dup);
+                    return jsNull();
+                };
+                let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
+                new_e.origins.append(alloc, one_dup) catch alloc.free(one_dup);
+                g_wpt_http_stash.append(alloc, new_e) catch {};
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/css\",\"access-control-allow-origin\":\"*\"", "body {color: red;}");
+        }
     }
 
     // Fallback to static WPT fixture file

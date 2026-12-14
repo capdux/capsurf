@@ -5743,3 +5743,7 @@
 ### Phase 1631 (2026-12-15)
 - `offset-path` accepted arbitrary `ray(...)`, `offset-rotate` accepted unitless `0`, and `shape(...)` kept `em`/`rem`/`pt` unconverted. Fixing all three closed `/css/motion/parsing/` at **7/7 (61/61)**.
 - `quirks/unitless-length/`: pruning invalid unitless-length values at declaration parse time eliminated the `limited-quirks.html` timeout and gained **+3,830 subtests** (`quirks.html` is now **1,586/1,590**, only 4 `calc(1)` checks left!).
+
+### Phase 1632 (2026-12-15)
+- Closed **`/html/semantics/document-metadata/the-link-element/` 8/8 (100.0%)** — the **11th** full 100.0% WPT directory closed this session.
+- Fixed `calc(1)` and top-level bare number handling in `cssom_computed_impl.cp` / `window_css_used_geom_impl.cp`, closing `quirks/unitless-length/quirks.html` at **1,590/1,590 (100.0%)**.

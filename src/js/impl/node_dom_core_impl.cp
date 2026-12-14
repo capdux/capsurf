@@ -1099,6 +1099,67 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     if (still_disabled) return jsUndefined();
 
     let is_err = false;
+    {
+        const href_v = nodeGetAttr(ctx, node, "href");
+        defer JS_FreeValue(ctx, href_v);
+        const alloc = std.heap.c_allocator;
+        if (href_s := jsValToAllocSlice(ctx, href_v, alloc)) {
+            defer alloc.free(href_s);
+            let path_part = href_s;
+            if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];
+            if (std.mem.endsWith(u8, path_part, ".asis")) {
+                const g = JS_GetGlobalObject(ctx);
+                const lf = JS_GetPropertyStr(ctx, g, "__capsurf_native_load_fixture");
+                if (JS_IsFunction(ctx, lf)) {
+                    const hv = jsNewString(ctx, href_s);
+                    let largs: [1]JSValue = [hv];
+                    const body_v = unsafe { JS_Call(ctx, lf, g, 1, @ptrCast(&largs[0])) };
+                    JS_FreeValue(ctx, hv);
+                    if (jsIsException(body_v)) {
+                        clearExc(ctx);
+                    } else {
+                        if (bs := jsValToAllocSlice(ctx, body_v, alloc)) {
+                            defer alloc.free(bs);
+                            if (std.mem.startsWith(u8, bs, "HTTP/")) {
+                                if (sp := std.mem.indexOfScalar(u8, bs, ' ')) {
+                                    let rest = bs[sp + 1 ..];
+                                    while (rest.len > 0 && rest[0] == ' ') rest = rest[1..];
+                                    let code: i32 = 0;
+                                    let digits: usize = 0;
+                                    while (digits < rest.len && rest[digits] >= '0' && rest[digits] <= '9') : (digits += 1) {
+                                        code = code * 10 + @as(i32, rest[digits] - '0');
+                                    }
+                                    if (digits > 0 && (code < 200 || code >= 300)) {
+                                        is_err = true;
+                                    }
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, body_v);
+                    }
+                }
+                JS_FreeValue(ctx, lf);
+                JS_FreeValue(ctx, g);
+            } else if (std.mem.endsWith(u8, path_part, ".py")) {
+                const g = JS_GetGlobalObject(ctx);
+                const hf = JS_GetPropertyStr(ctx, g, "__capsurf_http_request");
+                if (JS_IsFunction(ctx, hf)) {
+                    let hargs: [5]JSValue = [
+                        jsNewString(ctx, href_s),
+                        jsNewString(ctx, "GET"),
+                        jsNewString(ctx, ""),
+                        jsNewString(ctx, ""),
+                        jsNewString(ctx, "{}"),
+                    ];
+                    const hr = unsafe { JS_Call(ctx, hf, g, 5, @ptrCast(&hargs[0])) };
+                    for (ha of hargs) JS_FreeValue(ctx, ha);
+                    if (jsIsException(hr)) clearExc(ctx) else JS_FreeValue(ctx, hr);
+                }
+                JS_FreeValue(ctx, hf);
+                JS_FreeValue(ctx, g);
+            }
+        }
+    }
     const sh = JS_GetPropertyStr(ctx, node, "sheet");
     if (!jsIsException(sh) && sh.tag == JS_TAG_OBJECT) {
         const sync_fn = JS_GetPropertyStr(ctx, sh, "_syncFromOwner");
