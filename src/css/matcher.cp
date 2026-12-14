@@ -1390,18 +1390,12 @@ pub struct Matcher {
                     .NextSibling => {
                         const nxt = doc.nextElementSibling(node_id);
                         if (nxt == NULL_NODE) return false;
-                        if (Matcher.matchesSelectorListPtr(doc, nxt, list_ptr)) return true;
-                        if (std.mem.indexOfAny(u8, comp.sub_selector_raw, " >+~") != null) {
-                            return Matcher.subtreeMatchesPtr(doc, nxt, list_ptr);
-                        }
-                        return false;
+                        return Matcher.matchesRelativeListFromAnchor(doc, nxt, list_ptr);
                     },
                     .LaterSibling => {
-                        const has_comb = std.mem.indexOfAny(u8, comp.sub_selector_raw, " >+~") != null;
                         let nxt = doc.nextElementSibling(node_id);
                         while (nxt != NULL_NODE) {
-                            if (Matcher.matchesSelectorListPtr(doc, nxt, list_ptr)) return true;
-                            if (has_comb && Matcher.subtreeMatchesPtr(doc, nxt, list_ptr)) return true;
+                            if (Matcher.matchesRelativeListFromAnchor(doc, nxt, list_ptr)) return true;
                             nxt = doc.nextElementSibling(nxt);
                         }
                         return false;
@@ -1453,6 +1447,93 @@ pub struct Matcher {
         while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && guard < 1024) : (guard += 1) {
             if (cur == node_id) return true;
             cur = doc.nodes.items[@as(usize, cur)].parent;
+        }
+        return false;
+    }
+
+    static fn matchRelativeDescendant(doc: *const Document, root_id: NodeId, sel: *const Selector, next_end: usize): bool {
+        let ch = doc.nodes.items[@as(usize, root_id)].first_child;
+        while (ch != NULL_NODE) {
+            if (doc.nodes.items[@as(usize, ch)].node_type == NodeType.Element) {
+                if (Matcher.matchRelativeSelectorFrom(doc, ch, sel, next_end)) {
+                    return true;
+                }
+                if (Matcher.matchRelativeDescendant(doc, ch, sel, next_end)) {
+                    return true;
+                }
+            }
+            ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        }
+        const sr = doc.nodes.items[@as(usize, root_id)].shadow_root;
+        if (sr != NULL_NODE && @as(usize, sr) < doc.nodes.items.len) {
+            if (Matcher.matchRelativeDescendant(doc, sr, sel, next_end)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn matchRelativeSelectorFrom(doc: *const Document, cur_id: NodeId, sel: *const Selector, compound_end: usize): bool {
+        if (cur_id == NULL_NODE || @as(usize, cur_id) >= doc.nodes.items.len || compound_end == 0) {
+            return false;
+        }
+        if (doc.nodes.items[@as(usize, cur_id)].node_type != NodeType.Element) {
+            return false;
+        }
+        let compound_start = compound_end;
+        while (compound_start > 0 && sel.components[compound_start - 1].kind != ComponentKind.CombinatorComp) {
+            compound_start -= 1;
+        }
+        let ci = compound_start;
+        while (ci < compound_end) : (ci += 1) {
+            if (!Matcher.matchesSimpleComponent(doc, cur_id, &sel.components[ci])) {
+                return false;
+            }
+        }
+        if (compound_start == 0) {
+            return true;
+        }
+        const next_end = compound_start - 1;
+        const comb = sel.components[next_end].combinator;
+        return switch (comb) {
+            .Child => {
+                let ch = doc.nodes.items[@as(usize, cur_id)].first_child;
+                while (ch != NULL_NODE) {
+                    if (doc.nodes.items[@as(usize, ch)].node_type == NodeType.Element) {
+                        if (Matcher.matchRelativeSelectorFrom(doc, ch, sel, next_end)) {
+                            return true;
+                        }
+                    }
+                    ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+                }
+                return false;
+            },
+            .Descendant => Matcher.matchRelativeDescendant(doc, cur_id, sel, next_end),
+            .NextSibling => {
+                const ns = doc.nextElementSibling(cur_id);
+                if (ns == NULL_NODE) return false;
+                return Matcher.matchRelativeSelectorFrom(doc, ns, sel, next_end);
+            },
+            .LaterSibling => {
+                let ns = doc.nextElementSibling(cur_id);
+                while (ns != NULL_NODE) {
+                    if (Matcher.matchRelativeSelectorFrom(doc, ns, sel, next_end)) {
+                        return true;
+                    }
+                    ns = doc.nextElementSibling(ns);
+                }
+                return false;
+            },
+        };
+    }
+
+    static fn matchesRelativeListFromAnchor(doc: *const Document, anchor_id: NodeId, list: *const SelectorList): bool {
+        let i: usize = 0;
+        while (i < list.count) : (i += 1) {
+            const sel = &list.selectors[i];
+            if (sel.comp_count > 0 && Matcher.matchRelativeSelectorFrom(doc, anchor_id, sel, sel.comp_count)) {
+                return true;
+            }
         }
         return false;
     }

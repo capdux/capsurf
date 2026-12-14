@@ -8096,3 +8096,8 @@
 - `src/js/impl/selector_impl.cp`: removed duplicate `JS_FreeValue(ctx, ns)` before `break` in `matchHasPseudo` (eliminates `rc=134` SEGV on `css/selectors/invalidation/has-*.html`).
 - `cssom_props_impl.cp`, `cssom_shorthand_tok_impl.cp`, `cssom_cascade_impl.cp`, `css_style_decl_impl.cp`, `css_values_valid_impl.cp`, `cssom_norm_impl.cp`, `window_css_gcs_impl.cp`: added `grid-lanes` shorthand parsing/expansion/serialization and `grid-lanes-direction` canonicalization (`grid-lanes-shorthand-computed.html` 14/14 PASS, `grid-lanes-shorthand-valid.html` 57/57 PASS; dir **10/14 → 12/14, 170/178**).
 - `test/stats.db` & `test/stats.md`: **PASS = 6,485 / 11,795 (55.0%)**, `PENDING = 3,089`, `subtests PASS = 168,647 / 203,415`.
+
+### Phase 1627 (2026-12-15) — `:has(+/~)` forward anchoring & `.class`/`#id` hot-path speedup
+- `src/css/matcher.cp`: added zero-alloc `matchRelativeDescendant` / `matchRelativeSelectorFrom` / `matchesRelativeListFromAnchor` for `PseudoKind.Has` `.NextSibling`/`.LaterSibling` (`has-sibling.html`: `71/71 PASS`, `has-sibling-insertion-removal.html`: `28/28 PASS`).
+- `src/js/impl/selector_impl.cp`: fast `.class` (`getAttribute("class")`) and exact `#id` match avoiding redundant `ownerDocument.compatMode` / `classList` lookups (`2.1x–2.3x` faster; `has-with-nesting-parent-containing-complex.html` no longer times out: `19/37 in 4.16s`).
+- `src/js/impl/window_css_gcs_impl.cp`: wired `gcsCanonicalizeGridLanesDirection` on fast/fallback paths.

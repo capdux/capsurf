@@ -2678,12 +2678,6 @@ fn matchesCompoundSelector(
             const id = unescapeCssIdent(alloc, s[start..i]);
             defer alloc.free(id);
 
-            const doc = jsGetOwnerDocOrGlobal(ctx, el);
-            defer JS_FreeValue(ctx, doc);
-            const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
-            defer if (c_m := cm) alloc.free(c_m);
-            const quirks = if (c_m := cm) std.mem.eql(u8, c_m, "BackCompat") else false;
-
             let actual_id = jsGetPropStrAlloc(ctx, el, "id", alloc);
             if (actual_id == null || actual_id.?.len == 0) {
                 if (aid := actual_id) alloc.free(aid);
@@ -2692,10 +2686,14 @@ fn matchesCompoundSelector(
             const aid_str = actual_id orelse "";
             defer if (aid := actual_id) alloc.free(aid);
 
-            if (quirks) {
+            if (!std.mem.eql(u8, aid_str, id)) {
                 if (!eqlIgnoreCaseAscii(aid_str, id)) return false;
-            } else {
-                if (!std.mem.eql(u8, aid_str, id)) return false;
+                const doc = jsGetOwnerDocOrGlobal(ctx, el);
+                defer JS_FreeValue(ctx, doc);
+                const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
+                defer if (c_m := cm) alloc.free(c_m);
+                const quirks = if (c_m := cm) std.mem.eql(u8, c_m, "BackCompat") else false;
+                if (!quirks) return false;
             }
         } else if (ch == '.') {
             i += 1;
@@ -2704,28 +2702,27 @@ fn matchesCompoundSelector(
             const cls = unescapeCssIdent(alloc, s[start..i]);
             defer alloc.free(cls);
 
-            const doc = jsGetOwnerDocOrGlobal(ctx, el);
-            defer JS_FreeValue(ctx, doc);
-            const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
-            defer if (c_m := cm) alloc.free(c_m);
-            const quirks = if (c_m := cm) std.mem.eql(u8, c_m, "BackCompat") else false;
-
             let has_class = false;
-            if (!quirks) {
-                const cl = jsGetProp(ctx, el, "classList");
-                defer JS_FreeValue(ctx, cl);
-                if (cl.tag == JS_TAG_OBJECT) {
-                    const cr = jsCallMethod1Str(ctx, cl, "contains", cls);
-                    defer JS_FreeValue(ctx, cr);
-                    has_class = JS_ToBool(ctx, cr) > 0;
+            let has_ci_match = false;
+            let cls_str_opt = jsGetAttr(ctx, el, "class", alloc);
+            if (cls_str_opt == null) {
+                const ga_fn = jsGetProp(ctx, el, "getAttribute");
+                const has_ga = JS_IsFunction(ctx, ga_fn);
+                JS_FreeValue(ctx, ga_fn);
+                if (!has_ga) {
+                    const cl = jsGetProp(ctx, el, "classList");
+                    defer JS_FreeValue(ctx, cl);
+                    if (cl.tag == JS_TAG_OBJECT) {
+                        const cr = jsCallMethod1Str(ctx, cl, "contains", cls);
+                        defer JS_FreeValue(ctx, cr);
+                        has_class = JS_ToBool(ctx, cr) > 0;
+                    }
+                    if (!has_class) {
+                        cls_str_opt = jsGetPropStrAlloc(ctx, el, "className", alloc);
+                    }
                 }
             }
             if (!has_class) {
-                let cls_str_opt = jsGetPropStrAlloc(ctx, el, "className", alloc);
-                if (cls_str_opt == null || cls_str_opt.?.len == 0) {
-                    if (cs := cls_str_opt) alloc.free(cs);
-                    cls_str_opt = jsGetAttr(ctx, el, "class", alloc);
-                }
                 if (cls_str := cls_str_opt) {
                     defer alloc.free(cls_str);
                     let k: usize = 0;
@@ -2735,12 +2732,24 @@ fn matchesCompoundSelector(
                         while (k < cls_str.len && !isCssWs(cls_str[k])) : (k += 1) {}
                         if (k > ws_start) {
                             const tok = cls_str[ws_start..k];
-                            if (if (quirks) eqlIgnoreCaseAscii(tok, cls) else std.mem.eql(u8, tok, cls)) {
+                            if (std.mem.eql(u8, tok, cls)) {
                                 has_class = true;
                                 break;
                             }
+                            if (eqlIgnoreCaseAscii(tok, cls)) {
+                                has_ci_match = true;
+                            }
                         }
                     }
+                }
+            }
+            if (!has_class && has_ci_match) {
+                const doc = jsGetOwnerDocOrGlobal(ctx, el);
+                defer JS_FreeValue(ctx, doc);
+                const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
+                defer if (c_m := cm) alloc.free(c_m);
+                if (c_m := cm) {
+                    has_class = std.mem.eql(u8, c_m, "BackCompat");
                 }
             }
             if (!has_class) return false;

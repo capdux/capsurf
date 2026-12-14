@@ -3540,6 +3540,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     }
     const native_key = if (std.mem.startsWith(u8, p, "--")) p else p_low;
     if (native_val := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, native_key)) {
+        if (std.mem.eql(u8, p_low, "grid-lanes-direction")) {
+            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, native_val));
+        }
         if (std.mem.eql(u8, native_val, "first baseline") && isAlignBaselineProp(p_low)) return jsNewString(ctx, "baseline");
         return jsNewString(ctx, native_val);
     }
@@ -3824,6 +3827,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         }
     } else {
         if (nv := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, p)) {
+            if (std.mem.eql(u8, p, "gridLanesDirection") || std.mem.eql(u8, p, "grid-lanes-direction")) {
+                return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, nv));
+            }
             if (std.mem.eql(u8, nv, "first baseline") && isAlignBaselineProp(p)) return jsNewString(ctx, "baseline");
             return jsNewString(ctx, nv);
         }
@@ -3887,6 +3893,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (gcsMapHas(ctx, cmap, kebab)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, kebab) ?? "";
         if (cv.len > 0) {
+            if (std.mem.eql(u8, kebab_low, "grid-lanes-direction")) {
+                return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv));
+            }
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return jsNewString(ctx, "baseline");
             if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, kebab_low, cv)) {
                 return jsNewString(ctx, cv);

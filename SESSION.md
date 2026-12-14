@@ -11189,3 +11189,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/impl/selector_impl.cp` L2485: 删除 `matchHasPseudo` 中 `break;` 前多余的 `JS_FreeValue(ctx, ns);`，根除 double-free SEGV（5 个 `css/selectors/invalidation/has-*.html` 从 `rc=134` 崩溃转为无崩溃）。
   - `/css/css-grid/grid-lanes/tentative/parsing/`: **10/14 → 12/14 (+70 subtests: 100/178 → 170/178!)**，其中 `grid-lanes-shorthand-computed.html` **14/14 PASS**、`grid-lanes-shorthand-valid.html` **57/57 PASS**！
   - SQLite `test/stats.db` (叠加 Batch 5 扫描): **PASS = 6,485 / 11,795 (55.0%!)** | `PENDING = 3,089` | **Subtests PASS = 168,647 / 203,415**。
+
+- [2026-12-15 Phase 1627] [Agent] 合批编译 `selector_impl.cp` + `matcher.cp` + `window_css_gcs_impl.cp`（19s，`-fno-llvm`，`transpiled=3`）并验收入库:
+  - **`css/selectors/invalidation/has-sibling.html`**: `rc=134` → `57/71 (6.19s)` → **`71/71 PASS (2.72s, 提速 2.3x!)`**。
+  - **`css/selectors/invalidation/has-sibling-insertion-removal.html`**: `rc=134` → `20/28 (8.48s)` → **`28/28 PASS (4.08s, 提速 2.1x!)`**。
+  - **`css/selectors/invalidation/has-with-nesting-parent-containing-complex.html`**: `rc=134` → `TIMEOUT` → **`19/37 (4.16s)`（彻底消除崩溃与超时）**。
+  - 根因：`selector_impl.cp` L2674–L2752 `.class`/`#id` 热路径去冗余；`matcher.cp` L1390–L1402、L1454–L1539 新增零分配前向锚定匹配 `matchesRelativeListFromAnchor`。

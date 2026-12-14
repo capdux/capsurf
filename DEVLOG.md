@@ -5722,3 +5722,7 @@
 ### Phase 1626 (2026-12-15)
 - `matchHasPseudo` called `JS_FreeValue(ctx, ns)` before `break;` and again after the `while` loop (`rc=134` SEGV at `0x8`). Removing the early free fixed the crash across all 5 `css/selectors/invalidation/has-*.html` files.
 - `grid-lanes` shorthand support closed 2/4 remaining files and jumped subtests from 100/178 to 170/178. Remaining 2: `grid-lanes-direction-computed.html` (9/11, canonicalizer order) and `grid-lanes-shorthand-serialization.html` (9/15, tracks dropped when serializing from longhands).
+
+### Phase 1627 (2026-12-15)
+- `PseudoKind.Has` `.NextSibling`/`.LaterSibling` previously fell back to unanchored `subtreeMatchesPtr`, causing both missed `+ A + B` matches and false `+ div > .test` matches. Replacing with forward-anchored `matchesRelativeListFromAnchor` fixed both `has-sibling.html` (71/71) and `has-sibling-insertion-removal.html` (28/28).
+- Avoiding unconditional `ownerDocument.compatMode` and duplicate `classList`/`className` calls in `selector_impl.cp` cut `:has(...)` invalidation test runtime by >50%.
