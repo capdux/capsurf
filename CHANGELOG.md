@@ -8108,3 +8108,8 @@
 - `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`: `noscript` escaping for inert/scripting-disabled documents (`escaping.html` **3/9 → 4/9**).
 - `src/css/cascade.cp`: explicit `list-style-type: decimal` & non-`<li>` `display: list-item` fallback sibling count.
 - `test/stats.md`: **PASS = 7,036 / 11,795 (59.7%)**, `PENDING = 2,027`, `subtests PASS = 239,010 / 311,251`.
+
+### Phase 1629 (2026-12-15) — `/html/syntax/serializing-html-fragments/` 6/6 (134/134, 100%!) & Batch 6 Complete
+- `src/js/impl/index_doc_ext_impl.cp`: `qjs_de_doc_default_view_get` returns `global` only when `this_val` is `global.document`, else `null` (fixes `DOMParser`, `createHTMLDocument`, `XHR.responseXML` `<noscript>` escaping).
+- Verified `/html/syntax/serializing-html-fragments/` **6/6 files, 134/134 subtests PASS (763ms)**.
+- Batch 6 completed: **ALL runnable WPT files** (excluding `encoding/legacy-mb-*` & `*-print.html`) mapped in `test/stats.db`: **`PASS = 7,195 / 11,795 (61.0%)`**, **`PENDING = 1,288`**, **`subtests PASS = 292,355 / 512,027`**.

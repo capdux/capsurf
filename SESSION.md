@@ -11202,3 +11202,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`html/syntax/serializing-html-fragments/escaping.html`**: `3/9` → **`4/9`**（`node_dom_core_impl.cp` + `dom_parser_impl.cp` 脚本禁用文档 `<noscript>` 转义；剩余 5 项为 `DOMParser`/`createHTMLDocument` 惰性文档判定）。
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-display-list-item.html`: 仍 `diff_pixels=1490`（`cascade.cp` 改动保留，待下一轮定位渲染差异）。
   - SQLite `test/stats.db`（叠加 Batch 5 扫描）: **`PASS = 7,036 / 11,795 (59.7%!)`** | `FAIL = 2,685` | `TIMEOUT = 47` | **`PENDING = 2,027`** | **Subtests PASS = 239,010 / 311,251**！
+
+- [2026-12-15 Phase 1629] [Agent] **`/html/syntax/serializing-html-fragments/` 6/6 (134/134 subtests, 100.0%!)** + **Batch 6 全量扫描完成**:
+  - `src/js/impl/index_doc_ext_impl.cp` L3318–L3332: 修复 `Document.prototype.defaultView` getter 无条件返回全局 `window` 的缺陷（非主文档如 `DOMParser`/`createHTMLDocument`/`XHR.responseXML` 正确返回 `null`）。
+  - `temp/fast_build.sh` (19s, `transpiled=1`) → `/html/syntax/serializing-html-fragments/` **6/6, 134/134 PASS (763ms)**！
+  - SQLite `test/stats.db`（全部非 `encoding/legacy-mb-*` 且非 `*-print.html` WPT 文件已 **100.0% 落库**）: **`PASS = 7,195 / 11,795 (61.0%!)`** | `FAIL = 3,264` | `TIMEOUT = 48` | **`PENDING = 1,288`** | **Subtests PASS = 292,355 / 512,027**！

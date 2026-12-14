@@ -5731,3 +5731,7 @@
 - `td_isFormControlTag` returned `null` without a `MeasureContext` or `min_size`, letting `flex-shrink: 1` compress `<select>` below intrinsic width in `select-appearance-sizing-in-flex.html`. Setting Flexbox §4.5 automatic min-size closed the entire `customizable-select` directory (23/23).
 - Adding `TreeBuilder.ignore_leading_lf` (including `<listing>` fallback) fixed all 8/8 subtests of `initial-linefeed-pre.html`.
 - Exact SQLite counts crossed **7,000+ PASS files (7,036 / 11,795 = 59.7%)** and **311,251 subtest points (239,010 PASS)**.
+
+### Phase 1629 (2026-12-15)
+- `Document.prototype.defaultView` unconditionally returned `global` (`func_data[0]`), causing `DOMParser.parseFromString`, `createHTMLDocument`, and `XHR.responseXML` to appear scripting-enabled so `<noscript>` contents were not re-escaped. Restricting to `this_val === global.document` closed `serializing-html-fragments/` at **6/6 (134/134)**.
+- With Batch 6 finished, every non-`encoding/legacy-mb-*`, non-`*-print.html` WPT file in the 11,795-file manifest is mapped in `test/stats.db` (**512,027** exact subtest points!).

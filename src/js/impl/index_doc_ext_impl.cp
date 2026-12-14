@@ -3316,12 +3316,19 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
 }
 
 @c fn qjs_de_doc_default_view_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
     * = magic;
-    return JS_DupValue(ctx, unsafe { func_data[0] });
+    const global = unsafe { func_data[0] };
+    if (deIsObj(this_val)) {
+        const gdoc = JS_GetPropertyStr(ctx, global, "document");
+        const is_main = deIsObj(gdoc) && deSameObj(this_val, gdoc);
+        JS_FreeValue(ctx, gdoc);
+        if (is_main) {
+            return JS_DupValue(ctx, global);
+        }
+    }
+    return jsNull();
 }
 
 fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
