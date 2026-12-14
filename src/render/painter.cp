@@ -4757,7 +4757,7 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     if (st.display.isNone() || st.display.isInline()) return false;
     if (node.hasTag("svg") || node.hasTag("input") || node.hasTag("textarea") || node.hasTag("script") || node.hasTag("style")) return false;
     if (!hasDirectInlineText(doc, styles, block_id, 0)) return false;
-    if (st.direction == Direction.Rtl || st.unicode_bidi != UnicodeBidi.Normal || st.is_dir_auto) {
+    if (st.direction == Direction.Rtl || st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride || st.unicode_bidi == UnicodeBidi.Plaintext) {
         return true;
     }
     return subtreeHasInlineBidiSignal(doc, styles, block_id, 0);
@@ -5023,21 +5023,63 @@ fn paintBlockBidiParagraphs(
         return;
     }
 
-    // Non-pre single inline paragraph: trim outer ASCII whitespace to match standard painter
+    // Non-pre single inline paragraph: trim outer ASCII whitespace and collapse
+    // internal whitespace runs (matching standard NodeType.Text painter).
     let trim_s: usize = 0;
     while (trim_s < count) : (trim_s += 1) {
         const cp = items[trim_s].cp;
+        if (isBidiFormatControl(cp)) continue;
         if (cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n') break;
     }
     let trim_e: usize = count;
     while (trim_e > trim_s) {
         const cp = items[trim_e - 1].cp;
+        if (isBidiFormatControl(cp)) {
+            trim_e -= 1;
+            continue;
+        }
         if (cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n') break;
         trim_e -= 1;
     }
     if (trim_s >= trim_e) return;
 
-    const seg = items[trim_s..trim_e];
+    let collapsed: [1024]BidiCharItem = [BidiCharItem{}; 1024];
+    let col_n: usize = 0;
+    if (!st.white_space.preservesSpaces()) {
+        let in_ws = false;
+        let wi: usize = 0;
+        while (wi < count) : (wi += 1) {
+            const it = items[wi];
+            const cp = it.cp;
+            if (isBidiFormatControl(cp)) {
+                pushBidiItem(collapsed[0..], &col_n, it);
+                continue;
+            }
+            if (wi < trim_s || wi >= trim_e) continue;
+            if (cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n') {
+                if (!in_ws) {
+                    pushBidiItem(collapsed[0..], &col_n, BidiCharItem {
+                        cp: ' ',
+                        color: it.color,
+                        font_size: it.font_size,
+                        visible: it.visible,
+                    });
+                    in_ws = true;
+                }
+            } else {
+                pushBidiItem(collapsed[0..], &col_n, it);
+                in_ws = false;
+            }
+        }
+    } else {
+        let wi: usize = trim_s;
+        while (wi < trim_e) : (wi += 1) {
+            pushBidiItem(collapsed[0..], &col_n, items[wi]);
+        }
+    }
+    if (col_n == 0) return;
+
+    const seg = collapsed[0..col_n];
     let base_rtl = st.direction.isRtl();
     if (st.unicode_bidi == UnicodeBidi.Plaintext) {
         let line_cps: [1024]u32 = [0; 1024];

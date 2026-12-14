@@ -8077,3 +8077,7 @@
 - `src/js/impl/crypto_impl.cp`: `qjs_subtle_derive_bits` enforces WebIDL `[EnforceRange] unsigned long` (`0 <= x <= 4294967295`), optional 3rd `length` arg (`null`/`undefined`/omitted), `OperationError` for non-DH missing length, and trailing unused bit masking.
 - `derived_bits_length.https.any.html`: TIMEOUT → **45/45 PASS (777ms)**.
 - `test/stats.db` & `test/stats.md`: `PASS = 6,014 / 11,795 (51.0%)`, `subtests PASS = 129,630`.
+
+### Phase 1623b (2026-12-15) — `painter.cp` bidi (-84.8% diff on `dir-style-04`) & `range_impl.cp` `notifySelectionMutated`
+- `src/render/painter.cp`: `needsBidiParagraphPaint` skips pure-LTR `dir="ltr"` blocks without bidi/RTL child signals; `paintBlockBidiParagraphs` collapses consecutive ASCII whitespace in non-`pre` mode preserving bidi controls (`dir-style-04.html`: `5,728 → 870` diff_pixels).
+- `src/js/impl/range_impl.cp`: `qjs_range_collapse` & `qjs_range_delete_contents` call `notifySelectionMutated(ctx, this_val)` (`Selection-getComposedRanges-range-update.html`: `8/9 PASS`).

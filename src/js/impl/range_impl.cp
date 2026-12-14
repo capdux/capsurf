@@ -953,6 +953,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
         data.start_offset = data.end_offset;
     }
     data.collapsed = true;
+    notifySelectionMutated(ctx, this_val);
     return jsUndefined();
 }
 
@@ -1360,6 +1361,7 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
     data.end_container = JS_DupValue(ctx, data.start_container);
     data.end_offset = data.start_offset;
     data.collapsed = true;
+    notifySelectionMutated(ctx, this_val);
     return jsUndefined();
 }
 

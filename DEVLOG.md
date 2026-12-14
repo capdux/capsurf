@@ -5705,3 +5705,7 @@
 
 ### Phase 1623a (2026-12-15)
 - **WebCrypto `deriveBits` `[EnforceRange] unsigned long` timeout**: `length = 2**32 + 8` bypassed range checking and computed `byte_len = 512 MiB` straight into `PKCS5_PBKDF2_HMAC` (`iterations: 100000`). Adding exact `[EnforceRange]` validation + optional arg + bit-masking fixed all 45/45 subtests in 777ms.
+
+### Phase 1623b (2026-12-15)
+- `needsBidiParagraphPaint` previously routed pure-LTR `<div dir="ltr">` into `paintBlockBidiParagraphs` (no whitespace collapsing / line-wrap mismatch vs `-ref.html`). Collapsing whitespace and narrowing entry dropped `dir-style-04.html` diff pixels by 84.8% (5,728 → 870).
+- `qjs_range_collapse` and `qjs_range_delete_contents` mutated live ranges without notifying `Selection`, leaving `composedRange` uncollapsed. Added `notifySelectionMutated`.

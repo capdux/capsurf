@@ -11169,3 +11169,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - SQLite `test/stats.db` (`import-jsonl` + `report`): **PASS = 6,013 / 11,795 (51.0%)** | `FAIL = 1,709` | `TIMEOUT = 31` | `PENDING = 4,042` | **Subtests PASS = 125,440 / 149,819**。
 
 - [2026-12-15 Phase 1623a] [Agent] **`/WebCryptoAPI/derive_bits_keys/` 19/19 (100.0%!)**: `src/js/impl/crypto_impl.cp` (`qjs_subtle_derive_bits`) 修复 WebIDL `[EnforceRange] unsigned long` 校验（消除 `length=2**32+8` 穿透 PBKDF2 导致的 TIMEOUT）、可选第 3 参及非 8 倍数 `bit_len` 末字节低位清零掩码；`derived_bits_length.https.any.html` **45/45 PASS (777ms)**。SQLite `test/stats.db`: **PASS = 6,014 / 11,795 (51.0%)** | `Subtests PASS = 129,630 / 155,002` | `PENDING = 4,034`。
+
+- [2026-12-15 Phase 1623b] [Agent] 合批编译 `painter.cp` + `range_impl.cp`（19s，`-fno-llvm`，`transpiled=2`）并验收入库:
+  - `css/selectors/dir-style-04.html`: `diff_pixels` **5,728 → 870 (-84.8%!)**（`needsBidiParagraphPaint` 不再将纯 LTR 块强制送入简化 bidi 路径，`paintBlockBidiParagraphs` 非 `pre` 模式折叠连续空白）。
+  - `selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html`: `collapse() collapses all ranges.` → **PASS (8/9)**（`range_impl.cp` `qjs_range_collapse`/`qjs_range_delete_contents` 补 `notifySelectionMutated`）。
+  - 已派发 `WPT Selectors DirStyle Round2` 继续收尾剩余 870px / 2,966px。
