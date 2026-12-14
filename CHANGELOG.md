@@ -7799,3 +7799,9 @@
 - `src/js/impl/cssom_cascade_impl.cp`: `getUaDefaultValue` 对 `BODY` 元素的 `margin` / `margin-{top,right,bottom,left}` 返回 `"8px"`，`revert-in-fallback.html` **4/4 PASS (160ms)**；结合 `variable-font-face-01/02` 双 **1/1 PASS**，`/css/css-variables/` 升至 **222/224 (99.1%)**。
 - `src/css/cascade.cp`: `collectReversedElementAndChildren` 修复 `eff_inc` 与非 `none` 隐式 `-1`（`+2/-2` 行，`/css/css-lists/` 零回归 **129/182**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1571 进展。
+
+## Phase 1572: `filter-cb-abspos-inline-001` 全绿 & `PROP_FILTER` 包含块打通 (2026-12-14)
+- `src/css/cascade.cp`: 新增 `PROP_FILTER = 151`（`TOTAL_PROP_SLOTS = 152`）与 `has_filter_effect: bool = false`。
+- `src/layout/moli_adapter.cp`: 透传 `cv.visual.has_filter_effect` 与 `establishes_filter_containing_block`，`filter-cb-abspos-inline-001.html` **1/1 PASS (82ms)**。
+- `src/js/impl/window_css_gcs_impl.cp`: 对 SVG `stroke-width: 1px` / `clip: auto` 默认值回退至 `gcsEnsureLiveComputed` + `gcsResolveVarInAttr`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1572 进展。

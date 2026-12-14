@@ -5513,3 +5513,6 @@
 
 ## Phase 1571: `getUaDefaultValue` `BODY` `margin` 补齐与 `revert-in-fallback` 4/4 通关
 - **`BODY` `margin` UA 回退**：此前 `cssom_cascade_impl.cp` 的 `getUaDefaultValue` 仅特判了 `display`，导致 `margin: var(--unknown, revert)` 回落到初始值 `"0px"` 而非 UA `"8px"`；补齐后 `revert-in-fallback.html` 立即 **4/4 PASS (160ms)**，`/css/css-variables/` 仅剩最后 2 项。
+
+## Phase 1572: `filter` 包含块链路闭环
+- **`filter` 建立 abspos/fixed 包含块**：下游 `style_bridge`/`taffy_driver`/`taffy_pass`/`projection` 已完整支持 `has_filter_effect` 与 `establishes_filter_containing_block`；补齐 `cascade.cp` `PROP_FILTER` 与 `moli_adapter.cp` 2 行透传后，`filter-cb-abspos-inline-001.html` 一次性通过（82ms）。

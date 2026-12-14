@@ -1605,6 +1605,11 @@ fn gcsTryNativeComputedProp(
     if (gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, normalized_pseudo, kebab_prop, res)) {
         return null;
     }
+    if (gcsIsSvgElement(ctx, alloc, element) &&
+        ((std.mem.eql(u8, kebab_prop, "stroke-width") && std.mem.eql(u8, res, "1px")) ||
+         (std.mem.eql(u8, kebab_prop, "clip") && std.mem.eql(u8, res, "auto")))) {
+        return null;
+    }
     if (std.mem.eql(u8, kebab_prop, "perspective-origin") && std.mem.indexOfScalar(u8, res, '%') != null) return null;
     if ((std.mem.eql(u8, kebab_prop, "float") || std.mem.eql(u8, kebab_prop, "clear")) &&
         (std.mem.eql(u8, res, "left") || std.mem.eql(u8, res, "right"))) {

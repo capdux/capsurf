@@ -10813,3 +10813,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-variables/`**：**222/224 (99.1%)**，`revert-in-fallback.html` **4/4 PASS (160ms)**（`cssom_cascade_impl.cp` `getUaDefaultValue` 补齐 `BODY` `margin` `"8px"`），`variable-font-face-01.html` (59ms) & `-02.html` (65ms) 双 **1/1 PASS**，仅余最后 2 项（`variable-presentation-attribute` 31/48、`test_variable_legal_values` 19/23）；
   - `/css/css-lists/`：零回归保持 **129/182 (345/422, 20.05s)**（`cascade.cp` 修复 `collectReversedElementAndChildren` `eff_inc` 与隐式 `-1`，`counter-set-002` 已转绿/退出前 10 失败）；
   - 复扫校准：`/css/filter-effects/` **146/164 (710/1002)**、`/css/css-position/static-position/` **4/26**。
+
+---
+
+## [2026-12-14 21:41:00] Phase 1572: `filter-cb-abspos-inline-001` 全绿 (`PROP_FILTER` 包含块打通!)
+
+### **[Agent]**
+- **Phase 1572 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/filter-effects/filter-cb-abspos-inline-001.html`：**1/1 PASS (82ms)**（`cascade.cp` 新增 `PROP_FILTER = 151` / `has_filter_effect` + `moli_adapter.cp` 透传 `has_filter_effect` 与 `establishes_filter_containing_block`）；
+  - `/css/filter-effects/` 实测校准 **146/164 (710/1002, 32.92s)**（余项集中于 `backdrop-filter` 像素合成）；
+  - `window_css_gcs_impl.cp`：新增 SVG `stroke-width: 1px` / `clip: auto` 默认值回退至 `gcsEnsureLiveComputed` + `gcsResolveVarInAttr`（`variable-presentation-attribute` 仍 `31/48`）。

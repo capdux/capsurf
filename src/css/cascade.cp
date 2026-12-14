@@ -2443,7 +2443,8 @@ pub const PROP_ANIMATION_FILL_MODE: usize = 147;
 pub const PROP_LIST_STYLE_IMAGE: usize = 148;
 pub const PROP_QUOTES: usize = 149;
 pub const PROP_ZOOM: usize = 150;
-pub const TOTAL_PROP_SLOTS: usize = 151;
+pub const PROP_FILTER: usize = 151;
+pub const TOTAL_PROP_SLOTS: usize = 152;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -4094,6 +4095,7 @@ pub struct ComputedStyle {
     webkit_scrollbar_hidden: bool = false;
     transform_tx: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
+    has_filter_effect: bool = false;
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
     column_count: u32 = 0;
@@ -9832,6 +9834,20 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "transform") || std.ascii.eqlIgnoreCase(name, "-webkit-transform")) {
             if (_.tryClaimSlot(PROP_TRANSFORM, weight)) {
                 _.parseTransform(val);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "filter")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_FILTER, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "none")
+                    || std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset"))
+                {
+                    _.has_filter_effect = false;
+                } else {
+                    _.has_filter_effect = true;
+                }
             }
             return;
         }

@@ -759,6 +759,8 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     // Visual effects
     cv.visual.isolation = if (cs.isolation_isolate) stylo.IsolationKind.Isolate else stylo.IsolationKind.Auto;
     cv.visual.has_clip_path = cs.clip_path_inset.has_clip;
+    cv.visual.has_filter_effect = cs.has_filter_effect;
+    cv.visual.establishes_filter_containing_block = cs.has_filter_effect;
     cv.visual.pointer_events_none = cs.pointer_events_none;
     if (!cs.outline_style_none && cs.outline_width > 0.0) {
         cv.visual.outline_width_px = cs.outline_width;
