@@ -333,7 +333,7 @@
 | `/cors/` (21 全量) | **0/21 (135/395, 34.2% subtests)** | Phase 1421 补齐预检/暴露头/Tainted Origin/同步 XHR 头（**+134 子测**）；余 `.py`/`.asis` 服务端端点 |
 | `/import-maps/` (17 全量) | **17/17 (23/23, 100.0% 全绿)** | Phase 1421 实装 `?pipe=sub` `{{GET[k]}}`、`@tls` Import Maps 解析与 CSP 校验（**+17/+23**，已全过不再重测） |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
-| `/svg/shapes/` (28 全量) | **27/28 (96.4%, 27/28, Phase 1612 `wpt_native_cli`)** | Phase 1612 `painter.cp` 新增 `paintSvgPoly` 与 `<rect>` 圆角/外角描边（`rect-02`/`rect-04`/`polygon-with-filtered-marker` 全绿） | 仅余 `pathlength-005.html` |
+| `/svg/shapes/` (28 全量) | **28/28 (100.0%, 28/28, Phase 1613 `wpt_native_cli`)** | Phase 1613 `painter.cp` 为 `<svg>` 非 CSS px 尺寸应用 `eff_zoom` 缩放（`pathlength-005.html` 全绿，1.80s！） | **100% 满贯收官!** |
 | `/svg/geometry/` (22 全量) | **22/22 (100.0%, 22/22, Phase 1591 `wpt_native_cli`)** | Phase 1591 复扫 **22/22 全绿 (1,642ms)** | **100% 满贯收官!** |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **14/14 (100.0%, 130/130, Phase 1592 `wpt_native_cli`)** | Phase 1592 补齐 `TextEncoderStream`/`TextDecoderStream` 原型 getter、iframe 跨 realm 构造器包装与 `makeReadResultForStream`（`realms.window.html` **12/12** 全绿） | **100% 满贯收官!** |

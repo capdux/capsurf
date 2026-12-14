@@ -11112,3 +11112,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1612 编译与实测（`temp/fast_build.sh` `/dev/shm` **25s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/svg/shapes/`**：**24/28 → 27/28 (96.4%, 1.89s!)**（`rect-02.svg`、`rect-04.svg`、`polygon-with-filtered-marker.html` **3/3 PASS!**，仅余 `pathlength-005.html`）；
   - **`/css/css-lists/` 全量 182 项**：**129/182 (345/422) → 134/182 (374/422, +5/+29, 0 回归!)**（`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003`、`counter-list-item-2` **4/4 PASS!**）。
+
+### **[Agent]**
+- **Phase 1613 编译与实测（`temp/fast_build.sh` `/dev/shm` **23s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/svg/shapes/`**：**27/28 → 28/28 (100.0% PASS, 1.80s!!)**（`painter.cp` `<svg>` `eff_zoom` 缩放修复 `pathlength-005.html`，第 **15** 个 100% 通关目录！）；
+  - **`/css/css-lists/`**：`cascade.cp` 1 行 `&& !st.has_counter_reset` 实测引发 `counter-reset-reversed-nested` (`147px`) 回归且未解开 `rev12`，已立即 `git checkout` 回滚，保持 **134/182 (374/422)** 干净基线。

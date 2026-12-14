@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssUnit, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -5611,12 +5611,26 @@ fn paintNodeRecursive(
                 }
             }
         } else if (node.hasTag("svg")) {
-            canvas.paintBoxClipped(r, effective_paint_style, active_clip);
+            let svg_r = r;
+            const eff_zoom = style.parent_zoom * style.zoom;
+            if (eff_zoom != 1.0 && std.math.isFinite(eff_zoom) && eff_zoom > 0.0) {
+                const has_css_w = !style.width.is_auto && !style.width.is_none && !style.width.is_calc && style.width.length.unit == CssUnit.Px;
+                const has_css_h = !style.height.is_auto && !style.height.is_none && !style.height.is_calc && style.height.length.unit == CssUnit.Px;
+                if (!has_css_w && !has_css_h) {
+                    svg_r.width *= eff_zoom;
+                    svg_r.height *= eff_zoom;
+                } else if (!has_css_w && node.getAttribute("width") != null) {
+                    svg_r.width *= eff_zoom;
+                } else if (!has_css_h && node.getAttribute("height") != null) {
+                    svg_r.height *= eff_zoom;
+                }
+            }
+            canvas.paintBoxClipped(svg_r, effective_paint_style, active_clip);
             let svg_fill = CssColor.rgb(0, 0, 0);
             if (style.has_fill_current_color) {
                 svg_fill = style.color;
             }
-            paintSvgContainerRef(canvas, doc, styles, node_id, r.x, r.y, r.width, r.height, svg_fill, style.color, child_clip, 0);
+            paintSvgContainerRef(canvas, doc, styles, node_id, svg_r.x, svg_r.y, svg_r.width, svg_r.height, svg_fill, style.color, child_clip, 0);
             return;
         } else if (node.hasTag("path")) {
             if (d_attr := node.getAttribute("d")) {

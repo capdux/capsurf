@@ -8024,3 +8024,8 @@
 - `src/render/painter.cp`: 新增 `paintSvgPoly` 支持 `<polygon>`/`<polyline>`，`<rect>` 无虚线描边改走 `paintBoxClipped` 支持圆角与外角，`paintSvgChildrenDirect` 跳过非渲染容器（`/svg/shapes/` **24 → 27/28**, 仅余 `pathlength-005.html`）。
 - `src/css/cascade.cp`: 隐式 `<ol>` 的 `has_shadowing_reset` 改为 `(is_rev || !has_prev_elem_sib)`（`/css/css-lists/` 全量 **134/182, 374/422**, 4 目标全绿且零回归！）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1612 进展。
+
+## Phase 1613: `/svg/shapes/` 28/28 (100.0% = 15th 100% dir!) (2026-12-14)
+- `src/render/painter.cp`: 导入 `CssUnit`，在 `node.hasTag("svg")` 分支对非 CSS `px` 显式指定的 `<svg>` 尺寸应用 `eff_zoom = style.parent_zoom * style.zoom`（`pathlength-005.html` 全绿，`/svg/shapes/` **28/28 = 100.0% PASS, 1.80s!**，第 15 个满贯目录！）。
+- `src/css/cascade.cp`: 1 行 `&& !st.has_counter_reset` 试验因 `counter-reset-reversed-nested` 回归已回滚，保持 `/css/css-lists/` **134/182**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1613 进展。

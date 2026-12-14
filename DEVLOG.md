@@ -5667,3 +5667,7 @@
 ## Phase 1612: `/svg/shapes/` 27/28 与 `/css/css-lists/` 134/182（零回归 +29 子测）
 - **SVG 几何绘制收官前夜**：补齐 `<polygon>`/`<polyline>` 光栅化与 `<rect>` 圆角外角描边后，`/svg/shapes/` 仅剩 `pathlength-005.html`（依赖 `zoom: 0.25` 与 `<circle pathlength>`）。
 - **`css-lists` 精确定位 `has_prev_elem_sib`**：同时拿下 `foo/li-value-reversed-009a`、`counter-reset-reversed-siblings-003` 与 `counter-list-item-2` **4/4 PASS**，全量 182 项零回归推进至 **134/182 (374/422)**！
+
+## Phase 1613: 第 15 个 100% 满贯目录 — `/svg/shapes/` 28/28 (1.80s)!
+- **`/svg/shapes/` 满分收官**：从 Phase 1612 的 `24/28` 连下 `rect-02`/`rect-04`/`polygon-with-filtered-marker`/`pathlength-005`，正式达成 **28/28 (100.0%)**！
+- **`css-lists` 严谨回滚**：实测发现 `&& !st.has_counter_reset` 导致 `counter-reset-reversed-nested` 回归，立即回滚并锁定下一步应排查空 `<div></div>`/`<span></span>` 的布局/绘制影响。
