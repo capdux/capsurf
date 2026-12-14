@@ -4656,6 +4656,20 @@ fn p2ProcessFinalProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "forced-color-adjust", p2ToLowerAlloc(p.alloc, fca_val));
     }
 
+    const ca_val = p2MapGet(p, p.cmap, "color-adjust");
+    if (ca_val.len == 0 || std.mem.eql(u8, ca_val, "initial") || std.mem.eql(u8, ca_val, "revert") || std.mem.eql(u8, ca_val, "revert-layer")) {
+        p2MapSet(p, p.cmap, "color-adjust", "economy");
+    } else {
+        p2MapSet(p, p.cmap, "color-adjust", p2ToLowerAlloc(p.alloc, ca_val));
+    }
+
+    const pca_val = p2MapGet(p, p.cmap, "print-color-adjust");
+    if (pca_val.len == 0 || std.mem.eql(u8, pca_val, "initial") || std.mem.eql(u8, pca_val, "revert") || std.mem.eql(u8, pca_val, "revert-layer")) {
+        p2MapSet(p, p.cmap, "print-color-adjust", "economy");
+    } else {
+        p2MapSet(p, p.cmap, "print-color-adjust", p2ToLowerAlloc(p.alloc, pca_val));
+    }
+
     const hlc_val = p2MapGet(p, p.cmap, "hyphenate-limit-chars");
     if (hlc_val.len == 0 || std.mem.eql(u8, hlc_val, "initial")) {
         p2MapSet(p, p.cmap, "hyphenate-limit-chars", "auto");

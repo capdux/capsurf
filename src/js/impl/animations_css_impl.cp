@@ -5462,7 +5462,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             defer if (s := next_opt) freeSlice(alloc, s);
             if (prev_opt == null || next_opt == null) continue;
             if (std.mem.eql(u8, prev_opt.?, next_opt.?)) continue;
-            if (std.mem.eql(u8, prop, "display") || std.mem.eql(u8, prop, "interactivity")) {
+            if (std.mem.eql(u8, prop, "display") || std.mem.eql(u8, prop, "interactivity") ||
+                std.mem.eql(u8, prop, "color-scheme") || std.mem.eql(u8, prop, "forced-color-adjust")) {
                 if (!std.mem.eql(u8, spec.behavior, "allow-discrete")) continue;
                 if (std.mem.eql(u8, prop, "display") && eqlIgnoreCase(trimAscii(prev_opt.?), "none")) continue;
             }

@@ -170,7 +170,7 @@ fn callGlobalCanonicalizeSelector(ctx: *JSContext, global_obj: JSValue, sel: []c
 // 2. Standard CSS Properties & Property Name Support
 // =========================================================================
 
-const STANDARD_CSS_PROPERTIES: [560][]const u8 = [
+const STANDARD_CSS_PROPERTIES: [562][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -203,7 +203,7 @@ const STANDARD_CSS_PROPERTIES: [560][]const u8 = [
     "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
     "dynamic-range-limit", "math-depth", "math-style",
-    "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme",
+    "clear", "clip", "clip-path", "clip-rule", "color", "color-adjust", "color-interpolation-filters", "color-scheme",
     "column-count", "column-fill",
     "column-gap", "column-height", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width",
     "column-span", "column-width", "column-wrap", "columns", "contain", "contain-intrinsic-block-size",
@@ -247,7 +247,7 @@ const STANDARD_CSS_PROPERTIES: [560][]const u8 = [
     "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline",
     "padding-inline-end", "padding-inline-start", "padding-left", "padding-right",
     "padding-top", "page", "page-break-after", "page-break-before", "page-break-inside",
-    "paint-order", "perspective", "perspective-origin", "place-content", "place-items",
+    "paint-order", "perspective", "perspective-origin", "place-content", "place-items", "print-color-adjust",
     "place-self", "pointer-events", "position", "position-anchor", "position-try", "position-try-fallbacks",
     "position-try-order", "position-visibility", "quotes", "reading-flow", "reading-order", "resize", "right", "rotate",
     "row-gap", "row-rule", "row-rule-color", "row-rule-style", "row-rule-width", "ruby-align", "ruby-merge",

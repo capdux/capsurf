@@ -6737,7 +6737,7 @@ fn getShorthandLonghands(key: []const u8): ([]const []const u8)? {
     return null;
 }
 
-const ALL_EXPAND_LONGHANDS: [440][]const u8 = [
+const ALL_EXPAND_LONGHANDS: [442][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "anchor-scope",
     "animation-composition", "animation-delay", "animation-direction", "anchor-name", "animation-duration",
     "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state",
@@ -6760,7 +6760,7 @@ const ALL_EXPAND_LONGHANDS: [440][]const u8 = [
     "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset",
     "box-shadow-position", "box-shadow-spread", "box-sizing", "break-after", "break-before", "break-inside",
     "caption-side", "caret-color", "caret-shape", "dynamic-range-limit", "math-depth", "math-style",
-    "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme",
+    "clear", "clip", "clip-path", "clip-rule", "color", "color-adjust", "color-interpolation-filters", "color-scheme",
     "column-count", "column-fill", "column-gap", "column-height", "column-rule-color", "column-rule-style", "column-rule-width",
     "column-span", "column-width", "column-wrap", "contain", "contain-intrinsic-block-size", "contain-intrinsic-height",
     "contain-intrinsic-inline-size", "contain-intrinsic-width", "container-name", "container-type", "content",
@@ -6771,7 +6771,7 @@ const ALL_EXPAND_LONGHANDS: [440][]const u8 = [
     "font-stretch", "font-style", "font-synthesis", "font-synthesis-position", "font-synthesis-small-caps",
     "font-synthesis-style", "font-synthesis-weight", "font-variant-alternates", "font-variant-caps",
     "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric",
-    "font-variant-position", "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust",
+    "font-variant-position", "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "print-color-adjust",
     "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start",
     "grid-row-end", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template-areas",
     "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height", "hyphenate-character",

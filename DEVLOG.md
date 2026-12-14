@@ -5531,3 +5531,7 @@
 
 ## Phase 1577: 系统颜色、`light-dark()` 边框与 `color: initial` 暗色切换
 - **系统色动态切换**：新增 `parseSystemColorPair` 覆盖 `canvas`/`canvastext`/`field`/`buttonface` 等系统色，并在级联收尾按最终 `color_scheme.isDarkUsed()` 解析四条边框与 `color: initial`，一次通过 `color-scheme-rule-cache` 与 `color-scheme-color-initial-affected-by-color-scheme-property`。
+
+## Phase 1578: `color-adjust`/`print-color-adjust` 全链路注册与离散过渡守卫
+- **CSSOM 完整接入**：在 8 个 `src/js/impl/` 属性表与默认值路径注册 `color-adjust` / `print-color-adjust`，一次性通过 `inheritance.html` 与 `parsing/print-color-adjust.html`。
+- **离散过渡守卫**：普通 CSS Transitions（非 `allow-discrete`）下跳过 `color-scheme` / `forced-color-adjust` 离散过渡，消除 `+18` 条子测失败，仅余 `CSS Animations: from [initial]`。

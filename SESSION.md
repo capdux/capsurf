@@ -10868,3 +10868,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1577 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - `/css/css-color-adjust/`（36 项全量）：**13/36 → 15/36 (+2 files, +3 subtests: 132→135/190, 16.21s)**，`color-scheme-rule-cache.html` 与 `color-scheme-color-initial-affected-by-color-scheme-property.html` 双全绿（`cascade.cp` 新增 `parseSystemColorPair`、四边框 `light-dark()` 与 `color: initial` 暗色切换）；`WPT_FILTER` 保持 **7/7 (55/55, 1.09s)**；
   - `/css/css-position/static-position/`：零回归保持 **14/26 (2.48s)**（`taffy_driver.cp` `td_computeInlineParentAbsStaticPos` 向上追溯外层块容器）。
+
+---
+
+## [2026-12-14 22:04:30] Phase 1578: `/css/css-color-adjust/` 15→17/36 (+2, +20 subtests: 135→155/190!)
+
+### **[Agent]**
+- **Phase 1578 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `/css/css-color-adjust/`（36 项全量）：**15/36 → 17/36 (+2 files, +20 subtests: 135→155/190, 14.91s)**；
+  - `css/css-color-adjust/inheritance.html`：**100% PASS**；
+  - `css/css-color-adjust/parsing/print-color-adjust.html`：**100% PASS**；
+  - `animation/color-scheme-no-interpolation` & `forced-color-adjust-no-interpolation`：CSS Transitions 全部转绿（仅余 `CSS Animations: from [initial]`，`animations_css_impl.cp` L5465）；
+  - `wpt_native_runner.cp`：优化 `mismatch` reftest 失败日志输出为 `reftest mismatch ... (expected > 0)`。

@@ -485,7 +485,7 @@ const WCR_HIDDEN_BY_DEFAULT_TAGS: [10][]const u8 = [
     "head", "style", "script", "meta", "link", "title", "template", "datalist", "base", "noscript",
 ];
 
-const WCR_INHERITED_CSS_PROPS: [95][]const u8 = [
+const WCR_INHERITED_CSS_PROPS: [97][]const u8 = [
     "color", "font-size", "font-family", "font-weight", "font-style",
     "line-height", "text-align", "visibility", "direction", "white-space",
     "white-space-collapse", "text-wrap-mode", "text-wrap-style", "text-wrap",
@@ -496,7 +496,7 @@ const WCR_INHERITED_CSS_PROPS: [95][]const u8 = [
     "text-underline-position", "text-decoration-skip-ink",
     "border-collapse", "border-spacing", "caption-side", "empty-cells",
     "image-orientation", "image-rendering", "image-resolution", "accent-color",
-    "color-scheme", "color-interpolation-filters", "forced-color-adjust", "scrollbar-color",
+    "color-scheme", "color-adjust", "color-interpolation-filters", "forced-color-adjust", "print-color-adjust", "scrollbar-color",
     "ruby-align", "ruby-position", "ruby-merge", "ruby-overhang",
     "list-style-image", "list-style-position", "list-style-type",
     "font-feature-settings", "font-kerning", "font-stretch", "font-width", "font-variant",

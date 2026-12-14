@@ -61,7 +61,7 @@ import {
 
 const MAX_VAR_LEN: usize = 65536;
 
-const INHERITED_CSS_PROPS: [95][]const u8 = [
+const INHERITED_CSS_PROPS: [97][]const u8 = [
     "color", "font-size", "font-family", "font-weight", "font-style",
     "line-height", "text-align", "visibility", "direction", "white-space",
     "white-space-collapse", "text-wrap-mode", "text-wrap-style", "text-wrap",
@@ -69,7 +69,7 @@ const INHERITED_CSS_PROPS: [95][]const u8 = [
     "text-combine-upright", "text-orientation", "writing-mode",
     "text-emphasis-color", "text-emphasis-position", "text-emphasis-style", "text-shadow", "text-underline-position", "text-decoration-skip-ink",
     "border-collapse", "border-spacing", "caption-side", "empty-cells",
-    "image-orientation", "image-rendering", "image-resolution", "accent-color", "color-scheme", "color-interpolation-filters", "forced-color-adjust", "scrollbar-color",
+    "image-orientation", "image-rendering", "image-resolution", "accent-color", "color-adjust", "color-scheme", "color-interpolation-filters", "forced-color-adjust", "print-color-adjust", "scrollbar-color",
     "ruby-align", "ruby-position", "ruby-merge", "ruby-overhang",
     "list-style-image", "list-style-position", "list-style-type",
     "font-feature-settings", "font-kerning", "font-stretch", "font-width", "font-variant",
@@ -91,7 +91,7 @@ fn rwIsInheritedCssProp(prop: []const u8): bool {
     return false;
 }
 
-const STANDARD_COMPUTED_LONGHANDS: [430][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -112,7 +112,7 @@ const STANDARD_COMPUTED_LONGHANDS: [430][]const u8 = [
     "border-top-color", "border-top-left-radius", "border-top-right-radius",
     "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
-    "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
+    "clear", "clip", "clip-path", "color", "color-adjust", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap", "print-color-adjust",
     "flood-color", "flood-opacity", "lighting-color",
     "column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "column-height", "column-wrap", "contain",
     "contain-intrinsic-block-size", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-width",

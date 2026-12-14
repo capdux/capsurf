@@ -76,7 +76,7 @@ const JS_TAG_SYMBOL_VAL: i64 = -8;
 // 1. Static Property Tables
 // =========================================================================
 
-const STANDARD_COMPUTED_LONGHANDS: [430][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -97,7 +97,7 @@ const STANDARD_COMPUTED_LONGHANDS: [430][]const u8 = [
     "border-top-color", "border-top-left-radius", "border-top-right-radius",
     "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
-    "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
+    "clear", "clip", "clip-path", "color", "color-adjust", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap", "print-color-adjust",
     "flood-color", "flood-opacity", "lighting-color",
     "column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "column-height", "column-wrap", "contain",
     "contain-intrinsic-block-size", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-width",
@@ -3275,6 +3275,7 @@ fn gcsGetComputedDefaultValue(
         return gcsGetDefaultOriginComputed(ctx, alloc, global_obj, element, cmap);
     }
     if (std.mem.eql(u8, lower, "image-orientation")) return "from-image";
+    if (std.mem.eql(u8, lower, "color-adjust") || std.mem.eql(u8, lower, "print-color-adjust")) return "economy";
     if (std.mem.eql(u8, lower, "content")) {
         return if (std.mem.eql(u8, normalized_pseudo, "::before") || std.mem.eql(u8, normalized_pseudo, "::after")) "none" else "normal";
     }

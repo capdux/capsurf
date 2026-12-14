@@ -6638,6 +6638,9 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return inStringList(v_lower, SL_166[0..]);
     }
     if (std.mem.eql(u8, prop, "forced-color-adjust")) return inStringList(v_lower, SL_167[0..]);
+    if (std.mem.eql(u8, prop, "color-adjust") || std.mem.eql(u8, prop, "print-color-adjust")) {
+        return std.mem.eql(u8, v_lower, "economy") || std.mem.eql(u8, v_lower, "exact");
+    }
     if (std.mem.eql(u8, prop, "rule-overlap")) return std.mem.eql(u8, v_lower, "row-over-column") || std.mem.eql(u8, v_lower, "column-over-row");
     if (std.mem.eql(u8, prop, "column-rule-break") || std.mem.eql(u8, prop, "row-rule-break") || std.mem.eql(u8, prop, "rule-break")) {
         return inStringList(v_lower, SL_168[0..]);

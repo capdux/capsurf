@@ -7830,3 +7830,9 @@
 - `src/css/cascade.cp`: 新增 `parseSystemColorPair`/`parseSystemOrLightDarkPair`/`parseLightDarkPairFromShorthand`、四条边框 `light-dark()` 字段与收尾解析、`color: initial` 暗色切换，`color-scheme-rule-cache` 与 `color-scheme-color-initial-affected-by-color-scheme-property` 双全绿（36 项全量 **13→15/36, 135/190**）。
 - `src/layout/taffy_driver.cp`: `td_computeInlineParentAbsStaticPos` 在 `!is_inline_abs` 分支向上追溯外层块容器 `b_lbox`（`static-position/` 零回归 **14/26**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1577 进展。
+
+## Phase 1578: `/css/css-color-adjust/` 15→17/36 (+20 subtests) (2026-12-14)
+- `src/js/impl/{css_values_valid_impl,cssom_props_impl,cssom_shorthand_tok_impl,cssom_norm_impl,window_css_rules_impl,window_css_rawmap_impl,window_css_gcs_impl,window_css_used_p2_impl}.cp`: 全链路注册 `color-adjust` 与 `print-color-adjust`（初始 `"economy"`，值域 `economy|exact`，可继承），`inheritance.html` 与 `parsing/print-color-adjust.html` 双全绿。
+- `src/js/impl/animations_css_impl.cp`: `color-scheme` 与 `forced-color-adjust` 纳入 `allow-discrete` 守卫（CSS Transitions 全部转绿，`/css/css-color-adjust/` 升至 **17/36, 155/190**）。
+- `src/eval/wpt_native_runner.cp`: 优化 `mismatch` reftest 失败日志格式。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1578 进展。

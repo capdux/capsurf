@@ -462,7 +462,7 @@ const ALL_SKIP_PROPS: [9][]const u8 = [
 ];
 
 // Exact insertion-ordered deduplicated list from STANDARD_CSS_PROPERTIES in cssom.js
-const STANDARD_CSS_PROPS_LIST: [560][]const u8 = [
+const STANDARD_CSS_PROPS_LIST: [562][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -495,7 +495,7 @@ const STANDARD_CSS_PROPS_LIST: [560][]const u8 = [
     "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
     "dynamic-range-limit", "math-depth", "math-style",
-    "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme",
+    "clear", "clip", "clip-path", "clip-rule", "color", "color-adjust", "color-interpolation-filters", "color-scheme",
     "column-count", "column-fill",
     "column-gap", "column-height", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width",
     "column-span", "column-width", "column-wrap", "columns", "contain", "contain-intrinsic-block-size",
@@ -510,7 +510,7 @@ const STANDARD_CSS_PROPS_LIST: [560][]const u8 = [
     "font-synthesis-position", "font-synthesis-small-caps", "font-synthesis-style", "font-synthesis-weight",
     "font-variant", "font-variant-alternates", "font-variant-caps", "font-variant-east-asian", "font-variant-emoji",
     "font-variant-ligatures", "font-variant-numeric", "font-variant-position",
-    "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "gap",
+    "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "print-color-adjust", "gap",
     "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows",
     "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
     "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template",

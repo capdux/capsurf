@@ -4404,7 +4404,11 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
-            msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            if (kind == .mismatch) {
+                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            } else {
+                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            }
         }
         report.subtests.append(allocator, WptSubtestResult{
             name: wptDupeString(allocator, "reftest")?,
@@ -4479,7 +4483,11 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
-            msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            if (meta.kind == .mismatch) {
+                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            } else {
+                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            }
         }
         report.subtests.append(allocator, WptSubtestResult{
             name: wptDupeString(allocator, "reftest")?,
