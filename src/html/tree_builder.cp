@@ -61,6 +61,7 @@ pub struct TreeBuilder {
     frameset_ok: bool = true,
     foster_parenting: bool = false,
     is_xhtml: bool = false,
+    ignore_leading_lf: bool = false,
 
     static fn initInPlace(tb: *TreeBuilder, doc: *Document) {
         tb.doc = doc;
@@ -74,6 +75,7 @@ pub struct TreeBuilder {
         tb.form_element = NULL_NODE;
         tb.frameset_ok = true;
         tb.foster_parenting = false;
+        tb.ignore_leading_lf = false;
     }
 
     static fn init(doc: *Document): TreeBuilder {
@@ -92,6 +94,7 @@ pub struct TreeBuilder {
             form_element: NULL_NODE,
             frameset_ok: true,
             foster_parenting: false,
+            ignore_leading_lf: false,
         };
     }
 
@@ -1265,15 +1268,25 @@ pub struct TreeBuilder {
     fn processInBody(*_, tok: Token): NextTokenizerState {
         switch (tok) {
             .Characters => |text| {
+                let eff_text = text;
+                if (_.ignore_leading_lf) {
+                    _.ignore_leading_lf = false;
+                    if (eff_text.len > 0 && eff_text[0] == '\n') {
+                        if (eff_text.len == 1) return NextTokenizerState.Data;
+                        eff_text = eff_text[1..];
+                    }
+                }
                 _.reconstructActiveFormattingElements();
-                _.insertCharacter(text);
+                _.insertCharacter(eff_text);
                 return NextTokenizerState.Data;
             },
             .Comment => |comment| {
+                _.ignore_leading_lf = false;
                 _.insertComment(comment);
                 return NextTokenizerState.Data;
             },
             .Tag => |*tag_tok| {
+                _.ignore_leading_lf = false;
                 if (tag_tok.kind == TagKind.Start) {
                     const tag = tag_tok.tag;
 
@@ -1421,7 +1434,8 @@ pub struct TreeBuilder {
                         return NextTokenizerState.Data;
                     } else {
                         // General block/inline element
-                        if (tag.closesP() && _.inButtonScope(HtmlTag.P)) {
+                        const is_listing = tag == HtmlTag.Unknown && std.ascii.eqlIgnoreCase(tag_tok.name, "listing");
+                        if ((tag.closesP() || is_listing) && _.inButtonScope(HtmlTag.P)) {
                             _.generateImpliedEndTags(HtmlTag.P);
                             _.popUntil(HtmlTag.P);
                         }
@@ -1429,6 +1443,8 @@ pub struct TreeBuilder {
                         const nid = _.insertElement(tag_tok);
                         if (tag_tok.self_closing) {
                             * = _.popElement();
+                        } else if (tag == HtmlTag.Pre || tag == HtmlTag.Textarea || is_listing) {
+                            _.ignore_leading_lf = true;
                         }
                         * = nid;
                         return NextTokenizerState.Data;

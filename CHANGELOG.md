@@ -8101,3 +8101,10 @@
 - `src/css/matcher.cp`: added zero-alloc `matchRelativeDescendant` / `matchRelativeSelectorFrom` / `matchesRelativeListFromAnchor` for `PseudoKind.Has` `.NextSibling`/`.LaterSibling` (`has-sibling.html`: `71/71 PASS`, `has-sibling-insertion-removal.html`: `28/28 PASS`).
 - `src/js/impl/selector_impl.cp`: fast `.class` (`getAttribute("class")`) and exact `#id` match avoiding redundant `ownerDocument.compatMode` / `classList` lookups (`2.1x–2.3x` faster; `has-with-nesting-parent-containing-complex.html` no longer times out: `19/37 in 4.16s`).
 - `src/js/impl/window_css_gcs_impl.cp`: wired `gcsCanonicalizeGridLanesDirection` on fast/fallback paths.
+
+### Phase 1628 (2026-12-15) — `customizable-select` 23/23 (100%!), `initial-linefeed-pre` 8/8, **PASS = 7,036 (59.7%)**
+- `src/layout/taffy_driver.cp`: CSS Flexbox §4.5 automatic minimum size for `td_isFormControlTag` (`select-appearance-sizing-in-flex.html` **PASS 1/1**, closes **`customizable-select` 23/23 = 100.0%**).
+- `src/html/tree_builder.cp`: `ignore_leading_lf` for `<pre>`/`<textarea>`/`<listing>` (`initial-linefeed-pre.html` **0/8 → 8/8 PASS**).
+- `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/dom_parser_impl.cp`: `noscript` escaping for inert/scripting-disabled documents (`escaping.html` **3/9 → 4/9**).
+- `src/css/cascade.cp`: explicit `list-style-type: decimal` & non-`<li>` `display: list-item` fallback sibling count.
+- `test/stats.md`: **PASS = 7,036 / 11,795 (59.7%)**, `PENDING = 2,027`, `subtests PASS = 239,010 / 311,251`.

@@ -11195,3 +11195,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/selectors/invalidation/has-sibling-insertion-removal.html`**: `rc=134` → `20/28 (8.48s)` → **`28/28 PASS (4.08s, 提速 2.1x!)`**。
   - **`css/selectors/invalidation/has-with-nesting-parent-containing-complex.html`**: `rc=134` → `TIMEOUT` → **`19/37 (4.16s)`（彻底消除崩溃与超时）**。
   - 根因：`selector_impl.cp` L2674–L2752 `.class`/`#id` 热路径去冗余；`matcher.cp` L1390–L1402、L1454–L1539 新增零分配前向锚定匹配 `matchesRelativeListFromAnchor`。
+
+- [2026-12-15 Phase 1628] [Agent] 合批编译 5 文件（`temp/fast_build.sh`, 23s, `transpiled=5`）并验收入库（**440ms 全跑完!**）:
+  - **`/html/semantics/forms/the-select-element/customizable-select/` 23/23 (100.0%!)**: `src/layout/taffy_driver.cp` L1845–L1865 按 CSS Flexbox §4.5 为 `td_isFormControlTag` 补齐主轴自动最小尺寸，`select-appearance-sizing-in-flex.html` **PASS (1/1, 80ms)**！
+  - **`html/syntax/serializing-html-fragments/initial-linefeed-pre.html`**: `0/8` → **`8/8 PASS (118ms)`**（`src/html/tree_builder.cp` 支持 `<pre>`/`<textarea>`/`<listing>` 丢弃单个前导 LF）。
+  - **`html/syntax/serializing-html-fragments/escaping.html`**: `3/9` → **`4/9`**（`node_dom_core_impl.cp` + `dom_parser_impl.cp` 脚本禁用文档 `<noscript>` 转义；剩余 5 项为 `DOMParser`/`createHTMLDocument` 惰性文档判定）。
+  - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-display-list-item.html`: 仍 `diff_pixels=1490`（`cascade.cp` 改动保留，待下一轮定位渲染差异）。
+  - SQLite `test/stats.db`（叠加 Batch 5 扫描）: **`PASS = 7,036 / 11,795 (59.7%!)`** | `FAIL = 2,685` | `TIMEOUT = 47` | **`PENDING = 2,027`** | **Subtests PASS = 239,010 / 311,251**！

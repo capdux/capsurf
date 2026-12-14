@@ -2233,6 +2233,24 @@ fn isRawTextTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "noscript");
 }
 
+fn isRawTextTagForNode(ctx: *JSContext, node: JSValue, tag: []const u8): bool {
+    if (std.mem.eql(u8, tag, "noscript")) {
+        const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
+        defer JS_FreeValue(ctx, od);
+        if (od.tag != JS_TAG_OBJECT) return false;
+        const it_v = JS_GetPropertyStr(ctx, od, "_isInertTemplateDocument");
+        const td_v = JS_GetPropertyStr(ctx, od, "_isTemplateDoc");
+        const is_inert = jsToBool(ctx, it_v) || jsToBool(ctx, td_v);
+        JS_FreeValue(ctx, it_v);
+        JS_FreeValue(ctx, td_v);
+        if (is_inert) return false;
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        defer JS_FreeValue(ctx, dv);
+        return !jsIsNull(dv) && !jsIsUndefined(dv);
+    }
+    return isRawTextTag(tag);
+}
+
 fn isTableCtxTag(tag: []const u8): bool {
     return std.mem.eql(u8, tag, "table") ||
         std.mem.eql(u8, tag, "thead") ||
@@ -2286,7 +2304,7 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
         defer JS_FreeValue(ctx, ch);
         const alloc = std.heap.c_allocator;
         const ptag = getTagLower(ctx, this_val, alloc);
-        const is_raw = if (pt := ptag) isRawTextTag(pt) else false;
+        const is_raw = if (pt := ptag) isRawTextTagForNode(ctx, this_val, pt) else false;
         if (pt := ptag) alloc.free(pt);
 
         let out: std.ArrayListUnmanaged(u8) = .empty;

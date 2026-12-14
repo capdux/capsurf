@@ -646,7 +646,27 @@ fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
 
         if (isHtmlVoidTag(tag_s)) return;
 
-        const raw_text = isHtmlRawTextTag(tag_s);
+        let raw_text = isHtmlRawTextTag(tag_s);
+        if (raw_text && std.mem.eql(u8, tag_s, "noscript")) {
+            const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
+            defer JS_FreeValue(ctx, od);
+            if (!jsIsObject(od)) {
+                raw_text = false;
+            } else {
+                const it_v = JS_GetPropertyStr(ctx, od, "_isInertTemplateDocument");
+                const td_v = JS_GetPropertyStr(ctx, od, "_isTemplateDoc");
+                const is_inert = jsToBool(ctx, it_v) || jsToBool(ctx, td_v);
+                JS_FreeValue(ctx, it_v);
+                JS_FreeValue(ctx, td_v);
+                if (is_inert) {
+                    raw_text = false;
+                } else {
+                    const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+                    defer JS_FreeValue(ctx, dv);
+                    raw_text = !jsIsNull(dv) && !jsIsUndefined(dv);
+                }
+            }
+        }
         let cs = jsUndefined();
         if (std.mem.eql(u8, tag_s, "template")) {
             const content_val = JS_GetPropertyStr(ctx, node, "content");

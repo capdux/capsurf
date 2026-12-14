@@ -5726,3 +5726,8 @@
 ### Phase 1627 (2026-12-15)
 - `PseudoKind.Has` `.NextSibling`/`.LaterSibling` previously fell back to unanchored `subtreeMatchesPtr`, causing both missed `+ A + B` matches and false `+ div > .test` matches. Replacing with forward-anchored `matchesRelativeListFromAnchor` fixed both `has-sibling.html` (71/71) and `has-sibling-insertion-removal.html` (28/28).
 - Avoiding unconditional `ownerDocument.compatMode` and duplicate `classList`/`className` calls in `selector_impl.cp` cut `:has(...)` invalidation test runtime by >50%.
+
+### Phase 1628 (2026-12-15)
+- `td_isFormControlTag` returned `null` without a `MeasureContext` or `min_size`, letting `flex-shrink: 1` compress `<select>` below intrinsic width in `select-appearance-sizing-in-flex.html`. Setting Flexbox §4.5 automatic min-size closed the entire `customizable-select` directory (23/23).
+- Adding `TreeBuilder.ignore_leading_lf` (including `<listing>` fallback) fixed all 8/8 subtests of `initial-linefeed-pre.html`.
+- Exact SQLite counts crossed **7,000+ PASS files (7,036 / 11,795 = 59.7%)** and **311,251 subtest points (239,010 PASS)**.

@@ -1842,6 +1842,27 @@ fn td_applyReplacedMeasurement(
         if (style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
         }
+        // CSS Flexbox §4.5: Automatic minimum size for replaced form-control flex items
+        // (`min-size: auto`, `overflow: visible`). Because form controls return no
+        // `MeasureContext`, Taffy's fallback content measurement would otherwise return 0
+        // and allow `flex-shrink` to collapse `<select>` / `<input>` below their intrinsic size.
+        if (parent_is_flex && !node.style.position.isOutOfFlow()) {
+            if (parent_flex_is_row && (style.min_size.width.isAuto() || min_w_is_auto) && style.overflow.x == .Visible) {
+                let auto_min_w: f32 = if (final_w > 0.0) final_w else 0.0;
+                if (dw := css_w) {
+                    auto_min_w = @min(auto_min_w, dw);
+                }
+                if (auto_min_w < 0.0) auto_min_w = 0.0;
+                style.min_size.width = taffy.Dimension.length(auto_min_w);
+            } else if (!parent_flex_is_row && (style.min_size.height.isAuto() || min_h_is_auto) && style.overflow.y == .Visible) {
+                let auto_min_h: f32 = if (final_h > 0.0) final_h else 0.0;
+                if (dh := css_h) {
+                    auto_min_h = @min(auto_min_h, dh);
+                }
+                if (auto_min_h < 0.0) auto_min_h = 0.0;
+                style.min_size.height = taffy.Dimension.length(auto_min_h);
+            }
+        }
         return null;
     }
 

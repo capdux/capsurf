@@ -546,7 +546,8 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
             let sib_mc = pnode.first_child;
             while (sib_mc != NULL_NODE && @as(usize, sib_mc) < doc.nodes.items.len) {
                 const sn_mc = &doc.nodes.items[@as(usize, sib_mc)];
-                if (sn_mc.hasTag("li")) {
+                const sn_mc_is_li = sn_mc.hasTag("li") || (@as(usize, sib_mc) < styles.len && styles[@as(usize, sib_mc)].display.isListItem() && !styles[@as(usize, sib_mc)].display.isNone());
+                if (sn_mc_is_li) {
                     if (v_attr_mc := sn_mc.getAttribute("value")) {
                         mc_num = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr_mc, " \t\r\n"), 10) catch mc_num;
                     }
@@ -562,10 +563,10 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
         return style.list_style_string_buf[0..style.list_style_string_len];
     }
     const p_lt = if (@as(usize, node.parent) < styles.len) styles[@as(usize, node.parent)].list_style_type else ListStyleType.Decimal;
-    const eff_lt = if (style.list_style_type != ListStyleType.Decimal) style.list_style_type else p_lt;
+    const has_explicit_lt = style.weights[PROP_LIST_STYLE_TYPE] != 0;
+    const eff_lt = if (has_explicit_lt || style.list_style_type != ListStyleType.Decimal) style.list_style_type else p_lt;
     if (eff_lt == ListStyleType.None && !style.has_list_style_image) return "";
     const owner_is_ul = if (owner_id != NULL_NODE) (doc.nodes.items[@as(usize, owner_id)].hasTag("ul") || doc.nodes.items[@as(usize, owner_id)].hasTag("menu")) else false;
-    const has_explicit_lt = style.weights[PROP_LIST_STYLE_TYPE] != 0;
     if (style.has_list_style_image && eff_lt == ListStyleType.None && !has_explicit_lt && owner_is_ul) {
         return "\xE2\x80\xA2";
     }
@@ -601,7 +602,7 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
             let s0 = pnode.first_child;
             while (s0 != NULL_NODE && @as(usize, s0) < doc.nodes.items.len) {
                 const sn0 = &doc.nodes.items[@as(usize, s0)];
-                if (sn0.hasTag("li")) total_li += 1;
+                if (sn0.hasTag("li") || (@as(usize, s0) < styles.len && styles[@as(usize, s0)].display.isListItem() && !styles[@as(usize, s0)].display.isNone())) total_li += 1;
                 s0 = sn0.next_sibling;
             }
             cur_num = total_li;
@@ -609,7 +610,7 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
         let sib = pnode.first_child;
         while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
             const sn = &doc.nodes.items[@as(usize, sib)];
-            if (sn.hasTag("li")) {
+            if (sn.hasTag("li") || (@as(usize, sib) < styles.len && styles[@as(usize, sib)].display.isListItem() && !styles[@as(usize, sib)].display.isNone())) {
                 if (v_attr := sn.getAttribute("value")) {
                     cur_num = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch cur_num;
                 }
