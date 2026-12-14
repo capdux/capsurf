@@ -2382,7 +2382,7 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
     if (fe_opaque) return alloc.dupe(u8, "null") catch unreachable;
 
     const orig = wkfGetPropSlice(ctx, alloc, win, "origin");
-    if (orig.len > 0) return orig;
+    if (orig.len > 0 && !wkfEql(orig, "null")) return orig;
     alloc.free(orig);
 
     const url_ctor = wkfGetStrProp(ctx, global, "URL");
@@ -2391,13 +2391,15 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
     const loc = wkfGetStrProp(ctx, win, "location");
     defer JS_FreeValue(ctx, loc);
     if (wkfIsObj(loc)) {
-        const lo = wkfGetPropSlice(ctx, alloc, loc, "origin");
-        if (lo.len > 0 && !wkfEql(lo, "about:")) return lo;
-        alloc.free(lo);
-
         const href = wkfGetPropSlice(ctx, alloc, loc, "href");
         defer alloc.free(href);
-        if (href.len > 0 && JS_IsFunction(ctx, url_ctor)) {
+        const is_about_inherited = wkfEql(href, "about:srcdoc") || wkfEql(href, "about:blank");
+
+        const lo = wkfGetPropSlice(ctx, alloc, loc, "origin");
+        if (lo.len > 0 && !wkfEql(lo, "about:") && !(is_about_inherited && wkfEql(lo, "null"))) return lo;
+        alloc.free(lo);
+
+        if (href.len > 0 && !is_about_inherited && JS_IsFunction(ctx, url_ctor)) {
             const hjs = jsNewString(ctx, href);
             defer JS_FreeValue(ctx, hjs);
             let uargs: [1]JSValue = [hjs];

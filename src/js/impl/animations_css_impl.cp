@@ -811,11 +811,15 @@ fn parseLinearLengthTerms(val: []const u8, prop: []const u8, out: *LinearTerms):
 }
 
 fn formatLinearLengthTerms(alloc: std.mem.Allocator, terms: *const LinearTerms, non_neg: bool, pct_first: bool): ([]u8)? {
+    return formatLinearLengthTermsOpt(alloc, terms, non_neg, pct_first, false);
+}
+
+fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerms, non_neg: bool, pct_first: bool, keep_zeros: bool): ([]u8)? {
     let active_indices: [16]usize = [0; 16];
     let active_len: usize = 0;
     let i: usize = 0;
     while (i < terms.len) : (i += 1) {
-        if (@abs(terms.items[i].val) >= 1e-7) {
+        if (keep_zeros || @abs(terms.items[i].val) >= 1e-7) {
             active_indices[active_len] = i;
             active_len += 1;
         }
@@ -1857,7 +1861,8 @@ fn interpolateAnimValue(
                                         linearTermsAdd(&out_lt, lu, lt_b.items[li].val * p);
                                     }
                                 }
-                                const cs_opt = formatLinearLengthTerms(alloc, &out_lt, clamp_non_neg, false);
+                                const keep_zero_mixed = (out_lt.len > 1) && (p < 1.0);
+                                const cs_opt = formatLinearLengthTermsOpt(alloc, &out_lt, clamp_non_neg, false, keep_zero_mixed);
                                 if (cs_opt != null) {
                                     const cs = cs_opt.?;
                                     defer freeSlice(alloc, cs);
@@ -3951,6 +3956,18 @@ fn resolveWideAndVars(
             freeSlice(alloc, r);
             return dupeStr(alloc, "none");
         }
+        if ((eqlIgnoreCase(tr, "initial") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "mask-border-outset")) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "0");
+        }
+        if (eqlIgnoreCase(tr, "inherit") && std.mem.eql(u8, kebab, "mask-border-outset")) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "0");
+        }
         if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "clip-rule")) {
             freeSlice(alloc, r);
             return dupeStr(alloc, "nonzero");
@@ -5700,6 +5717,10 @@ fn evalCssAnimationStyles(
                     resolved_v = dupeStr(alloc, "none") ?? "";
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
+                } else if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "mask-border-outset")) {
+                    resolved_v = dupeStr(alloc, "0") ?? "";
+                } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "mask-border-outset")) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "0") ?? "");
                 } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-rule")) {
                     resolved_v = dupeStr(alloc, "nonzero") ?? "";
                 } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "clip-rule")) {
@@ -6478,6 +6499,15 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                         val_to_set = ru;
                                     } else {
                                         val_to_set = "none";
+                                    }
+                                } else if ((eqlIgnoreCase(trimAscii(d.val), "initial") || eqlIgnoreCase(trimAscii(d.val), "unset")) && std.mem.eql(u8, d.prop, "mask-border-outset")) {
+                                    val_to_set = "0";
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "inherit") && std.mem.eql(u8, d.prop, "mask-border-outset")) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = "0";
                                     }
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "clip-rule")) {
                                     val_to_set = "nonzero";

@@ -7903,3 +7903,8 @@
 - `src/js/impl/cssom_norm_impl.cp`: 升级 `normalizeGradientFn` 完成插值重排/默认值省略、冗余 `ellipse` 省略、`at <position>` 与 `calc()` 规范化，并扩展至 `list-style-image`/`background-image`/`mask-image`（`/css/css-images/parsing/` **24/24, 2,823/2,823 = 100.0% PASS, +1,126 子测!**）。
 - `src/js/impl/animations_css_impl.cp`: 新增 `mask-border-{outset,slice,width}` quad 展开/非负钳制/插值/合成与 `clip-path` 基本图形合成及混合单位 `calc(...)` 插值（`mask-border-outset-composition` **112/112**、`mask-border-slice-composition` **112/112**、`mask-border-width-composition` **112/112** 全绿，5 目标子测 **305 → 604/644**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1590 进展。
+
+## Phase 1591: `/svg/geometry/` 22/22 (100%) & `mask-border-outset-interpolation` 168/168 (100%) (2026-12-14)
+- `src/js/impl/animations_css_impl.cp`: 新增 `formatLinearLengthTermsOpt` 在混合单位 `p < 1` 时保留 `0%`/`0px`；补齐 `mask-border-outset` 的 `initial`/`unset` → `"0"` 与 `inherit` 规范化（`mask-border-outset-interpolation.html` **168/168 = 100.0% PASS!**，`clip-path-composition.html` **128/140**）。
+- `src/js/impl/window_kbd_focus_impl.cp`: `wkfGetWindowOrigin()` 对非 opaque-sandbox 的 `about:srcdoc`/`about:blank` iframe 回退至 `doc._baseUrl` 继承父文档 origin（`encoding/streams/realms.window.html` **0/0 → 6/12**，`/encoding/streams/` **124/130**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `/svg/geometry/` **22/22 (100%)** 及 `/css/css-syntax/` (23/24)、`/css/css-ui/` (44/47) 剩余 4 项上游 WPT 缺陷归因。

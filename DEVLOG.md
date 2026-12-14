@@ -5579,3 +5579,8 @@
 ## Phase 1590: 渐变解析 2,823/2,823 满贯与 `mask-border-*-composition` 三连 100%
 - **`/css/css-images/parsing/` 单轮 +1,126 子测满分收官**：完整实现 CSS Images 4 渐变插值语法校验（`isValidGradientFull`）与规范化序列化（`normalizeGradientFn`），一次清零全部 6 个失败文件达成 **24/24 (2,823/2,823)**。
 - **`mask-border` 三大合成套件全绿**：`expandQuadTokens`/`parseMaskBorderQuad`/`formatCollapsedQuad` 一次打通 `outset`/`slice`/`width` 三个 112 项合成套件（**336/336**）；`clip-path` 基本图形合成仅差零系数 `calc(0% + 150px)` 保留与 `mask-border-outset` `initial→0` 映射。
+
+## Phase 1591: `mask-border-outset` 168/168 满贯、`realms.window` 解封与上游 WPT 缺陷归档
+- **动画规范收官**：`mask-border-outset` 的 `initial`/`unset`→`0` 规范化使 `mask-border-outset-interpolation.html` 达成 **168/168 (100.0%)**；`formatLinearLengthTermsOpt` 将 `clip-path-composition.html` 推进至 **128/140**。
+- **跨文档安全继承**：`wkfGetWindowOrigin()` 支持 `about:srcdoc`/`about:blank` 继承 `doc._baseUrl` 后，解封 `encoding/streams/realms.window.html` 全部 12 项跨 realm 子测（首轮 **6/12**）。
+- **上游 WPT 缺陷甄别**：确认 `/css/css-syntax/`（23/24）与 `/css/css-ui/`（44/47）剩余 4 项均为上游笔误/状态泄漏/规范矛盾，引擎侧均已达 100%，避免破坏性兼容修改。

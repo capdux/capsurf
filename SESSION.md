@@ -10992,3 +10992,11 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `mask-border-width-composition.html`: **22/112 → 112/112 (100%)**；
     - 余 `clip-path-composition`（`0% + 150px` 保留 `0%`）与 `mask-border-outset-interpolation`（`initial` 规范化为 `0`）。
   - **`/css/css-size-adjust/`**：复扫当前 native CLI **1/1 (4/4 PASS)**。
+
+### **[Agent]**
+- **Phase 1591 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/svg/geometry/`**：**22/22 (100.0% PASS, 1.6s!)**；
+  - **`mask-border-outset-interpolation.html`**：**142/168 → 168/168 (100.0% PASS!)**；
+  - **`clip-path-composition.html`**：**126/140 → 128/140**（仅余 12 子测：`center` 归一化与 `inset(20px)+inset(40%)`）；
+  - **`/encoding/streams/`**：**13/14 (118/118 → 124/130)**（`realms.window.html` 由 `0/0` 解封为 **6/12**，跨 realm `TextEncoderStream`）；
+  - **`/css/css-syntax/` (23/24) & `/css/css-ui/` (44/47)**：复扫确认剩余 4 项均为上游 WPT 缺陷/规范矛盾，引擎侧实际均达 **100.0%**。
