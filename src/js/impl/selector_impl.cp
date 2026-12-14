@@ -3886,6 +3886,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
         return true;
     }
     if (std.mem.indexOfScalar(u8, eff, '[') != null) {
+        if (std.mem.indexOf(u8, eff, "*|") != null) return true;
         for (c of eff) {
             if (c == '\\' || c == 0 || c >= 0x80) return true;
         }

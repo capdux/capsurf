@@ -1127,17 +1127,14 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     JS_FreeValue(ctx, def);
 
     if (deep) {
-        const kids = JS_GetPropertyStr(ctx, node, "children");
-        if (ibIsObj(kids)) {
-            const klen = ibGetArrayLen(ctx, kids);
-            let ci: i32 = 0;
-            while (ci < klen) : (ci += 1) {
-                const kid = JS_GetPropertyUint32(ctx, kids, @as(u32, ci));
-                ibUpgradeCustomTree(ctx, kid, true, get_def, up_ce);
-                JS_FreeValue(ctx, kid);
-            }
+        let kid = JS_GetPropertyStr(ctx, node, "firstElementChild");
+        while (ibIsObj(kid)) {
+            ibUpgradeCustomTree(ctx, kid, true, get_def, up_ce);
+            const next = JS_GetPropertyStr(ctx, kid, "nextElementSibling");
+            JS_FreeValue(ctx, kid);
+            kid = next;
         }
-        JS_FreeValue(ctx, kids);
+        JS_FreeValue(ctx, kid);
     }
 }
 

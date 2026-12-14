@@ -7742,3 +7742,9 @@
 - `src/js/impl/selector_impl.cp`: 新增 `jsHasAttrAnyNs`/`jsGetAttrAnyNs` 支持 `*|attr` 任意命名空间属性匹配。
 - `src/js/impl/html_shim_parser_impl.cp` & `src/js/impl/node_dom_core_impl.cp`: 补齐 `childNodes` 为空对象时回退 `_children` 收养逻辑（并修复 `jsArrayLen(ctx, alt_kids)`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1560 进展。
+
+## Phase 1561: `counter-slot-order-scoping` & `ParentNode-querySelectors-namespaces` 双全绿 (2026-12-14)
+- `src/css/cascade.cp`: shadow stylesheet 规则复用常规 `::before`/`::after`/`::marker` 伪元素匹配路径（`+10/-4` 行），`counter-slot-order-scoping.html` **1/1 PASS (237ms)**，`/css/css-lists/` 升至 **122/182 (338/422)**。
+- `src/js/impl/selector_impl.cp`: `needsNativeFallbackOverride` 补齐 `*|"` 识别，`ParentNode-querySelectors-namespaces.html` **1/1 PASS (113ms)**。
+- `src/js/impl/index_boot_impl.cp`: `ibUpgradeCustomTree` 改用 O(N) `firstElementChild`/`nextElementSibling` 遍历替代 live `HTMLCollection`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1561 进展。

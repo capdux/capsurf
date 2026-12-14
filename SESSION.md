@@ -10694,3 +10694,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `/css/css-lists/` 推进至 **121/182 (337/422)**（`cascade.cp` `resolveSlotCountersRecursive` + `formatListMarker` `resolveFlatTreeParent`）；
   - `html_shim_parser_impl.cp` L959 修复 `jsArrayLen(ctx, alt_kids)` 漏参；`selector_impl.cp` 新增 `jsHasAttrAnyNs`/`jsGetAttrAnyNs`（`ParentNode-querySelectors-namespaces` 仍待进一步排查）；
   - **关键工程发现**：`zig build-exe -fno-llvm` 直接 `-femit-bin=/data/...` 会因 ELF 同步写抖动超过 180s；改用 `-femit-bin=/dev/shm/...` 后原子 `mv` 回 `/data`，**22s** 完成构建。
+
+---
+
+## [2026-12-14 20:34:30] Phase 1561: `counter-slot-order-scoping` & `ParentNode-querySelectors-namespaces` 双全绿 (6/6 回归通过!)
+
+### **[Agent]**
+- **Phase 1561 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-lists/counter-slot-order-scoping.html`：**1/1 PASS (237ms)**，`/css/css-lists/` 推进至 **122/182 (338/422)**（`cascade.cp` 打通 shadow stylesheet `::before`/`::after`/`::marker` 伪元素匹配）；
+  - `dom/nodes/ParentNode-querySelectors-namespaces.html`：**1/1 PASS (113ms)**（`selector_impl.cp` `needsNativeFallbackOverride` 补齐 `*|"`）；
+  - 回归验证：`counter-slot-order` (174ms)、`counter-list-item-slot-order` (175ms)、`counter-list-item-2` (74ms)、`counter-reset-reversed-siblings-003` (84ms) 全部 **1/1 PASS（总计 6/6, 857ms）**；
+  - `index_boot_impl.cp`：`ibUpgradeCustomTree` 改为 O(N) `firstElementChild`/`nextElementSibling`（`Element-matches` / `ParentNode-querySelector-All` 仍超时于 `qjs_form_proxy_get`）。

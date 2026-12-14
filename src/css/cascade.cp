@@ -12510,7 +12510,8 @@ pub struct Cascade {
             let r_i: usize = 0;
             while (r_i < sheet.rule_count) : (r_i += 1) {
                 const rule = &sheet.rules[r_i];
-                if (rule.scope_shadow_root != NULL_NODE) {
+                const is_shadow_scoped_rule = (rule.scope_shadow_root != NULL_NODE);
+                if (is_shadow_scoped_rule) {
                     let matched_shadow = false;
                     let best_shadow_spec: u32 = 0;
                     let si_s: usize = 0;
@@ -12572,9 +12573,11 @@ pub struct Cascade {
                             }
                         }
                     }
-                    continue;
+                    if (node_shadow_root != rule.scope_shadow_root) {
+                        continue;
+                    }
                 }
-                if (node_shadow_root != NULL_NODE) {
+                if (!is_shadow_scoped_rule && node_shadow_root != NULL_NODE) {
                     continue;
                 }
                 let has_range_thumb_pseudo = false;
@@ -12833,6 +12836,9 @@ pub struct Cascade {
                         const decl = &rule.important_declarations[mi_i];
                         Cascade.applyMarkerDecl(*style, decl, effective_root_font_px);
                     }
+                }
+                if (is_shadow_scoped_rule) {
+                    continue;
                 }
                 if (has_range_thumb_pseudo && !has_non_pseudo_sel) {
                     if (matched_range_thumb) {

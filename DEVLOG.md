@@ -5469,3 +5469,8 @@
 ## Phase 1560: Shadow DOM flat-tree `<slot>` 计数器与 `/dev/shm` `-fno-llvm` 编译加速
 - **flat-tree `<slot>` 计数器遍历**：宿主元素改仅遍历 `shadow_root`，遇 `<slot>` 分派至 `resolveSlotCountersRecursive`（支持嵌套与 fallback），`formatListMarker` 通过 `resolveFlatTreeParent` 查找所属 `<ol>`/`<ul>`，一次性打通 `counter-slot-order` 与 `counter-list-item-slot-order`。
 - **构建速度根因与解法**：排查 `zig build-exe -fno-llvm` 写 `/data` 耗时 `>180s`（CPU 仅 7~12%），改用 `-femit-bin=/dev/shm/<name>` 再 `mv` 回 `/data` 后降至 **22s**（提速 >8×）。
+
+## Phase 1561: Shadow stylesheet 伪元素匹配与 `[*|attr]` 原生路由
+- **Shadow 伪元素匹配**：`cascade.cp` 原先在 `rule.scope_shadow_root != NULL_NODE` 分支处理完 `:host`/`::slotted`/普通选择器后直接 `continue`，跳过了 `::before`/`::after`/`::marker`；复用常规伪元素块后 `counter-slot-order-scoping.html` 立即全绿。
+- **`[*|attr]` 路由**：`selector_impl.cp` `needsNativeFallbackOverride` 补上 `*|"` 判断，打通 Phase 1560 的 `jsHasAttrAnyNs`/`jsGetAttrAnyNs`。
+- **`/dev/shm` 自动化快速构建**：固化 `temp/fast_build.sh`（16s 完成转译+链接+原子替换）。
