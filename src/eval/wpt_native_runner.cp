@@ -1777,6 +1777,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  })();\n" ++
     "  root.__capsurfSyncWptFrames = function() {\n" ++
     "    if (!root.frames) root.frames = root;\n" ++
+    "    if (typeof root.__capsurf_syncNamedGlobals === 'function') {\n" ++
+    "      root.__capsurf_syncNamedGlobals();\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
     "      var flist = document.querySelectorAll('iframe, frame');\n" ++
     "      for (var fi = 0; fi < flist.length; fi++) {\n" ++
@@ -4877,6 +4881,11 @@ pub struct WptNativeRunner {
         // 1b. Mount HTML [id] named globals onto globalThis before scripts run
         const id_globals_js =
             "(function(root) {\n" ++
+            "  if (typeof root.__capsurf_syncNamedGlobals === 'function') {\n" ++
+            "    root.__capsurf_syncNamedGlobals();\n" ++
+            "    return;\n" ++
+            "  }\n" ++
+            "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "  if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
             "    var els = document.querySelectorAll('[id]');\n" ++
             "    for (var i = 0; i < els.length; i++) {\n" ++
@@ -4885,7 +4894,6 @@ pub struct WptNativeRunner {
             "      if (id && !(id in root)) root[id] = el;\n" ++
             "    }\n" ++
             "  }\n" ++
-            "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
         const id_val = ctx.evalWithFilename(id_globals_js, "<wpt-id-globals>");
         if (jsIsException(id_val)) {

@@ -945,7 +945,15 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     if (data.rule_type == CSS_STYLE_RULE) {
         buf.appendSlice(alloc, getOptSliceOrEmpty(data.selector_text)) catch {};
         buf.appendSlice(alloc, " { ") catch {};
+        const style_start = buf.items.len;
         serializeStyleDeclToBuf(ctx, data.style, &buf);
+        const has_style = buf.items.len > style_start;
+        if (rl := ruleListGetData(data.css_rules)) {
+            if (rl.rules.items.len > 0) {
+                if (has_style) buf.appendSlice(alloc, " ") catch {};
+                serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
+            }
+        }
         const end_len = buf.items.len;
         if (end_len > 0 && buf.items[end_len - 1] == ' ') {
             buf.appendSlice(alloc, "}") catch {};
@@ -1467,6 +1475,79 @@ fn crParseRuleListBody(
                 JS_FreeValue(ctx, child);
             }
             start = pos + 1;
+        }
+    }
+}
+
+fn crSplitStyleRuleBody(
+    alloc: std.mem.Allocator,
+    body: []const u8,
+    own_decls: *std.ArrayListUnmanaged(u8),
+    nested_rules: *std.ArrayListUnmanaged([]const u8),
+) {
+    let pos: usize = 0;
+    let start: usize = 0;
+    let depth: i32 = 0;
+    let paren_depth: i32 = 0;
+    let bracket_depth: i32 = 0;
+    let quote: u8 = 0;
+    let block_is_custom_prop = false;
+    while (pos < body.len) : (pos += 1) {
+        const ch = body[pos];
+        if (quote != 0) {
+            if (ch == '\\' && pos + 1 < body.len) {
+                pos += 1;
+                continue;
+            }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\\' && pos + 1 < body.len) {
+            pos += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '(') {
+            paren_depth += 1;
+        } else if (ch == ')') {
+            if (paren_depth > 0) paren_depth -= 1;
+        } else if (ch == '[') {
+            bracket_depth += 1;
+        } else if (ch == ']') {
+            if (bracket_depth > 0) bracket_depth -= 1;
+        } else if (ch == '{') {
+            if (depth == 0 && paren_depth == 0 && bracket_depth == 0) {
+                const prefix = trimAscii(body[start..pos]);
+                block_is_custom_prop = prefix.len >= 2 && prefix[0] == '-' && prefix[1] == '-' && std.mem.indexOfScalar(u8, prefix, ':') != null;
+            }
+            depth += 1;
+        } else if (ch == '}') {
+            if (depth > 0) depth -= 1;
+            if (depth == 0 && paren_depth == 0 && bracket_depth == 0) {
+                if (!block_is_custom_prop) {
+                    const seg = trimAscii(body[start..(pos + 1)]);
+                    if (seg.len > 0) {
+                        nested_rules.append(alloc, seg) catch {};
+                    }
+                    start = pos + 1;
+                }
+                block_is_custom_prop = false;
+            }
+        } else if (ch == ';' && depth == 0 && paren_depth == 0 && bracket_depth == 0) {
+            const seg = trimAscii(body[start..pos]);
+            if (seg.len > 0) {
+                if (own_decls.items.len > 0) own_decls.appendSlice(alloc, "; ") catch {};
+                own_decls.appendSlice(alloc, seg) catch {};
+            }
+            start = pos + 1;
+        }
+    }
+    if (start < body.len) {
+        const tail = trimAscii(body[start..body.len]);
+        if (tail.len > 0) {
+            if (own_decls.items.len > 0) own_decls.appendSlice(alloc, "; ") catch {};
+            own_decls.appendSlice(alloc, tail) catch {};
         }
     }
 }
@@ -2360,6 +2441,16 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         }
     }
     const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+    const alloc = std.heap.c_allocator;
+    let own_decls: std.ArrayListUnmanaged(u8) = .empty;
+    defer own_decls.deinit(alloc);
+    let nested_rules: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer nested_rules.deinit(alloc);
+    if (std.mem.indexOfScalar(u8, decl_text, '{') != null) {
+        crSplitStyleRuleBody(alloc, decl_text, &own_decls, &nested_rules);
+    }
+    const style_decl_text = if (nested_rules.items.len > 0) own_decls.items else decl_text;
+
     const rule = createCSSRuleInstance(ctx, g_css_style_rule_class_id, CSS_STYLE_RULE);
     if (jsIsException(rule)) return rule;
     if (p := JS_GetOpaque(rule, g_css_style_rule_class_id)) {
@@ -2374,7 +2465,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         if (!jsIsUndefined(make_decl)) {
             defer JS_FreeValue(ctx, make_decl);
             let args: [4]JSValue = [
-                jsNewString(ctx, decl_text),
+                jsNewString(ctx, style_decl_text),
                 jsNull(),
                 rule,
                 on_mutate,
@@ -2383,8 +2474,19 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             JS_FreeValue(ctx, args[0]);
         } else {
             const obj = JS_NewObject(ctx);
-            * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, decl_text));
+            * = JS_SetPropertyStr(ctx, obj, "cssText", jsNewString(ctx, style_decl_text));
             rdata.style = obj;
+        }
+        for (nseg of nested_rules.items) {
+            const nseg_js = jsNewString(ctx, nseg);
+            const child = parseAndConstructRule(ctx, nseg_js, parent_sheet, rule, on_mutate);
+            JS_FreeValue(ctx, nseg_js);
+            if (jsIsException(child)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (!jsIsNull(child) && !jsIsUndefined(child)) {
+                ruleListAppendRule(ctx, rdata.css_rules, child);
+            }
+            JS_FreeValue(ctx, child);
         }
     }
     return rule;

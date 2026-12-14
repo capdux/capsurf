@@ -8150,3 +8150,8 @@
 - `src/js/impl/selector_impl.cp`: early break in `matchHasPseudo` for `lead_comb == "+"` when `!has_sib_comb`.
 - `src/js/impl/cssom_cascade_impl.cp`: `replaceAmpersandSel` wraps parent selectors containing combinators/commas in `:is(...)` per CSS Nesting spec.
 - Regressions: `has-sibling.html` **71/71 PASS (2.532s)**, `has-sibling-insertion-removal.html` **28/28 PASS (4.019s)**.
+
+### Phase 1636 (2026-12-15) — `/html/browsers/the-window-object/accessing-other-browsing-contexts/` **8/8 (15/15, 100%!)** & CSS Nesting `cssRules` fix
+- `src/eval/wpt_native_runner.cp`: `__capsurfSyncWptFrames` and `id_globals_js` delegate to native `__capsurf_syncNamedGlobals()` so `<object>`/`<embed>` child BCs are never shadowed (`accessing-other-browsing-contexts/` **8/8, 15/15 PASS, 1.081s**).
+- `src/js/impl/cssom_rules_impl.cp`: added `crSplitStyleRuleBody`, wired nested rule parsing in `parseAndConstructRule`, and serialized `data.css_rules` in `serializeCSSRuleDefault`.
+- `test/stats.md`: **PASS = 7,215 / 11,795 (61.2%)**, `subtests PASS = 296,650 / 513,608`.

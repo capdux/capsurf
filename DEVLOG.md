@@ -5759,3 +5759,7 @@
 ### Phase 1635 (2026-12-15)
 - Anchored `PseudoKind.Has` `.Child`/`.Descendant` branches in `matcher.cp` and tightened `lead_comb == "+"` loop exit in `selector_impl.cp` (zero regressions, slightly faster: `2.532s` & `4.019s`).
 - Wrapped combinator/comma parent selectors with `:is(...)` in `cssom_cascade_impl.cp::replaceAmpersandSel` per CSS Nesting spec.
+
+### Phase 1636 (2026-12-15)
+- `wpt_native_runner.cp`'s JS shim `__capsurfSyncWptFrames` queried only `'iframe, frame'`, defining `window["0"]` as a JS getter returning `iframe.contentWindow` and blocking `whpSyncNamedGlobalsImpl` from replacing it with `<object>`. Delegating to native `__capsurf_syncNamedGlobals()` closed the **13th** full 100.0% WPT directory (**8/8, 15/15**).
+- Fixed `cssom_rules_impl.cp` dropping nested CSS rules on `document.styleSheets[0].cssRules` access/serialization via `crSplitStyleRuleBody`.

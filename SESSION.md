@@ -11236,3 +11236,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [2026-12-15 Phase 1635] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 18s, `transpiled=3`）并回归验收通过:
   - `src/css/matcher.cp` L1384/L1415/L1563–L1582（`:has(> div .test)` / `:has(div .test)` 前向锚定 + `subtreeMatchesRelativePtr`）+ `src/js/impl/selector_impl.cp` L2484（`:has(+ div .test)` `!has_sib_comb` 提前终止）+ `src/js/impl/cssom_cascade_impl.cp` L1393–L1446（`replaceAmpersandSel` 按 CSS Nesting 包裹 `:is(<parent_sel>)`）。
   - 回归验证：`has-sibling.html` **71/71 PASS (2.532s)**、`has-sibling-insertion-removal.html` **28/28 PASS (4.019s)**、`has-with-nesting-parent-containing-complex.html` 仍 19/37（待后续查 `window_css_rules_impl.cp` 嵌套展开）。
+
+- [2026-12-15 Phase 1636] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 19s, `transpiled=2`）并关闭 **第 13 个 100.0% 目录**:
+  - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/` 8/8 (15/15 subtests, 100.0%!, 1.081s!)**: `src/eval/wpt_native_runner.cp` L1778–L1785、L4878–L4895 让 `__capsurfSyncWptFrames` 与 `id_globals_js` 优先委托原生 `__capsurf_syncNamedGlobals()`，避免 JS shim 遗漏 `<object>`/`<embed>` 抢占 `window["0"]`。
+  - `src/js/impl/cssom_rules_impl.cp` L945–L964、L1481–L1554、L2442–L2492: 修复 CSS Nesting 子规则拆分解析与序列化，避免读取 `cssRules` 时抹除嵌套规则（`has-with-nesting-parent-containing-complex.html` 仍 19/37，待查 `:has(:is(...))` 匹配链）。
+  - SQLite `test/stats.db`: **`PASS = 7,215 / 11,795 (61.2%!)`** | `FAIL = 3,245` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,650 / 513,608**。
