@@ -7662,3 +7662,8 @@
 - `src/css/cascade.cp`: 新增 `has_marker_content`/`evalMarkerContentExpr`/`normalizePseudoBase`/`applyMarkerContentDecl`，支持 `::marker` `content` 与组合子结尾基选择器。
 - `src/render/painter.cp`: list marker 绘制补齐 Ahem 字体、RTL 右侧定位与默认对齐，`list-style-type-decimal-line-height.html` **1/1 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1545 进展及 `/dom/ranges/` 30/36 实测校正。
+
+## Phase 1546: `/css/css-typed-om/` 234/256 & Logical Padding / `::marker font-size` (2026-12-14)
+- `src/js/impl/css_typed_om_impl.cp`: `serializeTransformNumeric` 展开 `CSSMathInvert`、`parseTransformArgVal` 支持 `calc()` 与关键字、`parseTransformCssValue` 补齐 `rotatex`/`rotatey`/`rotatez`，`cssTransformValue.tentative` (**22/22**) 与 `transformvalue-normalization.tentative` (**28/28**) 双全绿。
+- `src/css/cascade.cp` & `src/render/painter.cp`: 补齐 `padding-inline-*`/`padding-block-*`、`direction`/`writing-mode` 前置回放及 `::marker { font-size }` 支持（修复 `l.toPx` `@floatCast`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1546 进展。

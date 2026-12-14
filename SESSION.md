@@ -10528,3 +10528,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-lists/list-style-type-decimal-line-height.html`：**1/1 PASS (1/1 subtest, 86ms)**（`cascade.cp` 新增 `::marker` `content` 表达式与 `normalizePseudoBase`、`painter.cp` 补齐 list marker 的 Ahem 字体与 RTL 定位）-> `/css/css-lists/` 推进至 **125/182**。
   - `css/css-lists/list-style-position-001.html`：保持 **1/1 PASS (106ms)**。
   - `/dom/ranges/` 单文件全量核实：**30/36 PASS（100% 非 iframe/非 60s 用例全绿，37,000+ 子测）**，余 5 项为 `expected: SKIP` 的 `Range-test-iframe.html` 跨文档脚本用例与 1 项 60s 慢测试 `Range-mutations-dataChange.html`。
+
+---
+
+## [2026-12-14 18:40:00] Phase 1546: `/css/css-typed-om/` 双全绿（234/256）+ 逻辑内边距与 `::marker font-size`
+
+### **[Agent]**
+- **Phase 1546 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 21.92s）**：
+  - `css/css-typed-om/stylevalue-serialization/cssTransformValue.tentative.html`：**1/1 PASS (22/22 subtests, 128ms)**；
+  - `css/css-typed-om/stylevalue-normalization/transformvalue-normalization.tentative.html`：**1/1 PASS (28/28 subtests, 249ms)**；
+  - `/css/css-typed-om/` 推进至 **234/256**（`css_typed_om_impl.cp` 支持 `CSSMathProduct` 展开 `CSSMathInvert`、`parseTransformArgVal` 解析 `calc()`/关键字、`parseTransformCssValue` 补齐 `rotatex`/`rotatey`/`rotatez`）。
+  - `src/css/cascade.cp` & `src/render/painter.cp`：补齐 `padding-inline-*`/`padding-block-*` 逻辑内边距、`direction`/`writing-mode` 前置回放与 `::marker { font-size }`（`l.toPx` 已加 `@floatCast`）。

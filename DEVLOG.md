@@ -5413,3 +5413,7 @@
 ## Phase 1545: `::marker content` 表达式与 list marker Ahem/RTL 对齐
 - **`normalizePseudoBase` 与 `evalMarkerContentExpr`**：`ol:nth-child(3) > ::marker` 截取后的基选择器以组合子 `>` 结尾，补全 `*` 后即可匹配；解析 `content` 引号串与 `counter(list-item)` 并在 `painter.cp` 统一 LTR/RTL 与 Ahem 步进后打通 `list-style-type-decimal-line-height.html`。
 - **`/dom/ranges/` 盘点校正**：单文件独立实测确认非 iframe/非 60s 慢测的 30/36 用例（37,000+ 子测）已全部通过。
+
+## Phase 1546: TypedOM `CSSMathInvert` / `rotate[xyz]` 与逻辑内边距前置回放
+- **TypedOM 变换序列与归一化**：`CSSMathProduct` 序列化展开 `CSSMathInvert` 输出 `1 / ...`、`parseTransformArgVal` 接通 `parseCssNumericExpr` 与关键字、`parseTransformCssValue` 补齐 `rotatex/y/z` 后一举打通 2 项 TypedOM 测试（+7 子测）。
+- **逻辑内边距与 `direction`/`writing-mode` 顺序**：在常规声明回放前增加 `r_dw` 遍次先确立 `direction`/`writing-mode`，确保 `padding-inline-start` 在 `.rtl` 下正确映射至 `padding-right`。

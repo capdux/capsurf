@@ -3661,6 +3661,8 @@ pub struct ComputedStyle {
     has_marker_content: bool = false,
     marker_content_expr_buf: [128]u8 = [0; 128],
     marker_content_expr_len: usize = 0,
+    has_marker_font_size: bool = false,
+    marker_font_size_px: f32 = 0.0,
     custom_list_style_buf: [32]u8 = [0; 32],
     custom_list_style_len: usize = 0,
     before_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
@@ -4811,6 +4813,18 @@ pub struct ComputedStyle {
         }
     }
 
+    fn applyPhysicalPadding(*_, side: u8, lpa: LengthPercentageOrAuto, weight: u64) {
+        if (side == 0) {
+            if (_.tryClaimSlot(PROP_PADDING_TOP, weight)) _.padding_top = lpa;
+        } else if (side == 1) {
+            if (_.tryClaimSlot(PROP_PADDING_RIGHT, weight)) _.padding_right = lpa;
+        } else if (side == 2) {
+            if (_.tryClaimSlot(PROP_PADDING_BOTTOM, weight)) _.padding_bottom = lpa;
+        } else {
+            if (_.tryClaimSlot(PROP_PADDING_LEFT, weight)) _.padding_left = lpa;
+        }
+    }
+
     /// Extracts resolved visual paint parameters for software rasterization (`painter.cp`).
     fn extractPaintStyle(
         box_width: f32,
@@ -5908,6 +5922,44 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "padding-left")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_PADDING_LEFT, weight)) _.padding_left = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-block-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(0), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-block-end")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(1), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-inline-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(2), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-inline-end")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(3), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-inline")) {
+            if (quad := Cascade.parseBoxQuad(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(2), quad.top, weight);
+                _.applyPhysicalPadding(_.resolveLogicalSide(3), quad.right, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "padding-block")) {
+            if (quad := Cascade.parseBoxQuad(val)) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(0), quad.top, weight);
+                _.applyPhysicalPadding(_.resolveLogicalSide(1), quad.right, weight);
             }
             return;
         }
@@ -12469,16 +12521,12 @@ pub struct Cascade {
                     let md_i: usize = 0;
                     while (md_i < rule.decl_count) : (md_i += 1) {
                         const decl = &rule.declarations[md_i];
-                        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                            Cascade.applyMarkerContentDecl(*style, decl.value);
-                        }
+                        Cascade.applyMarkerDecl(*style, decl, effective_root_font_px);
                     }
                     let mi_i: usize = 0;
                     while (mi_i < rule.important_count) : (mi_i += 1) {
                         const decl = &rule.important_declarations[mi_i];
-                        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                            Cascade.applyMarkerContentDecl(*style, decl.value);
-                        }
+                        Cascade.applyMarkerDecl(*style, decl, effective_root_font_px);
                     }
                 }
                 if (has_range_thumb_pseudo && !has_non_pseudo_sel) {
@@ -12820,13 +12868,21 @@ pub struct Cascade {
                     }
                 }
 
-                // Replay custom properties first, then regular properties
+                // Replay custom properties first, then direction/writing-mode so logical properties resolve accurately, then regular properties
                 let r_c: usize = 0;
                 while (r_c < decl_count) : (r_c += 1) {
                     if (decls[r_c].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_c].prop.name, " \t\r\n");
                     if (std.mem.startsWith(u8, dname, "--")) {
                         style.applyProperty(&decls[r_c].prop, decls[r_c].weight, effective_root_font_px);
+                    }
+                }
+                let r_dw: usize = 0;
+                while (r_dw < decl_count) : (r_dw += 1) {
+                    if (decls[r_dw].cancelled) continue;
+                    const dname = std.mem.trim(u8, decls[r_dw].prop.name, " \t\r\n");
+                    if (std.ascii.eqlIgnoreCase(dname, "direction") || std.ascii.eqlIgnoreCase(dname, "writing-mode")) {
+                        Cascade.applyPropertyWithCq(&style, &decls[r_dw].prop, decls[r_dw].weight, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                     }
                 }
                 let r_p: usize = 0;
@@ -14339,6 +14395,53 @@ pub struct Cascade {
         }
     }
 
+    static fn applyMarkerDecl(st: *ComputedStyle, decl: *const CssProperty, root_font_px: f32) {
+        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+            Cascade.applyMarkerContentDecl(st, decl.value);
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "font-size")) {
+            const trimmed_fs = std.mem.trim(u8, decl.value, " \t\r\n");
+            const base_fs = if (st.font_size_px > 0.0) st.font_size_px else 16.0;
+            if (std.ascii.eqlIgnoreCase(trimmed_fs, "initial")) {
+                st.has_marker_font_size = true;
+                st.marker_font_size_px = 16.0;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_fs, "inherit") || std.ascii.eqlIgnoreCase(trimmed_fs, "unset")) {
+                st.has_marker_font_size = false;
+                st.marker_font_size_px = 0.0;
+                return;
+            }
+            if (kw_px := parseFontSizeKeywordPx(trimmed_fs, base_fs)) {
+                st.has_marker_font_size = true;
+                st.marker_font_size_px = kw_px;
+                return;
+            }
+            if (l := CssLength.parse(trimmed_fs)) {
+                if (l.value < 0.0) return;
+                if (l.unit == CssUnit.Unitless && l.value != 0.0) return;
+                let fs: f32 = base_fs;
+                if (l.unit == CssUnit.Percent) {
+                    const ratio: f32 = @floatCast(l.value / 100.0);
+                    fs = base_fs * ratio;
+                } else if (l.unit == CssUnit.Em) {
+                    const mult: f32 = @floatCast(l.value);
+                    fs = base_fs * mult;
+                } else if (l.unit == CssUnit.Rem) {
+                    const mult: f32 = @floatCast(l.value);
+                    fs = root_font_px * mult;
+                } else {
+                    fs = @floatCast(l.toPx(0.0, base_fs, root_font_px));
+                }
+                if (std.math.isFinite(fs) && fs >= 0.0) {
+                    st.has_marker_font_size = true;
+                    st.marker_font_size_px = fs;
+                }
+            }
+        }
+    }
+
     static fn normalizePseudoBase(base_raw: []const u8, buf: []u8): []const u8 {
         if (base_raw.len == 0) return "*";
         const last_c = base_raw[base_raw.len - 1];
@@ -14720,16 +14823,12 @@ pub struct Cascade {
                             let md_i: usize = 0;
                             while (md_i < rule.decl_count) : (md_i += 1) {
                                 const decl = &rule.declarations[md_i];
-                                if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                                    Cascade.applyMarkerContentDecl(*out_styles[nid], decl.value);
-                                }
+                                Cascade.applyMarkerDecl(*out_styles[nid], decl, effective_root_font_px);
                             }
                             let mi_i: usize = 0;
                             while (mi_i < rule.important_count) : (mi_i += 1) {
                                 const decl = &rule.important_declarations[mi_i];
-                                if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                                    Cascade.applyMarkerContentDecl(*out_styles[nid], decl.value);
-                                }
+                                Cascade.applyMarkerDecl(*out_styles[nid], decl, effective_root_font_px);
                             }
                         }
                         if (has_range_thumb_pseudo && !has_non_pseudo_sel) {

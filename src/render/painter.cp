@@ -4508,10 +4508,11 @@ fn paintNodeRecursive(
                     line_h = tr.height;
                 }
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                const marker_fsz = if (style.has_marker_font_size && style.marker_font_size_px > 0.0) style.marker_font_size_px else fsz;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside);
                 const pad_l = style.padding_left.resolvePx(r.width, fsz, 16.0, vw, vh);
                 const is_ahem_m = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
-                const scaled_h_m = if (is_ahem_m) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+                const scaled_h_m = if (is_ahem_m) marker_fsz else (if (marker_fsz >= 14.0) (marker_fsz * 0.75) else 8.0);
                 const marker_cols = countUtf8Cols(marker_str);
                 const is_explicit_str = style.has_list_style_string || style.has_marker_content;
                 const is_rtl_m = (style.direction == Direction.Rtl);
@@ -4527,10 +4528,10 @@ fn paintNodeRecursive(
                 else
                     @max(2.0, r.x - 24.0);
                 if (is_ahem_m) {
-                    const draw_y = marker_y + @max(0.0, (line_h - fsz) * 0.5);
-                    canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, fsz, paint_style.text_color, active_clip);
-                } else if (fsz >= 14.0) {
-                    const scaled_h = fsz * 0.75;
+                    const draw_y = marker_y + @max(0.0, (line_h - marker_fsz) * 0.5);
+                    canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, marker_fsz, paint_style.text_color, active_clip);
+                } else if (marker_fsz >= 14.0) {
+                    const scaled_h = marker_fsz * 0.75;
                     const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
                     canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, paint_style.text_color, active_clip);
                 } else {
@@ -5087,7 +5088,9 @@ fn paintNodeRecursive(
                                         const has_sp = ps.has_list_style_string || ps.has_marker_content || mstr_t[mstr_t.len - 1] == ' ';
                                         const cols = countUtf8Cols(mstr_t) + (if (has_sp) @as(usize, 0) else @as(usize, 1));
                                         const p_ps = ps.extractPaintStyle(p_rect_w, 16.0, vw, vh);
-                                        text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                        const m_fsz = if (ps.has_marker_font_size && ps.marker_font_size_px > 0.0) ps.marker_font_size_px else fsz;
+                                        const m_scaled_h = if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0;
+                                        text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * m_scaled_h;
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
                                     let b_not_none = true;

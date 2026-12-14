@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (251 全量) | **237+/251 (94.4%+, 14,547+/12,729, Phase 1543 增量实测)** | Phase 1543 **`insertion-removing-steps/Node-appendChild-script-and-style` 5/5 (139ms)** 全绿；Phase 1542 **`Document-createEvent.https` 279/279** & **`query-target-in-load-event` 1/1** | `contenttype_datauri_02`, `remove-and-adopt-thcrash` (1/2), `Element-matches` (674/675) |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **232/256 (6,829/6,956, 98.2% 子测, Phase 1441 `wpt_native_cli`)** | Phase 1441 修复 `computedStyleMap` 颜色关键字保留 `currentcolor`/`auto`（**+8 文件 / +24 子测**） |
+| `/css/css-typed-om/` (256 全量) | **234/256 (6,836/6,956, Phase 1546 `wpt_native_cli`)** | Phase 1546 **`cssTransformValue.tentative` (22/22, 128ms)** & **`transformvalue-normalization.tentative` (28/28, 249ms)** 双全绿；Phase 1441 **+8/+24** | 余 22 项 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |

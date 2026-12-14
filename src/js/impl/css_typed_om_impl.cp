@@ -5013,6 +5013,7 @@ fn numericInUnit(ctx: *JSContext, val: JSValue, unit: []const u8): f64? {
 struct TransformTerm {
     str: []u8;
     unit: []const u8;
+    is_invert: bool;
 }
 
 fn transformTermUnitKey(val: JSValue): []const u8 {
@@ -5056,9 +5057,21 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
                 terms.deinit(alloc);
             }
             for (item of arr.items) {
-                const s = serializeTransformNumeric(ctx, item) orelse return null;
+                let is_inv = false;
+                let s: []u8 = undefined;
+                if (is_prod) {
+                    if (inv_ptr := JS_GetOpaque(item, g_css_math_invert_class_id)) {
+                        const inv_d = unsafe { @as(*CssMathUnaryData, @ptrCast(inv_ptr)) };
+                        s = serializeTransformNumeric(ctx, inv_d.value_obj) orelse return null;
+                        is_inv = true;
+                    } else {
+                        s = serializeTransformNumeric(ctx, item) orelse return null;
+                    }
+                } else {
+                    s = serializeTransformNumeric(ctx, item) orelse return null;
+                }
                 const uk = transformTermUnitKey(item);
-                terms.append(alloc, TransformTerm{ str: s, unit: uk }) catch {
+                terms.append(alloc, TransformTerm{ str: s, unit: uk, is_invert: is_inv }) catch {
                     freeStr(s);
                     return null;
                 };
@@ -5079,8 +5092,17 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
             const sep: []const u8 = if (is_sum) " + " else " * ";
             let k: usize = 0;
             while (k < terms.items.len) : (k += 1) {
-                if (k > 0) out.appendSlice(alloc, sep) catch return null;
-                out.appendSlice(alloc, terms.items[k].str) catch return null;
+                if (is_prod && terms.items[k].is_invert) {
+                    if (k == 0) {
+                        out.appendSlice(alloc, "1 / ") catch return null;
+                    } else {
+                        out.appendSlice(alloc, " / ") catch return null;
+                    }
+                    out.appendSlice(alloc, terms.items[k].str) catch return null;
+                } else {
+                    if (k > 0) out.appendSlice(alloc, sep) catch return null;
+                    out.appendSlice(alloc, terms.items[k].str) catch return null;
+                }
             }
             out.appendSlice(alloc, ")") catch return null;
             return out.toOwnedSlice(alloc) catch null;
@@ -6598,6 +6620,18 @@ fn parseTransformArgVal(ctx: *JSContext, s: []const u8): JSValue {
     if (lit := parseNumericLiteral(t)) {
         return makeUnitValueInstance(ctx, lit.val, lit.unit);
     }
+    if (isMathFuncStart(t)) {
+        const mv = parseCssNumericExpr(ctx, t);
+        if (jsIsException(mv)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return jsUndefined();
+        }
+        return mv;
+    }
+    if (isKeywordIdent(t)) {
+        return makeStyleValueInstance(ctx, g_css_keyword_value_class_id, t, null);
+    }
     return jsUndefined();
 }
 
@@ -6692,6 +6726,21 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
             comp = callGlobalCtor(ctx, g, "CSSTranslate", args_js.items);
         } else if (std.mem.eql(u8, lower_fn, "rotate") && args_js.items.len == 1) {
             comp = callGlobalCtor(ctx, g, "CSSRotate", args_js.items);
+        } else if (std.mem.eql(u8, lower_fn, "rotatex") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            const zero = jsInt(0);
+            let call_args: [4]JSValue = [one, zero, zero, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSRotate", call_args[0..4]);
+        } else if (std.mem.eql(u8, lower_fn, "rotatey") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            const zero = jsInt(0);
+            let call_args: [4]JSValue = [zero, one, zero, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSRotate", call_args[0..4]);
+        } else if (std.mem.eql(u8, lower_fn, "rotatez") && args_js.items.len == 1) {
+            const one = jsInt(1);
+            const zero = jsInt(0);
+            let call_args: [4]JSValue = [zero, zero, one, args_js.items[0]];
+            comp = callGlobalCtor(ctx, g, "CSSRotate", call_args[0..4]);
         } else if (std.mem.eql(u8, lower_fn, "rotate3d") && args_js.items.len == 4) {
             comp = callGlobalCtor(ctx, g, "CSSRotate", args_js.items);
         } else if (std.mem.eql(u8, lower_fn, "scale")) {
