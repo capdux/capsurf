@@ -5663,3 +5663,7 @@
 ## Phase 1611: 第 14 个 100% 满贯目录 — `the-innertext-and-outertext-properties/` 20/20 (1,404/1,404)!
 - **完美收官 `getter.html` (276/276)**：从 Phase 1596 的 `227/276` 一路攻克至 **`276/276 (100.0%)`**，补齐 `<input>`/`<img>`/`<x>`/`::first-line`/`::first-letter`/`<textarea>`/`<iframe>`/`<svg>`/`<select>`/`<optgroup>`/`&shy;`/表格空白/`visibility:collapse`/`<script>`/`<style>`/`<noscript>`/根 `<br>`/`<details>`/土耳其语 `i/ı`/`<rp>` 全套 `innerText` 规范！
 - **`/css/css-lists/`**：`counter-list-item-2` 回归已消除，`counter-reset-reversed-siblings-003` 保持全绿；下步可精准处理 `foo/li-value-reversed-009a` 的 `329px`。
+
+## Phase 1612: `/svg/shapes/` 27/28 与 `/css/css-lists/` 134/182（零回归 +29 子测）
+- **SVG 几何绘制收官前夜**：补齐 `<polygon>`/`<polyline>` 光栅化与 `<rect>` 圆角外角描边后，`/svg/shapes/` 仅剩 `pathlength-005.html`（依赖 `zoom: 0.25` 与 `<circle pathlength>`）。
+- **`css-lists` 精确定位 `has_prev_elem_sib`**：同时拿下 `foo/li-value-reversed-009a`、`counter-reset-reversed-siblings-003` 与 `counter-list-item-2` **4/4 PASS**，全量 182 项零回归推进至 **134/182 (374/422)**！

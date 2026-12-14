@@ -16112,7 +16112,17 @@ pub struct Cascade {
                             const include_sibs_ol = !Cascade.stackHasCounterBefore(stack, "list-item", scope_base);
                             init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", include_sibs_ol);
                         }
-                        if (is_rev && Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                        let has_prev_elem_sib = false;
+                        let ps = node.prev_sibling;
+                        while (ps != NULL_NODE && @as(usize, ps) < doc.nodes.items.len) {
+                            const psn = &doc.nodes.items[@as(usize, ps)];
+                            if (psn.node_type == NodeType.Element) {
+                                has_prev_elem_sib = true;
+                                break;
+                            }
+                            ps = psn.prev_sibling;
+                        }
+                        if ((is_rev || !has_prev_elem_sib) && Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
                             has_shadowing_reset = true;
                         }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);

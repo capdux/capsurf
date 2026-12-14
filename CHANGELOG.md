@@ -8019,3 +8019,8 @@
 - `src/js/impl/html_innertext_slot_impl.cp`: `itsIsHiddenTag` 加入 `"rp"`，并在 `itsGetElDisplayWithCs` 中无显式 `style.display` 时对 `<rp>` 返回 `"none"`（`getter.html` **276/276**, 全目录 **20/20 = 100.0% PASS!**，第 14 个满贯目录！）。
 - `src/css/cascade.cp`: 窄化隐式 `<ol>`/`<ul>`/`<menu>` `has_shadowing_reset` 至 `is_rev`，消除 `counter-list-item-2.html` 回归（`counter-list-item-2` 与 `counter-reset-reversed-siblings-003` 双 PASS）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1611 进展。
+
+## Phase 1612: `/svg/shapes/` 27/28 (96.4%) & `/css/css-lists/` 134/182 (+5/+29, 0 regression!) (2026-12-14)
+- `src/render/painter.cp`: 新增 `paintSvgPoly` 支持 `<polygon>`/`<polyline>`，`<rect>` 无虚线描边改走 `paintBoxClipped` 支持圆角与外角，`paintSvgChildrenDirect` 跳过非渲染容器（`/svg/shapes/` **24 → 27/28**, 仅余 `pathlength-005.html`）。
+- `src/css/cascade.cp`: 隐式 `<ol>` 的 `has_shadowing_reset` 改为 `(is_rev || !has_prev_elem_sib)`（`/css/css-lists/` 全量 **134/182, 374/422**, 4 目标全绿且零回归！）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1612 进展。

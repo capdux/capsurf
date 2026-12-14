@@ -11107,3 +11107,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1611 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/dom/elements/the-innertext-and-outertext-properties/`**：**19/20 → 20/20 (100.0% PASS, 1,404/1,404!!)**（`getter.html` **274/276 → 276/276 = 100.0%**, 42.8s！补齐 `<rp>` 默认 `display: none`，第 **14** 个 100% 通关目录！）；
   - **`/css/css-lists/` 4 目标**：`counter-list-item-2.html`（回归已清零！）与 `counter-reset-reversed-siblings-003.html` **PASS**；`foo-counter-reversed-009a`、`li-value-reversed-009a` 变为 `329px`（窄化至 `is_rev` 后影响了嵌套非 reversed `<ol>`）。
+
+### **[Agent]**
+- **Phase 1612 编译与实测（`temp/fast_build.sh` `/dev/shm` **25s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/svg/shapes/`**：**24/28 → 27/28 (96.4%, 1.89s!)**（`rect-02.svg`、`rect-04.svg`、`polygon-with-filtered-marker.html` **3/3 PASS!**，仅余 `pathlength-005.html`）；
+  - **`/css/css-lists/` 全量 182 项**：**129/182 (345/422) → 134/182 (374/422, +5/+29, 0 回归!)**（`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003`、`counter-list-item-2` **4/4 PASS!**）。

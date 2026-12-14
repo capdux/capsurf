@@ -2147,6 +2147,110 @@ fn paintSvgPath(
     }
 }
 
+fn paintSvgPoly(
+    canvas: *Canvas,
+    points_attr: []const u8,
+    is_closed: bool,
+    origin_x: f32,
+    origin_y: f32,
+    min_x: f32,
+    min_y: f32,
+    scale_x: f32,
+    scale_y: f32,
+    fill_color: CssColor,
+    stroke_color: CssColor,
+    stroke_w: f32,
+    dashes: *const [64]f32,
+    dash_count: usize,
+    dash_offset: f32,
+    clip: ClipRect?,
+) {
+    if (points_attr.len == 0) return;
+    if (fill_color.a == 0 && (stroke_color.a == 0 || stroke_w <= 0.0)) return;
+
+    let pts_x: [128]f32 = [0.0; 128];
+    let pts_y: [128]f32 = [0.0; 128];
+    let pt_count: usize = 0;
+    let pos: usize = 0;
+
+    while (pos < points_attr.len && pt_count < 128) {
+        const x_opt = parseNextPathNumber(points_attr, &pos);
+        const y_opt = parseNextPathNumber(points_attr, &pos);
+        if (x_opt == null || y_opt == null) break;
+        pts_x[pt_count] = origin_x + (x_opt.? - min_x) * scale_x;
+        pts_y[pt_count] = origin_y + (y_opt.? - min_y) * scale_y;
+        pt_count += 1;
+    }
+
+    if (pt_count < 2) return;
+
+    if (fill_color.a > 0 && pt_count >= 3) {
+        let min_px = pts_x[0];
+        let max_px = pts_x[0];
+        let min_py = pts_y[0];
+        let max_py = pts_y[0];
+        let k: usize = 1;
+        while (k < pt_count) : (k += 1) {
+            if (pts_x[k] < min_px) min_px = pts_x[k];
+            if (pts_x[k] > max_px) max_px = pts_x[k];
+            if (pts_y[k] < min_py) min_py = pts_y[k];
+            if (pts_y[k] > max_py) max_py = pts_y[k];
+        }
+
+        let x0 = @max(0, @as(i32, @intFromFloat(@floor(min_px))));
+        let y0 = @max(0, @as(i32, @intFromFloat(@floor(min_py))));
+        let x1 = @min(@as(i32, canvas.width), @as(i32, @intFromFloat(@ceil(max_px))));
+        let y1 = @min(@as(i32, canvas.height), @as(i32, @intFromFloat(@ceil(max_py))));
+
+        if (c := clip) {
+            x0 = @max(x0, c.x0);
+            y0 = @max(y0, c.y0);
+            x1 = @min(x1, c.x1);
+            y1 = @min(y1, c.y1);
+        }
+        if (x0 < x1 && y0 < y1) {
+            let py = y0;
+            while (py < y1) : (py += 1) {
+                const py_f = @as(f32, @floatFromInt(py)) + 0.5;
+                let px = x0;
+                while (px < x1) : (px += 1) {
+                    const px_f = @as(f32, @floatFromInt(px)) + 0.5;
+                    let inside = false;
+                    let i: usize = 0;
+                    let j: usize = pt_count - 1;
+                    while (i < pt_count) : (i += 1) {
+                        const yi = pts_y[i];
+                        const yj = pts_y[j];
+                        const xi = pts_x[i];
+                        const xj = pts_x[j];
+                        const cond_y = (yi > py_f) != (yj > py_f);
+                        if (cond_y) {
+                            const cross_x = (xj - xi) * (py_f - yi) / (yj - yi) + xi;
+                            if (px_f < cross_x) {
+                                inside = !inside;
+                            }
+                        }
+                        j = i;
+                    }
+                    if (inside) {
+                        canvas.blendPixel(px, py, fill_color);
+                    }
+                }
+            }
+        }
+    }
+
+    if (stroke_color.a > 0 && stroke_w > 0.0) {
+        let si: usize = 0;
+        while (si + 1 < pt_count) : (si += 1) {
+            paintSvgLineClipped(canvas, pts_x[si], pts_y[si], pts_x[si + 1], pts_y[si + 1], stroke_w, stroke_color, dashes, dash_count, dash_offset, clip);
+        }
+        if (is_closed && pt_count >= 3) {
+            paintSvgLineClipped(canvas, pts_x[pt_count - 1], pts_y[pt_count - 1], pts_x[0], pts_y[0], stroke_w, stroke_color, dashes, dash_count, dash_offset, clip);
+        }
+    }
+}
+
 fn resolveSvgGradientColor(doc: *const Document, raw_val: []const u8): CssColor? {
     const t = std.mem.trim(u8, raw_val, " \t\r\n");
     if (t.len < 6 || !std.ascii.startsWithIgnoreCase(t, "url(") || t[t.len - 1] != ')') return null;
@@ -2643,7 +2747,7 @@ fn paintSvgChildrenDirect(
     while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) : (child = doc.nodes.items[@as(usize, child)].next_sibling) {
         const cnode = &doc.nodes.items[@as(usize, child)];
         if (!cnode.isElement()) continue;
-        if (cnode.hasTag("defs") || cnode.hasTag("symbol") || cnode.hasTag("style") || cnode.hasTag("metadata") || cnode.hasTag("title") || cnode.hasTag("desc")) {
+        if (cnode.hasTag("defs") || cnode.hasTag("symbol") || cnode.hasTag("style") || cnode.hasTag("metadata") || cnode.hasTag("title") || cnode.hasTag("desc") || cnode.hasTag("clipPath") || cnode.hasTag("filter") || cnode.hasTag("marker") || cnode.hasTag("mask")) {
             continue;
         }
         let fill_c = resolveSvgElementFill(doc, cnode, child, styles_opt, inherited_fill, current_color);
@@ -2863,10 +2967,33 @@ fn paintSvgChildrenDirect(
                     }
                 }
                 if (stroke_c.a > 0 && stroke_w > 0.0) {
-                    paintSvgLineClipped(canvas, sx, sy, sx + sw, sy, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
-                    paintSvgLineClipped(canvas, sx + sw, sy, sx + sw, sy + sh, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
-                    paintSvgLineClipped(canvas, sx + sw, sy + sh, sx, sy + sh, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
-                    paintSvgLineClipped(canvas, sx, sy + sh, sx, sy, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
+                    if (dash_count == 0) {
+                        const half_sw = stroke_w * 0.5;
+                        const base_r = @min(srx, sry);
+                        const outer_r = if (srx > 0.0 || sry > 0.0) (base_r + half_sw) else 0.0;
+                        const srect = Rect {
+                            x: sx - half_sw,
+                            y: sy - half_sw,
+                            width: sw + stroke_w,
+                            height: sh + stroke_w,
+                            visible: true,
+                        };
+                        const sps = ResolvedPaintStyle {
+                            border_radius: outer_r,
+                            border_width: stroke_w,
+                            border_color: stroke_c,
+                            border_top_color: stroke_c,
+                            border_right_color: stroke_c,
+                            border_bottom_color: stroke_c,
+                            border_left_color: stroke_c,
+                        };
+                        canvas.paintBoxClipped(srect, sps, clip);
+                    } else {
+                        paintSvgLineClipped(canvas, sx, sy, sx + sw, sy, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
+                        paintSvgLineClipped(canvas, sx + sw, sy, sx + sw, sy + sh, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
+                        paintSvgLineClipped(canvas, sx + sw, sy + sh, sx, sy + sh, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
+                        paintSvgLineClipped(canvas, sx, sy + sh, sx, sy, stroke_w, stroke_c, &dashes, dash_count, dash_offset, clip);
+                    }
                 }
             }
         } else if (cnode.hasTag("line")) {
@@ -2935,6 +3062,11 @@ fn paintSvgChildrenDirect(
         } else if (cnode.hasTag("path")) {
             if (d_attr := cnode.getAttribute("d")) {
                 paintSvgPath(canvas, d_attr, origin_x, origin_y, min_x, min_y, scale, fill_c, clip);
+            }
+        } else if (cnode.hasTag("polygon") || cnode.hasTag("polyline")) {
+            if (pts_attr := cnode.getAttribute("points")) {
+                const is_closed = cnode.hasTag("polygon");
+                paintSvgPoly(canvas, pts_attr, is_closed, origin_x, origin_y, min_x, min_y, scale_x, scale_y, fill_c, stroke_c, stroke_w, &dashes, dash_count, dash_offset, clip);
             }
         } else if (cnode.hasTag("circle")) {
             let cx: f32 = 0.0;
