@@ -7890,3 +7890,10 @@
 - `src/js/impl/css_values_valid_impl.cp`: 新增 `isValidCalcNumber`，打通 `border-image-outset` / `border-image-slice` 的纯数值 `calc(... sign(2cqw - 10px) ...)` 校验（`/css/css-backgrounds/` **115/115 = 100.0% PASS!**）。
 - `src/css/cascade.cp`, `src/render/painter.cp`: 解码 `list-style-type`/`list-style` 字符串 Unicode 转义；新增 `disclosure-open`/`disclosure-closed` 列表标记与 marker/`::before` 的 `-webkit-text-fill-color` 渲染；`::before`/`::after` `display: list-item` 隐式递增 `list-item`；空 `<ol reversed>` 在祖先无同名计数器时计入后续兄弟作用域（`/css/css-lists/` **129/182**, 0 回归）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1588 进展。
+
+## Phase 1589: DOUBLE 100%! `/css/css-lists/parsing/` 23/23 & `/css/css-masking/clip-path/` 61/61 (2026-12-14)
+- `src/js/impl/css_values_valid_impl.cp`: `isValidCounterFunction()` 校验非 `symbols()` 分支为合法 `<custom-ident>`，拒绝 `none` 等关键字。
+- `src/js/impl/cssom_norm_impl.cp`: 新增 `normalizeGradientFn()` 并接入 `list-style-image` / `list-style` 简写展开（`/css/css-lists/parsing/` **23/23, 254/254 = 100.0% PASS!**，`/css/css-lists/` **131/182**）。
+- `src/js/impl/animations_css_impl.cp`: 收紧 `qjs_ensure_before_change_snapshot` / `qjs_notify_css_style_change` 判定，消除无关新建元素误捕获 `clip-path: none` 快照（`interpolation.html` **3/3**）。
+- `src/css/cascade.cp`, `src/render/painter.cp`: 新增 `ClipPathKind.Url`、`PROP_BACKDROP_FILTER = 160`（`TOTAL_PROP_SLOTS = 161`）、`Canvas.invertScaledTextClipped` 与 SVG `<text>` CSS 字号回退（`clip-path/` **61/61, 230/230 = 100.0% PASS!**，`/css/css-masking/` 6/6 子目录 **159/159 = 100%**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1589 进展。

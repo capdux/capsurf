@@ -5571,3 +5571,7 @@
 ## Phase 1588: `/css/css-backgrounds/` 115/115 满分收官与 `css-lists` 4 项共性修复
 - **100% 满贯达成**：修复双值 `background-size` 误删 `auto` 及 `border-image-{outset,slice}` 拒收纯数值 `calc()` 后，`/css/css-backgrounds/` 最后 3 个用例 **3/3 (25/25, 663ms)** 全绿，正式达成 **115/115 (100.0%)**！
 - **`css-lists` 基建补齐**：完成 Unicode 转义解码、`disclosure-open/closed`、`-webkit-text-fill-color`、伪元素 `display: list-item` 隐式计数与空 `<ol reversed>` 兄弟作用域，全目录 **129/182** 零回归；后续可精准攻克 `parsing/content-invalid.html`、`parsing/list-style-valid.html` 与 `counter-*` 布局度量。
+
+## Phase 1589: 双目录 100% 满贯 — `css-lists/parsing` 23/23 & `css-masking/clip-path` 61/61
+- **CSS Lists 解析满分收官**：`<custom-ident>` 校验与 `list-style` 渐变规范化使 `/css/css-lists/parsing/` 达成 **23/23 (254/254, 4.0s)**。
+- **CSS Masking `clip-path/` 满分收官**：修复 transition before-change 快照过度捕获（`elMayHaveAnimOrTrans` 误判全局 `active_elements`）并打通 `clip-path: url(#id)` + `backdrop-filter: invert(...)` 与 SVG `<text>` CSS 字号，`/css/css-masking/clip-path/` 正式达成 **61/61 (230/230, 22.5s)**，`/css/css-masking/` 实测 6 大子目录全部 **100.0%**！

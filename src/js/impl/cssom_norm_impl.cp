@@ -4763,6 +4763,42 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
     return plist.toOwnedSlice(alloc) catch EMPTY_STR_LIST[0..0];
 }
 
+fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
+    if (s.len == 0 || s[s.len - 1] != ')') return s;
+    const lp_opt = indexOfChar(s, '(');
+    if (lp_opt == null) return s;
+    const lp = lp_opt.?;
+    if (lp == 0) return s;
+    const fn_lower = toLowerAlloc(nctx.alloc, s[0..lp]);
+    if (!std.mem.eql(u8, fn_lower, "linear-gradient") &&
+        !std.mem.eql(u8, fn_lower, "radial-gradient") &&
+        !std.mem.eql(u8, fn_lower, "conic-gradient") &&
+        !std.mem.eql(u8, fn_lower, "repeating-linear-gradient") &&
+        !std.mem.eql(u8, fn_lower, "repeating-radial-gradient") &&
+        !std.mem.eql(u8, fn_lower, "repeating-conic-gradient")) return s;
+    const inner = trimCss(s[lp + 1 .. s.len - 1]);
+    const parts = splitTopLevelComma(nctx.alloc, inner);
+    let p_out: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (part of parts) {
+        const toks = splitCssTokens(nctx.alloc, trimCss(part));
+        let t_out: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (tk of toks) {
+            if (tk.len > 0 && (tk[0] == '#' ||
+                startsWithIgnoreCase(tk, "rgb(") || startsWithIgnoreCase(tk, "rgba(") ||
+                startsWithIgnoreCase(tk, "hsl(") || startsWithIgnoreCase(tk, "hsla(") ||
+                startsWithIgnoreCase(tk, "hwb("))) {
+                t_out.append(nctx.alloc, normalizeSingleColor(nctx, tk)) catch {};
+            } else if (startsWithIgnoreCase(tk, "var(")) {
+                t_out.append(nctx.alloc, tk) catch {};
+            } else {
+                t_out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+            }
+        }
+        p_out.append(nctx.alloc, joinSlices(nctx.alloc, t_out.items, " ")) catch {};
+    }
+    return std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_lower, joinSlices(nctx.alloc, p_out.items, ", ") }) catch s;
+}
+
 fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): []const u8 {
     if (raw.len == 0 || startsWithIgnoreCase(key, "--")) return raw;
     let s = trimCss(raw);
@@ -6659,6 +6695,13 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "cross-fade({s})", .{ joinSlices(nctx.alloc, cf_out.items, ", ") }) catch lt) catch {};
                 continue;
             }
+            if (std.mem.eql(u8, key, "list-style-image") &&
+                (startsWithIgnoreCase(lt, "linear-gradient(") || startsWithIgnoreCase(lt, "radial-gradient(") ||
+                 startsWithIgnoreCase(lt, "conic-gradient(") || startsWithIgnoreCase(lt, "repeating-linear-gradient(") ||
+                 startsWithIgnoreCase(lt, "repeating-radial-gradient(") || startsWithIgnoreCase(lt, "repeating-conic-gradient("))) {
+                out.append(nctx.alloc, normalizeGradientFn(nctx, lt)) catch {};
+                continue;
+            }
             out.append(nctx.alloc, lt) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -7228,8 +7271,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                 has_pos = true;
             } else if (std.mem.eql(u8, tl, "none")) {
                 none_cnt += 1;
-            } else if (startsWithIgnoreCase(tl, "url(") || startsWithIgnoreCase(tl, "linear-gradient(") || startsWithIgnoreCase(tl, "radial-gradient(") || startsWithIgnoreCase(tl, "conic-gradient(") || startsWithIgnoreCase(tl, "image-set(")) {
-                img = t;
+            } else if (startsWithIgnoreCase(tl, "url(") || startsWithIgnoreCase(tl, "linear-gradient(") || startsWithIgnoreCase(tl, "radial-gradient(") || startsWithIgnoreCase(tl, "conic-gradient(") || startsWithIgnoreCase(tl, "repeating-linear-gradient(") || startsWithIgnoreCase(tl, "repeating-radial-gradient(") || startsWithIgnoreCase(tl, "repeating-conic-gradient(") || startsWithIgnoreCase(tl, "image-set(")) {
+                img = normalizeCssSpecifiedValue(nctx, "list-style-image", t);
             } else {
                 typ = normalizeCssSpecifiedValue(nctx, "list-style-type", t);
                 has_type = true;

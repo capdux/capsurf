@@ -10976,3 +10976,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-backgrounds/`**：**112/115 → 115/115 (100.0% PASS!!)**（最后 3 个文件 `background-shorthand-serialization.html`、`border-image-outset-computed.html`、`border-image-slice-computed.html` **3/3 PASS, 25/25 subtests, 663ms**！）；
   - **`/css/css-lists/`**：**129/182 (345/422, 0 回归, 20.5s)**（补齐 `list-style-type` 字符串转义解码、`disclosure-open/closed`、`::before`/`::after` `display: list-item` 隐式递增、空 `<ol reversed>` 兄弟作用域与 `-webkit-text-fill-color` 渲染）；
   - **定位 `/css/css-variables/` 剩余 2 项**：`variable-presentation-attribute.html` 37/48 多为旧版 Edge 断言与现代 CSS/SVG 规范冲突（仅 `display` on `<rect>` 属规范问题）；`test_variable_legal_values.html` 19/23 需排查原生解析链路对 `--test: ];` / `--test: );` 的处理。
+
+### **[Agent]**
+- **Phase 1589 编译与实测（`temp/fast_build.sh` `/dev/shm` **24s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **DOUBLE 100.0%!!**
+    - **`/css/css-lists/parsing/`**：**21/23 → 23/23 (100.0% PASS, 254/254 subtests, 4.0s!)**（`css_values_valid_impl.cp` 校验 `counter()`/`counters()` `<custom-ident>`；`cssom_norm_impl.cp` `normalizeGradientFn()` 规范化 `list-style` 渐变逗号与 `#hex`；`/css/css-lists/` **129 → 131/182**）；
+    - **`/css/css-masking/clip-path/`**：**59/61 → 61/61 (100.0% PASS, 230/230 subtests, 22.5s!)**（`animations_css_impl.cp` 收紧 transition 快照捕获；`cascade.cp` `ClipPathKind.Url` + `PROP_BACKDROP_FILTER=160`；`painter.cp` `invertScaledTextClipped` + SVG `<text>` CSS 字号），**`/css/css-masking/` 达成 6/6 子目录 100% 通关（159/159 实测子目录！）**。

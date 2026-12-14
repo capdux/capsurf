@@ -913,6 +913,99 @@ pub struct Canvas {
         _.pixels[idx + 3] = @as(u8, @intCast(out_a));
     }
 
+    fn invertPixel(*_, x: i32, y: i32, amount: f32) {
+        if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || amount <= 0.0) {
+            return;
+        }
+        const amt = @min(1.0, amount);
+        const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
+        let ch: usize = 0;
+        while (ch < 3) : (ch += 1) {
+            const c = @as(f32, @floatFromInt(_.pixels[idx + ch]));
+            const inv = (255.0 - c) * amt + c * (1.0 - amt);
+            _.pixels[idx + ch] = @as(u8, @intFromFloat(@round(@max(0.0, @min(255.0, inv)))));
+        }
+    }
+
+    fn invertScaledTextClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, amount: f32, clip: ClipRect?) {
+        if (amount <= 0.0 || text.len == 0 || pixel_size <= 0.0) {
+            return;
+        }
+        const scale = @max(1.0, pixel_size / 8.0);
+        const step_x = 8.0 * scale;
+        let cursor_x = x;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            let codepoint: u32 = @as(u32, b0);
+            let step: usize = 1;
+            if (b0 >= 0x80) {
+                if ((b0 & 0xE0) == 0xC0 && ti + 1 < text.len) {
+                    const b1 = text[ti + 1];
+                    if ((b1 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x1F) << 6) | @as(u32, b1 & 0x3F);
+                        step = 2;
+                    }
+                } else if ((b0 & 0xF0) == 0xE0 && ti + 2 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x0F) << 12) | (@as(u32, b1 & 0x3F) << 6) | @as(u32, b2 & 0x3F);
+                        step = 3;
+                    }
+                } else if ((b0 & 0xF8) == 0xF0 && ti + 3 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    const b3 = text[ti + 3];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x07) << 18) | (@as(u32, b1 & 0x3F) << 12) | (@as(u32, b2 & 0x3F) << 6) | @as(u32, b3 & 0x3F);
+                        step = 4;
+                    }
+                }
+            }
+            ti += step;
+            if (codepoint == '\n' || codepoint == '\r' || codepoint == 0xFE0F || codepoint == 0xFE0E || isBidiFormatControl(codepoint)) continue;
+            if (codepoint < 128) {
+                const ch: u8 = @intCast(codepoint);
+                if (ch > 32 && ch < 127) {
+                    const glyph = getAsciiGlyph8x8(ch);
+                    let row: usize = 0;
+                    while (row < 8) : (row += 1) {
+                        const bits = glyph[row];
+                        if (bits == 0) continue;
+                        const gy0 = @as(i32, @intFromFloat(@floor(y + @as(f32, @floatFromInt(row)) * scale)));
+                        const gy1 = @max(gy0 + 1, @as(i32, @intFromFloat(@floor(y + @as(f32, @floatFromInt(row + 1)) * scale))));
+                        let col: usize = 0;
+                        while (col < 8) : (col += 1) {
+                            const shift: u3 = @intCast(7 - col);
+                            if (((bits >> shift) & 1) == 1) {
+                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale)));
+                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale))));
+                                let py = gy0;
+                                while (py < gy1) : (py += 1) {
+                                    if (c := clip) {
+                                        if (py < c.y0 || py >= c.y1) continue;
+                                    }
+                                    let px = gx0;
+                                    while (px < gx1) : (px += 1) {
+                                        if (c := clip) {
+                                            if (px < c.x0 || px >= c.x1) continue;
+                                        }
+                                        _.invertPixel(px, py, amount);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                cursor_x += step_x;
+            } else {
+                cursor_x += step_x;
+            }
+        }
+    }
+
     /// SDF 圆角抗锯齿矩形填充 + 四周边框一体绘制
     fn paintBox(*_, rect: Rect, style: ResolvedPaintStyle) {
         _.paintBoxClipped(rect, style, null);
@@ -2822,6 +2915,11 @@ fn paintSvgChildrenDirect(
                     }
                 } else if (v := parseSvgNum(fs_str)) {
                     if (v > 0.0) font_sz = v;
+                }
+            } else if (styles := styles_opt) {
+                const ci = @as(usize, child);
+                if (ci < styles.len && styles[ci].font_size_px > 0.0) {
+                    font_sz = styles[ci].font_size_px;
                 }
             }
             let txt_buf: [512]u8 = undefined;
@@ -5149,7 +5247,65 @@ fn paintNodeRecursive(
 
     let pushed_clip_shape = false;
     defer if (pushed_clip_shape) canvas.popClipShape();
-    if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
+    if (node.node_type == NodeType.Element && style.clip_path.kind == ClipPathKind.Url) {
+        if (is_self_visible && style.backdrop_filter_invert > 0.0 && style.clip_path.url_id.len > 0) {
+            const box_clip = ClipRect.fromRect(r);
+            const bf_clip: ClipRect = if (cc := active_clip) cc.intersect(box_clip) else box_clip;
+            let cp_id: NodeId = NULL_NODE;
+            let si: usize = 1;
+            while (si < doc.nodes.items.len) : (si += 1) {
+                const sn = &doc.nodes.items[si];
+                if (sn.node_type == NodeType.Element && sn.hasTag("clipPath")) {
+                    if (id_attr := sn.getAttribute("id")) {
+                        if (std.mem.eql(u8, id_attr, style.clip_path.url_id)) {
+                            cp_id = @as(NodeId, @intCast(si));
+                            break;
+                        }
+                    }
+                }
+            }
+            if (cp_id != NULL_NODE) {
+                let child = doc.nodes.items[cp_id].first_child;
+                while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+                    const cnode = &doc.nodes.items[child];
+                    if (cnode.node_type == NodeType.Element && cnode.hasTag("text")) {
+                        let tx: f32 = 0.0;
+                        let ty: f32 = 0.0;
+                        let font_sz: f32 = 16.0;
+                        if (a := cnode.getAttribute("x")) {
+                            if (v := parseSvgNum(a)) tx = v;
+                        }
+                        if (a := cnode.getAttribute("y")) {
+                            if (v := parseSvgNum(a)) ty = v;
+                        }
+                        if (a := cnode.getAttribute("font-size")) {
+                            if (std.ascii.endsWithIgnoreCase(a, "rem")) {
+                                if (v := parseSvgNum(a[0 .. a.len - 3])) {
+                                    if (v > 0.0) font_sz = v * 16.0;
+                                }
+                            } else if (std.ascii.endsWithIgnoreCase(a, "em")) {
+                                if (v := parseSvgNum(a[0 .. a.len - 2])) {
+                                    if (v > 0.0) font_sz = v * 16.0;
+                                }
+                            } else if (v := parseSvgNum(a)) {
+                                if (v > 0.0) font_sz = v;
+                            }
+                        } else if (@as(usize, child) < styles.len && styles[child].font_size_px > 0.0) {
+                            font_sz = styles[child].font_size_px;
+                        }
+                        let txt_buf: [512]u8 = undefined;
+                        const txt = collectNodeTextContent(doc, child, &txt_buf);
+                        if (txt.len > 0) {
+                            const sx = r.x + tx;
+                            const sy_top = r.y + ty - font_sz * 0.8;
+                            canvas.invertScaledTextClipped(sx, sy_top, txt, font_sz * 0.8, style.backdrop_filter_invert, bf_clip);
+                        }
+                    }
+                    child = cnode.next_sibling;
+                }
+            }
+        }
+    } else if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
         const ref_r = resolveClipRefBoxRect(style.clip_path.ref_box, r, style, paint_style, vw, vh);
         let resolved_shape = resolveClipShape(style.clip_path, ref_r, style.font_size_px, vw, vh);
         if (style.clip_path.kind == ClipPathKind.Box && style.clip_path.ref_box == ClipRefBox.BorderBox) {

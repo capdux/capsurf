@@ -4953,6 +4953,8 @@ fn isValidCounterFunction(alloc: std.mem.Allocator, tk: []const u8): bool {
         const style_tok = trimCss(parts[style_idx]);
         if (startsWithIgnoreCase(style_tok, "symbols(")) {
             if (!isValidSymbolsFn(alloc, style_tok)) return false;
+        } else if (!isValidCustomIdent(style_tok)) {
+            return false;
         }
     }
     return true;

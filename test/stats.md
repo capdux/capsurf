@@ -201,7 +201,7 @@
 | `/css/css-flexbox/` (261 全量) | **244/261 (571+/666, 93.5%)** | Phase 1299 修复 `flex` 三元速记校验（`flex-shorthand-flex-basis-middle` 2/2）、溢出 `scrollHeight` padding-bottom（`negative-overflow` 11/11）、根滚动条仅缩减 `html`/`body`（`flex-minimum-size-003` 2/2） |
 | `/css/filter-effects/` (164 全量) | **146/164 (710/1002, Phase 1572 `wpt_native_cli`)** | Phase 1572 **`filter-cb-abspos-inline-001` (1/1, 82ms)** 通过（`cascade.cp` `PROP_FILTER` + `moli_adapter.cp` 透传 `has_filter_effect`）；Phase 1556 **`backdrop-filter-opacity-rounded-clip` (1/1, 83ms)** 通过 | 余 18 项集中于 `backdrop-filter` 像素合成 |
 | `/css/css-ui/` (47 非超时含 query) | **44/47 (759+/772, 93.6%, Phase 1547 `wpt_native_cli`)** | Phase 1547 **`accent-color-computed` (7/7, 333ms)** 全绿（`dtlResolveAccent` 尊重显式 `auto`/`initial`） | 仅余 3 项：`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001` |
-| `/css/css-masking/clip-path/` (61 全量) | **59/61 (96.7%, 227/230, Phase 1568 `wpt_native_cli`)** | Phase 1568 **`clip-path-interpolation-discrete` (168/168, 100%)** & **`clip-path-shape-interpolation-with-zoom` (1/1, 清零 56,208px)** 双全绿（`cascade.cp` `interpolateClipPath` + `animations_css_impl.cp` `unset→none`） | 仅余最后 2 项（`interpolation.html` `1/3`、`clip-path-svg-text-backdrop-filter.html`） |
+| `/css/css-masking/clip-path/` (61 全量) | **61/61 (100.0%, 230/230, Phase 1589 `wpt_native_cli`)** | Phase 1589 **`interpolation.html` (3/3)** & **`clip-path-svg-text-backdrop-filter.html` (1/1)** 双全绿（收紧 `elMayHaveAnimOrTrans` 快照捕获 + `ClipPathKind.Url` + `PROP_BACKDROP_FILTER`） | **100% 满贯收官!** |
 | `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
 | `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
@@ -376,7 +376,7 @@
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
-| `/css/css-masking/` (179 全量) | **157/159 子目录实测 (98.7%, Phase 1586 `wpt_native_cli`)** | **5 子目录 100% 通关**：`clip/` **9/9**、`parsing/` **28/28**、`clip-rule/` **1/1**、`hit-test/` **5/5**、`mask-image/` **53/53**；`clip-path/` **59/61**；`animations/`: **`clip-composition` 72/72**、**`mask-no-interpolation` 42/42**、**`geometry-box` 144/144** | `clip-path/`(2)、`animations/` |
+| `/css/css-masking/` (179 全量) | **159/159 子目录实测 (100.0%, Phase 1589 `wpt_native_cli`)** | **6 子目录 100% 通关**：`clip/` **9/9**、`parsing/` **28/28**、`clip-rule/` **1/1**、`hit-test/` **5/5**、`mask-image/` **53/53**、`clip-path/` **61/61**；`animations/`: **`clip-composition` 72/72**、**`mask-no-interpolation` 42/42**、**`geometry-box` 144/144** | 余 `animations/` 等未纳入子目录复扫 |
 | `/dom/ranges/` (36 全量) | **30/36 (43,401+/43,784, Phase 1472 单测实测)** | Phase 1472 `detachChildInternal` 同步清理 `_doctype`（**`Range-mutations-replaceChild` 60/60 全绿**，非 iframe 31 项全绿） | 5 项 iframe/async 测试 |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |

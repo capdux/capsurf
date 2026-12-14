@@ -6241,7 +6241,9 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     JS_FreeValue(ctx, conn_v);
     if (!is_conn) return jsUndefined();
 
-    if (!elMayHaveAnimOrTrans(ctx, eng, el)) return jsUndefined();
+    if (!refreshPageHasAnimOrTrans(ctx, eng) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
+        if (getElAnimStateObj(ctx, eng, el) == null) return jsUndefined();
+    }
     addPendingElement(ctx, eng, el);
     if (!eng.pending_scheduled) {
         eng.pending_scheduled = true;
@@ -6271,7 +6273,9 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     JS_FreeValue(ctx, conn_v);
     if (!is_conn) return jsUndefined();
 
-    if (!elMayHaveAnimOrTrans(ctx, eng, el)) return jsUndefined();
+    if (!refreshPageHasAnimOrTrans(ctx, eng) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
+        if (getElAnimStateObj(ctx, eng, el) == null) return jsUndefined();
+    }
     if (st := getElAnimStateObj(ctx, eng, el)) {
         if (st.base.has_last_style) return jsUndefined();
     }

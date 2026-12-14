@@ -1089,6 +1089,7 @@ pub enum ClipPathKind {
     Polygon,
     Xywh,
     Rect,
+    Url,
 }
 
 pub enum ClipRadiusKind {
@@ -1120,6 +1121,7 @@ pub struct ClipPath {
     round_radius: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     point_count: u8 = 0;
     points: [32]ClipPolygonPoint = [ClipPolygonPoint{}; 32];
+    url_id: []const u8 = "";
 }
 
 pub struct CssBoxShadow {
@@ -2478,7 +2480,8 @@ pub const PROP_MASK_SIZE: usize = 156;
 pub const PROP_MASK_REPEAT: usize = 157;
 pub const PROP_MASK_COMPOSITE: usize = 158;
 pub const PROP_MASK_CLIP: usize = 159;
-pub const TOTAL_PROP_SLOTS: usize = 160;
+pub const PROP_BACKDROP_FILTER: usize = 160;
+pub const TOTAL_PROP_SLOTS: usize = 161;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -4499,6 +4502,8 @@ pub struct ComputedStyle {
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     has_filter_effect: bool = false;
     filter_invert: f32 = 0.0;
+    has_backdrop_filter: bool = false;
+    backdrop_filter_invert: f32 = 0.0;
     mask_image_kind: MaskImageKind = MaskImageKind.None;
     mask_gradient: BgGradient = BgGradient{};
     mask_image_url: []const u8 = "";
@@ -7813,6 +7818,20 @@ pub struct ComputedStyle {
                                 }
                             }
                         }
+                    } else if (std.ascii.startsWithIgnoreCase(s, "url(")) {
+                        if (close_idx := findClipClosingParen(s, 3)) {
+                            let inner = std.mem.trim(u8, s[4..close_idx], " \t\r\n");
+                            if (inner.len >= 2 && ((inner[0] == '"' && inner[inner.len - 1] == '"') || (inner[0] == '\'' && inner[inner.len - 1] == '\''))) {
+                                inner = std.mem.trim(u8, inner[1 .. inner.len - 1], " \t\r\n");
+                            }
+                            if (inner.len > 1 && inner[0] == '#') {
+                                _.clip_path = ClipPath {
+                                    kind: ClipPathKind.Url,
+                                    ref_box: ref_box,
+                                    url_id: inner[1..],
+                                };
+                            }
+                        }
                     }
                 }
             }
@@ -10433,6 +10452,22 @@ pub struct ComputedStyle {
                 } else {
                     _.has_filter_effect = true;
                     _.filter_invert = parseFilterInvert(tv);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "backdrop-filter")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_BACKDROP_FILTER, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "none")
+                    || std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset"))
+                {
+                    _.has_backdrop_filter = false;
+                    _.backdrop_filter_invert = 0.0;
+                } else {
+                    _.has_backdrop_filter = true;
+                    _.backdrop_filter_invert = parseFilterInvert(tv);
                 }
             }
             return;
