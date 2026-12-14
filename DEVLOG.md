@@ -5436,3 +5436,7 @@
 ## Phase 1551: TypedOM 254/256 收官与 `@property` 动画插值打通
 - **`/css/css-typed-om/` 里程碑**：补齐 `"background-size"` 长度/百分比校验后，全部 254 个有效（非 harness `<position>`）用例 100% 全绿。
 - **`@property` 注册与插值**：`cap:css` 将 `@property` 解析为 `CssRuleKind.Property`；同时 `animations_css_impl.cp` 补齐 5 处调用方期待的 `__capsurf_syncAtProperties` 全局钩子后，`custom-property-animation-used-in-shorthand` 立即通关。
+
+## Phase 1552: 滚动条度量顺序与根视口显式样式扣减
+- **顺序回归根治**：`roundLayoutToCssSubpixels` 内部的 `syncBoxesFromBorderBox` 会覆盖 `scroll.client_width/height`，移至 `td_refreshAllScrollMetrics` 之前执行后一次性修复 9 项容器滚动条测试。
+- **根视口条件扣减**：通过 `has_explicit_scrollbar_style` 仅对显式声明 `scrollbar-width`/`scrollbar-gutter`/`scrollbar-color` 的根视口扣减滚动条，兼顾 WPT 7 项视口用例与默认 `root-element-metrics` 行为。

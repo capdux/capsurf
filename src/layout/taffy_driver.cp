@@ -266,6 +266,7 @@ pub struct MoliGridItemPlacement {
     line_clamp: u32 = 0,
     contain_width: bool = false,
     contain_height: bool = false,
+    has_explicit_scrollbar_style: bool = false,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -4620,23 +4621,65 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
     let si: usize = 1;
     while (si < total) : (si += 1) {
         const box_id: u32 = @intCast(si);
-        const lbox = &layout_tree.boxes.items[si];
-        if (cv := td_getComputedValues(ctx.styles, lbox.dom_node)) {
-            const ov_x = cv.box.overflow_x;
-            const ov_y = cv.box.overflow_y;
-            const thickness: f32 = if (cv.containment.scrollbar_width == .None) 0.0 else if (cv.containment.scrollbar_width == .Thin) 8.0 else 15.0;
+        let dom_node: u32 = NULL_NODE;
+        let ov_x = stylo.OverflowKind.Visible;
+        let ov_y = stylo.OverflowKind.Visible;
+        let thickness: f32 = 0.0;
+        let gutter_stable = false;
+        let is_rtl = false;
+        let pb_w: f32 = 0.0;
+        let pb_h: f32 = 0.0;
+        let is_root_box = false;
+        let cur_scroll_w: f32 = 0.0;
+        let cur_scroll_h: f32 = 0.0;
+        {
+            const lbox = &layout_tree.boxes.items[si];
+            dom_node = lbox.dom_node;
+            pb_w = lbox.padding_box.width;
+            pb_h = lbox.padding_box.height;
+            is_root_box = (lbox.parent == NULL_BOX);
+            cur_scroll_w = lbox.scroll.scroll_width;
+            cur_scroll_h = lbox.scroll.scroll_height;
+        }
+        if (cv := td_getComputedValues(ctx.styles, dom_node)) {
+            ov_x = cv.box.overflow_x;
+            ov_y = cv.box.overflow_y;
+            thickness = if (cv.containment.scrollbar_width == .None) 0.0 else if (cv.containment.scrollbar_width == .Thin) 8.0 else 15.0;
             if (thickness <= 0.0) continue;
-            const gutter_stable = cv.containment.scrollbar_gutter_stable;
-            const pb_w = lbox.padding_box.width;
-            const pb_h = lbox.padding_box.height;
-            const is_root_box = (lbox.parent == NULL_BOX);
-            if (is_root_box) continue;
-            const sticky_mask: u8 = if (@as(usize, lbox.dom_node) < ctx.sticky_sb.len) ctx.sticky_sb[@as(usize, lbox.dom_node)] else 0;
+            gutter_stable = cv.containment.scrollbar_gutter_stable;
+            is_rtl = (cv.inherited_box.direction == .Rtl);
+            const has_explicit_sb = if (dom_node != NULL_NODE && @as(usize, dom_node) < ctx.grid_placements.len)
+                ctx.grid_placements[@as(usize, dom_node)].has_explicit_scrollbar_style
+            else
+                false;
+            if (is_root_box) {
+                if (!has_explicit_sb) continue;
+                let root_has_vbar = false;
+                if (ov_y != .Hidden && ov_y != .Clip) {
+                    root_has_vbar = (ov_y == .Scroll) || gutter_stable || (cur_scroll_h > ctx.viewport_h + 0.5);
+                }
+                if (root_has_vbar && pb_w > thickness) {
+                    let old_root_cb_w: f32 = 0.0;
+                    let old_root_cb_h: f32 = 0.0;
+                    {
+                        const rbox = &layout_tree.boxes.items[si];
+                        old_root_cb_w = rbox.content_box.width;
+                        old_root_cb_h = rbox.content_box.height;
+                        rbox.border_box.width = @max(0.0, rbox.border_box.width - thickness);
+                        rbox.padding_box.width = @max(0.0, rbox.padding_box.width - thickness);
+                        rbox.content_box.width = @max(0.0, rbox.content_box.width - thickness);
+                    }
+                    td_propagateScrollbarShrink(ctx, layout_tree, box_id, old_root_cb_w, old_root_cb_h, thickness, 0.0, 0);
+                    * = layout_tree.refreshScrollMetricsWithScrollbars(box_id, thickness, 0.0, is_rtl);
+                }
+                continue;
+            }
+            const sticky_mask: u8 = if (@as(usize, dom_node) < ctx.sticky_sb.len) ctx.sticky_sb[@as(usize, dom_node)] else 0;
             let has_vbar: bool = false;
-            has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || (sticky_mask & 1) != 0 || lbox.scroll.scroll_height > pb_h + 0.5));
+            has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || (sticky_mask & 1) != 0 || cur_scroll_h > pb_h + 0.5));
             const sb_w: f32 = if (has_vbar) thickness else 0.0;
             let has_hbar: bool = false;
-            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5));
+            has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || cur_scroll_w > (pb_w - sb_w) + 0.5));
             const sb_h: f32 = if (has_hbar) thickness else 0.0;
             if (sb_w > 0.0 || sb_h > 0.0) {
                 let bi: usize = si + 1;
@@ -4674,7 +4717,6 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                 }
             }
             if (sb_w > 0.0 || sb_h > 0.0) {
-                const is_rtl = cv.inherited_box.direction == .Rtl;
                 * = layout_tree.refreshScrollMetricsWithScrollbars(box_id, sb_w, sb_h, is_rtl);
             }
         }
@@ -4909,10 +4951,11 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
     td_probeAllGridTracks(&ctx, &layout_tree)?;
 
-    // Step 5: Refresh overflow/scroll metrics and populate telemetry stats.
-    td_refreshAllScrollMetrics(&ctx, &layout_tree);
+    // Step 5: Subpixel-round geometry first, then refresh overflow/scroll metrics
+    // (syncBoxesFromBorderBox inside rounding resets scroll.client_width/height).
     let _round_diag = PassDiagnostics{};
     roundLayoutToCssSubpixels(&layout_tree, &_round_diag);
+    td_refreshAllScrollMetrics(&ctx, &layout_tree);
     layout_tree.stats.total_boxes = layout_tree.boxCount();
     layout_tree.stats.taffy_nodes = ctx.stats.taffy_nodes;
     layout_tree.stats.inline_runs = ctx.stats.inline_runs;

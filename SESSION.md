@@ -10595,3 +10595,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-properties-values-api/registered-property-computation-color-006.html`：**1/1 PASS (80ms)**；
   - `css/css-properties-values-api/animation/custom-property-animation-used-in-shorthand.html`：**1/1 PASS (290ms)**；
   - `/css/css-properties-values-api/` 推进至 **101/124（`wpt_native_cli` 14/14 = 100% 通关！）**（`cascade.cp` 识别 `CssRuleKind.Property` 与 `background-color: currentcolor`；`animations_css_impl.cp` 实现缺失的全局钩子 `__capsurf_syncAtProperties`）。
+
+---
+
+## [2026-12-14 19:11:00] Phase 1552: `/css/css-scrollbars/` 跃升至 55/57（+14 文件 / +24 子测，96.5%）
+
+### **[Agent]**
+- **Phase 1552 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 18.07s）**：
+  - 全量 57 项 `css/css-scrollbars/`（`temp/wpt_scrollbars.txt`）：**55/57 PASS (108/114 subtests, 8.97s)**（较复测基线 `41/57` **+14 文件 / +24 子测**！）。
+  - 仅余 2 项：`scrollbar-width-003.html`（RTL `scrollWidth`）与 `scrollbar-width-004.html`（`vertical-rl` `offsetLeft`）。
+  - **关键修复**：
+    1. `src/layout/taffy_driver.cp`：调整为先执行 `roundLayoutToCssSubpixels` 再执行 `td_refreshAllScrollMetrics`，根治 `syncBoxesFromBorderBox` 覆盖 `clientWidth`/`scrollWidth` 为 `200` 的回归；
+    2. `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`：透传 `has_explicit_scrollbar_style`，仅在根视口显式声明 scrollbar 样式时扣减视口滚动条并同步缩减满宽后代。

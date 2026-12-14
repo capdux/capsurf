@@ -7695,3 +7695,7 @@
 - `src/css/cascade.cp`: 识别 `CssRuleKind.Property` 与 `background-color: currentcolor`，`registered-property-computation-color-004` & `-006` 双 **1/1 (100% PASS)**。
 - `src/js/impl/animations_css_impl.cp`: 实现全局钩子 `__capsurf_syncAtProperties` 同步 `@property` 至 `globalThis.__capsurf_atProperties`，`custom-property-animation-used-in-shorthand.html` **1/1 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1551 进展。
+
+## Phase 1552: `/css/css-scrollbars/` 55/57 (+14 文件/+24 子测) (2026-12-14)
+- `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: 透传 `has_explicit_scrollbar_style` 解禁根视口显式滚动条扣减，并调整 `roundLayoutToCssSubpixels` 至 `td_refreshAllScrollMetrics` 之前，`/css/css-scrollbars/` 跃升至 **55/57 (108/114, 96.5%)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1552 进展。
