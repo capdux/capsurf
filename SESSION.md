@@ -11207,3 +11207,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/impl/index_doc_ext_impl.cp` L3318–L3332: 修复 `Document.prototype.defaultView` getter 无条件返回全局 `window` 的缺陷（非主文档如 `DOMParser`/`createHTMLDocument`/`XHR.responseXML` 正确返回 `null`）。
   - `temp/fast_build.sh` (19s, `transpiled=1`) → `/html/syntax/serializing-html-fragments/` **6/6, 134/134 PASS (763ms)**！
   - SQLite `test/stats.db`（全部非 `encoding/legacy-mb-*` 且非 `*-print.html` WPT 文件已 **100.0% 落库**）: **`PASS = 7,195 / 11,795 (61.0%!)`** | `FAIL = 3,264` | `TIMEOUT = 48` | **`PENDING = 1,288`** | **Subtests PASS = 292,355 / 512,027**！
+
+- [2026-12-15 Phase 1630] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 19s, `transpiled=3`）并双目录 **100.0% 闭环**:
+  - **`/webmessaging/message-channels/` 10/10 (100.0%!)**: `src/cdp/session_hooks.cp` L2929–L3031 在 `WORKER_BOOTSTRAP_JS` 补齐 `MessagePort` 与 `MessageChannel`（联动 `_closing` 生命周期），`worker-post-after-close.any.html` 与 `worker.any.html` 均转绿（`close-event/*.tentative.*` 仍未过）。
+  - **`/html/semantics/forms/the-select-element/` 54/54 (69/69 subtests, 100.0%!, 8.328s)**: `src/layout/taffy_driver.cp` L1805–L1822（`<select>` `size`→`rows` / `multiple` 默认 4 行）+ `src/render/painter.cp` L5947–L6074（listbox `<select>` 绘制 `<option>`/`<optgroup>`/`<hr>`/选中高亮）。
+  - SQLite `test/stats.db`: **`PASS = 7,200 / 11,795 (61.0%!)`** | `FAIL = 3,259` | `TIMEOUT = 48` | `PENDING = 1,288` | **Subtests PASS = 292,360 / 512,027**。

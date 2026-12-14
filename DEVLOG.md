@@ -5735,3 +5735,7 @@
 ### Phase 1629 (2026-12-15)
 - `Document.prototype.defaultView` unconditionally returned `global` (`func_data[0]`), causing `DOMParser.parseFromString`, `createHTMLDocument`, and `XHR.responseXML` to appear scripting-enabled so `<noscript>` contents were not re-escaped. Restricting to `this_val === global.document` closed `serializing-html-fragments/` at **6/6 (134/134)**.
 - With Batch 6 finished, every non-`encoding/legacy-mb-*`, non-`*-print.html` WPT file in the 11,795-file manifest is mapped in `test/stats.db` (**512,027** exact subtest points!).
+
+### Phase 1630 (2026-12-15)
+- `WORKER_BOOTSTRAP_JS` implemented `BroadcastChannel` but omitted `MessagePort`/`MessageChannel`, causing `ReferenceError` in Worker tests. Adding both with `_closing` guard closed `/webmessaging/message-channels/` at **10/10**.
+- `td_isFormControlTag` mapped `<select size>` to `cols` instead of `rows`, and `painter.cp` lacked listbox `<select>` content painting. Fixing both closed the entire `/html/semantics/forms/the-select-element/` tree (including `customizable-select/`) at **54/54 (69/69 subtests, 100.0%)**.

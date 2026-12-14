@@ -8113,3 +8113,9 @@
 - `src/js/impl/index_doc_ext_impl.cp`: `qjs_de_doc_default_view_get` returns `global` only when `this_val` is `global.document`, else `null` (fixes `DOMParser`, `createHTMLDocument`, `XHR.responseXML` `<noscript>` escaping).
 - Verified `/html/syntax/serializing-html-fragments/` **6/6 files, 134/134 subtests PASS (763ms)**.
 - Batch 6 completed: **ALL runnable WPT files** (excluding `encoding/legacy-mb-*` & `*-print.html`) mapped in `test/stats.db`: **`PASS = 7,195 / 11,795 (61.0%)`**, **`PENDING = 1,288`**, **`subtests PASS = 292,355 / 512,027`**.
+
+### Phase 1630 (2026-12-15) — `/webmessaging/message-channels/` 10/10 & `/html/semantics/forms/the-select-element/` 54/54 (100%!)
+- `src/cdp/session_hooks.cp`: added `MessagePort` and `MessageChannel` to `WORKER_BOOTSTRAP_JS` with `_closing` lifecycle check (`worker.any.html` & `worker-post-after-close.any.html` **PASS**).
+- `src/layout/taffy_driver.cp`: `<select>` maps `size` attribute to `rows` (not `cols`) and defaults `multiple` to `4` rows (`select-multiple-size-4.html` **PASS**).
+- `src/render/painter.cp`: implemented listbox `<select>` rendering for `<option>`, `<optgroup>`, `<hr>`, and viewport-anchored `selected` highlight (`select-hr-listbox.html` & `select-listbox-selected-hscroll.html` **PASS**, full dir **54/54, 69/69 subtests PASS**).
+- `test/stats.md`: **PASS = 7,200 / 11,795 (61.0%)**, `subtests PASS = 292,360 / 512,027`.

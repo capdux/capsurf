@@ -1802,13 +1802,24 @@ fn td_applyReplacedMeasurement(
             if (ph := ctx.doc.getAttribute(dom_id, "placeholder")) {
                 placeholder = ph;
             }
-            if (c_attr := ctx.doc.getAttribute(dom_id, "cols")) {
-                cols = td_parseUintAttr(c_attr);
-            } else if (sz_attr := ctx.doc.getAttribute(dom_id, "size")) {
-                cols = td_parseUintAttr(sz_attr);
-            }
-            if (r_attr := ctx.doc.getAttribute(dom_id, "rows")) {
-                rows = td_parseUintAttr(r_attr);
+            if (td_eqlIgnoreCaseAscii(tag, "select")) {
+                // HTML §4.10.7: for `<select>`, `size` specifies display rows (not `cols`),
+                // and `<select multiple>` without a positive `size` defaults to 4 rows.
+                if (sz_attr := ctx.doc.getAttribute(dom_id, "size")) {
+                    rows = td_parseUintAttr(sz_attr);
+                }
+                if (rows == 0 && ctx.doc.getAttribute(dom_id, "multiple") != null) {
+                    rows = 4;
+                }
+            } else {
+                if (c_attr := ctx.doc.getAttribute(dom_id, "cols")) {
+                    cols = td_parseUintAttr(c_attr);
+                } else if (sz_attr := ctx.doc.getAttribute(dom_id, "size")) {
+                    cols = td_parseUintAttr(sz_attr);
+                }
+                if (r_attr := ctx.doc.getAttribute(dom_id, "rows")) {
+                    rows = td_parseUintAttr(r_attr);
+                }
             }
             // For `<button>` with no `value` attribute, fall back to its text content.
             if (value_text.len == 0 && td_eqlIgnoreCaseAscii(tag, "button")) {

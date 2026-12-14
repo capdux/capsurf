@@ -5944,6 +5944,133 @@ fn paintNodeRecursive(
             return;
         }
 
+        if (std.ascii.eqlIgnoreCase(tag, "select")) {
+            let sel_size: u32 = 0;
+            if (sz_attr := node.getAttribute("size")) {
+                const sz_trim = std.mem.trim(u8, sz_attr, " \t\r\n");
+                sel_size = std.fmt.parseInt(u32, sz_trim, 10) catch 0;
+            }
+            const has_multiple = node.hasAttribute("multiple");
+            if (sel_size == 0 && has_multiple) {
+                sel_size = 4;
+            }
+            const is_listbox = sel_size > 1 || has_multiple;
+            if (is_listbox && r.width > 0.0 && r.height > 0.0) {
+                const bdr_l = paint_style.border_left_width;
+                const bdr_r = paint_style.border_right_width;
+                const bdr_t = paint_style.border_top_width;
+                const bdr_b = paint_style.border_bottom_width;
+                const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+                const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+                const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+                const pad_b = style.padding_bottom.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+                const inner_x = r.x + bdr_l + pad_l;
+                const inner_y = r.y + bdr_t + pad_t;
+                const inner_w = @max(0.0, r.width - bdr_l - bdr_r - pad_l - pad_r);
+                const inner_h = @max(0.0, r.height - bdr_t - bdr_b - pad_t - pad_b);
+                if (inner_w > 0.0 && inner_h > 0.0) {
+                    const inner_clip_rect = ClipRect.fromRect(Rect{
+                        x: inner_x,
+                        y: inner_y,
+                        width: inner_w,
+                        height: inner_h,
+                        visible: true,
+                    });
+                    let select_clip: ClipRect? = inner_clip_rect;
+                    if (ac := active_clip) {
+                        select_clip = ac.intersect(inner_clip_rect);
+                    }
+                    const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                    const lh = if (style.has_line_height && style.line_height_px > 0.0) style.line_height_px else fsz * 1.2;
+                    const row_h = @max(lh, fsz) + 5.0;
+                    const sel_bg = CssColor.rgb(0, 117, 255);
+                    const sel_fg = CssColor.rgb(255, 255, 255);
+                    const hr_col = CssColor.rgb(160, 160, 160);
+                    let cur_y = inner_y;
+                    let child_id = node.first_child;
+                    while (child_id != NULL_NODE && @as(usize, child_id) < doc.nodes.items.len && cur_y < inner_y + inner_h) {
+                        const ch = &doc.nodes.items[@as(usize, child_id)];
+                        if (ch.node_type == NodeType.Element) {
+                            if (std.ascii.eqlIgnoreCase(ch.tag_name, "hr")) {
+                                const hr_y = cur_y + row_h * 0.5 - 0.5;
+                                canvas.fillRectClipped(inner_x, hr_y, inner_w, 1.0, hr_col, select_clip);
+                                cur_y += @max(row_h * 0.5, 4.0);
+                            } else if (std.ascii.eqlIgnoreCase(ch.tag_name, "option")) {
+                                const is_opt_sel = ch.hasAttribute("selected");
+                                if (is_opt_sel) {
+                                    // Paint selected highlight across the full visible row width
+                                    // (anchored to listbox viewport so horizontal scroll keeps it visible).
+                                    canvas.fillRectClipped(inner_x, cur_y, inner_w, row_h, sel_bg, select_clip);
+                                }
+                                let opt_label: []const u8 = "";
+                                if (lbl := ch.getAttribute("label")) {
+                                    opt_label = lbl;
+                                } else {
+                                    let tc = ch.first_child;
+                                    while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len) {
+                                        const tn = &doc.nodes.items[@as(usize, tc)];
+                                        if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                            opt_label = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                            break;
+                                        }
+                                        tc = tn.next_sibling;
+                                    }
+                                }
+                                if (opt_label.len > 0) {
+                                    const opt_fg = if (is_opt_sel) sel_fg else paint_style.text_color;
+                                    const scaled_h = @max(fsz * 0.75, 8.0);
+                                    const text_y = cur_y + @max(0.0, (row_h - scaled_h) * 0.5);
+                                    canvas.drawScaledTextClipped(inner_x + 2.0, text_y, opt_label, scaled_h, opt_fg, select_clip);
+                                }
+                                cur_y += row_h;
+                            } else if (std.ascii.eqlIgnoreCase(ch.tag_name, "optgroup")) {
+                                let gch_id = ch.first_child;
+                                while (gch_id != NULL_NODE && @as(usize, gch_id) < doc.nodes.items.len && cur_y < inner_y + inner_h) {
+                                    const gch = &doc.nodes.items[@as(usize, gch_id)];
+                                    if (gch.node_type == NodeType.Element) {
+                                        if (std.ascii.eqlIgnoreCase(gch.tag_name, "hr")) {
+                                            const hr_y = cur_y + row_h * 0.5 - 0.5;
+                                            canvas.fillRectClipped(inner_x, hr_y, inner_w, 1.0, hr_col, select_clip);
+                                            cur_y += @max(row_h * 0.5, 4.0);
+                                        } else if (std.ascii.eqlIgnoreCase(gch.tag_name, "option")) {
+                                            const is_opt_sel = gch.hasAttribute("selected");
+                                            if (is_opt_sel) {
+                                                canvas.fillRectClipped(inner_x, cur_y, inner_w, row_h, sel_bg, select_clip);
+                                            }
+                                            let opt_label: []const u8 = "";
+                                            if (lbl := gch.getAttribute("label")) {
+                                                opt_label = lbl;
+                                            } else {
+                                                let tc = gch.first_child;
+                                                while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len) {
+                                                    const tn = &doc.nodes.items[@as(usize, tc)];
+                                                    if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                                        opt_label = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                                        break;
+                                                    }
+                                                    tc = tn.next_sibling;
+                                                }
+                                            }
+                                            if (opt_label.len > 0) {
+                                                const opt_fg = if (is_opt_sel) sel_fg else paint_style.text_color;
+                                                const scaled_h = @max(fsz * 0.75, 8.0);
+                                                const text_y = cur_y + @max(0.0, (row_h - scaled_h) * 0.5);
+                                                canvas.drawScaledTextClipped(inner_x + 6.0, text_y, opt_label, scaled_h, opt_fg, select_clip);
+                                            }
+                                            cur_y += row_h;
+                                        }
+                                    }
+                                    gch_id = gch.next_sibling;
+                                }
+                            }
+                        }
+                        child_id = ch.next_sibling;
+                    }
+                }
+                return;
+            }
+        }
+
         let is_placeholder = false;
         if (is_form_text) {
             if (lf := found_live_form) {

@@ -2927,6 +2927,108 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (this._bcId > 0) { _workerBcMap.delete(this._bcId); if (typeof g.__capsurf_bc_close === 'function') g.__capsurf_bc_close(this._bcId); }\n" ++
     "  };\n" ++
     "  g.BroadcastChannel = BroadcastChannel;\n" ++
+    "  function MessagePort() {\n" ++
+    "    if (this === g || !(this instanceof MessagePort)) throw new TypeError('Illegal constructor');\n" ++
+    "    this._peer = null;\n" ++
+    "    this._started = false;\n" ++
+    "    this._closed = false;\n" ++
+    "    this._queue = [];\n" ++
+    "    this._listeners = new Map();\n" ++
+    "    this._onmessage = null;\n" ++
+    "    this._onmessageerror = null;\n" ++
+    "  }\n" ++
+    "  Object.defineProperty(MessagePort.prototype, 'onmessage', {\n" ++
+    "    configurable: true, enumerable: true,\n" ++
+    "    get: function() { return this._onmessage; },\n" ++
+    "    set: function(fn) {\n" ++
+    "      this._onmessage = (typeof fn === 'function') ? fn : null;\n" ++
+    "      this.start();\n" ++
+    "    }\n" ++
+    "  });\n" ++
+    "  Object.defineProperty(MessagePort.prototype, 'onmessageerror', {\n" ++
+    "    configurable: true, enumerable: true,\n" ++
+    "    get: function() { return this._onmessageerror; },\n" ++
+    "    set: function(fn) { this._onmessageerror = (typeof fn === 'function') ? fn : null; }\n" ++
+    "  });\n" ++
+    "  MessagePort.prototype.addEventListener = function(type, fn, opts) {\n" ++
+    "    if (typeof fn !== 'function' && !(fn && typeof fn.handleEvent === 'function')) return;\n" ++
+    "    var t = String(type);\n" ++
+    "    var arr = this._listeners.get(t) || [];\n" ++
+    "    for (var i = 0; i < arr.length; i++) if (arr[i].src === fn) return;\n" ++
+    "    arr.push({ fn: (typeof fn === 'function') ? fn : function(e) { return fn.handleEvent(e); }, src: fn, once: Boolean(opts && opts.once) });\n" ++
+    "    this._listeners.set(t, arr);\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype.removeEventListener = function(type, fn) {\n" ++
+    "    var arr = this._listeners.get(String(type));\n" ++
+    "    if (!arr) return;\n" ++
+    "    for (var i = 0; i < arr.length; i++) {\n" ++
+    "      if (arr[i].src === fn) { arr.splice(i, 1); break; }\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype.dispatchEvent = function(evt) {\n" ++
+    "    if (!evt) return true;\n" ++
+    "    var t = String(evt.type);\n" ++
+    "    evt.target = this; evt.currentTarget = this;\n" ++
+    "    var propFn = (t === 'message') ? this._onmessage : ((t === 'messageerror') ? this._onmessageerror : null);\n" ++
+    "    if (typeof propFn === 'function') { try { propFn.call(this, evt); } catch (e) { reportException(e); } }\n" ++
+    "    var arr = (this._listeners.get(t) || []).slice();\n" ++
+    "    for (var i = 0; i < arr.length; i++) {\n" ++
+    "      var r = arr[i];\n" ++
+    "      if (r.once) this.removeEventListener(t, r.src);\n" ++
+    "      try { r.fn.call(this, evt); } catch (e) { reportException(e); }\n" ++
+    "    }\n" ++
+    "    return !evt.defaultPrevented;\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype._flush = function() {\n" ++
+    "    var selfPort = this;\n" ++
+    "    if (_closing || selfPort._closed || !selfPort._started || selfPort._queue.length === 0) return;\n" ++
+    "    g.setTimeout(function() {\n" ++
+    "      if (_closing || selfPort._closed || !selfPort._started) return;\n" ++
+    "      while (selfPort._queue.length > 0 && !_closing && !selfPort._closed && selfPort._started) {\n" ++
+    "        var enc = selfPort._queue.shift();\n" ++
+    "        var data = _decodePayload(enc);\n" ++
+    "        var evt = new MessageEvent('message', { data: data, _trusted: true });\n" ++
+    "        selfPort.dispatchEvent(evt);\n" ++
+    "      }\n" ++
+    "    }, 0);\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype.start = function() {\n" ++
+    "    if (this._started) return;\n" ++
+    "    this._started = true;\n" ++
+    "    this._flush();\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype.close = function() {\n" ++
+    "    if (this._closed) return;\n" ++
+    "    this._closed = true;\n" ++
+    "    this._queue = [];\n" ++
+    "    if (this._peer) {\n" ++
+    "      var p = this._peer;\n" ++
+    "      this._peer = null;\n" ++
+    "      if (p._peer === this) p._peer = null;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  MessagePort.prototype.postMessage = function(msg, transferOrOpts) {\n" ++
+    "    if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.\");\n" ++
+    "    if (this._closed) return;\n" ++
+    "    var enc = _encodePayload(msg, transferOrOpts);\n" ++
+    "    if (_closing || !this._peer || this._peer._closed) return;\n" ++
+    "    var peer = this._peer;\n" ++
+    "    peer._queue.push(enc);\n" ++
+    "    if (peer._started) peer._flush();\n" ++
+    "  };\n" ++
+    "  function MessageChannel() {\n" ++
+    "    if (!(this instanceof MessageChannel)) throw new TypeError(\"Failed to construct 'MessageChannel': Please use the 'new' operator.\");\n" ++
+    "    var p1 = Object.create(MessagePort.prototype);\n" ++
+    "    p1._peer = null; p1._started = false; p1._closed = false; p1._queue = []; p1._listeners = new Map(); p1._onmessage = null; p1._onmessageerror = null;\n" ++
+    "    var p2 = Object.create(MessagePort.prototype);\n" ++
+    "    p2._peer = null; p2._started = false; p2._closed = false; p2._queue = []; p2._listeners = new Map(); p2._onmessage = null; p2._onmessageerror = null;\n" ++
+    "    p1._peer = p2;\n" ++
+    "    p2._peer = p1;\n" ++
+    "    this.port1 = p1;\n" ++
+    "    this.port2 = p2;\n" ++
+    "  }\n" ++
+    "  g.MessagePort = MessagePort;\n" ++
+    "  g.MessageChannel = MessageChannel;\n" ++
     "  g.fetch = function(resource, init) {\n" ++
     "    var uStr = typeof resource === 'string' ? resource : String(resource && resource.url ? resource.url : resource);\n" ++
     "    var base = (_creatorOrigin && _creatorOrigin !== 'null') ? (_creatorOrigin + '/') : 'http://127.0.0.1:8787/';\n" ++
