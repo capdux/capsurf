@@ -5702,3 +5702,6 @@
 - **`test_driver.click` shim bypass**: in `wpt_native_cli`, `src/eval/wpt_native_runner.cp` overrides `test_driver_internal.click` with `__capsurf_test_driver_click`, bypassing `wtgTdClick` and dispatching directly to `element` without `elementFromPoint`. Fixed both shims.
 - **Single-text `inline-block` baseline**: `td_applyIfcChildVerticalAlign` previously only applied vertical baseline margin offset to `display: .Inline` `.Block` nodes, leaving single-text `inline-block` bottom-aligned (`offsetTop = 3`) vs `<br>`-split Column Flex (`offsetTop = 0`).
 - **`writing-mode` global keywords**: `cascade.cp` ignored `initial`/`inherit`/`unset` on `writing-mode`; added `parent_writing_mode` matching `parent_direction`.
+
+### Phase 1623a (2026-12-15)
+- **WebCrypto `deriveBits` `[EnforceRange] unsigned long` timeout**: `length = 2**32 + 8` bypassed range checking and computed `byte_len = 512 MiB` straight into `PKCS5_PBKDF2_HMAC` (`iterations: 100000`). Adding exact `[EnforceRange]` validation + optional arg + bit-masking fixed all 45/45 subtests in 777ms.

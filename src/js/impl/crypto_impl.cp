@@ -1481,15 +1481,15 @@ fn deriveBitsCore(
     return null;
 }
 
-// SubtleCrypto.prototype.deriveBits(algorithm, baseKey, length)
+// SubtleCrypto.prototype.deriveBits(algorithm, baseKey, optional unsigned long? length = null)
 @c fn qjs_subtle_derive_bits(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (argc < 3) {
-        return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': 3 arguments required.");
+    if (argc < 2) {
+        return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': 2 arguments required.");
     }
     const alg_val = unsafe { argv[0] };
     const key_val = unsafe { argv[1] };
-    const len_v = unsafe { argv[2] };
+    const has_len_arg = argc >= 3;
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
     defer std.heap.c_allocator.free(raw_name);
@@ -1511,10 +1511,16 @@ fn deriveBitsCore(
     }
 
     const is_dh = std.mem.eql(u8, entry.upper_name, "ECDH") || std.mem.eql(u8, entry.upper_name, "X25519") || std.mem.eql(u8, entry.upper_name, "X448");
+    let bit_len: u32 = 0;
     let byte_len: usize = 0;
-    if (jsIsNull(len_v) || jsIsUndefined(len_v)) {
+    let is_len_null_or_undef = !has_len_arg;
+    if (has_len_arg) {
+        const len_v = unsafe { argv[2] };
+        is_len_null_or_undef = jsIsNull(len_v) || jsIsUndefined(len_v);
+    }
+    if (is_len_null_or_undef) {
         if (!is_dh) {
-            return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length is required.");
+            return rejectDOMException(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length is required.", "OperationError");
         }
         if (std.mem.eql(u8, entry.upper_name, "X25519")) {
             byte_len = 32;
@@ -1528,6 +1534,7 @@ fn deriveBitsCore(
             byte_len = 32;
         }
     } else {
+        const len_v = unsafe { argv[2] };
         // JS_TAG_BIG_INT == -9, JS_TAG_SHORT_BIG_INT == -8 (check < -7)
         if (len_v.tag == -9 || len_v.tag == -8) {
             return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length cannot be a BigInt");
@@ -1536,19 +1543,28 @@ fn deriveBitsCore(
         if (JS_ToFloat64(ctx, &len_num, len_v) != 0 || !std.math.isFinite(len_num) || std.math.isNan(len_num)) {
             return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be a finite number");
         }
-        if (len_num < 0.0) {
-            return rejectDOMException(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be non-negative.", "OperationError");
+        // WebIDL [EnforceRange] unsigned long: truncate toward zero, then require 0 <= x <= 2^32 - 1
+        const trunc_len = @trunc(len_num);
+        if (trunc_len < 0.0 || trunc_len > 4294967295.0) {
+            return rejectTypeError(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length is outside the range of an unsigned long.");
         }
-        if (!is_dh && @mod(len_num, 8.0) != 0.0) {
+        bit_len = @as(u32, @intFromFloat(trunc_len));
+        if (!is_dh && (bit_len % 8) != 0) {
             return rejectDOMException(ctx, "Failed to execute 'deriveBits' on 'SubtleCrypto': length must be a multiple of 8.", "OperationError");
         }
-        byte_len = if (len_num <= 0.0) 0 else @as(usize, @intFromFloat(@ceil(len_num / 8.0)));
+        byte_len = if (bit_len == 0) 0 else @as(usize, (bit_len + 7) / 8);
     }
 
-    const derived = deriveBitsCore(ctx, alg_val, kdata, entry.upper_name, byte_len) orelse {
+    let derived = deriveBitsCore(ctx, alg_val, kdata, entry.upper_name, byte_len) orelse {
         return rejectFromPendingException(ctx);
     };
     defer freeAllocSlice(derived);
+    if (bit_len != 0 && (bit_len % 8) != 0 && derived.len > 0) {
+        const rem = bit_len % 8;
+        const shift = @as(u3, @intCast(8 - rem));
+        const mask = @as(u8, 0xFF) << shift;
+        derived[derived.len - 1] &= mask;
+    }
     const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(derived.ptr), derived.len) };
     return makeResolvedPromise(ctx, ab);
 }

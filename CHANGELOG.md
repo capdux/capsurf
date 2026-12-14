@@ -8072,3 +8072,8 @@
 - `src/layout/taffy_driver.cp`: `td_applyIfcChildVerticalAlign` applies first-line baseline offset for `is_inline_block_single_text`.
 - `src/css/cascade.cp`: `ComputedStyle.parent_writing_mode` + global keyword `initial`/`inherit`/`unset` handling for `writing-mode`.
 - `test/stats.db` & `test/stats.md`: updated via `WPT_JSONL_OUT` + `scripts/stats_db.py import-jsonl` (`PASS = 6,013 / 11,795 (51.0%)`, `subtests PASS = 125,440`).
+
+### Phase 1623a (2026-12-15) — `/WebCryptoAPI/derive_bits_keys/` 19/19 (100%!)
+- `src/js/impl/crypto_impl.cp`: `qjs_subtle_derive_bits` enforces WebIDL `[EnforceRange] unsigned long` (`0 <= x <= 4294967295`), optional 3rd `length` arg (`null`/`undefined`/omitted), `OperationError` for non-DH missing length, and trailing unused bit masking.
+- `derived_bits_length.https.any.html`: TIMEOUT → **45/45 PASS (777ms)**.
+- `test/stats.db` & `test/stats.md`: `PASS = 6,014 / 11,795 (51.0%)`, `subtests PASS = 129,630`.
