@@ -11321,3 +11321,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/syntax/parsing/`**: **`10/12` → `11/12 (2,513/2,517 = 99.84%!)`**，仅剩 `tests_innerHTML_1` 最后 **4 个**子测试！
   - `session_hooks.cp` + `blob_file_impl.cp` + `messaging_impl.cp`: 补齐 Worker `__capsurf_bc_*` 桥梁、跨上下文 `channel_id`/`seq` 创建序投递、Worker `Blob` 编解码与已关闭 Worker 隔离。
   - SQLite `test/stats.db`: **`PASS = 7,254 / 11,795 (61.5%!)`** | `FAIL = 3,206` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,177 / 513,654`**。
+- [2026-12-15 Phase 1652] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 21s, `transpiled=2, cached=632`）并验收 **+3 文件、+6 子测试**，达成第 **18 个 100.0% WPT 满贯目录**:
+  - **`/html/syntax/parsing/`**: **`11/12` → `12/12 (2,517/2,517 = 100.0%!, 满贯!)`**（`src/html/tree_builder.cp:1061` 排除 `.Template`/`.Html` 误入 `InTableBody`，`tests_innerHTML_1` **`81/81 PASS`**；注：多线程默认 `threads=8` 在该目录触发 segfault，需 `WPT_THREADS=1` 稳定 6.89s 通过）。
+  - **`/uievents/order-of-events/mouse-events/`**: **`4/12` → `6/12 (+2!)`**（`src/eval/wpt_native_runner.cp` 补齐 `test_driver.Actions()` `pointerMove`/`pointerDown`/`pointerUp`/`wheel` 命中测试与事件派发；余下 6 例定位为 `mouseover-out`缺 Promise、`mousemove-*` 顺序及 `wheel-*` 异步未完成）。
+  - SQLite `test/stats.db`: **`PASS = 7,257 / 11,795 (61.5%)`** | `FAIL = 3,203` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,183 / 513,654`**。

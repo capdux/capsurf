@@ -1058,7 +1058,7 @@ pub struct TreeBuilder {
             return InsertionMode.InCaption;
         } else if (t == HtmlTag.Tr) {
             return InsertionMode.InRow;
-        } else if (t.isTableBodyContext()) {
+        } else if (t == HtmlTag.Tbody || t == HtmlTag.Tfoot || t == HtmlTag.Thead) {
             return InsertionMode.InTableBody;
         } else if (t == HtmlTag.Colgroup) {
             return InsertionMode.InColumnGroup;

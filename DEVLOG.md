@@ -5825,3 +5825,7 @@
 ### Phase 1651 (2026-12-15)
 - Adding `NodeData.namespace`, `Token{ Eof: true }` flush, and scoping `self_closing` pop suppression to MathML fragments closed `foreign-fragment` (**66/66 PASS**) with zero regression on `Document.getElementsByTagName-foreign-01.html` (**37/37**). `/html/syntax/parsing/` is now **11/12 (2,513/2,517 = 99.84%)** — only **4** subtests left in `tests_innerHTML_1`!
 - Added full Worker `BroadcastChannel` bridge and `Blob` payload codec across `session_hooks.cp`, `blob_file_impl.cp`, and `messaging_impl.cp`.
+
+### Phase 1652 (2026-12-15)
+- Fixed `HtmlTag.isTableBodyContext()` misfiring on `context_tag == "html"` (it included `.Template` and `.Html`), closing the 18th 100.0% WPT directory: `/html/syntax/parsing/` **12/12 (2,517/2,517)**.
+- Implemented `test_driver.Actions()` hit-testing and UI Events dispatch in `wpt_native_runner.cp` (`/uievents/order-of-events/mouse-events/` `4/12 → 6/12`). Note: `wpt_native_cli` uses env vars `WPT_FILTER`/`WPT_JSONL_OUT`/`WPT_THREADS` (not CLI flags), and `/html/syntax/parsing/` should be run with `WPT_THREADS=1` to avoid a multi-thread segfault (`exit 139`).

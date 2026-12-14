@@ -8242,3 +8242,8 @@
 - `src/dom/dom.cp`, `src/html/parser.cp`, `src/html/tree_builder.cp`, `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: added `NodeData.namespace`, `Token{ Eof: true }` flush for empty `html` fragments, MathML `mglyph`/`malignmark` handling, and MathML-scoped `self_closing` guard (`foreign-fragment` **`48 → 66 / 66 PASS`**, `Document.getElementsByTagName-foreign-01.html` **37/37 PASS**; dir **11/12, 2,513/2,517 = 99.84%**).
 - `src/cdp/session_hooks.cp`, `src/js/impl/blob_file_impl.cp`, `src/js/impl/messaging_impl.cp`: Worker `__capsurf_bc_*` bridge, creation-order `channel_id`/`seq` delivery, Worker `Blob` encode/decode, and closed-worker isolation.
 - `test/stats.md`: **PASS = 7,254 / 11,795 (61.5%)**, **`subtests PASS = 300,177 / 513,654`**.
+
+### Phase 1652 (2026-12-15) — `/html/syntax/parsing/` **12/12 (2,517/2,517 = 100.0%!)** (18th Full Directory)
+- `src/html/tree_builder.cp`: narrowed line 1061 from `t.isTableBodyContext()` to `t == HtmlTag.Tbody || t == HtmlTag.Tfoot || t == HtmlTag.Thead`, closing `tests_innerHTML_1` (**81/81 PASS**) and **`/html/syntax/parsing/` 12/12 (2,517/2,517 = 100.0%)**.
+- `src/eval/wpt_native_runner.cp`: implemented `test_driver.Actions()` `pointerMove`/`pointerDown`/`pointerUp`/`wheel` hit-testing and W3C UI Events dispatch (`/uievents/order-of-events/mouse-events/` **`4/12 → 6/12`**).
+- `test/stats.md`: **PASS = 7,257 / 11,795 (61.5%)**, **`subtests PASS = 300,183 / 513,654`**.

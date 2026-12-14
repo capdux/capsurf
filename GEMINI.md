@@ -597,3 +597,9 @@
     - `test/wpt/wpt_native_cli.cp` 已原生支持 `WPT_JSONL_OUT=<path>`，按文件逐行落盘 `{path, status, subtests_passed, subtests_total, elapsed_ms, subtests: [{name, status, message}]}`（崩溃不丢前序记录）；
     - 每次验收后统一执行 `python3 scripts/stats_db.py import-jsonl <out.jsonl> --phase <N> && python3 scripts/stats_db.py report`，永久消除目录重叠累加与历史清单丢失问题。
     - 持续保持「单批合编（16–25s）+ `WPT_FILES_LIST` 精准复测」，过去 27 轮（Phase 1587–1613）连续达成 **15 个 100.0% 满贯目录**。
+  - **QuickJS C-FFI 签名、SQLite 大库忽略与并发构建隔离铁律（2026-12-15 第 5 轮 3h 审计固化）**：
+    - **禁止向 QuickJS C-FFI 传 `null` 实参**：`JS_CallConstructor` / `JS_Call` 的 `[*]const JSValue!` 须传 `let no_args: [1]JSValue = [ jsUndefined() ]; @ptrCast(&no_args[0])`；`JS_ToCStringLen2` 的 `*usize` 须传 `&len`；`JS_IsArray(val)` 为单参数（非 2 参），避免 Zig 返工重编。
+    - **SQLite `test/stats.db` 仅留本地**：超过 GitHub 100 MB 硬限制后已入 `.gitignore`（保留本地 WAL 实时更新，Git 仅追踪轻量的 `test/stats.md` 与 `scripts/stats_db.py`，单次推送 `2–6 KiB` 秒完）。
+    - **严禁子智能体编辑期间并发跑 `fast_build.sh`**：必须等两路子智能体均汇报并通过 `cpc brief -n 8` 后，再统一跑 **1 次** `temp/fast_build.sh`（规避并发撞上未完编辑触发 `[Up-to-date]` 假跳过）。
+    - **WebIDL 类型与原型只读属性**：`u32 -> i32` `@intCast` 前一律 `@min(v, 0x7FFFFFFF)`；覆写原型链 getter-only accessor（如 `Document.prototype.compatMode`）必须用 `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` 而非 `JS_SetPropertyStr`。
+    - **本 3 小时审计战果（Phase 1622–1647）**：连闭 **17 个 100.0% WPT 目录**，精确 `PASS` 文件 **`5,712 → 7,248 (61.4%, +1,536)`**，精确 `PASS` 子测试 **`46,465 → 299,838 (+253,373)`**，可运行 WPT **100.0% 落库**（`PENDING` `4,546 → 1,288` 仅余 `encoding/legacy-mb-*` 与 `*-print.html`）。

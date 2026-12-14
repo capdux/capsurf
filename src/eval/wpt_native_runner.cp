@@ -1452,17 +1452,125 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
+    "      var doc = root.document;\n" ++
     "      var ptrDown = false;\n" ++
     "      var ptrOrigin = null;\n" ++
-    "      var startActive = (root.document && root.document.activeElement) || null;\n" ++
+    "      var curX = 0, curY = 0;\n" ++
+    "      var curTarget = null;\n" ++
+    "      var downTarget = null;\n" ++
+    "      var lastClickTarget = null;\n" ++
+    "      var clickCount = 0;\n" ++
+    "      var ptrButtons = 0;\n" ++
+    "      var startActive = (doc && doc.activeElement) || null;\n" ++
     "      var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
+    "      var ME = typeof root.MouseEvent === 'function' ? root.MouseEvent : (typeof MouseEvent === 'function' ? MouseEvent : root.Event);\n" ++
+    "      var WE = typeof root.WheelEvent === 'function' ? root.WheelEvent : ME;\n" ++
     "      var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
     "      var kMod = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };\n" ++
+    "      function _resolvePt(act, fallbackX, fallbackY) {\n" ++
+    "        var ox = Number(act.x || 0), oy = Number(act.y || 0);\n" ++
+    "        if (!isFinite(ox)) ox = 0;\n" ++
+    "        if (!isFinite(oy)) oy = 0;\n" ++
+    "        var orig = act.origin;\n" ++
+    "        if (orig === 'pointer') return { x: fallbackX + ox, y: fallbackY + oy, el: null };\n" ++
+    "        if (orig && typeof orig === 'object' && typeof orig.getBoundingClientRect === 'function') {\n" ++
+    "          try {\n" ++
+    "            var rc = orig.getBoundingClientRect();\n" ++
+    "            if (rc && typeof rc.left === 'number' && typeof rc.width === 'number') {\n" ++
+    "              return { x: rc.left + rc.width * 0.5 + ox, y: rc.top + rc.height * 0.5 + oy, el: orig };\n" ++
+    "            }\n" ++
+    "          } catch (_eRc) {}\n" ++
+    "          return { x: ox, y: oy, el: orig };\n" ++
+    "        }\n" ++
+    "        return { x: ox, y: oy, el: null };\n" ++
+    "      }\n" ++
+    "      function _hitTarget(x, y, fallbackEl) {\n" ++
+    "        if (doc && typeof doc.elementFromPoint === 'function') {\n" ++
+    "          try {\n" ++
+    "            var h = doc.elementFromPoint(x, y);\n" ++
+    "            if (h) return h;\n" ++
+    "          } catch (_eHit) {}\n" ++
+    "        }\n" ++
+    "        return fallbackEl || (doc && doc.documentElement) || (doc && doc.body) || null;\n" ++
+    "      }\n" ++
+    "      function _elAncestors(el) {\n" ++
+    "        var out = [];\n" ++
+    "        var n = el;\n" ++
+    "        var guard = 0;\n" ++
+    "        while (n && n.nodeType === 1 && guard++ < 256) {\n" ++
+    "          out.push(n);\n" ++
+    "          n = n.parentNode;\n" ++
+    "        }\n" ++
+    "        return out;\n" ++
+    "      }\n" ++
+    "      function _findLca(a, b) {\n" ++
+    "        if (!a || !b) return null;\n" ++
+    "        var aa = _elAncestors(a);\n" ++
+    "        var ba = _elAncestors(b);\n" ++
+    "        for (var i = 0; i < aa.length; i++) {\n" ++
+    "          for (var j = 0; j < ba.length; j++) {\n" ++
+    "            if (aa[i] === ba[j]) return aa[i];\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return null;\n" ++
+    "      }\n" ++
+    "      function _mkMouse(type, bubbles, cancelable, x, y, btn, detail, relTarget) {\n" ++
+    "        return new ME(type, {\n" ++
+    "          bubbles: bubbles,\n" ++
+    "          cancelable: cancelable,\n" ++
+    "          composed: bubbles,\n" ++
+    "          view: root,\n" ++
+    "          clientX: x,\n" ++
+    "          clientY: y,\n" ++
+    "          button: btn,\n" ++
+    "          buttons: ptrButtons,\n" ++
+    "          detail: detail,\n" ++
+    "          relatedTarget: relTarget || null,\n" ++
+    "          shiftKey: kMod.shiftKey,\n" ++
+    "          ctrlKey: kMod.ctrlKey,\n" ++
+    "          altKey: kMod.altKey,\n" ++
+    "          metaKey: kMod.metaKey\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "      function _transitionTarget(nextTarget, x, y) {\n" ++
+    "        if (nextTarget === curTarget) return;\n" ++
+    "        var prev = curTarget;\n" ++
+    "        var lca = _findLca(prev, nextTarget);\n" ++
+    "        if (prev) {\n" ++
+    "          disp(prev, _mkMouse('mouseout', true, true, x, y, 0, 0, nextTarget));\n" ++
+    "          var pAnc = _elAncestors(prev);\n" ++
+    "          for (var pi = 0; pi < pAnc.length; pi++) {\n" ++
+    "            if (pAnc[pi] === lca) break;\n" ++
+    "            disp(pAnc[pi], _mkMouse('mouseleave', false, false, x, y, 0, 0, nextTarget));\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        curTarget = nextTarget;\n" ++
+    "        if (nextTarget) {\n" ++
+    "          disp(nextTarget, _mkMouse('mouseover', true, true, x, y, 0, 0, prev));\n" ++
+    "          var nAnc = _elAncestors(nextTarget);\n" ++
+    "          var enterList = [];\n" ++
+    "          for (var ni = 0; ni < nAnc.length; ni++) {\n" ++
+    "            if (nAnc[ni] === lca) break;\n" ++
+    "            enterList.push(nAnc[ni]);\n" ++
+    "          }\n" ++
+    "          for (var ei = enterList.length - 1; ei >= 0; ei--) {\n" ++
+    "            disp(enterList[ei], _mkMouse('mouseenter', false, false, x, y, 0, 0, prev));\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      function _btnMask(b) {\n" ++
+    "        if (b === 0) return 1;\n" ++
+    "        if (b === 1) return 4;\n" ++
+    "        if (b === 2) return 2;\n" ++
+    "        if (b === 3) return 8;\n" ++
+    "        if (b === 4) return 16;\n" ++
+    "        return 0;\n" ++
+    "      }\n" ++
     "      for (var ai = 0; ai < actions.length; ai++) {\n" ++
     "        var seq = actions[ai];\n" ++
     "        if (!seq || !Array.isArray(seq.actions)) continue;\n" ++
     "        if (seq.type === 'key') {\n" ++
-    "          var kTarget = (root.document && root.document.activeElement) || (root.document && root.document.body) || root.document || root;\n" ++
+    "          var kTarget = (doc && doc.activeElement) || (doc && doc.body) || doc || root;\n" ++
     "          for (var ki = 0; ki < seq.actions.length; ki++) {\n" ++
     "            var kact = seq.actions[ki];\n" ++
     "            if (!kact || kact.type === 'pause') continue;\n" ++
@@ -1494,15 +1602,42 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "          continue;\n" ++
     "        }\n" ++
+    "        if (seq.type === 'wheel') {\n" ++
+    "          for (var wi = 0; wi < seq.actions.length; wi++) {\n" ++
+    "            var wact = seq.actions[wi];\n" ++
+    "            if (!wact || wact.type !== 'scroll') continue;\n" ++
+    "            var wp = _resolvePt(wact, curX, curY);\n" ++
+    "            var wdx = Number(wact.deltaX || 0);\n" ++
+    "            var wdy = Number(wact.deltaY || 0);\n" ++
+    "            var wmods = (kMod.altKey ? 1 : 0) | (kMod.ctrlKey ? 2 : 0) | (kMod.metaKey ? 4 : 0) | (kMod.shiftKey ? 8 : 0);\n" ++
+    "            if (typeof root.__capsurf_dispatch_wheel_event === 'function') {\n" ++
+    "              root.__capsurf_dispatch_wheel_event(wp.x, wp.y, wdx, wdy, wmods);\n" ++
+    "            } else {\n" ++
+    "              var wTarget = _hitTarget(wp.x, wp.y, wp.el);\n" ++
+    "              if (wTarget) {\n" ++
+    "                var wev = new WE('wheel', { bubbles: true, cancelable: true, composed: true, view: root, clientX: wp.x, clientY: wp.y, deltaX: wdx, deltaY: wdy, deltaZ: 0, deltaMode: 0, altKey: kMod.altKey, ctrlKey: kMod.ctrlKey, metaKey: kMod.metaKey, shiftKey: kMod.shiftKey });\n" ++
+    "                disp(wTarget, wev);\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          continue;\n" ++
+    "        }\n" ++
     "        if (seq.type !== 'pointer') continue;\n" ++
     "        for (var si = 0; si < seq.actions.length; si++) {\n" ++
     "          var act = seq.actions[si];\n" ++
-    "          if (!act) continue;\n" ++
+    "          if (!act || act.type === 'pause') continue;\n" ++
     "          if (act.type === 'pointerMove') {\n" ++
     "            if (act.origin && typeof act.origin === 'object') ptrOrigin = act.origin;\n" ++
+    "            var pt = _resolvePt(act, curX, curY);\n" ++
+    "            curX = pt.x;\n" ++
+    "            curY = pt.y;\n" ++
+    "            var hit = _hitTarget(curX, curY, pt.el);\n" ++
+    "            _transitionTarget(hit, curX, curY);\n" ++
+    "            if (curTarget) {\n" ++
+    "              disp(curTarget, _mkMouse('mousemove', true, true, curX, curY, 0, 0, null));\n" ++
+    "            }\n" ++
     "            if (ptrDown && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
-    "              var doc = root.document;\n" ++
     "              if (sel && doc && doc.body) {\n" ++
     "                var focusTarget = doc.body;\n" ++
     "                var focusOff = doc.body.childNodes ? doc.body.childNodes.length : 0;\n" ++
@@ -1518,22 +1653,49 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              }\n" ++
     "            }\n" ++
     "          } else if (act.type === 'pointerDown') {\n" ++
+    "            var btnD = (typeof act.button === 'number') ? act.button : 0;\n" ++
+    "            ptrButtons |= _btnMask(btnD);\n" ++
     "            ptrDown = true;\n" ++
-    "            if (ptrOrigin && typeof root.getSelection === 'function') {\n" ++
+    "            downTarget = curTarget || ptrOrigin || _hitTarget(curX, curY, null);\n" ++
+    "            if (downTarget !== lastClickTarget) { clickCount = 0; }\n" ++
+    "            var nextCount = clickCount + 1;\n" ++
+    "            var mdPrev = false;\n" ++
+    "            if (downTarget) {\n" ++
+    "              var md = _mkMouse('mousedown', true, true, curX, curY, btnD, nextCount, null);\n" ++
+    "              disp(downTarget, md);\n" ++
+    "              mdPrev = !!md.defaultPrevented;\n" ++
+    "            }\n" ++
+    "            if (!mdPrev && ptrOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
     "              if (sel2 && typeof sel2.collapse === 'function') {\n" ++
     "                try { sel2.collapse(ptrOrigin.firstChild || ptrOrigin, 0); } catch (_e2) {}\n" ++
     "              }\n" ++
-    "              var doc2 = root.document;\n" ++
-    "              if (doc2 && typeof doc2.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
-    "                doc2.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
+    "              if (doc && typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "                doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
     "              }\n" ++
-    "              if (doc2 && doc2.activeElement && doc2.activeElement !== startActive) {\n" ++
+    "              if (doc && doc.activeElement && doc.activeElement !== startActive) {\n" ++
     "                ptrDown = false;\n" ++
     "              }\n" ++
     "            }\n" ++
     "          } else if (act.type === 'pointerUp') {\n" ++
+    "            var btnU = (typeof act.button === 'number') ? act.button : 0;\n" ++
+    "            ptrButtons &= ~_btnMask(btnU);\n" ++
     "            ptrDown = false;\n" ++
+    "            var upTarget = curTarget || downTarget || ptrOrigin || _hitTarget(curX, curY, null);\n" ++
+    "            var clickTarget = (downTarget && upTarget && downTarget === upTarget) ? upTarget : _findLca(downTarget, upTarget);\n" ++
+    "            var upDetail = (clickTarget && clickTarget === lastClickTarget) ? (clickCount + 1) : 1;\n" ++
+    "            if (upTarget) {\n" ++
+    "              disp(upTarget, _mkMouse('mouseup', true, true, curX, curY, btnU, upDetail, null));\n" ++
+    "            }\n" ++
+    "            if (btnU === 0 && clickTarget) {\n" ++
+    "              if (clickTarget === lastClickTarget) clickCount += 1;\n" ++
+    "              else { clickCount = 1; lastClickTarget = clickTarget; }\n" ++
+    "              disp(clickTarget, _mkMouse('click', true, true, curX, curY, btnU, clickCount, null));\n" ++
+    "              if (clickCount === 2) {\n" ++
+    "                disp(clickTarget, _mkMouse('dblclick', true, true, curX, curY, btnU, 2, null));\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            downTarget = null;\n" ++
     "          }\n" ++
     "        }\n" ++
     "      }\n" ++
