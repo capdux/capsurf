@@ -11227,3 +11227,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/`**: **`4/8` → `6/8` (13/15 subtests, 1.097s!)** — `indexed-browsing-contexts-01.html` **PASS**、`window_length.html` **PASS (7/7)**、`indexed-browsing-contexts-02.html` **`0/3` → `2/3`**！
   - `src/js/impl/index_doc_ext_impl.cp`: 新增 `deUpdateCompatModeFromWrite` 接入 `qjs_de_doc_write_impl` / `qjs_de_doc_write_wrap`（`limited-quirks` / `no-quirks` 仍为 `1,371/1,581`，待探针实测 `iframe.contentWindow.document.compatMode` 与 `write` 路径）。
   - SQLite `test/stats.db`: **`PASS = 7,211 / 11,795 (61.1%!)`** | `FAIL = 3,249` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,228 / 513,608**。
+
+- [2026-12-15 Phase 1634] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 27s, `transpiled=2`）并验收 **+421 子测试**、关闭 **第 12 个 100.0% 目录**:
+  - **`/quirks/unitless-length/` 6/6 (4,819/4,819 subtests, 100.0%!, 52.934s!)**: `src/js/impl/index_doc_ext_impl.cp` L2409–L2411 将 `JS_SetPropertyStr` 替换为 `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` 解决原型链 getter-only `compatMode` 静默赋值失败问题（`limited-quirks.html` **1,581/1,581**、`no-quirks.html` **1,581/1,581**、`quirks.html` **1,590/1,590**、`excluded-properties-001/002/003` **67/67**！）。
+  - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/`**: **`6/8` → `7/8` (14/15 subtests, 1.014s!)** — `indexed-browsing-contexts-02.html` **3/3 PASS**（`window_hit_pointer_impl.cp` 规范整数下标与 `window.length` 同步触发 `whpSyncNamedGlobalsImpl`），仅剩 `indexed-browsing-contexts-03.html`。
+  - SQLite `test/stats.db`: **`PASS = 7,214 / 11,795 (61.2%!)`** | `FAIL = 3,246` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,649 / 513,608**。

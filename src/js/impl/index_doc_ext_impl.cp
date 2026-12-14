@@ -2406,8 +2406,9 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
             if (std.ascii.eqlIgnoreCase(sys_id, "about:legacy-compat")) is_strict = true;
         }
     }
+    if (!deIsObj(doc)) return;
     const mode_s = if (is_strict) "CSS1Compat" else "BackCompat";
-    unsafe { * = JS_SetPropertyStr(ctx, doc, "compatMode", jsNewString(ctx, mode_s)); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, doc, "compatMode", jsNewString(ctx, mode_s), JS_PROP_C_W_E); }
 }
 
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

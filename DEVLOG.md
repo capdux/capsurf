@@ -5751,3 +5751,7 @@
 ### Phase 1633 (2026-12-15)
 - `accessing-other-browsing-contexts/`: jumped **4/8 → 6/8 (13/15)** (`indexed-browsing-contexts-01.html` & `window_length.html` PASS; `02` at `2/3`). Remaining 2 both need `<object>`/`<embed>` child BC container wiring.
 - `deUpdateCompatModeFromWrite` added to `document.write` paths; next step probes actual `win.document.compatMode` inside `test-ref-iframe.js` for `limited-quirks.html` / `no-quirks.html`.
+
+### Phase 1634 (2026-12-15)
+- `Document.prototype.compatMode` is a getter-only accessor, so `JS_SetPropertyStr` inside `deUpdateCompatModeFromWrite` silently failed under QuickJS `[[Set]]`. Using `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` closed **`/quirks/unitless-length/` at 6/6 (4,819/4,819 subtests, 100.0%)** — the **12th** full 100.0% directory closed this session!
+- `window_hit_pointer_impl.cp` dynamic sync on canonical index & `window.length` pushed `accessing-other-browsing-contexts/` to **7/8 (14/15)** — only `indexed-browsing-contexts-03.html` remains.

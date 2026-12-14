@@ -602,6 +602,24 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
 
 // func_data[0] = state { in_sync: bool, resolvers: {}, getters: {}, win_target: obj }
 // func_data[1] = key string (for getter/setter)
+fn whpIsCanonicalIndexVal(ctx: *JSContext, key_val: JSValue): bool {
+    if (key_val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, key_val, 0);
+    if (ptr == null) {
+        whpClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return false;
+    const s = unsafe { ptr.?[0..len] };
+    if (s.len > 1 && s[0] == '0') return false;
+    for (ch of s) {
+        if (ch < '0' || ch > '9') return false;
+    }
+    return true;
+}
+
 @c fn whpNamedGetterFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -609,6 +627,9 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
     * = magic;
     const state = unsafe { func_data[0] };
     const key_val = unsafe { func_data[1] };
+    if (whpIsCanonicalIndexVal(ctx, key_val)) {
+        * = whpSyncNamedGlobalsImpl(ctx, state);
+    }
     const resolvers = unsafe { JS_GetPropertyStr(ctx, state, "resolvers") };
     defer JS_FreeValue(ctx, resolvers);
     const atom = JS_ValueToAtom(ctx, key_val);
@@ -699,25 +720,20 @@ fn whpDeleteIfManagedGetter(ctx: *JSContext, target: JSValue, atom: u32, our_get
     }
 }
 
-@c fn whpSyncNamedGlobalsFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
-    * = argc;
-    * = argv;
-    * = magic;
-    const state = unsafe { func_data[0] };
+fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
     const in_sync = unsafe { JS_GetPropertyStr(ctx, state, "in_sync") };
     const is_in_sync = jsToBool(ctx, in_sync);
     JS_FreeValue(ctx, in_sync);
-    if (is_in_sync) return jsUndefined();
+    if (is_in_sync) return -1;
 
     const win_target = unsafe { JS_GetPropertyStr(ctx, state, "win_target") };
     defer JS_FreeValue(ctx, win_target);
     const doc = unsafe { JS_GetPropertyStr(ctx, win_target, "document") };
     defer JS_FreeValue(ctx, doc);
-    if (!whpIsObj(doc)) return jsUndefined();
+    if (!whpIsObj(doc)) return 0;
     const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
     defer JS_FreeValue(ctx, doc_el);
-    if (!whpIsObj(doc_el)) return jsUndefined();
+    if (!whpIsObj(doc_el)) return 0;
 
     unsafe { * = JS_SetPropertyStr(ctx, state, "in_sync", jsBool(true)); }
     defer { unsafe { * = JS_SetPropertyStr(ctx, state, "in_sync", jsBool(false)); } }
@@ -897,6 +913,16 @@ fn whpDeleteIfManagedGetter(ctx: *JSContext, target: JSValue, atom: u32, our_get
         JS_FreeAtom(ctx, atom);
     }
 
+    return @as(i32, @intCast(iframes.items.len));
+}
+
+@c fn whpSyncNamedGlobalsFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const state = unsafe { func_data[0] };
+    * = whpSyncNamedGlobalsImpl(ctx, state);
     return jsUndefined();
 }
 
@@ -1153,6 +1179,9 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
     * = argv;
     * = magic;
     const win_target = unsafe { func_data[0] };
+    const state = unsafe { func_data[1] };
+    const synced_cnt = whpSyncNamedGlobalsImpl(ctx, state);
+    if (synced_cnt >= 0) return jsInt(synced_cnt);
     const doc = unsafe { JS_GetPropertyStr(ctx, win_target, "document") };
     defer JS_FreeValue(ctx, doc);
     if (!whpIsObj(doc)) return jsInt(0);
@@ -1397,8 +1426,8 @@ fn installNamedGlobalsAndHandlers(ctx: *JSContext, global: JSValue) {
 
     // window.length getter
     {
-        let len_data: [1]JSValue = [ win_target ];
-        const len_get = unsafe { JS_NewCFunctionData2(ctx, whpWindowLengthGet, "get length", 0, 0, 1, @ptrCast(&len_data[0])) };
+        let len_data: [2]JSValue = [ win_target, state ];
+        const len_get = unsafe { JS_NewCFunctionData2(ctx, whpWindowLengthGet, "get length", 0, 0, 2, @ptrCast(&len_data[0])) };
         const atom = JS_NewAtom(ctx, "length");
         if (JS_DefinePropertyGetSet(ctx, win_target, atom, JS_DupValue(ctx, len_get), jsUndefined(), JS_PROP_CONFIGURABLE) < 0) {
             whpClearExc(ctx);

@@ -8139,3 +8139,8 @@
 - `src/js/impl/window_tail_globals_impl.cp`: `popup_win.length` getter (`window_length.html` **7/7 PASS**).
 - `src/js/impl/index_doc_ext_impl.cp`: added `deUpdateCompatModeFromWrite` in `qjs_de_doc_write_impl` and `qjs_de_doc_write_wrap`.
 - `test/stats.md`: **PASS = 7,211 / 11,795 (61.1%)**, `subtests PASS = 296,228 / 513,608`.
+
+### Phase 1634 (2026-12-15) — `/quirks/unitless-length/` **6/6 (4,819/4,819, 100%!)** & `accessing-other-browsing-contexts` `7/8 (14/15)`
+- `src/js/impl/index_doc_ext_impl.cp`: replaced `JS_SetPropertyStr` with `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` in `deUpdateCompatModeFromWrite` (prototype `compatMode` is getter-only accessor). Closed **`/quirks/unitless-length/` 6/6, 4,819/4,819 subtests PASS (100.0%)**!
+- `src/js/impl/window_hit_pointer_impl.cp`: `whpNamedGetterFn` (canonical index) and `whpWindowLengthGet` trigger `whpSyncNamedGlobalsImpl` (`indexed-browsing-contexts-02.html` **3/3 PASS**, dir **`6/8 → 7/8, 14/15`**).
+- `test/stats.md`: **PASS = 7,214 / 11,795 (61.2%)**, `subtests PASS = 296,649 / 513,608`.
