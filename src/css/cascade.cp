@@ -3020,6 +3020,74 @@ fn parseLightDarkPair(raw: []const u8): LightDarkPair? {
     return null;
 }
 
+fn parseSystemColorPair(raw: []const u8): LightDarkPair? {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(s, "canvas")) {
+        return LightDarkPair{ light: CssColor.rgb(255, 255, 255), dark: CssColor.rgb(18, 18, 18) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "canvastext")) {
+        return LightDarkPair{ light: CssColor.rgb(0, 0, 0), dark: CssColor.rgb(255, 255, 255) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "field")) {
+        return LightDarkPair{ light: CssColor.rgb(255, 255, 255), dark: CssColor.rgb(59, 59, 59) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "fieldtext")) {
+        return LightDarkPair{ light: CssColor.rgb(0, 0, 0), dark: CssColor.rgb(255, 255, 255) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "buttonface")) {
+        return LightDarkPair{ light: CssColor.rgb(240, 240, 240), dark: CssColor.rgb(107, 107, 107) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "buttontext")) {
+        return LightDarkPair{ light: CssColor.rgb(0, 0, 0), dark: CssColor.rgb(255, 255, 255) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "linktext")) {
+        return LightDarkPair{ light: CssColor.rgb(0, 0, 238), dark: CssColor.rgb(158, 158, 255) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "visitedtext")) {
+        return LightDarkPair{ light: CssColor.rgb(85, 26, 139), dark: CssColor.rgb(208, 173, 240) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "activetext")) {
+        return LightDarkPair{ light: CssColor.rgb(255, 0, 0), dark: CssColor.rgb(255, 102, 102) };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "graytext")) {
+        return LightDarkPair{ light: CssColor.rgb(128, 128, 128), dark: CssColor.rgb(160, 160, 160) };
+    }
+    return null;
+}
+
+fn parseSystemOrLightDarkPair(raw: []const u8): LightDarkPair? {
+    if (ld := parseLightDarkPair(raw)) return ld;
+    return parseSystemColorPair(raw);
+}
+
+fn parseLightDarkPairFromShorthand(raw: []const u8): LightDarkPair? {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (direct := parseSystemOrLightDarkPair(s)) return direct;
+    let i: usize = 0;
+    while (i + 11 <= s.len) : (i += 1) {
+        if (std.ascii.startsWithIgnoreCase(s[i..], "light-dark(")) {
+            let depth: i32 = 0;
+            let j: usize = i + 10;
+            while (j < s.len) : (j += 1) {
+                if (s[j] == '(') {
+                    depth += 1;
+                } else if (s[j] == ')') {
+                    depth -= 1;
+                    if (depth == 0) {
+                        if (ld := parseLightDarkPair(s[i .. j + 1])) return ld;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let pos: usize = 0;
+    while (tok := nextCssValueToken(s, &pos)) {
+        if (sc := parseSystemColorPair(tok)) return sc;
+    }
+    return null;
+}
+
 pub enum ContainerType {
     Normal,
     Size,
@@ -4129,6 +4197,18 @@ pub struct ComputedStyle {
     has_color_light_dark: bool = false;
     color_light: CssColor = CssColor.rgb(0, 0, 0);
     color_dark: CssColor = CssColor.rgb(0, 0, 0);
+    has_border_top_light_dark: bool = false;
+    border_top_light_color: CssColor = CssColor.rgb(0, 0, 0);
+    border_top_dark_color: CssColor = CssColor.rgb(0, 0, 0);
+    has_border_right_light_dark: bool = false;
+    border_right_light_color: CssColor = CssColor.rgb(0, 0, 0);
+    border_right_dark_color: CssColor = CssColor.rgb(0, 0, 0);
+    has_border_bottom_light_dark: bool = false;
+    border_bottom_light_color: CssColor = CssColor.rgb(0, 0, 0);
+    border_bottom_dark_color: CssColor = CssColor.rgb(0, 0, 0);
+    has_border_left_light_dark: bool = false;
+    border_left_light_color: CssColor = CssColor.rgb(0, 0, 0);
+    border_left_dark_color: CssColor = CssColor.rgb(0, 0, 0);
 
     border_collapse: BorderCollapse = BorderCollapse.Separate;
     parent_border_collapse: BorderCollapse = BorderCollapse.Separate;
@@ -6396,15 +6476,49 @@ pub struct ComputedStyle {
             if (_.tryClaimSlot(PROP_BORDER_RIGHT, weight)) _.border_right_width = bw;
             if (_.tryClaimSlot(PROP_BORDER_BOTTOM, weight)) _.border_bottom_width = bw;
             if (_.tryClaimSlot(PROP_BORDER_LEFT, weight)) _.border_left_width = bw;
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                const resolved = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                if (_.tryClaimSlot(PROP_BORDER_COLOR, weight)) {
+                    _.border_color = resolved;
+                    _.has_explicit_border_color = true;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
+                    _.border_top_color = resolved;
+                    _.has_border_top_color = true;
+                    _.has_border_top_light_dark = true;
+                    _.border_top_light_color = ld.light;
+                    _.border_top_dark_color = ld.dark;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
+                    _.border_right_color = resolved;
+                    _.has_border_right_color = true;
+                    _.has_border_right_light_dark = true;
+                    _.border_right_light_color = ld.light;
+                    _.border_right_dark_color = ld.dark;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
+                    _.border_bottom_color = resolved;
+                    _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = true;
+                    _.border_bottom_light_color = ld.light;
+                    _.border_bottom_dark_color = ld.dark;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
+                    _.border_left_color = resolved;
+                    _.has_border_left_color = true;
+                    _.has_border_left_light_dark = true;
+                    _.border_left_light_color = ld.light;
+                    _.border_left_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_COLOR, weight)) {
                     _.border_color = c;
                     _.has_explicit_border_color = true;
                 }
-                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) { _.border_top_color = c; _.has_border_top_color = true; }
-                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) { _.border_right_color = c; _.has_border_right_color = true; }
-                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) { _.border_bottom_color = c; _.has_border_bottom_color = true; }
-                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) { _.border_left_color = c; _.has_border_left_color = true; }
+                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) { _.border_top_color = c; _.has_border_top_color = true; _.has_border_top_light_dark = false; }
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) { _.border_right_color = c; _.has_border_right_color = true; _.has_border_right_light_dark = false; }
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) { _.border_bottom_color = c; _.has_border_bottom_color = true; _.has_border_bottom_light_dark = false; }
+                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) { _.border_left_color = c; _.has_border_left_color = true; _.has_border_left_light_dark = false; }
             }
             return;
         }
@@ -6433,10 +6547,19 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "border-top") || std.ascii.eqlIgnoreCase(name, "border-top-width")) {
             const bw = Cascade.parseBorderWidthToken(val, root_font_px);
             if (_.tryClaimSlot(PROP_BORDER_TOP, weight)) _.border_top_width = bw;
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
+                    _.border_top_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_top_color = true;
+                    _.has_border_top_light_dark = true;
+                    _.border_top_light_color = ld.light;
+                    _.border_top_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
                     _.border_top_color = c;
                     _.has_border_top_color = true;
+                    _.has_border_top_light_dark = false;
                 }
             }
             return;
@@ -6444,10 +6567,19 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "border-right") || std.ascii.eqlIgnoreCase(name, "border-right-width")) {
             const bw = Cascade.parseBorderWidthToken(val, root_font_px);
             if (_.tryClaimSlot(PROP_BORDER_RIGHT, weight)) _.border_right_width = bw;
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
+                    _.border_right_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_right_color = true;
+                    _.has_border_right_light_dark = true;
+                    _.border_right_light_color = ld.light;
+                    _.border_right_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
                     _.border_right_color = c;
                     _.has_border_right_color = true;
+                    _.has_border_right_light_dark = false;
                 }
             }
             return;
@@ -6455,10 +6587,19 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "border-bottom") || std.ascii.eqlIgnoreCase(name, "border-bottom-width")) {
             const bw = Cascade.parseBorderWidthToken(val, root_font_px);
             if (_.tryClaimSlot(PROP_BORDER_BOTTOM, weight)) _.border_bottom_width = bw;
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
+                    _.border_bottom_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = true;
+                    _.border_bottom_light_color = ld.light;
+                    _.border_bottom_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
                     _.border_bottom_color = c;
                     _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = false;
                 }
             }
             return;
@@ -6466,10 +6607,19 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "border-left") || std.ascii.eqlIgnoreCase(name, "border-left-width")) {
             const bw = Cascade.parseBorderWidthToken(val, root_font_px);
             if (_.tryClaimSlot(PROP_BORDER_LEFT, weight)) _.border_left_width = bw;
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
+                    _.border_left_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_left_color = true;
+                    _.has_border_left_light_dark = true;
+                    _.border_left_light_color = ld.light;
+                    _.border_left_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
                     _.border_left_color = c;
                     _.has_border_left_color = true;
+                    _.has_border_left_light_dark = false;
                 }
             }
             return;
@@ -6503,37 +6653,73 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-top-color")) {
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
+                    _.border_top_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_top_color = true;
+                    _.has_border_top_light_dark = true;
+                    _.border_top_light_color = ld.light;
+                    _.border_top_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
                     _.border_top_color = c;
                     _.has_border_top_color = true;
+                    _.has_border_top_light_dark = false;
                 }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-right-color")) {
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
+                    _.border_right_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_right_color = true;
+                    _.has_border_right_light_dark = true;
+                    _.border_right_light_color = ld.light;
+                    _.border_right_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
                     _.border_right_color = c;
                     _.has_border_right_color = true;
+                    _.has_border_right_light_dark = false;
                 }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-bottom-color")) {
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
+                    _.border_bottom_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = true;
+                    _.border_bottom_light_color = ld.light;
+                    _.border_bottom_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
                     _.border_bottom_color = c;
                     _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = false;
                 }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-left-color")) {
-            if (c := Cascade.parseColorTokenFromShorthand(val)) {
+            if (ld := parseLightDarkPairFromShorthand(val)) {
+                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
+                    _.border_left_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    _.has_border_left_color = true;
+                    _.has_border_left_light_dark = true;
+                    _.border_left_light_color = ld.light;
+                    _.border_left_dark_color = ld.dark;
+                }
+            } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
                     _.border_left_color = c;
                     _.has_border_left_color = true;
+                    _.has_border_left_light_dark = false;
                 }
             }
             return;
@@ -8929,8 +9115,10 @@ pub struct ComputedStyle {
             const trimmed_cv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(trimmed_cv, "initial")) {
                 if (_.tryClaimSlot(PROP_COLOR, weight)) {
-                    _.has_color_light_dark = false;
-                    _.color = CssColor.rgb(0, 0, 0);
+                    _.has_color_light_dark = true;
+                    _.color_light = CssColor.rgb(0, 0, 0);
+                    _.color_dark = CssColor.rgb(255, 255, 255);
+                    _.color = if (_.color_scheme.isDarkUsed()) _.color_dark else _.color_light;
                 }
                 return;
             }
@@ -8945,7 +9133,7 @@ pub struct ComputedStyle {
                 }
                 return;
             }
-            if (ld := parseLightDarkPair(val)) {
+            if (ld := parseSystemOrLightDarkPair(val)) {
                 if (_.tryClaimSlot(PROP_COLOR, weight)) {
                     _.has_color_light_dark = true;
                     _.color_light = ld.light;
@@ -9660,7 +9848,7 @@ pub struct ComputedStyle {
                 }
 
                 let has_color = false;
-                if (ld := parseLightDarkPair(trimmed_bg)) {
+                if (ld := parseLightDarkPairFromShorthand(trimmed_bg)) {
                     if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                         _.has_bg_light_dark = true;
                         _.bg_light_color = ld.light;
@@ -9721,7 +9909,7 @@ pub struct ComputedStyle {
                 }
                 return;
             }
-            if (ld := parseLightDarkPair(val)) {
+            if (ld := parseSystemOrLightDarkPair(val)) {
                 if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                     _.has_bg_light_dark = true;
                     _.bg_light_color = ld.light;
@@ -14247,6 +14435,20 @@ pub struct Cascade {
             }
             if (style.has_color_light_dark) {
                 style.color = if (style.color_scheme.isDarkUsed()) style.color_dark else style.color_light;
+            } else if (node_id_u32 == doc.root_element && style.weights[PROP_COLOR] == 0 && style.color_scheme.isDarkUsed()) {
+                style.color = CssColor.rgb(255, 255, 255);
+            }
+            if (style.has_border_top_light_dark) {
+                style.border_top_color = if (style.color_scheme.isDarkUsed()) style.border_top_dark_color else style.border_top_light_color;
+            }
+            if (style.has_border_right_light_dark) {
+                style.border_right_color = if (style.color_scheme.isDarkUsed()) style.border_right_dark_color else style.border_right_light_color;
+            }
+            if (style.has_border_bottom_light_dark) {
+                style.border_bottom_color = if (style.color_scheme.isDarkUsed()) style.border_bottom_dark_color else style.border_bottom_light_color;
+            }
+            if (style.has_border_left_light_dark) {
+                style.border_left_color = if (style.color_scheme.isDarkUsed()) style.border_left_dark_color else style.border_left_light_color;
             }
 
             if (node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {

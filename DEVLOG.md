@@ -5528,3 +5528,6 @@
 
 ## Phase 1576: SVG 默认值校准 (`baseline-shift` / `color-interpolation-filters`)
 - **消除 `cmap` 覆盖默认值偏差**：在 `window_css_used_p2_impl.cp` 同步将 `baseline-shift` 设为 `"baseline"`（避免被 `p2EvalLinLenPctTok` 转成 `"0px"`）并将 `color-interpolation-filters` 初始值改为 `""`，`variable-presentation-attribute.html` 推进至 **37/48**（累计 `+6`）。
+
+## Phase 1577: 系统颜色、`light-dark()` 边框与 `color: initial` 暗色切换
+- **系统色动态切换**：新增 `parseSystemColorPair` 覆盖 `canvas`/`canvastext`/`field`/`buttonface` 等系统色，并在级联收尾按最终 `color_scheme.isDarkUsed()` 解析四条边框与 `color: initial`，一次通过 `color-scheme-rule-cache` 与 `color-scheme-color-initial-affected-by-color-scheme-property`。

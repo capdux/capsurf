@@ -4049,6 +4049,7 @@ struct StaticPosOverride {
 }
 
 fn td_computeInlineParentAbsStaticPos(
+    ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
     parent_lbox_id: u32,
     is_inline_abs: bool,
@@ -4100,9 +4101,36 @@ fn td_computeInlineParentAbsStaticPos(
             out.y = prev_y;
         }
     } else {
+        // Walk up through nested inline ancestors to the enclosing block-level box so
+        // block-level static X aligns to the block container's start edge rather than
+        // the inline parent's content box (which is offset by preceding inline content
+        // and shrunk when split by <br>).
+        let block_id: u32 = parent_lbox_id;
+        let bguard: u32 = 0;
+        while (block_id != NULL_BOX && @as(usize, block_id) < layout_tree.boxes.items.len && bguard < 64) : (bguard += 1) {
+            const bnode = &layout_tree.boxes.items[@as(usize, block_id)];
+            if (bnode.kind != .Inline) {
+                break;
+            }
+            if (bnode.parent == NULL_BOX) {
+                break;
+            }
+            block_id = bnode.parent;
+        }
+        const b_lbox = if (block_id != NULL_BOX && @as(usize, block_id) < layout_tree.boxes.items.len)
+            &layout_tree.boxes.items[@as(usize, block_id)]
+        else
+            p_lbox;
+        const b_cb = b_lbox.content_box;
+        let block_is_rtl = is_rtl;
+        if (b_lbox.dom_node != NULL_DOM_NODE) {
+            if (bcv := td_getComputedValues(ctx.styles, b_lbox.dom_node)) {
+                block_is_rtl = (bcv.inherited_box.direction == .Rtl);
+            }
+        }
         if (auto_x) {
             out.has_x = true;
-            out.x = if (is_rtl) (p_cb.x + p_cb.width - box_w) else p_cb.x;
+            out.x = if (block_is_rtl) (b_cb.x + b_cb.width - box_w) else b_cb.x;
         }
         if (auto_y) {
             out.has_y = true;
@@ -4282,6 +4310,7 @@ fn td_projectSubtree(
                     if (auto_x || auto_y) {
                         if (pcv := td_getComputedValues(ctx.styles, pnode.dom_node)) {
                             const spos = td_computeInlineParentAbsStaticPos(
+                                ctx,
                                 layout_tree,
                                 parent_lbox_id,
                                 node.style.display.isInlineLevel(),

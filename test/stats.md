@@ -269,7 +269,7 @@
 | `/css/css-images/` (前 150 项) | **74/150 (299/561, 49.3%)** | Phase 1181 摸底（共 523 项）；`image-orientation`/`object-position` 插值与渐变 `currentcolor` reftest |
 | `/css/css-gaps/` (前 150 项) | **36/150 (90/661, 24.0%)** | Phase 1181 摸底（共 518 项）；`column-rule-*`/`row-rule-*` 插值与 `repeat(...)` 序列化 |
 | `/css/css-grid/grid-definition/` (76 全量) | **24/76 (604/1,314, 31.6%)** | Phase 1181 摸底；`fr` 轨道尺寸、`auto-fill` 与命名线 |
-| `/css/css-color-adjust/` (36 全量) | **15/36 (133/178, 41.7%)** | Phase 1182 摸底；`color-scheme` 暗色与过渡 |
+| `/css/css-color-adjust/` (36 全量) | **15/36 (135/190, Phase 1577 `wpt_native_cli`)** | Phase 1577 **`color-scheme-rule-cache`** & **`color-scheme-color-initial-affected-by-color-scheme-property`** 双全绿（`13→15/36`，`cascade.cp` `parseSystemColorPair` + 四边 `light-dark()`）；`WPT_FILTER` 保持 **7/7 (55/55)** | `color-scheme-iframe-*`, `inheritance.html`, `print-color-adjust.html`, `animation/*` |
 | `/css/css-page/` (前 150 项) | **57/150 (59/152, 38.0%)** | Phase 1182 摸底（共 260 项）；分页/背景打印 reftest |
 | `/css/css-nesting/` (43 全量) | **10/43 (49/132, 23.3%)** | Phase 1182 摸底；嵌套条件规则与 `cssText` 序列化 |
 | `/css/css-box/` (147 全量) | **31/147 (665/910, 21.1%)** | Phase 1183 摸底；`margin`/`padding` 动画组合与插值 |

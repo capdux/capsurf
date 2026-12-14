@@ -7825,3 +7825,8 @@
 - `src/js/impl/window_css_used_p2_impl.cp`: 将 `baseline-shift` 默认值改为 `"baseline"` 并加守卫；将 `color-interpolation-filters` 空/重置默认值改为 `""`（`+3/-3` 行），`variable-presentation-attribute.html` 升至 **37/48 (+2)**。
 - `src/layout/taffy_driver.cp`: 新增 `td_computeInlineParentAbsStaticPos` 处理 `parent_display == .Inline` 下的 abspos 静态位置（`/css/css-position/static-position/` 零回归 **14/26**，`htb-rtl-ltr` `2112→1824px`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1576 进展。
+
+## Phase 1577: `/css/css-color-adjust/` 13→15/36 (系统色与边框 `light-dark()`) (2026-12-14)
+- `src/css/cascade.cp`: 新增 `parseSystemColorPair`/`parseSystemOrLightDarkPair`/`parseLightDarkPairFromShorthand`、四条边框 `light-dark()` 字段与收尾解析、`color: initial` 暗色切换，`color-scheme-rule-cache` 与 `color-scheme-color-initial-affected-by-color-scheme-property` 双全绿（36 项全量 **13→15/36, 135/190**）。
+- `src/layout/taffy_driver.cp`: `td_computeInlineParentAbsStaticPos` 在 `!is_inline_abs` 分支向上追溯外层块容器 `b_lbox`（`static-position/` 零回归 **14/26**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1577 进展。

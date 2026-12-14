@@ -10859,3 +10859,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1576 编译与实测（`temp/fast_build.sh` `/dev/shm` **20s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - `css/css-variables/variable-presentation-attribute.html`：**35/48 → 37/48 (+2 subtests, 3.47s)**，`baseline-shift` 与 `color-interpolation-filters` 转绿（`window_css_used_p2_impl.cp` `+3/-3` 行）；
   - `/css/css-position/static-position/`：零回归保持 **14/26 (2.58s)**（12/12 `inline-level-absolute-in-block-level-context` 全绿；`taffy_driver.cp` 新增 `td_computeInlineParentAbsStaticPos`，`htb-rtl-ltr` `2112→1824px`）。
+
+---
+
+## [2026-12-14 22:01:00] Phase 1577: `/css/css-color-adjust/` 13→15/36 (+2, 系统色与四边框 `light-dark()` 闭环!)
+
+### **[Agent]**
+- **Phase 1577 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `/css/css-color-adjust/`（36 项全量）：**13/36 → 15/36 (+2 files, +3 subtests: 132→135/190, 16.21s)**，`color-scheme-rule-cache.html` 与 `color-scheme-color-initial-affected-by-color-scheme-property.html` 双全绿（`cascade.cp` 新增 `parseSystemColorPair`、四边框 `light-dark()` 与 `color: initial` 暗色切换）；`WPT_FILTER` 保持 **7/7 (55/55, 1.09s)**；
+  - `/css/css-position/static-position/`：零回归保持 **14/26 (2.48s)**（`taffy_driver.cp` `td_computeInlineParentAbsStaticPos` 向上追溯外层块容器）。
