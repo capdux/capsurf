@@ -762,6 +762,14 @@ fn ellipticalOuterCoverage(
     return cov;
 }
 
+struct CanvasMaskLayer {
+    origin_x: i32 = 0;
+    origin_y: i32 = 0;
+    width: u32 = 0;
+    height: u32 = 0;
+    alpha: []const u8 = [];
+}
+
 pub struct Canvas {
     width: u32;
     height: u32;
@@ -769,6 +777,8 @@ pub struct Canvas {
     allocator: std.mem.Allocator;
     clip_shapes: [8]ResolvedClipShape = [ResolvedClipShape{}; 8];
     clip_shape_depth: usize = 0;
+    mask_layers: [8]CanvasMaskLayer = [CanvasMaskLayer{}; 8];
+    mask_layer_depth: usize = 0;
 
     static fn init(allocator: std.mem.Allocator, width: u32, height: u32, bg: CssColor): Canvas! {
         const byte_len = @as(usize, width) * @as(usize, height) * 4;
@@ -833,13 +843,51 @@ pub struct Canvas {
         return cov;
     }
 
+    fn pushMaskLayer(*_, layer: CanvasMaskLayer) {
+        if (_.mask_layer_depth < 8) {
+            _.mask_layers[_.mask_layer_depth] = layer;
+            _.mask_layer_depth += 1;
+        }
+    }
+
+    fn popMaskLayer(*_) {
+        if (_.mask_layer_depth > 0) {
+            _.mask_layer_depth -= 1;
+        }
+    }
+
+    fn maskCoverage(x: i32, y: i32): f32 {
+        if (_.mask_layer_depth == 0) return 1.0;
+        let cov: f32 = 1.0;
+        let i: usize = 0;
+        while (i < _.mask_layer_depth) : (i += 1) {
+            const m = _.mask_layers[i];
+            const lx = x - m.origin_x;
+            const ly = y - m.origin_y;
+            if (lx < 0 || ly < 0 || lx >= @as(i32, @intCast(m.width)) || ly >= @as(i32, @intCast(m.height))) {
+                return 0.0;
+            }
+            const idx = @as(usize, @intCast(ly)) * @as(usize, m.width) + @as(usize, @intCast(lx));
+            if (idx >= m.alpha.len) return 0.0;
+            cov *= @as(f32, @floatFromInt(m.alpha[idx])) / 255.0;
+            if (cov <= 0.0) return 0.0;
+        }
+        return cov;
+    }
+
     fn blendPixel(*_, x: i32, y: i32, src: CssColor) {
         if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || src.a == 0) {
             return;
         }
         let eff_a: u8 = src.a;
-        if (_.clip_shape_depth > 0) {
-            const cov = _.clipCoverage(x, y);
+        if (_.clip_shape_depth > 0 || _.mask_layer_depth > 0) {
+            let cov: f32 = 1.0;
+            if (_.clip_shape_depth > 0) {
+                cov *= _.clipCoverage(x, y);
+            }
+            if (cov > 0.0 && _.mask_layer_depth > 0) {
+                cov *= _.maskCoverage(x, y);
+            }
             if (cov <= 0.0) return;
             if (cov < 1.0) {
                 eff_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(src.a)) * cov));
@@ -3789,20 +3837,144 @@ fn invertColor(c: CssColor, amount: f32): CssColor {
     return CssColor.rgba(nr, ng, nb, c.a);
 }
 
-fn findMaskElementById(doc: *const Document, target_id: []const u8): bool {
-    if (target_id.len == 0) return false;
+fn findMaskNodeById(doc: *const Document, target_id: []const u8): NodeId {
+    if (target_id.len == 0) return NULL_NODE;
     let i: usize = 1;
     while (i < doc.nodes.items.len) : (i += 1) {
         const nd = &doc.nodes.items[i];
         if (nd.node_type == NodeType.Element) {
             if (nid := nd.getAttribute("id")) {
                 if (std.mem.eql(u8, nid, target_id) && std.ascii.eqlIgnoreCase(nd.tag_name, "mask")) {
-                    return true;
+                    return @as(NodeId, @intCast(i));
                 }
             }
         }
     }
-    return false;
+    return NULL_NODE;
+}
+
+fn findMaskElementById(doc: *const Document, target_id: []const u8): bool {
+    return findMaskNodeById(doc, target_id) != NULL_NODE;
+}
+
+fn getMaskInlineStyleProp(style_attr: []const u8, prop_name: []const u8): ([]const u8)? {
+    let decls = std.mem.splitScalar(u8, style_attr, ';');
+    while (raw_d := decls.next()) {
+        const d = std.mem.trim(u8, raw_d, " \t\r\n");
+        if (d.len == 0) continue;
+        if (colon := std.mem.indexOfScalar(u8, d, ':')) {
+            const k = std.mem.trim(u8, d[0..colon], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(k, prop_name)) {
+                return std.mem.trim(u8, d[colon + 1 ..], " \t\r\n");
+            }
+        }
+    }
+    return null;
+}
+
+fn parseMaskCoord(val_opt: ([]const u8)?, default_val: f32): f32 {
+    if (raw := val_opt) {
+        const t = std.mem.trim(u8, raw, " \t\r\npx");
+        if (t.len == 0) return default_val;
+        return std.fmt.parseFloat(f32, t) catch default_val;
+    }
+    return default_val;
+}
+
+fn buildSvgMaskAlpha(allocator: std.mem.Allocator, doc: *const Document, target_id: []const u8, box_w: u32, box_h: u32): ([]u8)? {
+    if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
+    const mask_id = findMaskNodeById(doc, target_id);
+    if (mask_id == NULL_NODE) return null;
+    const total = @as(usize, box_w) * @as(usize, box_h);
+    let alpha = allocator.alloc(u8, total) catch return null;
+    @memset(alpha, 0);
+
+    let ch = doc.nodes.items[@as(usize, mask_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, "rect")) {
+            const rx = parseMaskCoord(cn.getAttribute("x"), 0.0);
+            const ry = parseMaskCoord(cn.getAttribute("y"), 0.0);
+            const rw = parseMaskCoord(cn.getAttribute("width"), 0.0);
+            const rh = parseMaskCoord(cn.getAttribute("height"), 0.0);
+            if (rw > 0.0 && rh > 0.0) {
+                let fill_str: []const u8 = "#000000";
+                if (fa := cn.getAttribute("fill")) {
+                    fill_str = std.mem.trim(u8, fa, " \t\r\n");
+                }
+                if (sa := cn.getAttribute("style")) {
+                    if (sf := getMaskInlineStyleProp(sa, "fill")) {
+                        fill_str = sf;
+                    }
+                }
+                if (!std.ascii.eqlIgnoreCase(fill_str, "none")) {
+                    if (fc := CssColor.parse(fill_str)) {
+                        let op_f: f32 = 1.0;
+                        if (oa := cn.getAttribute("opacity")) {
+                            op_f *= std.math.clamp(std.fmt.parseFloat(f32, std.mem.trim(u8, oa, " \t\r\n")) catch 1.0, 0.0, 1.0);
+                        }
+                        if (foa := cn.getAttribute("fill-opacity")) {
+                            op_f *= std.math.clamp(std.fmt.parseFloat(f32, std.mem.trim(u8, foa, " \t\r\n")) catch 1.0, 0.0, 1.0);
+                        }
+                        const rf = @as(f32, @floatFromInt(fc.r));
+                        const gf = @as(f32, @floatFromInt(fc.g));
+                        const bf = @as(f32, @floatFromInt(fc.b));
+                        const af = (@as(f32, @floatFromInt(fc.a)) / 255.0) * op_f;
+                        const lum = std.math.clamp((0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * af, 0.0, 255.0);
+                        const lum_u8 = @as(u8, @intFromFloat(@round(lum)));
+                        const ix0 = @max(0, @as(i32, @intFromFloat(@floor(rx))));
+                        const iy0 = @max(0, @as(i32, @intFromFloat(@floor(ry))));
+                        const ix1 = @min(@as(i32, @intCast(box_w)), @as(i32, @intFromFloat(@ceil(rx + rw))));
+                        const iy1 = @min(@as(i32, @intCast(box_h)), @as(i32, @intFromFloat(@ceil(ry + rh))));
+                        let py = iy0;
+                        while (py < iy1) : (py += 1) {
+                            const row_off = @as(usize, @intCast(py)) * @as(usize, box_w);
+                            let px = ix0;
+                            while (px < ix1) : (px += 1) {
+                                const idx = row_off + @as(usize, @intCast(px));
+                                if (lum_u8 > alpha[idx]) {
+                                    alpha[idx] = lum_u8;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return alpha;
+}
+
+fn buildUrlMaskAlpha(allocator: std.mem.Allocator, src: []const u8, doc_url: []const u8, box_w: u32, box_h: u32): ([]u8)? {
+    if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
+    const file_buf = allocator.alloc(u8, 65536) catch return null;
+    defer allocator.free(file_buf);
+    const png_bytes_opt = loadBgPngBytesWithDoc(src, doc_url, file_buf);
+    if (png_bytes_opt == null) return null;
+    const png_bytes = png_bytes_opt.?;
+    if (png_bytes.len < 8) return null;
+    let img_w: u32 = 0;
+    let img_h: u32 = 0;
+    const rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
+    if (rgba_opt == null) return null;
+    const rgba = rgba_opt.?;
+    defer allocator.free(rgba);
+    if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return null;
+    const total = @as(usize, box_w) * @as(usize, box_h);
+    let alpha = allocator.alloc(u8, total) catch return null;
+    let py: u32 = 0;
+    while (py < box_h) : (py += 1) {
+        const sy = py % img_h;
+        const dst_row = @as(usize, py) * @as(usize, box_w);
+        const src_row = @as(usize, sy) * @as(usize, img_w) * 4;
+        let px: u32 = 0;
+        while (px < box_w) : (px += 1) {
+            const sx = px % img_w;
+            alpha[dst_row + @as(usize, px)] = rgba[src_row + @as(usize, sx) * 4 + 3];
+        }
+    }
+    return alpha;
 }
 
 fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId): Rect? {
@@ -4431,11 +4603,32 @@ fn paintNodeRecursive(
             paint_style.caret_color = invertColor(paint_style.caret_color, inv);
         }
     }
+    let pushed_mask_layer = false;
+    let owned_mask_alpha: ([]u8)? = null;
+    defer {
+        if (pushed_mask_layer) canvas.popMaskLayer();
+        if (ma := owned_mask_alpha) canvas.allocator.free(ma);
+    }
     if (node.node_type == NodeType.Element && style.mask_image_kind == MaskImageKind.Url) {
         const murl = style.mask_image_url;
         if (murl.len == 0) return;
-        if (murl[0] == '#') {
-            if (!findMaskElementById(doc, murl[1..])) return;
+        const mw = @as(u32, @intFromFloat(@max(0.0, @ceil(r.width))));
+        const mh = @as(u32, @intFromFloat(@max(0.0, @ceil(r.height))));
+        if (mw == 0 || mh == 0) return;
+        const mask_alpha_opt = if (murl[0] == '#')
+            buildSvgMaskAlpha(canvas.allocator, doc, murl[1..], mw, mh)
+        else
+            buildUrlMaskAlpha(canvas.allocator, murl, opts.doc_url, mw, mh);
+        if (ma := mask_alpha_opt) {
+            owned_mask_alpha = ma;
+            canvas.pushMaskLayer(CanvasMaskLayer{
+                origin_x: @as(i32, @intFromFloat(@floor(r.x))),
+                origin_y: @as(i32, @intFromFloat(@floor(r.y))),
+                width: mw,
+                height: mh,
+                alpha: ma,
+            });
+            pushed_mask_layer = true;
         } else {
             return;
         }

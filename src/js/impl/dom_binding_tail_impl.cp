@@ -2985,7 +2985,7 @@ fn dtlLinkMediaMatches(ctx: *JSContext, global: JSValue, link_el: JSValue): bool
 fn dtlParseColorSchemeDark(raw: []const u8): bool? {
     const t = dtlTrimAscii(raw);
     if (t.len == 0) return null;
-    if (dtlAsciiLowerEql(t, "normal")) return false;
+    if (dtlAsciiLowerEql(t, "normal")) return null;
     let has_l = false;
     let has_d = false;
     let it = std.mem.tokenizeAny(u8, t, " \t\r\n");
@@ -2994,8 +2994,53 @@ fn dtlParseColorSchemeDark(raw: []const u8): bool? {
         else if (dtlAsciiLowerEql(tok, "dark")) has_d = true;
     }
     if (has_d && !has_l) return true;
-    if (has_l) return false;
+    if (has_l && !has_d) return false;
     return null;
+}
+
+fn dtlHasBothLightDark(raw: []const u8): bool {
+    let has_l = false;
+    let has_d = false;
+    let it = std.mem.tokenizeAny(u8, dtlTrimAscii(raw), " \t\r\n");
+    while (tok := it.next()) {
+        if (dtlAsciiLowerEql(tok, "light")) has_l = true
+        else if (dtlAsciiLowerEql(tok, "dark")) has_d = true;
+    }
+    return has_l && has_d;
+}
+
+fn dtlDocPreferredColorSchemeDark(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    let doc = if (dtlIsObj(el)) JS_GetPropertyStr(ctx, el, "ownerDocument") else jsUndefined();
+    if (!dtlIsObj(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetPropertyStr(ctx, global, "document");
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (dtlIsObj(doc)) {
+        const win = JS_GetPropertyStr(ctx, doc, "defaultView");
+        defer JS_FreeValue(ctx, win);
+        if (dtlIsObj(win)) {
+            const mm = JS_GetPropertyStr(ctx, win, "matchMedia");
+            defer JS_FreeValue(ctx, mm);
+            if (JS_IsFunction(ctx, mm)) {
+                const jq = jsNewString(ctx, "(prefers-color-scheme: dark)");
+                defer JS_FreeValue(ctx, jq);
+                let args: [1]JSValue = [jq];
+                const mql = JS_Call(ctx, mm, win, 1, unsafe { @ptrCast(&args[0]) });
+                if (!jsIsException(mql)) {
+                    defer JS_FreeValue(ctx, mql);
+                    if (dtlIsObj(mql)) {
+                        const mv = JS_GetPropertyStr(ctx, mql, "matches");
+                        defer JS_FreeValue(ctx, mv);
+                        return jsToBool(ctx, mv);
+                    }
+                } else {
+                    dtlClearExc(ctx);
+                }
+            }
+        }
+    }
+    return false;
 }
 
 fn dtlUsedColorSchemeDark(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSValue): bool {
@@ -3026,17 +3071,22 @@ fn dtlUsedColorSchemeDark(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, e
             }
         }
         const parsed = dtlParseColorSchemeDark(raw);
+        const both = dtlHasBothLightDark(raw);
         if (raw.len > 0) alloc.free(raw);
         if (is_dark := parsed) {
             JS_FreeValue(ctx, cur);
             return is_dark;
+        }
+        if (both) {
+            JS_FreeValue(ctx, cur);
+            return dtlDocPreferredColorSchemeDark(ctx, global, el);
         }
         const next_cur = JS_GetPropertyStr(ctx, cur, "parentElement");
         JS_FreeValue(ctx, cur);
         cur = next_cur;
     }
     JS_FreeValue(ctx, cur);
-    return false;
+    return dtlDocPreferredColorSchemeDark(ctx, global, el);
 }
 
 fn dtlResolveLightDark(

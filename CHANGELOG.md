@@ -7846,3 +7846,8 @@
 - `src/css/cascade.cp` & `src/render/painter.cp`: 新增 `PROP_MASK_IMAGE = 153`（`TOTAL_PROP_SLOTS = 154`）、`MaskImageKind`、`filter: invert()` 与 `mask-image: url()/linear-gradient()` 遮罩合成；`/css/css-masking/mask-image/` **6→11/53 (+5)**。
 - `src/js/impl/{html_image_iframe_impl,navigator_impl,window_css_used_p1_impl,window_css_rules_impl}.cp`: 修复 `win.matchMedia` 绑定与 `prefers-color-scheme` 沿 `frameElement` / `<meta name="color-scheme">` 链传播；`color-scheme-iframe-preferred-change-same-origin.html` **100% PASS**，`/css/css-color-adjust/` 升至 **21/36 (163/190)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1580 进展。
+
+## Phase 1581: `mask-image` 11→14/53 (+3) & `color-scheme-iframe-dynamic` 全绿 (2026-12-14)
+- `src/render/painter.cp`: 新增 `CanvasMaskLayer` 遮罩栈、`buildSvgMaskAlpha`（SVG `<mask>` 亮度遮罩）与 `buildUrlMaskAlpha`（PNG alpha 提取），`mask-opacity-1a/1b/1d` 与 `mask-image-1a` 全部 **100% PASS**（`mask-image/` **11→14/53**）。
+- `src/js/impl/dom_binding_tail_impl.cp`: 修复 `dtlParseColorSchemeDark` 与 `dtlUsedColorSchemeDark` 查询 `ownerDocument.defaultView.matchMedia("(prefers-color-scheme: dark)")`，`color-scheme-iframe-dynamic.html` **100% PASS**（`/css/css-color-adjust/` **21→22/36, 165/190**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1581 进展。

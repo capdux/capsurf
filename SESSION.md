@@ -10901,3 +10901,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1580 编译与实测（`temp/fast_build.sh` `/dev/shm` **28s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-masking/mask-image/`**：**6/53 → 11/53 (+5 files, 3.39s)**（`cascade.cp` `PROP_MASK_IMAGE` + `filter: invert()` + `painter.cp` 渐变遮罩与无效 URL/`<clipPath>` 透明黑遮罩）；`/css/css-masking/` 子目录已达 **108/157**（`clip/` **9/9**, `parsing/` **28/28**, `clip-path/` **59/61**, `mask-image/` **11/53**）；
   - **`/css/css-color-adjust/`（36 项全量）**：**20/36 → 21/36 (+1 file, +1 subtest: 162→163/190, 15.11s)**，`color-scheme-iframe-preferred-change-same-origin.html` **100% PASS**（`html_image_iframe_impl.cp`、`navigator_impl.cp`、`window_css_used_p1_impl.cp`、`window_css_rules_impl.cp`）。
+
+---
+
+## [2026-12-14 22:20:30] Phase 1581: 双线 +4 连胜！`mask-image` 11→14/53 (累计 +8!) & `color-adjust` 21→22/36 (累计 +9!)
+
+### **[Agent]**
+- **Phase 1581 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-masking/mask-image/`**：**11/53 → 14/53 (+3 files, 4.82s)**（`mask-opacity-1a/1b/1d` 与 **`mask-image-1a`** 全部 **100% PASS**，`painter.cp` 新增 `CanvasMaskLayer` 遮罩栈 + SVG `<mask>` 亮度遮罩 + PNG `url()` alpha）；
+  - **`/css/css-color-adjust/`（36 项全量）**：**21/36 → 22/36 (+1 file, +2 subtests: 163→165/190, 14.66s)**，**`color-scheme-iframe-dynamic.html`** **100% PASS**（`dom_binding_tail_impl.cp` `dtlUsedColorSchemeDark` 查询 `ownerDocument.defaultView.matchMedia("(prefers-color-scheme: dark)")`）。

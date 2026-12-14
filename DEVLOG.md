@@ -5542,3 +5542,7 @@
 ## Phase 1580: `mask-image` 遮罩合成与同源 iframe `prefers-color-scheme` 传播
 - **遮罩与反色**：接入 `PROP_MASK_IMAGE`、`filter: invert()` 及 `mask-image: url(#id)` 标签校验（非 `<mask>` 视作透明黑遮罩）与渐变 alpha 缩放，`mask-image/` 一次性翻倍（`6→11/53`）。
 - **iframe 偏好色传播**：修正 `matchMedia` `this` 绑定、沿 `frameElement`/`<meta>` 链查询 `prefers-color-scheme`，并按 `element.ownerDocument.defaultView` 求值 `@media`，打通 `color-scheme-iframe-preferred-change-same-origin`。
+
+## Phase 1581: `CanvasMaskLayer` 遮罩栈与 `dtlUsedColorSchemeDark` 动态偏好色查询
+- **通用遮罩栈**：将 SVG `<mask>` 亮度遮罩与外部 PNG alpha 统一压入 `Canvas.mask_layers`，在 `blendPixel` 与 `clipCoverage` 乘算，一次性打通 `mask-opacity-1a/1b/1d` 与 `mask-image-1a`（`6→14/53`）。
+- **动态 `color-scheme` 偏好色**：修正 `dtlParseColorSchemeDark` 对 `light dark`/`normal` 的判断并在 `dtlUsedColorSchemeDark` 中查询 `ownerDocument.defaultView.matchMedia`，打通 `color-scheme-iframe-dynamic.html`（`13→22/36`）。
