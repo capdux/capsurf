@@ -1694,6 +1694,24 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     callGlobal3(ctx, "__capsurf_rangeOnNodeRemoved", parent, child, jsInt(idx));
     arrayRemoveAt(ctx, children, idx);
     * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    if (getNodeType(ctx, child) == DOCUMENT_TYPE_NODE) {
+        * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
+        if (getNodeType(ctx, parent) == DOCUMENT_NODE) {
+            const cur_dt = JS_GetPropertyStr(ctx, parent, "_doctype");
+            if (jsSameObject(cur_dt, child)) {
+                * = JS_SetPropertyStr(ctx, parent, "_doctype", jsNull());
+            }
+            JS_FreeValue(ctx, cur_dt);
+        }
+    }
+
+    if (s != null && JS_IsFunction(ctx, s.?.native_el_remove_child)) {
+        let args: [1]JSValue = [child];
+        const r = unsafe { JS_Call(ctx, s.?.native_el_remove_child, parent, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx);
+        JS_FreeValue(ctx, r);
+    }
+
     if (getNodeType(ctx, parent) == ELEMENT_NODE) {
         const p_tag_v = JS_GetPropertyStr(ctx, parent, "tagName");
         if (!jsIsUndefined(p_tag_v) && !jsIsNull(p_tag_v)) {
@@ -1733,23 +1751,6 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
             }
         }
         JS_FreeValue(ctx, p_tag_v);
-    }
-    if (getNodeType(ctx, child) == DOCUMENT_TYPE_NODE) {
-        * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
-        if (getNodeType(ctx, parent) == DOCUMENT_NODE) {
-            const cur_dt = JS_GetPropertyStr(ctx, parent, "_doctype");
-            if (jsSameObject(cur_dt, child)) {
-                * = JS_SetPropertyStr(ctx, parent, "_doctype", jsNull());
-            }
-            JS_FreeValue(ctx, cur_dt);
-        }
-    }
-
-    if (s != null && JS_IsFunction(ctx, s.?.native_el_remove_child)) {
-        let args: [1]JSValue = [child];
-        const r = unsafe { JS_Call(ctx, s.?.native_el_remove_child, parent, 1, @ptrCast(&args[0])) };
-        if (jsIsException(r)) clearPendingException(ctx);
-        JS_FreeValue(ctx, r);
     }
 
     if (!suppress_lifecycle) {
@@ -3737,6 +3738,14 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
         defer alloc.free(tag);
         if (std.mem.eql(u8, tag, "style")) {
             * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());
+        } else if (std.mem.eql(u8, tag, "textarea") && old_len > 0) {
+            const dirty_v = JS_GetPropertyStr(ctx, this_val, "_valueDirty");
+            const is_dirty = jsToBool(ctx, dirty_v);
+            JS_FreeValue(ctx, dirty_v);
+            if (!is_dirty) {
+                * = JS_SetPropertyStr(ctx, this_val, "_selectionStart", jsInt(0));
+                * = JS_SetPropertyStr(ctx, this_val, "_selectionEnd", jsInt(0));
+            }
         }
     }
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");

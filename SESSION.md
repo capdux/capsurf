@@ -11300,3 +11300,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`html/semantics/forms/textfieldselection/`**: **`6/14` → `9/14 (64.3%)`** — `selection-start-end.html` **45/45 PASS**、`selection-value-interactions.html` **14/14 PASS**、`textfieldselection-setRangeText.html` **88/88 PASS**、`select-event.html` **`60/270` → `142/270` (+82!)**（`html_forms_core_impl.cp` 原始字符串 `.slice` + `html_input_impl.cp` `selectionDirection` 变更触发 `select` 事件 + `node_core_impl.cp`）。
   - `src/html/tree_builder.cp` + `src/html/parser.cp` + `src/dom/dom.cp`: 完整 HTML5 fragment 解析上下文、SVG/MathML 外来内容、`<table>` 片段忽略。
   - SQLite `test/stats.db`: **`PASS = 7,248 / 11,795 (61.4%!)`** | `FAIL = 3,212` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 299,838 / 513,654**（距 **300,000** 仅差 **162** 个！）。
+
+- [2026-12-15 Phase 1648] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 19s, `transpiled=3`）并验收 **+4 文件、+287 子测试**，**正式突破 `300,000+` 已通过子测试大关!**:
+  - **`html/semantics/forms/textfieldselection/select-event.html`**: `142/270` → **`270/270 PASS (100.0%!, 9.712s, +128!)`**（`wpt_native_runner.cp` 为 `content="long"` 放宽泵送预算 `12000 / 20000ms`）；目录升至 **10/14**！
+  - **`/html/syntax/parsing/`**: **`7/12` → `10/12 (2,463/2,517 = 97.9%!, +159 子测试!)`** — `ambiguous-ampersand.html` **3/3 PASS**（`index_doc_ext_impl.cp` 流式 `document.write()` 缓冲）、`comments01` **16/16 PASS**、`entities01` **75/75 PASS**（`wpt_native_runner.cp` 实装 `add_result_callback`/`add_completion_callback`）、`foreign-fragment` **`5→42/66`**、`tests_innerHTML_1` **`6→51/81`**！
+  - SQLite `test/stats.db`: **`PASS = 7,252 / 11,795 (61.5%!)`** | `FAIL = 3,208` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,125 / 513,654`（突破 30 万!）**。

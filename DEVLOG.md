@@ -5808,3 +5808,8 @@
 ### Phase 1647 (2026-12-15)
 - `textfieldselection/`: fixing `qjs_ta_set_range_text`, `selectionDirection` `select` event dispatch, and clamping `u32 -> i32` in `html_input_impl.cp` closed 3 more files (**9/14**) and pushed `PASS` subtests to **299,838 / 513,654** (only **162** shy of 300k!).
 - Added HTML5 fragment context parsing (`HtmlParser.parseFragment`, `setupFragment`, `processForeignFragment`) across `tree_builder.cp`, `parser.cp`, and `dom.cp`.
+
+### Phase 1648 (2026-12-15)
+- Implementing `add_result_callback` / `add_completion_callback` in `wpt_native_runner.cp` unblocked `NUM_IFRAMES = 8` runners across `html/syntax/parsing/` (**7/12 → 10/12, 2,463/2,517 = 97.9%**) — `comments01` (**16/16**), `entities01` (**75/75**), `foreign-fragment` (**5→42/66**), `tests_innerHTML_1` (**6→51/81**).
+- Raising the async pump budget for `<meta name="timeout" content="long">` closed `select-event.html` (**270/270 PASS**).
+- Exact SQLite counts smashed past **300,000+ passed subtests (`300,125 / 513,654`)** and **7,252 / 11,795 (61.5%)** passed files!

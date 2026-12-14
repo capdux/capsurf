@@ -298,6 +298,34 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  var _setupProps = {};\n" ++
     "  var _setupPromise = Promise.resolve();\n" ++
     "  var _activeAsyncTests = [];\n" ++
+    "  var _resultCallbacks = [];\n" ++
+    "  var _completionCallbacks = [];\n" ++
+    "  function _notifyResult(entry) {\n" ++
+    "    if (_resultCallbacks.length === 0) return;\n" ++
+    "    var st = entry.status === 'PASS' ? 0 : (entry.status === 'TIMEOUT' ? 2 : (entry.status === 'NOTRUN' ? 3 : 1));\n" ++
+    "    var obj = {\n" ++
+    "      name: entry.name,\n" ++
+    "      status: st,\n" ++
+    "      message: entry.message || '',\n" ++
+    "      stack: entry.stack || '',\n" ++
+    "      PASS: 0, FAIL: 1, TIMEOUT: 2, NOTRUN: 3, PRECONDITION_FAILED: 4\n" ++
+    "    };\n" ++
+    "    for (var i = 0; i < _resultCallbacks.length; i++) {\n" ++
+    "      try { _resultCallbacks[i](obj); } catch (_re) {}\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function _notifyCompletion() {\n" ++
+    "    if (_completionCallbacks.length === 0) return;\n" ++
+    "    for (var i = 0; i < _completionCallbacks.length; i++) {\n" ++
+    "      try { _completionCallbacks[i](report.tests, report.status); } catch (_ce) {}\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function add_result_callback(fn) {\n" ++
+    "    if (typeof fn === 'function') _resultCallbacks.push(fn);\n" ++
+    "  }\n" ++
+    "  function add_completion_callback(fn) {\n" ++
+    "    if (typeof fn === 'function') _completionCallbacks.push(fn);\n" ++
+    "  }\n" ++
     "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
     "    if (root.__capsurfWptWindowLoadPending && !root.__capsurfWptWindowLoaded) return true;\n" ++
     "    if (_setupProps && _setupProps.explicit_done && !report.complete) return true;\n" ++
@@ -580,6 +608,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          entry.status = 'FAIL';\n" ++
     "          entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
     "          runCleanups();\n" ++
+    "          _notifyResult(entry);\n" ++
     "        }\n" ++
     "      },\n" ++
     "      step_func: function(f, this_obj) {\n" ++
@@ -618,6 +647,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          entry.message = '';\n" ++
     "        }\n" ++
     "        runCleanups();\n" ++
+    "        _notifyResult(entry);\n" ++
     "      }\n" ++
     "    };\n" ++
     "    _activeAsyncTests.push(t);\n" ++
@@ -808,7 +838,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        try { cleanups[i](); } catch (_ce) {}\n" ++
     "      }\n" ++
     "    }\n" ++
-    "    report.tests.push({ name: String(name || ''), status: status, message: message });\n" ++
+    "    var tEntry = { name: String(name || ''), status: status, message: message };\n" ++
+    "    report.tests.push(tEntry);\n" ++
+    "    _notifyResult(tEntry);\n" ++
     "  }\n" ++
     "  function generate_tests(func, tests, properties) {\n" ++
     "    if (!tests || typeof tests.length !== 'number') return;\n" ++
@@ -899,8 +931,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _setupPromise = _setupPromise.then(function() {\n" ++
     "      return fn.call(t, t);\n" ++
     "    }).then(\n" ++
-    "      function() { pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); },\n" ++
-    "      function(e) { pToken._done = true; entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); }\n" ++
+    "      function() { pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
+    "      function(e) { pToken._done = true; entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); _notifyResult(entry); }\n" ++
     "    );\n" ++
     "  }\n" ++
     "  function on_event(object, event, callback) {\n" ++
@@ -959,7 +991,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    };\n" ++
     "  }\n" ++
     "  function done() {\n" ++
+    "    var wasComplete = report.complete;\n" ++
     "    report.complete = true;\n" ++
+    "    if (!wasComplete) _notifyCompletion();\n" ++
     "    if (typeof root.importScripts === 'function' && typeof root.postMessage === 'function') {\n" ++
     "      try { root.postMessage({ __capsurf_worker_tests: report.tests }); } catch (_e) {}\n" ++
     "    }\n" ++
@@ -1117,8 +1151,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.fetch_tests_from_worker = fetch_tests_from_worker;\n" ++
-    "  root.add_result_callback = function () {};\n" ++
-    "  root.add_completion_callback = function () {};\n" ++
+    "  root.add_result_callback = add_result_callback;\n" ++
+    "  root.add_completion_callback = add_completion_callback;\n" ++
     "  root.setup = setup;\n" ++
     "  root.AssertionError = AssertionError;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
@@ -5191,10 +5225,15 @@ pub struct WptNativeRunner {
         }
         ctx.drainJobs();
 
+        const is_long_timeout = std.mem.indexOf(u8, html, "content=\"long\"") != null ||
+            std.mem.indexOf(u8, html, "content='long'") != null ||
+            std.mem.indexOf(u8, html, "content=long") != null;
+        const max_pump_iter: u32 = if (is_long_timeout) @as(u32, 12000) else @as(u32, 2000);
+        const max_sleep_ms: u64 = if (is_long_timeout) @as(u64, 20000) else @as(u64, 4500);
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;
         let zero_pumps: u32 = 0;
-        while (pump_iter < 2000) : (pump_iter += 1) {
+        while (pump_iter < max_pump_iter) : (pump_iter += 1) {
             const pending_val = ctx.eval("typeof __capsurfHasPendingAsyncTests === 'function' ? __capsurfHasPendingAsyncTests() : false;");
             let has_pending = false;
             if (!jsIsException(pending_val)) {
@@ -5234,13 +5273,13 @@ pub struct WptNativeRunner {
                     ctx.freeValue(exc2);
                 }
             }
-            if (rem_ms > 0 && rem_ms <= 4500 && total_slept_ms < 4500) {
+            if (rem_ms > 0 && rem_ms <= @as(i32, @intCast(max_sleep_ms)) && total_slept_ms < max_sleep_ms) {
                 zero_pumps = 0;
                 const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);
                 total_slept_ms += sleep_ms;
-            } else if (rem_ms == 0 && total_slept_ms < 4500 && zero_pumps < 512) {
+            } else if (rem_ms == 0 && total_slept_ms < max_sleep_ms && zero_pumps < 512) {
                 zero_pumps += 1;
                 if ((zero_pumps % 16) == 0) {
                     * = usleep(1000);

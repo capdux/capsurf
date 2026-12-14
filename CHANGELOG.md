@@ -8221,3 +8221,9 @@
 - `src/js/impl/node_core_impl.cp`: clamp non-dirty `<textarea>` selection on child removal.
 - `src/html/tree_builder.cp`, `src/html/parser.cp`, `src/dom/dom.cp`: full HTML5 fragment context, foreign SVG/MathML parsing, and `<table>` fragment handling.
 - `test/stats.md`: **PASS = 7,248 / 11,795 (61.4%)**, `subtests PASS = 299,838 / 513,654`.
+
+### Phase 1648 (2026-12-15) — **300,125 PASS subtests!** `select-event` **270/270**, `html/syntax/parsing` **10/12 (2,463/2,517)**
+- `src/eval/wpt_native_runner.cp`: implemented `add_result_callback`/`add_completion_callback` (`comments01` **16/16 PASS**, `entities01` **75/75 PASS**, `foreign-fragment` **42/66**, `tests_innerHTML_1` **51/81**) and raised pump budget for `content="long"` (`select-event.html` **`142 → 270 / 270 PASS`**).
+- `src/js/impl/index_doc_ext_impl.cp`: added streaming buffer `_writePendingBuf` in `qjs_de_doc_write_impl` (`ambiguous-ampersand.html` **3/3 PASS**).
+- `src/js/impl/node_core_impl.cp`: moved non-dirty `<textarea>` selection clamp after `native_el_remove_child` and reset on `textContent` setter.
+- `test/stats.md`: **PASS = 7,252 / 11,795 (61.5%)**, **`subtests PASS = 300,125 / 513,654`**.

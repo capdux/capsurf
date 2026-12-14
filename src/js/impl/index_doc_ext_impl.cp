@@ -2411,6 +2411,139 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
     unsafe { * = JS_DefinePropertyValueStr(ctx, doc, "compatMode", jsNewString(ctx, mode_s), JS_PROP_C_W_E); }
 }
 
+fn deIsVoidTagName(name: []const u8): bool {
+    if (std.ascii.eqlIgnoreCase(name, "area")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "base")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "br")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "col")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "embed")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "hr")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "img")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "input")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "link")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "meta")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "param")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "source")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "track")) return true;
+    if (std.ascii.eqlIgnoreCase(name, "wbr")) return true;
+    return false;
+}
+
+fn deIsTagNameChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == ':' || c == '_';
+}
+
+fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
+    let i: usize = 0;
+    let in_comment = false;
+    let in_tag = false;
+    let in_script = false;
+    let quote: u8 = 0;
+    let depth: i32 = 0;
+
+    while (i < buf.len) {
+        if (in_comment) {
+            if (i + 2 < buf.len && buf[i] == '-' && buf[i + 1] == '-' && buf[i + 2] == '>') {
+                in_comment = false;
+                i += 3;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if (in_tag) {
+            const tc = buf[i];
+            if (quote != 0) {
+                if (tc == quote) quote = 0;
+            } else if (tc == '"' || tc == '\'') {
+                quote = tc;
+            } else if (tc == '>') {
+                in_tag = false;
+            }
+            i += 1;
+            continue;
+        }
+        if (in_script) {
+            if (buf[i] == '<' && i + 8 < buf.len && deStartsWithIgnoreCaseAt(buf, i, "</script")) {
+                const after = i + 8;
+                const ch = buf[after];
+                if (ch == '>' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/') {
+                    in_script = false;
+                    in_tag = true;
+                    i = after;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if (buf[i] == '<') {
+            if (i + 3 < buf.len && buf[i + 1] == '!' && buf[i + 2] == '-' && buf[i + 3] == '-') {
+                in_comment = true;
+                i += 4;
+                continue;
+            }
+            if (i + 1 >= buf.len) {
+                return true;
+            }
+            const next_c = buf[i + 1];
+            if (next_c == '!' || next_c == '?') {
+                in_tag = true;
+                i += 2;
+                continue;
+            }
+            let is_close = false;
+            let name_start = i + 1;
+            if (next_c == '/') {
+                is_close = true;
+                name_start = i + 2;
+            }
+            let name_end = name_start;
+            while (name_end < buf.len && deIsTagNameChar(buf[name_end])) : (name_end += 1) {}
+            const tag_name = buf[name_start..name_end];
+            // Find closing '>' honoring quotes
+            let j = name_end;
+            let q: u8 = 0;
+            let found_gt = false;
+            while (j < buf.len) : (j += 1) {
+                const cj = buf[j];
+                if (q != 0) {
+                    if (cj == q) q = 0;
+                } else if (cj == '"' || cj == '\'') {
+                    q = cj;
+                } else if (cj == '>') {
+                    found_gt = true;
+                    break;
+                }
+            }
+            if (!found_gt) {
+                return true;
+            }
+            if (tag_name.len > 0) {
+                if (is_close) {
+                    if (depth > 0) depth -= 1;
+                } else {
+                    let prev_idx = j;
+                    while (prev_idx > name_end && (buf[prev_idx - 1] == ' ' || buf[prev_idx - 1] == '\t' || buf[prev_idx - 1] == '\r' || buf[prev_idx - 1] == '\n')) : (prev_idx -= 1) {}
+                    const self_closing = prev_idx > name_end && buf[prev_idx - 1] == '/';
+                    if (std.ascii.eqlIgnoreCase(tag_name, "script") && !self_closing) {
+                        in_script = true;
+                    } else if (!self_closing && !deIsVoidTagName(tag_name)) {
+                        depth += 1;
+                    }
+                }
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    if (in_comment || in_tag || in_script) return true;
+    if (already_buffering && depth > 0) return true;
+    return false;
+}
+
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (deIsDynamicMarkupBlocked(ctx)) {
@@ -2422,6 +2555,25 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
     const arena = std.heap.page_allocator;
     let buf: std.ArrayListUnmanaged(u8) = .empty;
     defer buf.deinit(arena);
+
+    let was_buffering = false;
+    if (deIsObj(this_val)) {
+        const pending_val = JS_GetPropertyStr(ctx, this_val, "_writePendingBuf");
+        if (jsToBool(ctx, pending_val)) {
+            const prev = deToOwnedSlice(ctx, arena, pending_val) catch "";
+            if (prev.len > 0) {
+                was_buffering = true;
+                buf.appendSlice(arena, prev) catch {
+                    arena.free(prev);
+                    JS_FreeValue(ctx, pending_val);
+                    return jsException();
+                };
+                arena.free(prev);
+            }
+        }
+        JS_FreeValue(ctx, pending_val);
+    }
+
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
         const part = deToOwnedSlice(ctx, arena, unsafe { argv[i] }) catch return jsException();
@@ -2432,6 +2584,15 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
         arena.free(part);
     }
     const markup = buf.items;
+
+    if (deIsObj(this_val) && deWriteBufNeedsMore(markup, was_buffering)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_writePendingBuf", jsNewString(ctx, markup));
+        return jsUndefined();
+    }
+    if (was_buffering && deIsObj(this_val)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_writePendingBuf", jsNewString(ctx, ""));
+    }
+
     deUpdateCompatModeFromWrite(ctx, this_val, markup);
 
     const had_scripts = deEnqueueWrittenScripts(ctx, global, state, markup);
