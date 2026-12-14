@@ -5462,3 +5462,6 @@
 
 ## Phase 1558: `@container` 与 CSS Transition 联动闭环
 - **短路绕行与快照同步**：此前 `dtlHasContainerRules` 会直接返回原生 `cascade.cp` 的 `color`/`background-color` 绕过 `gcsSyncAnimStateAfterUsed`，且 `window_css_rules_impl.cp` 跳过 `@container` 规则；解除短路并在过渡采样前同步原生 `@container` 样式后，`transition-style-change-event-002.html` 立即 **1/1 PASS (216ms)**。
+
+## Phase 1559: CSS Lists 计数器作用域退出修复
+- **`resolveCountersRecursive` 作用域规则**：按 CSS Lists 3 规范，节点创建的计数器作用域覆盖其后代及后续兄弟节点，仅在父节点退出时弹出；删除 `in_ancestor` 误弹出循环后，`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 同步转绿。

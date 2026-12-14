@@ -1611,7 +1611,11 @@ fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
                 const r = JS_Call(uctx.ctx, tpl_fe, var_tpls, 1, unsafe { @ptrCast(&t_args[0]) });
                 if (jsIsException(r)) ugClearEx(uctx.ctx) else JS_FreeValue(uctx.ctx, r);
             }
+            if (ugIsValidObj(el)) {
+                * = JS_SetPropertyStr(uctx.ctx, r_map, "_element", JS_DupValue(uctx.ctx, el));
+            }
             ugResolveVarsInMap(uctx, r_map);
+            * = JS_SetPropertyStr(uctx.ctx, r_map, "_element", jsUndefined());
         }
     }
 }

@@ -10671,3 +10671,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-conditional/container-queries/transition-style-change-event-002.html`：**1/1 PASS (216ms)**，`/css/css-conditional/` 推进至 **134/135 (99.3%)**，仅余最后 1 项 `container-queries/multiple-conditions-001`（`dom_binding_tail_impl.cp` 遇 `transition` 跳过 `@container` 短路 + `window_css_gcs_impl.cp` 在 `gcsSyncAnimStateAfterUsed` 前同步原生 `@container` 的 `color`/`background-color`）；
   - `css/css-variables/revert-in-fallback.html`：仍 `2/4`（`margin` 返回 `"0px"` 而非 `"8px"`，`window_css_rawmap_impl.cp` 已补齐 `margin` 简写 `revert` 恢复四方向长属性）；
   - `css/css-lists/`：实测 **118/182 (334/422, 20.0s)** 零回归（`layout.cp`/`painter.cp` 已补齐 `list-style-position: inside` 的 `display: list-item`、128B 缓冲与 Ahem 度量对齐，余项集中于 `cascade.cp` `counter-*`）。
+
+---
+
+## [2026-12-14 19:57:00] Phase 1559: `/css/css-lists/` 实测 118→119/182（`counter-list-item-2` / `counter-reset-reversed-siblings-003` 转绿）
+
+### **[Agent]**
+- **Phase 1559 编译与实测（`bin_wpt_dbg/wpt_native_cli`, 30.89s, `WPT_THREADS=1`, `systemd-run`）**：
+  - `/css/css-lists/`：**118/182 → 119/182 (+1 file, +1 subtest: 334→335/422, 19.77s)**，`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 转绿（`src/css/cascade.cp` 移除 `resolveCountersRecursive` 误弹出祖先同名计数器的 `in_ancestor` 循环，`+0/-24` 行）；
+  - `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`：补齐 `resolveVarsInMap` 调用前的 `_element` 挂载（`revert-in-fallback.html` 仍 `2/4`，`margin` 返回 `"0px"` 而非 `"8px"`）。

@@ -13915,7 +13915,6 @@ pub struct Cascade {
         scope_base: usize,
     ) {
         if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= styles.len) return;
-        const entry_count = stack.count;
         const node = &doc.nodes.items[@as(usize, node_id)];
         let is_contain_style = false;
         let is_contents = false;
@@ -14060,29 +14059,6 @@ pub struct Cascade {
             if (!is_contents) {
                 stack.count = child_scope_base;
             }
-        }
-        if (!is_contents) {
-            let write_idx = entry_count;
-            let read_idx = entry_count;
-            while (read_idx < child_scope_base && read_idx < stack.count) : (read_idx += 1) {
-                const ent = stack.entries[read_idx];
-                let in_ancestor = false;
-                let ai: usize = 0;
-                while (ai < scope_base) : (ai += 1) {
-                    const aent = &stack.entries[ai];
-                    if (aent.name_len == ent.name_len && std.mem.eql(u8, aent.name[0..aent.name_len], ent.name[0..ent.name_len])) {
-                        in_ancestor = true;
-                        break;
-                    }
-                }
-                if (!in_ancestor) {
-                    if (write_idx != read_idx) {
-                        stack.entries[write_idx] = ent;
-                    }
-                    write_idx += 1;
-                }
-            }
-            stack.count = write_idx;
         }
     }
 

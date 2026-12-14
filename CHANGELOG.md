@@ -7731,3 +7731,8 @@
 - `src/js/impl/window_css_rawmap_impl.cp`: `kw == "revert"` 补齐 `"margin"` 简写从 `ua_map` 恢复四方向长属性。
 - `src/layout/layout.cp` & `src/render/painter.cp`: 对齐 `list-style-position: inside` 的 `display: list-item` 识别、128B 缓冲与 Ahem 字体度量（`css/css-lists/` 零回归 **118/182**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1558 进展。
+
+## Phase 1559: `/css/css-lists/` 118→119/182 (2026-12-14)
+- `src/css/cascade.cp`: 移除 `resolveCountersRecursive` 中误弹出同名祖先计数器的 `in_ancestor` 循环（`+0/-24` 行），`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 转绿，`/css/css-lists/` 实测 **118→119/182 (335/422)**。
+- `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`: 在 `resolveVarsInMap` 调用前挂载 `_element` 并在返回后清理（已过 4 门禁）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1559 进展。

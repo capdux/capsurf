@@ -2194,9 +2194,13 @@ fn gcsBuildLiveComputedMap(
                         }
                     }
                 }
+                if (gcsIsObj(element)) {
+                    * = JS_SetPropertyStr(ctx, re_map, "_element", JS_DupValue(ctx, element));
+                }
                 let rv_args: [1]JSValue = [re_map];
                 const rv_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_resolveVarsInMap", "resolveVarsInMap", 1, unsafe { @ptrCast(&rv_args[0]) });
                 JS_FreeValue(ctx, rv_r);
+                * = JS_SetPropertyStr(ctx, re_map, "_element", jsUndefined());
             }
             let ap2_args: [3]JSValue = [element, re_map, jp];
             const ap2_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap2_args[0]) });
