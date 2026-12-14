@@ -5432,3 +5432,7 @@
 ## Phase 1550: `CalcDims` 量纲指数运算与 `background-size` 单值 `" auto"` 剥离
 - **CSS Values 4 量纲抵消**：`isValidCalcSyntax` 由单 `u8` 升级为 `CalcDims { pct, angle, length }` 饱和指数加减并在顶层校验 `isSimple()`，打通 `initial-value-unit-arithmetic.html`。
 - **单值 `background-size` 括号感知剥离**：`cssom_norm_impl.cp` 会将单值改写为 `"<val> auto"`；通过括号平衡且顶层无空白/逗号的判定安全剥离尾随 `" auto"`，`background-size.html` 跃升至 32/35。
+
+## Phase 1551: TypedOM 254/256 收官与 `@property` 动画插值打通
+- **`/css/css-typed-om/` 里程碑**：补齐 `"background-size"` 长度/百分比校验后，全部 254 个有效（非 harness `<position>`）用例 100% 全绿。
+- **`@property` 注册与插值**：`cap:css` 将 `@property` 解析为 `CssRuleKind.Property`；同时 `animations_css_impl.cp` 补齐 5 处调用方期待的 `__capsurf_syncAtProperties` 全局钩子后，`custom-property-animation-used-in-shorthand` 立即通关。

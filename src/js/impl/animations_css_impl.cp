@@ -6362,6 +6362,229 @@ fn registerCssAnimSubclass(
     return proto;
 }
 
+fn stripAtPropQuotes(raw: []const u8): []const u8 {
+    const t = trimAscii(raw);
+    if (t.len >= 2 && ((t[0] == '"' && t[t.len - 1] == '"') || (t[0] == '\'' && t[t.len - 1] == '\''))) {
+        return t[1 .. t.len - 1];
+    }
+    return t;
+}
+
+fn parseAtPropertiesFromCssText(
+    ctx: *JSContext,
+    css: []const u8,
+    at_map: JSValue,
+    set_fn: JSValue,
+) {
+    let i: usize = 0;
+    while (i < css.len) {
+        if (css[i] == '/' && i + 1 < css.len && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < css.len) i += 2 else i = css.len;
+            continue;
+        }
+        if (css[i] == '@' && startsWithIgnoreCase(css[i..], "@property")) {
+            const p = i + 9;
+            if (p < css.len && (css[p] == ' ' || css[p] == '\t' || css[p] == '\r' || css[p] == '\n')) {
+                const open_opt = std.mem.indexOfScalarPos(u8, css, p, '{');
+                if (open_opt == null) break;
+                const open_idx = open_opt.?;
+                const prop_name = trimAscii(css[p..open_idx]);
+                let depth: usize = 1;
+                let j = open_idx + 1;
+                let in_sq = false;
+                let in_dq = false;
+                while (j < css.len && depth > 0) : (j += 1) {
+                    const ch = css[j];
+                    if (ch == '\\' && j + 1 < css.len) {
+                        j += 1;
+                        continue;
+                    }
+                    if (ch == '\'' && !in_dq) {
+                        in_sq = !in_sq;
+                    } else if (ch == '"' && !in_sq) {
+                        in_dq = !in_dq;
+                    } else if (!in_sq && !in_dq) {
+                        if (ch == '/' && j + 1 < css.len && css[j + 1] == '*') {
+                            j += 2;
+                            while (j + 1 < css.len && !(css[j] == '*' && css[j + 1] == '/')) : (j += 1) {}
+                            if (j + 1 < css.len) j += 1;
+                            continue;
+                        }
+                        if (ch == '{') {
+                            depth += 1;
+                        } else if (ch == '}') {
+                            depth -= 1;
+                            if (depth == 0) break;
+                        }
+                    }
+                }
+                if (depth == 0 && std.mem.startsWith(u8, prop_name, "--") && prop_name.len > 2) {
+                    const body = css[open_idx + 1 .. j];
+                    let has_syntax = false;
+                    let syntax_val: []const u8 = "";
+                    let has_inherits = false;
+                    let inherits_val = false;
+                    let has_initial = false;
+                    let initial_val: []const u8 = "";
+
+                    let di: usize = 0;
+                    while (di < body.len) {
+                        let semi = di;
+                        let d_sq = false;
+                        let d_dq = false;
+                        while (semi < body.len) : (semi += 1) {
+                            const c = body[semi];
+                            if (c == '\\' && semi + 1 < body.len) {
+                                semi += 1;
+                                continue;
+                            }
+                            if (c == '\'' && !d_dq) {
+                                d_sq = !d_sq;
+                            } else if (c == '"' && !d_sq) {
+                                d_dq = !d_dq;
+                            } else if (c == ';' && !d_sq && !d_dq) {
+                                break;
+                            }
+                        }
+                        const decl = trimAscii(body[di..semi]);
+                        di = if (semi < body.len) semi + 1 else body.len;
+                        if (decl.len == 0) continue;
+                        if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                            const dname = trimAscii(decl[0..colon]);
+                            if (eqlIgnoreCase(dname, "syntax")) {
+                                const unq = stripAtPropQuotes(trimAscii(decl[colon + 1 ..]));
+                                if (unq.len > 0) {
+                                    syntax_val = unq;
+                                    has_syntax = true;
+                                }
+                            } else if (eqlIgnoreCase(dname, "inherits")) {
+                                const dval = trimAscii(decl[colon + 1 ..]);
+                                if (eqlIgnoreCase(dval, "true")) {
+                                    inherits_val = true;
+                                    has_inherits = true;
+                                } else if (eqlIgnoreCase(dval, "false")) {
+                                    inherits_val = false;
+                                    has_inherits = true;
+                                }
+                            } else if (eqlIgnoreCase(dname, "initial-value")) {
+                                initial_val = trimAscii(decl[colon + 1 ..]);
+                                has_initial = true;
+                            }
+                        }
+                    }
+
+                    const is_univ = std.mem.eql(u8, trimAscii(syntax_val), "*");
+                    if (has_syntax && has_inherits && (is_univ || has_initial)) {
+                        const entry = JS_NewObject(ctx);
+                        * = unsafe { JS_SetPropertyStr(ctx, entry, "syntax", newJsStr(ctx, syntax_val)) };
+                        * = unsafe { JS_SetPropertyStr(ctx, entry, "inherits", jsBool(inherits_val)) };
+                        if (has_initial) {
+                            * = unsafe { JS_SetPropertyStr(ctx, entry, "initialValue", newJsStr(ctx, initial_val)) };
+                        }
+                        const key_js = newJsStr(ctx, prop_name);
+                        const sr = callJsTwoArg(ctx, set_fn, at_map, key_js, entry);
+                        if (jsIsException(sr)) clearPendingException(ctx) else JS_FreeValue(ctx, sr);
+                        JS_FreeValue(ctx, key_js);
+                        JS_FreeValue(ctx, entry);
+                    }
+                }
+                i = if (j < css.len) j + 1 else css.len;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+@c fn qjs_sync_at_properties(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let doc = if (argc >= 1) unsafe { JS_DupValue(ctx, argv[0]) } else unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    if (jsIsException(doc) || doc.tag != JS_TAG_OBJECT) {
+        if (jsIsException(doc)) clearPendingException(ctx) else JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
+    if (jsIsException(doc) || doc.tag != JS_TAG_OBJECT) {
+        if (jsIsException(doc)) clearPendingException(ctx) else JS_FreeValue(ctx, doc);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, doc);
+
+    const at_map = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_atProperties") };
+    if (jsIsException(at_map) || at_map.tag != JS_TAG_OBJECT) {
+        if (jsIsException(at_map)) clearPendingException(ctx) else JS_FreeValue(ctx, at_map);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, at_map);
+
+    const clear_fn = unsafe { JS_GetPropertyStr(ctx, at_map, "clear") };
+    if (!jsIsException(clear_fn) && JS_IsFunction(ctx, clear_fn)) {
+        const cr = callJsZeroArg(ctx, clear_fn, at_map);
+        if (jsIsException(cr)) clearPendingException(ctx) else JS_FreeValue(ctx, cr);
+    } else if (jsIsException(clear_fn)) {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, clear_fn);
+
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, at_map, "set") };
+    if (jsIsException(set_fn) || !JS_IsFunction(ctx, set_fn)) {
+        if (jsIsException(set_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, set_fn);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, set_fn);
+
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    if (jsIsException(qsa) || !JS_IsFunction(ctx, qsa)) {
+        if (jsIsException(qsa)) clearPendingException(ctx) else JS_FreeValue(ctx, qsa);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, qsa);
+
+    const sel_js = newJsStr(ctx, "style");
+    const snodes = callJsOneArg(ctx, qsa, doc, sel_js);
+    JS_FreeValue(ctx, sel_js);
+    if (jsIsException(snodes) || snodes.tag != JS_TAG_OBJECT) {
+        if (jsIsException(snodes)) clearPendingException(ctx) else JS_FreeValue(ctx, snodes);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, snodes);
+
+    const len_v = unsafe { JS_GetPropertyStr(ctx, snodes, "length") };
+    let len_f: f64 = 0.0;
+    const ok_len = !jsIsException(len_v) && jsValToDouble(ctx, len_v, &len_f);
+    if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+    if (!ok_len || len_f <= 0.0) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const count: u32 = @intFromFloat(len_f);
+    let idx: u32 = 0;
+    while (idx < count) : (idx += 1) {
+        const sn = JS_GetPropertyUint32(ctx, snodes, idx);
+        if (jsIsException(sn) || sn.tag != JS_TAG_OBJECT) {
+            if (jsIsException(sn)) clearPendingException(ctx) else JS_FreeValue(ctx, sn);
+            continue;
+        }
+        defer JS_FreeValue(ctx, sn);
+        const txt_v = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
+        if (!jsIsException(txt_v) && !jsIsNull(txt_v) && !jsIsUndefined(txt_v)) {
+            if (css := jsValToDupeStr(ctx, txt_v, alloc)) {
+                defer freeSlice(alloc, css);
+                if (std.mem.indexOfScalar(u8, css, '@') != null) {
+                    parseAtPropertiesFromCssText(ctx, css, at_map, set_fn);
+                }
+            }
+        } else if (jsIsException(txt_v)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, txt_v);
+    }
+    return jsUndefined();
+}
+
 pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. Internal GC-tracked state classes
     if (g_el_css_anim_state_class_id == 0) {
@@ -6455,6 +6678,7 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
     defineMethod(ctx, global_obj, "__capsurf_sample_active_animations", qjs_sample_active_animations, 0);
     defineMethod(ctx, global_obj, "__capsurf_hasActiveCssAnimOrTrans", qjs_has_active_css_anim_or_trans, 0);
     defineMethod(ctx, global_obj, "__capsurf_syncCssTransitionsAndAnimations", qjs_sync_css_transitions_and_animations, 4);
+    defineMethod(ctx, global_obj, "__capsurf_syncAtProperties", qjs_sync_at_properties, 1);
     defineMethod(ctx, global_obj, "__capsurf_notifyCssStyleChange", qjs_notify_css_style_change, 1);
     defineMethod(ctx, global_obj, "__capsurf_ensureBeforeChangeSnapshot", qjs_ensure_before_change_snapshot, 1);
     defineMethod(ctx, global_obj, "__capsurf_flushPendingStyleChecks", qjs_flush_pending_style_checks, 0);

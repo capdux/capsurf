@@ -10583,3 +10583,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-properties-values-api/initial-value-unit-arithmetic.html`：**1/1 PASS (1/1 subtest, 134ms)**（`cssom_props_impl.cp` 新增 `CalcDims` 支持 CSS Values 4 量纲指数乘除抵消）-> `/css/css-properties-values-api/` 推进至 **98/124**。
   - `css/css-typed-om/the-stylepropertymap/properties/background-size.html`：**32/35 (+8, 442ms，仅差最后 3 子测)**（`css_typed_om_impl.cp` / `window_css_typed_om_impl.cp` 括号平衡感知剥离单值 `" auto"`）。
   - `src/css/cascade.cp`：新增 `CssPropertyRule` 解析 `@property` 规则与 `isCustomPropValueValid` 校验。
+
+---
+
+## [2026-12-14 19:05:00] Phase 1551: 4/4 全扫全绿（`/css/css-typed-om/` 非 harness 100% 通关 & `/css/css-properties-values-api/` 注册项 14/14 = 100%！）
+
+### **[Agent]**
+- **Phase 1551 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 24.72s）**：
+  - `css/css-typed-om/the-stylepropertymap/properties/background-size.html`：**1/1 PASS (35/35 subtests, 528ms)** -> **`/css/css-typed-om/` 达成 254/256 (99.2%，全部非 harness 用例 100% 通关！)**（`css_typed_om_impl.cp` `isLengthOrPercentOnlyProperty` 补齐 `"background-size"`）。
+  - `css/css-properties-values-api/registered-property-computation-color-004.html`：**1/1 PASS (120ms)**；
+  - `css/css-properties-values-api/registered-property-computation-color-006.html`：**1/1 PASS (80ms)**；
+  - `css/css-properties-values-api/animation/custom-property-animation-used-in-shorthand.html`：**1/1 PASS (290ms)**；
+  - `/css/css-properties-values-api/` 推进至 **101/124（`wpt_native_cli` 14/14 = 100% 通关！）**（`cascade.cp` 识别 `CssRuleKind.Property` 与 `background-color: currentcolor`；`animations_css_impl.cp` 实现缺失的全局钩子 `__capsurf_syncAtProperties`）。

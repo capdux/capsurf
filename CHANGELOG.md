@@ -7689,3 +7689,9 @@
 - `src/js/impl/css_typed_om_impl.cp` & `src/js/impl/window_css_typed_om_impl.cp`: 新增 `stripBgSizeSingleAuto` / `wctStripBgSizeSingleAuto`，`background-size.html` 升至 **32/35 (+8)**。
 - `src/css/cascade.cp`: 新增 `CssPropertyRule` 解析 `@property` 与 `isCustomPropValueValid` 校验。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1550 进展。
+
+## Phase 1551: `/css/css-typed-om/` 非 harness 100% (254/256) & `/css/css-properties-values-api/` +3 (2026-12-14)
+- `src/js/impl/css_typed_om_impl.cp`: `isLengthOrPercentOnlyProperty` 补齐 `"background-size"`，`background-size.html` **35/35 (100% PASS)**，`/css/css-typed-om/` **254/256 (99.2%)** 非 harness 全部通关。
+- `src/css/cascade.cp`: 识别 `CssRuleKind.Property` 与 `background-color: currentcolor`，`registered-property-computation-color-004` & `-006` 双 **1/1 (100% PASS)**。
+- `src/js/impl/animations_css_impl.cp`: 实现全局钩子 `__capsurf_syncAtProperties` 同步 `@property` 至 `globalThis.__capsurf_atProperties`，`custom-property-animation-used-in-shorthand.html` **1/1 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1551 进展。

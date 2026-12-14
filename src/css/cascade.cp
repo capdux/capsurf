@@ -9231,6 +9231,11 @@ pub struct ComputedStyle {
                     _.bg_dark_color = ld.dark;
                     _.background_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
                 }
+            } else if (std.ascii.eqlIgnoreCase(trimmed_bg, "currentcolor")) {
+                if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                    _.has_bg_light_dark = false;
+                    _.background_color = _.color;
+                }
             } else if (c := Cascade.parseColorTokenFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                     _.has_bg_light_dark = false;
@@ -11168,7 +11173,7 @@ pub struct StyleSheet {
                         sheet.font_faces[sheet.font_face_count] = ff;
                         sheet.font_face_count += 1;
                     }
-                } else if (nr.kind == CssRuleKind.Unknown) {
+                } else if (nr.kind == CssRuleKind.Property || nr.kind == CssRuleKind.Unknown) {
                     if (pr := CssPropertyRule.parse(nr.prelude, nr.nested_body)) {
                         sheet.appendPropertyRule(pr);
                     } else if (sheet.counter_style_count < 16) {
@@ -11273,7 +11278,7 @@ pub struct StyleSheet {
                 StyleSheet.appendContainerRule(sheet, r);
             } else if (r.kind == CssRuleKind.Keyframes) {
                 StyleSheet.appendKeyframesRule(sheet, r, -1);
-            } else if (r.kind == CssRuleKind.Unknown) {
+            } else if (r.kind == CssRuleKind.Property || r.kind == CssRuleKind.Unknown) {
                 if (pr := CssPropertyRule.parse(r.prelude, r.nested_body)) {
                     sheet.appendPropertyRule(pr);
                 } else if (sheet.counter_style_count < 16) {

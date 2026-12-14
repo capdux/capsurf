@@ -6124,7 +6124,8 @@ fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
         std.mem.eql(u8, prop, "border-start-start-radius") ||
         std.mem.eql(u8, prop, "border-start-end-radius") ||
         std.mem.eql(u8, prop, "border-end-start-radius") ||
-        std.mem.eql(u8, prop, "border-end-end-radius");
+        std.mem.eql(u8, prop, "border-end-end-radius") ||
+        std.mem.eql(u8, prop, "background-size");
 }
 
 fn isNumberOnlyProperty(prop: []const u8): bool {
