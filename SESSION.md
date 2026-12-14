@@ -10651,3 +10651,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/filter-effects/backdrop-filter-svg-blur.html`：`diff_pixels` `2500 → 1020`、`max_delta` `128 → 64`（`painter.cp` SVG 元素应用 `opacity` / `fill-opacity` / `stroke-opacity`，剩余为 `backdrop-filter: blur(10px)` 叠加区域）；
   - `src/js/impl/animations_css_impl.cp`：`interpolateAnimValue` 增加 `round` 后负半径归零、`resolveWideAndVars` 增加 `clip-path: initial -> none`（`clip-path-interpolation-discrete.html` 仍 `156/168`，18.9s，CSS Animations 路径仍输出 `"initial "`；`interpolation.html` 仍 `1/3`）；
   - `/css/filter-effects/` 实测校准为 **146/164**（余项需 `cascade.cp` 支持 `filter`/`backdrop-filter` 属性解析与 containing block）。
+
+---
+
+## [2026-12-14 19:38:00] Phase 1557: `/css/css-conditional/` 推进至 133/135 (98.5%)
+
+### **[Agent]**
+- **Phase 1557 编译与实测（`bin_wpt_dbg/wpt_native_cli`, 23.94s, `WPT_THREADS=1`, `systemd-run`）**：
+  - `css/css-conditional/container-queries/transition-scrollbars.html`：**1/1 PASS (172ms)**，`/css/css-conditional/` 推进至 **133/135 (98.5%)**，仅余 `multiple-conditions-001` 与 `transition-style-change-event-002`；
+  - `src/css/cascade.cp`：`isRevertOrAllDecl` 与 revert 消除循环扩展至普通属性 `var(--unknown, revert)` 展开判定（`revert-in-fallback.html` 仍 `2/4`，`margin` 返回 `"0px"` 而非 `"8px"`，需排查 `window_css_gcs_impl.cp` UA `margin` 回退）；
+  - `src/js/dom_binding.cp`：`offsetLeft`/`offsetTop` 新增 `ensureCssTransitionSnapshotsOnFlush`（`transition-style-change-event-002` 仍 `0/1`）。

@@ -5455,3 +5455,7 @@
 ## Phase 1556: 圆角 `overflow: hidden` 裁剪与 SVG 元素透明度支持
 - **圆角溢出裁剪**：`painter.cp` 原先对 `overflow: hidden` 仅做矩形 `pad_r` 求交，导致 `border-radius: 80px; overflow: hidden` 容器角落的青色子盒未被裁掉；新增 `overflow_round_clip` 压栈/弹出后 `backdrop-filter-opacity-rounded-clip.html` 一次性通过（83ms）。
 - **SVG 元素透明度**：`paintSvgChildrenDirect` 原先忽略 `<rect opacity="0.5">`，造成 `2500px / max_delta=128`；接入 `scaleColorAlpha` 后误差降至 `1020px / max_delta=64`。
+
+## Phase 1557: `container-queries/transition-scrollbars` 全绿与 `var(--unknown, revert)` 展开判定
+- **常规属性 `var(..., revert)` 展开**：原先 `cascade.cp` 仅在 `--*` 属性上触发 `resolveVarExprBuf` 判定 `revert`；放开普通属性后 `margin: -1px` 不再穿透，后续只需在 `window_css_gcs_impl.cp` 补齐 `body` UA `8px` margin 回退。
+- **`offsetLeft`/`offsetTop` 过渡快照**：在内联 `<script>` 早于 `DOMContentLoaded` 的强制布局读取点触发 `__capsurf_initCssTransitionSnapshots()`。

@@ -12024,7 +12024,15 @@ pub struct Cascade {
         if (std.ascii.eqlIgnoreCase(dname, "all")) return true;
         const dval = std.mem.trim(u8, prop.value, " \t\r\n");
         if (isCssRevertKeyword(dval)) return true;
-        if (std.mem.startsWith(u8, dname, "--") && ComputedStyle.hasVarCallIgnoreCase(dval)) return true;
+        if (ComputedStyle.hasVarCallIgnoreCase(dval)) {
+            if (std.mem.startsWith(u8, dname, "--")) return true;
+            if (dval.len >= 6) {
+                let ri: usize = 0;
+                while (ri + 6 <= dval.len) : (ri += 1) {
+                    if (std.ascii.eqlIgnoreCase(dval[ri .. ri + 6], "revert")) return true;
+                }
+            }
+        }
         return false;
     }
 
@@ -13094,7 +13102,7 @@ pub struct Cascade {
                     const dname = std.mem.trim(u8, cur.prop.name, " \t\r\n");
                     let dval = std.mem.trim(u8, cur.prop.value, " \t\r\n");
                     let var_buf: [1024]u8 = undefined;
-                    if (std.mem.startsWith(u8, dname, "--") && ComputedStyle.hasVarCallIgnoreCase(dval)) {
+                    if (ComputedStyle.hasVarCallIgnoreCase(dval)) {
                         let syn_inv = false;
                         let cmp_inv = false;
                         const resolved = probe_style.resolveVarExprBuf(dval, &var_buf, &syn_inv, &cmp_inv);

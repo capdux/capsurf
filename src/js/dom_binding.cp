@@ -401,6 +401,7 @@ pub struct JsDomContext {
     cached_styles: ([]ComputedStyle)? = null,
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
+    css_transition_snapshots_inited: bool = false,
     emulated_media_print: bool = false,
     device_scale_factor: f32 = 1.0,
     paint_prepares: u64 = 0,
@@ -3818,12 +3819,37 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     return @round(el_doc_coord - op_origin);
 }
 
+fn ensureCssTransitionSnapshotsOnFlush(ctx: *JSContext, dom_ctx: *JsDomContext) {
+    if (dom_ctx.css_transition_snapshots_inited) return;
+    dom_ctx.css_transition_snapshots_inited = true;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const init_fn = JS_GetPropertyStr(ctx, global, "__capsurf_initCssTransitionSnapshots");
+    if (jsIsException(init_fn)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    defer JS_FreeValue(ctx, init_fn);
+    if (JS_IsFunction(ctx, init_fn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = JS_Call(ctx, init_fn, global, 0, unsafe { @ptrCast(&dummy[0]) });
+        if (jsIsException(r)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
 @c fn js_element_get_offset_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsFloat(0.0);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    ensureCssTransitionSnapshotsOnFlush(ctx, el.dom_ctx);
     return jsFloat(@floatCast(computeOffsetCoordNative(ctx, el.dom_ctx, el.node_id, false)));
 }
 
@@ -3833,6 +3859,7 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsFloat(0.0);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    ensureCssTransitionSnapshotsOnFlush(ctx, el.dom_ctx);
     return jsFloat(@floatCast(computeOffsetCoordNative(ctx, el.dom_ctx, el.node_id, true)));
 }
 

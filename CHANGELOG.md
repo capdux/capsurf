@@ -7719,3 +7719,8 @@
 - `src/render/painter.cp`: `paintNodeRecursive` 在 `overflow: hidden` 且存在圆角时压入圆角 `ResolvedClipShape`（`backdrop-filter-opacity-rounded-clip.html` **1/1 PASS**）；`paintSvgChildrenDirect` 支持 `opacity` / `fill-opacity` / `stroke-opacity`（`backdrop-filter-svg-blur.html` 误差 `2500→1020px`，`max_delta` `128→64`）。
 - `src/js/impl/animations_css_impl.cp`: `interpolateAnimValue` 对 `inset`/`xywh`/`rect` 在 `round` 后的负半径归零，`resolveWideAndVars` 将 `clip-path: initial` 映射为 `"none"`（已过 `cpc fix` + `cpc brief` 门禁）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1556 进展。
+
+## Phase 1557: `/css/css-conditional/` 133/135 (98.5%) (2026-12-14)
+- `src/css/cascade.cp`: `isRevertOrAllDecl` 与 revert 消除循环支持普通属性中 `var(--unknown, revert)` 先展开再判定 `revert`（已过 4 门禁）。
+- `src/js/dom_binding.cp`: `js_element_get_offset_left`/`js_element_get_offset_top` 新增 `ensureCssTransitionSnapshotsOnFlush` 触发首次过渡快照初始化（已过 4 门禁）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `container-queries/transition-scrollbars` **1/1 PASS**，`/css/css-conditional/` 升至 **133/135 (98.5%)**。
