@@ -4950,14 +4950,25 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        ok = true;
         \\      } else if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
         \\        ok = true;
-        \\      } else if (/\.(png|jpe?g|gif|webp|svg|bmp)(?:[?#]|$)/i.test(resolvedSrc)) {
-        \\        w = 16; h = 16; ok = true;
+        \\      } else if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) {
+        \\        ok = true;
+        \\      } else if (b.length >= 4 && b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && b[3] === 0x00) {
+        \\        ok = true;
+        \\      } else if (b.length >= 4) {
+        \\        var head = "";
+        \\        var n = b.length < 256 ? b.length : 256;
+        \\        for (var i = 0; i < n; i++) head += String.fromCharCode(b[i]);
+        \\        if (head.indexOf("<svg") !== -1 || head.indexOf("<SVG") !== -1) {
+        \\          w = 300; h = 150; ok = true;
+        \\        }
         \\      }
         \\      img._imgComplete = true;
         \\      img._lastCandidate = rawSrc;
         \\      if (ok) {
         \\        img._imgError = false;
         \\        img._lastDims = { width: w, height: h };
+        \\        if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
+        \\        globalThis.__capsurf_loadedImages[resolvedSrc] = { width: w, height: h };
         \\        img.dispatchEvent(new Event("load"));
         \\      } else {
         \\        img._imgError = true;

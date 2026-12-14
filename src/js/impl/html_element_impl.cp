@@ -3365,7 +3365,7 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
         const alloc = std.heap.c_allocator;
         let ok_ns = false;
         if (ns_s := heJsValToSlice(ctx, ns, alloc)) {
-            ok_ns = std.mem.eql(u8, ns_s, XHTML_NS) || std.mem.eql(u8, ns_s, SVG_NS) || std.mem.eql(u8, ns_s, MATHML_NS);
+            ok_ns = ns_s.len == 0 || std.mem.eql(u8, ns_s, XHTML_NS) || std.mem.eql(u8, ns_s, SVG_NS) || std.mem.eql(u8, ns_s, MATHML_NS);
             alloc.free(ns_s);
         }
         JS_FreeValue(ctx, ns);

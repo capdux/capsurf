@@ -5608,3 +5608,7 @@
 ## Phase 1597: 图片加载/缓存异步事件与未知标签 `innerText` 行内降级
 - **`the-img-element/` (+6 子测)**：修复 `wptNativeLoadFixture` 对二进制图片返回空串导致的误报 `error` 回归，并补充缓存命中异步 `load` 派发，`sizes-auto-dynamic-attributes.html` 推进至仅余 1 个子测。
 - **`innerText/getter.html` (+6 子测)**：规避 `cascade.cp:5214` 未知标签默认 `block` 导致的 `<x>` 虚假换行，后续可在 `cascade.cp` 根治默认 `display: inline`。
+
+## Phase 1598: 图片真实嗅探/缓存闭环（4/5）与 `::first-line` `innerText` 转换
+- **`the-img-element/` 跃升至 4/5 (27/28)**：`__capsurf_fetchImageLoad` 严格魔数嗅探 + 写入 `__capsurf_loadedImages` 缓存使 `img.complete.html` 全绿；`<picture><img>` 连接时触发源选择使 `sizes-auto-dynamic-attributes.html` 全绿；仅剩 `cloneNode` `img.dataset`。
+- **`innerText/getter.html` (235/276)**：打通 `::first-line` `text-transform`（含 `width: 0` 零宽盒首词截断），下步攻克 `::first-letter` 与 `<textarea>`。

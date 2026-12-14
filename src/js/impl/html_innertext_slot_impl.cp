@@ -1083,6 +1083,22 @@ fn itsGetComputedStyleSafe(ctx: *JSContext, el: JSValue): JSValue {
     return res;
 }
 
+fn itsGetComputedStylePseudoSafe(ctx: *JSContext, el: JSValue, pseudo: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "getComputedStyle") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    const p_val = jsNewString(ctx, pseudo);
+    defer JS_FreeValue(ctx, p_val);
+    const res = itsCall2(ctx, fn_val, g, el, p_val);
+    if (jsIsException(res)) {
+        itsClearException(ctx);
+        return jsNull();
+    }
+    return res;
+}
+
 fn itsIsHiddenTag(tag: []const u8): bool {
     return std.mem.eql(u8, tag, "script") ||
         std.mem.eql(u8, tag, "style") ||
@@ -1414,6 +1430,31 @@ fn itsHasNextRenderedSiblingWithDisplay(ctx: *JSContext, el: JSValue, target_dis
     return false;
 }
 
+fn itsGetCsPropTrimLower(
+    ctx: *JSContext,
+    cs: JSValue,
+    camel: [*:0]const u8,
+    kebab: [*:0]const u8,
+    alloc: std.mem.Allocator,
+): ([]u8)? {
+    if (!itsIsObject(cs)) return null;
+    if (v1 := itsGetPropStrAlloc(ctx, cs, camel, alloc)) {
+        defer alloc.free(v1);
+        if (tl := itsTrimLowerDup(alloc, v1)) {
+            if (tl.len > 0) return tl;
+            alloc.free(tl);
+        }
+    }
+    if (v2 := itsGetPropStrAlloc(ctx, cs, kebab, alloc)) {
+        defer alloc.free(v2);
+        if (tl := itsTrimLowerDup(alloc, v2)) {
+            if (tl.len > 0) return tl;
+            alloc.free(tl);
+        }
+    }
+    return null;
+}
+
 fn itsGetStylePropTrimLower(
     ctx: *JSContext,
     cs: JSValue,
@@ -1422,21 +1463,8 @@ fn itsGetStylePropTrimLower(
     kebab: [*:0]const u8,
     alloc: std.mem.Allocator,
 ): ([]u8)? {
-    if (itsIsObject(cs)) {
-        if (v1 := itsGetPropStrAlloc(ctx, cs, camel, alloc)) {
-            defer alloc.free(v1);
-            if (tl := itsTrimLowerDup(alloc, v1)) {
-                if (tl.len > 0) return tl;
-                alloc.free(tl);
-            }
-        }
-        if (v2 := itsGetPropStrAlloc(ctx, cs, kebab, alloc)) {
-            defer alloc.free(v2);
-            if (tl := itsTrimLowerDup(alloc, v2)) {
-                if (tl.len > 0) return tl;
-                alloc.free(tl);
-            }
-        }
+    if (v := itsGetCsPropTrimLower(ctx, cs, camel, kebab, alloc)) {
+        return v;
     }
     const style = unsafe { JS_GetPropertyStr(ctx, node, "style") };
     defer JS_FreeValue(ctx, style);
@@ -1450,6 +1478,133 @@ fn itsGetStylePropTrimLower(
         }
     }
     return null;
+}
+
+fn itsIsZeroLength(s: []const u8): bool {
+    if (s.len == 0) return false;
+    if (s[0] != '0') return false;
+    let i: usize = 1;
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        let saw_digit = false;
+        while (i < s.len && s[i] == '0') : (i += 1) {
+            saw_digit = true;
+        }
+        if (!saw_digit) return false;
+    }
+    if (i < s.len && s[i] >= '0' && s[i] <= '9') return false;
+    const unit = s[i..];
+    return unit.len == 0 ||
+        std.mem.eql(u8, unit, "px") ||
+        std.mem.eql(u8, unit, "em") ||
+        std.mem.eql(u8, unit, "rem") ||
+        std.mem.eql(u8, unit, "ch") ||
+        std.mem.eql(u8, unit, "ex") ||
+        std.mem.eql(u8, unit, "%") ||
+        std.mem.eql(u8, unit, "vw") ||
+        std.mem.eql(u8, unit, "vh") ||
+        std.mem.eql(u8, unit, "vmin") ||
+        std.mem.eql(u8, unit, "vmax") ||
+        std.mem.eql(u8, unit, "pt") ||
+        std.mem.eql(u8, unit, "cm") ||
+        std.mem.eql(u8, unit, "mm") ||
+        std.mem.eql(u8, unit, "in") ||
+        std.mem.eql(u8, unit, "pc") ||
+        std.mem.eql(u8, unit, "q");
+}
+
+fn itsHasZeroWidth(ctx: *JSContext, cs: JSValue, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (cw := itsGetCsPropTrimLower(ctx, cs, "width", "width", alloc)) {
+        defer alloc.free(cw);
+        if (itsIsZeroLength(cw)) return true;
+    }
+    const style = unsafe { JS_GetPropertyStr(ctx, node, "style") };
+    defer JS_FreeValue(ctx, style);
+    if (itsIsObject(style)) {
+        if (sw := itsGetPropStrAlloc(ctx, style, "width", alloc)) {
+            defer alloc.free(sw);
+            if (tl := itsTrimLowerDup(alloc, sw)) {
+                defer alloc.free(tl);
+                if (itsIsZeroLength(tl)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn itsApplyFirstLineTransform(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    items: *std.ArrayList(RenderedItem),
+    items_start: usize,
+    node: JSValue,
+    cs: JSValue,
+    base_tt: []const u8,
+) {
+    const fl_cs = itsGetComputedStylePseudoSafe(ctx, node, "::first-line");
+    defer JS_FreeValue(ctx, fl_cs);
+    if (!itsIsObject(fl_cs)) return;
+
+    const fl_tt = itsGetCsPropTrimLower(ctx, fl_cs, "textTransform", "text-transform", alloc) orelse return;
+    defer alloc.free(fl_tt);
+
+    if (std.mem.eql(u8, fl_tt, base_tt)) return;
+    if (!std.mem.eql(u8, fl_tt, "uppercase") && !std.mem.eql(u8, fl_tt, "lowercase")) return;
+
+    const zero_width = itsHasZeroWidth(ctx, cs, node, alloc);
+    let seen_text = false;
+    let idx: usize = items_start;
+    while (idx < items.items.len) : (idx += 1) {
+        const kind = items.items[idx].kind;
+        if (kind == .Br) {
+            if (seen_text) break;
+            break;
+        }
+        if (kind == .Rb) {
+            if (seen_text) break;
+            continue;
+        }
+        if (kind != .Text) continue;
+
+        const cur_txt = items.items[idx].text;
+        if (cur_txt.len == 0) continue;
+
+        if (zero_width) {
+            let split_idx: usize = cur_txt.len;
+            let pos: usize = 0;
+            while (pos < cur_txt.len) : (pos += 1) {
+                const c = cur_txt[pos];
+                const is_ws = c == ' ' || c == '\t' || c == '\n' || c == '\r';
+                if (!is_ws) {
+                    seen_text = true;
+                } else if (seen_text) {
+                    split_idx = pos;
+                    break;
+                }
+            }
+            if (split_idx < cur_txt.len) {
+                if (split_idx > 0) {
+                    const prefix_dup = alloc.alloc(u8, split_idx) catch break;
+                    std.mem.copyForwards(u8, prefix_dup, cur_txt[0..split_idx]);
+                    const prefix_tt = itsApplyTextTransform(ctx, alloc, prefix_dup, fl_tt);
+                    defer alloc.free(prefix_tt);
+                    const rest = cur_txt[split_idx..];
+                    const joined = alloc.alloc(u8, prefix_tt.len + rest.len) catch break;
+                    std.mem.copyForwards(u8, joined[0..prefix_tt.len], prefix_tt);
+                    std.mem.copyForwards(u8, joined[prefix_tt.len..], rest);
+                    alloc.free(cur_txt);
+                    items.items[idx].text = joined;
+                }
+                break;
+            }
+            if (seen_text) {
+                items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt);
+            }
+        } else {
+            seen_text = true;
+            items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt);
+        }
+    }
 }
 
 fn itsApplyTextTransform(ctx: *JSContext, alloc: std.mem.Allocator, raw: []u8, tt: []const u8): []u8 {
@@ -1718,6 +1873,9 @@ fn itsWalkRenderedText(
         if (skip_cv) return;
     }
 
+    const is_block_container = is_block || (is_root && itsIsBlockDisplay(disp));
+    const items_start = items.items.len;
+
     const kids = itsGetChildrenArray(ctx, node);
     defer JS_FreeValue(ctx, kids);
     const klen = itsGetArrayLength(ctx, kids);
@@ -1737,6 +1895,10 @@ fn itsWalkRenderedText(
             ch = next;
         }
         JS_FreeValue(ctx, ch);
+    }
+
+    if (is_block_container && items.items.len > items_start) {
+        itsApplyFirstLineTransform(ctx, alloc, items, items_start, node, cs, tt);
     }
 
     if (!is_root) {

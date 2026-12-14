@@ -1153,6 +1153,22 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         JS_FreeValue(ctx, p_src);
                         p_src = nodeGetAttr(ctx, node, "src");
                     }
+                    if (!jsToBool(ctx, p_src)) {
+                        const sel_fn = JS_GetPropertyStr(ctx, g, "__capsurf_selectImageSource");
+                        if (JS_IsFunction(ctx, sel_fn)) {
+                            let sargs: [1]JSValue = [node];
+                            const cand = unsafe { JS_Call(ctx, sel_fn, g, 1, @ptrCast(&sargs[0])) };
+                            if (jsIsException(cand)) {
+                                clearExc(ctx);
+                            } else if (jsToBool(ctx, cand)) {
+                                JS_FreeValue(ctx, p_src);
+                                p_src = cand;
+                            } else {
+                                JS_FreeValue(ctx, cand);
+                            }
+                        }
+                        JS_FreeValue(ctx, sel_fn);
+                    }
                     deletePropStr(ctx, node, "_pendingFramelessLoad");
                     if (jsToBool(ctx, p_src)) {
                         let args: [3]JSValue = [node, p_src, jsBool(true)];

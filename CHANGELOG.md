@@ -7945,3 +7945,10 @@
 - `src/js/impl/html_image_iframe_impl.cp`: `fbytes.len == 0 && has_fetch_helper` 时回退真实 fetch 路径；新增 `qjs_ii_fire_cached_load_cb` 在缓存命中后异步派发 `load` 事件（`/the-img-element/` **18/28 → 24/28**）。
 - `src/js/impl/html_innertext_slot_impl.cp`: `itsGetElDisplayWithCs` 对未知/非块级标签且无 float/abspos/flex-grid 块化时降级 `"inline"`（`getter.html` **227/276 → 233/276**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1597 进展。
+
+## Phase 1598: `the-img-element` 4/5 (`img.complete` & `sizes-auto` 全绿) & `innerText` `::first-line` (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: `__capsurf_fetchImageLoad` 移除扩展名无条件成功兜底、补齐 BMP/ICO/SVG 嗅探，并写入 `globalThis.__capsurf_loadedImages` 缓存。
+- `src/js/impl/node_dom_core_impl.cp`: `executeConnectedScriptsHelper` 为无 `src`/`srcset` 的 `<picture><img>` 调用 `__capsurf_selectImageSource`（`/the-img-element/` **4/5, 27/28**）。
+- `src/js/impl/html_element_impl.cp`: `qjs_he_get_dataset` 放宽 `ns_s.len == 0` 兼容。
+- `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsGetComputedStylePseudoSafe` / `itsApplyFirstLineTransform` 补齐 `::first-line` `text-transform`（`getter.html` **233 → 235/276**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1598 进展。

@@ -11036,3 +11036,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1597 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**18/28 → 24/28 (+6 子测!)**（`sizes-auto-dynamic-attributes.html` 仅余 1 子测 `picture source removal`）；
   - **`/html/dom/elements/the-innertext-and-outertext-properties/getter.html`**：**227/276 → 233/276 (+6 子测!)**（`<x>Hello</x> <x>Kitty</x>` 全绿，新暴露 `::first-line` `text-transform: uppercase`）。
+
+### **[Agent]**
+- **Phase 1598 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**2/5 (24/28) → 4/5 (27/28)**（**`img.complete.html`** 与 **`sizes-auto-dynamic-attributes.html`** 双全绿！仅余 `naturalWidth-naturalHeight-width-height.html` `img.dataset`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**233/276 → 235/276**（`::first-line` `text-transform` 全绿，新暴露 `::first-letter` 与 `<textarea>`）。
