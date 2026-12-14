@@ -170,7 +170,7 @@ fn callGlobalCanonicalizeSelector(ctx: *JSContext, global_obj: JSValue, sel: []c
 // 2. Standard CSS Properties & Property Name Support
 // =========================================================================
 
-const STANDARD_CSS_PROPERTIES: [562][]const u8 = [
+const STANDARD_CSS_PROPERTIES: [563][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -221,7 +221,7 @@ const STANDARD_CSS_PROPERTIES: [562][]const u8 = [
     "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "gap",
     "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows",
     "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
-    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template",
+    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes", "grid-lanes-direction", "grid-lanes-pack", "grid-template",
     "grid-template-areas", "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height",
     "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution",
     "initial-letter", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",

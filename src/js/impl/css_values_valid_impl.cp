@@ -2481,6 +2481,69 @@ fn isValidGridShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     return isValidGridTemplateShorthand(vctx, trimmed);
 }
 
+fn isValidGridLanesShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
+    const low = toLowerAlloc(vctx.alloc, trimmed);
+    if (containsFuncIgnoreCase(low, "var")) return true;
+    if (std.mem.eql(u8, low, "none")) return true;
+    // Reject top-level commas
+    let pdepth: usize = 0;
+    let in_q: u8 = 0;
+    for (ch of trimmed) {
+        if (in_q != 0) {
+            if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(' || ch == '[') pdepth += 1
+        else if ((ch == ')' || ch == ']') && pdepth > 0) pdepth -= 1
+        else if (ch == ',' && pdepth == 0) return false;
+    }
+    const toks = splitGridTokens(vctx.alloc, trimmed);
+    if (toks.len == 0) return false;
+    let has_area = false;
+    let has_normal = false;
+    let has_axis = false;
+    let has_fill_rev = false;
+    let has_track_rev = false;
+    let dir_done = false;
+    let in_dir = false;
+    let track_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (tk of toks) {
+        const tl = toLowerAlloc(vctx.alloc, tk);
+        if (isQuotedString(tk)) {
+            if (has_area) return false;
+            const inner_area = trimCss(tk[1 .. tk.len - 1]);
+            if (inner_area.len == 0) return false;
+            has_area = true;
+            if (in_dir) { dir_done = true; in_dir = false; }
+        } else if (std.mem.eql(u8, tl, "normal")) {
+            if (has_normal || has_axis || has_fill_rev || has_track_rev || dir_done) return false;
+            has_normal = true;
+            dir_done = true;
+        } else if (std.mem.eql(u8, tl, "row") || std.mem.eql(u8, tl, "column")) {
+            if (has_normal || has_axis || dir_done) return false;
+            has_axis = true;
+            in_dir = true;
+        } else if (std.mem.eql(u8, tl, "fill-reverse")) {
+            if (has_normal || !has_axis || has_fill_rev || dir_done) return false;
+            has_fill_rev = true;
+            in_dir = true;
+        } else if (std.mem.eql(u8, tl, "track-reverse")) {
+            if (has_normal || !has_axis || has_track_rev || dir_done) return false;
+            has_track_rev = true;
+            in_dir = true;
+        } else {
+            if (in_dir) { dir_done = true; in_dir = false; }
+            track_toks.append(vctx.alloc, tk) catch return false;
+        }
+    }
+    if (track_toks.items.len > 0) {
+        const tracks_str = joinTokens(vctx.alloc, track_toks.items, " ");
+        if (!isValidGridTemplateTracks(vctx, toLowerAlloc(vctx.alloc, tracks_str))) return false;
+    }
+    return has_area || has_normal || has_axis || track_toks.items.len > 0;
+}
+
 fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool {
     const s = trimCss(str);
     if (s.len == 0) return false;
@@ -3992,6 +4055,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "font")) return isValidFontShorthand(vctx, trimmed);
     if (std.mem.eql(u8, prop, "grid-template")) return isValidGridTemplateShorthand(vctx, trimmed);
+    if (std.mem.eql(u8, prop, "grid-lanes")) return isValidGridLanesShorthand(vctx, trimmed);
     if (std.mem.eql(u8, prop, "grid")) return isValidGridShorthand(vctx, trimmed);
 
     if (std.mem.eql(u8, prop, "border-color") || std.mem.eql(u8, prop, "border-block-color") || std.mem.eql(u8, prop, "border-inline-color")) {

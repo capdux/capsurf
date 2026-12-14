@@ -2482,7 +2482,6 @@ fn matchHasPseudo(
                     return true;
                 }
                 if (std.mem.eql(u8, lead_comb, "+") && !has_descendant_comb && !has_sib_comb) {
-                    JS_FreeValue(ctx, ns);
                     break;
                 }
                 const nx = jsGetProp(ctx, ns, "nextElementSibling");

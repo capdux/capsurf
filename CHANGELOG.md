@@ -8091,3 +8091,8 @@
 - `src/render/painter.cp`: `paintBlockBidiParagraphs` preserves `content_x` when `st.text_align == CssTextAlign.Left`; added `countCollapsedUtf8Cols` in `advanceInlineScaledXImpl` for non-`pre` whitespace collapsing.
 - Verified `dir-style-01a.html`, `dir-style-01b.html`, `dir-style-04.html` **3/3 PASS (752ms)**.
 - `test/stats.db` & `test/stats.md`: `PASS = 6,021 / 11,795 (51.0%)`, `PENDING = 3,989`, `subtests PASS = 155,641`.
+
+### Phase 1626 (2026-12-15) — `selector_impl.cp` double-free fix & `grid-lanes` parsing `12/14 (170/178)`
+- `src/js/impl/selector_impl.cp`: removed duplicate `JS_FreeValue(ctx, ns)` before `break` in `matchHasPseudo` (eliminates `rc=134` SEGV on `css/selectors/invalidation/has-*.html`).
+- `cssom_props_impl.cp`, `cssom_shorthand_tok_impl.cp`, `cssom_cascade_impl.cp`, `css_style_decl_impl.cp`, `css_values_valid_impl.cp`, `cssom_norm_impl.cp`, `window_css_gcs_impl.cp`: added `grid-lanes` shorthand parsing/expansion/serialization and `grid-lanes-direction` canonicalization (`grid-lanes-shorthand-computed.html` 14/14 PASS, `grid-lanes-shorthand-valid.html` 57/57 PASS; dir **10/14 → 12/14, 170/178**).
+- `test/stats.db` & `test/stats.md`: **PASS = 6,485 / 11,795 (55.0%)**, `PENDING = 3,089`, `subtests PASS = 168,647 / 203,415`.

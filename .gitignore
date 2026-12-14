@@ -27,3 +27,8 @@ node_modules/*
 *.dylib
 __pycache__/
 *.pyc
+
+# Local SQLite stats DB (>100MB, exceeds GitHub limit; keep test/stats.md tracked)
+test/stats.db
+test/stats.db-shm
+test/stats.db-wal

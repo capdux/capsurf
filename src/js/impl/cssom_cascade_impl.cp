@@ -839,8 +839,12 @@ fn getShorthandsForLonghand(prop: []const u8, out_buf: *[6][]const u8): usize {
     }
     if (std.mem.eql(u8, prop, "grid-template-rows") || std.mem.eql(u8, prop, "grid-template-columns") ||
         std.mem.eql(u8, prop, "grid-template-areas")) {
-        out_buf[0] = "grid-template"; out_buf[1] = "grid";
-        return 2;
+        out_buf[0] = "grid-template"; out_buf[1] = "grid"; out_buf[2] = "grid-lanes";
+        return 3;
+    }
+    if (std.mem.eql(u8, prop, "grid-lanes-direction")) {
+        out_buf[0] = "grid-lanes";
+        return 1;
     }
     if (std.mem.eql(u8, prop, "grid-auto-flow") || std.mem.eql(u8, prop, "grid-auto-rows") ||
         std.mem.eql(u8, prop, "grid-auto-columns")) {

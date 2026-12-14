@@ -11184,3 +11184,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/render/painter.cp` (`+28/-3`): `paintBlockBidiParagraphs` 在 `st.text_align == CssTextAlign.Left` 时保持 `content_x` 左对齐起点（修复 `dir-style-01a/01b.html`）；新增 `countCollapsedUtf8Cols` 并在 `advanceInlineScaledXImpl` 非 `pre` 模式使用（修复 `dir-style-04.html` 剩余 870px）。
   - 另捕获 `/css/selectors/` 全量扫描时的存量 SEGV：`src/js/impl/selector_impl.cp` `matchHasPseudo` 内 `JS_FreeValue(ctx, ns)` 触发 `js_free_value_rt` 空指针解引用（已派发新子智能体修复）。
   - SQLite `test/stats.db`: **PASS = 6,021 / 11,795 (51.0%)** | **`PENDING = 3,989` (跌破 4,000!)** | **Subtests PASS = 155,641 / 188,073**。
+
+- [2026-12-15 Phase 1626] [Agent] 合批编译 8 文件（`temp/fast_build.sh`, 18s, `transpiled=3`）并验收入库:
+  - `src/js/impl/selector_impl.cp` L2485: 删除 `matchHasPseudo` 中 `break;` 前多余的 `JS_FreeValue(ctx, ns);`，根除 double-free SEGV（5 个 `css/selectors/invalidation/has-*.html` 从 `rc=134` 崩溃转为无崩溃）。
+  - `/css/css-grid/grid-lanes/tentative/parsing/`: **10/14 → 12/14 (+70 subtests: 100/178 → 170/178!)**，其中 `grid-lanes-shorthand-computed.html` **14/14 PASS**、`grid-lanes-shorthand-valid.html` **57/57 PASS**！
+  - SQLite `test/stats.db` (叠加 Batch 5 扫描): **PASS = 6,485 / 11,795 (55.0%!)** | `PENDING = 3,089` | **Subtests PASS = 168,647 / 203,415**。

@@ -357,7 +357,7 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
     if (std.mem.eql(u8, key, "flow-tolerance") && (std.mem.eql(u8, v, "0") || std.mem.eql(u8, v, "+0") || std.mem.eql(u8, v, "-0"))) {
         return "0px";
     }
-    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "grid-template-areas")) {
+    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "grid-lanes") || std.mem.eql(u8, key, "grid-template-areas")) {
         let norm: []const u8 = "";
         normalizeCssVal(ctx, alloc, global_obj, key, std.mem.trim(u8, val, " \t\n\r\x0c"), &norm);
         return alloc.dupe(u8, norm) catch "";
@@ -678,7 +678,7 @@ fn removeKeyFromStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
         if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
         return;
     }
-    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "overscroll-behavior") || std.mem.eql(u8, key, "overflow")) {
+    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "grid-lanes") || std.mem.eql(u8, key, "overscroll-behavior") || std.mem.eql(u8, key, "overflow")) {
         if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
             if (e := map.get(key)) { old_val = e.value; * = map.delete(key); }
             for (lh of lhs) {
@@ -1110,6 +1110,8 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
     ];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border", border_lhs[0..], false);
 
+    const gl_lhs: [4][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-lanes-direction"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-lanes", gl_lhs[0..], false);
     const grid_lhs: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
     if (!tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid", grid_lhs[0..], false)) {
         const gt_lhs: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];

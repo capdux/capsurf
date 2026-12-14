@@ -150,11 +150,11 @@ const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
     "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit"
 ];
 
-const KNOWN_COMPUTED_SHORTHANDS: [79][]const u8 = [
+const KNOWN_COMPUTED_SHORTHANDS: [80][]const u8 = [
     "margin", "padding", "border-width", "border-style", "border-color", "border-radius",
     "border-top-radius", "border-bottom-radius", "border-left-radius", "border-right-radius",
     "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius",
-    "gap", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-row", "grid-column", "grid-area", "mask",
+    "gap", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-row", "grid-column", "grid-area", "grid-lanes", "mask",
     "outline", "contain-intrinsic-size", "scroll-margin", "scroll-padding",
     "scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline",
     "inset", "inset-block", "inset-inline", "margin-block", "margin-inline", "padding-block", "padding-inline",
@@ -2883,6 +2883,13 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const fw = gcsMapGetDef(ctx, alloc, cmap, "flex-wrap", "nowrap");
         return std.fmt.allocPrint(alloc, "{s} {s}", .{ fd, fw }) catch fd;
     }
+    if (std.mem.eql(u8, name, "grid-lanes")) {
+        const gr = gcsMapGetDef(ctx, alloc, cmap, "grid-template-rows", "none");
+        const gc = gcsMapGetDef(ctx, alloc, cmap, "grid-template-columns", "none");
+        const ga = gcsMapGetDef(ctx, alloc, cmap, "grid-template-areas", "none");
+        const gd = gcsCanonicalizeGridLanesDirection(alloc, gcsMapGetDef(ctx, alloc, cmap, "grid-lanes-direction", "normal"));
+        return gcsSerializeGridLanes(alloc, gr, gc, ga, gd);
+    }
     if (std.mem.eql(u8, name, "background-position")) {
         if (gcsMapHas(ctx, cmap, "background-position")) return gcsMapGetDef(ctx, alloc, cmap, "background-position", "0% 0%");
         const x = gcsMapGetDef(ctx, alloc, cmap, "background-position-x", "0%");
@@ -3439,6 +3446,77 @@ fn gcsTryResolveSvgPresentationAttr(
     return null;
 }
 
+fn gcsCanonicalizeGridLanesDirection(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const low = gcsToLowerAlloc(alloc, gcsTrim(raw));
+    if (low.len == 0 || std.mem.eql(u8, low, "normal")) return "normal";
+    const toks = gcsSplitWs(alloc, low);
+    let axis: []const u8 = "";
+    let has_fill_rev = false;
+    let has_track_rev = false;
+    for (tk of toks) {
+        if (std.mem.eql(u8, tk, "row") || std.mem.eql(u8, tk, "column")) axis = tk
+        else if (std.mem.eql(u8, tk, "fill-reverse")) has_fill_rev = true
+        else if (std.mem.eql(u8, tk, "track-reverse")) has_track_rev = true;
+    }
+    if (axis.len == 0) return low;
+    if (has_fill_rev && has_track_rev) {
+        return std.fmt.allocPrint(alloc, "{s} fill-reverse track-reverse", .{ axis }) catch low;
+    }
+    if (has_fill_rev) {
+        return std.fmt.allocPrint(alloc, "{s} fill-reverse", .{ axis }) catch low;
+    }
+    if (has_track_rev) {
+        return std.fmt.allocPrint(alloc, "{s} track-reverse", .{ axis }) catch low;
+    }
+    return axis;
+}
+
+fn gcsSerializeGridLanes(alloc: std.mem.Allocator, r: []const u8, c: []const u8, a: []const u8, d: []const u8): []const u8 {
+    const is_row = std.mem.eql(u8, d, "row") || std.mem.startsWith(u8, d, "row ");
+    const tracks = if (is_row) r else c;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    if (a.len > 0 && !std.mem.eql(u8, a, "none")) {
+        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let i: usize = 0;
+        while (i < a.len) {
+            while (i < a.len && (a[i] == ' ' || a[i] == '\t' || a[i] == '\n' || a[i] == '\r')) : (i += 1) {}
+            if (i >= a.len) break;
+            if (a[i] == '"' || a[i] == '\'') {
+                const q = a[i];
+                i += 1;
+                const start = i;
+                while (i < a.len && a[i] != q) : (i += 1) {}
+                const inner = gcsTrim(a[start..i]);
+                if (i < a.len) i += 1;
+                for (cell of gcsSplitWs(alloc, inner)) {
+                    cells.append(alloc, cell) catch {};
+                }
+            } else {
+                i += 1;
+            }
+        }
+        if (cells.items.len > 0) {
+            out.append(alloc, '"') catch {};
+            let idx: usize = 0;
+            for (ci of cells.items) {
+                if (idx > 0) out.append(alloc, ' ') catch {};
+                out.appendSlice(alloc, ci) catch {};
+                idx += 1;
+            }
+            out.append(alloc, '"') catch {};
+        }
+    }
+    if (tracks.len > 0 && !std.mem.eql(u8, tracks, "none")) {
+        if (out.items.len > 0) out.append(alloc, ' ') catch {};
+        out.appendSlice(alloc, tracks) catch {};
+    }
+    if (d.len > 0) {
+        if (out.items.len > 0) out.append(alloc, ' ') catch {};
+        out.appendSlice(alloc, d) catch {};
+    }
+    return out.toOwnedSlice(alloc) catch d;
+}
+
 fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue, prop_raw: []const u8): JSValue {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     const st = gcsGetNativeState(state_obj) ?? return jsNewString(ctx, "");
@@ -3495,6 +3573,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (sh := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, p)) return jsNewString(ctx, sh);
     if (gcsMapHas(ctx, cmap, p)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
+        if (std.mem.eql(u8, p_low, "grid-lanes-direction")) {
+            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv));
+        }
         if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(p_low)) return jsNewString(ctx, "baseline");
         if (gcsEqlCI(cv, "currentcolor") &&
             (std.mem.eql(u8, p_low, "border-top-color") || std.mem.eql(u8, p_low, "border-right-color") ||

@@ -3268,6 +3268,14 @@ struct GridTemplateRes {
     canonical: []const u8,
 }
 
+struct GridLanesRes {
+    rows: []const u8,
+    columns: []const u8,
+    areas: []const u8,
+    direction: []const u8,
+    canonical: []const u8,
+}
+
 struct GridRes {
     rows: []const u8,
     columns: []const u8,
@@ -3352,6 +3360,148 @@ fn splitGridBracketSlash(alloc: std.mem.Allocator, trimmed: []const u8, parts: *
 
 fn isGridLineTok(t: []const u8): bool {
     return t.len >= 2 && t[0] == '[' && t[t.len - 1] == ']';
+}
+
+fn parseGridLanesShorthand(nctx: NormCtx, trimmed: []const u8): GridLanesRes? {
+    const low = toLowerAlloc(nctx.alloc, trimmed);
+    if (hasWordPrefixCI(low, "var(")) {
+        return GridLanesRes{ rows: trimmed, columns: trimmed, areas: trimmed, direction: trimmed, canonical: trimmed };
+    }
+    if (std.mem.eql(u8, low, "none")) {
+        return GridLanesRes{ rows: "none", columns: "none", areas: "none", direction: "column", canonical: "none" };
+    }
+    const toks = tokGridTemplate(nctx.alloc, trimmed);
+    if (toks.len == 0) return null;
+    let area_raw: []const u8 = "";
+    let has_area = false;
+    let has_normal = false;
+    let axis: []const u8 = "";
+    let has_fill_rev = false;
+    let has_track_rev = false;
+    let first_rev_fill = false;
+    let dir_done = false;
+    let in_dir = false;
+    let track_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (tk of toks) {
+        const tl = toLowerAlloc(nctx.alloc, tk);
+        if (isGridStrTok(tk)) {
+            if (has_area) return null;
+            const inner_area = trimCss(tk[1 .. tk.len - 1]);
+            if (inner_area.len == 0) return null;
+            area_raw = inner_area;
+            has_area = true;
+            if (in_dir) { dir_done = true; in_dir = false; }
+        } else if (std.mem.eql(u8, tl, "normal")) {
+            if (has_normal || axis.len > 0 || has_fill_rev || has_track_rev || dir_done) return null;
+            has_normal = true;
+            dir_done = true;
+        } else if (std.mem.eql(u8, tl, "row") || std.mem.eql(u8, tl, "column")) {
+            if (has_normal || axis.len > 0 || dir_done) return null;
+            axis = tl;
+            in_dir = true;
+        } else if (std.mem.eql(u8, tl, "fill-reverse")) {
+            if (has_normal || axis.len == 0 || has_fill_rev || dir_done) return null;
+            if (!has_track_rev) first_rev_fill = true;
+            has_fill_rev = true;
+            in_dir = true;
+        } else if (std.mem.eql(u8, tl, "track-reverse")) {
+            if (has_normal || axis.len == 0 || has_track_rev || dir_done) return null;
+            has_track_rev = true;
+            in_dir = true;
+        } else {
+            if (in_dir) { dir_done = true; in_dir = false; }
+            track_toks.append(nctx.alloc, tk) catch return null;
+        }
+    }
+    let dir: []const u8 = "column";
+    if (has_normal) {
+        dir = "normal";
+    } else if (axis.len > 0) {
+        let d_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        d_parts.append(nctx.alloc, axis) catch {};
+        if (has_fill_rev && has_track_rev) {
+            if (first_rev_fill) {
+                d_parts.append(nctx.alloc, "fill-reverse") catch {};
+                d_parts.append(nctx.alloc, "track-reverse") catch {};
+            } else {
+                d_parts.append(nctx.alloc, "track-reverse") catch {};
+                d_parts.append(nctx.alloc, "fill-reverse") catch {};
+            }
+        } else if (has_fill_rev) {
+            d_parts.append(nctx.alloc, "fill-reverse") catch {};
+        } else if (has_track_rev) {
+            d_parts.append(nctx.alloc, "track-reverse") catch {};
+        }
+        dir = joinSlices(nctx.alloc, d_parts.items, " ");
+    }
+    const is_row = std.mem.eql(u8, axis, "row");
+    let tracks_raw: []const u8 = "";
+    if (track_toks.items.len > 0) {
+        tracks_raw = joinSlices(nctx.alloc, track_toks.items, " ");
+    }
+    let tracks_n: []const u8 = "none";
+    if (tracks_raw.len > 0) {
+        if (is_row) {
+            if (!callIsValidCssValue(nctx, "grid-template-rows", tracks_raw)) return null;
+            tracks_n = normalizeCssSpecifiedValue(nctx, "grid-template-rows", tracks_raw);
+        } else {
+            if (!callIsValidCssValue(nctx, "grid-template-columns", tracks_raw)) return null;
+            tracks_n = normalizeCssSpecifiedValue(nctx, "grid-template-columns", tracks_raw);
+        }
+    }
+    let areas_n: []const u8 = "none";
+    let area_canon: []const u8 = "";
+    if (has_area) {
+        const cells = splitCssTokens(nctx.alloc, area_raw);
+        let norm_cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let row_areas: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (c of cells) {
+            let all_dots = c.len > 0;
+            for (ch of c) if (ch != '.') { all_dots = false; break; }
+            const nc = if (all_dots) "." else c;
+            norm_cells.append(nctx.alloc, nc) catch {};
+            row_areas.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ nc }) catch nc) catch {};
+        }
+        area_canon = std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ joinSlices(nctx.alloc, norm_cells.items, " ") }) catch "";
+        areas_n = if (is_row) joinSlices(nctx.alloc, row_areas.items, " ") else area_canon;
+    }
+    let canon_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (area_canon.len > 0) canon_parts.append(nctx.alloc, area_canon) catch {};
+    if (!std.mem.eql(u8, tracks_n, "none")) canon_parts.append(nctx.alloc, tracks_n) catch {};
+    canon_parts.append(nctx.alloc, dir) catch {};
+    return GridLanesRes{
+        rows: if (is_row) tracks_n else "none",
+        columns: if (is_row) "none" else tracks_n,
+        areas: areas_n,
+        direction: dir,
+        canonical: joinSlices(nctx.alloc, canon_parts.items, " "),
+    };
+}
+
+fn serializeGridLanesFromLonghands(alloc: std.mem.Allocator, r: []const u8, c: []const u8, a: []const u8, d: []const u8): []const u8 {
+    const is_row = std.mem.eql(u8, d, "row") || std.mem.startsWith(u8, d, "row ");
+    const tracks = if (is_row) r else c;
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (a.len > 0 && !std.mem.eql(u8, a, "none")) {
+        const a_toks = tokGridTemplate(alloc, a);
+        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (at of a_toks) {
+            if (isGridStrTok(at)) {
+                const inner = trimCss(at[1 .. at.len - 1]);
+                for (cell of splitCssTokens(alloc, inner)) {
+                    cells.append(alloc, cell) catch {};
+                }
+            }
+        }
+        if (cells.items.len > 0) {
+            parts.append(alloc, std.fmt.allocPrint(alloc, "\"{s}\"", .{ joinSlices(alloc, cells.items, " ") }) catch a) catch {};
+        }
+    }
+    if (tracks.len > 0 && !std.mem.eql(u8, tracks, "none")) {
+        parts.append(alloc, tracks) catch {};
+    }
+    if (d.len > 0) parts.append(alloc, d) catch {};
+    return joinSlices(alloc, parts.items, " ");
 }
 
 fn isGridStrTok(t: []const u8): bool {
@@ -4965,6 +5115,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "grid-template")) {
         const gt_p = parseGridTemplateShorthand(nctx, s);
         return if (pv := gt_p) pv.canonical else s;
+    }
+    if (std.mem.eql(u8, key, "grid-lanes")) {
+        const gl_p = parseGridLanesShorthand(nctx, s);
+        return if (pv := gl_p) pv.canonical else s;
     }
     if (std.mem.eql(u8, key, "grid")) {
         const gr_p = parseGridShorthand(nctx, s);
@@ -6945,6 +7099,7 @@ const SH_GRID_ROW: [2][]const u8 = [ "grid-row-start", "grid-row-end" ];
 const SH_GRID_COLUMN: [2][]const u8 = [ "grid-column-start", "grid-column-end" ];
 const SH_GRID_AREA: [4][]const u8 = [ "grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end" ];
 const SH_GRID_TEMPLATE: [3][]const u8 = [ "grid-template-rows", "grid-template-columns", "grid-template-areas" ];
+const SH_GRID_LANES: [4][]const u8 = [ "grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-lanes-direction" ];
 const SH_GRID: [6][]const u8 = [ "grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns" ];
 const SH_OVERSCROLL_BEHAVIOR: [2][]const u8 = [ "overscroll-behavior-x", "overscroll-behavior-y" ];
 const SH_FONT_VARIANT: [7][]const u8 = [
@@ -7037,6 +7192,7 @@ fn getShorthandLonghands(key: []const u8): ([]const []const u8)? {
     if (std.mem.eql(u8, key, "grid-column")) return SH_GRID_COLUMN[0..];
     if (std.mem.eql(u8, key, "grid-area")) return SH_GRID_AREA[0..];
     if (std.mem.eql(u8, key, "grid-template")) return SH_GRID_TEMPLATE[0..];
+    if (std.mem.eql(u8, key, "grid-lanes")) return SH_GRID_LANES[0..];
     if (std.mem.eql(u8, key, "grid")) return SH_GRID[0..];
     if (std.mem.eql(u8, key, "overscroll-behavior")) return SH_OVERSCROLL_BEHAVIOR[0..];
     if (std.mem.eql(u8, key, "font-variant")) return SH_FONT_VARIANT[0..];
@@ -7218,6 +7374,14 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         addKvPair(nctx.alloc, list, "grid-template-rows", p.rows);
         addKvPair(nctx.alloc, list, "grid-template-columns", p.columns);
         addKvPair(nctx.alloc, list, "grid-template-areas", p.areas);
+        return true;
+    }
+    if (std.mem.eql(u8, key, "grid-lanes")) {
+        const p = parseGridLanesShorthand(nctx, norm_v) ?? return false;
+        addKvPair(nctx.alloc, list, "grid-template-rows", p.rows);
+        addKvPair(nctx.alloc, list, "grid-template-columns", p.columns);
+        addKvPair(nctx.alloc, list, "grid-template-areas", p.areas);
+        addKvPair(nctx.alloc, list, "grid-lanes-direction", p.direction);
         return true;
     }
     if (std.mem.eql(u8, key, "grid")) {
@@ -8226,6 +8390,9 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         while (ri < r_toks.len) : (ri += 1) out.append(nctx.alloc, r_toks[ri]) catch {};
         const base = joinSlices(nctx.alloc, out.items, " ");
         return if (!std.mem.eql(u8, c, "none")) (std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ base, c }) catch base) else base;
+    }
+    if (std.mem.eql(u8, key, "grid-lanes")) {
+        return serializeGridLanesFromLonghands(nctx.alloc, vals[0], vals[1], vals[2], vals[3]);
     }
     if (std.mem.eql(u8, key, "grid")) {
         const r = vals[0];

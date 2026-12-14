@@ -5718,3 +5718,7 @@
 - `dir-style-01a/01b.html`: under `text-align: left`, Taffy RTL flex layout gave slightly shifted `tr.x` for nested `<span>` nodes vs single text node `-ref.html`; preserving `content_x` fixed both.
 - `dir-style-04.html`: `advanceInlineScaledXImpl` counted uncollapsed `\n      ` (7 cols) while `paintNode` collapsed it to 1 space; adding `countCollapsedUtf8Cols` closed the final 870 diff pixels.
 - Noted pre-existing SEGV in `src/js/impl/selector_impl.cp` `matchHasPseudo` (`JS_FreeValue(ctx, ns)` -> `js_free_value_rt 0x8`).
+
+### Phase 1626 (2026-12-15)
+- `matchHasPseudo` called `JS_FreeValue(ctx, ns)` before `break;` and again after the `while` loop (`rc=134` SEGV at `0x8`). Removing the early free fixed the crash across all 5 `css/selectors/invalidation/has-*.html` files.
+- `grid-lanes` shorthand support closed 2/4 remaining files and jumped subtests from 100/178 to 170/178. Remaining 2: `grid-lanes-direction-computed.html` (9/11, canonicalizer order) and `grid-lanes-shorthand-serialization.html` (9/15, tracks dropped when serializing from longhands).

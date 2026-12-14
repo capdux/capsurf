@@ -365,6 +365,7 @@ const LH_GRID_ROW: [2][]const u8 = ["grid-row-start", "grid-row-end"];
 const LH_GRID_COLUMN: [2][]const u8 = ["grid-column-start", "grid-column-end"];
 const LH_GRID_AREA: [4][]const u8 = ["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"];
 const LH_GRID_TEMPLATE: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];
+const LH_GRID_LANES: [4][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-lanes-direction"];
 const LH_GRID: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
 const LH_OVERSCROLL_BEHAVIOR: [2][]const u8 = ["overscroll-behavior-x", "overscroll-behavior-y"];
 const LH_FONT_VARIANT: [7][]const u8 = ["font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"];
@@ -372,7 +373,7 @@ const LH_FONT: [7][]const u8 = ["font-style", "font-variant-caps", "font-weight"
 const LH_BACKGROUND: [8][]const u8 = ["background-image", "background-position", "background-size", "background-repeat", "background-attachment", "background-origin", "background-clip", "background-color"];
 const LH_MASK: [13][]const u8 = ["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode", "mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat"];
 
-const SHORTHAND_EXPAND_ENTRIES: [81]ShorthandExpandEntry = [
+const SHORTHAND_EXPAND_ENTRIES: [82]ShorthandExpandEntry = [
     ShorthandExpandEntry{ name: "border-radius", longhands: LH_BORDER_RADIUS[0..] },
     ShorthandExpandEntry{ name: "border-top-radius", longhands: LH_BORDER_TOP_RADIUS[0..] },
     ShorthandExpandEntry{ name: "border-bottom-radius", longhands: LH_BORDER_BOTTOM_RADIUS[0..] },
@@ -448,6 +449,7 @@ const SHORTHAND_EXPAND_ENTRIES: [81]ShorthandExpandEntry = [
     ShorthandExpandEntry{ name: "grid-column", longhands: LH_GRID_COLUMN[0..] },
     ShorthandExpandEntry{ name: "grid-area", longhands: LH_GRID_AREA[0..] },
     ShorthandExpandEntry{ name: "grid-template", longhands: LH_GRID_TEMPLATE[0..] },
+    ShorthandExpandEntry{ name: "grid-lanes", longhands: LH_GRID_LANES[0..] },
     ShorthandExpandEntry{ name: "grid", longhands: LH_GRID[0..] },
     ShorthandExpandEntry{ name: "overscroll-behavior", longhands: LH_OVERSCROLL_BEHAVIOR[0..] },
     ShorthandExpandEntry{ name: "font-variant", longhands: LH_FONT_VARIANT[0..] },
@@ -462,7 +464,7 @@ const ALL_SKIP_PROPS: [9][]const u8 = [
 ];
 
 // Exact insertion-ordered deduplicated list from STANDARD_CSS_PROPERTIES in cssom.js
-const STANDARD_CSS_PROPS_LIST: [562][]const u8 = [
+const STANDARD_CSS_PROPS_LIST: [563][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -513,7 +515,7 @@ const STANDARD_CSS_PROPS_LIST: [562][]const u8 = [
     "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "print-color-adjust", "gap",
     "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows",
     "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
-    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template",
+    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes", "grid-lanes-direction", "grid-lanes-pack", "grid-template",
     "grid-template-areas", "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height",
     "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution",
     "initial-letter", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
