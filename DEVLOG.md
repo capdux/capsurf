@@ -5447,3 +5447,7 @@
 ## Phase 1554: `applyAnimationKeyframes` `steps()` 缓动与 `clip-path` 抗锯齿/描边裁剪
 - **CSS Easing 布局态同步**：`cascade.cp` 的 `applyAnimationKeyframes` 原先忽略 `animation-timing-function` 且不支持 `calc()` 延迟，`animation` 简写还会被 `steps(3, jump-none)` 内的逗号误拆；修复后 4 个 `step-jump-*` 用例一次性通过 20 个中间态采样点（仅剩 `.test 7` fill-mode）。
 - **`clip-path` 抗锯齿与描边裁剪**：统一非均匀圆角走 `ellipticalOuterCoverage` 抗锯齿并按 CSS Masking 1 §5.1 在 `pushClipShape` 内绘制 `outline`。
+
+## Phase 1555: `/css/css-easing/` 7/7 全目录通关与 Ahem `Inline` 盒高还原
+- **`animation-fill-mode` 结束态回落**：默认 `none` 模式下当 `elapsed >= duration` 时跳过关键帧覆写，回落至元素自身 `width: 10px`，4 个 `step-jump-*` 用例一次性 7/7 全绿。
+- **Ahem `Inline` 盒高膨胀修正**：`100px/1 Ahem` 行内盒原被下限公式抬高为 `137px` 导致 `margin-box`/`border-box` 圆形裁剪偏差；在 `moli_adapter.cp` 精确还原为 `100px` 后 `clip-path-inline-004` 与 `-007` 同时通过。

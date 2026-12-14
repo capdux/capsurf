@@ -10629,3 +10629,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     1. `src/js/impl/css_values_valid_impl.cp`：新增 `hasCalcDivByZero` 拦截 `steps(calc(0/0))`；
     2. `src/css/cascade.cp`：新增 `TimeCalcParser`、`PROP_ANIMATION_TIMING_FUNCTION`、括号感知 `animation` 简写切分与 `applyAnimationKeyframes` 缓动采样；
     3. `src/render/painter.cp`：非均匀圆角复用 `ellipticalOuterCoverage` 抗锯齿，并将 `paintOutlineClipped` 移至 `pushClipShape` 之后。
+
+---
+
+## [2026-12-14 19:29:00] Phase 1555: `/css/css-easing/` 达成 7/7 (100% PASS, 56/56) & `clip-path-inline-004/007` 双全绿！
+
+### **[Agent]**
+- **Phase 1555 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 22.45s）**：
+  - **`/css/css-easing/`**：**7/7 PASS (56/56 subtests, 2.55s)**，**100% 全目录通关不再重测！**（`cascade.cp` 新增 `PROP_ANIMATION_FILL_MODE`、`animation_fill_mode` 解析及 `applyAnimationKeyframes` 结束态回落）。
+  - `css/css-masking/clip-path/clip-path-inline-007.html`：**1/1 PASS (91ms)**；
+  - `css/css-masking/clip-path/clip-path-inline-004.html`：**1/1 PASS (94ms)**；
+  - `/css/css-masking/clip-path/` 推进至 **54/61 (88.5%, 211/230)**（`moli_adapter.cp` 还原 Ahem `Inline` 盒高 `137px -> 100px`）。

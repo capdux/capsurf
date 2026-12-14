@@ -2241,7 +2241,8 @@ pub const PROP_SVG_Y: usize = 143;
 pub const PROP_SVG_STROKE_WIDTH: usize = 144;
 pub const PROP_CONTENT: usize = 145;
 pub const PROP_ANIMATION_TIMING_FUNCTION: usize = 146;
-pub const TOTAL_PROP_SLOTS: usize = 147;
+pub const PROP_ANIMATION_FILL_MODE: usize = 147;
+pub const TOTAL_PROP_SLOTS: usize = 148;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -3851,6 +3852,7 @@ pub struct ComputedStyle {
     animation_delay_s: f32 = 0.0;
     animation_timing_buf: [64]u8 = [0; 64];
     animation_timing_len: usize = 0;
+    animation_fill_mode: u8 = 0; // 0 = none, 1 = forwards, 2 = backwards, 3 = both
     contain_size: bool = false;
     contain_inline_size: bool = false;
     overflow_visible: bool = true;
@@ -9598,6 +9600,24 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "animation-fill-mode")) {
+            let first_fm = std.mem.trim(u8, val, " \t\r\n");
+            if (comma := std.mem.indexOfScalar(u8, first_fm, ',')) {
+                first_fm = std.mem.trim(u8, first_fm[0..comma], " \t\r\n");
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_FILL_MODE, weight)) {
+                if (std.ascii.eqlIgnoreCase(first_fm, "forwards")) {
+                    _.animation_fill_mode = 1;
+                } else if (std.ascii.eqlIgnoreCase(first_fm, "backwards")) {
+                    _.animation_fill_mode = 2;
+                } else if (std.ascii.eqlIgnoreCase(first_fm, "both")) {
+                    _.animation_fill_mode = 3;
+                } else {
+                    _.animation_fill_mode = 0;
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "animation")) {
             let first_anim = std.mem.trim(u8, val, " \t\r\n");
             let depth: i32 = 0;
@@ -9615,6 +9635,7 @@ pub struct ComputedStyle {
             let parsed_dur: f32 = 0.0;
             let parsed_delay: f32 = 0.0;
             let parsed_timing: []const u8 = "";
+            let parsed_fill_mode: u8 = 0;
             let time_cnt: usize = 0;
             let pos: usize = 0;
             while (tok := nextCssValueToken(first_anim, &pos)) {
@@ -9628,6 +9649,12 @@ pub struct ComputedStyle {
                     }
                 } else if (isAnimationTimingFuncToken(tok)) {
                     parsed_timing = tok;
+                } else if (std.ascii.eqlIgnoreCase(tok, "forwards")) {
+                    parsed_fill_mode = 1;
+                } else if (std.ascii.eqlIgnoreCase(tok, "backwards")) {
+                    parsed_fill_mode = 2;
+                } else if (std.ascii.eqlIgnoreCase(tok, "both")) {
+                    parsed_fill_mode = 3;
                 } else if (!isAnimationKeywordOrNumber(tok)) {
                     parsed_name = std.mem.trim(u8, tok, "\"'");
                 }
@@ -9647,6 +9674,9 @@ pub struct ComputedStyle {
                 const take_tf = @min(parsed_timing.len, 64);
                 if (take_tf > 0) std.mem.copyForwards(u8, _.animation_timing_buf[0..take_tf], parsed_timing[0..take_tf]);
                 _.animation_timing_len = take_tf;
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_FILL_MODE, weight)) {
+                _.animation_fill_mode = parsed_fill_mode;
             }
             return;
         }
@@ -13487,7 +13517,9 @@ pub struct Cascade {
         const kf = StyleSheet.findKeyframes(sheet, anim_name) ?? return;
         if (kf.stop_count == 0) return;
 
-        let t: f32 = (0.0 - style.animation_delay_s) / style.animation_duration_s;
+        const elapsed: f32 = 0.0 - style.animation_delay_s;
+        if (elapsed >= style.animation_duration_s && style.animation_fill_mode != 1 && style.animation_fill_mode != 3) return;
+        let t: f32 = elapsed / style.animation_duration_s;
         if (t < 0.0) t = 0.0;
         if (t > 1.0) t = 1.0;
         if (style.animation_timing_len > 0) {

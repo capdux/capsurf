@@ -201,7 +201,7 @@
 | `/css/css-flexbox/` (261 全量) | **244/261 (571+/666, 93.5%)** | Phase 1299 修复 `flex` 三元速记校验（`flex-shorthand-flex-basis-middle` 2/2）、溢出 `scrollHeight` padding-bottom（`negative-overflow` 11/11）、根滚动条仅缩减 `html`/`body`（`flex-minimum-size-003` 2/2） |
 | `/css/filter-effects/` (164 全量) | **149/164** | Phase 1294 修复 `painter.cp` `overflow: hidden` padding box 裁剪（`clip-under-filter-003` **1/1** 通过）；余 `backdrop-filter`(11)/`SVGFilterElement` 等 |
 | `/css/css-ui/` (47 非超时含 query) | **44/47 (759+/772, 93.6%, Phase 1547 `wpt_native_cli`)** | Phase 1547 **`accent-color-computed` (7/7, 333ms)** 全绿（`dtlResolveAccent` 尊重显式 `auto`/`initial`） | 仅余 3 项：`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001` |
-| `/css/css-masking/clip-path/` (61 全量) | **52/61 (209/230, Phase 1554 `wpt_native_cli`)** | Phase 1554 **`clip-path-circle-010` (1/1, 88ms)** 全绿、`clip-path-inline-007` `diff_pixels` **4862 -> 814** | `clip-path-inline-007` (814), `clip-path-inline-004` (790), `clip-path-svg-text-backdrop-filter` (214) 等 |
+| `/css/css-masking/clip-path/` (61 全量) | **54/61 (88.5%, 211/230, Phase 1555 `wpt_native_cli`)** | Phase 1555 **`clip-path-inline-007` (1/1, 91ms)** & **`clip-path-inline-004` (1/1, 94ms)** 双全绿（`moli_adapter` 还原 Ahem `Inline` 盒高）；Phase 1554 **`clip-path-circle-010` (1/1)** | 余 7 项（`shape-hline-vline-keywords`, `svg-text-backdrop-filter` 等） |
 | `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
 | `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
@@ -212,7 +212,7 @@
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **254/256 (99.2%, 非 harness 100% 全绿, Phase 1551 `wpt_native_cli`)** | Phase 1551 **`background-size` (35/35, 528ms)** 全绿（`isLengthOrPercentOnlyProperty` 补齐）；Phase 1549 **+3**；Phase 1548 **+6**；Phase 1547 **+10** | 仅余 2 项上游 harness `<position>`（不再重测） |
 | `/css/css-scrollbars/` (57 全量) | **57/57 PASS (100%)**, 0 FAIL, 0 TIMEOUT (114/114 subtests, Phase 1553 `wpt_native_cli`) | Phase 1553 **`scrollbar-width-003`** & **`scrollbar-width-004`** 双全绿（RTL 左侧溢出 `scrollWidth` + `vertical-rl` 右对齐），**全目录 57/57 (100%) 通关不再重测** | — |
-| `/css/css-easing/` | **52/56 subtests, 3/7 files (Phase 1554 `wpt_native_cli`)** | Phase 1554 **`step-timing-functions-syntax` 全绿** & 4 个 `step-jump-*` **+21 子测**（`cascade.cp` 补齐 `animation-timing-function` 与 `calc()` 时间） | 4 个 `step-jump-*` 仅余 `.test 7` (`--at: 3.0` fill-mode) |
+| `/css/css-easing/` | **7/7 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1555 `wpt_native_cli`) | Phase 1555 **`step-jump-both/end/none/start`** 4 项全绿（`PROP_ANIMATION_FILL_MODE` 结束态回落），**全目录 7/7 (100%) 通关不再重测** | — |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
 | `/css/css-properties-values-api/` (124 全量) | **101/124 (1,254/1,372, `wpt_native_cli` 14/14 = 100%, Phase 1551)** | Phase 1551 **`registered-property-computation-color-004` (1/1)**、**`-006` (1/1)**、**`custom-property-animation-used-in-shorthand` (1/1)** 三全绿（`CssRuleKind.Property` + `background-color: currentcolor` + `__capsurf_syncAtProperties`） | — |

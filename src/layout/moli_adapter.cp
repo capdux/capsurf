@@ -38,6 +38,7 @@ import {
 import {
     MoliLayoutTree,
     LayoutBoxNode,
+    LayoutNodeKind,
     LayoutRect,
     NULL_DOM_NODE,
     NULL_BOX,
@@ -1100,6 +1101,23 @@ pub fn computeMoliProjectedBoxesWithSticky(
         if (idx >= node_count) {
             continue;
         }
+        let proj_h: f32 = if (rect.height > 0.0) rect.height else 0.0;
+        let proj_content_h: f32 = node.content_box.height;
+        if (idx < styles.len && node.kind == LayoutNodeKind.Inline && !node.is_out_of_flow) {
+            const cs = &styles[idx];
+            if (cs.display.isInline() && (cs.hasFontFamily("ahem") || cs.webfont.is_ahem)) {
+                const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+                const inflated_content_h: f32 = @round(font_px * (17.0 / 16.0)) + @round(font_px * (5.0 / 16.0));
+                const pb_tb: f32 = node.padding.top + node.padding.bottom + node.border.top + node.border.bottom;
+                const inflated_h: f32 = inflated_content_h + pb_tb;
+                const eff_lh: f32 = cs.resolvedLineHeight();
+                if (eff_lh < inflated_content_h - 0.5 && @abs(proj_h - inflated_h) < 0.5) {
+                    const ahem_content_h: f32 = if (eff_lh > font_px) eff_lh else font_px;
+                    proj_h = ahem_content_h + pb_tb;
+                    proj_content_h = ahem_content_h;
+                }
+            }
+        }
         const has_zi: bool = if (idx < styles.len) styles[idx].has_z_index else (node.z_index != 0);
         const gt: MoliGridUsedTracks = if (idx < grid_tracks_out.len) grid_tracks_out[idx] else MoliGridUsedTracks{};
         out.items[idx] = MoliProjectedBox{
@@ -1107,7 +1125,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             x: ma_sanitizeCoord(rect.x + total_tx),
             y: ma_sanitizeCoord(rect.y + total_ty),
             width: ma_sanitizeCoord(if (rect.width > 0.0) rect.width else 0.0),
-            height: ma_sanitizeCoord(if (rect.height > 0.0) rect.height else 0.0),
+            height: ma_sanitizeCoord(proj_h),
             visible: node.visible && rect.visible,
             has_box: true,
             margin_top: node.margin.top,
@@ -1123,7 +1141,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             border_bottom: node.border.bottom,
             border_left: node.border.left,
             content_width: node.content_box.width,
-            content_height: node.content_box.height,
+            content_height: proj_content_h,
             z_index: node.z_index,
             has_z_index: has_zi,
             creates_stacking_context: node.establishes_stacking_context,

@@ -7709,3 +7709,8 @@
 - `src/css/cascade.cp`: 支持 `animation-timing-function`、`calc()` 时间表达式及括号感知 `animation` 简写切分，`applyAnimationKeyframes` 接入 `CssEasingFunction.sample`，4 个 `step-jump-*.html` 均升至 **6/7**。
 - `src/render/painter.cp`: 非均匀圆角启用 `ellipticalOuterCoverage` 抗锯齿并将 `paintOutlineClipped` 移至 `pushClipShape` 之后，`clip-path-circle-010.html` **1/1 (100% PASS)**、`clip-path-inline-007.html` 误差降至 **814px**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1554 进展。
+
+## Phase 1555: `/css/css-easing/` 7/7 (100%) & `clip-path-inline-004/007` (2026-12-14)
+- `src/css/cascade.cp`: 新增 `PROP_ANIMATION_FILL_MODE` 与 `animation-fill-mode` 独立/简写解析，`applyAnimationKeyframes` 在 `elapsed >= duration` 且非 `forwards`/`both` 时回落元素自身样式，`/css/css-easing/` **7/7 (56/56, 100% PASS)** 全目录通关。
+- `src/layout/moli_adapter.cp`: 投影循环还原被膨胀的 Ahem 非替换 `Inline` 盒高，`clip-path-inline-007` & `-004` 双 **1/1 (100% PASS)**，`/css/css-masking/clip-path/` 升至 **54/61 (88.5%)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1555 进展。
