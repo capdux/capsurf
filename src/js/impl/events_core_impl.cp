@@ -2306,8 +2306,17 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
     return jsUndefined();
 }
 
+fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
+    if (jsIsNull(this_val) || jsIsUndefined(this_val)) {
+        return JS_GetGlobalObject(ctx);
+    }
+    return JS_DupValue(ctx, this_val);
+}
+
 @c fn qjs_eventtarget_add_listener(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isValidEventTargetReceiver(ctx, this_val)) {
+    const target_val = resolveEventTargetReceiver(ctx, this_val);
+    defer JS_FreeValue(ctx, target_val);
+    if (!isValidEventTargetReceiver(ctx, target_val)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'addEventListener' on 'EventTarget': Illegal invocation");
     }
     const options = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
@@ -2366,27 +2375,27 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
     const t_str = t_opt.?;
     defer freeSlice(alloc, t_str);
 
-    hydrateContentAttrHandler(ctx, core, this_val, t_str);
+    hydrateContentAttrHandler(ctx, core, target_val, t_str);
 
     if (!has_passive) {
         const is_passive_ev = std.mem.eql(u8, t_str, "touchstart") ||
             std.mem.eql(u8, t_str, "touchmove") ||
             std.mem.eql(u8, t_str, "wheel") ||
             std.mem.eql(u8, t_str, "mousewheel");
-        let is_passive_target = isGlobalOrWindow(ctx, this_val);
+        let is_passive_target = isGlobalOrWindow(ctx, target_val);
         if (!is_passive_target) {
             const global = JS_GetGlobalObject(ctx);
             const doc = getPropStr(ctx, global, "document");
             if (doc.tag == JS_TAG_OBJECT) {
-                if (jsSameObj(this_val, doc)) {
+                if (jsSameObj(target_val, doc)) {
                     is_passive_target = true;
                 } else {
                     const doc_el = getPropStr(ctx, doc, "documentElement");
-                    if (doc_el.tag == JS_TAG_OBJECT && jsSameObj(this_val, doc_el)) is_passive_target = true;
+                    if (doc_el.tag == JS_TAG_OBJECT && jsSameObj(target_val, doc_el)) is_passive_target = true;
                     JS_FreeValue(ctx, doc_el);
                     if (!is_passive_target) {
                         const body = getPropStr(ctx, doc, "body");
-                        if (body.tag == JS_TAG_OBJECT && jsSameObj(this_val, body)) is_passive_target = true;
+                        if (body.tag == JS_TAG_OBJECT && jsSameObj(target_val, body)) is_passive_target = true;
                         JS_FreeValue(ctx, body);
                     }
                 }
@@ -2397,7 +2406,7 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
         passive = is_passive_ev && is_passive_target;
     }
 
-    const map_opt = getListenersMap(ctx, core, this_val, true);
+    const map_opt = getListenersMap(ctx, core, target_val, true);
     if (map_opt == null) return jsUndefined();
     const bucket_opt = findOrCreateBucket(map_opt.?, t_str, true);
     if (bucket_opt == null) return jsUndefined();
@@ -2424,7 +2433,7 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
     if (signal.tag == JS_TAG_OBJECT) {
         const sig_add = getPropStr(ctx, signal, "addEventListener");
         if (JS_IsFunction(ctx, sig_add)) {
-            let fdata: [3]JSValue = [this_val, type_arg, cb_arg];
+            let fdata: [3]JSValue = [target_val, type_arg, cb_arg];
             const magic: i32 = if (capture) 1 else 0;
             const on_abort = unsafe { JS_NewCFunctionData2(ctx, qjs_listener_on_abort_cb, "onAbort", 0, magic, 3, @ptrCast(&fdata[0])) };
             if (!jsIsException(on_abort)) {
@@ -2453,7 +2462,9 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
 }
 
 @c fn qjs_eventtarget_remove_listener(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isValidEventTargetReceiver(ctx, this_val)) {
+    const target_val = resolveEventTargetReceiver(ctx, this_val);
+    defer JS_FreeValue(ctx, target_val);
+    if (!isValidEventTargetReceiver(ctx, target_val)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeEventListener' on 'EventTarget': Illegal invocation");
     }
     const options = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
@@ -2483,9 +2494,9 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
     const t_str = t_opt.?;
     defer freeSlice(alloc, t_str);
 
-    hydrateContentAttrHandler(ctx, core, this_val, t_str);
+    hydrateContentAttrHandler(ctx, core, target_val, t_str);
 
-    const map_opt = getListenersMap(ctx, core, this_val, false);
+    const map_opt = getListenersMap(ctx, core, target_val, false);
     if (map_opt == null) return jsUndefined();
     const bucket_opt = findOrCreateBucket(map_opt.?, t_str, false);
     if (bucket_opt == null) return jsUndefined();
@@ -4125,6 +4136,8 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
 }
 
 @c fn qjs_eventtarget_dispatch_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const target_val = resolveEventTargetReceiver(ctx, this_val);
+    defer JS_FreeValue(ctx, target_val);
     const event = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (event.tag != JS_TAG_OBJECT) {
         return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");
@@ -4138,8 +4151,8 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     const global = JS_GetGlobalObject(ctx);
     const doc = getPropStr(ctx, global, "document");
     JS_FreeValue(ctx, global);
-    if (doc.tag == JS_TAG_OBJECT && jsSameObj(this_val, doc)) {
-        const pend = getPropStr(ctx, this_val, "_hostInteractivePendingDCL");
+    if (doc.tag == JS_TAG_OBJECT && jsSameObj(target_val, doc)) {
+        const pend = getPropStr(ctx, target_val, "_hostInteractivePendingDCL");
         const is_pend = jsToBool(ctx, pend);
         JS_FreeValue(ctx, pend);
         if (is_pend) {
@@ -4157,14 +4170,14 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 JS_FreeValue(ctx, tv);
             }
             if (std.mem.eql(u8, ev_type, "domcontentloaded")) {
-                * = unsafe { JS_SetPropertyStr(ctx, this_val, "_hostInteractivePendingDCL", jsFalse()) };
+                * = unsafe { JS_SetPropertyStr(ctx, target_val, "_hostInteractivePendingDCL", jsFalse()) };
                 trusted = true;
             }
             freeSlice(alloc, ev_type);
         }
     }
     JS_FreeValue(ctx, doc);
-    return internalDispatch(ctx, this_val, event, trusted);
+    return internalDispatch(ctx, target_val, event, trusted);
 }
 
 fn getNativeEventCtor(ctx: *JSContext, global: JSValue, name: [*:0]const u8): JSValue {

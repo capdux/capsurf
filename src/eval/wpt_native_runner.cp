@@ -1164,7 +1164,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          DOMImplementation.prototype = implProto;\n" ++
     "          try { implProto.constructor = DOMImplementation; } catch (_e) {}\n" ++
     "        }\n" ++
-    "        root.DOMImplementation = DOMImplementation;\n" ++
+    "        try { Object.defineProperty(root, 'DOMImplementation', { value: DOMImplementation, writable: true, enumerable: false, configurable: true }); } catch (_e) { root.DOMImplementation = DOMImplementation; }\n" ++
     "      }\n" ++
     "    }\n" ++
     "    if (typeof root.XMLDocument === 'undefined') {\n" ++
@@ -1438,11 +1438,17 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              else if (kval === 'Control') kMod.ctrlKey = true;\n" ++
     "              else if (kval === 'Alt') kMod.altKey = true;\n" ++
     "              else if (kval === 'Meta') kMod.metaKey = true;\n" ++
-    "              var kd = new KE('keydown', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
-    "              disp(kTarget, kd);\n" ++
-    "              var isModK = (kval === 'Shift' || kval === 'Control' || kval === 'Alt' || kval === 'Meta');\n" ++
-    "              if (!isModK && !kd.defaultPrevented && !kMod.ctrlKey && !kMod.metaKey && (kval.length === 1 || kval === 'Enter')) {\n" ++
-    "                disp(kTarget, new KE('keypress', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
+    "              var isNavK = (kval === 'ArrowLeft' || kval === 'ArrowRight' || kval === 'ArrowUp' || kval === 'ArrowDown' || kval === 'Home' || kval === 'End' || kval === 'Backspace' || kval === 'Delete');\n" ++
+    "              if (isNavK && typeof root.__capsurf_dispatch_key_event === 'function') {\n" ++
+    "                var kmods = (kMod.altKey ? 1 : 0) | (kMod.ctrlKey ? 2 : 0) | (kMod.metaKey ? 4 : 0) | (kMod.shiftKey ? 8 : 0);\n" ++
+    "                root.__capsurf_dispatch_key_event('keydown', kval, kval, kmods, false);\n" ++
+    "              } else {\n" ++
+    "                var kd = new KE('keydown', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
+    "                disp(kTarget, kd);\n" ++
+    "                var isModK = (kval === 'Shift' || kval === 'Control' || kval === 'Alt' || kval === 'Meta');\n" ++
+    "                if (!isModK && !kd.defaultPrevented && !kMod.ctrlKey && !kMod.metaKey && (kval.length === 1 || kval === 'Enter')) {\n" ++
+    "                  disp(kTarget, new KE('keypress', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
+    "                }\n" ++
     "              }\n" ++
     "            } else if (kact.type === 'keyUp') {\n" ++
     "              if (kval === 'Shift') kMod.shiftKey = false;\n" ++

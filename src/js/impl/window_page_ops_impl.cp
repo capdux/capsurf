@@ -542,9 +542,30 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
     defer JS_FreeValue(ctx, g);
 
     // 1. window EventTarget methods + getSelection
-    const add_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_add_event_listener, "addEventListener", 3, JS_CFUNC_generic, 0) };
-    const rem_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_remove_event_listener, "removeEventListener", 3, JS_CFUNC_generic, 0) };
-    const disp_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_dispatch_event, "dispatchEvent", 1, JS_CFUNC_generic, 0) };
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    const et_proto = if (poIsObj(et_ctor) || JS_IsFunction(ctx, et_ctor))
+        unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") }
+    else
+        jsUndefined();
+    JS_FreeValue(ctx, et_ctor);
+
+    let add_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "addEventListener") } else jsUndefined();
+    if (!JS_IsFunction(ctx, add_fn)) {
+        JS_FreeValue(ctx, add_fn);
+        add_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_add_event_listener, "addEventListener", 3, JS_CFUNC_generic, 0) };
+    }
+    let rem_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "removeEventListener") } else jsUndefined();
+    if (!JS_IsFunction(ctx, rem_fn)) {
+        JS_FreeValue(ctx, rem_fn);
+        rem_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_remove_event_listener, "removeEventListener", 3, JS_CFUNC_generic, 0) };
+    }
+    let disp_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "dispatchEvent") } else jsUndefined();
+    if (!JS_IsFunction(ctx, disp_fn)) {
+        JS_FreeValue(ctx, disp_fn);
+        disp_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_dispatch_event, "dispatchEvent", 1, JS_CFUNC_generic, 0) };
+    }
+    JS_FreeValue(ctx, et_proto);
+
     const sel_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_get_selection, "getSelection", 0, JS_CFUNC_generic, 0) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "addEventListener", JS_DupValue(ctx, add_fn)) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "removeEventListener", JS_DupValue(ctx, rem_fn)) };

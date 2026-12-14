@@ -11247,3 +11247,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`dom/attributes-are-nodes.html`**: **`0/4` → `4/4 PASS (137ms)`**（`attr_map_impl.cp` `Attr.prototype` 继承 `Node.prototype`）。
   - **`dom/idlharness.{any,window}.html`**: `460/757` → **`497/757` (+37)**，`1,446/1,958` → **`1,483/1,958` (+37)**（`node_dom_core_impl.cp` `Node` 常量改为 `JS_PROP_ENUMERABLE`）。
   - SQLite `test/stats.db`: **`PASS = 7,219 / 11,795 (61.2%!)`** | `FAIL = 3,241` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,733 / 513,608**。
+
+- [2026-12-15 Phase 1638] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 18s, `transpiled=3`）并关闭 **第 14 个 100.0% 目录**:
+  - **`/selection/caret/` 7/7 (31/31 subtests, 100.0%!, 2.057s!)**: `src/eval/wpt_native_runner.cp` L1441–L1451 将方向/编辑键接入 `__capsurf_dispatch_key_event` 触发 `wkfHandleCEArrowKey`（`move-around-contenteditable-false.html` **11/11**、`move-around-generated-content.html` **15/15**！）。
+  - **`dom/interface-objects.html`**: `22/23` → **`23/23 PASS (139ms)`**（`DOMImplementation` 改为不可枚举）。
+  - **`dom/window-extends-event-target.html`**: `1/3` → **`2/3`**（`events_core_impl.cp` 新增 `resolveEventTargetReceiver` + `window_page_ops_impl.cp` 复用 `EventTarget.prototype.*`，零 `Illegal invocation` 回归，仅剩 `dispatchEvent` 引用）。
+  - SQLite `test/stats.db`: **`PASS = 7,222 / 11,795 (61.2%!)`** | `FAIL = 3,238` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,751 / 513,608**。

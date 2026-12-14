@@ -8165,3 +8165,8 @@
 - `src/js/impl/traversal_impl.cp`: `NodeFilter` non-enumerable.
 - Reverted `src/js/impl/window_page_ops_impl.cp` (receiver check caused `window.addEventListener: Illegal invocation`).
 - `test/stats.md`: **PASS = 7,219 / 11,795 (61.2%)**, `subtests PASS = 296,733 / 513,608`.
+
+### Phase 1638 (2026-12-15) — `/selection/caret/` **7/7 (31/31, 100%!)**, `dom/interface-objects.html` **23/23**, `window-extends-event-target` `2/3`
+- `src/eval/wpt_native_runner.cp`: wired arrow/editing keys in `__capsurf_test_driver_action_sequence` to `__capsurf_dispatch_key_event` (`selection/caret/` **7/7, 31/31 PASS, 2.057s**); defined `DOMImplementation` as non-enumerable (`dom/interface-objects.html` **23/23 PASS**).
+- `src/js/impl/events_core_impl.cp` & `src/js/impl/window_page_ops_impl.cp`: added `resolveEventTargetReceiver` (`null`/`undefined` → `window`) and reused `EventTarget.prototype.*` (`dom/window-extends-event-target.html` **1/3 → 2/3**, zero regressions).
+- `test/stats.md`: **PASS = 7,222 / 11,795 (61.2%)**, `subtests PASS = 296,751 / 513,608`.

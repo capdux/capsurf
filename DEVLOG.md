@@ -5768,3 +5768,7 @@
 - Added `:read-only`/`:read-write` in `matcher.cp`, capped `pre` trailing-newline line height in `painter.cp`, initialized `contenteditable` caret on focus, and added 4-way arrow nav (`selection/caret/` **2/7 → 5/7**).
 - Fixed `Attr.prototype` inheritance (`dom/attributes-are-nodes.html` **4/4**) and `Node` constant descriptors (**+74** `idlharness` subtests).
 - Caught and reverted `window_page_ops_impl.cp` immediately when `addEventListener` threw `Illegal invocation` on `window`.
+
+### Phase 1638 (2026-12-15)
+- `__capsurf_test_driver_action_sequence` bypassed `__capsurf_dispatch_key_event`, so `wkfHandleCEArrowKey` was never invoked in `wpt_native_cli`. Wiring navigation/editing keys closed **`/selection/caret/` at 7/7 (31/31 subtests, 100.0%)** — the **14th** full 100.0% directory closed this session!
+- Making `DOMImplementation` non-enumerable closed `dom/interface-objects.html` (23/23), and adding `resolveEventTargetReceiver` let `window` safely share `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}` without `Illegal invocation`.
