@@ -1607,6 +1607,88 @@ fn itsApplyFirstLineTransform(
     }
 }
 
+fn itsApplyFirstLetterTransform(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    items: *std.ArrayList(RenderedItem),
+    items_start: usize,
+    node: JSValue,
+) {
+    const fl_cs = itsGetComputedStylePseudoSafe(ctx, node, "::first-letter");
+    defer JS_FreeValue(ctx, fl_cs);
+    if (!itsIsObject(fl_cs)) return;
+
+    const fl_tt = itsGetCsPropTrimLower(ctx, fl_cs, "textTransform", "text-transform", alloc) orelse return;
+    defer alloc.free(fl_tt);
+
+    const eff_tt: []const u8 = if (std.mem.eql(u8, fl_tt, "capitalize"))
+        "uppercase"
+    else if (std.mem.eql(u8, fl_tt, "uppercase") || std.mem.eql(u8, fl_tt, "lowercase"))
+        fl_tt
+    else
+        return;
+
+    let idx: usize = items_start;
+    while (idx < items.items.len) : (idx += 1) {
+        const kind = items.items[idx].kind;
+        if (kind == .Br || kind == .InlineAtomicStart || kind == .InlineAtomicEnd) break;
+        if (kind == .Rb) continue;
+        if (kind != .Text) continue;
+
+        const cur_txt = items.items[idx].text;
+        if (cur_txt.len == 0) continue;
+
+        let pos: usize = 0;
+        while (pos < cur_txt.len) : (pos += 1) {
+            const c = cur_txt[pos];
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) break;
+        }
+        if (pos >= cur_txt.len) continue;
+
+        let end: usize = pos;
+        while (end < cur_txt.len) {
+            const c = cur_txt[end];
+            const is_ascii_alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+            const is_ws = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0C;
+            if (is_ws) break;
+            if (c < 0x80 && !is_ascii_alnum) {
+                end += 1;
+                continue;
+            }
+            const clen: usize = if (c < 0x80)
+                1
+            else if ((c & 0xE0) == 0xC0)
+                2
+            else if ((c & 0xF0) == 0xE0)
+                3
+            else if ((c & 0xF8) == 0xF0)
+                4
+            else
+                1;
+            end += clen;
+            if (end > cur_txt.len) end = cur_txt.len;
+            break;
+        }
+        if (end <= pos) break;
+
+        const mid_len = end - pos;
+        const mid_dup = alloc.alloc(u8, mid_len) catch break;
+        std.mem.copyForwards(u8, mid_dup, cur_txt[pos..end]);
+        const mid_tt = itsApplyTextTransform(ctx, alloc, mid_dup, eff_tt);
+        defer alloc.free(mid_tt);
+
+        const prefix = cur_txt[0..pos];
+        const suffix = cur_txt[end..];
+        const joined = alloc.alloc(u8, prefix.len + mid_tt.len + suffix.len) catch break;
+        if (prefix.len > 0) std.mem.copyForwards(u8, joined[0..prefix.len], prefix);
+        if (mid_tt.len > 0) std.mem.copyForwards(u8, joined[prefix.len..prefix.len + mid_tt.len], mid_tt);
+        if (suffix.len > 0) std.mem.copyForwards(u8, joined[prefix.len + mid_tt.len..], suffix);
+        alloc.free(cur_txt);
+        items.items[idx].text = joined;
+        break;
+    }
+}
+
 fn itsApplyTextTransform(ctx: *JSContext, alloc: std.mem.Allocator, raw: []u8, tt: []const u8): []u8 {
     if (std.mem.eql(u8, tt, "none") || tt.len == 0) return raw;
     const is_upper = std.mem.eql(u8, tt, "uppercase");
@@ -1860,7 +1942,7 @@ fn itsWalkRenderedText(
     if (is_block) {
         * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
     }
-    if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas")) {
+    if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas")) {
         if (is_atomic_inline && !vis_hidden) {
             * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
@@ -1899,6 +1981,7 @@ fn itsWalkRenderedText(
 
     if (is_block_container && items.items.len > items_start) {
         itsApplyFirstLineTransform(ctx, alloc, items, items_start, node, cs, tt);
+        itsApplyFirstLetterTransform(ctx, alloc, items, items_start, node);
     }
 
     if (!is_root) {

@@ -3574,6 +3574,14 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
         JS_FreeValue(ctx, ct);
     }
+    const inert_v = JS_GetPropertyStr(ctx, this_val, "_isInertTemplateDocument");
+    const tpl_v = JS_GetPropertyStr(ctx, this_val, "_isTemplateDoc");
+    const is_inert_tpl = jsToBool(ctx, inert_v) || jsToBool(ctx, tpl_v);
+    JS_FreeValue(ctx, inert_v);
+    JS_FreeValue(ctx, tpl_v);
+    if (!is_html_doc && !is_xhtml_doc && jsIsUndefined(ih_v) && is_inert_tpl) {
+        is_html_doc = true;
+    }
     JS_FreeValue(ctx, ih_v);
 
     if (!ibIsValidElementLocalName(raw_tag)) {
@@ -3659,12 +3667,6 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             }
             JS_FreeValue(ctx, sa);
         }
-
-        const inert_v = JS_GetPropertyStr(ctx, this_val, "_isInertTemplateDocument");
-        const tpl_v = JS_GetPropertyStr(ctx, this_val, "_isTemplateDoc");
-        const is_inert_tpl = jsToBool(ctx, inert_v) || jsToBool(ctx, tpl_v);
-        JS_FreeValue(ctx, inert_v);
-        JS_FreeValue(ctx, tpl_v);
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
         let def = jsNull();

@@ -5612,3 +5612,7 @@
 ## Phase 1598: 图片真实嗅探/缓存闭环（4/5）与 `::first-line` `innerText` 转换
 - **`the-img-element/` 跃升至 4/5 (27/28)**：`__capsurf_fetchImageLoad` 严格魔数嗅探 + 写入 `__capsurf_loadedImages` 缓存使 `img.complete.html` 全绿；`<picture><img>` 连接时触发源选择使 `sizes-auto-dynamic-attributes.html` 全绿；仅剩 `cloneNode` `img.dataset`。
 - **`innerText/getter.html` (235/276)**：打通 `::first-line` `text-transform`（含 `width: 0` 零宽盒首词截断），下步攻克 `::first-letter` 与 `<textarea>`。
+
+## Phase 1599: 惰性 `<template>` 文档原型链修复与 `::first-letter`/`<textarea>` 忽略
+- **`the-img-element/` (+30 子测)**：`<template>.content.cloneNode(true)` 走 `inert_doc.createElement("img")` 时因 `_isHtml === undefined` 误入 XML 分支丢失 `dataset`；修复后 `naturalWidth-naturalHeight-width-height.html` 解封全部 257 子测。
+- **`innerText/getter.html` (238/276)**：`::first-letter` 与 `<textarea>` 全绿，下步推进 `<iframe>` 内容忽略。

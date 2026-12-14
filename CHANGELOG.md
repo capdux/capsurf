@@ -7952,3 +7952,8 @@
 - `src/js/impl/html_element_impl.cp`: `qjs_he_get_dataset` 放宽 `ns_s.len == 0` 兼容。
 - `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsGetComputedStylePseudoSafe` / `itsApplyFirstLineTransform` 补齐 `::first-line` `text-transform`（`getter.html` **233 → 235/276**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1598 进展。
+
+## Phase 1599: `the-img-element` 解封 257 子测 (27→57/285) & `innerText` `::first-letter`/`<textarea>` (2026-12-14)
+- `src/js/impl/index_boot_impl.cp`: `qjs_ib_doc_create_element` 将惰性模板文档（`_isInertTemplateDocument || _isTemplateDoc`）且 `_isHtml === undefined` 视为 HTML 文档，避免克隆 `<img>` 走 XML 分支丢失 `HTMLElement.prototype.dataset`（`/the-img-element/` **27/28 → 57/285, +30!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: 新增 `itsApplyFirstLetterTransform` 并在早退条件加入 `textarea`（`getter.html` **235 → 238/276**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1599 进展。
