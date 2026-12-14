@@ -1855,14 +1855,15 @@ fn itsWalkSelectContents(
             defer alloc.free(ctag);
             if (std.mem.eql(u8, ctag, "optgroup")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
+                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                 seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, seen);
+                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             } else if (std.mem.eql(u8, ctag, "option")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
-                if (seen) {
-                    * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
-                }
+                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                 seen = true;
                 itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             }
         }
     } else {
@@ -1874,15 +1875,16 @@ fn itsWalkSelectContents(
                     defer alloc.free(ctag);
                     if (std.mem.eql(u8, ctag, "optgroup")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
+                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                             seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, seen);
+                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     } else if (std.mem.eql(u8, ctag, "option")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
-                            if (seen) {
-                                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
-                            }
+                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                             seen = true;
                             itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     }
                 }

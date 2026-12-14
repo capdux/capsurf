@@ -5628,3 +5628,7 @@
 ## Phase 1602: `<select>` `innerText` +9（仅余 19 子测）与 `window.onload` eager 图片等待基建
 - **`innerText/getter.html` 跃升至 257/276**：`<select>` 仅序列化可见 `<option>`/`<optgroup>` 并在项间插入 `.Rb(1)`，一次清零 9 个失败子测；距离 `the-innertext-and-outertext-properties/` **20/20 (100%)** 仅差最后 19 子测。
 - **`window_lifecycle_doc_impl.cp`**：完成 `wldHasPendingEagerImages` + `qjs_wld_poll_window_load` 与 `iiGetSrcsetSlice` 大小写回退；下轮排查 `wpt_native_runner.cp` 实际派发 `load` 的时机及 `element_core_impl.cp` `getAttribute` 大小写敏感性。
+
+## Phase 1603: `the-img-element` 单轮 +142 子测 (57→199/285) & `innerText` 仅余 17 子测
+- **单轮 +142 子测突破**：打通 `wpt_native_runner.cp` 的 `window.onload` eager 图片等待与 HTML `getAttribute` 大小写不敏感匹配后，`naturalWidth-naturalHeight-width-height.html` 从 `30/258` 一举飙升至 `172/258`；下步攻克 SVG `naturalWidth === 0` 边界。
+- **`innerText/getter.html` (259/276)**：仅余最后 17 子测，距离 **20/20 (100%)** 咫尺之遥。

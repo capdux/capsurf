@@ -7972,3 +7972,9 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: 新增 `wldHasPendingEagerImages`、`wldDispatchWindowLoadAndPageshow`、`qjs_wld_poll_window_load`，并在 `window load`/`pageshow` 前执行步骤 11/12 eager `<img>`/`<iframe>` 加载。
 - `src/js/impl/html_image_iframe_impl.cp`: 新增 `iiGetSrcsetSlice` 支持 `srcset`/`srcSet` 大小写回退（`the-img-element/` **4/5, 57/285** 零回归）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1602 进展。
+
+## Phase 1603: `the-img-element` 57→199/285 (+142!) & `innerText/getter.html` 257→259/276 (2026-12-14)
+- `src/eval/wpt_native_runner.cp`: 新增 `root.__capsurfHasPendingEagerImages`，使 `__capsurfDispatchWindowLoad` 等待非 `lazy`、非慢速图片完成并计入 `__capsurfHasPendingAsyncTests`。
+- `src/js/impl/element_core_impl.cp`: HTML 元素 `qjs_element_get_attribute` 改为 `std.ascii.eqlIgnoreCase`（匹配 `setAttribute`）（`/the-img-element/` **57 → 199/285, +142!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: `itsWalkSelectContents` 在非隐藏 `<optgroup>`/`<option>` 前后对称插入 `.Rb(1)`（`getter.html` **257 → 259/276**, 仅余 17 子测）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1603 进展。

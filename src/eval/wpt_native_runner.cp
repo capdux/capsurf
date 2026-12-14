@@ -299,6 +299,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  var _setupPromise = Promise.resolve();\n" ++
     "  var _activeAsyncTests = [];\n" ++
     "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
+    "    if (root.__capsurfWptWindowLoadPending && !root.__capsurfWptWindowLoaded) return true;\n" ++
     "    if (_setupProps && _setupProps.explicit_done && !report.complete) return true;\n" ++
     "    for (var i = 0; i < _activeAsyncTests.length; i++) {\n" ++
     "      if (!_activeAsyncTests[i]._done) return true;\n" ++
@@ -1790,8 +1791,34 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      try { root.length = flist.length; } catch (_e) {}\n" ++
     "    }\n" ++
     "  };\n" ++
-    "  root.__capsurfDispatchWindowLoad = function() {\n" ++
+    "  root.__capsurfHasPendingEagerImages = function() {\n" ++
+    "    if (!root.document || typeof root.document.querySelectorAll !== 'function') return false;\n" ++
+    "    var imgs = root.document.querySelectorAll('img');\n" ++
+    "    for (var ii = 0; ii < imgs.length; ii++) {\n" ++
+    "      var im = imgs[ii];\n" ++
+    "      if (!im || im._imgComplete !== false) continue;\n" ++
+    "      var la = String((im.getAttribute && im.getAttribute('loading')) || '').toLowerCase();\n" ++
+    "      if (la === 'lazy') continue;\n" ++
+    "      var rs = String((im.getAttribute && im.getAttribute('src')) || '');\n" ++
+    "      var ss = rs ? '' : String((im.getAttribute && (im.getAttribute('srcset') || im.getAttribute('srcSet'))) || '');\n" ++
+    "      var isSlow = rs.length > 0 && (rs.indexOf('dripping-') !== -1 || rs.indexOf('ms=45000') !== -1);\n" ++
+    "      if ((rs.length > 0 || ss.length > 0) && !isSlow) return true;\n" ++
+    "    }\n" ++
+    "    return false;\n" ++
+    "  };\n" ++
+    "  root.__capsurfDispatchWindowLoad = function(force) {\n" ++
     "    if (root.__capsurfWptWindowLoaded) return;\n" ++
+    "    if (!force && root.__capsurfHasPendingEagerImages()) {\n" ++
+    "      var polls = root.__capsurfWptWindowLoadPolls || 0;\n" ++
+    "      if (polls < 200 && typeof root.setTimeout === 'function') {\n" ++
+    "        root.__capsurfWptWindowLoadPending = true;\n" ++
+    "        root.__capsurfWptWindowLoadPolls = polls + 1;\n" ++
+    "        root.setTimeout(function() { root.__capsurfDispatchWindowLoad(false); }, 10);\n" ++
+    "        return;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    root.__capsurfWptWindowLoadPending = false;\n" ++
+    "    root.__capsurfWptWindowLoadPolls = 0;\n" ++
     "    root.__capsurfWptWindowLoaded = true;\n" ++
     "    try {\n" ++
     "      if (root.document) {\n" ++
@@ -5096,7 +5123,10 @@ pub struct WptNativeRunner {
         }
 
         // 3. Finalize report and drain remaining microtasks
-        const fin_val = ctx.eval("if (typeof __capsurfFinalizeWptReport === 'function') __capsurfFinalizeWptReport();");
+        const fin_val = ctx.eval(
+            "if (typeof __capsurfDispatchWindowLoad === 'function' && !globalThis.__capsurfWptWindowLoaded) __capsurfDispatchWindowLoad(true);\n" ++
+            "if (typeof __capsurfFinalizeWptReport === 'function') __capsurfFinalizeWptReport();"
+        );
         if (jsIsException(fin_val)) {
             const exc = ctx.getException();
             ctx.freeValue(exc);

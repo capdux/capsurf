@@ -659,7 +659,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             const item_name_v = JS_GetPropertyStr(ctx, item, "name");
             if (item_name := jsValToAllocSlice(ctx, item_name_v, alloc)) {
                 const matched = if (is_html)
-                    std.mem.eql(u8, item_name, key)
+                    std.ascii.eqlIgnoreCase(item_name, key)
                 else
                     (std.mem.eql(u8, item_name, key) || (std.mem.eql(u8, key, "xmlns") && std.ascii.eqlIgnoreCase(item_name, "xmlns")));
                 alloc.free(item_name);

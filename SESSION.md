@@ -11061,3 +11061,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1602 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`the-innertext-and-outertext-properties/getter.html`**：**248/276 → 257/276 (+9 子测!)**（`<select size='1/2'>` 全绿，仅余 **19** 子测！下个空 `<optgroup>`/`<option>`）；
   - **`the-img-element/`**：**4/5 (57/285)**（`window_lifecycle_doc_impl.cp` `wldHasPendingEagerImages` + `iiGetSrcsetSlice` 已合入，零回归；下轮直接查 `wpt_native_runner.cp` 生命周期派发路径）。
+
+### **[Agent]**
+- **Phase 1603 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**57/285 → 199/285 (+142 子测!!)**（`wpt_native_runner.cp` 补齐 `__capsurfHasPendingEagerImages` 延迟 `window.load` + `element_core_impl.cp` HTML `getAttribute` 忽略大小写，`cat.jpg` 320×240 与全部 `srcSet` 克隆全绿！新暴露 `SVG natural width of 0`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**257/276 → 259/276 (+2 子测，仅余 17 个!)**（空 `<optgroup>`/`<option>` 在 `<select>` 内对称 `.Rb(1)` 全绿，新暴露 `<div>` 内 `<optgroup>`）。

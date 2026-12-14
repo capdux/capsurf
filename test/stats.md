@@ -314,7 +314,7 @@
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
-| `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **19/20 (1,380+/1,404, 95.0%, Phase 1602 `wpt_native_cli`)** | Phase 1602 `html_innertext_slot_impl.cp` `<select>` 选项遍历与 `.Rb(1)` 分隔（`getter.html` **248 → 257/276, +9!**） | `getter.html` (仅余 19 子测!) |
+| `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **19/20 (1,382+/1,404, 95.0%, Phase 1603 `wpt_native_cli`)** | Phase 1603 `html_innertext_slot_impl.cp` 空 `<optgroup>`/`<option>` 对称 `.Rb(1)`（`getter.html` **257 → 259/276**, 仅余 17 子测!） | `getter.html` (`<optgroup>` in `<div>` 等) |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **11+/23 (`sibling-index-keyframe-*` 10/11 PASS, 28/40 subtests, Phase 1464)** | `palette-mix` 与 `rotate` 转绿 (+2 文件/+4 子测)；仅余 `registered-properties-dynamic` (`--time`/`--angle` `calc`) |
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%, Phase 1593 `wpt_native_cli`)** | Phase 1593 修复 `document_location.html` `[LegacyUnforgeable]` getter/setter 去重缓存（16→17/18） | 仅余 `navigation-in-onload.html`（需 popup `<body onload>` + 表单替换导航） |
@@ -356,7 +356,7 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **1/1 (469/469, 100.0% 全绿, Phase 1444 `wpt_native_cli`)** | Phase 1444 修复非可提取 `Ed25519` 私钥 `pkcs8`/`jwk` unwrap，全量收官（已全过不再重测） |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **30+/49 (11,820+/11,982, Phase 1457 `wpt_native_cli`)** | Phase 1457 修复 `xhr_sse_impl.cp` `overrideMimeType`/BOM/`Replacement` 与 `encodeInto` detached buffer：`replacement-encodings` **12/12**、`encodeInto` **111/111** 全绿（**+2 文件全绿**） |
-| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **4/5 (57/285, 80.0%, Phase 1599 `wpt_native_cli`)** | Phase 1599 `index_boot_impl.cp` 修复惰性 `<template>` 文档 `createElement("img")` XML 误判，解封 `naturalWidth-naturalHeight-width-height.html` 全 257 子测（**27/28 → 57/285, +30!**） | 仅余 `naturalWidth-naturalHeight-width-height` |
+| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **4/5 (199/285, 80.0%, Phase 1603 `wpt_native_cli`)** | Phase 1603 `wpt_native_runner.cp` `__capsurfDispatchWindowLoad` 等待 eager `<img>` + `element_core_impl.cp` HTML `getAttribute` 忽略大小写（**57 → 199/285, +142!**） | 仅余 `naturalWidth-naturalHeight-width-height` (SVG `width=0` 等) |
 | `/wasm/jsapi/memory/` (11 全量) | **11/11 (72/72, 100.0% 全绿)** | Phase 1421 实装 `WebAssembly.Memory` 原型链、`grow`/`buffer`/`toFixedLengthBuffer`/`toResizableBuffer`（**+11/+54**，已全过不再重测） |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
