@@ -1456,7 +1456,9 @@ fn gcsTryNativeComputedProp(
                     std.mem.indexOf(u8, txt, "transition") != null ||
                     std.mem.indexOf(u8, txt, "keyframes") != null ||
                     gcsContainsAsciiCI(txt, "env(") ||
-                    gcsContainsAsciiCI(txt, "revert"))) {
+                    gcsContainsAsciiCI(txt, "revert") ||
+                    gcsContainsAsciiCI(txt, ":visited") ||
+                    gcsContainsAsciiCI(txt, ":link"))) {
                     has_anim_css = true;
                 }
                 if (!has_imp_col && std.mem.indexOf(u8, txt, "!important") != null && std.mem.indexOf(u8, txt, "color") != null) {

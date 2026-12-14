@@ -2571,14 +2571,31 @@ fn td_applyIfcChildVerticalAlign(
             const va_kind = cv.text_extra.vertical_align;
             const c_tid = child_taffy_ids[ci];
             if (va_kind == .Baseline) {
-                if (c_node.style.display == .Inline
+                const is_inline_container = (c_node.style.display == .Inline
                     && c_node.kind != .Replaced
                     && (c_node.first_child != NULL_BOX_ID
                         || td_nodeHasBeforeContent(ctx, c_node)
-                        || td_nodeHasAfterContent(ctx, c_node)))
+                        || td_nodeHasAfterContent(ctx, c_node)));
+                let is_inline_block_single_text = false;
+                if (c_node.style.display == .InlineBlock
+                    && c_node.kind != .Replaced
+                    && c_node.establishes_ifc
+                    && c_node.first_child != NULL_BOX_ID)
                 {
+                    const fc = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
+                    if (fc.kind == .Text
+                        && fc.next_sibling == NULL_BOX_ID
+                        && fc.text_slice.len > 0
+                        && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
+                    {
+                        is_inline_block_single_text = true;
+                    }
+                }
+                if (is_inline_container || is_inline_block_single_text) {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                        if (c_style_val.display == .Block) {
+                        const ib_ok = !is_inline_block_single_text
+                            || (c_style_val.overflow.y == .Visible && c_style_val.size.height.isAuto());
+                        if (c_style_val.display == .Block && ib_ok) {
                             const p_strut = td_measureLeafText(ctx, c_node.dom_node, c_node, " ", null);
                             if (p_strut.line_count > 0 && p_strut.height > p_strut.first_baseline && p_strut.first_baseline >= 0.0) {
                                 const pb_bottom = c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
@@ -2593,6 +2610,11 @@ fn td_applyIfcChildVerticalAlign(
                                     ctx.taffy_tree.setStyle(c_tid, c_style)?;
                                     if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
                                         ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
+                                    }
+                                    if (@as(usize, cb_id) < ctx.box_baseline.items.len && ctx.box_baseline.items[@as(usize, cb_id)] < 0.0) {
+                                        const pt_top = c_style_val.padding.top.resolveOrZero(parent_avail_w)
+                                            + c_style_val.border.top.resolveOrZero(parent_avail_w);
+                                        ctx.box_baseline.items[@as(usize, cb_id)] = pt_top + p_strut.first_baseline;
                                     }
                                 }
                             }

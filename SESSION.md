@@ -11161,3 +11161,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - **`/css/css-fonts/variations/`**：**5/6 → 6/6 (75/75 = 100.0% PASS, 2.37s!)**（`cascade.cp` 新增 `isValidObliqueAngleToken` 校验 `[-90deg, 90deg]`）；
     - **`/css/css-page/`**：**6/7 → 23/23 (173/173 = 100.0% PASS, 3.12s!)**（`cssom_rules_impl.cp` 新增 `crIsValidPageIdent` 严格校验 `@page` `<ident-token>`）；
   - 另确认 `/css/css-typed-om/the-stylepropertymap/declared/` (**12/12**) 与 `/inline/` (**13/13**) 双双 **100.0%**，已原子写入 `test/stats.db`（`IMPORT_JSONL_OK: files=29, subtests=245, bad_lines=0`）。
+
+- [2026-12-15 Phase 1622] [Agent] 完成 5 文件合批修复并通过 `temp/fast_build.sh` (27s, `-fno-llvm`, `transpiled=4`) + 8/8 用例 19/19 子测试全绿（1.687s，零回归）:
+  - `/css/css-color/` **13/13 (100.0%!)**: `window_css_gcs_impl.cp` 跳过 `:visited`/`:link` 快路径 + `window_css_rules_impl.cp` 将 `:visited`/`:link`/`:any-link` 委托给符合隐私规范的 `matchesElementSelector`，解决 `color-mix-currentcolor-visited-getcomputedstyle.html` & `relative-currentcolor-visited-getcomputedstyle.html`（`all-prop-revert-visited.html`、`variable-reference-visited.html` 回归全绿）。
+  - `/css/css-writing-modes/` **5/5 (100.0%!)**: `cascade.cp` 新增 `parent_writing_mode` 支持 `writing-mode` 全局关键字 `initial`/`inherit`/`unset`（`inheritance.html` 10/10）。
+  - `/css/css-display/`: `wpt_native_runner.cp` `__capsurf_test_driver_click` 补 `elementFromPoint(cx, cy)` 命中解析（对齐 `window_tail_globals_impl.cp` `wtgTdClick`），修复 `display-contents-pseudo-click-target.html` (1/1)；`taffy_driver.cp` `td_applyIfcChildVerticalAlign` 支持 `is_inline_block_single_text` 首行基线对齐，修复 `empty-text-baseline-001.html` (3/3)。
+  - SQLite `test/stats.db` (`import-jsonl` + `report`): **PASS = 6,013 / 11,795 (51.0%)** | `FAIL = 1,709` | `TIMEOUT = 31` | `PENDING = 4,042` | **Subtests PASS = 125,440 / 149,819**。

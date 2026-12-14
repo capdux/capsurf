@@ -8063,3 +8063,12 @@
 - `src/css/cascade.cp`: 新增 `isValidObliqueAngleToken`，在伪元素与主 `font` 简写解析中校验 `oblique` 角度 `[-90deg, 90deg]`（`/css/css-fonts/variations/` **6/6, 75/75 = 100.0% PASS!**）。
 - `src/js/impl/cssom_rules_impl.cp`: 新增 `crIsIdentStartByte`/`crIsIdentCharByte`/`crIsValidPageIdent` 校验 `@page` `<ident-token>`（`/css/css-page/` **23/23, 173/173 = 100.0% PASS!**）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 4 个新确认 100% 目录（含 `the-stylepropertymap/{declared,inline}/`）。
+
+### Phase 1622 (2026-12-15) — `/css/css-color/` 13/13 & `/css/css-writing-modes/` 5/5 (100%!) + `/css/css-display/` +2
+- `src/js/impl/window_css_gcs_impl.cp`: `gcsTryNativeComputedProp` fast path skips sheets containing `:visited` / `:link`.
+- `src/js/impl/window_css_rules_impl.cp`: `wcrMatchesSingleSelector` delegates `:visited` / `:link` / `:any-link` selectors to privacy-safe `matchesElementSelector`.
+- `src/eval/wpt_native_runner.cp`: `__capsurf_test_driver_click` computes center coords from `getBoundingClientRect()` and resolves target via `doc.elementFromPoint(cx, cy)`.
+- `src/js/impl/window_tail_globals_impl.cp`: `wtgTdClick` defaults click point to `element.getBoundingClientRect()` center when `coords` omitted.
+- `src/layout/taffy_driver.cp`: `td_applyIfcChildVerticalAlign` applies first-line baseline offset for `is_inline_block_single_text`.
+- `src/css/cascade.cp`: `ComputedStyle.parent_writing_mode` + global keyword `initial`/`inherit`/`unset` handling for `writing-mode`.
+- `test/stats.db` & `test/stats.md`: updated via `WPT_JSONL_OUT` + `scripts/stats_db.py import-jsonl` (`PASS = 6,013 / 11,795 (51.0%)`, `subtests PASS = 125,440`).

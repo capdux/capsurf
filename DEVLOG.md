@@ -5696,3 +5696,9 @@
 ## Phase 1621: 4 个新 100% 满贯目录 — `fonts/variations` 6/6, `css-page` 23/23, `typed-om` `declared`/`inline`!
 - **单轮 29/29 (248/248, 5.49s)**：`cascade.cp` `oblique` 角度范围校验与 `cssom_rules_impl.cp` `@page` `<ident-token>` 校验一次收官 `/css/css-fonts/variations/` 与 `/css/css-page/`！
 - **SQLite 精确导航价值凸显**：直接通过 `SELECT ... FROM test_files WHERE status='FAIL'` 毫秒级命中「仅剩 1 项」目录，单批连拿 4 个 **100.0%** 通关目录（Phase 1587 至今累计 **19** 个满贯目录！）。
+
+### Phase 1622 (2026-12-15)
+- **`:visited` privacy leak in `getComputedStyle` fallback path**: skipping `gcsTryNativeComputedProp` alone fell back to `wcrMatchesSingleSelector` -> `el.matches` -> `Matcher.isVisitedLink`, which returned `true` for empty/`#` `href` links. Delegating `:visited`/`:link`/`:any-link` to `matchesElementSelector` in `window_css_rules_impl.cp` preserves privacy for `getComputedStyle` while keeping native `Cascade.computeStyles` behavior for `all-prop-revert-visited` / `variable-reference-visited` reftests.
+- **`test_driver.click` shim bypass**: in `wpt_native_cli`, `src/eval/wpt_native_runner.cp` overrides `test_driver_internal.click` with `__capsurf_test_driver_click`, bypassing `wtgTdClick` and dispatching directly to `element` without `elementFromPoint`. Fixed both shims.
+- **Single-text `inline-block` baseline**: `td_applyIfcChildVerticalAlign` previously only applied vertical baseline margin offset to `display: .Inline` `.Block` nodes, leaving single-text `inline-block` bottom-aligned (`offsetTop = 3`) vs `<br>`-split Column Flex (`offsetTop = 0`).
+- **`writing-mode` global keywords**: `cascade.cp` ignored `initial`/`inherit`/`unset` on `writing-mode`; added `parent_writing_mode` matching `parent_direction`.

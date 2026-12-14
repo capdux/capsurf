@@ -1904,6 +1904,25 @@ fn wcrMatchesSingleSelector(wctx: WcrCtx, el: JSValue, sel: []const u8, scope_el
         return JS_ToBool(wctx.ctx, res) != 0;
     }
 
+    // Per CSS privacy rules, getComputedStyle() must evaluate links as unvisited
+    // (:link matches a[href]/area[href], :visited never matches). Delegate to
+    // matchesElementSelector (selector_impl.cp) instead of el.matches (which uses
+    // native Matcher.isVisitedLink for paint/reftest visited styling).
+    if ((wcrIndexOfIgnoreCase(s, ":visited") != null || wcrIndexOfIgnoreCase(s, ":link") != null || wcrIndexOfIgnoreCase(s, ":any-link") != null) && wcrHasGlobalFn(wctx, "matchesElementSelector")) {
+        const f = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "matchesElementSelector");
+        defer JS_FreeValue(wctx.ctx, f);
+        const js_s = jsNewString(wctx.ctx, s);
+        defer JS_FreeValue(wctx.ctx, js_s);
+        let args: [4]JSValue = [ el, js_s, scope_el, jsBool(true) ];
+        const res = JS_Call(wctx.ctx, f, wctx.global_obj, 4, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(res)) {
+            wcrClearException(wctx.ctx);
+            return false;
+        }
+        defer JS_FreeValue(wctx.ctx, res);
+        return JS_ToBool(wctx.ctx, res) != 0;
+    }
+
     if (wcrEql(s, ":focus")) return wcrIsElementFocused(wctx, el);
     if (wcrEndsWith(s, ":focus")) {
         if (!wcrIsElementFocused(wctx, el)) return false;

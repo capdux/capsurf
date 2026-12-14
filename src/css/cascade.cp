@@ -4556,6 +4556,7 @@ pub struct ComputedStyle {
     mask_clip_count: u8 = 0;
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
+    parent_writing_mode: WritingMode = WritingMode.HorizontalTb;
     column_count: u32 = 0;
 
     // Table & float properties
@@ -5414,6 +5415,7 @@ pub struct ComputedStyle {
             _.parent_max_width = p.max_width;
             _.parent_max_height = p.max_height;
             _.writing_mode = p.writing_mode;
+            _.parent_writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
             _.has_list_style_image = p.has_list_style_image;
@@ -8345,6 +8347,14 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "writing-mode")) {
             const tr_wm = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tr_wm, "initial")) {
+                if (_.tryClaimSlot(PROP_WRITING_MODE, weight)) _.writing_mode = WritingMode.HorizontalTb;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tr_wm, "inherit") || std.ascii.eqlIgnoreCase(tr_wm, "unset")) {
+                if (_.tryClaimSlot(PROP_WRITING_MODE, weight)) _.writing_mode = _.parent_writing_mode;
+                return;
+            }
             let wm_val: WritingMode? = null;
             if (std.ascii.eqlIgnoreCase(tr_wm, "horizontal-tb") || std.ascii.eqlIgnoreCase(tr_wm, "lr") || std.ascii.eqlIgnoreCase(tr_wm, "lr-tb") || std.ascii.eqlIgnoreCase(tr_wm, "rl") || std.ascii.eqlIgnoreCase(tr_wm, "rl-tb")) {
                 wm_val = WritingMode.HorizontalTb;
@@ -15189,6 +15199,7 @@ pub struct Cascade {
                                 const saved_exp_dir = style.has_explicit_direction;
                                 const saved_dir_auto = style.is_dir_auto;
                                 const saved_p_dir = style.parent_direction;
+                                const saved_p_wm = style.parent_writing_mode;
                                 const saved_bidi = style.unicode_bidi;
                                 const saved_dir_w = style.weights[PROP_DIRECTION];
                                 const saved_bidi_w = style.weights[PROP_UNICODE_BIDI];
@@ -15226,6 +15237,7 @@ pub struct Cascade {
                                 style.has_explicit_direction = saved_exp_dir;
                                 style.is_dir_auto = saved_dir_auto;
                                 style.parent_direction = saved_p_dir;
+                                style.parent_writing_mode = saved_p_wm;
                                 style.unicode_bidi = saved_bidi;
                                 style.weights[PROP_DIRECTION] = saved_dir_w;
                                 style.weights[PROP_UNICODE_BIDI] = saved_bidi_w;

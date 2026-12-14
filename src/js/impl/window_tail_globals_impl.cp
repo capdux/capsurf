@@ -3243,6 +3243,36 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         const cy = unsafe { JS_GetPropertyStr(ctx, coords, "y") };
         if (cy.tag == JS_TAG_INT || cy.tag == JS_TAG_FLOAT64) * = JS_ToFloat64(ctx, &y_val, cy);
         JS_FreeValue(ctx, cy);
+    } else if (wtgIsObj(element)) {
+        const gbcr = unsafe { JS_GetPropertyStr(ctx, element, "getBoundingClientRect") };
+        if (JS_IsFunction(ctx, gbcr)) {
+            let no_args: [1]JSValue = [ jsUndefined() ];
+            const rect = unsafe { JS_Call(ctx, gbcr, element, 0, @ptrCast(&no_args[0])) };
+            if (!jsIsException(rect) && wtgIsObj(rect)) {
+                let rl: f64 = 0.0;
+                let rt: f64 = 0.0;
+                let rw: f64 = 0.0;
+                let rh: f64 = 0.0;
+                const rl_v = unsafe { JS_GetPropertyStr(ctx, rect, "left") };
+                const rt_v = unsafe { JS_GetPropertyStr(ctx, rect, "top") };
+                const rw_v = unsafe { JS_GetPropertyStr(ctx, rect, "width") };
+                const rh_v = unsafe { JS_GetPropertyStr(ctx, rect, "height") };
+                if (rl_v.tag == JS_TAG_INT || rl_v.tag == JS_TAG_FLOAT64) * = JS_ToFloat64(ctx, &rl, rl_v);
+                if (rt_v.tag == JS_TAG_INT || rt_v.tag == JS_TAG_FLOAT64) * = JS_ToFloat64(ctx, &rt, rt_v);
+                if (rw_v.tag == JS_TAG_INT || rw_v.tag == JS_TAG_FLOAT64) * = JS_ToFloat64(ctx, &rw, rw_v);
+                if (rh_v.tag == JS_TAG_INT || rh_v.tag == JS_TAG_FLOAT64) * = JS_ToFloat64(ctx, &rh, rh_v);
+                JS_FreeValue(ctx, rl_v);
+                JS_FreeValue(ctx, rt_v);
+                JS_FreeValue(ctx, rw_v);
+                JS_FreeValue(ctx, rh_v);
+                x_val = rl + rw * 0.5;
+                y_val = rt + rh * 0.5;
+            } else {
+                wtgClearExc(ctx);
+            }
+            JS_FreeValue(ctx, rect);
+        }
+        JS_FreeValue(ctx, gbcr);
     }
 
     let doc = if (wtgIsObj(element)) unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") } else jsUndefined();

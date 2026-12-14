@@ -1383,13 +1383,30 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return Promise.reject(errSend);\n" ++
     "      }\n" ++
     "    };\n" ++
-    "    root.__capsurf_test_driver_click = function(element) {\n" ++
+    "    root.__capsurf_test_driver_click = function(element, coords) {\n" ++
     "      try {\n" ++
     "        var PE = typeof root.PointerEvent === 'function' ? root.PointerEvent : (typeof root.MouseEvent === 'function' ? root.MouseEvent : root.Event);\n" ++
     "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
-    "        if (element && typeof element.focus === 'function') element.focus();\n" ++
-    "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
-    "        disp(element, ev);\n" ++
+    "        var target = element;\n" ++
+    "        var cx = 0, cy = 0, hasCoords = false;\n" ++
+    "        if (coords && typeof coords.x === 'number' && typeof coords.y === 'number') {\n" ++
+    "          cx = coords.x; cy = coords.y; hasCoords = true;\n" ++
+    "        } else if (element && typeof element.getBoundingClientRect === 'function') {\n" ++
+    "          var rc = element.getBoundingClientRect();\n" ++
+    "          if (rc && typeof rc.left === 'number' && typeof rc.width === 'number') {\n" ++
+    "            cx = rc.left + rc.width * 0.5;\n" ++
+    "            cy = rc.top + rc.height * 0.5;\n" ++
+    "            hasCoords = true;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var doc = (element && element.ownerDocument) || root.document;\n" ++
+    "        if (hasCoords && doc && typeof doc.elementFromPoint === 'function') {\n" ++
+    "          var hit = doc.elementFromPoint(cx, cy);\n" ++
+    "          if (hit) target = hit;\n" ++
+    "        }\n" ++
+    "        if (target && typeof target.focus === 'function') target.focus();\n" ++
+    "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, clientX: cx, clientY: cy, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
+    "        disp(target, ev);\n" ++
     "        return Promise.resolve();\n" ++
     "      } catch (errClick) {\n" ++
     "        return Promise.reject(errClick);\n" ++
