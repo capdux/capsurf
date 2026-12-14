@@ -6889,9 +6889,33 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
     return tv;
 }
 
+fn stripBgSizeSingleAuto(s: []const u8): []const u8 {
+    if (s.len <= 5) return s;
+    const tail = s[s.len - 5 ..];
+    if (!std.ascii.eqlIgnoreCase(tail, " auto")) return s;
+    const first = trimAscii(s[0 .. s.len - 5]);
+    if (first.len == 0) return s;
+    let depth: i32 = 0;
+    for (c of first) {
+        if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            if (depth == 0) return s;
+            depth -= 1;
+        } else if (depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',')) {
+            return s;
+        }
+    }
+    if (depth != 0) return s;
+    return first;
+}
+
 fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8, is_computed: bool): JSValue {
-    const text = trimAscii(css_text);
+    let text = trimAscii(css_text);
     if (text.len == 0) return jsUndefined();
+    if (std.mem.eql(u8, prop, "background-size")) {
+        text = stripBgSizeSingleAuto(text);
+    }
 
     if (std.mem.eql(u8, prop, "transform") && !std.ascii.eqlIgnoreCase(text, "none")) {
         const tv = parseTransformCssValue(ctx, prop, text);

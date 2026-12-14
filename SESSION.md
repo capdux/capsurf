@@ -10573,3 +10573,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-typed-om/the-stylepropertymap/properties/color.html`：**1/1 PASS (37/37 subtests, 426ms)**；
   - `/css/css-typed-om/` 推进至 **253/256 (98.8%)**，非 harness 用例仅余 `background-size.html`（24/35）。
   - `window_css_used_p2_impl.cp` 改动使 `grid-content-sized-columns-resolution` 从 `39/42` 退回 `37/42`，已立即 `git checkout` 回退以保零回归。
+
+---
+
+## [2026-12-14 18:59:00] Phase 1550: `initial-value-unit-arithmetic` (1/1) 全绿 & `background-size` 跃升至 32/35
+
+### **[Agent]**
+- **Phase 1550 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 21.45s）**：
+  - `css/css-properties-values-api/initial-value-unit-arithmetic.html`：**1/1 PASS (1/1 subtest, 134ms)**（`cssom_props_impl.cp` 新增 `CalcDims` 支持 CSS Values 4 量纲指数乘除抵消）-> `/css/css-properties-values-api/` 推进至 **98/124**。
+  - `css/css-typed-om/the-stylepropertymap/properties/background-size.html`：**32/35 (+8, 442ms，仅差最后 3 子测)**（`css_typed_om_impl.cp` / `window_css_typed_om_impl.cp` 括号平衡感知剥离单值 `" auto"`）。
+  - `src/css/cascade.cp`：新增 `CssPropertyRule` 解析 `@property` 规则与 `isCustomPropValueValid` 校验。

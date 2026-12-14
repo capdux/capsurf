@@ -210,12 +210,12 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (251 全量) | **237+/251 (94.4%+, 14,547+/12,729, Phase 1543 增量实测)** | Phase 1543 **`insertion-removing-steps/Node-appendChild-script-and-style` 5/5 (139ms)** 全绿；Phase 1542 **`Document-createEvent.https` 279/279** & **`query-target-in-load-event` 1/1** | `contenttype_datauri_02`, `remove-and-adopt-thcrash` (1/2), `Element-matches` (674/675) |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **253/256 (98.8%, Phase 1549 `wpt_native_cli`)** | Phase 1549 **`radius` (95/95)**、**`column-count` (32/32)**、**`color` (37/37)** 三全绿；Phase 1548 **+6**；Phase 1547 **+10** | 仅余 1 项有效（`background-size` 24/35）+ 2 项 harness `<position>` |
+| `/css/css-typed-om/` (256 全量) | **253/256 (98.8%, Phase 1550 `wpt_native_cli`)** | Phase 1550 `background-size` **32/35 (+8)**（仅差最后 3 子测）；Phase 1549 **`radius`/`column-count`/`color` 三全绿** | 仅余 1 项有效（`background-size` 32/35）+ 2 项 harness `<position>` |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **97/124 (1,250/1,372, 91.1% 子测)** | Phase 1184 修复 `normalizeSingleColor` 相对颜色、`canonicalizeRegisteredPropVal` `<angle>` 数学函数求值及 `var()` 引用 `font-*` 沿用父字号（+13 子测：`registered-property-computation` `<angle>` 及 `font-property-unit-cycles` `font-style` 通过） |
+| `/css/css-properties-values-api/` (124 全量) | **98/124 (1,251/1,372, 91.2% 子测, Phase 1550 `wpt_native_cli`)** | Phase 1550 **`initial-value-unit-arithmetic` (1/1, 134ms)** 全绿 (`CalcDims` 量纲指数抵消) + `cascade.cp` `@property` 规则解析；Phase 1184 +13 | `registered-property-computation-color-004/006`, `custom-property-animation-used-in-shorthand` 等 |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |

@@ -684,6 +684,45 @@ fn isUnitlessCalcFn(id: []const u8): bool {
         std.ascii.eqlIgnoreCase(id, "sign");
 }
 
+struct CalcDims {
+    pct: i8 = 0;
+    angle: i8 = 0;
+    length: i8 = 0;
+
+    static fn fromKind(kind: u8): CalcDims {
+        if (kind == 1) return CalcDims{ pct: 1 };
+        if (kind == 2) return CalcDims{ angle: 1 };
+        if (kind == 3) return CalcDims{ length: 1 };
+        return CalcDims{};
+    }
+
+    fn eql(other: CalcDims): bool {
+        return _.pct == other.pct && _.angle == other.angle && _.length == other.length;
+    }
+
+    fn mul(other: CalcDims): CalcDims {
+        return CalcDims{
+            pct: _.pct +| other.pct,
+            angle: _.angle +| other.angle,
+            length: _.length +| other.length,
+        };
+    }
+
+    fn div(other: CalcDims): CalcDims {
+        return CalcDims{
+            pct: _.pct -| other.pct,
+            angle: _.angle -| other.angle,
+            length: _.length -| other.length,
+        };
+    }
+
+    fn isSimple(): bool {
+        if (_.pct < 0 || _.angle < 0 || _.length < 0) return false;
+        const total = @as(i32, _.pct) + @as(i32, _.angle) + @as(i32, _.length);
+        return total <= 1;
+    }
+}
+
 fn calcUnitKind(u: []const u8): u8 {
     if (u.len == 0) return 0;
     if (std.mem.eql(u8, u, "%")) return 1;
@@ -723,8 +762,8 @@ fn isValidCalcSyntax(tok: []const u8): bool {
     let expect_val = true;
     let depth: usize = 0;
     let top_commas: usize = 0;
-    let term_unit_kind: [64]u8 = [0; 64];
-    let expr_unit_kind: [64]u8 = [0; 64];
+    let term_dims: [64]CalcDims = [CalcDims{}; 64];
+    let expr_dims: [64]CalcDims = [CalcDims{}; 64];
     let expr_has_term: [64]bool = [false; 64];
     let pending_op: [64]u8 = [0; 64];
     let is_unitless_fn: [64]bool = [false; 64];
@@ -737,8 +776,8 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         if (ch == '(') {
             if (!expect_val || depth + 1 >= 64) return false;
             depth += 1;
-            term_unit_kind[depth] = 0;
-            expr_unit_kind[depth] = 0;
+            term_dims[depth] = CalcDims{};
+            expr_dims[depth] = CalcDims{};
             expr_has_term[depth] = false;
             pending_op[depth] = 0;
             is_unitless_fn[depth] = false;
@@ -747,24 +786,17 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         }
         if (ch == ')') {
             if (expect_val || depth == 0) return false;
-            if (expr_has_term[depth] && expr_unit_kind[depth] != term_unit_kind[depth]) return false;
-            const final_kind: u8 = if (expr_has_term[depth]) expr_unit_kind[depth] else term_unit_kind[depth];
-            const sub_kind: u8 = if (is_unitless_fn[depth]) 0 else final_kind;
+            if (expr_has_term[depth] && !expr_dims[depth].eql(term_dims[depth])) return false;
+            const final_dims: CalcDims = if (expr_has_term[depth]) expr_dims[depth] else term_dims[depth];
+            const sub_dims: CalcDims = if (is_unitless_fn[depth]) CalcDims{} else final_dims;
             depth -= 1;
             const op = pending_op[depth];
             if (op == '*') {
-                if (term_unit_kind[depth] != 0 && sub_kind != 0) return false;
-                if (term_unit_kind[depth] == 0) term_unit_kind[depth] = sub_kind;
+                term_dims[depth] = term_dims[depth].mul(sub_dims);
             } else if (op == '/') {
-                if (sub_kind != 0) {
-                    if (term_unit_kind[depth] == sub_kind) {
-                        term_unit_kind[depth] = 0;
-                    } else {
-                        return false;
-                    }
-                }
+                term_dims[depth] = term_dims[depth].div(sub_dims);
             } else {
-                term_unit_kind[depth] = sub_kind;
+                term_dims[depth] = sub_dims;
             }
             pending_op[depth] = 0;
             i += 1;
@@ -772,10 +804,10 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         }
         if (ch == ',') {
             if (expect_val || (std.mem.eql(u8, fn_name, "calc") && depth == 0)) return false;
-            if (expr_has_term[depth] && expr_unit_kind[depth] != term_unit_kind[depth]) return false;
+            if (expr_has_term[depth] && !expr_dims[depth].eql(term_dims[depth])) return false;
             if (depth == 0) top_commas += 1;
-            term_unit_kind[depth] = 0;
-            expr_unit_kind[depth] = 0;
+            term_dims[depth] = CalcDims{};
+            expr_dims[depth] = CalcDims{};
             expr_has_term[depth] = false;
             pending_op[depth] = 0;
             expect_val = true;
@@ -784,12 +816,12 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         }
         if ((ch == '+' || ch == '-') && !expect_val) {
             if (expr_has_term[depth]) {
-                if (expr_unit_kind[depth] != term_unit_kind[depth]) return false;
+                if (!expr_dims[depth].eql(term_dims[depth])) return false;
             } else {
                 expr_has_term[depth] = true;
-                expr_unit_kind[depth] = term_unit_kind[depth];
+                expr_dims[depth] = term_dims[depth];
             }
-            term_unit_kind[depth] = 0;
+            term_dims[depth] = CalcDims{};
             pending_op[depth] = 0;
             expect_val = true;
             i += 1;
@@ -811,21 +843,14 @@ fn isValidCalcSyntax(tok: []const u8): bool {
             if (unit_str.len > 0) {
                 if (!isValidCalcUnit(unit_str)) return false;
             }
-            const val_kind = calcUnitKind(unit_str);
+            const val_dims = CalcDims.fromKind(calcUnitKind(unit_str));
             const op = pending_op[depth];
             if (op == '*') {
-                if (term_unit_kind[depth] != 0 && val_kind != 0) return false;
-                if (term_unit_kind[depth] == 0) term_unit_kind[depth] = val_kind;
+                term_dims[depth] = term_dims[depth].mul(val_dims);
             } else if (op == '/') {
-                if (val_kind != 0) {
-                    if (term_unit_kind[depth] == val_kind) {
-                        term_unit_kind[depth] = 0;
-                    } else {
-                        return false;
-                    }
-                }
+                term_dims[depth] = term_dims[depth].div(val_dims);
             } else {
-                term_unit_kind[depth] = val_kind;
+                term_dims[depth] = val_dims;
             }
             pending_op[depth] = 0;
             i += uend;
@@ -842,7 +867,7 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                     let k = i + id_end + 1;
                     while (k < body.len && isCssWs(body[k])) k += 1;
                     if (k >= body.len || body[k] != ')') return false;
-                    if (pending_op[depth] == 0) term_unit_kind[depth] = 0;
+                    if (pending_op[depth] == 0) term_dims[depth] = CalcDims{};
                     pending_op[depth] = 0;
                     i = k + 1;
                     expect_val = false;
@@ -850,8 +875,8 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                 }
                 if (depth + 1 >= 64) return false;
                 depth += 1;
-                term_unit_kind[depth] = 0;
-                expr_unit_kind[depth] = 0;
+                term_dims[depth] = CalcDims{};
+                expr_dims[depth] = CalcDims{};
                 expr_has_term[depth] = false;
                 pending_op[depth] = 0;
                 is_unitless_fn[depth] = isUnitlessCalcFn(id);
@@ -860,7 +885,7 @@ fn isValidCalcSyntax(tok: []const u8): bool {
                 continue;
             }
             if (!isCalcConst(id) || std.ascii.eqlIgnoreCase(id, "up")) return false;
-            if (pending_op[depth] == 0) term_unit_kind[depth] = 0;
+            if (pending_op[depth] == 0) term_dims[depth] = CalcDims{};
             pending_op[depth] = 0;
             i += id_end;
             expect_val = false;
@@ -869,7 +894,9 @@ fn isValidCalcSyntax(tok: []const u8): bool {
         return false;
     }
     if (depth != 0 || expect_val) return false;
-    if (expr_has_term[0] && expr_unit_kind[0] != term_unit_kind[0]) return false;
+    if (expr_has_term[0] && !expr_dims[0].eql(term_dims[0])) return false;
+    const out_dims: CalcDims = if (expr_has_term[0]) expr_dims[0] else term_dims[0];
+    if (!out_dims.isSimple()) return false;
     if (std.mem.eql(u8, fn_name, "clamp") && top_commas != 2) return false;
     return true;
 }

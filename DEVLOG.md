@@ -5428,3 +5428,7 @@
 
 ## Phase 1549: TypedOM `r`/`rx`/`ry`、`column-count` 与 `color: currentcolor` 透传
 - **TypedOM 253/256 (98.8%)**：补齐 `r`/`rx`/`ry` 长度/百分比校验、`column-count` 纯数字校验及 `isTypedColorKeywordProp` 中的 `"color"` 后，`radius`（95/95）、`column-count`（32/32）与 `color`（37/37）全部通关。
+
+## Phase 1550: `CalcDims` 量纲指数运算与 `background-size` 单值 `" auto"` 剥离
+- **CSS Values 4 量纲抵消**：`isValidCalcSyntax` 由单 `u8` 升级为 `CalcDims { pct, angle, length }` 饱和指数加减并在顶层校验 `isSimple()`，打通 `initial-value-unit-arithmetic.html`。
+- **单值 `background-size` 括号感知剥离**：`cssom_norm_impl.cp` 会将单值改写为 `"<val> auto"`；通过括号平衡且顶层无空白/逗号的判定安全剥离尾随 `" auto"`，`background-size.html` 跃升至 32/35。

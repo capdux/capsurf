@@ -1041,6 +1041,27 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
     return jsNewString(ctx, out);
 }
 
+fn wctStripBgSizeSingleAuto(s: []const u8): []const u8 {
+    if (s.len <= 5) return s;
+    const tail = s[s.len - 5 ..];
+    if (!std.ascii.eqlIgnoreCase(tail, " auto")) return s;
+    const first = wctTrim(s[0 .. s.len - 5]);
+    if (first.len == 0) return s;
+    let depth: i32 = 0;
+    for (c of first) {
+        if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            if (depth == 0) return s;
+            depth -= 1;
+        } else if (depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',')) {
+            return s;
+        }
+    }
+    if (depth != 0) return s;
+    return first;
+}
+
 @c fn qjs_wct_typed_cs_get_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -1109,7 +1130,10 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
 
                 let raw_s = if (jsIsUndefined(raw_val_js) || jsIsNull(raw_val_js)) alloc.dupe(u8, "") catch unreachable else wctToSlice(ctx, alloc, raw_val_js);
                 defer alloc.free(raw_s);
-                const raw_trim = wctTrim(raw_s);
+                let raw_trim = wctTrim(raw_s);
+                if (std.mem.eql(u8, p, "background-size")) {
+                    raw_trim = wctStripBgSizeSingleAuto(raw_trim);
+                }
                 const raw_low = wctToLowerDup(alloc, raw_trim);
                 defer alloc.free(raw_low);
 
@@ -1255,34 +1279,10 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
         const raw_s = wctToSlice(ctx, alloc, raw);
         defer alloc.free(raw_s);
         const trimmed = wctTrim(raw_s);
-        if (std.mem.endsWith(u8, trimmed, " auto")) {
-            const first = wctTrim(trimmed[0 .. trimmed.len - 5]);
-            if (first.len > 0 && std.mem.indexOfScalar(u8, first, ' ') == null && std.mem.indexOfScalar(u8, first, ',') == null) {
-                const raw_map = wctEnsureRawMap(ctx, g, el, holder);
-                defer JS_FreeValue(ctx, raw_map);
-                let single_raw = false;
-                if (wctIsObj(raw_map)) {
-                    const get_fn = unsafe { JS_GetPropertyStr(ctx, raw_map, "get") };
-                    defer JS_FreeValue(ctx, get_fn);
-                    if (JS_IsFunction(ctx, get_fn)) {
-                        const gargs: [1]JSValue = [ p_js ];
-                        const rv = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
-                        defer JS_FreeValue(ctx, rv);
-                        if (!jsIsUndefined(rv) && !jsIsNull(rv)) {
-                            const rvs = wctToSlice(ctx, alloc, rv);
-                            defer alloc.free(rvs);
-                            const rvt = wctTrim(rvs);
-                            if (rvt.len > 0 && std.mem.indexOfScalar(u8, rvt, ' ') == null && std.mem.indexOfScalar(u8, rvt, ',') == null) {
-                                single_raw = true;
-                            }
-                        }
-                    }
-                }
-                if (single_raw) {
-                    JS_FreeValue(ctx, raw);
-                    return jsNewString(ctx, first);
-                }
-            }
+        const stripped = wctStripBgSizeSingleAuto(trimmed);
+        if (stripped.len != trimmed.len) {
+            JS_FreeValue(ctx, raw);
+            return jsNewString(ctx, stripped);
         }
     }
 

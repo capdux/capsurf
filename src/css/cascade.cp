@@ -9951,6 +9951,89 @@ pub struct ContainerRuleEntry {
     nested_body: []const u8 = "";
 }
 
+pub struct CssPropertyRule {
+    name: []const u8 = "",
+    syntax: []const u8 = "",
+    inherits: bool = true,
+    has_initial: bool = false,
+    initial_value: []const u8 = "",
+
+    static fn parse(prelude_raw: []const u8, body: []const u8): CssPropertyRule? {
+        const prel = std.mem.trim(u8, prelude_raw, " \t\r\n");
+        if (prel.len < 12 || !std.ascii.startsWithIgnoreCase(prel, "@property")) return null;
+        const after_kw = prel[9..];
+        if (after_kw[0] != ' ' && after_kw[0] != '\t' && after_kw[0] != '\r' && after_kw[0] != '\n') return null;
+        const name = std.mem.trim(u8, after_kw, " \t\r\n");
+        if (!std.mem.startsWith(u8, name, "--") || name.len <= 2) return null;
+
+        let rule = CssPropertyRule{ name: name };
+        let has_syntax = false;
+        let has_inherits = false;
+        let i: usize = 0;
+        while (i < body.len) {
+            let semi = i;
+            let in_sq = false;
+            let in_dq = false;
+            while (semi < body.len) : (semi += 1) {
+                const ch = body[semi];
+                if (ch == '\\' && semi + 1 < body.len) {
+                    semi += 1;
+                    continue;
+                }
+                if (ch == '\'' && !in_dq) {
+                    in_sq = !in_sq;
+                } else if (ch == '"' && !in_sq) {
+                    in_dq = !in_dq;
+                } else if (ch == ';' && !in_sq && !in_dq) {
+                    break;
+                }
+            }
+            const decl = std.mem.trim(u8, body[i..semi], " \t\r\n");
+            i = if (semi < body.len) semi + 1 else body.len;
+            if (decl.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                const dname = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+                const dval = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
+                if (std.ascii.eqlIgnoreCase(dname, "syntax")) {
+                    const syn = CssCounterStyleRule.unquote(dval);
+                    if (syn.len > 0) {
+                        rule.syntax = syn;
+                        has_syntax = true;
+                    }
+                } else if (std.ascii.eqlIgnoreCase(dname, "inherits")) {
+                    if (std.ascii.eqlIgnoreCase(dval, "true")) {
+                        rule.inherits = true;
+                        has_inherits = true;
+                    } else if (std.ascii.eqlIgnoreCase(dval, "false")) {
+                        rule.inherits = false;
+                        has_inherits = true;
+                    }
+                } else if (std.ascii.eqlIgnoreCase(dname, "initial-value")) {
+                    rule.initial_value = dval;
+                    rule.has_initial = true;
+                }
+            }
+        }
+        if (!has_syntax || !has_inherits) return null;
+        const is_univ = std.mem.eql(u8, std.mem.trim(u8, rule.syntax, " \t\r\n"), "*");
+        if (!is_univ && !rule.has_initial) return null;
+        if (rule.has_initial && !rule.isValidValue(rule.initial_value)) return null;
+        return rule;
+    }
+
+    fn isValidValue(val_raw: []const u8): bool {
+        const syn = std.mem.trim(u8, _.syntax, " \t\r\n");
+        const val = std.mem.trim(u8, val_raw, " \t\r\n");
+        if (std.mem.eql(u8, syn, "*")) return true;
+        if (val.len == 0) return false;
+        if (std.ascii.eqlIgnoreCase(syn, "<color>")) {
+            if (std.ascii.eqlIgnoreCase(val, "currentcolor")) return true;
+            return CssColor.parse(val) != null;
+        }
+        return true;
+    }
+}
+
 pub struct CssCounterStyleRule {
     name: []const u8 = "",
     system: []const u8 = "",
@@ -10609,6 +10692,8 @@ pub struct StyleSheet {
     font_face_count: usize = 0;
     counter_styles: [16]CssCounterStyleRule = [CssCounterStyleRule{}; 16];
     counter_style_count: usize = 0;
+    property_rules: [16]CssPropertyRule = [CssPropertyRule{}; 16];
+    property_rule_count: usize = 0;
     keyframes: [16]KeyframesRuleEntry = [KeyframesRuleEntry{}; 16];
     keyframe_count: usize = 0;
     layers: [64]CascadeLayerEntry = [CascadeLayerEntry{}; 64];
@@ -10618,6 +10703,40 @@ pub struct StyleSheet {
     viewport_h: f32 = 600.0;
     is_print: bool = false;
     dpr: f32 = 1.0;
+
+    fn findPropertyRule(name: []const u8): CssPropertyRule? {
+        let i: usize = 0;
+        while (i < _.property_rule_count) : (i += 1) {
+            if (ComputedStyle.eqlCssCustomPropName(_.property_rules[i].name, name)) {
+                return _.property_rules[i];
+            }
+        }
+        return null;
+    }
+
+    fn isCustomPropValueValid(name: []const u8, val: []const u8): bool {
+        if (_.property_rule_count == 0) return true;
+        const trimmed = std.mem.trim(u8, val, " \t\r\n");
+        if (isCssWideKeyword(trimmed) || ComputedStyle.hasVarCallIgnoreCase(trimmed)) return true;
+        if (pr := _.findPropertyRule(name)) {
+            return pr.isValidValue(trimmed);
+        }
+        return true;
+    }
+
+    fn appendPropertyRule(*_, rule: CssPropertyRule) {
+        let i: usize = 0;
+        while (i < _.property_rule_count) : (i += 1) {
+            if (ComputedStyle.eqlCssCustomPropName(_.property_rules[i].name, rule.name)) {
+                _.property_rules[i] = rule;
+                return;
+            }
+        }
+        if (_.property_rule_count < 16) {
+            _.property_rules[_.property_rule_count] = rule;
+            _.property_rule_count += 1;
+        }
+    }
 
     fn findCounterStyle(name: []const u8): CssCounterStyleRule? {
         let i: usize = 0;
@@ -11049,10 +11168,14 @@ pub struct StyleSheet {
                         sheet.font_faces[sheet.font_face_count] = ff;
                         sheet.font_face_count += 1;
                     }
-                } else if (nr.kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
-                    if (cs_rule := CssCounterStyleRule.parse(nr.prelude, nr.nested_body)) {
-                        sheet.counter_styles[sheet.counter_style_count] = cs_rule;
-                        sheet.counter_style_count += 1;
+                } else if (nr.kind == CssRuleKind.Unknown) {
+                    if (pr := CssPropertyRule.parse(nr.prelude, nr.nested_body)) {
+                        sheet.appendPropertyRule(pr);
+                    } else if (sheet.counter_style_count < 16) {
+                        if (cs_rule := CssCounterStyleRule.parse(nr.prelude, nr.nested_body)) {
+                            sheet.counter_styles[sheet.counter_style_count] = cs_rule;
+                            sheet.counter_style_count += 1;
+                        }
                     }
                 }
             }
@@ -11074,6 +11197,7 @@ pub struct StyleSheet {
         sheet.container_rule_count = 0;
         sheet.font_face_count = 0;
         sheet.counter_style_count = 0;
+        sheet.property_rule_count = 0;
         sheet.keyframe_count = 0;
         sheet.layer_count = 0;
         sheet.page_margin = PageMarginRule{};
@@ -11149,10 +11273,14 @@ pub struct StyleSheet {
                 StyleSheet.appendContainerRule(sheet, r);
             } else if (r.kind == CssRuleKind.Keyframes) {
                 StyleSheet.appendKeyframesRule(sheet, r, -1);
-            } else if (r.kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
-                if (cs_rule := CssCounterStyleRule.parse(r.prelude, r.nested_body)) {
-                    sheet.counter_styles[sheet.counter_style_count] = cs_rule;
-                    sheet.counter_style_count += 1;
+            } else if (r.kind == CssRuleKind.Unknown) {
+                if (pr := CssPropertyRule.parse(r.prelude, r.nested_body)) {
+                    sheet.appendPropertyRule(pr);
+                } else if (sheet.counter_style_count < 16) {
+                    if (cs_rule := CssCounterStyleRule.parse(r.prelude, r.nested_body)) {
+                        sheet.counter_styles[sheet.counter_style_count] = cs_rule;
+                        sheet.counter_style_count += 1;
+                    }
                 }
             }
         }
@@ -12607,6 +12735,18 @@ pub struct Cascade {
             }
 
             if (!has_revert_or_all) {
+                // Pass 0: seed registered @property initial values
+                if (sheet.property_rule_count > 0) {
+                    let pri: usize = 0;
+                    while (pri < sheet.property_rule_count) : (pri += 1) {
+                        const pr = &sheet.property_rules[pri];
+                        if (pr.has_initial) {
+                            if (!pr.inherits || style.getCustomProp(pr.name) == null) {
+                                style.setCustomProp(pr.name, pr.initial_value, 0);
+                            }
+                        }
+                    }
+                }
                 // Pass 1: custom properties (--*) across all matched rules and inline style before regular properties
                 let cp_order: u32 = source_order;
                 let cp_mr_i: usize = 0;
@@ -12616,7 +12756,7 @@ pub struct Cascade {
                     let cd_i: usize = 0;
                     while (cd_i < rule.decl_count) : (cd_i += 1) {
                         const dname = std.mem.trim(u8, rule.declarations[cd_i].name, " \t\r\n");
-                        if (std.mem.startsWith(u8, dname, "--")) {
+                        if (std.mem.startsWith(u8, dname, "--") && sheet.isCustomPropValueValid(dname, rule.declarations[cd_i].value)) {
                             const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(cd_i)));
                             style.applyProperty(&rule.declarations[cd_i], w, effective_root_font_px);
                         }
@@ -12624,7 +12764,7 @@ pub struct Cascade {
                     let cimp_i: usize = 0;
                     while (cimp_i < rule.important_count) : (cimp_i += 1) {
                         const iname = std.mem.trim(u8, rule.important_declarations[cimp_i].name, " \t\r\n");
-                        if (std.mem.startsWith(u8, iname, "--")) {
+                        if (std.mem.startsWith(u8, iname, "--") && sheet.isCustomPropValueValid(iname, rule.important_declarations[cimp_i].value)) {
                             const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
                             style.applyProperty(&rule.important_declarations[cimp_i], w, effective_root_font_px);
                         }
@@ -12636,7 +12776,7 @@ pub struct Cascade {
                     while (raw_decl := it_cp.next()) {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
-                            if (std.mem.startsWith(u8, pname, "--")) {
+                            if (std.mem.startsWith(u8, pname, "--") && sheet.isCustomPropValueValid(pname, prop.value)) {
                                 const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, cp_order);
                                 style.applyProperty(&prop, w, effective_root_font_px);
                             }
@@ -12868,12 +13008,24 @@ pub struct Cascade {
                     }
                 }
 
+                // Seed registered @property initial values before replay
+                if (sheet.property_rule_count > 0) {
+                    let pri: usize = 0;
+                    while (pri < sheet.property_rule_count) : (pri += 1) {
+                        const pr = &sheet.property_rules[pri];
+                        if (pr.has_initial) {
+                            if (!pr.inherits || style.getCustomProp(pr.name) == null) {
+                                style.setCustomProp(pr.name, pr.initial_value, 0);
+                            }
+                        }
+                    }
+                }
                 // Replay custom properties first, then direction/writing-mode so logical properties resolve accurately, then regular properties
                 let r_c: usize = 0;
                 while (r_c < decl_count) : (r_c += 1) {
                     if (decls[r_c].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_c].prop.name, " \t\r\n");
-                    if (std.mem.startsWith(u8, dname, "--")) {
+                    if (std.mem.startsWith(u8, dname, "--") && sheet.isCustomPropValueValid(dname, decls[r_c].prop.value)) {
                         style.applyProperty(&decls[r_c].prop, decls[r_c].weight, effective_root_font_px);
                     }
                 }

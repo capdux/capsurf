@@ -7683,3 +7683,9 @@
 - `src/js/impl/css_typed_om_impl.cp`: `isLengthOrPercentOnlyProperty` 补齐 `r`/`rx`/`ry`、`isNumberOnlyProperty` 补齐 `column-count`，`radius.html` (**95/95**) 与 `column-count.html` (**32/32**) 双全绿。
 - `src/js/impl/window_css_typed_om_impl.cp`: `isTypedColorKeywordProp` 补齐 `"color"`，`color.html` (**37/37**) 全绿；`/css/css-typed-om/` 升至 **253/256 (98.8%)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1549 进展。
+
+## Phase 1550: `initial-value-unit-arithmetic` (1/1) & `background-size` 32/35 (2026-12-14)
+- `src/js/impl/cssom_props_impl.cp`: `isValidCalcSyntax` 新增 `CalcDims` 量纲指数乘除抵消（`px^1 * px^1 / px^1 = px^1`），`initial-value-unit-arithmetic.html` **1/1 (100% PASS)**。
+- `src/js/impl/css_typed_om_impl.cp` & `src/js/impl/window_css_typed_om_impl.cp`: 新增 `stripBgSizeSingleAuto` / `wctStripBgSizeSingleAuto`，`background-size.html` 升至 **32/35 (+8)**。
+- `src/css/cascade.cp`: 新增 `CssPropertyRule` 解析 `@property` 与 `isCustomPropValueValid` 校验。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1550 进展。
