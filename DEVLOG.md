@@ -5425,3 +5425,6 @@
 ## Phase 1548: TypedOM `is_computed` / 范围包裹与 Grid `initial_caps` 快照
 - **TypedOM 数值包裹与计算态钳制**：`opacity` 在 specified 阶段允许保留负数 `CSSUnitValue`；`column-count`/`font-weight`/`order`/`z-index` 按整数与值域包裹 `calc(...)`；`computedStyleMap().get('width')` 传 `is_computed=true` 时对负值钳制为 `0` 而非 `CSSMathSum`；`transition-duration` 归一化 `ms -> s`。
 - **Grid 轨道分配快照**：`p2DistributeSpan` 在 `while` 前快照 `initial_caps`，防止循环内更新的 `intrinsic_limit` 误封顶无约束轨道。
+
+## Phase 1549: TypedOM `r`/`rx`/`ry`、`column-count` 与 `color: currentcolor` 透传
+- **TypedOM 253/256 (98.8%)**：补齐 `r`/`rx`/`ry` 长度/百分比校验、`column-count` 纯数字校验及 `isTypedColorKeywordProp` 中的 `"color"` 后，`radius`（95/95）、`column-count`（32/32）与 `color`（37/37）全部通关。

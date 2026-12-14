@@ -862,7 +862,8 @@ fn isAutoIfMissingProp(p: []const u8): bool {
 }
 
 fn isTypedColorKeywordProp(p: []const u8): bool {
-    const props: [16][]const u8 = [
+    const props: [17][]const u8 = [
+        "color",
         "background-color",
         "border-top-color",
         "border-right-color",
@@ -1247,6 +1248,41 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
             const clamped = if (n < 0.0) 0.0 else n;
             JS_FreeValue(ctx, raw);
             return wctNumberToJsString(ctx, clamped);
+        }
+    }
+
+    if (std.mem.eql(u8, p, "background-size") && jsToBool(ctx, raw)) {
+        const raw_s = wctToSlice(ctx, alloc, raw);
+        defer alloc.free(raw_s);
+        const trimmed = wctTrim(raw_s);
+        if (std.mem.endsWith(u8, trimmed, " auto")) {
+            const first = wctTrim(trimmed[0 .. trimmed.len - 5]);
+            if (first.len > 0 && std.mem.indexOfScalar(u8, first, ' ') == null && std.mem.indexOfScalar(u8, first, ',') == null) {
+                const raw_map = wctEnsureRawMap(ctx, g, el, holder);
+                defer JS_FreeValue(ctx, raw_map);
+                let single_raw = false;
+                if (wctIsObj(raw_map)) {
+                    const get_fn = unsafe { JS_GetPropertyStr(ctx, raw_map, "get") };
+                    defer JS_FreeValue(ctx, get_fn);
+                    if (JS_IsFunction(ctx, get_fn)) {
+                        const gargs: [1]JSValue = [ p_js ];
+                        const rv = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
+                        defer JS_FreeValue(ctx, rv);
+                        if (!jsIsUndefined(rv) && !jsIsNull(rv)) {
+                            const rvs = wctToSlice(ctx, alloc, rv);
+                            defer alloc.free(rvs);
+                            const rvt = wctTrim(rvs);
+                            if (rvt.len > 0 && std.mem.indexOfScalar(u8, rvt, ' ') == null && std.mem.indexOfScalar(u8, rvt, ',') == null) {
+                                single_raw = true;
+                            }
+                        }
+                    }
+                }
+                if (single_raw) {
+                    JS_FreeValue(ctx, raw);
+                    return jsNewString(ctx, first);
+                }
+            }
         }
     }
 

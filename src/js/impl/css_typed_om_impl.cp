@@ -6115,6 +6115,9 @@ fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
         std.mem.eql(u8, prop, "cy") ||
         std.mem.eql(u8, prop, "x") ||
         std.mem.eql(u8, prop, "y") ||
+        std.mem.eql(u8, prop, "r") ||
+        std.mem.eql(u8, prop, "rx") ||
+        std.mem.eql(u8, prop, "ry") ||
         std.mem.eql(u8, prop, "baseline-shift") ||
         std.mem.eql(u8, prop, "border-bottom-right-radius") ||
         std.mem.eql(u8, prop, "border-bottom-left-radius") ||
@@ -6126,7 +6129,8 @@ fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
 
 fn isNumberOnlyProperty(prop: []const u8): bool {
     return std.mem.eql(u8, prop, "stroke-miterlimit") ||
-        std.mem.eql(u8, prop, "font-size-adjust");
+        std.mem.eql(u8, prop, "font-size-adjust") ||
+        std.mem.eql(u8, prop, "column-count");
 }
 
 fn isNumberOrPercentOnlyProperty(prop: []const u8): bool {

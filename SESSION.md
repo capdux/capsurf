@@ -10561,3 +10561,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `opacity` (**31/31**), `font-weight` (**35/35**), `order` (**31/31**), `z-index` (**32/32**), `width` (**95/95**), `transition-duration` (**31/31**)。
   - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**39/42 (+3, 5.70s，仅差最后 3 子测)**（`window_css_used_p2_impl.cp` 快照 `initial_caps` 并过滤兜底分支固定上限轨道）。
   - 另确认 `/css/css-ui/` 剩余 3 项中 `outline-color-computed` 与 `cursor-computed` 均为上游 WPT 用例缺陷/拼写错误。
+
+---
+
+## [2026-12-14 18:54:00] Phase 1549: `/css/css-typed-om/` +3（253/256, 98.8%，仅余 `background-size` 1 项有效！）
+
+### **[Agent]**
+- **Phase 1549 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.68s）**：
+  - `css/css-typed-om/the-stylepropertymap/properties/radius.html`：**1/1 PASS (95/95 subtests, 1112ms)**；
+  - `css/css-typed-om/the-stylepropertymap/properties/column-count.html`：**1/1 PASS (32/32 subtests, 396ms)**；
+  - `css/css-typed-om/the-stylepropertymap/properties/color.html`：**1/1 PASS (37/37 subtests, 426ms)**；
+  - `/css/css-typed-om/` 推进至 **253/256 (98.8%)**，非 harness 用例仅余 `background-size.html`（24/35）。
+  - `window_css_used_p2_impl.cp` 改动使 `grid-content-sized-columns-resolution` 从 `39/42` 退回 `37/42`，已立即 `git checkout` 回退以保零回归。
