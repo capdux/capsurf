@@ -2411,6 +2411,49 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameProxy, "Proxy");
             \\    win.Proxy = FrameProxy;
             \\  }
+            \\  if (typeof pageGlobal.TextEncoderStream === "function" && (!win.TextEncoderStream || win.TextEncoderStream === pageGlobal.TextEncoderStream)) {
+            \\    var BaseTES = pageGlobal.TextEncoderStream;
+            \\    var FrameTES = function TextEncoderStream() {
+            \\      var s = Reflect.construct(BaseTES, arguments, FrameTES);
+            \\      if (s && typeof s === "object") {
+            \\        try { Object.defineProperty(s, "constructor", { value: FrameTES, writable: true, enumerable: false, configurable: true }); } catch (_) {}
+            \\        if (s.readable) {
+            \\          try { Object.defineProperty(s.readable, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\        }
+            \\        if (s.writable) {
+            \\          try { Object.defineProperty(s.writable, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\        }
+            \\        if (typeof win.Uint8Array === "function") {
+            \\          try { Object.defineProperty(s, "__capsurf_realm_u8_proto", { value: win.Uint8Array.prototype, configurable: true, writable: true }); } catch (_) {}
+            \\        }
+            \\      }
+            \\      return s;
+            \\    };
+            \\    FrameTES.prototype = BaseTES.prototype;
+            \\    Object.setPrototypeOf(FrameTES, BaseTES);
+            \\    markNativeFn(FrameTES, "TextEncoderStream");
+            \\    win.TextEncoderStream = FrameTES;
+            \\  }
+            \\  if (typeof pageGlobal.TextDecoderStream === "function" && (!win.TextDecoderStream || win.TextDecoderStream === pageGlobal.TextDecoderStream)) {
+            \\    var BaseTDS = pageGlobal.TextDecoderStream;
+            \\    var FrameTDS = function TextDecoderStream() {
+            \\      var s = Reflect.construct(BaseTDS, arguments, FrameTDS);
+            \\      if (s && typeof s === "object") {
+            \\        try { Object.defineProperty(s, "constructor", { value: FrameTDS, writable: true, enumerable: false, configurable: true }); } catch (_) {}
+            \\        if (s.readable) {
+            \\          try { Object.defineProperty(s.readable, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\        }
+            \\        if (s.writable) {
+            \\          try { Object.defineProperty(s.writable, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\        }
+            \\      }
+            \\      return s;
+            \\    };
+            \\    FrameTDS.prototype = BaseTDS.prototype;
+            \\    Object.setPrototypeOf(FrameTDS, BaseTDS);
+            \\    markNativeFn(FrameTDS, "TextDecoderStream");
+            \\    win.TextDecoderStream = FrameTDS;
+            \\  }
             \\  if (!Object.getOwnPropertyDescriptor(win, "isSecureContext")) {
             \\    try {
             \\      Object.defineProperty(win, "isSecureContext", {

@@ -7908,3 +7908,11 @@
 - `src/js/impl/animations_css_impl.cp`: 新增 `formatLinearLengthTermsOpt` 在混合单位 `p < 1` 时保留 `0%`/`0px`；补齐 `mask-border-outset` 的 `initial`/`unset` → `"0"` 与 `inherit` 规范化（`mask-border-outset-interpolation.html` **168/168 = 100.0% PASS!**，`clip-path-composition.html` **128/140**）。
 - `src/js/impl/window_kbd_focus_impl.cp`: `wkfGetWindowOrigin()` 对非 opaque-sandbox 的 `about:srcdoc`/`about:blank` iframe 回退至 `doc._baseUrl` 继承父文档 origin（`encoding/streams/realms.window.html` **0/0 → 6/12**，`/encoding/streams/` **124/130**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 `/svg/geometry/` **22/22 (100%)** 及 `/css/css-syntax/` (23/24)、`/css/css-ui/` (44/47) 剩余 4 项上游 WPT 缺陷归因。
+
+## Phase 1592: `/encoding/streams/` 14/14 (130/130 = 100%) & `clip-path-composition` 139/140 (2026-12-14)
+- `src/js/impl/encoding_impl.cp`: `TextEncoderStream`/`TextDecoderStream` 改为带 brand check 的原型 getter + GC mark；新增 `applyTesRealmU8Proto` 设置产出 `Uint8Array` 的 constructor realm 原型。
+- `src/js/impl/streams_core_impl.cp`: 新增 `makeReadResultForStream`，确保 `read()` 返回对象的 `constructor` 归属 constructor realm。
+- `src/js/impl/html_image_iframe_impl.cp`: 新增 `FrameTES`/`FrameTDS` 跨 realm 包装（`/encoding/streams/` **14/14, 130/130 = 100.0% PASS!**）。
+- `src/js/impl/animations_css_impl.cp`: `splitSingleFnCall` 支持嵌套括号配对；`interpolateAnimValue` 显式保护 `circle`/`ellipse` 半径关键字走离散回退；新增 `normalizeClipPathPosKeywords` 归一化 `center→50%`（`clip-path-composition.html` **128/140 → 139/140**）。
+- `GEMINI.md`: 第 3 轮 3h 审计规则固化。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1592 进展。

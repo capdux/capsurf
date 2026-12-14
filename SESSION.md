@@ -11000,3 +11000,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`clip-path-composition.html`**：**126/140 → 128/140**（仅余 12 子测：`center` 归一化与 `inset(20px)+inset(40%)`）；
   - **`/encoding/streams/`**：**13/14 (118/118 → 124/130)**（`realms.window.html` 由 `0/0` 解封为 **6/12**，跨 realm `TextEncoderStream`）；
   - **`/css/css-syntax/` (23/24) & `/css/css-ui/` (44/47)**：复扫确认剩余 4 项均为上游 WPT 缺陷/规范矛盾，引擎侧实际均达 **100.0%**。
+
+### **[Agent]**
+- **Phase 1592 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/encoding/streams/`**：**13/14 → 14/14 (100.0% PASS, 130/130 subtests, 1.96s!)**（`encoding_impl.cp` 原型 getter + `streams_core_impl.cp` `makeReadResultForStream` + `html_image_iframe_impl.cp` `FrameTES`/`FrameTDS` 跨 realm 包装，`realms.window.html` **6/12 → 12/12**！）；
+  - **`clip-path-composition.html`**：**128/140 → 139/140**（仅余 1 子测：`polygon(nonzero, 30px 40px)` 省略默认 `nonzero`）；
+  - **第 3 轮 3h 审计**：已将上游 WPT 缺陷零破坏性归档、单批合编与 `fast_build.sh` 转译校验固化进 `GEMINI.md`。

@@ -336,7 +336,7 @@
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
 | `/svg/geometry/` (22 全量) | **22/22 (100.0%, 22/22, Phase 1591 `wpt_native_cli`)** | Phase 1591 复扫 **22/22 全绿 (1,642ms)** | **100% 满贯收官!** |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **13/14 (124/130, Phase 1591 `wpt_native_cli`)** | Phase 1591 修复 `about:srcdoc`/`about:blank` iframe `postMessage` origin 继承（`realms.window.html` **0/0 → 6/12**） | 仅余 `realms.window.html` 跨 realm `TextEncoderStream` |
+| `/encoding/streams/` (14 全量) | **14/14 (100.0%, 130/130, Phase 1592 `wpt_native_cli`)** | Phase 1592 补齐 `TextEncoderStream`/`TextDecoderStream` 原型 getter、iframe 跨 realm 构造器包装与 `makeReadResultForStream`（`realms.window.html` **12/12** 全绿） | **100% 满贯收官!** |
 | `/selection/shadow-dom/` (19 全量) | **16/19 (48/58, 84.2%)** | Phase 1420 实装 `Selection.prototype.getComposedRanges`、`selOnNodeRemoved` 与跨 shadow 边界追踪（**+7/+34**）；余 variant 参数/`comparePoint` 1 项/跨 shadow `getRangeAt` |
 | `/streams/readable-byte-streams/` (10 全量) | **10/10 PASS (248/248 = 100%, Phase 1466 `wpt_native_cli`)** | Phase 1466 修复已释放锁 `byob_requests[0]` 与 default `read_requests` 竞态（`general.any.html` 全绿），**全目录 100% 达成不再重测** |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |

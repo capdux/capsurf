@@ -1563,7 +1563,17 @@ fn splitSingleFnCall(s: []const u8, name_out: *[]const u8, body_out: *[]const u8
         if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return false;
     }
     const body = t[lp + 1 .. t.len - 1];
-    if (std.mem.indexOfScalar(u8, body, ')') != null) return false;
+    let depth: usize = 0;
+    let bi: usize = 0;
+    while (bi < body.len) : (bi += 1) {
+        if (body[bi] == '(') {
+            depth += 1;
+        } else if (body[bi] == ')') {
+            if (depth == 0) return false;
+            depth -= 1;
+        }
+    }
+    if (depth != 0) return false;
     name_out.* = t[0..lp];
     body_out.* = body;
     return true;
@@ -1825,6 +1835,12 @@ fn interpolateAnimValue(
                         if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
                             if (eqlIgnoreCase(t1, "at")) seen_at = true;
                             if (eqlIgnoreCase(t1, "round")) seen_round = true;
+                            if ((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at &&
+                                (eqlIgnoreCase(t1, "closest-side") || eqlIgnoreCase(t1, "farthest-side") ||
+                                    eqlIgnoreCase(t1, "closest-corner") || eqlIgnoreCase(t1, "farthest-corner"))) {
+                                all_ok = false;
+                                break;
+                            }
                             const tl_opt = asciiLowerAlloc(alloc, t1);
                             if (tl_opt == null) {
                                 all_ok = false;
@@ -2241,6 +2257,59 @@ fn composeQuadTokens(
     return true;
 }
 
+fn normalizeClipPathPosKeywords(alloc: std.mem.Allocator, val: []const u8): ([]u8)? {
+    let shape: []const u8 = val;
+    let box: []const u8 = "";
+    splitTrailingGeometryBox(val, &shape, &box);
+    let fn_name: []const u8 = "";
+    let fn_body: []const u8 = "";
+    if (!splitSingleFnCall(shape, &fn_name, &fn_body)) return null;
+    if (!eqlIgnoreCase(fn_name, "circle") && !eqlIgnoreCase(fn_name, "ellipse")) return null;
+    const fn_low = asciiLowerAlloc(alloc, fn_name) ?? return null;
+    defer freeSlice(alloc, fn_low);
+    let args = splitTopLevelSpaces(alloc, trimAscii(fn_body));
+    defer args.deinit(alloc);
+    if (args.items.len == 0) return null;
+    let changed = false;
+    let seen_at = false;
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    * = buf.appendSlice(alloc, fn_low) catch {};
+    * = buf.append(alloc, '(') catch {};
+    let i: usize = 0;
+    while (i < args.items.len) : (i += 1) {
+        if (i > 0) * = buf.append(alloc, ' ') catch {};
+        const tok = args.items[i];
+        if (eqlIgnoreCase(tok, "at")) {
+            seen_at = true;
+            * = buf.appendSlice(alloc, "at") catch {};
+            continue;
+        }
+        if (seen_at) {
+            const norm = normPosKeywordPct(tok);
+            if (!std.mem.eql(u8, norm, tok)) changed = true;
+            * = buf.appendSlice(alloc, norm) catch {};
+        } else {
+            * = buf.appendSlice(alloc, tok) catch {};
+        }
+    }
+    if (!changed) {
+        buf.deinit(alloc);
+        return null;
+    }
+    * = buf.append(alloc, ')') catch {};
+    if (box.len > 0) {
+        if (bl := asciiLowerAlloc(alloc, box)) {
+            defer freeSlice(alloc, bl);
+            * = buf.append(alloc, ' ') catch {};
+            * = buf.appendSlice(alloc, bl) catch {};
+        }
+    }
+    return buf.toOwnedSlice(alloc) catch {
+        buf.deinit(alloc);
+        return null;
+    };
+}
+
 fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val: []const u8): ([]u8)? {
     let u_shape: []const u8 = u_val;
     let k_shape: []const u8 = k_val;
@@ -2556,6 +2625,9 @@ fn composeAnimValue(
         if (std.mem.eql(u8, prop, "clip-path")) {
             if (cp_out := composeClipPathBasicShape(alloc, u_val, k_val)) {
                 return cp_out;
+            }
+            if (norm_out := normalizeClipPathPosKeywords(alloc, k_val)) {
+                return norm_out;
             }
             return dupeStr(alloc, k_val);
         }

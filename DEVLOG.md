@@ -5584,3 +5584,7 @@
 - **动画规范收官**：`mask-border-outset` 的 `initial`/`unset`→`0` 规范化使 `mask-border-outset-interpolation.html` 达成 **168/168 (100.0%)**；`formatLinearLengthTermsOpt` 将 `clip-path-composition.html` 推进至 **128/140**。
 - **跨文档安全继承**：`wkfGetWindowOrigin()` 支持 `about:srcdoc`/`about:blank` 继承 `doc._baseUrl` 后，解封 `encoding/streams/realms.window.html` 全部 12 项跨 realm 子测（首轮 **6/12**）。
 - **上游 WPT 缺陷甄别**：确认 `/css/css-syntax/`（23/24）与 `/css/css-ui/`（44/47）剩余 4 项均为上游笔误/状态泄漏/规范矛盾，引擎侧均已达 100%，避免破坏性兼容修改。
+
+## Phase 1592: 跨 Realm Streams 满分收官与 `clip-path-composition` 139/140
+- **`/encoding/streams/` 14/14 (130/130, 1.96s) 满分收官**：打通 `TextEncoderStream`/`TextDecoderStream` 原型 getter、`FrameTES`/`FrameTDS` realm 包装与 `read()` result / `Uint8Array` 原型归属，一次收官 `realms.window.html` 全部 12 项跨 realm 子测。
+- **`clip-path-composition.html` 128 → 139/140**：`splitSingleFnCall` 嵌套括号配对与 `normalizeClipPathPosKeywords` 一举扫平 11/12 个失败子测，仅差 `polygon(nonzero, ...)` 省略默认 fill-rule。

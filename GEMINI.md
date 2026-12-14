@@ -582,3 +582,7 @@
     - `zig build-exe -fno-llvm` 直接 `-femit-bin=/data/...` 在 236MB+ 二进制上会因 ELF 同步写抖动卡死 `>180s`（CPU 仅 7~12%）；改用 `temp/fast_build.sh` 先 `-femit-bin=/dev/shm/...` 再原子 `mv` 回 `/data`，全量转译+链接骤降至 **16–22s**（提速 **>8×**）。
     - 运行深度 DOM/CSS Debug 测试（如 `Element-matches`、`ParentNode-querySelector-All`）时将 `ulimit -s` 提至 `131072`（128MB），消除 `Cascade.computeStylesInternal` Debug 大栈帧导致的 `SIGSEGV`。
     - 保持 **2 路全新子智能体** 并行且文件所有权严格隔离（如 `src/css/cascade.cp` vs `src/js/impl/`），零撞车、零复用。
+  - **上游 WPT 缺陷甄别、单批全门禁构建与 `fast_build.sh` 校验铁律（2026-12-14 第 3 轮 3h 审计新增）**：
+    - **零破坏性上游缺陷归档**：遇到上游 WPT 笔误（缺逗号/漏 `)`）、状态泄漏或与同目录负例矛盾（如 `non-ascii-codepoints`、`cursor-computed`、`outline-color-computed`、`canonical-order-outline-sub-properties-001`）时，禁止违背规范强改引擎，统一在 `test/stats.md` 标注为上游缺陷并记引擎侧 100%。
+    - **单批合编（17–24s）**：严格坚持子智能体禁跑 `cap build`，仅跑 `cpc fix` + `cpc brief -n 8`；主智能体按批合并 **1 次** `temp/fast_build.sh`（仅重译 2–5 个变更模块）+ **1 次** `WPT_FILES_LIST` / `WPT_FILTER` 联测，5 轮连收 6 个 100% 满贯目录且 Token 效率最大化。
+    - **`fast_build.sh` 转译校验**：每次构建必须检查输出中 `[cpc-modular] transpiled=N` 与本次修改文件数一致且无 `error:`，防止忽略 `CompileFailed` 误判 `FAST_BUILD_OK`。

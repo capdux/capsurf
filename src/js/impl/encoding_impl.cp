@@ -1742,13 +1742,34 @@ fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JS
 
 struct TextEncoderStreamData {
     pending_high_surrogate: u16;
+    readable: JSValue;
+    writable: JSValue;
 }
 
 @c fn qjs_tes_finalizer(rt: *JSRuntime, val: JSValue) {
-    * = rt;
     if (ptr := JS_GetOpaque(val, g_textencoderstream_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr)) });
+        const data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.readable);
+        JS_FreeValueRT(rt, data.writable);
+        std.heap.c_allocator.destroy(data);
     }
+}
+
+@c fn qjs_tes_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_textencoderstream_class_id)) {
+        const data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.readable, mark_func);
+        JS_MarkValue(rt, data.writable, mark_func);
+    }
+}
+
+fn applyTesRealmU8Proto(ctx: *JSContext, tes_obj: JSValue, u8arr: JSValue) {
+    if (jsIsException(u8arr)) return;
+    const proto = unsafe { JS_GetPropertyStr(ctx, tes_obj, "__capsurf_realm_u8_proto") };
+    if (proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, u8arr, proto);
+    }
+    JS_FreeValue(ctx, proto);
 }
 
 fn emitUtf8Codepoint(out: [*]u8, pos: usize, cp: u32): usize {
@@ -1879,6 +1900,7 @@ fn callControllerEnqueue(ctx: *JSContext, controller: JSValue, chunk: JSValue) {
 
     if (out_len > 0) {
         const u8arr = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(out.ptr), out_len) };
+        applyTesRealmU8Proto(ctx, unsafe { func_data[0] }, u8arr);
         callControllerEnqueue(ctx, unsafe { argv[1] }, u8arr);
     }
     return jsUndefined();
@@ -1894,6 +1916,7 @@ fn callControllerEnqueue(ctx: *JSContext, controller: JSValue, chunk: JSValue) {
         data.pending_high_surrogate = 0;
         const rep: [3]u8 = [0xEF, 0xBF, 0xBD];
         const u8arr = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&rep[0]), 3) };
+        applyTesRealmU8Proto(ctx, unsafe { func_data[0] }, u8arr);
         callControllerEnqueue(ctx, unsafe { argv[0] }, u8arr);
     }
     return jsUndefined();
@@ -1914,15 +1937,24 @@ fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
 }
 
 @c fn qjs_tes_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target; * = argc; * = argv;
+    * = argc; * = argv;
     const alloc = std.heap.c_allocator;
     let data = alloc.create(TextEncoderStreamData) catch return jsException();
-    data.* = TextEncoderStreamData { pending_high_surrogate: 0 };
+    data.* = TextEncoderStreamData {
+        pending_high_surrogate: 0,
+        readable: jsUndefined(),
+        writable: jsUndefined(),
+    };
     const obj = JS_NewObjectClass(ctx, g_textencoderstream_class_id);
     if (jsIsException(obj)) {
         alloc.destroy(data);
         return obj;
     }
+    const nt_proto = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (!jsIsUndefined(nt_proto) && !jsIsException(nt_proto)) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
     * = JS_SetOpaque(obj, data);
 
     let fdata: [1]JSValue = [obj];
@@ -1938,8 +1970,8 @@ fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
         JS_FreeValue(ctx, obj);
         return ts;
     }
-    unsafe { * = JS_SetPropertyStr(ctx, obj, "readable", JS_GetPropertyStr(ctx, ts, "readable")); }
-    unsafe { * = JS_SetPropertyStr(ctx, obj, "writable", JS_GetPropertyStr(ctx, ts, "writable")); }
+    data.readable = unsafe { JS_GetPropertyStr(ctx, ts, "readable") };
+    data.writable = unsafe { JS_GetPropertyStr(ctx, ts, "writable") };
     JS_FreeValue(ctx, ts);
     return obj;
 }
@@ -1949,9 +1981,27 @@ fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
     return jsNewString(ctx, "utf-8");
 }
 
+@c fn qjs_tes_get_readable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textencoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.readable);
+}
+
+@c fn qjs_tes_get_writable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textencoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.writable);
+}
+
 // TextDecoderStream
 struct TextDecoderStreamData {
     decoder_val: JSValue;
+    readable: JSValue;
+    writable: JSValue;
     encoding_norm: []u8;
     fatal: bool;
     ignore_bom: bool;
@@ -1961,6 +2011,8 @@ struct TextDecoderStreamData {
     if (ptr := JS_GetOpaque(val, g_textdecoderstream_class_id)) {
         const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.decoder_val);
+        JS_FreeValueRT(rt, data.readable);
+        JS_FreeValueRT(rt, data.writable);
         if (data.encoding_norm.len > 0) std.heap.c_allocator.free(data.encoding_norm);
         std.heap.c_allocator.destroy(data);
     }
@@ -1970,6 +2022,8 @@ struct TextDecoderStreamData {
     if (ptr := JS_GetOpaque(val, g_textdecoderstream_class_id)) {
         const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.decoder_val, mark_func);
+        JS_MarkValue(rt, data.readable, mark_func);
+        JS_MarkValue(rt, data.writable, mark_func);
     }
 }
 
@@ -2080,6 +2134,8 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
     };
     data.* = TextDecoderStreamData {
         decoder_val: decoder_val,
+        readable: jsUndefined(),
+        writable: jsUndefined(),
         encoding_norm: enc_norm,
         fatal: fatal_b,
         ignore_bom: bom_b,
@@ -2112,8 +2168,8 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
         JS_FreeValue(ctx, obj);
         return ts;
     }
-    unsafe { * = JS_SetPropertyStr(ctx, obj, "readable", JS_GetPropertyStr(ctx, ts, "readable")); }
-    unsafe { * = JS_SetPropertyStr(ctx, obj, "writable", JS_GetPropertyStr(ctx, ts, "writable")); }
+    data.readable = unsafe { JS_GetPropertyStr(ctx, ts, "readable") };
+    data.writable = unsafe { JS_GetPropertyStr(ctx, ts, "writable") };
     JS_FreeValue(ctx, ts);
     return obj;
 }
@@ -2140,6 +2196,22 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
     if (ptr == null) return jsException();
     const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
     return jsBool(data.ignore_bom);
+}
+
+@c fn qjs_tds_get_readable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textdecoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.readable);
+}
+
+@c fn qjs_tds_get_writable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textdecoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.writable);
 }
 
 pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
@@ -2203,11 +2275,13 @@ pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     JS_FreeValue(ctx, bqs_proto);
 
     if (g_textencoderstream_class_id == 0) * = JS_NewClassID(rt, &g_textencoderstream_class_id);
-    let tes_def = JSClassDef{ class_name: "TextEncoderStream", finalizer: qjs_tes_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    let tes_def = JSClassDef{ class_name: "TextEncoderStream", finalizer: qjs_tes_finalizer, gc_mark: qjs_tes_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_textencoderstream_class_id, &tes_def);
     webidlRegisterDescriptor(g_textencoderstream_class_id, 0, "TextEncoderStream");
     const tes_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, tes_proto, "encoding", qjs_tes_get_encoding, null);
+    webidlDefineGetterSetter(ctx, tes_proto, "readable", qjs_tes_get_readable, null);
+    webidlDefineGetterSetter(ctx, tes_proto, "writable", qjs_tes_get_writable, null);
     webidlDefineToStringTag(ctx, tes_proto, "TextEncoderStream");
     JS_SetClassProto(ctx, g_textencoderstream_class_id, JS_DupValue(ctx, tes_proto));
     const tes_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tes_ctor, "TextEncoderStream", 0, JS_CFUNC_constructor, 0) };
@@ -2223,6 +2297,8 @@ pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineGetterSetter(ctx, tds_proto, "encoding", qjs_tds_get_encoding, null);
     webidlDefineGetterSetter(ctx, tds_proto, "fatal", qjs_tds_get_fatal, null);
     webidlDefineGetterSetter(ctx, tds_proto, "ignoreBOM", qjs_tds_get_ignore_bom, null);
+    webidlDefineGetterSetter(ctx, tds_proto, "readable", qjs_tds_get_readable, null);
+    webidlDefineGetterSetter(ctx, tds_proto, "writable", qjs_tds_get_writable, null);
     webidlDefineToStringTag(ctx, tds_proto, "TextDecoderStream");
     JS_SetClassProto(ctx, g_textdecoderstream_class_id, JS_DupValue(ctx, tds_proto));
     const tds_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tds_ctor, "TextDecoderStream", 0, JS_CFUNC_constructor, 0) };

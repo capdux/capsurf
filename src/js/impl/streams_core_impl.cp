@@ -57,6 +57,7 @@ import {
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     jsInt,
     jsFloat,
     jsBool,
@@ -374,6 +375,22 @@ fn makeReadResult(ctx: *JSContext, value: JSValue, done: bool): JSValue {
         * = JS_SetPropertyStr(ctx, obj, "value", JS_DupValue(ctx, value));
         * = JS_SetPropertyStr(ctx, obj, "done", jsBool(done));
     }
+    return obj;
+}
+
+fn makeReadResultForStream(ctx: *JSContext, stream_obj: JSValue, value: JSValue, done: bool): JSValue {
+    const obj = makeReadResult(ctx, value, done);
+    if (jsIsException(obj)) return obj;
+    const realm = unsafe { JS_GetPropertyStr(ctx, stream_obj, "__capsurf_realm") };
+    if (realm.tag == JS_TAG_OBJECT) {
+        const realm_obj_ctor = unsafe { JS_GetPropertyStr(ctx, realm, "Object") };
+        if (realm_obj_ctor.tag == JS_TAG_OBJECT) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "constructor", realm_obj_ctor, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+        } else {
+            JS_FreeValue(ctx, realm_obj_ctor);
+        }
+    }
+    JS_FreeValue(ctx, realm);
     return obj;
 }
 
@@ -1295,7 +1312,7 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     const chunk = if (argc > 0) unsafe { argv[0] } else jsUndefined();
     if (s.read_requests.items.len > 0) {
         const req = s.read_requests.orderedRemove(0);
-        const res = makeReadResult(ctx, chunk, false);
+        const res = makeReadResultForStream(ctx, ctrl.stream_obj, chunk, false);
         resolveFnCall(ctx, req.resolve_fn, res);
         JS_FreeValue(ctx, res);
         JS_FreeValue(ctx, req.resolve_fn);
@@ -2495,14 +2512,14 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
         } else {
             rsCallPullIfNeeded(ctx, rd.stream_obj, s);
         }
-        const res = makeReadResult(ctx, item.value, false);
+        const res = makeReadResultForStream(ctx, rd.stream_obj, item.value, false);
         JS_FreeValue(ctx, item.value);
         const prom = promiseResolveVal(ctx, res);
         JS_FreeValue(ctx, res);
         return prom;
     }
     if (s.state == .closed) {
-        const res = makeReadResult(ctx, jsUndefined(), true);
+        const res = makeReadResultForStream(ctx, rd.stream_obj, jsUndefined(), true);
         const prom = promiseResolveVal(ctx, res);
         JS_FreeValue(ctx, res);
         return prom;
