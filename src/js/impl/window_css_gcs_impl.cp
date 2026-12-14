@@ -1170,8 +1170,8 @@ fn gcsTryFastShapeOutsideComputed(
     defer JS_FreeValue(ctx, ev);
     if (!gcsIsObj(ev)) return null;
     const res_s = gcsGetStrProp(ctx, alloc, ev, "res");
-    const tail_s = gcsGetStrProp(ctx, alloc, ev, "tail");
-    if (tail_s.len > 0) {
+    const tail_s = gcsTrim(gcsGetStrProp(ctx, alloc, ev, "tail"));
+    if (tail_s.len > 0 && !gcsEqlCI(tail_s, "margin-box")) {
         return std.fmt.allocPrint(alloc, "{s} {s}", .{ res_s, tail_s }) catch "";
     }
     return std.fmt.allocPrint(alloc, "{s}", .{ res_s }) catch "";

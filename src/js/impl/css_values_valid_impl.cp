@@ -5178,7 +5178,11 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     if (std.mem.eql(u8, prop, "clip")) {
         if (std.mem.eql(u8, v_lower, "auto")) return true;
         if (!startsWith(v_lower, "rect(") || !endsWith(v_lower, ")")) return false;
-        const args = splitTopLevelComma(vctx.alloc, v_lower[5 .. v_lower.len - 1]);
+        const inner = v_lower[5 .. v_lower.len - 1];
+        let args = splitTopLevelComma(vctx.alloc, inner);
+        if (args.len == 1 && !containsStr(inner, ",")) {
+            args = splitCssTokens(vctx.alloc, inner);
+        }
         if (args.len != 4) return false;
         for (a of args) {
             if (std.mem.eql(u8, a, "auto")) continue;

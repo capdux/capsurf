@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, MaskPosAxis, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -1216,12 +1216,10 @@ pub struct Canvas {
                 if (out_dist < 0.5) {
                     const edge_cov = std.math.clamp(0.5 - out_dist, 0.0, 1.0);
                     const neg_bw = 0.0 - style.border_width;
-                    if (style.border_width > 0.0 && out_dist >= neg_bw) {
+                    if (style.border_width > 0.0 && out_dist >= neg_bw && uniform_bc.a > 0) {
                         const bc = uniform_bc;
-                        if (bc.a > 0) {
-                            const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
-                            _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
-                        }
+                        const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
+                        _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
                     } else if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         const base_c = if (has_conic)
                             style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
@@ -4015,13 +4013,18 @@ fn renderExternalSvgToRgba(
     return tmp.pixels;
 }
 
-fn buildUrlMaskAlpha(
+fn buildUrlMaskAlphaLayer(
     allocator: std.mem.Allocator,
     src: []const u8,
     doc_url: []const u8,
     box_w: u32,
     box_h: u32,
     style: *const ComputedStyle,
+    pos_x: MaskPosAxis,
+    pos_y: MaskPosAxis,
+    rep_x: BgRepeatMode,
+    rep_y: BgRepeatMode,
+    clip_box: MaskClip,
 ): ([]u8)? {
     if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
     let img_w: u32 = 0;
@@ -4080,29 +4083,45 @@ fn buildUrlMaskAlpha(
     }
     if (tile_w <= 0.0 || tile_h <= 0.0) return null;
 
-    let origin_x = resolveMaskAxisOrigin(box_wf, tile_w, style.mask_pos_x);
-    let origin_y = resolveMaskAxisOrigin(box_hf, tile_h, style.mask_pos_y);
-    if (style.mask_repeat_x == BgRepeatMode.Round) {
+    let origin_x = resolveMaskAxisOrigin(box_wf, tile_w, pos_x);
+    let origin_y = resolveMaskAxisOrigin(box_hf, tile_h, pos_y);
+    if (rep_x == BgRepeatMode.Round) {
         const nx = @max(1.0, @round(box_wf / tile_w));
         tile_w = box_wf / nx;
         origin_x = 0.0;
     }
-    if (style.mask_repeat_y == BgRepeatMode.Round) {
+    if (rep_y == BgRepeatMode.Round) {
         const ny = @max(1.0, @round(box_hf / tile_h));
         tile_h = box_hf / ny;
         origin_y = 0.0;
     }
-    const repeat_x = style.mask_repeat_x != BgRepeatMode.NoRepeat;
-    const repeat_y = style.mask_repeat_y != BgRepeatMode.NoRepeat;
+    const repeat_x = rep_x != BgRepeatMode.NoRepeat;
+    const repeat_y = rep_y != BgRepeatMode.NoRepeat;
     const use_lum = style.mask_mode == MaskMode.Luminance;
+
+    const clip_pad = (clip_box == MaskClip.PaddingBox || clip_box == MaskClip.ContentBox);
+    const clip_content = (clip_box == MaskClip.ContentBox);
+    const bt = style.border_top_width;
+    const br = style.border_right_width;
+    const bb = style.border_bottom_width;
+    const bl = style.border_left_width;
+    const pt = style.padding_top.resolvePx(box_hf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pr = style.padding_right.resolvePx(box_wf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pb = style.padding_bottom.resolvePx(box_hf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pl = style.padding_left.resolvePx(box_wf, style.font_size_px, 16.0, box_wf, box_hf);
+    const cx0 = (if (clip_pad) bl else 0.0) + (if (clip_content) pl else 0.0);
+    const cy0 = (if (clip_pad) bt else 0.0) + (if (clip_content) pt else 0.0);
+    const cx1 = box_wf - (if (clip_pad) br else 0.0) - (if (clip_content) pr else 0.0);
+    const cy1 = box_hf - (if (clip_pad) bb else 0.0) - (if (clip_content) pb else 0.0);
 
     const total = @as(usize, box_w) * @as(usize, box_h);
     let alpha = allocator.alloc(u8, total) catch return null;
     let py: u32 = 0;
     while (py < box_h) : (py += 1) {
-        let ry = (@as(f32, @floatFromInt(py)) + 0.5) - origin_y;
+        const py_f = @as(f32, @floatFromInt(py)) + 0.5;
+        let ry = py_f - origin_y;
         const dst_row = @as(usize, py) * @as(usize, box_w);
-        if (!repeat_y && (ry < 0.0 || ry >= tile_h)) {
+        if ((clip_pad && (py_f < cy0 || py_f >= cy1)) || (!repeat_y && (ry < 0.0 || ry >= tile_h))) {
             @memset(alpha[dst_row .. dst_row + @as(usize, box_w)], 0);
             continue;
         }
@@ -4114,8 +4133,9 @@ fn buildUrlMaskAlpha(
         const src_row = @as(usize, sy) * @as(usize, img_w) * 4;
         let px: u32 = 0;
         while (px < box_w) : (px += 1) {
-            let rx = (@as(f32, @floatFromInt(px)) + 0.5) - origin_x;
-            if (!repeat_x && (rx < 0.0 || rx >= tile_w)) {
+            const px_f = @as(f32, @floatFromInt(px)) + 0.5;
+            let rx = px_f - origin_x;
+            if ((clip_pad && (px_f < cx0 || px_f >= cx1)) || (!repeat_x && (rx < 0.0 || rx >= tile_w))) {
                 alpha[dst_row + @as(usize, px)] = 0;
                 continue;
             }
@@ -4139,6 +4159,144 @@ fn buildUrlMaskAlpha(
         }
     }
     return alpha;
+}
+
+fn buildUrlMaskAlpha(
+    allocator: std.mem.Allocator,
+    src: []const u8,
+    doc_url: []const u8,
+    box_w: u32,
+    box_h: u32,
+    style: *const ComputedStyle,
+): ([]u8)? {
+    return buildUrlMaskAlphaLayer(allocator, src, doc_url, box_w, box_h, style, style.mask_pos_x, style.mask_pos_y, style.mask_repeat_x, style.mask_repeat_y, MaskClip.BorderBox);
+}
+
+fn buildGradientMaskAlphaLayer(
+    allocator: std.mem.Allocator,
+    grad: *const BgGradient,
+    box_w: u32,
+    box_h: u32,
+    style: *const ComputedStyle,
+    clip_box: MaskClip,
+): ([]u8)? {
+    if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
+    if (grad.kind == BgGradientKind.None || grad.stop_count == 0) return null;
+    const box_wf = @as(f32, @floatFromInt(box_w));
+    const box_hf = @as(f32, @floatFromInt(box_h));
+    const use_lum = style.mask_mode == MaskMode.Luminance;
+
+    const clip_pad = (clip_box == MaskClip.PaddingBox || clip_box == MaskClip.ContentBox);
+    const clip_content = (clip_box == MaskClip.ContentBox);
+    const bt = style.border_top_width;
+    const br = style.border_right_width;
+    const bb = style.border_bottom_width;
+    const bl = style.border_left_width;
+    const pt = style.padding_top.resolvePx(box_hf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pr = style.padding_right.resolvePx(box_wf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pb = style.padding_bottom.resolvePx(box_hf, style.font_size_px, 16.0, box_wf, box_hf);
+    const pl = style.padding_left.resolvePx(box_wf, style.font_size_px, 16.0, box_wf, box_hf);
+    const cx0 = (if (clip_pad) bl else 0.0) + (if (clip_content) pl else 0.0);
+    const cy0 = (if (clip_pad) bt else 0.0) + (if (clip_content) pt else 0.0);
+    const cx1 = box_wf - (if (clip_pad) br else 0.0) - (if (clip_content) pr else 0.0);
+    const cy1 = box_hf - (if (clip_pad) bb else 0.0) - (if (clip_content) pb else 0.0);
+
+    const total = @as(usize, box_w) * @as(usize, box_h);
+    let alpha = allocator.alloc(u8, total) catch return null;
+    let py: u32 = 0;
+    while (py < box_h) : (py += 1) {
+        const py_f = @as(f32, @floatFromInt(py)) + 0.5;
+        const dst_row = @as(usize, py) * @as(usize, box_w);
+        if (clip_pad && (py_f < cy0 || py_f >= cy1)) {
+            @memset(alpha[dst_row .. dst_row + @as(usize, box_w)], 0);
+            continue;
+        }
+        let px: u32 = 0;
+        while (px < box_w) : (px += 1) {
+            const px_f = @as(f32, @floatFromInt(px)) + 0.5;
+            if (clip_pad && (px_f < cx0 || px_f >= cx1)) {
+                alpha[dst_row + @as(usize, px)] = 0;
+                continue;
+            }
+            const mc = grad.sampleAt(0.0, 0.0, box_wf, box_hf, px_f, py_f);
+            if (use_lum) {
+                const rf = @as(f32, @floatFromInt(mc.r));
+                const gf = @as(f32, @floatFromInt(mc.g));
+                const bf = @as(f32, @floatFromInt(mc.b));
+                const af = @as(f32, @floatFromInt(mc.a)) / 255.0;
+                const lum = std.math.clamp((0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * af, 0.0, 255.0);
+                alpha[dst_row + @as(usize, px)] = @as(u8, @intFromFloat(@round(lum)));
+            } else {
+                alpha[dst_row + @as(usize, px)] = mc.a;
+            }
+        }
+    }
+    return alpha;
+}
+
+fn compositeMaskAlpha(dst: []u8, src: []const u8, op: CssMaskComposite) {
+    const n = @min(dst.len, src.len);
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        const d = @as(f32, @floatFromInt(dst[i])) / 255.0;
+        const s = @as(f32, @floatFromInt(src[i])) / 255.0;
+        const out_f = switch (op) {
+            .Add => s + d - s * d,
+            .Subtract => d * (1.0 - s),
+            .Intersect => d * s,
+            .Exclude => d * (1.0 - s) + s * (1.0 - d),
+        };
+        dst[i] = @as(u8, @intFromFloat(@round(std.math.clamp(out_f, 0.0, 1.0) * 255.0)));
+    }
+}
+
+fn buildComposedMaskAlpha(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    doc_url: []const u8,
+    box_w: u32,
+    box_h: u32,
+    style: *const ComputedStyle,
+): ([]u8)? {
+    if (style.mask_image_kind == MaskImageKind.None) return null;
+    const total_layers: usize = 1 + @as(usize, style.mask_extra_count);
+    let acc_opt: ([]u8)? = null;
+    let li: usize = 0;
+    while (li < total_layers) : (li += 1) {
+        const l_kind = if (li == 0) style.mask_image_kind else style.mask_extra_kinds[li - 1];
+        if (l_kind == MaskImageKind.None) continue;
+        const l_pos_x = if (style.mask_pos_count > 0) style.mask_pos_x_list[li % @as(usize, style.mask_pos_count)] else style.mask_pos_x;
+        const l_pos_y = if (style.mask_pos_count > 0) style.mask_pos_y_list[li % @as(usize, style.mask_pos_count)] else style.mask_pos_y;
+        const l_rep_x = if (style.mask_repeat_count > 0) style.mask_repeat_x_list[li % @as(usize, style.mask_repeat_count)] else style.mask_repeat_x;
+        const l_rep_y = if (style.mask_repeat_count > 0) style.mask_repeat_y_list[li % @as(usize, style.mask_repeat_count)] else style.mask_repeat_y;
+        const l_clip = if (style.mask_clip_count > 0) style.mask_clips[li % @as(usize, style.mask_clip_count)] else MaskClip.BorderBox;
+
+        let layer_alpha_opt: ([]u8)? = null;
+        if (l_kind == MaskImageKind.Url) {
+            const murl = if (li == 0) style.mask_image_url else style.mask_extra_urls[li - 1];
+            if (murl.len == 0) continue;
+            layer_alpha_opt = if (murl[0] == '#')
+                buildSvgMaskAlpha(allocator, doc, murl[1..], box_w, box_h)
+            else
+                buildUrlMaskAlphaLayer(allocator, murl, doc_url, box_w, box_h, style, l_pos_x, l_pos_y, l_rep_x, l_rep_y, l_clip);
+        } else if (l_kind == MaskImageKind.Gradient) {
+            const grad_ptr = if (li == 0) &style.mask_gradient else &style.mask_extra_grads[li - 1];
+            layer_alpha_opt = buildGradientMaskAlphaLayer(allocator, grad_ptr, box_w, box_h, style, l_clip);
+        }
+        if (layer_alpha := layer_alpha_opt) {
+            if (acc := acc_opt) {
+                const op = if (style.mask_composite_count > 0)
+                    style.mask_composites[(li - 1) % @as(usize, style.mask_composite_count)]
+                else
+                    CssMaskComposite.Add;
+                compositeMaskAlpha(acc, layer_alpha, op);
+                allocator.free(layer_alpha);
+            } else {
+                acc_opt = layer_alpha;
+            }
+        }
+    }
+    return acc_opt;
 }
 
 fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId): Rect? {
@@ -4773,17 +4931,12 @@ fn paintNodeRecursive(
         if (pushed_mask_layer) canvas.popMaskLayer();
         if (ma := owned_mask_alpha) canvas.allocator.free(ma);
     }
-    if (node.node_type == NodeType.Element && style.mask_image_kind == MaskImageKind.Url) {
-        const murl = style.mask_image_url;
-        if (murl.len == 0) return;
+    if (node.node_type == NodeType.Element && style.mask_image_kind != MaskImageKind.None) {
         const mw = @as(u32, @intFromFloat(@max(0.0, @ceil(r.width))));
         const mh = @as(u32, @intFromFloat(@max(0.0, @ceil(r.height))));
-        if (mw == 0 || mh == 0) return;
-        const mask_alpha_opt = if (murl[0] == '#')
-            buildSvgMaskAlpha(canvas.allocator, doc, murl[1..], mw, mh)
-        else
-            buildUrlMaskAlpha(canvas.allocator, murl, opts.doc_url, mw, mh, style);
-        if (ma := mask_alpha_opt) {
+        if (mw == 0 || mh == 0) {
+            if (style.mask_image_kind == MaskImageKind.Url) return;
+        } else if (ma := buildComposedMaskAlpha(canvas.allocator, doc, opts.doc_url, mw, mh, style)) {
             owned_mask_alpha = ma;
             canvas.pushMaskLayer(CanvasMaskLayer{
                 origin_x: @as(i32, @intFromFloat(@floor(r.x))),
@@ -4793,7 +4946,8 @@ fn paintNodeRecursive(
                 alpha: ma,
             });
             pushed_mask_layer = true;
-        } else {
+            paint_style.mask_image_kind = MaskImageKind.None;
+        } else if (style.mask_image_kind == MaskImageKind.Url) {
             return;
         }
     }

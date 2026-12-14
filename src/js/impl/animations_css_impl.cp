@@ -5349,6 +5349,20 @@ fn appendExpandedTransitionProp(alloc: std.mem.Allocator, list: *std.ArrayListUn
         appendUniqueCandidate(alloc, list, "right");
         appendUniqueCandidate(alloc, list, "bottom");
         appendUniqueCandidate(alloc, list, "left");
+    } else if (std.mem.eql(u8, prop, "mask")) {
+        appendUniqueCandidate(alloc, list, "mask-image");
+        appendUniqueCandidate(alloc, list, "mask-position");
+        appendUniqueCandidate(alloc, list, "mask-size");
+        appendUniqueCandidate(alloc, list, "mask-repeat");
+        appendUniqueCandidate(alloc, list, "mask-origin");
+        appendUniqueCandidate(alloc, list, "mask-clip");
+        appendUniqueCandidate(alloc, list, "mask-composite");
+        appendUniqueCandidate(alloc, list, "mask-mode");
+        appendUniqueCandidate(alloc, list, "mask-border-source");
+        appendUniqueCandidate(alloc, list, "mask-border-slice");
+        appendUniqueCandidate(alloc, list, "mask-border-width");
+        appendUniqueCandidate(alloc, list, "mask-border-outset");
+        appendUniqueCandidate(alloc, list, "mask-border-repeat");
     } else {
         appendUniqueCandidate(alloc, list, prop);
     }
@@ -5385,6 +5399,21 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             std.mem.eql(u8, longhand, "right") ||
             std.mem.eql(u8, longhand, "bottom") ||
             std.mem.eql(u8, longhand, "left");
+    }
+    if (std.mem.eql(u8, spec_prop, "mask")) {
+        return std.mem.eql(u8, longhand, "mask-image") ||
+            std.mem.eql(u8, longhand, "mask-position") ||
+            std.mem.eql(u8, longhand, "mask-size") ||
+            std.mem.eql(u8, longhand, "mask-repeat") ||
+            std.mem.eql(u8, longhand, "mask-origin") ||
+            std.mem.eql(u8, longhand, "mask-clip") ||
+            std.mem.eql(u8, longhand, "mask-composite") ||
+            std.mem.eql(u8, longhand, "mask-mode") ||
+            std.mem.eql(u8, longhand, "mask-border-source") ||
+            std.mem.eql(u8, longhand, "mask-border-slice") ||
+            std.mem.eql(u8, longhand, "mask-border-width") ||
+            std.mem.eql(u8, longhand, "mask-border-outset") ||
+            std.mem.eql(u8, longhand, "mask-border-repeat");
     }
     return false;
 }

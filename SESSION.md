@@ -10931,3 +10931,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/css-masking/hit-test/`**：**1/5 → 5/5 (5/5 = 100% PASS, 3.18s)**（`window_kbd_focus_impl.cp` SVG `<clipPath>` `url(#...)` 与子 `<rect>` 几何盒命中检测）；
   - **`css/css-masking/mask-image/`**：**39/53 → 45/53 (+6 files, 3.71s, 累计 `6→45/53`, +39!)**（`cascade.cp`/`painter.cp` 单关键词 `50%`、`mask` 简写、双值 `mask-repeat`、`round` 等分、`contain`/`cover`）；
   - **`/css/css-masking/` 子目录合计**：**147/157 (93.6%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `clip-path/` **59/61**, `mask-image/` **45/53**）。
+
+---
+
+## [2026-12-14 22:40:30] Phase 1584: `/css/css-masking/` 跃升至 153/157 (97.5%)！`mask-image` 51/53 & `clip-composition` 0→54/72！
+
+### **[Agent]**
+- **Phase 1584 编译与实测（`temp/fast_build.sh` `/dev/shm` **25s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-masking/mask-image/`**：**45/53 → 51/53 (+6 files, 5.18s, 96.2%，五阶段累计 `6→51/53`, +45!)**（`mask-composite-1a/2a`、`mask-image-clip-exclude`、`mask-opacity-1e`、`mask-position-5`、`mask-under-border-radius` 清零 `70,000px` 全部 **1/1 PASS**！仅余 `mask-composite-1d` & `mask-image-6`）；
+  - **`animations/clip-composition.html`**：**0/72 → 54/72 (+54 subtests, 5.31s)**（`css_values_valid_impl.cp` 支持空格分隔 `rect()`）；
+  - **`animations/clip-path-geometry-box-interpolation.html`**：**100/144 → 106/144 (+6 subtests, 13.21s)**；
+  - **`/css/css-masking/` 子目录合计**：**153/157 (97.5%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `clip-path/` **59/61**, `mask-image/` **51/53**）。

@@ -2470,7 +2470,9 @@ pub const PROP_MASK_MODE: usize = 154;
 pub const PROP_MASK_POSITION: usize = 155;
 pub const PROP_MASK_SIZE: usize = 156;
 pub const PROP_MASK_REPEAT: usize = 157;
-pub const TOTAL_PROP_SLOTS: usize = 158;
+pub const PROP_MASK_COMPOSITE: usize = 158;
+pub const PROP_MASK_CLIP: usize = 159;
+pub const TOTAL_PROP_SLOTS: usize = 160;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -3678,6 +3680,9 @@ pub struct BgGradient {
             let has_pos = false;
             let pos_val: f32 = 0.0;
             let is_px = false;
+            let has_pos2 = false;
+            let pos_val2: f32 = 0.0;
+            let is_px2 = false;
 
             while (tok := nextCssValueToken(stop_str, &pos)) {
                 if (color_opt == null) {
@@ -3688,20 +3693,38 @@ pub struct BgGradient {
                 }
                 if (tok.len > 2 && std.ascii.endsWithIgnoreCase(tok, "px")) {
                     if (v := std.fmt.parseFloat(f32, tok[0 .. tok.len - 2]) catch null) {
-                        pos_val = v;
-                        is_px = true;
-                        has_pos = true;
+                        if (!has_pos) {
+                            pos_val = v;
+                            is_px = true;
+                            has_pos = true;
+                        } else if (!has_pos2) {
+                            pos_val2 = v;
+                            is_px2 = true;
+                            has_pos2 = true;
+                        }
                     }
                 } else if (tok.len > 1 && tok[tok.len - 1] == '%') {
                     if (v := std.fmt.parseFloat(f32, tok[0 .. tok.len - 1]) catch null) {
-                        pos_val = v;
-                        is_px = false;
-                        has_pos = true;
+                        if (!has_pos) {
+                            pos_val = v;
+                            is_px = false;
+                            has_pos = true;
+                        } else if (!has_pos2) {
+                            pos_val2 = v;
+                            is_px2 = false;
+                            has_pos2 = true;
+                        }
                     }
                 } else if (std.mem.eql(u8, tok, "0")) {
-                    pos_val = 0.0;
-                    is_px = true;
-                    has_pos = true;
+                    if (!has_pos) {
+                        pos_val = 0.0;
+                        is_px = true;
+                        has_pos = true;
+                    } else if (!has_pos2) {
+                        pos_val2 = 0.0;
+                        is_px2 = true;
+                        has_pos2 = true;
+                    }
                 }
             }
             if (c := color_opt) {
@@ -3712,6 +3735,15 @@ pub struct BgGradient {
                     has_pos: has_pos,
                 };
                 stop_idx += 1;
+                if (has_pos2 && stop_idx < 16) {
+                    bg.stops[stop_idx] = BgGradientStop{
+                        color: c,
+                        pos_val: pos_val2,
+                        is_px: is_px2,
+                        has_pos: true,
+                    };
+                    stop_idx += 1;
+                }
             } else if (!has_pos) {
                 return null;
             }
@@ -3767,6 +3799,65 @@ pub enum MaskMode {
     MatchSource,
     Alpha,
     Luminance,
+}
+
+pub enum CssMaskComposite {
+    Add,
+    Subtract,
+    Intersect,
+    Exclude,
+}
+
+pub enum MaskClip {
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+}
+
+fn parseCssMaskCompositeSingle(tok: []const u8): CssMaskComposite? {
+    const t = std.mem.trim(u8, tok, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(t, "add")) return CssMaskComposite.Add;
+    if (std.ascii.eqlIgnoreCase(t, "subtract")) return CssMaskComposite.Subtract;
+    if (std.ascii.eqlIgnoreCase(t, "intersect")) return CssMaskComposite.Intersect;
+    if (std.ascii.eqlIgnoreCase(t, "exclude")) return CssMaskComposite.Exclude;
+    return null;
+}
+
+fn parseMaskClipSingle(tok: []const u8): MaskClip? {
+    const t = std.mem.trim(u8, tok, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(t, "border-box")) return MaskClip.BorderBox;
+    if (std.ascii.eqlIgnoreCase(t, "padding-box")) return MaskClip.PaddingBox;
+    if (std.ascii.eqlIgnoreCase(t, "content-box")) return MaskClip.ContentBox;
+    return null;
+}
+
+fn splitTopLevelCssCommas(val: []const u8, out: *[4][]const u8): usize {
+    let count: usize = 0;
+    let depth: i32 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const ch = val[i];
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (ch == ',' && depth == 0) {
+            if (count < 4) {
+                out[count] = std.mem.trim(u8, val[start..i], " \t\r\n");
+                count += 1;
+            }
+            start = i + 1;
+        }
+    }
+    if (count < 4 && start <= val.len) {
+        const last = std.mem.trim(u8, val[start..], " \t\r\n");
+        if (last.len > 0 || count > 0) {
+            out[count] = last;
+            count += 1;
+        }
+    }
+    return count;
 }
 
 pub struct MaskPosAxis {
@@ -4414,6 +4505,20 @@ pub struct ComputedStyle {
     mask_size_h_val: f32 = 0.0;
     mask_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
     mask_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
+    mask_extra_count: u8 = 0;
+    mask_extra_kinds: [3]MaskImageKind = [MaskImageKind.None; 3];
+    mask_extra_urls: [3][]const u8 = [""; 3];
+    mask_extra_grads: [3]BgGradient = [BgGradient{}; 3];
+    mask_pos_x_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+    mask_pos_y_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+    mask_pos_count: u8 = 0;
+    mask_repeat_x_list: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+    mask_repeat_y_list: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+    mask_repeat_count: u8 = 0;
+    mask_composites: [4]CssMaskComposite = [CssMaskComposite.Add; 4];
+    mask_composite_count: u8 = 0;
+    mask_clips: [4]MaskClip = [MaskClip.BorderBox; 4];
+    mask_clip_count: u8 = 0;
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
     column_count: u32 = 0;
@@ -10334,7 +10439,13 @@ pub struct ComputedStyle {
         {
             const is_shorthand = std.ascii.eqlIgnoreCase(name, "mask") || std.ascii.eqlIgnoreCase(name, "-webkit-mask");
             const tv = std.mem.trim(u8, val, " \t\r\n");
+            let layers: [4][]const u8 = [""; 4];
+            const layer_n = if (tv.len > 0) splitTopLevelCssCommas(tv, &layers) else 0;
             if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_IMAGE, weight)) {
+                _.mask_extra_count = 0;
+                _.mask_extra_kinds = [MaskImageKind.None; 3];
+                _.mask_extra_urls = [""; 3];
+                _.mask_extra_grads = [BgGradient{}; 3];
                 if (std.ascii.eqlIgnoreCase(tv, "none")
                     || std.ascii.eqlIgnoreCase(tv, "initial")
                     || std.ascii.eqlIgnoreCase(tv, "unset"))
@@ -10342,79 +10453,120 @@ pub struct ComputedStyle {
                     _.mask_image_kind = MaskImageKind.None;
                     _.mask_gradient = BgGradient{};
                     _.mask_image_url = "";
-                } else if (u := extractFirstCssUrl(tv)) {
-                    _.mask_image_kind = MaskImageKind.Url;
-                    _.mask_image_url = u;
-                    _.mask_gradient = BgGradient{};
-                } else if (gs := extractFirstCssGradient(tv)) {
-                    if (mg := BgGradient.parse(gs)) {
-                        _.mask_image_kind = MaskImageKind.Gradient;
-                        _.mask_gradient = mg;
+                } else {
+                    let li: usize = 0;
+                    let valid_n: usize = 0;
+                    while (li < layer_n) : (li += 1) {
+                        const lstr = layers[li];
+                        let l_kind = MaskImageKind.None;
+                        let l_url: []const u8 = "";
+                        let l_grad = BgGradient{};
+                        if (u := extractFirstCssUrl(lstr)) {
+                            l_kind = MaskImageKind.Url;
+                            l_url = u;
+                        } else if (gs := extractFirstCssGradient(lstr)) {
+                            if (mg := BgGradient.parse(gs)) {
+                                l_kind = MaskImageKind.Gradient;
+                                l_grad = mg;
+                            }
+                        }
+                        if (l_kind != MaskImageKind.None) {
+                            if (valid_n == 0) {
+                                _.mask_image_kind = l_kind;
+                                _.mask_image_url = l_url;
+                                _.mask_gradient = l_grad;
+                            } else if (valid_n <= 3) {
+                                const ei = valid_n - 1;
+                                _.mask_extra_kinds[ei] = l_kind;
+                                _.mask_extra_urls[ei] = l_url;
+                                _.mask_extra_grads[ei] = l_grad;
+                                _.mask_extra_count = @as(u8, @intCast(valid_n));
+                            }
+                            valid_n += 1;
+                        }
+                    }
+                    if (valid_n == 0) {
+                        _.mask_image_kind = MaskImageKind.None;
+                        _.mask_gradient = BgGradient{};
                         _.mask_image_url = "";
                     }
                 }
             }
-            if (is_shorthand && tv.len > 0) {
-                let layer = tv;
-                if (comma := std.mem.indexOfScalar(u8, layer, ',')) {
-                    layer = std.mem.trim(u8, layer[0..comma], " \t\r\n");
-                }
-                let pos_toks: [4][]const u8 = [""; 4];
-                let pos_n: usize = 0;
-                let sh_rx: BgRepeatMode? = null;
-                let sh_ry: BgRepeatMode? = null;
-                let paren_depth: usize = 0;
-                let pos: usize = 0;
-                while (pos < layer.len) {
-                    while (pos < layer.len && (layer[pos] == ' ' || layer[pos] == '\t' || layer[pos] == '\r' || layer[pos] == '\n')) : (pos += 1) {}
-                    if (pos >= layer.len) break;
-                    const start = pos;
-                    while (pos < layer.len) : (pos += 1) {
-                        const ch = layer[pos];
-                        if (ch == '(') {
-                            paren_depth += 1;
-                        } else if (ch == ')') {
-                            if (paren_depth > 0) paren_depth -= 1;
-                        } else if (paren_depth == 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
-                            break;
+            if (is_shorthand && layer_n > 0) {
+                let any_sh_comp = false;
+                let any_sh_clip = false;
+                let sh_comps: [4]CssMaskComposite = [CssMaskComposite.Add; 4];
+                let sh_clips: [4]MaskClip = [MaskClip.BorderBox; 4];
+                let sh_rep_x: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+                let sh_rep_y: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+                let any_sh_rep = false;
+                let sh_pos_x: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+                let sh_pos_y: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+                let any_sh_pos = false;
+
+                let li: usize = 0;
+                while (li < layer_n) : (li += 1) {
+                    const layer = layers[li];
+                    let pos_toks: [4][]const u8 = [""; 4];
+                    let pos_n: usize = 0;
+                    let sh_rx: BgRepeatMode? = null;
+                    let sh_ry: BgRepeatMode? = null;
+                    let paren_depth: usize = 0;
+                    let pos: usize = 0;
+                    while (pos < layer.len) {
+                        while (pos < layer.len && (layer[pos] == ' ' || layer[pos] == '\t' || layer[pos] == '\r' || layer[pos] == '\n')) : (pos += 1) {}
+                        if (pos >= layer.len) break;
+                        const start = pos;
+                        while (pos < layer.len) : (pos += 1) {
+                            const ch = layer[pos];
+                            if (ch == '(') {
+                                paren_depth += 1;
+                            } else if (ch == ')') {
+                                if (paren_depth > 0) paren_depth -= 1;
+                            } else if (paren_depth == 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
+                                break;
+                            }
+                        }
+                        const tok = layer[start..pos];
+                        if (std.mem.indexOfScalar(u8, tok, '(') != null) continue;
+                        if (mc := parseCssMaskCompositeSingle(tok)) {
+                            sh_comps[li] = mc;
+                            any_sh_comp = true;
+                        } else if (mclip := parseMaskClipSingle(tok)) {
+                            sh_clips[li] = mclip;
+                            any_sh_clip = true;
+                        } else if (std.ascii.eqlIgnoreCase(tok, "repeat-x")) {
+                            sh_rx = BgRepeatMode.Repeat;
+                            sh_ry = BgRepeatMode.NoRepeat;
+                        } else if (std.ascii.eqlIgnoreCase(tok, "repeat-y")) {
+                            sh_rx = BgRepeatMode.NoRepeat;
+                            sh_ry = BgRepeatMode.Repeat;
+                        } else if (rm := BgRepeatMode.parseSingle(tok)) {
+                            if (sh_rx == null) {
+                                sh_rx = rm;
+                                sh_ry = rm;
+                            } else {
+                                sh_ry = rm;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(tok, "left")
+                            || std.ascii.eqlIgnoreCase(tok, "right")
+                            || std.ascii.eqlIgnoreCase(tok, "top")
+                            || std.ascii.eqlIgnoreCase(tok, "bottom")
+                            || std.ascii.eqlIgnoreCase(tok, "center")
+                            || parseMaskPosOffset(tok) != null)
+                        {
+                            if (pos_n < 4) {
+                                pos_toks[pos_n] = tok;
+                                pos_n += 1;
+                            }
                         }
                     }
-                    const tok = layer[start..pos];
-                    if (std.mem.indexOfScalar(u8, tok, '(') != null) continue;
-                    if (std.ascii.eqlIgnoreCase(tok, "repeat-x")) {
-                        sh_rx = BgRepeatMode.Repeat;
-                        sh_ry = BgRepeatMode.NoRepeat;
-                    } else if (std.ascii.eqlIgnoreCase(tok, "repeat-y")) {
-                        sh_rx = BgRepeatMode.NoRepeat;
-                        sh_ry = BgRepeatMode.Repeat;
-                    } else if (rm := BgRepeatMode.parseSingle(tok)) {
-                        if (sh_rx == null) {
-                            sh_rx = rm;
-                            sh_ry = rm;
-                        } else {
-                            sh_ry = rm;
-                        }
-                    } else if (std.ascii.eqlIgnoreCase(tok, "left")
-                        || std.ascii.eqlIgnoreCase(tok, "right")
-                        || std.ascii.eqlIgnoreCase(tok, "top")
-                        || std.ascii.eqlIgnoreCase(tok, "bottom")
-                        || std.ascii.eqlIgnoreCase(tok, "center")
-                        || parseMaskPosOffset(tok) != null)
-                    {
-                        if (pos_n < 4) {
-                            pos_toks[pos_n] = tok;
-                            pos_n += 1;
-                        }
+                    if (rx := sh_rx) {
+                        sh_rep_x[li] = rx;
+                        sh_rep_y[li] = sh_ry ?? rx;
+                        any_sh_rep = true;
                     }
-                }
-                if (rx := sh_rx) {
-                    if (_.tryClaimSlot(PROP_MASK_REPEAT, weight)) {
-                        _.mask_repeat_x = rx;
-                        _.mask_repeat_y = sh_ry ?? rx;
-                    }
-                }
-                if (pos_n > 0) {
-                    if (_.tryClaimSlot(PROP_MASK_POSITION, weight)) {
+                    if (pos_n > 0) {
                         let ax_x = MaskPosAxis{};
                         let ax_y = MaskPosAxis{};
                         let has_x = false;
@@ -10486,9 +10638,86 @@ pub struct ComputedStyle {
                         } else if (!has_x && has_y) {
                             ax_x = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
                         }
-                        _.mask_pos_x = ax_x;
-                        _.mask_pos_y = ax_y;
+                        sh_pos_x[li] = ax_x;
+                        sh_pos_y[li] = ax_y;
+                        any_sh_pos = true;
                     }
+                }
+                if (any_sh_comp) {
+                    if (_.tryClaimSlot(PROP_MASK_COMPOSITE, weight)) {
+                        _.mask_composites = sh_comps;
+                        _.mask_composite_count = @as(u8, @intCast(layer_n));
+                    }
+                }
+                if (any_sh_clip) {
+                    if (_.tryClaimSlot(PROP_MASK_CLIP, weight)) {
+                        _.mask_clips = sh_clips;
+                        _.mask_clip_count = @as(u8, @intCast(layer_n));
+                    }
+                }
+                if (any_sh_rep) {
+                    if (_.tryClaimSlot(PROP_MASK_REPEAT, weight)) {
+                        _.mask_repeat_x = sh_rep_x[0];
+                        _.mask_repeat_y = sh_rep_y[0];
+                        _.mask_repeat_x_list = sh_rep_x;
+                        _.mask_repeat_y_list = sh_rep_y;
+                        _.mask_repeat_count = @as(u8, @intCast(layer_n));
+                    }
+                }
+                if (any_sh_pos) {
+                    if (_.tryClaimSlot(PROP_MASK_POSITION, weight)) {
+                        _.mask_pos_x = sh_pos_x[0];
+                        _.mask_pos_y = sh_pos_y[0];
+                        _.mask_pos_x_list = sh_pos_x;
+                        _.mask_pos_y_list = sh_pos_y;
+                        _.mask_pos_count = @as(u8, @intCast(layer_n));
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-composite")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-composite"))
+        {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_COMPOSITE, weight)) {
+                let parts: [4][]const u8 = [""; 4];
+                const pn = splitTopLevelCssCommas(tv, &parts);
+                let out_c: [4]CssMaskComposite = [CssMaskComposite.Add; 4];
+                let out_n: usize = 0;
+                let pi: usize = 0;
+                while (pi < pn) : (pi += 1) {
+                    if (mc := parseCssMaskCompositeSingle(parts[pi])) {
+                        out_c[out_n] = mc;
+                        out_n += 1;
+                    }
+                }
+                if (out_n > 0) {
+                    _.mask_composites = out_c;
+                    _.mask_composite_count = @as(u8, @intCast(out_n));
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-clip")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-clip"))
+        {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_CLIP, weight)) {
+                let parts: [4][]const u8 = [""; 4];
+                const pn = splitTopLevelCssCommas(tv, &parts);
+                let out_cl: [4]MaskClip = [MaskClip.BorderBox; 4];
+                let out_n: usize = 0;
+                let pi: usize = 0;
+                while (pi < pn) : (pi += 1) {
+                    if (mclip := parseMaskClipSingle(parts[pi])) {
+                        out_cl[out_n] = mclip;
+                        out_n += 1;
+                    }
+                }
+                if (out_n > 0) {
+                    _.mask_clips = out_cl;
+                    _.mask_clip_count = @as(u8, @intCast(out_n));
                 }
             }
             return;
@@ -10508,9 +10737,23 @@ pub struct ComputedStyle {
         {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_POSITION, weight)) {
-                const pair = parseMaskPosition(tv);
-                _.mask_pos_x = pair.x;
-                _.mask_pos_y = pair.y;
+                let parts: [4][]const u8 = [""; 4];
+                const pn = splitTopLevelCssCommas(tv, &parts);
+                let px_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+                let py_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
+                let pi: usize = 0;
+                while (pi < pn) : (pi += 1) {
+                    const pair = parseMaskPosition(parts[pi]);
+                    px_list[pi] = pair.x;
+                    py_list[pi] = pair.y;
+                }
+                if (pn > 0) {
+                    _.mask_pos_x = px_list[0];
+                    _.mask_pos_y = py_list[0];
+                    _.mask_pos_x_list = px_list;
+                    _.mask_pos_y_list = py_list;
+                    _.mask_pos_count = @as(u8, @intCast(pn));
+                }
             }
             return;
         }
@@ -10557,29 +10800,45 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "mask-repeat")
             || std.ascii.eqlIgnoreCase(name, "-webkit-mask-repeat"))
         {
-            let tv = std.mem.trim(u8, val, " \t\r\n");
-            if (comma := std.mem.indexOfScalar(u8, tv, ',')) {
-                tv = std.mem.trim(u8, tv[0..comma], " \t\r\n");
-            }
+            const tv = std.mem.trim(u8, val, " \t\r\n");
             if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_REPEAT, weight)) {
-                if (std.ascii.eqlIgnoreCase(tv, "repeat-x")) {
-                    _.mask_repeat_x = BgRepeatMode.Repeat;
-                    _.mask_repeat_y = BgRepeatMode.NoRepeat;
-                } else if (std.ascii.eqlIgnoreCase(tv, "repeat-y")) {
-                    _.mask_repeat_x = BgRepeatMode.NoRepeat;
-                    _.mask_repeat_y = BgRepeatMode.Repeat;
-                } else {
-                    let it = std.mem.tokenizeAny(u8, tv, " \t\r\n");
-                    if (r0 := it.next()) {
-                        if (m0 := BgRepeatMode.parseSingle(r0)) {
-                            _.mask_repeat_x = m0;
-                            if (r1 := it.next()) {
-                                _.mask_repeat_y = BgRepeatMode.parseSingle(r1) ?? m0;
-                            } else {
-                                _.mask_repeat_y = m0;
+                let parts: [4][]const u8 = [""; 4];
+                const pn = splitTopLevelCssCommas(tv, &parts);
+                let rx_list: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+                let ry_list: [4]BgRepeatMode = [BgRepeatMode.Repeat; 4];
+                let out_n: usize = 0;
+                let pi: usize = 0;
+                while (pi < pn) : (pi += 1) {
+                    const ptv = parts[pi];
+                    if (std.ascii.eqlIgnoreCase(ptv, "repeat-x")) {
+                        rx_list[out_n] = BgRepeatMode.Repeat;
+                        ry_list[out_n] = BgRepeatMode.NoRepeat;
+                        out_n += 1;
+                    } else if (std.ascii.eqlIgnoreCase(ptv, "repeat-y")) {
+                        rx_list[out_n] = BgRepeatMode.NoRepeat;
+                        ry_list[out_n] = BgRepeatMode.Repeat;
+                        out_n += 1;
+                    } else {
+                        let it = std.mem.tokenizeAny(u8, ptv, " \t\r\n");
+                        if (r0 := it.next()) {
+                            if (m0 := BgRepeatMode.parseSingle(r0)) {
+                                rx_list[out_n] = m0;
+                                if (r1 := it.next()) {
+                                    ry_list[out_n] = BgRepeatMode.parseSingle(r1) ?? m0;
+                                } else {
+                                    ry_list[out_n] = m0;
+                                }
+                                out_n += 1;
                             }
                         }
                     }
+                }
+                if (out_n > 0) {
+                    _.mask_repeat_x = rx_list[0];
+                    _.mask_repeat_y = ry_list[0];
+                    _.mask_repeat_x_list = rx_list;
+                    _.mask_repeat_y_list = ry_list;
+                    _.mask_repeat_count = @as(u8, @intCast(out_n));
                 }
             }
             return;

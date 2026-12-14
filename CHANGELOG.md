@@ -7862,3 +7862,10 @@
 - `src/js/impl/window_kbd_focus_impl.cp`: 新增 SVG `<clipPath>` `url(#...)` 逆变换/嵌套命中检测与 `<svg>` 子 `<rect>` 几何盒命中检测（修复 `.empty` 初始化），`hit-test/` **5/5 (100%)**。
 - `src/css/cascade.cp` & `src/render/painter.cp`: 补齐 `mask-position` 单关键词默认 `50%`、`mask` 简写解析、双值 `mask-repeat`、`round` 等分与 `contain`/`cover`，`mask-image/` **39→45/53 (+6)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1583 进展。
+
+## Phase 1584: `/css/css-masking/` 153/157 (97.5%) — `mask-image` 51/53 & `clip-composition` 0→54/72 (2026-12-14)
+- `src/css/cascade.cp` & `src/render/painter.cp`: 新增 `PROP_MASK_COMPOSITE=158`（枚举重命名 `CssMaskComposite` 规避 `cap:css` 重名）、`PROP_MASK_CLIP=159`、双位置渐变色标、1~4 层遮罩合成管线与透明边框背景绘制（修复 `style.border_*_width`），`mask-image/` **45→51/53 (+6, 96.2%)**，仅余 2 项。
+- `src/js/impl/css_values_valid_impl.cp`: `clip: rect()` 支持空格分隔 4 参数，`clip-composition.html` **0→54/72 (+54)**。
+- `src/js/impl/{window_css_used_p2_impl,window_css_gcs_impl}.cp`: 省略 `clip-path` 默认 `border-box` 与 `shape-outside` 默认 `margin-box`，`clip-path-geometry-box-interpolation.html` **100→106/144 (+6)**。
+- `src/js/impl/animations_css_impl.cp`: `transition-property: mask` 展开并匹配 13 个长属性。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1584 进展。

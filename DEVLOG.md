@@ -5552,3 +5552,7 @@
 
 ## Phase 1583: `clip-rule`/`hit-test` 双百通关与 `mask-image` 推进至 45/53
 - **11/11 全中**：`clip-rule/` **42/42 (100%)**、`hit-test/` **5/5 (100%)**、`mask-image/` **45/53 (+6，四阶段累计 +39)**，`/css/css-masking/` 子目录整体达 **147/157 (93.6%)**，仅剩最后 8 项 `mask-image/` 与 2 项 `clip-path/`。
+
+## Phase 1584: 多层 CSS Masking 合成与 `clip: rect()` 空格分隔语法
+- **多层遮罩合成**：支持 1~4 层混合 `url()` / SVG `<mask>` / `gradient` 遮罩的 `add`/`subtract`/`intersect`/`exclude` 左到右合成、`mask-clip`（`border-box`/`padding-box`/`content-box`）与双位置渐变色标，一次性通过 6 项（`mask-under-border-radius` 清零 `70,000px`），`mask-image/` 跃升至 **51/53 (96.2%)**！
+- **空格分隔 `clip: rect()`**：支持无逗号 4 参数 `rect(40px 50px 60px 70px)` 后，`clip-composition.html` 立即从 **0/72 → 54/72 (+54)**！

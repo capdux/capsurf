@@ -3604,7 +3604,13 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
             continue;
         }
         const ev = p2EvalBasicShapeComputed(p, sv);
-        if (ev.tail.len > 0) p2MapSet(p, p.cmap, sk, p2Concat3(p.alloc, ev.res, " ", ev.tail))
+        let tail_out = p2Trim(ev.tail);
+        const tail_low = p2ToLowerAlloc(p.alloc, tail_out);
+        if ((std.mem.eql(u8, sk, "clip-path") && std.mem.eql(u8, tail_low, "border-box")) ||
+            (std.mem.eql(u8, sk, "shape-outside") && std.mem.eql(u8, tail_low, "margin-box"))) {
+            tail_out = "";
+        }
+        if (tail_out.len > 0) p2MapSet(p, p.cmap, sk, p2Concat3(p.alloc, ev.res, " ", tail_out))
         else p2MapSet(p, p.cmap, sk, ev.res);
     }
 
