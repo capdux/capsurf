@@ -7657,3 +7657,8 @@
 - `src/render/painter.cp`: `advanceInlineScaledX` 与 `paintNodeRecursive` 补齐 `::before`/`::after` 缩放文本步进与对齐。
 - `src/js/impl/node_core_impl.cp`: `el_proto` 同步覆写 `ownerDocument` 为 `qjs_node_get_owner_document`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1544 进展。
+
+## Phase 1545: `list-style-type-decimal-line-height` (1/1) & `/dom/ranges/` 30/36 (2026-12-14)
+- `src/css/cascade.cp`: 新增 `has_marker_content`/`evalMarkerContentExpr`/`normalizePseudoBase`/`applyMarkerContentDecl`，支持 `::marker` `content` 与组合子结尾基选择器。
+- `src/render/painter.cp`: list marker 绘制补齐 Ahem 字体、RTL 右侧定位与默认对齐，`list-style-type-decimal-line-height.html` **1/1 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1545 进展及 `/dom/ranges/` 30/36 实测校正。

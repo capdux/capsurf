@@ -5409,3 +5409,7 @@
 ## Phase 1544: 裸 `<li>` 默认列表标记与 `Element.prototype.ownerDocument` 对齐
 - **裸 `<li>` 标记**：`formatListMarker` 原要求 `is_ol_ul || style.display.isListItem()`，遗漏了无列表容器祖先且未覆盖 `display` 的裸 `<li>`；补充 `is_implicit_li` 后 `list-style-position-001.html` 立即全绿。
 - **`el_proto.ownerDocument`**：`qjs_patch_node_core` 原仅在 `node_proto` 覆写了 `ownerDocument`，补齐 `el_proto` 后保持与 `Node.prototype` 一致的祖先 `Document` 查找语义。
+
+## Phase 1545: `::marker content` 表达式与 list marker Ahem/RTL 对齐
+- **`normalizePseudoBase` 与 `evalMarkerContentExpr`**：`ol:nth-child(3) > ::marker` 截取后的基选择器以组合子 `>` 结尾，补全 `*` 后即可匹配；解析 `content` 引号串与 `counter(list-item)` 并在 `painter.cp` 统一 LTR/RTL 与 Ahem 步进后打通 `list-style-type-decimal-line-height.html`。
+- **`/dom/ranges/` 盘点校正**：单文件独立实测确认非 iframe/非 60s 慢测的 30/36 用例（37,000+ 子测）已全部通过。

@@ -10518,3 +10518,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-lists/list-style-position-001.html`：**1/1 PASS (1/1 subtest, 76ms)**（`cascade.cp` `is_implicit_li` 允许未覆盖 `display` 的裸 `<li>` 输出默认圆点）-> `/css/css-lists/` 推进至 **124/182**。
   - `src/render/painter.cp`：`advanceInlineScaledX` 补齐 `::before`/`::after` 步进与对齐。
   - `src/js/impl/node_core_impl.cp`：`el_proto` 覆写 `ownerDocument` 为 `qjs_node_get_owner_document`。
+
+---
+
+## [2026-12-14 18:36:00] Phase 1545: `list-style-type-decimal-line-height` (1/1) 全绿 & `/dom/ranges/` 实测 30/36 校正
+
+### **[Agent]**
+- **Phase 1545 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 22.21s）**：
+  - `css/css-lists/list-style-type-decimal-line-height.html`：**1/1 PASS (1/1 subtest, 86ms)**（`cascade.cp` 新增 `::marker` `content` 表达式与 `normalizePseudoBase`、`painter.cp` 补齐 list marker 的 Ahem 字体与 RTL 定位）-> `/css/css-lists/` 推进至 **125/182**。
+  - `css/css-lists/list-style-position-001.html`：保持 **1/1 PASS (106ms)**。
+  - `/dom/ranges/` 单文件全量核实：**30/36 PASS（100% 非 iframe/非 60s 用例全绿，37,000+ 子测）**，余 5 项为 `expected: SKIP` 的 `Range-test-iframe.html` 跨文档脚本用例与 1 项 60s 慢测试 `Range-mutations-dataChange.html`。

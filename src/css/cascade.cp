@@ -504,6 +504,26 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const is_implicit_li = node.hasTag("li") && style.weights[PROP_DISPLAY] == 0;
     if (!is_ol_ul && !style.display.isListItem() && !is_implicit_li) return "";
     if (style.has_marker_content_none) return "";
+    if (style.has_marker_content && style.marker_content_expr_len > 0) {
+        let mc_num: i32 = 1;
+        if (style.has_resolved_list_item_val) {
+            mc_num = style.resolved_list_item_val;
+        } else {
+            let sib_mc = pnode.first_child;
+            while (sib_mc != NULL_NODE && @as(usize, sib_mc) < doc.nodes.items.len) {
+                const sn_mc = &doc.nodes.items[@as(usize, sib_mc)];
+                if (sn_mc.hasTag("li")) {
+                    if (v_attr_mc := sn_mc.getAttribute("value")) {
+                        mc_num = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr_mc, " \t\r\n"), 10) catch mc_num;
+                    }
+                    if (sib_mc == node_id) break;
+                    mc_num += 1;
+                }
+                sib_mc = sn_mc.next_sibling;
+            }
+        }
+        return evalMarkerContentExpr(style.marker_content_expr_buf[0..style.marker_content_expr_len], mc_num, out_buf);
+    }
     if (style.has_list_style_string) {
         return style.list_style_string_buf[0..style.list_style_string_len];
     }
@@ -600,6 +620,43 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
         rlen += 1;
     }
     return out_buf[0..rlen];
+}
+
+fn evalMarkerContentExpr(expr: []const u8, li_val: i32, out_buf: []u8): []const u8 {
+    let pos: usize = 0;
+    let out_len: usize = 0;
+    while (pos < expr.len && out_len < out_buf.len) {
+        while (pos < expr.len && (expr[pos] == ' ' || expr[pos] == '\t' || expr[pos] == '\r' || expr[pos] == '\n')) : (pos += 1) {}
+        if (pos >= expr.len) break;
+        const ch = expr[pos];
+        if (ch == '"' || ch == '\'') {
+            pos += 1;
+            while (pos < expr.len && expr[pos] != ch && out_len < out_buf.len) {
+                out_buf[out_len] = expr[pos];
+                out_len += 1;
+                pos += 1;
+            }
+            if (pos < expr.len && expr[pos] == ch) pos += 1;
+            continue;
+        }
+        if (pos + 8 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 8], "counter(")) {
+            let end_p = pos + 8;
+            while (end_p < expr.len && expr[end_p] != ')') : (end_p += 1) {}
+            const inner = std.mem.trim(u8, expr[pos + 8 .. end_p], " \t\r\n");
+            let cname = inner;
+            if (comma_i := std.mem.indexOfScalar(u8, inner, ',')) {
+                cname = std.mem.trim(u8, inner[0..comma_i], " \t\r\n");
+            }
+            if (std.ascii.eqlIgnoreCase(cname, "list-item") || cname.len > 0) {
+                const s_num = std.fmt.bufPrint(out_buf[out_len..], "{d}", .{li_val}) catch "";
+                out_len += s_num.len;
+            }
+            pos = if (end_p < expr.len) end_p + 1 else expr.len;
+            continue;
+        }
+        pos += 1;
+    }
+    return out_buf[0..out_len];
 }
 
 pub enum DisplayOutside {
@@ -3601,6 +3658,9 @@ pub struct ComputedStyle {
     list_style_string_buf: [128]u8 = [0; 128],
     list_style_string_len: usize = 0,
     has_marker_content_none: bool = false,
+    has_marker_content: bool = false,
+    marker_content_expr_buf: [128]u8 = [0; 128],
+    marker_content_expr_len: usize = 0,
     custom_list_style_buf: [32]u8 = [0; 32],
     custom_list_style_len: usize = 0,
     before_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
@@ -12226,7 +12286,8 @@ pub struct Cascade {
                     } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
                         if (!matched_marker_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_marker_pseudo = true;
@@ -12409,8 +12470,14 @@ pub struct Cascade {
                     while (md_i < rule.decl_count) : (md_i += 1) {
                         const decl = &rule.declarations[md_i];
                         if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                            const mv = std.mem.trim(u8, decl.value, " \t\r\n");
-                            style.has_marker_content_none = std.ascii.eqlIgnoreCase(mv, "none");
+                            Cascade.applyMarkerContentDecl(*style, decl.value);
+                        }
+                    }
+                    let mi_i: usize = 0;
+                    while (mi_i < rule.important_count) : (mi_i += 1) {
+                        const decl = &rule.important_declarations[mi_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                            Cascade.applyMarkerContentDecl(*style, decl.value);
                         }
                     }
                 }
@@ -14251,6 +14318,37 @@ pub struct Cascade {
 
     static fn setMarkerContentNone(st: *ComputedStyle, v: bool) {
         st.has_marker_content_none = v;
+        if (v) {
+            st.has_marker_content = false;
+            st.marker_content_expr_len = 0;
+        }
+    }
+
+    static fn applyMarkerContentDecl(st: *ComputedStyle, raw_val: []const u8) {
+        const mv = std.mem.trim(u8, raw_val, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(mv, "none")) {
+            st.has_marker_content_none = true;
+            st.has_marker_content = false;
+            st.marker_content_expr_len = 0;
+        } else if (mv.len > 0 && !std.ascii.eqlIgnoreCase(mv, "normal")) {
+            st.has_marker_content_none = false;
+            st.has_marker_content = true;
+            const take = @min(mv.len, 128);
+            std.mem.copyForwards(u8, st.marker_content_expr_buf[0..take], mv[0..take]);
+            st.marker_content_expr_len = take;
+        }
+    }
+
+    static fn normalizePseudoBase(base_raw: []const u8, buf: []u8): []const u8 {
+        if (base_raw.len == 0) return "*";
+        const last_c = base_raw[base_raw.len - 1];
+        if ((last_c == '>' || last_c == '+' || last_c == '~') && base_raw.len + 2 <= buf.len) {
+            std.mem.copyForwards(u8, buf[0..base_raw.len], base_raw);
+            buf[base_raw.len] = ' ';
+            buf[base_raw.len + 1] = '*';
+            return buf[0 .. base_raw.len + 2];
+        }
+        return base_raw;
     }
 
     static fn setAccentColorSlot(st: *ComputedStyle, w: u64, c: CssColor) {
@@ -14557,7 +14655,8 @@ pub struct Cascade {
                         } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_marker_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_marker_pseudo = true;
@@ -14622,16 +14721,14 @@ pub struct Cascade {
                             while (md_i < rule.decl_count) : (md_i += 1) {
                                 const decl = &rule.declarations[md_i];
                                 if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                                    const mv = std.mem.trim(u8, decl.value, " \t\r\n");
-                                    Cascade.setMarkerContentNone(*out_styles[nid], std.ascii.eqlIgnoreCase(mv, "none"));
+                                    Cascade.applyMarkerContentDecl(*out_styles[nid], decl.value);
                                 }
                             }
                             let mi_i: usize = 0;
                             while (mi_i < rule.important_count) : (mi_i += 1) {
                                 const decl = &rule.important_declarations[mi_i];
                                 if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
-                                    const mv = std.mem.trim(u8, decl.value, " \t\r\n");
-                                    Cascade.setMarkerContentNone(*out_styles[nid], std.ascii.eqlIgnoreCase(mv, "none"));
+                                    Cascade.applyMarkerContentDecl(*out_styles[nid], decl.value);
                                 }
                             }
                         }

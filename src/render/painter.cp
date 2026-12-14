@@ -4510,15 +4510,26 @@ fn paintNodeRecursive(
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside);
                 const pad_l = style.padding_left.resolvePx(r.width, fsz, 16.0, vw, vh);
-                const scaled_h_m = if (fsz >= 14.0) (fsz * 0.75) else 8.0;
+                const is_ahem_m = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
+                const scaled_h_m = if (is_ahem_m) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
                 const marker_cols = countUtf8Cols(marker_str);
+                const is_explicit_str = style.has_list_style_string || style.has_marker_content;
+                const is_rtl_m = (style.direction == Direction.Rtl);
+                const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square) && !is_explicit_str;
                 const marker_x = if (is_inside)
                     (r.x + effective_paint_style.border_left_width + pad_l)
-                else if (style.has_list_style_string)
+                else if (is_rtl_m)
+                    (r.x + r.width)
+                else if (is_explicit_str || marker_str[marker_str.len - 1] == ' ')
                     (r.x - @as(f32, @floatFromInt(marker_cols)) * scaled_h_m)
+                else if (!is_bullet_m)
+                    (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
                 else
                     @max(2.0, r.x - 24.0);
-                if (fsz >= 14.0) {
+                if (is_ahem_m) {
+                    const draw_y = marker_y + @max(0.0, (line_h - fsz) * 0.5);
+                    canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, fsz, paint_style.text_color, active_clip);
+                } else if (fsz >= 14.0) {
                     const scaled_h = fsz * 0.75;
                     const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
                     canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, paint_style.text_color, active_clip);
@@ -5073,7 +5084,7 @@ fn paintNodeRecursive(
                                     let mbuf_t: [128]u8 = undefined;
                                     const mstr_t = formatListMarker(doc, styles, parent_id, &mbuf_t);
                                     if (mstr_t.len > 0) {
-                                        const has_sp = ps.has_list_style_string || mstr_t[mstr_t.len - 1] == ' ';
+                                        const has_sp = ps.has_list_style_string || ps.has_marker_content || mstr_t[mstr_t.len - 1] == ' ';
                                         const cols = countUtf8Cols(mstr_t) + (if (has_sp) @as(usize, 0) else @as(usize, 1));
                                         const p_ps = ps.extractPaintStyle(p_rect_w, 16.0, vw, vh);
                                         text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
