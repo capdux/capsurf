@@ -10616,3 +10616,16 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1553 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.48s）**：
   - 全量 57 项 `css/css-scrollbars/`（`temp/wpt_scrollbars.txt`）：**57/57 PASS (114/114 subtests, 9.22s)**，**100% 全目录通关不再重测！**
   - **关键修复**（`src/layout/taffy_driver.cp`）：新增 `td_shiftSubtreeX`、`td_accumulateSubtreeMinLeft` 与 `td_rtlScrollWidth`，补齐 RTL 左侧溢出 `scrollWidth` 计算与 `vertical-rl` 容器直接子元素右对齐。
+
+---
+
+## [2026-12-14 19:22:00] Phase 1554: `/css/css-easing/` +21 子测（52/56, `step-timing-functions-syntax` 全绿）& `clip-path-circle-010` 全绿
+
+### **[Agent]**
+- **Phase 1554 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 25.58s）**：
+  - `css/css-easing/`：**52/56 subtests (+21, 3/7 files, 2.35s)**：`step-timing-functions-syntax.html` 全绿；4 个 `step-jump-*.html` 均跃升至 **6/7**（仅余 `.test 7` `--at: 3.0` fill-mode 结束态回落）。
+  - `css/css-masking/clip-path/clip-path-circle-010.html`：**1/1 PASS (88ms)**；`clip-path-inline-007.html` `diff_pixels` **4862 -> 814 (-83.3%)**。
+  - **关键修复**：
+    1. `src/js/impl/css_values_valid_impl.cp`：新增 `hasCalcDivByZero` 拦截 `steps(calc(0/0))`；
+    2. `src/css/cascade.cp`：新增 `TimeCalcParser`、`PROP_ANIMATION_TIMING_FUNCTION`、括号感知 `animation` 简写切分与 `applyAnimationKeyframes` 缓动采样；
+    3. `src/render/painter.cp`：非均匀圆角复用 `ellipticalOuterCoverage` 抗锯齿，并将 `paintOutlineClipped` 移至 `pushClipShape` 之后。

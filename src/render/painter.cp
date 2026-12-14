@@ -1012,7 +1012,7 @@ pub struct Canvas {
         const bg_x1 = rect.x + rect.width - (if (bg_clip_pad) br else 0.0) - (if (bg_clip_content) style.padding_right else 0.0);
         const bg_y1 = rect.y + rect.height - (if (bg_clip_pad) bb else 0.0) - (if (bg_clip_content) style.padding_bottom else 0.0);
 
-        if (has_elliptical_r && !has_custom_shape && !has_any_border) {
+        if ((has_elliptical_r || non_uniform_r) && !has_custom_shape && !has_any_border) {
             let py = y0;
             while (py < y1) : (py += 1) {
                 const py_f = @as(f32, @floatFromInt(py)) + 0.5;
@@ -4414,12 +4414,6 @@ fn paintNodeRecursive(
         }
     }
 
-    // Paint outline BEFORE clip-path layer is pushed so it survives a clip-path
-    // that hides everything else, while legacy `clip: rect(...)` (box_outer_clip) still clips it.
-    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
-        canvas.paintOutlineClipped(r, paint_style, box_outer_clip);
-    }
-
     let pushed_clip_shape = false;
     defer if (pushed_clip_shape) canvas.popClipShape();
     if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
@@ -4430,6 +4424,11 @@ fn paintNodeRecursive(
         }
         canvas.pushClipShape(resolved_shape);
         pushed_clip_shape = true;
+    }
+
+    // Paint outline AFTER clip-path layer is pushed so clip-path clips outline as required by CSS Masking 1 §5.1.
+    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
+        canvas.paintOutlineClipped(r, paint_style, active_clip);
     }
 
     let effective_paint_style = paint_style;

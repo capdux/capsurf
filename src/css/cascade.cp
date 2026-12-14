@@ -16,6 +16,7 @@ import { BreakValue, BreakInsideValue, PageMarginRule, isValidUtf8, decodeLegacy
 import { Direction, UnicodeBidi, resolveFirstStrongDirection } from "./bidi.cp";
 import {
     CssColor,
+    CssEasingFunction,
     CssUnit,
     CssLength,
     CssCalc,
@@ -2239,12 +2240,92 @@ pub const PROP_SVG_X: usize = 142;
 pub const PROP_SVG_Y: usize = 143;
 pub const PROP_SVG_STROKE_WIDTH: usize = 144;
 pub const PROP_CONTENT: usize = 145;
-pub const TOTAL_PROP_SLOTS: usize = 146;
+pub const PROP_ANIMATION_TIMING_FUNCTION: usize = 146;
+pub const TOTAL_PROP_SLOTS: usize = 147;
+
+struct TimeCalcParser {
+    src: []const u8;
+    p: usize;
+    fn skip(*_) {
+        while (_.p < _.src.len && (_.src[_.p] == ' ' || _.src[_.p] == '\t' || _.src[_.p] == '\r' || _.src[_.p] == '\n')) : (_.p += 1) {}
+    }
+    fn parseE(*_): f32? {
+        let l = _.parseT() ?? return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '+' && _.src[_.p] != '-')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseT() ?? return null;
+            l = if (op == '+') l + r else l - r;
+        }
+        return l;
+    }
+    fn parseT(*_): f32? {
+        let l = _.parseF() ?? return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '*' && _.src[_.p] != '/')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseF() ?? return null;
+            if (op == '/') {
+                if (r == 0.0) return null;
+                l = l / r;
+            } else {
+                l = l * r;
+            }
+        }
+        return l;
+    }
+    fn parseF(*_): f32? {
+        _.skip();
+        if (_.p >= _.src.len) return null;
+        if (_.src[_.p] == '+') { _.p += 1; return _.parseF(); }
+        if (_.src[_.p] == '-') {
+            _.p += 1;
+            const v = _.parseF() ?? return null;
+            return -v;
+        }
+        if (_.src[_.p] == '(') {
+            _.p += 1;
+            const v = _.parseE() ?? return null;
+            _.skip();
+            if (_.p >= _.src.len || _.src[_.p] != ')') return null;
+            _.p += 1;
+            return v;
+        }
+        const start = _.p;
+        let has_digit = false;
+        while (_.p < _.src.len && _.src[_.p] >= '0' && _.src[_.p] <= '9') : (_.p += 1) { has_digit = true; }
+        if (_.p < _.src.len && _.src[_.p] == '.') {
+            _.p += 1;
+            while (_.p < _.src.len && _.src[_.p] >= '0' && _.src[_.p] <= '9') : (_.p += 1) { has_digit = true; }
+        }
+        if (!has_digit) return null;
+        let val = std.fmt.parseFloat(f32, _.src[start.._.p]) catch return null;
+        if (_.p + 2 <= _.src.len && std.ascii.eqlIgnoreCase(_.src[_.p .. _.p + 2], "ms")) {
+            _.p += 2;
+            val = val / 1000.0;
+        } else if (_.p < _.src.len && (_.src[_.p] == 's' || _.src[_.p] == 'S')) {
+            _.p += 1;
+        }
+        return val;
+    }
+}
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
     if (s.len == 0) return null;
     if (std.mem.eql(u8, s, "0")) return 0.0;
+    if (s.len >= 6 && std.ascii.startsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        const inner = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
+        let parser = TimeCalcParser{ src: inner, p: 0 };
+        const v = parser.parseE() ?? return null;
+        parser.skip();
+        if (parser.p != inner.len || !std.math.isFinite(v)) return null;
+        return v;
+    }
     if (s.len >= 2 && std.ascii.endsWithIgnoreCase(s, "ms")) {
         const num_str = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
         if (v := std.fmt.parseFloat(f32, num_str) catch null) {
@@ -2289,6 +2370,19 @@ fn isAnimationKeywordOrNumber(tok: []const u8): bool {
     }
     if ((std.fmt.parseFloat(f32, tok) catch null) != null) return true;
     return false;
+}
+
+fn isAnimationTimingFuncToken(tok: []const u8): bool {
+    if (tok.len == 0) return false;
+    return std.ascii.eqlIgnoreCase(tok, "ease") ||
+        std.ascii.eqlIgnoreCase(tok, "linear") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-in") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-out") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-in-out") ||
+        std.ascii.eqlIgnoreCase(tok, "step-start") ||
+        std.ascii.eqlIgnoreCase(tok, "step-end") ||
+        std.ascii.startsWithIgnoreCase(tok, "cubic-bezier(") ||
+        std.ascii.startsWithIgnoreCase(tok, "steps(");
 }
 
 fn decomposeLpaPxAndPct(
@@ -3755,6 +3849,8 @@ pub struct ComputedStyle {
     animation_name_len: usize = 0;
     animation_duration_s: f32 = 0.0;
     animation_delay_s: f32 = 0.0;
+    animation_timing_buf: [64]u8 = [0; 64];
+    animation_timing_len: usize = 0;
     contain_size: bool = false;
     contain_inline_size: bool = false;
     overflow_visible: bool = true;
@@ -9482,14 +9578,43 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "animation-timing-function")) {
+            let first_tf = std.mem.trim(u8, val, " \t\r\n");
+            let depth: i32 = 0;
+            let ci: usize = 0;
+            while (ci < first_tf.len) : (ci += 1) {
+                const c = first_tf[ci];
+                if (c == '(') depth += 1
+                else if (c == ')' && depth > 0) depth -= 1
+                else if (c == ',' && depth == 0) {
+                    first_tf = std.mem.trim(u8, first_tf[0..ci], " \t\r\n");
+                    break;
+                }
+            }
+            if (first_tf.len > 0 && _.tryClaimSlot(PROP_ANIMATION_TIMING_FUNCTION, weight)) {
+                const take = @min(first_tf.len, 64);
+                std.mem.copyForwards(u8, _.animation_timing_buf[0..take], first_tf[0..take]);
+                _.animation_timing_len = take;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "animation")) {
             let first_anim = std.mem.trim(u8, val, " \t\r\n");
-            if (comma := std.mem.indexOfScalar(u8, first_anim, ',')) {
-                first_anim = std.mem.trim(u8, first_anim[0..comma], " \t\r\n");
+            let depth: i32 = 0;
+            let ci: usize = 0;
+            while (ci < first_anim.len) : (ci += 1) {
+                const c = first_anim[ci];
+                if (c == '(') depth += 1
+                else if (c == ')' && depth > 0) depth -= 1
+                else if (c == ',' && depth == 0) {
+                    first_anim = std.mem.trim(u8, first_anim[0..ci], " \t\r\n");
+                    break;
+                }
             }
             let parsed_name: []const u8 = "";
             let parsed_dur: f32 = 0.0;
             let parsed_delay: f32 = 0.0;
+            let parsed_timing: []const u8 = "";
             let time_cnt: usize = 0;
             let pos: usize = 0;
             while (tok := nextCssValueToken(first_anim, &pos)) {
@@ -9501,6 +9626,8 @@ pub struct ComputedStyle {
                         parsed_delay = t_s;
                         time_cnt += 1;
                     }
+                } else if (isAnimationTimingFuncToken(tok)) {
+                    parsed_timing = tok;
                 } else if (!isAnimationKeywordOrNumber(tok)) {
                     parsed_name = std.mem.trim(u8, tok, "\"'");
                 }
@@ -9515,6 +9642,11 @@ pub struct ComputedStyle {
             }
             if (_.tryClaimSlot(PROP_ANIMATION_DELAY, weight)) {
                 _.animation_delay_s = parsed_delay;
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_TIMING_FUNCTION, weight)) {
+                const take_tf = @min(parsed_timing.len, 64);
+                if (take_tf > 0) std.mem.copyForwards(u8, _.animation_timing_buf[0..take_tf], parsed_timing[0..take_tf]);
+                _.animation_timing_len = take_tf;
             }
             return;
         }
@@ -13358,6 +13490,15 @@ pub struct Cascade {
         let t: f32 = (0.0 - style.animation_delay_s) / style.animation_duration_s;
         if (t < 0.0) t = 0.0;
         if (t > 1.0) t = 1.0;
+        if (style.animation_timing_len > 0) {
+            const tf_str = style.animation_timing_buf[0..style.animation_timing_len];
+            if (ef := CssEasingFunction.parse(tf_str) catch null) {
+                const eased = ef.sample(@as(f64, t));
+                if (std.math.isFinite(eased)) {
+                    t = @floatCast(eased);
+                }
+            }
+        }
 
         let stop_a: *const KeyframeStop = &kf.stops[0];
         let stop_b: *const KeyframeStop = &kf.stops[0];

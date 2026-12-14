@@ -5443,3 +5443,7 @@
 
 ## Phase 1553: `/css/css-scrollbars/` 57/57 全目录通关
 - **RTL 左侧溢出与 `vertical-rl` 右对齐**：在 `td_refreshAllScrollMetrics` 中对称计算 `min_left` 得出 RTL `scroll_width`，并对 `vertical-rl` 容器内左对齐的流式直接子元素执行 `td_shiftSubtreeX` 右对齐，彻底打通 `scrollbar-width-003` 与 `scrollbar-width-004`。
+
+## Phase 1554: `applyAnimationKeyframes` `steps()` 缓动与 `clip-path` 抗锯齿/描边裁剪
+- **CSS Easing 布局态同步**：`cascade.cp` 的 `applyAnimationKeyframes` 原先忽略 `animation-timing-function` 且不支持 `calc()` 延迟，`animation` 简写还会被 `steps(3, jump-none)` 内的逗号误拆；修复后 4 个 `step-jump-*` 用例一次性通过 20 个中间态采样点（仅剩 `.test 7` fill-mode）。
+- **`clip-path` 抗锯齿与描边裁剪**：统一非均匀圆角走 `ellipticalOuterCoverage` 抗锯齿并按 CSS Masking 1 §5.1 在 `pushClipShape` 内绘制 `outline`。

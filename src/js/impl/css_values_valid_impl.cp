@@ -3611,6 +3611,84 @@ fn evalSimpleIntCalc(expr_raw: []const u8): i64? {
     return @as(i64, @intFromFloat(rounded));
 }
 
+struct StepCalcCheckParser {
+    src: []const u8;
+    p: usize;
+    saw_div_zero: bool = false;
+    fn skip(*_) { while (_.p < _.src.len && isCssWs(_.src[_.p])) : (_.p += 1) {} }
+    fn parseE(*_): f64? {
+        let l = _.parseT() ?? return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '+' && _.src[_.p] != '-')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseT() ?? return null;
+            l = if (op == '+') l + r else l - r;
+        }
+        return l;
+    }
+    fn parseT(*_): f64? {
+        let l = _.parseF() ?? return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '*' && _.src[_.p] != '/')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseF() ?? return null;
+            if (op == '/') {
+                if (r == 0.0) {
+                    _.saw_div_zero = true;
+                    l = std.math.nan(f64);
+                } else {
+                    l = l / r;
+                }
+            } else {
+                l = l * r;
+            }
+        }
+        return l;
+    }
+    fn parseF(*_): f64? {
+        _.skip();
+        if (_.p >= _.src.len) return null;
+        if (_.src[_.p] == '+') { _.p += 1; return _.parseF(); }
+        if (_.src[_.p] == '-') {
+            _.p += 1;
+            const v = _.parseF() ?? return null;
+            return -v;
+        }
+        if (_.src[_.p] == '(') {
+            _.p += 1;
+            const v = _.parseE() ?? return null;
+            _.skip();
+            if (_.p >= _.src.len || _.src[_.p] != ')') return null;
+            _.p += 1;
+            return v;
+        }
+        const start = _.p;
+        let has_digit = false;
+        while (_.p < _.src.len && isDigit(_.src[_.p])) : (_.p += 1) { has_digit = true; }
+        if (_.p < _.src.len && _.src[_.p] == '.') {
+            _.p += 1;
+            while (_.p < _.src.len && isDigit(_.src[_.p])) : (_.p += 1) { has_digit = true; }
+        }
+        if (!has_digit) return null;
+        return std.fmt.parseFloat(f64, _.src[start.._.p]) catch null;
+    }
+}
+
+fn hasCalcDivByZero(expr_raw: []const u8): bool {
+    const expr = trimCss(expr_raw);
+    if (expr.len == 0) return false;
+    let parser = StepCalcCheckParser{ src: expr, p: 0 };
+    const val = parser.parseE() ?? return parser.saw_div_zero;
+    parser.skip();
+    if (parser.p != expr.len) return false;
+    if (parser.saw_div_zero) return true;
+    return !std.math.isFinite(val);
+}
+
 fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (!containsStr(s, "/*")) return s;
     let out: std.ArrayListUnmanaged(u8) = .empty;
@@ -5838,7 +5916,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                     continue;
                 }
                 if (startsWithAnyFuncIgnoreCase(args[0], SL_138[0..])) {
-                    if (startsWith(args[0], "calc(") && !isValidCalcSyntax(vctx, args[0])) return false;
+                    if (startsWith(args[0], "calc(")) {
+                        if (!isValidCalcSyntax(vctx, args[0])) return false;
+                        if (endsWith(args[0], ")") && hasCalcDivByZero(args[0][5 .. args[0].len - 1])) return false;
+                    }
                     continue;
                 }
                 return false;

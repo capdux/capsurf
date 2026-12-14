@@ -7703,3 +7703,9 @@
 ## Phase 1553: `/css/css-scrollbars/` 57/57 (100% PASS) (2026-12-14)
 - `src/layout/taffy_driver.cp`: 新增 `td_shiftSubtreeX`、`td_accumulateSubtreeMinLeft`、`td_rtlScrollWidth`，修复 RTL 左侧溢出 `scrollWidth` 与 `vertical-rl` 右边缘对齐，`/css/css-scrollbars/` **57/57 (114/114, 100% PASS)** 全目录通关。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1553 进展。
+
+## Phase 1554: `/css/css-easing/` 52/56 (+21 子测) & `clip-path-circle-010` (1/1) (2026-12-14)
+- `src/js/impl/css_values_valid_impl.cp`: 新增 `StepCalcCheckParser` / `hasCalcDivByZero` 拦截 `steps(calc(0/0))`，`step-timing-functions-syntax.html` 全绿。
+- `src/css/cascade.cp`: 支持 `animation-timing-function`、`calc()` 时间表达式及括号感知 `animation` 简写切分，`applyAnimationKeyframes` 接入 `CssEasingFunction.sample`，4 个 `step-jump-*.html` 均升至 **6/7**。
+- `src/render/painter.cp`: 非均匀圆角启用 `ellipticalOuterCoverage` 抗锯齿并将 `paintOutlineClipped` 移至 `pushClipShape` 之后，`clip-path-circle-010.html` **1/1 (100% PASS)**、`clip-path-inline-007.html` 误差降至 **814px**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1554 进展。
