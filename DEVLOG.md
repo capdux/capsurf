@@ -5560,3 +5560,6 @@
 ## Phase 1585: `mask-image/` 53/53 满贯与 `clip-composition` 72/72 满贯
 - **CSS Masking 1 §8.3.8 合成顺序**：将 `subtract` 改为 source-out `s * (1 - d)` 并从底层往顶层逆序合成，加上内联自动换行逐行遮罩 `tryPaintWrappedInlineMaskedText`，`mask-image/` 正式达成 **53/53 (100.0%!)**，成为 `/css/css-masking/` 第 5 个 100% 通关子目录（子目录总计 **155/157 = 98.7%**）！
 - **`clip: rect()` 动画叠加**：`composeAnimValue` 支持 4 参数 `rect()` 同单位逐分量叠加后，`clip-composition.html` 立即 **72/72 (100.0%!)**。
+
+## Phase 1586: Web Animations `mask` 展开与带 `<geometry-box>` 形状插值
+- **186/186 全中**：`setAnimatedStyleProp` 打通 Web Animations `mask` 简写展开至 13 个 `mask-*` 长属性（`42/42`）；`splitTrailingGeometryBox` + 逗号/空格双层分词打通带 `margin-box`/`border-box`/`content-box` 的 `shape()`/`polygon()` 平滑插值（`144/144`）。

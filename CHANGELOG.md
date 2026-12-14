@@ -7874,3 +7874,7 @@
 - `src/render/painter.cp`: 按 CSS Masking 1 §8.3.8 将 `compositeMaskAlpha` 的 `.Subtract` 修正为 `s * (1.0 - d)`、`buildComposedMaskAlpha` 改为自底向上逆序合成（`mask-composite-1d.html` **1/1 PASS**）；新增 `tryPaintWrappedInlineMaskedText`（`mask-image-6.html` **1/1 PASS**）；**`/css/css-masking/mask-image/` 达成 53/53 (100% PASS!)**。
 - `src/js/impl/animations_css_impl.cp`: `composeAnimValue` 新增 `clip: rect()` 逐分量相加（`clip-composition.html` **72/72 = 100% PASS!**）；`mask-image` 纳入 `allow-discrete` 门控（`mask-no-interpolation.html` **38/42, +6**）；`addKfDecl` 规范化 `clip-path`（`clip-path-geometry-box-interpolation.html` **112/144, +6**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1585 进展。
+
+## Phase 1586: `mask-no-interpolation` 42/42 (100%) & `clip-path-geometry-box-interpolation` 144/144 (100%) (2026-12-14)
+- `src/js/impl/animations_css_impl.cp`: 新增 `setAnimatedStyleProp` 在 Web Animations 单/多关键帧路径展开 `mask` 简写（`mask-no-interpolation.html` **42/42 = 100% PASS!**）；`interpolateAnimValue` 支持剥离相同尾随 `<geometry-box>` 与逗号段内形状插值（`clip-path-geometry-box-interpolation.html` **144/144 = 100% PASS!**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1586 进展及 `/css/css-shapes/` (**68/70**)、`/css/css-backgrounds/` (**110/115**) 复扫结果。

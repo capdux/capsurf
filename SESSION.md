@@ -10954,3 +10954,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`animations/mask-no-interpolation.html`**：**32/42 → 38/42 (+6 subtests, 5.15s)**（CSS Transitions 全部转绿）；
   - **`animations/clip-path-geometry-box-interpolation.html`**：**106/144 → 112/144 (+6 subtests, 12.65s)**；
   - **`/css/css-masking/` 子目录合计**：**155/157 (98.7%)**（**5 个子目录 100% 通关**：`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `mask-image/` **53/53**；`clip-path/` **59/61**）。
+
+---
+
+## [2026-12-14 22:51:30] Phase 1586: 双百大满贯 (186/186)! `mask-no-interpolation` 42/42 & `geometry-box-interpolation` 144/144!
+
+### **[Agent]**
+- **Phase 1586 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`animations/mask-no-interpolation.html`**：**38/42 → 42/42 (100.0% PASS, 5.19s!)**（`animations_css_impl.cp` 新增 `setAnimatedStyleProp` 展开 Web Animations `mask` 简写）；
+  - **`animations/clip-path-geometry-box-interpolation.html`**：**112/144 → 144/144 (100.0% PASS, 12.23s!)**（剥离相同尾随 `<geometry-box>` + 逗号段内插值）；
+  - **跨目录复扫锁定双准满分目标**：`/css/css-shapes/` **68/70 (97.1%, 2,387/2,408)**、`/css/css-backgrounds/` **110/115 (95.7%, 1,214/1,226)**。

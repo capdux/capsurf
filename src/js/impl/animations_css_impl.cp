@@ -1445,6 +1445,42 @@ fn splitSingleFnCall(s: []const u8, name_out: *[]const u8, body_out: *[]const u8
     return true;
 }
 
+fn isClipGeometryBox(s: []const u8): bool {
+    return eqlIgnoreCase(s, "margin-box") ||
+        eqlIgnoreCase(s, "padding-box") ||
+        eqlIgnoreCase(s, "content-box") ||
+        eqlIgnoreCase(s, "border-box") ||
+        eqlIgnoreCase(s, "fill-box") ||
+        eqlIgnoreCase(s, "stroke-box") ||
+        eqlIgnoreCase(s, "view-box");
+}
+
+fn splitTrailingGeometryBox(s: []const u8, shape_out: *[]const u8, box_out: *[]const u8) {
+    const t = trimAscii(s);
+    let last_sp: usize = t.len;
+    let i: usize = t.len;
+    while (i > 0) {
+        i -= 1;
+        if (isAsciiSpace(t[i])) {
+            last_sp = i;
+            break;
+        }
+    }
+    if (last_sp < t.len) {
+        const tail = t[last_sp + 1 .. t.len];
+        if (isClipGeometryBox(tail)) {
+            const head = trimAscii(t[0..last_sp]);
+            if (head.len > 0 && head[head.len - 1] == ')') {
+                shape_out.* = head;
+                box_out.* = tail;
+                return;
+            }
+        }
+    }
+    shape_out.* = t;
+    box_out.* = "";
+}
+
 fn interpolateAnimValue(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1551,71 +1587,108 @@ fn interpolateAnimValue(
         }
     }
 
-    // Generic single function: fn(arg1 arg2 ...)
+    // Generic single function: fn(arg1 arg2 ...) [optional trailing clip-path <geometry-box>]
+    let f_fn_src: []const u8 = from_val;
+    let t_fn_src: []const u8 = to_val;
+    let trailing_box: []const u8 = "";
+    let can_try_fn = true;
+    if (std.mem.eql(u8, k, "clip-path")) {
+        let f_box: []const u8 = "";
+        let t_box: []const u8 = "";
+        splitTrailingGeometryBox(from_val, &f_fn_src, &f_box);
+        splitTrailingGeometryBox(to_val, &t_fn_src, &t_box);
+        if (f_box.len > 0 || t_box.len > 0) {
+            if (eqlIgnoreCase(f_box, t_box)) {
+                trailing_box = f_box;
+            } else {
+                can_try_fn = false;
+            }
+        }
+    }
+
     let fn1_name: []const u8 = "";
     let fn1_body: []const u8 = "";
     let fn2_name: []const u8 = "";
     let fn2_body: []const u8 = "";
-    if (splitSingleFnCall(from_val, &fn1_name, &fn1_body) && splitSingleFnCall(to_val, &fn2_name, &fn2_body)) {
+    if (can_try_fn && splitSingleFnCall(f_fn_src, &fn1_name, &fn1_body) && splitSingleFnCall(t_fn_src, &fn2_name, &fn2_body)) {
         if (eqlIgnoreCase(fn1_name, fn2_name)) {
             const fn_low = asciiLowerAlloc(alloc, fn1_name) ?? return null;
             defer freeSlice(alloc, fn_low);
-            let a1 = splitTopLevelSpaces(alloc, trimAscii(fn1_body));
-            defer a1.deinit(alloc);
-            let a2 = splitTopLevelSpaces(alloc, trimAscii(fn2_body));
-            defer a2.deinit(alloc);
-            if (a1.items.len > 0 && a1.items.len == a2.items.len) {
+            let s1 = splitTopLevelCommas(alloc, trimAscii(fn1_body));
+            defer s1.deinit(alloc);
+            let s2 = splitTopLevelCommas(alloc, trimAscii(fn2_body));
+            defer s2.deinit(alloc);
+            if (s1.items.len > 0 && s1.items.len == s2.items.len) {
                 let buf = std.ArrayListUnmanaged(u8).empty;
                 * = buf.appendSlice(alloc, fn_low) catch {};
                 * = buf.append(alloc, '(') catch {};
                 let all_ok = true;
                 let seen_at = false;
                 let seen_round = false;
-                let idx: usize = 0;
-                while (idx < a1.items.len) : (idx += 1) {
-                    if (idx > 0) * = buf.append(alloc, ' ') catch {};
-                    const t1 = a1.items[idx];
-                    const t2 = a2.items[idx];
-                    if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
-                        if (eqlIgnoreCase(t1, "at")) seen_at = true;
-                        if (eqlIgnoreCase(t1, "round")) seen_round = true;
-                        const tl_opt = asciiLowerAlloc(alloc, t1);
-                        if (tl_opt == null) {
+                let si: usize = 0;
+                while (si < s1.items.len && all_ok) : (si += 1) {
+                    if (si > 0) * = buf.appendSlice(alloc, ", ") catch {};
+                    let a1 = splitTopLevelSpaces(alloc, trimAscii(s1.items[si]));
+                    defer a1.deinit(alloc);
+                    let a2 = splitTopLevelSpaces(alloc, trimAscii(s2.items[si]));
+                    defer a2.deinit(alloc);
+                    if (a1.items.len == 0 || a1.items.len != a2.items.len) {
+                        all_ok = false;
+                        break;
+                    }
+                    let idx: usize = 0;
+                    while (idx < a1.items.len) : (idx += 1) {
+                        if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                        const t1 = a1.items[idx];
+                        const t2 = a2.items[idx];
+                        if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
+                            if (eqlIgnoreCase(t1, "at")) seen_at = true;
+                            if (eqlIgnoreCase(t1, "round")) seen_round = true;
+                            const tl_opt = asciiLowerAlloc(alloc, t1);
+                            if (tl_opt == null) {
+                                all_ok = false;
+                                break;
+                            }
+                            const tl = tl_opt.?;
+                            defer freeSlice(alloc, tl);
+                            * = buf.appendSlice(alloc, tl) catch {};
+                            continue;
+                        }
+                        let v1: f64 = 0.0;
+                        let unit1: []const u8 = "";
+                        let c1: usize = 0;
+                        let v2: f64 = 0.0;
+                        let unit2: []const u8 = "";
+                        let c2: usize = 0;
+                        if (!parseNumberUnitPrefix(t1, &v1, &unit1, &c1) || c1 != t1.len || !parseNumberUnitPrefix(t2, &v2, &unit2, &c2) || c2 != t2.len || !std.mem.eql(u8, unit1, unit2)) {
                             all_ok = false;
                             break;
                         }
-                        const tl = tl_opt.?;
-                        defer freeSlice(alloc, tl);
-                        * = buf.appendSlice(alloc, tl) catch {};
-                        continue;
+                        let v = v1 + (v2 - v1) * p;
+                        if (((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at && v < 0.0) ||
+                            ((std.mem.eql(u8, fn_low, "inset") || std.mem.eql(u8, fn_low, "xywh") || std.mem.eql(u8, fn_low, "rect")) && seen_round && v < 0.0)) {
+                            v = 0.0;
+                        }
+                        const ns_opt = formatAnimNum(alloc, v);
+                        if (ns_opt == null) {
+                            all_ok = false;
+                            break;
+                        }
+                        const ns = ns_opt.?;
+                        defer freeSlice(alloc, ns);
+                        * = buf.appendSlice(alloc, ns) catch {};
+                        * = buf.appendSlice(alloc, unit1) catch {};
                     }
-                    let v1: f64 = 0.0;
-                    let unit1: []const u8 = "";
-                    let c1: usize = 0;
-                    let v2: f64 = 0.0;
-                    let unit2: []const u8 = "";
-                    let c2: usize = 0;
-                    if (!parseNumberUnitPrefix(t1, &v1, &unit1, &c1) || c1 != t1.len || !parseNumberUnitPrefix(t2, &v2, &unit2, &c2) || c2 != t2.len || !std.mem.eql(u8, unit1, unit2)) {
-                        all_ok = false;
-                        break;
-                    }
-                    let v = v1 + (v2 - v1) * p;
-                    if (((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at && v < 0.0) ||
-                        ((std.mem.eql(u8, fn_low, "inset") || std.mem.eql(u8, fn_low, "xywh") || std.mem.eql(u8, fn_low, "rect")) && seen_round && v < 0.0)) {
-                        v = 0.0;
-                    }
-                    const ns_opt = formatAnimNum(alloc, v);
-                    if (ns_opt == null) {
-                        all_ok = false;
-                        break;
-                    }
-                    const ns = ns_opt.?;
-                    defer freeSlice(alloc, ns);
-                    * = buf.appendSlice(alloc, ns) catch {};
-                    * = buf.appendSlice(alloc, unit1) catch {};
                 }
                 if (all_ok) {
                     * = buf.append(alloc, ')') catch {};
+                    if (trailing_box.len > 0) {
+                        if (tb_low := asciiLowerAlloc(alloc, trailing_box)) {
+                            defer freeSlice(alloc, tb_low);
+                            * = buf.append(alloc, ' ') catch {};
+                            * = buf.appendSlice(alloc, tb_low) catch {};
+                        }
+                    }
                     return buf.toOwnedSlice(alloc) catch null;
                 }
                 buf.deinit(alloc);
@@ -3405,6 +3478,65 @@ fn isMetaKeyframeProp(k: []const u8): bool {
     return std.mem.eql(u8, k, "offset") || std.mem.eql(u8, k, "easing") || std.mem.eql(u8, k, "composite");
 }
 
+fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSValue, kebab: []const u8, val: []const u8) {
+    if (std.mem.eql(u8, kebab, "mask")) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const exp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_expandShorthand") };
+        if (JS_IsFunction(ctx, exp_fn)) {
+            const k_js = newJsStr(ctx, kebab);
+            const v_js = newJsStr(ctx, val);
+            const exp = callJsTwoArg(ctx, exp_fn, global, k_js, v_js);
+            JS_FreeValue(ctx, k_js);
+            JS_FreeValue(ctx, v_js);
+            if (!jsIsException(exp)) {
+                defer JS_FreeValue(ctx, exp);
+                if (JS_IsArray(exp)) {
+                    const len_v = unsafe { JS_GetPropertyStr(ctx, exp, "length") };
+                    let len_f: f64 = 0.0;
+                    const ok_len = !jsIsException(len_v) && jsValToDouble(ctx, len_v, &len_f);
+                    if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+                    if (ok_len && len_f > 0.0) {
+                        const n: u32 = @intFromFloat(len_f);
+                        let i: u32 = 0;
+                        while (i < n) : (i += 1) {
+                            const pair = JS_GetPropertyUint32(ctx, exp, i);
+                            if (!jsIsException(pair) && JS_IsArray(pair)) {
+                                const p0 = JS_GetPropertyUint32(ctx, pair, 0);
+                                const p1 = JS_GetPropertyUint32(ctx, pair, 1);
+                                if (s0 := jsValToDupeStr(ctx, p0, alloc)) {
+                                    if (s1 := jsValToDupeStr(ctx, p1, alloc)) {
+                                        if (kz := dupeZStr(alloc, s0)) {
+                                            defer alloc.free(kz);
+                                            * = unsafe { JS_SetPropertyStr(ctx, result, kz.ptr, newJsStr(ctx, s1)) };
+                                        }
+                                        freeSlice(alloc, s1);
+                                    }
+                                    freeSlice(alloc, s0);
+                                }
+                                JS_FreeValue(ctx, p0);
+                                JS_FreeValue(ctx, p1);
+                            } else if (jsIsException(pair)) {
+                                clearPendingException(ctx);
+                            }
+                            JS_FreeValue(ctx, pair);
+                        }
+                        JS_FreeValue(ctx, exp_fn);
+                        return;
+                    }
+                }
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, exp_fn);
+    }
+    if (k_z := dupeZStr(alloc, kebab)) {
+        defer alloc.free(k_z);
+        * = unsafe { JS_SetPropertyStr(ctx, result, k_z.ptr, newJsStr(ctx, val)) };
+    }
+}
+
 @c fn qjs_compute_animated_styles_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const result = JS_NewObject(ctx);
@@ -3642,10 +3774,7 @@ fn isMetaKeyframeProp(k: []const u8): bool {
                         }
                         const clamped = clampAnimPropValue(alloc, kebab, out_val) ?? out_val;
                         if (unsafe { @intFromPtr(clamped.ptr) != @intFromPtr(out_val.ptr) }) freeSlice(alloc, out_val);
-                        if (k_z := dupeZStr(alloc, kebab)) {
-                            defer alloc.free(k_z);
-                            * = unsafe { JS_SetPropertyStr(ctx, result, k_z.ptr, newJsStr(ctx, clamped)) };
-                        }
+                        setAnimatedStyleProp(ctx, alloc, result, kebab, clamped);
                         freeSlice(alloc, clamped);
                     }
                 }
@@ -3826,10 +3955,7 @@ fn isMetaKeyframeProp(k: []const u8): bool {
                     }
                     const clamped = clampAnimPropValue(alloc, kebab, cur_out) ?? cur_out;
                     if (unsafe { @intFromPtr(clamped.ptr) != @intFromPtr(cur_out.ptr) }) freeSlice(alloc, cur_out);
-                    if (k_z := dupeZStr(alloc, kebab)) {
-                        defer alloc.free(k_z);
-                        * = unsafe { JS_SetPropertyStr(ctx, result, k_z.ptr, newJsStr(ctx, clamped)) };
-                    }
+                    setAnimatedStyleProp(ctx, alloc, result, kebab, clamped);
                     freeSlice(alloc, clamped);
                 }
             }
