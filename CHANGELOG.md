@@ -7940,3 +7940,8 @@
 - `src/js/impl/html_innertext_slot_impl.cp`: `display:block` 的 `<img>`/`<canvas>` 输出 `.Rb` 且 Step 3 跳过 `.InlineAtomicStart`/`.InlineAtomicEnd` 哨兵（`the-innertext-and-outertext-properties/` **19/20**，`getter.html` **227/276**）。
 - `src/js/impl/html_image_iframe_impl.cp`: 支持 `loading="lazy"` + `sizes="auto"` 选图、`__capsurf_loadedImages` 缓存（兼容 Zig 0.17 `alloc.alloc`+`\0`）与损坏图片 `error` 事件（`/the-img-element/` **2/5, 18/28**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1596 进展。
+
+## Phase 1597: `the-img-element` 18→24/28 & `innerText/getter.html` 227→233/276 (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: `fbytes.len == 0 && has_fetch_helper` 时回退真实 fetch 路径；新增 `qjs_ii_fire_cached_load_cb` 在缓存命中后异步派发 `load` 事件（`/the-img-element/` **18/28 → 24/28**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: `itsGetElDisplayWithCs` 对未知/非块级标签且无 float/abspos/flex-grid 块化时降级 `"inline"`（`getter.html` **227/276 → 233/276**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1597 进展。

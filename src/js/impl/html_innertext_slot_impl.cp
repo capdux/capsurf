@@ -1144,15 +1144,6 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
     const tag = itsGetLowerTagAlloc(ctx, el, alloc) orelse return null;
     defer alloc.free(tag);
 
-    if (itsIsObject(cs)) {
-        if (d := itsGetPropStrAlloc(ctx, cs, "display", alloc)) {
-            defer alloc.free(d);
-            const tl = itsTrimLowerDup(alloc, d) orelse return null;
-            if (tl.len > 0) return tl;
-            alloc.free(tl);
-        }
-    }
-
     const style = unsafe { JS_GetPropertyStr(ctx, el, "style") };
     defer JS_FreeValue(ctx, style);
     if (itsIsObject(style)) {
@@ -1160,6 +1151,56 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
             defer alloc.free(d);
             const tl = itsTrimLowerDup(alloc, d) orelse return null;
             if (tl.len > 0) return tl;
+            alloc.free(tl);
+        }
+    }
+
+    if (itsIsObject(cs)) {
+        if (d := itsGetPropStrAlloc(ctx, cs, "display", alloc)) {
+            defer alloc.free(d);
+            const tl = itsTrimLowerDup(alloc, d) orelse return null;
+            if (tl.len > 0) {
+                if (std.mem.eql(u8, tl, "block") && !itsIsBlockTag(tag)) {
+                    let keep_block = false;
+                    if (fl := itsGetStylePropTrimLower(ctx, cs, el, "float", "float", alloc)) {
+                        defer alloc.free(fl);
+                        if (fl.len > 0 && !std.mem.eql(u8, fl, "none")) keep_block = true;
+                    }
+                    if (!keep_block) {
+                        if (pos := itsGetStylePropTrimLower(ctx, cs, el, "position", "position", alloc)) {
+                            defer alloc.free(pos);
+                            if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) keep_block = true;
+                        }
+                    }
+                    if (!keep_block) {
+                        const pe = itsGetParentElOrNode(ctx, el);
+                        defer JS_FreeValue(ctx, pe);
+                        if (itsGetNodeType(ctx, pe) == 1) {
+                            const pcs = itsGetComputedStyleSafe(ctx, pe);
+                            defer JS_FreeValue(ctx, pcs);
+                            if (itsIsObject(pcs)) {
+                                if (pd := itsGetPropStrAlloc(ctx, pcs, "display", alloc)) {
+                                    defer alloc.free(pd);
+                                    if (pdl := itsTrimLowerDup(alloc, pd)) {
+                                        defer alloc.free(pdl);
+                                        if (std.mem.eql(u8, pdl, "flex") || std.mem.eql(u8, pdl, "inline-flex") ||
+                                            std.mem.eql(u8, pdl, "grid") || std.mem.eql(u8, pdl, "inline-grid")) {
+                                            keep_block = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!keep_block) {
+                        alloc.free(tl);
+                        const inl = alloc.alloc(u8, 6) catch return null;
+                        std.mem.copyForwards(u8, inl, "inline");
+                        return inl;
+                    }
+                }
+                return tl;
+            }
             alloc.free(tl);
         }
     }

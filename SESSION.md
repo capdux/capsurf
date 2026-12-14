@@ -11031,3 +11031,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/CSS2/abspos/`**：**9/10 → 10/10 (100.0% PASS, 10/10 subtests, 1.35s!)**（`painter.cp` CSS 2.1 附录 E 四层绘制顺序修复，`static-inside-table-cell.html` 全绿！）；
   - **`/html/dom/elements/the-innertext-and-outertext-properties/`**：**19/20**（`html_innertext_slot_impl.cp` 修复 `<input>` 空白与 `display:block <img>`，`getter.html` **227/276**，新暴露 `word-break:break-word` 跨元素软换行）；
   - **`/html/semantics/embedded-content/the-img-element/`**：**2/5 (18/28)**（`html_image_iframe_impl.cp` 补齐 `sizes=auto` 选图、`__capsurf_loadedImages` 缓存与非栅格/非 SVG `error` 事件，Zig 0.17 `dupeZ` 已替换为 `alloc.alloc`+`\0`）。
+
+### **[Agent]**
+- **Phase 1597 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**18/28 → 24/28 (+6 子测!)**（`sizes-auto-dynamic-attributes.html` 仅余 1 子测 `picture source removal`）；
+  - **`/html/dom/elements/the-innertext-and-outertext-properties/getter.html`**：**227/276 → 233/276 (+6 子测!)**（`<x>Hello</x> <x>Kitty</x>` 全绿，新暴露 `::first-line` `text-transform: uppercase`）。

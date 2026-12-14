@@ -5604,3 +5604,7 @@
 ## Phase 1596: CSS 2.1 附录 E 绘制层序收官 `/css/CSS2/abspos/` 10/10
 - **满分收官**：将 `z-index: auto` 的 positioned 子元素（Layer 6）移到普通流非定位子元素（Layers 3-5）之后绘制后，`static-inside-table-cell.html`（`10,000px`）一次转绿，`/css/CSS2/abspos/` 达成 **10/10 (100.0%, 1.35s)**！
 - **`innerText` 推进至 19/20**：修复 `display:block` 替换元素与 `<input>` 空白裁剪哨兵，仅余 `getter.html` (227/276)；`the-img-element/` 需继续排查 `img.complete.html` cache 命中时异步 `load` 派发与 `img.dataset`。
+
+## Phase 1597: 图片加载/缓存异步事件与未知标签 `innerText` 行内降级
+- **`the-img-element/` (+6 子测)**：修复 `wptNativeLoadFixture` 对二进制图片返回空串导致的误报 `error` 回归，并补充缓存命中异步 `load` 派发，`sizes-auto-dynamic-attributes.html` 推进至仅余 1 个子测。
+- **`innerText/getter.html` (+6 子测)**：规避 `cascade.cp:5214` 未知标签默认 `block` 导致的 `<x>` 虚假换行，后续可在 `cascade.cp` 根治默认 `display: inline`。

@@ -1638,21 +1638,31 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
             } else if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
                 if (fbytes := iiToSliceAlloc(ctx, fv, alloc)) {
                     defer alloc.free(fbytes);
-                    const rd = iiSniffRasterImageBytes(fbytes);
-                    if (rd.ok) {
-                        iiSetImageLoadedState(ctx, img, src_val, rd.w, rd.h, false, false);
-                        iiDispatchImageEvent(ctx, img, "load");
+                    if (fbytes.len == 0 && has_fetch_helper) {
+                        // Binary fixture loader returns "" as placeholder for binary extensions
+                        // (including missing files like brokenimg.jpg); fall through to fetch
+                        // so HTTP status distinguishes 200 load vs 404 error.
+                    } else {
+                        const rd = iiSniffRasterImageBytes(fbytes);
+                        if (rd.ok) {
+                            iiSetImageLoadedState(ctx, img, src_val, rd.w, rd.h, false, false);
+                            iiDispatchImageEvent(ctx, img, "load");
+                            return jsUndefined();
+                        }
+                        if (std.mem.indexOf(u8, fbytes, "<svg") != null || std.mem.indexOf(u8, fbytes, "<SVG") != null) {
+                            iiSetImageLoadedState(ctx, img, src_val, 300, 150, false, false);
+                            iiDispatchImageEvent(ctx, img, "load");
+                            return jsUndefined();
+                        }
+                        iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
+                        iiDispatchImageEvent(ctx, img, "error");
                         return jsUndefined();
                     }
-                    if (std.mem.indexOf(u8, fbytes, "<svg") != null || std.mem.indexOf(u8, fbytes, "<SVG") != null) {
-                        iiSetImageLoadedState(ctx, img, src_val, 300, 150, false, false);
-                        iiDispatchImageEvent(ctx, img, "load");
-                        return jsUndefined();
-                    }
+                } else {
+                    iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
+                    iiDispatchImageEvent(ctx, img, "error");
+                    return jsUndefined();
                 }
-                iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
-                iiDispatchImageEvent(ctx, img, "error");
-                return jsUndefined();
             }
         }
     }
@@ -1670,6 +1680,30 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
 
     iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
     iiDispatchImageEvent(ctx, img, "error");
+    return jsUndefined();
+}
+
+@c fn qjs_ii_fire_cached_load_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const img = unsafe { func_data[0] };
+    let expected_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &expected_seq, unsafe { func_data[1] });
+    let cur_seq: i32 = 0;
+    const cur_seq_v = unsafe { JS_GetPropertyStr(ctx, img, "_imgLoadSeq") };
+    * = JS_ToInt32(ctx, &cur_seq, cur_seq_v);
+    JS_FreeValue(ctx, cur_seq_v);
+    if (cur_seq != expected_seq) return jsUndefined();
+    iiDispatchImageEvent(ctx, img, "load");
     return jsUndefined();
 }
 
@@ -1728,6 +1762,27 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         JS_FreeValue(ctx, resolved_val_c);
                         JS_FreeValue(ctx, cache);
                         iiSetImageLoadedState(ctx, img, src_val, cw, ch, cswap, false);
+                        const is_async_hit = if (argc >= 3) iiIsTruthy(ctx, unsafe { argv[2] }) else true;
+                        if (is_async_hit) {
+                            const g_hit = JS_GetGlobalObject(ctx);
+                            defer JS_FreeValue(ctx, g_hit);
+                            const st_hit = unsafe { JS_GetPropertyStr(ctx, g_hit, "setTimeout") };
+                            defer JS_FreeValue(ctx, st_hit);
+                            if (JS_IsFunction(ctx, st_hit)) {
+                                let hit_data: [2]JSValue = [img, jsInt(seq)];
+                                const hit_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_fire_cached_load_cb, "onImgCachedLoad", 0, 0, 2, @ptrCast(&hit_data[0])) };
+                                defer JS_FreeValue(ctx, hit_cb);
+                                let st_hit_args: [2]JSValue = [hit_cb, jsInt(0)];
+                                const tid_hit = JS_Call(ctx, st_hit, jsUndefined(), 2, unsafe { @ptrCast(&st_hit_args[0]) });
+                                if (jsIsException(tid_hit)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                } else {
+                                    JS_FreeValue(ctx, tid_hit);
+                                }
+                                return jsUndefined();
+                            }
+                        }
+                        iiDispatchImageEvent(ctx, img, "load");
                         return jsUndefined();
                     }
                     JS_FreeValue(ctx, entry_c);
