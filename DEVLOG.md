@@ -5535,3 +5535,6 @@
 ## Phase 1578: `color-adjust`/`print-color-adjust` 全链路注册与离散过渡守卫
 - **CSSOM 完整接入**：在 8 个 `src/js/impl/` 属性表与默认值路径注册 `color-adjust` / `print-color-adjust`，一次性通过 `inheritance.html` 与 `parsing/print-color-adjust.html`。
 - **离散过渡守卫**：普通 CSS Transitions（非 `allow-discrete`）下跳过 `color-scheme` / `forced-color-adjust` 离散过渡，消除 `+18` 条子测失败，仅余 `CSS Animations: from [initial]`。
+
+## Phase 1579: `color-scheme`/`forced-color-adjust` 关键帧映射与暗色 checkbox 渲染
+- **非 `iframe` 全满贯**：补齐 `color-scheme` 与 `forced-color-adjust` 3 处关键帧关键字映射以及 `<input type="checkbox">` 暗色绘制（未选中 `#3b3b3b`/`#858585`，选中 `#99c8ff`）后，`/css/css-color-adjust/` 一次性推进至 **20/36（全部非 `iframe` 用例 20/20 = 100%）**。

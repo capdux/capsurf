@@ -269,7 +269,7 @@
 | `/css/css-images/` (前 150 项) | **74/150 (299/561, 49.3%)** | Phase 1181 摸底（共 523 项）；`image-orientation`/`object-position` 插值与渐变 `currentcolor` reftest |
 | `/css/css-gaps/` (前 150 项) | **36/150 (90/661, 24.0%)** | Phase 1181 摸底（共 518 项）；`column-rule-*`/`row-rule-*` 插值与 `repeat(...)` 序列化 |
 | `/css/css-grid/grid-definition/` (76 全量) | **24/76 (604/1,314, 31.6%)** | Phase 1181 摸底；`fr` 轨道尺寸、`auto-fill` 与命名线 |
-| `/css/css-color-adjust/` (36 全量) | **17/36 (155/190, Phase 1578 `wpt_native_cli`)** | Phase 1578 **`inheritance.html`** & **`parsing/print-color-adjust.html`** 双全绿（`15→17/36, +20` 子测）+ `color-scheme`/`forced-color-adjust` Transitions 全绿；Phase 1577 `color-scheme-rule-cache` & `color-initial` 全绿 | 2 项 `animation/`（仅余 `from [initial]`）、`color-scheme-change-checkbox`、`color-scheme-iframe-*` |
+| `/css/css-color-adjust/` (36 全量) | **20/36 (162/190, 全部非 `iframe` 20/20 = 100%!, Phase 1579 `wpt_native_cli`)** | Phase 1579 **`color-scheme-no-interpolation`**、**`forced-color-adjust-no-interpolation`**、**`color-scheme-change-checkbox`** 三连全绿（`17→20/36, +7` 子测）；Phase 1578 `inheritance` & `print-color-adjust` 双全绿 | 仅余 16 项 `color-scheme-iframe-*` |
 | `/css/css-page/` (前 150 项) | **57/150 (59/152, 38.0%)** | Phase 1182 摸底（共 260 项）；分页/背景打印 reftest |
 | `/css/css-nesting/` (43 全量) | **10/43 (49/132, 23.3%)** | Phase 1182 摸底；嵌套条件规则与 `cssText` 序列化 |
 | `/css/css-box/` (147 全量) | **31/147 (665/910, 21.1%)** | Phase 1183 摸底；`margin`/`padding` 动画组合与插值 |

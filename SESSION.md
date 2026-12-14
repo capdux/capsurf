@@ -10880,3 +10880,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-color-adjust/parsing/print-color-adjust.html`：**100% PASS**；
   - `animation/color-scheme-no-interpolation` & `forced-color-adjust-no-interpolation`：CSS Transitions 全部转绿（仅余 `CSS Animations: from [initial]`，`animations_css_impl.cp` L5465）；
   - `wpt_native_runner.cp`：优化 `mismatch` reftest 失败日志输出为 `reftest mismatch ... (expected > 0)`。
+
+---
+
+## [2026-12-14 22:07:00] Phase 1579: `/css/css-color-adjust/` 17→20/36 (+3，全部非 `iframe` 20/20 = 100% 通关!)
+
+### **[Agent]**
+- **Phase 1579 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-color-adjust/`（36 项全量）**：**17/36 → 20/36 (+3 files, +7 subtests: 155→162/190, 15.57s)**；
+  - `animation/color-scheme-no-interpolation.html`：**100% PASS**；
+  - `animation/forced-color-adjust-no-interpolation.html`：**100% PASS**；
+  - `rendering/dark-color-scheme/color-scheme-change-checkbox.html`：**100% PASS**；
+  - 全部 20 个非 `iframe` 用例 **100% 通关**！（仅余 16 项 `color-scheme-iframe-*`）

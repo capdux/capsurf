@@ -4704,22 +4704,23 @@ fn paintNodeRecursive(
 
         const is_checkbox = is_input && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "checkbox");
         if (is_checkbox) {
+            const is_dark_scheme = style.color_scheme.isDarkUsed();
             let is_checked = node.hasAttribute("checked");
             if (lf := found_live_form) {
                 is_checked = lf.checked;
             }
             if (r.width > 0.0 && r.height > 0.0) {
                 if (is_checked) {
-                    const accent = if (paint_style.has_accent_color) paint_style.accent_color else CssColor.rgb(0, 117, 255);
+                    const accent = if (paint_style.has_accent_color) paint_style.accent_color else if (is_dark_scheme) CssColor.rgb(153, 200, 255) else CssColor.rgb(0, 117, 255);
+                    const check_fg = if (is_dark_scheme) CssColor.rgb(59, 59, 59) else CssColor.rgb(255, 255, 255);
                     const chk_style = ResolvedPaintStyle{
                         bg_color: accent,
                         border_color: accent,
-                        text_color: CssColor.rgb(255, 255, 255),
+                        text_color: check_fg,
                         border_width: 1.0,
                         border_radius: 2.0,
                     };
                     canvas.paintBoxClipped(r, chk_style, active_clip);
-                    const white = CssColor.rgb(255, 255, 255);
                     const stroke_t = @max(1.5, @min(r.width, r.height) * 0.14);
                     // Draw checkmark in two segments: (0.22,0.52)->(0.42,0.72) and (0.42,0.72)->(0.78,0.28)
                     const steps1: usize = 8;
@@ -4728,7 +4729,7 @@ fn paintNodeRecursive(
                         const t = @as(f32, @floatFromInt(si)) / @as(f32, @floatFromInt(steps1));
                         const cx = r.x + r.width * (0.22 + 0.20 * t);
                         const cy = r.y + r.height * (0.52 + 0.20 * t);
-                        canvas.fillRectClipped(cx - stroke_t * 0.5, cy - stroke_t * 0.5, stroke_t, stroke_t, white, active_clip);
+                        canvas.fillRectClipped(cx - stroke_t * 0.5, cy - stroke_t * 0.5, stroke_t, stroke_t, check_fg, active_clip);
                     }
                     const steps2: usize = 12;
                     si = 0;
@@ -4736,13 +4737,16 @@ fn paintNodeRecursive(
                         const t = @as(f32, @floatFromInt(si)) / @as(f32, @floatFromInt(steps2));
                         const cx = r.x + r.width * (0.42 + 0.36 * t);
                         const cy = r.y + r.height * (0.72 - 0.44 * t);
-                        canvas.fillRectClipped(cx - stroke_t * 0.5, cy - stroke_t * 0.5, stroke_t, stroke_t, white, active_clip);
+                        canvas.fillRectClipped(cx - stroke_t * 0.5, cy - stroke_t * 0.5, stroke_t, stroke_t, check_fg, active_clip);
                     }
                 } else {
+                    const unchk_bg = if (is_dark_scheme) CssColor.rgb(59, 59, 59) else CssColor.rgb(255, 255, 255);
+                    const unchk_border = if (is_dark_scheme) CssColor.rgb(133, 133, 133) else CssColor.rgb(118, 118, 118);
+                    const unchk_text = if (is_dark_scheme) CssColor.rgb(255, 255, 255) else CssColor.rgb(0, 0, 0);
                     const unchk_style = ResolvedPaintStyle{
-                        bg_color: CssColor.rgb(255, 255, 255),
-                        border_color: CssColor.rgb(118, 118, 118),
-                        text_color: CssColor.rgb(0, 0, 0),
+                        bg_color: unchk_bg,
+                        border_color: unchk_border,
+                        text_color: unchk_text,
                         border_width: 1.0,
                         border_radius: 2.0,
                     };

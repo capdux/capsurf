@@ -3223,6 +3223,30 @@ fn resolveWideAndVars(
             freeSlice(alloc, r);
             return dupeStr(alloc, "none");
         }
+        if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "color-scheme")) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "normal");
+        }
+        if ((eqlIgnoreCase(tr, "inherit") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "color-scheme")) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "normal");
+        }
+        if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "forced-color-adjust")) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "auto");
+        }
+        if ((eqlIgnoreCase(tr, "inherit") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "forced-color-adjust")) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "auto");
+        }
         if (eqlIgnoreCase(tr, "revert")) {
             if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab, underlying_map)) {
                 freeSlice(alloc, r);
@@ -4852,6 +4876,14 @@ fn evalCssAnimationStyles(
                     resolved_v = dupeStr(alloc, "none") ?? "";
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
+                } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "color-scheme")) {
+                    resolved_v = dupeStr(alloc, "normal") ?? "";
+                } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "color-scheme")) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "normal") ?? "");
+                } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "forced-color-adjust")) {
+                    resolved_v = dupeStr(alloc, "auto") ?? "";
+                } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "forced-color-adjust")) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "auto") ?? "");
                 } else if (eqlIgnoreCase(tv, "revert")) {
                     resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
                 } else if (eqlIgnoreCase(tv, "revert-layer")) {
@@ -5588,6 +5620,24 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                         val_to_set = ru;
                                     } else {
                                         val_to_set = "none";
+                                    }
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "color-scheme")) {
+                                    val_to_set = "normal";
+                                } else if ((eqlIgnoreCase(trimAscii(d.val), "inherit") || eqlIgnoreCase(trimAscii(d.val), "unset")) && std.mem.eql(u8, d.prop, "color-scheme")) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = "normal";
+                                    }
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "forced-color-adjust")) {
+                                    val_to_set = "auto";
+                                } else if ((eqlIgnoreCase(trimAscii(d.val), "inherit") || eqlIgnoreCase(trimAscii(d.val), "unset")) && std.mem.eql(u8, d.prop, "forced-color-adjust")) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = "auto";
                                     }
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
                                     resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop, computed_map);
