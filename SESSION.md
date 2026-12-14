@@ -11126,3 +11126,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-lists/` 全量 182 项**：**134/182 (374/422) → 144/182 (384/422, +10 文件/+10 子测, 0 回归, 20.8s!!)**（`taffy_driver.cp` 4 行修复阻止含块级子节点的 `<ol>` 因 `ol::before` 被误转为 Flex-Row！）；
   - **SQLite 统计体系正式上线**：新增 `scripts/stats_db.py` + `test/stats.db`（`test_files` 主键 `(suite, path)`、`test_subtests` 主键 `(suite, path, name)`、`dir_snapshots`）+ `wpt_native_cli.cp` `WPT_JSONL_OUT`；首次实测 **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，并自动刷新 `test/stats.md`（清理 82 组重复旧行）；
   - **第 4 轮 3h 审计**：已将 `WPT_JSONL_OUT` + `import-jsonl` 双层入库工作流固化进 `GEMINI.md`。
+
+### **[Agent]**
+- **Phase 1615 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-lists/` 全量 182 项**：**144/182 (384/422) → 151/182 (391/422, +7 文件/+7 子测, 0 回归, 21.6s!)**（两轮合计 **134 → 151/182 = +17 文件!!**）；
+    - **`counter-001/002/003.html` 3/3 全绿!**
+    - **`counters-001/002/003/004.html` 4/4 全绿!**
+  - **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，已精确原子更新 `test/stats.db` 并自动刷新 `test/stats.md`。

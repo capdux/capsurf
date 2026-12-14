@@ -6133,6 +6133,7 @@ fn paintNodeRecursive(
                     if (fsz >= 14.0) {
                         if (ps := p_style_opt) {
                             const pnode_t = &doc.nodes.items[@as(usize, parent_id)];
+                            let need_inline_advance = (pnode_t.first_child != node_id);
                             if (pnode_t.first_child == node_id && @as(usize, parent_id) < rects.len) {
                                 let p_rect_x = rects[@as(usize, parent_id)].x;
                                 const p_rect_w = rects[@as(usize, parent_id)].width;
@@ -6168,6 +6169,9 @@ fn paintNodeRecursive(
                                         text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
                                     }
                                 } else if (!ps.display.isNone() && !ps.display.is_keyword && ps.display.pair.outside == .Inline && pnode_t.parent != NULL_NODE && @as(usize, pnode_t.parent) < styles.len && @as(usize, pnode_t.parent) < rects.len) {
+                                    if (ps.display.pair.inside == .Flow) {
+                                        need_inline_advance = true;
+                                    }
                                     const gp_id = pnode_t.parent;
                                     const gps = &styles[@as(usize, gp_id)];
                                     let gp_b_not_none = true;
@@ -6212,7 +6216,8 @@ fn paintNodeRecursive(
                                         }
                                     }
                                 }
-                            } else {
+                            }
+                            if (need_inline_advance) {
                                 // Advance text_x past preceding inline / display:contents siblings on the same line
                                 // so scaled bitmap glyphs match single-node inline runs.
                                 let ifc_root = parent_id;
@@ -6237,9 +6242,11 @@ fn paintNodeRecursive(
                     }
                     if (!painted_grad_text && txt_color.a > 0) {
                         let pre_newlines = false;
+                        let preserves_spaces = false;
                         let pre_lh: f32 = scaled_h;
                         if (parent_id != NULL_NODE && @as(usize, parent_id) < styles.len) {
                             const ps_pre = &styles[@as(usize, parent_id)];
+                            preserves_spaces = ps_pre.white_space.preservesSpaces();
                             if (ps_pre.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, trimmed, '\n') != null) {
                                 pre_newlines = true;
                                 pre_lh = ps_pre.resolvedLineHeight();
@@ -6260,7 +6267,50 @@ fn paintNodeRecursive(
                                 line_y += pre_lh;
                             }
                         } else if (fsz >= 14.0) {
-                            canvas.drawScaledTextClipped(text_x, draw_y, trimmed, scaled_h, txt_color, active_clip);
+                            let draw_slice = trimmed;
+                            let ws_buf: [4096]u8 = undefined;
+                            if (!preserves_spaces && trimmed.len <= ws_buf.len) {
+                                let has_uncollapsed_ws = false;
+                                let prev_sp = false;
+                                let wi: usize = 0;
+                                while (wi < trimmed.len) : (wi += 1) {
+                                    const b = trimmed[wi];
+                                    if (b == '\n' || b == '\r' || b == '\t') {
+                                        has_uncollapsed_ws = true;
+                                        break;
+                                    }
+                                    if (b == ' ') {
+                                        if (prev_sp) {
+                                            has_uncollapsed_ws = true;
+                                            break;
+                                        }
+                                        prev_sp = true;
+                                    } else {
+                                        prev_sp = false;
+                                    }
+                                }
+                                if (has_uncollapsed_ws) {
+                                    let out_n: usize = 0;
+                                    let in_ws = false;
+                                    let ri: usize = 0;
+                                    while (ri < trimmed.len && out_n < ws_buf.len) : (ri += 1) {
+                                        const b = trimmed[ri];
+                                        if (b == ' ' || b == '\t' || b == '\n' || b == '\r') {
+                                            if (!in_ws) {
+                                                ws_buf[out_n] = ' ';
+                                                out_n += 1;
+                                                in_ws = true;
+                                            }
+                                        } else {
+                                            ws_buf[out_n] = b;
+                                            out_n += 1;
+                                            in_ws = false;
+                                        }
+                                    }
+                                    draw_slice = ws_buf[0..out_n];
+                                }
+                            }
+                            canvas.drawScaledTextClipped(text_x, draw_y, draw_slice, scaled_h, txt_color, active_clip);
                         } else {
                             canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
                         }

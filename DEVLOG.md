@@ -5675,3 +5675,6 @@
 ## Phase 1614: `taffy_driver.cp` +10 文件突破与 SQLite (`stats.db`) 统计重构
 - **4 行修复扫平 10 个 `css-lists` 文件**：含块级子节点的 `<ol>` 带有 `ol::before` 时不应强制转为 Flex-Row；修复后 `/css/css-lists/` 跃升至 **144/182 (384/422)**（零回归！）。
 - **统计体系彻底重构**：淘汰易重复/易重叠的手写 `stats.md`，全面切换为 `test/stats.db`（SQLite 双表 `test_files` + `test_subtests`）+ `WPT_JSONL_OUT` + `scripts/stats_db.py report` 自动视图；后续只需 ~10 分钟即可一次性把剩余 `PENDING` 文件精确补录为个位数台账。
+
+## Phase 1615: 行内位图文本对齐连斩 7 个 `css-lists` 文件（151/182!）
+- **两轮连涨 +17 文件**：`counter-001/002/003` 与 `counters-001/002/003/004` 一次全绿，`/css/css-lists/` 由 `134/182` 飙升至 **`151/182 (391/422, 83.0%)`**，仅余最后 31 个失败文件！

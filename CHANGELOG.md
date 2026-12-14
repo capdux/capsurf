@@ -8036,3 +8036,7 @@
 - `scripts/stats_db.py`, `test/stats.db`, `test/stats.md`: 上线 SQLite 唯一数据源（`test_files` + `test_subtests` + `dir_snapshots`），清理 82 组重复旧行，首次实测 `IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0` 并自动生成清爽 `test/stats.md`（377 行）。
 - `GEMINI.md`: 固化 SQLite 统计唯一数据源铁律与第 4 轮 3h 审计结论。
 - `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录工单 `task-capsurf-20261214-urlpattern-3bugs` 与 Phase 1614 进展。
+
+## Phase 1615: `/css/css-lists/` 144→151/182 (+7! `counter-001..003` & `counters-001..004` 全绿!) (2026-12-15)
+- `src/render/painter.cp`: 为 inline-flow `first_child` 文本补齐 `advanceInlineScaledX` X 坐标对齐；在 `drawScaledTextClipped` 默认 `white-space` 路径折叠连续 ASCII 空白为单个 `' '`（`/css/css-lists/` **144 → 151/182, 391/422, +7 文件, 0 回归!**）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 通过 `WPT_JSONL_OUT` + `import-jsonl` 精确入库 182 文件 / 422 测试点。
