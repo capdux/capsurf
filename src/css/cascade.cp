@@ -14797,7 +14797,7 @@ pub struct Cascade {
                 let inc: i32 = 0;
                 if (explicit_inc := Cascade.styleGetCounterInc(cst, cname)) {
                     inc = explicit_inc;
-                } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && !cst.has_counter_inc) {
+                } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && (!cst.has_counter_inc || cst.counter_inc_count > 0)) {
                     inc = -1;
                 }
 
@@ -14808,7 +14808,7 @@ pub struct Cascade {
                     }
                 }
                 if (sv := set_val_opt) {
-                    const eff_inc = if (inc != 0) inc else @as(i32, -1);
+                    const eff_inc = if (inc != 0) inc else last_inc.*;
                     resolved_start.* = sv - eff_inc - sum_inc.*;
                     found_set.* = true;
                     return;

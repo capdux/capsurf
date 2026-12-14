@@ -7794,3 +7794,8 @@
 - `src/eval/wpt_native_runner.cp`: `wptCollectCssFromDocFiltered` 与 `wptCollectScriptNodes` 改从 `doc.root_element`（回退 `1`）起遍历，修复带顶层注释节点的页面零收集 `<style>`/`<script>` 问题；`multiple-conditions-001.html` **1/1 PASS (93ms)**，`/css/css-conditional/` **135/135 (100% PASS!)** 全目录通关。
 - `src/js/impl/window_css_used_p2_impl.cp`: 为 `min-content`/`max-content` 轨道补齐 `tr.intrinsic_limit`（仅 2 行），`grid-content-sized-columns-resolution.html` **42/42 PASS (100%!)**，`/css/css-grid/parsing/` 全部 51 个非 tentative 用例 **100% 通关**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1570 进展。
+
+## Phase 1571: `/css/css-variables/` 222/224 (99.1%) (2026-12-14)
+- `src/js/impl/cssom_cascade_impl.cp`: `getUaDefaultValue` 对 `BODY` 元素的 `margin` / `margin-{top,right,bottom,left}` 返回 `"8px"`，`revert-in-fallback.html` **4/4 PASS (160ms)**；结合 `variable-font-face-01/02` 双 **1/1 PASS**，`/css/css-variables/` 升至 **222/224 (99.1%)**。
+- `src/css/cascade.cp`: `collectReversedElementAndChildren` 修复 `eff_inc` 与非 `none` 隐式 `-1`（`+2/-2` 行，`/css/css-lists/` 零回归 **129/182**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1571 进展。

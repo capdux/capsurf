@@ -5510,3 +5510,6 @@
 ## Phase 1570: 顶层注释节点 `<style>`/`<script>` 漏收集与 Grid `intrinsic_limit` 修复
 - **顶层注释节点根因**：`multiple-conditions-001.html` 在 `<!DOCTYPE html>` 后含 `<!-- Copyright ... -->`，导致 `node[1]` 为注释节点而 `doc.root_element = 2`；`wpt_native_runner.cp` 两处硬编码 `1` 造成 `css_text.len == 0`；改为 `doc.root_element` 后立即解锁 `/css/css-conditional/` **135/135 (100%)**。
 - **Grid `min-content`/`max-content` 上限**：补齐 `tr.intrinsic_limit` 使超限分配阶段在 `auto` 与 `min-content` 间均分剩余 `70px`（`20+35=55px`, `30px`, `30+35=65px`），达成 `grid-content-sized-columns-resolution` **42/42 (100%)**。
+
+## Phase 1571: `getUaDefaultValue` `BODY` `margin` 补齐与 `revert-in-fallback` 4/4 通关
+- **`BODY` `margin` UA 回退**：此前 `cssom_cascade_impl.cp` 的 `getUaDefaultValue` 仅特判了 `display`，导致 `margin: var(--unknown, revert)` 回落到初始值 `"0px"` 而非 UA `"8px"`；补齐后 `revert-in-fallback.html` 立即 **4/4 PASS (160ms)**，`/css/css-variables/` 仅剩最后 2 项。

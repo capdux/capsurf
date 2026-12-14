@@ -2307,6 +2307,18 @@ fn getUaDefaultValue(cctx: CascadeCtx, el: JSValue, prop: []const u8): ([]const 
         }
         return "inline";
     }
+    if (std.mem.eql(u8, prop, "margin") ||
+        std.mem.eql(u8, prop, "margin-top") ||
+        std.mem.eql(u8, prop, "margin-right") ||
+        std.mem.eql(u8, prop, "margin-bottom") ||
+        std.mem.eql(u8, prop, "margin-left")) {
+        if (qjsIsValidObj(el)) {
+            if (tag := qjsGetStrProp(cctx.ctx, cctx.alloc, el, "tagName")) {
+                const up = std.ascii.allocUpperString(cctx.alloc, tag) catch "";
+                if (std.mem.eql(u8, up, "BODY")) return "8px";
+            }
+        }
+    }
     return getStdInitialValue(prop);
 }
 
