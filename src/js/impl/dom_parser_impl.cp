@@ -1171,6 +1171,47 @@ fn parseLeadingDoctype(alloc: std.mem.Allocator, source: []const u8, is_html: bo
     };
 }
 
+fn dpParseQuotedToken(s: []const u8, idx_in: usize, out_next: *usize): ([]const u8)? {
+    let i = idx_in;
+    while (i < s.len && isAsciiWs(s[i])) : (i += 1) {}
+    if (i >= s.len) return null;
+    const q = s[i];
+    if (q != '"' && q != '\'') return null;
+    i += 1;
+    const start = i;
+    while (i < s.len && s[i] != q) : (i += 1) {}
+    if (i >= s.len) return null;
+    out_next.* = i + 1;
+    return s[start..i];
+}
+
+fn isDoctypeLimitedQuirks(trimmed: []const u8): bool {
+    if (trimmed.len < 20 || !eqlIgnoreCase(trimmed[0..9], "<!doctype")) return false;
+    let p: usize = 9;
+    if (p >= trimmed.len || !isAsciiWs(trimmed[p])) return false;
+    while (p < trimmed.len && isAsciiWs(trimmed[p])) : (p += 1) {}
+    if (trimmed.len - p < 4 || !eqlIgnoreCase(trimmed[p .. p + 4], "html")) return false;
+    p += 4;
+    if (p >= trimmed.len || !isAsciiWs(trimmed[p])) return false;
+    while (p < trimmed.len && isAsciiWs(trimmed[p])) : (p += 1) {}
+    if (trimmed.len - p < 6 || !eqlIgnoreCase(trimmed[p .. p + 6], "public")) return false;
+    p += 6;
+    if (p >= trimmed.len || !isAsciiWs(trimmed[p])) return false;
+    let next_p: usize = p;
+    const pub_id_opt = dpParseQuotedToken(trimmed, p, &next_p);
+    if (pub_id_opt == null) return false;
+    const pub_id = pub_id_opt.?;
+    if (pub_id.len >= 32 && eqlIgnoreCase(pub_id[0..32], "-//w3c//dtd xhtml 1.0 frameset//")) return true;
+    if (pub_id.len >= 36 && eqlIgnoreCase(pub_id[0..36], "-//w3c//dtd xhtml 1.0 transitional//")) return true;
+    if ((pub_id.len >= 32 && eqlIgnoreCase(pub_id[0..32], "-//w3c//dtd html 4.01 frameset//")) ||
+        (pub_id.len >= 36 && eqlIgnoreCase(pub_id[0..36], "-//w3c//dtd html 4.01 transitional//")))
+    {
+        let sys_next: usize = next_p;
+        if (dpParseQuotedToken(trimmed, next_p, &sys_next) != null) return true;
+    }
+    return false;
+}
+
 fn isDoctypeHtmlStrict(trimmed: []const u8): bool {
     if (trimmed.len < 9 || !eqlIgnoreCase(trimmed[0..9], "<!doctype")) return false;
     let p: usize = 9;
@@ -1179,7 +1220,8 @@ fn isDoctypeHtmlStrict(trimmed: []const u8): bool {
     if (trimmed.len - p < 4 || !eqlIgnoreCase(trimmed[p .. p + 4], "html")) return false;
     p += 4;
     while (p < trimmed.len && isAsciiWs(trimmed[p])) : (p += 1) {}
-    return p < trimmed.len && trimmed[p] == '>';
+    if (p < trimmed.len && trimmed[p] == '>') return true;
+    return isDoctypeLimitedQuirks(trimmed);
 }
 
 fn nsScopeInitDefault(alloc: std.mem.Allocator): !NsScope {

@@ -2705,6 +2705,143 @@ fn cmNormalizeAlignKeywords(alloc: std.mem.Allocator, k: []const u8, v: []const 
     return ov;
 }
 
+fn cmConvertRelLenToPx(unit: []const u8, v: f64, font_px: f64, root_px: f64, vw: f64, vh: f64): f64? {
+    if (cmEqlIgnoreCase(unit, "em")) return v * font_px;
+    if (cmEqlIgnoreCase(unit, "rem")) return v * root_px;
+    if (cmEqlIgnoreCase(unit, "pt")) return v * 96.0 / 72.0;
+    if (cmEqlIgnoreCase(unit, "pc")) return v * 16.0;
+    if (cmEqlIgnoreCase(unit, "in")) return v * 96.0;
+    if (cmEqlIgnoreCase(unit, "cm")) return v * 96.0 / 2.54;
+    if (cmEqlIgnoreCase(unit, "mm")) return v * 96.0 / 25.4;
+    if (cmEqlIgnoreCase(unit, "q")) return v * 96.0 / 101.6;
+    if (cmEqlIgnoreCase(unit, "vw")) return v * vw / 100.0;
+    if (cmEqlIgnoreCase(unit, "vh")) return v * vh / 100.0;
+    if (cmEqlIgnoreCase(unit, "vmin")) return v * @min(vw, vh) / 100.0;
+    if (cmEqlIgnoreCase(unit, "vmax")) return v * @max(vw, vh) / 100.0;
+    return null;
+}
+
+fn cmResolveShapeComputedLengths(alloc: std.mem.Allocator, s: []const u8, font_px: f64, root_px: f64, vw: f64, vh: f64): []const u8 {
+    if (cmIndexOfIgnoreCase(s, "shape(") == null) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const idx = cmIndexOfIgnoreCase(s[i..s.len], "shape(") orelse {
+            out.appendSlice(alloc, s[i..s.len]) catch return s;
+            break;
+        };
+        const abs_idx = i + idx;
+        const left_ok = abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_');
+        if (!left_ok) {
+            out.appendSlice(alloc, s[i .. abs_idx + 6]) catch return s;
+            i = abs_idx + 6;
+            continue;
+        }
+        out.appendSlice(alloc, s[i .. abs_idx + 6]) catch return s;
+        let p = abs_idx + 6;
+        let depth: usize = 1;
+        while (p < s.len && depth > 0) {
+            const c = s[p];
+            if (c == '(') {
+                depth += 1;
+                out.append(alloc, c) catch return s;
+                p += 1;
+                continue;
+            }
+            if (c == ')') {
+                depth -= 1;
+                out.append(alloc, c) catch return s;
+                p += 1;
+                continue;
+            }
+            const prev_ok = p == 0 || (!cmIsAlpha(s[p - 1]) && !cmIsDigit(s[p - 1]) && s[p - 1] != '_' && s[p - 1] != '-');
+            const starts_num = cmIsDigit(c) ||
+                ((c == '+' || c == '-' || c == '.') && p + 1 < s.len && (cmIsDigit(s[p + 1]) || (s[p + 1] == '.' && p + 2 < s.len && cmIsDigit(s[p + 2]))));
+            if (prev_ok && starts_num) {
+                const n_start = p;
+                if (s[p] == '+' || s[p] == '-') p += 1;
+                while (p < s.len && cmIsDigit(s[p])) : (p += 1) {}
+                if (p < s.len && s[p] == '.') {
+                    p += 1;
+                    while (p < s.len && cmIsDigit(s[p])) : (p += 1) {}
+                }
+                if (p < s.len && (s[p] == 'e' || s[p] == 'E')) {
+                    const e_save = p;
+                    p += 1;
+                    if (p < s.len && (s[p] == '+' || s[p] == '-')) p += 1;
+                    let has_ed = false;
+                    while (p < s.len && cmIsDigit(s[p])) : (p += 1) has_ed = true;
+                    if (!has_ed) p = e_save;
+                }
+                const num_str = s[n_start..p];
+                const u_start = p;
+                while (p < s.len && cmIsAlpha(s[p])) : (p += 1) {}
+                const unit_str = s[u_start..p];
+                const right_ok = p >= s.len || (!cmIsAlpha(s[p]) && !cmIsDigit(s[p]) && s[p] != '_' && s[p] != '-');
+                if (right_ok && unit_str.len > 0) {
+                    if (px_v := std.fmt.parseFloat(f64, num_str) catch null) {
+                        if (conv := cmConvertRelLenToPx(unit_str, px_v, font_px, root_px, vw, vh)) {
+                            const fmt = std.fmt.allocPrint(alloc, "{s}px", .{cmFormatFloat6(alloc, conv)}) catch s[n_start..p];
+                            out.appendSlice(alloc, fmt) catch return s;
+                            continue;
+                        }
+                    }
+                }
+                out.appendSlice(alloc, s[n_start..p]) catch return s;
+                continue;
+            }
+            out.append(alloc, c) catch return s;
+            p += 1;
+        }
+        i = p;
+    }
+    return out.items;
+}
+
+fn cmGetShapeFontAndRootPx(cctx: CmCtx, receiver: JSValue, target: JSValue, element: JSValue): [2]f64 {
+    const ctx = cctx.ctx;
+    const global_obj = cctx.global_obj;
+    const fs_raw = cmGetPropStrAlloc(cctx, receiver, "fontSize") ??
+        (cmGetPropertyValueStr(cctx, target, "font-size") ?? "16px");
+    const fs_t = cmTrim(fs_raw);
+    let font_px = std.fmt.parseFloat(f64, cmTrim(if (cmEndsWithIgnoreCase(fs_t, "px")) fs_t[0 .. fs_t.len - 2] else fs_t)) catch 16.0;
+    if (!std.math.isFinite(font_px) || font_px <= 0.0) font_px = 16.0;
+    let root_px: f64 = 16.0;
+    if (cmIsObject(element)) {
+        const od = JS_GetPropertyStr(ctx, element, "ownerDocument");
+        defer JS_FreeValue(ctx, od);
+        if (cmIsObject(od)) {
+            const doc_el = JS_GetPropertyStr(ctx, od, "documentElement");
+            defer JS_FreeValue(ctx, doc_el);
+            if (cmIsObject(doc_el)) {
+                if (cmSameJsValue(doc_el, element)) {
+                    root_px = font_px;
+                } else {
+                    const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+                    defer JS_FreeValue(ctx, gcs_fn);
+                    if (JS_IsFunction(ctx, gcs_fn)) {
+                        let g_args: [1]JSValue = [doc_el];
+                        const rcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+                        if (jsIsException(rcs)) {
+                            cmClearException(ctx);
+                        } else {
+                            defer JS_FreeValue(ctx, rcs);
+                            if (rfs := cmGetPropStrAlloc(cctx, rcs, "fontSize")) {
+                                const r_t = cmTrim(rfs);
+                                const r_num = if (cmEndsWithIgnoreCase(r_t, "px")) r_t[0 .. r_t.len - 2] else r_t;
+                                const rp = std.fmt.parseFloat(f64, r_num) catch 16.0;
+                                if (std.math.isFinite(rp) && rp > 0.0) root_px = rp;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const res: [2]f64 = [font_px, root_px];
+    return res;
+}
+
 fn cmNormalizePathSingleQuotes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (cmIndexOfIgnoreCase(s, "path(") == null) return s;
     let out: std.ArrayListUnmanaged(u8) = .empty;
@@ -3431,7 +3568,13 @@ fn cmResolveContainerPseudoProp(
             vs = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", vs, eff) ?? vs;
         }
         if (std.mem.eql(u8, k, "shape-outside") || std.mem.eql(u8, k, "clip-path") || std.mem.eql(u8, k, "offset-path")) {
-            vs = cmNormalizePathSingleQuotes(alloc, vs);
+            const vs_norm = cmNormalizePathSingleQuotes(alloc, vs);
+            if (std.mem.eql(u8, k, "offset-path") && cmIndexOfIgnoreCase(vs_norm, "shape(") != null) {
+                const fr = cmGetShapeFontAndRootPx(cctx, receiver, target, element);
+                const dims = cmGetViewportDims(ctx, global_obj);
+                return jsNewString(ctx, cmResolveShapeComputedLengths(alloc, vs_norm, fr[0], fr[1], dims[0], dims[1]));
+            }
+            return jsNewString(ctx, vs_norm);
         }
         if (!std.mem.startsWith(u8, k, "--") &&
             !std.mem.eql(u8, k, "shape-outside") &&
@@ -3606,7 +3749,13 @@ fn cmResolveContainerPseudoProp(
         const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
         if (val0.len > 0) {
             const val1 = if (has_pseudo) val0 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
-            return jsNewString(ctx, cmNormalizePathSingleQuotes(alloc, val1));
+            let out_s = cmNormalizePathSingleQuotes(alloc, val1);
+            if (std.mem.eql(u8, kebab, "offset-path") && cmIndexOfIgnoreCase(out_s, "shape(") != null) {
+                const fr = cmGetShapeFontAndRootPx(cctx, receiver, target, element);
+                const dims = cmGetViewportDims(ctx, global_obj);
+                out_s = cmResolveShapeComputedLengths(alloc, out_s, fr[0], fr[1], dims[0], dims[1]);
+            }
+            return jsNewString(ctx, out_s);
         }
         return jsNewString(ctx, val0);
     }

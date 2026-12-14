@@ -436,6 +436,38 @@ fn isAttrNameChar(c: u8): bool {
     return isIdentChar(c) || c == ':';
 }
 
+fn isDoctypeLimitedQuirks(trimmed: []const u8): bool {
+    if (trimmed.len < 20) return false;
+    if (!eqlIgnoreCase(trimmed[0..9], "<!doctype")) return false;
+    let i: usize = 9;
+    if (i >= trimmed.len || !isWs(trimmed[i])) return false;
+    while (i < trimmed.len && isWs(trimmed[i])) : (i += 1) {}
+    if (i + 4 > trimmed.len || !eqlIgnoreCase(trimmed[i .. i + 4], "html")) return false;
+    i += 4;
+    if (i >= trimmed.len || !isWs(trimmed[i])) return false;
+    while (i < trimmed.len && isWs(trimmed[i])) : (i += 1) {}
+    if (i + 6 > trimmed.len || !eqlIgnoreCase(trimmed[i .. i + 6], "public")) return false;
+    i += 6;
+    if (i >= trimmed.len || !isWs(trimmed[i])) return false;
+    let next_i: usize = i;
+    const pub_id_opt = parseQuotedToken(trimmed, i, &next_i);
+    if (pub_id_opt == null) return false;
+    const pub_id = pub_id_opt.?;
+    if ((pub_id.len >= 32 && eqlIgnoreCase(pub_id[0..32], "-//w3c//dtd xhtml 1.0 frameset//")) ||
+        (pub_id.len >= 36 && eqlIgnoreCase(pub_id[0..36], "-//w3c//dtd xhtml 1.0 transitional//")))
+    {
+        return true;
+    }
+    if ((pub_id.len >= 32 && eqlIgnoreCase(pub_id[0..32], "-//w3c//dtd html 4.01 frameset//")) ||
+        (pub_id.len >= 36 && eqlIgnoreCase(pub_id[0..36], "-//w3c//dtd html 4.01 transitional//")))
+    {
+        // With a system identifier -> limited-quirks mode (CSS1Compat).
+        let sys_next: usize = next_i;
+        if (parseQuotedToken(trimmed, next_i, &sys_next) != null) return true;
+    }
+    return false;
+}
+
 fn isDoctypeHtmlStrict(trimmed: []const u8): bool {
     if (trimmed.len < 15) return false;
     if (!eqlIgnoreCase(trimmed[0..9], "<!doctype")) return false;
@@ -446,7 +478,8 @@ fn isDoctypeHtmlStrict(trimmed: []const u8): bool {
     if (!eqlIgnoreCase(trimmed[i .. i + 4], "html")) return false;
     i += 4;
     while (i < trimmed.len && isWs(trimmed[i])) : (i += 1) {}
-    return i < trimmed.len && trimmed[i] == '>';
+    if (i < trimmed.len && trimmed[i] == '>') return true;
+    return isDoctypeLimitedQuirks(trimmed);
 }
 
 fn parseQuotedToken(s: []const u8, idx_in: usize, out_next: *usize): ([]const u8)? {

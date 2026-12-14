@@ -1218,6 +1218,334 @@ fn wcrNormAlignPart(alloc: std.mem.Allocator, parts: []const []const u8): []cons
     return buf.items;
 }
 
+fn wcrJoinSlice(alloc: std.mem.Allocator, parts: []const []const u8, sep: []const u8): []const u8 {
+    return std.mem.join(alloc, sep, parts) catch "";
+}
+
+fn wcrGetDocIsQuirks(wctx: WcrCtx, element: JSValue): bool {
+    if (!wcrIsValidObj(element)) return false;
+    const doc = JS_GetPropertyStr(wctx.ctx, element, "ownerDocument");
+    defer JS_FreeValue(wctx.ctx, doc);
+    if (!wcrIsValidObj(doc)) return false;
+    const cm = JS_GetPropertyStr(wctx.ctx, doc, "compatMode");
+    defer JS_FreeValue(wctx.ctx, cm);
+    const cm_s = wcrJsToStr(wctx.ctx, wctx.alloc, cm);
+    return wcrEql(cm_s, "BackCompat");
+}
+
+fn wcrIsUnitlessQuirkProp(key: []const u8): bool {
+    return wcrEql(key, "background-position") ||
+        wcrEql(key, "border-spacing") ||
+        wcrEql(key, "border-top-width") ||
+        wcrEql(key, "border-right-width") ||
+        wcrEql(key, "border-bottom-width") ||
+        wcrEql(key, "border-left-width") ||
+        wcrEql(key, "border-width") ||
+        wcrEql(key, "bottom") ||
+        wcrEql(key, "clip") ||
+        wcrEql(key, "font-size") ||
+        wcrEql(key, "height") ||
+        wcrEql(key, "left") ||
+        wcrEql(key, "letter-spacing") ||
+        wcrEql(key, "margin-right") ||
+        wcrEql(key, "margin-left") ||
+        wcrEql(key, "margin-top") ||
+        wcrEql(key, "margin-bottom") ||
+        wcrEql(key, "margin") ||
+        wcrEql(key, "max-height") ||
+        wcrEql(key, "max-width") ||
+        wcrEql(key, "min-height") ||
+        wcrEql(key, "min-width") ||
+        wcrEql(key, "padding-top") ||
+        wcrEql(key, "padding-right") ||
+        wcrEql(key, "padding-bottom") ||
+        wcrEql(key, "padding-left") ||
+        wcrEql(key, "padding") ||
+        wcrEql(key, "right") ||
+        wcrEql(key, "text-indent") ||
+        wcrEql(key, "top") ||
+        wcrEql(key, "vertical-align") ||
+        wcrEql(key, "width") ||
+        wcrEql(key, "word-spacing");
+}
+
+fn wcrIsExcludedQuirkShorthand(key: []const u8): bool {
+    return wcrEql(key, "border") ||
+        wcrEql(key, "border-top") ||
+        wcrEql(key, "border-right") ||
+        wcrEql(key, "border-bottom") ||
+        wcrEql(key, "border-left") ||
+        wcrEql(key, "outline");
+}
+
+fn wcrParseStrictCssNumber(tok: []const u8): f64? {
+    if (tok.len == 0) return null;
+    let i: usize = 0;
+    if (tok[i] == '+' || tok[i] == '-') i += 1;
+    let has_digits = false;
+    while (i < tok.len && wcrIsDigit(tok[i])) : (i += 1) {
+        has_digits = true;
+    }
+    if (i < tok.len && tok[i] == '.') {
+        i += 1;
+        while (i < tok.len && wcrIsDigit(tok[i])) : (i += 1) {
+            has_digits = true;
+        }
+    }
+    if (!has_digits) return null;
+    if (i < tok.len && (tok[i] == 'e' || tok[i] == 'E')) {
+        i += 1;
+        if (i < tok.len && (tok[i] == '+' || tok[i] == '-')) i += 1;
+        let has_exp = false;
+        while (i < tok.len && wcrIsDigit(tok[i])) : (i += 1) {
+            has_exp = true;
+        }
+        if (!has_exp) return null;
+    }
+    if (i != tok.len) return null;
+    const v = std.fmt.parseFloat(f64, tok) catch return null;
+    if (!std.math.isFinite(v)) return null;
+    return v;
+}
+
+fn wcrIsValidLengthUnitLower(unit: []const u8): bool {
+    if (unit.len == 0) return false;
+    if (wcrEql(unit, "%")) return true;
+    return wcrEql(unit, "px") || wcrEql(unit, "em") || wcrEql(unit, "rem") ||
+        wcrEql(unit, "ex") || wcrEql(unit, "rex") || wcrEql(unit, "cap") || wcrEql(unit, "rcap") ||
+        wcrEql(unit, "ch") || wcrEql(unit, "rch") || wcrEql(unit, "ic") || wcrEql(unit, "ric") ||
+        wcrEql(unit, "lh") || wcrEql(unit, "rlh") ||
+        wcrEql(unit, "vw") || wcrEql(unit, "vh") || wcrEql(unit, "vi") || wcrEql(unit, "vb") ||
+        wcrEql(unit, "vmin") || wcrEql(unit, "vmax") ||
+        wcrEql(unit, "svw") || wcrEql(unit, "svh") || wcrEql(unit, "svi") || wcrEql(unit, "svb") ||
+        wcrEql(unit, "svmin") || wcrEql(unit, "svmax") ||
+        wcrEql(unit, "lvw") || wcrEql(unit, "lvh") || wcrEql(unit, "lvi") || wcrEql(unit, "lvb") ||
+        wcrEql(unit, "lvmin") || wcrEql(unit, "lvmax") ||
+        wcrEql(unit, "dvw") || wcrEql(unit, "dvh") || wcrEql(unit, "dvi") || wcrEql(unit, "dvb") ||
+        wcrEql(unit, "dvmin") || wcrEql(unit, "dvmax") ||
+        wcrEql(unit, "cqw") || wcrEql(unit, "cqh") || wcrEql(unit, "cqi") || wcrEql(unit, "cqb") ||
+        wcrEql(unit, "cqmin") || wcrEql(unit, "cqmax") ||
+        wcrEql(unit, "cm") || wcrEql(unit, "mm") || wcrEql(unit, "q") ||
+        wcrEql(unit, "in") || wcrEql(unit, "pc") || wcrEql(unit, "pt");
+}
+
+fn wcrIsMathFuncToken(tl: []const u8): bool {
+    if (tl.len < 6 || tl[tl.len - 1] != ')') return false;
+    return wcrStartsWith(tl, "calc(") || wcrStartsWith(tl, "min(") || wcrStartsWith(tl, "max(") ||
+        wcrStartsWith(tl, "clamp(") || wcrStartsWith(tl, "abs(") || wcrStartsWith(tl, "sign(") ||
+        wcrStartsWith(tl, "round(") || wcrStartsWith(tl, "mod(") || wcrStartsWith(tl, "rem(") ||
+        wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor-size(") ||
+        wcrStartsWith(tl, "fit-content(") || wcrStartsWith(tl, "attr(");
+}
+
+fn wcrHasLengthUnitInExpr(tl: []const u8): bool {
+    if (wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor-size(") ||
+        wcrStartsWith(tl, "fit-content(") || wcrStartsWith(tl, "attr("))
+    {
+        return true;
+    }
+    let i: usize = 0;
+    while (i < tl.len) {
+        if (wcrIsDigit(tl[i]) || (tl[i] == '.' && i + 1 < tl.len && wcrIsDigit(tl[i + 1]))) {
+            while (i < tl.len && (wcrIsDigit(tl[i]) || tl[i] == '.')) : (i += 1) {}
+            if (i < tl.len && tl[i] == '%') return true;
+            const u_start = i;
+            while (i < tl.len && wcrIsAlpha(tl[i])) : (i += 1) {}
+            if (i > u_start && wcrIsValidLengthUnitLower(tl[u_start..i])) return true;
+            continue;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn wcrIsQuirkPropKeyword(key: []const u8, tl: []const u8): bool {
+    if (wcrEql(key, "background-position")) {
+        return wcrEql(tl, "left") || wcrEql(tl, "right") || wcrEql(tl, "top") || wcrEql(tl, "bottom") || wcrEql(tl, "center");
+    }
+    if (wcrEql(key, "border-width") || wcrEql(key, "border-top-width") || wcrEql(key, "border-right-width") ||
+        wcrEql(key, "border-bottom-width") || wcrEql(key, "border-left-width") || wcrEql(key, "outline-width"))
+    {
+        return wcrEql(tl, "thin") || wcrEql(tl, "medium") || wcrEql(tl, "thick") || wcrEql(tl, "hairline");
+    }
+    if (wcrEql(key, "font-size")) {
+        return wcrEql(tl, "xx-small") || wcrEql(tl, "x-small") || wcrEql(tl, "small") || wcrEql(tl, "medium") ||
+            wcrEql(tl, "large") || wcrEql(tl, "x-large") || wcrEql(tl, "xx-large") || wcrEql(tl, "xxx-large") ||
+            wcrEql(tl, "smaller") || wcrEql(tl, "larger") || wcrEql(tl, "math");
+    }
+    if (wcrEql(key, "letter-spacing") || wcrEql(key, "word-spacing")) {
+        return wcrEql(tl, "normal");
+    }
+    if (wcrEql(key, "vertical-align")) {
+        return wcrEql(tl, "baseline") || wcrEql(tl, "sub") || wcrEql(tl, "super") || wcrEql(tl, "text-top") ||
+            wcrEql(tl, "text-bottom") || wcrEql(tl, "middle") || wcrEql(tl, "top") || wcrEql(tl, "bottom");
+    }
+    if (wcrEql(key, "top") || wcrEql(key, "right") || wcrEql(key, "bottom") || wcrEql(key, "left") ||
+        wcrEql(key, "margin") || wcrEql(key, "margin-top") || wcrEql(key, "margin-right") ||
+        wcrEql(key, "margin-bottom") || wcrEql(key, "margin-left"))
+    {
+        return wcrEql(tl, "auto");
+    }
+    if (wcrEql(key, "width") || wcrEql(key, "height") || wcrEql(key, "min-width") || wcrEql(key, "min-height")) {
+        return wcrEql(tl, "auto") || wcrEql(tl, "max-content") || wcrEql(tl, "min-content") ||
+            wcrEql(tl, "fit-content") || wcrEql(tl, "stretch") || wcrEql(tl, "available") ||
+            wcrEql(tl, "-webkit-fill-available") || wcrEql(tl, "normal");
+    }
+    if (wcrEql(key, "max-width") || wcrEql(key, "max-height")) {
+        return wcrEql(tl, "none") || wcrEql(tl, "auto") || wcrEql(tl, "max-content") || wcrEql(tl, "min-content") ||
+            wcrEql(tl, "fit-content") || wcrEql(tl, "stretch") || wcrEql(tl, "available") ||
+            wcrEql(tl, "-webkit-fill-available");
+    }
+    return false;
+}
+
+fn wcrValidateAndNormSingleLenTok(alloc: std.mem.Allocator, key: []const u8, tok: []const u8, allow_quirk: bool, changed: *bool): ([]const u8)? {
+    const t = wcrTrim(tok);
+    if (t.len == 0) return null;
+    if (wcrIndexOfByte(t, '\\') != null) return null;
+    const tl = wcrToLowerAlloc(alloc, t);
+    if (wcrIsQuirkPropKeyword(key, tl)) return t;
+    if (wcrIsMathFuncToken(tl)) {
+        if (!wcrHasLengthUnitInExpr(tl)) return null;
+        return t;
+    }
+    if (num := wcrParseStrictCssNumber(t)) {
+        if (num == 0.0) return t;
+        if (!allow_quirk) return null;
+        changed.* = true;
+        const stripped = if (t[0] == '+') t[1..] else t;
+        return std.fmt.allocPrint(alloc, "{s}px", .{stripped}) catch return null;
+    }
+    if (nu := wcrParseNumAndUnit(tl)) {
+        if (nu.unit.len > 0 && wcrIsValidLengthUnitLower(nu.unit) && wcrParseStrictCssNumber(nu.num) != null) {
+            return t;
+        }
+    }
+    return null;
+}
+
+fn wcrValidateAndNormQuirkLengthValue(alloc: std.mem.Allocator, key: []const u8, val: []const u8, val_low: []const u8, allow_quirk: bool): ([]const u8)? {
+    if (wcrIsCssWideKeyword(val_low)) return val;
+    if (wcrHasVarOrEnvCall(val_low)) return val;
+
+    if (wcrEql(key, "clip")) {
+        if (wcrEql(val_low, "auto")) return val;
+        if (!wcrStartsWith(val_low, "rect(") || val_low[val_low.len - 1] != ')') return null;
+        const inner = val[5 .. val.len - 1];
+        let args: [4][]const u8 = ["", "", "", ""];
+        let ai: usize = 0;
+        let start: usize = 0;
+        let depth: i32 = 0;
+        let i: usize = 0;
+        while (i <= inner.len) : (i += 1) {
+            if (i < inner.len) {
+                if (inner[i] == '(') depth += 1
+                else if (inner[i] == ')' && depth > 0) depth -= 1;
+            }
+            if (i == inner.len || (depth == 0 && inner[i] == ',')) {
+                if (ai >= 4) return null;
+                args[ai] = wcrTrim(inner[start..i]);
+                ai += 1;
+                start = i + 1;
+            }
+        }
+        if (ai != 4) return null;
+        let changed = false;
+        let out_args: [4][]const u8 = ["", "", "", ""];
+        let k: usize = 0;
+        while (k < 4) : (k += 1) {
+            if (wcrEqlIgnoreCase(args[k], "auto")) {
+                out_args[k] = args[k];
+            } else {
+                const norm_opt = wcrValidateAndNormSingleLenTok(alloc, key, args[k], allow_quirk, &changed);
+                if (norm_opt == null) return null;
+                out_args[k] = norm_opt.?;
+            }
+        }
+        if (!changed) return val;
+        return std.fmt.allocPrint(alloc, "rect({s}, {s}, {s}, {s})", .{ out_args[0], out_args[1], out_args[2], out_args[3] }) catch return null;
+    }
+
+    if (wcrEql(key, "background-position")) {
+        let changed = false;
+        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let start: usize = 0;
+        let depth: i32 = 0;
+        let i: usize = 0;
+        while (i <= val.len) : (i += 1) {
+            if (i < val.len) {
+                if (val[i] == '(') depth += 1
+                else if (val[i] == ')' && depth > 0) depth -= 1;
+            }
+            if (i == val.len || (depth == 0 && val[i] == ',')) {
+                const layer = wcrTrim(val[start..i]);
+                if (layer.len == 0) return null;
+                const toks = wcrSplitCssTopLevelWhitespace(alloc, layer);
+                if (toks.items.len < 1 || toks.items.len > 4) return null;
+                let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+                for (tk of toks.items) {
+                    const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
+                    if (n_opt == null) return null;
+                    out_toks.append(alloc, n_opt.?) catch return null;
+                }
+                out_layers.append(alloc, wcrJoinSlice(alloc, out_toks.items, " ")) catch return null;
+                start = i + 1;
+            }
+        }
+        if (!changed) return val;
+        return wcrJoinSlice(alloc, out_layers.items, ", ");
+    }
+
+    if (wcrEql(key, "text-indent")) {
+        const toks = wcrSplitCssTopLevelWhitespace(alloc, val);
+        if (toks.items.len < 1 || toks.items.len > 3) return null;
+        let changed = false;
+        let len_count: usize = 0;
+        let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (tk of toks.items) {
+            if (wcrEqlIgnoreCase(tk, "hanging") || wcrEqlIgnoreCase(tk, "each-line")) {
+                out_toks.append(alloc, tk) catch return null;
+            } else {
+                const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
+                if (n_opt == null) return null;
+                len_count += 1;
+                out_toks.append(alloc, n_opt.?) catch return null;
+            }
+        }
+        if (len_count != 1) return null;
+        if (!changed) return val;
+        return wcrJoinSlice(alloc, out_toks.items, " ");
+    }
+
+    const max_toks: usize = if (wcrEql(key, "margin") || wcrEql(key, "padding") || wcrEql(key, "border-width"))
+        4
+    else if (wcrEql(key, "border-spacing"))
+        2
+    else
+        1;
+    const toks = wcrSplitCssTopLevelWhitespace(alloc, val);
+    if (toks.items.len < 1 || toks.items.len > max_toks) return null;
+    let changed = false;
+    let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (tk of toks.items) {
+        const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
+        if (n_opt == null) return null;
+        out_toks.append(alloc, n_opt.?) catch return null;
+    }
+    if (!changed) return val;
+    return wcrJoinSlice(alloc, out_toks.items, " ");
+}
+
+fn wcrHasNonZeroBareNumberToken(alloc: std.mem.Allocator, val: []const u8): bool {
+    const toks = wcrSplitCssTopLevelWhitespace(alloc, val);
+    for (tk of toks.items) {
+        if (num := wcrParseStrictCssNumber(tk)) {
+            if (num != 0.0) return true;
+        }
+    }
+    return false;
+}
+
 fn wcrParseDeclarationsBlockInto(
     wctx: WcrCtx,
     element: JSValue,
@@ -1238,6 +1566,9 @@ fn wcrParseDeclarationsBlockInto(
 
     const has_is_valid = wcrHasGlobalFn(wctx, "__capsurf_isValidCssValue");
     const has_expand_sh = wcrHasGlobalFn(wctx, "__capsurf_expandShorthand");
+
+    let has_quirks_cached = false;
+    let is_quirks_doc = false;
 
     const decls = wcrSplitCssDeclarations(wctx.alloc, decl_block);
     for (raw_d of decls.items) {
@@ -1262,6 +1593,20 @@ fn wcrParseDeclarationsBlockInto(
         if (!wcrStartsWith(key, "--") && wcrHasInvalidVarCall(val)) continue;
         if (wcrStartsWith(key, "--") && !wcrIsValidCustomPropValue(val)) continue;
         const val_low = wcrToLowerAlloc(wctx.alloc, wcrTrim(val));
+
+        if (wcrIsExcludedQuirkShorthand(key)) {
+            if (!wcrHasVarOrEnvCall(val_low) && wcrHasNonZeroBareNumberToken(wctx.alloc, val)) continue;
+        } else if (wcrEql(key, "outline-width")) {
+            if (wcrValidateAndNormQuirkLengthValue(wctx.alloc, key, val, val_low, false) == null) continue;
+        } else if (wcrIsUnitlessQuirkProp(key)) {
+            if (!has_quirks_cached) {
+                is_quirks_doc = wcrGetDocIsQuirks(wctx, element);
+                has_quirks_cached = true;
+            }
+            const q_norm = wcrValidateAndNormQuirkLengthValue(wctx.alloc, key, val, val_low, is_quirks_doc);
+            if (q_norm == null) continue;
+            val = q_norm.?;
+        }
 
         if (wcrEql(key, "all")) {
             if (wcrEql(val_low, "revert-layer") || wcrEql(val_low, "revert-rule")) {
@@ -2592,17 +2937,46 @@ fn wcrCmpLayer(alloc: std.mem.Allocator, ls: *WcrLayerState, a: []const u8, b: [
     return 1;
 }
 
+fn wcrIsCommentSepChar(c: u8): bool {
+    return c == '+' || c == '-' || c == '.' || c == '%' || c == '#' || c == '\\' ||
+        wcrIsIdentChar(c) || wcrIsDigit(c);
+}
+
 fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
     if (wcrIndexOf(txt, "/*") == null) return txt;
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
+    let in_quote: u8 = 0;
     while (i < txt.len) {
-        if (i + 1 < txt.len && txt[i] == '/' && txt[i + 1] == '*') {
+        const ch = txt[i];
+        if (in_quote != 0) {
+            out.append(alloc, ch) catch {};
+            if (ch == '\\' && i + 1 < txt.len) {
+                i += 1;
+                out.append(alloc, txt[i]) catch {};
+            } else if (ch == in_quote) {
+                in_quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_quote = ch;
+            out.append(alloc, ch) catch {};
+            i += 1;
+            continue;
+        }
+        if (i + 1 < txt.len && ch == '/' && txt[i + 1] == '*') {
             i += 2;
             while (i + 1 < txt.len && !(txt[i] == '*' && txt[i + 1] == '/')) : (i += 1) {}
             if (i + 1 < txt.len) i += 2 else i = txt.len;
+            if (out.items.len > 0 && i < txt.len &&
+                wcrIsCommentSepChar(out.items[out.items.len - 1]) && wcrIsCommentSepChar(txt[i]))
+            {
+                out.append(alloc, ' ') catch {};
+            }
         } else {
-            out.append(alloc, txt[i]) catch {};
+            out.append(alloc, ch) catch {};
             i += 1;
         }
     }

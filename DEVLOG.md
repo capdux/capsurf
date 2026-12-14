@@ -5739,3 +5739,7 @@
 ### Phase 1630 (2026-12-15)
 - `WORKER_BOOTSTRAP_JS` implemented `BroadcastChannel` but omitted `MessagePort`/`MessageChannel`, causing `ReferenceError` in Worker tests. Adding both with `_closing` guard closed `/webmessaging/message-channels/` at **10/10**.
 - `td_isFormControlTag` mapped `<select size>` to `cols` instead of `rows`, and `painter.cp` lacked listbox `<select>` content painting. Fixing both closed the entire `/html/semantics/forms/the-select-element/` tree (including `customizable-select/`) at **54/54 (69/69 subtests, 100.0%)**.
+
+### Phase 1631 (2026-12-15)
+- `offset-path` accepted arbitrary `ray(...)`, `offset-rotate` accepted unitless `0`, and `shape(...)` kept `em`/`rem`/`pt` unconverted. Fixing all three closed `/css/motion/parsing/` at **7/7 (61/61)**.
+- `quirks/unitless-length/`: pruning invalid unitless-length values at declaration parse time eliminated the `limited-quirks.html` timeout and gained **+3,830 subtests** (`quirks.html` is now **1,586/1,590**, only 4 `calc(1)` checks left!).

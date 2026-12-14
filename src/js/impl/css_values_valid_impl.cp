@@ -5199,8 +5199,68 @@ fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []c
     return false;
 }
 
+fn isRaySizeKwValid(t: []const u8): bool {
+    return eqlIgnoreCase(t, "closest-side") ||
+        eqlIgnoreCase(t, "closest-corner") ||
+        eqlIgnoreCase(t, "farthest-side") ||
+        eqlIgnoreCase(t, "farthest-corner") ||
+        eqlIgnoreCase(t, "sides");
+}
+
+fn isValidRayFunction(vctx: CssValCtx, t: []const u8): bool {
+    if (!startsWithIgnoreCase(t, "ray(") || !endsWith(t, ")")) return false;
+    const inner = trimCss(t[4 .. t.len - 1]);
+    if (inner.len == 0) return false;
+    const r_toks = splitCssTokens(vctx.alloc, inner);
+    if (r_toks.len == 0) return false;
+    let at_idx: usize? = null;
+    let rti: usize = 0;
+    while (rti < r_toks.len) : (rti += 1) {
+        if (eqlIgnoreCase(r_toks[rti], "at")) {
+            if (at_idx != null) return false;
+            at_idx = rti;
+        }
+    }
+    let main_ray: std.ArrayListUnmanaged([]const u8) = .empty;
+    let pos_ray: []const []const u8 = [];
+    if (ai := at_idx) {
+        let pos_end = r_toks.len;
+        while (pos_end > ai + 1) {
+            const last = r_toks[pos_end - 1];
+            if (isRaySizeKwValid(last) || eqlIgnoreCase(last, "contain")) pos_end -= 1
+            else break;
+        }
+        pos_ray = r_toks[ai + 1 .. pos_end];
+        if (pos_ray.len == 0) return false;
+        if (!isValidCssPositionTokens(vctx, pos_ray, false)) return false;
+        for (rt of r_toks[0..ai]) main_ray.append(vctx.alloc, rt) catch return false;
+        for (rt of r_toks[pos_end..]) main_ray.append(vctx.alloc, rt) catch return false;
+    } else {
+        for (rt of r_toks) main_ray.append(vctx.alloc, rt) catch return false;
+    }
+    let seen_angle = false;
+    let seen_size = false;
+    let seen_contain = false;
+    for (rt of main_ray.items) {
+        if (eqlIgnoreCase(rt, "contain")) {
+            if (seen_contain) return false;
+            seen_contain = true;
+        } else if (isRaySizeKwValid(rt)) {
+            if (seen_size) return false;
+            seen_size = true;
+        } else if (!isZeroLiteral(rt) && isAngleOrMathTok(rt)) {
+            if (seen_angle) return false;
+            seen_angle = true;
+        } else {
+            return false;
+        }
+    }
+    return seen_angle;
+}
+
 fn isOffsetPathPart(vctx: CssValCtx, t: []const u8): bool {
-    if (eqlIgnoreCase(t, "none") || startsWithIgnoreCase(t, "url(") || startsWithIgnoreCase(t, "ray(")) return true;
+    if (eqlIgnoreCase(t, "none") || startsWithIgnoreCase(t, "url(")) return true;
+    if (startsWithIgnoreCase(t, "ray(")) return isValidRayFunction(vctx, t);
     if (startsWithIgnoreCase(t, "path(") && containsWordIgnoreCase(t, "nonzero")) return false;
     if (startsWithIgnoreCase(t, "path(") && containsWordIgnoreCase(t, "evenodd")) return false;
     return isValidShape(vctx, t);
@@ -7030,7 +7090,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         let seen_ang = false;
         for (t of toks) {
             if (std.mem.eql(u8, t, "auto") || std.mem.eql(u8, t, "reverse")) { if (seen_kw) return false; seen_kw = true; }
-            else if (isAngleOrMathTok(t)) { if (seen_ang) return false; seen_ang = true; }
+            else if (!isZeroLiteral(t) && isAngleOrMathTok(t)) { if (seen_ang) return false; seen_ang = true; }
             else return false;
         }
         return seen_kw || seen_ang;

@@ -8119,3 +8119,9 @@
 - `src/layout/taffy_driver.cp`: `<select>` maps `size` attribute to `rows` (not `cols`) and defaults `multiple` to `4` rows (`select-multiple-size-4.html` **PASS**).
 - `src/render/painter.cp`: implemented listbox `<select>` rendering for `<option>`, `<optgroup>`, `<hr>`, and viewport-anchored `selected` highlight (`select-hr-listbox.html` & `select-listbox-selected-hscroll.html` **PASS**, full dir **54/54, 69/69 subtests PASS**).
 - `test/stats.md`: **PASS = 7,200 / 11,795 (61.0%)**, `subtests PASS = 292,360 / 512,027`.
+
+### Phase 1631 (2026-12-15) — `/css/motion/parsing/` 7/7 (100%!) & `/quirks/unitless-length/` +3,830 subtests
+- `src/js/impl/css_values_valid_impl.cp`: added `isValidRayFunction` and rejected unitless `0` in `offset-rotate`.
+- `src/js/impl/cssom_computed_impl.cp`: added `cmResolveShapeComputedLengths` for `offset-path: shape(...)` length conversion to `px` (`[2]f64` typing fix at L2841). Full dir **`css/motion/parsing/` 7/7 (61/61, 100.0%)**.
+- `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/dom_parser_impl.cp`, `src/js/impl/window_css_rules_impl.cp`: `isDoctypeLimitedQuirks`, comment separator preservation, and declaration-time validation/normalization for 33 unitless-length properties (`limited-quirks.html`: `TIMEOUT → 1,367/1,581`, `no-quirks.html`: `147 → 1,367/1,581`, `quirks.html`: `343 → 1,586/1,590`).
+- `test/stats.md`: **PASS = 7,204 / 11,795 (61.1%)**, `subtests PASS = 296,207 / 513,608`.

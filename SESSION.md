@@ -11212,3 +11212,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/webmessaging/message-channels/` 10/10 (100.0%!)**: `src/cdp/session_hooks.cp` L2929–L3031 在 `WORKER_BOOTSTRAP_JS` 补齐 `MessagePort` 与 `MessageChannel`（联动 `_closing` 生命周期），`worker-post-after-close.any.html` 与 `worker.any.html` 均转绿（`close-event/*.tentative.*` 仍未过）。
   - **`/html/semantics/forms/the-select-element/` 54/54 (69/69 subtests, 100.0%!, 8.328s)**: `src/layout/taffy_driver.cp` L1805–L1822（`<select>` `size`→`rows` / `multiple` 默认 4 行）+ `src/render/painter.cp` L5947–L6074（listbox `<select>` 绘制 `<option>`/`<optgroup>`/`<hr>`/选中高亮）。
   - SQLite `test/stats.db`: **`PASS = 7,200 / 11,795 (61.0%!)`** | `FAIL = 3,259` | `TIMEOUT = 48` | `PENDING = 1,288` | **Subtests PASS = 292,360 / 512,027**。
+
+- [2026-12-15 Phase 1631] [Agent] 合批编译 5 文件（`temp/fast_build.sh`, 17s, 补 `cssom_computed_impl.cp` L2841 `[2]f64` 类型标注）并验收 **+3,891 子测试**:
+  - **`/css/motion/parsing/` 7/7 (61/61 subtests, 100.0%!, 1.237s)**: `css_values_valid_impl.cp` (`ray(...)` 校验 + `offset-rotate: 0` 拒绝) + `cssom_computed_impl.cp` (`shape(...)` 长度单位转 `px`)。
+  - **`/quirks/unitless-length/` 4,387/4,819 (+3,830 subtests!)**: `limited-quirks.html` `TIMEOUT` → **`1,367/1,581` (16.8s)**，`no-quirks.html` `147/1,581` → **`1,367/1,581`**，`quirks.html` `343/1,590` → **`1,586/1,590`**（仅差 4 个 `calc(1)` 子测试！）。
+  - SQLite `test/stats.db`: **`PASS = 7,204 / 11,795 (61.1%!)`** | `FAIL = 3,256` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,207 / 513,608**。
