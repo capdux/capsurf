@@ -314,7 +314,7 @@
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
-| `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **19/20 (1,397+/1,404, 95.0%, Phase 1610 `wpt_native_cli`)** | Phase 1610 `html_innertext_slot_impl.cp` 未展开 `<details>` 与土耳其语 `lang='tr'` `text-transform`（`getter.html` **272 → 274/276**, 仅余 **2** 子测 `<rp>`!） | `getter.html` (仅余 2 子测!) |
+| `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **20/20 (100.0%, 1,404/1,404, Phase 1611 `wpt_native_cli`)** | Phase 1611 `html_innertext_slot_impl.cp` 补齐 `<rp>` 默认 `display:none`（`getter.html` **276/276** 全绿，全目录 **100.0%**!） | **100% 满贯收官!** |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **11+/23 (`sibling-index-keyframe-*` 10/11 PASS, 28/40 subtests, Phase 1464)** | `palette-mix` 与 `rotate` 转绿 (+2 文件/+4 子测)；仅余 `registered-properties-dynamic` (`--time`/`--angle` `calc`) |
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%, Phase 1593 `wpt_native_cli`)** | Phase 1593 修复 `document_location.html` `[LegacyUnforgeable]` getter/setter 去重缓存（16→17/18） | 仅余 `navigation-in-onload.html`（需 popup `<body onload>` + 表单替换导航） |

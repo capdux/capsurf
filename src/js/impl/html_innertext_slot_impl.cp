@@ -1110,7 +1110,8 @@ fn itsIsHiddenTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "title") ||
         std.mem.eql(u8, tag, "meta") ||
         std.mem.eql(u8, tag, "link") ||
-        std.mem.eql(u8, tag, "base");
+        std.mem.eql(u8, tag, "base") ||
+        std.mem.eql(u8, tag, "rp");
 }
 
 fn itsIsSvgHiddenTag(tag: []const u8): bool {
@@ -1266,6 +1267,12 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
             if (tl.len > 0) return tl;
             alloc.free(tl);
         }
+    }
+
+    if (std.mem.eql(u8, tag, "rp")) {
+        const out = alloc.alloc(u8, 4) catch return null;
+        std.mem.copyForwards(u8, out, "none");
+        return out;
     }
 
     if (itsIsObject(cs)) {

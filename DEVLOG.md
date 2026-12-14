@@ -5659,3 +5659,7 @@
 ## Phase 1610: `innerText` 仅余最后 2 子测（`<rp>`）与 `css-lists` 三连转绿
 - **`innerText/getter.html` (274/276)**：`<details>` 与土耳其语大小写全绿，仅余最后 **2** 个 `<rp>` 默认隐藏子测，下轮稳拿第 **14** 个 **100.0%** 满贯目录！
 - **`/css/css-lists/`**：`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003` 一次全绿；同时捕获 `counter-list-item-2` (`94px`) 回归，下轮窄化 `has_shadowing_reset`。
+
+## Phase 1611: 第 14 个 100% 满贯目录 — `the-innertext-and-outertext-properties/` 20/20 (1,404/1,404)!
+- **完美收官 `getter.html` (276/276)**：从 Phase 1596 的 `227/276` 一路攻克至 **`276/276 (100.0%)`**，补齐 `<input>`/`<img>`/`<x>`/`::first-line`/`::first-letter`/`<textarea>`/`<iframe>`/`<svg>`/`<select>`/`<optgroup>`/`&shy;`/表格空白/`visibility:collapse`/`<script>`/`<style>`/`<noscript>`/根 `<br>`/`<details>`/土耳其语 `i/ı`/`<rp>` 全套 `innerText` 规范！
+- **`/css/css-lists/`**：`counter-list-item-2` 回归已消除，`counter-reset-reversed-siblings-003` 保持全绿；下步可精准处理 `foo/li-value-reversed-009a` 的 `329px`。

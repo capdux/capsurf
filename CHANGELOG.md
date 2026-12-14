@@ -8014,3 +8014,8 @@
 - `src/js/impl/html_innertext_slot_impl.cp`: 未展开 `<details>` 仅渲染首个 `<summary>`；贯通 `lang` 继承实现土耳其/阿塞拜疆语 `text-transform`（`getter.html` **272 → 274/276**, 仅余 2 子测 `<rp>`）。
 - `src/css/cascade.cp`: 修正 `<ol>`/`<ul>`/`<menu>` 与非列表容器 `counter-reset: reversed(...)` 的 `include_sibs` 与退出弹出逻辑（`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003` **3/3 PASS**；待 Phase 1611 修复 `counter-list-item-2` `94px` 回归）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1610 进展。
+
+## Phase 1611: `/html/dom/elements/the-innertext-and-outertext-properties/` 20/20 (1,404/1,404 = 100%) (2026-12-14)
+- `src/js/impl/html_innertext_slot_impl.cp`: `itsIsHiddenTag` 加入 `"rp"`，并在 `itsGetElDisplayWithCs` 中无显式 `style.display` 时对 `<rp>` 返回 `"none"`（`getter.html` **276/276**, 全目录 **20/20 = 100.0% PASS!**，第 14 个满贯目录！）。
+- `src/css/cascade.cp`: 窄化隐式 `<ol>`/`<ul>`/`<menu>` `has_shadowing_reset` 至 `is_rev`，消除 `counter-list-item-2.html` 回归（`counter-list-item-2` 与 `counter-reset-reversed-siblings-003` 双 PASS）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1611 进展。
