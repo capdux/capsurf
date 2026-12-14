@@ -8181,3 +8181,9 @@
 - `src/js/impl/fonts_impl.cp`: added `findPipeHeaderValue` / `isFontSrcCorsBlocked` in `qjs_fontface_ctor` and implemented `qjs_fontfaceset_check` (`/css/css-values/urls/cross-origin/` **7/7 PASS, 678ms**).
 - `src/js/impl/html_image_iframe_impl.cp`: `_detached` flag, `parent`/`top` null checks, and `frameElement` `SecurityError` (`frameElement.sub.html` **4/4 PASS**; dir **`1/6 → 2/6, 10/16`**).
 - `test/stats.md`: **PASS = 7,228 / 11,795 (61.3%)**, `subtests PASS = 296,764 / 513,608`.
+
+### Phase 1641 (2026-12-15) — `css/css-fonts/` `23/29 → 26/29` (+179) & `dom/ranges/` (+105 subtests)
+- `src/js/impl/cssom_rules_impl.cp`: implemented `CSSFontFeatureValuesRule` & `CSSFontFeatureValuesMap` with live `[SameObject]` backing maps (`font-feature-values-map-live.html` **2/2**, `font-feature-values-sameobject.tentative.html` **1/1**, `font_feature_values_map_iteration.html` **1/1 PASS**).
+- `src/js/impl/css_values_valid_impl.cp` & `src/js/impl/cssom_norm_impl.cp`: fixed `isQuotedString`, `font-family` keyword validation, `parseAndNormalizeFontShorthand`, and idempotent `escapeCssQuotedInner` (`test_font_family_parsing.html` **`1,728 → 1,907 / 2,232`**).
+- `src/js/impl/range_impl.cp`: implemented `qjs_range_clone_contents`, fixed `rangeConcatStrings` and `rangeReplaceCharData` (`Range-cloneContents` **141→183/187**, `Range-deleteContents` **12→45/125**, `Range-extractContents` **37→67/187**).
+- `test/stats.md`: **PASS = 7,231 / 11,795 (61.3%)**, `subtests PASS = 297,052 / 513,608`.

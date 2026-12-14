@@ -11263,3 +11263,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-values/urls/cross-origin/` 7/7 (7/7 subtests, 100.0%!, 678ms!)**: `src/js/impl/fonts_impl.cp` L595–L618、L925–L1060 补齐 `FontFace` `cross-origin(anonymous|use-credentials)` + `pipe=header(...)` CORS 校验及 `FontFaceSet.check()` 实现。
   - **`html/browsers/windows/nested-browsing-contexts/`**: **`1/6` → `2/6` (10/16 subtests, 830ms)** — `frameElement.sub.html` **`1/4` → `4/4 PASS`**！
   - SQLite `test/stats.db`: **`PASS = 7,228 / 11,795 (61.3%!)`** | `FAIL = 3,232` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,764 / 513,608**。
+
+- [2026-12-15 Phase 1641] [Agent] 合批编译 4 文件（`temp/fast_build.sh`, 18s, 修复 `cssom_rules_impl.cp` 6 处 `null`/`JS_IsArray` 签名）并验收 **+3 文件、+284 子测试**:
+  - **`css/css-fonts/`**: **`23/29` → `26/29 (89.7%!)`** — 完整实现 `CSSFontFeatureValuesRule` / `CSSFontFeatureValuesMap`（`font-feature-values-map-live.html` **2/2 PASS**、`font-feature-values-sameobject.tentative.html` **1/1 PASS**、`font_feature_values_map_iteration.html` **1/1 PASS**）；`test_font_family_parsing.html` **`1,728/2,232` → `1,907/2,232` (+179)**！
+  - **`dom/ranges/`**: `Range-deleteContents.html` **`12/125` → `45/125` (+33)**、`Range-extractContents.html` **`37/187` → `67/187` (+30)**、`Range-cloneContents.html` **`141/187` → `183/187` (+42，仅剩 4 个 `DocumentType`!)**！
+  - SQLite `test/stats.db`: **`PASS = 7,231 / 11,795 (61.3%!)`** | `FAIL = 3,229` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,052 / 513,608**。

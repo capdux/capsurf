@@ -3231,16 +3231,7 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
         if (std.mem.eql(u8, tk, "/")) return null;
     }
     const fam_str = joinSlices(nctx.alloc, toks.items[idx..], " ");
-    const fam_parts = splitTopLevelComma(nctx.alloc, fam_str);
-    for (fp of fam_parts) {
-        const item = trimCss(fp);
-        if (item.len == 0) return null;
-        if (item.len >= 2 && ((item[0] == '"' && item[item.len - 1] == '"') || (item[0] == '\'' && item[item.len - 1] == '\''))) continue;
-        const ftoks = splitCssTokens(nctx.alloc, item);
-        if (ftoks.len == 0) return null;
-        const ft0 = toLowerAlloc(nctx.alloc, ftoks[0]);
-        if (isDigitAscii(ft0[0]) || isCssWideKeyword(ft0) || std.mem.eql(u8, ft0, "default")) return null;
-    }
+    if (!callIsValidCssValue(nctx, "font-family", fam_str)) return null;
     let out: std.ArrayListUnmanaged([]const u8) = .empty;
     if (style_val.len > 0) out.append(nctx.alloc, style_val) catch {};
     if (variant_val.len > 0) out.append(nctx.alloc, variant_val) catch {};
@@ -4232,7 +4223,13 @@ fn decodeCssEscapes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 fn escapeCssQuotedInner(alloc: std.mem.Allocator, inner: []const u8): []const u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
     out.append(alloc, '"') catch {};
-    for (ch of inner) {
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        let ch = inner[i];
+        if (ch == '\\' && i + 1 < inner.len) {
+            i += 1;
+            ch = inner[i];
+        }
         if (ch == '\\' || ch == '"') out.append(alloc, '\\') catch {};
         out.append(alloc, ch) catch {};
     }

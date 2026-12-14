@@ -129,6 +129,8 @@ pub let g_css_page_rule_class_id: u32 = 0;
 pub let g_css_margin_rule_class_id: u32 = 0;
 pub let g_css_counter_style_rule_class_id: u32 = 0;
 pub let g_css_font_palette_values_rule_class_id: u32 = 0;
+pub let g_css_font_feature_values_rule_class_id: u32 = 0;
+pub let g_css_font_feature_values_map_class_id: u32 = 0;
 pub let g_style_sheet_class_id: u32 = 0;
 pub let g_css_style_sheet_class_id: u32 = 0;
 pub let g_style_sheet_list_class_id: u32 = 0;
@@ -724,6 +726,12 @@ struct CSSRuleData {
     fpv_font_family: ([]u8)?;
     fpv_base_palette: ([]u8)?;
     fpv_override_colors: ([]u8)?;
+    ffv_annotation: JSValue;
+    ffv_ornaments: JSValue;
+    ffv_stylistic: JSValue;
+    ffv_swash: JSValue;
+    ffv_character_variant: JSValue;
+    ffv_styleset: JSValue;
 }
 
 fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
@@ -739,6 +747,12 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
         JS_FreeValueRT(rt, data.on_mutate);
         JS_FreeValueRT(rt, data.serializer);
         JS_FreeValueRT(rt, data.name_list);
+        JS_FreeValueRT(rt, data.ffv_annotation);
+        JS_FreeValueRT(rt, data.ffv_ornaments);
+        JS_FreeValueRT(rt, data.ffv_stylistic);
+        JS_FreeValueRT(rt, data.ffv_swash);
+        JS_FreeValueRT(rt, data.ffv_character_variant);
+        JS_FreeValueRT(rt, data.ffv_styleset);
 
         freeOptSliceAlloc(data.selector_text);
         freeOptSliceAlloc(data.condition_text);
@@ -782,11 +796,17 @@ fn markCSSRuleData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(*JSRuntime, *JSGC
         JS_MarkValue(rt, data.on_mutate, mark_func);
         JS_MarkValue(rt, data.serializer, mark_func);
         JS_MarkValue(rt, data.name_list, mark_func);
+        JS_MarkValue(rt, data.ffv_annotation, mark_func);
+        JS_MarkValue(rt, data.ffv_ornaments, mark_func);
+        JS_MarkValue(rt, data.ffv_stylistic, mark_func);
+        JS_MarkValue(rt, data.ffv_swash, mark_func);
+        JS_MarkValue(rt, data.ffv_character_variant, mark_func);
+        JS_MarkValue(rt, data.ffv_styleset, mark_func);
     }
 }
 
 fn getCSSRuleOpaque(val: JSValue): *!? {
-    const cids: [19]u32 = [
+    const cids: [20]u32 = [
         g_css_rule_class_id,
         g_css_grouping_rule_class_id,
         g_css_condition_rule_class_id,
@@ -806,6 +826,7 @@ fn getCSSRuleOpaque(val: JSValue): *!? {
         g_css_margin_rule_class_id,
         g_css_counter_style_rule_class_id,
         g_css_font_palette_values_rule_class_id,
+        g_css_font_feature_values_rule_class_id,
     ];
     for (cid of cids) {
         if (cid != 0) {
@@ -870,6 +891,12 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         fpv_font_family: null,
         fpv_base_palette: null,
         fpv_override_colors: null,
+        ffv_annotation: jsUndefined(),
+        ffv_ornaments: jsUndefined(),
+        ffv_stylistic: jsUndefined(),
+        ffv_swash: jsUndefined(),
+        ffv_character_variant: jsUndefined(),
+        ffv_styleset: jsUndefined(),
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
@@ -1068,6 +1095,12 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         buf.appendSlice(alloc, "@font-face { ") catch {};
         serializeStyleDeclToBuf(ctx, data.style, &buf);
         buf.appendSlice(alloc, " }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_FONT_FEATURE_VALUES_RULE) {
+        buf.appendSlice(alloc, "@font-feature-values ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.fpv_font_family)) catch {};
+        buf.appendSlice(alloc, " { }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_IMPORT_RULE) {
@@ -2378,6 +2411,10 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             }
         }
         return rule;
+    }
+
+    if (crStartsWithAtKeyword(trimmed, "@font-feature-values")) {
+        return crParseFontFeatureValuesRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
 
     if (crStartsWithAtKeyword(trimmed, "@counter-style")) {
@@ -4285,6 +4322,289 @@ fn crParseCounterStyleRule(
     return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_override_colors));
 }
 
+// --- CSSFontFeatureValuesMap & CSSFontFeatureValuesRule ---
+
+fn createFFVMapInstance(ctx: *JSContext): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_css_font_feature_values_map_class_id);
+    if (jsIsException(obj)) return obj;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const map_ctor = JS_GetPropertyStr(ctx, g, "Map");
+    defer JS_FreeValue(ctx, map_ctor);
+    let no_args: [1]JSValue = [ jsUndefined() ];
+    const backing = JS_CallConstructor(ctx, map_ctor, 0, unsafe { @ptrCast(&no_args[0]) });
+    if (jsIsException(backing)) {
+        JS_FreeValue(ctx, obj);
+        return backing;
+    }
+    * = JS_DefinePropertyValueStr(ctx, obj, "__ffv_map", backing, 0);
+    return obj;
+}
+
+fn ffvMapGetBacking(ctx: *JSContext, this_val: JSValue): JSValue {
+    return JS_GetPropertyStr(ctx, this_val, "__ffv_map");
+}
+
+fn ffvMapNormalizeValues(ctx: *JSContext, val: JSValue): JSValue {
+    const out = JS_NewArray(ctx);
+    if (jsIsException(out)) return out;
+    if (JS_IsArray(val)) {
+        const len_v = JS_GetPropertyStr(ctx, val, "length");
+        let n: i32 = 0;
+        * = JS_ToInt32(ctx, &n, len_v);
+        JS_FreeValue(ctx, len_v);
+        let i: i32 = 0;
+        while (i < n) : (i += 1) {
+            const elem = JS_GetPropertyUint32(ctx, val, @intCast(i));
+            let iv: i32 = 0;
+            * = JS_ToInt32(ctx, &iv, elem);
+            JS_FreeValue(ctx, elem);
+            * = JS_SetPropertyUint32(ctx, out, @intCast(i), jsInt(iv));
+        }
+    } else {
+        let iv: i32 = 0;
+        * = JS_ToInt32(ctx, &iv, val);
+        * = JS_SetPropertyUint32(ctx, out, 0, jsInt(iv));
+    }
+    return out;
+}
+
+fn ffvMapSetRaw(ctx: *JSContext, map_obj: JSValue, key: []const u8, vals: []const i32) {
+    const backing = ffvMapGetBacking(ctx, map_obj);
+    defer JS_FreeValue(ctx, backing);
+    const set_fn = JS_GetPropertyStr(ctx, backing, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    const arr = JS_NewArray(ctx);
+    let i: usize = 0;
+    while (i < vals.len) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, @intCast(i), jsInt(vals[i]));
+    }
+    let args: [2]JSValue = [ jsNewString(ctx, key), arr ];
+    const res = JS_Call(ctx, set_fn, backing, 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, res);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+}
+
+@c fn qjs_css_ffv_map_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_css_ffv_map_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const backing = ffvMapGetBacking(ctx, this_val);
+    if (jsIsUndefined(backing) || jsIsNull(backing)) return jsInt(0);
+    defer JS_FreeValue(ctx, backing);
+    return JS_GetPropertyStr(ctx, backing, "size");
+}
+
+fn ffvMapDelegate(ctx: *JSContext, this_val: JSValue, method: []const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    const backing = ffvMapGetBacking(ctx, this_val);
+    if (jsIsUndefined(backing) || jsIsNull(backing)) return jsUndefined();
+    defer JS_FreeValue(ctx, backing);
+    const fn_val = JS_GetPropertyStr(ctx, backing, unsafe { @ptrCast(method.ptr) });
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    return JS_Call(ctx, fn_val, backing, argc, argv);
+}
+
+@c fn qjs_css_ffv_map_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ffvMapDelegate(ctx, this_val, "get", argc, argv);
+}
+
+@c fn qjs_css_ffv_map_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ffvMapDelegate(ctx, this_val, "has", argc, argv);
+}
+
+@c fn qjs_css_ffv_map_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ffvMapDelegate(ctx, this_val, "delete", argc, argv);
+}
+
+@c fn qjs_css_ffv_map_clear(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let no_args: [1]JSValue = [ jsUndefined() ];
+    const res = ffvMapDelegate(ctx, this_val, "clear", 0, unsafe { @ptrCast(&no_args[0]) });
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+@c fn qjs_css_ffv_map_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let no_args: [1]JSValue = [ jsUndefined() ];
+    return ffvMapDelegate(ctx, this_val, "entries", 0, unsafe { @ptrCast(&no_args[0]) });
+}
+
+@c fn qjs_css_ffv_map_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let no_args: [1]JSValue = [ jsUndefined() ];
+    return ffvMapDelegate(ctx, this_val, "keys", 0, unsafe { @ptrCast(&no_args[0]) });
+}
+
+@c fn qjs_css_ffv_map_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let no_args: [1]JSValue = [ jsUndefined() ];
+    return ffvMapDelegate(ctx, this_val, "values", 0, unsafe { @ptrCast(&no_args[0]) });
+}
+
+@c fn qjs_css_ffv_map_for_each(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ffvMapDelegate(ctx, this_val, "forEach", argc, argv);
+}
+
+@c fn qjs_css_ffv_map_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return webidlThrowTypeError(ctx, "CSSFontFeatureValuesMap.set requires 2 arguments");
+    const backing = ffvMapGetBacking(ctx, this_val);
+    if (jsIsUndefined(backing) || jsIsNull(backing)) return jsUndefined();
+    defer JS_FreeValue(ctx, backing);
+    const set_fn = JS_GetPropertyStr(ctx, backing, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    const key_val = unsafe { argv[0] };
+    const norm_val = ffvMapNormalizeValues(ctx, unsafe { argv[1] });
+    defer JS_FreeValue(ctx, norm_val);
+    let args: [2]JSValue = [ key_val, norm_val ];
+    const res = JS_Call(ctx, set_fn, backing, 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, res);
+    return JS_DupValue(ctx, this_val);
+}
+
+fn crParseFFVBlockDecls(ctx: *JSContext, map_obj: JSValue, decl_body: []const u8) {
+    const alloc = std.heap.c_allocator;
+    let pos: usize = 0;
+    while (pos < decl_body.len) {
+        while (pos < decl_body.len && (decl_body[pos] == ' ' || decl_body[pos] == '\t' || decl_body[pos] == '\n' || decl_body[pos] == '\r' || decl_body[pos] == ';')) : (pos += 1) {}
+        if (pos >= decl_body.len) break;
+        const semi_opt = std.mem.indexOfScalarPos(u8, decl_body, pos, ';');
+        const end_pos = semi_opt ?? decl_body.len;
+        const item = trimAscii(decl_body[pos..end_pos]);
+        pos = end_pos + 1;
+        if (item.len == 0) continue;
+        const colon = std.mem.indexOfScalar(u8, item, ':') orelse continue;
+        const name = trimAscii(item[0..colon]);
+        const val_str = trimAscii(item[(colon + 1)..]);
+        if (name.len == 0 || val_str.len == 0) continue;
+        let nums: std.ArrayListUnmanaged(i32) = .empty;
+        defer nums.deinit(alloc);
+        let it = std.mem.tokenizeAny(u8, val_str, " \t\r\n");
+        while (tok := it.next()) {
+            const v = std.fmt.parseInt(i32, tok, 10) catch continue;
+            nums.append(alloc, v) catch {};
+        }
+        if (nums.items.len > 0) {
+            ffvMapSetRaw(ctx, map_obj, name, nums.items);
+        }
+    }
+}
+
+fn crParseFontFeatureValuesRule(
+    ctx: *JSContext,
+    trimmed: []const u8,
+    parent_sheet: JSValue,
+    parent_rule: JSValue,
+    on_mutate: JSValue,
+): JSValue {
+    const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @font-feature-values rule.", "SyntaxError");
+    };
+    const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @font-feature-values rule.", "SyntaxError");
+    };
+    const family = trimAscii(trimmed[20..open_brace]);
+    const rule = createCSSRuleInstance(ctx, g_css_font_feature_values_rule_class_id, CSS_FONT_FEATURE_VALUES_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_font_feature_values_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        setOptSlice(&rdata.fpv_font_family, family);
+        rdata.ffv_annotation = createFFVMapInstance(ctx);
+        rdata.ffv_ornaments = createFFVMapInstance(ctx);
+        rdata.ffv_stylistic = createFFVMapInstance(ctx);
+        rdata.ffv_swash = createFFVMapInstance(ctx);
+        rdata.ffv_character_variant = createFFVMapInstance(ctx);
+        rdata.ffv_styleset = createFFVMapInstance(ctx);
+
+        const body = trimmed[(open_brace + 1)..close_brace];
+        let pos: usize = 0;
+        while (pos < body.len) {
+            const at_opt = std.mem.indexOfScalarPos(u8, body, pos, '@') orelse break;
+            const b_open_opt = std.mem.indexOfScalarPos(u8, body, at_opt, '{') orelse break;
+            const b_close_opt = crFindMatchingBrace(body, b_open_opt) orelse break;
+            const sec_name = trimAscii(body[(at_opt + 1)..b_open_opt]);
+            const sec_body = body[(b_open_opt + 1)..b_close_opt];
+            if (std.ascii.eqlIgnoreCase(sec_name, "annotation")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_annotation, sec_body);
+            } else if (std.ascii.eqlIgnoreCase(sec_name, "ornaments")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_ornaments, sec_body);
+            } else if (std.ascii.eqlIgnoreCase(sec_name, "stylistic")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_stylistic, sec_body);
+            } else if (std.ascii.eqlIgnoreCase(sec_name, "swash")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_swash, sec_body);
+            } else if (std.ascii.eqlIgnoreCase(sec_name, "character-variant")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_character_variant, sec_body);
+            } else if (std.ascii.eqlIgnoreCase(sec_name, "styleset")) {
+                crParseFFVBlockDecls(ctx, rdata.ffv_styleset, sec_body);
+            }
+            pos = b_close_opt + 1;
+        }
+    }
+    return rule;
+}
+
+@c fn qjs_css_ffv_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_css_ffv_rule_get_font_family(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_font_family));
+}
+
+@c fn qjs_css_ffv_rule_get_annotation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_annotation);
+}
+
+@c fn qjs_css_ffv_rule_get_ornaments(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_ornaments);
+}
+
+@c fn qjs_css_ffv_rule_get_stylistic(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_stylistic);
+}
+
+@c fn qjs_css_ffv_rule_get_swash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_swash);
+}
+
+@c fn qjs_css_ffv_rule_get_character_variant(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_character_variant);
+}
+
+@c fn qjs_css_ffv_rule_get_styleset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.ffv_styleset);
+}
+
 // --- CSSCounterStyleRule ---
 
 @c fn qjs_css_counter_style_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5741,6 +6061,46 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, fpv_proto, "basePalette", qjs_css_font_palette_values_rule_get_base_palette, null);
     webidlDefineGetterSetter(ctx, fpv_proto, "overrideColors", qjs_css_font_palette_values_rule_get_override_colors, null);
     JS_FreeValue(ctx, fpv_proto);
+
+    // 3.17 CSSFontFeatureValuesMap
+    webidlEnsureClassId(rt, &g_css_font_feature_values_map_class_id);
+    let ffvm_def = JSClassDef {
+        class_name: "CSSFontFeatureValuesMap",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_css_font_feature_values_map_class_id, &ffvm_def);
+    const ffvm_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, ffvm_proto, "CSSFontFeatureValuesMap");
+    webidlDefineGetterSetter(ctx, ffvm_proto, "size", qjs_css_ffv_map_get_size, null);
+    webidlDefineMethod(ctx, ffvm_proto, "get", qjs_css_ffv_map_get, 1);
+    webidlDefineMethod(ctx, ffvm_proto, "has", qjs_css_ffv_map_has, 1);
+    webidlDefineMethod(ctx, ffvm_proto, "set", qjs_css_ffv_map_set, 2);
+    webidlDefineMethod(ctx, ffvm_proto, "setMulti", qjs_css_ffv_map_set, 2);
+    webidlDefineMethod(ctx, ffvm_proto, "delete", qjs_css_ffv_map_delete, 1);
+    webidlDefineMethod(ctx, ffvm_proto, "clear", qjs_css_ffv_map_clear, 0);
+    webidlDefineMethod(ctx, ffvm_proto, "entries", qjs_css_ffv_map_entries, 0);
+    webidlDefineMethod(ctx, ffvm_proto, "keys", qjs_css_ffv_map_keys, 0);
+    webidlDefineMethod(ctx, ffvm_proto, "values", qjs_css_ffv_map_values, 0);
+    webidlDefineMethod(ctx, ffvm_proto, "forEach", qjs_css_ffv_map_for_each, 1);
+    defineSymbolIterator(ctx, ffvm_proto, qjs_css_ffv_map_entries);
+    const ffvm_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_ffv_map_ctor, "CSSFontFeatureValuesMap", 0, JS_CFUNC_constructor, 0) };
+    JS_SetConstructor(ctx, ffvm_ctor, ffvm_proto);
+    JS_SetClassProto(ctx, g_css_font_feature_values_map_class_id, ffvm_proto);
+    * = JS_DefinePropertyValueStr(ctx, global_obj, "CSSFontFeatureValuesMap", ffvm_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+
+    // 3.18 CSSFontFeatureValuesRule (extends CSSRule)
+    const ffv_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_font_feature_values_rule_class_id, g_css_rule_class_id, cr_proto, "CSSFontFeatureValuesRule", "CSSFontFeatureValuesRule", qjs_css_ffv_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "fontFamily", qjs_css_ffv_rule_get_font_family, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "annotation", qjs_css_ffv_rule_get_annotation, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "ornaments", qjs_css_ffv_rule_get_ornaments, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "stylistic", qjs_css_ffv_rule_get_stylistic, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "swash", qjs_css_ffv_rule_get_swash, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "characterVariant", qjs_css_ffv_rule_get_character_variant, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "styleset", qjs_css_ffv_rule_get_styleset, null);
+    JS_FreeValue(ctx, ffv_proto);
 
     JS_FreeValue(ctx, cr_proto);
 

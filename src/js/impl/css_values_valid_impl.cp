@@ -339,8 +339,16 @@ fn joinTokens(alloc: std.mem.Allocator, toks: []const []const u8, sep: []const u
 fn isQuotedString(s: []const u8): bool {
     if (s.len < 2) return false;
     const q = s[0];
-    if ((q != '"' && q != '\'') || s[s.len - 1] != q) return false;
-    return true;
+    if (q != '"' && q != '\'') return false;
+    let i: usize = 1;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '\\') {
+            i += 1;
+            continue;
+        }
+        if (s[i] == q) return i == s.len - 1;
+    }
+    return false;
 }
 
 // Parse number prefix: [+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?
@@ -4281,8 +4289,10 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             for (tk of toks) {
                 if (startsWith(tk, "\"") || startsWith(tk, "'")) return false;
                 if (!isValidCssIdent(tk)) return false;
-                if (toks.len > 1 && (inStringList(tk, GENERIC_FAMILIES[0..]) ||
-                    std.mem.eql(u8, tk, "inherit") || std.mem.eql(u8, tk, "initial") || std.mem.eql(u8, tk, "unset") || std.mem.eql(u8, tk, "default"))) {
+                if (toks.len == 1 && (std.mem.eql(u8, tk, "inherit") || std.mem.eql(u8, tk, "initial") || std.mem.eql(u8, tk, "unset") || std.mem.eql(u8, tk, "default"))) {
+                    return false;
+                }
+                if (toks.len > 1 && inStringList(tk, GENERIC_FAMILIES[0..])) {
                     return false;
                 }
             }
