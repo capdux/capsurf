@@ -3211,7 +3211,7 @@ fn resolveWideAndVars(
     const r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
     if (!std.mem.startsWith(u8, kebab, "--")) {
         const tr = trimAscii(r);
-        if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "clip-path")) {
+        if ((eqlIgnoreCase(tr, "initial") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "clip-path")) {
             freeSlice(alloc, r);
             return dupeStr(alloc, "none");
         }
@@ -4848,7 +4848,7 @@ fn evalCssAnimationStyles(
             if (v := val_s) {
                 const tv = trimAscii(v);
                 let resolved_v: []const u8 = "";
-                if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-path")) {
+                if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = dupeStr(alloc, "none") ?? "";
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
@@ -5579,7 +5579,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                 let val_to_set: []const u8 = d.val;
                                 let resolved_ua: ([]u8)? = null;
                                 defer if (ru := resolved_ua) freeSlice(alloc, ru);
-                                if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "clip-path")) {
+                                if ((eqlIgnoreCase(trimAscii(d.val), "initial") || eqlIgnoreCase(trimAscii(d.val), "unset")) && std.mem.eql(u8, d.prop, "clip-path")) {
                                     val_to_set = "none";
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "inherit") && std.mem.eql(u8, d.prop, "clip-path")) {
                                     resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);

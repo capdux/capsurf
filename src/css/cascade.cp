@@ -14343,6 +14343,123 @@ pub struct Cascade {
         return found;
     }
 
+    static fn parseClipPathValue(raw: []const u8): ClipPath? {
+        let s = std.mem.trim(u8, raw, " \t\r\n");
+        if (s.len == 0) return null;
+        if (std.ascii.eqlIgnoreCase(s, "none")) return ClipPath{};
+
+        let ref_box = ClipRefBox.BorderBox;
+        let has_ref_box = false;
+        let lead_pos: usize = 0;
+        if (first_tok := nextCssValueToken(s, &lead_pos)) {
+            if (rb := parseClipRefBox(first_tok)) {
+                ref_box = rb;
+                has_ref_box = true;
+                s = std.mem.trim(u8, s[lead_pos..], " \t\r\n");
+            }
+        }
+        if (s.len == 0 && has_ref_box) {
+            return ClipPath {
+                kind: ClipPathKind.Box,
+                ref_box: ref_box,
+            };
+        }
+
+        let cp_opt: ClipPath? = null;
+        let open_idx: usize = 0;
+        let kind_tag: u8 = 0;
+        if (std.ascii.startsWithIgnoreCase(s, "shape(")) { open_idx = 5; kind_tag = 1; }
+        else if (std.ascii.startsWithIgnoreCase(s, "path(")) { open_idx = 4; kind_tag = 2; }
+        else if (std.ascii.startsWithIgnoreCase(s, "polygon(")) { open_idx = 7; kind_tag = 3; }
+        else if (std.ascii.startsWithIgnoreCase(s, "circle(")) { open_idx = 6; kind_tag = 4; }
+        else if (std.ascii.startsWithIgnoreCase(s, "ellipse(")) { open_idx = 7; kind_tag = 5; }
+        else if (std.ascii.startsWithIgnoreCase(s, "xywh(")) { open_idx = 4; kind_tag = 6; }
+        else if (std.ascii.startsWithIgnoreCase(s, "rect(")) { open_idx = 4; kind_tag = 7; }
+        else return null;
+
+        const close_idx = findClipClosingParen(s, open_idx) ?? return null;
+        const tail = std.mem.trim(u8, s[close_idx + 1 ..], " \t\r\n");
+        if (tail.len > 0) {
+            if (has_ref_box) return null;
+            if (rb := parseClipRefBox(tail)) {
+                ref_box = rb;
+            } else {
+                return null;
+            }
+        }
+        const inner = s[open_idx + 1 .. close_idx];
+        if (kind_tag == 1) cp_opt = parseClipShape(inner)
+        else if (kind_tag == 2) cp_opt = parseClipPathFn(inner)
+        else if (kind_tag == 3) cp_opt = parseClipPolygon(inner)
+        else if (kind_tag == 4) cp_opt = parseClipCircle(inner)
+        else if (kind_tag == 5) cp_opt = parseClipEllipse(inner)
+        else if (kind_tag == 6) cp_opt = parseClipXywh(inner)
+        else if (kind_tag == 7) cp_opt = parseClipRect(inner);
+
+        if (cp := cp_opt) {
+            let cp_mut = cp;
+            cp_mut.ref_box = ref_box;
+            return cp_mut;
+        }
+        return null;
+    }
+
+    static fn getKeyframeClipPathProp(stop: *const KeyframeStop): ClipPath? {
+        let i: usize = 0;
+        let found: ClipPath? = null;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            const pn = canonicalizeCssPropertyName(std.mem.trim(u8, p.name, " \t\r\n"));
+            if (std.ascii.eqlIgnoreCase(pn, "clip-path")) {
+                if (cp := Cascade.parseClipPathValue(p.value)) {
+                    found = cp;
+                }
+            }
+        }
+        return found;
+    }
+
+    static fn interpolateClipPath(
+        out: *ClipPath,
+        a: ClipPath,
+        b: ClipPath,
+        t: f32,
+        fs: f32,
+        root_font_px: f32,
+        vw: f32,
+        vh: f32,
+        is_vert: bool,
+    ) {
+        if (a.kind == ClipPathKind.Polygon && b.kind == ClipPathKind.Polygon && a.point_count == b.point_count && a.point_count > 0 && a.fill_rule_evenodd == b.fill_rule_evenodd) {
+            out.* = a;
+            const cnt = @min(@as(usize, a.point_count), 32);
+            let i: usize = 0;
+            while (i < cnt) : (i += 1) {
+                out.points[i].x = interpolateLpa(a.points[i].x, b.points[i].x, t, fs, root_font_px, vw, vh, is_vert);
+                out.points[i].y = interpolateLpa(a.points[i].y, b.points[i].y, t, fs, root_font_px, vw, vh, is_vert);
+            }
+            out.round_radius = interpolateLpa(a.round_radius, b.round_radius, t, fs, root_font_px, vw, vh, is_vert);
+            return;
+        }
+        if (a.kind == b.kind && (a.kind == ClipPathKind.Circle || a.kind == ClipPathKind.Ellipse)) {
+            out.* = a;
+            out.cx = interpolateLpa(a.cx, b.cx, t, fs, root_font_px, vw, vh, is_vert);
+            out.cy = interpolateLpa(a.cy, b.cy, t, fs, root_font_px, vw, vh, is_vert);
+            if (a.rx.kind == ClipRadiusKind.Length && b.rx.kind == ClipRadiusKind.Length) {
+                out.rx.value = interpolateLpa(a.rx.value, b.rx.value, t, fs, root_font_px, vw, vh, is_vert);
+            } else {
+                out.rx = if (t < 0.5) a.rx else b.rx;
+            }
+            if (a.ry.kind == ClipRadiusKind.Length && b.ry.kind == ClipRadiusKind.Length) {
+                out.ry.value = interpolateLpa(a.ry.value, b.ry.value, t, fs, root_font_px, vw, vh, is_vert);
+            } else {
+                out.ry = if (t < 0.5) a.ry else b.ry;
+            }
+            return;
+        }
+        out.* = if (t < 0.5) a else b;
+    }
+
     static fn applyAnimationKeyframes(
         style: *ComputedStyle,
         sheet: *const StyleSheet,
@@ -14501,6 +14618,21 @@ pub struct Cascade {
             else if (ci == 3) { style.border_right_color = ic; style.has_border_right_color = true; }
             else if (ci == 4) { style.border_bottom_color = ic; style.has_border_bottom_color = true; }
             else if (ci == 5) { style.border_left_color = ic; style.has_border_left_color = true; }
+        }
+
+        if ((style.weights[PROP_CLIP_PATH] >> 63) == 0) {
+            const cp_a = Cascade.getKeyframeClipPathProp(stop_a);
+            const cp_b = Cascade.getKeyframeClipPathProp(stop_b);
+            if (cp_a != null || cp_b != null) {
+                const ca = cp_a ?? style.clip_path;
+                const cb = cp_b ?? style.clip_path;
+                if (ca.kind != ClipPathKind.None && cb.kind != ClipPathKind.None) {
+                    Cascade.interpolateClipPath(&style.clip_path, ca, cb, local_t, fs, root_font_px, vw, vh, is_vert);
+                } else {
+                    style.clip_path = if (local_t < 0.5) ca else cb;
+                }
+                style.clip_path_inset = ClipPathInset{};
+            }
         }
 
         // Custom properties (--*) in @keyframes (supports revert / revert-layer to underlying value)

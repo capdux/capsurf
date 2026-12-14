@@ -5499,3 +5499,7 @@
 ## Phase 1567: `PROP_ZOOM` 像素坐标缩放与 `clip-path: inherit` 动画解析
 - **最小 `zoom` 支持**：在 `cascade.cp` 解析 `zoom` 并按累积 `eff_zoom = parent_zoom * zoom` 缩放 `width`/`height` 与 `clip_path`（`Polygon`/`Circle`/`Ellipse`）的 `CssUnit.Px` 坐标，一次打通 `clip-path-shape-hittest` 与 `clip-path-path-with-zoom-hittest`。
 - **动画 `inherit` 解析**：复用 `getParentComputedProp` 后 `clip-path-interpolation-discrete.html` 推进至仅剩 `from [unset]`。
+
+## Phase 1568: `@keyframes` `clip-path` 插值与 `unset` 归一化
+- **`clip-path` 关键帧插值**：`applyAnimationKeyframes` 原地通过 `out: *ClipPath` 对同顶点数 `Polygon`（含 `shape()`/`path()`）逐点插值，并无缝衔接 `eff_zoom` 像素缩放，`clip-path-shape-interpolation-with-zoom.html` 一次性从 `56,208px` 降至 `0px`。
+- **`unset → "none"` 归一化**：`clip-path` 为非继承属性，3 处关键帧路径统一将 `unset` 映射为 `"none"`，`clip-path-interpolation-discrete.html` 达成 **168/168 (100%)**。
