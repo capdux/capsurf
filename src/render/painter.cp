@@ -4639,7 +4639,31 @@ fn tryPaintWrappedInlineMaskedText(
     return true;
 }
 
-fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId): Rect? {
+fn findLastTextRect(doc: *const Document, styles: []const ComputedStyle, rects: []const Rect, node_id: NodeId): Rect? {
+    let last: Rect? = null;
+    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Text) {
+            const trimmed = std.mem.trim(u8, cn.text_content, " \t\r\n");
+            if (trimmed.len > 0 && @as(usize, ch) < rects.len && rects[@as(usize, ch)].visible) {
+                last = rects[@as(usize, ch)];
+            }
+        } else if (cn.node_type == NodeType.Element) {
+            if (@as(usize, ch) < styles.len && styles[@as(usize, ch)].display.isNone()) {
+                ch = cn.next_sibling;
+                continue;
+            }
+            if (tr := findLastTextRect(doc, styles, rects, ch)) {
+                last = tr;
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return last;
+}
+
+fn findFirstTextRect(doc: *const Document, styles: []const ComputedStyle, rects: []const Rect, node_id: NodeId): Rect? {
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
@@ -4649,7 +4673,19 @@ fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId)
                 return rects[@as(usize, ch)];
             }
         } else if (cn.node_type == NodeType.Element) {
-            if (tr := findFirstTextRect(doc, rects, ch)) {
+            if (@as(usize, ch) < styles.len) {
+                const cst = &styles[@as(usize, ch)];
+                if (cst.display.isNone()) {
+                    ch = cn.next_sibling;
+                    continue;
+                }
+                if (cst.display.isInlineBlock() && cst.overflow_y == .Visible) {
+                    if (tr := findLastTextRect(doc, styles, rects, ch)) {
+                        return tr;
+                    }
+                }
+            }
+            if (tr := findFirstTextRect(doc, styles, rects, ch)) {
                 return tr;
             }
         }
@@ -5571,7 +5607,7 @@ fn paintNodeRecursive(
             if (marker_str.len > 0) {
                 let marker_y = r.y;
                 let line_h = if (style.has_line_height) style.line_height_px else (if (style.font_size_px > 0.0) style.font_size_px * 1.2 else 19.2);
-                if (tr := findFirstTextRect(doc, rects, node_id)) {
+                if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
                     marker_y = tr.y;
                     line_h = tr.height;
                 }

@@ -8054,3 +8054,7 @@
 - `src/render/painter.cp`: 提取 `advanceInlineScaledXImpl` 通过 `prev_ends_ws` 跨递归内联节点折叠空白（**`counters-scope-004.html` 全绿，4/4 `counters-scope-*` 收官！**）。
 - `src/css/cascade.cp`: 补齐 `<ul>`/`<menu>` 隐式 `list-item` `has_shadowing_reset = true`（0 回归，`/css/css-lists/` **156/182, 396/422 = 85.7%**）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步入库 **5,141 PASS / 907 FAIL / 1 TIMEOUT / 5,746 PENDING** 与 **35,019** 测试点。
+
+## Phase 1619: `inline-block` 末行基线对齐 (`findLastTextRect`) & `css-lists` 156/182 零回归 (2026-12-15)
+- `src/render/painter.cp`: 新增 `findLastTextRect` 并扩展 `findFirstTextRect` 对 `display.isInlineBlock() && overflow_y == .Visible` 返回最后一个可见文本矩形（`/css/css-lists/` **156/182, 396/422**, 0 回归）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1619 进展。
