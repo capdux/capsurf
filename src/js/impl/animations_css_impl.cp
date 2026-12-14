@@ -2264,6 +2264,31 @@ fn normalizeClipPathPosKeywords(alloc: std.mem.Allocator, val: []const u8): ([]u
     let fn_name: []const u8 = "";
     let fn_body: []const u8 = "";
     if (!splitSingleFnCall(shape, &fn_name, &fn_body)) return null;
+    if (eqlIgnoreCase(fn_name, "polygon")) {
+        const body_trim = trimAscii(fn_body);
+        if (body_trim.len > 7 && eqlIgnoreCase(body_trim[0..7], "nonzero")) {
+            let rest = trimAscii(body_trim[7..]);
+            if (rest.len > 0 && rest[0] == ',') {
+                rest = trimAscii(rest[1..]);
+                let buf = std.ArrayListUnmanaged(u8).empty;
+                * = buf.appendSlice(alloc, "polygon(") catch {};
+                * = buf.appendSlice(alloc, rest) catch {};
+                * = buf.append(alloc, ')') catch {};
+                if (box.len > 0) {
+                    if (bl := asciiLowerAlloc(alloc, box)) {
+                        defer freeSlice(alloc, bl);
+                        * = buf.append(alloc, ' ') catch {};
+                        * = buf.appendSlice(alloc, bl) catch {};
+                    }
+                }
+                return buf.toOwnedSlice(alloc) catch {
+                    buf.deinit(alloc);
+                    return null;
+                };
+            }
+        }
+        return null;
+    }
     if (!eqlIgnoreCase(fn_name, "circle") && !eqlIgnoreCase(fn_name, "ellipse")) return null;
     const fn_low = asciiLowerAlloc(alloc, fn_name) ?? return null;
     defer freeSlice(alloc, fn_low);

@@ -1086,7 +1086,21 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     }
     JS_FreeValue(ctx, desc);
     if (should_def) {
-        wldDefinePropGetSet(ctx, target_doc, "location", qjs_wld_doc_location_get, qjs_wld_doc_location_set, JS_PROP_ENUMERABLE);
+        let g_fn = unsafe { JS_GetPropertyStr(ctx, g, "__wld_doc_loc_get") };
+        if (!JS_IsFunction(ctx, g_fn)) {
+            JS_FreeValue(ctx, g_fn);
+            g_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_get, "location", 0, JS_CFUNC_generic, 0) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_get", JS_DupValue(ctx, g_fn), 0); }
+        }
+        let s_fn = unsafe { JS_GetPropertyStr(ctx, g, "__wld_doc_loc_set") };
+        if (!JS_IsFunction(ctx, s_fn)) {
+            JS_FreeValue(ctx, s_fn);
+            s_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_set, "location", 1, JS_CFUNC_generic, 0) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_set", JS_DupValue(ctx, s_fn), 0); }
+        }
+        const atom = JS_NewAtom(ctx, "location");
+        defer JS_FreeAtom(ctx, atom);
+        * = JS_DefinePropertyGetSet(ctx, target_doc, atom, g_fn, s_fn, JS_PROP_ENUMERABLE);
     }
 }
 

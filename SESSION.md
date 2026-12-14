@@ -11006,3 +11006,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/encoding/streams/`**：**13/14 → 14/14 (100.0% PASS, 130/130 subtests, 1.96s!)**（`encoding_impl.cp` 原型 getter + `streams_core_impl.cp` `makeReadResultForStream` + `html_image_iframe_impl.cp` `FrameTES`/`FrameTDS` 跨 realm 包装，`realms.window.html` **6/12 → 12/12**！）；
   - **`clip-path-composition.html`**：**128/140 → 139/140**（仅余 1 子测：`polygon(nonzero, 30px 40px)` 省略默认 `nonzero`）；
   - **第 3 轮 3h 审计**：已将上游 WPT 缺陷零破坏性归档、单批合编与 `fast_build.sh` 转译校验固化进 `GEMINI.md`。
+
+### **[Agent]**
+- **Phase 1593 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`clip-path-composition.html`**：**139/140 → 140/140 (100.0% PASS!)**（`animations_css_impl.cp` `normalizeClipPathPosKeywords` 省略 `polygon(nonzero, ...)` 默认 `nonzero, `）；
+  - **`/css/css-animations/`**：**57/58 → 58/58 (100.0% PASS, 435/435 subtests, 11.9s!)**；
+  - **`/html/browsers/history/`**：**16/18 → 17/18**（`window_lifecycle_doc_impl.cp` 缓存 per-realm `location` getter/setter，`document_location.html` **4/4 PASS**，仅余 `navigation-in-onload.html`）；
+  - **`/html/semantics/forms/the-textarea-element/`**：**16/17**（余 `textarea-newline-bidi.html` `248px` `&lrm;` 渲染）。

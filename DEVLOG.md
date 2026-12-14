@@ -5588,3 +5588,7 @@
 ## Phase 1592: 跨 Realm Streams 满分收官与 `clip-path-composition` 139/140
 - **`/encoding/streams/` 14/14 (130/130, 1.96s) 满分收官**：打通 `TextEncoderStream`/`TextDecoderStream` 原型 getter、`FrameTES`/`FrameTDS` realm 包装与 `read()` result / `Uint8Array` 原型归属，一次收官 `realms.window.html` 全部 12 项跨 realm 子测。
 - **`clip-path-composition.html` 128 → 139/140**：`splitSingleFnCall` 嵌套括号配对与 `normalizeClipPathPosKeywords` 一举扫平 11/12 个失败子测，仅差 `polygon(nonzero, ...)` 省略默认 fill-rule。
+
+## Phase 1593: `clip-path-composition` 140/140 & `css-animations` 58/58 双满贯
+- **`clip-path-composition.html` 满分收官**：从 Phase 1590 的 `18/140` 一路推进至 `126→128→139→140/140 (100.0%)`！
+- **`/css/css-animations/` 58/58 (435/435, 11.9s) 满分收官**；`wldDefineDocLocation` 按 realm 复用 `location` 访问器拿下 `document_location.html` (4/4)。

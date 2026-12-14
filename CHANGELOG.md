@@ -7916,3 +7916,8 @@
 - `src/js/impl/animations_css_impl.cp`: `splitSingleFnCall` 支持嵌套括号配对；`interpolateAnimValue` 显式保护 `circle`/`ellipse` 半径关键字走离散回退；新增 `normalizeClipPathPosKeywords` 归一化 `center→50%`（`clip-path-composition.html` **128/140 → 139/140**）。
 - `GEMINI.md`: 第 3 轮 3h 审计规则固化。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1592 进展。
+
+## Phase 1593: `/css/css-animations/` 58/58 (100%), `clip-path-composition` 140/140 (100%) & `document_location` PASS (2026-12-14)
+- `src/js/impl/animations_css_impl.cp`: `normalizeClipPathPosKeywords` 剥离 `polygon(nonzero, ...)` 默认 `nonzero, `（`clip-path-composition.html` **140/140 = 100.0% PASS!**）。
+- `src/js/impl/window_lifecycle_doc_impl.cp`: `wldDefineDocLocation` 在当前 realm 全局对象缓存 `__wld_doc_loc_get`/`__wld_doc_loc_set`，满足 `[LegacyUnforgeable]` getter/setter 函数引用去重（`document_location.html` **4/4 PASS**，`/html/browsers/history/` **17/18**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 `/css/css-animations/` **58/58 (435/435 = 100.0%)** 与 Phase 1593 进展。

@@ -317,7 +317,7 @@
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **11+/23 (`sibling-index-keyframe-*` 10/11 PASS, 28/40 subtests, Phase 1464)** | `palette-mix` 与 `rotate` 转绿 (+2 文件/+4 子测)；仅余 `registered-properties-dynamic` (`--time`/`--angle` `calc`) |
-| `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
+| `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%, Phase 1593 `wpt_native_cli`)** | Phase 1593 修复 `document_location.html` `[LegacyUnforgeable]` getter/setter 去重缓存（16→17/18） | 仅余 `navigation-in-onload.html`（需 popup `<body onload>` + 表单替换导航） |
 | `/css/css-position/static-position/` (26 全量) | **14/26 (14/26, 53.8%, Phase 1575 `wpt_native_cli`)** | Phase 1575 **全部 12/12 `inline-level-absolute-in-block-level-context-001..012` 通关！**（`+8`，`cascade.cp` `PROP_TEXT_ALIGN`/`CssTextAlign` + `moli_adapter.cp` 百分比 `transform_tx`/`transform_ty` 回填 `lbox.transform_matrix`） | 余 `htb-*`(4)、`vlr/vrl-*`(8) |
 | `/html/syntax/` (18 全量) | **6/18 (169/2,417, 33.3%)** | Phase 1217 摸底；`html5lib_url` (`dataset` TypeError)、SVG 大小写、命名字符实体与片段序列化 |
 | `/css/css-grid/grid-lanes/` (14 全量) | **10/14 (90/178, 71.4%)** | Phase 1217 摸底；`grid-lanes` shorthand 计算/序列化/valid 及 `grid-lanes-direction` 序列顺序 |
@@ -458,7 +458,7 @@
 | WPT 模块 / 过滤前缀 | 最近摸底统计 | 本轮新增已修复 (Phase 588–615) | 后续优先修复计划 |
 | :--- | :--- | :--- | :--- |
 | `/css/css-transitions/` | **20/20 PASS (100%)**, 0 FAIL, 0 TIMEOUT (215/215 subtests, Phase 1437 `wpt_native_cli`) | `all-interpolates-same-as-explicit-property` (`125%`) 转绿，已全过不再重测 | — |
-| `/css/css-animations/` | **57/58 PASS**, 1 FAIL, 0 TIMEOUT (434/435 subtests, Phase 1437 `wpt_native_cli`) | `animation-range-start-valid` (`cover calc(1% * sign(...))`) 转绿 | `animation-multiple-from-to` (`100.03px` 微小时间漂移) |
+| `/css/css-animations/` | **58/58 PASS (100.0%, 435/435 subtests, Phase 1593 `wpt_native_cli`)** | Phase 1593 复扫 `WPT_THREADS=1` **58/58 全绿 (11.9s)** | **100% 满贯收官!** |
 | `/css/css-sizing/` | **32/32 PASS (100%)**, 0 FAIL, 0 TIMEOUT (331/331 subtests, Phase 1419 `wpt_native_cli`) | `intrinsic-percent-replaced-{028,033}` 全绿 | — |
 | `/css/css-tables/` | **18/18 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1432 `wpt_native_cli`) | `table-row-group-color-inheritance-001` 转绿，已全过不再重测 | — |
 | `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |
