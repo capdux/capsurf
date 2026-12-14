@@ -202,6 +202,30 @@ fn cssFonts4Weight(inh: f32, is_bolder: bool): f32 {
     }
 }
 
+fn isValidObliqueAngleToken(tok: []const u8): bool {
+    let unit_len: usize = 0;
+    let mult: f64 = 1.0;
+    if (std.ascii.endsWithIgnoreCase(tok, "turn")) {
+        unit_len = 4;
+        mult = 360.0;
+    } else if (std.ascii.endsWithIgnoreCase(tok, "grad")) {
+        unit_len = 4;
+        mult = 0.9;
+    } else if (std.ascii.endsWithIgnoreCase(tok, "deg")) {
+        unit_len = 3;
+        mult = 1.0;
+    } else if (std.ascii.endsWithIgnoreCase(tok, "rad")) {
+        unit_len = 3;
+        mult = 180.0 / std.math.pi;
+    } else {
+        return false;
+    }
+    if (tok.len <= unit_len) return false;
+    const val = std.fmt.parseFloat(f64, tok[0 .. tok.len - unit_len]) catch return false;
+    const deg = val * mult;
+    return deg >= -90.0 && deg <= 90.0;
+}
+
 fn parseFontSizeKeywordPx(s: []const u8, parent_fs: f32): f32? {
     if (std.ascii.eqlIgnoreCase(s, "0")) return 0.0;
     if (std.ascii.eqlIgnoreCase(s, "xx-small")) return 9.0;
@@ -4997,6 +5021,7 @@ pub struct ComputedStyle {
                             _.applyPseudoStyleDecl(is_before, is_after, "line-height", lh_str, root_font_px);
                         }
                     } else if (std.ascii.endsWithIgnoreCase(tok, "deg") || std.ascii.endsWithIgnoreCase(tok, "rad") || std.ascii.endsWithIgnoreCase(tok, "grad") || std.ascii.endsWithIgnoreCase(tok, "turn")) {
+                        if (!isValidObliqueAngleToken(tok)) return;
                         continue;
                     } else if (l := CssLength.parse(tok)) {
                         if (l.unit != CssUnit.Unitless) {
@@ -9070,6 +9095,7 @@ pub struct ComputedStyle {
                             }
                         }
                     } else if (std.ascii.endsWithIgnoreCase(tok, "deg") || std.ascii.endsWithIgnoreCase(tok, "rad") || std.ascii.endsWithIgnoreCase(tok, "grad") || std.ascii.endsWithIgnoreCase(tok, "turn")) {
+                        if (!isValidObliqueAngleToken(tok)) return;
                         continue;
                     } else if (l := CssLength.parse(tok)) {
                         if (l.unit == CssUnit.Unitless) {

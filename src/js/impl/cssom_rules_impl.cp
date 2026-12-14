@@ -3397,6 +3397,49 @@ fn crIsValidPagePseudo(pseudo: []const u8): ([]const u8)? {
     return null;
 }
 
+fn crIsIdentStartByte(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80;
+}
+
+fn crIsIdentCharByte(c: u8): bool {
+    return crIsIdentStartByte(c) || (c >= '0' && c <= '9') || c == '-';
+}
+
+fn crIsValidPageIdent(s: []const u8): bool {
+    if (s.len == 0) return false;
+    if (s.len >= 2 && s[0] == '-' && s[1] == '-') return false;
+    let i: usize = 0;
+    if (s[0] == '-') {
+        if (s.len < 2) return false;
+        if (s[1] == '\\') {
+            if (s.len < 3) return false;
+            i = 3;
+        } else if (crIsIdentStartByte(s[1])) {
+            i = 2;
+        } else {
+            return false;
+        }
+    } else if (s[0] == '\\') {
+        if (s.len < 2) return false;
+        i = 2;
+    } else if (crIsIdentStartByte(s[0])) {
+        i = 1;
+    } else {
+        return false;
+    }
+    while (i < s.len) {
+        if (s[i] == '\\') {
+            if (i + 1 >= s.len) return false;
+            i += 2;
+        } else if (crIsIdentCharByte(s[i])) {
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const trimmed = trimAscii(raw);
     if (trimmed.len == 0) {
@@ -3448,7 +3491,7 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
             }
             const name_part = comp[0..first_colon];
             if (name_part.len > 0) {
-                if (name_part.len >= 2 && name_part[0] == '-' && name_part[1] == '-') {
+                if (!crIsValidPageIdent(name_part)) {
                     out.deinit(alloc);
                     return null;
                 }

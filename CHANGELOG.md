@@ -8058,3 +8058,8 @@
 ## Phase 1619: `inline-block` 末行基线对齐 (`findLastTextRect`) & `css-lists` 156/182 零回归 (2026-12-15)
 - `src/render/painter.cp`: 新增 `findLastTextRect` 并扩展 `findFirstTextRect` 对 `display.isInlineBlock() && overflow_y == .Visible` 返回最后一个可见文本矩形（`/css/css-lists/` **156/182, 396/422**, 0 回归）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1619 进展。
+
+## Phase 1621: DOUBLE 100%! `/css/css-fonts/variations/` 6/6 & `/css/css-page/` 23/23 (248/248!) (2026-12-15)
+- `src/css/cascade.cp`: 新增 `isValidObliqueAngleToken`，在伪元素与主 `font` 简写解析中校验 `oblique` 角度 `[-90deg, 90deg]`（`/css/css-fonts/variations/` **6/6, 75/75 = 100.0% PASS!**）。
+- `src/js/impl/cssom_rules_impl.cp`: 新增 `crIsIdentStartByte`/`crIsIdentCharByte`/`crIsValidPageIdent` 校验 `@page` `<ident-token>`（`/css/css-page/` **23/23, 173/173 = 100.0% PASS!**）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录 4 个新确认 100% 目录（含 `the-stylepropertymap/{declared,inline}/`）。

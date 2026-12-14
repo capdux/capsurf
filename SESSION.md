@@ -11154,3 +11154,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 ### **[Agent]**
 - **Phase 1619 编译与实测（`temp/fast_build.sh` `/dev/shm` **18s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-lists/` 全量 182 项**：**156/182 (396/422, 0 回归, 21.5s)**（`painter.cp` 新增 `findLastTextRect` 实现 `overflow: visible` `inline-block` 末行基线对齐，CSS 2.2 §10.8.1）。
+
+### **[Agent]**
+- **Phase 1621 编译与实测（`temp/fast_build.sh` `/dev/shm` **23s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **DOUBLE 100.0%（`files=29/29 passed | subtests=248/248 passed | 5.49s`!!）**：
+    - **`/css/css-fonts/variations/`**：**5/6 → 6/6 (75/75 = 100.0% PASS, 2.37s!)**（`cascade.cp` 新增 `isValidObliqueAngleToken` 校验 `[-90deg, 90deg]`）；
+    - **`/css/css-page/`**：**6/7 → 23/23 (173/173 = 100.0% PASS, 3.12s!)**（`cssom_rules_impl.cp` 新增 `crIsValidPageIdent` 严格校验 `@page` `<ident-token>`）；
+  - 另确认 `/css/css-typed-om/the-stylepropertymap/declared/` (**12/12**) 与 `/inline/` (**13/13**) 双双 **100.0%**，已原子写入 `test/stats.db`（`IMPORT_JSONL_OK: files=29, subtests=245, bad_lines=0`）。

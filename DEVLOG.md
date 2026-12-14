@@ -5692,3 +5692,7 @@
 
 ## Phase 1619: CSS 2.2 §10.8.1 `inline-block` 末行基线基础
 - 新增 `findLastTextRect` 支持 `overflow: visible` `inline-block` 末行基线对齐，全量 `/css/css-lists/` 保持 **156/182 (396/422)** 零回归。
+
+## Phase 1621: 4 个新 100% 满贯目录 — `fonts/variations` 6/6, `css-page` 23/23, `typed-om` `declared`/`inline`!
+- **单轮 29/29 (248/248, 5.49s)**：`cascade.cp` `oblique` 角度范围校验与 `cssom_rules_impl.cp` `@page` `<ident-token>` 校验一次收官 `/css/css-fonts/variations/` 与 `/css/css-page/`！
+- **SQLite 精确导航价值凸显**：直接通过 `SELECT ... FROM test_files WHERE status='FAIL'` 毫秒级命中「仅剩 1 项」目录，单批连拿 4 个 **100.0%** 通关目录（Phase 1587 至今累计 **19** 个满贯目录！）。
