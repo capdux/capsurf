@@ -5417,3 +5417,7 @@
 ## Phase 1546: TypedOM `CSSMathInvert` / `rotate[xyz]` 与逻辑内边距前置回放
 - **TypedOM 变换序列与归一化**：`CSSMathProduct` 序列化展开 `CSSMathInvert` 输出 `1 / ...`、`parseTransformArgVal` 接通 `parseCssNumericExpr` 与关键字、`parseTransformCssValue` 补齐 `rotatex/y/z` 后一举打通 2 项 TypedOM 测试（+7 子测）。
 - **逻辑内边距与 `direction`/`writing-mode` 顺序**：在常规声明回放前增加 `r_dw` 遍次先确立 `direction`/`writing-mode`，确保 `padding-inline-start` 在 `.rtl` 下正确映射至 `padding-right`。
+
+## Phase 1547: TypedOM 属性类型校验大扫除与 `accent-color` 显式重置
+- **TypedOM 10 项全绿**：统一在 `qjs_spm_set` 引入 `isLengthOrPercentOnlyProperty` 与 4 档 numeric/grid-track 校验模式（覆盖 `CSSStyleValue`、`calc()` 与负 `fr` 拦截），并修复 `transition-property` 多值逗号误拆，使 `/css/css-typed-om/` 跃升至 244/256（95.3%）。
+- **`accent-color: auto/initial`**：在 `dtlResolveAccent` 检测元素自身内联显式 `auto`/`initial` 时直接返回 `"auto"`，避免继续沿父链继承覆盖。

@@ -10539,3 +10539,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-typed-om/stylevalue-normalization/transformvalue-normalization.tentative.html`：**1/1 PASS (28/28 subtests, 249ms)**；
   - `/css/css-typed-om/` 推进至 **234/256**（`css_typed_om_impl.cp` 支持 `CSSMathProduct` 展开 `CSSMathInvert`、`parseTransformArgVal` 解析 `calc()`/关键字、`parseTransformCssValue` 补齐 `rotatex`/`rotatey`/`rotatez`）。
   - `src/css/cascade.cp` & `src/render/painter.cp`：补齐 `padding-inline-*`/`padding-block-*` 逻辑内边距、`direction`/`writing-mode` 前置回放与 `::marker { font-size }`（`l.toPx` 已加 `@floatCast`）。
+
+---
+
+## [2026-12-14 18:47:00] Phase 1547: 11 项全绿（`/css/css-typed-om/` +10 跃升至 244/256 & `accent-color-computed` 7/7）
+
+### **[Agent]**
+- **Phase 1547 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.55s）**：
+  - **`/css/css-typed-om/the-stylepropertymap/properties/` 10/10 全绿**（推进至 **244/256, 95.3%**）：
+    - `coordinate` (**62/62**), `baseline-shift` (**36/36**), `stroke-miterlimit` (**31/31**), `font-size-adjust` (**32/32**), `stroke-opacity` (**31/31**), `fill-opacity` (**31/31**), `tab-size` (**31/31**), `grid-auto-columns-rows` (**72/72**), `grid-template-columns-rows` (**68/68**), `transition-property` (**35/35**)。
+  - `css/css-ui/accent-color-computed.html`：**1/1 PASS (7/7 subtests, 333ms)** -> `/css/css-ui/` **44/47**（仅余 3 项）。
+  - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**36/42**（转交 Phase 1548 收尾最后 6 项）。

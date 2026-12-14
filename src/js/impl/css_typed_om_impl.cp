@@ -6097,12 +6097,62 @@ fn isLengthOrPercentOnlyProperty(prop: []const u8): bool {
     }
     return std.mem.eql(u8, prop, "cx") ||
         std.mem.eql(u8, prop, "cy") ||
+        std.mem.eql(u8, prop, "x") ||
+        std.mem.eql(u8, prop, "y") ||
+        std.mem.eql(u8, prop, "baseline-shift") ||
         std.mem.eql(u8, prop, "border-bottom-right-radius") ||
         std.mem.eql(u8, prop, "border-bottom-left-radius") ||
         std.mem.eql(u8, prop, "border-start-start-radius") ||
         std.mem.eql(u8, prop, "border-start-end-radius") ||
         std.mem.eql(u8, prop, "border-end-start-radius") ||
         std.mem.eql(u8, prop, "border-end-end-radius");
+}
+
+fn isNumberOnlyProperty(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "stroke-miterlimit") ||
+        std.mem.eql(u8, prop, "font-size-adjust");
+}
+
+fn isNumberOrPercentOnlyProperty(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "stroke-opacity") ||
+        std.mem.eql(u8, prop, "fill-opacity") ||
+        std.mem.eql(u8, prop, "opacity");
+}
+
+fn isNumberOrLengthOnlyProperty(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "tab-size");
+}
+
+fn isGridTrackProperty(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "grid-auto-columns") ||
+        std.mem.eql(u8, prop, "grid-auto-rows") ||
+        std.mem.eql(u8, prop, "grid-template-columns") ||
+        std.mem.eql(u8, prop, "grid-template-rows");
+}
+
+fn isInvalidNumericForMode(nt: NumericType, mode: u8): bool {
+    // mode: 1 = number-only, 2 = number-or-percent, 3 = number-or-length, 4 = grid-track
+    if (mode == 1) return !isPureNumberType(nt);
+    if (mode == 2) return nt.length != 0 || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0;
+    if (mode == 3) return nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0 || nt.percent != 0 || nt.percent_hint != -1;
+    if (mode == 4) return isPureNumberType(nt) || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0;
+    return false;
+}
+
+fn isInvalidMathStrForMode(ctx: *JSContext, s: []const u8, mode: u8): bool {
+    const t = trimAscii(s);
+    if (!isMathFuncStart(t)) return false;
+    const mv = parseCssNumericExpr(ctx, t);
+    if (jsIsException(mv)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, mv);
+    if (nt := computeNumericType(mv)) {
+        return isInvalidNumericForMode(nt, mode);
+    }
+    return false;
 }
 
 fn isPureNumberType(t: NumericType): bool {
@@ -7001,7 +7051,7 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
     }
 
     const arr = JS_NewArray(ctx);
-    if (isListValuedProperty(prop)) {
+    if (isListValuedProperty(prop) && !std.mem.eql(u8, prop, "transition-property")) {
         let parts = splitTopLevelCommas(text, alloc);
         defer parts.deinit(alloc);
         let i: u32 = 0;
@@ -7123,7 +7173,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
 
     const arr = JS_NewArray(ctx);
     if (text.len == 0) return arr;
-    if (isListValuedProperty(prop)) {
+    if (isListValuedProperty(prop) && !std.mem.eql(u8, prop, "transition-property")) {
         let parts = splitTopLevelCommas(text, alloc);
         defer parts.deinit(alloc);
         let i: u32 = 0;
@@ -7405,6 +7455,40 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
                         }
                     } else if (isInvalidLengthMathStr(ctx, ts)) {
                         return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
+                    }
+                }
+            }
+            const prop_mode: u8 = if (isNumberOnlyProperty(prop)) 1
+                else if (isNumberOrPercentOnlyProperty(prop)) 2
+                else if (isNumberOrLengthOnlyProperty(prop)) 3
+                else if (isGridTrackProperty(prop)) 4
+                else 0;
+            if (prop_mode != 0) {
+                if (v.tag == JS_TAG_OBJECT && isNumericValueObj(v)) {
+                    if (nt := computeNumericType(v)) {
+                        if (isInvalidNumericForMode(nt, prop_mode)) {
+                            return webidlThrowTypeError(ctx, "Invalid numeric type for property");
+                        }
+                    }
+                    if (prop_mode == 4) {
+                        if (uptr := JS_GetOpaque(v, g_css_unit_value_class_id)) {
+                            const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
+                            if (std.ascii.eqlIgnoreCase(ud.unit, "fr") && ud.value < 0.0) {
+                                return webidlThrowTypeError(ctx, "Negative flex value is invalid");
+                            }
+                        }
+                    }
+                } else {
+                    const ts = trimAscii(s);
+                    if (lit := parseNumericLiteral(ts)) {
+                        if (prop_mode == 4 && std.ascii.eqlIgnoreCase(lit.unit, "fr") && lit.val < 0.0) {
+                            return webidlThrowTypeError(ctx, "Negative flex value is invalid");
+                        }
+                        if (isInvalidNumericForMode(numericTypeForUnit(lit.unit), prop_mode)) {
+                            return webidlThrowTypeError(ctx, "Invalid numeric unit for property");
+                        }
+                    } else if (isInvalidMathStrForMode(ctx, ts, prop_mode)) {
+                        return webidlThrowTypeError(ctx, "Invalid math type for property");
                     }
                 }
             }

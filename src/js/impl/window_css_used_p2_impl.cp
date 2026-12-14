@@ -3784,7 +3784,7 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     let cur_sum: f64 = 0.0;
     for (ti of span_indices) {
         const tr = tracks[ti];
-        cur_sum += if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.base);
+        cur_sum += if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else (tr.intrinsic_limit ?? tr.base));
     }
     let rem = target_size - cur_sum;
     if (rem <= 0.001) return;
@@ -3807,8 +3807,13 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         let consumed: f64 = 0.0;
         for (ti of active.items) {
             let tr = tracks[ti];
-            const cap_lim = if (std.mem.eql(u8, tr.max_type, "fixed")) tr.limit else std.math.inf(f64);
-            const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else tr.base);
+            let cap_lim: f64 = std.math.inf(f64);
+            if (std.mem.eql(u8, tr.max_type, "fixed")) {
+                cap_lim = tr.limit;
+            } else if (il := tr.intrinsic_limit) {
+                cap_lim = il;
+            }
+            const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else (tr.intrinsic_limit ?? tr.base));
             const max_add = if (std.math.isFinite(cap_lim)) @max(0.0, cap_lim - cur_val) else std.math.inf(f64);
             const add = @min(share, max_add);
             if (is_base_pass) {
@@ -3820,7 +3825,7 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
                 }
             } else {
                 if (!std.math.isFinite(tr.limit)) {
-                    tr.limit = tr.base + add;
+                    tr.limit = (tr.intrinsic_limit ?? tr.base) + add;
                 } else {
                     tr.limit += add;
                 }
@@ -3848,6 +3853,23 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             if (tr.limit < tr.base) tr.limit = tr.base;
             if (il := tr.intrinsic_limit) {
                 if (il < tr.base) tr.intrinsic_limit = tr.base;
+            }
+            tracks[ti] = tr;
+        }
+    } else if (!is_base_pass && rem > 0.001 && initial_active.items.len > 0) {
+        const cnt_f: f64 = @floatFromInt(initial_active.items.len);
+        const share = rem / cnt_f;
+        for (ti of initial_active.items) {
+            let tr = tracks[ti];
+            if (!std.math.isFinite(tr.limit)) {
+                tr.limit = (tr.intrinsic_limit ?? tr.base) + share;
+            } else {
+                tr.limit += share;
+            }
+            if (il := tr.intrinsic_limit) {
+                if (tr.limit > il) tr.intrinsic_limit = tr.limit;
+            } else {
+                tr.intrinsic_limit = tr.limit;
             }
             tracks[ti] = tr;
         }
@@ -3911,6 +3933,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         let child_size: f64 = 0.0;
         let track_child_min_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
         let track_child_max_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
+        let span1_tracks: std.AutoHashMapUnmanaged(usize, bool) = .empty;
         let raw_placements: std.ArrayListUnmanaged(P2GridPlacement) = .empty;
         let leading_implicit: f64? = null;
 
@@ -4155,6 +4178,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 }
                 spanned_items.append(p.alloc, P2GridSpanItem{ start: pl.t_idx, end: pl.t_idx + span_count, min: pl.min, max: pl.max }) catch {};
             } else {
+                span1_tracks.put(p.alloc, pl.t_idx, true) catch {};
                 const prev_min = track_child_min_sizes.get(pl.t_idx) ?? 0.0;
                 track_child_min_sizes.put(p.alloc, pl.t_idx, @max(prev_min, pl.min)) catch {};
                 const prev_max = track_child_max_sizes.get(pl.t_idx) ?? 0.0;
@@ -4198,7 +4222,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 tr.min_type = "max-content"; tr.max_type = "max-content";
             } else if (std.mem.eql(u8, t_low, "auto")) {
                 tr.base = c_min; tr.limit = std.math.inf(f64); tr.is_auto_max = true;
-                tr.intrinsic_limit = c_max;
+                tr.intrinsic_limit = if (span1_tracks.contains(tr_idx)) c_max else null;
                 tr.min_type = "auto"; tr.max_type = "auto";
             } else if (p2StartsWithIC(t, "fit-content(") && t[t.len - 1] == ')') {
                 const arg = p2Trim(t[12 .. t.len - 1]);

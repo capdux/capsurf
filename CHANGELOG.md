@@ -7667,3 +7667,9 @@
 - `src/js/impl/css_typed_om_impl.cp`: `serializeTransformNumeric` 展开 `CSSMathInvert`、`parseTransformArgVal` 支持 `calc()` 与关键字、`parseTransformCssValue` 补齐 `rotatex`/`rotatey`/`rotatez`，`cssTransformValue.tentative` (**22/22**) 与 `transformvalue-normalization.tentative` (**28/28**) 双全绿。
 - `src/css/cascade.cp` & `src/render/painter.cp`: 补齐 `padding-inline-*`/`padding-block-*`、`direction`/`writing-mode` 前置回放及 `::marker { font-size }` 支持（修复 `l.toPx` `@floatCast`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1546 进展。
+
+## Phase 1547: `/css/css-typed-om/` +10 (244/256) & `accent-color-computed` (7/7) (2026-12-14)
+- `src/js/impl/css_typed_om_impl.cp`: 补齐长度/百分比、纯数字、数字/百分比、数字/长度与 Grid 轨道属性类型校验，并将 `transition-property` 排除逗号拆分，一次打通 10 项 `/css/css-typed-om/the-stylepropertymap/properties/` 用例（+429 子测全绿）。
+- `src/js/impl/dom_binding_tail_impl.cp`: `dtlResolveAccent` 尊重内联显式 `accent-color: auto/initial`，`accent-color-computed.html` **7/7 (100% PASS)**。
+- `src/js/impl/window_css_used_p2_impl.cp`: 优化 `p2DistributeSpan` 与 `span1_tracks` 区分 `auto` 轨道 `intrinsic_limit`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1547 进展。

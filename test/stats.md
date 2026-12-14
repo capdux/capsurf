@@ -200,7 +200,7 @@
 | `/css/cssom/` (121 非超时) | **114/121** | Phase 1293 修复 `constructRule` `@namespace` `nsOpts` 与 reftest `[id]` 全局挂载（`selectorText-namespace` 5/5、`ruleTypeAndOrder` 7/7、`restyle-001` 1/1、`style-attr-clone` 1/1 通过）；余 7 项 |
 | `/css/css-flexbox/` (261 全量) | **244/261 (571+/666, 93.5%)** | Phase 1299 修复 `flex` 三元速记校验（`flex-shorthand-flex-basis-middle` 2/2）、溢出 `scrollHeight` padding-bottom（`negative-overflow` 11/11）、根滚动条仅缩减 `html`/`body`（`flex-minimum-size-003` 2/2） |
 | `/css/filter-effects/` (164 全量) | **149/164** | Phase 1294 修复 `painter.cp` `overflow: hidden` padding box 裁剪（`clip-under-filter-003` **1/1** 通过）；余 `backdrop-filter`(11)/`SVGFilterElement` 等 |
-| `/css/css-ui/` (47 非超时含 query) | **44/47 (754/772, 93.6%)** | Phase 1291 验证 `caret-color-computed` 与 `interactivity-computed` 通过（**+1/+6**）；仅余 3 项 WPT 上游拼写/旧测试 (`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001`) |
+| `/css/css-ui/` (47 非超时含 query) | **44/47 (759+/772, 93.6%, Phase 1547 `wpt_native_cli`)** | Phase 1547 **`accent-color-computed` (7/7, 333ms)** 全绿（`dtlResolveAccent` 尊重显式 `auto`/`initial`） | 仅余 3 项：`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001` |
 | `/css/css-masking/clip-path/` (61 全量) | **53/61 (146+/159, 86.9%)** | Phase 1294 修复 `clip-path` `initial` 解析与 `circle()` 非负半径裁剪；余 `ellipse`/`inset`/`shape()` 等 |
 | `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
@@ -210,7 +210,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
 | `/dom/nodes/` (251 全量) | **237+/251 (94.4%+, 14,547+/12,729, Phase 1543 增量实测)** | Phase 1543 **`insertion-removing-steps/Node-appendChild-script-and-style` 5/5 (139ms)** 全绿；Phase 1542 **`Document-createEvent.https` 279/279** & **`query-target-in-load-event` 1/1** | `contenttype_datauri_02`, `remove-and-adopt-thcrash` (1/2), `Element-matches` (674/675) |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **234/256 (6,836/6,956, Phase 1546 `wpt_native_cli`)** | Phase 1546 **`cssTransformValue.tentative` (22/22, 128ms)** & **`transformvalue-normalization.tentative` (28/28, 249ms)** 双全绿；Phase 1441 **+8/+24** | 余 22 项 |
+| `/css/css-typed-om/` (256 全量) | **244/256 (95.3%, Phase 1547 `wpt_native_cli`)** | Phase 1547 **`the-stylepropertymap/properties/` +10 全绿**（`coordinate`, `baseline-shift`, `stroke-miterlimit`, `font-size-adjust`, `stroke-opacity`, `fill-opacity`, `tab-size`, `grid-auto-columns-rows`, `grid-template-columns-rows`, `transition-property`）；Phase 1546 **+2** | 余最后 12 项 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |

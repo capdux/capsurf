@@ -2516,6 +2516,20 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
         defer if (nc.len > 0) alloc.free(nc);
         return jsNewString(ctx, nc);
     }
+    if (dtlIsObj(el)) {
+        const inline_st = JS_GetPropertyStr(ctx, el, "style");
+        if (dtlIsObj(inline_st)) {
+            const iv = dtlCsGetPropValue(ctx, alloc, inline_st, "accent-color");
+            JS_FreeValue(ctx, inline_st);
+            defer if (iv.len > 0) alloc.free(iv);
+            const iv_t = dtlTrimAscii(iv);
+            if (dtlAsciiLowerEql(iv_t, "auto") || dtlAsciiLowerEql(iv_t, "initial")) {
+                return jsNewString(ctx, "auto");
+            }
+        } else {
+            JS_FreeValue(ctx, inline_st);
+        }
+    }
 
     let p = if (dtlIsObj(el)) JS_GetPropertyStr(ctx, el, "parentElement") else jsNull();
     while (dtlIsObj(p)) {
