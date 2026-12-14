@@ -7639,3 +7639,10 @@
 - `src/js/impl/index_doc_ext_impl.cp`: `createEvent('TouchEvent')` 校验 `'ontouchstart' in this` 缺失抛 `NotSupportedError`，并映射 `DeviceMotionEvent`/`DeviceOrientationEvent`，`Document-createEvent-touchevent.window.html` **3/3 (100% PASS)**。
 - `src/js/impl/html_image_iframe_impl.cp`: iframe 重定向/加载保留 `#fragment`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1541 进展。
+
+## Phase 1542: `Document-createEvent.https` (279/279), `query-target-in-load-event` & `counter-reset-increment-overflow-underflow` (2026-12-14)
+- `src/js/impl/index_doc_ext_impl.cp` & `src/js/impl/html_innertext_slot_impl.cp`: 移除 `"keyevents"` 映射并为 `Document.prototype` 补充 `ontouch*` 处理器属性，`Document-createEvent.https.html` **279/279 (100% PASS)**（`Document-createEvent-touchevent.window` 保持 **3/3**）。
+- `src/js/impl/selector_impl.cp`: `needsNativeFallbackOverride` 纳入 `:target`，`query-target-in-load-event.html` **1/1 (100% PASS)**。
+- `src/js/impl/window_hit_pointer_impl.cp`: `whpEventHandlerSet` 同步向 `global`/`window`/`globalThis` 注册事件槽位。
+- `src/css/font_face.cp` & `src/css/cascade.cp`: `CssCounterStack.increment` 溢出/下溢保持原值，`counter-reset-increment-overflow-underflow.html` **1/1 (100% PASS)**，并弹出与祖先同名的嵌套 `counter-reset` 与孤立 `list-item` 回退 `disc`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1542 进展。

@@ -1293,6 +1293,28 @@ fn whpIsReflectingAttr(prop: []const u8): bool {
             const sargs: [3]JSValue = [ this_val, ev_name, val ];
             const r = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&sargs[0])) };
             if (jsIsException(r)) whpClearExc(ctx) else JS_FreeValue(ctx, r);
+
+            if (!whpSameObj(global, this_val)) {
+                const gargs: [3]JSValue = [ global, ev_name, val ];
+                const rg = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&gargs[0])) };
+                if (jsIsException(rg)) whpClearExc(ctx) else JS_FreeValue(ctx, rg);
+            }
+            const win_v = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+            if (whpIsObj(win_v) && !whpSameObj(win_v, this_val) && !whpSameObj(win_v, global)) {
+                const wargs: [3]JSValue = [ win_v, ev_name, val ];
+                const rw = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&wargs[0])) };
+                if (jsIsException(rw)) whpClearExc(ctx) else JS_FreeValue(ctx, rw);
+            }
+            JS_FreeValue(ctx, win_v);
+
+            const gt_v = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
+            if (whpIsObj(gt_v) && !whpSameObj(gt_v, this_val) && !whpSameObj(gt_v, global)) {
+                const gtargs: [3]JSValue = [ gt_v, ev_name, val ];
+                const rgt = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&gtargs[0])) };
+                if (jsIsException(rgt)) whpClearExc(ctx) else JS_FreeValue(ctx, rgt);
+            }
+            JS_FreeValue(ctx, gt_v);
+
             JS_FreeValue(ctx, ev_name);
         }
         JS_FreeValue(ctx, set_slot);

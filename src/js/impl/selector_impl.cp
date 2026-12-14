@@ -3804,7 +3804,8 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
         std.mem.indexOf(u8, eff, ":dir(") != null ||
         std.mem.indexOf(u8, eff, ":link") != null ||
         std.mem.indexOf(u8, eff, ":any-link") != null ||
-        std.mem.indexOf(u8, eff, ":visited") != null)
+        std.mem.indexOf(u8, eff, ":visited") != null ||
+        std.mem.indexOf(u8, eff, ":target") != null)
     {
         return true;
     }

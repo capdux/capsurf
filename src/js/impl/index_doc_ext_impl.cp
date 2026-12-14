@@ -607,7 +607,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, key, "dragevent")) return "DragEvent";
     if (std.mem.eql(u8, key, "focusevent")) return "FocusEvent";
     if (std.mem.eql(u8, key, "hashchangeevent")) return "HashChangeEvent";
-    if (std.mem.eql(u8, key, "keyboardevent") || std.mem.eql(u8, key, "keyevents")) return "KeyboardEvent";
+    if (std.mem.eql(u8, key, "keyboardevent")) return "KeyboardEvent";
     if (std.mem.eql(u8, key, "messageevent")) return "MessageEvent";
     if (std.mem.eql(u8, key, "mouseevent") || std.mem.eql(u8, key, "mouseevents")) return "MouseEvent";
     if (std.mem.eql(u8, key, "storageevent")) return "StorageEvent";

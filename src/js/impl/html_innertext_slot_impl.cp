@@ -626,17 +626,24 @@ const GLOBAL_EVENT_HANDLER_NAMES: [86]cstring = [
     "onwaiting", "onwheel",
 ];
 
-const DOC_EXTRA_HANDLER_NAMES: [2]cstring = [
+const DOC_EXTRA_HANDLER_NAMES: [6]cstring = [
     "onvisibilitychange",
     "onsecuritypolicyviolation",
+    "ontouchstart",
+    "ontouchmove",
+    "ontouchend",
+    "ontouchcancel",
 ];
 
 fn itsGetEventHandlerName(idx: i32): [*:0]const u8 {
     if (idx >= 0 && idx < 86) {
         return unsafe { @ptrCast(GLOBAL_EVENT_HANDLER_NAMES[@as(usize, @intCast(idx))].ptr) };
     }
-    if (idx == 86) return unsafe { @ptrCast(DOC_EXTRA_HANDLER_NAMES[0].ptr) };
-    return unsafe { @ptrCast(DOC_EXTRA_HANDLER_NAMES[1].ptr) };
+    const extra_idx = idx - 86;
+    if (extra_idx >= 0 && extra_idx < 6) {
+        return unsafe { @ptrCast(DOC_EXTRA_HANDLER_NAMES[@as(usize, @intCast(extra_idx))].ptr) };
+    }
+    return unsafe { @ptrCast(DOC_EXTRA_HANDLER_NAMES[0].ptr) };
 }
 
 fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
@@ -950,7 +957,7 @@ fn itsInstallEventHandlers(ctx: *JSContext, html_proto: JSValue) {
         defer JS_FreeValue(ctx, doc_proto);
         if (itsIsObject(doc_proto)) {
             let di: usize = 0;
-            while (di < 88) : (di += 1) {
+            while (di < 92) : (di += 1) {
                 const prop = itsGetEventHandlerName(@as(i32, @intCast(di)));
                 if (itsHasOwnPropStr(ctx, doc_proto, prop)) continue;
                 const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_its_doc_ev_get, prop, 0, @as(i32, @intCast(di)), 0, @ptrCast(&dummy[0])) };

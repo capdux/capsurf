@@ -532,7 +532,9 @@ pub struct CssCounterStack {
             i -= 1;
             let e = &_.entries[i];
             if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
-                e.value +|= delta;
+                if (next_val := std.math.add(i32, e.value, delta) catch null) {
+                    e.value = next_val;
+                }
                 return;
             }
         }

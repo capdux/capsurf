@@ -10476,3 +10476,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - 修复：`cascade.cp` `display: contents` 跳过计数器 reset/inc/set 并按树序独立统计 `reversed()` 增量；`moli_adapter.cp` 对 `has_marker_content_none` 映射 `.None` 抑制 `.ListMarker` 盒。
   - `dom/nodes/Document-createEvent-touchevent.window.html`：**1/1 PASS (3/3 subtests, 128ms)** -> `/dom/nodes/` 推进至 **234+/251 (93.2%+)**（`index_doc_ext_impl.cp` 检查 `'ontouchstart' in this` 缺失抛 `NotSupportedError` 并映射 `DeviceMotionEvent`/`DeviceOrientationEvent`）。
   - `dom/nodes/Document-createEvent.https.html`：**272/279**；`dom/nodes/query-target-in-load-event.html`：`0/1`（转交 Phase 1542）。
+
+---
+
+## [2026-12-14 10:28:00] Phase 1542: `Document-createEvent.https` (279/279), `query-target-in-load-event` & `counter-reset-increment-overflow-underflow` 全绿
+
+### **[Agent]**
+- **Phase 1542 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 23.25s）**：
+  - `dom/nodes/Document-createEvent.https.html`：**1/1 PASS (279/279 subtests, 149ms)**（`index_doc_ext_impl.cp` 移除 `"keyevents"`、`html_innertext_slot_impl.cp` 为 `Document.prototype` 补充 `ontouch*`；回归验证 `Document-createEvent-touchevent.window.html` 保持 **3/3 PASS**）。
+  - `dom/nodes/query-target-in-load-event.html`：**1/1 PASS (1/1 subtest, 133ms)**（`selector_impl.cp` `needsNativeFallbackOverride` 纳入 `:target`）。
+  - `/dom/nodes/` 推进至 **236+/251 (94.0%+)**。
+  - `css/css-lists/counter-reset-increment-overflow-underflow.html`：**1/1 PASS (1/1 subtest, 81ms)**（`font_face.cp` `CssCounterStack.increment` 改用 `std.math.add` 溢出不修改）-> `/css/css-lists/` 推进至 **122/182**。
