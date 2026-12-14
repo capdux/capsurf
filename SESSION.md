@@ -10487,3 +10487,17 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/query-target-in-load-event.html`：**1/1 PASS (1/1 subtest, 133ms)**（`selector_impl.cp` `needsNativeFallbackOverride` 纳入 `:target`）。
   - `/dom/nodes/` 推进至 **236+/251 (94.0%+)**。
   - `css/css-lists/counter-reset-increment-overflow-underflow.html`：**1/1 PASS (1/1 subtest, 81ms)**（`font_face.cp` `CssCounterStack.increment` 改用 `std.math.add` 溢出不修改）-> `/css/css-lists/` 推进至 **122/182**。
+
+---
+
+## [2026-12-14 18:19:00] Phase 1543: `counter-003` (1/1) & `Node-appendChild-script-and-style` (5/5) 双全绿 + CP 原生前端动态库架构答复
+
+### **[User]**
+> 我们目前所有功能都是底层 cp 执行的, 是否意味着, 我们可以使用 cp 开发前端应用, cp 编译的动态库通过 capsurf 加载到底层cp底座中运行 这样性能效率是否会提高几倍, 内存占用也低很多
+
+### **[Agent]**
+- **Phase 1543 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.87s）**：
+  - `css/css-lists/counter-003.html`：**1/1 PASS (1/1 subtest, 102ms)**（`taffy_driver.cp` 新增 `td_nodeHasBeforeContent`/`td_nodeHasAfterContent`，补齐空 `<span>` 伪元素空白边界与基线 `descent` 偏移）-> `/css/css-lists/` 推进至 **123/182**。
+  - `dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html`：**1/1 PASS (5/5 subtests, 139ms)**（`node_core_impl.cp` 加固 `getNodeType` 空对象指针守卫、`postInsertHooks`/`detachChildInternal` 清空 `<style>` `_sheet` 缓存）-> `/dom/nodes/` 推进至 **237+/251 (94.4%+)**。
+- **架构答复**：确认可信第一方前端应用完全可以用 CP 编译为 `.so` 动态库挂载至 CapSurf 底座（绕过 QuickJS 与 JS↔CP 胶水层，业务计算/DOM 批量更新提速数倍至数十倍、单实例内存降至百 KB 级），同时说明沙箱隔离边界（不可用于不可信公网网页）与 ABI 稳定性前提，建议与 QuickJS 双轨并存。
+- **恢复双路子智能体**：重派 Phase 1544 两路全新子智能体并行推进。

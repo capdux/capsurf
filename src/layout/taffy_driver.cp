@@ -1162,6 +1162,26 @@ fn td_isLeafInlineContent(node: *const BoxNode): bool {
     return node.style.display != .Inline;
 }
 
+fn td_nodeHasBeforeContent(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
+    if (node.is_anonymous || node.kind == .Replaced || node.kind == .Text || node.kind == .GeneratedContent || node.kind == .ListMarker) {
+        return false;
+    }
+    if (node.dom_node == NULL_NODE) return false;
+    const gp_idx: usize = @as(usize, node.dom_node);
+    if (gp_idx >= ctx.grid_placements.len) return false;
+    return ctx.grid_placements[gp_idx].before_content.len > 0;
+}
+
+fn td_nodeHasAfterContent(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
+    if (node.is_anonymous || node.kind == .Replaced || node.kind == .Text || node.kind == .GeneratedContent || node.kind == .ListMarker) {
+        return false;
+    }
+    if (node.dom_node == NULL_NODE) return false;
+    const gp_idx: usize = @as(usize, node.dom_node);
+    if (gp_idx >= ctx.grid_placements.len) return false;
+    return ctx.grid_placements[gp_idx].after_content.len > 0;
+}
+
 fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool, skip_collapsible_ws: bool): u32 {
     const total = ctx.box_tree.nodes.items.len;
     let cur: u32 = box_id;
@@ -1178,6 +1198,12 @@ fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool
                     break;
                 }
                 const c_node = &ctx.box_tree.nodes.items[@as(usize, container)];
+                if (forward && td_nodeHasAfterContent(ctx, c_node)) {
+                    return container;
+                }
+                if (!forward && td_nodeHasBeforeContent(ctx, c_node)) {
+                    return container;
+                }
                 sib = if (forward) c_node.next_sibling else c_node.prev_sibling;
                 container = c_node.parent;
                 continue;
@@ -1199,11 +1225,20 @@ fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool
                         return sib;
                     }
                 } else {
+                    if (forward && td_nodeHasBeforeContent(ctx, s)) {
+                        return sib;
+                    }
+                    if (!forward && td_nodeHasAfterContent(ctx, s)) {
+                        return sib;
+                    }
                     const child = if (forward) s.first_child else s.last_child;
                     if (child != NULL_BOX_ID) {
                         container = sib;
                         sib = child;
                         continue;
+                    }
+                    if (td_nodeHasBeforeContent(ctx, s) || td_nodeHasAfterContent(ctx, s)) {
+                        return sib;
                     }
                 }
             }
@@ -1213,6 +1248,12 @@ fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool
         const p_idx: usize = @as(usize, b.parent);
         if (p_idx >= total) return NULL_BOX_ID;
         const p = &ctx.box_tree.nodes.items[p_idx];
+        if (forward && td_nodeHasAfterContent(ctx, p)) {
+            return b.parent;
+        }
+        if (!forward && td_nodeHasBeforeContent(ctx, p)) {
+            return b.parent;
+        }
         if (p.style.display != .Inline) {
             return NULL_BOX_ID;
         }
@@ -2529,7 +2570,12 @@ fn td_applyIfcChildVerticalAlign(
             const va_kind = cv.text_extra.vertical_align;
             const c_tid = child_taffy_ids[ci];
             if (va_kind == .Baseline) {
-                if (c_node.style.display == .Inline && c_node.kind != .Replaced && c_node.first_child != NULL_BOX_ID) {
+                if (c_node.style.display == .Inline
+                    && c_node.kind != .Replaced
+                    && (c_node.first_child != NULL_BOX_ID
+                        || td_nodeHasBeforeContent(ctx, c_node)
+                        || td_nodeHasAfterContent(ctx, c_node)))
+                {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                         if (c_style_val.display == .Block) {
                             const p_strut = td_measureLeafText(ctx, c_node.dom_node, c_node, " ", null);

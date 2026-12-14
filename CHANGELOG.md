@@ -7646,3 +7646,8 @@
 - `src/js/impl/window_hit_pointer_impl.cp`: `whpEventHandlerSet` 同步向 `global`/`window`/`globalThis` 注册事件槽位。
 - `src/css/font_face.cp` & `src/css/cascade.cp`: `CssCounterStack.increment` 溢出/下溢保持原值，`counter-reset-increment-overflow-underflow.html` **1/1 (100% PASS)**，并弹出与祖先同名的嵌套 `counter-reset` 与孤立 `list-item` 回退 `disc`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1542 进展。
+
+## Phase 1543: `counter-003` (1/1) & `Node-appendChild-script-and-style` (5/5) (2026-12-14)
+- `src/layout/taffy_driver.cp`: 新增 `td_nodeHasBeforeContent`/`td_nodeHasAfterContent`，修复 `td_findAdjacentIfcLeaf` 与 `td_applyIfcChildVerticalAlign` 对仅含 `::before`/`::after` 空 `<span>` 的空白保留与基线偏移，`counter-003.html` **1/1 (100% PASS)**。
+- `src/js/impl/node_core_impl.cp`: `getNodeType` 补齐 `node.u.uint64 == 0` 空指针守卫，`postInsertHooks`/`detachChildInternal` 对 `<style>` 子节点变动清空 `_sheet` 缓存，`Node-appendChild-script-and-style.html` **5/5 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1543 进展。

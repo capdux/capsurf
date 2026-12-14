@@ -5401,3 +5401,7 @@
 ## Phase 1542: `createEvent` 279/279 通关、`:target` 回退与 CSS 计数器溢出语义
 - **`Document-createEvent.https` 全绿**：移除 `keyevents` 别名并在 `Document.prototype` 补全 `ontouchstart`/`ontouchmove`/`ontouchend`/`ontouchcancel` 槽位（`window` 仍保持无 `ontouchstart`），兼顾 `Document-createEvent.https`（279/279）与 `Document-createEvent-touchevent.window`（3/3）。
 - **`counter-increment` 溢出语义**：`CssCounterStack.increment` 由饱和加法 `+│=` 改为 `std.math.add(i32, e.value, delta) catch null`，按 CSS Lists 3 规范在溢出/下溢时保持原值不变。
+
+## Phase 1543: MOLI 空 `<span>` 伪元素边界与 `<style>` 子节点缓存失效
+- **伪元素叶子 IFC 边界与基线**：`td_findAdjacentIfcLeaf` 与 `td_applyIfcChildVerticalAlign` 原仅检查 `BoxTree` 的 `first_child`，忽略挂在 `grid_placements` 上的 `before_content`/`after_content`；补充 `td_nodeHasBeforeContent`/`td_nodeHasAfterContent` 后打通 `counter-003.html`。
+- **`<style>` 子节点变更与 `getNodeType` 防护**：在向 `<style>` 插入/移除子节点时同步清空 `parent._sheet` 并递增 `__capsurf_cssom_epoch`，并在 `getNodeType` 拦截 `node.u.uint64 == 0` 杜绝空对象指针段错误，`Node-appendChild-script-and-style` 5/5 全绿。

@@ -502,6 +502,7 @@ fn setGlobalInt(ctx: *JSContext, name: [*:0]const u8, val: i32) {
 
 fn getNodeType(ctx: *JSContext, node: JSValue): i32 {
     if (node.tag != JS_TAG_OBJECT) return 0;
+    if (unsafe { node.u.uint64 == 0 }) return 0;
     const nt = JS_GetPropertyStr(ctx, node, "nodeType");
     defer JS_FreeValue(ctx, nt);
     if (nt.tag == JS_TAG_INT || nt.tag == JS_TAG_FLOAT64) {
@@ -1585,6 +1586,15 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
             }
         }
     }
+    if (getNodeType(ctx, parent) == ELEMENT_NODE) {
+        if (ptag := getLowerTagName(ctx, parent, alloc)) {
+            defer alloc.free(ptag);
+            if (std.mem.eql(u8, ptag, "style")) {
+                * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
+                bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+            }
+        }
+    }
 
     const defer_depth = getGlobalInt(ctx, "__capsurf_deferPostInsertionDepth");
     if (defer_depth <= 0) {
@@ -1698,6 +1708,16 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
             defer alloc.free(tag);
             if (std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "link")) {
                 * = JS_SetPropertyStr(ctx, child, "_sheet", jsNull());
+                bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+            }
+        }
+    }
+    if (getNodeType(ctx, parent) == ELEMENT_NODE) {
+        const alloc = std.heap.c_allocator;
+        if (ptag := getLowerTagName(ctx, parent, alloc)) {
+            defer alloc.free(ptag);
+            if (std.mem.eql(u8, ptag, "style")) {
+                * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
             }
         }
@@ -4136,7 +4156,35 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
 @c fn qjs_node_get_owner_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (this_val.tag != JS_TAG_OBJECT || unsafe { this_val.u.uint64 == 0 }) return jsNull();
     if (getNodeType(ctx, this_val) == 9) return jsNull();
+
+    let dummy: [1]JSValue = [jsUndefined()];
+    let curr = qjs_el_get_parent_node(ctx, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
+    let guard: i32 = 0;
+    while (curr.tag == JS_TAG_OBJECT && unsafe { curr.u.uint64 != 0 } && guard < 10000) : (guard += 1) {
+        if (getNodeType(ctx, curr) == 9) {
+            return curr;
+        }
+        const next = qjs_el_get_parent_node(ctx, curr, 0, unsafe { @ptrCast(&dummy[0]) });
+        JS_FreeValue(ctx, curr);
+        curr = next;
+        if (curr.tag != JS_TAG_OBJECT || unsafe { curr.u.uint64 == 0 }) {
+            if (jsIsException(curr)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, curr);
+            }
+            curr = jsUndefined();
+            break;
+        }
+    }
+    if (jsIsException(curr)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, curr);
+    }
+
     const g = JS_GetGlobalObject(ctx);
     const doc = JS_GetPropertyStr(ctx, g, "document");
     JS_FreeValue(ctx, g);
