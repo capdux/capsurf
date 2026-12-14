@@ -240,6 +240,8 @@ pub struct MoliGridItemPlacement {
     height_reverted_to_ua: bool = false,
     before_content: []const u8 = "",
     after_content: []const u8 = "",
+    has_before_content: bool = false,
+    has_after_content: bool = false,
     content_url: []const u8 = "",
     is_ahem: bool = false,
     is_monospace: bool = false,
@@ -1170,7 +1172,7 @@ fn td_nodeHasBeforeContent(ctx: *const TaffyDriverCtx, node: *const BoxNode): bo
     if (node.dom_node == NULL_NODE) return false;
     const gp_idx: usize = @as(usize, node.dom_node);
     if (gp_idx >= ctx.grid_placements.len) return false;
-    return ctx.grid_placements[gp_idx].before_content.len > 0;
+    return ctx.grid_placements[gp_idx].has_before_content || ctx.grid_placements[gp_idx].before_content.len > 0;
 }
 
 fn td_nodeHasAfterContent(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
@@ -1180,7 +1182,7 @@ fn td_nodeHasAfterContent(ctx: *const TaffyDriverCtx, node: *const BoxNode): boo
     if (node.dom_node == NULL_NODE) return false;
     const gp_idx: usize = @as(usize, node.dom_node);
     if (gp_idx >= ctx.grid_placements.len) return false;
-    return ctx.grid_placements[gp_idx].after_content.len > 0;
+    return ctx.grid_placements[gp_idx].has_after_content || ctx.grid_placements[gp_idx].after_content.len > 0;
 }
 
 fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool, skip_collapsible_ws: bool): u32 {
@@ -2740,6 +2742,8 @@ fn td_buildTaffySubtree(
 
     let before_text: []const u8 = "";
     let after_text: []const u8 = "";
+    let has_before_pseudo: bool = false;
+    let has_after_pseudo: bool = false;
     let has_gp: bool = false;
     let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
     if (node.dom_node != NULL_NODE) {
@@ -2817,6 +2821,8 @@ fn td_buildTaffySubtree(
         if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
             before_text = gp.before_content;
             after_text = gp.after_content;
+            has_before_pseudo = gp.has_before_content || gp.before_content.len > 0;
+            has_after_pseudo = gp.has_after_content || gp.after_content.len > 0;
         }
         if (gp.grid_area_raw.len > 0) {
             style.grid_area = gp.grid_area_raw;
@@ -3117,7 +3123,7 @@ fn td_buildTaffySubtree(
     const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
-        if (before_text.len > 0) {
+        if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) {
             const b_tid = td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
             child_taffy_ids.append(ctx.allocator, b_tid)?;
             child_box_ids.append(ctx.allocator, NULL_BOX_ID)?;
@@ -3225,7 +3231,7 @@ fn td_buildTaffySubtree(
             }
             child_id = c_node.next_sibling;
         }
-        if (after_text.len > 0) {
+        if (has_after_pseudo && (after_text.len > 0 || is_flex_or_grid)) {
             const a_tid = td_createPseudoTextLeaf(ctx, node, after_text, cur_avail_w)?;
             child_taffy_ids.append(ctx.allocator, a_tid)?;
             child_box_ids.append(ctx.allocator, NULL_BOX_ID)?;

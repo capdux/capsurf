@@ -5792,3 +5792,7 @@
 ### Phase 1643 (2026-12-15)
 - `cascade.cp` previously only set `grid_row_start_raw` for `grid-area: <ident>`. Expanding all 4 slots per CSS Grid §8.4 closed `grid-placement-using-named-grid-lines-001/002/003.html` in a single shot (**14/18** in `css/css-grid/placement/`).
 - Using `startContainer`'s ownerDocument `createDocumentFragment()` fixed `foreignDoc` adoption in `Range-extractContents.html` (**178/187**).
+
+### Phase 1644 (2026-12-15)
+- `painter.cp` previously disabled rendering on negative `viewBox` dimensions (`<= 0.0`). Distinguishing `== 0.0` (disable) from `< 0.0` (ignore) closed `viewBox-baseVal-change-invalid.html`.
+- Propagated `has_before_content`/`has_after_content` from `moli_adapter.cp` to `taffy_driver.cp` so empty `content: ""` pseudo-elements create grid/flex items.

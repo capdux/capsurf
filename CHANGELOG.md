@@ -8198,3 +8198,8 @@
 - `src/js/impl/range_impl.cp`: added `newDocumentFragmentForNode` preventing cross-document adoption on `foreignDoc` (`Range-extractContents.html` **`176 → 178 / 187`**).
 - `src/js/impl/node_core_impl.cp`: synced `_capsurfDtNormalized` & `_doctype` in `qjs_node_append_child`.
 - `test/stats.md`: **PASS = 7,236 / 11,795 (61.3%)**, `subtests PASS = 297,497 / 513,608`.
+
+### Phase 1644 (2026-12-15) — `svg/coordinate-systems/` `9/15 → 10/15` & `has_before_content` propagation
+- `src/render/painter.cp`: added `parseSvgViewBoxAttr` (ignore negative `viewBox` width/height, disable only on `0`), `<img>` viewBox synthesis validation, and `#viewId` fragment override (`viewBox-baseVal-change-invalid.html` **PASS**; dir **`9/15 → 10/15`**).
+- `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: propagated `has_before_content`/`has_after_content` and generated empty `::before`/`::after` grid/flex leaf nodes.
+- `test/stats.md`: **PASS = 7,237 / 11,795 (61.4%)**, `subtests PASS = 297,498 / 513,608`.

@@ -11280,3 +11280,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/css-grid/placement/`**: **`11/18` → `14/18 (77.8%!)`** — `src/css/cascade.cp` L8828–L8849 修复 `grid-area` 简写 `pcount < 4` 四向展开，`grid-placement-using-named-grid-lines-001/002/003.html` **3/3 PASS (93ms/66ms/68ms!)**。
   - **`dom/ranges/Range-extractContents.html`**: `176/187` → **`178/187 (+2)`**（`range_impl.cp` `newDocumentFragmentForNode` 修复 `foreignDoc` range 17 & 29 跨文档收养）；`node_core_impl.cp` `appendChild` 同步 `_doctype`。
   - SQLite `test/stats.db`: **`PASS = 7,236 / 11,795 (61.3%!)`** | `FAIL = 3,224` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,497 / 513,608**。
+
+- [2026-12-15 Phase 1644] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 19s, `transpiled=3`）并验收入库:
+  - **`svg/coordinate-systems/`**: **`9/15` → `10/15` (2.606s)** — `viewBox-baseVal-change-invalid.html` **PASS**（`painter.cp` 新增 `parseSvgViewBoxAttr` 区分 `viewBox` 负值忽略与 0 值禁用渲染）。
+  - `moli_adapter.cp` + `taffy_driver.cp`: 打通 `has_before_content` / `has_after_content` 语义透传与空内容 `::before`/`::after` 网格/Flex 叶节点生成。
+  - SQLite `test/stats.db`: **`PASS = 7,237 / 11,795 (61.4%!)`** | `FAIL = 3,223` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,498 / 513,608**。

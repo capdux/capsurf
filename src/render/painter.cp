@@ -3261,7 +3261,28 @@ fn paintSvgChildrenDirect(
     }
 }
 
-fn paintSvgContainerRef(
+const ParsedSvgViewBox = struct {
+    min_x: f32 = 0.0,
+    min_y: f32 = 0.0,
+    width: f32 = 0.0,
+    height: f32 = 0.0,
+};
+
+fn parseSvgViewBoxAttr(vb_attr: []const u8): ParsedSvgViewBox? {
+    let it = std.mem.tokenizeAny(u8, vb_attr, " \t\r\n,");
+    const s0 = it.next() ?? return null;
+    const s1 = it.next() ?? return null;
+    const s2 = it.next() ?? return null;
+    const s3 = it.next() ?? return null;
+    if (it.next() != null) return null;
+    const v0 = parseSvgNum(s0) ?? return null;
+    const v1 = parseSvgNum(s1) ?? return null;
+    const v2 = parseSvgNum(s2) ?? return null;
+    const v3 = parseSvgNum(s3) ?? return null;
+    return ParsedSvgViewBox{ min_x: v0, min_y: v1, width: v2, height: v3 };
+}
+
+fn paintSvgContainerRefWithViewBox(
     canvas: *Canvas,
     doc: *const Document,
     styles_opt: ([]const ComputedStyle)?,
@@ -3274,6 +3295,8 @@ fn paintSvgContainerRef(
     current_color: CssColor,
     clip: ClipRect?,
     depth: u32,
+    override_vb: ParsedSvgViewBox?,
+    override_par: ([]const u8)?,
 ) {
     if (depth > 8 || container_id == NULL_NODE || @as(usize, container_id) >= doc.nodes.items.len) return;
     const cnode = &doc.nodes.items[@as(usize, container_id)];
@@ -3284,25 +3307,24 @@ fn paintSvgContainerRef(
     let vb_h: f32 = box_h;
     let has_vb = false;
 
-    if (vb_attr := cnode.getAttribute("viewBox")) {
-        let it = std.mem.tokenizeAny(u8, vb_attr, " ,");
-        if (s0 := it.next()) {
-            if (v0 := parseSvgNum(s0)) min_x = v0;
+    if (ovb := override_vb) {
+        if (ovb.width == 0.0 || ovb.height == 0.0) return;
+        if (ovb.width > 0.0 && ovb.height > 0.0) {
+            min_x = ovb.min_x;
+            min_y = ovb.min_y;
+            vb_w = ovb.width;
+            vb_h = ovb.height;
+            has_vb = true;
         }
-        if (s1 := it.next()) {
-            if (v1 := parseSvgNum(s1)) min_y = v1;
-        }
-        if (s2 := it.next()) {
-            if (v2 := parseSvgNum(s2)) {
-                if (v2 <= 0.0) return;
-                vb_w = v2;
+    } else if (vb_attr := cnode.getAttribute("viewBox")) {
+        if (pvb := parseSvgViewBoxAttr(vb_attr)) {
+            if (pvb.width == 0.0 || pvb.height == 0.0) return;
+            if (pvb.width > 0.0 && pvb.height > 0.0) {
+                min_x = pvb.min_x;
+                min_y = pvb.min_y;
+                vb_w = pvb.width;
+                vb_h = pvb.height;
                 has_vb = true;
-            }
-        }
-        if (s3 := it.next()) {
-            if (v3 := parseSvgNum(s3)) {
-                if (v3 <= 0.0) return;
-                vb_h = v3;
             }
         }
     }
@@ -3312,18 +3334,32 @@ fn paintSvgContainerRef(
     let offset_x: f32 = 0.0;
     let offset_y: f32 = 0.0;
     if (!has_vb) {
+        let synth_ok = true;
         if (wa := cnode.getAttribute("width")) {
-            if (wv := parseNonPctSvgDim(wa)) {
-                if (wv > 0.0) vb_w = wv;
+            if (wv := parseSvgNum(wa)) {
+                if (wv <= 0.0) synth_ok = false;
             }
         }
         if (ha := cnode.getAttribute("height")) {
-            if (hv := parseNonPctSvgDim(ha)) {
-                if (hv > 0.0) vb_h = hv;
+            if (hv := parseSvgNum(ha)) {
+                if (hv <= 0.0) synth_ok = false;
+            }
+        }
+        if (synth_ok) {
+            if (wa := cnode.getAttribute("width")) {
+                if (wv := parseNonPctSvgDim(wa)) {
+                    if (wv > 0.0) vb_w = wv;
+                }
+            }
+            if (ha := cnode.getAttribute("height")) {
+                if (hv := parseNonPctSvgDim(ha)) {
+                    if (hv > 0.0) vb_h = hv;
+                }
             }
         }
     }
-    const par_none = if (pa := cnode.getAttribute("preserveAspectRatio")) std.mem.indexOf(u8, pa, "none") != null else false;
+    const par_attr = override_par ?? cnode.getAttribute("preserveAspectRatio");
+    const par_none = if (pa := par_attr) std.mem.indexOf(u8, pa, "none") != null else false;
     if (vb_w > 0.0 && vb_h > 0.0 && box_w > 0.0 && box_h > 0.0) {
         if (par_none || !has_vb) {
             scale_x = box_w / vb_w;
@@ -3339,6 +3375,23 @@ fn paintSvgContainerRef(
 
     const fill_c = resolveSvgElementFill(doc, cnode, container_id, styles_opt, inherited_fill, current_color);
     paintSvgChildrenDirect(canvas, doc, styles_opt, container_id, box_x + offset_x, box_y + offset_y, min_x, min_y, scale_x, scale_y, vb_w, vb_h, fill_c, current_color, clip, depth + 1);
+}
+
+fn paintSvgContainerRef(
+    canvas: *Canvas,
+    doc: *const Document,
+    styles_opt: ([]const ComputedStyle)?,
+    container_id: NodeId,
+    box_x: f32,
+    box_y: f32,
+    box_w: f32,
+    box_h: f32,
+    inherited_fill: CssColor,
+    current_color: CssColor,
+    clip: ClipRect?,
+    depth: u32,
+) {
+    paintSvgContainerRefWithViewBox(canvas, doc, styles_opt, container_id, box_x, box_y, box_w, box_h, inherited_fill, current_color, clip, depth, null, null);
 }
 
 fn readLocalFilePath(path: []const u8, out_buf: []u8): ([]const u8)? {
@@ -3735,7 +3788,32 @@ fn paintImgSvgBg(
         img_clip = img_clip.intersect(pc);
     }
     if (is_img_elem) {
-        paintSvgContainerRef(canvas, &svg_doc, null, svg_root, box_rect.x, box_rect.y, tile.width, tile.height, CssColor.rgb(0, 0, 0), CssColor.rgb(0, 0, 0), img_clip, 0);
+        let override_vb: ParsedSvgViewBox? = null;
+        let override_par: ([]const u8)? = null;
+        if (!std.mem.startsWith(u8, src, "data:image/svg+xml")) {
+            if (hash_pos := std.mem.indexOfScalar(u8, src, '#')) {
+                const frag = std.mem.trim(u8, src[hash_pos + 1 ..], " \t\r\n");
+                if (frag.len > 0) {
+                    const view_id = findNodeById(&svg_doc, frag);
+                    if (view_id != NULL_NODE) {
+                        const vnode = &svg_doc.nodes.items[@as(usize, view_id)];
+                        if (vnode.hasTag("view")) {
+                            if (vvb_attr := vnode.getAttribute("viewBox")) {
+                                if (pvb := parseSvgViewBoxAttr(vvb_attr)) {
+                                    if (pvb.width > 0.0 && pvb.height > 0.0) {
+                                        override_vb = pvb;
+                                    }
+                                }
+                            }
+                            if (vpar := vnode.getAttribute("preserveAspectRatio")) {
+                                override_par = vpar;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        paintSvgContainerRefWithViewBox(canvas, &svg_doc, null, svg_root, box_rect.x, box_rect.y, tile.width, tile.height, CssColor.rgb(0, 0, 0), CssColor.rgb(0, 0, 0), img_clip, 0, override_vb, override_par);
         return;
     }
 
