@@ -10920,3 +10920,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-masking/mask-image/`**：**14/53 → 39/53 (+25 files, 3.54s, 73.6%)**（3 阶段累计 **`6/53 → 39/53`, +33**!），`mask-mode`/`mask-position`（1~4 值）/`mask-size`（含 `auto`）/`mask-repeat`/外部 SVG 遮罩全部闭环；
   - `/css/css-masking/` 子目录实测跃升至 **136/157 (86.6%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-path/` **59/61**, `mask-image/` **39/53**）；
   - `/css/css-color-adjust/`：零回归保持 **22/36 (165/190, 14.85s)**（`html_image_iframe_impl.cp` `scopeWin` `Proxy` 防止 iframe 具名元素穿透至顶层）。
+
+---
+
+## [2026-12-14 22:31:30] Phase 1583: 十一连满贯 (+11/11)！`/css/css-masking/` 跃升至 147/157 (93.6%)！
+
+### **[Agent]**
+- **Phase 1583 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`css/css-masking/clip-rule/`**：**0/1 → 1/1 (42/42 = 100% PASS, 4.90s)**（`animations_css_impl.cp` `clip-rule` 接入 `allow-discrete` 与 3 处关键字映射）；
+  - **`css/css-masking/hit-test/`**：**1/5 → 5/5 (5/5 = 100% PASS, 3.18s)**（`window_kbd_focus_impl.cp` SVG `<clipPath>` `url(#...)` 与子 `<rect>` 几何盒命中检测）；
+  - **`css/css-masking/mask-image/`**：**39/53 → 45/53 (+6 files, 3.71s, 累计 `6→45/53`, +39!)**（`cascade.cp`/`painter.cp` 单关键词 `50%`、`mask` 简写、双值 `mask-repeat`、`round` 等分、`contain`/`cover`）；
+  - **`/css/css-masking/` 子目录合计**：**147/157 (93.6%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `clip-path/` **59/61**, `mask-image/` **45/53**）。

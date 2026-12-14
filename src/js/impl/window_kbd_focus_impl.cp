@@ -3148,6 +3148,393 @@ fn wkfRectContains(ctx: *JSContext, r: JSValue, x: f64, y: f64): bool {
     return x >= left && x <= right && y >= top && y <= bottom;
 }
 
+fn wkfIsStr(v: JSValue): bool {
+    return v.tag == JS_TAG_STRING;
+}
+
+fn wkfIsSvgNumDelim(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',';
+}
+
+fn wkfParseNextNum(s: []const u8, pos: *usize): f64? {
+    while (pos.* < s.len && wkfIsSvgNumDelim(s[pos.*])) : (pos.* += 1) {}
+    if (pos.* >= s.len) return null;
+    const start = pos.*;
+    if (s[pos.*] == '+' || s[pos.*] == '-') pos.* += 1;
+    let has_digit = false;
+    while (pos.* < s.len && s[pos.*] >= '0' && s[pos.*] <= '9') : (pos.* += 1) {
+        has_digit = true;
+    }
+    if (pos.* < s.len && s[pos.*] == '.') {
+        pos.* += 1;
+        while (pos.* < s.len && s[pos.*] >= '0' && s[pos.*] <= '9') : (pos.* += 1) {
+            has_digit = true;
+        }
+    }
+    if (!has_digit) return null;
+    if (pos.* < s.len && (s[pos.*] == 'e' || s[pos.*] == 'E')) {
+        const esave = pos.*;
+        pos.* += 1;
+        if (pos.* < s.len && (s[pos.*] == '+' || s[pos.*] == '-')) pos.* += 1;
+        let has_exp = false;
+        while (pos.* < s.len && s[pos.*] >= '0' && s[pos.*] <= '9') : (pos.* += 1) {
+            has_exp = true;
+        }
+        if (!has_exp) pos.* = esave;
+    }
+    return std.fmt.parseFloat(f64, s[start..pos.*]) catch null;
+}
+
+fn wkfParsePxVal(s: []const u8, default_v: f64): f64 {
+    let p: usize = 0;
+    return wkfParseNextNum(s, &p) ?? default_v;
+}
+
+fn wkfExtractUrlHashId(s: []const u8): ([]const u8)? {
+    const idx = std.mem.indexOf(u8, s, "url(") ?? return null;
+    let rest = wkfTrimAscii(s[idx + 4..]);
+    if (rest.len == 0) return null;
+    if (rest[0] == '"' || rest[0] == '\'') rest = rest[1..];
+    if (rest.len == 0 || rest[0] != '#') return null;
+    rest = rest[1..];
+    let end: usize = 0;
+    while (end < rest.len && rest[end] != ')' && rest[end] != '"' && rest[end] != '\'' && !wkfIsSvgNumDelim(rest[end])) : (end += 1) {}
+    if (end == 0) return null;
+    return rest[0..end];
+}
+
+fn wkfPointInPolyPts(px: f64, py: f64, pts: []const f64, evenodd: bool): bool {
+    const cnt = pts.len / 2;
+    if (cnt < 3) return false;
+    if (evenodd) {
+        let inside = false;
+        let i: usize = 0;
+        let j: usize = cnt - 1;
+        while (i < cnt) : (i += 1) {
+            const xi = pts[i * 2];
+            const yi = pts[i * 2 + 1];
+            const xj = pts[j * 2];
+            const yj = pts[j * 2 + 1];
+            if ((yi > py) != (yj > py)) {
+                const ix = xj + (py - yj) * (xi - xj) / (yi - yj);
+                if (px < ix) inside = !inside;
+            }
+            j = i;
+        }
+        return inside;
+    }
+    let winding: i32 = 0;
+    let i: usize = 0;
+    let j: usize = cnt - 1;
+    while (i < cnt) : (i += 1) {
+        const xj = pts[j * 2];
+        const yj = pts[j * 2 + 1];
+        const xi = pts[i * 2];
+        const yi = pts[i * 2 + 1];
+        if (yj <= py) {
+            if (yi > py && (xi - xj) * (py - yj) - (px - xj) * (yi - yj) > 0.0) winding += 1;
+        } else {
+            if (yi <= py && (xi - xj) * (py - yj) - (px - xj) * (yi - yj) < 0.0) winding -= 1;
+        }
+        j = i;
+    }
+    return winding != 0;
+}
+
+fn wkfInvertClipTransform(lx: *f64, ly: *f64, xf: []const u8) {
+    if (si := std.mem.indexOf(u8, xf, "scale(")) {
+        let p: usize = si + 6;
+        const sx = wkfParseNextNum(xf, &p) ?? 1.0;
+        const sy = wkfParseNextNum(xf, &p) ?? sx;
+        if (sx != 0.0) lx.* = lx.* / sx;
+        if (sy != 0.0) ly.* = ly.* / sy;
+    } else if (ti := std.mem.indexOf(u8, xf, "translate(")) {
+        let p: usize = ti + 10;
+        const tx = wkfParseNextNum(xf, &p) ?? 0.0;
+        const ty = wkfParseNextNum(xf, &p) ?? 0.0;
+        lx.* = lx.* - tx;
+        ly.* = ly.* - ty;
+    }
+}
+
+fn wkfPointInSvgClipPathEl(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    doc: JSValue,
+    clip_el: JSValue,
+    el_l: f64,
+    el_t: f64,
+    el_w: f64,
+    el_h: f64,
+    px: f64,
+    py: f64,
+    depth: i32,
+): bool {
+    if (depth > 8 || !wkfIsObj(clip_el)) return true;
+
+    const nested_attr = wkfGetAttribute(ctx, clip_el, "clip-path");
+    defer JS_FreeValue(ctx, nested_attr);
+    if (wkfIsObj(nested_attr) || wkfIsStr(nested_attr)) {
+        const ns = wkfToSlice(ctx, alloc, nested_attr);
+        defer alloc.free(ns);
+        if (nid := wkfExtractUrlHashId(ns)) {
+            const nid_js = jsNewString(ctx, nid);
+            const nested_el = wkfCallMethod1(ctx, doc, "getElementById", nid_js);
+            JS_FreeValue(ctx, nid_js);
+            defer JS_FreeValue(ctx, nested_el);
+            if (wkfIsObj(nested_el)) {
+                if (!wkfPointInSvgClipPathEl(ctx, alloc, doc, nested_el, el_l, el_t, el_w, el_h, px, py, depth + 1)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    const units_v = wkfGetAttribute(ctx, clip_el, "clipPathUnits");
+    defer JS_FreeValue(ctx, units_v);
+    let is_obb = false;
+    if (wkfIsStr(units_v)) {
+        const us = wkfToSlice(ctx, alloc, units_v);
+        defer alloc.free(us);
+        is_obb = wkfEql(wkfTrimAscii(us), "objectBoundingBox");
+    }
+
+    let lx = px - el_l;
+    let ly = py - el_t;
+    if (is_obb) {
+        if (el_w <= 0.0 || el_h <= 0.0) return false;
+        lx = lx / el_w;
+        ly = ly / el_h;
+    }
+
+    const xf_v = wkfGetAttribute(ctx, clip_el, "transform");
+    defer JS_FreeValue(ctx, xf_v);
+    if (wkfIsStr(xf_v)) {
+        const xfs = wkfToSlice(ctx, alloc, xf_v);
+        defer alloc.free(xfs);
+        wkfInvertClipTransform(&lx, &ly, xfs);
+    }
+
+    const kids = wkfGetStrProp(ctx, clip_el, "children");
+    defer JS_FreeValue(ctx, kids);
+    if (!wkfIsObj(kids)) return false;
+    const klen = wkfGetArrayLen(ctx, kids);
+    if (klen == 0) return false;
+
+    let ki: u32 = 0;
+    while (ki < klen) : (ki += 1) {
+        const kd = JS_GetPropertyUint32(ctx, kids, ki);
+        defer JS_FreeValue(ctx, kd);
+        if (!wkfIsObj(kd) || wkfGetNodeType(ctx, kd) != 1) continue;
+        const tag = wkfGetTagLower(ctx, alloc, kd);
+        defer alloc.free(tag);
+
+        if (wkfEql(tag, "polygon")) {
+            const pv = wkfGetAttribute(ctx, kd, "points");
+            defer JS_FreeValue(ctx, pv);
+            if (!wkfIsStr(pv)) continue;
+            const ps = wkfToSlice(ctx, alloc, pv);
+            defer alloc.free(ps);
+            let pts: std.ArrayListUnmanaged(f64) = .empty;
+            defer pts.deinit(alloc);
+            let p: usize = 0;
+            while (num := wkfParseNextNum(ps, &p)) {
+                * = pts.append(alloc, num) catch break;
+            }
+            if (wkfPointInPolyPts(lx, ly, pts.items, false)) return true;
+        } else if (wkfEql(tag, "circle")) {
+            const cxv = wkfGetAttribute(ctx, kd, "cx");
+            const cyv = wkfGetAttribute(ctx, kd, "cy");
+            const rv = wkfGetAttribute(ctx, kd, "r");
+            defer JS_FreeValue(ctx, cxv);
+            defer JS_FreeValue(ctx, cyv);
+            defer JS_FreeValue(ctx, rv);
+            const cxs = if (wkfIsStr(cxv)) wkfToSlice(ctx, alloc, cxv) else alloc.alloc(u8, 0) catch "";
+            const cys = if (wkfIsStr(cyv)) wkfToSlice(ctx, alloc, cyv) else alloc.alloc(u8, 0) catch "";
+            const rs = if (wkfIsStr(rv)) wkfToSlice(ctx, alloc, rv) else alloc.alloc(u8, 0) catch "";
+            defer alloc.free(cxs);
+            defer alloc.free(cys);
+            defer alloc.free(rs);
+            const cx = wkfParsePxVal(cxs, 0.0);
+            const cy = wkfParsePxVal(cys, 0.0);
+            const rad = wkfParsePxVal(rs, 0.0);
+            const dx = lx - cx;
+            const dy = ly - cy;
+            if (rad > 0.0 && dx * dx + dy * dy <= rad * rad) return true;
+        } else if (wkfEql(tag, "rect")) {
+            const xv = wkfGetAttribute(ctx, kd, "x");
+            const yv = wkfGetAttribute(ctx, kd, "y");
+            const wv = wkfGetAttribute(ctx, kd, "width");
+            const hv = wkfGetAttribute(ctx, kd, "height");
+            defer JS_FreeValue(ctx, xv);
+            defer JS_FreeValue(ctx, yv);
+            defer JS_FreeValue(ctx, wv);
+            defer JS_FreeValue(ctx, hv);
+            const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else alloc.alloc(u8, 0) catch "";
+            const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else alloc.alloc(u8, 0) catch "";
+            const ws = if (wkfIsStr(wv)) wkfToSlice(ctx, alloc, wv) else alloc.alloc(u8, 0) catch "";
+            const hs = if (wkfIsStr(hv)) wkfToSlice(ctx, alloc, hv) else alloc.alloc(u8, 0) catch "";
+            defer alloc.free(xs);
+            defer alloc.free(ys);
+            defer alloc.free(ws);
+            defer alloc.free(hs);
+            const rx = wkfParsePxVal(xs, 0.0);
+            const ry = wkfParsePxVal(ys, 0.0);
+            const rw = wkfParsePxVal(ws, 0.0);
+            const rh = wkfParsePxVal(hs, 0.0);
+            if (rw > 0.0 && rh > 0.0 && lx >= rx && lx <= rx + rw && ly >= ry && ly <= ry + rh) return true;
+        }
+    }
+    return false;
+}
+
+fn wkfParseInsetBox(s: []const u8, t_out: *f64, r_out: *f64, b_out: *f64, l_out: *f64): bool {
+    const idx = std.mem.indexOf(u8, s, "inset(") ?? return false;
+    let p: usize = idx + 6;
+    const end_rel = std.mem.indexOf(u8, s[p..], ")") ?? return false;
+    const inner = s[p..p + end_rel];
+    let vals: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    let n: usize = 0;
+    let q: usize = 0;
+    while (n < 4) {
+        if (v := wkfParseNextNum(inner, &q)) {
+            vals[n] = v;
+            n += 1;
+            while (q < inner.len && !wkfIsSvgNumDelim(inner[q])) : (q += 1) {}
+        } else {
+            break;
+        }
+    }
+    if (n == 0) return false;
+    if (n == 1) {
+        t_out.* = vals[0];
+        r_out.* = vals[0];
+        b_out.* = vals[0];
+        l_out.* = vals[0];
+    } else if (n == 2) {
+        t_out.* = vals[0];
+        r_out.* = vals[1];
+        b_out.* = vals[0];
+        l_out.* = vals[1];
+    } else if (n == 3) {
+        t_out.* = vals[0];
+        r_out.* = vals[1];
+        b_out.* = vals[2];
+        l_out.* = vals[1];
+    } else {
+        t_out.* = vals[0];
+        r_out.* = vals[1];
+        b_out.* = vals[2];
+        l_out.* = vals[3];
+    }
+    return true;
+}
+
+fn wkfHitTestSvgGeometryChild(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global: JSValue,
+    svg_el: JSValue,
+    x: f64,
+    y: f64,
+): JSValue {
+    const sr = wkfCallMethod0(ctx, svg_el, "getBoundingClientRect");
+    defer JS_FreeValue(ctx, sr);
+    if (!wkfIsObj(sr)) return jsNull();
+    const sl = wkfGetPropF64(ctx, sr, "left", 0.0);
+    const st = wkfGetPropF64(ctx, sr, "top", 0.0);
+    const sw = wkfGetPropF64(ctx, sr, "width", 0.0);
+    const sh = wkfGetPropF64(ctx, sr, "height", 0.0);
+    if (sw <= 0.0 || sh <= 0.0) return jsNull();
+
+    const q = jsNewString(ctx, "rect");
+    const rects = wkfCallMethod1(ctx, svg_el, "querySelectorAll", q);
+    JS_FreeValue(ctx, q);
+    defer JS_FreeValue(ctx, rects);
+    if (!wkfIsObj(rects)) return jsNull();
+    const rlen = wkfGetArrayLen(ctx, rects);
+    let ri: i32 = @as(i32, @intCast(rlen)) - 1;
+    while (ri >= 0) : (ri -= 1) {
+        const rect_el = JS_GetPropertyUint32(ctx, rects, @as(u32, @intCast(ri)));
+        if (!wkfIsObj(rect_el)) {
+            JS_FreeValue(ctx, rect_el);
+            continue;
+        }
+        const cs = wkfGetComputedStyle(ctx, global, rect_el, null);
+        defer JS_FreeValue(ctx, cs);
+        const xv = wkfGetAttribute(ctx, rect_el, "x");
+        const yv = wkfGetAttribute(ctx, rect_el, "y");
+        defer JS_FreeValue(ctx, xv);
+        defer JS_FreeValue(ctx, yv);
+        const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else alloc.alloc(u8, 0) catch "";
+        const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else alloc.alloc(u8, 0) catch "";
+        defer alloc.free(xs);
+        defer alloc.free(ys);
+        const rx = sl + wkfParsePxVal(xs, 0.0);
+        const ry = st + wkfParsePxVal(ys, 0.0);
+        const ws = wkfGetPropSlice(ctx, alloc, cs, "width");
+        const hs = wkfGetPropSlice(ctx, alloc, cs, "height");
+        const sws = wkfGetPropSlice(ctx, alloc, cs, "strokeWidth");
+        defer alloc.free(ws);
+        defer alloc.free(hs);
+        defer alloc.free(sws);
+        const rw = wkfParsePxVal(ws, 0.0);
+        const rh = wkfParsePxVal(hs, 0.0);
+        const stroke_w = wkfParsePxVal(sws, 0.0);
+        const half_sw = stroke_w * 0.5;
+        if (rw <= 0.0 && rh <= 0.0) {
+            JS_FreeValue(ctx, rect_el);
+            continue;
+        }
+        // Check clipped bounds from rect_el itself and ancestor <g> elements up to svg_el.
+        let allowed = x >= rx - half_sw && x <= rx + rw + half_sw && y >= ry - half_sw && y <= ry + rh + half_sw;
+        if (allowed) {
+            let cur = JS_DupValue(ctx, rect_el);
+            let depth: i32 = 0;
+            while (wkfIsObj(cur) && !wkfSameObj(cur, svg_el) && depth < 16) : (depth += 1) {
+                const ccs = wkfGetComputedStyle(ctx, global, cur, null);
+                const cps = wkfGetPropSlice(ctx, alloc, ccs, "clipPath");
+                JS_FreeValue(ctx, ccs);
+                if (cps.len > 0 && !wkfEql(wkfTrimAscii(cps), "none")) {
+                    let it: f64 = 0.0;
+                    let ir: f64 = 0.0;
+                    let ib: f64 = 0.0;
+                    let il: f64 = 0.0;
+                    if (wkfParseInsetBox(cps, &it, &ir, &ib, &il)) {
+                        let bx = rx;
+                        let by = ry;
+                        let bw = rw;
+                        let bh = rh;
+                        if (wkfContains(cps, "stroke-box")) {
+                            bx = rx - half_sw;
+                            by = ry - half_sw;
+                            bw = rw + stroke_w;
+                            bh = rh + stroke_w;
+                        } else if (wkfContains(cps, "view-box")) {
+                            bx = sl;
+                            by = st;
+                            bw = sw;
+                            bh = sh;
+                        }
+                        if (x < bx + il || x > bx + bw - ir || y < by + it || y > by + bh - ib) {
+                            allowed = false;
+                        }
+                    }
+                }
+                alloc.free(cps);
+                if (!allowed) break;
+                const pe = wkfGetStrProp(ctx, cur, "parentElement");
+                JS_FreeValue(ctx, cur);
+                cur = pe;
+            }
+            JS_FreeValue(ctx, cur);
+        }
+        if (allowed) return rect_el;
+        JS_FreeValue(ctx, rect_el);
+    }
+    return jsNull();
+}
+
 @c fn wkfElementFromPointWrapperFn(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3321,6 +3708,56 @@ fn wkfRectContains(ctx: *JSContext, r: JSValue, x: f64, y: f64): bool {
             JS_FreeValue(ctx, rn);
         }
         break;
+    }
+
+    // SVG clip-path: url(#...) hit-testing: if the hit element is clipped out, fall back to its parent.
+    let cp_depth: i32 = 0;
+    while (wkfIsObj(hit) && wkfGetNodeType(ctx, hit) == 1 && !wkfSameObj(hit, body) && !wkfSameObj(hit, doc_el) && cp_depth < 16) : (cp_depth += 1) {
+        const hcs = wkfGetComputedStyle(ctx, global, hit, null);
+        const hcps = wkfGetPropSlice(ctx, alloc, hcs, "clipPath");
+        JS_FreeValue(ctx, hcs);
+        let clipped_out = false;
+        if (cid := wkfExtractUrlHashId(hcps)) {
+            const cid_js = jsNewString(ctx, cid);
+            const clip_el = wkfCallMethod1(ctx, this_val, "getElementById", cid_js);
+            JS_FreeValue(ctx, cid_js);
+            if (wkfIsObj(clip_el)) {
+                const hr = wkfCallMethod0(ctx, hit, "getBoundingClientRect");
+                const hl = wkfGetPropF64(ctx, hr, "left", 0.0);
+                const ht = wkfGetPropF64(ctx, hr, "top", 0.0);
+                const hw = wkfGetPropF64(ctx, hr, "width", 0.0);
+                const hh = wkfGetPropF64(ctx, hr, "height", 0.0);
+                JS_FreeValue(ctx, hr);
+                if (!wkfPointInSvgClipPathEl(ctx, alloc, this_val, clip_el, hl, ht, hw, hh, x, y, 0)) {
+                    clipped_out = true;
+                }
+            }
+            JS_FreeValue(ctx, clip_el);
+        }
+        alloc.free(hcps);
+        if (!clipped_out) break;
+        let pe = wkfGetStrProp(ctx, hit, "parentElement");
+        if (!wkfIsObj(pe)) {
+            JS_FreeValue(ctx, pe);
+            pe = if (wkfIsObj(body)) JS_DupValue(ctx, body) else JS_DupValue(ctx, doc_el);
+        }
+        JS_FreeValue(ctx, hit);
+        hit = pe;
+    }
+
+    // SVG geometry-box hit-testing for <rect> children inside <svg>.
+    if (wkfIsObj(hit) && wkfGetNodeType(ctx, hit) == 1) {
+        const htag = wkfGetTagLower(ctx, alloc, hit);
+        if (wkfEql(htag, "svg")) {
+            const svg_child = wkfHitTestSvgGeometryChild(ctx, alloc, global, hit, x, y);
+            if (wkfIsObj(svg_child)) {
+                JS_FreeValue(ctx, hit);
+                hit = svg_child;
+            } else {
+                JS_FreeValue(ctx, svg_child);
+            }
+        }
+        alloc.free(htag);
     }
 
     const resolved = wkfResolvePseudoHit(ctx, global, hit, x, y);

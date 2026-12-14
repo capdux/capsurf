@@ -3223,6 +3223,18 @@ fn resolveWideAndVars(
             freeSlice(alloc, r);
             return dupeStr(alloc, "none");
         }
+        if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "clip-rule")) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "nonzero");
+        }
+        if ((eqlIgnoreCase(tr, "inherit") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "clip-rule")) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "nonzero");
+        }
         if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "color-scheme")) {
             freeSlice(alloc, r);
             return dupeStr(alloc, "normal");
@@ -4876,6 +4888,10 @@ fn evalCssAnimationStyles(
                     resolved_v = dupeStr(alloc, "none") ?? "";
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
                     resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
+                } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-rule")) {
+                    resolved_v = dupeStr(alloc, "nonzero") ?? "";
+                } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "clip-rule")) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "nonzero") ?? "");
                 } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "color-scheme")) {
                     resolved_v = dupeStr(alloc, "normal") ?? "";
                 } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "color-scheme")) {
@@ -5495,7 +5511,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             if (prev_opt == null || next_opt == null) continue;
             if (std.mem.eql(u8, prev_opt.?, next_opt.?)) continue;
             if (std.mem.eql(u8, prop, "display") || std.mem.eql(u8, prop, "interactivity") ||
-                std.mem.eql(u8, prop, "color-scheme") || std.mem.eql(u8, prop, "forced-color-adjust")) {
+                std.mem.eql(u8, prop, "color-scheme") || std.mem.eql(u8, prop, "forced-color-adjust") ||
+                std.mem.eql(u8, prop, "clip-rule")) {
                 if (!std.mem.eql(u8, spec.behavior, "allow-discrete")) continue;
                 if (std.mem.eql(u8, prop, "display") && eqlIgnoreCase(trimAscii(prev_opt.?), "none")) continue;
             }
@@ -5620,6 +5637,15 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                         val_to_set = ru;
                                     } else {
                                         val_to_set = "none";
+                                    }
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "clip-rule")) {
+                                    val_to_set = "nonzero";
+                                } else if ((eqlIgnoreCase(trimAscii(d.val), "inherit") || eqlIgnoreCase(trimAscii(d.val), "unset")) && std.mem.eql(u8, d.prop, "clip-rule")) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = "nonzero";
                                     }
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "color-scheme")) {
                                     val_to_set = "normal";

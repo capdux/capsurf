@@ -5549,3 +5549,6 @@
 
 ## Phase 1582: 完整 `mask-mode`/`mask-position`/`mask-size`/`mask-repeat` 与 SVG 遮罩栅格化
 - **单轮爆涨 +25 项**：在 `cascade.cp` 完整解析 4 项 `mask-*` 长属性并在 `painter.cp` 实现 `renderExternalSvgToRgba` + `resolveMaskAxisOrigin` + 缩放/平铺/亮度模式采样后，`/css/css-masking/mask-image/` 从 `14/53` 跃升至 **`39/53`（3.54s，仅余 14 项）**！
+
+## Phase 1583: `clip-rule`/`hit-test` 双百通关与 `mask-image` 推进至 45/53
+- **11/11 全中**：`clip-rule/` **42/42 (100%)**、`hit-test/` **5/5 (100%)**、`mask-image/` **45/53 (+6，四阶段累计 +39)**，`/css/css-masking/` 子目录整体达 **147/157 (93.6%)**，仅剩最后 8 项 `mask-image/` 与 2 项 `clip-path/`。

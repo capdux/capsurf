@@ -4055,23 +4055,43 @@ fn buildUrlMaskAlpha(
 
     let tile_w = img_wf;
     let tile_h = img_hf;
-    const has_w = style.mask_size_w_kind != 0;
-    const has_h = style.mask_size_h_kind != 0;
-    if (has_w) {
-        tile_w = if (style.mask_size_w_kind == 2) box_wf * (style.mask_size_w_val / 100.0) else style.mask_size_w_val;
-    }
-    if (has_h) {
-        tile_h = if (style.mask_size_h_kind == 2) box_hf * (style.mask_size_h_val / 100.0) else style.mask_size_h_val;
-    }
-    if (has_w && !has_h && img_wf > 0.0) {
-        tile_h = img_hf * (tile_w / img_wf);
-    } else if (!has_w && has_h && img_hf > 0.0) {
-        tile_w = img_wf * (tile_h / img_hf);
+    if (style.mask_size_w_kind == 3 && img_wf > 0.0 && img_hf > 0.0) {
+        const scale = @min(box_wf / img_wf, box_hf / img_hf);
+        tile_w = img_wf * scale;
+        tile_h = img_hf * scale;
+    } else if (style.mask_size_w_kind == 4 && img_wf > 0.0 && img_hf > 0.0) {
+        const scale = @max(box_wf / img_wf, box_hf / img_hf);
+        tile_w = img_wf * scale;
+        tile_h = img_hf * scale;
+    } else {
+        const has_w = style.mask_size_w_kind != 0;
+        const has_h = style.mask_size_h_kind != 0;
+        if (has_w) {
+            tile_w = if (style.mask_size_w_kind == 2) box_wf * (style.mask_size_w_val / 100.0) else style.mask_size_w_val;
+        }
+        if (has_h) {
+            tile_h = if (style.mask_size_h_kind == 2) box_hf * (style.mask_size_h_val / 100.0) else style.mask_size_h_val;
+        }
+        if (has_w && !has_h && img_wf > 0.0) {
+            tile_h = img_hf * (tile_w / img_wf);
+        } else if (!has_w && has_h && img_hf > 0.0) {
+            tile_w = img_wf * (tile_h / img_hf);
+        }
     }
     if (tile_w <= 0.0 || tile_h <= 0.0) return null;
 
-    const origin_x = resolveMaskAxisOrigin(box_wf, tile_w, style.mask_pos_x);
-    const origin_y = resolveMaskAxisOrigin(box_hf, tile_h, style.mask_pos_y);
+    let origin_x = resolveMaskAxisOrigin(box_wf, tile_w, style.mask_pos_x);
+    let origin_y = resolveMaskAxisOrigin(box_hf, tile_h, style.mask_pos_y);
+    if (style.mask_repeat_x == BgRepeatMode.Round) {
+        const nx = @max(1.0, @round(box_wf / tile_w));
+        tile_w = box_wf / nx;
+        origin_x = 0.0;
+    }
+    if (style.mask_repeat_y == BgRepeatMode.Round) {
+        const ny = @max(1.0, @round(box_hf / tile_h));
+        tile_h = box_hf / ny;
+        origin_y = 0.0;
+    }
     const repeat_x = style.mask_repeat_x != BgRepeatMode.NoRepeat;
     const repeat_y = style.mask_repeat_y != BgRepeatMode.NoRepeat;
     const use_lum = style.mask_mode == MaskMode.Luminance;

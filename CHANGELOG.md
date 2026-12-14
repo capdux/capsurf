@@ -7856,3 +7856,9 @@
 - `src/css/cascade.cp` & `src/render/painter.cp`: 新增 `PROP_MASK_MODE=154`、`PROP_MASK_POSITION=155`、`PROP_MASK_SIZE=156`、`PROP_MASK_REPEAT=157`（`TOTAL_PROP_SLOTS=158`）及 `parseMaskPosition`（1~4 值）、`resolveMaskAxisOrigin`、`renderExternalSvgToRgba`；`/css/css-masking/mask-image/` **14→39/53 (+25, 累计 +33)**，子目录合计 **136/157 (86.6%)**。
 - `src/js/impl/html_image_iframe_impl.cp`: 为 iframe 内联脚本 `with(__capsurf_scope)` 增加 `scopeWin` `Proxy`（未命中时回退 `doc.getElementById`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1582 进展。
+
+## Phase 1583: 十一连满贯 (+11/11)！`/css/css-masking/` 147/157 (93.6%) (2026-12-14)
+- `src/js/impl/animations_css_impl.cp`: `clip-rule` 接入 `allow-discrete` 及 3 处 `initial`/`inherit`/`unset` 映射，`clip-rule/` **1/1 (42/42 = 100%)**。
+- `src/js/impl/window_kbd_focus_impl.cp`: 新增 SVG `<clipPath>` `url(#...)` 逆变换/嵌套命中检测与 `<svg>` 子 `<rect>` 几何盒命中检测（修复 `.empty` 初始化），`hit-test/` **5/5 (100%)**。
+- `src/css/cascade.cp` & `src/render/painter.cp`: 补齐 `mask-position` 单关键词默认 `50%`、`mask` 简写解析、双值 `mask-repeat`、`round` 等分与 `contain`/`cover`，`mask-image/` **39→45/53 (+6)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1583 进展。
