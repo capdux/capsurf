@@ -5483,3 +5483,7 @@
 - **`::marker` 仅限 `list-item` 盒**：无限定选择器 `::marker { counter-increment: my-counter }` 此前在 `html`/`body`/`ol` 上也执行，触发自动建栈与提前递增；加 `has_marker_box` 守卫后 `marker-counter.html` 立即全绿。
 - **`::marker` `\XXXX` 转义解码**：补齐含 `\` 转义但无 `open-quote` 的快路径判定后 `marker-quotes.html` 一次性清零 `57px` 差异。
 - **iframe 内联脚本收集兜底**：`newDoc._children` 为空时 `querySelectorAll("script")` 兜底执行，`contenttype_datauri_02.html` 立即全绿（126ms）。
+
+## Phase 1564: 伪元素 `counter-reset`/`counter-set` 作用域回收与 `ensureChildren` 快路径
+- **`::before`/`::after` 计数器隔离**：伪元素自身声明的 `counter-reset` 在解析完自身 `content` 后必须回退到 `pre_before_scope`/`pre_after_scope`，不得泄漏至宿主子节点或后续兄弟。
+- **`has_shadowing_reset` 回退复盘**：验证发现该弹出逻辑会导致 `counter-list-item-2` 与 `counter-reset-reversed-siblings-003` 回归，即时剔除后恢复 **129/182** 零回归基线。

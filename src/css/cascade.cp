@@ -3980,10 +3980,18 @@ pub struct ComputedStyle {
     marker_font_size_px: f32 = 0.0,
     custom_list_style_buf: [32]u8 = [0; 32],
     custom_list_style_len: usize = 0,
+    before_counter_resets: [2]CssCounterOp = [CssCounterOp{}; 2],
+    before_counter_reset_count: usize = 0,
     before_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
     before_counter_inc_count: usize = 0,
+    before_counter_sets: [2]CssCounterOp = [CssCounterOp{}; 2],
+    before_counter_set_count: usize = 0,
+    after_counter_resets: [2]CssCounterOp = [CssCounterOp{}; 2],
+    after_counter_reset_count: usize = 0,
     after_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
     after_counter_inc_count: usize = 0,
+    after_counter_sets: [2]CssCounterOp = [CssCounterOp{}; 2],
+    after_counter_set_count: usize = 0,
     counter_prefix_buf: [16]u8 = [0; 16],
     counter_prefix_len: usize = 0,
     has_custom_counter_prefix: bool = false,
@@ -13005,6 +13013,20 @@ pub struct Cascade {
                                 if (matched_before_pseudo) style.before_display = d;
                                 if (matched_after_pseudo) style.after_display = d;
                             }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-reset")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 0, true, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_resets[ci] = tmp_ops[ci];
+                                style.before_counter_reset_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_resets[ci] = tmp_ops[ci];
+                                style.after_counter_reset_count = take;
+                            }
                         } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
                             let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
                             const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
@@ -13018,6 +13040,20 @@ pub struct Cascade {
                                 let ci: usize = 0;
                                 while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
                                 style.after_counter_inc_count = take;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-set")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 0, false, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_sets[ci] = tmp_ops[ci];
+                                style.before_counter_set_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_sets[ci] = tmp_ops[ci];
+                                style.after_counter_set_count = take;
                             }
                         } else {
                             style.applyPseudoStyleDecl(matched_before_pseudo, matched_after_pseudo, decl.name, decl.value, effective_root_font_px);
@@ -13069,6 +13105,20 @@ pub struct Cascade {
                                 if (matched_before_pseudo) style.before_display = d;
                                 if (matched_after_pseudo) style.after_display = d;
                             }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-reset")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 0, true, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_resets[ci] = tmp_ops[ci];
+                                style.before_counter_reset_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_resets[ci] = tmp_ops[ci];
+                                style.after_counter_reset_count = take;
+                            }
                         } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
                             let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
                             const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
@@ -13082,6 +13132,20 @@ pub struct Cascade {
                                 let ci: usize = 0;
                                 while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
                                 style.after_counter_inc_count = take;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-set")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 0, false, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_sets[ci] = tmp_ops[ci];
+                                style.before_counter_set_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_sets[ci] = tmp_ops[ci];
+                                style.after_counter_set_count = take;
                             }
                         } else {
                             style.applyPseudoStyleDecl(matched_before_pseudo, matched_after_pseudo, decl.name, decl.value, effective_root_font_px);
@@ -14225,6 +14289,18 @@ pub struct Cascade {
         }
     }
 
+    static fn stackHasCounterBefore(stack: *const CssCounterStack, cname: []const u8, limit: usize): bool {
+        const trimmed = std.mem.trim(u8, cname, " \t\r\n");
+        if (trimmed.len == 0) return false;
+        const bound = @min(limit, stack.count);
+        let i: usize = 0;
+        while (i < bound) : (i += 1) {
+            const e = &stack.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) return true;
+        }
+        return false;
+    }
+
     static fn resolveCountersRecursive(
         doc: *const Document,
         styles: []ComputedStyle,
@@ -14236,6 +14312,8 @@ pub struct Cascade {
         const node = &doc.nodes.items[@as(usize, node_id)];
         let is_contain_style = false;
         let is_contents = false;
+        const entry_stack_count = stack.count;
+        let has_shadowing_reset = false;
         let pre_marker_scope_base = stack.count;
         let has_marker_reset = false;
         if (node.node_type == NodeType.Element) {
@@ -14259,6 +14337,9 @@ pub struct Cascade {
                             const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
                             rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
                         }
+                        if (Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                     }
                 }
@@ -14272,8 +14353,14 @@ pub struct Cascade {
                         } else if (is_rev) {
                             init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
                         }
+                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
+                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped("list-item", 0, false, scope_base);
                     }
                 }
@@ -14357,10 +14444,27 @@ pub struct Cascade {
                 }
             }
 
+            const pre_before_scope = stack.count;
+            let has_before_reset = false;
+            if (st.before_counter_reset_count > 0) {
+                has_before_reset = true;
+                let bri: usize = 0;
+                while (bri < st.before_counter_reset_count) : (bri += 1) {
+                    const bop = &st.before_counter_resets[bri];
+                    stack.pushResetScoped(bop.name[0..bop.name_len], bop.val, bop.reversed, pre_before_scope);
+                }
+            }
             let bci: usize = 0;
             while (bci < st.before_counter_inc_count) : (bci += 1) {
                 const bop = &st.before_counter_incs[bci];
                 stack.increment(bop.name[0..bop.name_len], bop.val);
+            }
+            if (st.before_counter_set_count > 0) {
+                let bsi: usize = 0;
+                while (bsi < st.before_counter_set_count) : (bsi += 1) {
+                    const bop = &st.before_counter_sets[bsi];
+                    stack.setCounter(bop.name[0..bop.name_len], bop.val);
+                }
             }
             if (st.before_content_expr_len > 0) {
                 if (wlen := resolvePseudoContentExpr(st.before_content_expr_buf[0..st.before_content_expr_len], node, stack, st.before_content_buf[0..])) {
@@ -14368,7 +14472,10 @@ pub struct Cascade {
                     st.has_before_content = true;
                 }
             }
-            if (st.after_counter_inc_count == 0 && st.after_content_expr_len > 0) {
+            if (has_before_reset) {
+                stack.count = pre_before_scope;
+            }
+            if (st.after_counter_reset_count == 0 && st.after_counter_inc_count == 0 && st.after_counter_set_count == 0 && st.after_content_expr_len > 0) {
                 if (wlen := resolvePseudoContentExpr(st.after_content_expr_buf[0..st.after_content_expr_len], node, stack, st.after_content_buf[0..])) {
                     st.after_content_len = wlen;
                     st.has_after_content = true;
@@ -14405,17 +14512,37 @@ pub struct Cascade {
             }
             if (node.node_type == NodeType.Element) {
                 let st_after = &styles[@as(usize, node_id)];
-                if (st_after.after_counter_inc_count > 0) {
+                if (st_after.after_counter_reset_count > 0 || st_after.after_counter_inc_count > 0 || st_after.after_counter_set_count > 0) {
+                    const pre_after_scope = stack.count;
+                    let has_after_reset = false;
+                    if (st_after.after_counter_reset_count > 0) {
+                        has_after_reset = true;
+                        let ari: usize = 0;
+                        while (ari < st_after.after_counter_reset_count) : (ari += 1) {
+                            const aop = &st_after.after_counter_resets[ari];
+                            stack.pushResetScoped(aop.name[0..aop.name_len], aop.val, aop.reversed, pre_after_scope);
+                        }
+                    }
                     let aci: usize = 0;
                     while (aci < st_after.after_counter_inc_count) : (aci += 1) {
                         const aop = &st_after.after_counter_incs[aci];
                         stack.increment(aop.name[0..aop.name_len], aop.val);
+                    }
+                    if (st_after.after_counter_set_count > 0) {
+                        let asi: usize = 0;
+                        while (asi < st_after.after_counter_set_count) : (asi += 1) {
+                            const aop = &st_after.after_counter_sets[asi];
+                            stack.setCounter(aop.name[0..aop.name_len], aop.val);
+                        }
                     }
                     if (st_after.after_content_expr_len > 0) {
                         if (wlen := resolvePseudoContentExpr(st_after.after_content_expr_buf[0..st_after.after_content_expr_len], node, stack, st_after.after_content_buf[0..])) {
                             st_after.after_content_len = wlen;
                             st_after.has_after_content = true;
                         }
+                    }
+                    if (has_after_reset) {
+                        stack.count = pre_after_scope;
                     }
                 }
             }
@@ -15026,6 +15153,20 @@ pub struct Cascade {
                 if (matched_before) st.before_display = d;
                 if (matched_after) st.after_display = d;
             }
+        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-reset")) {
+            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+            const cnt = parseCounterOps(decl.value, 0, true, &tmp_ops);
+            const take = @min(cnt, 2);
+            if (matched_before) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.before_counter_resets[ci_op] = tmp_ops[ci_op];
+                st.before_counter_reset_count = take;
+            }
+            if (matched_after) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.after_counter_resets[ci_op] = tmp_ops[ci_op];
+                st.after_counter_reset_count = take;
+            }
         } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
             let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
             const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
@@ -15039,6 +15180,20 @@ pub struct Cascade {
                 let ci_op: usize = 0;
                 while (ci_op < take) : (ci_op += 1) st.after_counter_incs[ci_op] = tmp_ops[ci_op];
                 st.after_counter_inc_count = take;
+            }
+        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-set")) {
+            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+            const cnt = parseCounterOps(decl.value, 0, false, &tmp_ops);
+            const take = @min(cnt, 2);
+            if (matched_before) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.before_counter_sets[ci_op] = tmp_ops[ci_op];
+                st.before_counter_set_count = take;
+            }
+            if (matched_after) {
+                let ci_op: usize = 0;
+                while (ci_op < take) : (ci_op += 1) st.after_counter_sets[ci_op] = tmp_ops[ci_op];
+                st.after_counter_set_count = take;
             }
         } else {
             st.applyPseudoStyleDecl(matched_before, matched_after, decl.name, decl.value, effective_root_font_px);

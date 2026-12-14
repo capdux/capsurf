@@ -7760,3 +7760,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`: `iiExecuteIframeInlineScripts` 在 `collect(doc)` 后增加 `doc.querySelectorAll("script")` 兜底（`contenttype_datauri_02.html` **1/1 PASS, 126ms**）。
 - `src/js/impl/index_boot_impl.cp`: `ibCopyCloneFormState` 由 O(N²) `children[i]` 改为 O(N) `firstElementChild`/`nextElementSibling` 遍历。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1563 进展。
+
+## Phase 1564: `::before`/`::after` `counter-reset`/`counter-set` & `ensureChildren` 零分配快路径 (2026-12-14)
+- `src/css/cascade.cp`: 新增 `before_counter_resets`/`before_counter_sets`/`after_counter_resets`/`after_counter_sets` 及其作用域回收（`counters-scope-001..004` 误差全面下降），保留 CSS Lists 3 兄弟继承语义；`/css/css-lists/` 实测校准 **129/182 (345/422)**。
+- `src/js/impl/node_core_impl.cp` & `src/js/impl/node_dom_core_impl.cp`: 新增零分配 `isTemplateElement`/`isTemplateTag` 并将 `_children` 缓存命中前置。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1564 进展。

@@ -10730,3 +10730,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 6 个回归用例全部 **1/1 PASS (769ms)**（`list-type-none-style-image`, `counter-slot-order`, `counter-slot-order-scoping`, `counter-list-item-slot-order`, `counter-list-item-2`, `counter-reset-reversed-siblings-003`）；
   - `/css/css-lists/` 推进至 **125/182 (341/422)**（本轮会话连续 **+7** 项：`118→125/182`！）；
   - `index_boot_impl.cp`：`ibCopyCloneFormState` 改为 O(N) `firstElementChild`/`nextElementSibling` 游标遍历。
+
+---
+
+## [2026-12-14 20:54:30] Phase 1564: `/css/css-lists/` 校准至 129/182 (345/422) & `::before`/`::after` `counter-reset`/`counter-set`
+
+### **[Agent]**
+- **Phase 1564 编译与实测（`temp/fast_build.sh` `/dev/shm` **23s/30s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `/css/css-lists/`：实测 **129/182 (345/422, 19.33s)**（较 Phase 1558 的 `118/182` 累计 **+11** 项！）；
+  - `src/css/cascade.cp`：新增 `::before`/`::after` `counter-reset`/`counter-set` 解析与作用域回收（`counters-scope-001..004` 误差全面下降：`645→587`, `2013→1686`, `732→576`, `280→236`），并移除会回归 `counter-list-item-2` / `counter-reset-reversed-siblings-003` 的 `has_shadowing_reset` 弹出；
+  - `src/js/impl/node_core_impl.cp` & `src/js/impl/node_dom_core_impl.cp`：新增零分配 `isTemplateElement`/`isTemplateTag` 快速路径并前置 `_children` 缓存命中；
+  - 锁定 `MutationObserver-document.html` 根因为 HTML 解析器渐进插入时未触发 `notifyMutation`。

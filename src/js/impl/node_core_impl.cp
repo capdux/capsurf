@@ -704,18 +704,35 @@ fn getLowerTagName(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): ([
     return null;
 }
 
+fn isTemplateElement(ctx: *JSContext, node: JSValue): bool {
+    if (getNodeType(ctx, node) != ELEMENT_NODE) return false;
+    const ln = JS_GetPropertyStr(ctx, node, "localName");
+    defer JS_FreeValue(ctx, ln);
+    if (ln.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, ln, 0);
+        if (p != null) {
+            defer JS_FreeCString(ctx, p);
+            return std.ascii.eqlIgnoreCase(unsafe { p.?[0..len] }, "template");
+        }
+        return false;
+    }
+    const tn = JS_GetPropertyStr(ctx, node, "tagName");
+    defer JS_FreeValue(ctx, tn);
+    if (tn.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, tn, 0);
+        if (p != null) {
+            defer JS_FreeCString(ctx, p);
+            return std.ascii.eqlIgnoreCase(unsafe { p.?[0..len] }, "template");
+        }
+    }
+    return false;
+}
+
 fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
     if (node.tag != JS_TAG_OBJECT) return JS_NewArray(ctx);
     let s = getNodeCoreState(ctx);
-    const alloc = std.heap.c_allocator;
-    if (tag := getLowerTagName(ctx, node, alloc)) {
-        defer alloc.free(tag);
-        if (std.mem.eql(u8, tag, "template")) {
-            const content = JS_GetPropertyStr(ctx, node, "content");
-            JS_FreeValue(ctx, content);
-        }
-    }
-
     if (s != null && s.?.children_wm.tag == JS_TAG_OBJECT) {
         const wk = wmGet(ctx, s.?, s.?.children_wm, node);
         if (JS_IsArray(wk)) {
@@ -728,6 +745,23 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
         return kids;
     }
     JS_FreeValue(ctx, kids);
+
+    if (isTemplateElement(ctx, node)) {
+        const content = JS_GetPropertyStr(ctx, node, "content");
+        JS_FreeValue(ctx, content);
+        if (s != null && s.?.children_wm.tag == JS_TAG_OBJECT) {
+            const wk2 = wmGet(ctx, s.?, s.?.children_wm, node);
+            if (JS_IsArray(wk2)) {
+                return wk2;
+            }
+            JS_FreeValue(ctx, wk2);
+        }
+        kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (JS_IsArray(kids)) {
+            return kids;
+        }
+        JS_FreeValue(ctx, kids);
+    }
 
     kids = JS_NewArray(ctx);
     if (s != null && s.?.children_wm.tag == JS_TAG_OBJECT) {
