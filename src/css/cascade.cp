@@ -912,6 +912,26 @@ pub enum WhiteSpace {
     }
 }
 
+pub enum CssTextAlign {
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+    Justify;
+
+    static fn parse(raw: []const u8): CssTextAlign? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(s, "start")) return CssTextAlign.Start;
+        if (std.ascii.eqlIgnoreCase(s, "end")) return CssTextAlign.End;
+        if (std.ascii.eqlIgnoreCase(s, "left")) return CssTextAlign.Left;
+        if (std.ascii.eqlIgnoreCase(s, "right")) return CssTextAlign.Right;
+        if (std.ascii.eqlIgnoreCase(s, "center")) return CssTextAlign.Center;
+        if (std.ascii.eqlIgnoreCase(s, "justify")) return CssTextAlign.Justify;
+        return null;
+    }
+}
+
 pub enum BoxOrient {
     Horizontal,
     Vertical,
@@ -2444,7 +2464,8 @@ pub const PROP_LIST_STYLE_IMAGE: usize = 148;
 pub const PROP_QUOTES: usize = 149;
 pub const PROP_ZOOM: usize = 150;
 pub const PROP_FILTER: usize = 151;
-pub const TOTAL_PROP_SLOTS: usize = 152;
+pub const PROP_TEXT_ALIGN: usize = 152;
+pub const TOTAL_PROP_SLOTS: usize = 153;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -4131,6 +4152,7 @@ pub struct ComputedStyle {
     parent_max_width: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_max_height: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_direction: Direction = Direction.Ltr;
+    parent_text_align: CssTextAlign = CssTextAlign.Start;
     parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
     parent_text_transform_case: u8 = 0;
     parent_text_transform_full_width: bool = false;
@@ -4164,6 +4186,7 @@ pub struct ComputedStyle {
     justify_self_len: u8 = 0;
 
     overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    text_align: CssTextAlign = CssTextAlign.Start;
     text_transform_case: u8 = 0;
     text_transform_full_width: bool = false;
     text_transform_full_size_kana: bool = false;
@@ -4176,6 +4199,7 @@ pub struct ComputedStyle {
     font_weight_needs_js: bool = false;
     z_index_needs_js: bool = false;
     direction_needs_js: bool = false;
+    text_align_needs_js: bool = false;
     overflow_wrap_needs_js: bool = false;
     text_transform_needs_js: bool = false;
     overflow_logical_needs_js: bool = false;
@@ -4905,6 +4929,8 @@ pub struct ComputedStyle {
             _.visibility = p.visibility;
             _.direction = p.direction;
             _.parent_direction = p.direction;
+            _.text_align = p.text_align;
+            _.parent_text_align = p.text_align;
             _.overflow_wrap = p.overflow_wrap;
             _.parent_overflow_wrap = p.overflow_wrap;
             _.text_transform_case = p.text_transform_case;
@@ -8749,6 +8775,34 @@ pub struct ComputedStyle {
                     _.direction = dir_v;
                     _.is_dir_auto = false;
                     _.has_explicit_direction = true;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "text-align")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_TEXT_ALIGN, weight)) _.text_align_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_TEXT_ALIGN, weight)) {
+                    _.text_align_needs_js = false;
+                    _.text_align = CssTextAlign.Start;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_TEXT_ALIGN, weight)) {
+                    _.text_align_needs_js = false;
+                    _.text_align = _.parent_text_align;
+                }
+                return;
+            }
+            if (ta_v := CssTextAlign.parse(tv)) {
+                if (_.tryClaimSlot(PROP_TEXT_ALIGN, weight)) {
+                    _.text_align_needs_js = false;
+                    _.text_align = ta_v;
                 }
             }
             return;
@@ -16072,6 +16126,9 @@ pub struct Cascade {
                 }
                 if (st.weights[PROP_DIRECTION] == 0 && !st.has_explicit_direction) {
                     st.direction = p_st.direction;
+                }
+                if (st.weights[PROP_TEXT_ALIGN] == 0) {
+                    st.text_align = p_st.text_align;
                 }
                 if (st.weights[PROP_TEXT_FILL_COLOR] == 0) {
                     st.text_fill_color = p_st.text_fill_color;

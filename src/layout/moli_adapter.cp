@@ -25,6 +25,7 @@ import {
     OverflowMode,
     WritingMode,
     WhiteSpace,
+    CssTextAlign,
     FloatMode,
     ClearMode,
     BorderCollapse,
@@ -241,6 +242,17 @@ fn ma_mapWhiteSpace(ws: WhiteSpace): stylo.WhiteSpaceKind {
     if (ws == WhiteSpace.PreWrap || ws == WhiteSpace.BreakSpaces) return stylo.WhiteSpaceKind.PreWrap;
     if (ws == WhiteSpace.PreLine) return stylo.WhiteSpaceKind.PreLine;
     return stylo.WhiteSpaceKind.Normal;
+}
+
+fn ma_mapTextAlign(ta: CssTextAlign): stylo.TextAlignKind {
+    switch (ta) {
+        .Start => return stylo.TextAlignKind.Start,
+        .End => return stylo.TextAlignKind.End,
+        .Left => return stylo.TextAlignKind.Left,
+        .Right => return stylo.TextAlignKind.Right,
+        .Center => return stylo.TextAlignKind.Center,
+        .Justify => return stylo.TextAlignKind.Justify,
+    }
 }
 
 fn ma_mapFlexDirection(fd: FlexDirection): stylo.FlexDirectionKind {
@@ -649,6 +661,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     // Inherited text
     cv.inherited_text.color = ma_mapColor(cs.color);
     cv.inherited_text.white_space = ma_mapWhiteSpace(cs.white_space);
+    cv.inherited_text.text_align = ma_mapTextAlign(cs.text_align);
 
     // Inherited box
     cv.inherited_box.visibility = ma_mapVisibility(cs.visibility);
@@ -772,10 +785,24 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
         cv.visual.box_shadow_count = 1;
         cv.visual.box_shadow_blur = cs.box_shadow.blur;
     }
+    const has_tx_prop = !cs.transform_tx.is_auto && !cs.transform_tx.is_none;
+    const has_ty_prop = !cs.transform_ty.is_auto && !cs.transform_ty.is_none;
     const tx = cs.transform_tx.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
     const ty = cs.transform_ty.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
-    if ((std.math.isFinite(tx) && tx != 0.0) || (std.math.isFinite(ty) && ty != 0.0)) {
-        const mat: [6]f32 = [1.0, 0.0, 0.0, 1.0, tx, ty];
+    const tx_nz = std.math.isFinite(tx) && tx != 0.0;
+    const ty_nz = std.math.isFinite(ty) && ty != 0.0;
+    const tx_pct = has_tx_prop && (
+        (cs.transform_tx.length.unit == CssUnit.Percent && cs.transform_tx.length.value != 0.0)
+        || cs.transform_tx.is_calc
+        || (cs.transform_tx.has_anim_mix && cs.transform_tx.anim_pct != 0.0)
+    );
+    const ty_pct = has_ty_prop && (
+        (cs.transform_ty.length.unit == CssUnit.Percent && cs.transform_ty.length.value != 0.0)
+        || cs.transform_ty.is_calc
+        || (cs.transform_ty.has_anim_mix && cs.transform_ty.anim_pct != 0.0)
+    );
+    if (tx_nz || ty_nz || tx_pct || ty_pct) {
+        const mat: [6]f32 = [1.0, 0.0, 0.0, 1.0, if (tx_nz) tx else 0.0, if (ty_nz) ty else 0.0];
         cv.visual.transform_matrix = mat;
         cv.visual.has_transform = true;
         cv.visual.establishes_transform_containing_block = true;
@@ -1073,16 +1100,32 @@ pub fn computeMoliProjectedBoxesWithSticky(
         if (nid != NULL_NODE && nid != NULL_DOM_NODE && @as(usize, nid) < styles.len) {
             const cs = &styles[@as(usize, nid)];
             const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+            let local_tx: f32 = 0.0;
+            let local_ty: f32 = 0.0;
+            let has_local_tx: bool = false;
+            let has_local_ty: bool = false;
             if (!cs.transform_tx.is_auto && !cs.transform_tx.is_none) {
                 const ltx = cs.transform_tx.resolvePx(rect.width, font_px, root_font_px, eff_vw, eff_vh);
                 if (std.math.isFinite(ltx)) {
+                    local_tx = ltx;
+                    has_local_tx = true;
                     total_tx += ltx;
                 }
             }
             if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
                 const lty = cs.transform_ty.resolvePx(rect.height, font_px, root_font_px, eff_vw, eff_vh);
                 if (std.math.isFinite(lty)) {
+                    local_ty = lty;
+                    has_local_ty = true;
                     total_ty += lty;
+                }
+            }
+            if (has_local_tx || has_local_ty) {
+                let lbox = &moli_tree.boxes.items[bi];
+                if (has_local_tx) lbox.transform_matrix[4] = local_tx;
+                if (has_local_ty) lbox.transform_matrix[5] = local_ty;
+                if (local_tx != 0.0 || local_ty != 0.0) {
+                    lbox.has_transform = true;
                 }
             }
         } else if (node.has_transform) {

@@ -10841,3 +10841,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1574 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - `css/css-variables/variable-presentation-attribute.html`：**31/48 → 35/48 (+4 subtests, 3.26s)**，`#box1`/`#box2`/`#box3`/`#test4` 全部转绿（`window_css_gcs_impl.cp` 抽取 `gcsTryResolveSvgPresentationAttr` 并在 `qjs_gcs_proxy_get` 复用，余项为 SVG 属性默认值字符串）；
   - 锁定 `/css/css-position/static-position/` 余 8 项 `inline-level-absolute-in-block-level-context-*` 根因：`cascade.cp` 缺 `text-align` 解析与 `moli_adapter.cp` 百分比 `translateX` 按 `0.0` 解析。
+
+---
+
+## [2026-12-14 21:53:30] Phase 1575: `/css/css-position/static-position/` 6→14/26 (+8！全部 12/12 `inline-level-absolute-in-block-level-context-*` 100% 通关！)
+
+### **[Agent]**
+- **Phase 1575 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-position/static-position/`**：**6/26 → 14/26 (+8 files, 2.78s, 53.8%)**，**12/12 `inline-level-absolute-in-block-level-context-001..012.html` 全部 100% PASS！**（`cascade.cp` 新增 `PROP_TEXT_ALIGN = 152` / `CssTextAlign` 枚举避开 `cap:css` 重名 + `moli_adapter.cp` 映射 `text_align` 并回填百分比 `transform_tx`/`transform_ty` 至 `lbox.transform_matrix`）；
+  - `window_css_gcs_impl.cp`：修正 `stroke`/`color-interpolation-filters`/`flood-color`/`stop-color`/`lighting-color` 默认值（`variable-presentation-attribute` 仍 `35/48`，余 `cmap` 覆盖）。

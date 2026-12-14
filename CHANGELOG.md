@@ -7814,3 +7814,9 @@
 ## Phase 1574: `variable-presentation-attribute` 31→35/48 (2026-12-14)
 - `src/js/impl/window_css_gcs_impl.cp`: 抽取共享辅助函数 `gcsTryResolveSvgPresentationAttr`，在 `qjs_gcs_proxy_get` 与 `gcsGetPropertyValueCore` 中统一处理 SVG presentation 属性 `var()` 覆写与 `clip` 规范化，`variable-presentation-attribute.html` 升至 **35/48 (+4)**（`#box1..3`/`#test4` 全绿）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1574 进展与 `static-position` 闭环方案。
+
+## Phase 1575: `/css/css-position/static-position/` 6→14/26 (+8，12/12 通关!) (2026-12-14)
+- `src/css/cascade.cp`: 新增 `CssTextAlign` 枚举（避让 `cap:css` `TextAlign`）、`PROP_TEXT_ALIGN = 152`（`TOTAL_PROP_SLOTS = 153`）、`text_align` 解析与继承。
+- `src/layout/moli_adapter.cp`: 新增 `ma_mapTextAlign` 映射至 `cv.inherited_text.text_align`，并在布局完成后的回填循环以实际 `rect.width`/`rect.height` 解析百分比 `transform_tx`/`transform_ty` 写入 `lbox.transform_matrix`；**全部 12/12 `inline-level-absolute-in-block-level-context-001..012.html` 100% 通关**。
+- `src/js/impl/window_css_gcs_impl.cp`: 修正 `stroke`/`color-interpolation-filters`/`flood-color`/`stop-color`/`lighting-color` 默认值回退至 `""`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1575 进展。

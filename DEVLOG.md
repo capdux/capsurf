@@ -5522,3 +5522,6 @@
 
 ## Phase 1574: `qjs_gcs_proxy_get` SVG presentation 属性 `var()` 解析复用
 - **双路径对齐**：`qjs_gcs_proxy_get` 原先直接返回 `cmap` 中的默认 `"1px"`/`"auto"` 而未经过 `gcsIsSvgPresentationDefaultOverride`/`gcsResolveVarInAttr`；统一复用 `gcsTryResolveSvgPresentationAttr` 后 `#box1`/`#box2`/`#box3`/`#test4` 全部通过（`31→35/48`）。
+
+## Phase 1575: `CssTextAlign` 解析继承与百分比 `transform: translateX/Y(%)` 渲染矩阵回填
+- **一次打通 8 个用例**：在 `cascade.cp` 接入 `PROP_TEXT_ALIGN`（命名 `CssTextAlign` 规避与 `cap:css` `TextAlign` 的枚举冲突）并在 `moli_adapter.cp` 布局后用真实 `border_box` 尺寸回填百分比 `transform_tx`/`transform_ty` 至 `lbox.transform_matrix`，一次性将 `static-position/` 从 `6/26` 拉升至 **`14/26`（`inline-level-absolute-in-block-level-context-001..012` 12/12 满贯）**。
