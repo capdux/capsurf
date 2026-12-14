@@ -5563,3 +5563,7 @@
 
 ## Phase 1586: Web Animations `mask` 展开与带 `<geometry-box>` 形状插值
 - **186/186 全中**：`setAnimatedStyleProp` 打通 Web Animations `mask` 简写展开至 13 个 `mask-*` 长属性（`42/42`）；`splitTrailingGeometryBox` + 逗号/空格双层分词打通带 `margin-box`/`border-box`/`content-box` 的 `shape()`/`polygon()` 平滑插值（`144/144`）。
+
+## Phase 1587: `shape()` 命令规范化与 `border-*-color: currentcolor` 计算态
+- **`/css/css-shapes/` 回归 100% (70/70, 2,408/2,408)**：通过 `normalizeShapeCommandSeg` 统一 `shape()` 内各命令段序列化格式，`shape-function-computed` (35/35) 与 `shape-function-valid` (51/51) 全绿。
+- **`/css/css-backgrounds/` 推进至 112/115 (97.4%)**：`border-*-color` 初始值改为 `currentcolor` 并在 `getComputedStyle` 走 `gcsResolveBoxSide` 展开当前 `color`，一举拿下 `inheritance.sub.html` (64/64) 与 `border-color-computed.html` (8/8)；仅余 3 个文件即可 100% 收官。

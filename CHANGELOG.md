@@ -7878,3 +7878,9 @@
 ## Phase 1586: `mask-no-interpolation` 42/42 (100%) & `clip-path-geometry-box-interpolation` 144/144 (100%) (2026-12-14)
 - `src/js/impl/animations_css_impl.cp`: 新增 `setAnimatedStyleProp` 在 Web Animations 单/多关键帧路径展开 `mask` 简写（`mask-no-interpolation.html` **42/42 = 100% PASS!**）；`interpolateAnimValue` 支持剥离相同尾随 `<geometry-box>` 与逗号段内形状插值（`clip-path-geometry-box-interpolation.html` **144/144 = 100% PASS!**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1586 进展及 `/css/css-shapes/` (**68/70**)、`/css/css-backgrounds/` (**110/115**) 复扫结果。
+
+## Phase 1587: `/css/css-shapes/` 70/70 (100%) & `/css/css-backgrounds/` 112/115 (97.4%) (2026-12-14)
+- `src/js/impl/cssom_norm_impl.cp`: 新增 `normalizeShapeCommandSeg`，修复 `shape()` 命令段规范化（`/css/css-shapes/` **70/70, 2,408/2,408 = 100% PASS!**）。
+- `src/js/impl/cssom_cascade_impl.cp`: 将 `border-*-color` 初始值设为 `"currentcolor"`。
+- `src/js/impl/window_css_gcs_impl.cp`: `border-*-color` 跳过快路径并在 `gcsResolveBoxSide` 中解析 `currentcolor`（`/css/css-backgrounds/` **112/115 = 97.4%**，`inheritance.sub.html` **64/64**，`border-color-computed.html` **8/8**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1587 进展。

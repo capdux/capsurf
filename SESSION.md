@@ -10964,3 +10964,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`animations/mask-no-interpolation.html`**：**38/42 → 42/42 (100.0% PASS, 5.19s!)**（`animations_css_impl.cp` 新增 `setAnimatedStyleProp` 展开 Web Animations `mask` 简写）；
   - **`animations/clip-path-geometry-box-interpolation.html`**：**112/144 → 144/144 (100.0% PASS, 12.23s!)**（剥离相同尾随 `<geometry-box>` + 逗号段内插值）；
   - **跨目录复扫锁定双准满分目标**：`/css/css-shapes/` **68/70 (97.1%, 2,387/2,408)**、`/css/css-backgrounds/` **110/115 (95.7%, 1,214/1,226)**。
+
+### **[Agent]**
+- **Phase 1587 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **4/4 PASS (158/158 subtests, 3.87s)**：
+    - **`/css/css-shapes/`**：**68/70 → 70/70 (100.0% PASS, 2,408/2,408!)**（`shape-function-computed` **35/35**, `shape-function-valid` **51/51**，`cssom_norm_impl.cp` 新增 `normalizeShapeCommandSeg`）；
+    - **`/css/css-backgrounds/`**：**110/115 → 112/115 (97.4%)**（`inheritance.sub.html` **64/64**, `border-color-computed.html` **8/8**，余 3 个：`background-shorthand-serialization`, `border-image-{outset,slice}-computed`）。

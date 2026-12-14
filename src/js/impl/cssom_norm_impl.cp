@@ -2110,6 +2110,189 @@ fn normShapeLenTok(alloc: std.mem.Allocator, t: []const u8): []const u8 {
     return t;
 }
 
+fn splitShapeSegTokens(alloc: std.mem.Allocator, seg: []const u8): []const []const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    const raw = splitCssTokens(alloc, seg);
+    for (tk of raw) {
+        let depth: i32 = 0;
+        let start: usize = 0;
+        let i: usize = 0;
+        while (i < tk.len) : (i += 1) {
+            const c = tk[i];
+            if (c == '(') depth += 1
+            else if (c == ')' && depth > 0) depth -= 1
+            else if (c == '/' && depth == 0) {
+                if (i > start) out.append(alloc, tk[start..i]) catch {};
+                out.append(alloc, "/") catch {};
+                start = i + 1;
+            }
+        }
+        if (start < tk.len) out.append(alloc, tk[start..]) catch {};
+    }
+    return out.items;
+}
+
+fn normShapeToken(alloc: std.mem.Allocator, t: []const u8): []const u8 {
+    if (startsWithIgnoreCase(t, "calc(") || parseNumberPrefix(t) != null) {
+        return normShapeLenTok(alloc, t);
+    }
+    return toLowerAlloc(alloc, t);
+}
+
+fn normShapeControlPoint(alloc: std.mem.Allocator, toks: []const []const u8, is_by: bool): []const u8 {
+    let from_idx: usize? = null;
+    let i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        if (std.mem.eql(u8, toks[i], "from")) {
+            from_idx = i;
+            break;
+        }
+    }
+    let coord_toks = toks;
+    let origin: []const u8 = "";
+    if (fi := from_idx) {
+        coord_toks = toks[0..fi];
+        if (fi + 1 < toks.len) origin = toks[fi + 1];
+    }
+    const default_origin: []const u8 = if (is_by) "start" else "origin";
+    const eff_origin = if (origin.len > 0) origin else default_origin;
+    const coord_str = if (std.mem.eql(u8, eff_origin, "origin"))
+        normalizePositionLayer(alloc, joinSlices(alloc, coord_toks, " "), false)
+    else
+        joinSlices(alloc, coord_toks, " ");
+    if (origin.len > 0 && !std.mem.eql(u8, origin, default_origin)) {
+        return std.fmt.allocPrint(alloc, "{s} from {s}", .{ coord_str, origin }) catch coord_str;
+    }
+    return coord_str;
+}
+
+fn normShapeTokens(alloc: std.mem.Allocator, raw: []const []const u8): []const []const u8 {
+    let toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (rt of raw) toks.append(alloc, normShapeToken(alloc, rt)) catch {};
+    return toks.items;
+}
+
+fn normalizeShapeCommandSeg(alloc: std.mem.Allocator, seg: []const u8, seg_idx: usize): []const u8 {
+    const raw = splitShapeSegTokens(alloc, seg);
+    if (raw.len == 0) return "";
+    const st = normShapeTokens(alloc, raw);
+    if (seg_idx == 0 && st.len == 1 && std.mem.eql(u8, st[0], "nonzero")) return "";
+    const cmd = st[0];
+    if (std.mem.eql(u8, cmd, "from") && st.len >= 2) {
+        const pos = normalizePositionLayer(alloc, joinSlices(alloc, st[1..], " "), false);
+        return std.fmt.allocPrint(alloc, "from {s}", .{ pos }) catch "";
+    }
+    if ((std.mem.eql(u8, cmd, "move") || std.mem.eql(u8, cmd, "line")) && st.len >= 3) {
+        const mode = st[1];
+        const end_str = if (std.mem.eql(u8, mode, "to"))
+            normalizePositionLayer(alloc, joinSlices(alloc, st[2..], " "), false)
+        else
+            joinSlices(alloc, st[2..], " ");
+        return std.fmt.allocPrint(alloc, "{s} {s} {s}", .{ cmd, mode, end_str }) catch "";
+    }
+    if ((std.mem.eql(u8, cmd, "curve") || std.mem.eql(u8, cmd, "smooth")) && st.len >= 3) {
+        const mode = st[1];
+        const is_by = std.mem.eql(u8, mode, "by");
+        let with_idx: usize? = null;
+        let ti: usize = 2;
+        while (ti < st.len) : (ti += 1) {
+            if (std.mem.eql(u8, st[ti], "with")) {
+                with_idx = ti;
+                break;
+            }
+        }
+        const end_toks = st[2 .. with_idx ?? st.len];
+        const end_str = if (is_by)
+            joinSlices(alloc, end_toks, " ")
+        else
+            normalizePositionLayer(alloc, joinSlices(alloc, end_toks, " "), false);
+        if (wi := with_idx) {
+            const w_toks = st[wi + 1 ..];
+            let slash_idx: usize? = null;
+            let si: usize = 0;
+            while (si < w_toks.len) : (si += 1) {
+                if (std.mem.eql(u8, w_toks[si], "/")) {
+                    slash_idx = si;
+                    break;
+                }
+            }
+            if (sli := slash_idx) {
+                const c1 = normShapeControlPoint(alloc, w_toks[0..sli], is_by);
+                const c2 = normShapeControlPoint(alloc, w_toks[sli + 1 ..], is_by);
+                return std.fmt.allocPrint(alloc, "{s} {s} {s} with {s} / {s}", .{ cmd, mode, end_str, c1, c2 }) catch "";
+            }
+            const c1 = normShapeControlPoint(alloc, w_toks, is_by);
+            return std.fmt.allocPrint(alloc, "{s} {s} {s} with {s}", .{ cmd, mode, end_str, c1 }) catch "";
+        }
+        return std.fmt.allocPrint(alloc, "{s} {s} {s}", .{ cmd, mode, end_str }) catch "";
+    }
+    if (std.mem.eql(u8, cmd, "arc") && st.len >= 4) {
+        const mode = st[1];
+        const is_by = std.mem.eql(u8, mode, "by");
+        let of_idx: usize? = null;
+        let ti: usize = 2;
+        while (ti < st.len) : (ti += 1) {
+            if (std.mem.eql(u8, st[ti], "of")) {
+                of_idx = ti;
+                break;
+            }
+        }
+        if (oi := of_idx) {
+            const end_toks = st[2..oi];
+            const end_str = if (is_by)
+                joinSlices(alloc, end_toks, " ")
+            else
+                normalizePositionLayer(alloc, joinSlices(alloc, end_toks, " "), false);
+            let radii: std.ArrayListUnmanaged([]const u8) = .empty;
+            let has_cw = false;
+            let has_large = false;
+            let rot_tok: []const u8 = "";
+            let ai: usize = oi + 1;
+            while (ai < st.len) : (ai += 1) {
+                const t = st[ai];
+                if (std.mem.eql(u8, t, "cw")) {
+                    has_cw = true;
+                } else if (std.mem.eql(u8, t, "ccw")) {
+                    continue;
+                } else if (std.mem.eql(u8, t, "large")) {
+                    has_large = true;
+                } else if (std.mem.eql(u8, t, "small")) {
+                    continue;
+                } else if (std.mem.eql(u8, t, "rotate") && ai + 1 < st.len) {
+                    const nxt = st[ai + 1];
+                    let is_zero_rot = false;
+                    if (pn := parseNumberPrefix(nxt)) {
+                        if (pn.val == 0.0) {
+                            const rest = nxt[pn.end..];
+                            if (rest.len == 0 || std.mem.eql(u8, rest, "deg") || std.mem.eql(u8, rest, "rad") || std.mem.eql(u8, rest, "grad") || std.mem.eql(u8, rest, "turn")) {
+                                is_zero_rot = true;
+                            }
+                        }
+                    }
+                    if (!is_zero_rot) rot_tok = nxt;
+                    ai += 1;
+                } else {
+                    radii.append(alloc, t) catch {};
+                }
+            }
+            let out: std.ArrayListUnmanaged([]const u8) = .empty;
+            out.append(alloc, "arc") catch {};
+            out.append(alloc, mode) catch {};
+            out.append(alloc, end_str) catch {};
+            out.append(alloc, "of") catch {};
+            for (r of radii.items) out.append(alloc, r) catch {};
+            if (has_cw) out.append(alloc, "cw") catch {};
+            if (has_large) out.append(alloc, "large") catch {};
+            if (rot_tok.len > 0) {
+                out.append(alloc, "rotate") catch {};
+                out.append(alloc, rot_tok) catch {};
+            }
+            return joinSlices(alloc, out.items, " ");
+        }
+    }
+    return joinSlices(alloc, st, " ");
+}
+
 fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner: []const u8): []const u8 {
     if (std.mem.eql(u8, fn_name, "circle") || std.mem.eql(u8, fn_name, "ellipse")) {
         const toks = splitCssTokens(alloc, inner);
@@ -2262,35 +2445,8 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
     let seg_strs: std.ArrayListUnmanaged([]const u8) = .empty;
     let seg_idx: usize = 0;
     while (seg_idx < raw_segs.len) : (seg_idx += 1) {
-        const st = splitCssTokens(alloc, raw_segs[seg_idx]);
-        const is_arc = st.len > 0 && eqlIgnoreCase(st[0], "arc");
-        let nt: std.ArrayListUnmanaged([]const u8) = .empty;
-        let ti: usize = 0;
-        while (ti < st.len) : (ti += 1) {
-            const t = st[ti];
-            if (seg_idx == 0 && eqlIgnoreCase(t, "nonzero")) continue;
-            if (is_arc) {
-                if (eqlIgnoreCase(t, "small") || eqlIgnoreCase(t, "ccw")) continue;
-                if (eqlIgnoreCase(t, "rotate") && ti + 1 < st.len) {
-                    const nxt = st[ti + 1];
-                    if (pn := parseNumberPrefix(nxt)) {
-                        if (pn.val == 0.0) {
-                            const rest = nxt[pn.end..];
-                            if (rest.len == 0 || eqlIgnoreCase(rest, "deg") || eqlIgnoreCase(rest, "rad") || eqlIgnoreCase(rest, "grad") || eqlIgnoreCase(rest, "turn")) {
-                                ti += 1;
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-            const norm_t = if (startsWithIgnoreCase(t, "calc(") || parseNumberPrefix(t) != null)
-                normShapeLenTok(alloc, t)
-            else
-                toLowerAlloc(alloc, t);
-            nt.append(alloc, norm_t) catch {};
-        }
-        seg_strs.append(alloc, joinSlices(alloc, nt.items, " ")) catch {};
+        const norm_seg = normalizeShapeCommandSeg(alloc, raw_segs[seg_idx], seg_idx);
+        if (norm_seg.len > 0) seg_strs.append(alloc, norm_seg) catch {};
     }
     return std.fmt.allocPrint(alloc, "shape({s})", .{ joinSlices(alloc, seg_strs.items, ", ") }) catch "";
 }

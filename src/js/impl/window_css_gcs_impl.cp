@@ -1568,6 +1568,9 @@ fn gcsTryNativeComputedProp(
         std.mem.eql(u8, kebab_prop, "interactivity") ||
         std.mem.eql(u8, kebab_prop, "overflow-x") || std.mem.eql(u8, kebab_prop, "overflow-y") ||
         std.mem.eql(u8, kebab_prop, "border-block-color") || std.mem.eql(u8, kebab_prop, "border-inline-color") ||
+        std.mem.eql(u8, kebab_prop, "border-color") ||
+        std.mem.eql(u8, kebab_prop, "border-top-color") || std.mem.eql(u8, kebab_prop, "border-right-color") ||
+        std.mem.eql(u8, kebab_prop, "border-bottom-color") || std.mem.eql(u8, kebab_prop, "border-left-color") ||
         std.mem.eql(u8, kebab_prop, "container-name") || std.mem.eql(u8, kebab_prop, "container-type") ||
         std.mem.eql(u8, kebab_prop, "line-height") || std.mem.eql(u8, kebab_prop, "visibility") ||
         std.mem.eql(u8, kebab_prop, "letter-spacing") || std.mem.eql(u8, kebab_prop, "word-spacing") ||
@@ -2529,20 +2532,28 @@ fn gcsShorten4(alloc: std.mem.Allocator, tl: []const u8, tr: []const u8, br: []c
     return std.fmt.allocPrint(alloc, "{s} {s} {s} {s}", .{ tl, tr, br, bl }) catch tl;
 }
 
+fn gcsResolveBoxSide(ctx_raw: *JSContext!, alloc: std.mem.Allocator, cmap: JSValue, key: []const u8, def_val: []const u8, is_color: bool): []const u8 {
+    let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
+    const v = gcsMapGetDef(ctx, alloc, cmap, key, def_val);
+    if (is_color && gcsEqlCI(v, "currentcolor")) return def_val;
+    return v;
+}
+
 fn gcsSerializeBoxShorthand(ctx_raw: *JSContext!, alloc: std.mem.Allocator, cmap: JSValue, prefix: []const u8, suffix: []const u8): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     const sfx = if (suffix.len > 0) (std.fmt.allocPrint(alloc, "-{s}", .{ suffix }) catch "") else "";
-    const def_val: []const u8 = if (std.mem.eql(u8, suffix, "style")) "none" else if (std.mem.eql(u8, suffix, "color")) gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)") else "0px";
+    const is_color = std.mem.eql(u8, suffix, "color");
+    const def_val: []const u8 = if (std.mem.eql(u8, suffix, "style")) "none" else if (is_color) gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)") else "0px";
     const kt = std.fmt.allocPrint(alloc, "{s}-top{s}", .{ prefix, sfx }) catch "";
     const kr = std.fmt.allocPrint(alloc, "{s}-right{s}", .{ prefix, sfx }) catch "";
     const kb = std.fmt.allocPrint(alloc, "{s}-bottom{s}", .{ prefix, sfx }) catch "";
     const kl = std.fmt.allocPrint(alloc, "{s}-left{s}", .{ prefix, sfx }) catch "";
     return gcsShorten4(
         alloc,
-        gcsMapGetDef(ctx, alloc, cmap, kt, def_val),
-        gcsMapGetDef(ctx, alloc, cmap, kr, def_val),
-        gcsMapGetDef(ctx, alloc, cmap, kb, def_val),
-        gcsMapGetDef(ctx, alloc, cmap, kl, def_val),
+        gcsResolveBoxSide(ctx, alloc, cmap, kt, def_val, is_color),
+        gcsResolveBoxSide(ctx, alloc, cmap, kr, def_val, is_color),
+        gcsResolveBoxSide(ctx, alloc, cmap, kb, def_val, is_color),
+        gcsResolveBoxSide(ctx, alloc, cmap, kl, def_val, is_color),
     );
 }
 
@@ -3311,6 +3322,10 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "dynamic-range-limit")) return "no-limit";
     if (std.mem.eql(u8, lower, "stroke-linecap")) return "butt";
     if (std.mem.eql(u8, lower, "stroke-miterlimit")) return "4";
+    if (std.mem.eql(u8, lower, "border-top-color") || std.mem.eql(u8, lower, "border-right-color") ||
+        std.mem.eql(u8, lower, "border-bottom-color") || std.mem.eql(u8, lower, "border-left-color")) {
+        return gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)");
+    }
     if (std.mem.startsWith(u8, lower, "border-block-") || std.mem.startsWith(u8, lower, "border-inline-")) {
         if (std.mem.endsWith(u8, lower, "-style")) return "none";
         if (std.mem.endsWith(u8, lower, "-width")) return "0px";
@@ -3479,6 +3494,11 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (gcsMapHas(ctx, cmap, p)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
         if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(p_low)) return jsNewString(ctx, "baseline");
+        if (gcsEqlCI(cv, "currentcolor") &&
+            (std.mem.eql(u8, p_low, "border-top-color") || std.mem.eql(u8, p_low, "border-right-color") ||
+             std.mem.eql(u8, p_low, "border-bottom-color") || std.mem.eql(u8, p_low, "border-left-color"))) {
+            return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)"));
+        }
         if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, p_low, cv)) {
             return jsNewString(ctx, cv);
         }
@@ -3557,6 +3577,11 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const cv = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
         if (cv.len > 0) {
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
+            if (gcsEqlCI(cv, "currentcolor") &&
+                (std.mem.eql(u8, lower, "border-top-color") || std.mem.eql(u8, lower, "border-right-color") ||
+                 std.mem.eql(u8, lower, "border-bottom-color") || std.mem.eql(u8, lower, "border-left-color"))) {
+                return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)"));
+            }
             if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv)) {
                 return jsNewString(ctx, cv);
             }

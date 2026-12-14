@@ -408,10 +408,10 @@ const STD_INITIAL_VALUES: [46]StdInitialPair = [
     StdInitialPair{ prop: "border-right-style", val: "none" },
     StdInitialPair{ prop: "border-bottom-style", val: "none" },
     StdInitialPair{ prop: "border-left-style", val: "none" },
-    StdInitialPair{ prop: "border-top-color", val: "rgb(0, 0, 0)" },
-    StdInitialPair{ prop: "border-right-color", val: "rgb(0, 0, 0)" },
-    StdInitialPair{ prop: "border-bottom-color", val: "rgb(0, 0, 0)" },
-    StdInitialPair{ prop: "border-left-color", val: "rgb(0, 0, 0)" },
+    StdInitialPair{ prop: "border-top-color", val: "currentcolor" },
+    StdInitialPair{ prop: "border-right-color", val: "currentcolor" },
+    StdInitialPair{ prop: "border-bottom-color", val: "currentcolor" },
+    StdInitialPair{ prop: "border-left-color", val: "currentcolor" },
     StdInitialPair{ prop: "", val: "" },
 ];
 

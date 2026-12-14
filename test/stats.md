@@ -19,7 +19,7 @@
 | `/css/css-backgrounds/parsing/` | **74/74 (916/916)** | Phase 1106 / 1140 |
 | `/css/css-transforms/parsing/` | **28/28 (392/392)** | Phase 1123 (Release) |
 | `/css/css-transforms/` | **31/31 (436/436)** | Phase 1118 |
-| `/css/css-shapes/` | **70/70 (2,408/2,408)** | Phase 1128 |
+| `/css/css-shapes/` | **70/70 (2,408/2,408)** | Phase 1587 (`shape-function-computed` **35/35**, `shape-function-valid` **51/51** 全绿，回归 100%) |
 | `/dom/lists/` | **5/5 (189/189)** | Phase 1115 |
 | `/css/css-writing-modes/` | **20/20 (93/93)** | Phase 1117 |
 | `/css/css-box/` | **33/33 (284/284)** | Phase 1119 |
@@ -182,7 +182,7 @@
 | `/css/css-display/animations/` | **2/2 (2/2)** | Phase 1288 |
 | `/css/css-flexbox/alignment/` | **1/1 (1/1)** | Phase 1288 |
 | `/css/css-display/focus/` | **1/1 (1/1)** | Phase 1288 |
-| `/css/css-backgrounds/` | **115/115** | Phase 1289 (`animations/` **8/8 (160/160)**, `inheritance.sub.html` **64/64**) |
+| `/css/css-backgrounds/` | **112/115** | Phase 1587 (`inheritance.sub.html` **64/64**, `border-color-computed.html` **8/8** 全绿；余 3 个: `background-shorthand-serialization`, `border-image-{outset,slice}-computed`) |
 | `/css/css-color/parsing/color-invalid*` | **12/12 (811/811)** | Phase 1289 |
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
