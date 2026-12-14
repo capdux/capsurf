@@ -5763,3 +5763,8 @@
 ### Phase 1636 (2026-12-15)
 - `wpt_native_runner.cp`'s JS shim `__capsurfSyncWptFrames` queried only `'iframe, frame'`, defining `window["0"]` as a JS getter returning `iframe.contentWindow` and blocking `whpSyncNamedGlobalsImpl` from replacing it with `<object>`. Delegating to native `__capsurf_syncNamedGlobals()` closed the **13th** full 100.0% WPT directory (**8/8, 15/15**).
 - Fixed `cssom_rules_impl.cp` dropping nested CSS rules on `document.styleSheets[0].cssRules` access/serialization via `crSplitStyleRuleBody`.
+
+### Phase 1637 (2026-12-15)
+- Added `:read-only`/`:read-write` in `matcher.cp`, capped `pre` trailing-newline line height in `painter.cp`, initialized `contenteditable` caret on focus, and added 4-way arrow nav (`selection/caret/` **2/7 → 5/7**).
+- Fixed `Attr.prototype` inheritance (`dom/attributes-are-nodes.html` **4/4**) and `Node` constant descriptors (**+74** `idlharness` subtests).
+- Caught and reverted `window_page_ops_impl.cp` immediately when `addEventListener` threw `Illegal invocation` on `window`.

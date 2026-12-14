@@ -34,6 +34,8 @@ import {
     JS_IsArray,
     JS_IsFunction,
     JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_ENUMERABLE,
     jsInt,
     jsFloat,
@@ -1249,7 +1251,7 @@ pub fn registerTraversalClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     defineNodeFilterConst(ctx, nf_obj, "FILTER_REJECT", @intCast(FILTER_REJECT));
     defineNodeFilterConst(ctx, nf_obj, "FILTER_SKIP", @intCast(FILTER_SKIP));
     webidlDefineToStringTag(ctx, nf_obj, "NodeFilter");
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "NodeFilter", nf_obj, JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "NodeFilter", nf_obj, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
 
     // TreeWalker
     if (g_tree_walker_class_id == 0) * = JS_NewClassID(rt, &g_tree_walker_class_id);

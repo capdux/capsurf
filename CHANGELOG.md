@@ -8155,3 +8155,13 @@
 - `src/eval/wpt_native_runner.cp`: `__capsurfSyncWptFrames` and `id_globals_js` delegate to native `__capsurf_syncNamedGlobals()` so `<object>`/`<embed>` child BCs are never shadowed (`accessing-other-browsing-contexts/` **8/8, 15/15 PASS, 1.081s**).
 - `src/js/impl/cssom_rules_impl.cp`: added `crSplitStyleRuleBody`, wired nested rule parsing in `parseAndConstructRule`, and serialized `data.css_rules` in `serializeCSSRuleDefault`.
 - `test/stats.md`: **PASS = 7,215 / 11,795 (61.2%)**, `subtests PASS = 296,650 / 513,608`.
+
+### Phase 1637 (2026-12-15) — `selection/caret/` `2/7 → 5/7`, `dom/attributes-are-nodes.html` 4/4, `idlharness` +74
+- `src/css/matcher.cp`: implemented `:read-only` / `:read-write` pseudo-classes (`after-designMode-off.html` **PASS**).
+- `src/render/painter.cp`: cap line-box height for `white-space: pre` trailing `\n` (`collapse-pre-linestart-1/2.html` **PASS**).
+- `src/js/impl/html_element_impl.cp` & `src/js/impl/window_kbd_focus_impl.cp`: `contenteditable` focus caret init & 4-way arrow nav (`selection/caret/` **`2/7 → 5/7, 15/31`**; fixed `JSValueUnion.uint64`).
+- `src/js/impl/attr_map_impl.cp`: `Attr.prototype` inherits `Node.prototype` (`dom/attributes-are-nodes.html` **4/4 PASS**).
+- `src/js/impl/node_dom_core_impl.cp`: `Node` constants set non-writable/non-configurable (`JS_PROP_ENUMERABLE`, **+74** `idlharness` subtests).
+- `src/js/impl/traversal_impl.cp`: `NodeFilter` non-enumerable.
+- Reverted `src/js/impl/window_page_ops_impl.cp` (receiver check caused `window.addEventListener: Illegal invocation`).
+- `test/stats.md`: **PASS = 7,219 / 11,795 (61.2%)**, `subtests PASS = 296,733 / 513,608`.

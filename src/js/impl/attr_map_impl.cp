@@ -19,6 +19,7 @@ import {
     JS_IsArray,
     JS_IsFunction,
     JS_SetClassProto,
+    JS_SetPrototype,
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
@@ -1453,6 +1454,13 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
     webidlRegisterDescriptor(g_attr_class_id, 0, "Attr");
 
     const attr_proto = JS_NewObject(ctx);
+    const node_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Node") };
+    const node_proto = if (!jsIsUndefined(node_ctor) && !jsIsException(node_ctor)) unsafe { JS_GetPropertyStr(ctx, node_ctor, "prototype") } else jsUndefined();
+    if (node_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, attr_proto, node_proto);
+    }
+    JS_FreeValue(ctx, node_proto);
+    JS_FreeValue(ctx, node_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, attr_proto, "nodeType", jsInt(2), JS_PROP_CONFIGURABLE); }
     webidlDefineGetterSetter(ctx, attr_proto, "name", qjs_attr_get_name, null);
     webidlDefineGetterSetter(ctx, attr_proto, "value", qjs_attr_get_value, qjs_attr_set_value);

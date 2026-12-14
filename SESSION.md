@@ -11241,3 +11241,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/` 8/8 (15/15 subtests, 100.0%!, 1.081s!)**: `src/eval/wpt_native_runner.cp` L1778–L1785、L4878–L4895 让 `__capsurfSyncWptFrames` 与 `id_globals_js` 优先委托原生 `__capsurf_syncNamedGlobals()`，避免 JS shim 遗漏 `<object>`/`<embed>` 抢占 `window["0"]`。
   - `src/js/impl/cssom_rules_impl.cp` L945–L964、L1481–L1554、L2442–L2492: 修复 CSS Nesting 子规则拆分解析与序列化，避免读取 `cssRules` 时抹除嵌套规则（`has-with-nesting-parent-containing-complex.html` 仍 19/37，待查 `:has(:is(...))` 匹配链）。
   - SQLite `test/stats.db`: **`PASS = 7,215 / 11,795 (61.2%!)`** | `FAIL = 3,245` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,650 / 513,608**。
+
+- [2026-12-15 Phase 1637] [Agent] 合批编译 7 文件（`temp/fast_build.sh`, 17s, 修复 `window_kbd_focus_impl.cp` L1557 `a.u.uint64` 并回退导致 `Illegal invocation` 的 `window_page_ops_impl.cp`）并验收入库（**+4 文件、+83 子测试**）:
+  - **`/selection/caret/`**: **`2/7` → `5/7` (15/31 subtests, 1.883s!)** — `after-designMode-off.html` **PASS**（`matcher.cp` `:read-only`/`:read-write`），`collapse-pre-linestart-1/2.html` **PASS**（`painter.cp` `pre` 尾随 `\n` 行高），仅剩 2 个 `move-around-*`。
+  - **`dom/attributes-are-nodes.html`**: **`0/4` → `4/4 PASS (137ms)`**（`attr_map_impl.cp` `Attr.prototype` 继承 `Node.prototype`）。
+  - **`dom/idlharness.{any,window}.html`**: `460/757` → **`497/757` (+37)**，`1,446/1,958` → **`1,483/1,958` (+37)**（`node_dom_core_impl.cp` `Node` 常量改为 `JS_PROP_ENUMERABLE`）。
+  - SQLite `test/stats.db`: **`PASS = 7,219 / 11,795 (61.2%!)`** | `FAIL = 3,241` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,733 / 513,608**。

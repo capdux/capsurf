@@ -167,6 +167,8 @@ pub enum PseudoKind {
     Checked,
     Disabled,
     Enabled,
+    ReadOnly,
+    ReadWrite,
     Target,
     Host,
     Unknown,
@@ -864,6 +866,12 @@ pub struct SelectorParser {
                 } else if (std.ascii.eqlIgnoreCase(p_name, "enabled")) {
                     p_comp.pseudo_kind = PseudoKind.Enabled;
                     spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "read-only")) {
+                    p_comp.pseudo_kind = PseudoKind.ReadOnly;
+                    spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "read-write")) {
+                    p_comp.pseudo_kind = PseudoKind.ReadWrite;
+                    spec.class_like_selectors += 1;
                 } else if (std.ascii.eqlIgnoreCase(p_name, "target")) {
                     p_comp.pseudo_kind = PseudoKind.Target;
                     spec.class_like_selectors += 1;
@@ -1426,9 +1434,56 @@ pub struct Matcher {
             .Checked => node_id != NULL_NODE && node.isChecked(),
             .Disabled => node_id != NULL_NODE && doc.isElementDisabled(node_id),
             .Enabled => node_id != NULL_NODE && doc.isElementEnabled(node_id),
+            .ReadOnly => node_id != NULL_NODE && !Matcher.isReadWrite(doc, node_id),
+            .ReadWrite => node_id != NULL_NODE && Matcher.isReadWrite(doc, node_id),
             .Target => node_id != NULL_NODE && doc.isTargetElement(node_id),
             .Host, .Unknown => false,
         };
+    }
+
+    static fn isReadWrite(doc: *const Document, node_id: NodeId): bool {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
+        const node = &doc.nodes.items[@as(usize, node_id)];
+        if (node.node_type != NodeType.Element) return false;
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "textarea")) {
+            return !doc.isElementDisabled(node_id) && node.getAttribute("readonly") == null;
+        }
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
+            if (doc.isElementDisabled(node_id) || node.getAttribute("readonly") != null) return false;
+            if (t := node.getAttribute("type")) {
+                if (std.ascii.eqlIgnoreCase(t, "hidden") ||
+                    std.ascii.eqlIgnoreCase(t, "button") ||
+                    std.ascii.eqlIgnoreCase(t, "submit") ||
+                    std.ascii.eqlIgnoreCase(t, "reset") ||
+                    std.ascii.eqlIgnoreCase(t, "checkbox") ||
+                    std.ascii.eqlIgnoreCase(t, "radio") ||
+                    std.ascii.eqlIgnoreCase(t, "file") ||
+                    std.ascii.eqlIgnoreCase(t, "image") ||
+                    std.ascii.eqlIgnoreCase(t, "range") ||
+                    std.ascii.eqlIgnoreCase(t, "color"))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        let cur = node_id;
+        let guard: usize = 0;
+        while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && guard < 128) : (guard += 1) {
+            const cn = &doc.nodes.items[@as(usize, cur)];
+            if (cn.node_type == NodeType.Element) {
+                if (ce := cn.getAttribute("contenteditable")) {
+                    if (ce.len == 0 || std.ascii.eqlIgnoreCase(ce, "true") || std.ascii.eqlIgnoreCase(ce, "plaintext-only")) {
+                        return true;
+                    }
+                    if (std.ascii.eqlIgnoreCase(ce, "false")) {
+                        return false;
+                    }
+                }
+            }
+            cur = cn.parent;
+        }
+        return false;
     }
 
     static fn isVisitedLink(node: *const NodeData): bool {

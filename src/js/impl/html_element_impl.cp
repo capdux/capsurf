@@ -4060,6 +4060,71 @@ fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbl
     }
 }
 
+fn heIsWsOnlyText(s: []const u8): bool {
+    for (ch of s) {
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') return false;
+    }
+    return true;
+}
+
+fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
+    if (depth > 32 || !isObjectOrFunction(node)) return jsNull();
+    const clist = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
+    if (!isObjectOrFunction(clist)) {
+        JS_FreeValue(ctx, clist);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, clist);
+    const clen_v = unsafe { JS_GetPropertyStr(ctx, clist, "length") };
+    let clen: i32 = 0;
+    * = JS_ToInt32(ctx, &clen, clen_v);
+    JS_FreeValue(ctx, clen_v);
+    let ci: i32 = 0;
+    while (ci < clen) : (ci += 1) {
+        const child = JS_GetPropertyUint32(ctx, clist, @as(u32, @intCast(ci)));
+        if (!isObjectOrFunction(child)) {
+            JS_FreeValue(ctx, child);
+            continue;
+        }
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, child, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 3) {
+            const data_v = unsafe { JS_GetPropertyStr(ctx, child, "data") };
+            let dlen: usize = 0;
+            const dptr = JS_ToCStringLen2(ctx, &dlen, data_v, 0);
+            let ws_only = true;
+            if (dptr != null) {
+                ws_only = heIsWsOnlyText(unsafe { dptr.?[0..dlen] });
+                JS_FreeCString(ctx, dptr);
+            }
+            JS_FreeValue(ctx, data_v);
+            if (!ws_only) {
+                return child;
+            }
+        } else if (nt == 1) {
+            const alloc = std.heap.c_allocator;
+            if (ctag := heElGetTagNameFirstLower(ctx, child, alloc)) {
+                const is_br = std.mem.eql(u8, ctag, "br");
+                alloc.free(ctag);
+                if (is_br) {
+                    JS_FreeValue(ctx, child);
+                    return JS_DupValue(ctx, node);
+                }
+            }
+            const sub = heFindFirstCaretNode(ctx, child, depth + 1);
+            if (isObjectOrFunction(sub)) {
+                JS_FreeValue(ctx, child);
+                return sub;
+            }
+            JS_FreeValue(ctx, sub);
+        }
+        JS_FreeValue(ctx, child);
+    }
+    return jsNull();
+}
+
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
     const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -4176,6 +4241,68 @@ fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbl
                 }
                 JS_FreeValue(ctx, get_sel);
                 JS_FreeValue(ctx, pn);
+            } else if (heElHasAttr(ctx, this_val, "contenteditable")) {
+                const ce_v = heElGetAttr(ctx, this_val, "contenteditable");
+                let is_ce_host = false;
+                if (!jsIsNull(ce_v) && !jsIsUndefined(ce_v)) {
+                    let celen: usize = 0;
+                    const ceptr = JS_ToCStringLen2(ctx, &celen, ce_v, 0);
+                    if (ceptr != null) {
+                        const ces = unsafe { ceptr.?[0..celen] };
+                        is_ce_host = (ces.len == 0 || std.ascii.eqlIgnoreCase(ces, "true") || std.ascii.eqlIgnoreCase(ces, "plaintext-only"));
+                        JS_FreeCString(ctx, ceptr);
+                    }
+                }
+                JS_FreeValue(ctx, ce_v);
+                if (is_ce_host) {
+                    const get_sel = unsafe { JS_GetPropertyStr(ctx, doc, "getSelection") };
+                    if (JS_IsFunction(ctx, get_sel)) {
+                        const doc_sel = jsCall0(ctx, get_sel, doc);
+                        if (isObjectOrFunction(doc_sel)) {
+                            let need_collapse = true;
+                            const rc_v = unsafe { JS_GetPropertyStr(ctx, doc_sel, "rangeCount") };
+                            let rc: i32 = 0;
+                            * = JS_ToInt32(ctx, &rc, rc_v);
+                            JS_FreeValue(ctx, rc_v);
+                            if (rc > 0) {
+                                const fn_v = unsafe { JS_GetPropertyStr(ctx, doc_sel, "focusNode") };
+                                if (isObjectOrFunction(fn_v)) {
+                                    const contains_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "contains") };
+                                    if (JS_IsFunction(ctx, contains_fn)) {
+                                        const c_res = jsCall1(ctx, contains_fn, this_val, fn_v);
+                                        if (!jsIsException(c_res) && JS_ToBool(ctx, c_res) > 0) {
+                                            need_collapse = false;
+                                        } else if (jsIsException(c_res)) {
+                                            heClearExc(ctx);
+                                        }
+                                        JS_FreeValue(ctx, c_res);
+                                    }
+                                    JS_FreeValue(ctx, contains_fn);
+                                }
+                                JS_FreeValue(ctx, fn_v);
+                            }
+                            if (need_collapse) {
+                                let caret_node = heFindFirstCaretNode(ctx, this_val, 0);
+                                if (!isObjectOrFunction(caret_node)) {
+                                    JS_FreeValue(ctx, caret_node);
+                                    caret_node = JS_DupValue(ctx, this_val);
+                                }
+                                const col_fn = unsafe { JS_GetPropertyStr(ctx, doc_sel, "collapse") };
+                                if (JS_IsFunction(ctx, col_fn)) {
+                                    const cres = jsCall2(ctx, col_fn, doc_sel, caret_node, jsInt(0));
+                                    if (jsIsException(cres)) heClearExc(ctx);
+                                    JS_FreeValue(ctx, cres);
+                                }
+                                JS_FreeValue(ctx, col_fn);
+                                JS_FreeValue(ctx, caret_node);
+                            }
+                        } else if (jsIsException(doc_sel)) {
+                            heClearExc(ctx);
+                        }
+                        JS_FreeValue(ctx, doc_sel);
+                    }
+                    JS_FreeValue(ctx, get_sel);
+                }
             }
         }
     }

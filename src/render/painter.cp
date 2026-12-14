@@ -6378,7 +6378,16 @@ fn paintNodeRecursive(
             const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
             if (trimmed.len > 0) {
                 const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
-                const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (r.height - scaled_h) * 0.5)) else (r.y + 2.0);
+                let line_box_h = r.height;
+                if (ps := p_style_opt) {
+                    if (ps.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, node.text_content, '\n') != null) {
+                        const plh = ps.resolvedLineHeight();
+                        if (plh > 0.0 && plh < line_box_h) {
+                            line_box_h = plh;
+                        }
+                    }
+                }
+                const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
                 if (is_ahem) {
                     if (txt_color.a > 0) {
                         canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);

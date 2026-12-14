@@ -3157,8 +3157,8 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 // ============================================================================
 
 fn setNodeConst(ctx: *JSContext, ctor: JSValue, proto: JSValue, name: [*:0]const u8, val: i32) {
-    * = JS_SetPropertyStr(ctx, ctor, name, jsInt(val));
-    * = JS_SetPropertyStr(ctx, proto, name, jsInt(val));
+    * = JS_DefinePropertyValueStr(ctx, ctor, name, jsInt(val), JS_PROP_ENUMERABLE);
+    * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_ENUMERABLE);
 }
 
 pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
