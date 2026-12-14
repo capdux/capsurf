@@ -5713,3 +5713,8 @@
 ### Phase 1624 (2026-12-15)
 - `CssPropertyRule.isValidValue()` for `syntax: "<color>"` rejected `light-dark(...)` and system colors like `Canvas`, falling back to `initial-value: black`. Adding `parseSystemOrLightDarkPair(val) != null` fixed all 3 `registered-property-computation-color-00*` reftests.
 - `isValidGradientFull()` required 2+ gradient stops, rejecting valid CSS Images 4 single-stop `linear-gradient(rgb(0, 0, 255))`. Relaxing `< 2` to `< 1` fixed `registered-property-dependency-through-fallback.html`.
+
+### Phase 1625 (2026-12-15)
+- `dir-style-01a/01b.html`: under `text-align: left`, Taffy RTL flex layout gave slightly shifted `tr.x` for nested `<span>` nodes vs single text node `-ref.html`; preserving `content_x` fixed both.
+- `dir-style-04.html`: `advanceInlineScaledXImpl` counted uncollapsed `\n      ` (7 cols) while `paintNode` collapsed it to 1 space; adding `countCollapsedUtf8Cols` closed the final 870 diff pixels.
+- Noted pre-existing SEGV in `src/js/impl/selector_impl.cp` `matchHasPseudo` (`JS_FreeValue(ctx, ns)` -> `js_free_value_rt 0x8`).

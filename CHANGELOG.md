@@ -8086,3 +8086,8 @@
 - `src/css/cascade.cp`: `CssPropertyRule.isValidValue()` accepts `parseSystemOrLightDarkPair(val)` for `<color>` (`registered-property-computation-color-001/002/003.html`).
 - `src/js/impl/css_values_valid_impl.cp`: `isValidGradientFull()` relaxes `< 2` to `< 1` for CSS Images 4 single-color-stop gradients (`registered-property-dependency-through-fallback.html`).
 - `test/stats.db` & `test/stats.md`: `PASS = 6,018 / 11,795 (51.0%)`, `subtests PASS = 142,988`.
+
+### Phase 1625 (2026-12-15) — `/css/selectors/` `dir-style-01a/01b/04` 3/3 (35/35 = 100%!)
+- `src/render/painter.cp`: `paintBlockBidiParagraphs` preserves `content_x` when `st.text_align == CssTextAlign.Left`; added `countCollapsedUtf8Cols` in `advanceInlineScaledXImpl` for non-`pre` whitespace collapsing.
+- Verified `dir-style-01a.html`, `dir-style-01b.html`, `dir-style-04.html` **3/3 PASS (752ms)**.
+- `test/stats.db` & `test/stats.md`: `PASS = 6,021 / 11,795 (51.0%)`, `PENDING = 3,989`, `subtests PASS = 155,641`.

@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssUnit, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -5094,7 +5094,9 @@ fn paintBlockBidiParagraphs(
     let start_y = content_y;
     let text_h = nat_h;
     if (tr := findFirstVisibleTextRect(doc, styles, rects, block_id, 0)) {
-        start_x = tr.x - eff_scroll_dx;
+        if (st.text_align != CssTextAlign.Left) {
+            start_x = tr.x - eff_scroll_dx;
+        }
         start_y = tr.y - eff_scroll_dy;
         text_h = tr.height;
     }
@@ -5117,6 +5119,27 @@ fn countUtf8Cols(s: []const u8): usize {
     while (i < s.len) : (i += 1) {
         if ((s[i] & 0xC0) != 0x80) {
             cols += 1;
+        }
+    }
+    return cols;
+}
+
+fn countCollapsedUtf8Cols(s: []const u8): usize {
+    let cols: usize = 0;
+    let in_ws = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const b = s[i];
+        if (b == ' ' || b == '\t' || b == '\n' || b == '\r') {
+            if (!in_ws) {
+                cols += 1;
+                in_ws = true;
+            }
+        } else {
+            if ((b & 0xC0) != 0x80) {
+                cols += 1;
+            }
+            in_ws = false;
         }
     }
     return cols;
@@ -5169,7 +5192,9 @@ fn advanceInlineScaledXImpl(
                     if (ctrim.len > 0) {
                         const last_b = cn.text_content[cn.text_content.len - 1];
                         const has_trail = (last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r');
-                        const cols = countUtf8Cols(ctrim) + (if (has_trail) @as(usize, 1) else @as(usize, 0));
+                        const preserves_spaces = (@as(usize, cur_node) < styles.len) && styles[@as(usize, cur_node)].white_space.preservesSpaces();
+                        const text_cols = if (preserves_spaces) countUtf8Cols(ctrim) else countCollapsedUtf8Cols(ctrim);
+                        const cols = text_cols + (if (has_trail) @as(usize, 1) else @as(usize, 0));
                         cur_x.* = base_x + @as(f32, @floatFromInt(cols)) * scaled_h;
                         prev_ends_ws.* = has_trail;
                         have_item.* = true;

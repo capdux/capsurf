@@ -11179,3 +11179,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` L12081–L12085: `CssPropertyRule.isValidValue()` `<color>` 放行 `parseSystemOrLightDarkPair(val)`，修复 `registered-property-computation-color-001/002/003.html`。
   - `src/js/impl/css_values_valid_impl.cp` L3088 & L3171: `isValidGradientFull()` 支持 CSS Images 4 单色标渐变，修复 `registered-property-dependency-through-fallback.html`。
   - SQLite `test/stats.db`: **PASS = 6,018 / 11,795 (51.0%)** | `PENDING = 4,011` | **Subtests PASS = 142,988 / 173,014**。
+
+- [2026-12-15 Phase 1625] [Agent] **`/css/selectors/` 35/35 (`dir-style-01a/01b/04` 3/3 全绿, 752ms!)**:
+  - `src/render/painter.cp` (`+28/-3`): `paintBlockBidiParagraphs` 在 `st.text_align == CssTextAlign.Left` 时保持 `content_x` 左对齐起点（修复 `dir-style-01a/01b.html`）；新增 `countCollapsedUtf8Cols` 并在 `advanceInlineScaledXImpl` 非 `pre` 模式使用（修复 `dir-style-04.html` 剩余 870px）。
+  - 另捕获 `/css/selectors/` 全量扫描时的存量 SEGV：`src/js/impl/selector_impl.cp` `matchHasPseudo` 内 `JS_FreeValue(ctx, ns)` 触发 `js_free_value_rt` 空指针解引用（已派发新子智能体修复）。
+  - SQLite `test/stats.db`: **PASS = 6,021 / 11,795 (51.0%)** | **`PENDING = 3,989` (跌破 4,000!)** | **Subtests PASS = 155,641 / 188,073**。
