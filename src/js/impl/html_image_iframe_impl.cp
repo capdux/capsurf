@@ -750,12 +750,16 @@ fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
     return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
 }
 
-fn iiPickSrcsetCandidate(srcset: []const u8): ([]const u8)? {
+fn iiPickSrcsetCandidateWithWidth(srcset: []const u8, target_w: f64): ([]const u8)? {
     if (srcset.len == 0) return null;
     let has_best = false;
     let best_url: []const u8 = "";
     let best_val: f64 = 1.0;
     let best_is_width = false;
+
+    let has_ge = false;
+    let best_ge_url: []const u8 = "";
+    let best_ge_val: f64 = 0.0;
 
     let i: usize = 0;
     const len = srcset.len;
@@ -805,6 +809,14 @@ fn iiPickSrcsetCandidate(srcset: []const u8): ([]const u8)? {
             }
         }
 
+        if (is_width && target_w > 0.0 && value >= target_w) {
+            if (!has_ge || value < best_ge_val) {
+                has_ge = true;
+                best_ge_url = url;
+                best_ge_val = value;
+            }
+        }
+
         let take = false;
         if (!has_best) {
             take = true;
@@ -824,8 +836,126 @@ fn iiPickSrcsetCandidate(srcset: []const u8): ([]const u8)? {
         }
     }
 
+    if (has_ge && best_is_width) return best_ge_url;
     if (!has_best) return null;
     return best_url;
+}
+
+fn iiPickSrcsetCandidate(srcset: []const u8): ([]const u8)? {
+    return iiPickSrcsetCandidateWithWidth(srcset, -1.0);
+}
+
+fn iiGetViewportWidth(ctx: *JSContext): f64 {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const iw = unsafe { JS_GetPropertyStr(ctx, g, "innerWidth") };
+    defer JS_FreeValue(ctx, iw);
+    let vw: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &vw, iw) == 0 && !std.math.isNan(vw) && vw > 0.0) {
+        return vw;
+    }
+    return 1280.0;
+}
+
+fn iiParseSizesPx(sizes: []const u8, vw: f64): f64 {
+    const t = std.mem.trim(u8, sizes, " \t\r\n");
+    if (t.len == 0) return vw;
+    // Take first source-size entry (before any comma)
+    const comma = std.mem.indexOfScalar(u8, t, ',') orelse t.len;
+    const entry = std.mem.trim(u8, t[0..comma], " \t\r\n");
+    if (entry.len == 0) return vw;
+    // Take last whitespace-separated token (skipping any media condition)
+    let tok_end = entry.len;
+    let tok_start = tok_end;
+    while (tok_start > 0 && entry[tok_start - 1] > 32) : (tok_start -= 1) {}
+    const tok = entry[tok_start..tok_end];
+    if (tok.len > 2 && iiAsciiEndsWithIgnoreCase(tok, "px")) {
+        if (num := std.fmt.parseFloat(f64, tok[0..(tok.len - 2)]) catch null) {
+            if (!std.math.isNan(num) && num >= 0.0) return num;
+        }
+    }
+    if (tok.len > 2 && iiAsciiEndsWithIgnoreCase(tok, "vw")) {
+        if (num := std.fmt.parseFloat(f64, tok[0..(tok.len - 2)]) catch null) {
+            if (!std.math.isNan(num) && num >= 0.0) return (num / 100.0) * vw;
+        }
+    }
+    return vw;
+}
+
+fn iiGetImageEffectiveSlotWidth(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): f64 {
+    const vw = iiGetViewportWidth(ctx);
+    let is_lazy = false;
+    if (loading := iiGetAttrOrPropSlice(ctx, img, "loading", "loading", alloc)) {
+        defer alloc.free(loading);
+        const lt = std.mem.trim(u8, loading, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(lt, "lazy")) is_lazy = true;
+    }
+
+    let is_auto = false;
+    let sizes_buf: ([]u8)? = iiGetAttrOrPropSlice(ctx, img, "sizes", "sizes", alloc);
+    defer if (sb := sizes_buf) alloc.free(sb);
+    if (sb := sizes_buf) {
+        const st = std.mem.trim(u8, sb, " \t\r\n");
+        if (st.len >= 4 && iiAsciiStartsWithIgnoreCase(st, "auto")) {
+            if (st.len == 4 || st[4] == ',' || st[4] <= 32) {
+                is_auto = true;
+            }
+        }
+        if (!is_auto && st.len > 0) {
+            return iiParseSizesPx(st, vw);
+        }
+    }
+
+    if (is_auto && is_lazy) {
+        // Use element's laid-out width when auto-sizes is allowed (loading=lazy)
+        const gbr = unsafe { JS_GetPropertyStr(ctx, img, "getBoundingClientRect") };
+        defer JS_FreeValue(ctx, gbr);
+        if (JS_IsFunction(ctx, gbr)) {
+            const rect = iiCall0(ctx, gbr, img);
+            defer JS_FreeValue(ctx, rect);
+            if (!jsIsException(rect) && iiIsObjectOrFunction(rect)) {
+                const wv = unsafe { JS_GetPropertyStr(ctx, rect, "width") };
+                defer JS_FreeValue(ctx, wv);
+                let rw: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &rw, wv) == 0 && !std.math.isNan(rw) && rw > 0.0) {
+                    return rw;
+                }
+            } else if (jsIsException(rect)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        // Fallback: computed style width
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const gcs = unsafe { JS_GetPropertyStr(ctx, g, "getComputedStyle") };
+        defer JS_FreeValue(ctx, gcs);
+        if (JS_IsFunction(ctx, gcs)) {
+            const cs = iiCall1(ctx, gcs, g, img);
+            defer JS_FreeValue(ctx, cs);
+            if (!jsIsException(cs) && iiIsObjectOrFunction(cs)) {
+                if (cw := iiGetPropStrSlice(ctx, cs, "width", alloc)) {
+                    defer alloc.free(cw);
+                    const ct = std.mem.trim(u8, cw, " \t\r\n");
+                    if (ct.len > 2 && iiAsciiEndsWithIgnoreCase(ct, "px")) {
+                        if (num := std.fmt.parseFloat(f64, ct[0..(ct.len - 2)]) catch null) {
+                            if (!std.math.isNan(num) && num > 0.0) return num;
+                        }
+                    }
+                }
+            } else if (jsIsException(cs)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        // Fallback: width attribute
+        if (wa := iiGetAttrOrPropSlice(ctx, img, "width", "width", alloc)) {
+            defer alloc.free(wa);
+            if (num := std.fmt.parseFloat(f64, std.mem.trim(u8, wa, " \t\r\n")) catch null) {
+                if (!std.math.isNan(num) && num > 0.0) return num;
+            }
+        }
+    }
+
+    return vw;
 }
 
 fn iiIsSupportedPictureSourceType(type_attr: []const u8): bool {
@@ -918,7 +1048,8 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
                     }
                     if (ss := iiGetAttrOrPropSlice(ctx, child, "srcset", "srcset", alloc)) {
                         defer alloc.free(ss);
-                        if (cand := iiPickSrcsetCandidate(ss)) {
+                        const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
+                        if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {
                             return alloc.dupe(u8, cand) catch null;
                         }
                     }
@@ -933,7 +1064,8 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
 
     if (ss := iiGetAttrOrPropSlice(ctx, img, "srcset", "srcset", alloc)) {
         defer alloc.free(ss);
-        if (cand := iiPickSrcsetCandidate(ss)) {
+        const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
+        if (cand := iiPickSrcsetCandidateWithWidth(ss, slot_w)) {
             return alloc.dupe(u8, cand) catch null;
         }
     }
@@ -1298,6 +1430,18 @@ fn iiDispatchImageEvent(ctx: *JSContext, img: JSValue, ev_name: []const u8) {
     }
 }
 
+fn iiGetLoadedImageCache(ctx: *JSContext, create_if_missing: bool): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let cache = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_loadedImages") };
+    if (iiIsObjectOrFunction(cache)) return cache;
+    JS_FreeValue(ctx, cache);
+    if (!create_if_missing) return jsNull();
+    cache = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_loadedImages", JS_DupValue(ctx, cache)); }
+    return cache;
+}
+
 fn iiSetImageLoadedState(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32, h: i32, exif_swap: bool, is_error: bool) {
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(true)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(is_error)); }
@@ -1309,6 +1453,34 @@ fn iiSetImageLoadedState(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i32
         unsafe { * = JS_SetPropertyStr(ctx, ld_obj, "exifSwap", jsBool(true)); }
     }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_lastDims", ld_obj); }
+
+    if (!is_error) {
+        const cache = iiGetLoadedImageCache(ctx, true);
+        defer JS_FreeValue(ctx, cache);
+        if (iiIsObjectOrFunction(cache)) {
+            const alloc = std.heap.c_allocator;
+            const resolved_val = iiResolveImageUrl(ctx, img, src_val);
+            defer JS_FreeValue(ctx, resolved_val);
+            if (rkey := iiToSliceAlloc(ctx, resolved_val, alloc)) {
+                defer alloc.free(rkey);
+                if (rkey.len > 0) {
+                    if (rkey_raw := alloc.alloc(u8, rkey.len + 1) catch null) {
+                        let rkey_z = rkey_raw;
+                        defer alloc.free(rkey_z);
+                        @memcpy(rkey_z[0..rkey.len], rkey);
+                        rkey_z[rkey.len] = 0;
+                        const entry = JS_NewObject(ctx);
+                        unsafe { * = JS_SetPropertyStr(ctx, entry, "width", jsInt(w)); }
+                        unsafe { * = JS_SetPropertyStr(ctx, entry, "height", jsInt(h)); }
+                        if (exif_swap) {
+                            unsafe { * = JS_SetPropertyStr(ctx, entry, "exifSwap", jsBool(true)); }
+                        }
+                        unsafe { * = JS_SetPropertyStr(ctx, cache, @ptrCast(rkey_z.ptr), entry); }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn iiResolveImageUrl(ctx: *JSContext, img: JSValue, src_val: JSValue): JSValue {
@@ -1464,18 +1636,22 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
             if (jsIsException(fv)) {
                 JS_FreeValue(ctx, JS_GetException(ctx));
             } else if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
-                let fw: i32 = 16;
-                let fh: i32 = 16;
                 if (fbytes := iiToSliceAlloc(ctx, fv, alloc)) {
                     defer alloc.free(fbytes);
                     const rd = iiSniffRasterImageBytes(fbytes);
                     if (rd.ok) {
-                        fw = rd.w;
-                        fh = rd.h;
+                        iiSetImageLoadedState(ctx, img, src_val, rd.w, rd.h, false, false);
+                        iiDispatchImageEvent(ctx, img, "load");
+                        return jsUndefined();
+                    }
+                    if (std.mem.indexOf(u8, fbytes, "<svg") != null || std.mem.indexOf(u8, fbytes, "<SVG") != null) {
+                        iiSetImageLoadedState(ctx, img, src_val, 300, 150, false, false);
+                        iiDispatchImageEvent(ctx, img, "load");
+                        return jsUndefined();
                     }
                 }
-                iiSetImageLoadedState(ctx, img, src_val, fw, fh, false, false);
-                iiDispatchImageEvent(ctx, img, "load");
+                iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
+                iiDispatchImageEvent(ctx, img, "error");
                 return jsUndefined();
             }
         }
@@ -1521,6 +1697,47 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgLoadSeq", jsInt(seq)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(false)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(false)); }
+
+    // Available image cache hit: synchronously complete per HTML spec
+    const cache = iiGetLoadedImageCache(ctx, false);
+    if (iiIsObjectOrFunction(cache)) {
+        const resolved_val_c = iiResolveImageUrl(ctx, img, src_val);
+        if (rkey_c := iiToSliceAlloc(ctx, resolved_val_c, alloc)) {
+            if (rkey_c.len > 0) {
+                if (rkey_craw := alloc.alloc(u8, rkey_c.len + 1) catch null) {
+                    let rkey_cz = rkey_craw;
+                    defer alloc.free(rkey_cz);
+                    @memcpy(rkey_cz[0..rkey_c.len], rkey_c);
+                    rkey_cz[rkey_c.len] = 0;
+                    const entry_c = unsafe { JS_GetPropertyStr(ctx, cache, @ptrCast(rkey_cz.ptr)) };
+                    if (iiIsObjectOrFunction(entry_c)) {
+                        let cw: i32 = 0;
+                        let ch: i32 = 0;
+                        let cswap = false;
+                        const wv = unsafe { JS_GetPropertyStr(ctx, entry_c, "width") };
+                        const hv = unsafe { JS_GetPropertyStr(ctx, entry_c, "height") };
+                        const sv = unsafe { JS_GetPropertyStr(ctx, entry_c, "exifSwap") };
+                        * = JS_ToInt32(ctx, &cw, wv);
+                        * = JS_ToInt32(ctx, &ch, hv);
+                        cswap = iiIsTruthy(ctx, sv);
+                        JS_FreeValue(ctx, wv);
+                        JS_FreeValue(ctx, hv);
+                        JS_FreeValue(ctx, sv);
+                        JS_FreeValue(ctx, entry_c);
+                        alloc.free(rkey_c);
+                        JS_FreeValue(ctx, resolved_val_c);
+                        JS_FreeValue(ctx, cache);
+                        iiSetImageLoadedState(ctx, img, src_val, cw, ch, cswap, false);
+                        return jsUndefined();
+                    }
+                    JS_FreeValue(ctx, entry_c);
+                }
+            }
+            alloc.free(rkey_c);
+        }
+        JS_FreeValue(ctx, resolved_val_c);
+        JS_FreeValue(ctx, cache);
+    }
 
     const is_async = if (argc >= 3) iiIsTruthy(ctx, unsafe { argv[2] }) else true;
     let cb_data: [3]JSValue = [img, src_val, jsInt(seq)];

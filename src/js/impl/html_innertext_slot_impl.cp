@@ -1644,7 +1644,9 @@ fn itsWalkRenderedText(
         return;
     }
 
-    const is_atomic_inline = !is_root && (
+    const is_p = std.mem.eql(u8, tag, "p");
+    const is_block = !is_root && (itsIsBlockDisplay(disp) || is_p);
+    const is_atomic_inline = !is_root && !is_block && (
         std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "button") ||
         std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas") ||
@@ -1659,17 +1661,14 @@ fn itsWalkRenderedText(
     if (is_atomic_inline && !vis_hidden) {
         * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicStart, .text: "", .preserve_ws: false, .count: 0 }) catch {};
     }
+    if (is_block) {
+        * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
+    }
     if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas")) {
         if (is_atomic_inline && !vis_hidden) {
             * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;
-    }
-
-    const is_p = std.mem.eql(u8, tag, "p");
-    const is_block = !is_root && (itsIsBlockDisplay(disp) || is_p);
-    if (is_block) {
-        * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
     }
 
     if (own_cv := itsGetStylePropTrimLower(ctx, cs, node, "contentVisibility", "content-visibility", alloc)) {
@@ -1861,6 +1860,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
 
     for (it of merged.items) {
         if (it.kind == .Text && it.text.len == 0) continue;
+        if (it.kind == .InlineAtomicStart || it.kind == .InlineAtomicEnd) continue;
         if (it.kind == .Rb) {
             if (cleaned.items.len > 0 && cleaned.items[cleaned.items.len - 1].kind == .Rb) {
                 if (it.count > cleaned.items[cleaned.items.len - 1].count) {

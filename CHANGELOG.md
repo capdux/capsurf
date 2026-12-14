@@ -7934,3 +7934,9 @@
 - `src/eval/wpt_native_runner.cp`: `wptNativeHttpRequest` 补齐 `/echo-content.py`（`echo-content.h2.py`）本地路由（`/FileAPI/file/` **5/5, 97/97 = 100.0% PASS!**）。
 - `src/layout/taffy_driver.cp`: 修复空 `<br>` 行段保留 `parent_strut_h`、`is_ifc_float` 避让前置 `<br>` 行盒、`overflow: hidden` BFC 自动高度随剥离 float 扩展（`static-inside-float-inside-inline.html` 清零 **50,800px**，`/css/CSS2/abspos/` **9/10**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1595 进展。
+
+## Phase 1596: `/css/CSS2/abspos/` 10/10 (100%) & `innerText` 19/20 (2026-12-14)
+- `src/render/painter.cp`: `paintNodeRecursive` 实现 CSS 2.1 附录 E 四层绘制顺序（负 `z-index` → 普通流 Layers 3-5 → `z-index: auto/0` positioned Layer 6 → 正 `z-index`）（`/css/CSS2/abspos/` **10/10 = 100.0% PASS!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: `display:block` 的 `<img>`/`<canvas>` 输出 `.Rb` 且 Step 3 跳过 `.InlineAtomicStart`/`.InlineAtomicEnd` 哨兵（`the-innertext-and-outertext-properties/` **19/20**，`getter.html` **227/276**）。
+- `src/js/impl/html_image_iframe_impl.cp`: 支持 `loading="lazy"` + `sizes="auto"` 选图、`__capsurf_loadedImages` 缓存（兼容 Zig 0.17 `alloc.alloc`+`\0`）与损坏图片 `error` 事件（`/the-img-element/` **2/5, 18/28**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1596 进展。

@@ -6202,18 +6202,28 @@ fn paintNodeRecursive(
 
     let has_neg_z = false;
     let has_pos_z = false;
+    let has_auto_pos = false;
+    let has_normal_child = false;
     for (cid of ordered_children.items) {
         if (@as(usize, cid) < styles.len) {
             const cst = &styles[@as(usize, cid)];
-            const participates_z = cst.has_z_index && (cst.position != CssPosition.Static || is_flex_or_grid_parent);
-            if (participates_z) {
-                if (cst.z_index < 0) has_neg_z = true;
-                else if (cst.z_index > 0) has_pos_z = true;
+            const is_pos = cst.position != CssPosition.Static;
+            const participates_z = cst.has_z_index && (is_pos || is_flex_or_grid_parent);
+            if (participates_z && cst.z_index < 0) {
+                has_neg_z = true;
+            } else if (participates_z && cst.z_index > 0) {
+                has_pos_z = true;
+            } else if (is_pos || participates_z) {
+                has_auto_pos = true;
+            } else {
+                has_normal_child = true;
             }
+        } else {
+            has_normal_child = true;
         }
     }
 
-    if (!has_neg_z && !has_pos_z) {
+    if (!has_neg_z && !has_pos_z && !(has_auto_pos && has_normal_child)) {
         for (child of ordered_children.items) {
             paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
         }
@@ -6245,13 +6255,35 @@ fn paintNodeRecursive(
                 paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
             }
         }
-        for (child of ordered_children.items) {
-            const is_nz = if (@as(usize, child) < styles.len)
-                (styles[@as(usize, child)].has_z_index && (styles[@as(usize, child)].position != CssPosition.Static || is_flex_or_grid_parent) && styles[@as(usize, child)].z_index != 0)
-            else
-                false;
-            if (!is_nz) {
-                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
+        // Layers 3-5: non-positioned children in DOM order.
+        if (has_normal_child) {
+            for (child of ordered_children.items) {
+                let is_layer_normal = true;
+                if (@as(usize, child) < styles.len) {
+                    const cst = &styles[@as(usize, child)];
+                    const is_pos = cst.position != CssPosition.Static;
+                    const participates_z = cst.has_z_index && (is_pos || is_flex_or_grid_parent);
+                    if (is_pos || participates_z) {
+                        is_layer_normal = false;
+                    }
+                }
+                if (is_layer_normal) {
+                    paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
+                }
+            }
+        }
+        // Layer 6: positioned children with z-index: auto/0 (and flex/grid items with z-index: 0) in DOM order.
+        if (has_auto_pos) {
+            for (child of ordered_children.items) {
+                if (@as(usize, child) < styles.len) {
+                    const cst = &styles[@as(usize, child)];
+                    const is_pos = cst.position != CssPosition.Static;
+                    const participates_z = cst.has_z_index && (is_pos || is_flex_or_grid_parent);
+                    const is_auto_layer = (is_pos || participates_z) && !(participates_z && cst.z_index != 0);
+                    if (is_auto_layer) {
+                        paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
+                    }
+                }
             }
         }
         if (has_pos_z) {

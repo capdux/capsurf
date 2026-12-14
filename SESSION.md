@@ -11025,3 +11025,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - **`/html/semantics/forms/form-submission-0/`**：**4/5 → 5/5 (100.0% PASS, 30/30 subtests, 921ms!)**（`formdata_filereader_impl.cp` CESU-8 孤立代理项转 U+FFFD）；
     - **`/FileAPI/file/`**：**1/5 → 5/5 (100.0% PASS, 97/97 subtests, 643ms!)**（`request_response_impl.cp` multipart CRLF/`%0D`/`%0A`/`%22` + `wpt_native_runner.cp` `/echo-content.py` 本地路由）；
     - **`/css/CSS2/abspos/`**：**8/10 → 9/10**（`taffy_driver.cp` 修复 `static-inside-float-inside-inline.html` **50,800px → 0px PASS!**，仅余 `static-inside-table-cell` `10,000px` `painter.cp` 层序）。
+
+### **[Agent]**
+- **Phase 1596 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/CSS2/abspos/`**：**9/10 → 10/10 (100.0% PASS, 10/10 subtests, 1.35s!)**（`painter.cp` CSS 2.1 附录 E 四层绘制顺序修复，`static-inside-table-cell.html` 全绿！）；
+  - **`/html/dom/elements/the-innertext-and-outertext-properties/`**：**19/20**（`html_innertext_slot_impl.cp` 修复 `<input>` 空白与 `display:block <img>`，`getter.html` **227/276**，新暴露 `word-break:break-word` 跨元素软换行）；
+  - **`/html/semantics/embedded-content/the-img-element/`**：**2/5 (18/28)**（`html_image_iframe_impl.cp` 补齐 `sizes=auto` 选图、`__capsurf_loadedImages` 缓存与非栅格/非 SVG `error` 事件，Zig 0.17 `dupeZ` 已替换为 `alloc.alloc`+`\0`）。

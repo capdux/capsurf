@@ -5600,3 +5600,7 @@
 ## Phase 1595: `form-submission-0` & `FileAPI/file` 双满分收官与 `static-inside-float-inside-inline` 清零 50,800px
 - **Forms / FileAPI 双 100%**：CESU-8 孤立代理项转 `U+FFFD`、multipart CRLF/百分号转义与 `/echo-content.py` 本地路由联手拿下 `form-submission-0` (**5/5, 30/30**) 与 `FileAPI/file` (**5/5, 97/97**)。
 - **CSS2 `abspos` 推进至 9/10**：修复 `<br>` strut 高度、前置 `<br>` 对 `is_ifc_float` 的基准推进以及 `overflow: hidden` BFC 随 float 扩高后，一次性清零 `50,800px`；仅余 `static-inside-table-cell` 的 `painter.cp` 层序（Layer 6 vs Layer 3）。
+
+## Phase 1596: CSS 2.1 附录 E 绘制层序收官 `/css/CSS2/abspos/` 10/10
+- **满分收官**：将 `z-index: auto` 的 positioned 子元素（Layer 6）移到普通流非定位子元素（Layers 3-5）之后绘制后，`static-inside-table-cell.html`（`10,000px`）一次转绿，`/css/CSS2/abspos/` 达成 **10/10 (100.0%, 1.35s)**！
+- **`innerText` 推进至 19/20**：修复 `display:block` 替换元素与 `<input>` 空白裁剪哨兵，仅余 `getter.html` (227/276)；`the-img-element/` 需继续排查 `img.complete.html` cache 命中时异步 `load` 派发与 `img.dataset`。
