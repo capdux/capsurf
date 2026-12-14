@@ -1304,17 +1304,32 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         JS_FreeValue(ctx, target_url_v);
         target_url_v = JS_DupValue(ctx, base_v);
     } else {
-        const resolved = fcNewGlobal2(ctx, "URL", action_v, base_v);
-        if (!jsIsException(resolved) && fcIsObj(resolved)) {
-            const s = fcCallMethod0(ctx, resolved, "toString");
-            if (!jsIsException(s) && !jsIsUndefined(s)) {
+        const resolve_hl_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_resolveHyperlinkHrefWithCharset") };
+        let used_hl = false;
+        if (JS_IsFunction(ctx, resolve_hl_fn)) {
+            const hl_res = fcCall2(ctx, resolve_hl_fn, g, form, action_v);
+            if (!jsIsException(hl_res) && !jsIsUndefined(hl_res) && !jsIsNull(hl_res)) {
                 JS_FreeValue(ctx, target_url_v);
-                target_url_v = s;
+                target_url_v = hl_res;
+                used_hl = true;
             } else {
-                JS_FreeValue(ctx, s);
+                JS_FreeValue(ctx, hl_res);
             }
         }
-        JS_FreeValue(ctx, resolved);
+        JS_FreeValue(ctx, resolve_hl_fn);
+        if (!used_hl) {
+            const resolved = fcNewGlobal2(ctx, "URL", action_v, base_v);
+            if (!jsIsException(resolved) && fcIsObj(resolved)) {
+                const s = fcCallMethod0(ctx, resolved, "toString");
+                if (!jsIsException(s) && !jsIsUndefined(s)) {
+                    JS_FreeValue(ctx, target_url_v);
+                    target_url_v = s;
+                } else {
+                    JS_FreeValue(ctx, s);
+                }
+            }
+            JS_FreeValue(ctx, resolved);
+        }
     }
     defer JS_FreeValue(ctx, target_url_v);
 

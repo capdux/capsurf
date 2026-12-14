@@ -5800,3 +5800,7 @@
 ### Phase 1645 (2026-12-15)
 - Fixed lone surrogates, `{{GET[encoding]}}`, WebSocket `/echo-query`, and `resource.py` to lift `query-encoding/` from **10/16 → 14/16 (87.5%)**.
 - Fixed negative SVG `width`/`height` disabling synthesized `viewBox` (exact `2 × 720 = 1,440px`), closing `viewBox-synthesized-in-img-001.tentative.html` (**11/15** in `svg/coordinate-systems/`).
+
+### Phase 1646 (2026-12-15)
+- Added full `windows-1251`/`windows-1252` encoding tables and wired `submitForm` to `__capsurf_resolveHyperlinkHrefWithCharset`, closing **`/html/infrastructure/urls/resolving-urls/query-encoding/` at 16/16 (61/61, 100.0%)** — the **17th** full 100.0% WPT directory closed this session!
+- Added all **2,231** W3C HTML5 named character references (`src/html/entities_table.cp`), closing `named-character-references.html` at **2,231/2,231 (+2,185 subtests)** and pushing exact `PASS` subtests to **299,701 / 513,609**.

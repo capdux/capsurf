@@ -2,6 +2,8 @@
 // CapSurf W3C HTML5 Named and Numeric Character Entity Reference Decoder
 // Zero-allocation decoding of HTML entities with attribute context protection.
 
+import { NamedEntityEntry, NAMED_ENTITIES } from "./entities_table.cp";
+
 pub struct DecodedCharRef {
     codepoints: [2]u32 = [0, 0];
     len: u8 = 0;
@@ -163,162 +165,67 @@ pub fn decodeEntity(slice: []const u8, in_attribute: bool): DecodedCharRef? {
         };
     }
 
-    // 2. High-frequency named entities (O(1) direct matching)
-    // Extract up to 16 bytes for matching
-    const max_len = if (slice.len > 16) 16 else slice.len;
-    const cand = slice[0..max_len];
-
-    // Priority 1: 5 essential XML entities
-    if (std.mem.startsWith(u8, cand, "&amp;")) {
-        return DecodedCharRef { codepoints: ['&', 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&lt;")) {
-        return DecodedCharRef { codepoints: ['<', 0], len: 1, bytes_consumed: 4 };
-    }
-    if (std.mem.startsWith(u8, cand, "&gt;")) {
-        return DecodedCharRef { codepoints: ['>', 0], len: 1, bytes_consumed: 4 };
-    }
-    if (std.mem.startsWith(u8, cand, "&quot;")) {
-        return DecodedCharRef { codepoints: ['"', 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&apos;")) {
-        return DecodedCharRef { codepoints: ['\'', 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&nbsp;")) {
-        return DecodedCharRef { codepoints: [0x00A0, 0], len: 1, bytes_consumed: 6 };
-    }
-
-    // Priority 2: Frequent web publishing entities
-    if (std.mem.startsWith(u8, cand, "&copy;")) {
-        return DecodedCharRef { codepoints: [0x00A9, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&reg;")) {
-        return DecodedCharRef { codepoints: [0x00AE, 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&trade;")) {
-        return DecodedCharRef { codepoints: [0x2122, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&deg;")) {
-        return DecodedCharRef { codepoints: [0x00B0, 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&plusmn;")) {
-        return DecodedCharRef { codepoints: [0x00B1, 0], len: 1, bytes_consumed: 8 };
-    }
-    if (std.mem.startsWith(u8, cand, "&times;")) {
-        return DecodedCharRef { codepoints: [0x00D7, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&divide;")) {
-        return DecodedCharRef { codepoints: [0x00F7, 0], len: 1, bytes_consumed: 8 };
-    }
-    if (std.mem.startsWith(u8, cand, "&cent;")) {
-        return DecodedCharRef { codepoints: [0x00A2, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&pound;")) {
-        return DecodedCharRef { codepoints: [0x00A3, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&yen;")) {
-        return DecodedCharRef { codepoints: [0x00A5, 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&euro;")) {
-        return DecodedCharRef { codepoints: [0x20AC, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&sect;")) {
-        return DecodedCharRef { codepoints: [0x00A7, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&micro;")) {
-        return DecodedCharRef { codepoints: [0x00B5, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&para;")) {
-        return DecodedCharRef { codepoints: [0x00B6, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&middot;")) {
-        return DecodedCharRef { codepoints: [0x00B7, 0], len: 1, bytes_consumed: 8 };
-    }
-    if (std.mem.startsWith(u8, cand, "&bull;")) {
-        return DecodedCharRef { codepoints: [0x2022, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&hellip;")) {
-        return DecodedCharRef { codepoints: [0x2026, 0], len: 1, bytes_consumed: 8 };
-    }
-    if (std.mem.startsWith(u8, cand, "&prime;")) {
-        return DecodedCharRef { codepoints: [0x2032, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&Prime;")) {
-        return DecodedCharRef { codepoints: [0x2033, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&mdash;")) {
-        return DecodedCharRef { codepoints: [0x2014, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&ndash;")) {
-        return DecodedCharRef { codepoints: [0x2013, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&lsquo;")) {
-        return DecodedCharRef { codepoints: [0x2018, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&rsquo;")) {
-        return DecodedCharRef { codepoints: [0x2019, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&ldquo;")) {
-        return DecodedCharRef { codepoints: [0x201C, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&rdquo;")) {
-        return DecodedCharRef { codepoints: [0x201D, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&laquo;")) {
-        return DecodedCharRef { codepoints: [0x00AB, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&raquo;")) {
-        return DecodedCharRef { codepoints: [0x00BB, 0], len: 1, bytes_consumed: 7 };
-    }
-    if (std.mem.startsWith(u8, cand, "&larr;")) {
-        return DecodedCharRef { codepoints: [0x2190, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&rarr;")) {
-        return DecodedCharRef { codepoints: [0x2192, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&uarr;")) {
-        return DecodedCharRef { codepoints: [0x2191, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&darr;")) {
-        return DecodedCharRef { codepoints: [0x2193, 0], len: 1, bytes_consumed: 6 };
-    }
-    if (std.mem.startsWith(u8, cand, "&lrm;")) {
-        return DecodedCharRef { codepoints: [0x200E, 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&rlm;")) {
-        return DecodedCharRef { codepoints: [0x200F, 0], len: 1, bytes_consumed: 5 };
-    }
-    if (std.mem.startsWith(u8, cand, "&shy;")) {
-        return DecodedCharRef { codepoints: [0x00AD, 0], len: 1, bytes_consumed: 5 };
-    }
-
-    // 3. Legacy semicolon-less entities (e.g. &amp, &lt, &gt, &quot, &copy)
-    // HTML5 Spec 13.2.5.72: in attribute value, if entity has no trailing semicolon
-    // and the next char is '=' or alphanumeric, do NOT decode it.
-    if (!in_attribute || (cand.len > 4 && cand[4] != '=' && !std.ascii.isAlphanumeric(cand[4]))) {
-        if (std.mem.startsWith(u8, cand, "&amp")) {
-            return DecodedCharRef { codepoints: ['&', 0], len: 1, bytes_consumed: 4 };
+    // 2. Full W3C HTML5 named character references (2,231 entries, binary search longest-prefix match)
+    // Per HTML5 Spec 13.2.5.72 (Named character reference state):
+    // - Longest matching prefix wins (up to 33 bytes, e.g. &CounterClockwiseContourIntegral;).
+    // - If matched name does NOT end with ';', and in_attribute is true, and the next byte
+    //   is '=' or ASCII alphanumeric, do NOT consume/decode the reference.
+    const max_scan: usize = if (slice.len > 33) 33 else slice.len;
+    let max_end: usize = 1;
+    while (max_end < max_scan) : (max_end += 1) {
+        const ch = slice[max_end];
+        if (ch == ';') {
+            max_end += 1;
+            break;
         }
-    }
-    if (!in_attribute || (cand.len > 3 && cand[3] != '=' && !std.ascii.isAlphanumeric(cand[3]))) {
-        if (std.mem.startsWith(u8, cand, "&lt")) {
-            return DecodedCharRef { codepoints: ['<', 0], len: 1, bytes_consumed: 3 };
-        }
-        if (std.mem.startsWith(u8, cand, "&gt")) {
-            return DecodedCharRef { codepoints: ['>', 0], len: 1, bytes_consumed: 3 };
-        }
-    }
-    if (!in_attribute || (cand.len > 5 && cand[5] != '=' && !std.ascii.isAlphanumeric(cand[5]))) {
-        if (std.mem.startsWith(u8, cand, "&quot")) {
-            return DecodedCharRef { codepoints: ['"', 0], len: 1, bytes_consumed: 5 };
-        }
-        if (std.mem.startsWith(u8, cand, "&copy")) {
-            return DecodedCharRef { codepoints: [0x00A9, 0], len: 1, bytes_consumed: 5 };
-        }
-        if (std.mem.startsWith(u8, cand, "&nbsp")) {
-            return DecodedCharRef { codepoints: [0x00A0, 0], len: 1, bytes_consumed: 5 };
+        if (!std.ascii.isAlphanumeric(ch)) {
+            break;
         }
     }
 
+    let len = max_end;
+    while (len >= 3) : (len -= 1) {
+        const cand = slice[0..len];
+        if (ent := lookupNamedEntity(cand)) {
+            if (cand[len - 1] != ';' && in_attribute && len < slice.len) {
+                const next_ch = slice[len];
+                if (next_ch == '=' || std.ascii.isAlphanumeric(next_ch)) {
+                    return null;
+                }
+            }
+            if (ent.cp2 != 0) {
+                return DecodedCharRef {
+                    codepoints: [ent.cp1, ent.cp2],
+                    len: 2,
+                    bytes_consumed: len,
+                };
+            }
+            return DecodedCharRef {
+                codepoints: [ent.cp1, 0],
+                len: 1,
+                bytes_consumed: len,
+            };
+        }
+    }
+
+    return null;
+}
+
+/// Binary search in sorted NAMED_ENTITIES table.
+fn lookupNamedEntity(name: []const u8): NamedEntityEntry? {
+    let lo: usize = 0;
+    let hi: usize = NAMED_ENTITIES.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const entry = NAMED_ENTITIES[mid];
+        const ord = std.mem.order(u8, name, entry.name);
+        if (ord == .eq) {
+            return entry;
+        } else if (ord == .lt) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
     return null;
 }

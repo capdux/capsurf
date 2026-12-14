@@ -11290,3 +11290,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`html/infrastructure/urls/resolving-urls/query-encoding/`**: **`10/16` → `14/16 (87.5%, 55/61 subtests, 2.355s)`** — `window_lifecycle_doc_impl.cp` + `wpt_native_runner.cp` + `locks_ws_impl.cp`（孤立代理项、`{{GET[encoding]}}`、`{{ports[ws][0]}}`、`/echo-query`、`resource.py` 全过；仅余 `windows-1251/1252.html?include=submit` `<form action>` 字符集编码）。
   - **`svg/coordinate-systems/`**: **`10/15` → `11/15`** — `viewBox-synthesized-in-img-001.tentative.html` **PASS**（`painter.cp` `wv == 0.0` / `hv == 0.0` 精确修复 1,440px！）。
   - SQLite `test/stats.db`: **`PASS = 7,242 / 11,795 (61.4%!)`** | `FAIL = 3,218` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,502 / 513,609**。
+
+- [2026-12-15 Phase 1646] [Agent] 合批编译 6 文件（`temp/fast_build.sh`, 18s, 修复 `tree_builder.cp` L1431 `hasTag("body")`）并验收 **+3 文件、+2,199 子测试**、关闭 **第 17 个 100.0% 目录**:
+  - **`/html/infrastructure/urls/resolving-urls/query-encoding/` 16/16 (61/61 subtests, 100.0%!, 2.411s!)**: `html_forms_core_impl.cp` (`submitForm` 调用 `__capsurf_resolveHyperlinkHrefWithCharset`) + `window_lifecycle_doc_impl.cp` (`windows-1251`/`windows-1252` 映射表)。
+  - **`html/syntax/parsing/named-character-references.html` 2,231/2,231 PASS (100.0%!, +2,185 子测试!)**: 新增完整 **2,231 条** W3C HTML5 命名字符实体表 `src/html/entities_table.cp` + 二分查找 `src/html/entities.cp` + `tokenizer.cp` (`--!>`/`<!-->`/`<!--->` 注释) + `tree_builder.cp` (`processInFrameset`)；`/html/syntax/parsing/` 升至 **7/12, 2,306/2,517**！
+  - SQLite `test/stats.db`: **`PASS = 7,245 / 11,795 (61.4%!)`** | `FAIL = 3,215` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 299,701 / 513,609**（距 **300,000** 仅差 **299** 个！）。

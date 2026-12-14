@@ -648,14 +648,33 @@ pub struct Tokenizer {
                 },
 
                 .Comment => {
-                    // Scan until -->
+                    // HTML5 Comment start state: abrupt closing <!--> and <!--->
                     const start = _.pos;
+                    if (_.pos < _.input.len && _.input[_.pos] == '>') {
+                        _.pos += 1;
+                        _.state = State.Data;
+                        return Token { .Comment = "" };
+                    }
+                    if (_.pos + 1 < _.input.len && _.input[_.pos] == '-' && _.input[_.pos + 1] == '>') {
+                        _.pos += 2;
+                        _.state = State.Data;
+                        return Token { .Comment = "" };
+                    }
+                    // Scan until --> or --!>
                     while (_.pos + 2 < _.input.len) : (_.pos += 1) {
-                        if (_.input[_.pos] == '-' && _.input[_.pos + 1] == '-' && _.input[_.pos + 2] == '>') {
-                            const comment_text = _.input[start.._.pos];
-                            _.pos += 3;
-                            _.state = State.Data;
-                            return Token { .Comment = comment_text };
+                        if (_.input[_.pos] == '-' && _.input[_.pos + 1] == '-') {
+                            if (_.input[_.pos + 2] == '>') {
+                                const comment_text = _.input[start.._.pos];
+                                _.pos += 3;
+                                _.state = State.Data;
+                                return Token { .Comment = comment_text };
+                            }
+                            if (_.input[_.pos + 2] == '!' && _.pos + 3 < _.input.len && _.input[_.pos + 3] == '>') {
+                                const comment_text = _.input[start.._.pos];
+                                _.pos += 4;
+                                _.state = State.Data;
+                                return Token { .Comment = comment_text };
+                            }
                         }
                     }
                     // Reached EOF inside comment

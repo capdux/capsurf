@@ -1026,6 +1026,7 @@ pub struct TreeBuilder {
             .InRow => _.processInRow(tok),
             .InCell => _.processInCell(tok),
             .AfterBody => _.processAfterBody(tok),
+            .InFrameset => _.processInFrameset(tok),
             .AfterAfterBody => _.processAfterAfterBody(tok),
             * => _.processInBody(tok),
         };
@@ -1278,6 +1279,12 @@ pub struct TreeBuilder {
                 }
                 _.reconstructActiveFormattingElements();
                 _.insertCharacter(eff_text);
+                for (c of eff_text) {
+                    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) {
+                        _.frameset_ok = false;
+                        break;
+                    }
+                }
                 return NextTokenizerState.Data;
             },
             .Comment => |comment| {
@@ -1419,6 +1426,25 @@ pub struct TreeBuilder {
                         _.insertElement(tag_tok);
                         _.mode = InsertionMode.InBody;
                         return NextTokenizerState.PlainText;
+                    } else if (tag == HtmlTag.Frameset) {
+                        // HTML5 13.2.6.4.7: start tag "frameset" in body
+                        if (_.open_elements_len < 2 || !_.doc.nodes.items[@as(usize, _.open_elements[1])].hasTag("body")) {
+                            return NextTokenizerState.Data;
+                        }
+                        if (!_.frameset_ok) {
+                            return NextTokenizerState.Data;
+                        }
+                        const body_id = _.open_elements[1];
+                        const body_parent = _.doc.nodes.items[@as(usize, body_id)].parent;
+                        if (body_parent != NULL_NODE) {
+                            _.doc.removeChild(body_id);
+                        }
+                        while (_.open_elements_len > 1) {
+                            * = _.popElement();
+                        }
+                        * = _.insertElement(tag_tok);
+                        _.mode = InsertionMode.InFrameset;
+                        return NextTokenizerState.Data;
                     } else if (tag == HtmlTag.Form) {
                         if (_.form_element != NULL_NODE && !_.isTagInStack(HtmlTag.Template)) {
                             return NextTokenizerState.Data;
@@ -1446,6 +1472,7 @@ pub struct TreeBuilder {
                         } else if (tag == HtmlTag.Pre || tag == HtmlTag.Textarea || is_listing) {
                             _.ignore_leading_lf = true;
                         }
+                        _.frameset_ok = false;
                         * = nid;
                         return NextTokenizerState.Data;
                     }
@@ -1825,6 +1852,48 @@ pub struct TreeBuilder {
             * => {},
         }
         return _.processInBody(tok);
+    }
+
+    fn processInFrameset(*_, tok: Token): NextTokenizerState {
+        switch (tok) {
+            .Characters => |text| {
+                // Only ASCII whitespace is inserted in frameset mode
+                let has_ws = false;
+                for (c of text) {
+                    if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0C) {
+                        has_ws = true;
+                        break;
+                    }
+                }
+                if (has_ws) {
+                    _.insertCharacter(text);
+                }
+                return NextTokenizerState.Data;
+            },
+            .Comment => |c| {
+                _.insertComment(c);
+                return NextTokenizerState.Data;
+            },
+            .Tag => |*tag_tok| {
+                if (tag_tok.kind == TagKind.Start) {
+                    if (tag_tok.tag == HtmlTag.Html) {
+                        return _.processInBody(tok);
+                    } else if (tag_tok.tag == HtmlTag.Frameset) {
+                        * = _.insertElement(tag_tok);
+                    } else if (tag_tok.tag == HtmlTag.Frame) {
+                        * = _.insertElement(tag_tok);
+                        * = _.popElement();
+                    }
+                    // Other start tags (like <span>) are ignored in frameset mode
+                } else if (tag_tok.tag == HtmlTag.Frameset) {
+                    if (_.open_elements_len > 1) {
+                        * = _.popElement();
+                    }
+                }
+                return NextTokenizerState.Data;
+            },
+            * => return NextTokenizerState.Data,
+        }
     }
 
     fn processAfterBody(*_, tok: Token): NextTokenizerState {

@@ -8209,3 +8209,8 @@
 - `src/eval/wpt_native_runner.cp` & `src/js/impl/locks_ws_impl.cp`: `{{GET[encoding]}}`, `{{ports[ws][0]}}`, `/echo-query`, and `/query-encoding/resources/resource.py` (`query-encoding/` **`10/16 → 14/16, 55/61`**).
 - `src/render/painter.cp`: only disable synthesized `viewBox` when `width == 0.0 || height == 0.0` (ignore negative values) and pass `doc_url` in `paintBackgroundImage` (`viewBox-synthesized-in-img-001.tentative.html` **PASS**; `svg/coordinate-systems/` **`10/15 → 11/15`**).
 - `test/stats.md`: **PASS = 7,242 / 11,795 (61.4%)**, `subtests PASS = 297,502 / 513,609`.
+
+### Phase 1646 (2026-12-15) — `query-encoding/` **16/16 (100%!)** & `named-character-references.html` **2,231/2,231 (+2,185 subtests!)**
+- `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/window_lifecycle_doc_impl.cp`: charset-aware `submitForm` action/formaction and `windows-1251`/`windows-1252` tables (`query-encoding/` **16/16, 61/61 PASS, 2.411s**).
+- `src/html/entities_table.cp` (NEW, 2,231 W3C HTML5 entities), `src/html/entities.cp`, `src/html/tokenizer.cp`, `src/html/tree_builder.cp`: full HTML5 named entity binary search, `--!>`/`<!-->`/`<!--->` comments, and `processInFrameset` (`named-character-references.html` **46 → 2,231 / 2,231 PASS**; `html/syntax/parsing/` **`6/12 → 7/12, 2,306/2,517`**).
+- `test/stats.md`: **PASS = 7,245 / 11,795 (61.4%)**, `subtests PASS = 299,701 / 513,609`.
