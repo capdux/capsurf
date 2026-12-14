@@ -1721,6 +1721,17 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
                 const is_ta = (p_len == 8 && std.ascii.eqlIgnoreCase(unsafe { p_ptr.?[0..p_len] }, "textarea"));
                 JS_FreeCString(ctx, p_ptr);
                 if (is_ta) {
+                    const kids_len = getArrayLength(ctx, children);
+                    if (kids_len == 0 && s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+                        const sup_prev = pushSuppressTarget(ctx, parent);
+                        const empty_js = jsNewString(ctx, "");
+                        let targs: [1]JSValue = [empty_js];
+                        const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, parent, 1, @ptrCast(&targs[0])) };
+                        if (jsIsException(r)) clearPendingException(ctx);
+                        JS_FreeValue(ctx, r);
+                        JS_FreeValue(ctx, empty_js);
+                        popSuppressTarget(ctx, parent, sup_prev);
+                    }
                     const dirty_v = JS_GetPropertyStr(ctx, parent, "_valueDirty");
                     const is_dirty = jsToBool(ctx, dirty_v);
                     JS_FreeValue(ctx, dirty_v);
@@ -1731,7 +1742,7 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
                         * = unsafe { JS_ToInt32(ctx, &new_len, len_v) };
                         JS_FreeValue(ctx, len_v);
                         JS_FreeValue(ctx, val_v);
-                        if (new_len < 0) new_len = 0;
+                        if (kids_len == 0 || new_len < 0) new_len = 0;
                         const ss_v = JS_GetPropertyStr(ctx, parent, "_selectionStart");
                         const se_v = JS_GetPropertyStr(ctx, parent, "_selectionEnd");
                         let cur_ss: i32 = 0;

@@ -1052,8 +1052,10 @@ pub struct TreeBuilder {
 
     fn fragmentInitialMode(*_): InsertionMode {
         const t = _.context_tag;
-        if (t == HtmlTag.Td || t == HtmlTag.Th || t == HtmlTag.Caption) {
+        if (t == HtmlTag.Td || t == HtmlTag.Th) {
             return InsertionMode.InBody;
+        } else if (t == HtmlTag.Caption) {
+            return InsertionMode.InCaption;
         } else if (t == HtmlTag.Tr) {
             return InsertionMode.InRow;
         } else if (t.isTableBodyContext()) {
@@ -1193,7 +1195,11 @@ pub struct TreeBuilder {
                             * = _.popElement();
                         }
                         _.in_foreign_fragment = false;
-                        return _.processInBody(tok);
+                        const res = _.processInBody(tok);
+                        if (_.open_elements_len <= 1) {
+                            _.in_foreign_fragment = true;
+                        }
+                        return res;
                     }
                     const elem_name = if (_.context_is_svg) TreeBuilder.adjustSvgTagName(tag_tok.name) else tag_tok.name;
                     const nid = _.doc.createElement(elem_name) catch NULL_NODE;
@@ -1215,6 +1221,17 @@ pub struct TreeBuilder {
                     }
                     return NextTokenizerState.Data;
                 } else {
+                    if (std.ascii.eqlIgnoreCase(tag_tok.name, "p") || std.ascii.eqlIgnoreCase(tag_tok.name, "br")) {
+                        while (_.open_elements_len > 1) {
+                            * = _.popElement();
+                        }
+                        _.in_foreign_fragment = false;
+                        const res = _.processInBody(tok);
+                        if (_.open_elements_len <= 1) {
+                            _.in_foreign_fragment = true;
+                        }
+                        return res;
+                    }
                     // End tag in foreign fragment: pop matching open element above fragment root (index 0)
                     let idx = _.open_elements_len;
                     while (idx > 1) {
@@ -1240,7 +1257,7 @@ pub struct TreeBuilder {
         if (_.in_foreign_fragment) {
             return _.processForeignFragment(tok);
         }
-        return switch (_.mode) {
+        const res = switch (_.mode) {
             .Initial => _.processInitial(tok),
             .BeforeHtml => _.processBeforeHtml(tok),
             .BeforeHead => _.processBeforeHead(tok),
@@ -1259,6 +1276,14 @@ pub struct TreeBuilder {
             .AfterAfterBody => _.processAfterAfterBody(tok),
             * => _.processInBody(tok),
         };
+        if (_.is_fragment && _.open_elements_len <= 1 && !_.in_foreign_fragment) {
+            if ((_.context_is_svg && !TreeBuilder.isSvgHtmlIntegrationPoint(_.context_name)) ||
+                (_.context_is_math && !TreeBuilder.isMathTextIntegrationPoint(_.context_name)))
+            {
+                _.in_foreign_fragment = true;
+            }
+        }
+        return res;
     }
 
     fn processInitial(*_, tok: Token): NextTokenizerState {
@@ -1525,6 +1550,14 @@ pub struct TreeBuilder {
                 _.ignore_leading_lf = false;
                 if (tag_tok.kind == TagKind.Start) {
                     const tag = tag_tok.tag;
+                    if (_.isInSvgContext() && (TreeBuilder.isForeignBreakoutTag(tag_tok.name) || TreeBuilder.isForeignFontBreakout(tag_tok))) {
+                        while (_.isInSvgContext() && _.open_elements_len > 1) {
+                            * = _.popElement();
+                        }
+                    }
+                    if (_.is_fragment && _.context_tag == HtmlTag.Select && tag == HtmlTag.Input) {
+                        return NextTokenizerState.Data;
+                    }
 
                     if (tag == HtmlTag.Head) {
                         return NextTokenizerState.Data;
@@ -1570,7 +1603,7 @@ pub struct TreeBuilder {
                         const nid = _.insertElement(tag_tok);
                         _.pushActiveFormatting(nid, tag_tok);
                         return NextTokenizerState.Data;
-                    } else if (tag.isVoid()) {
+                    } else if (tag.isVoid() || (tag == HtmlTag.Unknown && std.ascii.eqlIgnoreCase(tag_tok.name, "keygen"))) {
                         _.reconstructActiveFormattingElements();
                         if (tag == HtmlTag.Hr && _.inButtonScope(HtmlTag.P)) {
                             _.generateImpliedEndTags(HtmlTag.P);
@@ -1698,7 +1731,15 @@ pub struct TreeBuilder {
                         const nid = _.insertElement(tag_tok);
                         if (tag_tok.self_closing) {
                             * = _.popElement();
-                        } else if (tag == HtmlTag.Pre || tag == HtmlTag.Textarea || is_listing) {
+                        } else if (tag == HtmlTag.Textarea) {
+                            _.ignore_leading_lf = true;
+                            _.orig_mode = _.mode;
+                            _.mode = InsertionMode.Text;
+                            _.text_tokenizer_state = NextTokenizerState.RcData;
+                            _.frameset_ok = false;
+                            * = nid;
+                            return NextTokenizerState.RcData;
+                        } else if (tag == HtmlTag.Pre || is_listing) {
                             _.ignore_leading_lf = true;
                         }
                         _.frameset_ok = false;
@@ -1708,6 +1749,11 @@ pub struct TreeBuilder {
                 } else {
                     // End Tag
                     const tag = tag_tok.tag;
+                    if (_.isInSvgContext() && (tag == HtmlTag.P || tag == HtmlTag.Br)) {
+                        while (_.isInSvgContext() && _.open_elements_len > 1) {
+                            * = _.popElement();
+                        }
+                    }
 
                     if (tag == HtmlTag.Body) {
                         if (_.inDefaultScope(HtmlTag.Body)) {
@@ -1729,6 +1775,12 @@ pub struct TreeBuilder {
                         }
                         _.generateImpliedEndTags(HtmlTag.P);
                         _.popUntil(HtmlTag.P);
+                        return NextTokenizerState.Data;
+                    } else if (tag == HtmlTag.Br) {
+                        _.reconstructActiveFormattingElements();
+                        const br_nid = _.insertPhantomElement(HtmlTag.Br);
+                        _.popElement();
+                        * = br_nid;
                         return NextTokenizerState.Data;
                     } else if (tag.isHeading()) {
                         let i = _.open_elements_len;
@@ -1953,6 +2005,17 @@ pub struct TreeBuilder {
                         _.insertPhantomElement(HtmlTag.Tr);
                         _.mode = InsertionMode.InRow;
                         return _.processInRow(tok);
+                    } else if (tag_tok.tag == HtmlTag.Caption ||
+                               tag_tok.tag == HtmlTag.Col ||
+                               tag_tok.tag == HtmlTag.Colgroup ||
+                               tag_tok.tag.isTableBodyContext()) {
+                        if (_.inTableScope(HtmlTag.Tbody) || _.inTableScope(HtmlTag.Tfoot) || _.inTableScope(HtmlTag.Thead)) {
+                            _.clearStackToTableBodyContext();
+                            _.popElement();
+                            _.mode = InsertionMode.InTable;
+                            return _.processInTable(tok);
+                        }
+                        return NextTokenizerState.Data;
                     }
                 } else {
                     if (tag_tok.tag.isTableBodyContext()) {
@@ -2030,6 +2093,18 @@ pub struct TreeBuilder {
                         _.insertElement(tag_tok);
                         _.mode = InsertionMode.InCell;
                         _.pushActiveFormattingMarker();
+                        return NextTokenizerState.Data;
+                    } else if (tag_tok.tag == HtmlTag.Caption ||
+                               tag_tok.tag == HtmlTag.Col ||
+                               tag_tok.tag == HtmlTag.Colgroup ||
+                               tag_tok.tag.isTableBodyContext() ||
+                               tag_tok.tag == HtmlTag.Tr) {
+                        if (_.inTableScope(HtmlTag.Tr)) {
+                            _.clearStackToTableRowContext();
+                            _.popElement();
+                            _.mode = InsertionMode.InTableBody;
+                            return _.processInTableBody(tok);
+                        }
                         return NextTokenizerState.Data;
                     }
                 } else {

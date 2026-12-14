@@ -5813,3 +5813,7 @@
 - Implementing `add_result_callback` / `add_completion_callback` in `wpt_native_runner.cp` unblocked `NUM_IFRAMES = 8` runners across `html/syntax/parsing/` (**7/12 → 10/12, 2,463/2,517 = 97.9%**) — `comments01` (**16/16**), `entities01` (**75/75**), `foreign-fragment` (**5→42/66**), `tests_innerHTML_1` (**6→51/81**).
 - Raising the async pump budget for `<meta name="timeout" content="long">` closed `select-event.html` (**270/270 PASS**).
 - Exact SQLite counts smashed past **300,000+ passed subtests (`300,125 / 513,654`)** and **7,252 / 11,795 (61.5%)** passed files!
+
+### Phase 1649 (2026-12-15)
+- Clearing stale native text on non-dirty `<textarea>` child removal closed `selection-start-end-extra.html` (**11/11 PASS**, `textfieldselection/` **11/14**).
+- Table/caption/row/foreign-fragment parser fixes pushed `/html/syntax/parsing/` to **2,492/2,517 (99.0%)** — only **4** subtests left in `tests_innerHTML_1` (`77/81`) and **21** in `foreign-fragment` (`45/66`), both pinpointed to `src/js/` namespace forwarding and `innerHTML in html` unwrapping.

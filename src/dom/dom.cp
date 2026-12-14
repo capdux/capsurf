@@ -1881,10 +1881,10 @@ pub struct Document {
         while (_.nodes.items[@as(usize, node_id)].first_child != NULL_NODE) {
             _.removeChild(_.nodes.items[@as(usize, node_id)].first_child);
         }
-        if (html.len == 0) {
+        const ctx_tag = _.nodes.items[@as(usize, node_id)].tag_name;
+        if (html.len == 0 && !std.ascii.eqlIgnoreCase(ctx_tag, "html")) {
             return;
         }
-        const ctx_tag = _.nodes.items[@as(usize, node_id)].tag_name;
         let context_is_svg = false;
         let context_is_math = false;
         let walk_id = node_id;

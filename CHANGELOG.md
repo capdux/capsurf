@@ -8227,3 +8227,8 @@
 - `src/js/impl/index_doc_ext_impl.cp`: added streaming buffer `_writePendingBuf` in `qjs_de_doc_write_impl` (`ambiguous-ampersand.html` **3/3 PASS**).
 - `src/js/impl/node_core_impl.cp`: moved non-dirty `<textarea>` selection clamp after `native_el_remove_child` and reset on `textContent` setter.
 - `test/stats.md`: **PASS = 7,252 / 11,795 (61.5%)**, **`subtests PASS = 300,125 / 513,654`**.
+
+### Phase 1649 (2026-12-15) — `selection-start-end-extra.html` **11/11**, `html/syntax/parsing` **2,492/2,517 (99.0%!)**
+- `src/js/impl/node_core_impl.cp`: clear `native_el_set_text_content(parent, "")` on non-dirty `<textarea>` when last JS child is removed (`selection-start-end-extra.html` **11/11 PASS**; `textfieldselection/` **11/14**).
+- `src/dom/dom.cp` & `src/html/tree_builder.cp`: `InCaption`, `InTableBody`, `InRow`, `processForeignFragment` breakout, `keygen`, `textarea` RcData, `</br>` (`tests_innerHTML_1` **`51 → 77 / 81`**, `foreign-fragment` **`42 → 45 / 66`**; dir **2,492/2,517 = 99.0%**).
+- `test/stats.md`: **PASS = 7,253 / 11,795 (61.5%)**, **`subtests PASS = 300,155 / 513,654`**.
