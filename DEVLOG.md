@@ -5421,3 +5421,7 @@
 ## Phase 1547: TypedOM 属性类型校验大扫除与 `accent-color` 显式重置
 - **TypedOM 10 项全绿**：统一在 `qjs_spm_set` 引入 `isLengthOrPercentOnlyProperty` 与 4 档 numeric/grid-track 校验模式（覆盖 `CSSStyleValue`、`calc()` 与负 `fr` 拦截），并修复 `transition-property` 多值逗号误拆，使 `/css/css-typed-om/` 跃升至 244/256（95.3%）。
 - **`accent-color: auto/initial`**：在 `dtlResolveAccent` 检测元素自身内联显式 `auto`/`initial` 时直接返回 `"auto"`，避免继续沿父链继承覆盖。
+
+## Phase 1548: TypedOM `is_computed` / 范围包裹与 Grid `initial_caps` 快照
+- **TypedOM 数值包裹与计算态钳制**：`opacity` 在 specified 阶段允许保留负数 `CSSUnitValue`；`column-count`/`font-weight`/`order`/`z-index` 按整数与值域包裹 `calc(...)`；`computedStyleMap().get('width')` 传 `is_computed=true` 时对负值钳制为 `0` 而非 `CSSMathSum`；`transition-duration` 归一化 `ms -> s`。
+- **Grid 轨道分配快照**：`p2DistributeSpan` 在 `while` 前快照 `initial_caps`，防止循环内更新的 `intrinsic_limit` 误封顶无约束轨道。

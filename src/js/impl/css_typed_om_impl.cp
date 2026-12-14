@@ -6044,7 +6044,7 @@ fn isShorthandProperty(prop: []const u8): bool {
     return false;
 }
 
-const NON_NEGATIVE_PROPS: [81][]const u8 = [
+const NON_NEGATIVE_PROPS: [83][]const u8 = [
     "width", "height", "min-width", "min-height", "max-width", "max-height",
     "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
     "column-width", "column-height", "column-count", "column-gap", "row-gap", "column-rule-width",
@@ -6063,12 +6063,28 @@ const NON_NEGATIVE_PROPS: [81][]const u8 = [
     "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows",
     "shape-margin", "stroke-dasharray", "stroke-miterlimit", "stroke-width",
     "tab-size", "outline-width", "overflow-clip-margin", "perspective",
-    "opacity", "orphans", "widows", "zoom", "aspect-ratio",
+    "orphans", "widows", "zoom", "aspect-ratio", "r", "rx", "ry",
 ];
 
 fn isNonNegativeProperty(prop: []const u8): bool {
     for (p of NON_NEGATIVE_PROPS) {
         if (std.mem.eql(u8, p, prop)) return true;
+    }
+    return false;
+}
+
+fn needsCalcWrapForProperty(prop: []const u8, val: f64, unit: []const u8): bool {
+    if (isNonNegativeProperty(prop) && val < 0.0) return true;
+    if (std.mem.eql(u8, unit, "number")) {
+        if (std.mem.eql(u8, prop, "column-count")) {
+            return val < 1.0 || @floor(val) != val;
+        }
+        if (std.mem.eql(u8, prop, "font-weight")) {
+            return val < 1.0 || val > 1000.0;
+        }
+        if (std.mem.eql(u8, prop, "order") || std.mem.eql(u8, prop, "z-index")) {
+            return @floor(val) != val;
+        }
     }
     return false;
 }
@@ -6130,12 +6146,20 @@ fn isGridTrackProperty(prop: []const u8): bool {
         std.mem.eql(u8, prop, "grid-template-rows");
 }
 
+fn isTimeOnlyProperty(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "transition-duration") ||
+        std.mem.eql(u8, prop, "transition-delay") ||
+        std.mem.eql(u8, prop, "animation-duration") ||
+        std.mem.eql(u8, prop, "animation-delay");
+}
+
 fn isInvalidNumericForMode(nt: NumericType, mode: u8): bool {
-    // mode: 1 = number-only, 2 = number-or-percent, 3 = number-or-length, 4 = grid-track
+    // mode: 1 = number-only, 2 = number-or-percent, 3 = number-or-length, 4 = grid-track, 5 = time-only
     if (mode == 1) return !isPureNumberType(nt);
     if (mode == 2) return nt.length != 0 || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0;
     if (mode == 3) return nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0 || nt.percent != 0 || nt.percent_hint != -1;
     if (mode == 4) return isPureNumberType(nt) || nt.angle != 0 || nt.time != 0 || nt.frequency != 0 || nt.resolution != 0;
+    if (mode == 5) return nt.time != 1 || nt.length != 0 || nt.angle != 0 || nt.frequency != 0 || nt.resolution != 0 || nt.flex != 0 || nt.percent != 0 || nt.percent_hint != -1;
     return false;
 }
 
@@ -6861,7 +6885,7 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
     return tv;
 }
 
-fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue {
+fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8, is_computed: bool): JSValue {
     const text = trimAscii(css_text);
     if (text.len == 0) return jsUndefined();
 
@@ -6930,8 +6954,9 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8): JSValue 
     }
 
     if (lit := parseNumericLiteral(text)) {
-        const uv = makeUnitValueInstance(ctx, lit.val, lit.unit);
-        if (isNonNegativeProperty(prop) && lit.val < 0.0 && !jsIsException(uv)) {
+        const uv_val = if (is_computed && isNonNegativeProperty(prop) && lit.val < 0.0) 0.0 else lit.val;
+        const uv = makeUnitValueInstance(ctx, uv_val, lit.unit);
+        if (!is_computed && needsCalcWrapForProperty(prop, lit.val, lit.unit) && !jsIsException(uv)) {
             let items: [1]JSValue = [uv];
             const sum_obj = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", items[0..1], false);
             JS_FreeValue(ctx, uv);
@@ -7048,6 +7073,15 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
                 return webidlThrowTypeError(ctx, "Invalid unitless calc for length/percentage property");
             }
         }
+        if (isTimeOnlyProperty(prop)) {
+            if (lit := parseNumericLiteral(ttext)) {
+                if (isInvalidNumericForMode(numericTypeForUnit(lit.unit), 5)) {
+                    return webidlThrowTypeError(ctx, "Invalid numeric unit for time property");
+                }
+            } else if (isInvalidMathStrForMode(ctx, ttext, 5)) {
+                return webidlThrowTypeError(ctx, "Invalid math type for time property");
+            }
+        }
     }
 
     const arr = JS_NewArray(ctx);
@@ -7056,12 +7090,12 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
         defer parts.deinit(alloc);
         let i: u32 = 0;
         for (p of parts.items) {
-            const rv = reifyValue(ctx, prop, p);
+            const rv = reifyValue(ctx, prop, p, false);
             * = JS_SetPropertyUint32(ctx, arr, i, rv);
             i += 1;
         }
     } else {
-        const rv = reifyValue(ctx, prop, text);
+        const rv = reifyValue(ctx, prop, text, false);
         * = JS_SetPropertyUint32(ctx, arr, 0, rv);
     }
     return arr;
@@ -7171,6 +7205,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
     const text = declGetPropertyValue(ctx, decl, prop) orelse return jsException();
     defer freeStr(text);
 
+    const is_computed = JS_GetOpaque(this_val, g_style_prop_map_class_id) == null;
     const arr = JS_NewArray(ctx);
     if (text.len == 0) return arr;
     if (isListValuedProperty(prop) && !std.mem.eql(u8, prop, "transition-property")) {
@@ -7178,7 +7213,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
         defer parts.deinit(alloc);
         let i: u32 = 0;
         for (p of parts.items) {
-            const rv = reifyValue(ctx, prop, p);
+            const rv = reifyValue(ctx, prop, p, is_computed);
             if (!jsIsUndefined(rv)) {
                 setAssociatedProperty(ctx, rv, prop);
                 * = JS_SetPropertyUint32(ctx, arr, i, rv);
@@ -7186,7 +7221,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
             }
         }
     } else {
-        const rv = reifyValue(ctx, prop, text);
+        const rv = reifyValue(ctx, prop, text, is_computed);
         if (!jsIsUndefined(rv)) {
             setAssociatedProperty(ctx, rv, prop);
             * = JS_SetPropertyUint32(ctx, arr, 0, rv);
@@ -7462,6 +7497,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
                 else if (isNumberOrPercentOnlyProperty(prop)) 2
                 else if (isNumberOrLengthOnlyProperty(prop)) 3
                 else if (isGridTrackProperty(prop)) 4
+                else if (isTimeOnlyProperty(prop)) 5
                 else 0;
             if (prop_mode != 0) {
                 if (v.tag == JS_TAG_OBJECT && isNumericValueObj(v)) {
@@ -7494,10 +7530,10 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
             }
         }
         let wrap_calc = false;
-        if (non_neg && v.tag == JS_TAG_OBJECT) {
+        if (!is_custom && v.tag == JS_TAG_OBJECT) {
             if (uptr := JS_GetOpaque(v, g_css_unit_value_class_id)) {
                 const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
-                if (ud.value < 0.0) wrap_calc = true;
+                if (needsCalcWrapForProperty(prop, ud.value, ud.unit)) wrap_calc = true;
             }
         }
         if (wrap_calc) {
@@ -7551,10 +7587,10 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     }
     if (argc == 2 && isAnyCssStyleValue(ctx, unsafe { argv[1] })) {
         let cached = cloneCssStyleValue(ctx, unsafe { argv[1] });
-        if (non_neg) {
+        if (!is_custom) {
             if (uptr := JS_GetOpaque(cached, g_css_unit_value_class_id)) {
                 const ud = unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) };
-                if (ud.value < 0.0) {
+                if (needsCalcWrapForProperty(prop, ud.value, ud.unit)) {
                     let sitems: [1]JSValue = [cached];
                     const sum_obj = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", sitems[0..1], false);
                     JS_FreeValue(ctx, cached);
@@ -7566,8 +7602,45 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
                         cached = jsUndefined();
                     }
                 }
+            } else if (isTimeOnlyProperty(prop)) {
+                if (sptr := JS_GetOpaque(cached, g_css_math_sum_class_id)) {
+                    const sd = unsafe { @as(*CssMathVariadicData, @ptrCast(sptr)) };
+                    if (ap := JS_GetOpaque(sd.values_obj, g_css_numeric_array_class_id)) {
+                        const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(ap)) };
+                        let has_ms = false;
+                        for (it of arr.items) {
+                            if (iu := JS_GetOpaque(it, g_css_unit_value_class_id)) {
+                                const id = unsafe { @as(*CssUnitValueData, @ptrCast(iu)) };
+                                if (std.ascii.eqlIgnoreCase(id.unit, "ms")) { has_ms = true; break; }
+                            }
+                        }
+                        if (has_ms) {
+                            let citems = std.ArrayListUnmanaged(JSValue).empty;
+                            defer { for (it of citems.items) JS_FreeValue(ctx, it); citems.deinit(alloc); }
+                            for (it of arr.items) {
+                                if (iu := JS_GetOpaque(it, g_css_unit_value_class_id)) {
+                                    const id = unsafe { @as(*CssUnitValueData, @ptrCast(iu)) };
+                                    if (std.ascii.eqlIgnoreCase(id.unit, "ms")) {
+                                        citems.append(alloc, makeUnitValueInstance(ctx, id.value / 1000.0, "s")) catch {};
+                                        continue;
+                                    }
+                                }
+                                citems.append(alloc, JS_DupValue(ctx, it)) catch {};
+                            }
+                            const canon_sum = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", citems.items, false);
+                            if (!jsIsException(canon_sum)) {
+                                JS_FreeValue(ctx, cached);
+                                cached = canon_sum;
+                            } else {
+                                const exc = JS_GetException(ctx);
+                                JS_FreeValue(ctx, exc);
+                            }
+                        }
+                    }
+                }
             }
         }
+        * = non_neg;
         if (!jsIsUndefined(cached)) {
             setAssociatedProperty(ctx, cached, prop);
             d.assoc.append(alloc, AssocEntry { prop: dupStr(prop), decl_val: written, val: cached }) catch {

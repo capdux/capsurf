@@ -10550,3 +10550,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `coordinate` (**62/62**), `baseline-shift` (**36/36**), `stroke-miterlimit` (**31/31**), `font-size-adjust` (**32/32**), `stroke-opacity` (**31/31**), `fill-opacity` (**31/31**), `tab-size` (**31/31**), `grid-auto-columns-rows` (**72/72**), `grid-template-columns-rows` (**68/68**), `transition-property` (**35/35**)。
   - `css/css-ui/accent-color-computed.html`：**1/1 PASS (7/7 subtests, 333ms)** -> `/css/css-ui/` **44/47**（仅余 3 项）。
   - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**36/42**（转交 Phase 1548 收尾最后 6 项）。
+
+---
+
+## [2026-12-14 18:51:00] Phase 1548: `/css/css-typed-om/` +6（250/256, 97.7%）& `grid-content-sized-columns-resolution` 39/42
+
+### **[Agent]**
+- **Phase 1548 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 22.55s）**：
+  - **`/css/css-typed-om/the-stylepropertymap/properties/` 6 项全绿**（推进至 **250/256, 97.7%**）：
+    - `opacity` (**31/31**), `font-weight` (**35/35**), `order` (**31/31**), `z-index` (**32/32**), `width` (**95/95**), `transition-duration` (**31/31**)。
+  - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**39/42 (+3, 5.70s，仅差最后 3 子测)**（`window_css_used_p2_impl.cp` 快照 `initial_caps` 并过滤兜底分支固定上限轨道）。
+  - 另确认 `/css/css-ui/` 剩余 3 项中 `outline-color-computed` 与 `cursor-computed` 均为上游 WPT 用例缺陷/拼写错误。

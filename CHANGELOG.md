@@ -7673,3 +7673,8 @@
 - `src/js/impl/dom_binding_tail_impl.cp`: `dtlResolveAccent` 尊重内联显式 `accent-color: auto/initial`，`accent-color-computed.html` **7/7 (100% PASS)**。
 - `src/js/impl/window_css_used_p2_impl.cp`: 优化 `p2DistributeSpan` 与 `span1_tracks` 区分 `auto` 轨道 `intrinsic_limit`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1547 进展。
+
+## Phase 1548: `/css/css-typed-om/` +6 (250/256) & `grid-content-sized-columns-resolution` 39/42 (2026-12-14)
+- `src/js/impl/css_typed_om_impl.cp`: 修正 `NON_NEGATIVE_PROPS`（移除 `opacity`、补齐 `r`/`rx`/`ry`）、新增 `needsCalcWrapForProperty`、`reifyValue` 区分 `is_computed` 与 `isTimeOnlyProperty` `ms->s` 归一化，`opacity`/`font-weight`/`order`/`z-index`/`width`/`transition-duration` **6 项全绿**（`/css/css-typed-om/` 升至 **250/256, 97.7%**）。
+- `src/js/impl/window_css_used_p2_impl.cp`: `p2DistributeSpan` 快照 `initial_caps` 并过滤超限兜底分支固定上限轨道，`grid-content-sized-columns-resolution.html` 升至 **39/42 (+3)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1548 进展。

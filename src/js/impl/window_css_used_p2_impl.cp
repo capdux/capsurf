@@ -3789,6 +3789,7 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     let rem = target_size - cur_sum;
     if (rem <= 0.001) return;
     let initial_active: std.ArrayListUnmanaged(usize) = .empty;
+    let initial_caps: std.ArrayListUnmanaged(f64) = .empty;
     for (ti of span_indices) {
         const tr = tracks[ti];
         const ok = switch (pass_kind) {
@@ -3797,22 +3798,30 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             2 => std.mem.eql(u8, tr.max_type, "min-content") || std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto"),
             else => std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto"),
         };
-        if (ok) initial_active.append(p.alloc, ti) catch {};
-    }
-    let active = initial_active;
-    while (rem > 0.001 && active.items.len > 0) {
-        const cnt_f: f64 = @floatFromInt(active.items.len);
-        const share = rem / cnt_f;
-        let next_active: std.ArrayListUnmanaged(usize) = .empty;
-        let consumed: f64 = 0.0;
-        for (ti of active.items) {
-            let tr = tracks[ti];
+        if (ok) {
             let cap_lim: f64 = std.math.inf(f64);
             if (std.mem.eql(u8, tr.max_type, "fixed")) {
                 cap_lim = tr.limit;
             } else if (il := tr.intrinsic_limit) {
                 cap_lim = il;
             }
+            initial_active.append(p.alloc, ti) catch {};
+            initial_caps.append(p.alloc, cap_lim) catch {};
+        }
+    }
+    let active = initial_active;
+    let active_caps = initial_caps;
+    while (rem > 0.001 && active.items.len > 0) {
+        const cnt_f: f64 = @floatFromInt(active.items.len);
+        const share = rem / cnt_f;
+        let next_active: std.ArrayListUnmanaged(usize) = .empty;
+        let next_caps: std.ArrayListUnmanaged(f64) = .empty;
+        let consumed: f64 = 0.0;
+        let ai_idx: usize = 0;
+        while (ai_idx < active.items.len) : (ai_idx += 1) {
+            const ti = active.items[ai_idx];
+            const cap_lim = active_caps.items[ai_idx];
+            let tr = tracks[ti];
             const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else (tr.intrinsic_limit ?? tr.base));
             const max_add = if (std.math.isFinite(cap_lim)) @max(0.0, cap_lim - cur_val) else std.math.inf(f64);
             const add = @min(share, max_add);
@@ -3837,39 +3846,46 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             }
             tracks[ti] = tr;
             consumed += add;
-            if (max_add > share + 0.001) next_active.append(p.alloc, ti) catch {};
+            if (max_add > share + 0.001) {
+                next_active.append(p.alloc, ti) catch {};
+                next_caps.append(p.alloc, cap_lim) catch {};
+            }
         }
         if (consumed <= 0.001) break;
         rem -= consumed;
         active = next_active;
+        active_caps = next_caps;
     }
-    if (is_base_pass && rem > 0.001 && initial_active.items.len > 0) {
-        const cnt_f: f64 = @floatFromInt(initial_active.items.len);
-        const share = rem / cnt_f;
+    if (rem > 0.001 && initial_active.items.len > 0) {
+        let fallback_active: std.ArrayListUnmanaged(usize) = .empty;
         for (ti of initial_active.items) {
-            let tr = tracks[ti];
-            tr.base += share;
-            if (tr.base > tr.used) tr.used = tr.base;
-            if (tr.limit < tr.base) tr.limit = tr.base;
-            if (il := tr.intrinsic_limit) {
-                if (il < tr.base) tr.intrinsic_limit = tr.base;
-            }
-            tracks[ti] = tr;
+            const tr = tracks[ti];
+            const is_intrinsic_max = std.mem.eql(u8, tr.max_type, "min-content") || std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto");
+            if (is_intrinsic_max) fallback_active.append(p.alloc, ti) catch {};
         }
-    } else if (!is_base_pass && rem > 0.001 && initial_active.items.len > 0) {
-        const cnt_f: f64 = @floatFromInt(initial_active.items.len);
+        const targets = if (fallback_active.items.len > 0) fallback_active.items else initial_active.items;
+        const cnt_f: f64 = @floatFromInt(targets.len);
         const share = rem / cnt_f;
-        for (ti of initial_active.items) {
+        for (ti of targets) {
             let tr = tracks[ti];
-            if (!std.math.isFinite(tr.limit)) {
-                tr.limit = (tr.intrinsic_limit ?? tr.base) + share;
+            if (is_base_pass) {
+                tr.base += share;
+                if (tr.base > tr.used) tr.used = tr.base;
+                if (tr.limit < tr.base) tr.limit = tr.base;
+                if (il := tr.intrinsic_limit) {
+                    if (il < tr.base) tr.intrinsic_limit = tr.base;
+                }
             } else {
-                tr.limit += share;
-            }
-            if (il := tr.intrinsic_limit) {
-                if (tr.limit > il) tr.intrinsic_limit = tr.limit;
-            } else {
-                tr.intrinsic_limit = tr.limit;
+                if (!std.math.isFinite(tr.limit)) {
+                    tr.limit = (tr.intrinsic_limit ?? tr.base) + share;
+                } else {
+                    tr.limit += share;
+                }
+                if (il := tr.intrinsic_limit) {
+                    if (tr.limit > il) tr.intrinsic_limit = tr.limit;
+                } else {
+                    tr.intrinsic_limit = tr.limit;
+                }
             }
             tracks[ti] = tr;
         }
