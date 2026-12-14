@@ -2308,7 +2308,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    var key = FRAME_WINDOW_GLOBALS[i];
             \\    if (key === "Element") continue;
             \\    if (win[key] === undefined && pageGlobal[key] !== undefined) {
-            \\      if (BOUND_WINDOW_METHODS[key] && typeof pageGlobal[key] === "function") {
+            \\      if (key === "matchMedia" && typeof pageGlobal[key] === "function") {
+            \\        win[key] = markNativeFn(pageGlobal[key].bind(win), key);
+            \\      } else if (BOUND_WINDOW_METHODS[key] && typeof pageGlobal[key] === "function") {
             \\        win[key] = markNativeFn(pageGlobal[key].bind(pageGlobal), key);
             \\      } else {
             \\        win[key] = pageGlobal[key];

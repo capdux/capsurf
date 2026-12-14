@@ -5538,3 +5538,7 @@
 
 ## Phase 1579: `color-scheme`/`forced-color-adjust` 关键帧映射与暗色 checkbox 渲染
 - **非 `iframe` 全满贯**：补齐 `color-scheme` 与 `forced-color-adjust` 3 处关键帧关键字映射以及 `<input type="checkbox">` 暗色绘制（未选中 `#3b3b3b`/`#858585`，选中 `#99c8ff`）后，`/css/css-color-adjust/` 一次性推进至 **20/36（全部非 `iframe` 用例 20/20 = 100%）**。
+
+## Phase 1580: `mask-image` 遮罩合成与同源 iframe `prefers-color-scheme` 传播
+- **遮罩与反色**：接入 `PROP_MASK_IMAGE`、`filter: invert()` 及 `mask-image: url(#id)` 标签校验（非 `<mask>` 视作透明黑遮罩）与渐变 alpha 缩放，`mask-image/` 一次性翻倍（`6→11/53`）。
+- **iframe 偏好色传播**：修正 `matchMedia` `this` 绑定、沿 `frameElement`/`<meta>` 链查询 `prefers-color-scheme`，并按 `element.ownerDocument.defaultView` 求值 `@media`，打通 `color-scheme-iframe-preferred-change-same-origin`。

@@ -1515,6 +1515,45 @@ fn wpGetDocumentMetaColorScheme(wctx: WpCtx): []const u8 {
     return "light";
 }
 
+fn wpGetDocumentPreferredColorScheme(wctx: WpCtx): []const u8 {
+    let doc = jsUndefined();
+    if (wpIsObj(wctx.element)) {
+        doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
+    }
+    if (!wpIsObj(doc)) {
+        JS_FreeValue(wctx.ctx, doc);
+        doc = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "document");
+    }
+    defer JS_FreeValue(wctx.ctx, doc);
+    if (wpIsObj(doc)) {
+        const win = wpGetPropStr(wctx.ctx, doc, "defaultView");
+        defer JS_FreeValue(wctx.ctx, win);
+        if (wpIsObj(win)) {
+            const mm = wpGetPropStr(wctx.ctx, win, "matchMedia");
+            defer JS_FreeValue(wctx.ctx, mm);
+            if (JS_IsFunction(wctx.ctx, mm)) {
+                const j_q = jsNewString(wctx.ctx, "(prefers-color-scheme: dark)");
+                defer JS_FreeValue(wctx.ctx, j_q);
+                let mm_args: [1]JSValue = [j_q];
+                const mql = JS_Call(wctx.ctx, mm, win, 1, unsafe { @ptrCast(&mm_args[0]) });
+                if (jsIsException(mql)) {
+                    wpClearEx(wctx.ctx);
+                } else {
+                    defer JS_FreeValue(wctx.ctx, mql);
+                    if (wpIsObj(mql)) {
+                        const mv = wpGetPropStr(wctx.ctx, mql, "matches");
+                        defer JS_FreeValue(wctx.ctx, mv);
+                        if (!wpIsNullOrUndef(mv)) {
+                            return if (JS_ToBool(wctx.ctx, mv) != 0) "dark" else "light";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return wpGetDocumentMetaColorScheme(wctx);
+}
+
 fn wpResolveElementUsedColorScheme(wctx: WpCtx): []const u8 {
     const raw = wpMapGet(wctx, wctx.computed_map, "color-scheme");
     const cs_raw = wpToLowerAlloc(wctx.alloc, wpTrim(if (raw.len > 0) raw else "normal"));
@@ -1536,7 +1575,8 @@ fn wpResolveElementUsedColorScheme(wctx: WpCtx): []const u8 {
         if (std.mem.eql(u8, toks[i], "dark")) has_dark = true;
     }
     if (has_dark && !has_light) return "dark";
-    if (has_light) return "light";
+    if (has_light && !has_dark) return "light";
+    if (has_light && has_dark) return wpGetDocumentPreferredColorScheme(wctx);
     return wpGetDocumentMetaColorScheme(wctx);
 }
 

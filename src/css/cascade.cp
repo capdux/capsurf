@@ -2465,7 +2465,8 @@ pub const PROP_QUOTES: usize = 149;
 pub const PROP_ZOOM: usize = 150;
 pub const PROP_FILTER: usize = 151;
 pub const PROP_TEXT_ALIGN: usize = 152;
-pub const TOTAL_PROP_SLOTS: usize = 153;
+pub const PROP_MASK_IMAGE: usize = 153;
+pub const TOTAL_PROP_SLOTS: usize = 154;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -3752,6 +3753,77 @@ pub struct BgGradient {
 }
 
 /// Resolved visual style ready for the 2D software rasterizer (`src/render/painter.cp`)
+pub enum MaskImageKind {
+    None,
+    Gradient,
+    Url,
+}
+
+fn parseFilterInvert(val_str: []const u8): f32 {
+    let i: usize = 0;
+    while (i + 7 <= val_str.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(val_str[i .. i + 7], "invert(")) {
+            let j = i + 7;
+            while (j < val_str.len && val_str[j] != ')') : (j += 1) {}
+            if (j >= val_str.len) return 0.0;
+            const inner = std.mem.trim(u8, val_str[i + 7 .. j], " \t\r\n");
+            if (inner.len == 0) return 1.0;
+            if (inner[inner.len - 1] == '%') {
+                const num = std.fmt.parseFloat(f32, std.mem.trim(u8, inner[0 .. inner.len - 1], " \t\r\n")) catch return 0.0;
+                return std.math.clamp(num / 100.0, 0.0, 1.0);
+            }
+            const num = std.fmt.parseFloat(f32, inner) catch return 0.0;
+            return std.math.clamp(num, 0.0, 1.0);
+        }
+    }
+    return 0.0;
+}
+
+fn extractFirstCssUrl(val_str: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i + 4 <= val_str.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(val_str[i .. i + 4], "url(")) {
+            let j = i + 4;
+            while (j < val_str.len && val_str[j] != ')') : (j += 1) {}
+            if (j >= val_str.len) return null;
+            let inner = std.mem.trim(u8, val_str[i + 4 .. j], " \t\r\n");
+            if (inner.len >= 2 && ((inner[0] == '"' && inner[inner.len - 1] == '"') || (inner[0] == '\'' && inner[inner.len - 1] == '\''))) {
+                inner = inner[1 .. inner.len - 1];
+            }
+            return std.mem.trim(u8, inner, " \t\r\n");
+        }
+    }
+    return null;
+}
+
+fn extractFirstCssGradient(val_str: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    while (i < val_str.len) : (i += 1) {
+        const rest = val_str[i..];
+        const is_lin = rest.len >= 16 && std.ascii.startsWithIgnoreCase(rest, "linear-gradient(");
+        const is_rlin = rest.len >= 26 && std.ascii.startsWithIgnoreCase(rest, "repeating-linear-gradient(");
+        const is_rad = rest.len >= 16 && std.ascii.startsWithIgnoreCase(rest, "radial-gradient(");
+        if (is_lin || is_rlin || is_rad) {
+            let j = i;
+            let depth: i32 = 0;
+            let started = false;
+            while (j < val_str.len) : (j += 1) {
+                if (val_str[j] == '(') {
+                    depth += 1;
+                    started = true;
+                } else if (val_str[j] == ')') {
+                    depth -= 1;
+                    if (started && depth == 0) {
+                        return val_str[i .. j + 1];
+                    }
+                }
+            }
+            return null;
+        }
+    }
+    return null;
+}
+
 pub struct ResolvedPaintStyle {
     bg_color: CssColor = CssColor.rgba(0, 0, 0, 0);
     border_color: CssColor = CssColor.rgb(0, 0, 0);
@@ -3798,6 +3870,9 @@ pub struct ResolvedPaintStyle {
     conic_gradient: ConicGradient = ConicGradient{};
     bg_gradient: BgGradient = BgGradient{};
     background_clip: BackgroundClip = BackgroundClip.BorderBox;
+    mask_image_kind: MaskImageKind = MaskImageKind.None;
+    mask_gradient: BgGradient = BgGradient{};
+    mask_image_url: []const u8 = "";
     padding_top: f32 = 0.0;
     padding_right: f32 = 0.0;
     padding_bottom: f32 = 0.0;
@@ -4185,6 +4260,10 @@ pub struct ComputedStyle {
     transform_tx: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     has_filter_effect: bool = false;
+    filter_invert: f32 = 0.0;
+    mask_image_kind: MaskImageKind = MaskImageKind.None;
+    mask_gradient: BgGradient = BgGradient{};
+    mask_image_url: []const u8 = "";
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
     column_count: u32 = 0;
@@ -5399,6 +5478,9 @@ pub struct ComputedStyle {
             conic_gradient: cg,
             bg_gradient: bg_grad,
             background_clip: _.background_clip,
+            mask_image_kind: _.mask_image_kind,
+            mask_gradient: _.mask_gradient,
+            mask_image_url: _.mask_image_url,
             padding_top: pad_t,
             padding_right: pad_r,
             padding_bottom: pad_b,
@@ -10087,8 +10169,38 @@ pub struct ComputedStyle {
                     || std.ascii.eqlIgnoreCase(tv, "unset"))
                 {
                     _.has_filter_effect = false;
+                    _.filter_invert = 0.0;
                 } else {
                     _.has_filter_effect = true;
+                    _.filter_invert = parseFilterInvert(tv);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-image")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-image")
+            || std.ascii.eqlIgnoreCase(name, "mask")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask"))
+        {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_IMAGE, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "none")
+                    || std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset"))
+                {
+                    _.mask_image_kind = MaskImageKind.None;
+                    _.mask_gradient = BgGradient{};
+                    _.mask_image_url = "";
+                } else if (u := extractFirstCssUrl(tv)) {
+                    _.mask_image_kind = MaskImageKind.Url;
+                    _.mask_image_url = u;
+                    _.mask_gradient = BgGradient{};
+                } else if (gs := extractFirstCssGradient(tv)) {
+                    if (mg := BgGradient.parse(gs)) {
+                        _.mask_image_kind = MaskImageKind.Gradient;
+                        _.mask_gradient = mg;
+                        _.mask_image_url = "";
+                    }
                 }
             }
             return;

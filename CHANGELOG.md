@@ -7841,3 +7841,8 @@
 - `src/js/impl/animations_css_impl.cp`: 在 `resolveWideAndVars`、`evalCssAnimationStyles`、`CSSAnimation` keyframe 创建 3 处补齐 `color-scheme` 与 `forced-color-adjust` 的 `initial`/`inherit`/`unset` 映射，`color-scheme-no-interpolation` 与 `forced-color-adjust-no-interpolation` 双 **100% PASS**。
 - `src/render/painter.cp`: 为 `<input type="checkbox">` 补齐 `color_scheme.isDarkUsed()` 暗色绘制适配，`color-scheme-change-checkbox.html` **100% PASS**（`17→20/36, 162/190`）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1579 进展。
+
+## Phase 1580: `mask-image` 6→11/53 (+5) & `color-scheme-iframe-preferred-change-same-origin` 全绿 (2026-12-14)
+- `src/css/cascade.cp` & `src/render/painter.cp`: 新增 `PROP_MASK_IMAGE = 153`（`TOTAL_PROP_SLOTS = 154`）、`MaskImageKind`、`filter: invert()` 与 `mask-image: url()/linear-gradient()` 遮罩合成；`/css/css-masking/mask-image/` **6→11/53 (+5)**。
+- `src/js/impl/{html_image_iframe_impl,navigator_impl,window_css_used_p1_impl,window_css_rules_impl}.cp`: 修复 `win.matchMedia` 绑定与 `prefers-color-scheme` 沿 `frameElement` / `<meta name="color-scheme">` 链传播；`color-scheme-iframe-preferred-change-same-origin.html` **100% PASS**，`/css/css-color-adjust/` 升至 **21/36 (163/190)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1580 进展。

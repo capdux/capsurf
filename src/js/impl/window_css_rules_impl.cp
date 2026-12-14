@@ -2590,10 +2590,35 @@ fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
     return out.items;
 }
 
-fn wcrEvalMediaQuery(wctx: WcrCtx, query: []const u8): bool {
-    if (!wcrHasGlobalFn(wctx, "matchMedia")) return true;
+fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
     const jq = jsNewString(wctx.ctx, query);
     defer JS_FreeValue(wctx.ctx, jq);
+    if (wcrIsValidObj(element)) {
+        const doc = JS_GetPropertyStr(wctx.ctx, element, "ownerDocument");
+        defer JS_FreeValue(wctx.ctx, doc);
+        if (wcrIsValidObj(doc)) {
+            const win = JS_GetPropertyStr(wctx.ctx, doc, "defaultView");
+            defer JS_FreeValue(wctx.ctx, win);
+            if (wcrIsValidObj(win)) {
+                const mm = JS_GetPropertyStr(wctx.ctx, win, "matchMedia");
+                defer JS_FreeValue(wctx.ctx, mm);
+                if (JS_IsFunction(wctx.ctx, mm)) {
+                    let args: [1]JSValue = [jq];
+                    const res = JS_Call(wctx.ctx, mm, win, 1, unsafe { @ptrCast(&args[0]) });
+                    defer JS_FreeValue(wctx.ctx, res);
+                    if (jsIsException(res)) {
+                        const ex = JS_GetException(wctx.ctx);
+                        JS_FreeValue(wctx.ctx, ex);
+                    } else if (wcrIsValidObj(res)) {
+                        const mv = JS_GetPropertyStr(wctx.ctx, res, "matches");
+                        defer JS_FreeValue(wctx.ctx, mv);
+                        return JS_ToBool(wctx.ctx, mv) != 0;
+                    }
+                }
+            }
+        }
+    }
+    if (!wcrHasGlobalFn(wctx, "matchMedia")) return true;
     const res = wcrCallGlobal1(wctx, "matchMedia", jq);
     defer JS_FreeValue(wctx.ctx, res);
     if (!wcrIsValidObj(res)) return true;
@@ -2786,7 +2811,7 @@ fn wcrCollectNestedRules(
         const s_decl = wcrGetStrProp(wctx.ctx, wctx.alloc, sr, "declText") ?? "";
         if (wcrStartsWithIgnoreCase(s_sel, "@media") && (s_sel.len == 6 || wcrIsWs(s_sel[6]))) {
             const mq = wcrTrim(s_sel[6..]);
-            if (wcrEvalMediaQuery(wctx, mq) && s_decl.len < d_text.len) {
+            if (wcrEvalMediaQuery(wctx, element, mq) && s_decl.len < d_text.len) {
                 wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@supports") && (s_sel.len == 9 || wcrIsWs(s_sel[9]))) {
@@ -2963,7 +2988,7 @@ fn wcrCollectFromText(
                 wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, next_buf.items, scope_root, scope_prox, depth + 1, ns_map);
             } else if (wcrStartsWithIgnoreCase(sel, "@media") && (sel.len == 6 || wcrIsWs(sel[6]))) {
                 const query = wcrTrim(sel[6..]);
-                if (wcrEvalMediaQuery(wctx, query)) {
+                if (wcrEvalMediaQuery(wctx, element, query)) {
                     wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, layer_prefix, scope_root, scope_prox, depth + 1, ns_map);
                 }
             } else if (wcrStartsWithIgnoreCase(sel, "@supports") && (sel.len == 9 || wcrIsWs(sel[9]))) {

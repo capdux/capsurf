@@ -21,6 +21,7 @@ import {
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
@@ -30,6 +31,7 @@ import {
     JS_CallConstructor,
     JS_NewStringLen,
     JS_ToCStringLen2,
+    JS_ToInt32,
     JS_ToFloat64,
     JS_FreeCString,
     JS_FreeValue,
@@ -1043,6 +1045,252 @@ fn getEmulatedFeature(ctx: *JSContext, global: JSValue, feat: []const u8, alloc:
     return res;
 }
 
+fn navJsToStrAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    if (jsIsUndefined(val) || jsIsNull(val) || jsIsException(val)) {
+        if (jsIsException(val)) clearPendingException(ctx);
+        return null;
+    }
+    let len: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (p == null) {
+        clearPendingException(ctx);
+        return null;
+    }
+    const res = dupeSlice(alloc, unsafe { p.?[0..len] });
+    JS_FreeCString(ctx, p);
+    return res;
+}
+
+fn navIsWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c' || c == '\x0b';
+}
+
+fn navIsIdentChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+fn navResolveColorSchemeVal(raw: []const u8, for_meta: bool): i8 {
+    const t = trimAscii(raw);
+    if (t.len == 0) return 0;
+    let has_light = false;
+    let has_dark = false;
+    let has_normal = false;
+    let has_only = false;
+    let tok_count: usize = 0;
+    let scheme_count: usize = 0;
+    let i: usize = 0;
+    while (i < t.len) {
+        while (i < t.len && navIsWs(t[i])) : (i += 1) {}
+        if (i >= t.len) break;
+        const start = i;
+        while (i < t.len && !navIsWs(t[i])) : (i += 1) {}
+        const tok = t[start..i];
+        tok_count += 1;
+        let k: usize = 0;
+        while (k < tok.len) : (k += 1) {
+            if (!navIsIdentChar(tok[k])) return 0;
+        }
+        if (eqlLowerAscii(tok, "normal")) {
+            has_normal = true;
+        } else if (eqlLowerAscii(tok, "only")) {
+            has_only = true;
+        } else {
+            scheme_count += 1;
+            if (eqlLowerAscii(tok, "light")) has_light = true;
+            if (eqlLowerAscii(tok, "dark")) has_dark = true;
+        }
+    }
+    if (tok_count == 0) return 0;
+    if (has_normal && tok_count > 1) return 0;
+    if (has_only && scheme_count == 0) return 0;
+    if (has_normal) return if (for_meta) 1 else 0;
+    if (has_dark && !has_light) return 2;
+    if (has_light && !has_dark) return 1;
+    if (has_light && has_dark) return if (for_meta) 1 else 0;
+    return 0;
+}
+
+fn navResolveFrameElementColorScheme(ctx: *JSContext, frame_el: JSValue, alloc: std.mem.Allocator): i8 {
+    if (frame_el.tag != JS_TAG_OBJECT) return 0;
+    const style_obj = unsafe { JS_GetPropertyStr(ctx, frame_el, "style") };
+    if (jsIsException(style_obj)) {
+        clearPendingException(ctx);
+    } else if (style_obj.tag == JS_TAG_OBJECT) {
+        const cs_v = unsafe { JS_GetPropertyStr(ctx, style_obj, "colorScheme") };
+        if (cs_opt := navJsToStrAlloc(ctx, cs_v, alloc)) {
+            defer freeSlice(alloc, cs_opt);
+            const r = navResolveColorSchemeVal(cs_opt, false);
+            JS_FreeValue(ctx, cs_v);
+            JS_FreeValue(ctx, style_obj);
+            if (r != 0) return r;
+        } else {
+            JS_FreeValue(ctx, cs_v);
+            JS_FreeValue(ctx, style_obj);
+        }
+    } else {
+        JS_FreeValue(ctx, style_obj);
+    }
+    const get_attr = unsafe { JS_GetPropertyStr(ctx, frame_el, "getAttribute") };
+    defer JS_FreeValue(ctx, get_attr);
+    if (!JS_IsFunction(ctx, get_attr)) return 0;
+    const j_style = newJsStr(ctx, "style");
+    defer JS_FreeValue(ctx, j_style);
+    let args: [1]JSValue = [j_style];
+    const st_attr = unsafe { JS_Call(ctx, get_attr, frame_el, 1, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, st_attr);
+    if (st_opt := navJsToStrAlloc(ctx, st_attr, alloc)) {
+        defer freeSlice(alloc, st_opt);
+        let p: usize = 0;
+        while (p < st_opt.len) {
+            while (p < st_opt.len && (navIsWs(st_opt[p]) || st_opt[p] == ';')) : (p += 1) {}
+            const ns = p;
+            while (p < st_opt.len && st_opt[p] != ':' && st_opt[p] != ';') : (p += 1) {}
+            if (p >= st_opt.len || st_opt[p] != ':') {
+                while (p < st_opt.len && st_opt[p] != ';') : (p += 1) {}
+                continue;
+            }
+            const prop = trimAscii(st_opt[ns..p]);
+            p += 1;
+            const vs = p;
+            while (p < st_opt.len && st_opt[p] != ';') : (p += 1) {}
+            const val = trimAscii(st_opt[vs..p]);
+            if (eqlLowerAscii(prop, "color-scheme")) {
+                const r = navResolveColorSchemeVal(val, false);
+                if (r != 0) return r;
+            }
+        }
+    }
+    return 0;
+}
+
+fn navResolveDocMetaColorScheme(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): i8 {
+    if (doc.tag != JS_TAG_OBJECT) return 0;
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return 0;
+    const j_sel = newJsStr(ctx, "meta[name]");
+    defer JS_FreeValue(ctx, j_sel);
+    let args: [1]JSValue = [j_sel];
+    const metas = unsafe { JS_Call(ctx, qsa, doc, 1, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, metas);
+    if (jsIsException(metas)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    if (metas.tag != JS_TAG_OBJECT) return 0;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, metas, "length") };
+    let len_i: i32 = 0;
+    * = unsafe { JS_ToInt32(ctx, &len_i, len_v) };
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < len_i) : (i += 1) {
+        const m = JS_GetPropertyUint32(ctx, metas, @as(u32, @intCast(i)));
+        defer JS_FreeValue(ctx, m);
+        if (m.tag != JS_TAG_OBJECT) continue;
+        const get_attr = unsafe { JS_GetPropertyStr(ctx, m, "getAttribute") };
+        defer JS_FreeValue(ctx, get_attr);
+        if (!JS_IsFunction(ctx, get_attr)) continue;
+        const j_name = newJsStr(ctx, "name");
+        defer JS_FreeValue(ctx, j_name);
+        let na_args: [1]JSValue = [j_name];
+        const na_v = unsafe { JS_Call(ctx, get_attr, m, 1, @ptrCast(&na_args[0])) };
+        const name_opt = navJsToStrAlloc(ctx, na_v, alloc);
+        JS_FreeValue(ctx, na_v);
+        if (name_s := name_opt) {
+            const is_cs = eqlLowerAscii(trimAscii(name_s), "color-scheme");
+            freeSlice(alloc, name_s);
+            if (!is_cs) continue;
+        } else {
+            continue;
+        }
+        const j_cnt = newJsStr(ctx, "content");
+        defer JS_FreeValue(ctx, j_cnt);
+        let ca_args: [1]JSValue = [j_cnt];
+        const ca_v = unsafe { JS_Call(ctx, get_attr, m, 1, @ptrCast(&ca_args[0])) };
+        const cnt_opt = navJsToStrAlloc(ctx, ca_v, alloc);
+        JS_FreeValue(ctx, ca_v);
+        if (cnt_s := cnt_opt) {
+            const r = navResolveColorSchemeVal(cnt_s, true);
+            freeSlice(alloc, cnt_s);
+            if (r != 0) return r;
+        }
+    }
+    return 0;
+}
+
+fn navGetFrameElementForWin(ctx: *JSContext, win: JSValue): JSValue {
+    if (win.tag != JS_TAG_OBJECT) return jsNull();
+    const fe = unsafe { JS_GetPropertyStr(ctx, win, "frameElement") };
+    if (jsIsException(fe)) {
+        clearPendingException(ctx);
+    } else if (fe.tag == JS_TAG_OBJECT) {
+        return fe;
+    } else {
+        JS_FreeValue(ctx, fe);
+    }
+    const doc = unsafe { JS_GetPropertyStr(ctx, win, "document") };
+    if (jsIsException(doc)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return jsNull();
+    const ife = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+    if (jsIsException(ife)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    if (ife.tag == JS_TAG_OBJECT) return ife;
+    JS_FreeValue(ctx, ife);
+    return jsNull();
+}
+
+fn getPreferredColorScheme(ctx: *JSContext, start_win: JSValue, alloc: std.mem.Allocator): []const u8 {
+    let cur = JS_DupValue(ctx, start_win);
+    defer JS_FreeValue(ctx, cur);
+    let depth: i32 = 0;
+    while (depth < 16) : (depth += 1) {
+        const frame_el = navGetFrameElementForWin(ctx, cur);
+        if (frame_el.tag == JS_TAG_OBJECT) {
+            defer JS_FreeValue(ctx, frame_el);
+            const el_cs = navResolveFrameElementColorScheme(ctx, frame_el, alloc);
+            if (el_cs == 2) return "dark";
+            if (el_cs == 1) return "light";
+            const pdoc = unsafe { JS_GetPropertyStr(ctx, frame_el, "ownerDocument") };
+            if (jsIsException(pdoc)) {
+                clearPendingException(ctx);
+                break;
+            }
+            defer JS_FreeValue(ctx, pdoc);
+            if (pdoc.tag != JS_TAG_OBJECT) break;
+            const meta_cs = navResolveDocMetaColorScheme(ctx, pdoc, alloc);
+            if (meta_cs == 2) return "dark";
+            if (meta_cs == 1) return "light";
+            const pwin = unsafe { JS_GetPropertyStr(ctx, pdoc, "defaultView") };
+            if (jsIsException(pwin)) {
+                clearPendingException(ctx);
+                break;
+            }
+            if (pwin.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, pwin);
+                break;
+            }
+            JS_FreeValue(ctx, cur);
+            cur = pwin;
+            continue;
+        }
+        JS_FreeValue(ctx, frame_el);
+        const ef_opt = getEmulatedFeature(ctx, cur, "prefers-color-scheme", alloc);
+        if (ef_v := ef_opt) {
+            defer freeSlice(alloc, ef_v);
+            if (eqlLowerAscii(ef_v, "dark")) return "dark";
+            if (eqlLowerAscii(ef_v, "light")) return "light";
+        }
+        break;
+    }
+    return "light";
+}
+
 fn getGlobalNumberOr(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8, fallback: f64): f64 {
     const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
     defer JS_FreeValue(ctx, v);
@@ -1142,12 +1390,8 @@ fn evaluateMediaFeature(
     }
     if (eqlLowerAscii(feat_raw, "prefers-color-scheme")) {
         if (!eqlLowerAscii(val_raw, "light") && !eqlLowerAscii(val_raw, "dark")) return null;
-        const ef_opt = getEmulatedFeature(ctx, global, "prefers-color-scheme", alloc);
-        if (ef_v := ef_opt) {
-            defer freeSlice(alloc, ef_v);
-            return eqlLowerAscii(val_raw, ef_v);
-        }
-        return eqlLowerAscii(val_raw, "light");
+        const pcs = getPreferredColorScheme(ctx, global, alloc);
+        return eqlLowerAscii(val_raw, pcs);
     }
     if (eqlLowerAscii(feat_raw, "prefers-reduced-motion")) {
         if (!eqlLowerAscii(val_raw, "no-preference") && !eqlLowerAscii(val_raw, "reduce")) return null;
@@ -1571,7 +1815,21 @@ fn evaluateMediaQuery(ctx: *JSContext, global: JSValue, query: []const u8, alloc
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const matches = evaluateMediaQuery(ctx, global, query_slice, alloc);
+    let target_win = global;
+    let release_target = false;
+    if (this_val.tag == JS_TAG_OBJECT) {
+        const fe = navGetFrameElementForWin(ctx, this_val);
+        if (fe.tag == JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, fe);
+            target_win = JS_DupValue(ctx, this_val);
+            release_target = true;
+        } else {
+            JS_FreeValue(ctx, fe);
+        }
+    }
+    defer if (release_target) JS_FreeValue(ctx, target_win);
+
+    const matches = evaluateMediaQuery(ctx, target_win, query_slice, alloc);
     const ser_opt = serializeMediaQueryList(alloc, query_slice);
     if (ser_opt == null) return jsException();
     const serialized = ser_opt.?;

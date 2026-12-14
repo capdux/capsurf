@@ -269,7 +269,7 @@
 | `/css/css-images/` (前 150 项) | **74/150 (299/561, 49.3%)** | Phase 1181 摸底（共 523 项）；`image-orientation`/`object-position` 插值与渐变 `currentcolor` reftest |
 | `/css/css-gaps/` (前 150 项) | **36/150 (90/661, 24.0%)** | Phase 1181 摸底（共 518 项）；`column-rule-*`/`row-rule-*` 插值与 `repeat(...)` 序列化 |
 | `/css/css-grid/grid-definition/` (76 全量) | **24/76 (604/1,314, 31.6%)** | Phase 1181 摸底；`fr` 轨道尺寸、`auto-fill` 与命名线 |
-| `/css/css-color-adjust/` (36 全量) | **20/36 (162/190, 全部非 `iframe` 20/20 = 100%!, Phase 1579 `wpt_native_cli`)** | Phase 1579 **`color-scheme-no-interpolation`**、**`forced-color-adjust-no-interpolation`**、**`color-scheme-change-checkbox`** 三连全绿（`17→20/36, +7` 子测）；Phase 1578 `inheritance` & `print-color-adjust` 双全绿 | 仅余 16 项 `color-scheme-iframe-*` |
+| `/css/css-color-adjust/` (36 全量) | **21/36 (163/190, 全部非 `iframe` 20/20 = 100%!, Phase 1580 `wpt_native_cli`)** | Phase 1580 **`color-scheme-iframe-preferred-change-same-origin`** 转绿（`20→21/36`，`prefers-color-scheme` 沿 `frameElement`/`<meta>` 链传播）；Phase 1579 三连全绿 | 余 15 项 `color-scheme-iframe-*` |
 | `/css/css-page/` (前 150 项) | **57/150 (59/152, 38.0%)** | Phase 1182 摸底（共 260 项）；分页/背景打印 reftest |
 | `/css/css-nesting/` (43 全量) | **10/43 (49/132, 23.3%)** | Phase 1182 摸底；嵌套条件规则与 `cssText` 序列化 |
 | `/css/css-box/` (147 全量) | **31/147 (665/910, 21.1%)** | Phase 1183 摸底；`margin`/`padding` 动画组合与插值 |
@@ -376,7 +376,7 @@
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
-| `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
+| `/css/css-masking/` (179 全量) | **108/157 子目录实测 (Phase 1580 `wpt_native_cli`)** | `clip/` **9/9**、`parsing/` **28/28**、`clip-path/` **59/61**、`mask-image/` **6→11/53 (+5!)**（`cascade.cp` `PROP_MASK_IMAGE` + `filter: invert()` + `mask-image: url()/linear-gradient()`） | `mask-image/`(42)、`hit-test/`(4)、`clip-rule/`(1)、`animations/` |
 | `/dom/ranges/` (36 全量) | **30/36 (43,401+/43,784, Phase 1472 单测实测)** | Phase 1472 `detachChildInternal` 同步清理 `_doctype`（**`Range-mutations-replaceChild` 60/60 全绿**，非 iframe 31 项全绿） | 5 项 iframe/async 测试 |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |

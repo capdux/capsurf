@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -1004,6 +1004,7 @@ pub struct Canvas {
 
         const has_conic = style.conic_gradient.has_gradient;
         const has_bg_grad = (style.bg_gradient.kind != BgGradientKind.None && style.bg_gradient.stop_count > 0 && !style.bg_gradient.clip_text);
+        const has_mask_grad = (style.mask_image_kind == MaskImageKind.Gradient && style.mask_gradient.kind != BgGradientKind.None && style.mask_gradient.stop_count > 0);
         const bg_clip_pad = (style.background_clip == BackgroundClip.PaddingBox || style.background_clip == BackgroundClip.ContentBox);
         const bg_clip_content = (style.background_clip == BackgroundClip.ContentBox);
         const bg_clip_text = (style.background_clip == BackgroundClip.Text);
@@ -1122,17 +1123,24 @@ pub struct Canvas {
                 while (px < x1) : (px += 1) {
                     const px_f = @as(f32, @floatFromInt(px)) + 0.5;
                     if (bg_clip_pad && (px_f < bg_x0 || px_f >= bg_x1)) continue;
-                    const base_c = if (has_conic)
+                    let base_c = if (has_conic)
                         style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
                     else
                         style.bg_color;
-                    if (base_c.a > 0) {
-                        _.blendPixel(px, py, base_c);
+                    let mask_f: f32 = 1.0;
+                    if (has_mask_grad) {
+                        const mc = style.mask_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f);
+                        mask_f = @as(f32, @floatFromInt(mc.a)) / 255.0;
                     }
-                    if (has_bg_grad) {
+                    if (base_c.a > 0 && mask_f > 0.0) {
+                        const masked_a = if (has_mask_grad) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(base_c.a)) * mask_f))) else base_c.a;
+                        if (masked_a > 0) _.blendPixel(px, py, CssColor.rgba(base_c.r, base_c.g, base_c.b, masked_a));
+                    }
+                    if (has_bg_grad && mask_f > 0.0) {
                         const gc = style.bg_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f);
                         if (gc.a > 0) {
-                            _.blendPixel(px, py, gc);
+                            const masked_ga = if (has_mask_grad) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(gc.a)) * mask_f))) else gc.a;
+                            if (masked_ga > 0) _.blendPixel(px, py, CssColor.rgba(gc.r, gc.g, gc.b, masked_ga));
                         }
                     }
                 }
@@ -3769,6 +3777,34 @@ fn scaleColorAlpha(c: CssColor, factor: f32): CssColor {
     return CssColor.rgba(c.r, c.g, c.b, na);
 }
 
+fn invertColor(c: CssColor, amount: f32): CssColor {
+    const a = std.math.clamp(amount, 0.0, 1.0);
+    if (a <= 0.0) return c;
+    const rf = @as(f32, @floatFromInt(c.r)) / 255.0;
+    const gf = @as(f32, @floatFromInt(c.g)) / 255.0;
+    const bf = @as(f32, @floatFromInt(c.b)) / 255.0;
+    const nr = @as(u8, @intFromFloat(@round((rf * (1.0 - a) + (1.0 - rf) * a) * 255.0)));
+    const ng = @as(u8, @intFromFloat(@round((gf * (1.0 - a) + (1.0 - gf) * a) * 255.0)));
+    const nb = @as(u8, @intFromFloat(@round((bf * (1.0 - a) + (1.0 - bf) * a) * 255.0)));
+    return CssColor.rgba(nr, ng, nb, c.a);
+}
+
+fn findMaskElementById(doc: *const Document, target_id: []const u8): bool {
+    if (target_id.len == 0) return false;
+    let i: usize = 1;
+    while (i < doc.nodes.items.len) : (i += 1) {
+        const nd = &doc.nodes.items[i];
+        if (nd.node_type == NodeType.Element) {
+            if (nid := nd.getAttribute("id")) {
+                if (std.mem.eql(u8, nid, target_id) && std.ascii.eqlIgnoreCase(nd.tag_name, "mask")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId): Rect? {
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
@@ -4365,6 +4401,45 @@ fn paintNodeRecursive(
 
     const is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
     let paint_style = style.extractPaintStyle(r.width, 16.0, vw, vh);
+    if (node.node_type == NodeType.Element && style.filter_invert > 0.0) {
+        const inv = style.filter_invert;
+        paint_style.bg_color = invertColor(paint_style.bg_color, inv);
+        paint_style.text_color = invertColor(paint_style.text_color, inv);
+        paint_style.border_color = invertColor(paint_style.border_color, inv);
+        paint_style.border_top_color = invertColor(paint_style.border_top_color, inv);
+        paint_style.border_right_color = invertColor(paint_style.border_right_color, inv);
+        paint_style.border_bottom_color = invertColor(paint_style.border_bottom_color, inv);
+        paint_style.border_left_color = invertColor(paint_style.border_left_color, inv);
+        paint_style.outline_color = invertColor(paint_style.outline_color, inv);
+        if (paint_style.box_shadow.has_shadow) {
+            paint_style.box_shadow.color = invertColor(paint_style.box_shadow.color, inv);
+        }
+        if (paint_style.conic_gradient.has_gradient) {
+            let si: usize = 0;
+            while (si < paint_style.conic_gradient.stop_count) : (si += 1) {
+                paint_style.conic_gradient.stops[si].color = invertColor(paint_style.conic_gradient.stops[si].color, inv);
+            }
+        }
+        if (paint_style.bg_gradient.kind != BgGradientKind.None) {
+            let gi: usize = 0;
+            while (gi < paint_style.bg_gradient.stop_count) : (gi += 1) {
+                paint_style.bg_gradient.stops[gi].color = invertColor(paint_style.bg_gradient.stops[gi].color, inv);
+            }
+        }
+        paint_style.text_fill_color = invertColor(paint_style.text_fill_color, inv);
+        if (paint_style.has_caret_color) {
+            paint_style.caret_color = invertColor(paint_style.caret_color, inv);
+        }
+    }
+    if (node.node_type == NodeType.Element && style.mask_image_kind == MaskImageKind.Url) {
+        const murl = style.mask_image_url;
+        if (murl.len == 0) return;
+        if (murl[0] == '#') {
+            if (!findMaskElementById(doc, murl[1..])) return;
+        } else {
+            return;
+        }
+    }
     if (group_opacity < 1.0) {
         paint_style.bg_color = scaleColorAlpha(paint_style.bg_color, group_opacity);
         paint_style.text_color = scaleColorAlpha(paint_style.text_color, group_opacity);
