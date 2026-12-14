@@ -7748,3 +7748,9 @@
 - `src/js/impl/selector_impl.cp`: `needsNativeFallbackOverride` 补齐 `*|"` 识别，`ParentNode-querySelectors-namespaces.html` **1/1 PASS (113ms)**。
 - `src/js/impl/index_boot_impl.cp`: `ibUpgradeCustomTree` 改用 O(N) `firstElementChild`/`nextElementSibling` 遍历替代 live `HTMLCollection`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1561 进展。
+
+## Phase 1562: `list-type-none-style-image` 全绿 & 3h 审计规则固化 (2026-12-14)
+- `src/css/cascade.cp`: 新增 `PROP_LIST_STYLE_IMAGE`、`PROP_QUOTES` 与 `::marker` 的 `counter-reset/increment/set` 及 `resolveMarkerContentWithStack`，`list-type-none-style-image.html` **1/1 PASS (79ms)**，`/css/css-lists/` 升至 **123/182 (339/422)**，`marker-quotes.html` 降至 `57px`。
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/index_doc_ext_impl.cp`: `qjs_element_sync_attrs`、`matches` `#id` 快路径、`deFindLightElementById` 改用 `getAttribute("id")` 绕开 `<form>` proxy 命名属性全树扫描。
+- `src/js/impl/html_image_iframe_impl.cp`: `iiApplyLoadedIframeHtml` 通过 `Object.defineProperty` 写入 `_contentType`/`contentType`。
+- `GEMINI.md`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 固化第 2 轮 3h 审计规则并记录 Phase 1562 进展。

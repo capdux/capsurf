@@ -5474,3 +5474,7 @@
 - **Shadow 伪元素匹配**：`cascade.cp` 原先在 `rule.scope_shadow_root != NULL_NODE` 分支处理完 `:host`/`::slotted`/普通选择器后直接 `continue`，跳过了 `::before`/`::after`/`::marker`；复用常规伪元素块后 `counter-slot-order-scoping.html` 立即全绿。
 - **`[*|attr]` 路由**：`selector_impl.cp` `needsNativeFallbackOverride` 补上 `*|"` 判断，打通 Phase 1560 的 `jsHasAttrAnyNs`/`jsGetAttrAnyNs`。
 - **`/dev/shm` 自动化快速构建**：固化 `temp/fast_build.sh`（16s 完成转译+链接+原子替换）。
+
+## Phase 1562: `list-style-image` / `quotes` / `::marker` 计数器支持与 `<form>` Proxy 绕行
+- **`list-style-image` 与 `::marker` 计数器/引号**：补齐 `PROP_LIST_STYLE_IMAGE` 后 `list-type-none-style-image.html` 一次性通过（79ms）；补齐 `PROP_QUOTES` 与 `decodeCssStringInto` 后 `marker-quotes.html` 仅剩 `57px` 差异。
+- **`<form>` Proxy 命名属性绕行**：`form.id` 在 HTML 规范下会被 `<input name="id">` 遮蔽而触发全树扫描，统一改用 `getAttribute("id")`。

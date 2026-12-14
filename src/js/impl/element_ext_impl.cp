@@ -2173,11 +2173,11 @@ fn extMakeAttrEntry(
     }
     JS_FreeValue(ctx, get_raw);
 
-    // Sync id if present and not in _attrs
-    const id_val = JS_GetPropertyStr(ctx, this_val, "id");
-    if (extIsTruthy(ctx, id_val)) {
-        const k = jsNewString(ctx, "id");
-        let hargs: [1]JSValue = [k];
+    // Sync id if present and not in _attrs (use getAttribute to avoid form proxy named lookup)
+    const id_k = jsNewString(ctx, "id");
+    const id_val = extCallMethod1(ctx, this_val, "getAttribute", id_k);
+    if (extIsTruthy(ctx, id_val) && id_val.tag == JS_TAG_STRING) {
+        let hargs: [1]JSValue = [id_k];
         const has_v = unsafe { JS_Call(ctx, st.map_has, attrs_map, 1, @ptrCast(&hargs[0])) };
         const has_id = extIsTruthy(ctx, has_v);
         JS_FreeValue(ctx, has_v);
@@ -2185,13 +2185,13 @@ fn extMakeAttrEntry(
             const entry = extMakeAttrEntry(ctx, jsNewString(ctx, "id"), JS_DupValue(ctx, id_val), jsNull(), jsNewString(ctx, "id"), jsNull());
             * = JS_SetPropertyUint32(ctx, attr_list, list_idx, JS_DupValue(ctx, entry));
             list_idx += 1;
-            let sargs: [2]JSValue = [k, entry];
+            let sargs: [2]JSValue = [id_k, entry];
             const sr = unsafe { JS_Call(ctx, st.map_set, attrs_map, 2, @ptrCast(&sargs[0])) };
             JS_FreeValue(ctx, sr);
             JS_FreeValue(ctx, entry);
         }
-        JS_FreeValue(ctx, k);
     }
+    JS_FreeValue(ctx, id_k);
     JS_FreeValue(ctx, id_val);
 
     // Sync className if string and not in _attrs
@@ -3088,7 +3088,9 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 
     if (std.mem.eql(u8, s, "*")) return jsBool(true);
     if (s.len > 1 && s[0] == '#') {
-        const id_v = JS_GetPropertyStr(ctx, this_val, "id");
+        const id_k = jsNewString(ctx, "id");
+        const id_v = extCallMethod1(ctx, this_val, "getAttribute", id_k);
+        JS_FreeValue(ctx, id_k);
         defer JS_FreeValue(ctx, id_v);
         if (id_v.tag == JS_TAG_STRING) {
             let ilen: usize = 0;

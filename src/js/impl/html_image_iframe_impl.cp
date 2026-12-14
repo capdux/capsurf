@@ -3249,7 +3249,10 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        : html;
             \\      newDoc = parser.parseFromString(parseInput, parseType);
             \\      if (newDoc) {
-            \\        if (opts && opts.mimeType) newDoc.contentType = reqMime;
+            \\        if (opts && opts.mimeType) {
+            \\          try { Object.defineProperty(newDoc, "_contentType", { value: reqMime, configurable: true, writable: true }); } catch (e) { newDoc._contentType = reqMime; }
+            \\          try { Object.defineProperty(newDoc, "contentType", { value: reqMime, configurable: true, writable: true }); } catch (e) { newDoc.contentType = reqMime; }
+            \\        }
             \\        if (typeof globalThis.__capsurf_ensureParsedElementLayoutProps === "function") {
             \\          globalThis.__capsurf_ensureParsedElementLayoutProps(newDoc);
             \\        }

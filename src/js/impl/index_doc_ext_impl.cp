@@ -1402,7 +1402,7 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
                     if (std.mem.eql(u8, s, target_id)) matched = true;
                     arena.free(s);
                 }
-            } else {
+            } else if (jsIsUndefined(attr_id)) {
                 const kid = JS_GetPropertyStr(ctx, k, "id");
                 if (deIsStr(kid)) {
                     const ks = deToOwnedSlice(ctx, arena, kid) catch "";

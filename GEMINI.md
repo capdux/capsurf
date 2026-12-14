@@ -578,3 +578,7 @@
     - 配额重置重启后先执行 `git status -s` 核对在途改动，严禁向新子智能体重复派发已有未提交改动的同文件任务；若重开后发现旧子智能体已回传结单，应立即对后续增量任务改派新主题，避免双路撞车。
     - 多函数共尾模式的 `edit_file` 必须把下一函数签名首行（含 `(`）纳入 `Target` 锚点，防止多处误替换后被迫 `git checkout` 返工。
     - **子智能体探测强制 `timeout` + 2s `gdb` 抓栈铁律**：子智能体运行 `wpt_native_cli` 探测必须带 `timeout 15s` + `systemd-run` 防卡死；遇到任何 WPT/JS 超时挂起，禁止多轮静态猜测，主智能体直接 `timeout -s INT 2s gdb -batch -ex 'run' -ex 'bt 20'` 在 2 秒内精确定位死循环或栈溢出调用链。
+  - **`/dev/shm` `-fno-llvm` 链接加速与 `128MB` Debug 栈固化（2026-12-14 第 2 轮 3h 审计新增）**：
+    - `zig build-exe -fno-llvm` 直接 `-femit-bin=/data/...` 在 236MB+ 二进制上会因 ELF 同步写抖动卡死 `>180s`（CPU 仅 7~12%）；改用 `temp/fast_build.sh` 先 `-femit-bin=/dev/shm/...` 再原子 `mv` 回 `/data`，全量转译+链接骤降至 **16–22s**（提速 **>8×**）。
+    - 运行深度 DOM/CSS Debug 测试（如 `Element-matches`、`ParentNode-querySelector-All`）时将 `ulimit -s` 提至 `131072`（128MB），消除 `Cascade.computeStylesInternal` Debug 大栈帧导致的 `SIGSEGV`。
+    - 保持 **2 路全新子智能体** 并行且文件所有权严格隔离（如 `src/css/cascade.cp` vs `src/js/impl/`），零撞车、零复用。

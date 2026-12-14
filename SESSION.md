@@ -10705,3 +10705,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/ParentNode-querySelectors-namespaces.html`：**1/1 PASS (113ms)**（`selector_impl.cp` `needsNativeFallbackOverride` 补齐 `*|"`）；
   - 回归验证：`counter-slot-order` (174ms)、`counter-list-item-slot-order` (175ms)、`counter-list-item-2` (74ms)、`counter-reset-reversed-siblings-003` (84ms) 全部 **1/1 PASS（总计 6/6, 857ms）**；
   - `index_boot_impl.cp`：`ibUpgradeCustomTree` 改为 O(N) `firstElementChild`/`nextElementSibling`（`Element-matches` / `ParentNode-querySelector-All` 仍超时于 `qjs_form_proxy_get`）。
+
+---
+
+## [2026-12-14 20:41:00] Phase 1562: `list-type-none-style-image` 全绿 (`/css/css-lists/` 123/182) & 3h 审计规则固化
+
+### **[Agent]**
+- **Phase 1562 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-lists/list-type-none-style-image.html`：**1/1 PASS (79ms)**，`/css/css-lists/` 推进至 **123/182 (339/422)**（`cascade.cp` 新增 `PROP_LIST_STYLE_IMAGE` / `PROP_QUOTES` / `::marker` 计数器操作）；
+  - `css/css-lists/marker-quotes.html`：`diff_pixels=57`（仅剩极小差异）；`marker-counter.html`：`diff_pixels=1591`；
+  - 5 个回归用例全部 **1/1 PASS**（`counter-slot-order`, `counter-slot-order-scoping`, `counter-list-item-slot-order`, `counter-list-item-2`, `counter-reset-reversed-siblings-003`）；
+  - `element_ext_impl.cp` & `index_doc_ext_impl.cp`：绕开 `<form>` proxy 命名属性全树扫描（`Element-matches`/`ParentNode-querySelector-All` 仍超时待抓新栈）；`html_image_iframe_impl.cp`：修复 iframe `contentType` 只读属性写入（`contenttype_datauri_02` 在 `bin/main` CDP 已通过，在 `wpt_native_cli` 仍未完成待查 `wpt_native_runner.cp`）；
+  - 完成第 2 轮 3h 审计并固化 `/dev/shm` `-fno-llvm` 链接加速与 `128MB` Debug 栈至 `GEMINI.md`。

@@ -507,6 +507,9 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const is_implicit_li = node.hasTag("li") && style.weights[PROP_DISPLAY] == 0;
     if (!is_ol_ul && !style.display.isListItem() && !is_implicit_li) return "";
     if (style.has_marker_content_none) return "";
+    if (style.has_marker_resolved_content) {
+        return style.marker_resolved_content_buf[0..style.marker_resolved_content_len];
+    }
     if (style.has_marker_content && style.marker_content_expr_len > 0) {
         let mc_num: i32 = 1;
         if (style.has_resolved_list_item_val) {
@@ -532,9 +535,12 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     }
     const p_lt = if (@as(usize, node.parent) < styles.len) styles[@as(usize, node.parent)].list_style_type else ListStyleType.Decimal;
     const eff_lt = if (style.list_style_type != ListStyleType.Decimal) style.list_style_type else p_lt;
-    if (eff_lt == ListStyleType.None) return "";
+    if (eff_lt == ListStyleType.None && !style.has_list_style_image) return "";
     const owner_is_ul = if (owner_id != NULL_NODE) (doc.nodes.items[@as(usize, owner_id)].hasTag("ul") || doc.nodes.items[@as(usize, owner_id)].hasTag("menu")) else false;
     const has_explicit_lt = style.weights[PROP_LIST_STYLE_TYPE] != 0;
+    if (style.has_list_style_image && eff_lt == ListStyleType.None && !has_explicit_lt && owner_is_ul) {
+        return "\xE2\x80\xA2";
+    }
     if ((owner_is_ul || owner_id == NULL_NODE) && !has_explicit_lt && p_lt == ListStyleType.Decimal) {
         if (style.has_custom_counter_prefix || style.has_custom_counter_suffix) {
             let ul_pos: usize = 0;
@@ -660,6 +666,192 @@ fn evalMarkerContentExpr(expr: []const u8, li_val: i32, out_buf: []u8): []const 
         pos += 1;
     }
     return out_buf[0..out_len];
+}
+
+fn decodeCssStringInto(src: []const u8, out_buf: []u8): usize {
+    let i: usize = 0;
+    let out_len: usize = 0;
+    while (i < src.len && out_len < out_buf.len) {
+        if (src[i] == '\\' && i + 1 < src.len) {
+            i += 1;
+            const c = src[i];
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+                let cp: u21 = 0;
+                let digits: usize = 0;
+                while (i < src.len && digits < 6) {
+                    const hc = src[i];
+                    let hv: u21 = 0;
+                    if (hc >= '0' && hc <= '9') {
+                        hv = @as(u21, hc - '0');
+                    } else if (hc >= 'a' && hc <= 'f') {
+                        hv = @as(u21, hc - 'a' + 10);
+                    } else if (hc >= 'A' && hc <= 'F') {
+                        hv = @as(u21, hc - 'A' + 10);
+                    } else {
+                        break;
+                    }
+                    cp = cp * 16 + hv;
+                    i += 1;
+                    digits += 1;
+                }
+                if (i < src.len && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) {
+                    i += 1;
+                }
+                if (cp > 0 && cp <= 0x10FFFF && out_len + 4 <= out_buf.len) {
+                    const ulen = std.unicode.utf8Encode(cp, out_buf[out_len..]) catch 0;
+                    out_len += ulen;
+                }
+            } else {
+                out_buf[out_len] = c;
+                out_len += 1;
+                i += 1;
+            }
+        } else {
+            out_buf[out_len] = src[i];
+            out_len += 1;
+            i += 1;
+        }
+    }
+    return out_len;
+}
+
+fn parseQuotesPair(raw: []const u8, open_buf: []u8, open_len: *usize, close_buf: []u8, close_len: *usize): bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "none") || std.ascii.eqlIgnoreCase(s, "auto")) return false;
+    let pos: usize = 0;
+    let found: usize = 0;
+    while (pos < s.len && found < 2) {
+        while (pos < s.len && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) : (pos += 1) {}
+        if (pos >= s.len) break;
+        const q = s[pos];
+        if (q != '"' && q != '\'') break;
+        pos += 1;
+        const start = pos;
+        while (pos < s.len) {
+            if (s[pos] == '\\' && pos + 1 < s.len) {
+                pos += 2;
+                continue;
+            }
+            if (s[pos] == q) break;
+            pos += 1;
+        }
+        if (pos >= s.len) break;
+        const inner = s[start..pos];
+        pos += 1;
+        if (found == 0) {
+            open_len.* = decodeCssStringInto(inner, open_buf);
+        } else {
+            close_len.* = decodeCssStringInto(inner, close_buf);
+        }
+        found += 1;
+    }
+    return found >= 2;
+}
+
+fn resolveMarkerContentWithStack(
+    expr: []const u8,
+    node: *const NodeData,
+    st: *const ComputedStyle,
+    stack: *CssCounterStack,
+    out_buf: []u8,
+): usize? {
+    const has_quote_kw = (std.mem.indexOf(u8, expr, "open-quote") != null) || (std.mem.indexOf(u8, expr, "close-quote") != null);
+    if (!has_quote_kw) {
+        return resolvePseudoContentExpr(expr, node, stack, out_buf);
+    }
+    const open_q: []const u8 = if (st.marker_has_quotes)
+        st.marker_quote_open_buf[0..st.marker_quote_open_len]
+    else if (st.has_quotes)
+        st.quote_open_buf[0..st.quote_open_len]
+    else
+        "\"";
+    const close_q: []const u8 = if (st.marker_has_quotes)
+        st.marker_quote_close_buf[0..st.marker_quote_close_len]
+    else if (st.has_quotes)
+        st.quote_close_buf[0..st.quote_close_len]
+    else
+        "\"";
+    let pos: usize = 0;
+    let out_len: usize = 0;
+    while (pos < expr.len && out_len < out_buf.len) {
+        while (pos < expr.len && (expr[pos] == ' ' || expr[pos] == '\t' || expr[pos] == '\r' || expr[pos] == '\n')) : (pos += 1) {}
+        if (pos >= expr.len) break;
+        const ch = expr[pos];
+        if (ch == '"' || ch == '\'') {
+            pos += 1;
+            const start = pos;
+            while (pos < expr.len) {
+                if (expr[pos] == '\\' && pos + 1 < expr.len) {
+                    pos += 2;
+                    continue;
+                }
+                if (expr[pos] == ch) break;
+                pos += 1;
+            }
+            const dec_len = decodeCssStringInto(expr[start..pos], out_buf[out_len..]);
+            out_len += dec_len;
+            if (pos < expr.len && expr[pos] == ch) pos += 1;
+            continue;
+        }
+        if (pos + 10 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 10], "open-quote")) {
+            const take = @min(open_q.len, out_buf.len - out_len);
+            if (take > 0) {
+                std.mem.copyForwards(u8, out_buf[out_len .. out_len + take], open_q[0..take]);
+                out_len += take;
+            }
+            stack.quote_depth += 1;
+            pos += 10;
+            continue;
+        }
+        if (pos + 11 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 11], "close-quote")) {
+            if (stack.quote_depth > 0) stack.quote_depth -= 1;
+            const take = @min(close_q.len, out_buf.len - out_len);
+            if (take > 0) {
+                std.mem.copyForwards(u8, out_buf[out_len .. out_len + take], close_q[0..take]);
+                out_len += take;
+            }
+            pos += 11;
+            continue;
+        }
+        if (pos + 13 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 13], "no-open-quote")) {
+            stack.quote_depth += 1;
+            pos += 13;
+            continue;
+        }
+        if (pos + 14 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 14], "no-close-quote")) {
+            if (stack.quote_depth > 0) stack.quote_depth -= 1;
+            pos += 14;
+            continue;
+        }
+        if (pos + 9 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 9], "counters(")) {
+            let end_p = pos + 9;
+            let depth: usize = 1;
+            while (end_p < expr.len && depth > 0) : (end_p += 1) {
+                if (expr[end_p] == '(') depth += 1
+                else if (expr[end_p] == ')') depth -= 1;
+            }
+            if (wlen := resolvePseudoContentExpr(expr[pos..end_p], node, stack, out_buf[out_len..])) {
+                out_len += wlen;
+            }
+            pos = end_p;
+            continue;
+        }
+        if (pos + 8 <= expr.len && std.ascii.eqlIgnoreCase(expr[pos .. pos + 8], "counter(")) {
+            let end_p = pos + 8;
+            let depth: usize = 1;
+            while (end_p < expr.len && depth > 0) : (end_p += 1) {
+                if (expr[end_p] == '(') depth += 1
+                else if (expr[end_p] == ')') depth -= 1;
+            }
+            if (wlen := resolvePseudoContentExpr(expr[pos..end_p], node, stack, out_buf[out_len..])) {
+                out_len += wlen;
+            }
+            pos = end_p;
+            continue;
+        }
+        pos += 1;
+    }
+    return out_len;
 }
 
 pub enum DisplayOutside {
@@ -2244,7 +2436,9 @@ pub const PROP_SVG_STROKE_WIDTH: usize = 144;
 pub const PROP_CONTENT: usize = 145;
 pub const PROP_ANIMATION_TIMING_FUNCTION: usize = 146;
 pub const PROP_ANIMATION_FILL_MODE: usize = 147;
-pub const TOTAL_PROP_SLOTS: usize = 148;
+pub const PROP_LIST_STYLE_IMAGE: usize = 148;
+pub const PROP_QUOTES: usize = 149;
+pub const TOTAL_PROP_SLOTS: usize = 150;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -3751,6 +3945,7 @@ pub struct ComputedStyle {
     after_content_expr_len: usize = 0,
     list_style_type: ListStyleType = ListStyleType.Decimal,
     list_style_position: ListStylePosition = ListStylePosition.Outside,
+    has_list_style_image: bool = false,
     has_list_style_string: bool = false,
     list_style_string_buf: [128]u8 = [0; 128],
     list_style_string_len: usize = 0,
@@ -3758,6 +3953,25 @@ pub struct ComputedStyle {
     has_marker_content: bool = false,
     marker_content_expr_buf: [128]u8 = [0; 128],
     marker_content_expr_len: usize = 0,
+    marker_resolved_content_buf: [128]u8 = [0; 128],
+    marker_resolved_content_len: usize = 0,
+    has_marker_resolved_content: bool = false,
+    marker_counter_resets: [4]CssCounterOp = [CssCounterOp{}; 4],
+    marker_counter_reset_count: usize = 0,
+    marker_counter_incs: [4]CssCounterOp = [CssCounterOp{}; 4],
+    marker_counter_inc_count: usize = 0,
+    marker_counter_sets: [4]CssCounterOp = [CssCounterOp{}; 4],
+    marker_counter_set_count: usize = 0,
+    has_quotes: bool = false,
+    quote_open_buf: [16]u8 = [0; 16],
+    quote_open_len: usize = 0,
+    quote_close_buf: [16]u8 = [0; 16],
+    quote_close_len: usize = 0,
+    marker_has_quotes: bool = false,
+    marker_quote_open_buf: [16]u8 = [0; 16],
+    marker_quote_open_len: usize = 0,
+    marker_quote_close_buf: [16]u8 = [0; 16],
+    marker_quote_close_len: usize = 0,
     has_marker_font_size: bool = false,
     marker_font_size_px: f32 = 0.0,
     custom_list_style_buf: [32]u8 = [0; 32],
@@ -4708,6 +4922,16 @@ pub struct ComputedStyle {
             _.writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
+            _.has_list_style_image = p.has_list_style_image;
+            _.has_quotes = p.has_quotes;
+            _.quote_open_len = p.quote_open_len;
+            if (p.quote_open_len > 0) {
+                std.mem.copyForwards(u8, _.quote_open_buf[0..p.quote_open_len], p.quote_open_buf[0..p.quote_open_len]);
+            }
+            _.quote_close_len = p.quote_close_len;
+            if (p.quote_close_len > 0) {
+                std.mem.copyForwards(u8, _.quote_close_buf[0..p.quote_close_len], p.quote_close_buf[0..p.quote_close_len]);
+            }
             _.has_list_style_string = p.has_list_style_string;
             _.list_style_string_len = p.list_style_string_len;
             if (p.list_style_string_len > 0) {
@@ -5691,6 +5915,32 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "list-style-image")) {
+            const trimmed_li = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_li, "inherit")) return;
+            if (_.tryClaimSlot(PROP_LIST_STYLE_IMAGE, weight)) {
+                if (trimmed_li.len == 0 || std.ascii.eqlIgnoreCase(trimmed_li, "none") || std.ascii.eqlIgnoreCase(trimmed_li, "initial") || std.ascii.eqlIgnoreCase(trimmed_li, "unset")) {
+                    _.has_list_style_image = false;
+                } else {
+                    _.has_list_style_image = true;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "quotes")) {
+            const trimmed_q = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_q, "inherit")) return;
+            if (_.tryClaimSlot(PROP_QUOTES, weight)) {
+                if (parseQuotesPair(trimmed_q, &_.quote_open_buf, &_.quote_open_len, &_.quote_close_buf, &_.quote_close_len)) {
+                    _.has_quotes = true;
+                } else {
+                    _.has_quotes = false;
+                    _.quote_open_len = 0;
+                    _.quote_close_len = 0;
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "list-style")) {
             let li_pos: usize = 0;
             while (li_pos < val.len) {
@@ -5727,6 +5977,15 @@ pub struct ComputedStyle {
                         _.has_list_style_string = false;
                         _.list_style_string_len = 0;
                         _.custom_list_style_len = 0;
+                    }
+                    if (lt == ListStyleType.None) {
+                        if (_.tryClaimSlot(PROP_LIST_STYLE_IMAGE, weight)) {
+                            _.has_list_style_image = false;
+                        }
+                    }
+                } else if (std.ascii.startsWithIgnoreCase(ltok, "url(")) {
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_IMAGE, weight)) {
+                        _.has_list_style_image = true;
                     }
                 } else if (ltok.len > 0 && ltok.len <= 32 && !std.ascii.startsWithIgnoreCase(ltok, "url(") && std.mem.indexOfAny(u8, ltok, "\"'") == null) {
                     if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
@@ -13973,6 +14232,8 @@ pub struct Cascade {
         const node = &doc.nodes.items[@as(usize, node_id)];
         let is_contain_style = false;
         let is_contents = false;
+        let pre_marker_scope_base = stack.count;
+        let has_marker_reset = false;
         if (node.node_type == NodeType.Element) {
             let st = &styles[@as(usize, node_id)];
             if (st.display.isNone()) return;
@@ -14057,6 +14318,37 @@ pub struct Cascade {
                 }
             }
 
+            // ::marker counter-reset / counter-increment / counter-set and content resolution
+            pre_marker_scope_base = stack.count;
+            if (st.marker_counter_reset_count > 0) {
+                has_marker_reset = true;
+                let mri: usize = 0;
+                while (mri < st.marker_counter_reset_count) : (mri += 1) {
+                    const mop = &st.marker_counter_resets[mri];
+                    stack.pushResetScoped(mop.name[0..mop.name_len], mop.val, mop.reversed, pre_marker_scope_base);
+                }
+            }
+            if (st.marker_counter_inc_count > 0) {
+                let mii: usize = 0;
+                while (mii < st.marker_counter_inc_count) : (mii += 1) {
+                    const mop = &st.marker_counter_incs[mii];
+                    stack.increment(mop.name[0..mop.name_len], mop.val);
+                }
+            }
+            if (st.marker_counter_set_count > 0) {
+                let msi: usize = 0;
+                while (msi < st.marker_counter_set_count) : (msi += 1) {
+                    const mop = &st.marker_counter_sets[msi];
+                    stack.setCounter(mop.name[0..mop.name_len], mop.val);
+                }
+            }
+            if (st.has_marker_content && st.marker_content_expr_len > 0) {
+                if (wlen := resolveMarkerContentWithStack(st.marker_content_expr_buf[0..st.marker_content_expr_len], node, st, stack, st.marker_resolved_content_buf[0..])) {
+                    st.marker_resolved_content_len = wlen;
+                    st.has_marker_resolved_content = true;
+                }
+            }
+
             let bci: usize = 0;
             while (bci < st.before_counter_inc_count) : (bci += 1) {
                 const bop = &st.before_counter_incs[bci];
@@ -14120,7 +14412,7 @@ pub struct Cascade {
                 }
             }
             if (!is_contents) {
-                stack.count = child_scope_base;
+                stack.count = if (has_marker_reset) pre_marker_scope_base else child_scope_base;
             }
         }
     }
@@ -14775,6 +15067,35 @@ pub struct Cascade {
     static fn applyMarkerDecl(st: *ComputedStyle, decl: *const CssProperty, root_font_px: f32) {
         if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
             Cascade.applyMarkerContentDecl(st, decl.value);
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "counter-reset")) {
+            st.marker_counter_reset_count = parseCounterOps(decl.value, 0, true, &st.marker_counter_resets);
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
+            st.marker_counter_inc_count = parseCounterOps(decl.value, 1, false, &st.marker_counter_incs);
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "counter-set")) {
+            st.marker_counter_set_count = parseCounterOps(decl.value, 0, false, &st.marker_counter_sets);
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "quotes")) {
+            const trimmed_q = std.mem.trim(u8, decl.value, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_q, "inherit") || std.ascii.eqlIgnoreCase(trimmed_q, "unset")) {
+                st.marker_has_quotes = false;
+                st.marker_quote_open_len = 0;
+                st.marker_quote_close_len = 0;
+                return;
+            }
+            if (parseQuotesPair(trimmed_q, &st.marker_quote_open_buf, &st.marker_quote_open_len, &st.marker_quote_close_buf, &st.marker_quote_close_len)) {
+                st.marker_has_quotes = true;
+            } else {
+                st.marker_has_quotes = false;
+                st.marker_quote_open_len = 0;
+                st.marker_quote_close_len = 0;
+            }
             return;
         }
         if (std.ascii.eqlIgnoreCase(decl.name, "font-size")) {
