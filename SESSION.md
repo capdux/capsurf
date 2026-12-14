@@ -10942,3 +10942,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`animations/clip-composition.html`**：**0/72 → 54/72 (+54 subtests, 5.31s)**（`css_values_valid_impl.cp` 支持空格分隔 `rect()`）；
   - **`animations/clip-path-geometry-box-interpolation.html`**：**100/144 → 106/144 (+6 subtests, 13.21s)**；
   - **`/css/css-masking/` 子目录合计**：**153/157 (97.5%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `clip-path/` **59/61**, `mask-image/` **51/53**）。
+
+---
+
+## [2026-12-14 22:45:30] Phase 1585: 史诗级双百大满贯！`mask-image/` 53/53 (100%!) & `clip-composition` 72/72 (100%!)
+
+### **[Agent]**
+- **Phase 1585 编译与实测（`temp/fast_build.sh` `/dev/shm` **18s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-masking/mask-image/`**：**51/53 → 53/53 (100.0% PASS, 3.96s, 全目录通关不再重测!)**（6 阶段累计 **`6/53 → 53/53`, +47**！`painter.cp` 修复 CSS Masking 1 §8.3.8 自底向上 source-out `subtract` 合成 + 新增 `tryPaintWrappedInlineMaskedText`）；
+  - **`animations/clip-composition.html`**：**54/72 → 72/72 (100.0% PASS, 5.27s!)**（两阶段累计 `0/72 → 72/72`，`animations_css_impl.cp` `composeAnimValue` 逐分量 `rect()` 相加）；
+  - **`animations/mask-no-interpolation.html`**：**32/42 → 38/42 (+6 subtests, 5.15s)**（CSS Transitions 全部转绿）；
+  - **`animations/clip-path-geometry-box-interpolation.html`**：**106/144 → 112/144 (+6 subtests, 12.65s)**；
+  - **`/css/css-masking/` 子目录合计**：**155/157 (98.7%)**（**5 个子目录 100% 通关**：`clip/` **9/9**, `parsing/` **28/28**, `clip-rule/` **1/1**, `hit-test/` **5/5**, `mask-image/` **53/53**；`clip-path/` **59/61**）。

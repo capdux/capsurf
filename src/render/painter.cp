@@ -4242,7 +4242,7 @@ fn compositeMaskAlpha(dst: []u8, src: []const u8, op: CssMaskComposite) {
         const s = @as(f32, @floatFromInt(src[i])) / 255.0;
         const out_f = switch (op) {
             .Add => s + d - s * d,
-            .Subtract => d * (1.0 - s),
+            .Subtract => s * (1.0 - d),
             .Intersect => d * s,
             .Exclude => d * (1.0 - s) + s * (1.0 - d),
         };
@@ -4261,8 +4261,12 @@ fn buildComposedMaskAlpha(
     if (style.mask_image_kind == MaskImageKind.None) return null;
     const total_layers: usize = 1 + @as(usize, style.mask_extra_count);
     let acc_opt: ([]u8)? = null;
-    let li: usize = 0;
-    while (li < total_layers) : (li += 1) {
+    // CSS Masking 1 §8.3.8: layer 0 is topmost; composite back-to-front so
+    // layer[li] is source over the accumulated lower layers using mask-composite[li].
+    let rem: usize = total_layers;
+    while (rem > 0) {
+        rem -= 1;
+        const li = rem;
         const l_kind = if (li == 0) style.mask_image_kind else style.mask_extra_kinds[li - 1];
         if (l_kind == MaskImageKind.None) continue;
         const l_pos_x = if (style.mask_pos_count > 0) style.mask_pos_x_list[li % @as(usize, style.mask_pos_count)] else style.mask_pos_x;
@@ -4286,7 +4290,7 @@ fn buildComposedMaskAlpha(
         if (layer_alpha := layer_alpha_opt) {
             if (acc := acc_opt) {
                 const op = if (style.mask_composite_count > 0)
-                    style.mask_composites[(li - 1) % @as(usize, style.mask_composite_count)]
+                    style.mask_composites[li % @as(usize, style.mask_composite_count)]
                 else
                     CssMaskComposite.Add;
                 compositeMaskAlpha(acc, layer_alpha, op);
@@ -4297,6 +4301,112 @@ fn buildComposedMaskAlpha(
         }
     }
     return acc_opt;
+}
+
+fn tryPaintWrappedInlineMaskedText(
+    canvas: *Canvas,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    node_id: NodeId,
+    r: Rect,
+    style: *const ComputedStyle,
+    doc_url: []const u8,
+    clip: ClipRect?,
+    eff_op: f32,
+): bool {
+    const is_inline_flow = !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow;
+    if (!is_inline_flow) return false;
+    if (style.white_space == .NoWrap || style.white_space == .Pre) return false;
+    const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+    if (fsz < 14.0) return false;
+    if (style.hasFontFamily("ahem") || style.webfont.is_ahem) return false;
+
+    const node = &doc.nodes.items[@as(usize, node_id)];
+    const cid = node.first_child;
+    if (cid == NULL_NODE || @as(usize, cid) >= doc.nodes.items.len) return false;
+    const cnode = &doc.nodes.items[@as(usize, cid)];
+    if (cnode.node_type != NodeType.Text || cnode.next_sibling != NULL_NODE) return false;
+    const trimmed = std.mem.trim(u8, cnode.text_content, " \t\r\n");
+    if (trimmed.len == 0 || std.mem.indexOfScalar(u8, trimmed, ' ') == null) return false;
+
+    let cb_id = node.parent;
+    let cb_w: f32 = 0.0;
+    let cb_guard: usize = 0;
+    while (cb_id != NULL_NODE && @as(usize, cb_id) < doc.nodes.items.len && @as(usize, cb_id) < styles.len && @as(usize, cb_id) < rects.len && cb_guard < 32) : (cb_guard += 1) {
+        const cst = &styles[@as(usize, cb_id)];
+        const c_inline = !cst.display.is_keyword && cst.display.pair.outside == .Inline && cst.display.pair.inside == .Flow;
+        if (!cst.display.isContents() && !c_inline) {
+            cb_w = rects[@as(usize, cb_id)].width;
+            break;
+        }
+        cb_id = doc.nodes.items[@as(usize, cb_id)].parent;
+    }
+    if (cb_w <= 0.0) return false;
+
+    const scaled_h = fsz * 0.75;
+    const single_w = @as(f32, @floatFromInt(countUtf8Cols(trimmed))) * scaled_h;
+    if (single_w <= cb_w) return false;
+
+    let words: [64][]const u8 = [""; 64];
+    let word_n: usize = 0;
+    let it = std.mem.tokenizeScalar(u8, trimmed, ' ');
+    while (w := it.next()) {
+        if (word_n >= 64) break;
+        words[word_n] = w;
+        word_n += 1;
+    }
+    if (word_n < 2) return false;
+
+    const line_h = @max(scaled_h, style.resolvedLineHeight());
+    const mw = @as(u32, @intFromFloat(@max(1.0, @ceil(cb_w))));
+    const mh = @as(u32, @intFromFloat(@max(1.0, @ceil(line_h))));
+    const ma_opt = buildComposedMaskAlpha(canvas.allocator, doc, doc_url, mw, mh, style);
+    if (ma_opt == null) return false;
+    const ma = ma_opt.?;
+    defer canvas.allocator.free(ma);
+
+    const base_fill = if (style.has_text_fill_color) style.text_fill_color else style.color;
+    const txt_color = if (eff_op < 1.0) scaleColorAlpha(base_fill, eff_op) else base_fill;
+    const origin_x = @as(i32, @intFromFloat(@floor(r.x)));
+    const vert_pad = @max(0.0, (line_h - scaled_h) * 0.5);
+
+    let line_idx: usize = 0;
+    let wi: usize = 0;
+    while (wi < word_n) {
+        const line_start = wi;
+        let line_cols = countUtf8Cols(words[wi]);
+        wi += 1;
+        while (wi < word_n) {
+            const next_cols = countUtf8Cols(words[wi]);
+            const cand_w = @as(f32, @floatFromInt(line_cols + 1 + next_cols)) * scaled_h;
+            if (cand_w <= cb_w) {
+                line_cols += 1 + next_cols;
+                wi += 1;
+            } else {
+                break;
+            }
+        }
+        const ly = r.y + @as(f32, @floatFromInt(line_idx)) * line_h;
+        canvas.pushMaskLayer(CanvasMaskLayer{
+            origin_x: origin_x,
+            origin_y: @as(i32, @intFromFloat(@floor(ly))),
+            width: mw,
+            height: mh,
+            alpha: ma,
+        });
+        if (txt_color.a > 0) {
+            let lx = r.x;
+            let k = line_start;
+            while (k < wi) : (k += 1) {
+                canvas.drawScaledTextClipped(lx, ly + vert_pad, words[k], scaled_h, txt_color, clip);
+                lx += @as(f32, @floatFromInt(countUtf8Cols(words[k]) + 1)) * scaled_h;
+            }
+        }
+        canvas.popMaskLayer();
+        line_idx += 1;
+    }
+    return true;
 }
 
 fn findFirstTextRect(doc: *const Document, rects: []const Rect, node_id: NodeId): Rect? {
@@ -4932,6 +5042,9 @@ fn paintNodeRecursive(
         if (ma := owned_mask_alpha) canvas.allocator.free(ma);
     }
     if (node.node_type == NodeType.Element && style.mask_image_kind != MaskImageKind.None) {
+        if (tryPaintWrappedInlineMaskedText(canvas, doc, styles, rects, node_id, r, style, opts.doc_url, clip, eff_op)) {
+            return;
+        }
         const mw = @as(u32, @intFromFloat(@max(0.0, @ceil(r.width))));
         const mh = @as(u32, @intFromFloat(@max(0.0, @ceil(r.height))));
         if (mw == 0 || mh == 0) {

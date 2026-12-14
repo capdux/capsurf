@@ -7869,3 +7869,8 @@
 - `src/js/impl/{window_css_used_p2_impl,window_css_gcs_impl}.cp`: 省略 `clip-path` 默认 `border-box` 与 `shape-outside` 默认 `margin-box`，`clip-path-geometry-box-interpolation.html` **100→106/144 (+6)**。
 - `src/js/impl/animations_css_impl.cp`: `transition-property: mask` 展开并匹配 13 个长属性。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1584 进展。
+
+## Phase 1585: `mask-image/` 53/53 (100%) & `clip-composition` 72/72 (100%) (2026-12-14)
+- `src/render/painter.cp`: 按 CSS Masking 1 §8.3.8 将 `compositeMaskAlpha` 的 `.Subtract` 修正为 `s * (1.0 - d)`、`buildComposedMaskAlpha` 改为自底向上逆序合成（`mask-composite-1d.html` **1/1 PASS**）；新增 `tryPaintWrappedInlineMaskedText`（`mask-image-6.html` **1/1 PASS**）；**`/css/css-masking/mask-image/` 达成 53/53 (100% PASS!)**。
+- `src/js/impl/animations_css_impl.cp`: `composeAnimValue` 新增 `clip: rect()` 逐分量相加（`clip-composition.html` **72/72 = 100% PASS!**）；`mask-image` 纳入 `allow-discrete` 门控（`mask-no-interpolation.html` **38/42, +6**）；`addKfDecl` 规范化 `clip-path`（`clip-path-geometry-box-interpolation.html` **112/144, +6**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1585 进展。

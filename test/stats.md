@@ -376,7 +376,7 @@
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
-| `/css/css-masking/` (179 全量) | **153/157 子目录实测 (97.5%, Phase 1584 `wpt_native_cli`)** | `clip/` **9/9**、`parsing/` **28/28**、`clip-rule/` **1/1**、`hit-test/` **5/5**、`clip-path/` **59/61**、**`mask-image/` 45→51/53 (+6, 累计 +45!)**；`animations/`: `clip-composition` **0→54/72**、`geometry-box` **100→106/144** | `mask-image/`(2)、`clip-path/`(2)、`animations/` |
+| `/css/css-masking/` (179 全量) | **155/157 子目录实测 (98.7%, Phase 1585 `wpt_native_cli`)** | **5 子目录 100% 通关**：`clip/` **9/9**、`parsing/` **28/28**、`clip-rule/` **1/1**、`hit-test/` **5/5**、**`mask-image/` 53/53 (100%!, 6→53)**；`clip-path/` **59/61**；`animations/`: **`clip-composition` 72/72 (100%!)**、`mask-no-interpolation` **38/42**、`geometry-box` **112/144** | `clip-path/`(2)、`animations/` |
 | `/dom/ranges/` (36 全量) | **30/36 (43,401+/43,784, Phase 1472 单测实测)** | Phase 1472 `detachChildInternal` 同步清理 `_doctype`（**`Range-mutations-replaceChild` 60/60 全绿**，非 iframe 31 项全绿） | 5 项 iframe/async 测试 |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |

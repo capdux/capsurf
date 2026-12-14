@@ -1934,6 +1934,60 @@ fn composeAnimValue(
                 }
             }
         }
+        let u_fn: []const u8 = "";
+        let u_body: []const u8 = "";
+        let k_fn: []const u8 = "";
+        let k_body: []const u8 = "";
+        if (std.mem.eql(u8, prop, "clip") && splitSingleFnCall(u_val, &u_fn, &u_body) && splitSingleFnCall(k_val, &k_fn, &k_body)) {
+            if (eqlIgnoreCase(u_fn, "rect") && eqlIgnoreCase(k_fn, "rect")) {
+                let u_args = splitTopLevelSpaces(alloc, trimAscii(u_body));
+                defer u_args.deinit(alloc);
+                let k_args = splitTopLevelSpaces(alloc, trimAscii(k_body));
+                defer k_args.deinit(alloc);
+                if (u_args.items.len == 4 && k_args.items.len == 4) {
+                    let buf = std.ArrayListUnmanaged(u8).empty;
+                    * = buf.appendSlice(alloc, "rect(") catch {};
+                    let all_ok = true;
+                    let idx: usize = 0;
+                    while (idx < 4) : (idx += 1) {
+                        if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                        const ua = u_args.items[idx];
+                        const ka = k_args.items[idx];
+                        if (eqlIgnoreCase(ua, "auto") && eqlIgnoreCase(ka, "auto")) {
+                            * = buf.appendSlice(alloc, "auto") catch {};
+                            continue;
+                        }
+                        let vu: f64 = 0.0;
+                        let uu: []const u8 = "";
+                        let cu: usize = 0;
+                        let vk: f64 = 0.0;
+                        let uk: []const u8 = "";
+                        let ck: usize = 0;
+                        if (!parseNumberUnitPrefix(ua, &vu, &uu, &cu) || cu != ua.len ||
+                            !parseNumberUnitPrefix(ka, &vk, &uk, &ck) || ck != ka.len ||
+                            !std.mem.eql(u8, uu, uk)) {
+                            all_ok = false;
+                            break;
+                        }
+                        const ns_opt = formatAnimNum(alloc, vu + vk);
+                        if (ns_opt == null) {
+                            all_ok = false;
+                            break;
+                        }
+                        const ns = ns_opt.?;
+                        defer freeSlice(alloc, ns);
+                        * = buf.appendSlice(alloc, ns) catch {};
+                        * = buf.appendSlice(alloc, uu) catch {};
+                    }
+                    if (all_ok) {
+                        * = buf.append(alloc, ')') catch {};
+                        return buf.toOwnedSlice(alloc) catch null;
+                    }
+                    buf.deinit(alloc);
+                    return dupeStr(alloc, k_val);
+                }
+            }
+        }
         let t_u = linearTermsEmpty();
         let t_k = linearTermsEmpty();
         if (parseLinearLengthTerms(u_val, prop, &t_u) && parseLinearLengthTerms(k_val, prop, &t_k)) {
@@ -4287,6 +4341,37 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
     }
     JS_FreeValue(ctx, exp_fn);
 
+    if (std.mem.eql(u8, prop, "clip-path")) {
+        const tv = trimAscii(val);
+        if (!eqlIgnoreCase(tv, "initial") && !eqlIgnoreCase(tv, "unset") &&
+            !eqlIgnoreCase(tv, "inherit") && !eqlIgnoreCase(tv, "revert") &&
+            !eqlIgnoreCase(tv, "revert-layer")) {
+            const global_n = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, global_n);
+            const norm_fn = unsafe { JS_GetPropertyStr(ctx, global_n, "__capsurf_normalizeCssSpecifiedValue") };
+            defer JS_FreeValue(ctx, norm_fn);
+            if (JS_IsFunction(ctx, norm_fn)) {
+                const k_js = newJsStr(ctx, prop);
+                const v_js = newJsStr(ctx, val);
+                const res = callJsTwoArg(ctx, norm_fn, global_n, k_js, v_js);
+                JS_FreeValue(ctx, k_js);
+                JS_FreeValue(ctx, v_js);
+                if (!jsIsException(res)) {
+                    defer JS_FreeValue(ctx, res);
+                    if (nv := jsValToDupeStr(ctx, res, alloc)) {
+                        if (p_copy := dupeStr(alloc, prop)) {
+                            * = decls.append(alloc, KfDecl{ prop: p_copy, val: nv }) catch {};
+                            return;
+                        }
+                        freeSlice(alloc, nv);
+                    }
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+        }
+    }
+
     const p_copy = dupeStr(alloc, prop) ?? return;
     const v_copy_opt = dupeStr(alloc, val);
     if (v_copy_opt == null) {
@@ -5541,7 +5626,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             if (std.mem.eql(u8, prev_opt.?, next_opt.?)) continue;
             if (std.mem.eql(u8, prop, "display") || std.mem.eql(u8, prop, "interactivity") ||
                 std.mem.eql(u8, prop, "color-scheme") || std.mem.eql(u8, prop, "forced-color-adjust") ||
-                std.mem.eql(u8, prop, "clip-rule")) {
+                std.mem.eql(u8, prop, "clip-rule") || std.mem.eql(u8, prop, "mask-image")) {
                 if (!std.mem.eql(u8, spec.behavior, "allow-discrete")) continue;
                 if (std.mem.eql(u8, prop, "display") && eqlIgnoreCase(trimAscii(prev_opt.?), "none")) continue;
             }

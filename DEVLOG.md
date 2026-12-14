@@ -5556,3 +5556,7 @@
 ## Phase 1584: 多层 CSS Masking 合成与 `clip: rect()` 空格分隔语法
 - **多层遮罩合成**：支持 1~4 层混合 `url()` / SVG `<mask>` / `gradient` 遮罩的 `add`/`subtract`/`intersect`/`exclude` 左到右合成、`mask-clip`（`border-box`/`padding-box`/`content-box`）与双位置渐变色标，一次性通过 6 项（`mask-under-border-radius` 清零 `70,000px`），`mask-image/` 跃升至 **51/53 (96.2%)**！
 - **空格分隔 `clip: rect()`**：支持无逗号 4 参数 `rect(40px 50px 60px 70px)` 后，`clip-composition.html` 立即从 **0/72 → 54/72 (+54)**！
+
+## Phase 1585: `mask-image/` 53/53 满贯与 `clip-composition` 72/72 满贯
+- **CSS Masking 1 §8.3.8 合成顺序**：将 `subtract` 改为 source-out `s * (1 - d)` 并从底层往顶层逆序合成，加上内联自动换行逐行遮罩 `tryPaintWrappedInlineMaskedText`，`mask-image/` 正式达成 **53/53 (100.0%!)**，成为 `/css/css-masking/` 第 5 个 100% 通关子目录（子目录总计 **155/157 = 98.7%**）！
+- **`clip: rect()` 动画叠加**：`composeAnimValue` 支持 4 参数 `rect()` 同单位逐分量叠加后，`clip-composition.html` 立即 **72/72 (100.0%!)**。
