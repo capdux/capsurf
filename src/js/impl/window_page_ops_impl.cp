@@ -64,6 +64,10 @@ import {
     webidlThrowTypeError,
 } from "../webidl_runtime.cp";
 
+@c {
+    fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
+}
+
 fn poClearExc(ctx: *JSContext) {
     const ex = JS_GetException(ctx);
     JS_FreeValue(ctx, ex);
@@ -76,6 +80,23 @@ fn poIsObj(v: JSValue): bool {
 fn poSameObj(a: JSValue, b: JSValue): bool {
     if (a.tag != b.tag) return false;
     return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn poInheritsFrom(ctx: *JSContext, obj: JSValue, target_proto: JSValue): bool {
+    if (!poIsObj(obj) || !poIsObj(target_proto)) return false;
+    let cur = JS_GetPrototype(ctx, obj);
+    let depth: i32 = 0;
+    while (poIsObj(cur) && depth < 16) : (depth += 1) {
+        if (poSameObj(cur, target_proto)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = JS_GetPrototype(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
 }
 
 fn poToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
@@ -549,35 +570,46 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
         jsUndefined();
     JS_FreeValue(ctx, et_ctor);
 
+    let add_from_proto = false;
     let add_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "addEventListener") } else jsUndefined();
-    if (!JS_IsFunction(ctx, add_fn)) {
+    if (JS_IsFunction(ctx, add_fn)) {
+        add_from_proto = true;
+    } else {
         JS_FreeValue(ctx, add_fn);
         add_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_add_event_listener, "addEventListener", 3, JS_CFUNC_generic, 0) };
     }
+    let rem_from_proto = false;
     let rem_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "removeEventListener") } else jsUndefined();
-    if (!JS_IsFunction(ctx, rem_fn)) {
+    if (JS_IsFunction(ctx, rem_fn)) {
+        rem_from_proto = true;
+    } else {
         JS_FreeValue(ctx, rem_fn);
         rem_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_remove_event_listener, "removeEventListener", 3, JS_CFUNC_generic, 0) };
     }
+    let disp_from_proto = false;
     let disp_fn = if (poIsObj(et_proto)) unsafe { JS_GetPropertyStr(ctx, et_proto, "dispatchEvent") } else jsUndefined();
-    if (!JS_IsFunction(ctx, disp_fn)) {
+    if (JS_IsFunction(ctx, disp_fn)) {
+        disp_from_proto = true;
+    } else {
         JS_FreeValue(ctx, disp_fn);
         disp_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_dispatch_event, "dispatchEvent", 1, JS_CFUNC_generic, 0) };
     }
-    JS_FreeValue(ctx, et_proto);
+    const g_inherits_et = poInheritsFrom(ctx, g, et_proto);
 
     const sel_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_get_selection, "getSelection", 0, JS_CFUNC_generic, 0) };
-    * = unsafe { JS_SetPropertyStr(ctx, g, "addEventListener", JS_DupValue(ctx, add_fn)) };
-    * = unsafe { JS_SetPropertyStr(ctx, g, "removeEventListener", JS_DupValue(ctx, rem_fn)) };
-    * = unsafe { JS_SetPropertyStr(ctx, g, "dispatchEvent", JS_DupValue(ctx, disp_fn)) };
+    if (!(g_inherits_et && add_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, g, "addEventListener", JS_DupValue(ctx, add_fn)) };
+    if (!(g_inherits_et && rem_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, g, "removeEventListener", JS_DupValue(ctx, rem_fn)) };
+    if (!(g_inherits_et && disp_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, g, "dispatchEvent", JS_DupValue(ctx, disp_fn)) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "getSelection", JS_DupValue(ctx, sel_fn)) };
     const win = unsafe { JS_GetPropertyStr(ctx, g, "window") };
     if (poIsObj(win) && !poSameObj(win, g)) {
-        * = unsafe { JS_SetPropertyStr(ctx, win, "addEventListener", JS_DupValue(ctx, add_fn)) };
-        * = unsafe { JS_SetPropertyStr(ctx, win, "removeEventListener", JS_DupValue(ctx, rem_fn)) };
-        * = unsafe { JS_SetPropertyStr(ctx, win, "dispatchEvent", JS_DupValue(ctx, disp_fn)) };
+        const win_inherits_et = poInheritsFrom(ctx, win, et_proto);
+        if (!(win_inherits_et && add_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, win, "addEventListener", JS_DupValue(ctx, add_fn)) };
+        if (!(win_inherits_et && rem_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, win, "removeEventListener", JS_DupValue(ctx, rem_fn)) };
+        if (!(win_inherits_et && disp_from_proto)) * = unsafe { JS_SetPropertyStr(ctx, win, "dispatchEvent", JS_DupValue(ctx, disp_fn)) };
         * = unsafe { JS_SetPropertyStr(ctx, win, "getSelection", JS_DupValue(ctx, sel_fn)) };
     }
+    JS_FreeValue(ctx, et_proto);
     JS_FreeValue(ctx, win);
     JS_FreeValue(ctx, add_fn);
     JS_FreeValue(ctx, rem_fn);

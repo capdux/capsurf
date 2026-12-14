@@ -5772,3 +5772,7 @@
 ### Phase 1638 (2026-12-15)
 - `__capsurf_test_driver_action_sequence` bypassed `__capsurf_dispatch_key_event`, so `wkfHandleCEArrowKey` was never invoked in `wpt_native_cli`. Wiring navigation/editing keys closed **`/selection/caret/` at 7/7 (31/31 subtests, 100.0%)** — the **14th** full 100.0% directory closed this session!
 - Making `DOMImplementation` non-enumerable closed `dom/interface-objects.html` (23/23), and adding `resolveEventTargetReceiver` let `window` safely share `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}` without `Illegal invocation`.
+
+### Phase 1639 (2026-12-15)
+- `grid-lanes` is a lossy shorthand (serializes only the active axis tracks); folding it prematurely in `formatStyleMapImpl` discarded the other axis when longhands were assigned sequentially. Removing the eager fold closed **`/css/css-grid/grid-lanes/tentative/parsing/` at 14/14 (178/178, 100.0%)** — the **15th** full 100.0% WPT directory closed this session!
+- Letting `window` inherit `EventTarget.prototype.*` directly closed `dom/window-extends-event-target.html` (**3/3**). Every non-`idlharness` file in `dom/` root is now **100% PASS (6/6)**!

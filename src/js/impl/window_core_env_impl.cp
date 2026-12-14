@@ -856,6 +856,21 @@ fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
                 * = JS_DeleteProperty(ctx, wt, c_atom, 0);
                 JS_FreeAtom(ctx, c_atom);
             }
+            if (JS_IsFunction(ctx, et_ctor) && wceIsObj(et_proto)) {
+                const et_methods: [3][:0]const u8 = ["addEventListener", "removeEventListener", "dispatchEvent"];
+                for (mname of et_methods) {
+                    if (wceHasOwnPropStr(ctx, wt, mname)) {
+                        const pfn = unsafe { JS_GetPropertyStr(ctx, et_proto, mname) };
+                        const is_fn = JS_IsFunction(ctx, pfn);
+                        JS_FreeValue(ctx, pfn);
+                        if (is_fn) {
+                            const m_atom = JS_NewAtom(ctx, mname);
+                            * = JS_DeleteProperty(ctx, wt, m_atom, 0);
+                            JS_FreeAtom(ctx, m_atom);
+                        }
+                    }
+                }
+            }
             if (!jsIsUndefined(tag_sym) && wceHasOwnProp(ctx, wt, tag_sym)) {
                 const ref_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
                 const del_fn = unsafe { JS_GetPropertyStr(ctx, ref_obj, "deleteProperty") };

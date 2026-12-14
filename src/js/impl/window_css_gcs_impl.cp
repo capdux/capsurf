@@ -3662,6 +3662,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (gcsMapHas(ctx, cmap, lower)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
         if (cv.len > 0) {
+            if (std.mem.eql(u8, lower, "grid-lanes-direction")) {
+                return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv));
+            }
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(lower)) return jsNewString(ctx, "baseline");
             if (gcsEqlCI(cv, "currentcolor") &&
                 (std.mem.eql(u8, lower, "border-top-color") || std.mem.eql(u8, lower, "border-right-color") ||
@@ -3883,6 +3886,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (std.mem.eql(u8, p, "cssFloat")) return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "float", ""));
     if (gcsMapHas(ctx, cmap, p)) {
         const cv_p = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
+        if (std.mem.eql(u8, lower, "grid-lanes-direction")) {
+            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv_p));
+        }
         if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_p)) {
             return jsNewString(ctx, cv_p);
         }
@@ -3908,6 +3914,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     }
     if (gcsMapHas(ctx, cmap, lower)) {
         const cv_l = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
+        if (std.mem.eql(u8, lower, "grid-lanes-direction")) {
+            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv_l));
+        }
         if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_l)) {
             return jsNewString(ctx, cv_l);
         }

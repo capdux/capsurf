@@ -1110,12 +1110,14 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
     ];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border", border_lhs[0..], false);
 
-    const gl_lhs: [4][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-lanes-direction"];
-    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-lanes", gl_lhs[0..], false);
-    const grid_lhs: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
-    if (!tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid", grid_lhs[0..], false)) {
-        const gt_lhs: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];
-        * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-template", gt_lhs[0..], false);
+    // grid-lanes is a lossy shorthand (drops inactive-axis tracks depending on grid-lanes-direction),
+    // so keep longhands intact when grid-lanes-direction is present instead of folding them.
+    if (map.get("grid-lanes-direction") == null) {
+        const grid_lhs: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
+        if (!tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid", grid_lhs[0..], false)) {
+            const gt_lhs: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];
+            * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-template", gt_lhs[0..], false);
+        }
     }
 
     const bg_lhs: [8][]const u8 = [

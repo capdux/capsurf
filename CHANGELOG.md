@@ -8170,3 +8170,9 @@
 - `src/eval/wpt_native_runner.cp`: wired arrow/editing keys in `__capsurf_test_driver_action_sequence` to `__capsurf_dispatch_key_event` (`selection/caret/` **7/7, 31/31 PASS, 2.057s**); defined `DOMImplementation` as non-enumerable (`dom/interface-objects.html` **23/23 PASS**).
 - `src/js/impl/events_core_impl.cp` & `src/js/impl/window_page_ops_impl.cp`: added `resolveEventTargetReceiver` (`null`/`undefined` → `window`) and reused `EventTarget.prototype.*` (`dom/window-extends-event-target.html` **1/3 → 2/3**, zero regressions).
 - `test/stats.md`: **PASS = 7,222 / 11,795 (61.2%)**, `subtests PASS = 296,751 / 513,608`.
+
+### Phase 1639 (2026-12-15) — `/css/css-grid/grid-lanes/tentative/parsing/` **14/14 (178/178, 100%!)** & `dom/window-extends-event-target.html` **3/3**
+- `src/js/impl/window_css_gcs_impl.cp`: canonicalize `grid-lanes-direction` in `qjs_gcs_proxy_get` and `gcsGetPropertyValueCore` `lower` paths (`grid-lanes-direction-computed.html` **11/11 PASS**).
+- `src/js/impl/css_style_decl_impl.cp`: removed lossy `tryFoldShorthand(..., "grid-lanes")` from `formatStyleMapImpl` (`grid-lanes-shorthand-serialization.html` **15/15 PASS**; dir **14/14, 178/178 = 100.0%**).
+- `src/js/impl/window_page_ops_impl.cp` & `src/js/impl/window_core_env_impl.cp`: inherit `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}` directly on `window` without own-property shadowing (`dom/window-extends-event-target.html` **3/3 PASS**).
+- `test/stats.md`: **PASS = 7,225 / 11,795 (61.3%)**, `subtests PASS = 296,760 / 513,608`.

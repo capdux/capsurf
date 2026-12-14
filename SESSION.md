@@ -11253,3 +11253,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`dom/interface-objects.html`**: `22/23` → **`23/23 PASS (139ms)`**（`DOMImplementation` 改为不可枚举）。
   - **`dom/window-extends-event-target.html`**: `1/3` → **`2/3`**（`events_core_impl.cp` 新增 `resolveEventTargetReceiver` + `window_page_ops_impl.cp` 复用 `EventTarget.prototype.*`，零 `Illegal invocation` 回归，仅剩 `dispatchEvent` 引用）。
   - SQLite `test/stats.db`: **`PASS = 7,222 / 11,795 (61.2%!)`** | `FAIL = 3,238` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,751 / 513,608**。
+
+- [2026-12-15 Phase 1639] [Agent] 合批编译 4 文件（`temp/fast_build.sh`, 18s, `transpiled=4`）并关闭 **第 15 个 100.0% 目录** + `dom/` 非 idlharness 全绿:
+  - **`/css/css-grid/grid-lanes/tentative/parsing/` 14/14 (178/178 subtests, 100.0%!, 2.605s!)**: `window_css_gcs_impl.cp` 补齐 `qjs_gcs_proxy_get` 规范化 + `css_style_decl_impl.cp` 移除 `formatStyleMapImpl` 中有损的 `grid-lanes` 折叠。
+  - **`dom/window-extends-event-target.html` 3/3 PASS (154ms!)**: `window_page_ops_impl.cp` + `window_core_env_impl.cp` 让 `window` 直接继承 `EventTarget.prototype.{addEventListener,removeEventListener,dispatchEvent}`，不再写自有属性遮蔽。
+  - SQLite `test/stats.db`: **`PASS = 7,225 / 11,795 (61.3%!)`** | `FAIL = 3,235` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,760 / 513,608**。
