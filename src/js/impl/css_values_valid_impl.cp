@@ -2973,6 +2973,220 @@ fn isValidRadialGradientNoNegSize(s: []const u8): bool {
     return true;
 }
 
+fn isGradNonPolarColorSpace(s: []const u8): bool {
+    return eqlIgnoreCase(s, "lab") || eqlIgnoreCase(s, "oklab") ||
+        eqlIgnoreCase(s, "srgb") || eqlIgnoreCase(s, "srgb-linear") ||
+        eqlIgnoreCase(s, "display-p3") || eqlIgnoreCase(s, "a98-rgb") ||
+        eqlIgnoreCase(s, "prophoto-rgb") || eqlIgnoreCase(s, "rec2020") ||
+        eqlIgnoreCase(s, "xyz") || eqlIgnoreCase(s, "xyz-d50") || eqlIgnoreCase(s, "xyz-d65");
+}
+
+fn isGradPolarColorSpace(s: []const u8): bool {
+    return eqlIgnoreCase(s, "hsl") || eqlIgnoreCase(s, "hwb") ||
+        eqlIgnoreCase(s, "lch") || eqlIgnoreCase(s, "oklch");
+}
+
+fn isGradHueMethod(s: []const u8): bool {
+    return eqlIgnoreCase(s, "shorter") || eqlIgnoreCase(s, "longer") ||
+        eqlIgnoreCase(s, "increasing") || eqlIgnoreCase(s, "decreasing");
+}
+
+fn isGradAngleUnit(u: []const u8): bool {
+    return eqlIgnoreCase(u, "deg") || eqlIgnoreCase(u, "rad") ||
+        eqlIgnoreCase(u, "grad") || eqlIgnoreCase(u, "turn");
+}
+
+fn gradCalcHasAngleAndPct(s: []const u8): bool {
+    if (!startsWithIgnoreCase(s, "calc(") && !startsWithIgnoreCase(s, "min(") &&
+        !startsWithIgnoreCase(s, "max(") && !startsWithIgnoreCase(s, "clamp(")) return false;
+    let has_pct = false;
+    let has_ang = false;
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (ch == '%') {
+            has_pct = true;
+            i += 1;
+            continue;
+        }
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+            const st = i;
+            while (i < s.len && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z'))) : (i += 1) {}
+            const word = s[st..i];
+            if (isGradAngleUnit(word)) has_ang = true;
+            continue;
+        }
+        i += 1;
+    }
+    return has_pct && has_ang;
+}
+
+fn gradCalcHasBareZeroWithPct(s: []const u8): bool {
+    if (!startsWithIgnoreCase(s, "calc(") || !endsWith(s, ")")) return false;
+    const body = trimCss(s[5 .. s.len - 1]);
+    if (std.mem.indexOfScalar(u8, body, '%') == null) return false;
+    let i: usize = 0;
+    let prev_op = false;
+    while (i < body.len) {
+        const ch = body[i];
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') { i += 1; continue; }
+        if (ch == '+' || ch == '-') { prev_op = true; i += 1; continue; }
+        if (prev_op && ch == '0') {
+            const next_i = i + 1;
+            if (next_i >= body.len || body[next_i] == ' ' || body[next_i] == '\t' || body[next_i] == ')') {
+                return true;
+            }
+        }
+        prev_op = false;
+        i += 1;
+    }
+    return false;
+}
+
+fn isValidGradColorInterpolation(toks: []const []const u8, idx: usize): usize {
+    // Expects toks[idx] to be "in". Returns next index after method, or 0 on invalid.
+    if (idx + 1 >= toks.len) return 0;
+    const cs = toks[idx + 1];
+    if (isGradNonPolarColorSpace(cs)) {
+        if (idx + 2 < toks.len && isGradHueMethod(toks[idx + 2])) return 0;
+        if (idx + 2 < toks.len && eqlIgnoreCase(toks[idx + 2], "hue")) return 0;
+        if (idx + 2 < toks.len && (isGradNonPolarColorSpace(toks[idx + 2]) || isGradPolarColorSpace(toks[idx + 2]))) return 0;
+        return idx + 2;
+    }
+    if (isGradPolarColorSpace(cs)) {
+        if (idx + 2 < toks.len && isGradHueMethod(toks[idx + 2])) {
+            if (idx + 3 >= toks.len || !eqlIgnoreCase(toks[idx + 3], "hue")) return 0;
+            return idx + 4;
+        }
+        if (idx + 2 < toks.len && (eqlIgnoreCase(toks[idx + 2], "hue") || eqlIgnoreCase(toks[idx + 2], "specified"))) return 0;
+        if (idx + 2 < toks.len && (isGradNonPolarColorSpace(toks[idx + 2]) || isGradPolarColorSpace(toks[idx + 2]))) return 0;
+        return idx + 2;
+    }
+    return 0;
+}
+
+fn isValidGradStopTokenNoAnglePct(t: []const u8): bool {
+    if (gradCalcHasAngleAndPct(t)) return false;
+    return true;
+}
+
+fn isValidGradientFull(vctx: CssValCtx, s: []const u8): bool {
+    if (!isValidGradientFuncPrefix(s)) return false;
+    if (!endsWith(s, ")")) return false;
+    const lp_opt = std.mem.indexOfScalar(u8, s, '(');
+    if (lp_opt == null) return false;
+    const lp = lp_opt.?;
+    const fn_lower = toLowerAlloc(vctx.alloc, s[0..lp]);
+    const is_linear = std.mem.eql(u8, fn_lower, "linear-gradient") || std.mem.eql(u8, fn_lower, "repeating-linear-gradient");
+    const is_radial = std.mem.eql(u8, fn_lower, "radial-gradient") || std.mem.eql(u8, fn_lower, "repeating-radial-gradient");
+    const is_conic = std.mem.eql(u8, fn_lower, "conic-gradient") || std.mem.eql(u8, fn_lower, "repeating-conic-gradient");
+    if (!is_linear && !is_radial && !is_conic) return true;
+
+    const inner = trimCss(s[lp + 1 .. s.len - 1]);
+    if (inner.len == 0) return false;
+    const parts = splitTopLevelComma(vctx.alloc, inner);
+    if (parts.len < 2) return false;
+    for (pt of parts) {
+        if (trimCss(pt).len == 0) return false;
+    }
+
+    // Check stops for trailing interpolation keywords / invalid calc() mixing.
+    const first_toks = splitCssTokens(vctx.alloc, trimCss(parts[0]));
+    if (first_toks.len == 0) return false;
+
+    let has_prelude = false;
+    let prelude_has_in = false;
+    let seen_at = false;
+    let at_start: usize = 0;
+    let at_end: usize = 0;
+
+    // Detect if first arg is a prelude (not a color stop).
+    const f0 = first_toks[0];
+    if (eqlIgnoreCase(f0, "in") || eqlIgnoreCase(f0, "to") || eqlIgnoreCase(f0, "at") || eqlIgnoreCase(f0, "from") ||
+        eqlIgnoreCase(f0, "circle") || eqlIgnoreCase(f0, "ellipse") ||
+        eqlIgnoreCase(f0, "closest-side") || eqlIgnoreCase(f0, "farthest-side") ||
+        eqlIgnoreCase(f0, "closest-corner") || eqlIgnoreCase(f0, "farthest-corner")) {
+        has_prelude = true;
+    } else if (isGradNonPolarColorSpace(f0) || isGradPolarColorSpace(f0) || isGradHueMethod(f0) || eqlIgnoreCase(f0, "specified") || eqlIgnoreCase(f0, "hue")) {
+        // Missing `in` keyword before color space / hue method!
+        return false;
+    } else if (!isValidColor(vctx, f0)) {
+        has_prelude = true;
+    } else {
+        // Check if any token in first_toks is "in" (e.g. `red` cannot be followed by `in`).
+        for (tk of first_toks) {
+            if (eqlIgnoreCase(tk, "in")) return false;
+        }
+    }
+
+    if (has_prelude) {
+        let ti: usize = 0;
+        while (ti < first_toks.len) {
+            const tk = first_toks[ti];
+            if (eqlIgnoreCase(tk, "in")) {
+                if (prelude_has_in) return false;
+                if (seen_at && at_end == 0) at_end = ti;
+                const next_i = isValidGradColorInterpolation(first_toks, ti);
+                if (next_i == 0) return false;
+                prelude_has_in = true;
+                ti = next_i;
+                continue;
+            }
+            if (eqlIgnoreCase(tk, "at") && (is_radial || is_conic)) {
+                if (seen_at) return false;
+                seen_at = true;
+                at_start = ti + 1;
+                ti += 1;
+                continue;
+            }
+            if (is_conic && eqlIgnoreCase(tk, "from")) {
+                if (ti + 1 >= first_toks.len) return false;
+                if (gradCalcHasAngleAndPct(first_toks[ti + 1])) return false;
+                ti += 2;
+                continue;
+            }
+            if (is_linear && eqlIgnoreCase(tk, "to")) {
+                ti += 1;
+                continue;
+            }
+            if (!seen_at && (isGradNonPolarColorSpace(tk) || isGradPolarColorSpace(tk) || isGradHueMethod(tk) || eqlIgnoreCase(tk, "specified") || eqlIgnoreCase(tk, "hue"))) {
+                // Bare color space / hue keyword without `in`.
+                return false;
+            }
+            ti += 1;
+        }
+        if (seen_at) {
+            if (at_end == 0) at_end = first_toks.len;
+            if (at_start >= at_end) return false;
+            let pos_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let pi: usize = at_start;
+            while (pi < at_end) : (pi += 1) {
+                pos_toks.append(vctx.alloc, toLowerAlloc(vctx.alloc, first_toks[pi])) catch {};
+            }
+            if (!isValidCssPositionTokens(vctx, pos_toks.items, false)) return false;
+        }
+    }
+
+    const stop_start: usize = if (has_prelude) 1 else 0;
+    if (parts.len - stop_start < 2) return false;
+    let si: usize = stop_start;
+    while (si < parts.len) : (si += 1) {
+        const stoks = splitCssTokens(vctx.alloc, trimCss(parts[si]));
+        if (stoks.len == 0) return false;
+        for (stk of stoks) {
+            if (isGradNonPolarColorSpace(stk) || isGradPolarColorSpace(stk) || isGradHueMethod(stk) || eqlIgnoreCase(stk, "in") || eqlIgnoreCase(stk, "hue") || eqlIgnoreCase(stk, "specified")) {
+                return false;
+            }
+            if (is_linear || is_radial) {
+                if (!isValidGradStopTokenNoAnglePct(stk)) return false;
+            } else if (is_conic) {
+                if (gradCalcHasBareZeroWithPct(stk)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 fn isValidGradientFuncPrefix(s: []const u8): bool {
     if (!startsWithAnyFuncIgnoreCase(s, SL_83[0..])) return false;
     if (startsWithIgnoreCase(s, "radial-gradient(") || startsWithIgnoreCase(s, "repeating-radial-gradient(")) {
@@ -6556,7 +6770,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                             img_tok = ct[0];
                         } else return false;
                     }
-                    if (!startsWithIgnoreCase(img_tok, "url(") && !isValidGradientFuncPrefix(img_tok) && !isValidColor(vctx, img_tok)) return false;
+                    if (!startsWithIgnoreCase(img_tok, "url(") && !isValidGradientFull(vctx, img_tok) && !isValidColor(vctx, img_tok)) return false;
                 }
                 continue;
             }
@@ -6575,7 +6789,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 if (!isValidImageSet(vctx, bl)) return false;
                 continue;
             }
-            if (startsWithIgnoreCase(bl, "url(") || isValidGradientFuncPrefix(bl)) continue;
+            if (startsWithIgnoreCase(bl, "url(") || isValidGradientFull(vctx, bl)) continue;
             return false;
         }
         return true;

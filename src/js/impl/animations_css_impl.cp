@@ -932,6 +932,93 @@ fn formatLinearLengthTerms(alloc: std.mem.Allocator, terms: *const LinearTerms, 
     };
 }
 
+fn isMaskBorderQuadProp(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "mask-border-outset") ||
+        std.mem.eql(u8, prop, "mask-border-slice") ||
+        std.mem.eql(u8, prop, "mask-border-width");
+}
+
+fn expandQuadTokens(items: []const []const u8, out: *[4][]const u8): bool {
+    if (items.len == 1) {
+        out[0] = items[0];
+        out[1] = items[0];
+        out[2] = items[0];
+        out[3] = items[0];
+        return true;
+    }
+    if (items.len == 2) {
+        out[0] = items[0];
+        out[1] = items[1];
+        out[2] = items[0];
+        out[3] = items[1];
+        return true;
+    }
+    if (items.len == 3) {
+        out[0] = items[0];
+        out[1] = items[1];
+        out[2] = items[2];
+        out[3] = items[1];
+        return true;
+    }
+    if (items.len == 4) {
+        out[0] = items[0];
+        out[1] = items[1];
+        out[2] = items[2];
+        out[3] = items[3];
+        return true;
+    }
+    return false;
+}
+
+fn quadCollapsedLen(toks: *const [4][]const u8): usize {
+    let n: usize = 4;
+    if (n == 4 && eqlIgnoreCase(toks[3], toks[1])) n = 3;
+    if (n == 3 && eqlIgnoreCase(toks[2], toks[0])) n = 2;
+    if (n == 2 && eqlIgnoreCase(toks[1], toks[0])) n = 1;
+    return n;
+}
+
+fn parseMaskBorderQuad(
+    alloc: std.mem.Allocator,
+    prop: []const u8,
+    val: []const u8,
+    out_toks: *[4][]const u8,
+    has_fill_out: *bool,
+): bool {
+    has_fill_out.* = false;
+    let toks = splitTopLevelSpaces(alloc, trimAscii(val));
+    defer toks.deinit(alloc);
+    if (toks.items.len == 0) return false;
+    let end_idx: usize = toks.items.len;
+    if (std.mem.eql(u8, prop, "mask-border-slice") && eqlIgnoreCase(toks.items[end_idx - 1], "fill")) {
+        has_fill_out.* = true;
+        end_idx -= 1;
+    }
+    if (end_idx == 0 || end_idx > 4) return false;
+    return expandQuadTokens(toks.items[0..end_idx], out_toks);
+}
+
+fn formatCollapsedQuad(
+    alloc: std.mem.Allocator,
+    toks: *const [4][]const u8,
+    has_fill: bool,
+): ([]u8)? {
+    const n = quadCollapsedLen(toks);
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        if (i > 0) * = buf.append(alloc, ' ') catch {};
+        * = buf.appendSlice(alloc, toks[i]) catch {};
+    }
+    if (has_fill) {
+        * = buf.appendSlice(alloc, " fill") catch {};
+    }
+    return buf.toOwnedSlice(alloc) catch {
+        buf.deinit(alloc);
+        return null;
+    };
+}
+
 fn isNonNegativeAnimProp(prop: []const u8): bool {
     return std.mem.eql(u8, prop, "border-top-width") ||
         std.mem.eql(u8, prop, "border-right-width") ||
@@ -941,26 +1028,59 @@ fn isNonNegativeAnimProp(prop: []const u8): bool {
         std.mem.eql(u8, prop, "width") ||
         std.mem.eql(u8, prop, "height") ||
         std.mem.eql(u8, prop, "text-size-adjust") ||
+        isMaskBorderQuadProp(prop) ||
         std.mem.startsWith(u8, prop, "padding-");
 }
 
-fn clampAnimPropValue(alloc: std.mem.Allocator, prop: []const u8, val: []const u8): ([]u8)? {
-    if (!isNonNegativeAnimProp(prop)) return dupeStr(alloc, val);
-    const s = trimAscii(val);
+fn clampSingleNonNegToken(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+    const s = trimAscii(raw);
     if (s.len >= 2 && s[0] == '-') {
         let num_val: f64 = 0.0;
         let unit: []const u8 = "";
         let consumed: usize = 0;
-        if (parseNumberUnitPrefix(s, &num_val, &unit, &consumed) && consumed == s.len && unit.len > 0) {
-            const low_u = asciiLowerAlloc(alloc, unit) ?? return dupeStr(alloc, val);
+        if (parseNumberUnitPrefix(s, &num_val, &unit, &consumed) && consumed == s.len) {
+            if (unit.len == 0) return dupeStr(alloc, "0");
+            const low_u = asciiLowerAlloc(alloc, unit) ?? return dupeStr(alloc, s);
             defer freeSlice(alloc, low_u);
-            let out = alloc.alloc(u8, 1 + low_u.len) catch return dupeStr(alloc, val);
+            let out = alloc.alloc(u8, 1 + low_u.len) catch return dupeStr(alloc, s);
             out[0] = '0';
             @memcpy(out[1..out.len], low_u);
             return out;
         }
     }
-    return dupeStr(alloc, val);
+    return dupeStr(alloc, s);
+}
+
+fn clampAnimPropValue(alloc: std.mem.Allocator, prop: []const u8, val: []const u8): ([]u8)? {
+    if (!isNonNegativeAnimProp(prop)) return dupeStr(alloc, val);
+    if (isMaskBorderQuadProp(prop)) {
+        let q: [4][]const u8 = ["", "", "", ""];
+        let has_fill = false;
+        if (parseMaskBorderQuad(alloc, prop, val, &q, &has_fill)) {
+            let owned: [4][]u8 = ["", "", "", ""];
+            let clamped: [4][]const u8 = ["", "", "", ""];
+            let i: usize = 0;
+            while (i < 4) : (i += 1) {
+                const c_opt = clampSingleNonNegToken(alloc, q[i]);
+                if (c_opt == null) {
+                    let j: usize = 0;
+                    while (j < i) : (j += 1) freeSlice(alloc, owned[j]);
+                    return dupeStr(alloc, val);
+                }
+                const c = c_opt.?;
+                owned[i] = c;
+                clamped[i] = c;
+            }
+            defer {
+                freeSlice(alloc, owned[0]);
+                freeSlice(alloc, owned[1]);
+                freeSlice(alloc, owned[2]);
+                freeSlice(alloc, owned[3]);
+            }
+            return formatCollapsedQuad(alloc, &clamped, has_fill);
+        }
+    }
+    return clampSingleNonNegToken(alloc, val);
 }
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1701,63 @@ fn interpolateAnimValue(
         }
     }
 
+    if (isMaskBorderQuadProp(k)) {
+        let q1: [4][]const u8 = ["", "", "", ""];
+        let q2: [4][]const u8 = ["", "", "", ""];
+        let fill1 = false;
+        let fill2 = false;
+        if (parseMaskBorderQuad(alloc, k, from_val, &q1, &fill1) &&
+            parseMaskBorderQuad(alloc, k, to_val, &q2, &fill2) &&
+            fill1 == fill2) {
+            let owned: [4][]u8 = ["", "", "", ""];
+            let out_q: [4][]const u8 = ["", "", "", ""];
+            let ok = true;
+            let qi: usize = 0;
+            while (qi < 4) : (qi += 1) {
+                let v1: f64 = 0.0;
+                let unit_a: []const u8 = "";
+                let c1: usize = 0;
+                let v2: f64 = 0.0;
+                let unit_b: []const u8 = "";
+                let c2: usize = 0;
+                if (!parseNumberUnitPrefix(q1[qi], &v1, &unit_a, &c1) || c1 != q1[qi].len ||
+                    !parseNumberUnitPrefix(q2[qi], &v2, &unit_b, &c2) || c2 != q2[qi].len ||
+                    !std.mem.eql(u8, unit_a, unit_b)) {
+                    ok = false;
+                    break;
+                }
+                let v = v1 + (v2 - v1) * p;
+                if (v < 0.0) v = 0.0;
+                const ns_opt = formatAnimNum(alloc, v);
+                if (ns_opt == null) {
+                    ok = false;
+                    break;
+                }
+                const ns = ns_opt.?;
+                defer freeSlice(alloc, ns);
+                const full_opt = appendSuffix(alloc, ns, unit_a);
+                if (full_opt == null) {
+                    ok = false;
+                    break;
+                }
+                owned[qi] = full_opt.?;
+                out_q[qi] = owned[qi];
+            }
+            if (ok) {
+                defer {
+                    freeSlice(alloc, owned[0]);
+                    freeSlice(alloc, owned[1]);
+                    freeSlice(alloc, owned[2]);
+                    freeSlice(alloc, owned[3]);
+                }
+                return formatCollapsedQuad(alloc, &out_q, fill1);
+            }
+            let j: usize = 0;
+            while (j < qi) : (j += 1) freeSlice(alloc, owned[j]);
+            return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+        }
+    }
+
     if (std.mem.eql(u8, k, "transform")) {
         if (tf_out := interpolateTransformLists(alloc, trimAscii(from_val), trimAscii(to_val), p)) {
             return tf_out;
@@ -1660,13 +1837,39 @@ fn interpolateAnimValue(
                         let v2: f64 = 0.0;
                         let unit2: []const u8 = "";
                         let c2: usize = 0;
+                        const clamp_non_neg = ((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at) ||
+                            ((std.mem.eql(u8, fn_low, "inset") || std.mem.eql(u8, fn_low, "xywh") || std.mem.eql(u8, fn_low, "rect")) && seen_round);
                         if (!parseNumberUnitPrefix(t1, &v1, &unit1, &c1) || c1 != t1.len || !parseNumberUnitPrefix(t2, &v2, &unit2, &c2) || c2 != t2.len || !std.mem.eql(u8, unit1, unit2)) {
+                            let lt_a = linearTermsEmpty();
+                            let lt_b = linearTermsEmpty();
+                            if (parseLinearLengthTerms(t1, k, &lt_a) && parseLinearLengthTerms(t2, k, &lt_b)) {
+                                let out_lt = linearTermsEmpty();
+                                let li: usize = 0;
+                                while (li < lt_a.len) : (li += 1) {
+                                    const lu = lt_a.items[li].unit[0..@as(usize, lt_a.items[li].unit_len)];
+                                    const lv = lt_a.items[li].val + (linearTermsGet(&lt_b, lu) - lt_a.items[li].val) * p;
+                                    linearTermsAdd(&out_lt, lu, lv);
+                                }
+                                li = 0;
+                                while (li < lt_b.len) : (li += 1) {
+                                    const lu = lt_b.items[li].unit[0..@as(usize, lt_b.items[li].unit_len)];
+                                    if (linearTermsGet(&lt_a, lu) == 0.0) {
+                                        linearTermsAdd(&out_lt, lu, lt_b.items[li].val * p);
+                                    }
+                                }
+                                const cs_opt = formatLinearLengthTerms(alloc, &out_lt, clamp_non_neg, false);
+                                if (cs_opt != null) {
+                                    const cs = cs_opt.?;
+                                    defer freeSlice(alloc, cs);
+                                    * = buf.appendSlice(alloc, cs) catch {};
+                                    continue;
+                                }
+                            }
                             all_ok = false;
                             break;
                         }
                         let v = v1 + (v2 - v1) * p;
-                        if (((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at && v < 0.0) ||
-                            ((std.mem.eql(u8, fn_low, "inset") || std.mem.eql(u8, fn_low, "xywh") || std.mem.eql(u8, fn_low, "rect")) && seen_round && v < 0.0)) {
+                        if (clamp_non_neg && v < 0.0) {
                             v = 0.0;
                         }
                         const ns_opt = formatAnimNum(alloc, v);
@@ -1943,6 +2146,344 @@ fn composeCustomPropToken(
     return dupeStr(alloc, k_val);
 }
 
+fn composeLengthOrCalcToken(alloc: std.mem.Allocator, prop: []const u8, ua: []const u8, ka: []const u8): ([]u8)? {
+    let vu: f64 = 0.0;
+    let uu: []const u8 = "";
+    let cu: usize = 0;
+    let vk: f64 = 0.0;
+    let uk: []const u8 = "";
+    let ck: usize = 0;
+    if (parseNumberUnitPrefix(ua, &vu, &uu, &cu) && cu == ua.len &&
+        parseNumberUnitPrefix(ka, &vk, &uk, &ck) && ck == ka.len &&
+        std.mem.eql(u8, uu, uk)) {
+        const ns = formatAnimNum(alloc, vu + vk) ?? return null;
+        defer freeSlice(alloc, ns);
+        return appendSuffix(alloc, ns, uu);
+    }
+    let t_u = linearTermsEmpty();
+    let t_k = linearTermsEmpty();
+    if (parseLinearLengthTerms(ua, prop, &t_u) && parseLinearLengthTerms(ka, prop, &t_k)) {
+        let sum = linearTermsEmpty();
+        let i: usize = 0;
+        while (i < t_u.len) : (i += 1) {
+            linearTermsAdd(&sum, t_u.items[i].unit[0..@as(usize, t_u.items[i].unit_len)], t_u.items[i].val);
+        }
+        i = 0;
+        while (i < t_k.len) : (i += 1) {
+            linearTermsAdd(&sum, t_k.items[i].unit[0..@as(usize, t_k.items[i].unit_len)], t_k.items[i].val);
+        }
+        return formatLinearLengthTerms(alloc, &sum, false, false);
+    }
+    return null;
+}
+
+fn normPosKeywordPct(tok: []const u8): []const u8 {
+    if (eqlIgnoreCase(tok, "left") || eqlIgnoreCase(tok, "top")) return "0%";
+    if (eqlIgnoreCase(tok, "center")) return "50%";
+    if (eqlIgnoreCase(tok, "right") || eqlIgnoreCase(tok, "bottom")) return "100%";
+    return tok;
+}
+
+fn splitInsetRound(items: []const []const u8, box_out: *[]const []const u8, round_out: *[]const []const u8, has_round_out: *bool) {
+    has_round_out.* = false;
+    let i: usize = 0;
+    while (i < items.len) : (i += 1) {
+        if (eqlIgnoreCase(items[i], "round")) {
+            box_out.* = items[0..i];
+            round_out.* = items[i + 1 .. items.len];
+            has_round_out.* = true;
+            return;
+        }
+    }
+    box_out.* = items;
+    round_out.* = items[0..0];
+}
+
+fn splitRoundSlash(items: []const []const u8, h_out: *[]const []const u8, v_out: *[]const []const u8, has_v_out: *bool) {
+    has_v_out.* = false;
+    let i: usize = 0;
+    while (i < items.len) : (i += 1) {
+        if (std.mem.eql(u8, items[i], "/")) {
+            h_out.* = items[0..i];
+            v_out.* = items[i + 1 .. items.len];
+            has_v_out.* = true;
+            return;
+        }
+    }
+    h_out.* = items;
+    v_out.* = items[0..0];
+}
+
+fn composeQuadTokens(
+    alloc: std.mem.Allocator,
+    prop: []const u8,
+    uq: *const [4][]const u8,
+    kq: *const [4][]const u8,
+    owned_out: *[4][]u8,
+    out_q: *[4][]const u8,
+): bool {
+    let i: usize = 0;
+    while (i < 4) : (i += 1) {
+        const composed = composeLengthOrCalcToken(alloc, prop, uq[i], kq[i]);
+        if (composed == null) {
+            let j: usize = 0;
+            while (j < i) : (j += 1) freeSlice(alloc, owned_out[j]);
+            return false;
+        }
+        owned_out[i] = composed.?;
+        out_q[i] = owned_out[i];
+    }
+    return true;
+}
+
+fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val: []const u8): ([]u8)? {
+    let u_shape: []const u8 = u_val;
+    let k_shape: []const u8 = k_val;
+    let u_box: []const u8 = "";
+    let k_box: []const u8 = "";
+    splitTrailingGeometryBox(u_val, &u_shape, &u_box);
+    splitTrailingGeometryBox(k_val, &k_shape, &k_box);
+    if (!eqlIgnoreCase(u_box, k_box)) return null;
+
+    let u_fn: []const u8 = "";
+    let u_body: []const u8 = "";
+    let k_fn: []const u8 = "";
+    let k_body: []const u8 = "";
+    if (!splitSingleFnCall(u_shape, &u_fn, &u_body) || !splitSingleFnCall(k_shape, &k_fn, &k_body)) return null;
+    if (!eqlIgnoreCase(u_fn, k_fn)) return null;
+
+    const fn_low = asciiLowerAlloc(alloc, u_fn) ?? return null;
+    defer freeSlice(alloc, fn_low);
+
+    if (std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) {
+        let ua = splitTopLevelSpaces(alloc, trimAscii(u_body));
+        defer ua.deinit(alloc);
+        let ka = splitTopLevelSpaces(alloc, trimAscii(k_body));
+        defer ka.deinit(alloc);
+        if (ua.items.len == 0 || ua.items.len != ka.items.len) return null;
+        let buf = std.ArrayListUnmanaged(u8).empty;
+        * = buf.appendSlice(alloc, fn_low) catch {};
+        * = buf.append(alloc, '(') catch {};
+        let seen_at = false;
+        let i: usize = 0;
+        while (i < ua.items.len) : (i += 1) {
+            if (i > 0) * = buf.append(alloc, ' ') catch {};
+            let t1 = ua.items[i];
+            let t2 = ka.items[i];
+            if (eqlIgnoreCase(t1, "at") && eqlIgnoreCase(t2, "at")) {
+                seen_at = true;
+                * = buf.appendSlice(alloc, "at") catch {};
+                continue;
+            }
+            if (seen_at) {
+                t1 = normPosKeywordPct(t1);
+                t2 = normPosKeywordPct(t2);
+            }
+            const c_opt = composeLengthOrCalcToken(alloc, "clip-path", t1, t2);
+            if (c_opt == null) {
+                buf.deinit(alloc);
+                return null;
+            }
+            const c = c_opt.?;
+            defer freeSlice(alloc, c);
+            * = buf.appendSlice(alloc, c) catch {};
+        }
+        * = buf.append(alloc, ')') catch {};
+        if (u_box.len > 0) {
+            if (bl := asciiLowerAlloc(alloc, u_box)) {
+                defer freeSlice(alloc, bl);
+                * = buf.append(alloc, ' ') catch {};
+                * = buf.appendSlice(alloc, bl) catch {};
+            }
+        }
+        return buf.toOwnedSlice(alloc) catch {
+            buf.deinit(alloc);
+            return null;
+        };
+    }
+
+    if (std.mem.eql(u8, fn_low, "inset")) {
+        let ua = splitTopLevelSpaces(alloc, trimAscii(u_body));
+        defer ua.deinit(alloc);
+        let ka = splitTopLevelSpaces(alloc, trimAscii(k_body));
+        defer ka.deinit(alloc);
+        let u_box_args: []const []const u8 = ua.items[0..0];
+        let u_rnd_args: []const []const u8 = ua.items[0..0];
+        let u_has_rnd = false;
+        let k_box_args: []const []const u8 = ka.items[0..0];
+        let k_rnd_args: []const []const u8 = ka.items[0..0];
+        let k_has_rnd = false;
+        splitInsetRound(ua.items, &u_box_args, &u_rnd_args, &u_has_rnd);
+        splitInsetRound(ka.items, &k_box_args, &k_rnd_args, &k_has_rnd);
+        let uq: [4][]const u8 = ["", "", "", ""];
+        let kq: [4][]const u8 = ["", "", "", ""];
+        if (!expandQuadTokens(u_box_args, &uq) || !expandQuadTokens(k_box_args, &kq)) return null;
+
+        let owned_b: [4][]u8 = ["", "", "", ""];
+        let out_b: [4][]const u8 = ["", "", "", ""];
+        if (!composeQuadTokens(alloc, "clip-path", &uq, &kq, &owned_b, &out_b)) return null;
+        defer {
+            freeSlice(alloc, owned_b[0]);
+            freeSlice(alloc, owned_b[1]);
+            freeSlice(alloc, owned_b[2]);
+            freeSlice(alloc, owned_b[3]);
+        }
+        const b_str = formatCollapsedQuad(alloc, &out_b, false) ?? return null;
+        defer freeSlice(alloc, b_str);
+
+        let buf = std.ArrayListUnmanaged(u8).empty;
+        * = buf.appendSlice(alloc, "inset(") catch {};
+        * = buf.appendSlice(alloc, b_str) catch {};
+
+        if (u_has_rnd || k_has_rnd) {
+            const z: [1][]const u8 = ["0px"];
+            let uh_args: []const []const u8 = z[0..1];
+            let uv_args: []const []const u8 = z[0..1];
+            let u_has_v = false;
+            if (u_has_rnd && u_rnd_args.len > 0) {
+                splitRoundSlash(u_rnd_args, &uh_args, &uv_args, &u_has_v);
+            }
+            let kh_args: []const []const u8 = z[0..1];
+            let kv_args: []const []const u8 = z[0..1];
+            let k_has_v = false;
+            if (k_has_rnd && k_rnd_args.len > 0) {
+                splitRoundSlash(k_rnd_args, &kh_args, &kv_args, &k_has_v);
+            }
+            let uhq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
+            let khq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
+            if (!expandQuadTokens(uh_args, &uhq) || !expandQuadTokens(kh_args, &khq)) {
+                buf.deinit(alloc);
+                return null;
+            }
+            let owned_h: [4][]u8 = ["", "", "", ""];
+            let out_h: [4][]const u8 = ["", "", "", ""];
+            if (!composeQuadTokens(alloc, "clip-path", &uhq, &khq, &owned_h, &out_h)) {
+                buf.deinit(alloc);
+                return null;
+            }
+            defer {
+                freeSlice(alloc, owned_h[0]);
+                freeSlice(alloc, owned_h[1]);
+                freeSlice(alloc, owned_h[2]);
+                freeSlice(alloc, owned_h[3]);
+            }
+            const h_str_opt = formatCollapsedQuad(alloc, &out_h, false);
+            if (h_str_opt == null) {
+                buf.deinit(alloc);
+                return null;
+            }
+            const h_str = h_str_opt.?;
+            defer freeSlice(alloc, h_str);
+            * = buf.appendSlice(alloc, " round ") catch {};
+            * = buf.appendSlice(alloc, h_str) catch {};
+
+            if (u_has_v || k_has_v) {
+                let uvq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
+                let kvq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
+                if (!expandQuadTokens(if (u_has_v) uv_args else uh_args, &uvq) ||
+                    !expandQuadTokens(if (k_has_v) kv_args else kh_args, &kvq)) {
+                    buf.deinit(alloc);
+                    return null;
+                }
+                let owned_v: [4][]u8 = ["", "", "", ""];
+                let out_v: [4][]const u8 = ["", "", "", ""];
+                if (!composeQuadTokens(alloc, "clip-path", &uvq, &kvq, &owned_v, &out_v)) {
+                    buf.deinit(alloc);
+                    return null;
+                }
+                defer {
+                    freeSlice(alloc, owned_v[0]);
+                    freeSlice(alloc, owned_v[1]);
+                    freeSlice(alloc, owned_v[2]);
+                    freeSlice(alloc, owned_v[3]);
+                }
+                const v_str_opt = formatCollapsedQuad(alloc, &out_v, false);
+                if (v_str_opt == null) {
+                    buf.deinit(alloc);
+                    return null;
+                }
+                const v_str = v_str_opt.?;
+                defer freeSlice(alloc, v_str);
+                * = buf.appendSlice(alloc, " / ") catch {};
+                * = buf.appendSlice(alloc, v_str) catch {};
+            }
+        }
+        * = buf.append(alloc, ')') catch {};
+        if (u_box.len > 0) {
+            if (bl := asciiLowerAlloc(alloc, u_box)) {
+                defer freeSlice(alloc, bl);
+                * = buf.append(alloc, ' ') catch {};
+                * = buf.appendSlice(alloc, bl) catch {};
+            }
+        }
+        return buf.toOwnedSlice(alloc) catch {
+            buf.deinit(alloc);
+            return null;
+        };
+    }
+
+    if (std.mem.eql(u8, fn_low, "polygon")) {
+        let s1 = splitTopLevelCommas(alloc, trimAscii(u_body));
+        defer s1.deinit(alloc);
+        let s2 = splitTopLevelCommas(alloc, trimAscii(k_body));
+        defer s2.deinit(alloc);
+        if (s1.items.len == 0 || s1.items.len != s2.items.len) return null;
+        let buf = std.ArrayListUnmanaged(u8).empty;
+        * = buf.appendSlice(alloc, "polygon(") catch {};
+        let si: usize = 0;
+        while (si < s1.items.len) : (si += 1) {
+            if (si > 0) * = buf.appendSlice(alloc, ", ") catch {};
+            let a1 = splitTopLevelSpaces(alloc, trimAscii(s1.items[si]));
+            defer a1.deinit(alloc);
+            let a2 = splitTopLevelSpaces(alloc, trimAscii(s2.items[si]));
+            defer a2.deinit(alloc);
+            if (a1.items.len == 0 || a1.items.len != a2.items.len) {
+                buf.deinit(alloc);
+                return null;
+            }
+            let idx: usize = 0;
+            while (idx < a1.items.len) : (idx += 1) {
+                if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                const t1 = a1.items[idx];
+                const t2 = a2.items[idx];
+                if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
+                    const tl_opt = asciiLowerAlloc(alloc, t1);
+                    if (tl_opt == null) {
+                        buf.deinit(alloc);
+                        return null;
+                    }
+                    const tl = tl_opt.?;
+                    defer freeSlice(alloc, tl);
+                    * = buf.appendSlice(alloc, tl) catch {};
+                    continue;
+                }
+                const c_opt = composeLengthOrCalcToken(alloc, "clip-path", t1, t2);
+                if (c_opt == null) {
+                    buf.deinit(alloc);
+                    return null;
+                }
+                const c = c_opt.?;
+                defer freeSlice(alloc, c);
+                * = buf.appendSlice(alloc, c) catch {};
+            }
+        }
+        * = buf.append(alloc, ')') catch {};
+        if (u_box.len > 0) {
+            if (bl := asciiLowerAlloc(alloc, u_box)) {
+                defer freeSlice(alloc, bl);
+                * = buf.append(alloc, ' ') catch {};
+                * = buf.appendSlice(alloc, bl) catch {};
+            }
+        }
+        return buf.toOwnedSlice(alloc) catch {
+            buf.deinit(alloc);
+            return null;
+        };
+    }
+
+    return null;
+}
+
 fn composeAnimValue(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2006,6 +2547,66 @@ fn composeAnimValue(
                     }
                 }
             }
+        }
+        if (std.mem.eql(u8, prop, "clip-path")) {
+            if (cp_out := composeClipPathBasicShape(alloc, u_val, k_val)) {
+                return cp_out;
+            }
+            return dupeStr(alloc, k_val);
+        }
+        if (isMaskBorderQuadProp(prop)) {
+            let uq: [4][]const u8 = ["", "", "", ""];
+            let kq: [4][]const u8 = ["", "", "", ""];
+            let u_fill = false;
+            let k_fill = false;
+            if (parseMaskBorderQuad(alloc, prop, u_val, &uq, &u_fill) &&
+                parseMaskBorderQuad(alloc, prop, k_val, &kq, &k_fill) &&
+                u_fill == k_fill) {
+                let owned: [4][]u8 = ["", "", "", ""];
+                let out_q: [4][]const u8 = ["", "", "", ""];
+                let all_ok = true;
+                let qi: usize = 0;
+                while (qi < 4) : (qi += 1) {
+                    let vu: f64 = 0.0;
+                    let uu: []const u8 = "";
+                    let cu: usize = 0;
+                    let vk: f64 = 0.0;
+                    let uk: []const u8 = "";
+                    let ck: usize = 0;
+                    if (!parseNumberUnitPrefix(uq[qi], &vu, &uu, &cu) || cu != uq[qi].len ||
+                        !parseNumberUnitPrefix(kq[qi], &vk, &uk, &ck) || ck != kq[qi].len ||
+                        !std.mem.eql(u8, uu, uk)) {
+                        all_ok = false;
+                        break;
+                    }
+                    const ns_opt = formatAnimNum(alloc, vu + vk);
+                    if (ns_opt == null) {
+                        all_ok = false;
+                        break;
+                    }
+                    const ns = ns_opt.?;
+                    defer freeSlice(alloc, ns);
+                    const full_opt = appendSuffix(alloc, ns, uu);
+                    if (full_opt == null) {
+                        all_ok = false;
+                        break;
+                    }
+                    owned[qi] = full_opt.?;
+                    out_q[qi] = owned[qi];
+                }
+                if (all_ok) {
+                    defer {
+                        freeSlice(alloc, owned[0]);
+                        freeSlice(alloc, owned[1]);
+                        freeSlice(alloc, owned[2]);
+                        freeSlice(alloc, owned[3]);
+                    }
+                    return formatCollapsedQuad(alloc, &out_q, u_fill);
+                }
+                let j: usize = 0;
+                while (j < qi) : (j += 1) freeSlice(alloc, owned[j]);
+            }
+            return dupeStr(alloc, k_val);
         }
         let u_fn: []const u8 = "";
         let u_body: []const u8 = "";

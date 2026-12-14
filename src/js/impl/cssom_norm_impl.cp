@@ -4763,6 +4763,30 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
     return plist.toOwnedSlice(alloc) catch EMPTY_STR_LIST[0..0];
 }
 
+fn isGradNonLegacyColorTok(tk: []const u8): bool {
+    return startsWithIgnoreCase(tk, "color(") || startsWithIgnoreCase(tk, "lab(") ||
+        startsWithIgnoreCase(tk, "lch(") || startsWithIgnoreCase(tk, "oklab(") ||
+        startsWithIgnoreCase(tk, "oklch(") || startsWithIgnoreCase(tk, "hwb(") ||
+        startsWithIgnoreCase(tk, "color-mix(");
+}
+
+fn isGradPreludeStart(fn_lower: []const u8, first_toks: []const []const u8): bool {
+    if (first_toks.len == 0) return false;
+    const f0 = first_toks[0];
+    if (eqlIgnoreCase(f0, "in") || eqlIgnoreCase(f0, "to") || eqlIgnoreCase(f0, "at") || eqlIgnoreCase(f0, "from") ||
+        eqlIgnoreCase(f0, "circle") || eqlIgnoreCase(f0, "ellipse") ||
+        eqlIgnoreCase(f0, "closest-side") || eqlIgnoreCase(f0, "farthest-side") ||
+        eqlIgnoreCase(f0, "closest-corner") || eqlIgnoreCase(f0, "farthest-corner")) {
+        return true;
+    }
+    if (std.mem.eql(u8, fn_lower, "linear-gradient") || std.mem.eql(u8, fn_lower, "repeating-linear-gradient") ||
+        std.mem.eql(u8, fn_lower, "radial-gradient") || std.mem.eql(u8, fn_lower, "repeating-radial-gradient")) {
+        if (f0.len > 0 && ((f0[0] >= '0' && f0[0] <= '9') || f0[0] == '-' || f0[0] == '+' || f0[0] == '.')) return true;
+        if (startsWithIgnoreCase(f0, "calc(")) return true;
+    }
+    return false;
+}
+
 fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
     if (s.len == 0 || s[s.len - 1] != ')') return s;
     const lp_opt = indexOfChar(s, '(');
@@ -4776,11 +4800,97 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
         !std.mem.eql(u8, fn_lower, "repeating-linear-gradient") &&
         !std.mem.eql(u8, fn_lower, "repeating-radial-gradient") &&
         !std.mem.eql(u8, fn_lower, "repeating-conic-gradient")) return s;
+    const is_radial = std.mem.eql(u8, fn_lower, "radial-gradient") || std.mem.eql(u8, fn_lower, "repeating-radial-gradient");
     const inner = trimCss(s[lp + 1 .. s.len - 1]);
     const parts = splitTopLevelComma(nctx.alloc, inner);
+    if (parts.len == 0) return s;
+
+    const first_toks = splitCssTokens(nctx.alloc, trimCss(parts[0]));
+    const has_prelude = isGradPreludeStart(fn_lower, first_toks);
+    const stop_start: usize = if (has_prelude) 1 else 0;
+
+    // Detect if any color stop is a non-legacy color.
+    let has_non_legacy = false;
+    let si: usize = stop_start;
+    while (si < parts.len) : (si += 1) {
+        const stoks = splitCssTokens(nctx.alloc, trimCss(parts[si]));
+        for (stk of stoks) {
+            if (isGradNonLegacyColorTok(stk)) { has_non_legacy = true; break; }
+        }
+        if (has_non_legacy) break;
+    }
+
     let p_out: std.ArrayListUnmanaged([]const u8) = .empty;
-    for (part of parts) {
-        const toks = splitCssTokens(nctx.alloc, trimCss(part));
+    if (has_prelude) {
+        let spec_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let in_cs: []const u8 = "";
+        let in_hue: []const u8 = "";
+        let at_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let in_at = false;
+        let ti: usize = 0;
+        while (ti < first_toks.len) {
+            const tk = first_toks[ti];
+            if (eqlIgnoreCase(tk, "in")) {
+                in_at = false;
+                if (ti + 1 < first_toks.len) {
+                    in_cs = toLowerAlloc(nctx.alloc, first_toks[ti + 1]);
+                    if (std.mem.eql(u8, in_cs, "xyz")) in_cs = "xyz-d65";
+                    ti += 2;
+                    if (ti + 1 < first_toks.len && eqlIgnoreCase(first_toks[ti + 1], "hue")) {
+                        const hm = toLowerAlloc(nctx.alloc, first_toks[ti]);
+                        if (!std.mem.eql(u8, hm, "shorter")) in_hue = hm;
+                        ti += 2;
+                    }
+                    continue;
+                }
+            }
+            if (eqlIgnoreCase(tk, "at") && (is_radial || std.mem.eql(u8, fn_lower, "conic-gradient") || std.mem.eql(u8, fn_lower, "repeating-conic-gradient"))) {
+                in_at = true;
+                ti += 1;
+                continue;
+            }
+            if (in_at) {
+                at_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+            } else if (isCalcLikePrefix(tk)) {
+                spec_toks.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {};
+            } else {
+                spec_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+            }
+            ti += 1;
+        }
+        // Drop redundant `ellipse` when followed by 2 explicit size tokens.
+        if (is_radial && spec_toks.items.len == 3 && std.mem.eql(u8, spec_toks.items[0], "ellipse")) {
+            spec_toks.items = spec_toks.items[1..];
+        }
+        let prelude_out: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (st of spec_toks.items) prelude_out.append(nctx.alloc, st) catch {};
+        if (at_toks.items.len > 0) {
+            prelude_out.append(nctx.alloc, "at") catch {};
+            const norm_pos = normalizePositionLayer(nctx.alloc, joinSlices(nctx.alloc, at_toks.items, " "), false);
+            prelude_out.append(nctx.alloc, norm_pos) catch {};
+        }
+        // Determine whether `in <method>` should be emitted (omit default).
+        let emit_in = in_cs.len > 0;
+        if (emit_in && in_hue.len == 0) {
+            if (!has_non_legacy && std.mem.eql(u8, in_cs, "srgb")) emit_in = false;
+            if (has_non_legacy && std.mem.eql(u8, in_cs, "oklab")) emit_in = false;
+        }
+        if (emit_in) {
+            prelude_out.append(nctx.alloc, "in") catch {};
+            prelude_out.append(nctx.alloc, in_cs) catch {};
+            if (in_hue.len > 0) {
+                prelude_out.append(nctx.alloc, in_hue) catch {};
+                prelude_out.append(nctx.alloc, "hue") catch {};
+            }
+        }
+        if (prelude_out.items.len > 0) {
+            p_out.append(nctx.alloc, joinSlices(nctx.alloc, prelude_out.items, " ")) catch {};
+        }
+    }
+
+    let pi: usize = stop_start;
+    while (pi < parts.len) : (pi += 1) {
+        const toks = splitCssTokens(nctx.alloc, trimCss(parts[pi]));
         let t_out: std.ArrayListUnmanaged([]const u8) = .empty;
         for (tk of toks) {
             if (tk.len > 0 && (tk[0] == '#' ||
@@ -4788,6 +4898,8 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
                 startsWithIgnoreCase(tk, "hsl(") || startsWithIgnoreCase(tk, "hsla(") ||
                 startsWithIgnoreCase(tk, "hwb("))) {
                 t_out.append(nctx.alloc, normalizeSingleColor(nctx, tk)) catch {};
+            } else if (isCalcLikePrefix(tk)) {
+                t_out.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {};
             } else if (startsWithIgnoreCase(tk, "var(")) {
                 t_out.append(nctx.alloc, tk) catch {};
             } else {
@@ -6695,7 +6807,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "cross-fade({s})", .{ joinSlices(nctx.alloc, cf_out.items, ", ") }) catch lt) catch {};
                 continue;
             }
-            if (std.mem.eql(u8, key, "list-style-image") &&
+            if ((std.mem.eql(u8, key, "list-style-image") || std.mem.eql(u8, key, "background-image") || std.mem.eql(u8, key, "mask-image")) &&
                 (startsWithIgnoreCase(lt, "linear-gradient(") || startsWithIgnoreCase(lt, "radial-gradient(") ||
                  startsWithIgnoreCase(lt, "conic-gradient(") || startsWithIgnoreCase(lt, "repeating-linear-gradient(") ||
                  startsWithIgnoreCase(lt, "repeating-radial-gradient(") || startsWithIgnoreCase(lt, "repeating-conic-gradient("))) {

@@ -7897,3 +7897,9 @@
 - `src/js/impl/animations_css_impl.cp`: 收紧 `qjs_ensure_before_change_snapshot` / `qjs_notify_css_style_change` 判定，消除无关新建元素误捕获 `clip-path: none` 快照（`interpolation.html` **3/3**）。
 - `src/css/cascade.cp`, `src/render/painter.cp`: 新增 `ClipPathKind.Url`、`PROP_BACKDROP_FILTER = 160`（`TOTAL_PROP_SLOTS = 161`）、`Canvas.invertScaledTextClipped` 与 SVG `<text>` CSS 字号回退（`clip-path/` **61/61, 230/230 = 100.0% PASS!**，`/css/css-masking/` 6/6 子目录 **159/159 = 100%**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1589 进展。
+
+## Phase 1590: `/css/css-images/parsing/` 24/24 (2,823/2,823 = 100%) & `mask-border-*-composition` 3/3 (100%) (2026-12-14)
+- `src/js/impl/css_values_valid_impl.cp`: 新增 `isValidGradientFull`（校验插值色空间/hue 方法、严格 `at <position>` 与 `calc()` 角度/百分比），接入 `background-image` / `mask-image`。
+- `src/js/impl/cssom_norm_impl.cp`: 升级 `normalizeGradientFn` 完成插值重排/默认值省略、冗余 `ellipse` 省略、`at <position>` 与 `calc()` 规范化，并扩展至 `list-style-image`/`background-image`/`mask-image`（`/css/css-images/parsing/` **24/24, 2,823/2,823 = 100.0% PASS, +1,126 子测!**）。
+- `src/js/impl/animations_css_impl.cp`: 新增 `mask-border-{outset,slice,width}` quad 展开/非负钳制/插值/合成与 `clip-path` 基本图形合成及混合单位 `calc(...)` 插值（`mask-border-outset-composition` **112/112**、`mask-border-slice-composition` **112/112**、`mask-border-width-composition` **112/112** 全绿，5 目标子测 **305 → 604/644**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1590 进展。

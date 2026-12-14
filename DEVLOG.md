@@ -5575,3 +5575,7 @@
 ## Phase 1589: 双目录 100% 满贯 — `css-lists/parsing` 23/23 & `css-masking/clip-path` 61/61
 - **CSS Lists 解析满分收官**：`<custom-ident>` 校验与 `list-style` 渐变规范化使 `/css/css-lists/parsing/` 达成 **23/23 (254/254, 4.0s)**。
 - **CSS Masking `clip-path/` 满分收官**：修复 transition before-change 快照过度捕获（`elMayHaveAnimOrTrans` 误判全局 `active_elements`）并打通 `clip-path: url(#id)` + `backdrop-filter: invert(...)` 与 SVG `<text>` CSS 字号，`/css/css-masking/clip-path/` 正式达成 **61/61 (230/230, 22.5s)**，`/css/css-masking/` 实测 6 大子目录全部 **100.0%**！
+
+## Phase 1590: 渐变解析 2,823/2,823 满贯与 `mask-border-*-composition` 三连 100%
+- **`/css/css-images/parsing/` 单轮 +1,126 子测满分收官**：完整实现 CSS Images 4 渐变插值语法校验（`isValidGradientFull`）与规范化序列化（`normalizeGradientFn`），一次清零全部 6 个失败文件达成 **24/24 (2,823/2,823)**。
+- **`mask-border` 三大合成套件全绿**：`expandQuadTokens`/`parseMaskBorderQuad`/`formatCollapsedQuad` 一次打通 `outset`/`slice`/`width` 三个 112 项合成套件（**336/336**）；`clip-path` 基本图形合成仅差零系数 `calc(0% + 150px)` 保留与 `mask-border-outset` `initial→0` 映射。

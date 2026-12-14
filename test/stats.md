@@ -463,7 +463,7 @@
 | `/css/css-tables/` | **18/18 PASS (100%)**, 0 FAIL, 0 TIMEOUT (56/56 subtests, Phase 1432 `wpt_native_cli`) | `table-row-group-color-inheritance-001` 转绿，已全过不再重测 | — |
 | `/css/css-box/` | **33/33 PASS (100%)**, 0 FAIL, 0 TIMEOUT (284/284 subtests, Phase 1419 `wpt_native_cli`) | `width-invalid.html` (13/13) 全绿 | — |
 | `/css/css-ui/parsing/` | **36/39 PASS**, 3 FAIL, 0 TIMEOUT (340/358 subtests, Phase 1432 `wpt_native_cli`) | `cursor-computed` 渐变放行（+1 子测） | 3 项 WPT 上游拼写/遗留 `invert`/`outline-color` 隔离 |
-| `/css/css-images/parsing/` | **21/24 PASS** (197/197 subtests) | — | `gradient-interpolation-method-{valid,invalid,computed}` |
+| `/css/css-images/parsing/` | **24/24 PASS (2,823/2,823 subtests, 100.0%, Phase 1590)** | `isValidGradientFull` + `normalizeGradientFn` 全绿 | **100% 满贯收官!** |
 | `/css/css-transforms/parsing/` | **28/28 PASS (100%)**, 0 FAIL, 0 TIMEOUT (392/392 subtests, Phase 1426 `wpt_native_cli`) | `scale-parsing-valid` (`normScaleTokens`) 转绿，已全过不再重测 | — |
 | `/css/css-break/` | **164/209 PASS**, 45 FAIL, 0 TIMEOUT (Phase 1418 `wpt_native_cli`) | `parsing/` 18/18 全绿 | 45 项 print/fragmentation reftest |
 | `/css/css-contain/` | **69/69 PASS (100%)**, 0 FAIL, 0 TIMEOUT (78/78 subtests, Phase 1419 `wpt_native_cli`) | `contain-paint-049` & `content-visibility-hidden-*` 全绿 | — |

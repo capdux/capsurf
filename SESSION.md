@@ -10982,3 +10982,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **DOUBLE 100.0%!!**
     - **`/css/css-lists/parsing/`**：**21/23 → 23/23 (100.0% PASS, 254/254 subtests, 4.0s!)**（`css_values_valid_impl.cp` 校验 `counter()`/`counters()` `<custom-ident>`；`cssom_norm_impl.cp` `normalizeGradientFn()` 规范化 `list-style` 渐变逗号与 `#hex`；`/css/css-lists/` **129 → 131/182**）；
     - **`/css/css-masking/clip-path/`**：**59/61 → 61/61 (100.0% PASS, 230/230 subtests, 22.5s!)**（`animations_css_impl.cp` 收紧 transition 快照捕获；`cascade.cp` `ClipPathKind.Url` + `PROP_BACKDROP_FILTER=160`；`painter.cp` `invertScaledTextClipped` + SVG `<text>` CSS 字号），**`/css/css-masking/` 达成 6/6 子目录 100% 通关（159/159 实测子目录！）**。
+
+### **[Agent]**
+- **Phase 1590 编译与实测（`temp/fast_build.sh` `/dev/shm` **18s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-images/parsing/`**：**18/24 → 24/24 (100.0% PASS, 2,823/2,823 subtests, 27.1s!)**（**+6 文件、+1,126 子测**，`isValidGradientFull` + `normalizeGradientFn` 一次清零！）；
+  - **`/css/css-masking/animations/` 5 核心目标**：**3/5 PASS (305 → 604/644 subtests, +299!)**：
+    - `mask-border-outset-composition.html`: **22/112 → 112/112 (100%)**；
+    - `mask-border-slice-composition.html`: **30/112 → 112/112 (100%)**；
+    - `mask-border-width-composition.html`: **22/112 → 112/112 (100%)**；
+    - 余 `clip-path-composition`（`0% + 150px` 保留 `0%`）与 `mask-border-outset-interpolation`（`initial` 规范化为 `0`）。
+  - **`/css/css-size-adjust/`**：复扫当前 native CLI **1/1 (4/4 PASS)**。
