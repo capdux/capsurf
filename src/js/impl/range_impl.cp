@@ -1385,6 +1385,25 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
     return jsUndefined();
 }
 
+fn newDocumentFragmentForNode(ctx: *JSContext, node: JSValue): JSValue {
+    if (jsIsObj(node)) {
+        const nt = getNodeType(ctx, node);
+        const doc = if (nt == 9) JS_DupValue(ctx, node) else jsGetProp(ctx, node, "ownerDocument");
+        defer JS_FreeValue(ctx, doc);
+        if (jsIsObj(doc)) {
+            const cdf = jsGetProp(ctx, doc, "createDocumentFragment");
+            defer JS_FreeValue(ctx, cdf);
+            if (JS_IsFunction(ctx, cdf)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const f = jsClearException(ctx, JS_Call(ctx, cdf, doc, 0, unsafe { @ptrCast(&dummy[0]) }));
+                if (jsIsObj(f)) return f;
+                JS_FreeValue(ctx, f);
+            }
+        }
+    }
+    return newDocumentFragment(ctx);
+}
+
 fn newDocumentFragment(ctx: *JSContext): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -1654,7 +1673,7 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
-    const frag = newDocumentFragment(ctx);
+    const frag = newDocumentFragmentForNode(ctx, data.start_container);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
     if (data.collapsed) return frag;
     if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {
@@ -1844,7 +1863,7 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
-    const frag = newDocumentFragment(ctx);
+    const frag = newDocumentFragmentForNode(ctx, data.start_container);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
     if (data.collapsed) return frag;
     if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {

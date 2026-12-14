@@ -5788,3 +5788,7 @@
 ### Phase 1642 (2026-12-15)
 - Unified `font-family` list validation closed all 325 remaining failures of `test_font_family_parsing.html` (**2,232/2,232 PASS**).
 - Checking for contained `DocumentType` before cloning/extracting closed `Range-cloneContents.html` (**187/187 PASS**) and unblocked **+109** subtests in `Range-extractContents.html` (**176/187**).
+
+### Phase 1643 (2026-12-15)
+- `cascade.cp` previously only set `grid_row_start_raw` for `grid-area: <ident>`. Expanding all 4 slots per CSS Grid §8.4 closed `grid-placement-using-named-grid-lines-001/002/003.html` in a single shot (**14/18** in `css/css-grid/placement/`).
+- Using `startContainer`'s ownerDocument `createDocumentFragment()` fixed `foreignDoc` adoption in `Range-extractContents.html` (**178/187**).

@@ -11275,3 +11275,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`dom/ranges/Range-extractContents.html`**: `67/187` → **`176/187 (+109!)`**！
   - **`dom/ranges/Range-deleteContents.html`**: `45/125` → **`47/125 (+2)`**！
   - SQLite `test/stats.db`: **`PASS = 7,233 / 11,795 (61.3%!)`** | `FAIL = 3,227` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,492 / 513,608**。
+
+- [2026-12-15 Phase 1643] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 23s, `transpiled=3`）并验收 **+3 文件、+5 子测试**:
+  - **`css/css-grid/placement/`**: **`11/18` → `14/18 (77.8%!)`** — `src/css/cascade.cp` L8828–L8849 修复 `grid-area` 简写 `pcount < 4` 四向展开，`grid-placement-using-named-grid-lines-001/002/003.html` **3/3 PASS (93ms/66ms/68ms!)**。
+  - **`dom/ranges/Range-extractContents.html`**: `176/187` → **`178/187 (+2)`**（`range_impl.cp` `newDocumentFragmentForNode` 修复 `foreignDoc` range 17 & 29 跨文档收养）；`node_core_impl.cp` `appendChild` 同步 `_doctype`。
+  - SQLite `test/stats.db`: **`PASS = 7,236 / 11,795 (61.3%!)`** | `FAIL = 3,224` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,497 / 513,608**。

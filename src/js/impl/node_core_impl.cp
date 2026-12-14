@@ -2090,6 +2090,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const doc_to_set = if (new_doc.tag == JS_TAG_OBJECT) new_doc else this_val;
     * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, this_val));
     * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", JS_DupValue(ctx, doc_to_set), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    if (parent_nt == DOCUMENT_NODE && child_nt == DOCUMENT_TYPE_NODE) {
+        * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
+        * = JS_SetPropertyStr(ctx, this_val, "_doctype", JS_DupValue(ctx, child));
+    }
 
     const append_kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, append_kids);

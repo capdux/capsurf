@@ -8826,27 +8826,25 @@ pub struct ComputedStyle {
                 }
             }
             if (pcount >= 1) {
+                const rs = parts[0];
+                const cs: []const u8 = if (pcount >= 2) parts[1] else (if (isPureCustomIdent(rs)) rs else "auto");
+                const re: []const u8 = if (pcount >= 3) parts[2] else (if (isPureCustomIdent(rs)) rs else "auto");
+                const ce: []const u8 = if (pcount >= 4) parts[3] else (if (isPureCustomIdent(cs)) cs else "auto");
                 if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
-                    ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, parts[0]);
-                    _.grid_row_start = std.fmt.parseInt(i32, parts[0], 10) catch 0;
+                    ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, rs);
+                    _.grid_row_start = std.fmt.parseInt(i32, rs, 10) catch 0;
                 }
-            }
-            if (pcount >= 2) {
                 if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) {
-                    ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, parts[1]);
-                    _.grid_col_start = std.fmt.parseInt(i32, parts[1], 10) catch 0;
+                    ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, cs);
+                    _.grid_col_start = std.fmt.parseInt(i32, cs, 10) catch 0;
                 }
-            }
-            if (pcount >= 3) {
                 if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
-                    ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, parts[2]);
-                    _.grid_row_end = std.fmt.parseInt(i32, parts[2], 10) catch 0;
+                    ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, re);
+                    _.grid_row_end = std.fmt.parseInt(i32, re, 10) catch 0;
                 }
-            }
-            if (pcount >= 4) {
                 if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) {
-                    ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, parts[3]);
-                    _.grid_col_end = std.fmt.parseInt(i32, parts[3], 10) catch 0;
+                    ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, ce);
+                    _.grid_col_end = std.fmt.parseInt(i32, ce, 10) catch 0;
                 }
             }
             return;

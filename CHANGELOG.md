@@ -8192,3 +8192,9 @@
 - `src/js/impl/css_values_valid_impl.cp`: added unified `isValidFontFamilyList` and CSS backslash escape handling in `isValidFontShorthand` (`test_font_family_parsing.html` **`1,907 → 2,232 / 2,232 PASS`**; **`css/css-fonts/` 27/29 = 93.1%**, 100% engine-side!).
 - `src/js/impl/range_impl.cp`: added `rangeHasContainedDoctype` (`HierarchyRequestError`) and preorder `deleteCollectNodes` (`Range-cloneContents.html` **187/187 PASS**, `Range-extractContents.html` **`67 → 176 / 187`**, `Range-deleteContents.html` **`45 → 47 / 125`**).
 - `test/stats.md`: **PASS = 7,233 / 11,795 (61.3%)**, `subtests PASS = 297,492 / 513,608`.
+
+### Phase 1643 (2026-12-15) — `css-grid/placement/` `11/18 → 14/18` (`001/002/003` **3/3 PASS**) & `Range-extractContents` **178/187**
+- `src/css/cascade.cp`: expand `grid-area` shorthand for `pcount < 4` per CSS Grid §8.4 (`grid-placement-using-named-grid-lines-001/002/003.html` **3/3 PASS**; dir **`11/18 → 14/18`**).
+- `src/js/impl/range_impl.cp`: added `newDocumentFragmentForNode` preventing cross-document adoption on `foreignDoc` (`Range-extractContents.html` **`176 → 178 / 187`**).
+- `src/js/impl/node_core_impl.cp`: synced `_capsurfDtNormalized` & `_doctype` in `qjs_node_append_child`.
+- `test/stats.md`: **PASS = 7,236 / 11,795 (61.3%)**, `subtests PASS = 297,497 / 513,608`.
