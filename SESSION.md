@@ -10910,3 +10910,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1581 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-masking/mask-image/`**：**11/53 → 14/53 (+3 files, 4.82s)**（`mask-opacity-1a/1b/1d` 与 **`mask-image-1a`** 全部 **100% PASS**，`painter.cp` 新增 `CanvasMaskLayer` 遮罩栈 + SVG `<mask>` 亮度遮罩 + PNG `url()` alpha）；
   - **`/css/css-color-adjust/`（36 项全量）**：**21/36 → 22/36 (+1 file, +2 subtests: 163→165/190, 14.66s)**，**`color-scheme-iframe-dynamic.html`** **100% PASS**（`dom_binding_tail_impl.cp` `dtlUsedColorSchemeDark` 查询 `ownerDocument.defaultView.matchMedia("(prefers-color-scheme: dark)")`）。
+
+---
+
+## [2026-12-14 22:26:30] Phase 1582: `/css/css-masking/mask-image/` 单轮爆涨 +25 (`14→39/53`, 累计 +33!)
+
+### **[Agent]**
+- **Phase 1582 编译与实测（`temp/fast_build.sh` `/dev/shm` **27s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-masking/mask-image/`**：**14/53 → 39/53 (+25 files, 3.54s, 73.6%)**（3 阶段累计 **`6/53 → 39/53`, +33**!），`mask-mode`/`mask-position`（1~4 值）/`mask-size`（含 `auto`）/`mask-repeat`/外部 SVG 遮罩全部闭环；
+  - `/css/css-masking/` 子目录实测跃升至 **136/157 (86.6%)**（`clip/` **9/9**, `parsing/` **28/28**, `clip-path/` **59/61**, `mask-image/` **39/53**）；
+  - `/css/css-color-adjust/`：零回归保持 **22/36 (165/190, 14.85s)**（`html_image_iframe_impl.cp` `scopeWin` `Proxy` 防止 iframe 具名元素穿透至顶层）。

@@ -5546,3 +5546,6 @@
 ## Phase 1581: `CanvasMaskLayer` 遮罩栈与 `dtlUsedColorSchemeDark` 动态偏好色查询
 - **通用遮罩栈**：将 SVG `<mask>` 亮度遮罩与外部 PNG alpha 统一压入 `Canvas.mask_layers`，在 `blendPixel` 与 `clipCoverage` 乘算，一次性打通 `mask-opacity-1a/1b/1d` 与 `mask-image-1a`（`6→14/53`）。
 - **动态 `color-scheme` 偏好色**：修正 `dtlParseColorSchemeDark` 对 `light dark`/`normal` 的判断并在 `dtlUsedColorSchemeDark` 中查询 `ownerDocument.defaultView.matchMedia`，打通 `color-scheme-iframe-dynamic.html`（`13→22/36`）。
+
+## Phase 1582: 完整 `mask-mode`/`mask-position`/`mask-size`/`mask-repeat` 与 SVG 遮罩栅格化
+- **单轮爆涨 +25 项**：在 `cascade.cp` 完整解析 4 项 `mask-*` 长属性并在 `painter.cp` 实现 `renderExternalSvgToRgba` + `resolveMaskAxisOrigin` + 缩放/平铺/亮度模式采样后，`/css/css-masking/mask-image/` 从 `14/53` 跃升至 **`39/53`（3.54s，仅余 14 项）**！

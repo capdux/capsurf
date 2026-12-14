@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, MaskPosAxis, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -3946,32 +3946,176 @@ fn buildSvgMaskAlpha(allocator: std.mem.Allocator, doc: *const Document, target_
     return alpha;
 }
 
-fn buildUrlMaskAlpha(allocator: std.mem.Allocator, src: []const u8, doc_url: []const u8, box_w: u32, box_h: u32): ([]u8)? {
-    if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
+fn resolveMaskAxisOrigin(box_len: f32, tile_len: f32, axis: MaskPosAxis): f32 {
+    if (axis.is_percent) {
+        const p = if (axis.from_end) 1.0 - (axis.value / 100.0) else (axis.value / 100.0);
+        return (box_len - tile_len) * p;
+    }
+    if (axis.from_end) {
+        return box_len - tile_len - axis.value;
+    }
+    return axis.value;
+}
+
+fn renderExternalSvgToRgba(
+    allocator: std.mem.Allocator,
+    src: []const u8,
+    doc_url: []const u8,
+    box_w: u32,
+    box_h: u32,
+    out_w: *u32,
+    out_h: *u32,
+): ([]u8)? {
     const file_buf = allocator.alloc(u8, 65536) catch return null;
     defer allocator.free(file_buf);
-    const png_bytes_opt = loadBgPngBytesWithDoc(src, doc_url, file_buf);
-    if (png_bytes_opt == null) return null;
-    const png_bytes = png_bytes_opt.?;
-    if (png_bytes.len < 8) return null;
+    const svg_bytes_opt = loadSvgAssetForImg(src, doc_url, file_buf);
+    if (svg_bytes_opt == null) return null;
+    const svg_bytes = svg_bytes_opt.?;
+    if (svg_bytes.len == 0) return null;
+
+    let svg_doc = Document.init(allocator) catch return null;
+    defer svg_doc.deinit();
+    svg_doc.parseHtml(svg_bytes) catch return null;
+
+    let svg_root: NodeId = NULL_NODE;
+    let i: usize = 1;
+    while (i < svg_doc.nodes.items.len) : (i += 1) {
+        if (svg_doc.nodes.items[i].isElement() && svg_doc.nodes.items[i].hasTag("svg")) {
+            svg_root = @as(NodeId, @intCast(i));
+            break;
+        }
+    }
+    if (svg_root == NULL_NODE) return null;
+
+    const svg_node = &svg_doc.nodes.items[@as(usize, svg_root)];
+    let sw_f = parseMaskCoord(svg_node.getAttribute("width"), 0.0);
+    let sh_f = parseMaskCoord(svg_node.getAttribute("height"), 0.0);
+    if (sw_f <= 0.0 || sh_f <= 0.0) {
+        if (vb_attr := svg_node.getAttribute("viewBox")) {
+            let v_it = std.mem.tokenizeAny(u8, vb_attr, " \t\r\n,");
+            * = v_it.next();
+            * = v_it.next();
+            if (vw_s := v_it.next()) {
+                if (sw_f <= 0.0) sw_f = std.fmt.parseFloat(f32, vw_s) catch 0.0;
+            }
+            if (vh_s := v_it.next()) {
+                if (sh_f <= 0.0) sh_f = std.fmt.parseFloat(f32, vh_s) catch 0.0;
+            }
+        }
+    }
+    if (sw_f <= 0.0) sw_f = @floatFromInt(box_w);
+    if (sh_f <= 0.0) sh_f = @floatFromInt(box_h);
+    const sw = @as(u32, @intFromFloat(@max(1.0, @min(4096.0, @ceil(sw_f)))));
+    const sh = @as(u32, @intFromFloat(@max(1.0, @min(4096.0, @ceil(sh_f)))));
+
+    let tmp = Canvas.init(allocator, sw, sh, CssColor.rgba(0, 0, 0, 0)) catch return null;
+    paintSvgContainerRef(&tmp, &svg_doc, null, svg_root, 0.0, 0.0, @floatFromInt(sw), @floatFromInt(sh), CssColor.rgb(0, 0, 0), CssColor.rgb(0, 0, 0), null, 0);
+    out_w.* = sw;
+    out_h.* = sh;
+    return tmp.pixels;
+}
+
+fn buildUrlMaskAlpha(
+    allocator: std.mem.Allocator,
+    src: []const u8,
+    doc_url: []const u8,
+    box_w: u32,
+    box_h: u32,
+    style: *const ComputedStyle,
+): ([]u8)? {
+    if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
     let img_w: u32 = 0;
     let img_h: u32 = 0;
-    const rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
+    let rgba_opt: ([]u8)? = null;
+
+    const is_svg = std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null;
+    if (is_svg) {
+        rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, box_w, box_h, &img_w, &img_h);
+    } else {
+        const file_buf = allocator.alloc(u8, 65536) catch return null;
+        defer allocator.free(file_buf);
+        if (png_bytes := loadBgPngBytesWithDoc(src, doc_url, file_buf)) {
+            if (png_bytes.len >= 8) {
+                rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
+            }
+        }
+        if (rgba_opt == null) {
+            rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, box_w, box_h, &img_w, &img_h);
+        }
+    }
     if (rgba_opt == null) return null;
     const rgba = rgba_opt.?;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return null;
+
+    const box_wf = @as(f32, @floatFromInt(box_w));
+    const box_hf = @as(f32, @floatFromInt(box_h));
+    const img_wf = @as(f32, @floatFromInt(img_w));
+    const img_hf = @as(f32, @floatFromInt(img_h));
+
+    let tile_w = img_wf;
+    let tile_h = img_hf;
+    const has_w = style.mask_size_w_kind != 0;
+    const has_h = style.mask_size_h_kind != 0;
+    if (has_w) {
+        tile_w = if (style.mask_size_w_kind == 2) box_wf * (style.mask_size_w_val / 100.0) else style.mask_size_w_val;
+    }
+    if (has_h) {
+        tile_h = if (style.mask_size_h_kind == 2) box_hf * (style.mask_size_h_val / 100.0) else style.mask_size_h_val;
+    }
+    if (has_w && !has_h && img_wf > 0.0) {
+        tile_h = img_hf * (tile_w / img_wf);
+    } else if (!has_w && has_h && img_hf > 0.0) {
+        tile_w = img_wf * (tile_h / img_hf);
+    }
+    if (tile_w <= 0.0 || tile_h <= 0.0) return null;
+
+    const origin_x = resolveMaskAxisOrigin(box_wf, tile_w, style.mask_pos_x);
+    const origin_y = resolveMaskAxisOrigin(box_hf, tile_h, style.mask_pos_y);
+    const repeat_x = style.mask_repeat_x != BgRepeatMode.NoRepeat;
+    const repeat_y = style.mask_repeat_y != BgRepeatMode.NoRepeat;
+    const use_lum = style.mask_mode == MaskMode.Luminance;
+
     const total = @as(usize, box_w) * @as(usize, box_h);
     let alpha = allocator.alloc(u8, total) catch return null;
     let py: u32 = 0;
     while (py < box_h) : (py += 1) {
-        const sy = py % img_h;
+        let ry = (@as(f32, @floatFromInt(py)) + 0.5) - origin_y;
         const dst_row = @as(usize, py) * @as(usize, box_w);
+        if (!repeat_y && (ry < 0.0 || ry >= tile_h)) {
+            @memset(alpha[dst_row .. dst_row + @as(usize, box_w)], 0);
+            continue;
+        }
+        if (repeat_y) {
+            ry = @mod(ry, tile_h);
+            if (ry < 0.0) ry += tile_h;
+        }
+        const sy = @min(img_h - 1, @as(u32, @intFromFloat(@max(0.0, @floor((ry / tile_h) * img_hf)))));
         const src_row = @as(usize, sy) * @as(usize, img_w) * 4;
         let px: u32 = 0;
         while (px < box_w) : (px += 1) {
-            const sx = px % img_w;
-            alpha[dst_row + @as(usize, px)] = rgba[src_row + @as(usize, sx) * 4 + 3];
+            let rx = (@as(f32, @floatFromInt(px)) + 0.5) - origin_x;
+            if (!repeat_x && (rx < 0.0 || rx >= tile_w)) {
+                alpha[dst_row + @as(usize, px)] = 0;
+                continue;
+            }
+            if (repeat_x) {
+                rx = @mod(rx, tile_w);
+                if (rx < 0.0) rx += tile_w;
+            }
+            const sx = @min(img_w - 1, @as(u32, @intFromFloat(@max(0.0, @floor((rx / tile_w) * img_wf)))));
+            const si = src_row + @as(usize, sx) * 4;
+            const sa = rgba[si + 3];
+            if (use_lum) {
+                const rf = @as(f32, @floatFromInt(rgba[si]));
+                const gf = @as(f32, @floatFromInt(rgba[si + 1]));
+                const bf = @as(f32, @floatFromInt(rgba[si + 2]));
+                const af = @as(f32, @floatFromInt(sa)) / 255.0;
+                const lum = std.math.clamp((0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * af, 0.0, 255.0);
+                alpha[dst_row + @as(usize, px)] = @as(u8, @intFromFloat(@round(lum)));
+            } else {
+                alpha[dst_row + @as(usize, px)] = sa;
+            }
         }
     }
     return alpha;
@@ -4618,7 +4762,7 @@ fn paintNodeRecursive(
         const mask_alpha_opt = if (murl[0] == '#')
             buildSvgMaskAlpha(canvas.allocator, doc, murl[1..], mw, mh)
         else
-            buildUrlMaskAlpha(canvas.allocator, murl, opts.doc_url, mw, mh);
+            buildUrlMaskAlpha(canvas.allocator, murl, opts.doc_url, mw, mh, style);
         if (ma := mask_alpha_opt) {
             owned_mask_alpha = ma;
             canvas.pushMaskLayer(CanvasMaskLayer{

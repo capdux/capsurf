@@ -7851,3 +7851,8 @@
 - `src/render/painter.cp`: 新增 `CanvasMaskLayer` 遮罩栈、`buildSvgMaskAlpha`（SVG `<mask>` 亮度遮罩）与 `buildUrlMaskAlpha`（PNG alpha 提取），`mask-opacity-1a/1b/1d` 与 `mask-image-1a` 全部 **100% PASS**（`mask-image/` **11→14/53**）。
 - `src/js/impl/dom_binding_tail_impl.cp`: 修复 `dtlParseColorSchemeDark` 与 `dtlUsedColorSchemeDark` 查询 `ownerDocument.defaultView.matchMedia("(prefers-color-scheme: dark)")`，`color-scheme-iframe-dynamic.html` **100% PASS**（`/css/css-color-adjust/` **21→22/36, 165/190**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1581 进展。
+
+## Phase 1582: `/css/css-masking/mask-image/` 单轮 +25 (`14→39/53`, 73.6%) (2026-12-14)
+- `src/css/cascade.cp` & `src/render/painter.cp`: 新增 `PROP_MASK_MODE=154`、`PROP_MASK_POSITION=155`、`PROP_MASK_SIZE=156`、`PROP_MASK_REPEAT=157`（`TOTAL_PROP_SLOTS=158`）及 `parseMaskPosition`（1~4 值）、`resolveMaskAxisOrigin`、`renderExternalSvgToRgba`；`/css/css-masking/mask-image/` **14→39/53 (+25, 累计 +33)**，子目录合计 **136/157 (86.6%)**。
+- `src/js/impl/html_image_iframe_impl.cp`: 为 iframe 内联脚本 `with(__capsurf_scope)` 增加 `scopeWin` `Proxy`（未命中时回退 `doc.getElementById`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1582 进展。

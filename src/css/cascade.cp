@@ -2466,7 +2466,11 @@ pub const PROP_ZOOM: usize = 150;
 pub const PROP_FILTER: usize = 151;
 pub const PROP_TEXT_ALIGN: usize = 152;
 pub const PROP_MASK_IMAGE: usize = 153;
-pub const TOTAL_PROP_SLOTS: usize = 154;
+pub const PROP_MASK_MODE: usize = 154;
+pub const PROP_MASK_POSITION: usize = 155;
+pub const PROP_MASK_SIZE: usize = 156;
+pub const PROP_MASK_REPEAT: usize = 157;
+pub const TOTAL_PROP_SLOTS: usize = 158;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -3759,6 +3763,129 @@ pub enum MaskImageKind {
     Url,
 }
 
+pub enum MaskMode {
+    MatchSource,
+    Alpha,
+    Luminance,
+}
+
+pub struct MaskPosAxis {
+    from_end: bool = false;
+    is_percent: bool = true;
+    value: f32 = 0.0;
+}
+
+struct MaskPosOffset {
+    is_percent: bool = false;
+    value: f32 = 0.0;
+}
+
+struct MaskPosPair {
+    x: MaskPosAxis = MaskPosAxis{};
+    y: MaskPosAxis = MaskPosAxis{};
+}
+
+fn parseMaskMode(val: []const u8): MaskMode? {
+    let tv = std.mem.trim(u8, val, " \t\r\n");
+    if (comma := std.mem.indexOfScalar(u8, tv, ',')) {
+        tv = std.mem.trim(u8, tv[0..comma], " \t\r\n");
+    }
+    if (std.ascii.eqlIgnoreCase(tv, "luminance")) return MaskMode.Luminance;
+    if (std.ascii.eqlIgnoreCase(tv, "alpha")) return MaskMode.Alpha;
+    if (std.ascii.eqlIgnoreCase(tv, "match-source")) return MaskMode.MatchSource;
+    return null;
+}
+
+fn parseMaskPosOffset(tok: []const u8): MaskPosOffset? {
+    const t = std.mem.trim(u8, tok, " \t\r\n");
+    if (t.len == 0) return null;
+    if (t[t.len - 1] == '%') {
+        const num = std.fmt.parseFloat(f32, t[0 .. t.len - 1]) catch return null;
+        return MaskPosOffset{ is_percent: true, value: num };
+    }
+    if (std.ascii.endsWithIgnoreCase(t, "px")) {
+        const num = std.fmt.parseFloat(f32, t[0 .. t.len - 2]) catch return null;
+        return MaskPosOffset{ is_percent: false, value: num };
+    }
+    const num = std.fmt.parseFloat(f32, t) catch return null;
+    if (num == 0.0) return MaskPosOffset{ is_percent: false, value: 0.0 };
+    return null;
+}
+
+fn parseMaskPosition(val: []const u8): MaskPosPair {
+    let tv = std.mem.trim(u8, val, " \t\r\n");
+    if (comma := std.mem.indexOfScalar(u8, tv, ',')) {
+        tv = std.mem.trim(u8, tv[0..comma], " \t\r\n");
+    }
+    let toks: [4][]const u8 = [""; 4];
+    let n: usize = 0;
+    let it = std.mem.tokenizeAny(u8, tv, " \t\r\n");
+    while (tok := it.next()) {
+        if (n >= 4) break;
+        toks[n] = tok;
+        n += 1;
+    }
+    let ax_x = MaskPosAxis{};
+    let ax_y = MaskPosAxis{};
+    if (n == 0) return MaskPosPair{ x: ax_x, y: ax_y };
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        const t = toks[i];
+        if (std.ascii.eqlIgnoreCase(t, "left")) {
+            ax_x = MaskPosAxis{ from_end: false, is_percent: true, value: 0.0 };
+            if (i + 1 < n) {
+                if (off := parseMaskPosOffset(toks[i + 1])) {
+                    ax_x = MaskPosAxis{ from_end: false, is_percent: off.is_percent, value: off.value };
+                    i += 1;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(t, "right")) {
+            ax_x = MaskPosAxis{ from_end: true, is_percent: true, value: 0.0 };
+            if (i + 1 < n) {
+                if (off := parseMaskPosOffset(toks[i + 1])) {
+                    ax_x = MaskPosAxis{ from_end: true, is_percent: off.is_percent, value: off.value };
+                    i += 1;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(t, "top")) {
+            ax_y = MaskPosAxis{ from_end: false, is_percent: true, value: 0.0 };
+            if (i + 1 < n) {
+                if (off := parseMaskPosOffset(toks[i + 1])) {
+                    ax_y = MaskPosAxis{ from_end: false, is_percent: off.is_percent, value: off.value };
+                    i += 1;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(t, "bottom")) {
+            ax_y = MaskPosAxis{ from_end: true, is_percent: true, value: 0.0 };
+            if (i + 1 < n) {
+                if (off := parseMaskPosOffset(toks[i + 1])) {
+                    ax_y = MaskPosAxis{ from_end: true, is_percent: off.is_percent, value: off.value };
+                    i += 1;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(t, "center")) {
+            if (i == 0 && n == 1) {
+                ax_x = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
+                ax_y = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
+            } else if (i == 0) {
+                ax_x = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
+            } else {
+                ax_y = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
+            }
+        } else if (off := parseMaskPosOffset(t)) {
+            if (i == 0) {
+                ax_x = MaskPosAxis{ from_end: false, is_percent: off.is_percent, value: off.value };
+                if (n == 1) {
+                    ax_y = MaskPosAxis{ from_end: false, is_percent: true, value: 50.0 };
+                }
+            } else {
+                ax_y = MaskPosAxis{ from_end: false, is_percent: off.is_percent, value: off.value };
+            }
+        }
+    }
+    return MaskPosPair{ x: ax_x, y: ax_y };
+}
+
 fn parseFilterInvert(val_str: []const u8): f32 {
     let i: usize = 0;
     while (i + 7 <= val_str.len) : (i += 1) {
@@ -4264,6 +4391,15 @@ pub struct ComputedStyle {
     mask_image_kind: MaskImageKind = MaskImageKind.None;
     mask_gradient: BgGradient = BgGradient{};
     mask_image_url: []const u8 = "";
+    mask_mode: MaskMode = MaskMode.MatchSource;
+    mask_pos_x: MaskPosAxis = MaskPosAxis{};
+    mask_pos_y: MaskPosAxis = MaskPosAxis{};
+    mask_size_w_kind: u8 = 0; // 0 = auto, 1 = px, 2 = percent
+    mask_size_w_val: f32 = 0.0;
+    mask_size_h_kind: u8 = 0;
+    mask_size_h_val: f32 = 0.0;
+    mask_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
+    mask_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
     column_count: u32 = 0;
@@ -10201,6 +10337,83 @@ pub struct ComputedStyle {
                         _.mask_gradient = mg;
                         _.mask_image_url = "";
                     }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-mode")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-mode"))
+        {
+            if (mm := parseMaskMode(val)) {
+                if (_.tryClaimSlot(PROP_MASK_MODE, weight)) {
+                    _.mask_mode = mm;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-position")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-position"))
+        {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_POSITION, weight)) {
+                const pair = parseMaskPosition(tv);
+                _.mask_pos_x = pair.x;
+                _.mask_pos_y = pair.y;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-size")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-size"))
+        {
+            let tv = std.mem.trim(u8, val, " \t\r\n");
+            if (comma := std.mem.indexOfScalar(u8, tv, ',')) {
+                tv = std.mem.trim(u8, tv[0..comma], " \t\r\n");
+            }
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_SIZE, weight)) {
+                _.mask_size_w_kind = 0;
+                _.mask_size_w_val = 0.0;
+                _.mask_size_h_kind = 0;
+                _.mask_size_h_val = 0.0;
+                let it = std.mem.tokenizeAny(u8, tv, " \t\r\n");
+                if (t1 := it.next()) {
+                    if (!std.ascii.eqlIgnoreCase(t1, "auto")) {
+                        if (off1 := parseMaskPosOffset(t1)) {
+                            _.mask_size_w_kind = if (off1.is_percent) 2 else 1;
+                            _.mask_size_w_val = off1.value;
+                        }
+                    }
+                    if (t2 := it.next()) {
+                        if (!std.ascii.eqlIgnoreCase(t2, "auto")) {
+                            if (off2 := parseMaskPosOffset(t2)) {
+                                _.mask_size_h_kind = if (off2.is_percent) 2 else 1;
+                                _.mask_size_h_val = off2.value;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mask-repeat")
+            || std.ascii.eqlIgnoreCase(name, "-webkit-mask-repeat"))
+        {
+            let tv = std.mem.trim(u8, val, " \t\r\n");
+            if (comma := std.mem.indexOfScalar(u8, tv, ',')) {
+                tv = std.mem.trim(u8, tv[0..comma], " \t\r\n");
+            }
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MASK_REPEAT, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "no-repeat")) {
+                    _.mask_repeat_x = BgRepeatMode.NoRepeat;
+                    _.mask_repeat_y = BgRepeatMode.NoRepeat;
+                } else if (std.ascii.eqlIgnoreCase(tv, "repeat-x")) {
+                    _.mask_repeat_x = BgRepeatMode.Repeat;
+                    _.mask_repeat_y = BgRepeatMode.NoRepeat;
+                } else if (std.ascii.eqlIgnoreCase(tv, "repeat-y")) {
+                    _.mask_repeat_x = BgRepeatMode.NoRepeat;
+                    _.mask_repeat_y = BgRepeatMode.Repeat;
+                } else if (std.ascii.eqlIgnoreCase(tv, "repeat")) {
+                    _.mask_repeat_x = BgRepeatMode.Repeat;
+                    _.mask_repeat_y = BgRepeatMode.Repeat;
                 }
             }
             return;

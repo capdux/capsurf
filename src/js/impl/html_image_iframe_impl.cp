@@ -2661,15 +2661,45 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          var exportTail = fnNames.length > 0
             \\            ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof __capsurf_export_fn==='function'){__capsurf_export_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
             \\            : "";
-            \\          var wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
+            \\          var scopeWin = (typeof Proxy === "function" && doc && typeof doc.getElementById === "function")
+            \\            ? new Proxy(win, {
+            \\                has: function (t, prop) {
+            \\                  if (prop === Symbol.unscopables) return false;
+            \\                  if (prop in t) return true;
+            \\                  if (typeof prop === "string" && prop !== "undefined" && prop !== "constructor" && prop !== "prototype" && prop !== "__proto__") {
+            \\                    try {
+            \\                      if (doc.getElementById(prop)) return true;
+            \\                    } catch (_ne) {}
+            \\                  }
+            \\                  return false;
+            \\                },
+            \\                get: function (t, prop) {
+            \\                  if (prop in t) return Reflect.get(t, prop, t);
+            \\                  if (typeof prop === "string" && doc && typeof doc.getElementById === "function") {
+            \\                    try {
+            \\                      var el = doc.getElementById(prop);
+            \\                      if (el) return el;
+            \\                    } catch (_ne) {}
+            \\                  }
+            \\                  return undefined;
+            \\                },
+            \\                set: function (t, prop, value) {
+            \\                  return Reflect.set(t, prop, value, t);
+            \\                },
+            \\                deleteProperty: function (t, prop) {
+            \\                  return Reflect.deleteProperty(t, prop);
+            \\                }
+            \\              })
+            \\            : win;
+            \\          var wrappedCode = "with(__capsurf_scope){\n" + rewritten.code + exportTail + "\n}";
             \\          var fn;
             \\          try {
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", wrappedCode);
+            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", wrappedCode);
             \\          } catch (_synErr) {
-            \\            var fallbackCode = "with(window){\n" + code + exportTail + "\n}";
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", fallbackCode);
+            \\            var fallbackCode = "with(__capsurf_scope){\n" + code + exportTail + "\n}";
+            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", fallbackCode);
             \\          }
-            \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn);
+            \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin);
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {
             \\            var vVal = win[allTopVars[vi2]];
             \\            if (vVal && (typeof vVal === "function" || typeof vVal === "object")) {
