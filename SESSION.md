@@ -11232,3 +11232,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/quirks/unitless-length/` 6/6 (4,819/4,819 subtests, 100.0%!, 52.934s!)**: `src/js/impl/index_doc_ext_impl.cp` L2409–L2411 将 `JS_SetPropertyStr` 替换为 `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` 解决原型链 getter-only `compatMode` 静默赋值失败问题（`limited-quirks.html` **1,581/1,581**、`no-quirks.html` **1,581/1,581**、`quirks.html` **1,590/1,590**、`excluded-properties-001/002/003` **67/67**！）。
   - **`/html/browsers/the-window-object/accessing-other-browsing-contexts/`**: **`6/8` → `7/8` (14/15 subtests, 1.014s!)** — `indexed-browsing-contexts-02.html` **3/3 PASS**（`window_hit_pointer_impl.cp` 规范整数下标与 `window.length` 同步触发 `whpSyncNamedGlobalsImpl`），仅剩 `indexed-browsing-contexts-03.html`。
   - SQLite `test/stats.db`: **`PASS = 7,214 / 11,795 (61.2%!)`** | `FAIL = 3,246` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 296,649 / 513,608**。
+
+- [2026-12-15 Phase 1635] [Agent] 合批编译 3 文件（`temp/fast_build.sh`, 18s, `transpiled=3`）并回归验收通过:
+  - `src/css/matcher.cp` L1384/L1415/L1563–L1582（`:has(> div .test)` / `:has(div .test)` 前向锚定 + `subtreeMatchesRelativePtr`）+ `src/js/impl/selector_impl.cp` L2484（`:has(+ div .test)` `!has_sib_comb` 提前终止）+ `src/js/impl/cssom_cascade_impl.cp` L1393–L1446（`replaceAmpersandSel` 按 CSS Nesting 包裹 `:is(<parent_sel>)`）。
+  - 回归验证：`has-sibling.html` **71/71 PASS (2.532s)**、`has-sibling-insertion-removal.html` **28/28 PASS (4.019s)**、`has-with-nesting-parent-containing-complex.html` 仍 19/37（待后续查 `window_css_rules_impl.cp` 嵌套展开）。

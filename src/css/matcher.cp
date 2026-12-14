@@ -1381,7 +1381,7 @@ pub struct Matcher {
                         let ch = node.first_child;
                         while (ch != NULL_NODE) {
                             if (doc.nodes.items[@as(usize, ch)].node_type == NodeType.Element) {
-                                if (Matcher.matchesSelectorListPtr(doc, ch, list_ptr)) return true;
+                                if (Matcher.matchesRelativeListFromAnchor(doc, ch, list_ptr)) return true;
                             }
                             ch = doc.nodes.items[@as(usize, ch)].next_sibling;
                         }
@@ -1412,7 +1412,7 @@ pub struct Matcher {
                             }
                             return false;
                         }
-                        return Matcher.subtreeMatchesPtr(doc, node_id, list_ptr);
+                        return Matcher.subtreeMatchesRelativePtr(doc, node_id, list_ptr);
                     },
                 };
             },
@@ -1554,6 +1554,28 @@ pub struct Matcher {
         const sr = doc.nodes.items[@as(usize, root_id)].shadow_root;
         if (sr != NULL_NODE && @as(usize, sr) < doc.nodes.items.len) {
             if (Matcher.subtreeMatchesPtr(doc, sr, sub_list)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn subtreeMatchesRelativePtr(doc: *const Document, root_id: NodeId, sub_list: *const SelectorList): bool {
+        let ch = doc.nodes.items[@as(usize, root_id)].first_child;
+        while (ch != NULL_NODE) {
+            if (doc.nodes.items[@as(usize, ch)].node_type == NodeType.Element) {
+                if (Matcher.matchesRelativeListFromAnchor(doc, ch, sub_list)) {
+                    return true;
+                }
+                if (Matcher.subtreeMatchesRelativePtr(doc, ch, sub_list)) {
+                    return true;
+                }
+            }
+            ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        }
+        const sr = doc.nodes.items[@as(usize, root_id)].shadow_root;
+        if (sr != NULL_NODE && @as(usize, sr) < doc.nodes.items.len) {
+            if (Matcher.subtreeMatchesRelativePtr(doc, sr, sub_list)) {
                 return true;
             }
         }

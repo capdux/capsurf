@@ -1390,15 +1390,55 @@ fn parseAtNamespace(raw_css: []const u8, out_prefix: *[]const u8, out_uri: *[]co
     return true;
 }
 
+fn parentSelNeedsIsWrap(parent_sel: []const u8): bool {
+    let paren: i32 = 0;
+    let bracket: i32 = 0;
+    let in_q: u8 = 0;
+    const tr = std.mem.trim(u8, parent_sel, " \t\r\n");
+    for (ch of tr) {
+        if (in_q != 0) {
+            if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (ch == '(') paren += 1;
+        else if (ch == ')' && paren > 0) paren -= 1;
+        else if (ch == '[') bracket += 1;
+        else if (ch == ']' && bracket > 0) bracket -= 1;
+        else if (paren == 0 && bracket == 0) {
+            if (ch == ',' || ch == ' ' || ch == '\t' || ch == '>' || ch == '+' || ch == '~') return true;
+        }
+    }
+    return false;
+}
+
 fn replaceAmpersandSel(alloc: std.mem.Allocator, raw_sel: []const u8, parent_sel: []const u8): []const u8 {
     if (parent_sel.len == 0) return raw_sel;
+    const needs_is = parentSelNeedsIsWrap(parent_sel);
     if (!ccContainsByte(raw_sel, '&')) {
+        if (needs_is) {
+            let out: std.ArrayListUnmanaged(u8) = .empty;
+            out.appendSlice(alloc, ":is(") catch {};
+            out.appendSlice(alloc, parent_sel) catch {};
+            out.appendSlice(alloc, ") ") catch {};
+            out.appendSlice(alloc, raw_sel) catch {};
+            return out.items;
+        }
         return ccJoin3(alloc, parent_sel, " ", raw_sel);
     }
     let out: std.ArrayListUnmanaged(u8) = .empty;
     for (ch of raw_sel) {
         if (ch == '&') {
-            out.appendSlice(alloc, parent_sel) catch {};
+            if (needs_is) {
+                out.appendSlice(alloc, ":is(") catch {};
+                out.appendSlice(alloc, parent_sel) catch {};
+                out.append(alloc, ')') catch {};
+            } else {
+                out.appendSlice(alloc, parent_sel) catch {};
+            }
         } else {
             out.append(alloc, ch) catch {};
         }

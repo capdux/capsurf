@@ -2481,7 +2481,7 @@ fn matchHasPseudo(
                     JS_FreeValue(ctx, ns);
                     return true;
                 }
-                if (std.mem.eql(u8, lead_comb, "+") && !has_descendant_comb && !has_sib_comb) {
+                if (std.mem.eql(u8, lead_comb, "+") && !has_sib_comb) {
                     break;
                 }
                 const nx = jsGetProp(ctx, ns, "nextElementSibling");

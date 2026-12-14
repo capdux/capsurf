@@ -5755,3 +5755,7 @@
 ### Phase 1634 (2026-12-15)
 - `Document.prototype.compatMode` is a getter-only accessor, so `JS_SetPropertyStr` inside `deUpdateCompatModeFromWrite` silently failed under QuickJS `[[Set]]`. Using `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` closed **`/quirks/unitless-length/` at 6/6 (4,819/4,819 subtests, 100.0%)** — the **12th** full 100.0% directory closed this session!
 - `window_hit_pointer_impl.cp` dynamic sync on canonical index & `window.length` pushed `accessing-other-browsing-contexts/` to **7/8 (14/15)** — only `indexed-browsing-contexts-03.html` remains.
+
+### Phase 1635 (2026-12-15)
+- Anchored `PseudoKind.Has` `.Child`/`.Descendant` branches in `matcher.cp` and tightened `lead_comb == "+"` loop exit in `selector_impl.cp` (zero regressions, slightly faster: `2.532s` & `4.019s`).
+- Wrapped combinator/comma parent selectors with `:is(...)` in `cssom_cascade_impl.cp::replaceAmpersandSel` per CSS Nesting spec.

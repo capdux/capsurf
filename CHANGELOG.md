@@ -8144,3 +8144,9 @@
 - `src/js/impl/index_doc_ext_impl.cp`: replaced `JS_SetPropertyStr` with `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` in `deUpdateCompatModeFromWrite` (prototype `compatMode` is getter-only accessor). Closed **`/quirks/unitless-length/` 6/6, 4,819/4,819 subtests PASS (100.0%)**!
 - `src/js/impl/window_hit_pointer_impl.cp`: `whpNamedGetterFn` (canonical index) and `whpWindowLengthGet` trigger `whpSyncNamedGlobalsImpl` (`indexed-browsing-contexts-02.html` **3/3 PASS**, dir **`6/8 → 7/8, 14/15`**).
 - `test/stats.md`: **PASS = 7,214 / 11,795 (61.2%)**, `subtests PASS = 296,649 / 513,608`.
+
+### Phase 1635 (2026-12-15) — `:has(>/descendant)` relative anchoring & CSS Nesting `:is()` wrap
+- `src/css/matcher.cp`: anchored `.Has` `.Child` via `matchesRelativeListFromAnchor` and added `subtreeMatchesRelativePtr` for `.Descendant`.
+- `src/js/impl/selector_impl.cp`: early break in `matchHasPseudo` for `lead_comb == "+"` when `!has_sib_comb`.
+- `src/js/impl/cssom_cascade_impl.cp`: `replaceAmpersandSel` wraps parent selectors containing combinators/commas in `:is(...)` per CSS Nesting spec.
+- Regressions: `has-sibling.html` **71/71 PASS (2.532s)**, `has-sibling-insertion-removal.html` **28/28 PASS (4.019s)**.
