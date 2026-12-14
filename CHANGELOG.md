@@ -7714,3 +7714,8 @@
 - `src/css/cascade.cp`: 新增 `PROP_ANIMATION_FILL_MODE` 与 `animation-fill-mode` 独立/简写解析，`applyAnimationKeyframes` 在 `elapsed >= duration` 且非 `forwards`/`both` 时回落元素自身样式，`/css/css-easing/` **7/7 (56/56, 100% PASS)** 全目录通关。
 - `src/layout/moli_adapter.cp`: 投影循环还原被膨胀的 Ahem 非替换 `Inline` 盒高，`clip-path-inline-007` & `-004` 双 **1/1 (100% PASS)**，`/css/css-masking/clip-path/` 升至 **54/61 (88.5%)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1555 进展。
+
+## Phase 1556: `backdrop-filter-opacity-rounded-clip` 全绿 & SVG `opacity` 缩放 (2026-12-14)
+- `src/render/painter.cp`: `paintNodeRecursive` 在 `overflow: hidden` 且存在圆角时压入圆角 `ResolvedClipShape`（`backdrop-filter-opacity-rounded-clip.html` **1/1 PASS**）；`paintSvgChildrenDirect` 支持 `opacity` / `fill-opacity` / `stroke-opacity`（`backdrop-filter-svg-blur.html` 误差 `2500→1020px`，`max_delta` `128→64`）。
+- `src/js/impl/animations_css_impl.cp`: `interpolateAnimValue` 对 `inset`/`xywh`/`rect` 在 `round` 后的负半径归零，`resolveWideAndVars` 将 `clip-path: initial` 映射为 `"none"`（已过 `cpc fix` + `cpc brief` 门禁）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1556 进展。

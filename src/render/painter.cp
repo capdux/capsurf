@@ -2499,8 +2499,42 @@ fn paintSvgChildrenDirect(
         if (cnode.hasTag("defs") || cnode.hasTag("symbol") || cnode.hasTag("style") || cnode.hasTag("metadata") || cnode.hasTag("title") || cnode.hasTag("desc")) {
             continue;
         }
-        const fill_c = resolveSvgElementFill(doc, cnode, child, styles_opt, inherited_fill, current_color);
-        const stroke_c = resolveSvgElementStroke(doc, cnode, child, styles_opt, current_color);
+        let fill_c = resolveSvgElementFill(doc, cnode, child, styles_opt, inherited_fill, current_color);
+        let stroke_c = resolveSvgElementStroke(doc, cnode, child, styles_opt, current_color);
+        let svg_op: f32 = 1.0;
+        if (styles := styles_opt) {
+            const ci = @as(usize, child);
+            if (ci < styles.len) {
+                svg_op = std.math.clamp(styles[ci].opacity, 0.0, 1.0);
+            }
+        }
+        if (svg_op == 1.0) {
+            if (oa := cnode.getAttribute("opacity")) {
+                if (ov := parseSvgNum(oa)) {
+                    svg_op = std.math.clamp(ov, 0.0, 1.0);
+                }
+            }
+        }
+        if (svg_op < 1.0) {
+            fill_c = scaleColorAlpha(fill_c, svg_op);
+            stroke_c = scaleColorAlpha(stroke_c, svg_op);
+        }
+        if (foa := cnode.getAttribute("fill-opacity")) {
+            if (fov := parseSvgNum(foa)) {
+                const clamped_fo = std.math.clamp(fov, 0.0, 1.0);
+                if (clamped_fo < 1.0) {
+                    fill_c = scaleColorAlpha(fill_c, clamped_fo);
+                }
+            }
+        }
+        if (soa := cnode.getAttribute("stroke-opacity")) {
+            if (sov := parseSvgNum(soa)) {
+                const clamped_so = std.math.clamp(sov, 0.0, 1.0);
+                if (clamped_so < 1.0) {
+                    stroke_c = scaleColorAlpha(stroke_c, clamped_so);
+                }
+            }
+        }
         let elem_fs: f32 = 16.0;
         let root_fs: f32 = 16.0;
         if (styles := styles_opt) {
@@ -4453,6 +4487,7 @@ fn paintNodeRecursive(
     }
 
     let child_clip = active_clip;
+    let overflow_round_clip: ResolvedClipShape? = null;
     const clip_x = style.clipsOverflowX();
     const clip_y = style.clipsOverflowY();
     if (node.node_type == NodeType.Element && (clip_x || clip_y) && r.width >= 0.0 && r.height >= 0.0) {
@@ -4474,6 +4509,26 @@ fn paintNodeRecursive(
             child_clip = cc.intersect(own_clip);
         } else {
             child_clip = own_clip;
+        }
+        if (clip_x && clip_y && pad_r.width > 0.0 && pad_r.height > 0.0) {
+            let eff_br = paint_style.border_radius;
+            if (eff_br <= 0.0 && (paint_style.border_tl_radius > 0.0 || paint_style.border_tr_radius > 0.0 || paint_style.border_br_radius > 0.0 || paint_style.border_bl_radius > 0.0)) {
+                eff_br = @min(@min(paint_style.border_tl_radius, paint_style.border_tr_radius), @min(paint_style.border_br_radius, paint_style.border_bl_radius));
+            }
+            if (eff_br > 0.0) {
+                const max_bw = @max(@max(style.border_left_width, style.border_right_width), @max(style.border_top_width, style.border_bottom_width));
+                const inner_r = @max(0.0, eff_br - max_bw);
+                if (inner_r > 0.0) {
+                    overflow_round_clip = ResolvedClipShape {
+                        kind: ClipPathKind.Box,
+                        cx: pad_r.x,
+                        cy: pad_r.y,
+                        rx: pad_r.width,
+                        ry: pad_r.height,
+                        round_radius: inner_r,
+                    };
+                }
+            }
         }
     }
     const child_abs_clip: ClipRect? = if (style.position != CssPosition.Static) child_clip else abs_clip;
@@ -5227,6 +5282,13 @@ fn paintNodeRecursive(
                 }
             }
         }
+    }
+
+    let pushed_overflow_round_clip = false;
+    defer if (pushed_overflow_round_clip) canvas.popClipShape();
+    if (orc := overflow_round_clip) {
+        canvas.pushClipShape(orc);
+        pushed_overflow_round_clip = true;
     }
 
     let child_skip_inline = skip_inline_text;

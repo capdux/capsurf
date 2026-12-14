@@ -1570,6 +1570,7 @@ fn interpolateAnimValue(
                 * = buf.append(alloc, '(') catch {};
                 let all_ok = true;
                 let seen_at = false;
+                let seen_round = false;
                 let idx: usize = 0;
                 while (idx < a1.items.len) : (idx += 1) {
                     if (idx > 0) * = buf.append(alloc, ' ') catch {};
@@ -1577,6 +1578,7 @@ fn interpolateAnimValue(
                     const t2 = a2.items[idx];
                     if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
                         if (eqlIgnoreCase(t1, "at")) seen_at = true;
+                        if (eqlIgnoreCase(t1, "round")) seen_round = true;
                         const tl_opt = asciiLowerAlloc(alloc, t1);
                         if (tl_opt == null) {
                             all_ok = false;
@@ -1598,7 +1600,10 @@ fn interpolateAnimValue(
                         break;
                     }
                     let v = v1 + (v2 - v1) * p;
-                    if ((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at && v < 0.0) v = 0.0;
+                    if (((std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) && !seen_at && v < 0.0) ||
+                        ((std.mem.eql(u8, fn_low, "inset") || std.mem.eql(u8, fn_low, "xywh") || std.mem.eql(u8, fn_low, "rect")) && seen_round && v < 0.0)) {
+                        v = 0.0;
+                    }
                     const ns_opt = formatAnimNum(alloc, v);
                     if (ns_opt == null) {
                         all_ok = false;
@@ -3205,7 +3210,12 @@ fn resolveWideAndVars(
 ): ([]u8)? {
     const r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
     if (!std.mem.startsWith(u8, kebab, "--")) {
-        if (eqlIgnoreCase(trimAscii(r), "revert")) {
+        const tr = trimAscii(r);
+        if (eqlIgnoreCase(tr, "initial") && std.mem.eql(u8, kebab, "clip-path")) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, "none");
+        }
+        if (eqlIgnoreCase(tr, "revert")) {
             if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab, underlying_map)) {
                 freeSlice(alloc, r);
                 return ua_v;

@@ -5451,3 +5451,7 @@
 ## Phase 1555: `/css/css-easing/` 7/7 全目录通关与 Ahem `Inline` 盒高还原
 - **`animation-fill-mode` 结束态回落**：默认 `none` 模式下当 `elapsed >= duration` 时跳过关键帧覆写，回落至元素自身 `width: 10px`，4 个 `step-jump-*` 用例一次性 7/7 全绿。
 - **Ahem `Inline` 盒高膨胀修正**：`100px/1 Ahem` 行内盒原被下限公式抬高为 `137px` 导致 `margin-box`/`border-box` 圆形裁剪偏差；在 `moli_adapter.cp` 精确还原为 `100px` 后 `clip-path-inline-004` 与 `-007` 同时通过。
+
+## Phase 1556: 圆角 `overflow: hidden` 裁剪与 SVG 元素透明度支持
+- **圆角溢出裁剪**：`painter.cp` 原先对 `overflow: hidden` 仅做矩形 `pad_r` 求交，导致 `border-radius: 80px; overflow: hidden` 容器角落的青色子盒未被裁掉；新增 `overflow_round_clip` 压栈/弹出后 `backdrop-filter-opacity-rounded-clip.html` 一次性通过（83ms）。
+- **SVG 元素透明度**：`paintSvgChildrenDirect` 原先忽略 `<rect opacity="0.5">`，造成 `2500px / max_delta=128`；接入 `scaleColorAlpha` 后误差降至 `1020px / max_delta=64`。

@@ -10640,3 +10640,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/css-masking/clip-path/clip-path-inline-007.html`：**1/1 PASS (91ms)**；
   - `css/css-masking/clip-path/clip-path-inline-004.html`：**1/1 PASS (94ms)**；
   - `/css/css-masking/clip-path/` 推进至 **54/61 (88.5%, 211/230)**（`moli_adapter.cp` 还原 Ahem `Inline` 盒高 `137px -> 100px`）。
+
+---
+
+## [2026-12-14 19:33:00] Phase 1556: `backdrop-filter-opacity-rounded-clip` 全绿 & `backdrop-filter-svg-blur` 误差大幅收敛
+
+### **[Agent]**
+- **Phase 1556 编译与实测（`bin_wpt_dbg/wpt_native_cli`, 18.21s, `WPT_THREADS=1`, `systemd-run`）**：
+  - `css/filter-effects/backdrop-filter-opacity-rounded-clip.html`：**1/1 PASS (83ms)**（`src/render/painter.cp` `overflow: hidden` 圆角 `ResolvedClipShape` 压栈裁剪）；
+  - `css/filter-effects/backdrop-filter-svg-blur.html`：`diff_pixels` `2500 → 1020`、`max_delta` `128 → 64`（`painter.cp` SVG 元素应用 `opacity` / `fill-opacity` / `stroke-opacity`，剩余为 `backdrop-filter: blur(10px)` 叠加区域）；
+  - `src/js/impl/animations_css_impl.cp`：`interpolateAnimValue` 增加 `round` 后负半径归零、`resolveWideAndVars` 增加 `clip-path: initial -> none`（`clip-path-interpolation-discrete.html` 仍 `156/168`，18.9s，CSS Animations 路径仍输出 `"initial "`；`interpolation.html` 仍 `1/3`）；
+  - `/css/filter-effects/` 实测校准为 **146/164**（余项需 `cascade.cp` 支持 `filter`/`backdrop-filter` 属性解析与 containing block）。
