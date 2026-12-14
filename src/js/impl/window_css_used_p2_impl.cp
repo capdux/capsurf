@@ -4232,9 +4232,11 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 tr.min_type = "auto"; tr.max_type = "flex";
             } else if (std.mem.eql(u8, t_low, "min-content")) {
                 tr.base = c_min; tr.limit = c_min;
+                tr.intrinsic_limit = if (span1_tracks.contains(tr_idx)) c_min else null;
                 tr.min_type = "min-content"; tr.max_type = "min-content";
             } else if (std.mem.eql(u8, t_low, "max-content")) {
                 tr.base = c_max; tr.limit = c_max;
+                tr.intrinsic_limit = if (span1_tracks.contains(tr_idx)) c_max else null;
                 tr.min_type = "max-content"; tr.max_type = "max-content";
             } else if (std.mem.eql(u8, t_low, "auto")) {
                 tr.base = c_min; tr.limit = std.math.inf(f64); tr.is_auto_max = true;

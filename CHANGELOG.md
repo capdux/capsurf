@@ -7789,3 +7789,8 @@
 - `src/js/impl/window_css_used_p2_impl.cp`: 按 CSS Grid §11.5 将跨轨尺寸分配从逐元素 4 pass 改为按 span 分组依次执行 `pass_kind = 0,1,2,3`，`grid-content-sized-columns-resolution.html` 升至 **41/42 (+2)**（仅余最后 1 子测）。
 - `src/js/impl/window_css_gcs_impl.cp`: `anim_re_keys` 追加 `clip-path`/`shape-outside` 带 `round ` 的规范化重算。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1569 进展。
+
+## Phase 1570: 双百通关 `/css/css-conditional/` 135/135 (100%) & `grid-content-sized-columns-resolution` 42/42 (100%) (2026-12-14)
+- `src/eval/wpt_native_runner.cp`: `wptCollectCssFromDocFiltered` 与 `wptCollectScriptNodes` 改从 `doc.root_element`（回退 `1`）起遍历，修复带顶层注释节点的页面零收集 `<style>`/`<script>` 问题；`multiple-conditions-001.html` **1/1 PASS (93ms)**，`/css/css-conditional/` **135/135 (100% PASS!)** 全目录通关。
+- `src/js/impl/window_css_used_p2_impl.cp`: 为 `min-content`/`max-content` 轨道补齐 `tr.intrinsic_limit`（仅 2 行），`grid-content-sized-columns-resolution.html` **42/42 PASS (100%!)**，`/css/css-grid/parsing/` 全部 51 个非 tentative 用例 **100% 通关**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1570 进展。

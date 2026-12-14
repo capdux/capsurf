@@ -5506,3 +5506,7 @@
 
 ## Phase 1569: CSS Grid §11.5 按 span 分组四阶段分配
 - **避免较窄跨轨提前撑破限额**：原先逐元素连续执行 4 个 pass 会让窄元素的 `max-content` 提前撑破 `minmax(max-content, 15px)` 上限；按 `cur_span` 分组依次执行 pass 0/1/2/3 后，`gridMaxContentFixedAndAutoAboveLimits` 与 `gridAutoAndFixedFixedAndMaxContentFixed` 同时转绿（`39→41/42`）。
+
+## Phase 1570: 顶层注释节点 `<style>`/`<script>` 漏收集与 Grid `intrinsic_limit` 修复
+- **顶层注释节点根因**：`multiple-conditions-001.html` 在 `<!DOCTYPE html>` 后含 `<!-- Copyright ... -->`，导致 `node[1]` 为注释节点而 `doc.root_element = 2`；`wpt_native_runner.cp` 两处硬编码 `1` 造成 `css_text.len == 0`；改为 `doc.root_element` 后立即解锁 `/css/css-conditional/` **135/135 (100%)**。
+- **Grid `min-content`/`max-content` 上限**：补齐 `tr.intrinsic_limit` 使超限分配阶段在 `auto` 与 `min-content` 间均分剩余 `70px`（`20+35=55px`, `30px`, `30+35=65px`），达成 `grid-content-sized-columns-resolution` **42/42 (100%)**。

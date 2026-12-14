@@ -10794,3 +10794,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1569 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**39/42 → 41/42 (+2 subtests, 3.64s)**（`window_css_used_p2_impl.cp` 按 span 分组依次跑 pass 0/1/2/3，`gridMaxContentFixedAndAutoAboveLimits` 与 `gridAutoAndFixedFixedAndMaxContentFixed` 双转绿！仅余最后 1 条 `gridAutoAndMinContentFixedAndMinContent`）；
   - `src/js/impl/window_css_gcs_impl.cp`：`anim_re_keys` 追加 `clip-path`/`shape-outside` 带 `round ` 重算规范化（`interpolation.html` 仍 `1/3`）。
+
+---
+
+## [2026-12-14 21:29:00] Phase 1570: 双百通关里程碑！`/css/css-conditional/` 135/135 (100%) & `/css/css-grid/parsing/` 非 tentative 51/51 (100%)！
+
+### **[Agent]**
+- **Phase 1570 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-conditional/`**：**135/135 (100% PASS, 全目录通关不再重测!)**（`multiple-conditions-001.html` **1/1 PASS, 93ms**，`wpt_native_runner.cp` 将 `wptCollectCssFromDocFiltered`/`wptCollectScriptNodes` 硬编码节点 `1` 改为 `doc.root_element`，修复所有带顶层版权注释 WPT 页面零收集 `<style>`/`<script>` 的历史隐患）；
+  - **`/css/css-grid/parsing/`**：**51/51 非 tentative 100% PASS!**（`grid-content-sized-columns-resolution.html` **42/42 PASS, 3,585ms**，`window_css_used_p2_impl.cp` 补齐 `min-content`/`max-content` 的 `tr.intrinsic_limit` 仅 2 行）。

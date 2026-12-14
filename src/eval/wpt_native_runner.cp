@@ -2511,7 +2511,8 @@ fn wptCollectCssFromDocFiltered(
 
     let stack = std.ArrayListUnmanaged(NodeId).empty;
     defer stack.deinit(allocator);
-    stack.append(allocator, 1)?;
+    const root_id: NodeId = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < total) doc.root_element else 1;
+    stack.append(allocator, root_id)?;
 
     while (stack.items.len > 0) {
         const nid = stack.items[stack.items.len - 1];
@@ -4073,7 +4074,8 @@ fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out
     defer stack.deinit(allocator);
 
     // Push root node (id = 1)
-    stack.append(allocator, 1)?;
+    const root_id: NodeId = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < total) doc.root_element else 1;
+    stack.append(allocator, root_id)?;
 
     while (stack.items.len > 0) {
         const nid = stack.items[stack.items.len - 1];
