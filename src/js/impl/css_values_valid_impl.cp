@@ -2723,6 +2723,29 @@ fn isValidFontWeightSimple(vctx: CssValCtx, t: []const u8): bool {
     return v >= 1.0 && v <= 1000.0;
 }
 
+fn isValidFontFamilyList(vctx: CssValCtx, raw: []const u8): bool {
+    const GENERIC_FAMILIES: [18][]const u8 = ["serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong", "-webkit-body", "-webkit-standard", "-webkit-serif", "-webkit-sans-serif", "-webkit-monospace"];
+    const items = splitTopLevelComma(vctx.alloc, raw);
+    if (items.len == 0) return false;
+    for (it of items) {
+        if (it.len == 0) return false;
+        if (isQuotedString(it)) continue;
+        const toks = splitCssTokens(vctx.alloc, it);
+        if (toks.len == 0) return false;
+        for (tk of toks) {
+            if (startsWith(tk, "\"") || startsWith(tk, "'")) return false;
+            if (!isValidCssIdent(tk)) return false;
+            if (toks.len == 1 && (eqlIgnoreCase(tk, "inherit") || eqlIgnoreCase(tk, "initial") || eqlIgnoreCase(tk, "unset") || eqlIgnoreCase(tk, "revert") || eqlIgnoreCase(tk, "default"))) {
+                return false;
+            }
+            if (toks.len > 1 && inStringListIgnoreCase(tk, GENERIC_FAMILIES[0..])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     const low = toLowerAlloc(vctx.alloc, trimmed);
     if (containsFuncIgnoreCase(low, "var")) return true;
@@ -2747,6 +2770,25 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
             continue;
         }
         if (ch == '"' || ch == '\'') { q = ch; buf.append(vctx.alloc, ch) catch return false; continue; }
+        if (ch == '\\' && i + 1 < trimmed.len) {
+            buf.append(vctx.alloc, ch) catch return false;
+            if (isHexDigit(trimmed[i + 1])) {
+                let hex_count: usize = 0;
+                while (i + 1 < trimmed.len && hex_count < 6 && isHexDigit(trimmed[i + 1])) {
+                    i += 1;
+                    buf.append(vctx.alloc, trimmed[i]) catch return false;
+                    hex_count += 1;
+                }
+                if (i + 1 < trimmed.len && isCssWs(trimmed[i + 1])) {
+                    i += 1;
+                    buf.append(vctx.alloc, trimmed[i]) catch return false;
+                }
+            } else {
+                i += 1;
+                buf.append(vctx.alloc, trimmed[i]) catch return false;
+            }
+            continue;
+        }
         if (ch == '(') { d += 1; buf.append(vctx.alloc, ch) catch return false; continue; }
         if (ch == ')' && d > 0) { d -= 1; buf.append(vctx.alloc, ch) catch return false; continue; }
         if (d == 0 && isCssWs(ch)) {
@@ -2845,16 +2887,7 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
         if (std.mem.eql(u8, toks.items[j], "/")) return false;
     }
     const fam_str = joinTokens(vctx.alloc, toks.items[idx..], " ");
-    const fam_parts = splitTopLevelComma(vctx.alloc, fam_str);
-    for (part of fam_parts) {
-        if (part.len == 0) return false;
-        if (isQuotedString(part)) continue;
-        const ftoks = splitCssTokens(vctx.alloc, part);
-        if (ftoks.len == 0) return false;
-        const ft0 = toLowerAlloc(vctx.alloc, ftoks[0]);
-        if (isDigit(ft0[0]) || inStringList(ft0, SL_80[0..])) return false;
-    }
-    return true;
+    return isValidFontFamilyList(vctx, fam_str);
 }
 
 fn isValidImageSet(vctx: CssValCtx, raw: []const u8): bool {
@@ -4278,26 +4311,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return isValidGridTemplateTracks(vctx, v_lower);
     }
     if (std.mem.eql(u8, prop, "font-family")) {
-        const GENERIC_FAMILIES: [18][]const u8 = ["serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong", "-webkit-body", "-webkit-standard", "-webkit-serif", "-webkit-sans-serif", "-webkit-monospace"];
-        const items = splitTopLevelComma(vctx.alloc, v_lower);
-        if (items.len == 0) return false;
-        for (it of items) {
-            if (it.len == 0) return false;
-            if (isQuotedString(it)) continue;
-            const toks = splitCssTokens(vctx.alloc, it);
-            if (toks.len == 0) return false;
-            for (tk of toks) {
-                if (startsWith(tk, "\"") || startsWith(tk, "'")) return false;
-                if (!isValidCssIdent(tk)) return false;
-                if (toks.len == 1 && (std.mem.eql(u8, tk, "inherit") || std.mem.eql(u8, tk, "initial") || std.mem.eql(u8, tk, "unset") || std.mem.eql(u8, tk, "default"))) {
-                    return false;
-                }
-                if (toks.len > 1 && inStringList(tk, GENERIC_FAMILIES[0..])) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        return isValidFontFamilyList(vctx, v_lower);
     }
     if (std.mem.eql(u8, prop, "transform-origin-z")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);

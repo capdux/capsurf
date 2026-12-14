@@ -5784,3 +5784,7 @@
 ### Phase 1641 (2026-12-15)
 - Added full `CSSFontFeatureValuesRule` / `CSSFontFeatureValuesMap` support and fixed `font-family` parsing/quoting (**+3** full files in `css/css-fonts/`, **+179** subtests in `test_font_family_parsing.html`).
 - Implemented `qjs_range_clone_contents` and fixed `jsGetProp` string-method bugs in `range_impl.cp` (**+105** subtests; `Range-cloneContents.html` is now **183/187**).
+
+### Phase 1642 (2026-12-15)
+- Unified `font-family` list validation closed all 325 remaining failures of `test_font_family_parsing.html` (**2,232/2,232 PASS**).
+- Checking for contained `DocumentType` before cloning/extracting closed `Range-cloneContents.html` (**187/187 PASS**) and unblocked **+109** subtests in `Range-extractContents.html` (**176/187**).

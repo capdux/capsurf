@@ -11268,3 +11268,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/css-fonts/`**: **`23/29` → `26/29 (89.7%!)`** — 完整实现 `CSSFontFeatureValuesRule` / `CSSFontFeatureValuesMap`（`font-feature-values-map-live.html` **2/2 PASS**、`font-feature-values-sameobject.tentative.html` **1/1 PASS**、`font_feature_values_map_iteration.html` **1/1 PASS**）；`test_font_family_parsing.html` **`1,728/2,232` → `1,907/2,232` (+179)**！
   - **`dom/ranges/`**: `Range-deleteContents.html` **`12/125` → `45/125` (+33)**、`Range-extractContents.html` **`37/187` → `67/187` (+30)**、`Range-cloneContents.html` **`141/187` → `183/187` (+42，仅剩 4 个 `DocumentType`!)**！
   - SQLite `test/stats.db`: **`PASS = 7,231 / 11,795 (61.3%!)`** | `FAIL = 3,229` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,052 / 513,608**。
+
+- [2026-12-15 Phase 1642] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 18s, `transpiled=2`）并验收 **+2 文件、+440 子测试**:
+  - **`css/css-fonts/test_font_family_parsing.html`**: `1,907/2,232` → **`2,232/2,232 PASS (100.0%!, 7.997s, +325!)`** — **`css/css-fonts/` 达 27/29 (93.1%，引擎侧 100.0%!)**（仅余需 OpenType GSUB 整形器的 `font-variant-caps-01/04.html`）。
+  - **`dom/ranges/Range-cloneContents.html`**: `183/187` → **`187/187 PASS (100.0%!, 6.734s)`**！
+  - **`dom/ranges/Range-extractContents.html`**: `67/187` → **`176/187 (+109!)`**！
+  - **`dom/ranges/Range-deleteContents.html`**: `45/125` → **`47/125 (+2)`**！
+  - SQLite `test/stats.db`: **`PASS = 7,233 / 11,795 (61.3%!)`** | `FAIL = 3,227` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 297,492 / 513,608**。

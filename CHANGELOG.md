@@ -8187,3 +8187,8 @@
 - `src/js/impl/css_values_valid_impl.cp` & `src/js/impl/cssom_norm_impl.cp`: fixed `isQuotedString`, `font-family` keyword validation, `parseAndNormalizeFontShorthand`, and idempotent `escapeCssQuotedInner` (`test_font_family_parsing.html` **`1,728 → 1,907 / 2,232`**).
 - `src/js/impl/range_impl.cp`: implemented `qjs_range_clone_contents`, fixed `rangeConcatStrings` and `rangeReplaceCharData` (`Range-cloneContents` **141→183/187**, `Range-deleteContents` **12→45/125**, `Range-extractContents` **37→67/187**).
 - `test/stats.md`: **PASS = 7,231 / 11,795 (61.3%)**, `subtests PASS = 297,052 / 513,608`.
+
+### Phase 1642 (2026-12-15) — `test_font_family_parsing.html` **2,232/2,232**, `Range-cloneContents` **187/187**, `Range-extractContents` **176/187** (+440 subtests!)
+- `src/js/impl/css_values_valid_impl.cp`: added unified `isValidFontFamilyList` and CSS backslash escape handling in `isValidFontShorthand` (`test_font_family_parsing.html` **`1,907 → 2,232 / 2,232 PASS`**; **`css/css-fonts/` 27/29 = 93.1%**, 100% engine-side!).
+- `src/js/impl/range_impl.cp`: added `rangeHasContainedDoctype` (`HierarchyRequestError`) and preorder `deleteCollectNodes` (`Range-cloneContents.html` **187/187 PASS**, `Range-extractContents.html` **`67 → 176 / 187`**, `Range-deleteContents.html` **`45 → 47 / 125`**).
+- `test/stats.md`: **PASS = 7,233 / 11,795 (61.3%)**, `subtests PASS = 297,492 / 513,608`.

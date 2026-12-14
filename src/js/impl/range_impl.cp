@@ -1238,22 +1238,36 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
     if (!jsIsObj(n)) return;
     const nt = getNodeType(ctx, n);
     if (rangeIsCharDataType(nt)) {
-        const txt = getNodeDataOrTextVal(ctx, n);
-        defer JS_FreeValue(ctx, txt);
-        const len = getJsStringLength(ctx, txt);
         if (jsSameObj(n, data.start_container)) {
+            const txt = getNodeDataOrTextVal(ctx, n);
+            defer JS_FreeValue(ctx, txt);
+            const len = getJsStringLength(ctx, txt);
             const empty_s = jsNewString(ctx, "");
             defer JS_FreeValue(ctx, empty_s);
             const del_cnt: u32 = if (len > data.start_offset) len - data.start_offset else 0;
             rangeReplaceCharData(ctx, n, data.start_offset, del_cnt, empty_s);
-        } else if (jsSameObj(n, data.end_container)) {
+            return;
+        }
+        if (jsSameObj(n, data.end_container)) {
             const empty_s = jsNewString(ctx, "");
             defer JS_FreeValue(ctx, empty_s);
             rangeReplaceCharData(ctx, n, 0, data.end_offset, empty_s);
-        } else if (compareBoundaryPointsInternal(ctx, n, len, data.start_container, data.start_offset) > 0 &&
-            compareBoundaryPointsInternal(ctx, n, 0, data.end_container, data.end_offset) < 0)
-        {
-            * = to_remove.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+            return;
+        }
+    }
+
+    if (!jsSameObj(n, root) && !jsSameObj(n, data.start_container) && !jsSameObj(n, data.end_container) &&
+        !isInclusiveAncestorNode(ctx, n, data.start_container) && !isInclusiveAncestorNode(ctx, n, data.end_container))
+    {
+        const p = getParentNode(ctx, n);
+        defer JS_FreeValue(ctx, p);
+        if (jsIsObj(p)) {
+            const idx = childIndexBySibling(ctx, p, n);
+            if (compareBoundaryPointsInternal(ctx, p, idx, data.start_container, data.start_offset) >= 0 &&
+                compareBoundaryPointsInternal(ctx, p, idx + 1, data.end_container, data.end_offset) <= 0)
+            {
+                * = to_remove.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+            }
         }
         return;
     }
@@ -1266,16 +1280,6 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
         const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
         deleteCollectNodes(ctx, ch, root, data, to_remove);
         JS_FreeValue(ctx, ch);
-    }
-
-    if (!jsSameObj(n, root) && !jsSameObj(n, data.start_container) && !jsSameObj(n, data.end_container) &&
-        !isInclusiveAncestorNode(ctx, n, data.start_container) && !isInclusiveAncestorNode(ctx, n, data.end_container))
-    {
-        if (compareBoundaryPointsInternal(ctx, n, 0, data.start_container, data.start_offset) >= 0 &&
-            compareBoundaryPointsInternal(ctx, n, 0, data.end_container, data.end_offset) < 0)
-        {
-            * = to_remove.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
-        }
     }
 }
 
@@ -1451,6 +1455,45 @@ fn rangeIsCharDataType(nt: i32): bool {
     return nt == 3 || nt == 4 || nt == 7 || nt == 8;
 }
 
+fn rangeHasContainedDoctype(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32): bool {
+    if (jsSameObj(sc, ec)) {
+        if (so == eo || rangeIsCharDataType(getNodeType(ctx, sc))) return false;
+        const cn = getChildNodesProp(ctx, sc);
+        defer JS_FreeValue(ctx, cn);
+        const clen = getArrayLen(ctx, cn);
+        const end_idx = if (eo < clen) eo else clen;
+        let i: u32 = so;
+        while (i < end_idx) : (i += 1) {
+            const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+            const is_dt = jsIsObj(ch) && getNodeType(ctx, ch) == 10;
+            JS_FreeValue(ctx, ch);
+            if (is_dt) return true;
+        }
+        return false;
+    }
+
+    const root = computeCommonAncestor(ctx, sc, ec);
+    defer JS_FreeValue(ctx, root);
+    if (!jsIsObj(root) || getNodeType(ctx, root) != 9) return false;
+
+    const cn = getChildNodesProp(ctx, root);
+    defer JS_FreeValue(ctx, cn);
+    const clen = getArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+        const is_dt = jsIsObj(ch) && getNodeType(ctx, ch) == 10;
+        JS_FreeValue(ctx, ch);
+        if (is_dt &&
+            compareBoundaryPointsInternal(ctx, root, i, sc, so) >= 0 &&
+            compareBoundaryPointsInternal(ctx, root, i + 1, ec, eo) <= 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, frag: JSValue) {
     if (jsSameObj(sc, ec)) {
         if (so == eo) return;
@@ -1614,6 +1657,10 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     const frag = newDocumentFragment(ctx);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
     if (data.collapsed) return frag;
+    if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {
+        JS_FreeValue(ctx, frag);
+        return webidlThrowDOMException(ctx, "The operation would yield an incorrect node tree.", "HierarchyRequestError");
+    }
 
     const sc = data.start_container;
     const so = data.start_offset;
@@ -1800,6 +1847,10 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     const frag = newDocumentFragment(ctx);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
     if (data.collapsed) return frag;
+    if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {
+        JS_FreeValue(ctx, frag);
+        return webidlThrowDOMException(ctx, "The operation would yield an incorrect node tree.", "HierarchyRequestError");
+    }
     cloneRangeInto(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset, frag);
     return frag;
 }
