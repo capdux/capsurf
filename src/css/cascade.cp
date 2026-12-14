@@ -755,8 +755,12 @@ fn resolveMarkerContentWithStack(
     stack: *CssCounterStack,
     out_buf: []u8,
 ): usize? {
-    const has_quote_kw = (std.mem.indexOf(u8, expr, "open-quote") != null) || (std.mem.indexOf(u8, expr, "close-quote") != null);
-    if (!has_quote_kw) {
+    const has_quote_kw = (std.mem.indexOf(u8, expr, "open-quote") != null) ||
+        (std.mem.indexOf(u8, expr, "close-quote") != null) ||
+        (std.mem.indexOf(u8, expr, "no-open-quote") != null) ||
+        (std.mem.indexOf(u8, expr, "no-close-quote") != null);
+    const has_escape = std.mem.indexOfScalar(u8, expr, '\\') != null;
+    if (!has_quote_kw && !has_escape) {
         return resolvePseudoContentExpr(expr, node, stack, out_buf);
     }
     const open_q: []const u8 = if (st.marker_has_quotes)
@@ -14319,33 +14323,37 @@ pub struct Cascade {
             }
 
             // ::marker counter-reset / counter-increment / counter-set and content resolution
+            // ::marker only exists on list-item boxes; avoid running marker counter ops on html/body/ol.
             pre_marker_scope_base = stack.count;
-            if (st.marker_counter_reset_count > 0) {
-                has_marker_reset = true;
-                let mri: usize = 0;
-                while (mri < st.marker_counter_reset_count) : (mri += 1) {
-                    const mop = &st.marker_counter_resets[mri];
-                    stack.pushResetScoped(mop.name[0..mop.name_len], mop.val, mop.reversed, pre_marker_scope_base);
+            const has_marker_box = !is_contents && (st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0));
+            if (has_marker_box) {
+                if (st.marker_counter_reset_count > 0) {
+                    has_marker_reset = true;
+                    let mri: usize = 0;
+                    while (mri < st.marker_counter_reset_count) : (mri += 1) {
+                        const mop = &st.marker_counter_resets[mri];
+                        stack.pushResetScoped(mop.name[0..mop.name_len], mop.val, mop.reversed, pre_marker_scope_base);
+                    }
                 }
-            }
-            if (st.marker_counter_inc_count > 0) {
-                let mii: usize = 0;
-                while (mii < st.marker_counter_inc_count) : (mii += 1) {
-                    const mop = &st.marker_counter_incs[mii];
-                    stack.increment(mop.name[0..mop.name_len], mop.val);
+                if (st.marker_counter_inc_count > 0) {
+                    let mii: usize = 0;
+                    while (mii < st.marker_counter_inc_count) : (mii += 1) {
+                        const mop = &st.marker_counter_incs[mii];
+                        stack.increment(mop.name[0..mop.name_len], mop.val);
+                    }
                 }
-            }
-            if (st.marker_counter_set_count > 0) {
-                let msi: usize = 0;
-                while (msi < st.marker_counter_set_count) : (msi += 1) {
-                    const mop = &st.marker_counter_sets[msi];
-                    stack.setCounter(mop.name[0..mop.name_len], mop.val);
+                if (st.marker_counter_set_count > 0) {
+                    let msi: usize = 0;
+                    while (msi < st.marker_counter_set_count) : (msi += 1) {
+                        const mop = &st.marker_counter_sets[msi];
+                        stack.setCounter(mop.name[0..mop.name_len], mop.val);
+                    }
                 }
-            }
-            if (st.has_marker_content && st.marker_content_expr_len > 0) {
-                if (wlen := resolveMarkerContentWithStack(st.marker_content_expr_buf[0..st.marker_content_expr_len], node, st, stack, st.marker_resolved_content_buf[0..])) {
-                    st.marker_resolved_content_len = wlen;
-                    st.has_marker_resolved_content = true;
+                if (st.has_marker_content && st.marker_content_expr_len > 0) {
+                    if (wlen := resolveMarkerContentWithStack(st.marker_content_expr_buf[0..st.marker_content_expr_len], node, st, stack, st.marker_resolved_content_buf[0..])) {
+                        st.marker_resolved_content_len = wlen;
+                        st.has_marker_resolved_content = true;
+                    }
                 }
             }
 

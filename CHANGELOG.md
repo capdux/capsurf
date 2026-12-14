@@ -7754,3 +7754,9 @@
 - `src/js/impl/element_ext_impl.cp` & `src/js/impl/index_doc_ext_impl.cp`: `qjs_element_sync_attrs`、`matches` `#id` 快路径、`deFindLightElementById` 改用 `getAttribute("id")` 绕开 `<form>` proxy 命名属性全树扫描。
 - `src/js/impl/html_image_iframe_impl.cp`: `iiApplyLoadedIframeHtml` 通过 `Object.defineProperty` 写入 `_contentType`/`contentType`。
 - `GEMINI.md`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 固化第 2 轮 3h 审计规则并记录 Phase 1562 进展。
+
+## Phase 1563: `marker-quotes` / `marker-counter` / `contenttype_datauri_02` 三连全绿 (2026-12-14)
+- `src/css/cascade.cp`: `resolveCountersRecursive` 用 `has_marker_box` 守卫 `::marker` 计数器操作（`marker-counter.html` **1/1 PASS, 70ms**）；`resolveMarkerContentWithStack` 覆盖 `\XXXX` 转义与 `no-open-quote`/`no-close-quote`（`marker-quotes.html` **1/1 PASS, 83ms**）；`/css/css-lists/` 升至 **125/182 (341/422)**。
+- `src/js/impl/html_image_iframe_impl.cp`: `iiExecuteIframeInlineScripts` 在 `collect(doc)` 后增加 `doc.querySelectorAll("script")` 兜底（`contenttype_datauri_02.html` **1/1 PASS, 126ms**）。
+- `src/js/impl/index_boot_impl.cp`: `ibCopyCloneFormState` 由 O(N²) `children[i]` 改为 O(N) `firstElementChild`/`nextElementSibling` 遍历。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1563 进展。

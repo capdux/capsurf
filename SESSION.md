@@ -10717,3 +10717,16 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 5 个回归用例全部 **1/1 PASS**（`counter-slot-order`, `counter-slot-order-scoping`, `counter-list-item-slot-order`, `counter-list-item-2`, `counter-reset-reversed-siblings-003`）；
   - `element_ext_impl.cp` & `index_doc_ext_impl.cp`：绕开 `<form>` proxy 命名属性全树扫描（`Element-matches`/`ParentNode-querySelector-All` 仍超时待抓新栈）；`html_image_iframe_impl.cp`：修复 iframe `contentType` 只读属性写入（`contenttype_datauri_02` 在 `bin/main` CDP 已通过，在 `wpt_native_cli` 仍未完成待查 `wpt_native_runner.cp`）；
   - 完成第 2 轮 3h 审计并固化 `/dev/shm` `-fno-llvm` 链接加速与 `128MB` Debug 栈至 `GEMINI.md`。
+
+---
+
+## [2026-12-14 20:48:30] Phase 1563: `marker-quotes` / `marker-counter` / `contenttype_datauri_02` 三连全绿 (`/css/css-lists/` 125/182!)
+
+### **[Agent]**
+- **Phase 1563 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-lists/marker-quotes.html`：**1/1 PASS (83ms)**（`cascade.cp` `resolveMarkerContentWithStack` 覆盖 `\XXXX` 转义与 `no-open-quote`/`no-close-quote`）；
+  - `css/css-lists/marker-counter.html`：**1/1 PASS (70ms)**（`cascade.cp` 新增 `has_marker_box` 守卫避免在 `html`/`body`/`ol` 上误建/累加 `my-counter`）；
+  - `dom/nodes/Document-contentType/contentType/contenttype_datauri_02.html`：**1/1 PASS (126ms)**（`html_image_iframe_impl.cp` `collect(doc)` 后增 `querySelectorAll("script")` 兜底）；
+  - 6 个回归用例全部 **1/1 PASS (769ms)**（`list-type-none-style-image`, `counter-slot-order`, `counter-slot-order-scoping`, `counter-list-item-slot-order`, `counter-list-item-2`, `counter-reset-reversed-siblings-003`）；
+  - `/css/css-lists/` 推进至 **125/182 (341/422)**（本轮会话连续 **+7** 项：`118→125/182`！）；
+  - `index_boot_impl.cp`：`ibCopyCloneFormState` 改为 O(N) `firstElementChild`/`nextElementSibling` 游标遍历。

@@ -5478,3 +5478,8 @@
 ## Phase 1562: `list-style-image` / `quotes` / `::marker` 计数器支持与 `<form>` Proxy 绕行
 - **`list-style-image` 与 `::marker` 计数器/引号**：补齐 `PROP_LIST_STYLE_IMAGE` 后 `list-type-none-style-image.html` 一次性通过（79ms）；补齐 `PROP_QUOTES` 与 `decodeCssStringInto` 后 `marker-quotes.html` 仅剩 `57px` 差异。
 - **`<form>` Proxy 命名属性绕行**：`form.id` 在 HTML 规范下会被 `<input name="id">` 遮蔽而触发全树扫描，统一改用 `getAttribute("id")`。
+
+## Phase 1563: `::marker` 计数器作用域守卫、`contenttype_datauri_02` 与 `cloneNode` O(N) 优化
+- **`::marker` 仅限 `list-item` 盒**：无限定选择器 `::marker { counter-increment: my-counter }` 此前在 `html`/`body`/`ol` 上也执行，触发自动建栈与提前递增；加 `has_marker_box` 守卫后 `marker-counter.html` 立即全绿。
+- **`::marker` `\XXXX` 转义解码**：补齐含 `\` 转义但无 `open-quote` 的快路径判定后 `marker-quotes.html` 一次性清零 `57px` 差异。
+- **iframe 内联脚本收集兜底**：`newDoc._children` 为空时 `querySelectorAll("script")` 兜底执行，`contenttype_datauri_02.html` 立即全绿（126ms）。

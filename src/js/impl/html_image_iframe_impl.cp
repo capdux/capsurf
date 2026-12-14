@@ -2550,6 +2550,20 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    for (var i = 0; i < kids.length; i++) collect(kids[i]);
             \\  }
             \\  collect(doc);
+            \\  if (scripts.length === 0 && typeof doc.querySelectorAll === "function") {
+            \\    try {
+            \\      var qsaScripts = doc.querySelectorAll("script");
+            \\      for (var qi = 0; qi < qsaScripts.length; qi++) {
+            \\        var qs = qsaScripts[qi];
+            \\        if (!qs) continue;
+            \\        var inTpl = false;
+            \\        for (var qp = qs.parentNode; qp; qp = qp.parentNode) {
+            \\          if (qp.nodeType === 1 && String(qp.tagName || qp.localName || "").toLowerCase() === "template") { inTpl = true; break; }
+            \\        }
+            \\        if (!inTpl) scripts.push(qs);
+            \\      }
+            \\    } catch (e) {}
+            \\  }
             \\  if (scripts.length === 0) return Promise.resolve();
             \\  var policies = [];
             \\  if (opts && opts.cspHeader) policies.push(String(opts.cspHeader));

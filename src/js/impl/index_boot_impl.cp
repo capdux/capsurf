@@ -1036,28 +1036,14 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
             JS_FreeValue(ctx, dc);
         }
 
-        let sk = JS_GetPropertyStr(ctx, src, "children");
-        if (!ibIsObj(sk)) {
-            JS_FreeValue(ctx, sk);
-            sk = JS_GetPropertyStr(ctx, src, "_children");
-        }
-        let dk = JS_GetPropertyStr(ctx, dst, "children");
-        if (!ibIsObj(dk)) {
-            JS_FreeValue(ctx, dk);
-            dk = JS_GetPropertyStr(ctx, dst, "_children");
-        }
-        if (ibIsObj(sk) && ibIsObj(dk)) {
-            const sk_len = ibGetArrayLen(ctx, sk);
-            const dk_len = ibGetArrayLen(ctx, dk);
-            const min_len = if (sk_len < dk_len) sk_len else dk_len;
+        let s_item = JS_GetPropertyStr(ctx, src, "firstElementChild");
+        let d_item = JS_GetPropertyStr(ctx, dst, "firstElementChild");
+        if (ibIsObj(s_item) && ibIsObj(d_item)) {
             const gt = JS_GetGlobalObject(ctx);
             defer JS_FreeValue(ctx, gt);
             const up_fn = JS_GetPropertyStr(ctx, gt, "upgradeElement");
             defer JS_FreeValue(ctx, up_fn);
-            let i: i32 = 0;
-            while (i < min_len) : (i += 1) {
-                const s_item = JS_GetPropertyUint32(ctx, sk, @as(u32, i));
-                const d_item = JS_GetPropertyUint32(ctx, dk, @as(u32, i));
+            while (ibIsObj(s_item) && ibIsObj(d_item)) {
                 let up_d = JS_DupValue(ctx, d_item);
                 if (JS_IsFunction(ctx, up_fn)) {
                     let u_args: [1]JSValue = [d_item];
@@ -1072,12 +1058,16 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
                 const next = ibCopyCloneFormState(ctx, s_item, up_d, true);
                 JS_FreeValue(ctx, next);
                 JS_FreeValue(ctx, up_d);
+                const s_next = JS_GetPropertyStr(ctx, s_item, "nextElementSibling");
+                const d_next = JS_GetPropertyStr(ctx, d_item, "nextElementSibling");
                 JS_FreeValue(ctx, s_item);
                 JS_FreeValue(ctx, d_item);
+                s_item = s_next;
+                d_item = d_next;
             }
         }
-        JS_FreeValue(ctx, sk);
-        JS_FreeValue(ctx, dk);
+        JS_FreeValue(ctx, s_item);
+        JS_FreeValue(ctx, d_item);
     }
 
     return JS_DupValue(ctx, dst);
