@@ -4309,17 +4309,29 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     spanned_items.items[sj] = tmp;
                 }
             }
-            for (sp of spanned_items.items) {
-                let span_indices: std.ArrayListUnmanaged(usize) = .empty;
-                let ti2 = sp.start;
-                while (ti2 < sp.end && ti2 < tracks.items.len) : (ti2 += 1) {
-                    span_indices.append(p.alloc, ti2) catch {};
+            let batch_start: usize = 0;
+            while (batch_start < spanned_items.items.len) {
+                const cur_span = spanned_items.items[batch_start].end - spanned_items.items[batch_start].start;
+                let batch_end = batch_start + 1;
+                while (batch_end < spanned_items.items.len &&
+                    (spanned_items.items[batch_end].end - spanned_items.items[batch_end].start) == cur_span) : (batch_end += 1) {}
+                let pass_kind: u8 = 0;
+                while (pass_kind < 4) : (pass_kind += 1) {
+                    const is_base = (pass_kind < 2);
+                    let bi = batch_start;
+                    while (bi < batch_end) : (bi += 1) {
+                        const sp = spanned_items.items[bi];
+                        let span_indices: std.ArrayListUnmanaged(usize) = .empty;
+                        let ti2 = sp.start;
+                        while (ti2 < sp.end && ti2 < tracks.items.len) : (ti2 += 1) {
+                            span_indices.append(p.alloc, ti2) catch {};
+                        }
+                        if (span_indices.items.len == 0) continue;
+                        const size_val = if (pass_kind == 0 || pass_kind == 2) sp.min else sp.max;
+                        p2DistributeSpan(p, tracks.items, span_indices.items, size_val, pass_kind, is_base);
+                    }
                 }
-                if (span_indices.items.len == 0) continue;
-                p2DistributeSpan(p, tracks.items, span_indices.items, sp.min, 0, true);
-                p2DistributeSpan(p, tracks.items, span_indices.items, sp.max, 1, true);
-                p2DistributeSpan(p, tracks.items, span_indices.items, sp.min, 2, false);
-                p2DistributeSpan(p, tracks.items, span_indices.items, sp.max, 3, false);
+                batch_start = batch_end;
             }
         }
 

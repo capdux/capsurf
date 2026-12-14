@@ -10785,3 +10785,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `animations/clip-path-interpolation-discrete.html`：**168/168 PASS (100%)**（`animations_css_impl.cp` 3 处 `clip-path: unset → "none"`）；
   - `animations/clip-path-shape-interpolation-with-zoom.html`：**1/1 PASS**（清零全部 **56,208px** 误差，`cascade.cp` 新增 `parseClipPathValue`/`interpolateClipPath` 原地写入 `out: *ClipPath`）；
   - 仅余最后 2 项：`interpolation.html` (`1/3`)、`clip-path-svg-text-backdrop-filter.html` (`214px`)。
+
+---
+
+## [2026-12-14 21:22:30] Phase 1569: `grid-content-sized-columns-resolution` 39→41/42 (+2，仅差最后 1 子测!)
+
+### **[Agent]**
+- **Phase 1569 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-grid/parsing/grid-content-sized-columns-resolution.html`：**39/42 → 41/42 (+2 subtests, 3.64s)**（`window_css_used_p2_impl.cp` 按 span 分组依次跑 pass 0/1/2/3，`gridMaxContentFixedAndAutoAboveLimits` 与 `gridAutoAndFixedFixedAndMaxContentFixed` 双转绿！仅余最后 1 条 `gridAutoAndMinContentFixedAndMinContent`）；
+  - `src/js/impl/window_css_gcs_impl.cp`：`anim_re_keys` 追加 `clip-path`/`shape-outside` 带 `round ` 重算规范化（`interpolation.html` 仍 `1/3`）。

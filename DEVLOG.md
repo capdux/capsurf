@@ -5503,3 +5503,6 @@
 ## Phase 1568: `@keyframes` `clip-path` 插值与 `unset` 归一化
 - **`clip-path` 关键帧插值**：`applyAnimationKeyframes` 原地通过 `out: *ClipPath` 对同顶点数 `Polygon`（含 `shape()`/`path()`）逐点插值，并无缝衔接 `eff_zoom` 像素缩放，`clip-path-shape-interpolation-with-zoom.html` 一次性从 `56,208px` 降至 `0px`。
 - **`unset → "none"` 归一化**：`clip-path` 为非继承属性，3 处关键帧路径统一将 `unset` 映射为 `"none"`，`clip-path-interpolation-discrete.html` 达成 **168/168 (100%)**。
+
+## Phase 1569: CSS Grid §11.5 按 span 分组四阶段分配
+- **避免较窄跨轨提前撑破限额**：原先逐元素连续执行 4 个 pass 会让窄元素的 `max-content` 提前撑破 `minmax(max-content, 15px)` 上限；按 `cur_span` 分组依次执行 pass 0/1/2/3 后，`gridMaxContentFixedAndAutoAboveLimits` 与 `gridAutoAndFixedFixedAndMaxContentFixed` 同时转绿（`39→41/42`）。

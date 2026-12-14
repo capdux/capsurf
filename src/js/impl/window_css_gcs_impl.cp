@@ -2260,7 +2260,8 @@ fn gcsBuildLiveComputedMap(
         const mv = mv_opt.?;
         if (!gcsContainsAsciiCI(mv, "calc(") && !gcsContainsAsciiCI(mv, "sibling-") &&
             !gcsContainsAsciiCI(mv, "min(") && !gcsContainsAsciiCI(mv, "max(") &&
-            !gcsContainsAsciiCI(mv, "clamp(")) continue;
+            !gcsContainsAsciiCI(mv, "clamp(") &&
+            !((std.mem.eql(u8, ks, "clip-path") || std.mem.eql(u8, ks, "shape-outside")) && gcsContainsAsciiCI(mv, "round "))) continue;
         const pv_opt = gcsMapGetOpt(ctx, alloc, pre_snapshot, ks);
         const changed_by_anim = (pv_opt == null) || !std.mem.eql(u8, mv, pv_opt.?);
         const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, ks);
