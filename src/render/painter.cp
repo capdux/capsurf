@@ -4181,8 +4181,38 @@ fn advanceInlineScaledX(
             if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed && cst.float_mode == FloatMode.None) {
                 const is_inline_flow = !cst.display.is_keyword && cst.display.pair.outside == .Inline && cst.display.pair.inside == .Flow;
                 if (cst.display.isContents() || is_inline_flow) {
+                    if (cst.has_before_content && cst.before_content_len > 0 && @as(usize, cid) < rects.len) {
+                        let b_not_none = true;
+                        if (bd := cst.before_display) {
+                            if (bd.isNone()) b_not_none = false;
+                        }
+                        if (b_not_none) {
+                            const cr = rects[@as(usize, cid)];
+                            if (cr.visible && @abs(cr.y - target_y) < fsz * 0.5) {
+                                const btxt = cst.before_content_buf[0..cst.before_content_len];
+                                const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
+                                cur_x.* = base_x + @as(f32, @floatFromInt(countUtf8Cols(btxt))) * scaled_h;
+                                have_item.* = true;
+                            }
+                        }
+                    }
                     if (advanceInlineScaledX(doc, styles, rects, cid, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, depth + 1)) {
                         return true;
+                    }
+                    if (cst.has_after_content && cst.after_content_len > 0 && @as(usize, cid) < rects.len) {
+                        let a_not_none = true;
+                        if (ad := cst.after_display) {
+                            if (ad.isNone()) a_not_none = false;
+                        }
+                        if (a_not_none) {
+                            const cr = rects[@as(usize, cid)];
+                            if (cr.visible && @abs(cr.y - target_y) < fsz * 0.5) {
+                                const atxt = cst.after_content_buf[0..cst.after_content_len];
+                                const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
+                                cur_x.* = base_x + @as(f32, @floatFromInt(countUtf8Cols(atxt))) * scaled_h;
+                                have_item.* = true;
+                            }
+                        }
                     }
                 } else if (!cst.display.is_keyword && cst.display.pair.outside == .Inline && @as(usize, cid) < rects.len) {
                     const cr = rects[@as(usize, cid)];
@@ -4820,7 +4850,27 @@ fn paintNodeRecursive(
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
-                canvas.drawScaledTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
+                let before_x = r.x + pad_l;
+                if (!style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
+                    let ifc_root = node.parent;
+                    let guard: usize = 0;
+                    while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
+                        const ist = &styles[@as(usize, ifc_root)];
+                        const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow);
+                        if (!is_ifc_transparent) break;
+                        const ip = doc.nodes.items[@as(usize, ifc_root)].parent;
+                        if (ip == NULL_NODE) break;
+                        ifc_root = ip;
+                    }
+                    let cur_ix: f32 = 0.0;
+                    let have_ix = false;
+                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
+                        if (have_ix) {
+                            before_x = @max(before_x, cur_ix + pad_l);
+                        }
+                    }
+                }
+                canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
             } else {
                 canvas.drawTextClipped(r.x + pad_l + 1.0, r.y + pad_t + 2.0, before_pseudo_txt, paint_style.text_color, active_clip);
             }

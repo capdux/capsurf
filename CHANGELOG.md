@@ -7651,3 +7651,9 @@
 - `src/layout/taffy_driver.cp`: 新增 `td_nodeHasBeforeContent`/`td_nodeHasAfterContent`，修复 `td_findAdjacentIfcLeaf` 与 `td_applyIfcChildVerticalAlign` 对仅含 `::before`/`::after` 空 `<span>` 的空白保留与基线偏移，`counter-003.html` **1/1 (100% PASS)**。
 - `src/js/impl/node_core_impl.cp`: `getNodeType` 补齐 `node.u.uint64 == 0` 空指针守卫，`postInsertHooks`/`detachChildInternal` 对 `<style>` 子节点变动清空 `_sheet` 缓存，`Node-appendChild-script-and-style.html` **5/5 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1543 进展。
+
+## Phase 1544: `list-style-position-001` (1/1) (2026-12-14)
+- `src/css/cascade.cp`: `formatListMarker` 增加 `is_implicit_li` 判定，使无 `<ul>`/`<ol>` 祖先的裸 `<li>` 输出默认圆点标记，`list-style-position-001.html` **1/1 (100% PASS)**。
+- `src/render/painter.cp`: `advanceInlineScaledX` 与 `paintNodeRecursive` 补齐 `::before`/`::after` 缩放文本步进与对齐。
+- `src/js/impl/node_core_impl.cp`: `el_proto` 同步覆写 `ownerDocument` 为 `qjs_node_get_owner_document`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1544 进展。

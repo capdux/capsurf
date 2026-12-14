@@ -501,7 +501,8 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     }
     const pnode = &doc.nodes.items[@as(usize, node.parent)];
     const is_ol_ul = owner_id != NULL_NODE;
-    if (!is_ol_ul && !style.display.isListItem()) return "";
+    const is_implicit_li = node.hasTag("li") && style.weights[PROP_DISPLAY] == 0;
+    if (!is_ol_ul && !style.display.isListItem() && !is_implicit_li) return "";
     if (style.has_marker_content_none) return "";
     if (style.has_list_style_string) {
         return style.list_style_string_buf[0..style.list_style_string_len];

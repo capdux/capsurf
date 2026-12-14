@@ -5405,3 +5405,7 @@
 ## Phase 1543: MOLI 空 `<span>` 伪元素边界与 `<style>` 子节点缓存失效
 - **伪元素叶子 IFC 边界与基线**：`td_findAdjacentIfcLeaf` 与 `td_applyIfcChildVerticalAlign` 原仅检查 `BoxTree` 的 `first_child`，忽略挂在 `grid_placements` 上的 `before_content`/`after_content`；补充 `td_nodeHasBeforeContent`/`td_nodeHasAfterContent` 后打通 `counter-003.html`。
 - **`<style>` 子节点变更与 `getNodeType` 防护**：在向 `<style>` 插入/移除子节点时同步清空 `parent._sheet` 并递增 `__capsurf_cssom_epoch`，并在 `getNodeType` 拦截 `node.u.uint64 == 0` 杜绝空对象指针段错误，`Node-appendChild-script-and-style` 5/5 全绿。
+
+## Phase 1544: 裸 `<li>` 默认列表标记与 `Element.prototype.ownerDocument` 对齐
+- **裸 `<li>` 标记**：`formatListMarker` 原要求 `is_ol_ul || style.display.isListItem()`，遗漏了无列表容器祖先且未覆盖 `display` 的裸 `<li>`；补充 `is_implicit_li` 后 `list-style-position-001.html` 立即全绿。
+- **`el_proto.ownerDocument`**：`qjs_patch_node_core` 原仅在 `node_proto` 覆写了 `ownerDocument`，补齐 `el_proto` 后保持与 `Node.prototype` 一致的祖先 `Document` 查找语义。

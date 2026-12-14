@@ -10501,3 +10501,20 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html`：**1/1 PASS (5/5 subtests, 139ms)**（`node_core_impl.cp` 加固 `getNodeType` 空对象指针守卫、`postInsertHooks`/`detachChildInternal` 清空 `<style>` `_sheet` 缓存）-> `/dom/nodes/` 推进至 **237+/251 (94.4%+)**。
 - **架构答复**：确认可信第一方前端应用完全可以用 CP 编译为 `.so` 动态库挂载至 CapSurf 底座（绕过 QuickJS 与 JS↔CP 胶水层，业务计算/DOM 批量更新提速数倍至数十倍、单实例内存降至百 KB 级），同时说明沙箱隔离边界（不可用于不可信公网网页）与 ABI 稳定性前提，建议与 QuickJS 双轨并存。
 - **恢复双路子智能体**：重派 Phase 1544 两路全新子智能体并行推进。
+
+---
+
+## [2026-12-14 18:29:00] Phase 1544: `list-style-position-001` (1/1) 全绿 + 桌面应用与媒体/WebGL/DevTools 架构评估
+
+### **[User]**
+> 这种架构,是否适合做桌面应用呢? 与其他几个套 chrome的框架相比如何? 文件小(十几兆), 性能高, 内存占用低
+> 复杂媒体/WebGL/DevTools 不及 Chromium）这些 能在 CapSurf 中解决吗
+
+### **[Agent]**
+- **架构答复**：
+  - 对比 Electron/CEF（100~250MB+、150~300MB+ 内存）、Tauri/Wails（5~20MB、依赖系统 WebView、50~150MB+ 内存），CapSurf（CP 底座 + CP 动态库前端）在自有 UI 桌面工具场景具备十几 MB、三端一致、毫秒启动、百 KB~数 MB 内存、零 IPC 优势。
+  - DevTools（复用已有 `src/cdp/`）、WebGL/GPU（`wgpu-native`/ANGLE/OpenGL ES）、音视频硬解（优先调用 macOS `VideoToolbox`、Windows `MediaFoundation`、Linux `GStreamer`/`VA-API`）均可在 CapSurf 中解决且保持体积可控。
+- **Phase 1544 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 32.57s）**：
+  - `css/css-lists/list-style-position-001.html`：**1/1 PASS (1/1 subtest, 76ms)**（`cascade.cp` `is_implicit_li` 允许未覆盖 `display` 的裸 `<li>` 输出默认圆点）-> `/css/css-lists/` 推进至 **124/182**。
+  - `src/render/painter.cp`：`advanceInlineScaledX` 补齐 `::before`/`::after` 步进与对齐。
+  - `src/js/impl/node_core_impl.cp`：`el_proto` 覆写 `ownerDocument` 为 `qjs_node_get_owner_document`。

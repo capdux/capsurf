@@ -4311,6 +4311,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, el_proto, "removeChild", qjs_node_remove_child, 1);
         webidlDefineMethod(ctx, el_proto, "replaceChild", qjs_node_replace_child, 2);
         defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, el_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, el_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
