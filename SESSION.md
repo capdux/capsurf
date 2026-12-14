@@ -10741,3 +10741,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp`：新增 `::before`/`::after` `counter-reset`/`counter-set` 解析与作用域回收（`counters-scope-001..004` 误差全面下降：`645→587`, `2013→1686`, `732→576`, `280→236`），并移除会回归 `counter-list-item-2` / `counter-reset-reversed-siblings-003` 的 `has_shadowing_reset` 弹出；
   - `src/js/impl/node_core_impl.cp` & `src/js/impl/node_dom_core_impl.cp`：新增零分配 `isTemplateElement`/`isTemplateTag` 快速路径并前置 `_children` 缓存命中；
   - 锁定 `MutationObserver-document.html` 根因为 HTML 解析器渐进插入时未触发 `notifyMutation`。
+
+---
+
+## [2026-12-14 20:59:00] Phase 1565: `has_shadowing_reset` 精准收窄 & `/css/css-masking/clip-path/` 路线图确认
+
+### **[Agent]**
+- **Phase 1565 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `src/css/cascade.cp`：将 `has_shadowing_reset` 收窄至显式非反转的遮蔽式 `counter-reset`，退出时仅弹出非反转且遮蔽祖先的条目（`/css/css-lists/` 零回归保持 **129/182, 345/422**，`counter-003` `9739→3749`、`counters-001` `2446→1974`、`counters-003` `4623→3646`）；
+  - `/css/css-masking/clip-path/` 实测确认 **54/61 (211/230)**，并锁定余 7 项路线图（`shape()`/`path()` 解析可一次性打通 3 项推进至 `57/61`）。

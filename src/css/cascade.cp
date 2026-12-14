@@ -14337,7 +14337,7 @@ pub struct Cascade {
                             const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
                             rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
                         }
-                        if (Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
+                        if (!op.reversed && Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
                             has_shadowing_reset = true;
                         }
                         stack.pushResetScoped(cname, rval, op.reversed, scope_base);
@@ -14353,14 +14353,8 @@ pub struct Cascade {
                         } else if (is_rev) {
                             init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
                         }
-                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
-                            has_shadowing_reset = true;
-                        }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
-                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
-                            has_shadowing_reset = true;
-                        }
                         stack.pushResetScoped("list-item", 0, false, scope_base);
                     }
                 }
@@ -14547,7 +14541,24 @@ pub struct Cascade {
                 }
             }
             if (!is_contents) {
-                stack.count = if (has_marker_reset) pre_marker_scope_base else child_scope_base;
+                const limit_base = if (has_marker_reset) pre_marker_scope_base else child_scope_base;
+                if (has_shadowing_reset) {
+                    let write_idx = entry_stack_count;
+                    let read_idx = entry_stack_count;
+                    while (read_idx < limit_base && read_idx < stack.count) : (read_idx += 1) {
+                        const ent = stack.entries[read_idx];
+                        const ent_name = ent.name[0..ent.name_len];
+                        if (ent.reversed || !Cascade.stackHasCounterBefore(stack, ent_name, scope_base)) {
+                            if (write_idx != read_idx) {
+                                stack.entries[write_idx] = ent;
+                            }
+                            write_idx += 1;
+                        }
+                    }
+                    stack.count = write_idx;
+                } else {
+                    stack.count = limit_base;
+                }
             }
         }
     }

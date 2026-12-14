@@ -5487,3 +5487,7 @@
 ## Phase 1564: 伪元素 `counter-reset`/`counter-set` 作用域回收与 `ensureChildren` 快路径
 - **`::before`/`::after` 计数器隔离**：伪元素自身声明的 `counter-reset` 在解析完自身 `content` 后必须回退到 `pre_before_scope`/`pre_after_scope`，不得泄漏至宿主子节点或后续兄弟。
 - **`has_shadowing_reset` 回退复盘**：验证发现该弹出逻辑会导致 `counter-list-item-2` 与 `counter-reset-reversed-siblings-003` 回归，即时剔除后恢复 **129/182** 零回归基线。
+
+## Phase 1565: 遮蔽式 `counter-reset` 精准收窄与 `clip-path` `shape()`/`path()` 路线图
+- **精准压缩弹出**：仅弹出显式非反转且在 `stack[0..scope_base)` 存在同名祖先的条目，同时保留隐式 `<ol>` 与 `reversed()` 计数器，零回归收敛 `counter-003`（`9739→3749px`）、`counters-001`（`2446→1974px`）、`counters-003`（`4623→3646px`）。
+- **`clip-path` 下一步**：在 `cascade.cp` + `painter.cp` + `paint_extras.cp` 新增 `shape()` 与 `path()` 解析及 `zoom` 缩放，可推动 `/css/css-masking/clip-path/` 从 `54/61` 跃升至 `57/61`。
