@@ -1957,6 +1957,24 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
         }
     }
     if (startsWithIgnoreCase(s, "color(") && s[s.len - 1] == ')' && !hasWordPrefixCI(s, "from ")) {
+        if (std.mem.startsWith(u8, s, "color(srgb ") &&
+            std.mem.indexOf(u8, s, "none") != null &&
+            std.mem.indexOfScalar(u8, s, '%') == null &&
+            std.mem.indexOf(u8, s, "calc(") == null &&
+            std.mem.indexOf(u8, s, "var(") == null &&
+            std.mem.indexOf(u8, s, "currentcolor") == null)
+        {
+            let ci: usize = 11;
+            while (ci < s.len - 1) : (ci += 1) {
+                if (s[ci] == '.') {
+                    let cj = ci + 1;
+                    while (cj < s.len - 1 && s[cj] >= '0' && s[cj] <= '9') : (cj += 1) {}
+                    const frac_len = cj - (ci + 1);
+                    if ((frac_len == 7 || frac_len == 8) && s[cj - 1] != '0') return nctx.alloc.dupe(u8, s) catch val;
+                    ci = cj;
+                }
+            }
+        }
         if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
         const body = trimCss(s[6 .. s.len - 1]);
         const slash = splitTopLevelSlash(nctx.alloc, body);

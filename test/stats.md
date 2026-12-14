@@ -318,7 +318,7 @@
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **11+/23 (`sibling-index-keyframe-*` 10/11 PASS, 28/40 subtests, Phase 1464)** | `palette-mix` 与 `rotate` 转绿 (+2 文件/+4 子测)；仅余 `registered-properties-dynamic` (`--time`/`--angle` `calc`) |
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
-| `/css/css-position/static-position/` (26 全量) | **4/26 (4/26, 15.4%)** | Phase 1216 摸底；行内绝对定位静态位置与书写模式 reftest |
+| `/css/css-position/static-position/` (26 全量) | **6/26 (6/26, 23.1%, Phase 1573 `wpt_native_cli`)** | Phase 1573 **`inline-level-absolute-in-block-level-context-001`** & **`-010`** 双全绿（`taffy_driver.cp` `td_computeInlineAbsStaticX` 避让前置 float 并应用 `text-align`/`direction`） | 余 `002/003/005/006/008/009/011/012`、`htb-*`、`vlr/vrl-*` |
 | `/html/syntax/` (18 全量) | **6/18 (169/2,417, 33.3%)** | Phase 1217 摸底；`html5lib_url` (`dataset` TypeError)、SVG 大小写、命名字符实体与片段序列化 |
 | `/css/css-grid/grid-lanes/` (14 全量) | **10/14 (90/178, 71.4%)** | Phase 1217 摸底；`grid-lanes` shorthand 计算/序列化/valid 及 `grid-lanes-direction` 序列顺序 |
 | `/html/webappapis/` (56 全量) | **33/56 (435/541, 58.9%)** | Phase 1217 摸底；`Atomics.waitAsync`、event-handler reftest、`navigator`/`.py`、`document.write` in module、`reportError`/`queueMicrotask` |

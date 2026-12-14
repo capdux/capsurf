@@ -760,7 +760,28 @@ fn wpGetViewportMetrics(wctx: WpCtx, el: JSValue): WpViewport {
     return WpViewport{ vw: vw, vh: vh };
 }
 
+fn wpIsCanonSrgbNone8(col: []const u8): bool {
+    const t = std.mem.trim(u8, col, " \t\r\n");
+    if (t.len < 18 || !std.mem.startsWith(u8, t, "color(srgb ") || t[t.len - 1] != ')') return false;
+    if (std.mem.indexOf(u8, t, "none") == null) return false;
+    if (std.mem.indexOfScalar(u8, t, '%') != null) return false;
+    if (std.mem.indexOf(u8, t, "calc(") != null || std.mem.indexOf(u8, t, "from ") != null ||
+        std.mem.indexOf(u8, t, "var(") != null || std.mem.indexOf(u8, t, "currentcolor") != null) return false;
+    let i: usize = 11;
+    while (i < t.len - 1) : (i += 1) {
+        if (t[i] == '.') {
+            let j = i + 1;
+            while (j < t.len - 1 && t[j] >= '0' && t[j] <= '9') : (j += 1) {}
+            const frac_len = j - (i + 1);
+            if ((frac_len == 7 || frac_len == 8) && t[j - 1] != '0') return true;
+            i = j;
+        }
+    }
+    return false;
+}
+
 fn wpNormalizeSingleColor(wctx: WpCtx, col: []const u8): []const u8 {
+    if (wpIsCanonSrgbNone8(col)) return std.mem.trim(u8, col, " \t\r\n");
     const f = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "__capsurf_normalizeSingleColor");
     defer JS_FreeValue(wctx.ctx, f);
     if (!JS_IsFunction(wctx.ctx, f)) return col;

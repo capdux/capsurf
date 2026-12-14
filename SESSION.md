@@ -10823,3 +10823,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `css/filter-effects/filter-cb-abspos-inline-001.html`：**1/1 PASS (82ms)**（`cascade.cp` 新增 `PROP_FILTER = 151` / `has_filter_effect` + `moli_adapter.cp` 透传 `has_filter_effect` 与 `establishes_filter_containing_block`）；
   - `/css/filter-effects/` 实测校准 **146/164 (710/1002, 32.92s)**（余项集中于 `backdrop-filter` 像素合成）；
   - `window_css_gcs_impl.cp`：新增 SVG `stroke-width: 1px` / `clip: auto` 默认值回退至 `gcsEnsureLiveComputed` + `gcsResolveVarInAttr`（`variable-presentation-attribute` 仍 `31/48`）。
+
+---
+
+## [2026-12-14 21:45:00] Phase 1573: `/css/css-position/static-position/` 4→6/26 (+2)
+
+### **[Agent]**
+- **Phase 1573 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-position/static-position/`**：**4/26 → 6/26 (+2 files, 2.42s, 23.1%)**，`inline-level-absolute-in-block-level-context-001` & `-010` 双全绿（`taffy_driver.cp` 新增 `td_computeInlineAbsStaticX` 避让前置 float 并应用 `text-align`/`direction`）；
+  - `window_css_used_p2_impl.cp`, `window_css_used_p1_impl.cp`, `cssom_norm_impl.cp`, `window_css_rawmap_impl.cp`：新增 8 位 `color(srgb ... none)` 短路保护（`color-computed-rgb.html` 仍 `94/99`）。

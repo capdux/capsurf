@@ -7805,3 +7805,8 @@
 - `src/layout/moli_adapter.cp`: 透传 `cv.visual.has_filter_effect` 与 `establishes_filter_containing_block`，`filter-cb-abspos-inline-001.html` **1/1 PASS (82ms)**。
 - `src/js/impl/window_css_gcs_impl.cp`: 对 SVG `stroke-width: 1px` / `clip: auto` 默认值回退至 `gcsEnsureLiveComputed` + `gcsResolveVarInAttr`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1572 进展。
+
+## Phase 1573: `/css/css-position/static-position/` 4→6/26 (2026-12-14)
+- `src/layout/taffy_driver.cp`: 新增 `td_computeInlineAbsStaticX` 并在 `td_projectSubtree` 中计算块容器内 inline-level `position: absolute` 的水平静态位置（避让前置 float + 应用 `text-align`/`direction`），`inline-level-absolute-in-block-level-context-001` & `-010` 双全绿。
+- `src/js/impl/{window_css_used_p2_impl,window_css_used_p1_impl,cssom_norm_impl,window_css_rawmap_impl}.cp`: 新增 8 位小数 `color(srgb ... none)` 短路保护防止二次截断。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1573 进展。

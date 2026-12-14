@@ -1748,6 +1748,26 @@ fn canonicalizeRegisteredPropValImpl(
             const resolved_col = rwResolveCurrentColorFromTree(ctx, global_obj, alloc, el_opt, computed_map_opt, active_el_ref);
             col_val = rwReplaceCurrentColor(alloc, col_val, resolved_col);
         }
+        if (std.mem.startsWith(u8, col_val, "color(srgb ") &&
+            col_val.len >= 18 && col_val[col_val.len - 1] == ')' &&
+            std.mem.indexOf(u8, col_val, "none") != null &&
+            std.mem.indexOfScalar(u8, col_val, '%') == null &&
+            std.mem.indexOf(u8, col_val, "calc(") == null &&
+            std.mem.indexOf(u8, col_val, "from ") == null &&
+            std.mem.indexOf(u8, col_val, "var(") == null &&
+            std.mem.indexOf(u8, col_val, "currentcolor") == null)
+        {
+            let ri: usize = 11;
+            while (ri < col_val.len - 1) : (ri += 1) {
+                if (col_val[ri] == '.') {
+                    let rj = ri + 1;
+                    while (rj < col_val.len - 1 && col_val[rj] >= '0' && col_val[rj] <= '9') : (rj += 1) {}
+                    const frac_len = rj - (ri + 1);
+                    if ((frac_len == 7 || frac_len == 8) && col_val[rj - 1] != '0') return col_val;
+                    ri = rj;
+                }
+            }
+        }
         const nsc_fn = rwGetPropStr(ctx, global_obj, "__capsurf_normalizeSingleColor");
         defer JS_FreeValue(ctx, nsc_fn);
         if (JS_IsFunction(ctx, nsc_fn)) {

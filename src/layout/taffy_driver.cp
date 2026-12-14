@@ -3972,6 +3972,75 @@ fn td_computeRelativeOffsets(cv: *const stylo.ComputedValues, cb_w: f32, block_c
     return RelOffset{ dx: dx, dy: dy };
 }
 
+fn td_computeInlineAbsStaticX(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+    pnode: *const BoxNode,
+    parent_lbox_id: u32,
+    box_id: u32,
+    box_w: f32,
+    static_y: f32,
+    cur_abs_x: f32,
+    pcv: *const stylo.ComputedValues,
+): f32 {
+    if (parent_lbox_id == NULL_BOX || @as(usize, parent_lbox_id) >= layout_tree.boxes.items.len) {
+        return cur_abs_x;
+    }
+    const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
+    let line_left: f32 = p_cb.x;
+    let line_right: f32 = p_cb.x + p_cb.width;
+    let has_float: bool = false;
+
+    let sib_id = pnode.first_child;
+    while (sib_id != NULL_BOX_ID && sib_id != box_id) {
+        const sib_node = &ctx.box_tree.nodes.items[@as(usize, sib_id)];
+        const fl = sib_node.style.taffy_style.float;
+        if (fl != .None && sib_node.dom_node != NULL_NODE) {
+            const sib_lbox_id = layout_tree.boxForDomNode(sib_node.dom_node);
+            if (sib_lbox_id != NULL_BOX && @as(usize, sib_lbox_id) < layout_tree.boxes.items.len) {
+                const sbox = layout_tree.boxes.items[@as(usize, sib_lbox_id)].border_box;
+                const sm = layout_tree.boxes.items[@as(usize, sib_lbox_id)].margin;
+                const top_edge = sbox.y - sm.top;
+                const bot_edge = sbox.y + sbox.height + sm.bottom;
+                if (static_y >= top_edge && static_y < bot_edge) {
+                    has_float = true;
+                    if (fl == .Left) {
+                        const r_edge = sbox.x + sbox.width + sm.right;
+                        if (r_edge > line_left) line_left = r_edge;
+                    } else if (fl == .Right) {
+                        const l_edge = sbox.x - sm.left;
+                        if (l_edge < line_right) line_right = l_edge;
+                    }
+                }
+            }
+        } else if (!sib_node.style.out_of_flow && (sib_node.kind == .Text || sib_node.style.display.isInlineLevel())) {
+            // Inline content already precedes this box on the line; keep its measured static X.
+            return cur_abs_x;
+        }
+        sib_id = sib_node.next_sibling;
+    }
+
+    if (!has_float && pcv.inherited_box.direction != .Rtl && pcv.inherited_text.text_align == .Left) {
+        return cur_abs_x;
+    }
+    if (line_right < line_left) {
+        line_right = line_left;
+    }
+
+    const is_rtl = (pcv.inherited_box.direction == .Rtl);
+    const ta = pcv.inherited_text.text_align;
+    let anchor_x: f32 = line_left;
+    switch (ta) {
+        .Left => anchor_x = line_left,
+        .Right => anchor_x = line_right,
+        .Center => anchor_x = (line_left + line_right) * 0.5,
+        .Start, .Justify => anchor_x = if (is_rtl) line_right else line_left,
+        .End => anchor_x = if (is_rtl) line_left else line_right,
+    }
+
+    return if (is_rtl) (anchor_x - box_w) else anchor_x;
+}
+
 fn td_projectSubtree(
     ctx: *TaffyDriverCtx,
     layout_tree: *MoliLayoutTree,
@@ -4108,6 +4177,32 @@ fn td_projectSubtree(
             abs_y = res.abs_y;
             box_w = res.box_w;
             box_h = res.box_h;
+        }
+        if (node.style.display.isInlineLevel()
+            && !parent_display.isGridContainer()
+            && !parent_display.isFlexContainer()
+            && parent_display != .Inline
+            && parent_lbox_id != NULL_BOX)
+        {
+            if (pnode := parent_node_opt) {
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    if (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto) {
+                        if (pcv := td_getComputedValues(ctx.styles, pnode.dom_node)) {
+                            abs_x = td_computeInlineAbsStaticX(
+                                ctx,
+                                layout_tree,
+                                pnode,
+                                parent_lbox_id,
+                                box_id,
+                                box_w,
+                                abs_y,
+                                abs_x,
+                                pcv,
+                            );
+                        }
+                    }
+                }
+            }
         }
         if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
             const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];

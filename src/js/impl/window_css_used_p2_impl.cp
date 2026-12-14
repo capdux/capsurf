@@ -949,9 +949,30 @@ fn p2ResolveSysColorForScheme(alloc: std.mem.Allocator, is_dark: bool, val: []co
     return expanded;
 }
 
+fn p2IsCanonSrgbNone8(col: []const u8): bool {
+    const t = p2Trim(col);
+    if (t.len < 18 || !std.mem.startsWith(u8, t, "color(srgb ") || t[t.len - 1] != ')') return false;
+    if (std.mem.indexOf(u8, t, "none") == null) return false;
+    if (std.mem.indexOfScalar(u8, t, '%') != null) return false;
+    if (std.mem.indexOf(u8, t, "calc(") != null || std.mem.indexOf(u8, t, "from ") != null ||
+        std.mem.indexOf(u8, t, "var(") != null || std.mem.indexOf(u8, t, "currentcolor") != null) return false;
+    let i: usize = 11;
+    while (i < t.len - 1) : (i += 1) {
+        if (t[i] == '.') {
+            let j = i + 1;
+            while (j < t.len - 1 && t[j] >= '0' && t[j] <= '9') : (j += 1) {}
+            const frac_len = j - (i + 1);
+            if ((frac_len == 7 || frac_len == 8) && t[j - 1] != '0') return true;
+            i = j;
+        }
+    }
+    return false;
+}
+
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
     const is_dark = p2IsDarkColorScheme(p);
     const resolved_col = p2ResolveSysColorForScheme(p.alloc, is_dark, col);
+    if (p2IsCanonSrgbNone8(resolved_col)) return p2Trim(resolved_col);
     const j_c = jsNewString(p.ctx, resolved_col);
     defer JS_FreeValue(p.ctx, j_c);
     let args: [1]JSValue = [j_c];
