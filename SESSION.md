@@ -10462,3 +10462,17 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1540 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 17.96s）**：
   - `dom/nodes/ParentNode-querySelector-escapes.html`：**1/1 PASS (68/68 subtests, 142ms)** -> `/dom/nodes/` 推进至 **233+/251 (92.8%+)**（`selector_impl.cp` 修复引号外跳过 `\` 转义与 EOF 孤立 `\` 按 CSS Syntax 4.3.7 消费/解码为 `U+FFFD`）。
   - 另：`cssom_rules_impl.cp` 与 `window_css_gcs_impl.cp` 的 `hasUnbalancedVar` 回退尝试使 `test_variable_legal_values` 从 `19/23` 退回 `18/23`，已立即 `git checkout` 回退以保零回归。
+
+---
+
+## [2026-12-14 10:15:00] Phase 1541: 6 项全绿（`/css/css-lists/` +5 & `Document-createEvent-touchevent` 3/3）
+
+### **[Agent]**
+- **Phase 1541 编译与实测（`bin_wpt_dbg/wpt_native_cli`, `WPT_THREADS=1`, `systemd-run`, 23.93s）**：
+  - `/css/css-lists/` **5/5 全绿**（推进至 **121/182**）：
+    - `counter-reset-increment-set-display-contents.html` (**1/1, 76ms**)
+    - `counter-reset-reversed-pseudo-001.html` (**1/1, 66ms**) & `-003.html` (**1/1, 68ms**)
+    - `counter-reset-reversed-list-item.html` (**1/1, 68ms**) & `-start.html` (**1/1, 68ms**)
+    - 修复：`cascade.cp` `display: contents` 跳过计数器 reset/inc/set 并按树序独立统计 `reversed()` 增量；`moli_adapter.cp` 对 `has_marker_content_none` 映射 `.None` 抑制 `.ListMarker` 盒。
+  - `dom/nodes/Document-createEvent-touchevent.window.html`：**1/1 PASS (3/3 subtests, 128ms)** -> `/dom/nodes/` 推进至 **234+/251 (93.2%+)**（`index_doc_ext_impl.cp` 检查 `'ontouchstart' in this` 缺失抛 `NotSupportedError` 并映射 `DeviceMotionEvent`/`DeviceOrientationEvent`）。
+  - `dom/nodes/Document-createEvent.https.html`：**272/279**；`dom/nodes/query-target-in-load-event.html`：`0/1`（转交 Phase 1542）。

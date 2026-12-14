@@ -5393,3 +5393,7 @@
 
 ## Phase 1540: CSS 转义选择器列表分隔与 EOF 反斜杠 `U+FFFD` 规范化
 - **`selector_impl.cp` 词法对齐**：在 `splitTopLevelSelectorList`/`splitSelectorList` 引号外遇 `\` 跳过下一字符（防止 `\,` 误拆），且 `consumeCssEscape`/`unescapeCssIdent` 将 EOF 处的孤立 `\` 解码为 `U+FFFD`（`\xEF\xBF\xBD`），使 `ParentNode-querySelector-escapes` 68/68 全绿。
+
+## Phase 1541: CSS Lists 3 树序计数器统计与 `createEvent('TouchEvent')` 规范化
+- **`reversed()` 树序增量与 `display: contents`**：`collectReversedElementAndChildren` 原先合并累加元素自身与 `::before`/`::after` 增量导致 `last_inc` 取值错误；拆分为「元素自身 -> `::before` -> 子节点 -> `::after`」树序并跳过 `display: contents` 的计数器操作，同时在 `moli_adapter.cp` 尊重 `has_marker_content_none`，一举打通 5 项 `css-lists` 用例。
+- **`createEvent` 接口映射**：按规范在 `'ontouchstart' in document` 为假时对 `createEvent('TouchEvent')` 抛出 `NotSupportedError`。

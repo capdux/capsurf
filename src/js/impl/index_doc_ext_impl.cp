@@ -73,6 +73,7 @@ import {
     "quickjs.h",
     fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
 }
 
 const DE_PROP_C_W: i32 = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
@@ -597,9 +598,9 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, key, "compositionevent")) return "CompositionEvent";
     if (std.mem.eql(u8, key, "textevent")) return "TextEvent";
     if (std.mem.eql(u8, key, "customevent")) return "CustomEvent";
-    if (std.mem.eql(u8, key, "devicemotionevent") ||
-        std.mem.eql(u8, key, "deviceorientationevent") ||
-        std.mem.eql(u8, key, "event") ||
+    if (std.mem.eql(u8, key, "devicemotionevent")) return "DeviceMotionEvent";
+    if (std.mem.eql(u8, key, "deviceorientationevent")) return "DeviceOrientationEvent";
+    if (std.mem.eql(u8, key, "event") ||
         std.mem.eql(u8, key, "events") ||
         std.mem.eql(u8, key, "htmlevents") ||
         std.mem.eql(u8, key, "svgevents")) return "Event";
@@ -610,7 +611,8 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, key, "messageevent")) return "MessageEvent";
     if (std.mem.eql(u8, key, "mouseevent") || std.mem.eql(u8, key, "mouseevents")) return "MouseEvent";
     if (std.mem.eql(u8, key, "storageevent")) return "StorageEvent";
-    if (std.mem.eql(u8, key, "touchevent") || std.mem.eql(u8, key, "uievent") || std.mem.eql(u8, key, "uievents")) return "UIEvent";
+    if (std.mem.eql(u8, key, "touchevent")) return "TouchEvent";
+    if (std.mem.eql(u8, key, "uievent") || std.mem.eql(u8, key, "uievents")) return "UIEvent";
     return "";
 }
 
@@ -626,6 +628,18 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     defer arena.free(raw);
     const key = deAsciiLowerAlloc(arena, raw) catch return jsException();
     defer arena.free(key);
+
+    if (std.mem.eql(u8, key, "touchevent")) {
+        let has_touch = false;
+        if (deIsObj(this_val)) {
+            const touch_atom = JS_NewAtom(ctx, "ontouchstart");
+            has_touch = JS_HasProperty(ctx, this_val, touch_atom) > 0;
+            JS_FreeAtom(ctx, touch_atom);
+        }
+        if (!has_touch) {
+            return deThrowDomEx(ctx, "The operation is not supported.", "NotSupportedError");
+        }
+    }
 
     const ctor_name = deResolveEventCtorName(key);
     const ctor_slice = std.mem.span(ctor_name);

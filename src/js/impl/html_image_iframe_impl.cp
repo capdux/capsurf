@@ -3741,6 +3741,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  loadPromise.then(function (result) {
             \\    if (iframeEl._navSeq !== seq) return;
             \\    var finalNavUrl = (result && result.finalUrl) ? result.finalUrl : resolvedUrl;
+            \\    var navHashIdx = resolvedUrl ? resolvedUrl.indexOf("#") : -1;
+            \\    if (navHashIdx !== -1 && finalNavUrl && finalNavUrl.indexOf("#") === -1) {
+            \\      finalNavUrl += resolvedUrl.slice(navHashIdx);
+            \\    }
             \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      if (result && result.referrerPolicy) {

@@ -7633,3 +7633,9 @@
 ## Phase 1540: `ParentNode-querySelector-escapes` (68/68) (2026-12-14)
 - `src/js/impl/selector_impl.cp`: `splitTopLevelSelectorList` / `splitSelectorList` 引号外跳过 `\` 转义，并按 CSS Syntax 4.3.7 将末尾孤立 `\` 消费/解码为 `U+FFFD`，`ParentNode-querySelector-escapes.html` **68/68 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1540 进展。
+
+## Phase 1541: `/css/css-lists/` +5 & `Document-createEvent-touchevent` (3/3) (2026-12-14)
+- `src/css/cascade.cp` & `src/layout/moli_adapter.cp`: 修复 `display: contents` 跳过 `counter-reset`/`increment`/`set`、`reversed()` 按树序独立统计元素与 `::before`/`::after` 增量、以及 `::marker { content: none; }` 抑制 `.ListMarker` 盒，`counter-reset-*` **5 项全绿**，`/css/css-lists/` 升至 **121/182**。
+- `src/js/impl/index_doc_ext_impl.cp`: `createEvent('TouchEvent')` 校验 `'ontouchstart' in this` 缺失抛 `NotSupportedError`，并映射 `DeviceMotionEvent`/`DeviceOrientationEvent`，`Document-createEvent-touchevent.window.html` **3/3 (100% PASS)**。
+- `src/js/impl/html_image_iframe_impl.cp`: iframe 重定向/加载保留 `#fragment`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1541 进展。

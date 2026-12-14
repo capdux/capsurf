@@ -13355,50 +13355,48 @@ pub struct Cascade {
     ) {
         if (found_set.* || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
         const cnode = &doc.nodes.items[@as(usize, node_id)];
+        let is_contents = false;
         if (cnode.node_type == NodeType.Element && @as(usize, node_id) < styles.len) {
             const cst = &styles[@as(usize, node_id)];
             if (cst.display.isNone()) return;
-            const is_list_item = cst.display.isListItem() || cnode.hasTag("li");
-            const is_list_container = (cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu")) && !cst.has_counter_reset;
-            const resets_cname = !is_root_reset && (Cascade.styleHasCounterReset(cst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container));
-            if (resets_cname) return;
+            is_contents = cst.display.isContents();
+            if (!is_contents) {
+                const is_list_item = cst.display.isListItem() || cnode.hasTag("li");
+                const is_list_container = (cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu")) && !cst.has_counter_reset;
+                const resets_cname = !is_root_reset && (Cascade.styleHasCounterReset(cst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container));
+                if (resets_cname) return;
 
-            let inc: i32 = 0;
-            if (explicit_inc := Cascade.styleGetCounterInc(cst, cname)) {
-                inc = explicit_inc;
-            } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && !cst.has_counter_inc) {
-                inc = -1;
+                let inc: i32 = 0;
+                if (explicit_inc := Cascade.styleGetCounterInc(cst, cname)) {
+                    inc = explicit_inc;
+                } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && !cst.has_counter_inc) {
+                    inc = -1;
+                }
+
+                let set_val_opt = Cascade.styleGetCounterSet(cst, cname);
+                if (set_val_opt == null && std.mem.eql(u8, cname, "list-item") && cnode.hasTag("li")) {
+                    if (v_attr := cnode.getAttribute("value")) {
+                        set_val_opt = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null;
+                    }
+                }
+                if (sv := set_val_opt) {
+                    const eff_inc = if (inc != 0) inc else @as(i32, -1);
+                    resolved_start.* = sv - eff_inc - sum_inc.*;
+                    found_set.* = true;
+                    return;
+                }
+                if (inc != 0) {
+                    last_inc.* = inc;
+                    sum_inc.* += inc;
+                }
             }
             let bci: usize = 0;
             while (bci < cst.before_counter_inc_count) : (bci += 1) {
                 const bop = &cst.before_counter_incs[bci];
-                if (std.mem.eql(u8, bop.name[0..bop.name_len], cname)) {
-                    inc += bop.val;
+                if (std.mem.eql(u8, bop.name[0..bop.name_len], cname) && bop.val != 0) {
+                    last_inc.* = bop.val;
+                    sum_inc.* += bop.val;
                 }
-            }
-            let aci: usize = 0;
-            while (aci < cst.after_counter_inc_count) : (aci += 1) {
-                const aop = &cst.after_counter_incs[aci];
-                if (std.mem.eql(u8, aop.name[0..aop.name_len], cname)) {
-                    inc += aop.val;
-                }
-            }
-
-            let set_val_opt = Cascade.styleGetCounterSet(cst, cname);
-            if (set_val_opt == null && std.mem.eql(u8, cname, "list-item") && cnode.hasTag("li")) {
-                if (v_attr := cnode.getAttribute("value")) {
-                    set_val_opt = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null;
-                }
-            }
-            if (sv := set_val_opt) {
-                const eff_inc = if (inc != 0) inc else @as(i32, -1);
-                resolved_start.* = sv - eff_inc - sum_inc.*;
-                found_set.* = true;
-                return;
-            }
-            if (inc != 0) {
-                last_inc.* = inc;
-                sum_inc.* += inc;
             }
         }
         let ch = cnode.first_child;
@@ -13406,6 +13404,17 @@ pub struct Cascade {
             if (found_set.*) return;
             Cascade.collectReversedElementAndChildren(doc, styles, ch, cname, sum_inc, last_inc, found_set, resolved_start, false);
             ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        }
+        if (!found_set.* && cnode.node_type == NodeType.Element && @as(usize, node_id) < styles.len) {
+            const cst_after = &styles[@as(usize, node_id)];
+            let aci: usize = 0;
+            while (aci < cst_after.after_counter_inc_count) : (aci += 1) {
+                const aop = &cst_after.after_counter_incs[aci];
+                if (std.mem.eql(u8, aop.name[0..aop.name_len], cname) && aop.val != 0) {
+                    last_inc.* = aop.val;
+                    sum_inc.* += aop.val;
+                }
+            }
         }
     }
 
@@ -13453,78 +13462,81 @@ pub struct Cascade {
             is_contain_style = st.contain_style;
             is_contents = st.display.isContents();
 
-            // 1. counter-reset (explicit or implicit <ol>/<ul>/<menu>)
-            let reset_list_item = false;
-            if (st.has_counter_reset) {
-                let ri: usize = 0;
-                while (ri < st.counter_reset_count) : (ri += 1) {
-                    const op = &st.counter_resets[ri];
-                    const cname = op.name[0..op.name_len];
-                    if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
-                    let rval = op.val;
-                    if (op.reversed && !op.has_val) {
-                        const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
-                        rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
-                    }
-                    stack.pushResetScoped(cname, rval, op.reversed, scope_base);
-                }
-            }
-            if (!reset_list_item) {
-                if (node.hasTag("ol")) {
-                    const is_rev = node.hasAttribute("reversed");
-                    let init_val: i32 = 0;
-                    if (s_attr := node.getAttribute("start")) {
-                        const s_parsed = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
-                        init_val = if (is_rev) s_parsed + 1 else s_parsed - 1;
-                    } else if (is_rev) {
-                        init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
-                    }
-                    stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
-                } else if (node.hasTag("ul") || node.hasTag("menu")) {
-                    stack.pushResetScoped("list-item", 0, false, scope_base);
-                }
-            }
-
-            // 2. counter-increment (explicit or implicit display: list-item)
-            let inc_list_item = false;
-            if (st.has_counter_inc) {
-                let ii: usize = 0;
-                while (ii < st.counter_inc_count) : (ii += 1) {
-                    const op = &st.counter_incs[ii];
-                    const cname = op.name[0..op.name_len];
-                    if (std.mem.eql(u8, cname, "list-item")) inc_list_item = true;
-                    stack.increment(cname, op.val);
-                }
-                if (st.counter_inc_count == 0) inc_list_item = true; // counter-increment: none
-            }
-            if (!inc_list_item && (st.display.isListItem() || node.hasTag("li"))) {
-                const delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
-                stack.increment("list-item", delta);
-            }
-
-            // 3. counter-set (explicit or <li value="N">)
-            let set_list_item = false;
-            if (st.has_counter_set) {
-                let si: usize = 0;
-                while (si < st.counter_set_count) : (si += 1) {
-                    const op = &st.counter_sets[si];
-                    const cname = op.name[0..op.name_len];
-                    if (std.mem.eql(u8, cname, "list-item")) set_list_item = true;
-                    stack.setCounter(cname, op.val);
-                }
-            }
-            if (!set_list_item && node.hasTag("li")) {
-                if (v_attr := node.getAttribute("value")) {
-                    if (v_parsed := std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null) {
-                        stack.setCounter("list-item", v_parsed);
+            // Elements without boxes (display: contents) must not reset, increment, or set counters.
+            if (!is_contents) {
+                // 1. counter-reset (explicit or implicit <ol>/<ul>/<menu>)
+                let reset_list_item = false;
+                if (st.has_counter_reset) {
+                    let ri: usize = 0;
+                    while (ri < st.counter_reset_count) : (ri += 1) {
+                        const op = &st.counter_resets[ri];
+                        const cname = op.name[0..op.name_len];
+                        if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
+                        let rval = op.val;
+                        if (op.reversed && !op.has_val) {
+                            const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
+                            rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
+                        }
+                        stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                     }
                 }
-            }
+                if (!reset_list_item) {
+                    if (node.hasTag("ol")) {
+                        const is_rev = node.hasAttribute("reversed");
+                        let init_val: i32 = 0;
+                        if (s_attr := node.getAttribute("start")) {
+                            const s_parsed = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
+                            init_val = if (is_rev) s_parsed + 1 else s_parsed - 1;
+                        } else if (is_rev) {
+                            init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
+                        }
+                        stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
+                    } else if (node.hasTag("ul") || node.hasTag("menu")) {
+                        stack.pushResetScoped("list-item", 0, false, scope_base);
+                    }
+                }
 
-            if (st.display.isListItem() || node.hasTag("li")) {
-                if (li_val := stack.getCounterValue("list-item")) {
-                    st.resolved_list_item_val = li_val;
-                    st.has_resolved_list_item_val = true;
+                // 2. counter-increment (explicit or implicit display: list-item)
+                let inc_list_item = false;
+                if (st.has_counter_inc) {
+                    let ii: usize = 0;
+                    while (ii < st.counter_inc_count) : (ii += 1) {
+                        const op = &st.counter_incs[ii];
+                        const cname = op.name[0..op.name_len];
+                        if (std.mem.eql(u8, cname, "list-item")) inc_list_item = true;
+                        stack.increment(cname, op.val);
+                    }
+                    if (st.counter_inc_count == 0) inc_list_item = true; // counter-increment: none
+                }
+                if (!inc_list_item && (st.display.isListItem() || node.hasTag("li"))) {
+                    const delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
+                    stack.increment("list-item", delta);
+                }
+
+                // 3. counter-set (explicit or <li value="N">)
+                let set_list_item = false;
+                if (st.has_counter_set) {
+                    let si: usize = 0;
+                    while (si < st.counter_set_count) : (si += 1) {
+                        const op = &st.counter_sets[si];
+                        const cname = op.name[0..op.name_len];
+                        if (std.mem.eql(u8, cname, "list-item")) set_list_item = true;
+                        stack.setCounter(cname, op.val);
+                    }
+                }
+                if (!set_list_item && node.hasTag("li")) {
+                    if (v_attr := node.getAttribute("value")) {
+                        if (v_parsed := std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null) {
+                            stack.setCounter("list-item", v_parsed);
+                        }
+                    }
+                }
+
+                if (st.display.isListItem() || node.hasTag("li")) {
+                    if (li_val := stack.getCounterValue("list-item")) {
+                        st.resolved_list_item_val = li_val;
+                        st.has_resolved_list_item_val = true;
+                    }
                 }
             }
 

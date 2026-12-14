@@ -661,7 +661,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.inherited_table.caption_side = ma_mapCaptionSide(cs.caption_side);
 
     // Inherited list
-    cv.inherited_list.list_style_type = ma_mapListStyleType(cs.list_style_type);
+    cv.inherited_list.list_style_type = if (cs.has_marker_content_none) .None else ma_mapListStyleType(cs.list_style_type);
     cv.inherited_list.list_style_position = ma_mapListStylePosition(cs.list_style_position);
 
     // Box style
