@@ -20,4 +20,20 @@ pub struct HtmlParser {
             tok.setState(next_state);
         }
     }
+
+    static fn parseFragment(doc: *Document, context_tag: []const u8, context_is_svg: bool, context_is_math: bool, html: []const u8)! {
+        let tok = Tokenizer.init(html);
+        let tb = std.heap.c_allocator.create(TreeBuilder) catch return error.OutOfMemory;
+        defer std.heap.c_allocator.destroy(tb);
+        TreeBuilder.initInPlace(tb, doc);
+        tb.is_xhtml = tok.is_xhtml;
+
+        const init_state = tb.setupFragment(context_tag, context_is_svg, context_is_math);
+        tok.setState(init_state);
+
+        while (t := tok.next()) {
+            const next_state = tb.processToken(t);
+            tok.setState(next_state);
+        }
+    }
 }

@@ -11295,3 +11295,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/infrastructure/urls/resolving-urls/query-encoding/` 16/16 (61/61 subtests, 100.0%!, 2.411s!)**: `html_forms_core_impl.cp` (`submitForm` 调用 `__capsurf_resolveHyperlinkHrefWithCharset`) + `window_lifecycle_doc_impl.cp` (`windows-1251`/`windows-1252` 映射表)。
   - **`html/syntax/parsing/named-character-references.html` 2,231/2,231 PASS (100.0%!, +2,185 子测试!)**: 新增完整 **2,231 条** W3C HTML5 命名字符实体表 `src/html/entities_table.cp` + 二分查找 `src/html/entities.cp` + `tokenizer.cp` (`--!>`/`<!-->`/`<!--->` 注释) + `tree_builder.cp` (`processInFrameset`)；`/html/syntax/parsing/` 升至 **7/12, 2,306/2,517**！
   - SQLite `test/stats.db`: **`PASS = 7,245 / 11,795 (61.4%!)`** | `FAIL = 3,215` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 299,701 / 513,609**（距 **300,000** 仅差 **299** 个！）。
+
+- [2026-12-15 Phase 1647] [Agent] 合批编译 6 文件（`temp/fast_build.sh`, 18s, 修复 `html_input_impl.cp` 3 处 `u32 -> i32` `@intCast` 溢出）并验收 **+3 文件、+139 子测试**:
+  - **`html/semantics/forms/textfieldselection/`**: **`6/14` → `9/14 (64.3%)`** — `selection-start-end.html` **45/45 PASS**、`selection-value-interactions.html` **14/14 PASS**、`textfieldselection-setRangeText.html` **88/88 PASS**、`select-event.html` **`60/270` → `142/270` (+82!)**（`html_forms_core_impl.cp` 原始字符串 `.slice` + `html_input_impl.cp` `selectionDirection` 变更触发 `select` 事件 + `node_core_impl.cp`）。
+  - `src/html/tree_builder.cp` + `src/html/parser.cp` + `src/dom/dom.cp`: 完整 HTML5 fragment 解析上下文、SVG/MathML 外来内容、`<table>` 片段忽略。
+  - SQLite `test/stats.db`: **`PASS = 7,248 / 11,795 (61.4%!)`** | `FAIL = 3,212` | `TIMEOUT = 47` | `PENDING = 1,288` | **Subtests PASS = 299,838 / 513,654**（距 **300,000** 仅差 **162** 个！）。

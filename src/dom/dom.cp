@@ -1884,23 +1884,33 @@ pub struct Document {
         if (html.len == 0) {
             return;
         }
-        const is_html_root = node_id != NULL_NODE && @as(usize, node_id) < _.nodes.items.len && std.ascii.eqlIgnoreCase(_.nodes.items[@as(usize, node_id)].tag_name, "html");
-        const wrapped = if (is_html_root) std.fmt.allocPrint(_.allocator, "<html>{s}", .{html})? else std.fmt.allocPrint(_.allocator, "<html><body>{s}", .{html})?;
-        defer _.allocator.free(wrapped);
+        const ctx_tag = _.nodes.items[@as(usize, node_id)].tag_name;
+        let context_is_svg = false;
+        let context_is_math = false;
+        let walk_id = node_id;
+        while (walk_id != NULL_NODE && @as(usize, walk_id) < _.nodes.items.len) {
+            const wt = _.nodes.items[@as(usize, walk_id)].tag_name;
+            if (std.ascii.eqlIgnoreCase(wt, "svg")) {
+                context_is_svg = true;
+                break;
+            }
+            if (std.ascii.eqlIgnoreCase(wt, "math")) {
+                context_is_math = true;
+                break;
+            }
+            if (walk_id != node_id && (std.ascii.eqlIgnoreCase(wt, "foreignobject") || std.ascii.eqlIgnoreCase(wt, "desc") || std.ascii.eqlIgnoreCase(wt, "title"))) {
+                break;
+            }
+            walk_id = _.nodes.items[@as(usize, walk_id)].parent;
+        }
         let tmp = Document.init(_.allocator)?;
         defer tmp.deinit();
-        tmp.parseHtml(wrapped)?;
-        const target_tag: []const u8 = if (is_html_root) "html" else "body";
-        let i: usize = 1;
-        while (i < tmp.nodes.items.len) : (i += 1) {
-            const n = &tmp.nodes.items[i];
-            if (n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, target_tag)) {
-                let c = n.first_child;
-                while (c != NULL_NODE) {
-                    _.copySubtreeFrom(&tmp, c, node_id)?;
-                    c = tmp.nodes.items[@as(usize, c)].next_sibling;
-                }
-                break;
+        HtmlParser.parseFragment(&tmp, ctx_tag, context_is_svg, context_is_math, html)?;
+        if (tmp.root_element != NULL_NODE && @as(usize, tmp.root_element) < tmp.nodes.items.len) {
+            let c = tmp.nodes.items[@as(usize, tmp.root_element)].first_child;
+            while (c != NULL_NODE) {
+                _.copySubtreeFrom(&tmp, c, node_id)?;
+                c = tmp.nodes.items[@as(usize, c)].next_sibling;
             }
         }
     }

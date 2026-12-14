@@ -4319,8 +4319,14 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     const s_js = jsInt(@as(i32, @intCast(s)));
     const e_js = jsInt(@as(i32, @intCast(e)));
     const z_js = jsInt(0);
-    const head_v = fcCallMethod2(ctx, cur_v, "slice", z_js, s_js);
-    const tail_v = fcCallMethod1(ctx, cur_v, "slice", e_js);
+    const slice_fn = unsafe { JS_GetPropertyStr(ctx, cur_v, "slice") };
+    let head_v = jsUndefined();
+    let tail_v = jsUndefined();
+    if (JS_IsFunction(ctx, slice_fn)) {
+        head_v = fcCall2(ctx, slice_fn, cur_v, z_js, s_js);
+        tail_v = fcCall1(ctx, slice_fn, cur_v, e_js);
+    }
+    JS_FreeValue(ctx, slice_fn);
     const head_s = fcJsValToAlloc(ctx, head_v) ?? "";
     const has_h = !jsIsNull(head_v) && !jsIsUndefined(head_v);
     const tail_s = fcJsValToAlloc(ctx, tail_v) ?? "";

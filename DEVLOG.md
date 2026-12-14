@@ -5804,3 +5804,7 @@
 ### Phase 1646 (2026-12-15)
 - Added full `windows-1251`/`windows-1252` encoding tables and wired `submitForm` to `__capsurf_resolveHyperlinkHrefWithCharset`, closing **`/html/infrastructure/urls/resolving-urls/query-encoding/` at 16/16 (61/61, 100.0%)** — the **17th** full 100.0% WPT directory closed this session!
 - Added all **2,231** W3C HTML5 named character references (`src/html/entities_table.cp`), closing `named-character-references.html` at **2,231/2,231 (+2,185 subtests)** and pushing exact `PASS` subtests to **299,701 / 513,609**.
+
+### Phase 1647 (2026-12-15)
+- `textfieldselection/`: fixing `qjs_ta_set_range_text`, `selectionDirection` `select` event dispatch, and clamping `u32 -> i32` in `html_input_impl.cp` closed 3 more files (**9/14**) and pushed `PASS` subtests to **299,838 / 513,654** (only **162** shy of 300k!).
+- Added HTML5 fragment context parsing (`HtmlParser.parseFragment`, `setupFragment`, `processForeignFragment`) across `tree_builder.cp`, `parser.cp`, and `dom.cp`.

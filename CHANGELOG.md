@@ -8214,3 +8214,10 @@
 - `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/window_lifecycle_doc_impl.cp`: charset-aware `submitForm` action/formaction and `windows-1251`/`windows-1252` tables (`query-encoding/` **16/16, 61/61 PASS, 2.411s**).
 - `src/html/entities_table.cp` (NEW, 2,231 W3C HTML5 entities), `src/html/entities.cp`, `src/html/tokenizer.cp`, `src/html/tree_builder.cp`: full HTML5 named entity binary search, `--!>`/`<!-->`/`<!--->` comments, and `processInFrameset` (`named-character-references.html` **46 → 2,231 / 2,231 PASS**; `html/syntax/parsing/` **`6/12 → 7/12, 2,306/2,517`**).
 - `test/stats.md`: **PASS = 7,245 / 11,795 (61.4%)**, `subtests PASS = 299,701 / 513,609`.
+
+### Phase 1647 (2026-12-15) — `textfieldselection/` `6/14 → 9/14` (+139 subtests) & HTML5 fragment parser
+- `src/js/impl/html_forms_core_impl.cp`: fixed primitive string `.slice` in `qjs_ta_set_range_text` (`selection-value-interactions.html` **14/14 PASS**, `textfieldselection-setRangeText.html` **88/88 PASS**).
+- `src/js/impl/html_input_impl.cp`: dispatch `select` event on `selectionDirection` change and clamp `u32 -> i32` `@intCast` (`select-event.html` **`60 → 142 / 270`**, `selection-start-end.html` **45/45 PASS**).
+- `src/js/impl/node_core_impl.cp`: clamp non-dirty `<textarea>` selection on child removal.
+- `src/html/tree_builder.cp`, `src/html/parser.cp`, `src/dom/dom.cp`: full HTML5 fragment context, foreign SVG/MathML parsing, and `<table>` fragment handling.
+- `test/stats.md`: **PASS = 7,248 / 11,795 (61.4%)**, `subtests PASS = 299,838 / 513,654`.

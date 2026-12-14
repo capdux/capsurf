@@ -2983,7 +2983,17 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
     const prev_start = getPropU32(ctx, el, "_selectionStart");
     const prev_end = getPropU32(ctx, el, "_selectionEnd");
-    const range_changed = (prev_start != a || prev_end != b);
+    const prev_dir_v = unsafe { JS_GetPropertyStr(ctx, el, "_selectionDirection") };
+    let prev_dir_buf: [16]u8 = [0; 16];
+    let dir_changed = false;
+    if (!jsIsUndefined(prev_dir_v) && !jsIsNull(prev_dir_v)) {
+        const pdn = jsValToSlice(ctx, prev_dir_v, prev_dir_buf[0..]);
+        dir_changed = !std.mem.eql(u8, prev_dir_buf[0..pdn], dir);
+    } else {
+        dir_changed = !std.mem.eql(u8, "none", dir);
+    }
+    JS_FreeValue(ctx, prev_dir_v);
+    const range_changed = (prev_start != a || prev_end != b || dir_changed);
 
     setPropStrVal(ctx, el, "_selectionStart", jsInt(@as(i32, @intCast(a))));
     setPropStrVal(ctx, el, "_selectionEnd", jsInt(@as(i32, @intCast(b))));
@@ -3010,7 +3020,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
     const next_end = @max(n_u, cur_end);
     const dir_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionDirection") };
     defer JS_FreeValue(ctx, dir_v);
-    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(n_u))), jsInt(@as(i32, @intCast(next_end))), dir_v);
+    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(@min(n_u, 0x7FFFFFFF)))), jsInt(@as(i32, @intCast(@min(next_end, 0x7FFFFFFF)))), dir_v);
 }
 
 @c fn qjs_input_get_sel_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3028,7 +3038,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
     const cur_start = getPropU32(ctx, this_val, "_selectionStart");
     const dir_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionDirection") };
     defer JS_FreeValue(ctx, dir_v);
-    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(cur_start))), jsInt(n_i), dir_v);
+    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(@min(cur_start, 0x7FFFFFFF)))), jsInt(n_i), dir_v);
 }
 
 @c fn qjs_input_get_sel_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3046,7 +3056,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
     const v = argAt(argc, argv, 0);
     const cur_start = getPropU32(ctx, this_val, "_selectionStart");
     const cur_end = getPropU32(ctx, this_val, "_selectionEnd");
-    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(cur_start))), jsInt(@as(i32, @intCast(cur_end))), v);
+    return setSelectionRangeImpl(ctx, this_val, jsInt(@as(i32, @intCast(@min(cur_start, 0x7FFFFFFF)))), jsInt(@as(i32, @intCast(@min(cur_end, 0x7FFFFFFF)))), v);
 }
 
 @c fn qjs_input_set_selection_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

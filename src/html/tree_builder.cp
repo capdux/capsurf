@@ -62,6 +62,12 @@ pub struct TreeBuilder {
     foster_parenting: bool = false,
     is_xhtml: bool = false,
     ignore_leading_lf: bool = false,
+    is_fragment: bool = false,
+    context_tag: HtmlTag = HtmlTag.Unknown,
+    context_name: []const u8 = "",
+    context_is_svg: bool = false,
+    context_is_math: bool = false,
+    in_foreign_fragment: bool = false,
 
     static fn initInPlace(tb: *TreeBuilder, doc: *Document) {
         tb.doc = doc;
@@ -76,6 +82,12 @@ pub struct TreeBuilder {
         tb.frameset_ok = true;
         tb.foster_parenting = false;
         tb.ignore_leading_lf = false;
+        tb.is_fragment = false;
+        tb.context_tag = HtmlTag.Unknown;
+        tb.context_name = "";
+        tb.context_is_svg = false;
+        tb.context_is_math = false;
+        tb.in_foreign_fragment = false;
     }
 
     static fn init(doc: *Document): TreeBuilder {
@@ -95,6 +107,12 @@ pub struct TreeBuilder {
             frameset_ok: true,
             foster_parenting: false,
             ignore_leading_lf: false,
+            is_fragment: false,
+            context_tag: HtmlTag.Unknown,
+            context_name: "",
+            context_is_svg: false,
+            context_is_math: false,
+            in_foreign_fragment: false,
         };
     }
 
@@ -957,10 +975,158 @@ pub struct TreeBuilder {
         _.mode = InsertionMode.InRow;
     }
 
+    static fn isForeignBreakoutTag(name: []const u8): bool {
+        return std.ascii.eqlIgnoreCase(name, "b") ||
+            std.ascii.eqlIgnoreCase(name, "big") ||
+            std.ascii.eqlIgnoreCase(name, "blockquote") ||
+            std.ascii.eqlIgnoreCase(name, "body") ||
+            std.ascii.eqlIgnoreCase(name, "br") ||
+            std.ascii.eqlIgnoreCase(name, "center") ||
+            std.ascii.eqlIgnoreCase(name, "code") ||
+            std.ascii.eqlIgnoreCase(name, "dd") ||
+            std.ascii.eqlIgnoreCase(name, "div") ||
+            std.ascii.eqlIgnoreCase(name, "dl") ||
+            std.ascii.eqlIgnoreCase(name, "dt") ||
+            std.ascii.eqlIgnoreCase(name, "em") ||
+            std.ascii.eqlIgnoreCase(name, "embed") ||
+            std.ascii.eqlIgnoreCase(name, "h1") ||
+            std.ascii.eqlIgnoreCase(name, "h2") ||
+            std.ascii.eqlIgnoreCase(name, "h3") ||
+            std.ascii.eqlIgnoreCase(name, "h4") ||
+            std.ascii.eqlIgnoreCase(name, "h5") ||
+            std.ascii.eqlIgnoreCase(name, "h6") ||
+            std.ascii.eqlIgnoreCase(name, "head") ||
+            std.ascii.eqlIgnoreCase(name, "hr") ||
+            std.ascii.eqlIgnoreCase(name, "i") ||
+            std.ascii.eqlIgnoreCase(name, "img") ||
+            std.ascii.eqlIgnoreCase(name, "li") ||
+            std.ascii.eqlIgnoreCase(name, "listing") ||
+            std.ascii.eqlIgnoreCase(name, "menu") ||
+            std.ascii.eqlIgnoreCase(name, "meta") ||
+            std.ascii.eqlIgnoreCase(name, "nobr") ||
+            std.ascii.eqlIgnoreCase(name, "ol") ||
+            std.ascii.eqlIgnoreCase(name, "p") ||
+            std.ascii.eqlIgnoreCase(name, "pre") ||
+            std.ascii.eqlIgnoreCase(name, "ruby") ||
+            std.ascii.eqlIgnoreCase(name, "s") ||
+            std.ascii.eqlIgnoreCase(name, "small") ||
+            std.ascii.eqlIgnoreCase(name, "span") ||
+            std.ascii.eqlIgnoreCase(name, "strong") ||
+            std.ascii.eqlIgnoreCase(name, "sub") ||
+            std.ascii.eqlIgnoreCase(name, "sup") ||
+            std.ascii.eqlIgnoreCase(name, "table") ||
+            std.ascii.eqlIgnoreCase(name, "tt") ||
+            std.ascii.eqlIgnoreCase(name, "u") ||
+            std.ascii.eqlIgnoreCase(name, "ul") ||
+            std.ascii.eqlIgnoreCase(name, "var");
+    }
+
+    static fn isForeignFontBreakout(tag_tok: *const TagToken): bool {
+        if (!std.ascii.eqlIgnoreCase(tag_tok.name, "font")) return false;
+        let i: usize = 0;
+        while (i < tag_tok.attr_count) : (i += 1) {
+            const an = tag_tok.attrs[i].name;
+            if (std.ascii.eqlIgnoreCase(an, "color") ||
+                std.ascii.eqlIgnoreCase(an, "face") ||
+                std.ascii.eqlIgnoreCase(an, "size"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static fn isSvgHtmlIntegrationPoint(name: []const u8): bool {
+        return std.ascii.eqlIgnoreCase(name, "foreignobject") ||
+            std.ascii.eqlIgnoreCase(name, "desc") ||
+            std.ascii.eqlIgnoreCase(name, "title");
+    }
+
+    static fn isMathTextIntegrationPoint(name: []const u8): bool {
+        return std.ascii.eqlIgnoreCase(name, "mi") ||
+            std.ascii.eqlIgnoreCase(name, "mo") ||
+            std.ascii.eqlIgnoreCase(name, "mn") ||
+            std.ascii.eqlIgnoreCase(name, "ms") ||
+            std.ascii.eqlIgnoreCase(name, "mtext");
+    }
+
+    fn fragmentInitialMode(*_): InsertionMode {
+        const t = _.context_tag;
+        if (t == HtmlTag.Td || t == HtmlTag.Th || t == HtmlTag.Caption) {
+            return InsertionMode.InBody;
+        } else if (t == HtmlTag.Tr) {
+            return InsertionMode.InRow;
+        } else if (t.isTableBodyContext()) {
+            return InsertionMode.InTableBody;
+        } else if (t == HtmlTag.Colgroup) {
+            return InsertionMode.InColumnGroup;
+        } else if (t == HtmlTag.Table) {
+            return InsertionMode.InTable;
+        } else if (t == HtmlTag.Head) {
+            return InsertionMode.InHead;
+        } else if (t == HtmlTag.Html) {
+            return InsertionMode.BeforeHead;
+        } else if (t == HtmlTag.Frameset) {
+            return InsertionMode.InFrameset;
+        }
+        return InsertionMode.InBody;
+    }
+
+    fn setupFragment(*_, context_tag: []const u8, context_is_svg: bool, context_is_math: bool): NextTokenizerState {
+        _.is_fragment = true;
+        _.context_name = context_tag;
+        _.context_tag = HtmlTag.fromStr(context_tag);
+        _.context_is_svg = context_is_svg;
+        _.context_is_math = context_is_math;
+
+        const root_id = _.insertPhantomElement(HtmlTag.Html);
+        _.doc.root_element = root_id;
+
+        if (context_is_svg) {
+            if (!TreeBuilder.isSvgHtmlIntegrationPoint(context_tag)) {
+                _.in_foreign_fragment = true;
+            }
+            _.mode = InsertionMode.InBody;
+            return NextTokenizerState.Data;
+        }
+        if (context_is_math) {
+            if (!TreeBuilder.isMathTextIntegrationPoint(context_tag)) {
+                _.in_foreign_fragment = true;
+            }
+            _.mode = InsertionMode.InBody;
+            return NextTokenizerState.Data;
+        }
+
+        _.mode = _.fragmentInitialMode();
+        if (std.ascii.eqlIgnoreCase(context_tag, "title") || std.ascii.eqlIgnoreCase(context_tag, "textarea")) {
+            return NextTokenizerState.RcData;
+        }
+        if (std.ascii.eqlIgnoreCase(context_tag, "style") ||
+            std.ascii.eqlIgnoreCase(context_tag, "xmp") ||
+            std.ascii.eqlIgnoreCase(context_tag, "iframe") ||
+            std.ascii.eqlIgnoreCase(context_tag, "noembed") ||
+            std.ascii.eqlIgnoreCase(context_tag, "noframes") ||
+            std.ascii.eqlIgnoreCase(context_tag, "noscript"))
+        {
+            return NextTokenizerState.RawText;
+        }
+        if (std.ascii.eqlIgnoreCase(context_tag, "script")) {
+            return NextTokenizerState.ScriptData;
+        }
+        if (std.ascii.eqlIgnoreCase(context_tag, "plaintext")) {
+            return NextTokenizerState.PlainText;
+        }
+        return NextTokenizerState.Data;
+    }
+
     fn resetInsertionMode(*_) {
         let i = _.open_elements_len;
         while (i > 0) {
             i -= 1;
+            if (_.is_fragment && i == 0) {
+                _.mode = _.fragmentInitialMode();
+                return;
+            }
             const nid = _.open_elements[i];
             if (nid == NULL_NODE || @as(usize, nid) >= _.doc.nodes.items.len) continue;
             const t = HtmlTag.fromStr(_.doc.nodes.items[@as(usize, nid)].tag_name);
@@ -1010,7 +1176,70 @@ pub struct TreeBuilder {
 
     // Token Dispatcher
 
+    fn processForeignFragment(*_, tok: Token): NextTokenizerState {
+        switch (tok) {
+            .Characters => |text| {
+                _.insertCharacter(text);
+                return NextTokenizerState.Data;
+            },
+            .Comment => |comment| {
+                _.insertComment(comment);
+                return NextTokenizerState.Data;
+            },
+            .Tag => |*tag_tok| {
+                if (tag_tok.kind == TagKind.Start) {
+                    if (TreeBuilder.isForeignBreakoutTag(tag_tok.name) || TreeBuilder.isForeignFontBreakout(tag_tok)) {
+                        while (_.open_elements_len > 1) {
+                            * = _.popElement();
+                        }
+                        _.in_foreign_fragment = false;
+                        return _.processInBody(tok);
+                    }
+                    const elem_name = if (_.context_is_svg) TreeBuilder.adjustSvgTagName(tag_tok.name) else tag_tok.name;
+                    const nid = _.doc.createElement(elem_name) catch NULL_NODE;
+                    if (nid != NULL_NODE) {
+                        _.doc.nodes.items[@as(usize, nid)].source_line = tag_tok.start_line;
+                        let ai: usize = 0;
+                        while (ai < tag_tok.attr_count) : (ai += 1) {
+                            const decoded_val = TreeBuilder.decodeAttrValue(_.doc, tag_tok.attrs[ai].value);
+                            const attr_name = if (_.context_is_svg) TreeBuilder.adjustSvgAttrName(tag_tok.attrs[ai].name) else tag_tok.attrs[ai].name;
+                            _.doc.setAttribute(nid, attr_name, decoded_val);
+                        }
+                        const parent_id = _.currentAppropriatePlace();
+                        if (parent_id != NULL_NODE) {
+                            _.doc.appendChild(parent_id, nid);
+                        }
+                        if (!tag_tok.self_closing) {
+                            _.pushElement(nid);
+                        }
+                    }
+                    return NextTokenizerState.Data;
+                } else {
+                    // End tag in foreign fragment: pop matching open element above fragment root (index 0)
+                    let idx = _.open_elements_len;
+                    while (idx > 1) {
+                        idx -= 1;
+                        const nid = _.open_elements[idx];
+                        if (nid != NULL_NODE && @as(usize, nid) < _.doc.nodes.items.len) {
+                            if (std.ascii.eqlIgnoreCase(_.doc.nodes.items[@as(usize, nid)].tag_name, tag_tok.name)) {
+                                _.open_elements_len = idx;
+                                break;
+                            }
+                        }
+                    }
+                    return NextTokenizerState.Data;
+                }
+            },
+            * => {
+                return NextTokenizerState.Data;
+            },
+        }
+    }
+
     fn processToken(*_, tok: Token): NextTokenizerState {
+        if (_.in_foreign_fragment) {
+            return _.processForeignFragment(tok);
+        }
         return switch (_.mode) {
             .Initial => _.processInitial(tok),
             .BeforeHtml => _.processBeforeHtml(tok),
@@ -1651,6 +1880,16 @@ pub struct TreeBuilder {
                         return NextTokenizerState.Data;
                     } else if (tag == HtmlTag.Script || tag == HtmlTag.Style || tag == HtmlTag.Template) {
                         return _.processInHead(tok);
+                    } else if (tag == HtmlTag.Table) {
+                        if (_.is_fragment) {
+                            return NextTokenizerState.Data;
+                        }
+                        if (_.inTableScope(HtmlTag.Table)) {
+                            _.popUntil(HtmlTag.Table);
+                            _.resetInsertionMode();
+                            return _.processToken(tok);
+                        }
+                        return NextTokenizerState.Data;
                     }
                 } else {
                     if (tag_tok.tag == HtmlTag.Table) {

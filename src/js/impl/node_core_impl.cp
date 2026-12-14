@@ -1694,6 +1694,46 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     callGlobal3(ctx, "__capsurf_rangeOnNodeRemoved", parent, child, jsInt(idx));
     arrayRemoveAt(ctx, children, idx);
     * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    if (getNodeType(ctx, parent) == ELEMENT_NODE) {
+        const p_tag_v = JS_GetPropertyStr(ctx, parent, "tagName");
+        if (!jsIsUndefined(p_tag_v) && !jsIsNull(p_tag_v)) {
+            let p_len: usize = 0;
+            const p_ptr = unsafe { JS_ToCStringLen2(ctx, &p_len, p_tag_v, 0) };
+            if (p_ptr != null) {
+                const is_ta = (p_len == 8 && std.ascii.eqlIgnoreCase(unsafe { p_ptr.?[0..p_len] }, "textarea"));
+                JS_FreeCString(ctx, p_ptr);
+                if (is_ta) {
+                    const dirty_v = JS_GetPropertyStr(ctx, parent, "_valueDirty");
+                    const is_dirty = jsToBool(ctx, dirty_v);
+                    JS_FreeValue(ctx, dirty_v);
+                    if (!is_dirty) {
+                        const val_v = JS_GetPropertyStr(ctx, parent, "value");
+                        const len_v = JS_GetPropertyStr(ctx, val_v, "length");
+                        let new_len: i32 = 0;
+                        * = unsafe { JS_ToInt32(ctx, &new_len, len_v) };
+                        JS_FreeValue(ctx, len_v);
+                        JS_FreeValue(ctx, val_v);
+                        if (new_len < 0) new_len = 0;
+                        const ss_v = JS_GetPropertyStr(ctx, parent, "_selectionStart");
+                        const se_v = JS_GetPropertyStr(ctx, parent, "_selectionEnd");
+                        let cur_ss: i32 = 0;
+                        let cur_se: i32 = 0;
+                        * = unsafe { JS_ToInt32(ctx, &cur_ss, ss_v) };
+                        * = unsafe { JS_ToInt32(ctx, &cur_se, se_v) };
+                        JS_FreeValue(ctx, ss_v);
+                        JS_FreeValue(ctx, se_v);
+                        if (new_len == 0 || cur_ss > new_len) {
+                            * = JS_SetPropertyStr(ctx, parent, "_selectionStart", jsInt(new_len));
+                        }
+                        if (new_len == 0 || cur_se > new_len) {
+                            * = JS_SetPropertyStr(ctx, parent, "_selectionEnd", jsInt(new_len));
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, p_tag_v);
+    }
     if (getNodeType(ctx, child) == DOCUMENT_TYPE_NODE) {
         * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
         if (getNodeType(ctx, parent) == DOCUMENT_NODE) {
