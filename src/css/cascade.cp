@@ -16083,6 +16083,7 @@ pub struct Cascade {
             if (!is_contents) {
                 // 1. counter-reset (explicit or implicit <ol>/<ul>/<menu>)
                 let reset_list_item = false;
+                let has_reversed_reset = false;
                 if (st.has_counter_reset) {
                     const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
                     let ri: usize = 0;
@@ -16090,6 +16091,7 @@ pub struct Cascade {
                         const op = &st.counter_resets[ri];
                         const cname = op.name[0..op.name_len];
                         if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
+                        if (op.reversed) has_reversed_reset = true;
                         let rval = op.val;
                         if (op.reversed && !op.has_val) {
                             const include_sibs = !is_lc || !Cascade.stackHasCounterBefore(stack, cname, scope_base);
@@ -16101,7 +16103,7 @@ pub struct Cascade {
                         stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                     }
                 }
-                if (!reset_list_item && !st.has_counter_reset) {
+                if (!reset_list_item && (!st.has_counter_reset || has_reversed_reset)) {
                     if (node.hasTag("ol")) {
                         const is_rev = node.hasAttribute("reversed");
                         let init_val: i32 = 0;

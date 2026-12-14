@@ -11138,3 +11138,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1616 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-lists/` 全量 182 项**：**151/182 (391/422) → 152/182 (392/422, 净 +1 文件, 22.0s!)**（`li-value-reversed-006d/e` **2/2 PASS!**，仅余 30 个失败文件；`counter-reset-reversed-nested` `162px` 待下轮窄化）；
   - **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，已原子更新 `test/stats.db` 并刷新 `test/stats.md`。
+
+### **[Agent]**
+- **Phase 1617 编译与实测（`temp/fast_build.sh` `/dev/shm` **33s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-lists/` 全量 182 项**：**152/182 (392/422) → 155/182 (395/422, +3 文件, 0 回归, 20.7s!)**（4 轮累计 **134 → 155/182 = +21 文件!!**，仅余 **27** 个失败文件！）；
+    - **`counters-scope-001/002/003.html` 3/3 全绿!**
+    - **`counter-reset-reversed-nested.html` 全绿!**（`li-value-reversed-006d/e` 保持全绿！）
+  - **SQLite 扫录进度**：`test_files` **`PASS=4,843 (41.1%) | FAIL=606 | PENDING=6,346 / 11,795`**；`test_subtests` **`17,826 PASS / 1,759 FAIL`**（**19,585** 测试点！）。

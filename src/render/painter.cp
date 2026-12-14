@@ -5914,6 +5914,8 @@ fn paintNodeRecursive(
             before_vis = before_vis && (bv == Visibility.Visible);
         }
         const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
+        let has_computed_before_x = false;
+        let computed_before_x: f32 = 0.0;
         if (before_vis && r.visible && style.has_before_content && style.before_content_len > 0 && before_color.a > 0) {
             const before_pseudo_txt = style.before_content_buf[0..style.before_content_len];
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
@@ -5921,7 +5923,9 @@ fn paintNodeRecursive(
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
-                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
+                computed_before_x = r.x + pad_l;
+                has_computed_before_x = true;
+                canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
@@ -5945,6 +5949,8 @@ fn paintNodeRecursive(
                         }
                     }
                 }
+                computed_before_x = before_x;
+                has_computed_before_x = true;
                 canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
             } else {
                 canvas.drawTextClipped(r.x + pad_l + 1.0, r.y + pad_t + 2.0, before_pseudo_txt, before_color, active_clip);
@@ -5966,56 +5972,70 @@ fn paintNodeRecursive(
             const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
             let inline_end_x = r.x + pad_l;
             let has_inline_content = (before_vis && style.has_before_content && style.before_content_len > 0);
-            if (has_inline_content) {
-                const before_txt = style.before_content_buf[0..style.before_content_len];
-                const before_w = if (is_ahem || fsz >= 14.0)
-                    (@as(f32, @floatFromInt(countUtf8Cols(before_txt))) * scaled_h)
-                else
-                    LayoutTree.measureTextSegmentWithTabs(before_txt, style, 0.0);
-                inline_end_x += before_w;
-            }
-            let cid = node.first_child;
-            while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
-                const cnode = &doc.nodes.items[@as(usize, cid)];
-                if (cnode.node_type == NodeType.Text) {
-                    const ctrimmed = std.mem.trim(u8, cnode.text_content, " \t\r\n");
-                    if (ctrimmed.len > 0) {
-                        has_inline_content = true;
-                        const c_txt_w = if (is_ahem || fsz >= 14.0)
-                            (@as(f32, @floatFromInt(countUtf8Cols(ctrimmed))) * scaled_h)
-                        else
-                            LayoutTree.measureTextSegmentWithTabs(ctrimmed, style, 0.0);
-                        let c_base_x = inline_end_x;
-                        if (@as(usize, cid) < rects.len && rects[@as(usize, cid)].visible && rects[@as(usize, cid)].width > 0.0) {
-                            c_base_x = @max(inline_end_x, rects[@as(usize, cid)].x - eff_scroll_dx);
-                        }
-                        inline_end_x = @max(inline_end_x, c_base_x + c_txt_w);
+            if (is_ahem || fsz >= 14.0) {
+                if (has_computed_before_x) {
+                    inline_end_x = @max(inline_end_x, computed_before_x);
+                } else if (!style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
+                    let ifc_root = node.parent;
+                    let guard: usize = 0;
+                    while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
+                        const ist = &styles[@as(usize, ifc_root)];
+                        const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow);
+                        if (!is_ifc_transparent) break;
+                        const ip = doc.nodes.items[@as(usize, ifc_root)].parent;
+                        if (ip == NULL_NODE) break;
+                        ifc_root = ip;
                     }
-                } else if (cnode.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
-                    const cst = &styles[@as(usize, cid)];
-                    if (!cst.display.isNone() && !cst.display.is_keyword && cst.display.pair.outside == .Inline && @as(usize, cid) < rects.len) {
-                        const cr = rects[@as(usize, cid)];
-                        if (cr.visible) {
-                            has_inline_content = true;
-                            const c_elem_x = @max(inline_end_x, cr.x - eff_scroll_dx);
-                            let c_elem_w = cr.width;
-                            if ((is_ahem || fsz >= 14.0) && cnode.first_child != NULL_NODE && cnode.first_child == cnode.last_child) {
-                                const gc = &doc.nodes.items[@as(usize, cnode.first_child)];
-                                if (gc.node_type == NodeType.Text) {
-                                    const gtrimmed = std.mem.trim(u8, gc.text_content, " \t\r\n");
-                                    if (gtrimmed.len > 0) {
-                                        const c_ps = cst.extractPaintStyle(cr.width, fsz, vw, vh);
-                                        const c_pad = cst.padding_left.resolvePx(cr.width, fsz, 16.0, vw, vh) + cst.padding_right.resolvePx(cr.width, fsz, 16.0, vw, vh);
-                                        const g_w = @as(f32, @floatFromInt(countUtf8Cols(gtrimmed))) * scaled_h + c_pad + c_ps.border_left_width + c_ps.border_right_width;
-                                        c_elem_w = @max(c_elem_w, g_w);
-                                    }
-                                }
-                            }
-                            inline_end_x = @max(inline_end_x, c_elem_x + c_elem_w);
+                    let pre_ix: f32 = 0.0;
+                    let have_pre_ix = false;
+                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &pre_ix, &have_pre_ix, 0)) {
+                        if (have_pre_ix) {
+                            inline_end_x = @max(inline_end_x, pre_ix + pad_l);
                         }
                     }
                 }
-                cid = cnode.next_sibling;
+                if (has_inline_content) {
+                    const before_txt = style.before_content_buf[0..style.before_content_len];
+                    inline_end_x += @as(f32, @floatFromInt(countUtf8Cols(before_txt))) * scaled_h;
+                }
+                let child_ix: f32 = inline_end_x;
+                let have_child_ix = has_inline_content;
+                * = advanceInlineScaledX(doc, styles, rects, node_id, NULL_NODE, r.y, fsz, scaled_h, eff_scroll_dx, &child_ix, &have_child_ix, 0);
+                if (have_child_ix) {
+                    inline_end_x = @max(inline_end_x, child_ix);
+                }
+            } else {
+                if (has_inline_content) {
+                    const before_txt = style.before_content_buf[0..style.before_content_len];
+                    inline_end_x += LayoutTree.measureTextSegmentWithTabs(before_txt, style, 0.0);
+                }
+                let cid = node.first_child;
+                while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+                    const cnode = &doc.nodes.items[@as(usize, cid)];
+                    if (cnode.node_type == NodeType.Text) {
+                        const ctrimmed = std.mem.trim(u8, cnode.text_content, " \t\r\n");
+                        if (ctrimmed.len > 0) {
+                            has_inline_content = true;
+                            const c_txt_w = LayoutTree.measureTextSegmentWithTabs(ctrimmed, style, 0.0);
+                            let c_base_x = inline_end_x;
+                            if (@as(usize, cid) < rects.len && rects[@as(usize, cid)].visible && rects[@as(usize, cid)].width > 0.0) {
+                                c_base_x = @max(inline_end_x, rects[@as(usize, cid)].x - eff_scroll_dx);
+                            }
+                            inline_end_x = @max(inline_end_x, c_base_x + c_txt_w);
+                        }
+                    } else if (cnode.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
+                        const cst = &styles[@as(usize, cid)];
+                        if (!cst.display.isNone() && !cst.display.is_keyword && cst.display.pair.outside == .Inline && @as(usize, cid) < rects.len) {
+                            const cr = rects[@as(usize, cid)];
+                            if (cr.visible) {
+                                has_inline_content = true;
+                                const c_elem_x = @max(inline_end_x, cr.x - eff_scroll_dx);
+                                inline_end_x = @max(inline_end_x, c_elem_x + cr.width);
+                            }
+                        }
+                    }
+                    cid = cnode.next_sibling;
+                }
             }
             const draw_x = inline_end_x;
             if (is_ahem) {

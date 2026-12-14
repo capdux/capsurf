@@ -8044,3 +8044,8 @@
 ## Phase 1616: `/css/css-lists/` 151→152/182 (`li-value-reversed-006d/e` 全绿，仅余 30 文件!) (2026-12-15)
 - `src/css/cascade.cp`: 隐式 `list-item` reset 增加 `&& !st.has_counter_reset`；修正 `::before` `has_before_reset` 退栈与 `child_scope_base` 作用域基准；将无自身 counter op 的 `::after` 求值后移至子节点遍历后（`/css/css-lists/` **151 → 152/182, 392/422**，`li-value-reversed-006d/e` 全绿）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1616 进展。
+
+## Phase 1617: `/css/css-lists/` 152→155/182 (+3! `counters-scope-001..003` & `reversed-nested` 全绿!) (2026-12-15)
+- `src/render/painter.cp`: 行内 `::after` 在缩放位图路径改为递归 `advanceInlineScaledX` 并复用 `computed_before_x`（`counters-scope-001/002/003.html` **3/3 PASS!**）。
+- `src/css/cascade.cp`: 隐式 `<ol>` `list-item` 重置改为 `(!st.has_counter_reset || has_reversed_reset)`（`counter-reset-reversed-nested.html` 与 `li-value-reversed-006d/e` **3/3 PASS!**，`/css/css-lists/` **155/182, 395/422 = 85.2%**，仅余 27 文件！）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步入库 **19,585** 个精确测试点与 **4,843** 个已确认 `PASS` 文件。

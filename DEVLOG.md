@@ -5681,3 +5681,7 @@
 
 ## Phase 1616: `/css/css-lists/` 推进至 152/182（仅余 30 个失败文件！）
 - **三轮累计 +18 文件**：`134 → 144 → 151 → 152/182 (392/422, 83.5%)`；`li-value-reversed-006d/e` 双双转绿，仅余 `counter-reset-reversed-nested` (`162px`) 需微调。
+
+## Phase 1617: 四轮连涨 +21 文件（`/css/css-lists/` 155/182!）与 SQLite 精确入库 19,585 测试点
+- **`/css/css-lists/` 跃升至 155/182 (85.2%)**：`counters-scope-001/002/003` 与 `counter-reset-reversed-nested` 一次全绿，仅余最后 27 个失败文件。
+- **`test/stats.db` 里程碑**：`PASS` 增至 **4,843 / 11,795 (41.1%)**，`test_subtests` 精确落库 **17,826 PASS / 1,759 FAIL**（共 **19,585** 测试点）！
