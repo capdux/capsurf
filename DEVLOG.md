@@ -5491,3 +5491,7 @@
 ## Phase 1565: 遮蔽式 `counter-reset` 精准收窄与 `clip-path` `shape()`/`path()` 路线图
 - **精准压缩弹出**：仅弹出显式非反转且在 `stack[0..scope_base)` 存在同名祖先的条目，同时保留隐式 `<ol>` 与 `reversed()` 计数器，零回归收敛 `counter-003`（`9739→3749px`）、`counters-001`（`2446→1974px`）、`counters-003`（`4623→3646px`）。
 - **`clip-path` 下一步**：在 `cascade.cp` + `painter.cp` + `paint_extras.cp` 新增 `shape()` 与 `path()` 解析及 `zoom` 缩放，可推动 `/css/css-masking/clip-path/` 从 `54/61` 跃升至 `57/61`。
+
+## Phase 1566: `clip-path: shape()`/`path()` 复用 Polygon 与 CSS Animations `initial` 映射
+- **零渲染层改动支持 `shape()`/`path()`**：直接将 `from`/`line`/`hline`/`vline`/`close` 及 SVG `M/L/H/V/Z` 命令采样为 `ClipPathKind.Polygon` 顶点，零改动 `painter.cp` 即清零 `clip-path-shape-hline-vline-keywords.html` 全部 `30,000px` 误差。
+- **`@keyframes` `clip-path: initial` 映射**：此前仅 `resolveWideAndVars` 处理了 `initial → "none"`；补齐 `evalCssAnimationStyles` 与 keyframe 创建路径后立即推进 `+4` 子测。

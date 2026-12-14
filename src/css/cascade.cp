@@ -7187,6 +7187,50 @@ pub struct ComputedStyle {
                                 }
                             }
                         }
+                    } else if (std.ascii.startsWithIgnoreCase(s, "shape(")) {
+                        if (close_idx := findClipClosingParen(s, 5)) {
+                            const tail = std.mem.trim(u8, s[close_idx + 1 ..], " \t\r\n");
+                            let valid_tail = true;
+                            if (tail.len > 0) {
+                                if (has_ref_box) {
+                                    valid_tail = false;
+                                } else if (rb := parseClipRefBox(tail)) {
+                                    ref_box = rb;
+                                } else {
+                                    valid_tail = false;
+                                }
+                            }
+                            if (valid_tail) {
+                                const inner = s[6..close_idx];
+                                if (cp := parseClipShape(inner)) {
+                                    let cp_mut = cp;
+                                    cp_mut.ref_box = ref_box;
+                                    _.clip_path = cp_mut;
+                                }
+                            }
+                        }
+                    } else if (std.ascii.startsWithIgnoreCase(s, "path(")) {
+                        if (close_idx := findClipClosingParen(s, 4)) {
+                            const tail = std.mem.trim(u8, s[close_idx + 1 ..], " \t\r\n");
+                            let valid_tail = true;
+                            if (tail.len > 0) {
+                                if (has_ref_box) {
+                                    valid_tail = false;
+                                } else if (rb := parseClipRefBox(tail)) {
+                                    ref_box = rb;
+                                } else {
+                                    valid_tail = false;
+                                }
+                            }
+                            if (valid_tail) {
+                                const inner = s[5..close_idx];
+                                if (cp := parseClipPathFn(inner)) {
+                                    let cp_mut = cp;
+                                    cp_mut.ref_box = ref_box;
+                                    _.clip_path = cp_mut;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -10348,6 +10392,400 @@ fn parseClipRect(inner: []const u8): ClipPath? {
     };
     cp.points[0] = ClipPolygonPoint { x: args[0], y: args[1] };
     cp.points[1] = ClipPolygonPoint { x: args[2], y: args[3] };
+    return cp;
+}
+
+fn addClipCoord(base: LengthPercentageOrAuto, delta: LengthPercentageOrAuto): LengthPercentageOrAuto? {
+    if (base.is_auto || base.is_none || base.is_calc) return null;
+    if (delta.is_auto || delta.is_none || delta.is_calc) return null;
+    if (base.length.unit == delta.length.unit) {
+        return LengthPercentageOrAuto {
+            is_auto: false,
+            length: CssLength {
+                value: base.length.value + delta.length.value,
+                unit: base.length.unit,
+            },
+        };
+    }
+    if (base.length.value == 0.0) return delta;
+    if (delta.length.value == 0.0) return base;
+    return null;
+}
+
+fn parseClipShape(inner: []const u8): ClipPath? {
+    let cp = ClipPath {
+        kind: ClipPathKind.Polygon,
+    };
+    let cur_x = LengthPercentageOrAuto.zeroPx();
+    let cur_y = LengthPercentageOrAuto.zeroPx();
+    let start_x = LengthPercentageOrAuto.zeroPx();
+    let start_y = LengthPercentageOrAuto.zeroPx();
+    let has_start = false;
+
+    let i: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    let seg_idx: usize = 0;
+    while (i <= inner.len) : (i += 1) {
+        const at_end = (i == inner.len);
+        let is_comma = false;
+        if (!at_end) {
+            const c = inner[i];
+            if (c == '(') { depth += 1; }
+            else if (c == ')' && depth > 0) { depth -= 1; }
+            else if (c == ',' && depth == 0) { is_comma = true; }
+        }
+        if (!at_end && !is_comma) continue;
+        const seg = std.mem.trim(u8, inner[seg_start..i], " \t\r\n");
+        seg_start = i + 1;
+        if (seg.len == 0) return null;
+
+        let pos: usize = 0;
+        const t0_opt = nextCssValueToken(seg, &pos);
+        if (t0_opt == null) return null;
+        let t0 = t0_opt.?;
+
+        if (seg_idx == 0) {
+            if (std.ascii.eqlIgnoreCase(t0, "evenodd")) {
+                cp.fill_rule_evenodd = true;
+                const next_opt = nextCssValueToken(seg, &pos);
+                if (next_opt == null) return null;
+                t0 = next_opt.?;
+            } else if (std.ascii.eqlIgnoreCase(t0, "nonzero")) {
+                cp.fill_rule_evenodd = false;
+                const next_opt = nextCssValueToken(seg, &pos);
+                if (next_opt == null) return null;
+                t0 = next_opt.?;
+            }
+            if (!std.ascii.eqlIgnoreCase(t0, "from")) return null;
+            let p_toks: [2][]const u8 = ["", ""];
+            let p_cnt: usize = 0;
+            while (pt := nextCssValueToken(seg, &pos)) {
+                if (p_cnt >= 2) return null;
+                p_toks[p_cnt] = pt;
+                p_cnt += 1;
+            }
+            if (p_cnt == 0) return null;
+            if (!parseClipPosition(p_toks[0], p_toks[1], p_cnt, &cur_x, &cur_y)) return null;
+            start_x = cur_x;
+            start_y = cur_y;
+            has_start = true;
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint { x: cur_x, y: cur_y };
+                cp.point_count += 1;
+            }
+            seg_idx += 1;
+            continue;
+        }
+
+        if (!has_start) return null;
+        seg_idx += 1;
+
+        if (std.ascii.eqlIgnoreCase(t0, "close")) {
+            if (nextCssValueToken(seg, &pos) != null) return null;
+            cur_x = start_x;
+            cur_y = start_y;
+            continue;
+        }
+
+        if (std.ascii.eqlIgnoreCase(t0, "line") || std.ascii.eqlIgnoreCase(t0, "move")) {
+            const is_move = std.ascii.eqlIgnoreCase(t0, "move");
+            const mode_opt = nextCssValueToken(seg, &pos);
+            if (mode_opt == null) return null;
+            const mode = mode_opt.?;
+            let p_toks: [2][]const u8 = ["", ""];
+            let p_cnt: usize = 0;
+            while (pt := nextCssValueToken(seg, &pos)) {
+                if (p_cnt >= 2) return null;
+                p_toks[p_cnt] = pt;
+                p_cnt += 1;
+            }
+            if (std.ascii.eqlIgnoreCase(mode, "to")) {
+                if (p_cnt == 0) return null;
+                let nx = cur_x;
+                let ny = cur_y;
+                if (!parseClipPosition(p_toks[0], p_toks[1], p_cnt, &nx, &ny)) return null;
+                cur_x = nx;
+                cur_y = ny;
+            } else if (std.ascii.eqlIgnoreCase(mode, "by")) {
+                if (p_cnt != 2) return null;
+                const dx_opt = LengthPercentageOrAuto.parse(p_toks[0]);
+                const dy_opt = LengthPercentageOrAuto.parse(p_toks[1]);
+                if (dx_opt == null || dy_opt == null) return null;
+                const nx_opt = addClipCoord(cur_x, dx_opt.?);
+                const ny_opt = addClipCoord(cur_y, dy_opt.?);
+                if (nx_opt == null || ny_opt == null) return null;
+                cur_x = nx_opt.?;
+                cur_y = ny_opt.?;
+            } else {
+                return null;
+            }
+            if (is_move) {
+                start_x = cur_x;
+                start_y = cur_y;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint { x: cur_x, y: cur_y };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        if (std.ascii.eqlIgnoreCase(t0, "hline")) {
+            const mode_opt = nextCssValueToken(seg, &pos);
+            const val_opt = nextCssValueToken(seg, &pos);
+            if (mode_opt == null || val_opt == null) return null;
+            if (nextCssValueToken(seg, &pos) != null) return null;
+            const mode = mode_opt.?;
+            const vtok = val_opt.?;
+            if (std.ascii.eqlIgnoreCase(mode, "to")) {
+                if (isVerticalPosKeyword(vtok)) return null;
+                const vx_opt = parseClipPosToken(vtok);
+                if (vx_opt == null) return null;
+                cur_x = vx_opt.?;
+            } else if (std.ascii.eqlIgnoreCase(mode, "by")) {
+                const dx_opt = LengthPercentageOrAuto.parse(vtok);
+                if (dx_opt == null) return null;
+                const nx_opt = addClipCoord(cur_x, dx_opt.?);
+                if (nx_opt == null) return null;
+                cur_x = nx_opt.?;
+            } else {
+                return null;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint { x: cur_x, y: cur_y };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        if (std.ascii.eqlIgnoreCase(t0, "vline")) {
+            const mode_opt = nextCssValueToken(seg, &pos);
+            const val_opt = nextCssValueToken(seg, &pos);
+            if (mode_opt == null || val_opt == null) return null;
+            if (nextCssValueToken(seg, &pos) != null) return null;
+            const mode = mode_opt.?;
+            const vtok = val_opt.?;
+            if (std.ascii.eqlIgnoreCase(mode, "to")) {
+                if (isHorizontalPosKeyword(vtok)) return null;
+                const vy_opt = parseClipPosToken(vtok);
+                if (vy_opt == null) return null;
+                cur_y = vy_opt.?;
+            } else if (std.ascii.eqlIgnoreCase(mode, "by")) {
+                const dy_opt = LengthPercentageOrAuto.parse(vtok);
+                if (dy_opt == null) return null;
+                const ny_opt = addClipCoord(cur_y, dy_opt.?);
+                if (ny_opt == null) return null;
+                cur_y = ny_opt.?;
+            } else {
+                return null;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint { x: cur_x, y: cur_y };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        // Unsupported shape() command
+        return null;
+    }
+
+    if (cp.point_count < 3) return null;
+    return cp;
+}
+
+fn skipSvgPathSep(d: []const u8, pos: *usize) {
+    while (pos.* < d.len) {
+        const c = d[pos.*];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') {
+            pos.* += 1;
+        } else {
+            break;
+        }
+    }
+}
+
+fn readSvgPathNumber(d: []const u8, pos: *usize): f32? {
+    skipSvgPathSep(d, pos);
+    if (pos.* >= d.len) return null;
+    const start = pos.*;
+    if (d[pos.*] == '+' || d[pos.*] == '-') {
+        pos.* += 1;
+    }
+    let has_digit = false;
+    while (pos.* < d.len && d[pos.*] >= '0' && d[pos.*] <= '9') {
+        has_digit = true;
+        pos.* += 1;
+    }
+    if (pos.* < d.len && d[pos.*] == '.') {
+        pos.* += 1;
+        while (pos.* < d.len && d[pos.*] >= '0' && d[pos.*] <= '9') {
+            has_digit = true;
+            pos.* += 1;
+        }
+    }
+    if (!has_digit) {
+        pos.* = start;
+        return null;
+    }
+    if (pos.* < d.len && (d[pos.*] == 'e' || d[pos.*] == 'E')) {
+        const exp_save = pos.*;
+        pos.* += 1;
+        if (pos.* < d.len && (d[pos.*] == '+' || d[pos.*] == '-')) {
+            pos.* += 1;
+        }
+        let has_exp = false;
+        while (pos.* < d.len && d[pos.*] >= '0' && d[pos.*] <= '9') {
+            has_exp = true;
+            pos.* += 1;
+        }
+        if (!has_exp) {
+            pos.* = exp_save;
+        }
+    }
+    const num_s = d[start..pos.*];
+    const v = std.fmt.parseFloat(f32, num_s) catch return null;
+    return v;
+}
+
+fn parseClipPathFn(inner: []const u8): ClipPath? {
+    let cp = ClipPath {
+        kind: ClipPathKind.Polygon,
+    };
+    let s = std.mem.trim(u8, inner, " \t\r\n");
+    if (s.len == 0) return null;
+
+    // Optional fill-rule: nonzero, / evenodd,
+    if (comma_idx := std.mem.indexOfScalar(u8, s, ',')) {
+        const head = std.mem.trim(u8, s[0..comma_idx], " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(head, "evenodd")) {
+            cp.fill_rule_evenodd = true;
+            s = std.mem.trim(u8, s[comma_idx + 1 ..], " \t\r\n");
+        } else if (std.ascii.eqlIgnoreCase(head, "nonzero")) {
+            cp.fill_rule_evenodd = false;
+            s = std.mem.trim(u8, s[comma_idx + 1 ..], " \t\r\n");
+        }
+    }
+
+    if (s.len < 2) return null;
+    const quote = s[0];
+    if (quote != '\'' && quote != '"') return null;
+    if (s[s.len - 1] != quote) return null;
+    const d = s[1 .. s.len - 1];
+
+    let pos: usize = 0;
+    let cmd: u8 = 0;
+    let cur_x: f32 = 0.0;
+    let cur_y: f32 = 0.0;
+    let start_x: f32 = 0.0;
+    let start_y: f32 = 0.0;
+
+    while (true) {
+        skipSvgPathSep(d, &pos);
+        if (pos >= d.len) break;
+        const c = d[pos];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+            cmd = c;
+            pos += 1;
+        } else if (cmd == 0) {
+            return null;
+        }
+
+        if (cmd == 'Z' || cmd == 'z') {
+            cur_x = start_x;
+            cur_y = start_y;
+            cmd = 0;
+            continue;
+        }
+
+        if (cmd == 'M' || cmd == 'm') {
+            const x_opt = readSvgPathNumber(d, &pos);
+            const y_opt = readSvgPathNumber(d, &pos);
+            if (x_opt == null || y_opt == null) return null;
+            if (cmd == 'm') {
+                cur_x += x_opt.?;
+                cur_y += y_opt.?;
+            } else {
+                cur_x = x_opt.?;
+                cur_y = y_opt.?;
+            }
+            start_x = cur_x;
+            start_y = cur_y;
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint {
+                    x: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_x, unit: CssUnit.Px } },
+                    y: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_y, unit: CssUnit.Px } },
+                };
+                cp.point_count += 1;
+            }
+            // Subsequent coordinate pairs after M/m are treated as L/l
+            cmd = if (cmd == 'm') 'l' else 'L';
+            continue;
+        }
+
+        if (cmd == 'L' || cmd == 'l') {
+            const x_opt = readSvgPathNumber(d, &pos);
+            const y_opt = readSvgPathNumber(d, &pos);
+            if (x_opt == null || y_opt == null) return null;
+            if (cmd == 'l') {
+                cur_x += x_opt.?;
+                cur_y += y_opt.?;
+            } else {
+                cur_x = x_opt.?;
+                cur_y = y_opt.?;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint {
+                    x: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_x, unit: CssUnit.Px } },
+                    y: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_y, unit: CssUnit.Px } },
+                };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        if (cmd == 'H' || cmd == 'h') {
+            const x_opt = readSvgPathNumber(d, &pos);
+            if (x_opt == null) return null;
+            if (cmd == 'h') {
+                cur_x += x_opt.?;
+            } else {
+                cur_x = x_opt.?;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint {
+                    x: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_x, unit: CssUnit.Px } },
+                    y: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_y, unit: CssUnit.Px } },
+                };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        if (cmd == 'V' || cmd == 'v') {
+            const y_opt = readSvgPathNumber(d, &pos);
+            if (y_opt == null) return null;
+            if (cmd == 'v') {
+                cur_y += y_opt.?;
+            } else {
+                cur_y = y_opt.?;
+            }
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint {
+                    x: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_x, unit: CssUnit.Px } },
+                    y: LengthPercentageOrAuto { is_auto: false, length: CssLength { value: cur_y, unit: CssUnit.Px } },
+                };
+                cp.point_count += 1;
+            }
+            continue;
+        }
+
+        // Unsupported SVG path command
+        return null;
+    }
+
+    if (cp.point_count < 3) return null;
     return cp;
 }
 

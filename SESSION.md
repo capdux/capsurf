@@ -10750,3 +10750,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1565 编译与实测（`temp/fast_build.sh` `/dev/shm` **21s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - `src/css/cascade.cp`：将 `has_shadowing_reset` 收窄至显式非反转的遮蔽式 `counter-reset`，退出时仅弹出非反转且遮蔽祖先的条目（`/css/css-lists/` 零回归保持 **129/182, 345/422**，`counter-003` `9739→3749`、`counters-001` `2446→1974`、`counters-003` `4623→3646`）；
   - `/css/css-masking/clip-path/` 实测确认 **54/61 (211/230)**，并锁定余 7 项路线图（`shape()`/`path()` 解析可一次性打通 3 项推进至 `57/61`）。
+
+---
+
+## [2026-12-14 21:07:00] Phase 1566: `/css/css-masking/clip-path/` 突破 90.2% (55/61, 215/230)!
+
+### **[Agent]**
+- **Phase 1566 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `/css/css-masking/clip-path/`：**54/61 → 55/61 (+1 file, +4 subtests: 211→215/230, 20.8s, 90.2%)**；
+  - `clip-path-shape-hline-vline-keywords.html`：**1/1 PASS**（清零全部 `30,000px` 误差，`cascade.cp` 新增 `parseClipShape`/`parseClipPathFn`）；
+  - `clip-path-shape-interpolation-with-zoom.html`：`diff_pixels` `80,000 → 42,638`；
+  - `clip-path-interpolation-discrete.html`：`from [initial]` 已通过（`animations_css_impl.cp` L4843 & L5569），余 `from [inherit] to [circle()]`；
+  - 余 6 项：`clip-path-interpolation-discrete`, `clip-path-shape-hittest`, `clip-path-shape-interpolation-with-zoom`, `clip-path-path-with-zoom-hittest`, `clip-path-svg-text-backdrop-filter`, `interpolation`。

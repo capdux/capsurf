@@ -7769,3 +7769,8 @@
 ## Phase 1565: `has_shadowing_reset` 收窄至显式非反转重置 (2026-12-14)
 - `src/css/cascade.cp`: `has_shadowing_reset` 仅对显式非反转且遮蔽 `stack[0..scope_base)` 同名祖先的 `counter-reset` 生效，退出时压缩回收非反转遮蔽条目，保留隐式 `<ol>` 与 `reversed()`；`/css/css-lists/` 零回归 **129/182 (345/422)**，多例 `counter-*` 误差下降。
 - `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1565 进展及 `clip-path` 余 7 项路线图。
+
+## Phase 1566: `/css/css-masking/clip-path/` 突破 90.2% (55/61, 215/230) (2026-12-14)
+- `src/css/cascade.cp`: 复用 `ClipPathKind.Polygon` 实现 `clip-path: shape(...)` 与 `path(...)` 解析（`parseClipShape`/`parseClipPathFn`），`clip-path-shape-hline-vline-keywords.html` **1/1 PASS**（清零 30k px），`shape-interpolation-with-zoom` 误差 `80k→42.6k px`。
+- `src/js/impl/animations_css_impl.cp`: `evalCssAnimationStyles` 与 `CSSAnimation` keyframe 创建补充 `clip-path: initial → "none"`（修复 `val_to_set: []const u8`），`clip-path-interpolation-discrete.html` 新增 **+4** 子测通过。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1566 进展。

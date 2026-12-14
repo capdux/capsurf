@@ -4840,7 +4840,9 @@ fn evalCssAnimationStyles(
             if (v := val_s) {
                 const tv = trimAscii(v);
                 let resolved_v: []const u8 = "";
-                if (eqlIgnoreCase(tv, "revert")) {
+                if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-path")) {
+                    resolved_v = dupeStr(alloc, "none") ?? "";
+                } else if (eqlIgnoreCase(tv, "revert")) {
                     resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
                 } else if (eqlIgnoreCase(tv, "revert-layer")) {
                     resolved_v = mapGetStr(ctx, alloc, base_styles, prop) ?? (dupeStr(alloc, v) ?? "");
@@ -5564,10 +5566,12 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                             defer freeSlice(alloc, ck);
                             if (ck_z := dupeZStr(alloc, ck)) {
                                 defer alloc.free(ck_z);
-                                let val_to_set = d.val;
+                                let val_to_set: []const u8 = d.val;
                                 let resolved_ua: ([]u8)? = null;
                                 defer if (ru := resolved_ua) freeSlice(alloc, ru);
-                                if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
+                                if (eqlIgnoreCase(trimAscii(d.val), "initial") && std.mem.eql(u8, d.prop, "clip-path")) {
+                                    val_to_set = "none";
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
                                     resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop, computed_map);
                                     if (ru := resolved_ua) val_to_set = ru;
                                 }
