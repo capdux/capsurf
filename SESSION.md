@@ -11071,3 +11071,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1604 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**199/285 → 229/285 (+30 子测!)**（`iiSniffSvgDims` 保留 `width=0`/`height=0`，新暴露 SVG `viewBox` 纵横比宽度计算 `expected 720 got 300`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**259/276 → 263/276 (+4 子测，仅余 **13** 个!)**（`<optgroup>`/`<option>` 在 `<div>` 内断行全绿，新暴露 `<select>` 嵌套 `<div><optgroup>` 与 `visibility:hidden <p>`）。
+
+### **[Agent]**
+- **Phase 1605 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**229/285 → 247/285 (+18 子测，仅余 38 个!)**（CSS 2.1 §10.3.2 仅 `viewBox` SVG 渲染宽度 `720×240` 全绿，新暴露 `srcset/2x` 密度除法 `320/2=160`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**263/276 → 265/276 (+2 子测，仅余 **11** 个!)**（`<select>` 穿透 `<div><optgroup>` 与 `visibility:hidden <p>` 全绿，新暴露 `entities.cp` 缺失 `&shy;` `U+00AD`）。

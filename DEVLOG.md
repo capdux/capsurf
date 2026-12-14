@@ -5636,3 +5636,6 @@
 ## Phase 1604: SVG 零尺寸修复 (+30) 与 `innerText` 仅余 13 子测
 - **`the-img-element/` (229/285)**：保留显式 `width="0"`/`height="0"` 后，`SVG natural width of 0` 全绿，距 **5/5 (100%)** 仅剩 56 子测（主要是无固有尺寸/百分比尺寸 SVG 的 `viewBox` 纵横比宽度推导）。
 - **`innerText/getter.html` (263/276)**：距 **20/20 (100%)** 仅剩最后 13 子测。
+
+## Phase 1605: SVG `viewBox` §10.3.2 渲染宽 (+18) 与 `innerText` 仅余 11 子测
+- **双线冲刺终点线**：`the-img-element/` 仅余 38 个 `srcset/2x` 密度除法子测；`innerText/getter.html` 仅余 11 个子测（首当其冲是 `entities.cp` 缺失 `&shy;`）。

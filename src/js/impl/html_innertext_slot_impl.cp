@@ -1865,6 +1865,9 @@ fn itsWalkSelectContents(
                 seen = true;
                 itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, false, false, false);
                 * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+            } else if (!itsIsHiddenTag(ctag)) {
+                if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
+                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, seen);
             }
         }
     } else {
@@ -1886,6 +1889,10 @@ fn itsWalkSelectContents(
                             seen = true;
                             itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, false, false, false);
                             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                        }
+                    } else if (!itsIsHiddenTag(ctag)) {
+                        if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
+                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, seen);
                         }
                     }
                 }
@@ -2074,7 +2081,7 @@ fn itsWalkRenderedText(
         * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicStart, .text: "", .preserve_ws: false, .count: 0 }) catch {};
     }
     if (is_block) {
-        * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
+        * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
     }
     if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas") ||
@@ -2154,7 +2161,7 @@ fn itsWalkRenderedText(
                 * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
             }
         } else if (is_block) {
-            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p) 2 else 1 }) catch {};
+            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
         }
     }
     if (is_atomic_inline && !vis_hidden) {

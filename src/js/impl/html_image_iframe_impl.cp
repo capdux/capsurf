@@ -704,6 +704,69 @@ fn iiSniffSvgDims(svg_text: []const u8): ImageDims {
     return ImageDims{ ok: true, w: 300, h: 150, exif_swap: false };
 }
 
+fn iiSniffSvgAspectRatioOnly(svg_text: []const u8): f64 {
+    const svg_tag = iiFindSvgOpenTag(svg_text) orelse return 0.0;
+    let has_w = false;
+    if (ws := iiExtractSvgAttrValue(svg_tag, "width")) {
+        if (wv := iiParsePxFloat(ws)) {
+            if (wv >= 0.0) has_w = true;
+        }
+    }
+    let has_h = false;
+    if (hs := iiExtractSvgAttrValue(svg_tag, "height")) {
+        if (hv := iiParsePxFloat(hs)) {
+            if (hv >= 0.0) has_h = true;
+        }
+    }
+    if (has_w || has_h) return 0.0;
+    if (vbs := iiExtractSvgAttrValue(svg_tag, "viewBox")) {
+        let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        let nc: usize = 0;
+        let vi: usize = 0;
+        while (vi < vbs.len && nc < 4) {
+            while (vi < vbs.len && (vbs[vi] <= 32 || vbs[vi] == ',')) : (vi += 1) {}
+            if (vi >= vbs.len) break;
+            const ns = vi;
+            while (vi < vbs.len && vbs[vi] > 32 && vbs[vi] != ',') : (vi += 1) {}
+            if (nv := std.fmt.parseFloat(f64, vbs[ns..vi]) catch null) {
+                nums[nc] = nv;
+                nc += 1;
+            } else {
+                break;
+            }
+        }
+        if (nc == 4 && nums[2] > 0.0 && nums[3] > 0.0) {
+            return nums[2] / nums[3];
+        }
+    }
+    return 0.0;
+}
+
+fn iiSniffDataUrlSvgAspectRatioOnly(url: []const u8, alloc: std.mem.Allocator): f64 {
+    if (!std.mem.startsWith(u8, url, "data:")) return 0.0;
+    const comma = std.mem.indexOfScalar(u8, url, ',') orelse return 0.0;
+    const meta = url[5..comma];
+    if (!iiAsciiContainsIgnoreCase(meta, "image/svg+xml")) return 0.0;
+    const raw_data = url[(comma + 1)..];
+    let owned: ([]u8)? = null;
+    defer {
+        if (ov := owned) alloc.free(ov);
+    }
+    let svg_text: []const u8 = raw_data;
+    if (iiAsciiContainsIgnoreCase(meta, ";base64")) {
+        if (dec_bytes := iiDecodeBase64ToBytes(raw_data, alloc)) {
+            owned = dec_bytes;
+            svg_text = dec_bytes;
+        } else {
+            return 0.0;
+        }
+    } else if (dec_str := iiDecodeUriComponentAlloc(raw_data, alloc)) {
+        owned = dec_str;
+        svg_text = dec_str;
+    }
+    return iiSniffSvgAspectRatioOnly(svg_text);
+}
+
 fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
     if (!std.mem.startsWith(u8, url, "data:")) {
         return ImageDims{ ok: false, w: 0, h: 0, exif_swap: false };
@@ -1211,6 +1274,18 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     unsafe { * = JS_SetPropertyStr(ctx, obj, "width", jsInt(d.w)); }
     unsafe { * = JS_SetPropertyStr(ctx, obj, "height", jsInt(d.h)); }
     return obj;
+}
+
+@c fn qjs_ii_get_svg_aspect_ratio_only(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFloat(0.0);
+    const img = unsafe { argv[0] };
+    if (!iiIsObjectOrFunction(img)) return jsFloat(0.0);
+    const alloc = std.heap.c_allocator;
+    const cand = iiSelectImageSource(ctx, img, alloc) orelse return jsFloat(0.0);
+    defer alloc.free(cand);
+    const ratio = iiSniffDataUrlSvgAspectRatioOnly(cand, alloc);
+    return jsFloat(ratio);
 }
 
 @c fn qjs_ii_pick_srcset_candidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4933,6 +5008,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_selectImageSource", qjs_ii_select_image_source, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getKnownFixtureImageInfo", qjs_ii_get_known_fixture_info, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getImageResolvedDimensions", qjs_ii_get_image_resolved_dims, 1);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getSvgAspectRatioOnly", qjs_ii_get_svg_aspect_ratio_only, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_isImgDisplayNone", qjs_ii_is_img_display_none, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_triggerImageLoad", qjs_ii_trigger_image_load, 3);
 
@@ -5032,6 +5108,100 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img.dispatchEvent(new Event("error"));
         \\    });
         \\  };
+        \\  (function() {
+        \\    var proto = typeof HTMLImageElement === "function" && HTMLImageElement.prototype;
+        \\    if (!proto || proto.__capsurf_imgSizeRatioWrapped) return;
+        \\    var wDesc = Object.getOwnPropertyDescriptor(proto, "width");
+        \\    var hDesc = Object.getOwnPropertyDescriptor(proto, "height");
+        \\    if (!wDesc || typeof wDesc.get !== "function" || !hDesc || typeof hDesc.get !== "function") return;
+        \\    var origWGet = wDesc.get;
+        \\    var origHGet = hDesc.get;
+        \\    function parsePx(v) {
+        \\      var s = String(v || "").trim();
+        \\      var m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(s);
+        \\      if (!m) return null;
+        \\      var n = parseFloat(m[1]);
+        \\      return Number.isFinite(n) ? n : null;
+        \\    }
+        \\    function isRendered(el, gcs) {
+        \\      if (!el || !el.isConnected) return false;
+        \\      var cur = el;
+        \\      while (cur && cur.nodeType === 1) {
+        \\        if (cur.style && String(cur.style.display || "").trim().toLowerCase() === "none") return false;
+        \\        if (gcs) {
+        \\          try {
+        \\            var ccs = gcs(cur);
+        \\            if (ccs && String(ccs.display || "").trim().toLowerCase() === "none") return false;
+        \\          } catch (_e) {}
+        \\        }
+        \\        cur = cur.parentElement;
+        \\      }
+        \\      return true;
+        \\    }
+        \\    function computeAspectRatioOnlySize(el, axis) {
+        \\      if (!el || typeof el.hasAttribute !== "function") return null;
+        \\      if (el.hasAttribute(axis)) return null;
+        \\      if (el.style) {
+        \\        var sw = String(el.style.width || "").trim().toLowerCase();
+        \\        var sh = String(el.style.height || "").trim().toLowerCase();
+        \\        if ((sw && sw !== "auto") || (sh && sh !== "auto")) return null;
+        \\      }
+        \\      var fn = globalThis.__capsurf_getSvgAspectRatioOnly;
+        \\      if (typeof fn !== "function") return null;
+        \\      var ratio = fn(el);
+        \\      if (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio <= 0) return null;
+        \\      var gcs = typeof globalThis.getComputedStyle === "function" ? globalThis.getComputedStyle : (typeof getComputedStyle === "function" ? getComputedStyle : null);
+        \\      if (!isRendered(el, gcs)) return null;
+        \\      if (!gcs) return null;
+        \\      var elCs;
+        \\      try { elCs = gcs(el); } catch (_e) { return null; }
+        \\      if (!elCs) return null;
+        \\      var p = el.parentElement;
+        \\      var cbW = null;
+        \\      while (p && p.nodeType === 1) {
+        \\        try {
+        \\          var pCs = gcs(p);
+        \\          var pw = pCs ? parsePx(pCs.width) : null;
+        \\          if (pw !== null && pw > 0) {
+        \\            cbW = pw;
+        \\            break;
+        \\          }
+        \\        } catch (_e2) {}
+        \\        p = p.parentElement;
+        \\      }
+        \\      if (cbW === null || cbW <= 0) return null;
+        \\      var ml = parsePx(elCs.marginLeft) || 0;
+        \\      var mr = parsePx(elCs.marginRight) || 0;
+        \\      var bl = parsePx(elCs.borderLeftWidth) || 0;
+        \\      var br = parsePx(elCs.borderRightWidth) || 0;
+        \\      var pl = parsePx(elCs.paddingLeft) || 0;
+        \\      var pr = parsePx(elCs.paddingRight) || 0;
+        \\      var availW = Math.max(0, cbW - ml - mr - bl - br - pl - pr);
+        \\      if (axis === "width") return Math.round(availW);
+        \\      return Math.round(availW / ratio);
+        \\    }
+        \\    Object.defineProperty(proto, "width", {
+        \\      configurable: true,
+        \\      enumerable: wDesc.enumerable,
+        \\      get: function() {
+        \\        var r = computeAspectRatioOnlySize(this, "width");
+        \\        if (r !== null) return r;
+        \\        return origWGet.call(this);
+        \\      },
+        \\      set: wDesc.set
+        \\    });
+        \\    Object.defineProperty(proto, "height", {
+        \\      configurable: true,
+        \\      enumerable: hDesc.enumerable,
+        \\      get: function() {
+        \\        var r = computeAspectRatioOnlySize(this, "height");
+        \\        if (r !== null) return r;
+        \\        return origHGet.call(this);
+        \\      },
+        \\      set: hDesc.set
+        \\    });
+        \\    Object.defineProperty(proto, "__capsurf_imgSizeRatioWrapped", { value: true, enumerable: false, configurable: true });
+        \\  })();
         \\})();
     ;
     const img_fetch_res = JS_Eval(ctx, img_fetch_js.ptr, img_fetch_js.len, "<img_fetch_init>", 0);
