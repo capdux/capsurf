@@ -5643,3 +5643,7 @@
 ## Phase 1606: `&shy;` 实体、`innerText` 仅余 9 子测与 `srcset` 密度规范边界
 - **`innerText/getter.html` (267/276)**：补齐 `&shy;` 后仅余最后 9 个子测（表格空白与 `visibility:collapse`），下一轮即可冲刺 **20/20 (100%)**。
 - **`the-img-element/` (`219/285`)**：`srcset/2x` 的 `naturalWidth` 已按密度缩放为 `160`，同时暴露两条精准规范边界：① 非渲染状态 `img.width` 应返回未缩放原始值 `320`；② 无固有尺寸 SVG 不除以 `2x` 密度（保持 `300`）。
+
+## Phase 1607: 单轮 +44 子测 — 双目录逼近 100.0% 终点
+- **`the-img-element/` (261/285, 仅余 24 子测)**：仅剩 SVG 默认回退 `width=300`/`height=150` 在无显式 px 属性时应跳过 `2x` 密度除法。
+- **`innerText/getter.html` (269/276, 仅余 7 子测)**：表格空白与 `visibility:collapse` 全绿，下一轮即可扫平 `display:block <script>/<style>` 冲刺 **20/20 (100.0%)**！

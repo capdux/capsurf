@@ -11082,3 +11082,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`the-innertext-and-outertext-properties/getter.html`**：**265/276 → 267/276 (+2 子测，仅余 **9** 个!)**（`entities.cp` 补齐 `&shy;`，新暴露 `table` 空白与 `visibility:collapse`）；
   - **`/selection/shadow-dom/`**：**16/19 (50/58 → 51/58, +1)**（`range_impl.cp`/`selection_impl.cp` 跨 shadow `setStart`/`setEnd` 塌缩；余 3 项为 variant 清单与 tentative 规范冲突）；
   - **`/html/semantics/embedded-content/the-img-element/`**：**4/5 (219/285)**（`raster 2x naturalWidth=160` 已过，待 Phase 1607 修复非渲染 `img.width=320` 与无固有尺寸 SVG 不除 `2x`）。
+
+### **[Agent]**
+- **Phase 1607 编译与实测（`temp/fast_build.sh` `/dev/shm` **16s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/embedded-content/the-img-element/`**：**219/285 → 261/285 (+42 子测!! 仅余 24 个!)**（非渲染 `img.width=320` 与无固有尺寸 SVG 不除 `2x` 全绿；新暴露默认 `height=150` 回退同样不除 `2x`）；
+  - **`the-innertext-and-outertext-properties/getter.html`**：**267/276 → 269/276 (+2 子测!! 仅余 **7** 个!)**（表格空白与 `visibility:collapse` 全绿；新暴露 `display:block <script>/<style>`）。

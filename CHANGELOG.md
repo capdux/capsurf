@@ -7994,3 +7994,8 @@
 - `src/js/impl/range_impl.cp`, `src/js/impl/selection_impl.cp`: `notifySelectionMutatedPoints` 传入 `is_set_start`，跨 shadow `cmp > 0` 按移动端点塌缩（`/selection/shadow-dom/` **50 → 51/58**）。
 - `src/js/impl/html_image_iframe_impl.cp`: 新增 `SrcsetCandidate`/`iiApplyPixelDensity`/`iiSelectImageSourceWithDensity`/`qjs_ii_get_image_density`，保留缓存原始像素宽高（`raster 2x naturalWidth=160` 通过）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1606 进展。
+
+## Phase 1607: `the-img-element` 219→261/285 (+42, 24 left!) & `innerText/getter.html` 267→269/276 (7 left!) (2026-12-14)
+- `src/js/impl/html_image_iframe_impl.cp`: 新增 `iiSvgHasNoNaturalDims` / `iiDataUrlSvgHasNoNaturalDims` / `iiSetImageLoadedStateEx` / `computeUnrenderedIntrinsicSize`，实现无固有尺寸 SVG 跳过 density 缩放及未渲染 `<img>` `width`/`height` 返回原始像素尺寸（`/the-img-element/` **219 → 261/285, +42!**）。
+- `src/js/impl/html_innertext_slot_impl.cp`: 过滤 `table`/`thead`/`tbody`/`tfoot`/`tr`/`colgroup` 纯空白直接文本节点，新增 `itsHasRenderedRow` / `itsHasNextRenderedRowGroupWithRow` 跨 row-group 输出 `.Br`（`getter.html` **267 → 269/276**, 仅余 7 子测）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1607 进展。

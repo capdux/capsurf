@@ -1152,10 +1152,72 @@ fn itsIsBlockDisplay(disp: []const u8): bool {
         std.mem.eql(u8, disp, "list-item") ||
         std.mem.eql(u8, disp, "table") ||
         std.mem.eql(u8, disp, "table-caption") ||
-        std.mem.eql(u8, disp, "flow-root") ||
-        std.mem.eql(u8, disp, "table-row-group") ||
+        std.mem.eql(u8, disp, "flow-root");
+}
+
+fn itsIsTableRowGroupDisplay(disp: []const u8): bool {
+    return std.mem.eql(u8, disp, "table-row-group") ||
         std.mem.eql(u8, disp, "table-header-group") ||
         std.mem.eql(u8, disp, "table-footer-group");
+}
+
+fn itsIsTableWsContainer(tag: []const u8, disp: []const u8): bool {
+    return std.mem.eql(u8, tag, "table") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "tfoot") ||
+        std.mem.eql(u8, tag, "tr") ||
+        std.mem.eql(u8, tag, "colgroup") ||
+        std.mem.eql(u8, disp, "table") ||
+        std.mem.eql(u8, disp, "inline-table") ||
+        itsIsTableRowGroupDisplay(disp) ||
+        std.mem.eql(u8, disp, "table-row") ||
+        std.mem.eql(u8, disp, "table-column-group");
+}
+
+fn itsIsOnlyAsciiWs(s: []const u8): bool {
+    for (c of s) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\x0c') {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn itsIsTextNodeOnlyWs(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    const tc = unsafe { JS_GetPropertyStr(ctx, node, "textContent") };
+    if (!jsIsUndefined(tc) && !jsIsNull(tc) && !jsIsException(tc)) {
+        defer JS_FreeValue(ctx, tc);
+        if (s := itsToSliceAlloc(ctx, tc, alloc)) {
+            defer alloc.free(s);
+            return itsIsOnlyAsciiWs(s);
+        }
+    } else {
+        if (jsIsException(tc)) itsClearException(ctx);
+        JS_FreeValue(ctx, tc);
+    }
+    const nv = unsafe { JS_GetPropertyStr(ctx, node, "nodeValue") };
+    if (!jsIsUndefined(nv) && !jsIsNull(nv) && !jsIsException(nv)) {
+        defer JS_FreeValue(ctx, nv);
+        if (s := itsToSliceAlloc(ctx, nv, alloc)) {
+            defer alloc.free(s);
+            return itsIsOnlyAsciiWs(s);
+        }
+    } else {
+        if (jsIsException(nv)) itsClearException(ctx);
+        JS_FreeValue(ctx, nv);
+    }
+    const d = unsafe { JS_GetPropertyStr(ctx, node, "data") };
+    defer JS_FreeValue(ctx, d);
+    if (!jsIsUndefined(d) && !jsIsNull(d) && !jsIsException(d)) {
+        if (s := itsToSliceAlloc(ctx, d, alloc)) {
+            defer alloc.free(s);
+            return itsIsOnlyAsciiWs(s);
+        }
+    } else if (jsIsException(d)) {
+        itsClearException(ctx);
+    }
+    return false;
 }
 
 fn itsIsBlockTag(tag: []const u8): bool {
@@ -1454,6 +1516,104 @@ fn itsHasNextRenderedSiblingWithDisplay(ctx: *JSContext, el: JSValue, target_dis
                 if (!std.mem.eql(u8, d, "none")) {
                     JS_FreeValue(ctx, sib);
                     return std.mem.eql(u8, d, target_disp);
+                }
+            }
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, sib, "nextSibling") };
+        JS_FreeValue(ctx, sib);
+        sib = next;
+    }
+    JS_FreeValue(ctx, sib);
+    return false;
+}
+
+fn itsHasRenderedRow(ctx: *JSContext, group: JSValue, alloc: std.mem.Allocator): bool {
+    const kids = itsGetChildrenArray(ctx, group);
+    defer JS_FreeValue(ctx, kids);
+    const len = itsGetArrayLength(ctx, kids);
+    if (len > 0) {
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, kids, i);
+            defer JS_FreeValue(ctx, ch);
+            if (itsGetNodeType(ctx, ch) == 1) {
+                const cs = itsGetComputedStyleSafe(ctx, ch);
+                const d_opt = itsGetElDisplayWithCs(ctx, ch, cs, alloc);
+                JS_FreeValue(ctx, cs);
+                if (d := d_opt) {
+                    defer alloc.free(d);
+                    if (std.mem.eql(u8, d, "table-row")) return true;
+                }
+            }
+        }
+        return false;
+    }
+    let ch = unsafe { JS_GetPropertyStr(ctx, group, "firstChild") };
+    while (itsIsObject(ch)) {
+        if (itsGetNodeType(ctx, ch) == 1) {
+            const cs = itsGetComputedStyleSafe(ctx, ch);
+            const d_opt = itsGetElDisplayWithCs(ctx, ch, cs, alloc);
+            JS_FreeValue(ctx, cs);
+            if (d := d_opt) {
+                defer alloc.free(d);
+                if (std.mem.eql(u8, d, "table-row")) {
+                    JS_FreeValue(ctx, ch);
+                    return true;
+                }
+            }
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
+        JS_FreeValue(ctx, ch);
+        ch = next;
+    }
+    JS_FreeValue(ctx, ch);
+    return false;
+}
+
+fn itsHasNextRenderedRowGroupWithRow(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): bool {
+    const parent = unsafe { JS_GetPropertyStr(ctx, el, "parentNode") };
+    defer JS_FreeValue(ctx, parent);
+    if (itsIsObject(parent)) {
+        const siblings = itsGetChildrenArray(ctx, parent);
+        defer JS_FreeValue(ctx, siblings);
+        const len = itsGetArrayLength(ctx, siblings);
+        let found = false;
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const sib = JS_GetPropertyUint32(ctx, siblings, i);
+            defer JS_FreeValue(ctx, sib);
+            if (!found) {
+                if (JS_IsSameValue(ctx, sib, el)) found = true;
+                continue;
+            }
+            if (itsGetNodeType(ctx, sib) == 1) {
+                const cs = itsGetComputedStyleSafe(ctx, sib);
+                const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
+                JS_FreeValue(ctx, cs);
+                if (d := d_opt) {
+                    defer alloc.free(d);
+                    if (std.mem.eql(u8, d, "none")) continue;
+                    if (std.mem.eql(u8, d, "table-row")) return true;
+                    if (itsIsTableRowGroupDisplay(d) && itsHasRenderedRow(ctx, sib, alloc)) return true;
+                }
+            }
+        }
+        if (found) return false;
+    }
+    let sib = unsafe { JS_GetPropertyStr(ctx, el, "nextSibling") };
+    while (itsIsObject(sib)) {
+        if (itsGetNodeType(ctx, sib) == 1) {
+            const cs = itsGetComputedStyleSafe(ctx, sib);
+            const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
+            JS_FreeValue(ctx, cs);
+            if (d := d_opt) {
+                defer alloc.free(d);
+                if (!std.mem.eql(u8, d, "none")) {
+                    if (std.mem.eql(u8, d, "table-row") ||
+                        (itsIsTableRowGroupDisplay(d) && itsHasRenderedRow(ctx, sib, alloc))) {
+                        JS_FreeValue(ctx, sib);
+                        return true;
+                    }
                 }
             }
         }
@@ -2125,6 +2285,7 @@ fn itsWalkRenderedText(
         child_in_svg_text = true;
     }
 
+    const skip_ws_text = itsIsTableWsContainer(tag, disp);
     const kids = itsGetChildrenArray(ctx, node);
     defer JS_FreeValue(ctx, kids);
     const klen = itsGetArrayLength(ctx, kids);
@@ -2132,13 +2293,17 @@ fn itsWalkRenderedText(
         let ki: u32 = 0;
         while (ki < klen) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, ki);
-            itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+            if (!(skip_ws_text && itsGetNodeType(ctx, child) == 3 && itsIsTextNodeOnlyWs(ctx, child, alloc))) {
+                itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+            }
             JS_FreeValue(ctx, child);
         }
     } else {
         let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
         while (itsIsObject(ch)) {
-            itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+            if (!(skip_ws_text && itsGetNodeType(ctx, ch) == 3 && itsIsTextNodeOnlyWs(ctx, ch, alloc))) {
+                itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+            }
             const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
             JS_FreeValue(ctx, ch);
             ch = next;
@@ -2158,6 +2323,10 @@ fn itsWalkRenderedText(
             }
         } else if (std.mem.eql(u8, disp, "table-row")) {
             if (itsHasNextRenderedSiblingWithDisplay(ctx, node, "table-row")) {
+                * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+            }
+        } else if (itsIsTableRowGroupDisplay(disp)) {
+            if (itsHasRenderedRow(ctx, node, alloc) && itsHasNextRenderedRowGroupWithRow(ctx, node, alloc)) {
                 * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
             }
         } else if (is_block) {
