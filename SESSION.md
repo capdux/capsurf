@@ -11013,3 +11013,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-animations/`**：**57/58 → 58/58 (100.0% PASS, 435/435 subtests, 11.9s!)**；
   - **`/html/browsers/history/`**：**16/18 → 17/18**（`window_lifecycle_doc_impl.cp` 缓存 per-realm `location` getter/setter，`document_location.html` **4/4 PASS**，仅余 `navigation-in-onload.html`）；
   - **`/html/semantics/forms/the-textarea-element/`**：**16/17**（余 `textarea-newline-bidi.html` `248px` `&lrm;` 渲染）。
+
+### **[Agent]**
+- **Phase 1594 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/html/semantics/forms/the-textarea-element/`**：**16/17 → 17/17 (100.0% PASS, 21/21 subtests, 2.2s!)**（`src/html/entities.cp` 补齐 `&lrm;`/`&rlm;`）；
+  - **`/css/css-position/static-position/`**：**14/26**（0 回归，`taffy_driver.cp` 改用 `computeLayoutWithMeasure` + IFC `direction: rtl` 同步；`cascade.cp` 补齐 `inset-block*`/`inset-inline*`；像素差大幅下降：`htb-ltr-rtl` `3,240→1,620px` **-50%**、`htb-rtl-ltr` `9,504→1,824px` **-81%**、`htb-rtl-rtl` `3,804→1,380px` **-64%**）。

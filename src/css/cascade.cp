@@ -5582,6 +5582,18 @@ pub struct ComputedStyle {
         return if (is_rtl) @as(u8, 0) else @as(u8, 2);
     }
 
+    fn applyPhysicalInset(*_, side: u8, lpa: LengthPercentageOrAuto, weight: u64) {
+        if (side == 0) {
+            if (_.tryClaimSlot(PROP_TOP, weight)) _.top = lpa;
+        } else if (side == 1) {
+            if (_.tryClaimSlot(PROP_RIGHT, weight)) _.right = lpa;
+        } else if (side == 2) {
+            if (_.tryClaimSlot(PROP_BOTTOM, weight)) _.bottom = lpa;
+        } else {
+            if (_.tryClaimSlot(PROP_LEFT, weight)) _.left = lpa;
+        }
+    }
+
     fn applyPhysicalBorderWidth(*_, side: u8, bw: f32, weight: u64) {
         if (side == 0) {
             if (_.tryClaimSlot(PROP_BORDER_TOP, weight)) _.border_top_width = bw;
@@ -7869,6 +7881,58 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "left")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_LEFT, weight)) _.left = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-block")) {
+            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
+            if (tok1 := it.next()) {
+                if (v1 := LengthPercentageOrAuto.parse(tok1)) {
+                    let v2 = v1;
+                    if (tok2 := it.next()) {
+                        v2 = LengthPercentageOrAuto.parse(tok2) ?? v1;
+                    }
+                    _.applyPhysicalInset(_.resolveLogicalSide(0), v1, weight);
+                    _.applyPhysicalInset(_.resolveLogicalSide(1), v2, weight);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-block-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalInset(_.resolveLogicalSide(0), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-block-end")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalInset(_.resolveLogicalSide(1), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-inline")) {
+            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
+            if (tok1 := it.next()) {
+                if (v1 := LengthPercentageOrAuto.parse(tok1)) {
+                    let v2 = v1;
+                    if (tok2 := it.next()) {
+                        v2 = LengthPercentageOrAuto.parse(tok2) ?? v1;
+                    }
+                    _.applyPhysicalInset(_.resolveLogicalSide(2), v1, weight);
+                    _.applyPhysicalInset(_.resolveLogicalSide(3), v2, weight);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-inline-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalInset(_.resolveLogicalSide(2), lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "inset-inline-end")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.applyPhysicalInset(_.resolveLogicalSide(3), lpa, weight);
             }
             return;
         }

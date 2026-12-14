@@ -3338,6 +3338,11 @@ fn td_buildTaffySubtree(
                         row_style.flex_direction = .Row;
                         row_style.flex_wrap = if (ifc_wrap == .NoWrap || seg_len <= 1) .NoWrap else .Wrap;
                         row_style.align_items = .Baseline;
+                        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                            if (cv.inherited_box.direction == .Rtl) {
+                                row_style.direction = .Rtl;
+                            }
+                        }
                         const row_tid = ctx.taffy_tree.newWithChildren(row_style, row_children.items)?;
                         sk = seg_start;
                         while (sk < ci) : (sk += 1) {
@@ -3374,6 +3379,11 @@ fn td_buildTaffySubtree(
             style.flex_direction = .Row;
             style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
             style.align_items = .Baseline;
+            if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                if (cv.inherited_box.direction == .Rtl) {
+                    style.direction = .Rtl;
+                }
+            }
             if (orig_was_block && style.flex_wrap == .Wrap) {
                 is_ifc_wrap_block = true;
                 const parent_is_grid = node.parent != NULL_BOX_ID
@@ -3771,7 +3781,7 @@ fn td_resolveOutOfFlowBox(
             } else if (!is_fixed && right_px == null && !node.style.display.isGridContainer() && !node.style.display.isFlexContainer()) {
                 // Static-position abspos without horizontal insets: avoid wrapping inside a narrower static parent.
                 const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.maxContent() };
-                ctx.taffy_tree.computeLayout(tid, max_avail)?;
+                ctx.taffy_tree.computeLayoutWithMeasure(tid, max_avail, td_measureTaffyNode, null)?;
                 t_layout.* = ctx.taffy_tree.layout(tid)?;
                 box_w = t_layout.size.width;
                 box_h = t_layout.size.height;

@@ -5592,3 +5592,7 @@
 ## Phase 1593: `clip-path-composition` 140/140 & `css-animations` 58/58 双满贯
 - **`clip-path-composition.html` 满分收官**：从 Phase 1590 的 `18/140` 一路推进至 `126→128→139→140/140 (100.0%)`！
 - **`/css/css-animations/` 58/58 (435/435, 11.9s) 满分收官**；`wldDefineDocLocation` 按 realm 复用 `location` 访问器拿下 `document_location.html` (4/4)。
+
+## Phase 1594: `the-textarea-element` 17/17 满分收官与逻辑偏移/RTL IFC 基建
+- **6 行修复达成全目录 100%**：`textarea-newline-bidi-ref.html` 中的 `&lrm;` 未解码导致作为 5 字符字面量渲染，补齐 `&lrm;`/`&rlm;` 后 `/html/semantics/forms/the-textarea-element/` 立即 **17/17 (21/21, 2.2s)** 满贯收官。
+- **`static-position` RTL 大幅收敛**：同步 `direction: .Rtl` 与 `inset-block*`/`inset-inline*` 后，3 项 RTL `htb-*` 像素差削减 **50%–81%**。

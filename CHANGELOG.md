@@ -7921,3 +7921,9 @@
 - `src/js/impl/animations_css_impl.cp`: `normalizeClipPathPosKeywords` 剥离 `polygon(nonzero, ...)` 默认 `nonzero, `（`clip-path-composition.html` **140/140 = 100.0% PASS!**）。
 - `src/js/impl/window_lifecycle_doc_impl.cp`: `wldDefineDocLocation` 在当前 realm 全局对象缓存 `__wld_doc_loc_get`/`__wld_doc_loc_set`，满足 `[LegacyUnforgeable]` getter/setter 函数引用去重（`document_location.html` **4/4 PASS**，`/html/browsers/history/` **17/18**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 `/css/css-animations/` **58/58 (435/435 = 100.0%)** 与 Phase 1593 进展。
+
+## Phase 1594: `/html/semantics/forms/the-textarea-element/` 17/17 (100%) & `static-position` RTL 像素差骤降 (2026-12-14)
+- `src/html/entities.cp`: `decodeEntity()` 补齐命名字符实体 `&lrm;` (`U+200E`) 与 `&rlm;` (`U+200F`)（`/html/semantics/forms/the-textarea-element/` **17/17, 21/21 = 100.0% PASS!**）。
+- `src/layout/taffy_driver.cp`: `td_resolveOutOfFlowBox` 改为 `computeLayoutWithMeasure`；`td_buildTaffySubtree` 在 `row_style`/IFC `style` 同步 `direction: .Rtl`。
+- `src/css/cascade.cp`: 新增 `applyPhysicalInset`，补齐 `inset-block*`/`inset-inline*` 逻辑偏移解析（`htb-ltr-rtl` `-50%`、`htb-rtl-ltr` `-81%`、`htb-rtl-rtl` `-64%`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1594 进展。

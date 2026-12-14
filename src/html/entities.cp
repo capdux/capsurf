@@ -282,6 +282,12 @@ pub fn decodeEntity(slice: []const u8, in_attribute: bool): DecodedCharRef? {
     if (std.mem.startsWith(u8, cand, "&darr;")) {
         return DecodedCharRef { codepoints: [0x2193, 0], len: 1, bytes_consumed: 6 };
     }
+    if (std.mem.startsWith(u8, cand, "&lrm;")) {
+        return DecodedCharRef { codepoints: [0x200E, 0], len: 1, bytes_consumed: 5 };
+    }
+    if (std.mem.startsWith(u8, cand, "&rlm;")) {
+        return DecodedCharRef { codepoints: [0x200F, 0], len: 1, bytes_consumed: 5 };
+    }
 
     // 3. Legacy semicolon-less entities (e.g. &amp, &lt, &gt, &quot, &copy)
     // HTML5 Spec 13.2.5.72: in attribute value, if entity has no trailing semicolon
