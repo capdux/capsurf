@@ -1727,6 +1727,47 @@ fn itsHasZeroWidth(ctx: *JSContext, cs: JSValue, node: JSValue, alloc: std.mem.A
     return false;
 }
 
+fn itsGetLangAttrTrimLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    defer JS_FreeValue(ctx, get_attr);
+    if (JS_IsFunction(ctx, get_attr)) {
+        const k = jsNewString(ctx, "lang");
+        const v = itsCall1(ctx, get_attr, el, k);
+        JS_FreeValue(ctx, k);
+        defer JS_FreeValue(ctx, v);
+        if (!jsIsException(v) && !jsIsNull(v) && !jsIsUndefined(v)) {
+            if (raw := itsToSliceAlloc(ctx, v, alloc)) {
+                defer alloc.free(raw);
+                return itsTrimLowerDup(alloc, raw);
+            }
+        } else if (jsIsException(v)) {
+            itsClearException(ctx);
+        }
+    }
+    const lang_prop = unsafe { JS_GetPropertyStr(ctx, el, "lang") };
+    defer JS_FreeValue(ctx, lang_prop);
+    if (!jsIsException(lang_prop) && !jsIsNull(lang_prop) && !jsIsUndefined(lang_prop)) {
+        if (raw := itsToSliceAlloc(ctx, lang_prop, alloc)) {
+            defer alloc.free(raw);
+            if (tl := itsTrimLowerDup(alloc, raw)) {
+                if (tl.len > 0) return tl;
+                alloc.free(tl);
+            }
+        }
+    } else if (jsIsException(lang_prop)) {
+        itsClearException(ctx);
+    }
+    return null;
+}
+
+fn itsIsTurkishOrAzeriLang(lang: []const u8): bool {
+    if (lang.len < 2) return false;
+    const is_tr = lang[0] == 't' && lang[1] == 'r';
+    const is_az = lang[0] == 'a' && lang[1] == 'z';
+    if (!is_tr && !is_az) return false;
+    return lang.len == 2 || lang[2] == '-' || lang[2] == '_';
+}
+
 fn itsApplyFirstLineTransform(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1735,6 +1776,7 @@ fn itsApplyFirstLineTransform(
     node: JSValue,
     cs: JSValue,
     base_tt: []const u8,
+    lang: []const u8,
 ) {
     const fl_cs = itsGetComputedStylePseudoSafe(ctx, node, "::first-line");
     defer JS_FreeValue(ctx, fl_cs);
@@ -1781,7 +1823,7 @@ fn itsApplyFirstLineTransform(
                 if (split_idx > 0) {
                     const prefix_dup = alloc.alloc(u8, split_idx) catch break;
                     std.mem.copyForwards(u8, prefix_dup, cur_txt[0..split_idx]);
-                    const prefix_tt = itsApplyTextTransform(ctx, alloc, prefix_dup, fl_tt);
+                    const prefix_tt = itsApplyTextTransform(ctx, alloc, prefix_dup, fl_tt, lang);
                     defer alloc.free(prefix_tt);
                     const rest = cur_txt[split_idx..];
                     const joined = alloc.alloc(u8, prefix_tt.len + rest.len) catch break;
@@ -1793,11 +1835,11 @@ fn itsApplyFirstLineTransform(
                 break;
             }
             if (seen_text) {
-                items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt);
+                items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt, lang);
             }
         } else {
             seen_text = true;
-            items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt);
+            items.items[idx].text = itsApplyTextTransform(ctx, alloc, cur_txt, fl_tt, lang);
         }
     }
 }
@@ -1808,6 +1850,7 @@ fn itsApplyFirstLetterTransform(
     items: *std.ArrayList(RenderedItem),
     items_start: usize,
     node: JSValue,
+    lang: []const u8,
 ) {
     const fl_cs = itsGetComputedStylePseudoSafe(ctx, node, "::first-letter");
     defer JS_FreeValue(ctx, fl_cs);
@@ -1869,7 +1912,7 @@ fn itsApplyFirstLetterTransform(
         const mid_len = end - pos;
         const mid_dup = alloc.alloc(u8, mid_len) catch break;
         std.mem.copyForwards(u8, mid_dup, cur_txt[pos..end]);
-        const mid_tt = itsApplyTextTransform(ctx, alloc, mid_dup, eff_tt);
+        const mid_tt = itsApplyTextTransform(ctx, alloc, mid_dup, eff_tt, lang);
         defer alloc.free(mid_tt);
 
         const prefix = cur_txt[0..pos];
@@ -1884,42 +1927,161 @@ fn itsApplyFirstLetterTransform(
     }
 }
 
-fn itsApplyTextTransform(ctx: *JSContext, alloc: std.mem.Allocator, raw: []u8, tt: []const u8): []u8 {
+fn itsApplyTextTransform(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw: []u8,
+    tt: []const u8,
+    lang: []const u8,
+): []u8 {
     if (std.mem.eql(u8, tt, "none") || tt.len == 0) return raw;
     const is_upper = std.mem.eql(u8, tt, "uppercase");
     const is_lower = std.mem.eql(u8, tt, "lowercase");
     if (!is_upper && !is_lower) return raw;
 
+    const is_tr_az = itsIsTurkishOrAzeriLang(lang);
+    let src: []u8 = raw;
     let has_non_ascii = false;
-    for (b of raw) {
-        if (b >= 0x80) {
-            has_non_ascii = true;
-            break;
-        }
-    }
-    if (!has_non_ascii) {
+
+    if (is_tr_az) {
+        let out: std.ArrayList(u8) = .empty;
         let i: usize = 0;
-        while (i < raw.len) : (i += 1) {
+        let ok = true;
+        while (i < raw.len) {
             const c = raw[i];
-            if (is_upper && c >= 'a' && c <= 'z') raw[i] = c - 32;
-            if (is_lower && c >= 'A' && c <= 'Z') raw[i] = c + 32;
+            if (is_upper && c == 'i') {
+                out.append(alloc, 0xC4) catch {
+                    ok = false;
+                    break;
+                };
+                out.append(alloc, 0xB0) catch {
+                    ok = false;
+                    break;
+                };
+                i += 1;
+            } else if (is_upper && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB1) {
+                out.append(alloc, 'I') catch {
+                    ok = false;
+                    break;
+                };
+                i += 2;
+            } else if (is_upper && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB0) {
+                out.append(alloc, 0xC4) catch {
+                    ok = false;
+                    break;
+                };
+                out.append(alloc, 0xB0) catch {
+                    ok = false;
+                    break;
+                };
+                i += 2;
+            } else if (is_lower && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB0) {
+                out.append(alloc, 'i') catch {
+                    ok = false;
+                    break;
+                };
+                i += 2;
+            } else if (is_lower && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB1) {
+                out.append(alloc, 0xC4) catch {
+                    ok = false;
+                    break;
+                };
+                out.append(alloc, 0xB1) catch {
+                    ok = false;
+                    break;
+                };
+                i += 2;
+            } else if (is_lower && c == 'I' && i + 2 < raw.len && raw[i + 1] == 0xCC && raw[i + 2] == 0x87) {
+                out.append(alloc, 'i') catch {
+                    ok = false;
+                    break;
+                };
+                i += 3;
+            } else if (is_lower && c == 'I') {
+                out.append(alloc, 0xC4) catch {
+                    ok = false;
+                    break;
+                };
+                out.append(alloc, 0xB1) catch {
+                    ok = false;
+                    break;
+                };
+                i += 1;
+            } else if (is_upper && c >= 'a' && c <= 'z') {
+                out.append(alloc, c - 32) catch {
+                    ok = false;
+                    break;
+                };
+                i += 1;
+            } else if (is_lower && c >= 'A' && c <= 'Z') {
+                out.append(alloc, c + 32) catch {
+                    ok = false;
+                    break;
+                };
+                i += 1;
+            } else {
+                if (c >= 0x80) has_non_ascii = true;
+                out.append(alloc, c) catch {
+                    ok = false;
+                    break;
+                };
+                i += 1;
+            }
         }
-        return raw;
+        if (ok) {
+            if (owned := out.toOwnedSlice(alloc) catch null) {
+                alloc.free(raw);
+                if (!has_non_ascii) return owned;
+                src = owned;
+            } else {
+                out.deinit(alloc);
+                for (b of raw) {
+                    if (b >= 0x80) {
+                        has_non_ascii = true;
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.deinit(alloc);
+            for (b of raw) {
+                if (b >= 0x80) {
+                    has_non_ascii = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        for (b of raw) {
+            if (b >= 0x80) {
+                has_non_ascii = true;
+                break;
+            }
+        }
+        if (!has_non_ascii) {
+            let i: usize = 0;
+            while (i < raw.len) : (i += 1) {
+                const c = raw[i];
+                if (is_upper && c >= 'a' && c <= 'z') raw[i] = c - 32;
+                if (is_lower && c >= 'A' && c <= 'Z') raw[i] = c + 32;
+            }
+            return raw;
+        }
     }
 
-    const s_js = unsafe { JS_NewStringLen(ctx, raw.ptr, raw.len) };
+    const s_js = unsafe { JS_NewStringLen(ctx, src.ptr, src.len) };
     defer JS_FreeValue(ctx, s_js);
     const out_js = if (is_upper) itsCallMethod0(ctx, s_js, "toUpperCase") else itsCallMethod0(ctx, s_js, "toLowerCase");
     defer JS_FreeValue(ctx, out_js);
     if (!jsIsException(out_js)) {
         if (out_buf := itsToSliceAlloc(ctx, out_js, alloc)) {
-            alloc.free(raw);
+            alloc.free(src);
             return out_buf;
         }
     } else {
         itsClearException(ctx);
     }
-    return raw;
+    return src;
 }
 
 fn itsNormalizeCrLf(alloc: std.mem.Allocator, src: []const u8): ([]u8)? {
@@ -2000,6 +2162,7 @@ fn itsWalkSelectContents(
     inherited_vis: []const u8,
     inherited_ws: []const u8,
     inherited_tt: []const u8,
+    inherited_lang: []const u8,
     seen_option: bool,
 ): bool {
     let seen = seen_option;
@@ -2017,17 +2180,17 @@ fn itsWalkSelectContents(
             if (std.mem.eql(u8, ctag, "optgroup")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
                 * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
-                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, seen);
+                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
                 * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             } else if (std.mem.eql(u8, ctag, "option")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
                 * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                 seen = true;
-                itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+                itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, false, false, false);
                 * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             } else if (!itsIsHiddenTag(ctag)) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
-                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, seen);
+                seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
             }
         }
     } else {
@@ -2040,19 +2203,19 @@ fn itsWalkSelectContents(
                     if (std.mem.eql(u8, ctag, "optgroup")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
                             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
-                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, seen);
+                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
                             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     } else if (std.mem.eql(u8, ctag, "option")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
                             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                             seen = true;
-                            itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, false, false, false);
+                            itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, inherited_lang, false, false, false);
                             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     } else if (!itsIsHiddenTag(ctag)) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
-                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, seen);
+                            seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
                         }
                     }
                 }
@@ -2073,6 +2236,7 @@ fn itsWalkRenderedText(
     inherited_vis: []const u8,
     inherited_ws: []const u8,
     inherited_tt: []const u8,
+    inherited_lang: []const u8,
     is_root: bool,
     in_svg: bool,
     in_svg_text: bool,
@@ -2116,7 +2280,7 @@ fn itsWalkRenderedText(
             alloc.free(raw0);
             return;
         }
-        const raw = itsApplyTextTransform(ctx, alloc, raw0, inherited_tt);
+        const raw = itsApplyTextTransform(ctx, alloc, raw0, inherited_tt, inherited_lang);
         defer alloc.free(raw);
 
         const preserve = std.mem.eql(u8, inherited_ws, "pre") ||
@@ -2225,6 +2389,10 @@ fn itsWalkRenderedText(
     defer if (t := tt_owned) alloc.free(t);
     const tt: []const u8 = tt_owned ?? inherited_tt;
 
+    let lang_owned: ([]u8)? = itsGetLangAttrTrimLower(ctx, node, alloc);
+    defer if (l := lang_owned) alloc.free(l);
+    const lang: []const u8 = lang_owned ?? inherited_lang;
+
     const vis_hidden = std.mem.eql(u8, vis, "hidden") || std.mem.eql(u8, vis, "collapse");
 
     if (std.mem.eql(u8, tag, "br")) {
@@ -2272,7 +2440,7 @@ fn itsWalkRenderedText(
     }
 
     if (std.mem.eql(u8, tag, "select")) {
-        * = itsWalkSelectContents(ctx, alloc, items, node, vis, ws, tt, false);
+        * = itsWalkSelectContents(ctx, alloc, items, node, vis, ws, tt, lang, false);
         if (!is_root && is_block) {
             * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
         }
@@ -2280,6 +2448,32 @@ fn itsWalkRenderedText(
             * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;
+    }
+
+    let is_closed_details = false;
+    if (std.mem.eql(u8, tag, "details")) {
+        let is_open = false;
+        const op = unsafe { JS_GetPropertyStr(ctx, node, "open") };
+        if (op.tag == JS_TAG_BOOL) {
+            is_open = itsIsTruthy(ctx, op);
+        }
+        JS_FreeValue(ctx, op);
+        if (!is_open) {
+            const has_attr_fn = unsafe { JS_GetPropertyStr(ctx, node, "hasAttribute") };
+            defer JS_FreeValue(ctx, has_attr_fn);
+            if (JS_IsFunction(ctx, has_attr_fn)) {
+                const o_str = jsNewString(ctx, "open");
+                const orv = itsCall1(ctx, has_attr_fn, node, o_str);
+                JS_FreeValue(ctx, o_str);
+                if (!jsIsException(orv) && itsIsTruthy(ctx, orv)) {
+                    is_open = true;
+                } else if (jsIsException(orv)) {
+                    itsClearException(ctx);
+                }
+                JS_FreeValue(ctx, orv);
+            }
+        }
+        is_closed_details = !is_open;
     }
 
     const is_block_container = is_block || (is_root && itsIsBlockDisplay(disp));
@@ -2305,16 +2499,51 @@ fn itsWalkRenderedText(
         let ki: u32 = 0;
         while (ki < klen) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, ki);
+            if (is_closed_details) {
+                let is_summary = false;
+                if (itsGetNodeType(ctx, child) == 1) {
+                    if (ctag := itsGetLowerTagAlloc(ctx, child, alloc)) {
+                        is_summary = std.mem.eql(u8, ctag, "summary");
+                        alloc.free(ctag);
+                    }
+                }
+                if (is_summary) {
+                    itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, lang, false, child_in_svg, child_in_svg_text);
+                    JS_FreeValue(ctx, child);
+                    break;
+                }
+                JS_FreeValue(ctx, child);
+                continue;
+            }
             if (!(skip_ws_text && itsGetNodeType(ctx, child) == 3 && itsIsTextNodeOnlyWs(ctx, child, alloc))) {
-                itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+                itsWalkRenderedText(ctx, alloc, items, child, vis, ws, tt, lang, false, child_in_svg, child_in_svg_text);
             }
             JS_FreeValue(ctx, child);
         }
     } else {
         let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
         while (itsIsObject(ch)) {
+            if (is_closed_details) {
+                let is_summary = false;
+                if (itsGetNodeType(ctx, ch) == 1) {
+                    if (ctag := itsGetLowerTagAlloc(ctx, ch, alloc)) {
+                        is_summary = std.mem.eql(u8, ctag, "summary");
+                        alloc.free(ctag);
+                    }
+                }
+                if (is_summary) {
+                    itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, lang, false, child_in_svg, child_in_svg_text);
+                    JS_FreeValue(ctx, ch);
+                    ch = jsUndefined();
+                    break;
+                }
+                const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
+                JS_FreeValue(ctx, ch);
+                ch = next;
+                continue;
+            }
             if (!(skip_ws_text && itsGetNodeType(ctx, ch) == 3 && itsIsTextNodeOnlyWs(ctx, ch, alloc))) {
-                itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, false, child_in_svg, child_in_svg_text);
+                itsWalkRenderedText(ctx, alloc, items, ch, vis, ws, tt, lang, false, child_in_svg, child_in_svg_text);
             }
             const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
             JS_FreeValue(ctx, ch);
@@ -2324,8 +2553,8 @@ fn itsWalkRenderedText(
     }
 
     if (is_block_container && items.items.len > items_start) {
-        itsApplyFirstLineTransform(ctx, alloc, items, items_start, node, cs, tt);
-        itsApplyFirstLetterTransform(ctx, alloc, items, items_start, node);
+        itsApplyFirstLineTransform(ctx, alloc, items, items_start, node, cs, tt, lang);
+        itsApplyFirstLetterTransform(ctx, alloc, items, items_start, node, lang);
     }
 
     if (!is_root) {
@@ -2394,15 +2623,24 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     const root_ws: []const u8 = if (root_ws_owned != null) root_ws_owned.? else if (std.mem.eql(u8, root_tag, "pre")) "pre" else "normal";
 
     let root_tt_owned: ([]u8)? = null;
+    let root_lang_owned: ([]u8)? = null;
     let cur = JS_DupValue(ctx, root);
     while (itsGetNodeType(ctx, cur) == 1) {
-        let ccs = if (JS_IsSameValue(ctx, cur, root)) JS_DupValue(ctx, root_cs) else itsGetComputedStyleSafe(ctx, cur);
-        const ctt = itsGetStylePropTrimLower(ctx, ccs, cur, "textTransform", "text-transform", alloc);
-        JS_FreeValue(ctx, ccs);
-        if (ctt != null) {
-            root_tt_owned = ctt;
-            break;
+        if (root_tt_owned == null) {
+            let ccs = if (JS_IsSameValue(ctx, cur, root)) JS_DupValue(ctx, root_cs) else itsGetComputedStyleSafe(ctx, cur);
+            const ctt = itsGetStylePropTrimLower(ctx, ccs, cur, "textTransform", "text-transform", alloc);
+            JS_FreeValue(ctx, ccs);
+            if (ctt != null) {
+                root_tt_owned = ctt;
+            }
         }
+        if (root_lang_owned == null) {
+            const clang = itsGetLangAttrTrimLower(ctx, cur, alloc);
+            if (clang != null) {
+                root_lang_owned = clang;
+            }
+        }
+        if (root_tt_owned != null && root_lang_owned != null) break;
         const next = itsGetParentElOrNode(ctx, cur);
         JS_FreeValue(ctx, cur);
         cur = next;
@@ -2410,8 +2648,10 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     JS_FreeValue(ctx, cur);
     defer if (t := root_tt_owned) alloc.free(t);
     const root_tt: []const u8 = root_tt_owned ?? "none";
+    defer if (l := root_lang_owned) alloc.free(l);
+    const root_lang: []const u8 = root_lang_owned ?? "";
 
-    itsWalkRenderedText(ctx, alloc, &items, root, root_vis, root_ws, root_tt, true, false, false);
+    itsWalkRenderedText(ctx, alloc, &items, root, root_vis, root_ws, root_tt, root_lang, true, false, false);
 
     // 1. Merge consecutive collapsible text items and collapse adjacent spaces
     let merged: std.ArrayList(RenderedItem) = .empty;

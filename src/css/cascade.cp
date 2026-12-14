@@ -16084,6 +16084,7 @@ pub struct Cascade {
                 // 1. counter-reset (explicit or implicit <ol>/<ul>/<menu>)
                 let reset_list_item = false;
                 if (st.has_counter_reset) {
+                    const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
                     let ri: usize = 0;
                     while (ri < st.counter_reset_count) : (ri += 1) {
                         const op = &st.counter_resets[ri];
@@ -16091,10 +16092,10 @@ pub struct Cascade {
                         if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
                         let rval = op.val;
                         if (op.reversed && !op.has_val) {
-                            const include_sibs = !Cascade.stackHasCounterBefore(stack, cname, scope_base);
+                            const include_sibs = !is_lc || !Cascade.stackHasCounterBefore(stack, cname, scope_base);
                             rval = Cascade.computeReversedStart(doc, styles, node_id, cname, include_sibs);
                         }
-                        if (!op.reversed && Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
+                        if ((is_lc || !op.reversed) && Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
                             has_shadowing_reset = true;
                         }
                         stack.pushResetScoped(cname, rval, op.reversed, scope_base);
@@ -16111,8 +16112,14 @@ pub struct Cascade {
                             const include_sibs_ol = !Cascade.stackHasCounterBefore(stack, "list-item", scope_base);
                             init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", include_sibs_ol);
                         }
+                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
+                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped("list-item", 0, false, scope_base);
                     }
                 }
@@ -16323,12 +16330,13 @@ pub struct Cascade {
             if (!is_contents) {
                 const limit_base = if (has_marker_reset) pre_marker_scope_base else child_scope_base;
                 if (has_shadowing_reset) {
+                    const is_lc_exit = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
                     let write_idx = entry_stack_count;
                     let read_idx = entry_stack_count;
                     while (read_idx < limit_base && read_idx < stack.count) : (read_idx += 1) {
                         const ent = stack.entries[read_idx];
                         const ent_name = ent.name[0..ent.name_len];
-                        if (ent.reversed || !Cascade.stackHasCounterBefore(stack, ent_name, scope_base)) {
+                        if ((!is_lc_exit && ent.reversed) || !Cascade.stackHasCounterBefore(stack, ent_name, scope_base)) {
                             if (write_idx != read_idx) {
                                 stack.entries[write_idx] = ent;
                             }

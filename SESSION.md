@@ -11097,3 +11097,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1609 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/html/semantics/embedded-content/the-img-element/`**：**4/5 (277/285) → 5/5 (285/285 = 100.0% PASS, 16.2s!!)**（SVG `viewBox` + 单轴显式 px 两轴均除 `density`）；
   - **`the-innertext-and-outertext-properties/getter.html`**：**270/276 → 272/276 (仅余 **4** 个!)**（`<noscript>` 忽略与根 `<br>` 返回 `""` 全绿，新暴露 `<details>` 与土耳其语 `lang='tr'` `i/ı`）。
+
+### **[Agent]**
+- **Phase 1610 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`the-innertext-and-outertext-properties/getter.html`**：**272/276 → 274/276 (仅余 **2** 个子测 `<rp>`!)**（`<details>` 闭合过滤与土耳其语 `lang='tr'` `i/ı` 全绿！）；
+  - **`/css/css-lists/` 4 目标**：`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003` **3/3 PASS!**（清零 `66/66/132px`）；捕获 `counter-list-item-2` `94px` 回归，Phase 1611 立即窄化修复。

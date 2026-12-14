@@ -5655,3 +5655,7 @@
 ## Phase 1609: `the-img-element/` 5/5 (285/285) 满分收官！
 - **`/html/semantics/embedded-content/the-img-element/` 达成 100.0%**：从 Phase 1596 的 `2/5 (18/28)` 一路攻克至 **`5/5 (285/285 = 100.0%)`**，覆盖图片嗅探、缓存、异步事件、惰性 `<template>` `dataset`、`window.onload` 等待、`srcSet` 大小写、SVG `0`/`viewBox` §10.3.2 尺寸与 `srcset` 逐轴密度缩放！
 - **`innerText/getter.html` (272/276)**：仅余最后 **4** 个子测（未展开 `<details>` 与土耳其语 `lang='tr'` `i/ı`），下一轮即可拿下第 **14** 个 100.0% 满贯目录！
+
+## Phase 1610: `innerText` 仅余最后 2 子测（`<rp>`）与 `css-lists` 三连转绿
+- **`innerText/getter.html` (274/276)**：`<details>` 与土耳其语大小写全绿，仅余最后 **2** 个 `<rp>` 默认隐藏子测，下轮稳拿第 **14** 个 **100.0%** 满贯目录！
+- **`/css/css-lists/`**：`foo-counter-reversed-009a`、`li-value-reversed-009a`、`counter-reset-reversed-siblings-003` 一次全绿；同时捕获 `counter-list-item-2` (`94px`) 回归，下轮窄化 `has_shadowing_reset`。
