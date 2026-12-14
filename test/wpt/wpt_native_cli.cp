@@ -16,6 +16,64 @@ const DEFAULT_WPT_ROOT: []const u8 = "/data/dev/capsurf/test/wpt/.wpt";
 const DEFAULT_WPT_TESTS_JSON: []const u8 = "/data/dev/capsurf/test/wpt/wpt-tests.json";
 const DEFAULT_WPT_FILTER: []const u8 = "/css/css-sizing/,/css/css-tables/,/css/css-flexbox/abspos/";
 
+let g_jsonl_fd: c_int = -1;
+
+fn appendJsonEscaped(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    for (ch of s) {
+        switch (ch) {
+            '"' => out.appendSlice(allocator, "\\\"") catch {},
+            '\\' => out.appendSlice(allocator, "\\\\") catch {},
+            '\n' => out.appendSlice(allocator, "\\n") catch {},
+            '\r' => out.appendSlice(allocator, "\\r") catch {},
+            '\t' => out.appendSlice(allocator, "\\t") catch {},
+            else => {
+                if (ch < 0x20) {
+                    let tmp: [6]u8 = [0; 6];
+                    const u_hex = std.fmt.bufPrint(&tmp, "\\u{x:0>4}", .{ch}) catch "";
+                    out.appendSlice(allocator, u_hex) catch {};
+                } else {
+                    out.append(allocator, ch) catch {};
+                }
+            },
+        }
+    }
+}
+
+fn writeJsonlLine(allocator: std.mem.Allocator, file_path: []const u8, passed: bool, sub_p: usize, sub_t: usize, elapsed_ms: u64, subtests_json_opt: []const u8) {
+    if (g_jsonl_fd < 0) return;
+    let line = std.ArrayListUnmanaged(u8).empty;
+    defer line.deinit(allocator);
+    line.appendSlice(allocator, "{\"path\":\"") catch return;
+    appendJsonEscaped(allocator, *line, file_path);
+    line.appendSlice(allocator, "\",\"status\":\"") catch return;
+    line.appendSlice(allocator, if (passed) "PASS" else "FAIL") catch return;
+    let num_buf: [128]u8 = [0; 128];
+    const meta = std.fmt.bufPrint(&num_buf, "\",\"subtests_passed\":{d},\"subtests_total\":{d},\"elapsed_ms\":{d},\"subtests\":[", .{ sub_p, sub_t, elapsed_ms }) catch return;
+    line.appendSlice(allocator, meta) catch return;
+    if (subtests_json_opt.len > 0) {
+        line.appendSlice(allocator, subtests_json_opt) catch return;
+    }
+    line.appendSlice(allocator, "]}\n") catch return;
+    let written: usize = 0;
+    while (written < line.items.len) {
+        const n = std.c.write(g_jsonl_fd, unsafe { line.items.ptr + written }, line.items.len - written);
+        if (n <= 0) break;
+        written += @as(usize, @intCast(n));
+    }
+}
+
+fn openJsonlOut(path: []const u8) {
+    if (path.len == 0 || path.len >= 4095) return;
+    let buf: [4096]u8 = [0; 4096];
+    std.mem.copyForwards(u8, buf[0..path.len], path);
+    buf[path.len] = 0;
+    const p = unsafe { @as([*:0]const u8, @ptrCast(&buf)) };
+    const fd = std.c.open(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, @as(std.c.mode_t, 0o644));
+    if (fd >= 0) {
+        g_jsonl_fd = fd;
+    }
+}
+
 fn readFileLocal(allocator: std.mem.Allocator, path: []const u8): ([]u8)! {
     if (path.len == 0 || path.len >= 4095) return error.PathTooLong;
     let buf: [4096]u8 = [0; 4096];
@@ -176,7 +234,11 @@ fn failWorkerMain(arg: FailWorkerArg) {
     let local = FailWorkerPartial{};
     let i = arg.start_idx;
     while (i < arg.rel_paths.len) : (i += arg.step) {
+        const f_start_ms = getHostMilliTimestamp();
         let rep = runner.runWptFile(allocator, arg.wpt_root, arg.rel_paths[i]) catch {
+            const f_end_ms = getHostMilliTimestamp();
+            const f_el: u64 = if (f_end_ms > f_start_ms) @as(u64, @intCast(f_end_ms - f_start_ms)) else 0;
+            writeJsonlLine(allocator, arg.rel_paths[i], false, 0, 0, f_el, "");
             local.summary.files_total += 1;
             if (local.fails.items.len < arg.max_fails) {
                 let rec = FailFileRecord{};
@@ -189,6 +251,36 @@ fn failWorkerMain(arg: FailWorkerArg) {
             continue;
         };
         defer rep.deinit(allocator);
+        const f_end_ms = getHostMilliTimestamp();
+        const f_el: u64 = if (f_end_ms > f_start_ms) @as(u64, @intCast(f_end_ms - f_start_ms)) else 0;
+        if (g_jsonl_fd >= 0) {
+            let sbuf = std.ArrayListUnmanaged(u8).empty;
+            defer sbuf.deinit(allocator);
+            let si: usize = 0;
+            while (si < rep.subtests.items.len) : (si += 1) {
+                const st = &rep.subtests.items[si];
+                if (si > 0) sbuf.append(allocator, ',') catch {};
+                sbuf.appendSlice(allocator, "{\"name\":\"") catch {};
+                appendJsonEscaped(allocator, *sbuf, st.name);
+                sbuf.appendSlice(allocator, "\",\"status\":\"") catch {};
+                sbuf.appendSlice(allocator, if (st.passed) "PASS" else "FAIL") catch {};
+                sbuf.appendSlice(allocator, "\",\"message\":\"") catch {};
+                if (!st.passed) {
+                    const m_end = @min(st.message.len, @as(usize, 240));
+                    appendJsonEscaped(allocator, *sbuf, st.message[0..m_end]);
+                }
+                sbuf.appendSlice(allocator, "\"}") catch {};
+            }
+            writeJsonlLine(
+                allocator,
+                rep.file_path,
+                rep.passed,
+                rep.subtests_passed,
+                rep.subtests_passed + rep.subtests_failed,
+                f_el,
+                sbuf.items,
+            );
+        }
         local.summary.files_total += 1;
         if (rep.passed) {
             local.summary.files_passed += 1;
@@ -340,6 +432,16 @@ pub fn main()! {
         show_fails = std.fmt.parseInt(usize, sfs, 10) catch 0;
     }
 
+    if (ev_jo := std.c.getenv("WPT_JSONL_OUT")) {
+        openJsonlOut(std.mem.span(ev_jo));
+    }
+    defer {
+        if (g_jsonl_fd >= 0) {
+            * = std.c.close(g_jsonl_fd);
+            g_jsonl_fd = -1;
+        }
+    }
+
     let excludes = std.ArrayListUnmanaged([]const u8).empty;
     defer excludes.deinit(allocator);
     if (ev_ex := std.c.getenv("WPT_EXCLUDE")) {
@@ -371,7 +473,7 @@ pub fn main()! {
         }
 
         let printed_fails: usize = 0;
-        const summary = if (show_fails > 0)
+        const summary = if (show_fails > 0 || g_jsonl_fd >= 0)
             runBatchAndPrintFails(allocator, wpt_root, files.items, threads, show_fails, *printed_fails)?
         else
             runner.runWptFileBatchConcurrent(allocator, wpt_root, files.items, threads)?;
@@ -435,7 +537,7 @@ pub fn main()! {
         }
 
         let summary = WptBatchSummary{};
-        if (remaining_fails > 0) {
+        if (remaining_fails > 0 || g_jsonl_fd >= 0) {
             const before_printed = printed_fails;
             summary = runBatchAndPrintFails(allocator, wpt_root, matched.items, threads, remaining_fails, *printed_fails)?;
             const delta = printed_fails - before_printed;

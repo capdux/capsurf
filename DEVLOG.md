@@ -5671,3 +5671,7 @@
 ## Phase 1613: 第 15 个 100% 满贯目录 — `/svg/shapes/` 28/28 (1.80s)!
 - **`/svg/shapes/` 满分收官**：从 Phase 1612 的 `24/28` 连下 `rect-02`/`rect-04`/`polygon-with-filtered-marker`/`pathlength-005`，正式达成 **28/28 (100.0%)**！
 - **`css-lists` 严谨回滚**：实测发现 `&& !st.has_counter_reset` 导致 `counter-reset-reversed-nested` 回归，立即回滚并锁定下一步应排查空 `<div></div>`/`<span></span>` 的布局/绘制影响。
+
+## Phase 1614: `taffy_driver.cp` +10 文件突破与 SQLite (`stats.db`) 统计重构
+- **4 行修复扫平 10 个 `css-lists` 文件**：含块级子节点的 `<ol>` 带有 `ol::before` 时不应强制转为 Flex-Row；修复后 `/css/css-lists/` 跃升至 **144/182 (384/422)**（零回归！）。
+- **统计体系彻底重构**：淘汰易重复/易重叠的手写 `stats.md`，全面切换为 `test/stats.db`（SQLite 双表 `test_files` + `test_subtests`）+ `WPT_JSONL_OUT` + `scripts/stats_db.py report` 自动视图；后续只需 ~10 分钟即可一次性把剩余 `PENDING` 文件精确补录为个位数台账。

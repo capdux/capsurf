@@ -8029,3 +8029,10 @@
 - `src/render/painter.cp`: 导入 `CssUnit`，在 `node.hasTag("svg")` 分支对非 CSS `px` 显式指定的 `<svg>` 尺寸应用 `eff_zoom = style.parent_zoom * style.zoom`（`pathlength-005.html` 全绿，`/svg/shapes/` **28/28 = 100.0% PASS, 1.80s!**，第 15 个满贯目录！）。
 - `src/css/cascade.cp`: 1 行 `&& !st.has_counter_reset` 试验因 `counter-reset-reversed-nested` 回归已回滚，保持 `/css/css-lists/` **134/182**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1613 进展。
+
+## Phase 1614: `/css/css-lists/` 134→144/182 (+10!) & SQLite 双层统计体系 (`stats.db` + `WPT_JSONL_OUT`) (2026-12-15)
+- `src/layout/taffy_driver.cp`: 新增 `has_block_el_child` 检查，阻止含块级子节点的 `<ol>` 因 `ol::before` 被误转为 Flex-Row（`/css/css-lists/` **134 → 144/182, 384/422, +10 文件!**）。
+- `test/wpt/wpt_native_cli.cp`: 新增 `WPT_JSONL_OUT` 实时逐行落盘文件级与子测试级 JSONL 结果（崩溃不丢前序记录）。
+- `scripts/stats_db.py`, `test/stats.db`, `test/stats.md`: 上线 SQLite 唯一数据源（`test_files` + `test_subtests` + `dir_snapshots`），清理 82 组重复旧行，首次实测 `IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0` 并自动生成清爽 `test/stats.md`（377 行）。
+- `GEMINI.md`: 固化 SQLite 统计唯一数据源铁律与第 4 轮 3h 审计结论。
+- `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 记录工单 `task-capsurf-20261214-urlpattern-3bugs` 与 Phase 1614 进展。

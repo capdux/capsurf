@@ -3058,6 +3058,7 @@ fn td_buildTaffySubtree(
     defer child_is_box_only.deinit(ctx.allocator);
     let has_br_child: bool = false;
     let has_inline_el_child: bool = false;
+    let has_block_el_child: bool = false;
     let inflow_child_count: usize = 0;
     const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
 
@@ -3146,6 +3147,9 @@ fn td_buildTaffySubtree(
                 if (!c_node.style.out_of_flow && c_node.kind != .Text && c_node.style.display.isInlineLevel()) {
                     has_inline_el_child = true;
                 }
+                if (!c_node.style.out_of_flow && c_node.kind != .Text && c_node.kind != .GeneratedContent && c_node.kind != .ListMarker && !c_node.style.display.isInlineLevel()) {
+                    has_block_el_child = true;
+                }
                 const is_oof = c_node.style.out_of_flow;
                 if (!is_oof) {
                     inflow_child_count += 1;
@@ -3197,7 +3201,7 @@ fn td_buildTaffySubtree(
     if ((style.display == .Block
             && ((node.establishes_ifc && (inflow_child_count > 1 || has_inline_el_child))
                 || ((before_text.len > 0 || after_text.len > 0)
-                    && (node.establishes_ifc || node.style.display == .InlineBlock || inflow_child_count > 1))))
+                    && (node.establishes_ifc || node.style.display == .InlineBlock || (inflow_child_count > 1 && !has_block_el_child)))))
         || (node.style.display == .Inline && node.kind != .Replaced && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child)))
     {
         // Floated children of an IFC-converted flex container are laid out out-of-flow in `td_projectSubtree`

@@ -586,3 +586,14 @@
     - **零破坏性上游缺陷归档**：遇到上游 WPT 笔误（缺逗号/漏 `)`）、状态泄漏或与同目录负例矛盾（如 `non-ascii-codepoints`、`cursor-computed`、`outline-color-computed`、`canonical-order-outline-sub-properties-001`）时，禁止违背规范强改引擎，统一在 `test/stats.md` 标注为上游缺陷并记引擎侧 100%。
     - **单批合编（17–24s）**：严格坚持子智能体禁跑 `cap build`，仅跑 `cpc fix` + `cpc brief -n 8`；主智能体按批合并 **1 次** `temp/fast_build.sh`（仅重译 2–5 个变更模块）+ **1 次** `WPT_FILES_LIST` / `WPT_FILTER` 联测，5 轮连收 6 个 100% 满贯目录且 Token 效率最大化。
     - **`fast_build.sh` 转译校验**：每次构建必须检查输出中 `[cpc-modular] transpiled=N` 与本次修改文件数一致且无 `error:`，防止忽略 `CompileFailed` 误判 `FAST_BUILD_OK`。
+  - **SQLite 测试统计唯一数据源铁律（2026-12-15 用户确认固化）**：
+    - 严禁再手工编辑 `test/stats.md` 表格行（防止重复行、父子目录重叠累加与旧基线覆盖）；
+    - 统一以 **`test/stats.db` (SQLite)** 作为唯一数据源，通过 **`scripts/stats_db.py`** 管理：
+      - `test_files`（主键 `(suite, path)`）：精确记录每个测试文件状态（`PASS`/`FAIL`/`TIMEOUT`/`UPSTREAM_BUG`/`PENDING`/`SKIP`）、子测数、`diff_pixels`、`elapsed_ms`、`phase`；
+      - `test_subtests`（主键 `(suite, path, name)`）：精确记录每个测试点（断言/子测试）状态与报错信息，支持按文件或按测试点毫秒级聚合查询；
+      - `dir_snapshots`：保留历史目录级快照对照。
+    - 每轮验收完成后使用 `python3 scripts/stats_db.py record ...` 原子写入文件与测试点结果，并执行 `python3 scripts/stats_db.py report` 自动刷新生成清爽去重的 `test/stats.md`。
+  - **`WPT_JSONL_OUT` + `import-jsonl` 精确双层入库（2026-12-15 第 4 轮 3h 审计固化）**：
+    - `test/wpt/wpt_native_cli.cp` 已原生支持 `WPT_JSONL_OUT=<path>`，按文件逐行落盘 `{path, status, subtests_passed, subtests_total, elapsed_ms, subtests: [{name, status, message}]}`（崩溃不丢前序记录）；
+    - 每次验收后统一执行 `python3 scripts/stats_db.py import-jsonl <out.jsonl> --phase <N> && python3 scripts/stats_db.py report`，永久消除目录重叠累加与历史清单丢失问题。
+    - 持续保持「单批合编（16–25s）+ `WPT_FILES_LIST` 精准复测」，过去 27 轮（Phase 1587–1613）连续达成 **15 个 100.0% 满贯目录**。

@@ -11117,3 +11117,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1613 编译与实测（`temp/fast_build.sh` `/dev/shm` **23s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/svg/shapes/`**：**27/28 → 28/28 (100.0% PASS, 1.80s!!)**（`painter.cp` `<svg>` `eff_zoom` 缩放修复 `pathlength-005.html`，第 **15** 个 100% 通关目录！）；
   - **`/css/css-lists/`**：`cascade.cp` 1 行 `&& !st.has_counter_reset` 实测引发 `counter-reset-reversed-nested` (`147px`) 回归且未解开 `rev12`，已立即 `git checkout` 回滚，保持 **134/182 (374/422)** 干净基线。
+
+### **[COMM -> cp_agy]**
+- 投递工单 **`task-capsurf-20261214-urlpattern-3bugs`**（最小复现 `/data/dev/cp/temp/repro_urlpattern.cp`）：`cap:url/pattern` 3 处 WPT `/urlpattern/` 缺陷（空正则组 `()` 未拒绝、`execInit` 无条件继承 `base.search`/`hash`、`parseRegexQuant` 未消费惰性量词修饰符 `?`）。
+
+### **[Agent]**
+- **Phase 1614 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-lists/` 全量 182 项**：**134/182 (374/422) → 144/182 (384/422, +10 文件/+10 子测, 0 回归, 20.8s!!)**（`taffy_driver.cp` 4 行修复阻止含块级子节点的 `<ol>` 因 `ol::before` 被误转为 Flex-Row！）；
+  - **SQLite 统计体系正式上线**：新增 `scripts/stats_db.py` + `test/stats.db`（`test_files` 主键 `(suite, path)`、`test_subtests` 主键 `(suite, path, name)`、`dir_snapshots`）+ `wpt_native_cli.cp` `WPT_JSONL_OUT`；首次实测 **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，并自动刷新 `test/stats.md`（清理 82 组重复旧行）；
+  - **第 4 轮 3h 审计**：已将 `WPT_JSONL_OUT` + `import-jsonl` 双层入库工作流固化进 `GEMINI.md`。
