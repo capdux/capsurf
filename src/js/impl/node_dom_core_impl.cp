@@ -1408,9 +1408,14 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
     }
 
     let kids = JS_GetPropertyStr(ctx, node, "childNodes");
-    if (!jsToBool(ctx, kids)) {
-        JS_FreeValue(ctx, kids);
-        kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
     }
     defer JS_FreeValue(ctx, kids);
     const len = getArrayLen(ctx, kids);
@@ -1554,9 +1559,14 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     JS_FreeValue(ctx, sr);
 
     let kids = JS_GetPropertyStr(ctx, node, "childNodes");
-    if (!jsToBool(ctx, kids)) {
-        JS_FreeValue(ctx, kids);
-        kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
     }
     defer JS_FreeValue(ctx, kids);
     const len = getArrayLen(ctx, kids);
@@ -1618,9 +1628,14 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     JS_FreeValue(ctx, sr);
 
     let kids = JS_GetPropertyStr(ctx, node, "childNodes");
-    if (!jsToBool(ctx, kids)) {
-        JS_FreeValue(ctx, kids);
-        kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
     }
     defer JS_FreeValue(ctx, kids);
     const len = getArrayLen(ctx, kids);
@@ -1683,9 +1698,14 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
     JS_FreeValue(ctx, sr);
 
     let kids = JS_GetPropertyStr(ctx, node, "childNodes");
-    if (!jsToBool(ctx, kids)) {
-        JS_FreeValue(ctx, kids);
-        kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
     }
     defer JS_FreeValue(ctx, kids);
     const len = getArrayLen(ctx, kids);

@@ -490,7 +490,8 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const style = &styles[@as(usize, node_id)];
     if (node.parent == NULL_NODE || @as(usize, node.parent) >= doc.nodes.items.len) return "";
     let owner_id: NodeId = NULL_NODE;
-    let cur_anc: NodeId = node.parent;
+    let cur_anc: NodeId = doc.resolveFlatTreeParent(node_id);
+    if (cur_anc == NULL_NODE) cur_anc = node.parent;
     let anc_steps: usize = 0;
     while (cur_anc != NULL_NODE && @as(usize, cur_anc) < doc.nodes.items.len && anc_steps < 32) : (anc_steps += 1) {
         const an = &doc.nodes.items[@as(usize, cur_anc)];
@@ -498,7 +499,8 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
             owner_id = cur_anc;
             break;
         }
-        cur_anc = an.parent;
+        const next_anc = doc.resolveFlatTreeParent(cur_anc);
+        cur_anc = if (next_anc != NULL_NODE) next_anc else an.parent;
     }
     const pnode = &doc.nodes.items[@as(usize, node.parent)];
     const is_ol_ul = owner_id != NULL_NODE;
@@ -13907,6 +13909,53 @@ pub struct Cascade {
         return -sum_inc - last_inc;
     }
 
+    static fn resolveSlotCountersRecursive(
+        doc: *const Document,
+        styles: []ComputedStyle,
+        slot_id: NodeId,
+        stack: *CssCounterStack,
+        pass_scope: usize,
+        depth: usize,
+    ) {
+        if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
+        const slot_node = &doc.nodes.items[@as(usize, slot_id)];
+        const sr_id = Cascade.getNodeShadowRoot(doc, slot_id);
+        let matched: usize = 0;
+        if (sr_id != NULL_NODE && @as(usize, sr_id) < doc.nodes.items.len) {
+            const host_id = doc.nodes.items[@as(usize, sr_id)].parent;
+            if (host_id != NULL_NODE && @as(usize, host_id) < doc.nodes.items.len) {
+                const slot_name = slot_node.getAttribute("name") ?? "";
+                let lc = doc.nodes.items[@as(usize, host_id)].first_child;
+                while (lc != NULL_NODE && @as(usize, lc) < doc.nodes.items.len) {
+                    const lnode = &doc.nodes.items[@as(usize, lc)];
+                    let matches = false;
+                    if (lnode.node_type == NodeType.Element) {
+                        const target_slot = lnode.getAttribute("slot") ?? "";
+                        matches = std.mem.eql(u8, target_slot, slot_name);
+                    } else if (lnode.node_type == NodeType.Text) {
+                        matches = (slot_name.len == 0);
+                    }
+                    if (matches) {
+                        if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
+                            Cascade.resolveSlotCountersRecursive(doc, styles, lc, stack, pass_scope, depth + 1);
+                        } else {
+                            Cascade.resolveCountersRecursive(doc, styles, lc, stack, pass_scope);
+                        }
+                        matched += 1;
+                    }
+                    lc = lnode.next_sibling;
+                }
+            }
+        }
+        if (matched == 0) {
+            let fc = slot_node.first_child;
+            while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
+                Cascade.resolveCountersRecursive(doc, styles, fc, stack, pass_scope);
+                fc = doc.nodes.items[@as(usize, fc)].next_sibling;
+            }
+        }
+    }
+
     static fn resolveCountersRecursive(
         doc: *const Document,
         styles: []ComputedStyle,
@@ -13922,7 +13971,7 @@ pub struct Cascade {
             let st = &styles[@as(usize, node_id)];
             if (st.display.isNone()) return;
             is_contain_style = st.contain_style;
-            is_contents = st.display.isContents();
+            is_contents = st.display.isContents() || node.hasTag("slot");
 
             // Elements without boxes (display: contents) must not reset, increment, or set counters.
             if (!is_contents) {
@@ -14021,24 +14070,32 @@ pub struct Cascade {
             }
         }
         const child_scope_base = stack.count;
+        const is_slot = (node.node_type == NodeType.Element) && node.hasTag("slot");
+        const has_shadow = (node.node_type == NodeType.Element) && (node.shadow_root != NULL_NODE) && (@as(usize, node.shadow_root) < doc.nodes.items.len);
         let ch = node.first_child;
         if (is_contain_style) {
             let sub_stack = CssCounterStack{};
-            while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack, 0);
-                ch = doc.nodes.items[@as(usize, ch)].next_sibling;
-            }
-            if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
+            if (has_shadow) {
                 Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, &sub_stack, 0);
+            } else if (is_slot) {
+                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, &sub_stack, 0, 0);
+            } else {
+                while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+                    Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack, 0);
+                    ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+                }
             }
         } else {
             const pass_scope = if (is_contents) scope_base else child_scope_base;
-            while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, ch, stack, pass_scope);
-                ch = doc.nodes.items[@as(usize, ch)].next_sibling;
-            }
-            if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
+            if (has_shadow) {
                 Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack, pass_scope);
+            } else if (is_slot) {
+                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, stack, pass_scope, 0);
+            } else {
+                while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+                    Cascade.resolveCountersRecursive(doc, styles, ch, stack, pass_scope);
+                    ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+                }
             }
             if (node.node_type == NodeType.Element) {
                 let st_after = &styles[@as(usize, node_id)];

@@ -5465,3 +5465,7 @@
 
 ## Phase 1559: CSS Lists 计数器作用域退出修复
 - **`resolveCountersRecursive` 作用域规则**：按 CSS Lists 3 规范，节点创建的计数器作用域覆盖其后代及后续兄弟节点，仅在父节点退出时弹出；删除 `in_ancestor` 误弹出循环后，`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 同步转绿。
+
+## Phase 1560: Shadow DOM flat-tree `<slot>` 计数器与 `/dev/shm` `-fno-llvm` 编译加速
+- **flat-tree `<slot>` 计数器遍历**：宿主元素改仅遍历 `shadow_root`，遇 `<slot>` 分派至 `resolveSlotCountersRecursive`（支持嵌套与 fallback），`formatListMarker` 通过 `resolveFlatTreeParent` 查找所属 `<ol>`/`<ul>`，一次性打通 `counter-slot-order` 与 `counter-list-item-slot-order`。
+- **构建速度根因与解法**：排查 `zig build-exe -fno-llvm` 写 `/data` 耗时 `>180s`（CPU 仅 7~12%），改用 `-femit-bin=/dev/shm/<name>` 再 `mv` 回 `/data` 后降至 **22s**（提速 >8×）。

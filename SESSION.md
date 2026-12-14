@@ -10680,3 +10680,17 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1559 编译与实测（`bin_wpt_dbg/wpt_native_cli`, 30.89s, `WPT_THREADS=1`, `systemd-run`）**：
   - `/css/css-lists/`：**118/182 → 119/182 (+1 file, +1 subtest: 334→335/422, 19.77s)**，`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 转绿（`src/css/cascade.cp` 移除 `resolveCountersRecursive` 误弹出祖先同名计数器的 `in_ancestor` 循环，`+0/-24` 行）；
   - `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`：补齐 `resolveVarsInMap` 调用前的 `_element` 挂载（`revert-in-fallback.html` 仍 `2/4`，`margin` 返回 `"0px"` 而非 `"8px"`）。
+
+---
+
+## [2026-12-14 20:28:30] Phase 1560: `/css/css-lists/` 推进至 121/182 (`counter-slot-order` / `counter-list-item-slot-order` 双全绿) & `/dev/shm` 构建加速
+
+### **[Agent]**
+- **Phase 1560 编译与实测（`/dev/shm` -> `bin_wpt_dbg/wpt_native_cli`, 22s, `WPT_THREADS=1`, `systemd-run`）**：
+  - `css/css-lists/counter-slot-order.html`：**1/1 PASS (212ms)**；
+  - `css/css-lists/counter-list-item-slot-order.html`：**1/1 PASS (183ms)**；
+  - `css/css-lists/counter-slot-order-scoping.html`：`diff_pixels` `1344 → 1099`；
+  - 回归验证：`counter-list-item-2` (**1/1, 56ms**)、`counter-reset-reversed-siblings-003` (**1/1, 58ms**) 全绿；
+  - `/css/css-lists/` 推进至 **121/182 (337/422)**（`cascade.cp` `resolveSlotCountersRecursive` + `formatListMarker` `resolveFlatTreeParent`）；
+  - `html_shim_parser_impl.cp` L959 修复 `jsArrayLen(ctx, alt_kids)` 漏参；`selector_impl.cp` 新增 `jsHasAttrAnyNs`/`jsGetAttrAnyNs`（`ParentNode-querySelectors-namespaces` 仍待进一步排查）；
+  - **关键工程发现**：`zig build-exe -fno-llvm` 直接 `-femit-bin=/data/...` 会因 ELF 同步写抖动超过 180s；改用 `-femit-bin=/dev/shm/...` 后原子 `mv` 回 `/data`，**22s** 完成构建。

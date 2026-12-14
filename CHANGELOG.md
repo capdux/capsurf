@@ -7736,3 +7736,9 @@
 - `src/css/cascade.cp`: 移除 `resolveCountersRecursive` 中误弹出同名祖先计数器的 `in_ancestor` 循环（`+0/-24` 行），`counter-list-item-2.html` 与 `counter-reset-reversed-siblings-003.html` 转绿，`/css/css-lists/` 实测 **118→119/182 (335/422)**。
 - `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_used_geom_impl.cp`: 在 `resolveVarsInMap` 调用前挂载 `_element` 并在返回后清理（已过 4 门禁）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1559 进展。
+
+## Phase 1560: `/css/css-lists/` 119→121/182 & Shadow DOM `<slot>` 计数器 (2026-12-14)
+- `src/css/cascade.cp`: 新增 `resolveSlotCountersRecursive`，`formatListMarker` 改用 `resolveFlatTreeParent`，`<slot>` 按 `is_contents` 透传；`counter-slot-order.html` (**1/1**) 与 `counter-list-item-slot-order.html` (**1/1**) 转绿，`counter-slot-order-scoping.html` 误差 `1344→1099px`。
+- `src/js/impl/selector_impl.cp`: 新增 `jsHasAttrAnyNs`/`jsGetAttrAnyNs` 支持 `*|attr` 任意命名空间属性匹配。
+- `src/js/impl/html_shim_parser_impl.cp` & `src/js/impl/node_dom_core_impl.cp`: 补齐 `childNodes` 为空对象时回退 `_children` 收养逻辑（并修复 `jsArrayLen(ctx, alt_kids)`）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1560 进展。

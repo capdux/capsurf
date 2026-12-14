@@ -954,9 +954,14 @@ fn adoptParsedSubtree(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc:
     JS_FreeValue(ctx, sr);
 
     let kids = JS_GetPropertyStr(ctx, node, "childNodes");
-    if (!jsToBool(ctx, kids)) {
-        JS_FreeValue(ctx, kids);
-        kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (!jsToBool(ctx, kids) || jsArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (jsIsObject(alt_kids) && jsArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
     }
     if (jsIsObject(kids)) {
         const len = jsArrayLen(ctx, kids);

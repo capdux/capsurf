@@ -867,6 +867,65 @@ fn jsHasAttr(ctx: *JSContext, el: JSValue, name: []const u8): bool {
     return JS_ToBool(ctx, res) > 0;
 }
 
+fn jsHasAttrAnyNs(ctx: *JSContext, el: JSValue, local_name: []const u8, alloc: std.mem.Allocator): bool {
+    if (jsHasAttr(ctx, el, local_name)) return true;
+    const attrs = jsGetProp(ctx, el, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (attrs.tag != JS_TAG_OBJECT) return false;
+    const len_v = jsGetProp(ctx, attrs, "length");
+    let len: i32 = 0;
+    if (JS_ToInt32(ctx, &len, len_v) < 0) len = 0;
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const a = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i)));
+        defer JS_FreeValue(ctx, a);
+        if (a.tag != JS_TAG_OBJECT) continue;
+        if (ln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
+            defer alloc.free(ln);
+            if (std.ascii.eqlIgnoreCase(ln, local_name)) return true;
+        } else if (an := jsGetPropStrAlloc(ctx, a, "name", alloc)) {
+            defer alloc.free(an);
+            const colon = std.mem.indexOfScalar(u8, an, ':');
+            const part = if (c := colon) an[c + 1 .. an.len] else an;
+            if (std.ascii.eqlIgnoreCase(part, local_name)) return true;
+        }
+    }
+    return false;
+}
+
+fn jsGetAttrAnyNs(ctx: *JSContext, el: JSValue, local_name: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    if (v := jsGetAttr(ctx, el, local_name, alloc)) return v;
+    const attrs = jsGetProp(ctx, el, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (attrs.tag != JS_TAG_OBJECT) return null;
+    const len_v = jsGetProp(ctx, attrs, "length");
+    let len: i32 = 0;
+    if (JS_ToInt32(ctx, &len, len_v) < 0) len = 0;
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const a = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i)));
+        defer JS_FreeValue(ctx, a);
+        if (a.tag != JS_TAG_OBJECT) continue;
+        let matched = false;
+        if (ln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
+            defer alloc.free(ln);
+            matched = std.ascii.eqlIgnoreCase(ln, local_name);
+        } else if (an := jsGetPropStrAlloc(ctx, a, "name", alloc)) {
+            defer alloc.free(an);
+            const colon = std.mem.indexOfScalar(u8, an, ':');
+            const part = if (c := colon) an[c + 1 .. an.len] else an;
+            matched = std.ascii.eqlIgnoreCase(part, local_name);
+        }
+        if (matched) {
+            if (val := jsGetPropStrAlloc(ctx, a, "value", alloc)) return val;
+            return alloc.dupe(u8, "") catch null;
+        }
+    }
+    return null;
+}
+
 fn jsGetOwnerDocOrGlobal(ctx: *JSContext, el: JSValue): JSValue {
     const od = jsGetProp(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) return od;
@@ -2705,11 +2764,13 @@ fn matchesCompoundSelector(
             const eq_idx_opt = std.mem.indexOfScalar(u8, inside, '=');
             if (eq_idx_opt == null) {
                 let attr_raw = inside;
-                if (std.mem.startsWith(u8, attr_raw, "*|")) attr_raw = attr_raw[2..];
+                const is_any_ns = std.mem.startsWith(u8, attr_raw, "*|");
+                if (is_any_ns) attr_raw = attr_raw[2..];
                 else if (std.mem.startsWith(u8, attr_raw, "|")) attr_raw = attr_raw[1..];
                 const attr_name = unescapeCssIdent(alloc, attr_raw);
                 defer alloc.free(attr_name);
-                if (!jsHasAttr(ctx, el, attr_name)) return false;
+                const has_a = if (is_any_ns) jsHasAttrAnyNs(ctx, el, attr_name, alloc) else jsHasAttr(ctx, el, attr_name);
+                if (!has_a) return false;
             } else {
                 const eq_idx = eq_idx_opt.?;
                 let op: []const u8 = "=";
@@ -2744,12 +2805,13 @@ fn matchesCompoundSelector(
                 let expected_val = unescapeCssStringOrIdent(alloc, expected_raw, is_quoted);
                 defer alloc.free(expected_val);
 
-                if (std.mem.startsWith(u8, attr_raw, "*|")) attr_raw = attr_raw[2..];
+                const is_any_ns = std.mem.startsWith(u8, attr_raw, "*|");
+                if (is_any_ns) attr_raw = attr_raw[2..];
                 else if (std.mem.startsWith(u8, attr_raw, "|")) attr_raw = attr_raw[1..];
                 const attr_name = unescapeCssIdent(alloc, attr_raw);
                 defer alloc.free(attr_name);
 
-                let actual_val = jsGetAttr(ctx, el, attr_name, alloc) orelse return false;
+                let actual_val = (if (is_any_ns) jsGetAttrAnyNs(ctx, el, attr_name, alloc) else jsGetAttr(ctx, el, attr_name, alloc)) orelse return false;
                 defer alloc.free(actual_val);
 
                 if (case_insensitive) {
