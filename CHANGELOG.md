@@ -7810,3 +7810,7 @@
 - `src/layout/taffy_driver.cp`: 新增 `td_computeInlineAbsStaticX` 并在 `td_projectSubtree` 中计算块容器内 inline-level `position: absolute` 的水平静态位置（避让前置 float + 应用 `text-align`/`direction`），`inline-level-absolute-in-block-level-context-001` & `-010` 双全绿。
 - `src/js/impl/{window_css_used_p2_impl,window_css_used_p1_impl,cssom_norm_impl,window_css_rawmap_impl}.cp`: 新增 8 位小数 `color(srgb ... none)` 短路保护防止二次截断。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1573 进展。
+
+## Phase 1574: `variable-presentation-attribute` 31→35/48 (2026-12-14)
+- `src/js/impl/window_css_gcs_impl.cp`: 抽取共享辅助函数 `gcsTryResolveSvgPresentationAttr`，在 `qjs_gcs_proxy_get` 与 `gcsGetPropertyValueCore` 中统一处理 SVG presentation 属性 `var()` 覆写与 `clip` 规范化，`variable-presentation-attribute.html` 升至 **35/48 (+4)**（`#box1..3`/`#test4` 全绿）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1574 进展与 `static-position` 闭环方案。

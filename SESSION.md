@@ -10832,3 +10832,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **Phase 1573 编译与实测（`temp/fast_build.sh` `/dev/shm` **19s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
   - **`/css/css-position/static-position/`**：**4/26 → 6/26 (+2 files, 2.42s, 23.1%)**，`inline-level-absolute-in-block-level-context-001` & `-010` 双全绿（`taffy_driver.cp` 新增 `td_computeInlineAbsStaticX` 避让前置 float 并应用 `text-align`/`direction`）；
   - `window_css_used_p2_impl.cp`, `window_css_used_p1_impl.cp`, `cssom_norm_impl.cp`, `window_css_rawmap_impl.cp`：新增 8 位 `color(srgb ... none)` 短路保护（`color-computed-rgb.html` 仍 `94/99`）。
+
+---
+
+## [2026-12-14 21:49:00] Phase 1574: `variable-presentation-attribute` 31→35/48 (`#box1..3`/`#test4` 全绿!)
+
+### **[Agent]**
+- **Phase 1574 编译与实测（`temp/fast_build.sh` `/dev/shm` **17s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - `css/css-variables/variable-presentation-attribute.html`：**31/48 → 35/48 (+4 subtests, 3.26s)**，`#box1`/`#box2`/`#box3`/`#test4` 全部转绿（`window_css_gcs_impl.cp` 抽取 `gcsTryResolveSvgPresentationAttr` 并在 `qjs_gcs_proxy_get` 复用，余项为 SVG 属性默认值字符串）；
+  - 锁定 `/css/css-position/static-position/` 余 8 项 `inline-level-absolute-in-block-level-context-*` 根因：`cascade.cp` 缺 `text-align` 解析与 `moli_adapter.cp` 百分比 `translateX` 按 `0.0` 解析。

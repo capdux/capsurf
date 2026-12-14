@@ -5519,3 +5519,6 @@
 
 ## Phase 1573: Inline-level abspos 静态位置与 float 避让
 - **`td_computeInlineAbsStaticX`**：在块容器内对 `display: inline; position: absolute; left/right: auto` 按垂直重叠前置 `float: left/right` 收缩 `[line_left, line_right]` 并应用 `text-align`/`direction`，一次通过 `inline-level-absolute-in-block-level-context-001` 与 `-010`（`4→6/26`）。
+
+## Phase 1574: `qjs_gcs_proxy_get` SVG presentation 属性 `var()` 解析复用
+- **双路径对齐**：`qjs_gcs_proxy_get` 原先直接返回 `cmap` 中的默认 `"1px"`/`"auto"` 而未经过 `gcsIsSvgPresentationDefaultOverride`/`gcsResolveVarInAttr`；统一复用 `gcsTryResolveSvgPresentationAttr` 后 `#box1`/`#box2`/`#box3`/`#test4` 全部通过（`31→35/48`）。

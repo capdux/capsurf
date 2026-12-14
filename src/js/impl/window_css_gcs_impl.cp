@@ -3394,6 +3394,36 @@ fn gcsIsSvgPresentationDefaultOverride(
         (std.mem.eql(u8, prop_low, "stroke-width") && std.mem.eql(u8, cv, "1px"));
 }
 
+fn gcsTryResolveSvgPresentationAttr(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    cmap: JSValue,
+    normalized_pseudo: []const u8,
+    lower: []const u8,
+): ([]const u8)? {
+    if (normalized_pseudo.len != 0) return null;
+    if (!gcsIsSvgElement(ctx, alloc, element)) return null;
+    if (!gcsIsSvgPresentationProp(lower)) return null;
+    const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, lower));
+    if (attr_v.len == 0) return null;
+    if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, element, cmap, attr_v)) {
+        if (std.mem.eql(u8, lower, "clip")) {
+            let fs_px: f64 = 16.0;
+            if (fs_s := gcsMapGetOpt(ctx, alloc, cmap, "font-size")) {
+                if (std.ascii.endsWithIgnoreCase(fs_s, "px") && fs_s.len > 2) {
+                    fs_px = std.fmt.parseFloat(f64, fs_s[0 .. fs_s.len - 2]) catch 16.0;
+                }
+            }
+            if (norm_clip := gcsNormalizeClipRectStr(alloc, resolved_attr, fs_px)) {
+                return norm_clip;
+            }
+        }
+        return resolved_attr;
+    }
+    return null;
+}
+
 fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue, prop_raw: []const u8): JSValue {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     const st = gcsGetNativeState(state_obj) ?? return jsNewString(ctx, "");
@@ -3534,24 +3564,8 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
             }
         }
     }
-    if (st.normalized_pseudo.len == 0 && gcsIsSvgElement(ctx, alloc, element) && gcsIsSvgPresentationProp(lower)) {
-        const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, lower));
-        if (attr_v.len > 0) {
-            if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, element, cmap, attr_v)) {
-                if (std.mem.eql(u8, lower, "clip")) {
-                    let fs_px: f64 = 16.0;
-                    if (fs_s := gcsMapGetOpt(ctx, alloc, cmap, "font-size")) {
-                        if (std.ascii.endsWithIgnoreCase(fs_s, "px") && fs_s.len > 2) {
-                            fs_px = std.fmt.parseFloat(f64, fs_s[0 .. fs_s.len - 2]) catch 16.0;
-                        }
-                    }
-                    if (norm_clip := gcsNormalizeClipRectStr(alloc, resolved_attr, fs_px)) {
-                        return jsNewString(ctx, norm_clip);
-                    }
-                }
-                return jsNewString(ctx, resolved_attr);
-            }
-        }
+    if (svg_attr_v := gcsTryResolveSvgPresentationAttr(ctx, alloc, element, cmap, st.normalized_pseudo, lower)) {
+        return jsNewString(ctx, svg_attr_v);
     }
     return jsNewString(ctx, gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, cmap, st.normalized_pseudo, lower));
 }
@@ -3751,8 +3765,16 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         gcsApplyLazyDim(ctx, alloc, global_obj, element, cmap, "inline-size");
     }
 
+    const lower = gcsToLowerAlloc(alloc, p);
+    const kebab_low = gcsToLowerAlloc(alloc, kebab);
+
     if (std.mem.eql(u8, p, "cssFloat")) return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "float", ""));
-    if (gcsMapHas(ctx, cmap, p)) return jsNewString(ctx, gcsMapGetOpt(ctx, alloc, cmap, p) ?? "");
+    if (gcsMapHas(ctx, cmap, p)) {
+        const cv_p = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
+        if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_p)) {
+            return jsNewString(ctx, cv_p);
+        }
+    }
     if (std.mem.startsWith(u8, p, "--")) return jsNewString(ctx, "");
 
     if (sh_k := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, kebab)) return jsNewString(ctx, sh_k);
@@ -3760,15 +3782,25 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const cv = gcsMapGetOpt(ctx, alloc, cmap, kebab) ?? "";
         if (cv.len > 0) {
             if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return jsNewString(ctx, "baseline");
-            return jsNewString(ctx, cv);
+            if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, kebab_low, cv)) {
+                return jsNewString(ctx, cv);
+            }
         }
     }
     if (std.mem.startsWith(u8, kebab, "scroll-snap-margin")) {
         const sm_k = std.fmt.allocPrint(alloc, "scroll-margin{s}", .{ kebab[18..] }) catch kebab;
         return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, sm_k, "0px"));
     }
-    const lower = gcsToLowerAlloc(alloc, p);
-    if (gcsMapHas(ctx, cmap, lower)) return jsNewString(ctx, gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "");
+    if (gcsMapHas(ctx, cmap, lower)) {
+        const cv_l = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
+        if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_l)) {
+            return jsNewString(ctx, cv_l);
+        }
+    }
+
+    if (svg_attr_v := gcsTryResolveSvgPresentationAttr(ctx, alloc, element, cmap, st.normalized_pseudo, kebab_low)) {
+        return jsNewString(ctx, svg_attr_v);
+    }
 
     if (!gcsHasKnownComputedProp(ctx, alloc, global_obj, state_obj, p) &&
         !gcsHasKnownComputedProp(ctx, alloc, global_obj, state_obj, kebab) &&
