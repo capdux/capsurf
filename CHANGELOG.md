@@ -8040,3 +8040,7 @@
 ## Phase 1615: `/css/css-lists/` 144→151/182 (+7! `counter-001..003` & `counters-001..004` 全绿!) (2026-12-15)
 - `src/render/painter.cp`: 为 inline-flow `first_child` 文本补齐 `advanceInlineScaledX` X 坐标对齐；在 `drawScaledTextClipped` 默认 `white-space` 路径折叠连续 ASCII 空白为单个 `' '`（`/css/css-lists/` **144 → 151/182, 391/422, +7 文件, 0 回归!**）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 通过 `WPT_JSONL_OUT` + `import-jsonl` 精确入库 182 文件 / 422 测试点。
+
+## Phase 1616: `/css/css-lists/` 151→152/182 (`li-value-reversed-006d/e` 全绿，仅余 30 文件!) (2026-12-15)
+- `src/css/cascade.cp`: 隐式 `list-item` reset 增加 `&& !st.has_counter_reset`；修正 `::before` `has_before_reset` 退栈与 `child_scope_base` 作用域基准；将无自身 counter op 的 `::after` 求值后移至子节点遍历后（`/css/css-lists/` **151 → 152/182, 392/422**，`li-value-reversed-006d/e` 全绿）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录 Phase 1616 进展。

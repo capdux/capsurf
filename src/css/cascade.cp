@@ -16101,7 +16101,7 @@ pub struct Cascade {
                         stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                     }
                 }
-                if (!reset_list_item) {
+                if (!reset_list_item && !st.has_counter_reset) {
                     if (node.hasTag("ol")) {
                         const is_rev = node.hasAttribute("reversed");
                         let init_val: i32 = 0;
@@ -16249,16 +16249,22 @@ pub struct Cascade {
                 }
             }
             if (has_before_reset) {
-                stack.count = pre_before_scope;
-            }
-            if (st.after_counter_reset_count == 0 && st.after_counter_inc_count == 0 && st.after_counter_set_count == 0 && st.after_content_expr_len > 0) {
-                if (wlen := resolvePseudoContentExpr(st.after_content_expr_buf[0..st.after_content_expr_len], node, stack, st.after_content_buf[0..])) {
-                    st.after_content_len = wlen;
-                    st.has_after_content = true;
+                let bw_idx = pre_before_scope;
+                let br_idx = pre_before_scope;
+                while (br_idx < stack.count) : (br_idx += 1) {
+                    const bent = stack.entries[br_idx];
+                    const bent_name = bent.name[0..bent.name_len];
+                    if (!Cascade.stackHasCounterBefore(stack, bent_name, pre_before_scope)) {
+                        if (bw_idx != br_idx) {
+                            stack.entries[bw_idx] = bent;
+                        }
+                        bw_idx += 1;
+                    }
                 }
+                stack.count = bw_idx;
             }
         }
-        const child_scope_base = stack.count;
+        const child_scope_base = if (node.node_type == NodeType.Element) pre_marker_scope_base else stack.count;
         const is_slot = (node.node_type == NodeType.Element) && node.hasTag("slot");
         const has_shadow = (node.node_type == NodeType.Element) && (node.shadow_root != NULL_NODE) && (@as(usize, node.shadow_root) < doc.nodes.items.len);
         let ch = node.first_child;
@@ -16331,6 +16337,11 @@ pub struct Cascade {
                     }
                     if (has_after_reset) {
                         stack.count = pre_after_scope;
+                    }
+                } else if (st_after.after_content_expr_len > 0) {
+                    if (wlen := resolvePseudoContentExpr(st_after.after_content_expr_buf[0..st_after.after_content_expr_len], node, stack, st_after.after_content_buf[0..])) {
+                        st_after.after_content_len = wlen;
+                        st_after.has_after_content = true;
                     }
                 }
             }

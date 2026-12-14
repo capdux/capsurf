@@ -11133,3 +11133,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - **`counter-001/002/003.html` 3/3 全绿!**
     - **`counters-001/002/003/004.html` 4/4 全绿!**
   - **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，已精确原子更新 `test/stats.db` 并自动刷新 `test/stats.md`。
+
+### **[Agent]**
+- **Phase 1616 编译与实测（`temp/fast_build.sh` `/dev/shm` **22s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-lists/` 全量 182 项**：**151/182 (391/422) → 152/182 (392/422, 净 +1 文件, 22.0s!)**（`li-value-reversed-006d/e` **2/2 PASS!**，仅余 30 个失败文件；`counter-reset-reversed-nested` `162px` 待下轮窄化）；
+  - **`IMPORT_JSONL_OK: files=182, subtests=422, bad_lines=0`**，已原子更新 `test/stats.db` 并刷新 `test/stats.md`。
