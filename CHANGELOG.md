@@ -8049,3 +8049,8 @@
 - `src/render/painter.cp`: 行内 `::after` 在缩放位图路径改为递归 `advanceInlineScaledX` 并复用 `computed_before_x`（`counters-scope-001/002/003.html` **3/3 PASS!**）。
 - `src/css/cascade.cp`: 隐式 `<ol>` `list-item` 重置改为 `(!st.has_counter_reset || has_reversed_reset)`（`counter-reset-reversed-nested.html` 与 `li-value-reversed-006d/e` **3/3 PASS!**，`/css/css-lists/` **155/182, 395/422 = 85.2%**，仅余 27 文件！）。
 - `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步入库 **19,585** 个精确测试点与 **4,843** 个已确认 `PASS` 文件。
+
+## Phase 1618: `/css/css-lists/` 156/182 (`counters-scope-001..004` 4/4 全绿!) & `stats.db` 35,019 测试点 (2026-12-15)
+- `src/render/painter.cp`: 提取 `advanceInlineScaledXImpl` 通过 `prev_ends_ws` 跨递归内联节点折叠空白（**`counters-scope-004.html` 全绿，4/4 `counters-scope-*` 收官！**）。
+- `src/css/cascade.cp`: 补齐 `<ul>`/`<menu>` 隐式 `list-item` `has_shadowing_reset = true`（0 回归，`/css/css-lists/` **156/182, 396/422 = 85.7%**）。
+- `test/stats.db`, `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步入库 **5,141 PASS / 907 FAIL / 1 TIMEOUT / 5,746 PENDING** 与 **35,019** 测试点。

@@ -11145,3 +11145,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - **`counters-scope-001/002/003.html` 3/3 全绿!**
     - **`counter-reset-reversed-nested.html` 全绿!**（`li-value-reversed-006d/e` 保持全绿！）
   - **SQLite 扫录进度**：`test_files` **`PASS=4,843 (41.1%) | FAIL=606 | PENDING=6,346 / 11,795`**；`test_subtests` **`17,826 PASS / 1,759 FAIL`**（**19,585** 测试点！）。
+
+### **[Agent]**
+- **Phase 1618 编译与实测（`temp/fast_build.sh` `/dev/shm` **24s**，`WPT_THREADS=1`, `ulimit -s 131072`, `systemd-run`）**：
+  - **`/css/css-lists/` 全量 182 项**：**155/182 (395/422) → 156/182 (396/422, +1 文件, 0 回归, 21.8s!)**（5 轮累计 **134 → 156/182 = +22 文件!!**，`counters-scope-001..004` **4/4 全绿!**，仅余 **26** 个失败文件！）；
+  - **`test/stats.db` 实时扫录**：`test_files` **`PASS=5,141 (43.6%) | FAIL=907 | TIMEOUT=1 | PENDING=5,746 / 11,795`**；`test_subtests` **`32,003 PASS / 3,016 FAIL`**（共 **`35,019`** 个精确测试点！）。

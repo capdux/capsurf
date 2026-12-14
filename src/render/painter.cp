@@ -5058,6 +5058,25 @@ fn advanceInlineScaledX(
     have_item: *bool,
     depth: usize,
 ): bool {
+    let prev_ends_ws = false;
+    return advanceInlineScaledXImpl(doc, styles, rects, cur_node, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, &prev_ends_ws, depth);
+}
+
+fn advanceInlineScaledXImpl(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    cur_node: NodeId,
+    target_node: NodeId,
+    target_y: f32,
+    fsz: f32,
+    scaled_h: f32,
+    eff_scroll_dx: f32,
+    cur_x: *f32,
+    have_item: *bool,
+    prev_ends_ws: *bool,
+    depth: usize,
+): bool {
     if (cur_node == NULL_NODE || @as(usize, cur_node) >= doc.nodes.items.len || depth > 48) return false;
     let cid = doc.nodes.items[@as(usize, cur_node)].first_child;
     while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
@@ -5074,10 +5093,12 @@ fn advanceInlineScaledX(
                         const has_trail = (last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r');
                         const cols = countUtf8Cols(ctrim) + (if (has_trail) @as(usize, 1) else @as(usize, 0));
                         cur_x.* = base_x + @as(f32, @floatFromInt(cols)) * scaled_h;
-                    } else {
+                        prev_ends_ws.* = has_trail;
+                        have_item.* = true;
+                    } else if (have_item.* && !prev_ends_ws.*) {
                         cur_x.* = base_x + scaled_h;
+                        prev_ends_ws.* = true;
                     }
-                    have_item.* = true;
                 }
             }
         } else if (cn.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
@@ -5096,11 +5117,13 @@ fn advanceInlineScaledX(
                                 const btxt = cst.before_content_buf[0..cst.before_content_len];
                                 const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
                                 cur_x.* = base_x + @as(f32, @floatFromInt(countUtf8Cols(btxt))) * scaled_h;
+                                const blast = btxt[btxt.len - 1];
+                                prev_ends_ws.* = (blast == ' ' || blast == '\t' || blast == '\n' || blast == '\r');
                                 have_item.* = true;
                             }
                         }
                     }
-                    if (advanceInlineScaledX(doc, styles, rects, cid, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, depth + 1)) {
+                    if (advanceInlineScaledXImpl(doc, styles, rects, cid, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, prev_ends_ws, depth + 1)) {
                         return true;
                     }
                     if (cst.has_after_content && cst.after_content_len > 0 && @as(usize, cid) < rects.len) {
@@ -5114,6 +5137,8 @@ fn advanceInlineScaledX(
                                 const atxt = cst.after_content_buf[0..cst.after_content_len];
                                 const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
                                 cur_x.* = base_x + @as(f32, @floatFromInt(countUtf8Cols(atxt))) * scaled_h;
+                                const alast = atxt[atxt.len - 1];
+                                prev_ends_ws.* = (alast == ' ' || alast == '\t' || alast == '\n' || alast == '\r');
                                 have_item.* = true;
                             }
                         }
@@ -5123,10 +5148,12 @@ fn advanceInlineScaledX(
                     if (cr.visible && cr.width > 0.0 && @abs(cr.y - target_y) < fsz * 0.5) {
                         const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
                         cur_x.* = base_x + cr.width;
+                        prev_ends_ws.* = false;
                         have_item.* = true;
                     }
                 } else {
                     have_item.* = false;
+                    prev_ends_ws.* = false;
                     cur_x.* = 0.0;
                 }
             }

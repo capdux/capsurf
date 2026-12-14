@@ -16129,6 +16129,9 @@ pub struct Cascade {
                         }
                         stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
+                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                            has_shadowing_reset = true;
+                        }
                         stack.pushResetScoped("list-item", 0, false, scope_base);
                     }
                 }
