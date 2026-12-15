@@ -1031,6 +1031,29 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
         doc = JS_GetPropertyStr(ctx, g, "document");
     }
     const has_doc = doc.tag == JS_TAG_OBJECT;
+    if (has_doc) {
+        const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+        const has_dv = !jsIsNull(dv) && !jsIsUndefined(dv);
+        JS_FreeValue(ctx, dv);
+        if (!has_dv) {
+            JS_FreeValue(ctx, doc);
+            return jsUndefined();
+        }
+        const prep_doc = JS_GetPropertyStr(ctx, node, "_preparationDocument");
+        if (prep_doc.tag == JS_TAG_OBJECT && !jsSameObj(prep_doc, doc)) {
+            JS_FreeValue(ctx, prep_doc);
+            JS_FreeValue(ctx, doc);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, prep_doc);
+        const parser_doc = JS_GetPropertyStr(ctx, node, "_parserDocument");
+        if (parser_doc.tag == JS_TAG_OBJECT && !jsSameObj(parser_doc, doc)) {
+            JS_FreeValue(ctx, parser_doc);
+            JS_FreeValue(ctx, doc);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, parser_doc);
+    }
     const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
     if (has_doc) {
         * = JS_SetPropertyStr(ctx, doc, "_currentScript", JS_DupValue(ctx, node));
@@ -1268,6 +1291,25 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 }
             }
             if (!getPropBool(ctx, node, "_alreadyStarted")) {
+                const s_owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                if (s_owner_doc.tag == JS_TAG_OBJECT) {
+                    const s_dv = JS_GetPropertyStr(ctx, s_owner_doc, "defaultView");
+                    const s_has_dv = !jsIsNull(s_dv) && !jsIsUndefined(s_dv);
+                    JS_FreeValue(ctx, s_dv);
+                    if (!s_has_dv) {
+                        JS_FreeValue(ctx, s_owner_doc);
+                        return;
+                    }
+                    const s_pdoc = JS_GetPropertyStr(ctx, node, "_parserDocument");
+                    if (s_pdoc.tag == JS_TAG_OBJECT && !jsSameObj(s_pdoc, s_owner_doc)) {
+                        JS_FreeValue(ctx, s_pdoc);
+                        JS_FreeValue(ctx, s_owner_doc);
+                        return;
+                    }
+                    JS_FreeValue(ctx, s_pdoc);
+                    * = JS_SetPropertyStr(ctx, node, "_preparationDocument", JS_DupValue(ctx, s_owner_doc));
+                }
+                JS_FreeValue(ctx, s_owner_doc);
                 * = JS_SetPropertyStr(ctx, node, "_alreadyStarted", jsBool(true));
                 let type_val = nodeGetAttr(ctx, node, "type");
                 if (jsIsNull(type_val) || jsIsUndefined(type_val)) {

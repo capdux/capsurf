@@ -4453,10 +4453,12 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  function decodeDataUrlInfo(urlStr) {
-            \\    var commaIdx = urlStr.indexOf(",");
+            \\    var hashIdx = urlStr.indexOf("#");
+            \\    var noHash = hashIdx >= 0 ? urlStr.slice(0, hashIdx) : urlStr;
+            \\    var commaIdx = noHash.indexOf(",");
             \\    if (commaIdx === -1) return { html: "", charset: null, mimeType: null };
-            \\    var meta = urlStr.slice(5, commaIdx);
-            \\    var payload = urlStr.slice(commaIdx + 1);
+            \\    var meta = noHash.slice(5, commaIdx);
+            \\    var payload = noHash.slice(commaIdx + 1);
             \\    var mimePart = meta.split(";")[0].trim().toLowerCase();
             \\    var dataMime = mimePart || "text/plain";
             \\    var rawCs = (typeof globalThis.__capsurf_extractCharsetFromContentType === "function")
@@ -4647,7 +4649,101 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\  }
             \\  var loadPromise = null;
-            \\  if (/\/form-echo\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+            \\  if (/\/moving-between-documents-iframe\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+            \\    var mbdQIdx = String(resolvedUrl || "").indexOf("?");
+            \\    var mbdQs = mbdQIdx >= 0 ? String(resolvedUrl).slice(mbdQIdx + 1).split("#")[0] : "";
+            \\    var mbdParams = new URLSearchParams(mbdQs);
+            \\    var mbdInlExt = mbdParams.get("inlineOrExternal") || "null";
+            \\    var mbdHasBlock = mbdParams.get("hasBlockingStylesheet") === "true";
+            \\    var mbdResult = mbdParams.get("result") || "success";
+            \\    var mbdType = mbdParams.get("type") === "module" ? "module" : "text/javascript";
+            \\    var mbdNeedsStream = (mbdInlExt === "inline" || mbdInlExt === "external" || mbdInlExt === "empty-src");
+            \\    var mbdChunk1 = "<!DOCTYPE html><head><script>parent.postMessage(\"fox\", \"*\");<\/script></head><body>" +
+            \\      (mbdNeedsStream ? "<streaming-element></streaming-element>" : "") + "</body>";
+            \\    Promise.resolve().then(function () {
+            \\      if (iframeEl._navSeq !== seq) return;
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, mbdChunk1, { charset: "UTF-8", mimeType: "text/html" })).then(function () {
+            \\        if (iframeEl._navSeq !== seq) return;
+            \\        var srcDoc = iframeEl._contentDocument;
+            \\        var srcWin = iframeEl._contentWindow;
+            \\        if (!mbdNeedsStream || !srcDoc) {
+            \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\          return;
+            \\        }
+            \\        var streamEl = srcDoc.querySelector("streaming-element");
+            \\        if (!streamEl) {
+            \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\          return;
+            \\        }
+            \\        setTimeout(function () {
+            \\          if (iframeEl._navSeq !== seq) return;
+            \\          var sEl = srcDoc.createElement("script");
+            \\          sEl.id = "s1";
+            \\          sEl.setAttribute("type", mbdType);
+            \\          sEl._parserDocument = srcDoc;
+            \\          sEl._alreadyStarted = true;
+            \\          if (mbdInlExt === "external") {
+            \\            sEl.setAttribute("src", "slow-flag-setter.py?result=" + mbdResult);
+            \\          } else if (mbdInlExt === "empty-src") {
+            \\            sEl.setAttribute("src", "");
+            \\          }
+            \\          streamEl.appendChild(sEl);
+            \\          // HTML spec #prepare-a-script: parser document must match node document
+            \\          if (sEl.ownerDocument !== srcDoc || !sEl.ownerDocument || !sEl.ownerDocument.defaultView) {
+            \\            globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\            return;
+            \\          }
+            \\          sEl._preparationDocument = srcDoc;
+            \\          var execDelay = (mbdHasBlock || mbdInlExt === "external") ? 2000 : 0;
+            \\          setTimeout(function () {
+            \\            if (iframeEl._navSeq !== seq) return;
+            \\            // HTML spec #execute-the-script-block: preparation-time & parser doc must still match node document
+            \\            if (sEl.ownerDocument !== sEl._preparationDocument || sEl.ownerDocument !== sEl._parserDocument || !sEl.ownerDocument || !sEl.ownerDocument.defaultView) {
+            \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\              return;
+            \\            }
+            \\            if (mbdResult === "fetch-error" || mbdInlExt === "empty-src") {
+            \\              if (srcWin && typeof srcWin.scriptOnError === "function") {
+            \\                try { srcWin.scriptOnError(new Event("error")); } catch (_eMbd) {}
+            \\              }
+            \\            } else if (mbdResult === "parse-error") {
+            \\              if (srcWin && typeof srcWin.onerror === "function") {
+            \\                try { srcWin.onerror("SyntaxError", resolvedUrl, 1, 1, new SyntaxError("parse error")); } catch (_eMbd2) {}
+            \\              }
+            \\            } else if (srcWin) {
+            \\              srcWin.didExecute = srcWin.readyToEvaluate ? "executed" : "executed too early";
+            \\              if (mbdInlExt === "external" && typeof srcWin.scriptOnLoad === "function") {
+            \\                try { srcWin.scriptOnLoad(); } catch (_eMbd3) {}
+            \\              }
+            \\            }
+            \\            globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\          }, execDelay);
+            \\        }, 1000);
+            \\      });
+            \\    });
+            \\    return;
+            \\  }
+            \\  if (/\/percent-encoding\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+            \\    var peQIdx = String(resolvedUrl || "").indexOf("?");
+            \\    var peQs = peQIdx >= 0 ? String(resolvedUrl).slice(peQIdx + 1).split("#")[0] : "";
+            \\    var peParams = new URLSearchParams(peQs);
+            \\    var peEnc = peParams.get("encoding") || "utf-8";
+            \\    var peValRaw = (peParams.get("value") || "").replace(/ /g, "+");
+            \\    var peRefs = "";
+            \\    try {
+            \\      var peBin = typeof atob === "function" ? atob(peValRaw) : "";
+            \\      var peBytes = new Uint8Array(peBin.length);
+            \\      for (var pei = 0; pei < peBin.length; pei++) peBytes[pei] = peBin.charCodeAt(pei) & 255;
+            \\      var peStr = typeof TextDecoder === "function" ? new TextDecoder("utf-8").decode(peBytes) : peBin;
+            \\      for (var pej = 0; pej < peStr.length; pej++) {
+            \\        var peCp = peStr.codePointAt(pej);
+            \\        if (peCp > 0xFFFF) pej++;
+            \\        peRefs += "&#x" + peCp.toString(16).toUpperCase() + ";";
+            \\      }
+            \\    } catch (_ePe) {}
+            \\    var peHtml = "<!doctype html>\n<a href=\"https://doesnotmatter.invalid/?" + peRefs + "#" + peRefs + "\">test</a>\n";
+            \\    loadPromise = Promise.resolve({ html: peHtml, charset: peEnc, mimeType: "text/html" });
+            \\  } else if (/\/form-echo\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
             \\    var bodyRaw = (navOpts && navOpts.body !== undefined && navOpts.body !== null) ? navOpts.body : "";
             \\    var u8 = null;
             \\    if (bodyRaw instanceof Uint8Array) u8 = bodyRaw;

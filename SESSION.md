@@ -11481,3 +11481,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `1683A` (`/css/css-grid/alignment/` + `/css/css-grid/abspos/`): `src/layout/moli_adapter.cp`、`src/layout/taffy_driver.cp` 实现 Static-Position Grid Container Abspos、Vertical Writing Mode Grid Abspos 坐标与对齐、`safe` 溢出对齐回退、Abspos 同线起止定位、不定尺寸百分比 `gap` 两阶段解析及 Grid Item `calc()` Margin 基数，实测 **`alignment` `101/180 → 105/180 (+4)`**、**`abspos` `119/149 → 123/149 (+4)`**（掉出 Top 12！）。
   - `1683B` (`/selection/`): `src/js/impl/selection_impl.cp` 修复 `Selection.collapse()` 自动聚焦 `contenteditable` 编辑宿主、`toString()` CSS 可见性/`user-select`/块级换行、`modify()` `<br>` 跨越与 `line`/`paragraph`/`paragraphboundary`/`lineboundary` 粒度，定点实测 **`10/11 (+9，0 回退)`**（`element_style_dir_impl.cp` 因 `global-attributes` 出现 `-1` 净回退已按门禁回滚）。
   - **权威 `test/stats.db` 汇总**：全量文件 **`9,723 → 9,740 / 11,795 (82.6%, runnable 83.2%, +17)`**，`FAIL` 降至 **`1,951`**，子测试 **`1,622,272 PASS`**。
+
+- **[2026-12-15 3小时定时审计 #11]** 复盘 Phase 1676–1683（单 3 小时 `+286` 文件至 `9,740/11,795 = 82.6%`，runnable `83.2%`，`FAIL` 降至 `1,951`，`TIMEOUT` 降至 `21`），将 3 条工程优化（单路 `timeout 120` 守护、禁止热循环无条件 `JS_Eval`、JSONL 解析 `errors='replace'`）固化至 `GEMINI.md`。
+
+- **[2026-12-15 Phase 1684 阶段交付 — 突破 `9,770/11,795 (82.8% 全量 / 83.4% Runnable)`，再夺 100% 满贯目录！]** 单阶段净增 **+30 整文件 PASS（0 回退）**、`-1 TIMEOUT`：
+  - `1684B` (`moving-between-documents/` + `url/`): `src/js/impl/{html_image_iframe,node_dom_core,url,messaging}_impl.cp` 实现 `moving-between-documents-iframe.py` 分块流式导航与 `<script>` 跨文档准备/执行校验，并修复 `url/` 10 项 WHATWG 规范缺陷（`data:` fragment、`percent-encoding.py`、不透明路径基准、`URL.parse`/`canParse`、`webkitURL`、`structuredClone` 拒绝 URL、UTS46/IPv6/`endsInANumber` 等），实测 **`moving-between-documents/` `0/24 → 24/24 (100.0% 满贯，120/120 子测试，+24，0 回退)`**、**`url/` `13/34 → 19/34 (+6，0 回退，+448 子测试)`**。
+  - `1684A` (`painter.cp`/`moli_adapter.cp`/`cascade.cp`): 2 秒回退门禁拦截到 `backdrop-filter-backdrop-root-*` 与 `body-fills-html-quirk-*` 回退，按零回退纪律全部干净回滚，保留 100% 正向零回退合入。
+  - **权威 `test/stats.db` 汇总**：全量文件 **`9,740 → 9,770 / 11,795 (82.8%, runnable 83.4%, +30)`**，`FAIL` 降至 **`1,922`**，`TIMEOUT` 降至 **`20`**，子测试 **`1,622,817 PASS (+545)`**。

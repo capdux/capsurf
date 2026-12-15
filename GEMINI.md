@@ -627,3 +627,8 @@
     - **超大目录前缀分片并发实测**：禁止对 `editing/run/` 等单文件耗时 >20s 的目录用单 `WPT_THREADS=1` 进程串行跑全量；按前缀拆为 3~4 路并发 `WPT_THREADS=1` 进程，将实测耗时压至 `<90s`。
     - **`taffy_driver.cp` 样式写回双轨铁律**：严禁直接调 `ctx.taffy_tree.setStyle`（触发 `cloneStyleTracks` UAF）；修改非轨道样式用 `td_setStylePreservingTracks`，更新 `grid_template_columns/rows` 必须用 `td_setStyleWithNewTracks`（避免新轨道被回滚）。
     - **入库提交前 2 秒 `PASS→FAIL` 回退门禁**：实测 JSONL 生成后先与 `test/stats.db` 旧 `PASS` 集比对，发现集中回退（如 40 份 `fixed-table-layout-003*`）立即定点修正再入库提交，杜绝负向合入。
+
+  - **定时审计 #11（2026-12-15，Phase 1676–1683，单 3 小时 `+286` 文件至 `9,740/11,795 = 82.6%`，`FAIL < 2,000`）**：
+    - **并发实测强制单路 `timeout 120`**：每路 `WPT_THREADS=1` 进程必须加 `timeout 120 env ...` 守护，杜绝单用例卡死拖垮整批后台任务。
+    - **禁止在每元素/每样式表热循环中无条件调用 `JS_Eval`**：按关键字惰性触发或直用 QuickJS C-API，避免 `JS_DupAtom` 崩溃与大量 TIMEOUT。
+    - **JSONL 解析脚本统一 `errors='replace'`**：兼容 USVString 孤立代理项测试输出，避免统计脚本中断。

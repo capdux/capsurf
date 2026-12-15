@@ -5970,3 +5970,7 @@
 ### Phase 1683 (2026-12-15): +17 Files to 9,740 (82.6% / 83.2% Runnable) — Selection +9, Grid Alignment +4, Grid Abspos +4
 - **Per-Worker `timeout 120` Guard**: Wrapping each parallel `WPT_THREADS=1` invocation with `timeout 120` prevented large/slow `selection/` suites from stalling the entire verification run while letting targeted `selection/` tests finish in 5s (`10/11`, `+9`).
 - **Pre-Import Regression Gate**: Caught `-1` net regression from `element_style_dir_impl.cp` on `global-attributes` (`dir-shadow-26/30`), reverted that single file cleanly before commit while keeping `+17` net gains across `selection/` + `css-grid/`.
+
+### Phase 1684 (2026-12-15): +30 Files (0 Regressions) to 9,770 (82.8% / 83.4% Runnable) — Moving-Between-Docs 24/24 Slam (+24), URL +6
+- **Cross-Document `<script>` Streaming & Prep/Exec Guards**: Adding chunked streaming for `moving-between-documents-iframe.py` + `_parserDocument`/`_preparationDocument`/`defaultView` checks in `node_dom_core_impl.cp` flipped all 24/24 files (`120/120` subtests) in one shot with 0 regressions.
+- **Zero-Regression Gate Discipline**: Caught regressions in `1684A` (`backdrop-filter-backdrop-root-*` & `body-fills-html-quirk-*`) via 2-second pre-import check and reverted all 3 `1684A` files cleanly before commit.

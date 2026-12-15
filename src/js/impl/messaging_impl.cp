@@ -849,6 +849,9 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     if (isInstanceOfGlobal(ctx, v, "SharedArrayBuffer")) {
         return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
     }
+    if (isInstanceOfGlobal(ctx, v, "URL") || isInstanceOfGlobal(ctx, v, "URLSearchParams")) {
+        return webidlThrowDOMException(ctx, "URL and URLSearchParams objects cannot be cloned.", "DataCloneError");
+    }
 
     // ArrayBuffer
     if (JS_IsArrayBuffer(v)) {
