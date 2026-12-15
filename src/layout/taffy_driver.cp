@@ -227,6 +227,7 @@ pub struct MoliGridItemPlacement {
     grid_auto_rows_raw: []const u8 = "",
     is_rtl: bool = false,
     writing_mode: u8 = 0,
+    ruby_position: u8 = 0,
     align_items_kind: MoliAlignKind = .Normal,
     align_items_safe: bool = false,
     align_self_kind: MoliAlignKind = .Auto,
@@ -984,6 +985,172 @@ fn td_mergeAdjacentLineNameBlocks(allocator: std.mem.Allocator, raw: []const u8,
     return owned.takeStr(allocator, owned_slice);
 }
 
+fn td_hasAutoRepeatTrack(tracks: []const taffy.TrackSizingFunction): bool {
+    for (tf of tracks) {
+        if (tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) return true;
+    }
+    return false;
+}
+
+fn td_containsAutoFitCall(raw: []const u8): bool {
+    let scan: usize = 0;
+    while (scan < raw.len) {
+        if (rep_pos := td_findRepeatCall(raw, scan)) {
+            let p: usize = rep_pos + 7;
+            while (p < raw.len && td_isAsciiSpace(raw[p])) : (p += 1) {}
+            if (p + 8 <= raw.len && std.ascii.eqlIgnoreCase(raw[p .. p + 8], "auto-fit")) {
+                return true;
+            }
+            scan = rep_pos + 7;
+        } else {
+            break;
+        }
+    }
+    return false;
+}
+
+fn td_stripLineNameBrackets(allocator: std.mem.Allocator, raw: []const u8, owned: *OwnedGridSlices): ([]const u8)! {
+    if (std.mem.indexOfScalar(u8, raw, '[') == null) return raw;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '[') {
+            while (i < raw.len && raw[i] != ']') : (i += 1) {}
+            if (i < raw.len) i += 1;
+            out.append(allocator, ' ')?;
+        } else {
+            out.append(allocator, raw[i])?;
+            i += 1;
+        }
+    }
+    const sl = out.toOwnedSlice(allocator)?;
+    return owned.takeStr(allocator, sl);
+}
+
+fn td_resolveGridTrackUnits(allocator: std.mem.Allocator, raw: []const u8, font_px: f32, owned: *OwnedGridSlices): ([]const u8)! {
+    let has_em = false;
+    let k: usize = 0;
+    while (k + 1 < raw.len) : (k += 1) {
+        if ((raw[k] == 'e' || raw[k] == 'E') && (raw[k + 1] == 'm' || raw[k + 1] == 'M')) {
+            has_em = true;
+            break;
+        }
+    }
+    if (!has_em) return raw;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let in_bracket = false;
+    let i: usize = 0;
+    let changed = false;
+    while (i < raw.len) {
+        const ch = raw[i];
+        if (ch == '[') {
+            in_bracket = true;
+            out.append(allocator, ch)?;
+            i += 1;
+            continue;
+        }
+        if (ch == ']') {
+            in_bracket = false;
+            out.append(allocator, ch)?;
+            i += 1;
+            continue;
+        }
+        if (!in_bracket && ((ch >= '0' && ch <= '9') || ch == '.')) {
+            const prev_ok = (i == 0 || td_isAsciiSpace(raw[i - 1]) || raw[i - 1] == '(' || raw[i - 1] == ',' || raw[i - 1] == ']');
+            if (prev_ok) {
+                let num_end = i;
+                while (num_end < raw.len && ((raw[num_end] >= '0' && raw[num_end] <= '9') || raw[num_end] == '.')) : (num_end += 1) {}
+                let unit_len: usize = 0;
+                let mult: f32 = 0.0;
+                if (num_end + 3 <= raw.len && std.ascii.eqlIgnoreCase(raw[num_end .. num_end + 3], "rem")) {
+                    const after = num_end + 3;
+                    if (after == raw.len || td_isAsciiSpace(raw[after]) || raw[after] == ')' || raw[after] == ',' || raw[after] == '[') {
+                        unit_len = 3;
+                        mult = 16.0;
+                    }
+                } else if (num_end + 2 <= raw.len && std.ascii.eqlIgnoreCase(raw[num_end .. num_end + 2], "em")) {
+                    const after = num_end + 2;
+                    if (after == raw.len || td_isAsciiSpace(raw[after]) || raw[after] == ')' || raw[after] == ',' || raw[after] == '[') {
+                        unit_len = 2;
+                        mult = font_px;
+                    }
+                }
+                if (unit_len > 0) {
+                    if (val := std.fmt.parseFloat(f32, raw[i..num_end]) catch null) {
+                        let buf: [48]u8 = [0; 48];
+                        if (fmt_s := std.fmt.bufPrint(&buf, "{d}px", .{ val * mult }) catch null) {
+                            out.appendSlice(allocator, fmt_s)?;
+                            i = num_end + unit_len;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.append(allocator, ch)?;
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(allocator);
+        return raw;
+    }
+    const sl = out.toOwnedSlice(allocator)?;
+    return owned.takeStr(allocator, sl);
+}
+
+fn td_coalesceAutoRepeatTracks(
+    allocator: std.mem.Allocator,
+    tracks: []const taffy.TrackSizingFunction,
+    owned: *OwnedGridSlices,
+): ([]const taffy.TrackSizingFunction)! {
+    let needs_coalesce = false;
+    let ci: usize = 0;
+    while (ci + 1 < tracks.len) : (ci += 1) {
+        const k = tracks[ci].kind;
+        if ((k == .RepeatAutoFill || k == .RepeatAutoFit) && tracks[ci].repeat_tracks.len == 0
+            && tracks[ci + 1].kind == k && tracks[ci + 1].repeat_tracks.len == 0)
+        {
+            needs_coalesce = true;
+            break;
+        }
+    }
+    if (!needs_coalesce) {
+        return owned.dupeTracks(allocator, tracks);
+    }
+    let out = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
+    defer out.deinit(allocator);
+    let i: usize = 0;
+    while (i < tracks.len) {
+        const k = tracks[i].kind;
+        if ((k == .RepeatAutoFill || k == .RepeatAutoFit) && tracks[i].repeat_tracks.len == 0) {
+            let j: usize = i + 1;
+            while (j < tracks.len && tracks[j].kind == k && tracks[j].repeat_tracks.len == 0) : (j += 1) {}
+            if (j - i >= 2) {
+                let sub = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
+                defer sub.deinit(allocator);
+                let s: usize = i;
+                while (s < j) : (s += 1) {
+                    sub.append(allocator, tracks[s].inlineRepeatedTrack())?;
+                }
+                const sub_owned = owned.dupeTracks(allocator, sub.items)?;
+                if (k == .RepeatAutoFill) {
+                    out.append(allocator, taffy.TrackSizingFunction.repeatAutoFillTracks(sub_owned))?;
+                } else {
+                    out.append(allocator, taffy.TrackSizingFunction.repeatAutoFitTracks(sub_owned))?;
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.append(allocator, tracks[i])?;
+        i += 1;
+    }
+    return owned.dupeTracks(allocator, out.items);
+}
+
 /// Expands `repeat(N, ...)` and `repeat(auto-fill, ...)` (and `repeat(auto-fit, ...)` when
 /// named lines `[...]` are present) into a flat track string so `taffy.parseGridTemplateTracks`
 /// preserves all `[line-name]` entries at their exact 1-based line indices.
@@ -1005,7 +1172,7 @@ fn td_expandRepeatTracksStr(
         return raw;
     }
 
-    // Estimate non-repeat fixed track sizes if avail_inner_opt is known
+    // Estimate non-auto-repeat fixed track sizes (including fixed-count `repeat(N, ...)`) if avail_inner_opt is known
     let outside_size: f32 = 0.0;
     let outside_tracks: usize = 0;
     if (avail_inner := avail_inner_opt) {
@@ -1018,10 +1185,30 @@ fn td_expandRepeatTracksStr(
                 non_rep.append(allocator, ' ')?;
                 let depth: usize = 1;
                 let p: usize = rep_pos + 7;
+                let comma_opt: usize? = null;
                 while (p < raw.len && depth > 0) : (p += 1) {
-                    if (raw[p] == '(') depth += 1 else if (raw[p] == ')') depth -= 1;
+                    if (raw[p] == '(') {
+                        depth += 1;
+                    } else if (raw[p] == ')') {
+                        depth -= 1;
+                        if (depth == 0) break;
+                    } else if (raw[p] == ',' && depth == 1 && comma_opt == null) {
+                        comma_opt = p;
+                    }
                 }
-                scan = p;
+                if (comma_pos := comma_opt) {
+                    const cnt_s = td_trimAscii(raw[rep_pos + 7 .. comma_pos]);
+                    const body_s = td_trimAscii(raw[comma_pos + 1 .. p]);
+                    if (n := std.fmt.parseInt(usize, cnt_s, 10) catch null) {
+                        const reps_n = @min(@max(n, 1), 64);
+                        let rn: usize = 0;
+                        while (rn < reps_n) : (rn += 1) {
+                            non_rep.appendSlice(allocator, body_s)?;
+                            non_rep.append(allocator, ' ')?;
+                        }
+                    }
+                }
+                scan = if (p < raw.len) p + 1 else p;
             } else {
                 non_rep.appendSlice(allocator, raw[scan..])?;
                 break;
@@ -1215,18 +1402,28 @@ fn td_injectGridTemplateTracks(
 
     const cv_opt = td_getComputedValues(ctx.styles, dom_node);
     if (cv := cv_opt) {
+        const font_px: f32 = if (std.math.isFinite(cv.inherited_font.font_size_px) && cv.inherited_font.font_size_px > 0.0) cv.inherited_font.font_size_px else 16.0;
         const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
         if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none") && !td_startsWithSubgrid(cols_raw)) {
-            const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_raw, avail_inner_w, col_gap_px, &ctx.owned_grid) catch cols_raw;
+            const cols_res = td_resolveGridTrackUnits(ctx.allocator, cols_raw, font_px, &ctx.owned_grid) catch cols_raw;
+            const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_res, avail_inner_w, col_gap_px, &ctx.owned_grid) catch cols_res;
             const parsed_cols = taffy.parseGridTemplateTracks(eff_cols) catch null;
             if (pc := parsed_cols) {
-                if (pc.track_len > 0) {
-                    const col_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pc.tracks[0..pc.track_len])?;
-                    style.grid_template_columns = col_tracks;
-                }
                 if (pc.line_name_len > 0) {
                     const col_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pc.line_names[0..pc.line_name_len])?;
                     style.grid_template_column_names = col_names;
+                }
+                if (std.mem.indexOfScalar(u8, cols_res, '[') != null && td_containsAutoFitCall(cols_res)) {
+                    const stripped_cols = td_stripLineNameBrackets(ctx.allocator, cols_res, &ctx.owned_grid) catch cols_res;
+                    if (pc_af := taffy.parseGridTemplateTracks(stripped_cols) catch null) {
+                        if (pc_af.track_len > 0) {
+                            style.grid_template_columns = td_coalesceAutoRepeatTracks(ctx.allocator, pc_af.tracks[0..pc_af.track_len], &ctx.owned_grid)?;
+                        }
+                    } else if (pc.track_len > 0) {
+                        style.grid_template_columns = td_coalesceAutoRepeatTracks(ctx.allocator, pc.tracks[0..pc.track_len], &ctx.owned_grid)?;
+                    }
+                } else if (pc.track_len > 0) {
+                    style.grid_template_columns = td_coalesceAutoRepeatTracks(ctx.allocator, pc.tracks[0..pc.track_len], &ctx.owned_grid)?;
                 }
             } else if (fb_cols := td_parseFallbackGridTracks(ctx.allocator, eff_cols, &ctx.owned_grid)) {
                 style.grid_template_columns = fb_cols;
@@ -1235,16 +1432,25 @@ fn td_injectGridTemplateTracks(
 
         const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
         if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none") && !td_startsWithSubgrid(rows_raw)) {
-            const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_raw, avail_inner_h, row_gap_px, &ctx.owned_grid) catch rows_raw;
+            const rows_res = td_resolveGridTrackUnits(ctx.allocator, rows_raw, font_px, &ctx.owned_grid) catch rows_raw;
+            const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_res, avail_inner_h, row_gap_px, &ctx.owned_grid) catch rows_res;
             const parsed_rows = taffy.parseGridTemplateTracks(eff_rows) catch null;
             if (pr := parsed_rows) {
-                if (pr.track_len > 0) {
-                    const row_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pr.tracks[0..pr.track_len])?;
-                    style.grid_template_rows = row_tracks;
-                }
                 if (pr.line_name_len > 0) {
                     const row_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pr.line_names[0..pr.line_name_len])?;
                     style.grid_template_row_names = row_names;
+                }
+                if (std.mem.indexOfScalar(u8, rows_res, '[') != null && td_containsAutoFitCall(rows_res)) {
+                    const stripped_rows = td_stripLineNameBrackets(ctx.allocator, rows_res, &ctx.owned_grid) catch rows_res;
+                    if (pr_af := taffy.parseGridTemplateTracks(stripped_rows) catch null) {
+                        if (pr_af.track_len > 0) {
+                            style.grid_template_rows = td_coalesceAutoRepeatTracks(ctx.allocator, pr_af.tracks[0..pr_af.track_len], &ctx.owned_grid)?;
+                        }
+                    } else if (pr.track_len > 0) {
+                        style.grid_template_rows = td_coalesceAutoRepeatTracks(ctx.allocator, pr.tracks[0..pr.track_len], &ctx.owned_grid)?;
+                    }
+                } else if (pr.track_len > 0) {
+                    style.grid_template_rows = td_coalesceAutoRepeatTracks(ctx.allocator, pr.tracks[0..pr.track_len], &ctx.owned_grid)?;
                 }
             } else if (fb_rows := td_parseFallbackGridTracks(ctx.allocator, eff_rows, &ctx.owned_grid)) {
                 style.grid_template_rows = fb_rows;
@@ -2763,14 +2969,18 @@ fn td_measureContentSize(
     let meas_style = base_style.*;
     if (clear_w_constraints) {
         meas_style.size.width = taffy.Dimension.auto();
-        meas_style.min_size.width = taffy.Dimension.auto();
+        if (!(base_style.display == .Grid && td_hasAutoRepeatTrack(base_style.grid_template_columns))) {
+            meas_style.min_size.width = taffy.Dimension.auto();
+        }
         meas_style.max_size.width = taffy.Dimension.auto();
         meas_style.inset.left = taffy.LengthPercentageAuto.auto();
         meas_style.inset.right = taffy.LengthPercentageAuto.auto();
     }
     if (clear_h_constraints) {
         meas_style.size.height = taffy.Dimension.auto();
-        meas_style.min_size.height = taffy.Dimension.auto();
+        if (!(base_style.display == .Grid && td_hasAutoRepeatTrack(base_style.grid_template_rows))) {
+            meas_style.min_size.height = taffy.Dimension.auto();
+        }
         meas_style.max_size.height = taffy.Dimension.auto();
         meas_style.inset.top = taffy.LengthPercentageAuto.auto();
         meas_style.inset.bottom = taffy.LengthPercentageAuto.auto();
@@ -4598,6 +4808,27 @@ fn td_buildTaffySubtree(
         child_grid_rows = @intCast(style.grid_template_rows.len);
         child_col_names = style.grid_template_column_names;
         child_row_names = style.grid_template_row_names;
+        if (style.size.width.isAuto() && style.min_size.width.isAuto() && td_hasAutoRepeatTrack(style.grid_template_columns)) {
+            if (ar := style.aspect_ratio) {
+                if (std.math.isFinite(ar) && ar > 0.0) {
+                    let eff_min_h: f32? = null;
+                    if (style.min_size.height.kind == .Length && std.math.isFinite(style.min_size.height.value)) {
+                        eff_min_h = style.min_size.height.value;
+                    } else if (style.min_size.height.kind == .Percent) {
+                        if (pah := parent_avail_h) {
+                            if (std.math.isFinite(pah)) {
+                                eff_min_h = style.min_size.height.value * pah;
+                            }
+                        }
+                    }
+                    if (mh := eff_min_h) {
+                        if (mh > 0.0) {
+                            style.min_size.width = taffy.Dimension.length(mh * ar);
+                        }
+                    }
+                }
+            }
+        }
         // CSS Grid §10.1 / CSS Align 3: percentage / `calc(px + %)` gaps on an auto-sized grid container
         // resolve `%` as 0 during intrinsic sizing, then resolve `%` against the resulting
         // container size during final layout.
@@ -6130,8 +6361,14 @@ fn td_buildTaffySubtree(
             td_setStylePreservingTracks(ctx, tid, style)?;
         } else {
             const TAvail = taffy.AvailableSpace;
-            const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
-            const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
+            let probe_style = style;
+            if (probe_style.display == .Grid && td_hasAutoRepeatTrack(probe_style.grid_template_columns)) {
+                if (probe_style.min_size.width.kind == .Percent && std.math.isFinite(parent_avail_w)) {
+                    probe_style.min_size.width = taffy.Dimension.length(@max(0.0, probe_style.min_size.width.value * parent_avail_w));
+                }
+            }
+            const min_sz = td_measureContentSize(ctx, tid, &probe_style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
+            const max_sz = td_measureContentSize(ctx, tid, &probe_style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
             const inset_w: f32 = if (style.box_sizing == .ContentBox)
                 (style.padding.left.resolveOrZero(cur_avail_w) + style.padding.right.resolveOrZero(cur_avail_w)
                     + style.border.left.resolveOrZero(cur_avail_w) + style.border.right.resolveOrZero(cur_avail_w))
@@ -8306,6 +8543,291 @@ fn td_projectSubtree(
 // Step 4b: Grid Used Track Probing (after projection)
 // ============================================================================
 
+fn td_expandedTrackCount(
+    tracks: []const taffy.TrackSizingFunction,
+    inner_size: f32,
+    gap_px: f32,
+): usize {
+    let total: usize = 0;
+    let non_auto_sum: f32 = 0.0;
+    let non_auto_cnt: usize = 0;
+    let auto_idx_opt: usize? = null;
+    let auto_cnt: usize = 0;
+
+    let i: usize = 0;
+    while (i < tracks.len) : (i += 1) {
+        const tf = tracks[i];
+        if (tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) {
+            auto_idx_opt = i;
+            auto_cnt += 1;
+        } else if (tf.kind == .RepeatCount) {
+            const reps: usize = if (tf.repeat_count > 0) @as(usize, tf.repeat_count) else 1;
+            const ulen: usize = if (tf.repeat_tracks.len > 0) tf.repeat_tracks.len else 1;
+            non_auto_cnt += reps * ulen;
+            if (tf.repeat_tracks.len > 0) {
+                for (st of tf.repeat_tracks) {
+                    if (sz := td_resolveDefiniteTrackSize(st, inner_size)) {
+                        non_auto_sum += sz * @as(f32, @floatFromInt(reps));
+                    }
+                }
+            } else if (sz := td_resolveDefiniteTrackSize(tf.inlineRepeatedTrack(), inner_size)) {
+                non_auto_sum += sz * @as(f32, @floatFromInt(reps));
+            }
+        } else {
+            non_auto_cnt += 1;
+            if (sz := td_resolveDefiniteTrackSize(tf, inner_size)) {
+                non_auto_sum += sz;
+            }
+        }
+    }
+    total = non_auto_cnt;
+    if (auto_cnt == 1) {
+        if (aidx := auto_idx_opt) {
+            const rtf = tracks[aidx];
+            const ulen: usize = if (rtf.repeat_tracks.len > 0) rtf.repeat_tracks.len else 1;
+            let rep_sum: f32 = 0.0;
+            if (rtf.repeat_tracks.len > 0) {
+                for (st of rtf.repeat_tracks) {
+                    if (sz := td_resolveDefiniteTrackSize(st, inner_size)) {
+                        rep_sum += sz;
+                    }
+                }
+            } else if (sz := td_resolveDefiniteTrackSize(rtf.inlineRepeatedTrack(), inner_size)) {
+                rep_sum = sz;
+            }
+            let reps: usize = 1;
+            const step = rep_sum + @as(f32, @floatFromInt(ulen)) * gap_px;
+            if (step > 0.0001 && std.math.isFinite(inner_size)) {
+                const first_cnt = non_auto_cnt + ulen;
+                const first_gaps: usize = if (first_cnt > 0) first_cnt - 1 else 0;
+                const first_used = non_auto_sum + rep_sum + @as(f32, @floatFromInt(first_gaps)) * gap_px;
+                if (inner_size >= first_used) {
+                    const extra_f = @floor((inner_size - first_used + 0.01) / step);
+                    if (extra_f > 0.0) {
+                        reps = 1 + @as(usize, @intFromFloat(extra_f));
+                    }
+                }
+            }
+            total += reps * ulen;
+        }
+    } else if (auto_cnt > 1) {
+        total += auto_cnt;
+    }
+    return total;
+}
+
+fn td_rubyShiftLayoutSubtree(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32, dy: f32) {
+    if (box_id == NULL_BOX || @as(usize, box_id) >= layout_tree.boxes.items.len) return;
+    if (dx == 0.0 && dy == 0.0) return;
+    const lb = &layout_tree.boxes.items[@as(usize, box_id)];
+    lb.border_box.x += dx;
+    lb.border_box.y += dy;
+    lb.padding_box.x += dx;
+    lb.padding_box.y += dy;
+    lb.content_box.x += dx;
+    lb.content_box.y += dy;
+    let cid = lb.first_child;
+    while (cid != NULL_BOX) {
+        td_rubyShiftLayoutSubtree(layout_tree, cid, dx, dy);
+        cid = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+    }
+}
+
+fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    const n_boxes = layout_tree.boxes.items.len;
+    let bi: usize = 1;
+    while (bi < n_boxes) : (bi += 1) {
+        const dom_id = layout_tree.boxes.items[bi].dom_node;
+        if (dom_id == NULL_NODE || @as(usize, dom_id) >= ctx.doc.nodes.items.len) continue;
+        const dnode = &ctx.doc.nodes.items[@as(usize, dom_id)];
+        if (dnode.node_type != NodeType.Element || !dnode.hasTag("ruby")) continue;
+
+        const ruby_rp: u8 = if (@as(usize, dom_id) < ctx.grid_placements.len)
+            ctx.grid_placements[@as(usize, dom_id)].ruby_position
+        else
+            0;
+
+        // Collect annotation containers (direct `<rtc>` or direct `<rt>` children, skipping out-of-flow).
+        let ruby_box = layout_tree.boxes.items[bi];
+        let over_cursor_y: f32 = ruby_box.border_box.y;
+        let under_cursor_y: f32 = ruby_box.border_box.y + ruby_box.border_box.height;
+        let prev_is_over: bool? = null;
+        let has_positioned_rt = false;
+
+        let cid = ruby_box.first_child;
+        while (cid != NULL_BOX) {
+            const c_next = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+            const c_dom = layout_tree.boxes.items[@as(usize, cid)].dom_node;
+            if (c_dom != NULL_NODE && @as(usize, c_dom) < ctx.doc.nodes.items.len) {
+                const c_dnode = &ctx.doc.nodes.items[@as(usize, c_dom)];
+                const is_rt = (c_dnode.node_type == NodeType.Element && c_dnode.hasTag("rt"));
+                const is_rtc = (c_dnode.node_type == NodeType.Element && c_dnode.hasTag("rtc"));
+                if (is_rt || is_rtc) {
+                    let skip_oof = layout_tree.boxes.items[@as(usize, cid)].is_out_of_flow;
+                    if (!skip_oof) {
+                        if (cv := td_getComputedValues(ctx.styles, c_dom)) {
+                            if (cv.position.position == .Absolute || cv.position.position == .Fixed || cv.box.float_mode != .None) {
+                                skip_oof = true;
+                            }
+                        }
+                    }
+                    if (!skip_oof) {
+                        const eff_rp: u8 = if (is_rtc && @as(usize, c_dom) < ctx.grid_placements.len)
+                            ctx.grid_placements[@as(usize, c_dom)].ruby_position
+                        else
+                            ruby_rp;
+                        let is_over = true;
+                        if (eff_rp == 1) {
+                            is_over = true;
+                        } else if (eff_rp == 2) {
+                            is_over = false;
+                        } else if (eff_rp == 3) {
+                            if (po := prev_is_over) {
+                                is_over = !po;
+                            } else {
+                                is_over = false;
+                            }
+                        } else {
+                            if (po := prev_is_over) {
+                                is_over = !po;
+                            } else {
+                                is_over = true;
+                            }
+                        }
+                        prev_is_over = is_over;
+
+                        if (is_rt) {
+                            let rel_dx: f32 = 0.0;
+                            let rel_dy: f32 = 0.0;
+                            if (cv := td_getComputedValues(ctx.styles, c_dom)) {
+                                if (cv.position.position == .Relative) {
+                                    const rel = td_computeRelativeOffsets(cv, ruby_box.content_box.width, null);
+                                    rel_dx = rel.dx;
+                                    rel_dy = rel.dy;
+                                }
+                            }
+                            const rt_lb = layout_tree.boxes.items[@as(usize, cid)];
+                            const rt_h = if (rt_lb.border_box.height > 0.0) rt_lb.border_box.height else 8.0;
+                            const target_x = ruby_box.content_box.x + rel_dx;
+                            let target_y: f32 = 0.0;
+                            if (is_over) {
+                                target_y = over_cursor_y - rt_h + rel_dy;
+                                over_cursor_y -= rt_h;
+                            } else {
+                                target_y = under_cursor_y + rel_dy;
+                                under_cursor_y += rt_h;
+                            }
+                            td_rubyShiftLayoutSubtree(layout_tree, cid, target_x - rt_lb.border_box.x, target_y - rt_lb.border_box.y);
+                            has_positioned_rt = true;
+                        } else {
+                            // `<rtc>`: position each in-flow `<rt>` child inside `<rtc>` on this container's level.
+                            let max_level_h: f32 = 0.0;
+                            let gcid = layout_tree.boxes.items[@as(usize, cid)].first_child;
+                            while (gcid != NULL_BOX) {
+                                const gc_next = layout_tree.boxes.items[@as(usize, gcid)].next_sibling;
+                                const gc_dom = layout_tree.boxes.items[@as(usize, gcid)].dom_node;
+                                if (gc_dom != NULL_NODE && @as(usize, gc_dom) < ctx.doc.nodes.items.len) {
+                                    const gc_dnode = &ctx.doc.nodes.items[@as(usize, gc_dom)];
+                                    if (gc_dnode.node_type == NodeType.Element && gc_dnode.hasTag("rt")) {
+                                        let gc_skip = layout_tree.boxes.items[@as(usize, gcid)].is_out_of_flow;
+                                        if (!gc_skip) {
+                                            if (gcv := td_getComputedValues(ctx.styles, gc_dom)) {
+                                                if (gcv.position.position == .Absolute || gcv.position.position == .Fixed || gcv.box.float_mode != .None) {
+                                                    gc_skip = true;
+                                                }
+                                            }
+                                        }
+                                        if (!gc_skip) {
+                                            const rt_lb = layout_tree.boxes.items[@as(usize, gcid)];
+                                            const rt_h = if (rt_lb.border_box.height > 0.0) rt_lb.border_box.height else 8.0;
+                                            if (rt_h > max_level_h) max_level_h = rt_h;
+                                            const target_x = ruby_box.content_box.x;
+                                            const target_y = if (is_over) (over_cursor_y - rt_h) else under_cursor_y;
+                                            td_rubyShiftLayoutSubtree(layout_tree, gcid, target_x - rt_lb.border_box.x, target_y - rt_lb.border_box.y);
+                                            has_positioned_rt = true;
+                                        }
+                                    }
+                                }
+                                gcid = gc_next;
+                            }
+                            if (max_level_h > 0.0) {
+                                if (is_over) {
+                                    over_cursor_y -= max_level_h;
+                                } else {
+                                    under_cursor_y += max_level_h;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cid = c_next;
+        }
+
+        if (!has_positioned_rt) continue;
+
+        // Expand enclosing block container so over/under ruby annotations do not overflow the block.
+        let anc_id = layout_tree.boxes.items[bi].parent;
+        while (anc_id != NULL_BOX) {
+            const anc = &layout_tree.boxes.items[@as(usize, anc_id)];
+            if (anc.kind != .Inline && anc.kind != .TextRun) {
+                break;
+            }
+            anc_id = anc.parent;
+        }
+        if (anc_id != NULL_BOX) {
+            const anc_dom = layout_tree.boxes.items[@as(usize, anc_id)].dom_node;
+            let anc_auto_h = true;
+            if (anc_dom != NULL_NODE) {
+                if (acv := td_getComputedValues(ctx.styles, anc_dom)) {
+                    anc_auto_h = (acv.box.height.kind == .Auto);
+                }
+            }
+            const anc_top = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y;
+            const anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y + layout_tree.boxes.items[@as(usize, anc_id)].content_box.height;
+            if (over_cursor_y < anc_top) {
+                const shift_down = anc_top - over_cursor_y;
+                let ch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
+                while (ch != NULL_BOX) {
+                    td_rubyShiftLayoutSubtree(layout_tree, ch, 0.0, shift_down);
+                    ch = layout_tree.boxes.items[@as(usize, ch)].next_sibling;
+                }
+                over_cursor_y += shift_down;
+                under_cursor_y += shift_down;
+                if (anc_auto_h) {
+                    layout_tree.boxes.items[@as(usize, anc_id)].content_box.height += shift_down;
+                    layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height += shift_down;
+                    layout_tree.boxes.items[@as(usize, anc_id)].border_box.height += shift_down;
+                    let fsib = layout_tree.boxes.items[@as(usize, anc_id)].next_sibling;
+                    while (fsib != NULL_BOX) {
+                        if (!layout_tree.boxes.items[@as(usize, fsib)].is_out_of_flow) {
+                            td_rubyShiftLayoutSubtree(layout_tree, fsib, 0.0, shift_down);
+                        }
+                        fsib = layout_tree.boxes.items[@as(usize, fsib)].next_sibling;
+                    }
+                }
+            }
+            const cur_anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y + layout_tree.boxes.items[@as(usize, anc_id)].content_box.height;
+            const eff_bot = if (cur_anc_bot > anc_bot) cur_anc_bot else anc_bot;
+            if (under_cursor_y > eff_bot) {
+                const grow_down = under_cursor_y - eff_bot;
+                if (anc_auto_h) {
+                    layout_tree.boxes.items[@as(usize, anc_id)].content_box.height += grow_down;
+                    layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height += grow_down;
+                    layout_tree.boxes.items[@as(usize, anc_id)].border_box.height += grow_down;
+                    let fsib = layout_tree.boxes.items[@as(usize, anc_id)].next_sibling;
+                    while (fsib != NULL_BOX) {
+                        if (!layout_tree.boxes.items[@as(usize, fsib)].is_out_of_flow) {
+                            td_rubyShiftLayoutSubtree(layout_tree, fsib, 0.0, grow_down);
+                        }
+                        fsib = layout_tree.boxes.items[@as(usize, fsib)].next_sibling;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Probes exact used column widths and row heights for every DOM-backed Grid container
 /// by appending `position: absolute` zero-inset probe leaves locked to each explicit track.
 fn td_probeAllGridTracks(
@@ -8344,8 +8866,10 @@ fn td_probeAllGridTracks(
         const box_h = lbox.border_box.height;
 
         const g_style = ctx.taffy_tree.style(tid) catch continue;
-        const exp_cols = g_style.grid_template_columns.len;
-        const exp_rows = g_style.grid_template_rows.len;
+        const col_gap_px = g_style.gap.width.resolveOrZero(lbox.content_box.width);
+        const row_gap_px = g_style.gap.height.resolveOrZero(lbox.content_box.height);
+        const exp_cols = td_expandedTrackCount(g_style.grid_template_columns, lbox.content_box.width, col_gap_px);
+        const exp_rows = td_expandedTrackCount(g_style.grid_template_rows, lbox.content_box.height, row_gap_px);
         const child_cnt = ctx.taffy_tree.childCount(tid);
 
         let col_n: usize = @min(exp_cols, 16);
@@ -9351,6 +9875,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         true,
         0,
     )?;
+
+    // Step 4a: Position CSS Ruby annotation boxes (`<rt>` / `<rtc>`) and expand enclosing blocks.
+    td_layoutRubyBoxes(&ctx, &layout_tree);
 
     // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
     td_probeAllGridTracks(&ctx, &layout_tree)?;

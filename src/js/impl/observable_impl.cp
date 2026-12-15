@@ -38,6 +38,97 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  const INTERNAL = {};
     \\  const subState = new _WeakMap();
     \\  const obsState = new _WeakMap();
+    \\  const abortAlgos = new _WeakMap();
+    \\
+    \\  function isDetachedDoc() {
+    \\    try {
+    \\      if (globalThis._detached || globalThis._closed) return true;
+    \\      const fe = globalThis.frameElement || globalThis._frameElement;
+    \\      if (fe && (fe._capsurf_disconnected || fe.isConnected === false)) return true;
+    \\      if (globalThis.document && globalThis.document.defaultView === null) return true;
+    \\    } catch (_) {}
+    \\    return false;
+    \\  }
+    \\
+    \\  function defaultAbortReason() {
+    \\    if (typeof globalThis.DOMException === 'function') {
+    \\      return new globalThis.DOMException('signal is aborted without reason', 'AbortError');
+    \\    }
+    \\    const e = new Error('signal is aborted without reason');
+    \\    e.name = 'AbortError';
+    \\    return e;
+    \\  }
+    \\
+    \\  function addAbortAlgorithm(sig, fn) {
+    \\    if (!sig) return null;
+    \\    let list = abortAlgos.get(sig);
+    \\    if (!list) {
+    \\      list = [];
+    \\      abortAlgos.set(sig, list);
+    \\    }
+    \\    const entry = { fn, removed: false };
+    \\    list.push(entry);
+    \\    return entry;
+    \\  }
+    \\
+    \\  function removeAbortAlgorithm(sig, entry) {
+    \\    if (!entry) return;
+    \\    entry.removed = true;
+    \\    if (sig) {
+    \\      const list = abortAlgos.get(sig);
+    \\      if (list) {
+    \\        const idx = list.indexOf(entry);
+    \\        if (idx >= 0) list.splice(idx, 1);
+    \\      }
+    \\    }
+    \\  }
+    \\
+    \\  function runAbortAlgorithms(sig, reason) {
+    \\    const list = abortAlgos.get(sig);
+    \\    if (!list || list.length === 0) return;
+    \\    abortAlgos.delete(sig);
+    \\    const snapshot = list.slice();
+    \\    for (let i = 0; i < snapshot.length; i++) {
+    \\      const entry = snapshot[i];
+    \\      if (!entry.removed) {
+    \\        entry.fn(reason);
+    \\      }
+    \\    }
+    \\  }
+    \\
+    \\  (function patchAbortController() {
+    \\    const AC = globalThis.AbortController;
+    \\    if (!AC || !AC.prototype || typeof AC.prototype.abort !== 'function') return;
+    \\    if (AC.prototype.abort.__capsurf_obs_patched) return;
+    \\    const origAbort = AC.prototype.abort;
+    \\    function abort(reason) {
+    \\      const sig = this && this.signal;
+    \\      const shouldRun = sig && !sig.aborted;
+    \\      const effectiveReason = (arguments.length >= 1 && reason !== undefined)
+    \\        ? reason
+    \\        : defaultAbortReason();
+    \\      if (shouldRun) {
+    \\        let thrown = false;
+    \\        let thrownErr = undefined;
+    \\        try {
+    \\          runAbortAlgorithms(sig, effectiveReason);
+    \\        } catch (e) {
+    \\          thrown = true;
+    \\          thrownErr = e;
+    \\        }
+    \\        origAbort.apply(this, arguments);
+    \\        if (thrown) throw thrownErr;
+    \\        return;
+    \\      }
+    \\      return origAbort.apply(this, arguments);
+    \\    }
+    \\    abort.__capsurf_obs_patched = true;
+    \\    try {
+    \\      _Object.defineProperty(AC.prototype, 'abort', {
+    \\        value: abort, writable: true, enumerable: true, configurable: true
+    \\      });
+    \\    } catch (_) {}
+    \\  })();
     \\
     \\  function requireSub(self) {
     \\    const st = subState.get(self);
@@ -46,33 +137,49 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  }
     \\
     \\  function requireObs(self) {
-    \\    const cb = obsState.get(self);
-    \\    if (!cb) throw new _TypeError('Illegal invocation');
-    \\    return cb;
+    \\    const ost = obsState.get(self);
+    \\    if (!ost) throw new _TypeError('Illegal invocation');
+    \\    return ost;
     \\  }
     \\
-    \\  function closeSubscription(sub, reason) {
+    \\  function closeSubscription(sub, reason, hasReason) {
     \\    const st = subState.get(sub);
     \\    if (!st || !st.active) return;
     \\    st.active = false;
-    \\    if (st.extSignal && st.extAbortListener) {
-    \\      try { st.extSignal.removeEventListener('abort', st.extAbortListener); } catch (_) {}
-    \\      st.extAbortListener = null;
+    \\    if (st.ownerObsState && st.ownerObsState.activeSub === sub) {
+    \\      st.ownerObsState.activeSub = null;
     \\    }
+    \\    for (let i = 0; i < st.internalObservers.length; i++) {
+    \\      const obs = st.internalObservers[i];
+    \\      obs.active = false;
+    \\      if (obs.extSignal && obs.extAlgoEntry) {
+    \\        removeAbortAlgorithm(obs.extSignal, obs.extAlgoEntry);
+    \\        obs.extAlgoEntry = null;
+    \\      }
+    \\      if (obs.extSignal && obs.extAbortListener) {
+    \\        try { obs.extSignal.removeEventListener('abort', obs.extAbortListener); } catch (_) {}
+    \\        obs.extAbortListener = null;
+    \\      }
+    \\    }
+    \\    st.internalObservers.length = 0;
+    \\    let abortThrown = false;
+    \\    let abortErr = undefined;
     \\    try {
-    \\      if (arguments.length >= 2) st.controller.abort(reason);
+    \\      if (hasReason) st.controller.abort(reason);
     \\      else st.controller.abort();
     \\    } catch (e) {
-    \\      _reportError(e);
+    \\      abortThrown = true;
+    \\      abortErr = e;
     \\    }
     \\    while (st.teardowns.length > 0) {
     \\      const td = st.teardowns.pop();
     \\      try {
     \\        td();
     \\      } catch (e) {
-    \\        _reportError(e);
+    \\        if (!isDetachedDoc()) _reportError(e);
     \\      }
     \\    }
+    \\    if (abortThrown) throw abortErr;
     \\  }
     \\
     \\  class Subscriber {
@@ -84,12 +191,8 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        active: true,
     \\        controller: newAC(),
     \\        teardowns: [],
-    \\        nextFn: null,
-    \\        errorFn: null,
-    \\        completeFn: null,
-    \\        observerObj: undefined,
-    \\        extSignal: null,
-    \\        extAbortListener: null,
+    \\        internalObservers: [],
+    \\        ownerObsState: null,
     \\      });
     \\    }
     \\
@@ -106,12 +209,17 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (arguments.length < 1) {
     \\        throw new _TypeError("Failed to execute 'next' on 'Subscriber': 1 argument required, but only 0 present.");
     \\      }
-    \\      if (!st.active) return;
-    \\      if (st.nextFn) {
-    \\        try {
-    \\          st.nextFn.call(st.observerObj, value);
-    \\        } catch (e) {
-    \\          _reportError(e);
+    \\      if (!st.active || isDetachedDoc()) return;
+    \\      const observers = st.internalObservers.slice();
+    \\      for (let i = 0; i < observers.length; i++) {
+    \\        const obs = observers[i];
+    \\        if (!obs.active || isDetachedDoc()) continue;
+    \\        if (obs.nextFn) {
+    \\          try {
+    \\            obs.nextFn.call(obs.observerObj, value);
+    \\          } catch (e) {
+    \\            if (!isDetachedDoc()) _reportError(e);
+    \\          }
     \\        }
     \\      }
     \\    }
@@ -121,32 +229,48 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (arguments.length < 1) {
     \\        throw new _TypeError("Failed to execute 'error' on 'Subscriber': 1 argument required, but only 0 present.");
     \\      }
-    \\      if (!st.active) return;
-    \\      const errFn = st.errorFn;
-    \\      const obsObj = st.observerObj;
-    \\      closeSubscription(this, err);
-    \\      if (errFn) {
-    \\        try {
-    \\          errFn.call(obsObj, err);
-    \\        } catch (e) {
-    \\          _reportError(e);
-    \\        }
-    \\      } else {
+    \\      if (isDetachedDoc()) return;
+    \\      if (!st.active) {
     \\        _reportError(err);
+    \\        return;
+    \\      }
+    \\      const observers = st.internalObservers.slice();
+    \\      try {
+    \\        closeSubscription(this, err, true);
+    \\      } catch (e) {
+    \\        _reportError(e);
+    \\      }
+    \\      for (let i = 0; i < observers.length; i++) {
+    \\        const obs = observers[i];
+    \\        if (obs.errorFn) {
+    \\          try {
+    \\            obs.errorFn.call(obs.observerObj, err);
+    \\          } catch (e) {
+    \\            if (!isDetachedDoc()) _reportError(e);
+    \\          }
+    \\        } else {
+    \\          if (!isDetachedDoc()) _reportError(err);
+    \\        }
     \\      }
     \\    }
     \\
     \\    complete() {
     \\      const st = requireSub(this);
-    \\      if (!st.active) return;
-    \\      const compFn = st.completeFn;
-    \\      const obsObj = st.observerObj;
-    \\      closeSubscription(this);
-    \\      if (compFn) {
-    \\        try {
-    \\          compFn.call(obsObj);
-    \\        } catch (e) {
-    \\          _reportError(e);
+    \\      if (!st.active || isDetachedDoc()) return;
+    \\      const observers = st.internalObservers.slice();
+    \\      try {
+    \\        closeSubscription(this, undefined, false);
+    \\      } catch (e) {
+    \\        _reportError(e);
+    \\      }
+    \\      for (let i = 0; i < observers.length; i++) {
+    \\        const obs = observers[i];
+    \\        if (obs.completeFn) {
+    \\          try {
+    \\            obs.completeFn.call(obs.observerObj);
+    \\          } catch (e) {
+    \\            if (!isDetachedDoc()) _reportError(e);
+    \\          }
     \\        }
     \\      }
     \\    }
@@ -165,7 +289,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        try {
     \\          teardown();
     \\        } catch (e) {
-    \\          _reportError(e);
+    \\          if (!isDetachedDoc()) _reportError(e);
     \\        }
     \\      }
     \\    }
@@ -235,8 +359,8 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\    const ac = newAC();
     \\    if (sigA.aborted) { ac.abort(sigA.reason); return ac.signal; }
     \\    if (sigB.aborted) { ac.abort(sigB.reason); return ac.signal; }
-    \\    sigA.addEventListener('abort', () => ac.abort(sigA.reason), { once: true });
-    \\    sigB.addEventListener('abort', () => ac.abort(sigB.reason), { once: true });
+    \\    sigA.addEventListener('abort', () => { if (!ac.signal.aborted) ac.abort(sigA.reason); }, { once: true });
+    \\    sigB.addEventListener('abort', () => { if (!ac.signal.aborted) ac.abort(sigB.reason); }, { once: true });
     \\    return ac.signal;
     \\  }
     \\
@@ -248,32 +372,104 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (typeof callback !== 'function') {
     \\        throw new _TypeError("Failed to construct 'Observable': parameter 1 is not of type 'Function'.");
     \\      }
-    \\      obsState.set(this, callback);
+    \\      obsState.set(this, { callback, activeSub: null });
     \\    }
     \\
     \\    subscribe(observer = {}, options = {}) {
-    \\      const callback = requireObs(this);
+    \\      const ost = requireObs(this);
     \\      const parsedObs = parseObserver(observer);
     \\      const sig = parseSignalOption(options);
+    \\      if (isDetachedDoc()) return;
+    \\
+    \\      const existingSub = ost.activeSub;
+    \\      const existingSt = existingSub ? subState.get(existingSub) : null;
+    \\      if (existingSub && existingSt && existingSt.active) {
+    \\        if (sig && sig.aborted) return;
+    \\        const entry = {
+    \\          nextFn: parsedObs.nextFn,
+    \\          errorFn: parsedObs.errorFn,
+    \\          completeFn: parsedObs.completeFn,
+    \\          observerObj: parsedObs.observerObj,
+    \\          extSignal: sig || null,
+    \\          extAlgoEntry: null,
+    \\          extAbortListener: null,
+    \\          active: true,
+    \\        };
+    \\        existingSt.internalObservers.push(entry);
+    \\        if (sig) {
+    \\          const onAbort = (reason) => {
+    \\            if (!entry.active) return;
+    \\            entry.active = false;
+    \\            removeAbortAlgorithm(sig, entry.extAlgoEntry);
+    \\            entry.extAlgoEntry = null;
+    \\            if (entry.extAbortListener) {
+    \\              try { sig.removeEventListener('abort', entry.extAbortListener); } catch (_) {}
+    \\              entry.extAbortListener = null;
+    \\            }
+    \\            const idx = existingSt.internalObservers.indexOf(entry);
+    \\            if (idx >= 0) existingSt.internalObservers.splice(idx, 1);
+    \\            if (existingSt.internalObservers.length === 0 && existingSt.active) {
+    \\              closeSubscription(existingSub, reason !== undefined ? reason : sig.reason, true);
+    \\            }
+    \\          };
+    \\          entry.extAlgoEntry = addAbortAlgorithm(sig, onAbort);
+    \\          entry.extAbortListener = () => onAbort(sig.reason);
+    \\          sig.addEventListener('abort', entry.extAbortListener, { once: true });
+    \\        }
+    \\        return;
+    \\      }
+    \\
     \\      const sub = new Subscriber(INTERNAL);
     \\      const st = subState.get(sub);
-    \\      st.nextFn = parsedObs.nextFn;
-    \\      st.errorFn = parsedObs.errorFn;
-    \\      st.completeFn = parsedObs.completeFn;
-    \\      st.observerObj = parsedObs.observerObj;
+    \\      st.ownerObsState = ost;
+    \\
+    \\      if (sig && sig.aborted) {
+    \\        st.active = false;
+    \\        try { st.controller.abort(sig.reason); } catch (_) {}
+    \\        try {
+    \\          ost.callback.call(undefined, sub);
+    \\        } catch (e) {
+    \\          sub.error(e);
+    \\        }
+    \\        return;
+    \\      }
+    \\
+    \\      ost.activeSub = sub;
+    \\      const entry = {
+    \\        nextFn: parsedObs.nextFn,
+    \\        errorFn: parsedObs.errorFn,
+    \\        completeFn: parsedObs.completeFn,
+    \\        observerObj: parsedObs.observerObj,
+    \\        extSignal: sig || null,
+    \\        extAlgoEntry: null,
+    \\        extAbortListener: null,
+    \\        active: true,
+    \\      };
+    \\      st.internalObservers.push(entry);
     \\
     \\      if (sig) {
-    \\        if (sig.aborted) {
-    \\          closeSubscription(sub, sig.reason);
-    \\          return;
-    \\        }
-    \\        st.extSignal = sig;
-    \\        st.extAbortListener = () => closeSubscription(sub, sig.reason);
-    \\        sig.addEventListener('abort', st.extAbortListener, { once: true });
+    \\        const onAbort = (reason) => {
+    \\          if (!entry.active) return;
+    \\          entry.active = false;
+    \\          removeAbortAlgorithm(sig, entry.extAlgoEntry);
+    \\          entry.extAlgoEntry = null;
+    \\          if (entry.extAbortListener) {
+    \\            try { sig.removeEventListener('abort', entry.extAbortListener); } catch (_) {}
+    \\            entry.extAbortListener = null;
+    \\          }
+    \\          const idx = st.internalObservers.indexOf(entry);
+    \\          if (idx >= 0) st.internalObservers.splice(idx, 1);
+    \\          if (st.internalObservers.length === 0 && st.active) {
+    \\            closeSubscription(sub, reason !== undefined ? reason : sig.reason, true);
+    \\          }
+    \\        };
+    \\        entry.extAlgoEntry = addAbortAlgorithm(sig, onAbort);
+    \\        entry.extAbortListener = () => onAbort(sig.reason);
+    \\        sig.addEventListener('abort', entry.extAbortListener, { once: true });
     \\      }
     \\
     \\      try {
-    \\        callback.call(undefined, sub);
+    \\        ost.callback.call(undefined, sub);
     \\      } catch (e) {
     \\        sub.error(e);
     \\      }
@@ -287,34 +483,80 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        return value;
     \\      }
     \\      if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-    \\        const asyncIterMethod = value[_Symbol.asyncIterator];
-    \\        if (asyncIterMethod !== undefined && asyncIterMethod !== null) {
-    \\          if (typeof asyncIterMethod !== 'function') {
+    \\        const asyncIterCheck = value[_Symbol.asyncIterator];
+    \\        if (asyncIterCheck !== undefined && asyncIterCheck !== null) {
+    \\          if (typeof asyncIterCheck !== 'function') {
     \\            throw new _TypeError('Symbol.asyncIterator is not a function');
     \\          }
     \\          return new Observable(sub => {
-    \\            const iter = asyncIterMethod.call(value);
-    \\            if (!iter || typeof iter.next !== 'function') {
+    \\            if (!sub.active || sub.signal.aborted) return;
+    \\            let asyncIterMethod;
+    \\            try {
+    \\              asyncIterMethod = value[_Symbol.asyncIterator];
+    \\            } catch (e) {
+    \\              sub.error(e);
+    \\              return;
+    \\            }
+    \\            if (typeof asyncIterMethod !== 'function') {
+    \\              sub.error(new _TypeError('Symbol.asyncIterator is not a function'));
+    \\              return;
+    \\            }
+    \\            let iter;
+    \\            try {
+    \\              iter = asyncIterMethod.call(value);
+    \\            } catch (e) {
+    \\              sub.error(e);
+    \\              return;
+    \\            }
+    \\            if (!iter || (typeof iter !== 'object' && typeof iter !== 'function')) {
+    \\              sub.error(new _TypeError('AsyncIterator must be an object'));
+    \\              return;
+    \\            }
+    \\            let nextMethod;
+    \\            try {
+    \\              nextMethod = iter.next;
+    \\            } catch (e) {
+    \\              sub.error(e);
+    \\              return;
+    \\            }
+    \\            if (typeof nextMethod !== 'function') {
     \\              sub.error(new _TypeError('AsyncIterator must have a next method'));
     \\              return;
     \\            }
+    \\            if (!sub.active || sub.signal.aborted) return;
     \\            let stopped = false;
     \\            sub.addTeardown(() => {
     \\              stopped = true;
     \\              if (typeof iter.return === 'function') {
-    \\                try { _Promise.resolve(iter.return()).catch(() => {}); } catch (_) {}
+    \\                try {
+    \\                  const retP = _Promise.resolve(iter.return(sub.signal.reason));
+    \\                  retP.then(r => {
+    \\                    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) {
+    \\                      _reportError(new _TypeError('AsyncIterator return() result is not an Object'));
+    \\                    }
+    \\                  }, e => {
+    \\                    _reportError(e);
+    \\                  });
+    \\                } catch (e) {
+    \\                  _reportError(e);
+    \\                }
     \\              }
     \\            });
     \\            function step() {
     \\              if (stopped || !sub.active) return;
     \\              let p;
-    \\              try { p = _Promise.resolve(iter.next()); } catch (e) { sub.error(e); return; }
+    \\              try { p = _Promise.resolve(nextMethod.call(iter)); } catch (e) { sub.error(e); return; }
     \\              p.then(res => {
     \\                if (stopped || !sub.active) return;
-    \\                if (res && res.done) {
+    \\                if (!res || (typeof res !== 'object' && typeof res !== 'function')) {
+    \\                  sub.error(new _TypeError('Iterator result is not an object'));
+    \\                  return;
+    \\                }
+    \\                if (res.done) {
+    \\                  stopped = true;
     \\                  sub.complete();
     \\                } else {
-    \\                  sub.next(res ? res.value : undefined);
+    \\                  sub.next(res.value);
     \\                  step();
     \\                }
     \\              }, err => {
@@ -324,12 +566,24 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\            step();
     \\          });
     \\        }
-    \\        const iterMethod = value[_Symbol.iterator];
-    \\        if (iterMethod !== undefined && iterMethod !== null) {
-    \\          if (typeof iterMethod !== 'function') {
+    \\        const iterCheck = value[_Symbol.iterator];
+    \\        if (iterCheck !== undefined && iterCheck !== null) {
+    \\          if (typeof iterCheck !== 'function') {
     \\            throw new _TypeError('Symbol.iterator is not a function');
     \\          }
     \\          return new Observable(sub => {
+    \\            if (!sub.active || sub.signal.aborted) return;
+    \\            let iterMethod;
+    \\            try {
+    \\              iterMethod = value[_Symbol.iterator];
+    \\            } catch (e) {
+    \\              sub.error(e);
+    \\              return;
+    \\            }
+    \\            if (typeof iterMethod !== 'function') {
+    \\              sub.error(new _TypeError('Symbol.iterator is not a function'));
+    \\              return;
+    \\            }
     \\            let iter;
     \\            try {
     \\              iter = iterMethod.call(value);
@@ -337,23 +591,55 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\              sub.error(e);
     \\              return;
     \\            }
-    \\            if (!iter || typeof iter.next !== 'function') {
+    \\            if (!iter || (typeof iter !== 'object' && typeof iter !== 'function')) {
+    \\              sub.error(new _TypeError('Iterator must be an object'));
+    \\              return;
+    \\            }
+    \\            let nextMethod;
+    \\            try {
+    \\              nextMethod = iter.next;
+    \\            } catch (e) {
+    \\              sub.error(e);
+    \\              return;
+    \\            }
+    \\            if (typeof nextMethod !== 'function') {
     \\              sub.error(new _TypeError('Iterator must have a next method'));
     \\              return;
     \\            }
+    \\            if (!sub.active || sub.signal.aborted) return;
+    \\            let returnCalled = false;
+    \\            const abortEntry = addAbortAlgorithm(sub.signal, (reason) => {
+    \\              if (returnCalled) return;
+    \\              returnCalled = true;
+    \\              const retFn = iter.return;
+    \\              if (retFn !== undefined && retFn !== null) {
+    \\                if (typeof retFn !== 'function') {
+    \\                  throw new _TypeError('Iterator return() is not a function');
+    \\                }
+    \\                const retRes = retFn.call(iter, reason);
+    \\                if (retRes === null || (typeof retRes !== 'object' && typeof retRes !== 'function')) {
+    \\                  throw new _TypeError('Iterator return() result is not an Object');
+    \\                }
+    \\              }
+    \\            });
     \\            try {
     \\              while (sub.active) {
-    \\                const res = iter.next();
+    \\                const res = nextMethod.call(iter);
+    \\                if (!res || (typeof res !== 'object' && typeof res !== 'function')) {
+    \\                  removeAbortAlgorithm(sub.signal, abortEntry);
+    \\                  sub.error(new _TypeError('Iterator result is not an object'));
+    \\                  return;
+    \\                }
     \\                if (res.done) {
+    \\                  returnCalled = true;
+    \\                  removeAbortAlgorithm(sub.signal, abortEntry);
     \\                  sub.complete();
     \\                  return;
     \\                }
     \\                sub.next(res.value);
     \\              }
-    \\              if (typeof iter.return === 'function') {
-    \\                try { iter.return(); } catch (_) {}
-    \\              }
     \\            } catch (e) {
+    \\              removeAbortAlgorithm(sub.signal, abortEntry);
     \\              sub.error(e);
     \\            }
     \\          });
@@ -477,31 +763,42 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      const src = this;
     \\      return new Observable(sub => {
     \\        let idx = 0;
-    \\        let activeInner = 0;
+    \\        let innerActive = false;
     \\        let outerCompleted = false;
     \\        const queue = [];
-    \\        let processing = false;
-    \\        function startInner(innerObs) {
-    \\          activeInner++;
-    \\          innerObs.subscribe({
+    \\        function processNext(v) {
+    \\          if (!sub.active) return;
+    \\          innerActive = true;
+    \\          let inner;
+    \\          try { inner = Observable.from(mapper(v, idx++)); } catch (e) { innerActive = false; sub.error(e); return; }
+    \\          let syncCompleted = false;
+    \\          inner.subscribe({
     \\            next(iv) { sub.next(iv); },
-    \\            error(ie) { sub.error(ie); },
+    \\            error(ie) { innerActive = false; sub.error(ie); },
     \\            complete() {
-    \\              activeInner--;
-    \\              if (outerCompleted && activeInner === 0) sub.complete();
+    \\              innerActive = false;
+    \\              syncCompleted = true;
+    \\              if (queue.length > 0 && sub.active) {
+    \\                processNext(queue.shift());
+    \\              } else if (outerCompleted && !innerActive && sub.active) {
+    \\                sub.complete();
+    \\              }
     \\            }
     \\          }, { signal: sub.signal });
+    \\          if (syncCompleted) return;
     \\        }
     \\        src.subscribe({
     \\          next(v) {
-    \\            let inner;
-    \\            try { inner = Observable.from(mapper(v, idx++)); } catch (e) { sub.error(e); return; }
-    \\            startInner(inner);
+    \\            if (innerActive) {
+    \\              queue.push(v);
+    \\            } else {
+    \\              processNext(v);
+    \\            }
     \\          },
     \\          error(e) { sub.error(e); },
     \\          complete() {
     \\            outerCompleted = true;
-    \\            if (activeInner === 0) sub.complete();
+    \\            if (!innerActive && queue.length === 0) sub.complete();
     \\          }
     \\        }, { signal: sub.signal });
     \\      });
@@ -652,14 +949,16 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        requireObs(this);
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = newAC();
     \\        const arr = [];
-    \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
+    \\        if (sig) {
+    \\          addAbortAlgorithm(sig, (r) => reject(r !== undefined ? r : sig.reason));
+    \\          sig.addEventListener('abort', () => reject(sig.reason), { once: true });
+    \\        }
     \\        this.subscribe({
     \\          next(v) { arr.push(v); },
     \\          error(e) { reject(e); },
     \\          complete() { resolve(arr); }
-    \\        }, { signal: combineSignals(sig, ac.signal) });
+    \\        }, sig ? { signal: sig } : {});
     \\      });
     \\    }
     \\
@@ -765,10 +1064,12 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        requireObs(this);
     \\        const sig = parseSignalOption(options);
     \\        if (sig && sig.aborted) { reject(sig.reason); return; }
-    \\        const ac = newAC();
     \\        let hasVal = false;
     \\        let lastVal = undefined;
-    \\        if (sig) sig.addEventListener('abort', () => reject(sig.reason), { once: true });
+    \\        if (sig) {
+    \\          addAbortAlgorithm(sig, (r) => reject(r !== undefined ? r : sig.reason));
+    \\          sig.addEventListener('abort', () => reject(sig.reason), { once: true });
+    \\        }
     \\        this.subscribe({
     \\          next(v) { hasVal = true; lastVal = v; },
     \\          error(e) { reject(e); },
@@ -776,7 +1077,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\            if (hasVal) resolve(lastVal);
     \\            else reject(new _RangeError('Observable completed without emitting a value'));
     \\          }
-    \\        }, { signal: combineSignals(sig, ac.signal) });
+    \\        }, sig ? { signal: sig } : {});
     \\      });
     \\    }
     \\
@@ -809,6 +1110,25 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          }
     \\        }, { signal: combineSignals(sig, ac.signal) });
     \\      });
+    \\    }
+    \\  }
+    \\  function makePrototypeEnumerable(proto) {
+    \\    for (const key of _Object.getOwnPropertyNames(proto)) {
+    \\      if (key === 'constructor') continue;
+    \\      const desc = _Object.getOwnPropertyDescriptor(proto, key);
+    \\      if (desc && !desc.enumerable) {
+    \\        desc.enumerable = true;
+    \\        _Object.defineProperty(proto, key, desc);
+    \\      }
+    \\    }
+    \\  }
+    \\  makePrototypeEnumerable(Subscriber.prototype);
+    \\  makePrototypeEnumerable(Observable.prototype);
+    \\  {
+    \\    const fromDesc = _Object.getOwnPropertyDescriptor(Observable, 'from');
+    \\    if (fromDesc && !fromDesc.enumerable) {
+    \\      fromDesc.enumerable = true;
+    \\      _Object.defineProperty(Observable, 'from', fromDesc);
     \\    }
     \\  }
     \\  _Object.defineProperty(Observable.prototype, _Symbol.toStringTag, {
@@ -852,7 +1172,10 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          const passive = Boolean(opts.passive);
     \\          const target = this;
     \\          return new Observable(subscriber => {
-    \\            const listener = event => subscriber.next(event);
+    \\            const listener = event => {
+    \\              if (isDetachedDoc()) return;
+    \\              subscriber.next(event);
+    \\            };
     \\            const addOpts = hasPassive
     \\              ? { capture, passive, signal: subscriber.signal }
     \\              : { capture, signal: subscriber.signal };

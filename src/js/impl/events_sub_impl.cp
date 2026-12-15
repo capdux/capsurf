@@ -17,6 +17,8 @@ import {
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetException,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_CFUNC_constructor,
@@ -53,6 +55,7 @@ import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
     webidlThrowTypeError,
+    webidlThrowDOMException,
     webidlToDouble,
     webidlDefineMethod,
     webidlDefineGetterSetter,
@@ -969,12 +972,16 @@ struct PromiseRejectionEventData {
 
 struct SubmitEventData {
     submitter: JSValue,
+    agent_invoked: bool,
+    respond_with_promise: JSValue,
+    has_respond_with: bool,
 }
 
 @c fn qjs_submitevent_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_submitevent_class_id)) {
         const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.submitter);
+        JS_FreeValueRT(rt, data.respond_with_promise);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -983,6 +990,7 @@ struct SubmitEventData {
     if (ptr := JS_GetOpaque(val, g_submitevent_class_id)) {
         const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.submitter, mark_func);
+        JS_MarkValue(rt, data.respond_with_promise, mark_func);
     }
 }
 
@@ -1005,13 +1013,28 @@ struct SubmitEventData {
         JS_FreeValue(ctx, obj);
         return jsException();
     }
+    let agent_invoked = false;
+    if (opts.tag == JS_TAG_OBJECT) {
+        const ai = unsafe { JS_GetPropertyStr(ctx, opts, "agentInvoked") };
+        if (!jsIsException(ai)) {
+            agent_invoked = jsToBool(ctx, ai);
+            JS_FreeValue(ctx, ai);
+        } else {
+            * = JS_GetException(ctx);
+        }
+    }
 
     let data = std.heap.c_allocator.create(SubmitEventData) catch {
         JS_FreeValue(ctx, submitter);
         JS_FreeValue(ctx, obj);
         return jsException();
     };
-    data.* = SubmitEventData{ submitter: submitter };
+    data.* = SubmitEventData{
+        submitter: submitter,
+        agent_invoked: agent_invoked,
+        respond_with_promise: jsUndefined(),
+        has_respond_with: false,
+    };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
     return obj;
 }
@@ -1022,6 +1045,35 @@ struct SubmitEventData {
     if (ptr == null) return jsException();
     const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, data.submitter);
+}
+
+@c fn qjs_submitevent_get_agent_invoked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_submitevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr.?)) };
+    return jsBool(data.agent_invoked);
+}
+
+@c fn qjs_submitevent_respond_with(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_submitevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr.?)) };
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'respondWith' on 'SubmitEvent': 1 argument required, but only 0 present.");
+    }
+    if (!data.agent_invoked) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'respondWith' on 'SubmitEvent': event was not agent-invoked.", "InvalidStateError");
+    }
+    const val = unsafe { argv[0] };
+    JS_FreeValue(ctx, data.respond_with_promise);
+    data.respond_with_promise = JS_DupValue(ctx, val);
+    data.has_respond_with = true;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_hasRespondWith", jsBool(true));
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_respondWithPromise", JS_DupValue(ctx, val));
+    }
+    return jsUndefined();
 }
 
 // ---------------------------------------------------------------------------
@@ -2433,6 +2485,8 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     // 9. SubmitEvent
     const sub_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_submitevent_class_id, "SubmitEvent", "SubmitEvent", qjs_submitevent_finalizer, qjs_submitevent_gc_mark, qjs_submitevent_ctor, 1);
     webidlDefineGetterSetter(ctx, sub_proto, "submitter", qjs_submitevent_get_submitter, null);
+    webidlDefineGetterSetter(ctx, sub_proto, "agentInvoked", qjs_submitevent_get_agent_invoked, null);
+    webidlDefineMethod(ctx, sub_proto, "respondWith", qjs_submitevent_respond_with, 1);
     JS_FreeValue(ctx, sub_proto);
 
     // 10. FormDataEvent

@@ -5978,3 +5978,7 @@
 ### Phase 1685 (2026-12-15): +63 Files (0 Regressions) to 9,833 (83.4% / 84.0% Runnable) — BDI 15/15 Slam, Grid Alg +17, WASM WebAPI/JSAPI +31
 - **Multi-`JSContext` Wasm Prototype Bug**: `wtgEnsureWasmMemClass`/`TableClass`/`GlobalClass` returned early once `g_wasm_*_class_id != 0`, leaving every 2nd+ WPT test page in the same process with `null` prototypes. Re-installing prototypes per `JSContext` unlocked +31 files across `wasm/webapi/` and `wasm/jsapi/` with 0 regressions.
 - **CSS Overflow 3 §3.1 `<body>` Viewport Propagation**: Propagating `body { overflow: hidden; }` to the viewport and resetting `<body>` used overflow to `visible` prevented spurious BFC margin-collapse blocking across 8 `grid-as-flex-item-should-not-shrink-to-fit` tests.
+
+### Phase 1686 (2026-12-15): +26 Files (0 Regressions) to 9,859 (83.6% / 84.2% Runnable) — WebMCP Decl +9, Observable +8, Ruby +5, Grid Def +4
+- **Declarative WebMCP & Observable Multicast**: Implementing `<form toolname=...>` MutationObserver sync + `SubmitEvent.agentInvoked`/`respondWith()` and shared `Subscriber` multicast + upstream→downstream abort order delivered +17 files with 0 regressions.
+- **CSS Ruby UA Defaults & `td_layoutRubyBoxes`**: Setting `<ruby>`/`<rb>`/`<rt>`/`<rtc>` to `inline` and `<rp>` to `none` with inherited `ruby-position` lifted `/css/css-ruby/` to `15/20` (`90.8%` subtests) with 0 regressions.

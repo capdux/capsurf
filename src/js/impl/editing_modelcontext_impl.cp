@@ -37,6 +37,7 @@ import {
     JS_CFUNC_generic,
     JS_CFUNC_constructor,
     JS_NewPromiseCapability,
+    JS_Eval,
     JS_GetException,
     JS_Call,
     JS_CallConstructor,
@@ -1580,6 +1581,19 @@ fn mcOriginInList(list: *const std.ArrayListUnmanaged([]u8), target: []const u8)
     const caller_origin = mcGetDocOrigin(ctx, caller_doc, alloc) orelse (alloc.dupe(u8, "null") catch return jsException());
     defer alloc.free(caller_origin);
 
+    // Sync declarative <form toolname=...> elements before listing tools
+    {
+        const g_sync = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_sync);
+        const sync_fn = getPropCStr(ctx, g_sync, "__capsurf_syncDeclarativeForms");
+        defer JS_FreeValue(ctx, sync_fn);
+        if (JS_IsFunction(ctx, sync_fn)) {
+            let sync_args: [1]JSValue = [caller_doc];
+            const sr = unsafe { JS_Call(ctx, sync_fn, jsUndefined(), 1, @ptrCast(&sync_args[0])) };
+            if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+        }
+    }
+
     mcRegisterInFrameTree(ctx, this_val);
 
     const caller_win = mcGetDocWindow(ctx, caller_doc);
@@ -2108,6 +2122,19 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     // 8. Locate matching tool in the current Frame Tree & verify authorization
     const caller_origin = mcGetDocOrigin(ctx, caller_doc, alloc) orelse (alloc.dupe(u8, "null") catch return jsException());
     defer alloc.free(caller_origin);
+
+    // Sync declarative <form toolname=...> elements before listing tools
+    {
+        const g_sync = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_sync);
+        const sync_fn = getPropCStr(ctx, g_sync, "__capsurf_syncDeclarativeForms");
+        defer JS_FreeValue(ctx, sync_fn);
+        if (JS_IsFunction(ctx, sync_fn)) {
+            let sync_args: [1]JSValue = [caller_doc];
+            const sr = unsafe { JS_Call(ctx, sync_fn, jsUndefined(), 1, @ptrCast(&sync_args[0])) };
+            if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+        }
+    }
 
     mcRegisterInFrameTree(ctx, this_val);
     const caller_win = mcGetDocWindow(ctx, caller_doc);
@@ -5842,6 +5869,568 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
 // Registration Entry Point
 // ============================================================================
 
+@c fn qjs_mc_sync_decl_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 6) return jsBool(false);
+    const alloc = std.heap.c_allocator;
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsBool(false);
+    const doc = mcGetDoc(ctx, this_val);
+    defer JS_FreeValue(ctx, doc);
+    if (mcIsDocDetached(ctx, doc)) return jsBool(false);
+
+    const name_s = valueToSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
+    defer alloc.free(name_s);
+    if (!mcIsValidToolName(name_s)) return jsBool(false);
+
+    const title_s = valueToSlice(ctx, unsafe { argv[1] }, alloc) orelse (alloc.dupe(u8, "") catch return jsBool(false));
+    defer alloc.free(title_s);
+    const desc_s = valueToSlice(ctx, unsafe { argv[2] }, alloc) orelse (alloc.dupe(u8, "") catch return jsBool(false));
+    defer alloc.free(desc_s);
+    if (desc_s.len == 0) return jsBool(false);
+    const schema_s = valueToSlice(ctx, unsafe { argv[3] }, alloc) orelse (alloc.dupe(u8, "") catch return jsBool(false));
+    defer alloc.free(schema_s);
+    const tool_obj = unsafe { argv[4] };
+    const old_name_s = valueToSlice(ctx, unsafe { argv[5] }, alloc) orelse (alloc.dupe(u8, "") catch return jsBool(false));
+    defer alloc.free(old_name_s);
+
+    // If renaming, check whether new name collides with another tool first
+    if (old_name_s.len > 0 && !std.mem.eql(u8, old_name_s, name_s)) {
+        if (existing_idx := mcFindIndex(data, name_s)) {
+            if (!jsStrictEq(data.tools.items[existing_idx].tool_val, tool_obj)) {
+                return jsBool(false);
+            }
+        }
+        * = mcDeleteTool(ctx, data, old_name_s);
+    }
+
+    if (idx := mcFindIndex(data, name_s)) {
+        let ent = &data.tools.items[idx];
+        if (!jsStrictEq(ent.tool_val, tool_obj)) {
+            return jsBool(false);
+        }
+        if (ent.title.len > 0) alloc.free(ent.title);
+        ent.title = alloc.dupe(u8, title_s) catch "";
+        if (ent.description.len > 0) alloc.free(ent.description);
+        ent.description = alloc.dupe(u8, desc_s) catch "";
+        if (ent.input_schema_json.len > 0) alloc.free(ent.input_schema_json);
+        if (schema_s.len > 0) {
+            ent.has_schema = true;
+            ent.input_schema_json = alloc.dupe(u8, schema_s) catch "";
+        } else {
+            ent.has_schema = false;
+            ent.input_schema_json = [];
+        }
+        dispatchToolChangeEvent(ctx, this_val);
+        return jsBool(true);
+    }
+
+    const doc_origin = mcGetDocOrigin(ctx, doc, alloc) orelse (alloc.dupe(u8, "null") catch return jsBool(false));
+    const name_copy = alloc.dupe(u8, name_s) catch {
+        alloc.free(doc_origin);
+        return jsBool(false);
+    };
+    const title_copy = alloc.dupe(u8, title_s) catch {
+        alloc.free(name_copy);
+        alloc.free(doc_origin);
+        return jsBool(false);
+    };
+    const desc_copy = alloc.dupe(u8, desc_s) catch {
+        alloc.free(name_copy);
+        alloc.free(title_copy);
+        alloc.free(doc_origin);
+        return jsBool(false);
+    };
+    const has_schema = schema_s.len > 0;
+    const schema_copy: []u8 = if (has_schema) (alloc.dupe(u8, schema_s) catch {
+        alloc.free(name_copy);
+        alloc.free(title_copy);
+        alloc.free(desc_copy);
+        alloc.free(doc_origin);
+        return jsBool(false);
+    }) else [];
+
+    const tool_id = g_mc_next_tool_id;
+    g_mc_next_tool_id += 1;
+
+    data.tools.append(alloc, ToolEntry{
+        id: tool_id,
+        name: name_copy,
+        title: title_copy,
+        description: desc_copy,
+        has_schema: has_schema,
+        input_schema_json: schema_copy,
+        has_annotations: false,
+        read_only_hint: false,
+        untrusted_content_hint: false,
+        consequential_hint: false,
+        origin: doc_origin,
+        exposed_to: std.ArrayListUnmanaged([]u8).empty,
+        tool_val: JS_DupValue(ctx, tool_obj),
+    }) catch {
+        alloc.free(name_copy);
+        alloc.free(title_copy);
+        alloc.free(desc_copy);
+        alloc.free(doc_origin);
+        if (schema_copy.len > 0) alloc.free(schema_copy);
+        return jsBool(false);
+    };
+
+    mcRegisterInFrameTree(ctx, this_val);
+    dispatchToolChangeEvent(ctx, this_val);
+    return jsBool(true);
+}
+
+@c fn qjs_mc_remove_decl_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const alloc = std.heap.c_allocator;
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsBool(false);
+    const name_s = valueToSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
+    defer alloc.free(name_s);
+    if (mcDeleteTool(ctx, data, name_s)) {
+        dispatchToolChangeEvent(ctx, this_val);
+        return jsBool(true);
+    }
+    return jsBool(false);
+}
+
+const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
+    \\(function() {
+    \\  if (globalThis.__capsurf_decl_webmcp_installed) return;
+    \\  globalThis.__capsurf_decl_webmcp_installed = true;
+    \\
+    \\  const activeToolForms = new WeakSet();
+    \\  const activeToolSubmits = new WeakSet();
+    \\  const onToolChangeMap = new WeakMap();
+    \\  const observedDocs = new WeakSet();
+    \\  const docTrackedForms = new WeakMap();
+    \\
+    \\  // 1. ModelContext.prototype.ontoolchange IDL event handler
+    \\  if (globalThis.ModelContext && globalThis.ModelContext.prototype) {
+    \\    Object.defineProperty(globalThis.ModelContext.prototype, 'ontoolchange', {
+    \\      get() {
+    \\        const rec = onToolChangeMap.get(this);
+    \\        return rec ? rec.fn : null;
+    \\      },
+    \\      set(v) {
+    \\        const prev = onToolChangeMap.get(this);
+    \\        if (prev) {
+    \\          try { this.removeEventListener('toolchange', prev.wrapper); } catch (_) {}
+    \\          onToolChangeMap.delete(this);
+    \\        }
+    \\        if (typeof v === 'function') {
+    \\          const wrapper = (e) => v.call(this, e);
+    \\          onToolChangeMap.set(this, { fn: v, wrapper });
+    \\          try { this.addEventListener('toolchange', wrapper); } catch (_) {}
+    \\        }
+    \\      },
+    \\      enumerable: true,
+    \\      configurable: true,
+    \\    });
+    \\  }
+    \\
+    \\  // 2. Pseudo-classes :tool-form-active and :tool-submit-active in Element.prototype.matches
+    \\  if (globalThis.Element && globalThis.Element.prototype && typeof globalThis.Element.prototype.matches === 'function') {
+    \\    const origMatches = globalThis.Element.prototype.matches;
+    \\    globalThis.Element.prototype.matches = function matches(selector) {
+    \\      if (typeof selector === 'string') {
+    \\        const s = selector.trim();
+    \\        if (s === ':tool-form-active') return activeToolForms.has(this);
+    \\        if (s === ':tool-submit-active') return activeToolSubmits.has(this);
+    \\      }
+    \\      return origMatches.call(this, selector);
+    \\    };
+    \\  }
+    \\
+    \\  function isActiveDoc(doc) {
+    \\    if (!doc) return false;
+    \\    let dv = null;
+    \\    try { dv = doc.defaultView; } catch (_) { return false; }
+    \\    if (!dv) return false;
+    \\    if (dv._detached || dv._closed || dv.closed) return false;
+    \\    const fe = dv._frameElement || dv.frameElement || doc._iframeElement;
+    \\    if (fe && (fe._capsurf_disconnected || fe.isConnected === false)) return false;
+    \\    return true;
+    \\  }
+    \\
+    \\  function buildFormToolSchema(form) {
+    \\    const properties = {};
+    \\    const required = [];
+    \\    const requiredSet = new Set();
+    \\    const radioGroups = new Map();
+    \\    const controls = form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : [];
+    \\    for (let i = 0; i < controls.length; i++) {
+    \\      const el = controls[i];
+    \\      if (!el) continue;
+    \\      if (el.disabled || (el.hasAttribute && el.hasAttribute('disabled'))) continue;
+    \\      const name = el.getAttribute ? el.getAttribute('name') : el.name;
+    \\      if (!name) continue;
+    \\      const tag = (el.tagName || '').toUpperCase();
+    \\      const isReq = !!(el.required || (el.hasAttribute && el.hasAttribute('required')));
+    \\      const paramTitle = el.getAttribute ? el.getAttribute('toolparamtitle') : null;
+    \\      const paramDesc = el.getAttribute ? el.getAttribute('toolparamdescription') : null;
+    \\      let prop = null;
+    \\
+    \\      if (tag === 'INPUT') {
+    \\        const rawType = (el.getAttribute && el.getAttribute('type')) || el.type || 'text';
+    \\        const t = String(rawType).toLowerCase();
+    \\        if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'hidden') continue;
+    \\        if (t === 'checkbox') {
+    \\          prop = { type: 'boolean' };
+    \\        } else if (t === 'number' || t === 'range') {
+    \\          prop = { type: 'number' };
+    \\          const stepAttr = el.getAttribute ? el.getAttribute('step') : null;
+    \\          if (stepAttr !== 'any') {
+    \\            const stepNum = stepAttr !== null ? Number(stepAttr) : 1;
+    \\            prop.multipleOf = (Number.isFinite(stepNum) && stepNum > 0) ? stepNum : 1;
+    \\          }
+    \\        } else if (t === 'radio') {
+    \\          let grp = radioGroups.get(name);
+    \\          if (!grp) {
+    \\            grp = { type: 'string', enum: [] };
+    \\            radioGroups.set(name, grp);
+    \\            properties[name] = grp;
+    \\          }
+    \\          const val = el.getAttribute ? el.getAttribute('value') : el.value;
+    \\          if (val !== null && val !== undefined && grp.enum.indexOf(String(val)) < 0) {
+    \\            grp.enum.push(String(val));
+    \\          }
+    \\          if (paramTitle && !grp.title) grp.title = paramTitle;
+    \\          if (paramDesc && !grp.description) grp.description = paramDesc;
+    \\          if (isReq && !requiredSet.has(name)) {
+    \\            requiredSet.add(name);
+    \\            required.push(name);
+    \\          }
+    \\          continue;
+    \\        } else {
+    \\          prop = { type: 'string' };
+    \\        }
+    \\      } else if (tag === 'TEXTAREA') {
+    \\        prop = { type: 'string' };
+    \\      } else if (tag === 'SELECT') {
+    \\        const opts = [];
+    \\        const optEls = el.options || (el.querySelectorAll ? el.querySelectorAll('option') : []);
+    \\        for (let oi = 0; oi < optEls.length; oi++) {
+    \\          const o = optEls[oi];
+    \\          if (o && !o.disabled) opts.push(String(o.value !== undefined ? o.value : (o.textContent || '')));
+    \\        }
+    \\        const isMult = !!(el.multiple || (el.hasAttribute && el.hasAttribute('multiple')));
+    \\        if (isMult) {
+    \\          prop = { type: 'array', items: opts.length > 0 ? { type: 'string', enum: opts } : { type: 'string' } };
+    \\        } else {
+    \\          prop = opts.length > 0 ? { type: 'string', enum: opts } : { type: 'string' };
+    \\        }
+    \\      } else {
+    \\        continue;
+    \\      }
+    \\
+    \\      if (paramTitle) prop.title = paramTitle;
+    \\      if (paramDesc) prop.description = paramDesc;
+    \\      properties[name] = prop;
+    \\      if (isReq && !requiredSet.has(name)) {
+    \\        requiredSet.add(name);
+    \\        required.push(name);
+    \\      }
+    \\    }
+    \\    return JSON.stringify({ type: 'object', properties, required });
+    \\  }
+    \\
+    \\  function dispatchInputAndChange(el) {
+    \\    try {
+    \\      const Ev = (el.ownerDocument && el.ownerDocument.defaultView && el.ownerDocument.defaultView.Event) || globalThis.Event;
+    \\      if (typeof Ev === 'function') {
+    \\        el.dispatchEvent(new Ev('input', { bubbles: true }));
+    \\        el.dispatchEvent(new Ev('change', { bubbles: true }));
+    \\      }
+    \\    } catch (_) {}
+    \\  }
+    \\
+    \\  function fillFormControls(form, args) {
+    \\    if (!args || typeof args !== 'object') return;
+    \\    const controls = form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : [];
+    \\    const handledRadios = new Set();
+    \\    for (let i = 0; i < controls.length; i++) {
+    \\      const el = controls[i];
+    \\      if (!el || el.disabled) continue;
+    \\      const name = el.getAttribute ? el.getAttribute('name') : el.name;
+    \\      if (!name || !Object.prototype.hasOwnProperty.call(args, name)) continue;
+    \\      const val = args[name];
+    \\      const tag = (el.tagName || '').toUpperCase();
+    \\      if (tag === 'INPUT') {
+    \\        const rawType = (el.getAttribute && el.getAttribute('type')) || el.type || 'text';
+    \\        const t = String(rawType).toLowerCase();
+    \\        if (t === 'checkbox') {
+    \\          const nextChecked = Boolean(val);
+    \\          if (Boolean(el.checked) !== nextChecked) {
+    \\            el.checked = nextChecked;
+    \\            dispatchInputAndChange(el);
+    \\          }
+    \\        } else if (t === 'radio') {
+    \\          if (handledRadios.has(name)) continue;
+    \\          handledRadios.add(name);
+    \\          const targetVal = String(val);
+    \\          let newlyChecked = null;
+    \\          for (let ri = 0; ri < controls.length; ri++) {
+    \\            const r = controls[ri];
+    \\            if (!r || (r.tagName || '').toUpperCase() !== 'INPUT') continue;
+    \\            const rt = String((r.getAttribute && r.getAttribute('type')) || r.type || '').toLowerCase();
+    \\            if (rt !== 'radio') continue;
+    \\            const rname = r.getAttribute ? r.getAttribute('name') : r.name;
+    \\            if (rname !== name) continue;
+    \\            const match = (String(r.value) === targetVal);
+    \\            if (match && !r.checked) newlyChecked = r;
+    \\            r.checked = match;
+    \\          }
+    \\          if (newlyChecked) dispatchInputAndChange(newlyChecked);
+    \\        } else if (t !== 'submit' && t !== 'button' && t !== 'reset' && t !== 'image' && t !== 'hidden') {
+    \\          const strVal = (val === null || val === undefined) ? '' : String(val);
+    \\          if (String(el.value) !== strVal) {
+    \\            el.value = strVal;
+    \\            dispatchInputAndChange(el);
+    \\          }
+    \\        }
+    \\      } else if (tag === 'TEXTAREA') {
+    \\        const strVal = (val === null || val === undefined) ? '' : String(val);
+    \\        if (String(el.value) !== strVal) {
+    \\          el.value = strVal;
+    \\          dispatchInputAndChange(el);
+    \\        }
+    \\      } else if (tag === 'SELECT') {
+    \\        const isMult = !!(el.multiple || (el.hasAttribute && el.hasAttribute('multiple')));
+    \\        const optEls = el.options || (el.querySelectorAll ? el.querySelectorAll('option') : []);
+    \\        if (isMult && Array.isArray(val)) {
+    \\          const wanted = new Set(val.map(v => String(v)));
+    \\          let changed = false;
+    \\          for (let oi = 0; oi < optEls.length; oi++) {
+    \\            const o = optEls[oi];
+    \\            if (!o) continue;
+    \\            const nextSel = wanted.has(String(o.value));
+    \\            if (Boolean(o.selected) !== nextSel) {
+    \\              o.selected = nextSel;
+    \\              changed = true;
+    \\            }
+    \\          }
+    \\          if (changed) dispatchInputAndChange(el);
+    \\        } else {
+    \\          const strVal = (val === null || val === undefined) ? '' : String(val);
+    \\          if (String(el.value) !== strVal) {
+    \\            el.value = strVal;
+    \\            for (let oi = 0; oi < optEls.length; oi++) {
+    \\              const o = optEls[oi];
+    \\              if (o) o.selected = (String(o.value) === strVal);
+    \\            }
+    \\            dispatchInputAndChange(el);
+    \\          }
+    \\        }
+    \\      }
+    \\    }
+    \\  }
+    \\
+    \\  function findDefaultSubmitButton(form) {
+    \\    if (!form || !form.querySelectorAll) return null;
+    \\    const btns = form.querySelectorAll('button, input');
+    \\    for (let i = 0; i < btns.length; i++) {
+    \\      const el = btns[i];
+    \\      if (!el || el.disabled) continue;
+    \\      const tag = (el.tagName || '').toUpperCase();
+    \\      if (tag === 'BUTTON') {
+    \\        const t = String((el.getAttribute && el.getAttribute('type')) || 'submit').toLowerCase();
+    \\        if (t === 'submit' || t === '') return el;
+    \\      } else if (tag === 'INPUT') {
+    \\        const t = String((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+    \\        if (t === 'submit' || t === 'image') return el;
+    \\      }
+    \\    }
+    \\    return null;
+    \\  }
+    \\
+    \\  function createDeclTool(form, doc) {
+    \\    return {
+    \\      _isDeclarativeFormTool: true,
+    \\      execute(args, opts) {
+    \\        fillFormControls(form, args);
+    \\        const submitBtn = findDefaultSubmitButton(form);
+    \\        activeToolForms.add(form);
+    \\        if (submitBtn) activeToolSubmits.add(submitBtn);
+    \\        let cleaned = false;
+    \\        function cleanup() {
+    \\          if (cleaned) return;
+    \\          cleaned = true;
+    \\          activeToolForms.delete(form);
+    \\          if (submitBtn) activeToolSubmits.delete(submitBtn);
+    \\        }
+    \\        const sig = opts && opts.signal;
+    \\        if (sig) {
+    \\          if (sig.aborted) {
+    \\            cleanup();
+    \\            return Promise.reject(sig.reason || new DOMException('Aborted', 'AbortError'));
+    \\          }
+    \\          sig.addEventListener('abort', () => cleanup(), { once: true });
+    \\        }
+    \\        const autoSubmit = !!(form.hasAttribute && form.hasAttribute('toolautosubmit'));
+    \\        if (autoSubmit) {
+    \\          return new Promise((resolve, reject) => {
+    \\            Promise.resolve().then(() => {
+    \\              if (sig && sig.aborted) {
+    \\                cleanup();
+    \\                reject(sig.reason || new DOMException('Aborted', 'AbortError'));
+    \\                return;
+    \\              }
+    \\              const win = (doc && doc.defaultView) || globalThis;
+    \\              const SE = (win && win.SubmitEvent) || globalThis.SubmitEvent || globalThis.Event;
+    \\              const ev = new SE('submit', {
+    \\                bubbles: true,
+    \\                cancelable: true,
+    \\                submitter: submitBtn || null,
+    \\                agentInvoked: true,
+    \\              });
+    \\              let dispatched = true;
+    \\              try {
+    \\                dispatched = form.dispatchEvent(ev);
+    \\              } catch (_) {}
+    \\              if (ev._capsurf_hasRespondWith) {
+    \\                Promise.resolve(ev._capsurf_respondWithPromise).then(
+    \\                  v => { cleanup(); resolve(v); },
+    \\                  e => { cleanup(); reject(e); }
+    \\                );
+    \\              } else {
+    \\                if (dispatched && !ev.defaultPrevented && typeof form.submit === 'function') {
+    \\                  try { form.submit(); } catch (_) {}
+    \\                }
+    \\                cleanup();
+    \\                resolve(undefined);
+    \\              }
+    \\            });
+    \\          });
+    \\        }
+    \\        return new Promise((resolve, reject) => {
+    \\          if (sig) {
+    \\            sig.addEventListener('abort', () => {
+    \\              cleanup();
+    \\              reject(sig.reason || new DOMException('Aborted', 'AbortError'));
+    \\            }, { once: true });
+    \\          }
+    \\          const onSubmit = (ev) => {
+    \\            form.removeEventListener('submit', onSubmit);
+    \\            if (ev && ev._capsurf_hasRespondWith) {
+    \\              Promise.resolve(ev._capsurf_respondWithPromise).then(
+    \\                v => { cleanup(); resolve(v); },
+    \\                e => { cleanup(); reject(e); }
+    \\              );
+    \\            } else {
+    \\              cleanup();
+    \\              resolve(undefined);
+    \\            }
+    \\          };
+    \\          try { form.addEventListener('submit', onSubmit); } catch (_) {}
+    \\        });
+    \\      }
+    \\    };
+    \\  }
+    \\
+    \\  function syncDocDeclarativeForms(doc) {
+    \\    if (!isActiveDoc(doc)) return;
+    \\    const mc = doc.modelContext;
+    \\    if (!mc || typeof mc.__capsurf_syncDeclTool !== 'function') return;
+    \\    observeDoc(doc);
+    \\
+    \\    let tracked = docTrackedForms.get(doc);
+    \\    if (!tracked) {
+    \\      tracked = new Map();
+    \\      docTrackedForms.set(doc, tracked);
+    \\    }
+    \\
+    \\    const forms = doc.querySelectorAll ? doc.querySelectorAll('form') : [];
+    \\    const currentSet = new Set();
+    \\    for (let i = 0; i < forms.length; i++) currentSet.add(forms[i]);
+    \\
+    \\    // 1. Remove tracked forms that were disconnected or lost required attributes
+    \\    for (const [form, rec] of Array.from(tracked.entries())) {
+    \\      const connected = currentSet.has(form) && form.isConnected !== false;
+    \\      const tn = (connected && form.getAttribute) ? (form.getAttribute('toolname') || '') : '';
+    \\      const td = (connected && form.getAttribute) ? (form.getAttribute('tooldescription') || '') : '';
+    \\      if (!connected || !tn || !td) {
+    \\        tracked.delete(form);
+    \\        mc.__capsurf_removeDeclTool(rec.name);
+    \\      }
+    \\    }
+    \\
+    \\    // 2. Register or update qualifying forms in DOM order
+    \\    for (let i = 0; i < forms.length; i++) {
+    \\      const form = forms[i];
+    \\      if (!form || !form.getAttribute) continue;
+    \\      const tn = form.getAttribute('toolname') || '';
+    \\      const td = form.getAttribute('tooldescription') || '';
+    \\      if (!tn || !td) continue;
+    \\      const tt = form.getAttribute('tooltitle') || '';
+    \\      const autoSub = !!(form.hasAttribute && form.hasAttribute('toolautosubmit'));
+    \\      const schema = buildFormToolSchema(form);
+    \\      const rec = tracked.get(form);
+    \\      if (rec) {
+    \\        if (rec.name !== tn || rec.title !== tt || rec.desc !== td || rec.schema !== schema || rec.autoSub !== autoSub) {
+    \\          const ok = mc.__capsurf_syncDeclTool(tn, tt, td, schema, rec.toolObj, rec.name);
+    \\          if (ok) {
+    \\            rec.name = tn;
+    \\            rec.title = tt;
+    \\            rec.desc = td;
+    \\            rec.schema = schema;
+    \\            rec.autoSub = autoSub;
+    \\          }
+    \\        }
+    \\      } else {
+    \\        const toolObj = createDeclTool(form, doc);
+    \\        const ok = mc.__capsurf_syncDeclTool(tn, tt, td, schema, toolObj, '');
+    \\        if (ok) {
+    \\          tracked.set(form, { name: tn, title: tt, desc: td, schema, autoSub, toolObj });
+    \\        }
+    \\      }
+    \\    }
+    \\
+    \\    // 3. Also sync connected same-origin iframes
+    \\    const iframes = doc.querySelectorAll ? doc.querySelectorAll('iframe') : [];
+    \\    for (let i = 0; i < iframes.length; i++) {
+    \\      try {
+    \\        const idoc = iframes[i].contentDocument;
+    \\        if (idoc && idoc !== doc && isActiveDoc(idoc)) {
+    \\          syncDocDeclarativeForms(idoc);
+    \\        }
+    \\      } catch (_) {}
+    \\    }
+    \\  }
+    \\
+    \\  function observeDoc(doc) {
+    \\    if (!doc || observedDocs.has(doc)) return;
+    \\    if (typeof globalThis.MutationObserver !== 'function') return;
+    \\    observedDocs.add(doc);
+    \\    try {
+    \\      const mo = new globalThis.MutationObserver(() => {
+    \\        syncDocDeclarativeForms(doc);
+    \\      });
+    \\      const root = doc.documentElement || doc;
+    \\      mo.observe(root, {
+    \\        childList: true,
+    \\        subtree: true,
+    \\        attributes: true,
+    \\        attributeFilter: [
+    \\          'toolname', 'tooldescription', 'tooltitle', 'toolautosubmit',
+    \\          'name', 'type', 'required', 'multiple', 'disabled', 'step', 'value',
+    \\          'toolparamdescription', 'toolparamtitle'
+    \\        ]
+    \\      });
+    \\    } catch (_) {}
+    \\  }
+    \\
+    \\  globalThis.__capsurf_syncDeclarativeForms = syncDocDeclarativeForms;
+    \\
+    \\  if (globalThis.document) {
+    \\    try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
+    \\    if (typeof globalThis.document.addEventListener === 'function') {
+    \\      globalThis.document.addEventListener('DOMContentLoaded', () => {
+    \\        try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
+    \\      }, { once: true });
+    \\    }
+    \\  }
+    \\})();
+;
+
 pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
     const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
 
@@ -5876,6 +6465,12 @@ pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, mc_proto, "unregisterTool", qjs_mc_unregister_tool, 1);
     webidlDefineMethod(ctx, mc_proto, "getTools", qjs_mc_get_tools, 0);
     webidlDefineMethod(ctx, mc_proto, "executeTool", qjs_mc_execute_tool, 3);
+    {
+        const f_sync = unsafe { JS_NewCFunction2(ctx, qjs_mc_sync_decl_tool, "__capsurf_syncDeclTool", 6, JS_CFUNC_generic, 0) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, mc_proto, "__capsurf_syncDeclTool", f_sync, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const f_rem = unsafe { JS_NewCFunction2(ctx, qjs_mc_remove_decl_tool, "__capsurf_removeDeclTool", 1, JS_CFUNC_generic, 0) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, mc_proto, "__capsurf_removeDeclTool", f_rem, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
     webidlDefineToStringTag(ctx, mc_proto, "ModelContext");
     JS_SetClassProto(ctx, g_modelcontext_class_id, JS_DupValue(ctx, mc_proto));
 
@@ -5928,5 +6523,19 @@ pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
         if (!has_exec) {
             installEditingCommandsOnTarget(ctx, doc_obj);
         }
+    }
+
+    // 4. Bootstrap Declarative WebMCP (<form toolname=...>)
+    {
+        const code = DECLARATIVE_WEBMCP_BOOTSTRAP_JS;
+        let zbuf = std.heap.page_allocator.alloc(u8, code.len + 1) catch return;
+        defer std.heap.page_allocator.free(zbuf);
+        @memcpy(zbuf[0..code.len], code);
+        zbuf[code.len] = 0;
+        const eval_res = unsafe { JS_Eval(ctx, @ptrCast(zbuf.ptr), code.len, "<declarative_webmcp>", 0) };
+        if (jsIsException(eval_res)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        JS_FreeValue(ctx, eval_res);
     }
 }

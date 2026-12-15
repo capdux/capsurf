@@ -1070,6 +1070,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             grid_auto_rows_raw: cs.gridAutoRowsStr(),
             is_rtl: cs.direction == Direction.Rtl,
             writing_mode: ma_writingModeCode(cs.writing_mode),
+            ruby_position: cs.ruby_position,
             align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
             align_items_safe: ma_hasSafePrefix(cs.alignItemsStr()),
             align_self_kind: ma_parseAlignKind(cs.alignSelfStr()),

@@ -2576,7 +2576,8 @@ pub const PROP_BORDER_BOTTOM_STYLE: usize = 164;
 pub const PROP_BORDER_LEFT_STYLE: usize = 165;
 pub const PROP_EMPTY_CELLS: usize = 166;
 pub const PROP_BG_ATTACHMENT: usize = 167;
-pub const TOTAL_PROP_SLOTS: usize = 168;
+pub const PROP_RUBY_POSITION: usize = 168;
+pub const TOTAL_PROP_SLOTS: usize = 169;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -4818,6 +4819,8 @@ pub struct ComputedStyle {
     aspect_ratio: f32 = 0.0;
     writing_mode: WritingMode = WritingMode.HorizontalTb;
     parent_writing_mode: WritingMode = WritingMode.HorizontalTb;
+    ruby_position: u8 = 0; // 0=alternate/alternate over, 1=over, 2=under, 3=alternate under
+    parent_ruby_position: u8 = 0;
     column_count: u32 = 0;
 
     // Table & float properties
@@ -5537,6 +5540,12 @@ pub struct ComputedStyle {
             },
         }
 
+        if (node.hasTag("ruby") || node.hasTag("rb") || node.hasTag("rt") || node.hasTag("rtc")) {
+            _.display = Display.inlineFlow();
+        } else if (node.hasTag("rp")) {
+            _.display = Display.none();
+        }
+
         if (node.hasAttribute("popover")) {
             if (!node.popover_open) {
                 _.display = Display.none();
@@ -5773,6 +5782,8 @@ pub struct ComputedStyle {
             _.parent_border_left_style = p.border_left_style;
             _.writing_mode = p.writing_mode;
             _.parent_writing_mode = p.writing_mode;
+            _.ruby_position = p.ruby_position;
+            _.parent_ruby_position = p.ruby_position;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
             _.has_list_style_image = p.has_list_style_image;
@@ -5811,6 +5822,9 @@ pub struct ComputedStyle {
             _.tab_size_is_length = p.tab_size_is_length;
             if (tag != .H1 && tag != .H2 && tag != .H3 && tag != .H4 && tag != .H5 && tag != .H6) {
                 _.font_size_px = p.font_size_px;
+            }
+            if (node.hasTag("rt") || node.hasTag("rtc")) {
+                _.font_size_px = p.font_size_px * 0.5;
             }
             if (node.hasTag("font")) {
                 if (size_attr := node.getAttribute("size")) {
@@ -9043,6 +9057,48 @@ pub struct ComputedStyle {
             }
             if (wm := wm_val) {
                 if (_.tryClaimSlot(PROP_WRITING_MODE, weight)) _.writing_mode = wm;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "ruby-position")) {
+            const tr_rp = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tr_rp, "initial")) {
+                if (_.tryClaimSlot(PROP_RUBY_POSITION, weight)) _.ruby_position = 0;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tr_rp, "inherit") || std.ascii.eqlIgnoreCase(tr_rp, "unset")) {
+                if (_.tryClaimSlot(PROP_RUBY_POSITION, weight)) _.ruby_position = _.parent_ruby_position;
+                return;
+            }
+            let has_alt = false;
+            let has_over = false;
+            let has_under = false;
+            let rp_valid = true;
+            let rp_tok_cnt: usize = 0;
+            let rp_it = std.mem.tokenizeAny(u8, tr_rp, " \t\r\n");
+            while (tok := rp_it.next()) {
+                rp_tok_cnt += 1;
+                if (std.ascii.eqlIgnoreCase(tok, "alternate") && !has_alt) {
+                    has_alt = true;
+                } else if (std.ascii.eqlIgnoreCase(tok, "over") && !has_over && !has_under) {
+                    has_over = true;
+                } else if (std.ascii.eqlIgnoreCase(tok, "under") && !has_over && !has_under) {
+                    has_under = true;
+                } else {
+                    rp_valid = false;
+                    break;
+                }
+            }
+            if (rp_valid && rp_tok_cnt > 0) {
+                const rp_code: u8 = if (has_alt && has_under)
+                    @as(u8, 3)
+                else if (has_alt)
+                    @as(u8, 0)
+                else if (has_under)
+                    @as(u8, 2)
+                else
+                    @as(u8, 1);
+                if (_.tryClaimSlot(PROP_RUBY_POSITION, weight)) _.ruby_position = rp_code;
             }
             return;
         }
