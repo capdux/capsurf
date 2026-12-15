@@ -1711,8 +1711,62 @@ fn getSlotAssignedNodes(ctx: *JSContext, slot_el: JSValue): JSValue {
     return assigned;
 }
 
-fn scanSubtreeForFirstStrong(ctx: *JSContext, node: JSValue, is_root: bool): u8 {
-    if (!isTruthyObj(node)) return 0;
+fn isHtmlNamespaceEl(ctx: *JSContext, el: JSValue): bool {
+    const ns = JS_GetPropertyStr(ctx, el, "namespaceURI");
+    if (jsIsException(ns)) {
+        sdClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, ns);
+    if (jsIsNull(ns) || jsIsUndefined(ns)) return true;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, ns, 0);
+    if (ptr == null) {
+        sdClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return s.len == 0 || std.mem.eql(u8, s, "http://www.w3.org/1999/xhtml");
+}
+
+fn getShadowHostOfNode(ctx: *JSContext, node: JSValue): JSValue {
+    let cur = JS_DupValue(ctx, node);
+    let steps: u32 = 0;
+    while (isTruthyObj(cur) && steps < 512) : (steps += 1) {
+        if (getNodeTypeInt(ctx, cur) == 11) {
+            const h = JS_GetPropertyStr(ctx, cur, "host");
+            JS_FreeValue(ctx, cur);
+            if (jsIsException(h)) {
+                sdClearExc(ctx);
+                return jsNull();
+            }
+            if (isTruthyObj(h)) return h;
+            JS_FreeValue(ctx, h);
+            return jsNull();
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        if (jsIsException(next)) {
+            sdClearExc(ctx);
+            next = jsNull();
+        }
+        if (!isTruthyObj(next)) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentElement");
+            if (jsIsException(next)) {
+                sdClearExc(ctx);
+                next = jsNull();
+            }
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn scanSubtreeForFirstStrong(ctx: *JSContext, node: JSValue, is_root: bool, depth: u32): u8 {
+    if (!isTruthyObj(node) || depth > 32) return 0;
     const nt = getNodeTypeInt(ctx, node);
     if (nt == 3) {
         let txt = JS_GetPropertyStr(ctx, node, "data");
@@ -1732,28 +1786,38 @@ fn scanSubtreeForFirstStrong(ctx: *JSContext, node: JSValue, is_root: bool): u8 
     let tbuf: [32]u8 = undefined;
     const tag_len = if (nt == 1) getLowerTag(ctx, node, tbuf[0..]) else 0;
     const tag = tbuf[0..tag_len];
+    const is_html = if (nt == 1) isHtmlNamespaceEl(ctx, node) else false;
 
     if (!is_root && nt == 1) {
-        if (std.mem.eql(u8, tag, "bdi") || std.mem.eql(u8, tag, "script") ||
-            std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "textarea")) {
+        if (is_html && (std.mem.eql(u8, tag, "bdi") || std.mem.eql(u8, tag, "script") ||
+            std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "textarea"))) {
             return 0;
         }
         if (getElementDirAttrCode(ctx, node) != 0) return 0;
     }
 
-    if (nt == 1 && std.mem.eql(u8, tag, "slot")) {
-        const assigned = getSlotAssignedNodes(ctx, node);
-        defer JS_FreeValue(ctx, assigned);
-        const alen = getArrayLen(ctx, assigned);
-        if (alen > 0) {
-            let i: u32 = 0;
-            while (i < alen) : (i += 1) {
-                const a = JS_GetPropertyUint32(ctx, assigned, i);
-                const d = scanSubtreeForFirstStrong(ctx, a, false);
-                JS_FreeValue(ctx, a);
-                if (d != 0) return d;
+    if (nt == 1 && is_html && std.mem.eql(u8, tag, "slot")) {
+        if (!is_root) {
+            const host = getShadowHostOfNode(ctx, node);
+            if (isTruthyObj(host)) {
+                defer JS_FreeValue(ctx, host);
+                return computeNodeDirectionalityCode(ctx, host, depth + 1);
             }
-            return 0;
+            JS_FreeValue(ctx, host);
+        } else {
+            const assigned = getSlotAssignedNodes(ctx, node);
+            defer JS_FreeValue(ctx, assigned);
+            const alen = getArrayLen(ctx, assigned);
+            if (alen > 0) {
+                let i: u32 = 0;
+                while (i < alen) : (i += 1) {
+                    const a = JS_GetPropertyUint32(ctx, assigned, i);
+                    const d = scanSubtreeForFirstStrong(ctx, a, false, depth + 1);
+                    JS_FreeValue(ctx, a);
+                    if (d != 0) return d;
+                }
+                return 0;
+            }
         }
     }
 
@@ -1763,7 +1827,7 @@ fn scanSubtreeForFirstStrong(ctx: *JSContext, node: JSValue, is_root: bool): u8 
     let i: u32 = 0;
     while (i < klen) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, i);
-        const d = scanSubtreeForFirstStrong(ctx, k, false);
+        const d = scanSubtreeForFirstStrong(ctx, k, false, depth + 1);
         JS_FreeValue(ctx, k);
         if (d != 0) return d;
     }
@@ -1885,20 +1949,23 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
     return toJsStringVal(ctx, v);
 }
 
-@c fn qjs_get_node_directionality(ctx: *JSContext, _this: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const el = if (argc > 0) unsafe { argv[0] } else jsNull();
+fn computeNodeDirectionalityCode(ctx: *JSContext, el: JSValue, depth: u32): u8 {
+    if (depth > 32) return 1;
     let cur = JS_DupValue(ctx, el);
-    while (isTruthyObj(cur)) {
-        if (getNodeTypeInt(ctx, cur) == 1) {
+    let steps: u32 = 0;
+    while (isTruthyObj(cur) && steps < 512) : (steps += 1) {
+        const nt = getNodeTypeInt(ctx, cur);
+        if (nt == 1) {
             const dir_attr = getElementDirAttrCode(ctx, cur);
             if (dir_attr == 1 || dir_attr == 2) {
                 JS_FreeValue(ctx, cur);
-                return dirCodeToJs(ctx, dir_attr);
+                return dir_attr;
             }
+            const is_html = isHtmlNamespaceEl(ctx, cur);
             let tbuf: [32]u8 = undefined;
             const tag_len = getLowerTag(ctx, cur, tbuf[0..]);
             const tag = tbuf[0..tag_len];
-            if (std.mem.eql(u8, tag, "input")) {
+            if (is_html && std.mem.eql(u8, tag, "input")) {
                 let ibuf: [32]u8 = undefined;
                 const in_type_len = getInputTypeLower(ctx, cur, ibuf[0..]);
                 const in_type = ibuf[0..in_type_len];
@@ -1908,17 +1975,17 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
                         const d = firstStrongDirectionInJsVal(ctx, val_s);
                         JS_FreeValue(ctx, val_s);
                         JS_FreeValue(ctx, cur);
-                        return dirCodeToJs(ctx, d);
+                        return if (d == 2) 2 else 1;
                     }
                     JS_FreeValue(ctx, cur);
-                    return jsNewString(ctx, "ltr");
+                    return 1;
                 }
                 if (std.mem.eql(u8, in_type, "tel")) {
                     JS_FreeValue(ctx, cur);
-                    return jsNewString(ctx, "ltr");
+                    return 1;
                 }
             }
-            if (std.mem.eql(u8, tag, "textarea") && dir_attr == 3) {
+            if (is_html && std.mem.eql(u8, tag, "textarea") && dir_attr == 3) {
                 const dirty_v = JS_GetPropertyStr(ctx, cur, "_valueDirty");
                 const is_dirty = !jsIsException(dirty_v) && JS_ToBool(ctx, dirty_v) > 0;
                 if (jsIsException(dirty_v)) sdClearExc(ctx) else JS_FreeValue(ctx, dirty_v);
@@ -1935,13 +2002,28 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
                 const d = firstStrongDirectionInJsVal(ctx, tv);
                 JS_FreeValue(ctx, tv);
                 JS_FreeValue(ctx, cur);
-                return dirCodeToJs(ctx, d);
+                return if (d == 2) 2 else 1;
             }
-            if (dir_attr == 3 || (std.mem.eql(u8, tag, "bdi") && dir_attr == 0)) {
-                const d = scanSubtreeForFirstStrong(ctx, cur, true);
-                JS_FreeValue(ctx, cur);
-                return dirCodeToJs(ctx, d);
+            if (dir_attr == 3 || (is_html && std.mem.eql(u8, tag, "bdi") && dir_attr == 0)) {
+                const d = scanSubtreeForFirstStrong(ctx, cur, true, depth);
+                if (d != 0) {
+                    JS_FreeValue(ctx, cur);
+                    return d;
+                }
+                if (!(is_html && std.mem.eql(u8, tag, "slot"))) {
+                    JS_FreeValue(ctx, cur);
+                    return 1;
+                }
             }
+        } else if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, cur, "host");
+            JS_FreeValue(ctx, cur);
+            if (jsIsException(host)) {
+                sdClearExc(ctx);
+                return 1;
+            }
+            cur = host;
+            continue;
         }
         let next = JS_GetPropertyStr(ctx, cur, "parentNode");
         if (jsIsException(next)) {
@@ -1960,7 +2042,13 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
         cur = next;
     }
     JS_FreeValue(ctx, cur);
-    return jsNewString(ctx, "ltr");
+    return 1;
+}
+
+@c fn qjs_get_node_directionality(ctx: *JSContext, _this: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = _this;
+    const el = if (argc > 0) unsafe { argv[0] } else jsNull();
+    return dirCodeToJs(ctx, computeNodeDirectionalityCode(ctx, el, 0));
 }
 
 @c fn qjs_get_computed_direction(ctx: *JSContext, _this: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2019,10 +2107,11 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
             JS_FreeValue(ctx, cur);
             return dirCodeToJs(ctx, dir_attr);
         }
+        const is_html = isHtmlNamespaceEl(ctx, cur);
         let tbuf: [32]u8 = undefined;
         const tag_len = getLowerTag(ctx, cur, tbuf[0..]);
         const tag = tbuf[0..tag_len];
-        if (std.mem.eql(u8, tag, "input")) {
+        if (is_html && std.mem.eql(u8, tag, "input")) {
             let ibuf: [32]u8 = undefined;
             const in_type_len = getInputTypeLower(ctx, cur, ibuf[0..]);
             const in_type = ibuf[0..in_type_len];
@@ -2042,13 +2131,13 @@ fn getPropAsStringVal(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): JSVal
                 return jsNewString(ctx, "ltr");
             }
         }
-        if (dir_attr == 3 || (std.mem.eql(u8, tag, "bdi") && dir_attr == 0)) {
-            const d = scanSubtreeForFirstStrong(ctx, cur, true);
+        if (dir_attr == 3 || (is_html && std.mem.eql(u8, tag, "bdi") && dir_attr == 0)) {
+            const d = scanSubtreeForFirstStrong(ctx, cur, true, 0);
             if (d != 0) {
                 JS_FreeValue(ctx, cur);
                 return dirCodeToJs(ctx, d);
             }
-            if (!std.mem.eql(u8, tag, "slot")) {
+            if (!(is_html && std.mem.eql(u8, tag, "slot"))) {
                 JS_FreeValue(ctx, cur);
                 return jsNewString(ctx, "ltr");
             }

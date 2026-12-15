@@ -11411,3 +11411,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/canvas/element/path-objects/`**：**`135/203` → `190/203 (+55 整文件 = 93.6%, 移出 Top 12!)`**（`canvas2d_impl.cp` 补齐完整 `roundRect`、`isPointInPath`/`isPointInStroke`、负半径 `IndexSizeError`、完整 CTM 变换 `arc`/`arcTo`/`stroke`/`bezier` 与空路径 `clip`）。
   - **`/css/css-position/sticky/`**：**`41/99` → `83/99 (+42 整文件 = 83.8%, 移出 Top 12!)`**（`wpt_native_runner.cp` 补齐 `<body onload>` 与滚动偏移提取、`painter.cp` 新增按需 `painterApplyStickyWalk`、`paint_list.cp` + `dom_binding.cp` 补齐 RTL/table CB/`margin: auto`）。
   - SQLite `test/stats.db`: **`PASS = 9,286 / 11,795 (78.7%!, 可运行 79.3%)`** | **`FAIL = 2,389`** | `TIMEOUT = 34` | `PENDING = 86` | **`Subtests PASS = 1,605,911 / 1,732,660 (92.7%)`**。
+- [2026-12-15 Phase 1672] [Agent] 再收 **+30 PASS 文件**，两目录双双移出 Top 12 失败榜（整体通过率冲上 **79.0%** / 可运行 **79.6%**！）:
+  - **`/css/css-grid/abspos/`**：**`97/149` → `119/149 (+22 整文件 = 79.9%, 移出 Top 12!)`**（`taffy_driver.cp` 补齐静态定位 Grid staticpos/RTL/`last-baseline`、Grid 后代 abspos CB、同线起止冲突与移除非标 `<img>` 宽度压缩）。
+  - **`/html/dom/elements/global-attributes/`**：**`102/146` → `110/146 (+8 整文件 = 75.3%, 移出 Top 12!)`**（6 文件补齐 Shadow/Slot directionality、`:lang()` XML 命名空间/`lang=""`/`<meta Content-Language>`、`document.dir` 与 `SVGElement`/`MathMLElement` `.dataset`）。
+  - SQLite `test/stats.db`: **`PASS = 9,316 / 11,795 (79.0%!, 可运行 79.6%)`** | **`FAIL = 2,359`** | `TIMEOUT = 34` | `PENDING = 86` | **`Subtests PASS = 1,605,953 / 1,732,660 (92.7%)`**。

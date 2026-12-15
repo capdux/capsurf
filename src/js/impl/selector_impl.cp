@@ -3102,12 +3102,50 @@ fn matchesCompoundSelector(
                 let el_lang: ([]u8)? = null;
                 let cur = JS_DupValue(ctx, el);
                 while (cur.tag == JS_TAG_OBJECT && jsGetPropInt(ctx, cur, "nodeType", 0) == 1) {
-                    if (jsHasAttr(ctx, cur, "lang")) {
-                        el_lang = jsGetAttr(ctx, cur, "lang", alloc);
-                        break;
+                    // 1. Check XML namespace lang attribute (xml:lang in XML NS)
+                    let found_lang = false;
+                    const attrs = jsGetProp(ctx, cur, "attributes");
+                    if (attrs.tag == JS_TAG_OBJECT) {
+                        const alen_v = jsGetProp(ctx, attrs, "length");
+                        let alen: i32 = 0;
+                        if (JS_ToInt32(ctx, &alen, alen_v) < 0) alen = 0;
+                        JS_FreeValue(ctx, alen_v);
+                        let ai: i32 = 0;
+                        while (ai < alen) : (ai += 1) {
+                            const a = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(ai)));
+                            if (a.tag == JS_TAG_OBJECT) {
+                                if (ans := jsGetPropStrAlloc(ctx, a, "namespaceURI", alloc)) {
+                                    const is_xml_ns = std.mem.eql(u8, ans, "http://www.w3.org/XML/1998/namespace");
+                                    alloc.free(ans);
+                                    if (is_xml_ns) {
+                                        if (aln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
+                                            const is_lang_ln = std.mem.eql(u8, aln, "lang");
+                                            alloc.free(aln);
+                                            if (is_lang_ln) {
+                                                el_lang = jsGetPropStrAlloc(ctx, a, "value", alloc);
+                                                found_lang = true;
+                                                JS_FreeValue(ctx, a);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            JS_FreeValue(ctx, a);
+                        }
                     }
-                    if (jsHasAttr(ctx, cur, "xml:lang")) {
-                        el_lang = jsGetAttr(ctx, cur, "xml:lang", alloc);
+                    JS_FreeValue(ctx, attrs);
+                    if (found_lang) break;
+
+                    // 2. Unnamespaced lang attribute only works on elements in the HTML namespace
+                    const cur_ns = jsGetPropStrAlloc(ctx, cur, "namespaceURI", alloc);
+                    let is_html_ns = true;
+                    if (ns := cur_ns) {
+                        is_html_ns = ns.len == 0 || std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
+                        alloc.free(ns);
+                    }
+                    if (is_html_ns && jsHasAttr(ctx, cur, "lang")) {
+                        el_lang = jsGetAttr(ctx, cur, "lang", alloc);
                         break;
                     }
                     let nxt = jsGetProp(ctx, cur, "parentElement");

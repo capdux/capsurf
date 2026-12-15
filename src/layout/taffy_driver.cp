@@ -135,6 +135,11 @@ struct ContainingBlockState {
     abs_origin_y: f32 = 0.0,
     abs_width: f32 = 0.0,
     abs_height: f32 = 0.0,
+    abs_grid_tid: u32 = NULL_TAFFY_NODE,
+    abs_grid_content_x: f32 = 0.0,
+    abs_grid_content_y: f32 = 0.0,
+    abs_grid_content_w: f32 = 0.0,
+    abs_grid_content_h: f32 = 0.0,
 }
 
 /// Pass-local counters collected during Taffy tree mirroring and intrinsic measurement.
@@ -2275,20 +2280,7 @@ fn td_applyReplacedMeasurement(
         style.aspect_ratio = eff_pref_ratio;
     }
 
-    let eff_max_w = max_w;
-    if (td_eqlIgnoreCaseAscii(eff_tag, "img")
-        && !parent_is_flex
-        && !parent_in_grid
-        && style.position != .Absolute
-        && style.max_size.width.isAuto()
-        && css_w == null
-        && attr_w == null
-        && std.math.isFinite(parent_avail_w)
-        && parent_avail_w > 0.0
-        && parent_avail_w < eff_max_w)
-    {
-        eff_max_w = parent_avail_w;
-    }
+    const eff_max_w = max_w;
 
     const use_attr_hints = td_eqlIgnoreCaseAscii(eff_tag, "img")
         || td_eqlIgnoreCaseAscii(eff_tag, "canvas")
@@ -2625,7 +2617,7 @@ fn td_applyPseudoLeafVerticalAlign(
     }
 }
 
-fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool): taffy.AlignItems? {
+fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool, is_justify: bool): taffy.AlignItems? {
     switch (k) {
         .Auto, .Normal => return null,
         .Stretch => return .Stretch,
@@ -2636,8 +2628,8 @@ fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool): taffy.AlignIt
         .Center => return .Center,
         .Baseline => return .Baseline,
         .LastBaseline => return .LastBaseline,
-        .Left => return if (container_is_rtl) .End else .Start,
-        .Right => return if (container_is_rtl) .Start else .End,
+        .Left => return if (!is_justify) .Start else if (container_is_rtl) .End else .Start,
+        .Right => return if (!is_justify) .Start else if (container_is_rtl) .Start else .End,
     }
 }
 
@@ -2647,6 +2639,7 @@ fn td_resolveAlignSelf(
     container_is_rtl: bool,
     item_is_rtl: bool,
     is_justify: bool,
+    is_abspos: bool,
 ): taffy.AlignSelf {
     switch (k) {
         .Auto => {
@@ -2659,7 +2652,7 @@ fn td_resolveAlignSelf(
             }
             return .Auto;
         },
-        .Normal => return .Auto,
+        .Normal => return if (is_abspos) .Start else .Auto,
         .Stretch => return .Stretch,
         .Start => return .Start,
         .End => return .End,
@@ -2668,10 +2661,10 @@ fn td_resolveAlignSelf(
         .Center => return .Center,
         .Baseline => return .Baseline,
         .LastBaseline => return .LastBaseline,
-        .Left => return if (container_is_rtl) .End else .Start,
-        .Right => return if (container_is_rtl) .Start else .End,
-        .SelfStart => return if (item_is_rtl == container_is_rtl) .Start else .End,
-        .SelfEnd => return if (item_is_rtl == container_is_rtl) .End else .Start,
+        .Left => return if (!is_justify) .Start else if (container_is_rtl) .End else .Start,
+        .Right => return if (!is_justify) .Start else if (container_is_rtl) .Start else .End,
+        .SelfStart => return if (!is_justify || item_is_rtl == container_is_rtl) .Start else .End,
+        .SelfEnd => return if (!is_justify || item_is_rtl == container_is_rtl) .End else .Start,
     }
 }
 
@@ -3034,17 +3027,41 @@ fn td_buildTaffySubtree(
             style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
         }
 
+        if (style.grid_column.start.kind == .Line && style.grid_column.end.kind == .Line) {
+            const cs = style.grid_column.start.value;
+            const ce = style.grid_column.end.value;
+            if (cs == ce) {
+                style.grid_column.end = taffy.GridPlacement.auto();
+            } else if ((cs > 0 && ce > 0 && cs > ce) || (cs < 0 && ce < 0 && cs > ce)) {
+                const tmp_p = style.grid_column.start;
+                style.grid_column.start = style.grid_column.end;
+                style.grid_column.end = tmp_p;
+            }
+        }
+        if (style.grid_row.start.kind == .Line && style.grid_row.end.kind == .Line) {
+            const rs = style.grid_row.start.value;
+            const re = style.grid_row.end.value;
+            if (rs == re) {
+                style.grid_row.end = taffy.GridPlacement.auto();
+            } else if ((rs > 0 && re > 0 && rs > re) || (rs < 0 && re < 0 && rs > re)) {
+                const tmp_p = style.grid_row.start;
+                style.grid_row.start = style.grid_row.end;
+                style.grid_row.end = tmp_p;
+            }
+        }
+
+        const is_abspos_item = (node.style.position == .Absolute);
         if (gp.align_items_kind != .Normal && gp.align_items_kind != .Auto) {
-            style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl);
+            style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl, false);
         }
         if (gp.justify_items_kind != .Normal && gp.justify_items_kind != .Auto) {
-            style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl);
+            style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl, true);
         }
         if (gp.align_self_kind != .Auto) {
-            style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false);
+            style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false, is_abspos_item);
         }
         if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
-            style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true);
+            style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true, is_abspos_item);
         }
         if (gp.align_content_kind != .Normal) {
             style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
@@ -3935,19 +3952,215 @@ fn td_alignGridStaticPos(
     const free = cb_size - margin_box;
     switch (eff) {
         .Center => return cb_start + free * 0.5 + margin_start,
-        .End, .FlexEnd => {
-            if (is_rtl && eff == .End) {
+        .End, .FlexEnd, .LastBaseline => {
+            if (is_rtl) {
                 return cb_start + margin_start;
             }
             return cb_start + free + margin_start;
         }
-        .Start, .FlexStart, .Baseline, .LastBaseline, .Stretch => {
-            if (is_rtl && eff == .Start) {
+        .Start, .FlexStart, .Baseline, .Stretch => {
+            if (is_rtl) {
                 return cb_start + free + margin_start;
             }
             return cb_start + margin_start;
         }
     }
+}
+
+struct GridAxisRange {
+    origin: f32,
+    size: f32,
+}
+
+fn td_resolveGridAxisForDescendant(
+    tracks: []const taffy.TrackSizingFunction,
+    gap_lp: taffy.LengthPercentage,
+    pad_origin: f32,
+    pad_size: f32,
+    content_origin: f32,
+    content_size: f32,
+    placement_start: taffy.GridPlacement,
+    placement_end: taffy.GridPlacement,
+    justify_content: taffy.JustifyContent?,
+    align_content: taffy.AlignContent?,
+    is_column: bool,
+    is_rtl: bool,
+): GridAxisRange {
+    const n = tracks.len;
+    if (n == 0 || n > 64) {
+        return GridAxisRange{ origin: pad_origin, size: pad_size };
+    }
+    if (placement_start.kind == .Auto && placement_end.kind == .Auto) {
+        return GridAxisRange{ origin: pad_origin, size: pad_size };
+    }
+
+    let sizes: [64]f32 = [0.0; 64];
+    let is_fr: [64]bool = [false; 64];
+    let fr_vals: [64]f32 = [0.0; 64];
+    let fixed_sum: f32 = 0.0;
+    let fr_sum: f32 = 0.0;
+    let ti: usize = 0;
+    while (ti < n) : (ti += 1) {
+        const tf = tracks[ti];
+        if (tf.kind == .Fr) {
+            is_fr[ti] = true;
+            fr_vals[ti] = tf.value;
+            fr_sum += tf.value;
+        } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
+            is_fr[ti] = true;
+            fr_vals[ti] = tf.max_value;
+            fr_sum += tf.max_value;
+            if (mn := td_resolveTrackBound(tf.min_kind, tf.min_value, content_size)) {
+                sizes[ti] = mn;
+            }
+        } else if (sz := td_resolveDefiniteTrackSize(tf, content_size)) {
+            sizes[ti] = sz;
+            fixed_sum += sz;
+        }
+    }
+
+    const base_gap: f32 = switch (gap_lp.kind) {
+        .Length => gap_lp.value,
+        .Percent => gap_lp.value * content_size,
+    };
+    const gap_count: f32 = if (n > 1) @as(f32, @floatFromInt(n - 1)) else 0.0;
+    const total_base_gap = base_gap * gap_count;
+    if (fr_sum > 0.0) {
+        const rem = @max(0.0, content_size - fixed_sum - total_base_gap);
+        const unit = rem / fr_sum;
+        ti = 0;
+        while (ti < n) : (ti += 1) {
+            if (is_fr[ti]) {
+                sizes[ti] = @max(sizes[ti], unit * fr_vals[ti]);
+            }
+        }
+    }
+
+    let total_tracks: f32 = total_base_gap;
+    ti = 0;
+    while (ti < n) : (ti += 1) {
+        total_tracks += sizes[ti];
+    }
+    const free = content_size - total_tracks;
+    let start_off: f32 = 0.0;
+    let extra_gap: f32 = 0.0;
+    if (is_column) {
+        if (jc := justify_content) {
+            switch (jc) {
+                .End, .FlexEnd => start_off = free,
+                .Center => start_off = free * 0.5,
+                .SpaceBetween => {
+                    if (n > 1 && free > 0.0) extra_gap = free / gap_count;
+                }
+                .SpaceAround => {
+                    if (free > 0.0) {
+                        const step = free / @as(f32, @floatFromInt(n));
+                        start_off = step * 0.5;
+                        extra_gap = step;
+                    }
+                }
+                .SpaceEvenly => {
+                    if (free > 0.0) {
+                        const step = free / @as(f32, @floatFromInt(n + 1));
+                        start_off = step;
+                        extra_gap = step;
+                    }
+                }
+                else => {}
+            }
+        }
+    } else {
+        if (ac := align_content) {
+            switch (ac) {
+                .End, .FlexEnd => start_off = free,
+                .Center => start_off = free * 0.5,
+                .SpaceBetween => {
+                    if (n > 1 && free > 0.0) extra_gap = free / gap_count;
+                }
+                .SpaceAround => {
+                    if (free > 0.0) {
+                        const step = free / @as(f32, @floatFromInt(n));
+                        start_off = step * 0.5;
+                        extra_gap = step;
+                    }
+                }
+                .SpaceEvenly => {
+                    if (free > 0.0) {
+                        const step = free / @as(f32, @floatFromInt(n + 1));
+                        start_off = step;
+                        extra_gap = step;
+                    }
+                }
+                else => {}
+            }
+        }
+    }
+
+    const eff_gap = base_gap + extra_gap;
+    let track_starts: [64]f32 = [0.0; 64];
+    let track_ends: [64]f32 = [0.0; 64];
+    let cursor: f32 = start_off;
+    ti = 0;
+    while (ti < n) : (ti += 1) {
+        track_starts[ti] = cursor;
+        track_ends[ti] = cursor + sizes[ti];
+        cursor += sizes[ti] + eff_gap;
+    }
+
+    const n_i32: i32 = @intCast(n);
+    let s_idx: i32? = null;
+    let e_idx: i32? = null;
+    if (placement_start.kind == .Line && placement_start.value != 0) {
+        const v: i32 = placement_start.value;
+        const idx = if (v > 0) (v - 1) else (n_i32 + 1 + v);
+        if (idx >= 0 && idx <= n_i32) {
+            s_idx = idx;
+        }
+    }
+    if (placement_end.kind == .Line && placement_end.value != 0) {
+        const v: i32 = placement_end.value;
+        const idx = if (v > 0) (v - 1) else (n_i32 + 1 + v);
+        if (idx >= 0 && idx <= n_i32) {
+            e_idx = idx;
+        }
+    }
+    if (s_idx != null && placement_end.kind == .Span) {
+        const idx = s_idx.? + @as(i32, placement_end.value);
+        if (idx >= 0 && idx <= n_i32) {
+            e_idx = idx;
+        }
+    } else if (e_idx != null && placement_start.kind == .Span) {
+        const idx = e_idx.? - @as(i32, placement_start.value);
+        if (idx >= 0 && idx <= n_i32) {
+            s_idx = idx;
+        }
+    }
+    if (s_idx != null && e_idx != null) {
+        if (s_idx.? == e_idx.?) {
+            e_idx = null;
+        } else if (s_idx.? > e_idx.?) {
+            const tmp_i = s_idx;
+            s_idx = e_idx;
+            e_idx = tmp_i;
+        }
+    }
+
+    let start_pos: f32 = if (is_rtl) (pad_origin + pad_size) else pad_origin;
+    let end_pos: f32 = if (is_rtl) pad_origin else (pad_origin + pad_size);
+    if (si := s_idx) {
+        const off: f32 = if (si < n_i32) track_starts[@as(usize, @intCast(si))] else track_ends[n - 1];
+        start_pos = if (is_rtl) (content_origin + content_size - off) else (content_origin + off);
+    }
+    if (ei := e_idx) {
+        const off: f32 = if (ei == 0) track_starts[0] else track_ends[@as(usize, @intCast(ei - 1))];
+        end_pos = if (is_rtl) (content_origin + content_size - off) else (content_origin + off);
+    }
+    if (is_rtl) {
+        const left_e = end_pos;
+        const right_e = start_pos;
+        return GridAxisRange{ origin: left_e, size: @max(0.0, right_e - left_e) };
+    }
+    return GridAxisRange{ origin: start_pos, size: @max(0.0, end_pos - start_pos) };
 }
 
 fn td_resolveOofAxisPos(
@@ -4010,8 +4223,9 @@ fn td_resolveOutOfFlowBox(
 
     let box_w: f32 = t_layout.size.width;
     let box_h: f32 = t_layout.size.height;
-    const static_x: f32 = parent_x + t_layout.location.x;
+    let static_x: f32 = parent_x + t_layout.location.x;
     const static_y: f32 = parent_y + t_layout.location.y;
+    const orig_box_w: f32 = box_w;
 
     if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
         top_px = td_resolveDimValue(cv.position.top, cb_h);
@@ -4061,8 +4275,9 @@ fn td_resolveOutOfFlowBox(
                 t_layout.* = ctx.taffy_tree.layout(tid)?;
                 const max_w = t_layout.size.width;
                 const is_rtl = (cv.inherited_box.direction == .Rtl);
+                const orig_static_right = static_x + orig_box_w;
                 const raw_avail_w = if (is_rtl)
-                    (static_x - cb_x - t_layout.margin.left - t_layout.margin.right)
+                    (orig_static_right - cb_x - t_layout.margin.left - t_layout.margin.right)
                 else
                     ((cb_x + cb_w) - static_x - t_layout.margin.left - t_layout.margin.right);
                 const cb_avail_w = if (raw_avail_w > 0.0) raw_avail_w else cb_w;
@@ -4081,6 +4296,9 @@ fn td_resolveOutOfFlowBox(
                 }
                 box_w = t_layout.size.width;
                 box_h = t_layout.size.height;
+                if (is_rtl) {
+                    static_x = orig_static_right - box_w;
+                }
             }
         }
         if (!has_def_h) {
@@ -4630,16 +4848,58 @@ fn td_projectSubtree(
             box_w = t_layout.size.width;
             box_h = t_layout.size.height;
         } else {
+            let eff_cb_x = cb.abs_origin_x;
+            let eff_cb_y = cb.abs_origin_y;
+            let eff_cb_w = cb.abs_width;
+            let eff_cb_h = cb.abs_height;
+            if (cb.abs_grid_tid != NULL_TAFFY_NODE) {
+                if (g_style := ctx.taffy_tree.style(cb.abs_grid_tid) catch null) {
+                    const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                    const g_rtl = (g_style.direction == .Rtl);
+                    const col_r = td_resolveGridAxisForDescendant(
+                        g_style.grid_template_columns,
+                        g_style.gap.width,
+                        cb.abs_origin_x,
+                        cb.abs_width,
+                        cb.abs_grid_content_x,
+                        cb.abs_grid_content_w,
+                        c_style.grid_column.start,
+                        c_style.grid_column.end,
+                        g_style.justify_content,
+                        g_style.align_content,
+                        true,
+                        g_rtl,
+                    );
+                    const row_r = td_resolveGridAxisForDescendant(
+                        g_style.grid_template_rows,
+                        g_style.gap.height,
+                        cb.abs_origin_y,
+                        cb.abs_height,
+                        cb.abs_grid_content_y,
+                        cb.abs_grid_content_h,
+                        c_style.grid_row.start,
+                        c_style.grid_row.end,
+                        g_style.justify_content,
+                        g_style.align_content,
+                        false,
+                        false,
+                    );
+                    eff_cb_x = col_r.origin;
+                    eff_cb_w = col_r.size;
+                    eff_cb_y = row_r.origin;
+                    eff_cb_h = row_r.size;
+                }
+            }
             const res = td_resolveOutOfFlowBox(
                 ctx,
                 tid,
                 node,
                 parent_x,
                 parent_y,
-                cb.abs_origin_x,
-                cb.abs_origin_y,
-                cb.abs_width,
-                cb.abs_height,
+                eff_cb_x,
+                eff_cb_y,
+                eff_cb_w,
+                eff_cb_h,
                 false,
                 &t_layout,
             )?;
@@ -4697,7 +4957,7 @@ fn td_projectSubtree(
                 }
             }
         }
-        if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+        if (parent_display.isGridContainer() && !parent_is_abs_cb && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
             const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
             const p_cb = p_lbox.content_box;
             if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
@@ -4708,10 +4968,7 @@ fn td_projectSubtree(
                     pnode.style.taffy_style
                 else
                     null;
-                if (t_style.grid_column.start.kind == .Auto && t_style.grid_column.end.kind == .Auto
-                    && t_style.grid_area.len == 0
-                    && cv.position.left.kind == .Auto && cv.position.right.kind == .Auto)
-                {
+                if (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto) {
                     const p_ji = if (ps := p_style_opt) ps.justify_items else null;
                     const is_rtl = if (ps := p_style_opt) (ps.direction == .Rtl) else false;
                     abs_x = td_alignGridStaticPos(
@@ -4725,10 +4982,7 @@ fn td_projectSubtree(
                         is_rtl,
                     );
                 }
-                if (t_style.grid_row.start.kind == .Auto && t_style.grid_row.end.kind == .Auto
-                    && t_style.grid_area.len == 0
-                    && cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto)
-                {
+                if (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto) {
                     const p_ai = if (ps := p_style_opt) ps.align_items else null;
                     abs_y = td_alignGridStaticPos(
                         p_cb.y,
@@ -4922,6 +5176,11 @@ fn td_projectSubtree(
         abs_origin_y: cb.abs_origin_y,
         abs_width: cb.abs_width,
         abs_height: cb.abs_height,
+        abs_grid_tid: cb.abs_grid_tid,
+        abs_grid_content_x: cb.abs_grid_content_x,
+        abs_grid_content_y: cb.abs_grid_content_y,
+        abs_grid_content_w: cb.abs_grid_content_w,
+        abs_grid_content_h: cb.abs_grid_content_h,
     };
     const is_css_box = node.style.isCssBox();
     const pad_x = lbox.padding_box.x;
@@ -4941,6 +5200,15 @@ fn td_projectSubtree(
         next_cb.abs_origin_y = pad_y;
         next_cb.abs_width = pad_w;
         next_cb.abs_height = pad_h;
+        if (node.style.display.isGridContainer()) {
+            next_cb.abs_grid_tid = tid;
+            next_cb.abs_grid_content_x = lbox.content_box.x;
+            next_cb.abs_grid_content_y = lbox.content_box.y;
+            next_cb.abs_grid_content_w = lbox.content_box.width;
+            next_cb.abs_grid_content_h = lbox.content_box.height;
+        } else {
+            next_cb.abs_grid_tid = NULL_TAFFY_NODE;
+        }
     }
 
     let next_block_cb_h: f32? = block_cb_h;

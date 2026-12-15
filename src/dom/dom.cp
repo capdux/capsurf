@@ -1461,20 +1461,68 @@ pub struct Document {
         while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len) {
             const node = &_.nodes.items[@as(usize, cur)];
             if (node.isElement()) {
-                let raw_lang = node.getAttribute("lang");
-                if (raw_lang == null) raw_lang = node.getAttribute("xml:lang");
+                let raw_lang: ([]const u8)? = null;
+                // 1. XML namespace lang attribute applies to all elements and takes precedence
+                let ai: usize = 0;
+                while (ai < node.attr_count) : (ai += 1) {
+                    const attr = node.attrs[ai];
+                    if (std.mem.eql(u8, attr.namespace, "http://www.w3.org/XML/1998/namespace") &&
+                        (std.mem.eql(u8, attr.name, "lang") || std.mem.eql(u8, attr.name, "xml:lang")))
+                    {
+                        raw_lang = attr.value;
+                        break;
+                    }
+                }
+                // 2. Unnamespaced lang attribute only applies to HTML namespace elements
+                if (raw_lang == null) {
+                    const is_html_ns = node.namespace.len == 0 || std.mem.eql(u8, node.namespace, "http://www.w3.org/1999/xhtml");
+                    if (is_html_ns) {
+                        let bi: usize = 0;
+                        while (bi < node.attr_count) : (bi += 1) {
+                            const attr = node.attrs[bi];
+                            if (attr.namespace.len == 0 && std.ascii.eqlIgnoreCase(attr.name, "lang")) {
+                                raw_lang = attr.value;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (lang_attr := raw_lang) {
                     const l = std.mem.trim(u8, lang_attr, " \t\r\n'\"");
-                    if (l.len > 0) {
-                        if (std.ascii.eqlIgnoreCase(l, want)) return true;
-                        if (l.len > want.len && l[want.len] == '-') {
-                            if (std.ascii.eqlIgnoreCase(l[0..want.len], want)) return true;
-                        }
-                        return false;
+                    // Empty lang="" explicitly declares unknown language and blocks ancestor inheritance
+                    if (l.len == 0) return false;
+                    if (std.ascii.eqlIgnoreCase(l, want)) return true;
+                    if (l.len > want.len && l[want.len] == '-') {
+                        if (std.ascii.eqlIgnoreCase(l[0..want.len], want)) return true;
                     }
+                    return false;
                 }
             }
             cur = node.parent;
+        }
+
+        // 3. Fallback: pragma-set default language via <meta http-equiv="content-language" content="...">
+        let ni: usize = 1;
+        while (ni < _.nodes.items.len) : (ni += 1) {
+            const mnode = &_.nodes.items[ni];
+            if (mnode.isElement() && std.ascii.eqlIgnoreCase(mnode.tag_name, "meta")) {
+                if (he := mnode.getAttribute("http-equiv")) {
+                    if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-language")) {
+                        if (ct := mnode.getAttribute("content")) {
+                            if (std.mem.indexOfScalar(u8, ct, ',') == null) {
+                                const l = std.mem.trim(u8, ct, " \t\r\n'\"");
+                                if (l.len > 0) {
+                                    if (std.ascii.eqlIgnoreCase(l, want)) return true;
+                                    if (l.len > want.len && l[want.len] == '-') {
+                                        if (std.ascii.eqlIgnoreCase(l[0..want.len], want)) return true;
+                                    }
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return false;
     }

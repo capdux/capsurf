@@ -5919,3 +5919,8 @@
 - **+97 PASS files (`9,286 / 11,795 = 78.7%`, runnable `79.3%`, +2,032 PASS files today!)**:
   - `/html/canvas/element/path-objects/` **`135/203 → 190/203 (+55, 93.6%)`** (dropped out of Top 12!) via full `roundRect`, `isPointInPath`/`isPointInStroke`, full CTM transforms, and empty-path `clip`.
   - `/css/css-position/sticky/` **`41/99 → 83/99 (+42, 83.8%)`** (dropped out of Top 12!) via `<body onload>` + reftest scroll extraction and on-demand `painterApplyStickyWalk`.
+
+### Phase 1672 (2026-12-15)
+- **+30 PASS files (`9,316 / 11,795 = 79.0%`, runnable `79.6%`)**:
+  - `/css/css-grid/abspos/` **`97/149 → 119/149 (+22, 79.9%)`** (dropped out of Top 12!) via static-grid staticpos/RTL, descendant grid-area CB, equal-line conflict, and removing non-standard `<img>` clamp.
+  - `/html/dom/elements/global-attributes/` **`102/146 → 110/146 (+8, 75.3%)`** (dropped out of Top 12!) via Shadow/Slot directionality, `:lang()` ns/meta fallback, `document.dir`, and SVG/MathML `.dataset`.

@@ -2654,8 +2654,18 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         JS_FreeValue(ctx, ga);
         if (is_fn) {
             const v = wldGetAttr(ctx, de, "dir");
-            if (!jsIsNull(v) && !jsIsUndefined(v) && jsToBool(ctx, v)) return v;
-            JS_FreeValue(ctx, v);
+            defer JS_FreeValue(ctx, v);
+            if (!jsIsNull(v) && !jsIsUndefined(v)) {
+                let len: usize = 0;
+                const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+                if (ptr != null) {
+                    defer JS_FreeCString(ctx, ptr);
+                    const s = unsafe { ptr.?[0..len] };
+                    if (std.ascii.eqlIgnoreCase(s, "ltr")) return jsNewString(ctx, "ltr");
+                    if (std.ascii.eqlIgnoreCase(s, "rtl")) return jsNewString(ctx, "rtl");
+                    if (std.ascii.eqlIgnoreCase(s, "auto")) return jsNewString(ctx, "auto");
+                }
+            }
         }
     }
     return jsNewString(ctx, "");

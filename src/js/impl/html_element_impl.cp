@@ -4737,17 +4737,26 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     defer JS_FreeValue(ctx, proto);
     if (!isObjectOrFunction(proto)) return;
 
-    // dataset on HTMLElement.prototype and SVGElement.prototype
+    // dataset on HTMLElement.prototype, SVGElement.prototype, and MathMLElement.prototype
     heDefineGetterSetterFlags(ctx, proto, "dataset", qjs_he_get_dataset, null, JS_PROP_CONFIGURABLE);
     const svg_ctor = unsafe { JS_GetPropertyStr(ctx, global, "SVGElement") };
     if (isObjectOrFunction(svg_ctor)) {
         const svg_proto = unsafe { JS_GetPropertyStr(ctx, svg_ctor, "prototype") };
-        if (isObjectOrFunction(svg_proto) && !heHasOwnPropDesc(ctx, svg_proto, "dataset")) {
+        if (isObjectOrFunction(svg_proto)) {
             heDefineGetterSetterFlags(ctx, svg_proto, "dataset", qjs_he_get_dataset, null, JS_PROP_CONFIGURABLE);
         }
         JS_FreeValue(ctx, svg_proto);
     }
     JS_FreeValue(ctx, svg_ctor);
+    const mathml_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MathMLElement") };
+    if (isObjectOrFunction(mathml_ctor)) {
+        const mathml_proto = unsafe { JS_GetPropertyStr(ctx, mathml_ctor, "prototype") };
+        if (isObjectOrFunction(mathml_proto)) {
+            heDefineGetterSetterFlags(ctx, mathml_proto, "dataset", qjs_he_get_dataset, null, JS_PROP_CONFIGURABLE);
+        }
+        JS_FreeValue(ctx, mathml_proto);
+    }
+    JS_FreeValue(ctx, mathml_ctor);
 
     // HTMLElement core properties
     heDefineGetterSetterFlags(ctx, proto, "inert", qjs_he_get_inert, qjs_he_set_inert, JS_PROP_CONFIGURABLE);
