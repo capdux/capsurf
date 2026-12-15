@@ -68,8 +68,6 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          }
     \\        }
     \\      }
-    \\      if (lineno <= 0) lineno = 1;
-    \\      if (colno <= 0) colno = 1;
     \\      try {
     \\        const ev = new globalThis.ErrorEvent('error', {
     \\          message: msg,
@@ -85,6 +83,28 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\    }
     \\    if (typeof globalThis.reportError === 'function') globalThis.reportError(e);
     \\    else if (typeof console !== 'undefined' && console.error) console.error(e);
+    \\  }
+    \\
+    \\  function _reportUnhandledRejection(reason, realmWin) {
+    \\    if (isDetachedDoc(realmWin)) return;
+    \\    const targetWin = realmWin || getCurrentRealmWindow() || globalThis;
+    \\    const p = _Promise.reject(reason);
+    \\    p.catch(() => {});
+    \\    _Promise.resolve().then(() => {
+    \\      if (isDetachedDoc(targetWin)) return;
+    \\      if (typeof targetWin.dispatchEvent === 'function') {
+    \\        let ev;
+    \\        if (typeof globalThis.PromiseRejectionEvent === 'function') {
+    \\          ev = new globalThis.PromiseRejectionEvent('unhandledrejection', { promise: p, reason: reason, cancelable: true });
+    \\        } else if (typeof globalThis.Event === 'function') {
+    \\          ev = new globalThis.Event('unhandledrejection', { cancelable: true });
+    \\          try { ev.promise = p; ev.reason = reason; } catch (_) {}
+    \\        }
+    \\        if (ev) {
+    \\          try { targetWin.dispatchEvent(ev); } catch (_) {}
+    \\        }
+    \\      }
+    \\    });
     \\  }
     \\
     \\  const INTERNAL = {};
@@ -610,29 +630,32 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\            const abortEntry = addAbortAlgorithm(sub.signal, (reason) => {
     \\              if (stopped || completedOrErrored) return;
     \\              stopped = true;
+    \\              const subRealm = (subState.get(sub) && subState.get(sub).realmWin) || globalThis;
     \\              let retFn;
     \\              try {
     \\                retFn = iter.return;
     \\              } catch (e) {
-    \\                _Promise.reject(e);
+    \\                _reportUnhandledRejection(e, subRealm);
     \\                return;
     \\              }
     \\              if (retFn !== undefined && retFn !== null) {
     \\                if (typeof retFn !== 'function') {
-    \\                  _Promise.reject(new _TypeError('AsyncIterator return() is not a function'));
+    \\                  _reportUnhandledRejection(new _TypeError('AsyncIterator return() is not a function'), subRealm);
     \\                  return;
     \\                }
     \\                let retP;
     \\                try {
     \\                  retP = _Promise.resolve(retFn.call(iter, reason));
     \\                } catch (e) {
-    \\                  _Promise.reject(e);
+    \\                  _reportUnhandledRejection(e, subRealm);
     \\                  return;
     \\                }
     \\                retP.then(r => {
     \\                  if (r === null || (typeof r !== 'object' && typeof r !== 'function')) {
-    \\                    throw new _TypeError('AsyncIterator return() result is not an Object');
+    \\                    _reportUnhandledRejection(new _TypeError('AsyncIterator return() result is not an Object'), subRealm);
     \\                  }
+    \\                }, e => {
+    \\                  _reportUnhandledRejection(e, subRealm);
     \\                });
     \\              }
     \\            });
@@ -982,22 +1005,24 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          try { subCb.call(inspectorUnion); } catch (e) { sub.error(e); return; }
     \\        }
     \\        let abortedByUser = true;
+    \\        let inspectAbortEntry = null;
     \\        if (abortCb) {
-    \\          sub.signal.addEventListener('abort', () => {
+    \\          inspectAbortEntry = addAbortAlgorithm(sub.signal, (reason) => {
     \\            if (abortedByUser) {
-    \\              try { abortCb.call(inspectorUnion, sub.signal.reason); } catch (e) { _reportError(e); }
+    \\              try { abortCb.call(inspectorUnion, reason); } catch (e) { _reportError(e); }
     \\            }
-    \\          }, { once: true });
+    \\          });
     \\        }
     \\        src.subscribe({
     \\          next(v) {
     \\            if (nextCb) {
-    \\              try { nextCb.call(inspectorUnion, v); } catch (e) { abortedByUser = false; sub.error(e); return; }
+    \\              try { nextCb.call(inspectorUnion, v); } catch (e) { abortedByUser = false; if (inspectAbortEntry) removeAbortAlgorithm(sub.signal, inspectAbortEntry); sub.error(e); return; }
     \\            }
     \\            sub.next(v);
     \\          },
     \\          error(e) {
     \\            abortedByUser = false;
+    \\            if (inspectAbortEntry) removeAbortAlgorithm(sub.signal, inspectAbortEntry);
     \\            if (errCb) {
     \\              try { errCb.call(inspectorUnion, e); } catch (e2) { sub.error(e2); return; }
     \\            }
@@ -1005,6 +1030,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          },
     \\          complete() {
     \\            abortedByUser = false;
+    \\            if (inspectAbortEntry) removeAbortAlgorithm(sub.signal, inspectAbortEntry);
     \\            if (compCb) {
     \\              try { compCb.call(inspectorUnion); } catch (e) { sub.error(e); return; }
     \\            }

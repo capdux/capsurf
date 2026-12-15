@@ -8549,3 +8549,9 @@
 - `src/js/impl/observable_impl.cp`：修复 `AbortController` 懒注入、`ErrorEvent` `lineno/colno > 0`、`Observable.from()` 异步/同步迭代协议与 detached iframe 判定（`dom/observable/` **17→20/23, +4/-1**）。
 - `src/css/cascade.cp`, `src/layout/box_builder.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：支持 `! important` 空白/注释解析、替换元素禁止为内部表框、空单行 `inline-table` 合成基线与 `::before` 同行 Flex 包装（`css/css-lists/` **+1, 0 reg**）。
 - `test/stats.md`：更新至 **10,297 PASS (87.3%)** / 1,397 FAIL / 18 TIMEOUT / 83 PENDING（1,630,722 subtest PASS）。
+
+## Phase 1709 (2026-12-16) — `user-timing/` 36/36 (100% FULL SLAM!) & `dom/observable/` 22/23 (`+4 PASS / 0 REG`, `10,301 PASS`!)
+- `src/js/impl/performance_impl.cp`: `PerformanceMeasure` throws `TypeError("Illegal constructor")` when invoked directly; `PerformanceTiming` attributes return `0.0` while `document.readyState === "loading"`.
+- `src/js/impl/observable_impl.cp`: `inspect()` FIFO `addAbortAlgorithm` ordering and unhandled rejection reporting on `Observable.from` async-iterable abort.
+- `src/js/impl/window_tail_globals_impl.cp`: Native WebDriver BiDi `log.entry_added` subscriber registry + Console §2.2.1 Formatter (fixing Zig 0.17 `ArrayListUnmanaged(u8).empty`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,301/11,795 = 87.3%`, `FAIL=1,393`, `subtests PASS=1,630,743`).

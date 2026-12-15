@@ -6068,3 +6068,7 @@
 ### Phase 1708 (2026-12-16) — 🏆 FAIL < 1,400 + `fill-and-stroke-styles/` 257/257 满贯 (`10,297 / 11,795`)
 - **Canvas2D FillStroke 257/257 (100% 满贯)**：补齐 `CanvasRenderingContext2D.prototype.reset()`，至此整个 `html/canvas/element/` 全库仅余 2 个 `text/` 失败用例！
 - **DOM Observable (`17 → 20/23`)**：`ensureAbortControllerPatched()` 懒注入解决启动顺序问题，`_reportError` 补齐 `lineno/colno >= 1`，一次翻绿 4 个核心 Observable 套件。
+
+### Phase 1709 (2026-12-16)
+- **回归门禁精准止损**：5 路并行 WPT 验收 23s 跑完 389 文件；门禁瞬间定位 1709A 4 个布局/渲染文件 `0` 新增且触发 `outside-marker-covered-by-relpos-block-link.html` 回退，直接单批 `git checkout --` 回滚，完整保留 1709B `+4 PASS / 0 REG`，一举突破 `10,300 PASS` 并拿下 `user-timing/ 36/36` 新满贯目录。
+- **Console BiDi 根因定位**：`console/` 5 项失败均报错 `bidi.log.entry_added.subscribe is not implemented by testdriver-vendor.js`，说明 `testdriver.js` 加载后需由 `test/wpt/wpt_native_cli.cp` 提供的 `testdriver-vendor.js` 挂载 BiDi hook，而非仅靠 window 早期初始化。

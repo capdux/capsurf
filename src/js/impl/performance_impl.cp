@@ -662,44 +662,9 @@ fn makePerformanceMeasure(ctx: *JSContext, name: []const u8, start_time: f64, du
 
 @c fn qjs_perf_measure_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
-    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
-    const obj = JS_NewObjectClass(ctx, g_perf_measure_class_id);
-    if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
-        return obj;
-    }
-    const a0 = getArg(argc, argv, 0);
-    const a1 = getArg(argc, argv, 1);
-    if (!jsIsUndefined(a0)) {
-        data.name = jsValToCAllocString(ctx, a0);
-    }
-    data.entry_type = dupeBytesC("measure");
-    let start_time: f64 = 0.0;
-    let duration: f64 = 0.0;
-    let detail = jsNull();
-
-    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
-        const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
-        start_time = toNumberOrDefault(ctx, st_val, 0.0);
-        JS_FreeValue(ctx, st_val);
-
-        const dur_val = unsafe { JS_GetPropertyStr(ctx, a1, "duration") };
-        duration = toNumberOrDefault(ctx, dur_val, 0.0);
-        JS_FreeValue(ctx, dur_val);
-
-        const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
-        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
-            detail = det_val;
-        } else {
-            JS_FreeValue(ctx, det_val);
-        }
-    }
-
-    data.start_time = start_time;
-    data.duration = duration;
-    data.detail = detail;
-    * = JS_SetOpaque(obj, data);
-    return obj;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,34 +1105,58 @@ fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
     if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_loading);
     return jsException();
 }
+fn isPerfDocLoading(ctx: *JSContext): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    if (jsIsException(doc)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+    const rs = unsafe { JS_GetPropertyStr(ctx, doc, "readyState") };
+    if (jsIsException(rs)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, rs);
+    if (rs.tag != JS_TAG_STRING) return false;
+    const s = jsValToCAllocString(ctx, rs);
+    defer freeBytesC(s);
+    return std.mem.eql(u8, s, "loading");
+}
+
 @c fn qjs_pt_dom_interactive(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_interactive);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_interactive);
     return jsException();
 }
 @c fn qjs_pt_dcl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_start);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_content_loaded_event_start);
     return jsException();
 }
 @c fn qjs_pt_dcl_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_end);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_content_loaded_event_end);
     return jsException();
 }
 @c fn qjs_pt_dom_complete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_complete);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_complete);
     return jsException();
 }
 @c fn qjs_pt_load_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.load_event_start);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.load_event_start);
     return jsException();
 }
 @c fn qjs_pt_load_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.load_event_end);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.load_event_end);
     return jsException();
 }
 
@@ -1177,6 +1166,7 @@ fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
     if (d := getTimingPtr(ctx, this_val)) {
         const obj = JS_NewObject(ctx);
         if (jsIsException(obj)) return obj;
+        const loading = isPerfDocLoading(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, obj, "navigationStart", jsFloat(d.navigation_start));
             * = JS_SetPropertyStr(ctx, obj, "unloadEventStart", jsFloat(d.unload_event_start));
@@ -1193,12 +1183,12 @@ fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
             * = JS_SetPropertyStr(ctx, obj, "responseStart", jsFloat(d.response_start));
             * = JS_SetPropertyStr(ctx, obj, "responseEnd", jsFloat(d.response_end));
             * = JS_SetPropertyStr(ctx, obj, "domLoading", jsFloat(d.dom_loading));
-            * = JS_SetPropertyStr(ctx, obj, "domInteractive", jsFloat(d.dom_interactive));
-            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventStart", jsFloat(d.dom_content_loaded_event_start));
-            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventEnd", jsFloat(d.dom_content_loaded_event_end));
-            * = JS_SetPropertyStr(ctx, obj, "domComplete", jsFloat(d.dom_complete));
-            * = JS_SetPropertyStr(ctx, obj, "loadEventStart", jsFloat(d.load_event_start));
-            * = JS_SetPropertyStr(ctx, obj, "loadEventEnd", jsFloat(d.load_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "domInteractive", jsFloat(if (loading) 0.0 else d.dom_interactive));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventStart", jsFloat(if (loading) 0.0 else d.dom_content_loaded_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventEnd", jsFloat(if (loading) 0.0 else d.dom_content_loaded_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "domComplete", jsFloat(if (loading) 0.0 else d.dom_complete));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventStart", jsFloat(if (loading) 0.0 else d.load_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventEnd", jsFloat(if (loading) 0.0 else d.load_event_end));
         }
         return obj;
     }
