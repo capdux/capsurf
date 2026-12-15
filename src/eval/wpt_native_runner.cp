@@ -2192,6 +2192,9 @@ pub enum WptReftestKind {
 pub struct WptReftestMeta {
     kind: WptReftestKind = .none;
     ref_href: []const u8 = "";
+    ref_hrefs: [8][]const u8 = [""; 8];
+    ref_kinds: [8]WptReftestKind = [WptReftestKind.none; 8];
+    ref_count: usize = 0;
     fuzzy_max_diff: u32 = 0;
     fuzzy_total_pixels: u64 = 0;
 }
@@ -2355,20 +2358,28 @@ pub fn parseWptReftestMeta(html: []const u8): WptReftestMeta {
 
             const tag_body = html[i..end_idx];
             if (std.ascii.eqlIgnoreCase(local_tag, "link")) {
-                if (meta.kind == .none) {
-                    const rel = wptExtractAttrFromTag(tag_body, "rel");
-                    const href = wptExtractAttrFromTag(tag_body, "href");
-                    if (href.len > 0) {
-                        if (std.ascii.eqlIgnoreCase(rel, "match")) {
-                            meta.kind = .match;
+                const rel = wptExtractAttrFromTag(tag_body, "rel");
+                const href = wptExtractAttrFromTag(tag_body, "href");
+                if (href.len > 0) {
+                    let cur_kind = WptReftestKind.none;
+                    if (std.ascii.eqlIgnoreCase(rel, "match")) {
+                        cur_kind = .match;
+                    } else if (std.ascii.eqlIgnoreCase(rel, "mismatch")) {
+                        cur_kind = .mismatch;
+                    }
+                    if (cur_kind != .none) {
+                        if (meta.kind == .none) {
+                            meta.kind = cur_kind;
                             meta.ref_href = href;
-                        } else if (std.ascii.eqlIgnoreCase(rel, "mismatch")) {
-                            meta.kind = .mismatch;
-                            meta.ref_href = href;
+                        }
+                        if (meta.ref_count < 8) {
+                            meta.ref_hrefs[meta.ref_count] = href;
+                            meta.ref_kinds[meta.ref_count] = cur_kind;
+                            meta.ref_count += 1;
                         }
                     }
                 }
-            } else if (std.ascii.eqlIgnoreCase(tag_name, "meta")) {
+            } else if (std.ascii.eqlIgnoreCase(local_tag, "meta")) {
                 const mname = wptExtractAttrFromTag(tag_body, "name");
                 if (std.ascii.eqlIgnoreCase(mname, "fuzzy")) {
                     const content = wptExtractAttrFromTag(tag_body, "content");
@@ -2819,7 +2830,8 @@ fn wptCollectCssFromDocFiltered(
 
         if (node.node_type == NodeType.Element) {
             if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
-                if (include_style_tags) {
+                const style_disabled = doc.getAttribute(nid, "data-capsurf-style-disabled") != null;
+                if (include_style_tags && !style_disabled) {
                     if (node.text_content.len > 0) {
                         out_css.appendSlice(allocator, node.text_content)?;
                         out_css.append(allocator, '\n')?;
@@ -2847,7 +2859,7 @@ fn wptCollectCssFromDocFiltered(
                             has_alternate = true;
                         }
                     }
-                    const is_disabled = doc.getAttribute(nid, "disabled") != null;
+                    const is_disabled = doc.getAttribute(nid, "disabled") != null || doc.getAttribute(nid, "data-capsurf-style-disabled") != null;
                     const is_alt_enabled = has_alternate && (doc.getAttribute(nid, "data-capsurf-alt-enabled") != null);
                     if (has_stylesheet && (!has_alternate || is_alt_enabled) && !is_disabled) {
                         if (href_attr := doc.getAttribute(nid, "href")) {
@@ -2953,6 +2965,7 @@ fn wptCollectShadowStyleText(
         if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
         const node = &doc.nodes.items[@as(usize, nid)];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+            if (doc.getAttribute(nid, "data-capsurf-style-disabled") != null) continue;
             if (node.text_content.len > 0) {
                 out_css.appendSlice(allocator, node.text_content)?;
                 out_css.append(allocator, '\n')?;
@@ -3243,6 +3256,51 @@ fn wptExecuteReftestScripts(
             total_slept_ms += @as(u64, @intCast(step_ms));
         } else if (rem_ms > 0) {
             break;
+        }
+    }
+
+    // Sync JS-toggled style/link/sheet disabled state back to native DOM attributes before CSS re-collection
+    {
+        const js_sync_dis =
+            "(function() {\n" ++
+            "  try {\n" ++
+            "    if (typeof document === 'undefined' || !document.querySelectorAll) return;\n" ++
+            "    var styles = document.querySelectorAll('style');\n" ++
+            "    for (var i = 0; i < styles.length; i++) {\n" ++
+            "      var st = styles[i];\n" ++
+            "      var isDis = !!(st.disabled || (st._sheet && st._sheet.disabled));\n" ++
+            "      if (isDis) {\n" ++
+            "        if (st.setAttribute) st.setAttribute('data-capsurf-style-disabled', '1');\n" ++
+            "      } else {\n" ++
+            "        if (st.removeAttribute) st.removeAttribute('data-capsurf-style-disabled');\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "    var links = document.querySelectorAll('link');\n" ++
+            "    for (var j = 0; j < links.length; j++) {\n" ++
+            "      var lk = links[j];\n" ++
+            "      var lkDis = !!(lk.disabled || (lk._sheet && lk._sheet.disabled));\n" ++
+            "      if (lkDis) {\n" ++
+            "        if (lk.setAttribute) lk.setAttribute('data-capsurf-style-disabled', '1');\n" ++
+            "      } else {\n" ++
+            "        if (lk.removeAttribute) lk.removeAttribute('data-capsurf-style-disabled');\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "    if (document.styleSheets) {\n" ++
+            "      for (var k = 0; k < document.styleSheets.length; k++) {\n" ++
+            "        var sh = document.styleSheets[k];\n" ++
+            "        if (sh && sh.disabled && sh.ownerNode && sh.ownerNode.setAttribute) {\n" ++
+            "          sh.ownerNode.setAttribute('data-capsurf-style-disabled', '1');\n" ++
+            "        }\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "  } catch (_e) {}\n" ++
+            "})();";
+        const val_dis = ctx.eval(js_sync_dis);
+        if (jsIsException(val_dis)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(val_dis);
         }
     }
 
@@ -7237,41 +7295,100 @@ pub struct WptNativeRunner {
         };
         errdefer report.deinit(allocator);
 
-        const rel_ref = wptResolveRelPath(allocator, rel_path, meta.ref_href)?;
-        defer allocator.free(rel_ref);
-        const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
-        defer allocator.free(full_ref_path);
-
-        const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
-        if (ref_html_opt == null) {
-            report.passed = false;
-            report.subtests_passed = 0;
-            report.subtests_failed = 1;
-            report.subtests.append(allocator, WptSubtestResult{
-                name: wptDupeString(allocator, "reftest")?,
-                passed: false,
-                message: wptDupeString(allocator, "reference file not found")?,
-            })?;
-            const end_ms = getHostMilliTimestamp();
-            if (end_ms > start_ms) {
-                report.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
-            }
-            return report;
+        let eff_hrefs: [8][]const u8 = meta.ref_hrefs;
+        let eff_kinds: [8]WptReftestKind = meta.ref_kinds;
+        let eff_count: usize = meta.ref_count;
+        if (eff_count == 0 && meta.kind != .none && meta.ref_href.len > 0) {
+            eff_hrefs[0] = meta.ref_href;
+            eff_kinds[0] = meta.kind;
+            eff_count = 1;
         }
-        const ref_html = ref_html_opt.?;
-        defer allocator.free(ref_html);
+
+        let has_match = false;
+        let has_mismatch = false;
+        let ri_scan: usize = 0;
+        while (ri_scan < eff_count) : (ri_scan += 1) {
+            if (eff_kinds[ri_scan] == .match) has_match = true;
+            if (eff_kinds[ri_scan] == .mismatch) has_mismatch = true;
+        }
 
         const test_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_path, test_html, _.viewport_width, _.viewport_height)?;
         defer allocator.free(test_rgba);
-        const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
-        defer allocator.free(ref_rgba);
 
-        const diff = compareRgbaBuffers(test_rgba, ref_rgba);
+        let any_ref_loaded = false;
+        let match_passed = false;
+        let mismatch_passed = true;
+        let best_diff = WptPixelDiff{ diff_pixels: std.math.maxInt(u64), max_channel_delta: 0 };
+        let fail_kind = meta.kind;
+
+        // Per WPT reftest spec: multiple <link rel="match"> are logical OR (pass if ANY matches).
+        if (has_match) {
+            let ri: usize = 0;
+            while (ri < eff_count) : (ri += 1) {
+                if (eff_kinds[ri] != .match) continue;
+                const rel_ref = wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
+                defer allocator.free(rel_ref);
+                const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
+                defer allocator.free(full_ref_path);
+
+                const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
+                if (ref_html_opt == null) continue;
+                const ref_html = ref_html_opt.?;
+                defer allocator.free(ref_html);
+                any_ref_loaded = true;
+
+                const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
+                defer allocator.free(ref_rgba);
+
+                const diff = compareRgbaBuffers(test_rgba, ref_rgba);
+                if (diff.diff_pixels < best_diff.diff_pixels) {
+                    best_diff = diff;
+                }
+                if (diff.diff_pixels <= meta.fuzzy_total_pixels && diff.max_channel_delta <= meta.fuzzy_max_diff) {
+                    match_passed = true;
+                    break;
+                }
+            }
+        }
+
+        // Multiple <link rel="mismatch"> are logical AND (must mismatch ALL).
+        if (has_mismatch && (!has_match || match_passed)) {
+            let ri: usize = 0;
+            while (ri < eff_count) : (ri += 1) {
+                if (eff_kinds[ri] != .mismatch) continue;
+                const rel_ref = wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
+                defer allocator.free(rel_ref);
+                const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
+                defer allocator.free(full_ref_path);
+
+                const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
+                if (ref_html_opt == null) continue;
+                const ref_html = ref_html_opt.?;
+                defer allocator.free(ref_html);
+                any_ref_loaded = true;
+
+                const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
+                defer allocator.free(ref_rgba);
+
+                const diff = compareRgbaBuffers(test_rgba, ref_rgba);
+                if (diff.diff_pixels == 0) {
+                    mismatch_passed = false;
+                    best_diff = diff;
+                    fail_kind = .mismatch;
+                    break;
+                }
+            }
+        }
+
         let passed = false;
-        if (meta.kind == .match) {
-            passed = diff.diff_pixels <= meta.fuzzy_total_pixels && diff.max_channel_delta <= meta.fuzzy_max_diff;
-        } else if (meta.kind == .mismatch) {
-            passed = diff.diff_pixels > 0;
+        if (!any_ref_loaded) {
+            passed = false;
+        } else if (has_match && has_mismatch) {
+            passed = match_passed && mismatch_passed;
+        } else if (has_match) {
+            passed = match_passed;
+        } else if (has_mismatch) {
+            passed = mismatch_passed;
         }
 
         report.passed = passed;
@@ -7280,10 +7397,12 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
-            if (meta.kind == .mismatch) {
-                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+            if (!any_ref_loaded) {
+                msg = wptDupeString(allocator, "reference file not found")?;
+            } else if (fail_kind == .mismatch) {
+                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ best_diff.diff_pixels, best_diff.max_channel_delta }) catch "";
             } else {
-                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ best_diff.diff_pixels, best_diff.max_channel_delta }) catch "";
             }
         }
         report.subtests.append(allocator, WptSubtestResult{

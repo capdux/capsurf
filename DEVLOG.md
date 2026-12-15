@@ -6044,3 +6044,7 @@
 ### Phase 1702 (2026-12-16) — `10,220 / 11,795 (86.6% / 87.3% runnable, +12 / 0 reg)`
 - **CSS2 Tables 全部 12 个 `table-backgrounds-*` 100% 满贯 (`321/370 = 86.8%`, +10, 0 reg)**：`paintBoxClipped` 支持透明边框下背景绘制，`paintTableLayersBehindCell` 在折叠边框下按表框中心线裁剪，配合延迟字号 `border-spacing` 与 `td_applyTableCaptionHeight` 零回归连收 10 个表格用例。
 - **2 秒回归门禁战果**：快速定位并单文件回滚 1702B 中导致 `document.body == null` 引发 205 回归的 `index_doc_ext_impl.cp`，保留全部有效修复，21s 重编实现 0 回归收官。
+
+### Phase 1703 (2026-12-16) — `10,233 / 11,795 (86.8% / 87.4% runnable, +13 / 0 reg)`
+- **CSS Grid Level 2 Subgrid (`36 → 45/99`, +9, 0 reg)**：Pass 1 临时钉住未指定轴防止 proxy 撞出幽灵轨道、父网格 `min-content`/`max-content` 延迟至 proxy 注入后求值、`td_appendAreaNamedLinesAxis` 向下传播父 `grid-template-areas` 命名线、`gap` 差值直接折入非负子轨道、嵌套 subgrid 边缘 MBP 累加。
+- **WPT Multi-Ref (`CSS2/tables/` `325/370 = 87.8%`, +4, 0 reg)**：`WptReftestMeta` 支持最多 8 个 `<link rel="match|mismatch">`，解锁全部多 ref 规范测试。

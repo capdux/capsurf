@@ -637,3 +637,8 @@
     - **派发前 1 秒 `ls`/`rg -l` 实核目标 `.cp` 路径**：杜绝向子智能体写错/猜测源码路径导致 `BLOCKED ON FILE OWNERSHIP` 往返浪费（如 WASM JSAPI 实际位于 `window_tail_globals_impl.cp` + `wasm_rt.cp`，而非 `wasm_impl.cp`）。
     - **严格 `WPT_THREADS=1` 且 `systemd-run` 并发进程上限 `<= 4~5`**：`WPT_THREADS>1` 会因 pthread 8MB 栈触发 `SIGSEGV`；单 scope（`TasksMax=128`）内超 8 路并发进程会因资源争用静默 `NO_OUT`；始终按前缀拆为 `<= 5` 路 `timeout 120 env WPT_THREADS=1` 独立进程。
     - **单文件 `cpc fix` 链式调用**：`cpc fix` 每次仅接受 1 个 `<INPUT>`，多文件必须写 `cpc fix a.cp && cpc fix b.cp` 再统一 `cpc brief -n 8 a.cp b.cp`。
+
+  - **定时审计 #13（2026-12-16，Phase 1693–1702，单 3 小时 `+238` 文件至 `10,220/11,795 = 86.6% / 87.3% runnable`，突破 `10,000+` 与 `FAIL < 1,500`）**：
+    - **单文件精准回滚保收益**：合批验收若触发集中回归（如 Phase 1702 的 205 回归），先 1 秒打印首条失败报错锁定单点罪魁文件，仅 `git checkout -- <1 file>` + 21s 单文件重编，100% 保留同批其余全部正向收益并归零回归。
+    - **循环单测 JSONL 强制清空与去重**：`for f in ...` 复用 `WPT_JSONL_OUT` 临时文件前必须 `rm -f <tmp.jsonl>`，且回归脚本按 `path` 去重，防止重复计数。
+    - **高频类型/对齐避坑（消除重编返工）**：WAMR global 仅 4 字节对齐，读写 `i64`/`f64`/`usize` 必须用 `[*]u8` + `@memcpy` + `std.mem.readInt/writeInt`（禁 `@alignCast`）；`ComputedStyle` 用 `background_color`（非 `bg_color`）、`border_*_style` 为 `u8`（`!= 0`）、尺寸类型为 `stylo.DimValue`。

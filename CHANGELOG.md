@@ -8516,3 +8516,9 @@
 - `src/render/painter.cp`, `src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/layout/style_bridge.cp`, `src/layout/inline_text.cp`, `src/layout/taffy_driver.cp`：修复透明边框下背景绘制、折叠边框表格图层中心线裁剪（全部 12 个 `table-backgrounds-*` 100% 全绿）、`border-spacing` 延迟字号解析、`inline-table` 首行基线与 `font-size: 0` 保留、显式表高+`caption` 叠加（`css/CSS2/tables/` **311→321/370 = 86.8%, +10, 0 reg**）。
 - `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/dom_parser_impl.cp`, `src/js/impl/node_core_impl.cp`, `src/js/impl/range_impl.cp`：补齐 `Attr` 6 参构造、XML `innerHTML` 良构性校验、`XMLSerializer` `xmlns` 保留、`cloneNode` `null` 命名空间保留与 `qjs_range_on_node_removed` 叶子快路径（`domparsing/` **30/33 (+1)**、`dom/nodes/` **218/224 (+1)**，0 reg）。
 - `test/stats.md`：更新至 **10,220 PASS (86.6%)** / 1,474 FAIL / 18 TIMEOUT / 83 PENDING（1,630,633 subtest PASS）。
+
+### Phase 1703 (2026-12-16) — WPT 10,233 / 11,795 (86.8% / 87.4% runnable, +13 PASS / 0 回归)
+- `src/eval/wpt_native_runner.cp`：实现 WPT Reftest 规范多 `<link rel="match">`（逻辑或）/ `<link rel="mismatch">`（逻辑与）支持，并新增 `style.disabled`/`sheet.disabled` 原生 DOM 同步（`css/CSS2/tables/` **321→325/370 = 87.8%, +4, 0 reg**）。
+- `src/layout/taffy_driver.cp`：6 大 CSS Grid Level 2 Subgrid 根因修复（Pass 1 proxy 防撞轨、父网格内在宽延迟、独立轴百分比轨道探测、`grid-template-areas` 隐式命名线、`gap` 折入子轨道、嵌套 subgrid 边缘 MBP 累加与 `<fieldset>` subgrid；`css/css-grid/subgrid/` **36→45/99, +9, 0 reg**）。
+- `GEMINI.md`：固化 3 小时定时审计 #13（单文件精准回滚保收益、循环单测 JSONL 强制清空与去重、WAMR 4 字节对齐与 `ComputedStyle`/`stylo.DimValue` 避坑）。
+- `test/stats.md`：更新至 **10,233 PASS (86.8%)** / 1,461 FAIL / 18 TIMEOUT / 83 PENDING（1,630,646 subtest PASS）。
