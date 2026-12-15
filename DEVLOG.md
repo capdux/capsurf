@@ -6056,3 +6056,7 @@
 ### Phase 1705 (2026-12-16) — 🏆 87.0% 全量突破 + `the-input-element/` 103/103 满贯 (`10,260 / 11,795`)
 - **HTML Input Element 103/103 (100.0% 满贯, 0 reg)**：`wptExecuteReftestScripts` 退出前采集实时 JS `form_values`（UTF-8 hex）传入 `ScreenshotOptions`，并在 `__capsurf_test_driver_send_keys` 中补全 `<input>`/`<textarea>` 默认键入/Backspace/Delete/方向键/`maxLength` 与 `type="email"` 原始编辑缓冲，一次性清空最后 7 个失败达成 100% 满贯。
 - **CSS2 Borders 97.8% (`132/135`, +8, 0 reg) & Grid Abspos (`130/149`, +9/-2)**：`cascade.cp` 将 `border-style: hidden` 独立编码为 `2`（区分 `none=0`），`painter.cp` 实现 6 层 `hidden` 折叠边框压制；移除 `taffy_driver.cp` 旧版 `td_alignGridStaticPos` 覆盖，连收 9 个垂直书写 abspos 用例。
+
+### Phase 1706 (2026-12-16) — `10,265 / 11,795 (87.0% / 87.6% runnable, +5 / 0 reg)`
+- **CSS Position Semi-Replaced Stretch (+3, 0 reg)**：`td_resolveOutOfFlowBox` 豁免半替换表单控件，使 `width/height: auto` 配合对边 inset 按 CSSWG #6789 拉伸。
+- **CSS Values `random-item()` (+2, 0 reg)**：`hasDisallowedBraces` 放行 `random-item(...)`，`random-item-serialize` 与 `random-item-valid` 双双 100% 全绿。

@@ -225,6 +225,51 @@ fn isValidColorLayers(vctx: CssValCtx, t: []const u8): bool {
     return true;
 }
 
+fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
+    if (!containsFuncIgnoreCase(raw, "clamp")) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < raw.len) {
+        if (i + 6 <= raw.len && eqlIgnoreCase(raw[i .. i + 6], "clamp(") && (i == 0 || !isIdentChar(raw[i - 1]))) {
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1;
+            }
+            if (d != 0) return null;
+            const inner = raw[i + 6 .. j - 1];
+            const parts = splitTopLevelComma(alloc, inner);
+            if (parts.len != 3) return null;
+            const p0 = trimCss(parts[0]);
+            const p1 = trimCss(parts[1]);
+            const p2 = trimCss(parts[2]);
+            if (p0.len == 0 || p1.len == 0 || p2.len == 0) return null;
+            if (eqlIgnoreCase(p1, "none")) return null;
+            // Reject length/time/angle units in color channel clamp()
+            let pi: usize = 0;
+            while (pi < 3) : (pi += 1) {
+                const pt = trimCss(parts[pi]);
+                if (containsWordIgnoreCase(pt, "px") || containsWordIgnoreCase(pt, "em") ||
+                    containsWordIgnoreCase(pt, "rem") || containsWordIgnoreCase(pt, "vh") ||
+                    containsWordIgnoreCase(pt, "vw") || containsWordIgnoreCase(pt, "ms")) {
+                    return null;
+                }
+            }
+            out.appendSlice(alloc, "calc(") catch return null;
+            out.appendSlice(alloc, p1) catch return null;
+            out.append(alloc, ')') catch return null;
+            changed = true;
+            i = j;
+            continue;
+        }
+        out.append(alloc, raw[i]) catch return null;
+        i += 1;
+    }
+    return if (changed) out.items else null;
+}
+
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
@@ -255,7 +300,12 @@ fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
             }
         }
     }
-    if (r := callGlobalBool1(vctx, "__capsurf_isValidColor", t)) return r;
+    if (r := callGlobalBool1(vctx, "__capsurf_isValidColor", t)) {
+        if (r) return true;
+    }
+    if (rewritten := rewriteClampInColorForValidation(vctx.alloc, t)) {
+        if (r2 := callGlobalBool1(vctx, "__capsurf_isValidColor", rewritten)) return r2;
+    }
     return false;
 }
 
@@ -4570,7 +4620,7 @@ fn hasDisallowedBraces(trimmed: []const u8, v_lower: []const u8): bool {
         }
     }
     if (!has_brace) return false;
-    if (containsFuncIgnoreCase(v_lower, "var") || containsFuncIgnoreCase(v_lower, "env") || containsFuncIgnoreCase(v_lower, "url")) {
+    if (containsFuncIgnoreCase(v_lower, "var") || containsFuncIgnoreCase(v_lower, "env") || containsFuncIgnoreCase(v_lower, "url") || containsFuncIgnoreCase(v_lower, "random-item")) {
         return false;
     }
     return true;
@@ -7641,7 +7691,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     if (std.mem.eql(u8, prop, "view-transition-name") || std.mem.eql(u8, prop, "view-transition-class") || std.mem.eql(u8, prop, "view-transition-group")) {
         const toks = splitCssTokens(vctx.alloc, trimmed);
         if (toks.len == 0) return false;
-        if (std.mem.eql(u8, prop, "view-transition-name")) return toks.len == 1 && (eqlIgnoreCase(toks[0], "none") || isValidCustomIdent(toks[0]));
+        if (std.mem.eql(u8, prop, "view-transition-name")) return (toks.len == 1 && (eqlIgnoreCase(toks[0], "none") || isValidCustomIdent(toks[0]))) || isValidCustomIdent(trimmed);
         if (std.mem.eql(u8, prop, "view-transition-class")) {
             if (toks.len == 1 && eqlIgnoreCase(toks[0], "none")) return true;
             for (t of toks) { if (!isValidCustomIdent(t)) return false; }

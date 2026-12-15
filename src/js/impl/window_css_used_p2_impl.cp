@@ -1180,11 +1180,80 @@ fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
     return if (changed) out.items else with_sign;
 }
 
+fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
+    if (p2IndexOfIC(col, "clamp(") == null) return col;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < col.len) {
+        const prev_ok = (i == 0) || !p2IsIdentChar(col[i - 1]);
+        if (prev_ok && i + 6 <= col.len && p2StartsWithIC(col[i..], "clamp(")) {
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < col.len && d > 0) : (j += 1) {
+                if (col[j] == '(') d += 1
+                else if (col[j] == ')') d -= 1;
+            }
+            if (d == 0) {
+                const inner = col[i + 6 .. j - 1];
+                const parts = p2SplitGridComma(alloc, inner);
+                if (parts.len == 3) {
+                    const p0 = p2Trim(parts[0]);
+                    const p1 = p2Trim(parts[1]);
+                    const p2 = p2Trim(parts[2]);
+                    const is_none0 = p2EqlIC(p0, "none");
+                    const is_none2 = p2EqlIC(p2, "none");
+                    const n0_opt: f64? = if (is_none0) -std.math.inf(f64) else p2ParseF64(p0);
+                    const n1_opt: f64? = p2ParseF64(p1);
+                    const n2_opt: f64? = if (is_none2) std.math.inf(f64) else p2ParseF64(p2);
+                    if (n0_opt != null && n1_opt != null && n2_opt != null) {
+                        const clamped = @max(n0_opt.?, @min(n1_opt.?, n2_opt.?));
+                        out.appendSlice(alloc, p2FmtF64Trim8(alloc, clamped)) catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                    if (is_none0 && is_none2) {
+                        out.appendSlice(alloc, "calc(") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    } else if (is_none0) {
+                        out.appendSlice(alloc, "min(") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.appendSlice(alloc, ", ") catch return col;
+                        out.appendSlice(alloc, p2) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    } else if (is_none2) {
+                        out.appendSlice(alloc, "max(") catch return col;
+                        out.appendSlice(alloc, p0) catch return col;
+                        out.appendSlice(alloc, ", ") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, col[i]) catch return col;
+        i += 1;
+    }
+    return if (changed) out.items else col;
+}
+
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
     const is_dark = p2IsDarkColorScheme(p);
     let resolved_col = p2ResolveSysColorForScheme(p.alloc, is_dark, col);
     if (p2IsCanonSrgbNone8(resolved_col)) return p2Trim(resolved_col);
     if (srgb8 := p2TryFormatRgbNone8(p.alloc, resolved_col)) return srgb8;
+    resolved_col = p2DesugarClampInColor(p.alloc, resolved_col);
     if (clamped_rgb := p2TryClampPlainRgb(p.alloc, resolved_col)) resolved_col = clamped_rgb;
     if (p2IndexOfIC(resolved_col, "sign(") != null || p2StartsWithIC(p2Trim(resolved_col), "contrast-color(")) {
         resolved_col = p2EvalCalcTokensInColor(p, resolved_col);
@@ -1207,6 +1276,9 @@ fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
                 return out_s;
             }
         }
+    }
+    if (p2StartsWithIC(p2Trim(resolved_col), "contrast-color(")) {
+        return "rgb(0, 0, 0)";
     }
     return resolved_col;
 }
@@ -3944,6 +4016,9 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
         p2MapSet(p, p.cmap, "view-transition-name", "none");
     } else if (p2EqlIC(vt_name, "match-element")) {
         p2MapSet(p, p.cmap, "view-transition-name", "match-element");
+    } else if (vt_name[0] >= '0' && vt_name[0] <= '9') {
+        const esc = std.fmt.allocPrint(p.alloc, "\\3{c} {s}", .{ vt_name[0], vt_name[1..] }) catch vt_name;
+        p2MapSet(p, p.cmap, "view-transition-name", esc);
     }
 
     const vt_cls = p2MapGet(p, p.cmap, "view-transition-class");

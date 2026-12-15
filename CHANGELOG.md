@@ -8532,3 +8532,8 @@
 - `src/eval/wpt_native_runner.cp`：实现 Reftest 渲染前实时 JS `form_values`/`placeholder` 同步，并在 `__capsurf_test_driver_send_keys` 中实现 `<input>`/`<textarea>`/`contenteditable` 完整默认编辑动作（**`html/semantics/forms/the-input-element/` 96→103/103 = 100.0% 满贯, +7, 0 reg**）。
 - `src/layout/taffy_driver.cp`, `src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/render/painter.cp`：移除冗余 `td_alignGridStaticPos` 覆盖、规范化 `start == end` 绝对定位网格线、实现 CSS 2.1 §17.6.2.1 `border-style: hidden` 6 层冲突压制（`css/CSS2/borders/` **124→132/135 = 97.8%, +8, 0 reg**；`css/css-grid/abspos/` **123→130/149, +9/-2**）。
 - `test/stats.md`：更新至 **10,260 PASS (87.0%)** / 1,434 FAIL / 18 TIMEOUT / 83 PENDING（1,630,679 subtest PASS）。
+
+### Phase 1706 (2026-12-16) — WPT 10,265 / 11,795 (87.0% / 87.6% runnable, +5 PASS / 0 回归)
+- `src/layout/taffy_driver.cp`：修复 block-in-inline 提升节点相对偏移继承与绝对定位包含块（含 `InlineSplitContinuation` 合并）、半替换表单控件 abspos inset 拉伸（CSSWG #6789）及替换网格项单行隐式 `auto` 轨道拉伸（`css/css-position/` **+3, 0 reg**）。
+- `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`：放行与求值 `random-item()` `{...}` 块、色彩内 `clamp()`（含 `none`）、`ident()` 首数字转义、嵌套 `calc(calc(...))` 与 8 位 `srgb none` 保留（`css/css-values/` **+2, 0 reg**）。
+- `test/stats.md`：更新至 **10,265 PASS (87.0%)** / 1,429 FAIL / 18 TIMEOUT / 83 PENDING（1,630,659 subtest PASS）。

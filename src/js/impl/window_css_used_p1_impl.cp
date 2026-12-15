@@ -852,12 +852,112 @@ fn wpIsCanonSrgbNone8(col: []const u8): bool {
     return false;
 }
 
+fn wpSplitTopLevelCommaLocal(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let start: usize = 0;
+    let d: i32 = 0;
+    let bd: i32 = 0;
+    let cd: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) i += 1
+            else if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') in_q = ch
+        else if (ch == '(') d += 1
+        else if (ch == ')') { if (d > 0) d -= 1; }
+        else if (ch == '[') bd += 1
+        else if (ch == ']') { if (bd > 0) bd -= 1; }
+        else if (ch == '{') cd += 1
+        else if (ch == '}') { if (cd > 0) cd -= 1; }
+        else if (ch == ',' && d == 0 && bd == 0 && cd == 0) {
+            out.append(alloc, wpTrim(s[start..i])) catch {};
+            start = i + 1;
+        }
+    }
+    out.append(alloc, wpTrim(s[start..])) catch {};
+    return out.items;
+}
+
+fn wpDesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
+    if (!wpContainsIgnoreCase(col, "clamp(")) return col;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < col.len) {
+        const prev_ok = (i == 0) || (!wpIsAlpha(col[i - 1]) && !wpIsDigit(col[i - 1]) && col[i - 1] != '_' && col[i - 1] != '-');
+        if (prev_ok && i + 6 <= col.len && wpStartsWithIgnoreCase(col[i..], "clamp(")) {
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < col.len && d > 0) : (j += 1) {
+                if (col[j] == '(') d += 1
+                else if (col[j] == ')') d -= 1;
+            }
+            if (d == 0) {
+                const inner = col[i + 6 .. j - 1];
+                const parts = wpSplitTopLevelCommaLocal(alloc, inner);
+                if (parts.len == 3) {
+                    const p0 = wpTrim(parts[0]);
+                    const p1 = wpTrim(parts[1]);
+                    const p2 = wpTrim(parts[2]);
+                    const is_none0 = wpEqlIgnoreCase(p0, "none");
+                    const is_none2 = wpEqlIgnoreCase(p2, "none");
+                    const n0_opt: f64? = if (is_none0) -std.math.inf(f64) else (std.fmt.parseFloat(f64, p0) catch null);
+                    const n1_opt: f64? = std.fmt.parseFloat(f64, p1) catch null;
+                    const n2_opt: f64? = if (is_none2) std.math.inf(f64) else (std.fmt.parseFloat(f64, p2) catch null);
+                    if (n0_opt != null && n1_opt != null && n2_opt != null) {
+                        const clamped = @max(n0_opt.?, @min(n1_opt.?, n2_opt.?));
+                        out.appendSlice(alloc, wpFmtNum6(alloc, clamped)) catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                    if (is_none0 && is_none2) {
+                        out.appendSlice(alloc, "calc(") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    } else if (is_none0) {
+                        out.appendSlice(alloc, "min(") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.appendSlice(alloc, ", ") catch return col;
+                        out.appendSlice(alloc, p2) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    } else if (is_none2) {
+                        out.appendSlice(alloc, "max(") catch return col;
+                        out.appendSlice(alloc, p0) catch return col;
+                        out.appendSlice(alloc, ", ") catch return col;
+                        out.appendSlice(alloc, p1) catch return col;
+                        out.append(alloc, ')') catch return col;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, col[i]) catch return col;
+        i += 1;
+    }
+    return if (changed) out.items else col;
+}
+
 fn wpNormalizeSingleColor(wctx: WpCtx, col: []const u8): []const u8 {
     if (wpIsCanonSrgbNone8(col)) return std.mem.trim(u8, col, " \t\r\n");
+    const norm_in = wpDesugarClampInColor(wctx.alloc, col);
     const f = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "__capsurf_normalizeSingleColor");
     defer JS_FreeValue(wctx.ctx, f);
-    if (!JS_IsFunction(wctx.ctx, f)) return col;
-    const j_c = jsNewString(wctx.ctx, col);
+    if (!JS_IsFunction(wctx.ctx, f)) return norm_in;
+    const j_c = jsNewString(wctx.ctx, norm_in);
     defer JS_FreeValue(wctx.ctx, j_c);
     let args: [1]JSValue = [j_c];
     const js_ret = JS_Call(wctx.ctx, f, wctx.global_obj, 1, unsafe { @ptrCast(&args[0]) });
@@ -3255,6 +3355,242 @@ fn wpResolveInheritInStr(wctx: WpCtx, el: JSValue, raw: []const u8, depth: i32):
     return wpTrim(out.items);
 }
 
+fn wpEvalSimpleCssIf(wctx: WpCtx, raw: []const u8): ([]const u8)? {
+    const t = wpTrim(raw);
+    if (t.len < 5 || !wpStartsWithIgnoreCase(t, "if(") || t[t.len - 1] != ')') return null;
+    const body = wpTrim(t[3 .. t.len - 1]);
+    // Split top-level branches by ';'
+    let b_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i <= body.len) : (i += 1) {
+        let is_sep = (i == body.len);
+        if (!is_sep) {
+            const ch = body[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < body.len) i += 1
+                else if (ch == in_q) in_q = 0;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') in_q = ch
+            else if (ch == '(') d += 1
+            else if (ch == ')') { if (d > 0) d -= 1; }
+            else if (ch == ';' && d == 0) is_sep = true;
+        }
+        if (!is_sep) continue;
+        const branch = wpTrim(body[b_start..i]);
+        b_start = i + 1;
+        if (branch.len == 0) continue;
+        // Find top-level ':'
+        let col_pos: usize? = null;
+        let cd: i32 = 0;
+        let cq: u8 = 0;
+        let ci: usize = 0;
+        while (ci < branch.len) : (ci += 1) {
+            const c = branch[ci];
+            if (cq != 0) {
+                if (c == '\\' && ci + 1 < branch.len) ci += 1
+                else if (c == cq) cq = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') cq = c
+            else if (c == '(') cd += 1
+            else if (c == ')') { if (cd > 0) cd -= 1; }
+            else if (c == ':' && cd == 0) { col_pos = ci; break; }
+        }
+        const cp = col_pos ?? continue;
+        const cond = wpTrim(branch[0..cp]);
+        const val = wpTrim(branch[cp + 1 ..]);
+        if (wpEqlIgnoreCase(cond, "else")) return val;
+        if (cond.len > 7 && wpStartsWithIgnoreCase(cond, "style(") && cond[cond.len - 1] == ')') {
+            const inner = wpTrim(cond[6 .. cond.len - 1]);
+            // Support --prop > rhs, >=, <, <=, =, :
+            if (wpStartsWithIgnoreCase(inner, "--")) {
+                let k_end: usize = 2;
+                while (k_end < inner.len && !wpIsWs(inner[k_end]) && inner[k_end] != ':' &&
+                    inner[k_end] != '>' && inner[k_end] != '<' && inner[k_end] != '=') : (k_end += 1) {}
+                const prop_k = inner[0..k_end];
+                const cur_v_opt = wpMapGetOpt(wctx, wctx.computed_map, prop_k);
+                const cur_v = wpTrim(cur_v_opt ?? "");
+                const rest = wpTrim(inner[k_end..]);
+                if (rest.len == 0) {
+                    if (cur_v.len > 0) return val;
+                } else if (rest[0] == ':') {
+                    const rhs = wpTrim(rest[1..]);
+                    if (std.mem.eql(u8, cur_v, rhs)) return val;
+                } else {
+                    let op_kind: u8 = 0;
+                    let rhs_raw: []const u8 = "";
+                    if (rest.len >= 2 && rest[0] == '>' && rest[1] == '=') { op_kind = 1; rhs_raw = wpTrim(rest[2..]); }
+                    else if (rest.len >= 2 && rest[0] == '<' && rest[1] == '=') { op_kind = 2; rhs_raw = wpTrim(rest[2..]); }
+                    else if (rest[0] == '>') { op_kind = 3; rhs_raw = wpTrim(rest[1..]); }
+                    else if (rest[0] == '<') { op_kind = 4; rhs_raw = wpTrim(rest[1..]); }
+                    else if (rest[0] == '=') { op_kind = 5; rhs_raw = wpTrim(rest[1..]); }
+                    if (op_kind > 0) {
+                        const lhs_n = std.fmt.parseFloat(f64, cur_v) catch null;
+                        const rhs_n = std.fmt.parseFloat(f64, rhs_raw) catch null;
+                        if (lhs_n != null && rhs_n != null) {
+                            const ok = if (op_kind == 1) (lhs_n.? >= rhs_n.?)
+                                else if (op_kind == 2) (lhs_n.? <= rhs_n.?)
+                                else if (op_kind == 3) (lhs_n.? > rhs_n.?)
+                                else if (op_kind == 4) (lhs_n.? < rhs_n.?)
+                                else (lhs_n.? == rhs_n.?);
+                            if (ok) return val;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return null;
+}
+
+fn wpHasRandomItemCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 12 <= s.len) : (i += 1) {
+        const prev_ok = (i == 0) || (!wpIsAlpha(s[i - 1]) && !wpIsDigit(s[i - 1]) && s[i - 1] != '_' && s[i - 1] != '-');
+        if (prev_ok && wpStartsWithIgnoreCase(s[i..], "random-item(")) return true;
+    }
+    return false;
+}
+
+fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const u8)? {
+    if (depth > 8 || !wpHasRandomItemCall(raw)) return raw;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const prev_ok = (i == 0) || (!wpIsAlpha(raw[i - 1]) && !wpIsDigit(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
+        if (prev_ok && i + 12 <= raw.len && wpStartsWithIgnoreCase(raw[i..], "random-item(")) {
+            let j: usize = i + 12;
+            let d: i32 = 1;
+            let in_q: u8 = 0;
+            while (j < raw.len && d > 0) : (j += 1) {
+                const ch = raw[j];
+                if (in_q != 0) {
+                    if (ch == '\\' && j + 1 < raw.len) j += 1
+                    else if (ch == in_q) in_q = 0;
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') in_q = ch
+                else if (ch == '(') d += 1
+                else if (ch == ')') d -= 1;
+            }
+            if (d == 0) {
+                const inner = raw[i + 12 .. j - 1];
+                const parts = wpSplitTopLevelCommaLocal(wctx.alloc, inner);
+                if (parts.len >= 2) {
+                    const opt_s = wpTrim(parts[0]);
+                    const n_items = parts.len - 1;
+                    let pick_idx: usize = 0;
+                    if (wpStartsWithIgnoreCase(opt_s, "fixed ")) {
+                        const num_s = wpTrim(opt_s[6..]);
+                        if (pv := std.fmt.parseFloat(f64, num_s) catch null) {
+                            const clamped = @max(0.0, @min(1.0, pv));
+                            const nf: f64 = @floatFromInt(n_items);
+                            const raw_idx: usize = @intFromFloat(@floor(clamped * nf));
+                            pick_idx = if (raw_idx >= n_items) (n_items - 1) else raw_idx;
+                        }
+                    }
+                    let chosen = wpTrim(parts[1 + pick_idx]);
+                    if (chosen.len >= 2 && chosen[0] == '{' && chosen[chosen.len - 1] == '}') {
+                        chosen = wpTrim(chosen[1 .. chosen.len - 1]);
+                    }
+                    const sub = wpResolveRandomItemInStr(wctx, chosen, depth + 1) ?? return null;
+                    if (wpContainsIgnoreCase(sub, "var(")) return null;
+                    out.appendSlice(wctx.alloc, sub) catch return raw;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(wctx.alloc, raw[i]) catch return raw;
+        i += 1;
+    }
+    return wpTrim(out.items);
+}
+
+fn wpApplyRandomItemFunctions(wctx: WpCtx) {
+    const ent_fn = wpGetPropStr(wctx.ctx, wctx.computed_map, "entries");
+    defer JS_FreeValue(wctx.ctx, ent_fn);
+    if (!JS_IsFunction(wctx.ctx, ent_fn)) return;
+    const it = JS_Call(wctx.ctx, ent_fn, wctx.computed_map, 0, unsafe { @ptrCast(&wctx.element) });
+    if (jsIsException(it)) {
+        wpClearEx(wctx.ctx);
+        return;
+    }
+    defer JS_FreeValue(wctx.ctx, it);
+    const next_fn = wpGetPropStr(wctx.ctx, it, "next");
+    defer JS_FreeValue(wctx.ctx, next_fn);
+    if (!JS_IsFunction(wctx.ctx, next_fn)) return;
+
+    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    let deletes_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    while (true) {
+        const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
+        if (jsIsException(step)) {
+            wpClearEx(wctx.ctx);
+            break;
+        }
+        defer JS_FreeValue(wctx.ctx, step);
+        const done_v = wpGetPropStr(wctx.ctx, step, "done");
+        const is_done = JS_ToBool(wctx.ctx, done_v) > 0;
+        JS_FreeValue(wctx.ctx, done_v);
+        if (is_done) break;
+        const pair = wpGetPropStr(wctx.ctx, step, "value");
+        defer JS_FreeValue(wctx.ctx, pair);
+        if (!wpIsObj(pair)) continue;
+        const j_k = JS_GetPropertyUint32(wctx.ctx, pair, 0);
+        const j_v = JS_GetPropertyUint32(wctx.ctx, pair, 1);
+        defer JS_FreeValue(wctx.ctx, j_k);
+        defer JS_FreeValue(wctx.ctx, j_v);
+        if (j_v.tag == JS_TAG_STRING) {
+            const raw_v = wpJsToStr(wctx, j_v);
+            if (wpHasRandomItemCall(raw_v)) {
+                const key = wpJsToStr(wctx, j_k);
+                if (std.mem.startsWith(u8, key, "--")) continue;
+                if (nv := wpResolveRandomItemInStr(wctx, raw_v, 0)) {
+                    updates_k.append(wctx.alloc, key) catch break;
+                    updates_v.append(wctx.alloc, nv) catch break;
+                } else {
+                    deletes_k.append(wctx.alloc, key) catch break;
+                }
+            }
+        }
+    }
+    let di: usize = 0;
+    while (di < deletes_k.items.len) : (di += 1) {
+        wpMapDelete(wctx.ctx, wctx.computed_map, deletes_k.items[di]);
+    }
+    let ui: usize = 0;
+    while (ui < updates_k.items.len) : (ui += 1) {
+        const k = updates_k.items[ui];
+        const v = updates_v.items[ui];
+        wpMapSet(wctx.ctx, wctx.computed_map, k, v);
+        if (std.mem.eql(u8, k, "margin") || std.mem.eql(u8, k, "padding")) {
+            const toks = wpSplitTopLevelWs(wctx.alloc, v);
+            if (toks.len >= 1 && toks.len <= 4) {
+                const t_v = toks[0];
+                const r_v = if (toks.len >= 2) toks[1] else toks[0];
+                const b_v = if (toks.len >= 3) toks[2] else toks[0];
+                const l_v = if (toks.len >= 4) toks[3] else r_v;
+                if (std.mem.eql(u8, k, "margin")) {
+                    wpMapSet(wctx.ctx, wctx.computed_map, "margin-top", t_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "margin-right", r_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "margin-bottom", b_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "margin-left", l_v);
+                } else {
+                    wpMapSet(wctx.ctx, wctx.computed_map, "padding-top", t_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "padding-right", r_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "padding-bottom", b_v);
+                    wpMapSet(wctx.ctx, wctx.computed_map, "padding-left", l_v);
+                }
+            }
+        }
+    }
+}
+
 fn wpApplyInheritFunctions(wctx: WpCtx) {
     const ent_fn = wpGetPropStr(wctx.ctx, wctx.computed_map, "entries");
     defer JS_FreeValue(wctx.ctx, ent_fn);
@@ -3294,6 +3630,7 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
             if (wpHasInheritCall(raw_v)) {
                 const key = wpJsToStr(wctx, j_k);
                 let nv = wpResolveInheritInStr(wctx, wctx.element, raw_v, 0);
+                if (if_res := wpEvalSimpleCssIf(wctx, nv)) nv = if_res;
                 nv = wpSimplifySibCalc(wctx.alloc, nv);
                 updates_k.append(wctx.alloc, key) catch break;
                 updates_v.append(wctx.alloc, nv) catch break;
@@ -3577,6 +3914,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
 
     wpApplySiblingFunctions(wctx);
     wpApplyInheritFunctions(wctx);
+    wpApplyRandomItemFunctions(wctx);
 
     if (wpMapHas(wctx.ctx, wctx.computed_map, "flow-tolerance")) {
         const ft = wpTrim(wpMapGet(wctx, wctx.computed_map, "flow-tolerance"));
@@ -4449,8 +4787,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
             }
         } else if (wpStartsWithIgnoreCase(w_raw, "calc(") &&
-            std.mem.indexOfScalar(u8, w_raw, '/') != null &&
-            std.mem.indexOfScalar(u8, w_raw, '*') != null) {
+            ((std.mem.indexOfScalar(u8, w_raw, '/') != null && std.mem.indexOfScalar(u8, w_raw, '*') != null) ||
+             (w_raw.len > 5 && std.mem.indexOf(u8, w_raw[5..], "calc(") != null &&
+              (wpMapGet(wctx, wctx.computed_map, "min-width").len == 0 || wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "min-width")), "auto")) &&
+              (wpMapGet(wctx, wctx.computed_map, "max-width").len == 0 || wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "max-width")), "none"))))) {
             const cbw = wpGetCbW(wctx, &st);
             const lh_raw_w = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height")));
             let el_lh_w = font_size * 1.2;

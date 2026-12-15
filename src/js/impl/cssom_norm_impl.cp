@@ -1885,6 +1885,29 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
     const is_rgb_none = (startsWithIgnoreCase(s, "rgb(") || startsWithIgnoreCase(s, "rgba(")) && indexOfStrIgnoreCase(s, "none") != null;
     const is_color_calc = startsWithIgnoreCase(s, "color(") && indexOfStrIgnoreCase(s, "calc(") != null;
+    let is_canon_srgb_none8 = false;
+    if (std.mem.startsWith(u8, s, "color(srgb ") && s[s.len - 1] == ')' &&
+        std.mem.indexOf(u8, s, "none") != null &&
+        std.mem.indexOfScalar(u8, s, '%') == null &&
+        std.mem.indexOf(u8, s, "calc(") == null &&
+        std.mem.indexOf(u8, s, "var(") == null &&
+        std.mem.indexOf(u8, s, "currentcolor") == null)
+    {
+        let ci: usize = 11;
+        while (ci < s.len - 1) : (ci += 1) {
+            if (s[ci] == '.') {
+                let cj = ci + 1;
+                while (cj < s.len - 1 && s[cj] >= '0' && s[cj] <= '9') : (cj += 1) {}
+                const frac_len = cj - (ci + 1);
+                if ((frac_len == 7 || frac_len == 8) && s[cj - 1] != '0') {
+                    is_canon_srgb_none8 = true;
+                    break;
+                }
+                ci = cj;
+            }
+        }
+    }
+    if (is_canon_srgb_none8) return nctx.alloc.dupe(u8, s) catch val;
     if (!is_rgb_none && !is_color_calc) {
         if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     }
