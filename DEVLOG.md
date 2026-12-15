@@ -5954,3 +5954,7 @@
 ### Phase 1679 (2026-12-15): +30 Files to 9,632 (81.7% / 82.2% Runnable) — WebMCP +23, CSS Position +7
 - **WebMCP Frame Tree Registry & Abort Timing**: Registering each document's `ModelContext` in `top_win.__capsurf_mc_nodes` with `allow="tools ..."` Permissions Policy checks and macrotask `AbortError` + `toolcancel` propagation flipped 23 `/webmcp/imperative/` files (0 regressions).
 - **QuickJS-NG `JS_IsArray(val)`**: QuickJS-NG uses single-argument `JS_IsArray(val): bool` (unlike upstream QuickJS's 2-arg `JS_IsArray(ctx, val): int`).
+
+### Phase 1680 (2026-12-15): +16 Files (0 Regressions) to 9,648 (81.8% / 82.4% Runnable) — CSSOM +11, XHR +5
+- **CSSOM `@namespace` & Constructable StyleSheet**: Supporting `@namespace` in `parseAndConstructRule` + `HierarchyRequestError` ordering + `SecurityError` on cross-origin `cssRules` flipped 11 `/css/cssom/` files cleanly to `102/122` (`95.4%` subtests).
+- **XHR Runner Follow-up Identified**: `1680B` noted `src/eval/wpt_native_runner.cp:4921` returns UTF-8 `"\xe2\x80\xa6"` for `x-custom-header-bytes` (breaking ByteString in `new Headers()` across 6 `headers.py` XHR tests) and missing `.py` endpoints (`delay.py`/`chunked.py`/`form.py`/preflight) for ~12 more XHR tests.

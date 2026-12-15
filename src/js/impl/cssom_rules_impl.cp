@@ -1078,7 +1078,14 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     }
     if (data.rule_type == CSS_KEYFRAMES_RULE) {
         buf.appendSlice(alloc, "@keyframes ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        const kf_n = getOptSliceOrEmpty(data.name);
+        if (crNeedsQuotedKeyframeName(kf_n)) {
+            buf.append(alloc, '"') catch {};
+            crAppendEscapedCssString(alloc, &buf, kf_n);
+            buf.append(alloc, '"') catch {};
+        } else {
+            buf.appendSlice(alloc, kf_n) catch {};
+        }
         buf.appendSlice(alloc, " { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
         buf.appendSlice(alloc, " }") catch {};
@@ -1105,7 +1112,7 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     }
     if (data.rule_type == CSS_IMPORT_RULE) {
         buf.appendSlice(alloc, "@import url(\"") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.href)) catch {};
+        crAppendEscapedCssString(alloc, &buf, getOptSliceOrEmpty(data.href));
         buf.appendSlice(alloc, "\")") catch {};
         if (ln := data.layer_name) {
             if (ln.len > 0) {
@@ -1145,7 +1152,7 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
             }
         }
         buf.appendSlice(alloc, "url(\"") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.namespace_uri)) catch {};
+        crAppendEscapedCssString(alloc, &buf, getOptSliceOrEmpty(data.namespace_uri));
         buf.appendSlice(alloc, "\");") catch {};
         return jsNewString(ctx, buf.items);
     }
@@ -1702,9 +1709,234 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
         if (has_layer) setOptSlice(&rdata.layer_name, layer_slice);
         if (has_supports) setOptSlice(&rdata.supports_text, supports_slice);
         rdata.media = createMediaListInstance(ctx, media_text, on_mutate);
-        rdata.style_sheet = jsNull();
+        if (!jsIsNull(parent_sheet) && !jsIsUndefined(parent_sheet)) {
+            rdata.style_sheet = crCreateImportChildSheet(ctx, rule, parent_sheet, href_slice);
+        } else {
+            rdata.style_sheet = jsNull();
+        }
     }
     return rule;
+}
+
+fn crAppendEscapedCssString(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch == '"' || ch == '\\') {
+            buf.append(alloc, '\\') catch {};
+            buf.append(alloc, ch) catch {};
+        } else if (ch == '\n' || ch == '\r' || ch == 0x0C) {
+            let hbuf: [8]u8 = undefined;
+            const esc = std.fmt.bufPrint(&hbuf, "\\{x} ", .{ch}) catch "";
+            buf.appendSlice(alloc, esc) catch {};
+        } else {
+            buf.append(alloc, ch) catch {};
+        }
+    }
+}
+
+fn crNeedsQuotedKeyframeName(name: []const u8): bool {
+    if (name.len == 0) return true;
+    if (std.ascii.eqlIgnoreCase(name, "initial") ||
+        std.ascii.eqlIgnoreCase(name, "inherit") ||
+        std.ascii.eqlIgnoreCase(name, "unset") ||
+        std.ascii.eqlIgnoreCase(name, "revert") ||
+        std.ascii.eqlIgnoreCase(name, "revert-layer") ||
+        std.ascii.eqlIgnoreCase(name, "default") ||
+        std.ascii.eqlIgnoreCase(name, "none"))
+    {
+        return true;
+    }
+    let i: usize = 0;
+    while (i < name.len) : (i += 1) {
+        const ch = name[i];
+        const ok = ch >= 0x80 || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+        if (!ok) return true;
+    }
+    return false;
+}
+
+fn crHasTrailingGarbage(tail: []const u8): bool {
+    let i: usize = 0;
+    while (i < tail.len) {
+        const ch = tail[i];
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == 0x0C) {
+            i += 1;
+            continue;
+        }
+        if (ch == '/' && i + 1 < tail.len && tail[i + 1] == '*') {
+            i += 2;
+            let closed = false;
+            while (i + 1 < tail.len) : (i += 1) {
+                if (tail[i] == '*' && tail[i + 1] == '/') {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+            }
+            if (!closed) return false;
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn crCreateImportChildSheet(ctx: *JSContext, import_rule: JSValue, parent_sheet: JSValue, href_slice: []const u8): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_css_style_sheet_class_id);
+    if (jsIsException(obj)) return jsNull();
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(CSSStyleSheetData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsNull();
+    };
+    data.* = CSSStyleSheetData {
+        owner_node: jsNull(),
+        owner_rule: JS_DupValue(ctx, import_rule),
+        parent_style_sheet: JS_DupValue(ctx, parent_sheet),
+        media: createMediaListInstance(ctx, "", jsUndefined()),
+        rules_list: createCSSRuleListInstance(ctx),
+        title: null,
+        href: if (href_slice.len > 0) dupSliceAlloc(href_slice) else null,
+        base_url: null,
+        last_parsed_text: null,
+        loaded_href: null,
+        final_url: null,
+        cascade_css_text: dupSliceAlloc(""),
+        disabled: false,
+        constructed: false,
+        origin_clean: true,
+        has_cssom_mutation: false,
+    };
+    JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+fn crParseNamespaceRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    let rest = trimAscii(trimmed[10..]);
+    if (rest.len > 0 && rest[rest.len - 1] == ';') {
+        rest = trimAscii(rest[0..(rest.len - 1)]);
+    }
+    if (rest.len == 0) {
+        return webidlThrowDOMException(ctx, "Invalid @namespace rule.", "SyntaxError");
+    }
+
+    let prefix_slice: []const u8 = "";
+    const starts_uri = std.ascii.startsWithIgnoreCase(rest, "url(") || rest[0] == '"' || rest[0] == '\'';
+    if (!starts_uri) {
+        let idx: usize = 0;
+        while (idx < rest.len) : (idx += 1) {
+            const ch = rest[idx];
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '"' || ch == '\'') break;
+        }
+        prefix_slice = rest[0..idx];
+        if (prefix_slice.len == 0) {
+            return webidlThrowDOMException(ctx, "Invalid @namespace prefix.", "SyntaxError");
+        }
+        rest = trimAscii(rest[idx..]);
+    }
+
+    if (rest.len == 0) {
+        return webidlThrowDOMException(ctx, "Invalid @namespace URI.", "SyntaxError");
+    }
+
+    let uri_slice: []const u8 = "";
+    if (std.ascii.startsWithIgnoreCase(rest, "url(")) {
+        const close_p = crFindMatchingParen(rest, 3) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @namespace url.", "SyntaxError");
+        };
+        uri_slice = crUnquoteTrim(rest[4..close_p]);
+        rest = trimAscii(rest[(close_p + 1)..]);
+    } else if (rest[0] == '"' || rest[0] == '\'') {
+        const q = rest[0];
+        let i: usize = 1;
+        let found_end: (usize)? = null;
+        while (i < rest.len) : (i += 1) {
+            if (rest[i] == '\\' && i + 1 < rest.len) {
+                i += 1;
+                continue;
+            }
+            if (rest[i] == q) {
+                found_end = i;
+                break;
+            }
+        }
+        const end_q = found_end orelse return webidlThrowDOMException(ctx, "Invalid @namespace URI string.", "SyntaxError");
+        uri_slice = rest[1..end_q];
+        rest = trimAscii(rest[(end_q + 1)..]);
+    } else {
+        return webidlThrowDOMException(ctx, "Invalid @namespace URI.", "SyntaxError");
+    }
+
+    if (rest.len > 0 && rest[0] == ';') {
+        rest = trimAscii(rest[1..]);
+    }
+    if (crHasTrailingGarbage(rest)) {
+        return webidlThrowDOMException(ctx, "Invalid @namespace rule.", "SyntaxError");
+    }
+
+    const rule = createCSSRuleInstance(ctx, g_css_namespace_rule_class_id, CSS_NAMESPACE_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_namespace_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        setOptSlice(&rdata.prefix, prefix_slice);
+        setOptSlice(&rdata.namespace_uri, uri_slice);
+    }
+    return rule;
+}
+
+fn crResolveCssUrlsAgainstBase(ctx: *JSContext, alloc: std.mem.Allocator, css_text: []const u8, base_url: []const u8): []u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const url_ctor = JS_GetPropertyStr(ctx, g, "URL");
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) {
+        out.appendSlice(alloc, css_text) catch {};
+        return out.toOwnedSlice(alloc) catch { return alloc.alloc(u8, 0) catch unreachable; };
+    }
+    const base_js = jsNewString(ctx, base_url);
+    defer JS_FreeValue(ctx, base_js);
+
+    let i: usize = 0;
+    while (i < css_text.len) {
+        if (i + 4 <= css_text.len && std.ascii.startsWithIgnoreCase(css_text[i..], "url(")) {
+            if (close_p := crFindMatchingParen(css_text, i + 3)) {
+                const raw_inner = trimAscii(css_text[(i + 4)..close_p]);
+                const unquoted = crUnquoteTrim(raw_inner);
+                if (unquoted.len > 0 && !std.mem.startsWith(u8, unquoted, "#")) {
+                    const rel_js = jsNewString(ctx, unquoted);
+                    let uargs: [2]JSValue = [rel_js, base_js];
+                    const u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                    JS_FreeValue(ctx, rel_js);
+                    if (!jsIsException(u_obj)) {
+                        const href_v = JS_GetPropertyStr(ctx, u_obj, "href");
+                        if (href_s := jsValToSliceAlloc(ctx, href_v)) {
+                            out.appendSlice(alloc, "url(\"") catch {};
+                            crAppendEscapedCssString(alloc, &out, href_s);
+                            out.appendSlice(alloc, "\")") catch {};
+                            freeSliceAlloc(href_s);
+                            JS_FreeValue(ctx, href_v);
+                            JS_FreeValue(ctx, u_obj);
+                            i = close_p + 1;
+                            continue;
+                        }
+                        JS_FreeValue(ctx, href_v);
+                        JS_FreeValue(ctx, u_obj);
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                }
+            }
+        }
+        out.append(alloc, css_text[i]) catch {};
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch { return alloc.alloc(u8, 0) catch unreachable; };
 }
 
 fn crAppendEscapedCssIdent(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), ident: []const u8) {
@@ -2236,6 +2468,10 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         return crParseImportRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
 
+    if (crStartsWithAtKeyword(trimmed, "@namespace")) {
+        return crParseNamespaceRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
     if (crStartsWithAtKeyword(trimmed, "@font-palette-values")) {
         return crParseFontPaletteValuesRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
@@ -2360,7 +2596,13 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
             return webidlThrowDOMException(ctx, "Invalid @keyframes rule.", "SyntaxError");
         };
-        const kf_name = trimAscii(trimmed[10..open_brace]);
+        if (crHasTrailingGarbage(trimmed[(close_brace + 1)..])) {
+            return webidlThrowDOMException(ctx, "Invalid @keyframes rule.", "SyntaxError");
+        }
+        let kf_name = trimAscii(trimmed[10..open_brace]);
+        if (kf_name.len >= 2 && ((kf_name[0] == '"' && kf_name[kf_name.len - 1] == '"') || (kf_name[0] == '\'' && kf_name[kf_name.len - 1] == '\''))) {
+            kf_name = kf_name[1..(kf_name.len - 1)];
+        }
         const body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
         const rule = createCSSRuleInstance(ctx, g_css_keyframes_rule_class_id, CSS_KEYFRAMES_RULE);
         if (jsIsException(rule)) return rule;
@@ -2453,6 +2695,9 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     };
     if (close_brace < open_brace) {
+        return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
+    }
+    if (crHasTrailingGarbage(trimmed[(close_brace + 1)..])) {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule.", "SyntaxError");
     }
     const sel = trimAscii(trimmed[0..open_brace]);
@@ -4777,7 +5022,17 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
             JS_FreeValue(ctx, ct);
         }
     }
-    setOptSlice(&data.cascade_css_text, buf.items);
+    if (bu := data.base_url) {
+        if (bu.len > 0 && buf.items.len > 0) {
+            const resolved = crResolveCssUrlsAgainstBase(ctx, alloc, buf.items, bu);
+            defer alloc.free(resolved);
+            setOptSlice(&data.cascade_css_text, resolved);
+        } else {
+            setOptSlice(&data.cascade_css_text, buf.items);
+        }
+    } else {
+        setOptSlice(&data.cascade_css_text, buf.items);
+    }
     data.has_cssom_mutation = true;
 
     if (sheetIsStyleElement(ctx, data.owner_node)) {
@@ -4920,7 +5175,16 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                 let c_args: [4]JSValue = [chunk, sheet_val, jsNull(), jsUndefined()];
                 const rule = JS_Call(ctx, construct_fn, jsUndefined(), 4, unsafe { @ptrCast(&c_args[0]) });
                 if (!jsIsException(rule) && !jsIsNull(rule) && !jsIsUndefined(rule)) {
-                    ruleListAppendRule(ctx, data.rules_list, rule);
+                    let skip_import = false;
+                    if (data.constructed) {
+                        if (rp := getCSSRuleOpaque(rule)) {
+                            const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+                            if (rdata.rule_type == CSS_IMPORT_RULE) skip_import = true;
+                        }
+                    }
+                    if (!skip_import) {
+                        ruleListAppendRule(ctx, data.rules_list, rule);
+                    }
                 }
                 JS_FreeValue(ctx, rule);
                 JS_FreeValue(ctx, chunk);
@@ -4973,7 +5237,16 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                     if (jsIsException(rule)) {
                         JS_FreeValue(ctx, JS_GetException(ctx));
                     } else if (!jsIsNull(rule) && !jsIsUndefined(rule)) {
-                        ruleListAppendRule(ctx, data.rules_list, rule);
+                        let skip_import = false;
+                        if (data.constructed) {
+                            if (rp := getCSSRuleOpaque(rule)) {
+                                const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+                                if (rdata.rule_type == CSS_IMPORT_RULE) skip_import = true;
+                            }
+                        }
+                        if (!skip_import) {
+                            ruleListAppendRule(ctx, data.rules_list, rule);
+                        }
                     }
                     JS_FreeValue(ctx, rule);
                 }
@@ -4988,7 +5261,16 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                 if (jsIsException(rule)) {
                     JS_FreeValue(ctx, JS_GetException(ctx));
                 } else if (!jsIsNull(rule) && !jsIsUndefined(rule)) {
-                    ruleListAppendRule(ctx, data.rules_list, rule);
+                    let skip_import = false;
+                    if (data.constructed) {
+                        if (rp := getCSSRuleOpaque(rule)) {
+                            const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+                            if (rdata.rule_type == CSS_IMPORT_RULE) skip_import = true;
+                        }
+                    }
+                    if (!skip_import) {
+                        ruleListAppendRule(ctx, data.rules_list, rule);
+                    }
                 }
                 JS_FreeValue(ctx, rule);
             }
@@ -5203,8 +5485,10 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     let init_disabled = false;
     let init_media: ([]u8)? = null;
     let init_title: ([]u8)? = null;
+    let init_base_url: ([]u8)? = null;
     defer freeOptSliceAlloc(init_media);
     defer freeOptSliceAlloc(init_title);
+    defer freeOptSliceAlloc(init_base_url);
 
     if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] })) {
         const arg0 = unsafe { argv[0] };
@@ -5252,6 +5536,40 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
                 }
             }
             JS_FreeValue(ctx, m_val);
+
+            const bu_val = JS_GetPropertyStr(ctx, arg0, "baseURL");
+            if (!jsIsUndefined(bu_val)) {
+                const g = JS_GetGlobalObject(ctx);
+                const url_ctor = JS_GetPropertyStr(ctx, g, "URL");
+                let u_obj = jsUndefined();
+                if (JS_IsFunction(ctx, url_ctor)) {
+                    if (doc_u := sheetGetDocOriginUrl(ctx, jsNull())) {
+                        const doc_u_js = jsNewString(ctx, doc_u);
+                        let uargs: [2]JSValue = [bu_val, doc_u_js];
+                        u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                        JS_FreeValue(ctx, doc_u_js);
+                        freeSliceAlloc(doc_u);
+                    } else {
+                        let uargs: [1]JSValue = [bu_val];
+                        u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&uargs[0])) };
+                    }
+                }
+                JS_FreeValue(ctx, url_ctor);
+                JS_FreeValue(ctx, g);
+                JS_FreeValue(ctx, bu_val);
+                if (jsIsException(u_obj)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    JS_FreeValue(ctx, init_owner);
+                    JS_FreeValue(ctx, obj);
+                    return webidlThrowDOMException(ctx, "Failed to construct 'CSSStyleSheet': Invalid baseURL.", "NotAllowedError");
+                }
+                const href_v = JS_GetPropertyStr(ctx, u_obj, "href");
+                init_base_url = jsValToSliceAlloc(ctx, href_v);
+                JS_FreeValue(ctx, href_v);
+                JS_FreeValue(ctx, u_obj);
+            } else {
+                JS_FreeValue(ctx, bu_val);
+            }
         }
     }
 
@@ -5285,7 +5603,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         rules_list: createCSSRuleListInstance(ctx),
         title: if (t := init_title) dupSliceAlloc(t) else null,
         href: init_href,
-        base_url: null,
+        base_url: if (bu := init_base_url) dupSliceAlloc(bu) else null,
         last_parsed_text: null,
         loaded_href: null,
         final_url: null,
@@ -5389,7 +5707,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
     sheetRefreshOriginClean(ctx, this_val, data);
     if (!data.origin_clean) {
-        return createCSSRuleListInstance(ctx);
+        return webidlThrowDOMException(ctx, "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
     }
     if (!data.constructed && data.last_parsed_text == null && sheetIsStyleElement(ctx, data.owner_node)) {
         const tc_val = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "textContent") };
@@ -5458,6 +5776,48 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     if (jsIsException(rule)) return rule;
     if (jsIsNull(rule) || jsIsUndefined(rule)) {
         return webidlThrowDOMException(ctx, "Failed to parse CSS rule", "SyntaxError");
+    }
+    if (rp := getCSSRuleOpaque(rule)) {
+        const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+        if (rdata.rule_type == CSS_IMPORT_RULE) {
+            if (data.constructed) {
+                JS_FreeValue(ctx, rule);
+                return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "NotAllowedError");
+            }
+            // @import cannot be inserted after any non-@charset/@import rule
+            let k: usize = 0;
+            while (k < uidx) : (k += 1) {
+                if (ep := getCSSRuleOpaque(rl.rules.items[k])) {
+                    const edata = unsafe { @as(*const CSSRuleData, @ptrCast(ep)) };
+                    if (edata.rule_type != CSS_CHARSET_RULE && edata.rule_type != CSS_IMPORT_RULE) {
+                        JS_FreeValue(ctx, rule);
+                        return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': '@import' rules must precede all other rules.", "HierarchyRequestError");
+                    }
+                }
+            }
+        } else if (rdata.rule_type == CSS_NAMESPACE_RULE) {
+            // @namespace cannot be inserted before an @import or after a regular rule
+            let k: usize = 0;
+            while (k < uidx) : (k += 1) {
+                if (ep := getCSSRuleOpaque(rl.rules.items[k])) {
+                    const edata = unsafe { @as(*const CSSRuleData, @ptrCast(ep)) };
+                    if (edata.rule_type != CSS_CHARSET_RULE && edata.rule_type != CSS_IMPORT_RULE && edata.rule_type != CSS_NAMESPACE_RULE) {
+                        JS_FreeValue(ctx, rule);
+                        return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': '@namespace' rules must precede style rules.", "HierarchyRequestError");
+                    }
+                }
+            }
+            let m: usize = uidx;
+            while (m < rl.rules.items.len) : (m += 1) {
+                if (ep := getCSSRuleOpaque(rl.rules.items[m])) {
+                    const edata = unsafe { @as(*const CSSRuleData, @ptrCast(ep)) };
+                    if (edata.rule_type == CSS_CHARSET_RULE || edata.rule_type == CSS_IMPORT_RULE) {
+                        JS_FreeValue(ctx, rule);
+                        return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': '@namespace' rules cannot precede '@import' rules.", "HierarchyRequestError");
+                    }
+                }
+            }
+        }
     }
     rl.rules.insert(std.heap.c_allocator, uidx, rule) catch {
         JS_FreeValue(ctx, rule);
@@ -5567,19 +5927,8 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
     defer JS_FreeValue(ctx, resolving[1]);
 
     if (!data.constructed) {
-        const err_obj = webidlThrowDOMException(ctx, "Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError");
-        * = err_obj;
-        const g = JS_GetGlobalObject(ctx);
-        const dom_exc = JS_GetPropertyStr(ctx, g, "DOMException");
-        let e_args: [2]JSValue = [
-            jsNewString(ctx, "Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets."),
-            jsNewString(ctx, "NotAllowedError"),
-        ];
-        const exc_val = JS_Call(ctx, dom_exc, jsUndefined(), 2, unsafe { @ptrCast(&e_args[0]) });
-        JS_FreeValue(ctx, e_args[0]);
-        JS_FreeValue(ctx, e_args[1]);
-        JS_FreeValue(ctx, dom_exc);
-        JS_FreeValue(ctx, g);
+        * = webidlThrowDOMException(ctx, "Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError");
+        const exc_val = JS_GetException(ctx);
         let r_args: [1]JSValue = [exc_val];
         const call_res = JS_Call(ctx, resolving[1], jsUndefined(), 1, unsafe { @ptrCast(&r_args[0]) });
         JS_FreeValue(ctx, call_res);

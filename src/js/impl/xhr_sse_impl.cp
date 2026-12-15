@@ -35,6 +35,7 @@ import {
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
+    JS_NewArray,
     JS_NewObjectClass,
     JS_SetClassProto,
     JS_SetPrototype,
@@ -45,6 +46,7 @@ import {
     JS_GetProperty,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
@@ -162,6 +164,8 @@ struct XhrData {
     req_headers: std.ArrayListUnmanaged(XhrHeaderKV),
     resp_headers: std.ArrayListUnmanaged(XhrHeaderKV),
     upload_obj: JSValue,
+    send_gen: u32,
+    timeout_timer_id: i32,
 }
 
 struct EventSourceData {
@@ -703,6 +707,8 @@ fn xhrEtSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
         req_headers: .empty,
         resp_headers: .empty,
         upload_obj: jsUndefined(),
+        send_gen: 0,
+        timeout_timer_id: 0,
     };
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;
@@ -783,6 +789,9 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     const ptr = webidlCheckBrand(ctx, this_val, g_xhr_class_id);
     if (ptr == null) return jsException();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
+    if (d.ready_state < 3 && d.response_type.len > 0 && !std.mem.eql(u8, d.response_type, "text")) {
+        return jsNull();
+    }
     return JS_DupValue(ctx, d.response_val);
 }
 
@@ -912,6 +921,8 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     }
 
     d.async_flag = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) jsToBool(ctx, unsafe { argv[2] }) else true;
+    xhrClearTimeoutTimer(ctx, d);
+    d.send_gen +%= 1;
     freeHeaderList(&d.req_headers);
     d.req_headers = .empty;
     freeHeaderList(&d.resp_headers);
@@ -1054,14 +1065,97 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     return jsUndefined();
 }
 
+fn xhrClearTimeoutTimer(ctx: *JSContext, d: *XhrData) {
+    if (d.timeout_timer_id <= 0) return;
+    const tid = d.timeout_timer_id;
+    d.timeout_timer_id = 0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const clear_fn = unsafe { JS_GetPropertyStr(ctx, global, "clearTimeout") };
+    defer JS_FreeValue(ctx, clear_fn);
+    if (JS_IsFunction(ctx, clear_fn)) {
+        let args: [1]JSValue = [jsInt(tid)];
+        const cr = unsafe { JS_Call(ctx, clear_fn, global, 1, @ptrCast(&args)) };
+        if (jsIsException(cr)) clearPendingException(ctx) else JS_FreeValue(ctx, cr);
+    } else if (jsIsException(clear_fn)) {
+        clearPendingException(ctx);
+    }
+}
+
+@c fn qjs_xhr_on_timeout(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const xhr_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
+    if (ptr == null) return jsUndefined();
+    const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
+    if (d.aborted || d.ready_state == 0 || d.ready_state == 4 || @as(u32, @intCast(magic)) != d.send_gen) {
+        return jsUndefined();
+    }
+    d.timeout_timer_id = 0;
+    d.aborted = true;
+    d.sent_flag = false;
+    d.status = 0;
+    freeSlice(d.status_text);
+    d.status_text = dupSlice("");
+    freeHeaderList(&d.resp_headers);
+    d.resp_headers = .empty;
+    freeSlice(d.response_url);
+    d.response_url = dupSlice("");
+    freeSlice(d.response_text);
+    d.response_text = dupSlice("");
+    JS_FreeValue(ctx, d.response_val);
+    d.response_val = if (d.response_type.len == 0 || std.mem.eql(u8, d.response_type, "text")) jsNewString(ctx, "") else jsNull();
+    JS_FreeValue(ctx, d.response_xml);
+    d.response_xml = jsNull();
+
+    d.ready_state = 4;
+    xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
+    xhrEmit(ctx, xhr_obj, d, "timeout", 5);
+    xhrEmit(ctx, xhr_obj, d, "loadend", 6);
+    return jsUndefined();
+}
+
 @c fn qjs_xhr_abort(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_xhr_class_id);
     if (ptr == null) return jsException();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
+    xhrClearTimeoutTimer(ctx, d);
+    d.send_gen +%= 1;
+    const was_active = (d.ready_state == 1 && d.sent_flag) || d.ready_state == 2 || d.ready_state == 3;
     d.aborted = true;
-    d.ready_state = 0;
-    xhrEmit(ctx, this_val, d, "abort", 2);
+    d.sent_flag = false;
+    d.status = 0;
+    freeSlice(d.status_text);
+    d.status_text = dupSlice("");
+    freeHeaderList(&d.resp_headers);
+    d.resp_headers = .empty;
+    freeSlice(d.response_url);
+    d.response_url = dupSlice("");
+    freeSlice(d.response_text);
+    d.response_text = dupSlice("");
+    JS_FreeValue(ctx, d.response_val);
+    d.response_val = if (d.response_type.len == 0 || std.mem.eql(u8, d.response_type, "text")) jsNewString(ctx, "") else jsNull();
+    JS_FreeValue(ctx, d.response_xml);
+    d.response_xml = jsNull();
+
+    if (was_active) {
+        d.ready_state = 4;
+        xhrEmit(ctx, this_val, d, "readystatechange", 7);
+        if (d.ready_state == 4) {
+            xhrEmit(ctx, this_val, d, "abort", 2);
+        }
+        if (d.ready_state == 4) {
+            xhrEmit(ctx, this_val, d, "loadend", 6);
+        }
+        if (d.ready_state == 4) {
+            d.ready_state = 0;
+        }
+    } else {
+        d.ready_state = 0;
+    }
     return jsUndefined();
 }
 
@@ -1089,13 +1183,17 @@ fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): J
         const base_ct = if (semi_opt != null) raw_ct[0..semi_opt.?] else raw_ct;
         const trimmed = std.mem.trim(u8, base_ct, " \t\r\n");
         mime_lower = asciiLowerSlice(trimmed);
-        if (std.mem.eql(u8, mime_lower, "text/xml") ||
+        if (std.mem.eql(u8, mime_lower, "text/html")) {
+            parse_mime = "text/html";
+        } else if (std.mem.eql(u8, mime_lower, "text/xml") ||
             std.mem.eql(u8, mime_lower, "application/xml") ||
             std.mem.eql(u8, mime_lower, "image/svg+xml") ||
             std.mem.eql(u8, mime_lower, "application/xhtml+xml") ||
             std.mem.endsWith(u8, mime_lower, "+xml"))
         {
             parse_mime = mime_lower;
+        } else {
+            return jsNull();
         }
     } else {
         const target_url = if (d.response_url.len > 0) d.response_url else d.url;
@@ -1131,7 +1229,77 @@ fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): J
     return doc;
 }
 
+fn createBlobResponse(ctx: *JSContext, d: *const XhrData, bytes: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const blob_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Blob") };
+    defer JS_FreeValue(ctx, blob_ctor);
+    if (!JS_IsFunction(ctx, blob_ctor)) {
+        if (jsIsException(blob_ctor)) clearPendingException(ctx);
+        return jsNull();
+    }
+
+    const u8_arr = if (bytes.len > 0)
+        unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(bytes.ptr), bytes.len) }
+    else
+        unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast("".ptr), 0) };
+    if (jsIsException(u8_arr)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+
+    const parts = JS_NewArray(ctx);
+    if (jsIsException(parts)) {
+        clearPendingException(ctx);
+        JS_FreeValue(ctx, u8_arr);
+        return jsNull();
+    }
+    * = JS_SetPropertyUint32(ctx, parts, 0, u8_arr);
+
+    let raw_ct: []const u8 = "";
+    if (d.override_mime.len > 0) {
+        raw_ct = d.override_mime;
+    } else if (ct_val := findHeaderValue(&d.resp_headers, "content-type")) {
+        raw_ct = ct_val;
+    }
+    const opts = JS_NewObject(ctx);
+    if (!jsIsException(opts)) {
+        unsafe { * = JS_SetPropertyStr(ctx, opts, "type", newJsStr(ctx, raw_ct)); }
+    } else {
+        clearPendingException(ctx);
+    }
+
+    let c_args: [2]JSValue = [parts, opts];
+    const blob_val = unsafe { JS_CallConstructor(ctx, blob_ctor, 2, @ptrCast(&c_args)) };
+    JS_FreeValue(ctx, parts);
+    JS_FreeValue(ctx, opts);
+    if (jsIsException(blob_val)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    return blob_val;
+}
+
+fn parseJsonResponseBytes(ctx: *JSContext, bytes: []const u8): JSValue {
+    let payload = bytes;
+    if (payload.len >= 3 && payload[0] == 0xef && payload[1] == 0xbb && payload[2] == 0xbf) {
+        payload = payload[3..];
+    }
+    if (payload.len == 0) return jsNull();
+    let cbuf = std.heap.c_allocator.alloc(u8, payload.len + 1) catch return jsNull();
+    @memcpy(cbuf[0..payload.len], payload);
+    cbuf[payload.len] = 0;
+    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.ptr), payload.len, "<xhr>") };
+    std.heap.c_allocator.free(cbuf);
+    if (jsIsException(parsed)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    return parsed;
+}
+
 fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text: []const u8) {
+    xhrClearTimeoutTimer(ctx, d);
     d.ready_state = 3;
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
     if (d.aborted) return;
@@ -1148,29 +1316,10 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
         } else {
             d.response_val = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(text.ptr), text.len) };
         }
+    } else if (std.mem.eql(u8, d.response_type, "blob")) {
+        d.response_val = createBlobResponse(ctx, d, text);
     } else if (std.mem.eql(u8, d.response_type, "json")) {
-        if (text.len == 0) {
-            d.response_val = jsNull();
-        } else {
-            let cbuf = std.heap.c_allocator.alloc(u8, text.len + 1) catch {
-                d.response_val = jsNull();
-                d.ready_state = 4;
-                xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
-                xhrEmit(ctx, xhr_obj, d, "load", 4);
-                xhrEmit(ctx, xhr_obj, d, "loadend", 6);
-                return;
-            };
-            @memcpy(cbuf[0..text.len], text);
-            cbuf[text.len] = 0;
-            const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.ptr), text.len, "<xhr>") };
-            std.heap.c_allocator.free(cbuf);
-            if (jsIsException(parsed)) {
-                clearPendingException(ctx);
-                d.response_val = jsNull();
-            } else {
-                d.response_val = parsed;
-            }
-        }
+        d.response_val = parseJsonResponseBytes(ctx, text);
     } else if (std.mem.eql(u8, d.response_type, "document")) {
         const doc = parseDocumentResponse(ctx, d, text);
         d.response_val = JS_DupValue(ctx, doc);
@@ -1179,6 +1328,7 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
         d.response_val = newJsStr(ctx, text);
     }
 
+    d.sent_flag = false;
     d.ready_state = 4;
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
     xhrEmit(ctx, xhr_obj, d, "load", 4);
@@ -1345,14 +1495,14 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
 
 @c fn qjs_xhr_on_fetch_buf(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
-    * = magic;
     const xhr_obj = unsafe { func_data[0] };
     const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
     if (ptr == null) return jsUndefined();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
-    if (d.aborted) return jsUndefined();
+    if (d.aborted || (magic != 0 && @as(u32, @intCast(magic)) != d.send_gen)) return jsUndefined();
 
     if (std.mem.eql(u8, d.response_type, "arraybuffer")) {
+        xhrClearTimeoutTimer(ctx, d);
         d.ready_state = 3;
         xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
         if (d.aborted) return jsUndefined();
@@ -1362,6 +1512,7 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
         JS_FreeValue(ctx, d.response_val);
         d.response_val = if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
 
+        d.sent_flag = false;
         d.ready_state = 4;
         xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
         xhrEmit(ctx, xhr_obj, d, "load", 4);
@@ -1377,6 +1528,10 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
             bytes = unsafe { ab_ptr.?[0..ab_size] };
         }
     }
+    if (std.mem.eql(u8, d.response_type, "blob") || std.mem.eql(u8, d.response_type, "json")) {
+        finalizeXhrTextResponse(ctx, xhr_obj, d, bytes);
+        return jsUndefined();
+    }
     const decoded = xhrDecodeResponseBytes(ctx, d, bytes);
     defer freeSlice(decoded);
     finalizeXhrTextResponse(ctx, xhr_obj, d, decoded);
@@ -1385,12 +1540,11 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
 
 @c fn qjs_xhr_on_fetch_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
-    * = magic;
     const xhr_obj = unsafe { func_data[0] };
     const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
     if (ptr == null) return jsUndefined();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
-    if (d.aborted) return jsUndefined();
+    if (d.aborted || (magic != 0 && @as(u32, @intCast(magic)) != d.send_gen)) return jsUndefined();
 
     if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] })) {
         if (txt := jsValToOwnedSlice(ctx, unsafe { argv[0] })) {
@@ -1407,13 +1561,14 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
     * = this_val;
     * = argc;
     * = argv;
-    * = magic;
     const xhr_obj = unsafe { func_data[0] };
     const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
     if (ptr == null) return jsUndefined();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
-    if (d.aborted) return jsUndefined();
+    if (d.aborted || (magic != 0 && @as(u32, @intCast(magic)) != d.send_gen)) return jsUndefined();
 
+    xhrClearTimeoutTimer(ctx, d);
+    d.sent_flag = false;
     d.status = 0;
     freeSlice(d.status_text);
     d.status_text = dupSlice("");
@@ -1429,12 +1584,11 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
 
 @c fn qjs_xhr_on_fetch_resp(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
-    * = magic;
     const xhr_obj = unsafe { func_data[0] };
     const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
     if (ptr == null) return jsUndefined();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
-    if (d.aborted) return jsUndefined();
+    if (d.aborted || (magic != 0 && @as(u32, @intCast(magic)) != d.send_gen)) return jsUndefined();
     if (argc < 1) return jsUndefined();
     const resp = unsafe { argv[0] };
 
@@ -1497,8 +1651,9 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
             const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
             if (JS_IsFunction(ctx, then_fn)) {
                 let fdata: [1]JSValue = [xhr_obj];
-                const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_buf, "xhrBuf", 1, 0, 1, @ptrCast(&fdata)) };
-                const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, 0, 1, @ptrCast(&fdata)) };
+                const gen_i32 = @as(i32, @intCast(d.send_gen));
+                const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_buf, "xhrBuf", 1, gen_i32, 1, @ptrCast(&fdata)) };
+                const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, gen_i32, 1, @ptrCast(&fdata)) };
                 let t_args: [2]JSValue = [on_ok, on_err];
                 const pr = unsafe { JS_Call(ctx, then_fn, p, 2, @ptrCast(&t_args)) };
                 JS_FreeValue(ctx, on_ok);
@@ -1523,8 +1678,9 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
             const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
             if (JS_IsFunction(ctx, then_fn)) {
                 let fdata: [1]JSValue = [xhr_obj];
-                const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_text, "xhrTxt", 1, 0, 1, @ptrCast(&fdata)) };
-                const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, 0, 1, @ptrCast(&fdata)) };
+                const gen_i32 = @as(i32, @intCast(d.send_gen));
+                const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_text, "xhrTxt", 1, gen_i32, 1, @ptrCast(&fdata)) };
+                const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, gen_i32, 1, @ptrCast(&fdata)) };
                 let t_args: [2]JSValue = [on_ok, on_err];
                 const pr = unsafe { JS_Call(ctx, then_fn, p, 2, @ptrCast(&t_args)) };
                 JS_FreeValue(ctx, on_ok);
@@ -1760,7 +1916,10 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         }
     }
 
-    if (std.mem.eql(u8, d.response_type, "arraybuffer")) {
+    if (std.mem.eql(u8, d.response_type, "arraybuffer") ||
+        std.mem.eql(u8, d.response_type, "blob") ||
+        std.mem.eql(u8, d.response_type, "json"))
+    {
         finalizeXhrTextResponse(ctx, xhr_obj, d, body_bytes);
     } else {
         const decoded = xhrDecodeResponseBytes(ctx, d, body_bytes);
@@ -1777,6 +1936,8 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     if (d.ready_state != 1 || d.sent_flag) {
         return throwDOMException(ctx, "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
     }
+    xhrClearTimeoutTimer(ctx, d);
+    d.send_gen +%= 1;
     d.sent_flag = true;
     xhrEmit(ctx, this_val, d, "loadstart", 0);
     if (d.aborted) return jsUndefined();
@@ -1784,6 +1945,30 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     const body_arg = if (argc >= 1) unsafe { argv[0] } else jsNull();
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+
+    if (d.async_flag && d.timeout_ms > 0) {
+        const set_timeout = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+        if (JS_IsFunction(ctx, set_timeout)) {
+            let tdata: [1]JSValue = [this_val];
+            const gen_i32 = @as(i32, @intCast(d.send_gen));
+            const tcb = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_timeout, "xhrTimeout", 0, gen_i32, 1, @ptrCast(&tdata)) };
+            let t_args: [2]JSValue = [tcb, jsInt(@as(i32, @intCast(d.timeout_ms)))];
+            const tid_val = unsafe { JS_Call(ctx, set_timeout, global, 2, @ptrCast(&t_args)) };
+            JS_FreeValue(ctx, tcb);
+            if (!jsIsException(tid_val)) {
+                let tid_i32: i32 = 0;
+                if (JS_ToInt32(ctx, &tid_i32, tid_val) == 0 && tid_i32 > 0) {
+                    d.timeout_timer_id = tid_i32;
+                }
+                JS_FreeValue(ctx, tid_val);
+            } else {
+                clearPendingException(ctx);
+            }
+        } else if (jsIsException(set_timeout)) {
+            clearPendingException(ctx);
+        }
+        if (!jsIsException(set_timeout)) JS_FreeValue(ctx, set_timeout);
+    }
 
     if (!d.async_flag) {
         const sync_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sync_xhr") };
@@ -1849,8 +2034,9 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     defer JS_FreeValue(ctx, then_fn);
     if (JS_IsFunction(ctx, then_fn)) {
         let fdata: [1]JSValue = [this_val];
-        const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_resp, "xhrResp", 1, 0, 1, @ptrCast(&fdata)) };
-        const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, 0, 1, @ptrCast(&fdata)) };
+        const gen_i32 = @as(i32, @intCast(d.send_gen));
+        const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_resp, "xhrResp", 1, gen_i32, 1, @ptrCast(&fdata)) };
+        const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_fetch_err, "xhrErr", 1, gen_i32, 1, @ptrCast(&fdata)) };
         let t_args: [2]JSValue = [on_ok, on_err];
         const pr = unsafe { JS_Call(ctx, then_fn, promise, 2, @ptrCast(&t_args)) };
         JS_FreeValue(ctx, on_ok);

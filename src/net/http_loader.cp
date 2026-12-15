@@ -383,7 +383,11 @@ pub struct HttpLoader {
                     }
                 } else {
                     const body_slice = buf[body_start..received];
-                    if (std.mem.endsWith(u8, body_slice, "\r\n0\r\n\r\n") || std.mem.eql(u8, body_slice, "0\r\n\r\n")) {
+                    if (std.mem.endsWith(u8, body_slice, "\r\n0\r\n\r\n") ||
+                        std.mem.eql(u8, body_slice, "0\r\n\r\n") ||
+                        (std.mem.endsWith(u8, body_slice, "\r\n\r\n") &&
+                         (std.mem.indexOf(u8, body_slice, "\r\n0\r\n") != null || std.mem.startsWith(u8, body_slice, "0\r\n"))))
+                    {
                         break;
                     }
                 }
@@ -1632,7 +1636,11 @@ pub struct HttpLoader {
         }
 
         // Append Cookies from session.getActiveCookieJar() using fetch_url (overridden URL if any)
-        const cookie_hdr = session.getActiveCookieJar().cookieHeaderForUrl(fetch_url, null, session.allocator);
+        // Per Fetch spec, CORS preflight requests (OPTIONS + Access-Control-Request-Method) must never include credentials/cookies.
+        const is_cors_preflight = std.ascii.eqlIgnoreCase(fetch_method, "OPTIONS") &&
+            (HttpLoader.containsIgnoreCase(active_extra_headers, "access-control-request-method") ||
+             HttpLoader.hasHeaderIgnoreCase(fetch_headers, "access-control-request-method"));
+        const cookie_hdr = if (is_cors_preflight) null else session.getActiveCookieJar().cookieHeaderForUrl(fetch_url, null, session.allocator);
         if (cookie_hdr != null) {
             defer session.allocator.free(cookie_hdr.?);
             if (cookie_hdr.?.len > 0) {

@@ -626,6 +626,7 @@ fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
                 }
             }
             if (std.mem.eql(u8, key, "font")) {
+                const fv_val: []const u8 = if (isCssWideKeyword(norm_v)) norm_v else "normal";
                 if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
                     for (lh of fv_lhs) {
                         if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
@@ -635,7 +636,7 @@ fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
                         if (is_pending_var) {
                             map.set(alloc, lh, lh, "", pri, norm_v, key);
                         } else {
-                            setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, "normal", pri);
+                            setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, fv_val, pri);
                         }
                     }
                 }
@@ -645,9 +646,10 @@ fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     }
     setEntryInStyleMap(ctx, alloc, global_obj, map, key, raw_name, norm_v, pri);
     if (std.mem.eql(u8, key, "font") && !hasVarCall(norm_v)) {
+        const fv_val: []const u8 = if (isCssWideKeyword(norm_v)) norm_v else "normal";
         if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
             for (lh of fv_lhs) {
-                setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, "normal", pri);
+                setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, fv_val, pri);
             }
         }
     }
@@ -927,11 +929,13 @@ fn lookupPropertyValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
         }
         if (has_p_var) return if (all_p_var) (p_var ?? "") else "";
         if (std.mem.eql(u8, key, "font")) {
+            const first_v = if (e0 := map.get(lhs[0])) e0.value else "";
+            const expected_fv: []const u8 = if (isCssWideKeyword(first_v)) first_v else "normal";
             if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
                 for (lh of fv_lhs) {
                     if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
                     if (fe := map.get(lh)) {
-                        if (!std.mem.eql(u8, fe.value, "normal") || !std.mem.eql(u8, fe.priority, pri ?? "")) return "";
+                        if (!std.ascii.eqlIgnoreCase(fe.value, expected_fv) || !std.mem.eql(u8, fe.priority, pri ?? "")) return "";
                     }
                 }
             }

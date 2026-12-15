@@ -1798,6 +1798,9 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
             if (std.mem.eql(u8, v1, v3)) return std.fmt.allocPrint(alloc, "{s} {s} {s}", .{ v0, v1, v2 }) catch "";
             return std.fmt.allocPrint(alloc, "{s} {s} {s} {s}", .{ v0, v1, v2, v3 }) catch "";
         }
+        if (vals.items.len == 2 && std.mem.eql(u8, vals.items[0], vals.items[1])) {
+            return vals.items[0];
+        }
         return std.mem.join(alloc, " ", vals.items) catch "";
     }
     if (std.mem.eql(u8, key, "all")) {
@@ -1817,12 +1820,14 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
                 }
             }
             if (std.mem.eql(u8, key, "font")) {
+                const first_v = if (e0 := ruleDataGet(data, lhs_list.items[0])) e0.value else "";
+                const expected_fv: []const u8 = if (isCssWide5(first_v)) first_v else "normal";
                 let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
                 if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
                     for (lh of fv_lhs.items) {
                         if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
                         if (fe := ruleDataGet(data, lh)) {
-                            if (!std.mem.eql(u8, fe.value, "normal") || !std.mem.eql(u8, fe.priority, pri0)) return "";
+                            if (!std.ascii.eqlIgnoreCase(fe.value, expected_fv) || !std.mem.eql(u8, fe.priority, pri0)) return "";
                         }
                     }
                 }
@@ -1975,11 +1980,12 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
             ruleDataSet(data, pair.lh, pair.lh, pair.lv, p_priority);
         }
         if (std.mem.eql(u8, key, "font")) {
+            const fv_val: []const u8 = if (isCssWide5(v)) v else "normal";
             let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
             if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
                 for (lh_key of fv_lhs.items) {
                     if (std.mem.eql(u8, lh_key, "font-variant-caps")) continue;
-                    ruleDataSet(data, lh_key, lh_key, "normal", p_priority);
+                    ruleDataSet(data, lh_key, lh_key, fv_val, p_priority);
                 }
             }
         }
@@ -1990,10 +1996,11 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
     const entry_name = if (std.mem.startsWith(u8, p, "--")) p else if (is_legacy_alias) key else p;
     ruleDataSet(data, key, entry_name, v, p_priority);
     if (std.mem.eql(u8, key, "font") && !containsCallIgnoreCase(v, "var(")) {
+        const fv_val: []const u8 = if (isCssWide5(v)) v else "normal";
         let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
         if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
             for (lh_key of fv_lhs.items) {
-                ruleDataSet(data, lh_key, lh_key, "normal", p_priority);
+                ruleDataSet(data, lh_key, lh_key, fv_val, p_priority);
             }
         }
     }
