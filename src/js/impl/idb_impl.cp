@@ -753,15 +753,29 @@ fn stringifyJsValue(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
         if (JS_IsFunction(ctx, val)) return IDBError.DataCloneError;
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
-        const wasm_ns = JS_GetPropertyStr(ctx, g, "WebAssembly");
-        defer JS_FreeValue(ctx, wasm_ns);
-        if (wasm_ns.tag == JS_TAG_OBJECT) {
-            const mod_ctor = JS_GetPropertyStr(ctx, wasm_ns, "Module");
-            defer JS_FreeValue(ctx, mod_ctor);
-            const val_ctor = JS_GetPropertyStr(ctx, val, "constructor");
-            defer JS_FreeValue(ctx, val_ctor);
-            if (JS_IsFunction(ctx, mod_ctor) && val_ctor.tag == JS_TAG_OBJECT && val_ctor.u.uint64 == mod_ctor.u.uint64) {
-                return IDBError.DataCloneError;
+        const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+        defer JS_FreeValue(ctx, obj_ctor);
+        const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+        defer JS_FreeValue(ctx, obj_proto);
+        const to_str = JS_GetPropertyStr(ctx, obj_proto, "toString");
+        defer JS_FreeValue(ctx, to_str);
+        if (JS_IsFunction(ctx, to_str)) {
+            let no_args: [1]JSValue = [jsUndefined()];
+            const tag_js = unsafe { JS_Call(ctx, to_str, val, 0, @ptrCast(&no_args[0])) };
+            defer JS_FreeValue(ctx, tag_js);
+            if (!jsIsException(tag_js)) {
+                let tlen: usize = 0;
+                const tptr = JS_ToCStringLen2(ctx, &tlen, tag_js, 0);
+                if (tptr != null) {
+                    defer JS_FreeCString(ctx, tptr);
+                    const ts = unsafe { tptr.?[0..tlen] };
+                    if (std.mem.eql(u8, ts, "[object WebAssembly.Module]")) {
+                        return IDBError.DataCloneError;
+                    }
+                }
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
             }
         }
     }

@@ -1188,9 +1188,148 @@ fn hasCalcDivByDimension(tok: []const u8): bool {
     return false;
 }
 
+const TypedRes = struct {
+    ok: bool,
+    len_exp: i32,
+    has_unit: bool,
+}
+
+struct TypedArithParser {
+    src: []const u8,
+    p: usize,
+
+    fn skip(*_) {
+        while (_.p < _.src.len && isCssWs(_.src[_.p])) : (_.p += 1) {}
+    }
+
+    fn parseE(*_): TypedRes {
+        let l = _.parseT();
+        if (!l.ok) return l;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '+' && _.src[_.p] != '-')) break;
+            _.p += 1;
+            const r = _.parseT();
+            if (!r.ok) return r;
+            if (l.len_exp != r.len_exp) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+            l = TypedRes{ ok: true, len_exp: l.len_exp, has_unit: l.has_unit || r.has_unit };
+        }
+        return l;
+    }
+
+    fn parseT(*_): TypedRes {
+        let l = _.parseF();
+        if (!l.ok) return l;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '*' && _.src[_.p] != '/')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseF();
+            if (!r.ok) return r;
+            if (op == '*') {
+                l = TypedRes{ ok: true, len_exp: l.len_exp + r.len_exp, has_unit: l.has_unit || r.has_unit };
+            } else {
+                l = TypedRes{ ok: true, len_exp: l.len_exp - r.len_exp, has_unit: l.has_unit || r.has_unit };
+            }
+        }
+        return l;
+    }
+
+    fn parseF(*_): TypedRes {
+        _.skip();
+        if (_.p >= _.src.len) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+        if ((_.src[_.p] == '+' || _.src[_.p] == '-') &&
+            !(_.p + 1 < _.src.len && (isDigit(_.src[_.p + 1]) || _.src[_.p + 1] == '.'))) {
+            _.p += 1;
+            return _.parseF();
+        }
+        if (isAlpha(_.src[_.p])) {
+            let fn_end = _.p;
+            while (fn_end < _.src.len && (isAlpha(_.src[fn_end]) || isDigit(_.src[fn_end]) || _.src[fn_end] == '-')) : (fn_end += 1) {}
+            let after_ws = fn_end;
+            while (after_ws < _.src.len && isCssWs(_.src[after_ws])) : (after_ws += 1) {}
+            if (after_ws < _.src.len && _.src[after_ws] == '(') {
+                const fn_name = _.src[_.p..fn_end];
+                _.p = after_ws + 1;
+                let first: TypedRes = TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                let count: usize = 0;
+                while (_.p < _.src.len) {
+                    const a = _.parseE();
+                    if (!a.ok) return a;
+                    if (count == 0) {
+                        first = a;
+                    } else if (a.len_exp != first.len_exp) {
+                        return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                    } else {
+                        first.has_unit = first.has_unit || a.has_unit;
+                    }
+                    count += 1;
+                    _.skip();
+                    if (_.p < _.src.len && _.src[_.p] == ',') {
+                        _.p += 1;
+                        continue;
+                    }
+                    if (_.p < _.src.len && _.src[_.p] == ')') {
+                        _.p += 1;
+                        break;
+                    }
+                    return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                }
+                if (count == 0) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                if (eqlIgnoreCase(fn_name, "calc") || eqlIgnoreCase(fn_name, "abs")) {
+                    return if (count == 1) first else TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                }
+                if (eqlIgnoreCase(fn_name, "min") || eqlIgnoreCase(fn_name, "max")) {
+                    return first;
+                }
+                if (eqlIgnoreCase(fn_name, "clamp")) {
+                    return if (count == 3) first else TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                }
+                if (eqlIgnoreCase(fn_name, "sign")) {
+                    return if (count == 1) TypedRes{ ok: true, len_exp: 0, has_unit: false } else TypedRes{ ok: false, len_exp: 0, has_unit: false };
+                }
+                return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+            }
+            const id = _.src[_.p..fn_end];
+            if (inStringListIgnoreCase(id, SL_85[0..])) {
+                _.p = fn_end;
+                return TypedRes{ ok: true, len_exp: 0, has_unit: false };
+            }
+            return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+        }
+        if (_.src[_.p] == '(') {
+            _.p += 1;
+            const inner = _.parseE();
+            _.skip();
+            if (_.p >= _.src.len || _.src[_.p] != ')') return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+            _.p += 1;
+            return inner;
+        }
+        const nend = scanNumberPrefix(_.src[_.p..]) orelse return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+        _.p += nend;
+        let ue = _.p;
+        while (ue < _.src.len && (isAlpha(_.src[ue]) || _.src[ue] == '%')) : (ue += 1) {}
+        const u = _.src[_.p..ue];
+        _.p = ue;
+        if (u.len == 0) return TypedRes{ ok: true, len_exp: 0, has_unit: false };
+        if (std.mem.eql(u8, u, "%") || isLenPctUnit(u)) return TypedRes{ ok: true, len_exp: 1, has_unit: true };
+        return TypedRes{ ok: false, len_exp: 0, has_unit: false };
+    }
+}
+
+fn isValidTypedArithLength(tok: []const u8): bool {
+    let parser = TypedArithParser{ src: tok, p: 0 };
+    const res = parser.parseE();
+    parser.skip();
+    return res.ok && parser.p == tok.len && res.len_exp == 1 && res.has_unit;
+}
+
 fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     if (!containsStr(tok, "/") && hasUnitMulOrStar(tok, false)) return true;
-    if (containsStr(tok, "/") && hasCalcDivByDimension(tok)) return true;
+    if (containsStr(tok, "/") && hasCalcDivByDimension(tok)) {
+        if (!(containsStr(tok, "*") && isValidTypedArithLength(tok))) return true;
+    }
     if ((startsWithIgnoreCase(tok, "min(") || startsWithIgnoreCase(tok, "max(") || startsWithIgnoreCase(tok, "clamp(")) && endsWith(tok, ")")) {
         const open = std.mem.indexOfScalar(u8, tok, '(') orelse 0;
         const args = splitTopLevelComma(alloc, tok[open + 1 .. tok.len - 1]);
@@ -1556,14 +1695,56 @@ fn isValidRandomItemOpt(alloc: std.mem.Allocator, raw_opt: []const u8): bool {
     return false;
 }
 
+fn isValidRandomItemItem(raw_item: []const u8): bool {
+    const item = trimCss(raw_item);
+    if (item.len == 0) return true;
+    let has_brace = false;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < item.len) : (i += 1) {
+        const ch = item[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < item.len) i += 1
+            else if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') in_q = ch
+        else if (ch == '{' || ch == '}') { has_brace = true; break; }
+    }
+    if (!has_brace) return true;
+    if (item[0] != '{' || item[item.len - 1] != '}') return false;
+    let cd: i32 = 0;
+    in_q = 0;
+    i = 0;
+    while (i < item.len) : (i += 1) {
+        const ch = item[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < item.len) i += 1
+            else if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') in_q = ch
+        else if (ch == '{') cd += 1
+        else if (ch == '}') {
+            cd -= 1;
+            if (cd < 0) return false;
+            if (cd == 0 && i != item.len - 1) return false;
+        }
+    }
+    return cd == 0 && in_q == 0;
+}
+
 fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
+    * = alloc;
     const t = trimCss(raw_tok);
-    if (t.len < 15 || !startsWithIgnoreCase(t, "random-item(") || t[t.len - 1] != ')') return false;
+    if (t.len < 14 || !startsWithIgnoreCase(t, "random-item(") || t[t.len - 1] != ')') return false;
     let d: i32 = 1;
+    let bd: i32 = 0;
+    let cd: i32 = 0;
     let i: usize = 12;
     let in_q: u8 = 0;
     let comma_count: usize = 0;
-    let first_comma: usize? = null;
+    let seg_start: usize = 12;
     while (i < t.len) : (i += 1) {
         const ch = t[i];
         if (in_q != 0) {
@@ -1582,16 +1763,35 @@ fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
             d -= 1;
             if (d == 0) {
                 if (i != t.len - 1) return false;
+                if (bd != 0 || cd != 0) return false;
+                if (comma_count > 0) {
+                    if (!isValidRandomItemItem(t[seg_start..i])) return false;
+                }
                 break;
             }
-        } else if (ch == ',' && d == 1) {
-            if (first_comma == null) first_comma = i;
+        } else if (ch == '[') {
+            bd += 1;
+        } else if (ch == ']') {
+            if (bd == 0) return false;
+            bd -= 1;
+        } else if (ch == '{') {
+            cd += 1;
+        } else if (ch == '}') {
+            if (cd == 0) return false;
+            cd -= 1;
+        } else if ((ch == ';' || ch == '!') && d == 1 && bd == 0 && cd == 0) {
+            return false;
+        } else if (ch == ',' && d == 1 && bd == 0 && cd == 0) {
+            if (comma_count == 0) {
+                if (trimCss(t[seg_start..i]).len == 0) return false;
+            } else {
+                if (!isValidRandomItemItem(t[seg_start..i])) return false;
+            }
             comma_count += 1;
+            seg_start = i + 1;
         }
     }
-    if (d != 0 || comma_count == 0) return false;
-    const fc = first_comma orelse return false;
-    return isValidRandomItemOpt(alloc, t[12..fc]);
+    return d == 0 && bd == 0 && cd == 0 && in_q == 0 && comma_count >= 1;
 }
 
 fn isAnchorAllowedProp(prop: []const u8): bool {
@@ -4667,6 +4867,39 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (containsFuncIgnoreCase(trimmed, "ident")) {
         return isValidCustomDeclValue(trimmed, false) && isValidIdentFnCalls(trimmed);
     }
+    if (!startsWith(prop, "--") && containsStr(trimmed, "%") &&
+        !containsFuncIgnoreCase(trimmed, "var") && !containsFuncIgnoreCase(trimmed, "env") && !containsFuncIgnoreCase(trimmed, "attr")) {
+        let mi: usize = 0;
+        while (mi < trimmed.len) : (mi += 1) {
+            if ((mi == 0 || !isIdentChar(trimmed[mi - 1])) && isAlpha(trimmed[mi])) {
+                let me = mi;
+                while (me < trimmed.len && (isAlpha(trimmed[me]) || trimmed[me] == '-')) : (me += 1) {}
+                if (me < trimmed.len && trimmed[me] == '(') {
+                    const mfn = trimmed[mi..me];
+                    if (eqlIgnoreCase(mfn, "calc") || eqlIgnoreCase(mfn, "min") || eqlIgnoreCase(mfn, "max") ||
+                        eqlIgnoreCase(mfn, "clamp") || eqlIgnoreCase(mfn, "abs") || eqlIgnoreCase(mfn, "round") ||
+                        eqlIgnoreCase(mfn, "mod") || eqlIgnoreCase(mfn, "rem")) {
+                        let md: i32 = 1;
+                        let mj: usize = me + 1;
+                        while (mj < trimmed.len && md > 0) : (mj += 1) {
+                            if (trimmed[mj] == '(') md += 1
+                            else if (trimmed[mj] == ')') md -= 1;
+                        }
+                        if (md == 0) {
+                            const mcall = trimmed[mi..mj];
+                            if (containsStr(mcall, "%")) {
+                                const mres = checkMathExprDim(vctx.alloc, mcall);
+                                if (mres.ok && (mres.dim == .angle || mres.dim == .time || mres.dim == .freq || mres.dim == .res)) {
+                                    return false;
+                                }
+                            }
+                            mi = mj - 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if (std.mem.eql(u8, prop, "color") || std.mem.eql(u8, prop, "background-color") ||
         (endsWith(prop, "-color") && !std.mem.eql(u8, prop, "outline-color") && !std.mem.eql(u8, prop, "caret-color") &&
@@ -5247,7 +5480,12 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         }
         const toks = splitCssTokens(vctx.alloc, z_src);
         if (toks.len != 1) return false;
-        if (std.mem.eql(u8, toks[0], "auto") || startsWithAnyFuncIgnoreCase(toks[0], SL_102[0..])) return true;
+        if (std.mem.eql(u8, toks[0], "auto")) return true;
+        if (containsFuncIgnoreCase(toks[0], "sibling-index") || containsFuncIgnoreCase(toks[0], "sibling-count")) {
+            const mres = checkMathExprDim(vctx.alloc, toks[0]);
+            return mres.ok && mres.dim == .number;
+        }
+        if (startsWithAnyFuncIgnoreCase(toks[0], SL_102[0..])) return true;
         return isSignedInt(toks[0]);
     }
     if (std.mem.eql(u8, prop, "vertical-align")) {
@@ -5721,7 +5959,8 @@ fn isFlexBasisTok(vctx: CssValCtx, t: []const u8): bool {
 }
 
 fn isInitialLetterNum(tok: []const u8, must_be_int: bool): bool {
-    if (startsWithAnyFuncIgnoreCase(tok, SL_151[0..])) return true;
+    if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "env(")) return true;
+    if (startsWithAnyFuncIgnoreCase(tok, SL_102[0..])) return !containsUnitToken(tok) && !containsStr(tok, "%");
     if (must_be_int) {
         if (!isNonNegInt(tok)) return false;
         const n = std.fmt.parseInt(i64, tok, 10) catch return false;

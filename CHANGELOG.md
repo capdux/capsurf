@@ -8495,3 +8495,9 @@
 - `src/js/impl/selection_impl.cp`, `src/js/impl/range_impl.cp`, `src/js/impl/element_scroll_geom_impl.cp`：补全 `Selection.modify` 编辑宿主作用域/不可编辑孤岛/跨行内折叠空白/RTL 方向/`<br>` 行段边界/UTF-16 韩文词边界、SVG `<text>`/`<tspan>` `Range.getClientRects` 与 RTL/`vertical-rl` 负向滚动范围（`selection/` **+4, 0 reg**；`css/cssom-view/` **+2, 0 reg**）。
 - `src/js/impl/idb_impl.cp`：IndexedDB `storeWriteImpl` 同步抛出 `DataCloneError`。
 - `test/stats.md`：更新至 **10,128 PASS (85.9%)** / 1,566 FAIL / 18 TIMEOUT / 83 PENDING（1,630,356 subtest PASS）。
+
+### Phase 1699 (2026-12-16) — 🏆 突破 86.1% 全量！WPT 10,154 / 11,795 (86.1% / 86.7% runnable, +26 PASS / 0 回归)
+- `src/css/ua_stylesheet.cp`, `src/css/cascade.cp`, `src/render/painter.cp`, `src/layout/taffy_driver.cp`：修复全部 4 个 Phase 1698 Tables 回归（统一折叠边框绘制快速路径与 `table-column`/`table-column-group` 匿名行列背景）、HTML `table { box-sizing: border-box }` UA 默认与 0 宽 fixed 列钳制、`TableCell` IFC 行内排版与 CSS 2.1 §17.5.5 `visibility: collapse` 表格行/行组/列折叠（`css/CSS2/tables/` **243→262/370 = 70.8%, +19, 0 reg**）。
+- `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`：实现 typed arithmetic `<length>` 校验与 `width` 求值、`%` 无上下文校验、`sibling-index()`/`sibling-count()` 参数校验、`initial-letter` 数学函数、`random-item()` 文法与原样保留、`rlh` 解析与 `scale: calc(NaN)` 序列化（`css/css-values/` **+7, 0 reg**）。
+- `src/js/impl/idb_impl.cp`：`Object.prototype.toString` 识别 `WebAssembly.Module`。
+- `test/stats.md`：更新至 **10,154 PASS (86.1%)** / 1,540 FAIL / 18 TIMEOUT / 83 PENDING（1,630,457 subtest PASS）。

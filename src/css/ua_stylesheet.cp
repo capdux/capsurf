@@ -9,7 +9,8 @@ import {
     Display,
     ComputedStyle,
     LengthPercentageOrAuto,
-    Visibility
+    Visibility,
+    BoxSizing
 } from "./cascade.cp";
 
 pub struct UaStylesheet {
@@ -60,6 +61,7 @@ pub struct UaStylesheet {
             // Table elements
             .Table => {
                 style.display = Display.table();
+                style.box_sizing = BoxSizing.BorderBox;
                 style.border_spacing_h = 2.0;
                 style.border_spacing_v = 2.0;
             },

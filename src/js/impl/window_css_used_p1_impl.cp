@@ -4448,6 +4448,29 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             } else {
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
             }
+        } else if (wpStartsWithIgnoreCase(w_raw, "calc(") &&
+            std.mem.indexOfScalar(u8, w_raw, '/') != null &&
+            std.mem.indexOfScalar(u8, w_raw, '*') != null) {
+            const cbw = wpGetCbW(wctx, &st);
+            const lh_raw_w = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height")));
+            let el_lh_w = font_size * 1.2;
+            if (wpIsPlainNumber(lh_raw_w)) {
+                if (n := std.fmt.parseFloat(f64, lh_raw_w) catch null) el_lh_w = n * font_size;
+            } else if (lh_raw_w.len > 0 && !std.mem.eql(u8, lh_raw_w, "normal")) {
+                if (lp := wpEvalCssLengthExpr(wctx, lh_raw_w, font_size, font_size, null)) {
+                    if (!std.math.isNan(lp) && !std.math.isInf(lp)) el_lh_w = lp;
+                }
+            }
+            if (w_px := wpEvalCssLengthExpr(wctx, w_raw, cbw, font_size, el_lh_w)) {
+                if (!std.math.isNan(w_px) && !std.math.isInf(w_px)) {
+                    wpMapSet(wctx.ctx, wctx.computed_map, "width", wpFormatCssPx(wctx, if (w_px < 0.0) 0.0 else w_px));
+                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
+                } else {
+                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
+                }
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
+            }
         } else if ((w_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || w_raw.len > 0) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
         }

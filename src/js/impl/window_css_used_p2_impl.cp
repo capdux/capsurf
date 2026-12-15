@@ -644,8 +644,93 @@ fn p2MapDelete(p: P2Ctx, map_obj: JSValue, key: []const u8) {
     JS_FreeValue(p.ctx, res);
 }
 
+fn p2ContainsRlhUnit(expr: []const u8): bool {
+    if (expr.len < 4) return false;
+    let i: usize = 0;
+    while (i + 3 <= expr.len) : (i += 1) {
+        if (p2EqlIC(expr[i .. i + 3], "rlh")) {
+            const prev_ok = i > 0 && (p2IsDigit(expr[i - 1]) || expr[i - 1] == '.');
+            const next_ok = (i + 3 == expr.len) || (!p2IsAlpha(expr[i + 3]) && !p2IsDigit(expr[i + 3]) && expr[i + 3] != '_' && expr[i + 3] != '-');
+            if (prev_ok && next_ok) return true;
+        }
+    }
+    return false;
+}
+
+fn p2GetRootLineHeightPx(p: P2Ctx, fallback_fs: f64): f64 {
+    const doc = JS_GetPropertyStr(p.ctx, p.element, "ownerDocument");
+    defer JS_FreeValue(p.ctx, doc);
+    const doc_el = if (p2IsValidObj(doc)) JS_GetPropertyStr(p.ctx, doc, "documentElement") else jsNull();
+    defer JS_FreeValue(p.ctx, doc_el);
+    let lh_raw: []const u8 = "";
+    let root_fs = fallback_fs;
+    if (p2IsValidObj(doc_el) && p2SameJs(doc_el, p.element)) {
+        lh_raw = p2Trim(p2MapGet(p, p.cmap, "line-height"));
+        const rfs_raw = p2Trim(p2MapGet(p, p.cmap, "font-size"));
+        if (rfs_raw.len > 0) {
+            if (pr := p2ParseNumWithUnitAt(rfs_raw, 0)) {
+                if (pr.end == rfs_raw.len && p2EqlIC(pr.unit, "px") && pr.num > 0.0) root_fs = pr.num;
+            }
+        }
+    } else if (p2IsValidObj(doc_el)) {
+        const rmap = p2CollectRawComputedMapReadonly(p, doc_el, "");
+        defer JS_FreeValue(p.ctx, rmap);
+        if (p2IsValidObj(rmap)) {
+            lh_raw = p2Trim(p2MapGet(p, rmap, "line-height"));
+            const rfs_raw = p2Trim(p2MapGet(p, rmap, "font-size"));
+            if (rfs_raw.len > 0) {
+                if (pr := p2ParseNumWithUnitAt(rfs_raw, 0)) {
+                    if (pr.end == rfs_raw.len && p2EqlIC(pr.unit, "px") && pr.num > 0.0) root_fs = pr.num;
+                }
+            }
+        }
+    }
+    if (lh_raw.len > 0 && !p2EqlIC(lh_raw, "normal")) {
+        if (pr := p2ParseNumWithUnitAt(lh_raw, 0)) {
+            if (pr.end == lh_raw.len) {
+                if (p2EqlIC(pr.unit, "px")) return pr.num;
+                if (pr.unit.len == 0) return pr.num * root_fs;
+                if (std.mem.eql(u8, pr.unit, "%")) return (pr.num / 100.0) * root_fs;
+                if (p2EqlIC(pr.unit, "em") || p2EqlIC(pr.unit, "rem")) return pr.num * root_fs;
+            }
+        }
+    }
+    return root_fs * 1.2;
+}
+
+fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < expr.len) {
+        const ch = expr[i];
+        const prev_ok = (i == 0) || (!p2IsAlpha(expr[i - 1]) && !p2IsDigit(expr[i - 1]) && expr[i - 1] != '.' && expr[i - 1] != '_');
+        if (prev_ok && (p2IsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
+            if (pr := p2ParseNumWithUnitAt(expr, i)) {
+                if (p2EqlIC(pr.unit, "rlh")) {
+                    const px_s = std.fmt.allocPrint(p.alloc, "{s}px", .{p2FmtNum6(p.alloc, pr.num * root_lh)}) catch "";
+                    if (px_s.len > 0) {
+                        out.appendSlice(p.alloc, px_s) catch return expr;
+                        changed = true;
+                        i = pr.end;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(p.alloc, ch) catch return expr;
+        i += 1;
+    }
+    return if (changed) out.items else expr;
+}
+
 fn p2EvalCssLengthExpr(p: P2Ctx, expr: []const u8, pct_base: f64?, font_size: f64): f64? {
-    const j_expr = jsNewString(p.ctx, expr);
+    let eval_expr = expr;
+    if (p2ContainsRlhUnit(eval_expr)) {
+        const rlh = p2GetRootLineHeightPx(p, font_size);
+        eval_expr = p2ReplaceRlhUnits(p, eval_expr, rlh);
+    }
+    const j_expr = jsNewString(p.ctx, eval_expr);
     const j_pct = if (pb := pct_base) jsFloat(pb) else jsNull();
     const j_fs = jsFloat(font_size);
     defer JS_FreeValue(p.ctx, j_expr);
@@ -5277,6 +5362,13 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     p2ProcessShapesAndMiscTail(p);
     p2ProcessGridTemplateTracks(p);
     p2ProcessFinalProps(p);
+
+    {
+        const sc_v = p2Trim(p2MapGet(p, cmap, "scale"));
+        if (sc_v.len > 0 && p2EqlIC(sc_v, "calc(nan)")) {
+            p2MapSet(p, cmap, "scale", "0");
+        }
+    }
 
     return jsUndefined();
 }

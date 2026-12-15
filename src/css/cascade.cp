@@ -5582,6 +5582,7 @@ pub struct ComputedStyle {
             },
             .Table => {
                 _.display = Display.table();
+                _.box_sizing = BoxSizing.BorderBox;
                 _.border_spacing_h = 2.0;
                 _.border_spacing_v = 2.0;
             },

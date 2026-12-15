@@ -1251,7 +1251,7 @@ pub struct Canvas {
         }
 
         // Fast path: axis-aligned rectangle with no border and no rounded corners
-        if (r_tl <= 0.0 && style.border_width <= 0.0) {
+        if (r_tl <= 0.0 && !has_any_border) {
             if (bg_clip_text) return;
             const snap_rx0 = if (bg_clip_pad) bg_x0 else rect.x;
             const snap_ry0 = if (bg_clip_pad) bg_y0 else rect.y;
@@ -6065,9 +6065,10 @@ fn applyTableColBackgroundToCell(
     const table_id = pt_findEnclosingTable(doc, styles, cell_id);
     if (table_id == NULL_NODE) return;
 
-    // Determine cell column index within its parent row.
+    // Determine cell column index within its parent row (or contiguous anonymous row run).
     const row_id = doc.nodes.items[@as(usize, cell_id)].parent;
     if (row_id == NULL_NODE || @as(usize, row_id) >= doc.nodes.items.len) return;
+    const parent_is_row = (@as(usize, row_id) < styles.len && styles[@as(usize, row_id)].display.isTableRow());
     let col_idx: usize = 0;
     let sib = doc.nodes.items[@as(usize, row_id)].first_child;
     while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
@@ -6075,50 +6076,62 @@ fn applyTableColBackgroundToCell(
         const sn = &doc.nodes.items[@as(usize, sib)];
         if (sn.node_type == NodeType.Element && @as(usize, sib) < styles.len) {
             const sst = &styles[@as(usize, sib)];
-            if (!sst.display.isNone() && sst.display.isTableCell()) {
-                col_idx += pt_parseTableAttrSpan(doc, sib, "colspan");
+            if (!sst.display.isNone()) {
+                if (sst.display.isTableCell()) {
+                    col_idx += pt_parseTableAttrSpan(doc, sib, "colspan");
+                } else if (!parent_is_row) {
+                    col_idx = 0;
+                }
             }
         }
         sib = sn.next_sibling;
     }
 
-    // Walk `<col>` and `<colgroup>` children of the table.
+    // Walk `<col>`/`<colgroup>` and `display: table-column`/`table-column-group` children of the table.
     let cur_col: usize = 0;
     let tchild = doc.nodes.items[@as(usize, table_id)].first_child;
     while (tchild != NULL_NODE && @as(usize, tchild) < doc.nodes.items.len) {
         const tn = &doc.nodes.items[@as(usize, tchild)];
         if (tn.node_type == NodeType.Element && @as(usize, tchild) < styles.len) {
-            if (tn.hasTag("col")) {
+            const tst = &styles[@as(usize, tchild)];
+            const is_col_el = !tst.display.isNone()
+                && (tn.hasTag("col") || (!tst.display.is_keyword && tst.display.pair.inside == .TableColumn));
+            const is_cg_el = !tst.display.isNone()
+                && (tn.hasTag("colgroup") || (!tst.display.is_keyword && tst.display.pair.inside == .TableColumnGroup));
+            if (is_col_el) {
                 const span_n = pt_parseTableAttrSpan(doc, tchild, "span");
                 if (col_idx >= cur_col && col_idx < cur_col + span_n) {
-                    const cst = &styles[@as(usize, tchild)];
-                    if (cst.background_color.a > 0) {
-                        paint_style.bg_color = cst.background_color;
+                    if (tst.background_color.a > 0) {
+                        paint_style.bg_color = tst.background_color;
                         return;
                     }
                 }
                 cur_col += span_n;
-            } else if (tn.hasTag("colgroup")) {
-                const cg_st = &styles[@as(usize, tchild)];
+            } else if (is_cg_el) {
+                const cg_st = tst;
                 let had_col = false;
                 let gc = tn.first_child;
                 while (gc != NULL_NODE && @as(usize, gc) < doc.nodes.items.len) {
                     const gn = &doc.nodes.items[@as(usize, gc)];
-                    if (gn.node_type == NodeType.Element && gn.hasTag("col") && @as(usize, gc) < styles.len) {
-                        had_col = true;
-                        const span_n = pt_parseTableAttrSpan(doc, gc, "span");
-                        if (col_idx >= cur_col && col_idx < cur_col + span_n) {
-                            const cst = &styles[@as(usize, gc)];
-                            if (cst.background_color.a > 0) {
-                                paint_style.bg_color = cst.background_color;
-                                return;
+                    if (gn.node_type == NodeType.Element && @as(usize, gc) < styles.len) {
+                        const gst = &styles[@as(usize, gc)];
+                        const is_gcol = !gst.display.isNone()
+                            && (gn.hasTag("col") || (!gst.display.is_keyword && gst.display.pair.inside == .TableColumn));
+                        if (is_gcol) {
+                            had_col = true;
+                            const span_n = pt_parseTableAttrSpan(doc, gc, "span");
+                            if (col_idx >= cur_col && col_idx < cur_col + span_n) {
+                                if (gst.background_color.a > 0) {
+                                    paint_style.bg_color = gst.background_color;
+                                    return;
+                                }
+                                if (cg_st.background_color.a > 0) {
+                                    paint_style.bg_color = cg_st.background_color;
+                                    return;
+                                }
                             }
-                            if (cg_st.background_color.a > 0) {
-                                paint_style.bg_color = cg_st.background_color;
-                                return;
-                            }
+                            cur_col += span_n;
                         }
-                        cur_col += span_n;
                     }
                     gc = gn.next_sibling;
                 }
@@ -6169,19 +6182,21 @@ fn applyCollapsedBorderPaintToCell(
                     const match_pass = (pass == 0 && is_head) || (pass == 1 && !is_head && !is_foot) || (pass == 2 && is_foot);
                     if (match_pass) {
                         if (is_head || is_body || is_foot) {
-                            let rc = tn.first_child;
-                            while (rc != NULL_NODE && @as(usize, rc) < doc.nodes.items.len && num_rows < 128) {
-                                const rn = &doc.nodes.items[@as(usize, rc)];
-                                if (rn.node_type == NodeType.Element && @as(usize, rc) < styles.len) {
-                                    const rst = &styles[@as(usize, rc)];
-                                    if (!rst.display.isNone() && rst.display.isTableRow()) {
-                                        rows[num_rows] = rc;
-                                        num_rows += 1;
+                            if (tst.visibility != Visibility.Collapse) {
+                                let rc = tn.first_child;
+                                while (rc != NULL_NODE && @as(usize, rc) < doc.nodes.items.len && num_rows < 128) {
+                                    const rn = &doc.nodes.items[@as(usize, rc)];
+                                    if (rn.node_type == NodeType.Element && @as(usize, rc) < styles.len) {
+                                        const rst = &styles[@as(usize, rc)];
+                                        if (!rst.display.isNone() && rst.display.isTableRow() && rst.visibility != Visibility.Collapse) {
+                                            rows[num_rows] = rc;
+                                            num_rows += 1;
+                                        }
                                     }
+                                    rc = rn.next_sibling;
                                 }
-                                rc = rn.next_sibling;
                             }
-                        } else if (tst.display.isTableRow()) {
+                        } else if (tst.display.isTableRow() && tst.visibility != Visibility.Collapse) {
                             rows[num_rows] = tc;
                             num_rows += 1;
                         }
@@ -6357,7 +6372,20 @@ fn applyCollapsedBorderPaintToCell(
         paint_style.border_bottom_color = win_c;
     }
 
-    paint_style.border_width = 0.0;
+    const max_bw = @max(
+        @max(paint_style.border_top_width, paint_style.border_right_width),
+        @max(paint_style.border_bottom_width, paint_style.border_left_width),
+    );
+    paint_style.border_width = max_bw;
+    if (paint_style.border_top_width > 0.0) {
+        paint_style.border_color = paint_style.border_top_color;
+    } else if (paint_style.border_right_width > 0.0) {
+        paint_style.border_color = paint_style.border_right_color;
+    } else if (paint_style.border_bottom_width > 0.0) {
+        paint_style.border_color = paint_style.border_bottom_color;
+    } else if (paint_style.border_left_width > 0.0) {
+        paint_style.border_color = paint_style.border_left_color;
+    }
 }
 
 fn paintNodeRecursive(

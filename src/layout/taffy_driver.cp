@@ -5526,6 +5526,14 @@ struct TdTableCellSlot {
     raw_bl: f32 = 0.0,
 }
 
+fn td_isVisibilityCollapse(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
+    if (node.dom_node == NULL_NODE) return false;
+    if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+        return cv.inherited_box.visibility == .Collapse;
+    }
+    return false;
+}
+
 fn td_collectTableVisualRows(
     ctx: *const TaffyDriverCtx,
     child_box_ids: []const u32,
@@ -5541,6 +5549,7 @@ fn td_collectTableVisualRows(
             const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
             if (cnode.style.display == .None || cnode.style.position.isOutOfFlow()) continue;
             if (cnode.style.display == .TableCaption) continue;
+            if (td_isVisibilityCollapse(ctx, cnode)) continue;
             const is_head = cnode.style.display == .TableHeaderGroup;
             const is_foot = cnode.style.display == .TableFooterGroup;
             const is_body = cnode.style.display == .TableRowGroup;
@@ -5552,7 +5561,7 @@ fn td_collectTableVisualRows(
                 let rbid = cnode.first_child;
                 while (rbid != NULL_BOX_ID && @as(usize, rbid) < total) {
                     const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
-                    if (rnode.style.display != .None && !rnode.style.position.isOutOfFlow()) {
+                    if (rnode.style.display != .None && !rnode.style.position.isOutOfFlow() && !td_isVisibilityCollapse(ctx, rnode)) {
                         out_rows.append(ctx.allocator, rbid)?;
                     }
                     rbid = rnode.next_sibling;
@@ -5560,6 +5569,152 @@ fn td_collectTableVisualRows(
             } else {
                 out_rows.append(ctx.allocator, cbid)?;
             }
+        }
+    }
+}
+
+/// CSS 2.1 §17.5.5: Applies `visibility: collapse` to table row-groups, rows, and columns.
+fn td_applyTableVisibilityCollapse(
+    ctx: *TaffyDriverCtx,
+    table_node: *const BoxNode,
+    child_box_ids: []const u32,
+)! {
+    const total = ctx.box_tree.nodes.items.len;
+    let ci: usize = 0;
+    while (ci < child_box_ids.len) : (ci += 1) {
+        const cbid = child_box_ids[ci];
+        if (cbid == NULL_BOX_ID || @as(usize, cbid) >= total) continue;
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+        if (cnode.style.display == .None || cnode.style.position.isOutOfFlow()) continue;
+        const is_group = (cnode.style.display == .TableHeaderGroup || cnode.style.display == .TableRowGroup || cnode.style.display == .TableFooterGroup);
+        if (is_group || cnode.style.display == .TableRow) {
+            if (td_isVisibilityCollapse(ctx, cnode)) {
+                const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+                if (c_tid != NULL_TAFFY_NODE) {
+                    if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                        let ns = cs;
+                        ns.display = .None;
+                        td_setStylePreservingTracks(ctx, c_tid, ns)?;
+                    }
+                }
+                continue;
+            }
+            if (is_group) {
+                let rbid = cnode.first_child;
+                while (rbid != NULL_BOX_ID && @as(usize, rbid) < total) {
+                    const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
+                    if (rnode.style.display == .TableRow && td_isVisibilityCollapse(ctx, rnode)) {
+                        const r_tid = if (@as(usize, rbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, rbid)] else NULL_TAFFY_NODE;
+                        if (r_tid != NULL_TAFFY_NODE) {
+                            if (rs := ctx.taffy_tree.style(r_tid) catch null) {
+                                let ns = rs;
+                                ns.display = .None;
+                                td_setStylePreservingTracks(ctx, r_tid, ns)?;
+                            }
+                        }
+                    }
+                    rbid = rnode.next_sibling;
+                }
+            }
+        }
+    }
+
+    // Check `<col>` / `<colgroup>` / `table-column` / `table-column-group` for `visibility: collapse`.
+    if (table_node.dom_node == NULL_NODE) return;
+    const dom_len = ctx.doc.nodes.items.len;
+    const t_idx = @as(usize, table_node.dom_node);
+    if (t_idx >= dom_len) return;
+
+    let col_collapsed: [256]bool = [false; 256];
+    let col_count: usize = 0;
+    let has_collapsed_col: bool = false;
+
+    let child_dom = ctx.doc.nodes.items[t_idx].first_child;
+    while (child_dom != NULL_NODE && @as(usize, child_dom) < dom_len && col_count < 256) {
+        const dnode = &ctx.doc.nodes.items[@as(usize, child_dom)];
+        if (dnode.node_type == NodeType.Element) {
+            let is_col = dnode.hasTag("col");
+            let is_cg = dnode.hasTag("colgroup");
+            let self_collapsed = false;
+            if (cv := td_getComputedValues(ctx.styles, child_dom)) {
+                if (cv.inherited_box.visibility == .Collapse) self_collapsed = true;
+            }
+            if (is_col) {
+                const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                if (self_collapsed) has_collapsed_col = true;
+                let si: usize = 0;
+                while (si < span_n && col_count < 256) : (si += 1) {
+                    col_collapsed[col_count] = self_collapsed;
+                    col_count += 1;
+                }
+            } else if (is_cg) {
+                let had_col_child = false;
+                let gc = dnode.first_child;
+                while (gc != NULL_NODE && @as(usize, gc) < dom_len && col_count < 256) {
+                    const gnode = &ctx.doc.nodes.items[@as(usize, gc)];
+                    if (gnode.node_type == NodeType.Element) {
+                        let is_gcol = gnode.hasTag("col");
+                        let g_collapsed = self_collapsed;
+                        if (gcv := td_getComputedValues(ctx.styles, gc)) {
+                            if (gcv.inherited_box.visibility == .Collapse) g_collapsed = true;
+                        }
+                        if (is_gcol) {
+                            had_col_child = true;
+                            const span_n = td_parseHtmlSpanAttr(ctx.doc, gc);
+                            if (g_collapsed) has_collapsed_col = true;
+                            let si: usize = 0;
+                            while (si < span_n && col_count < 256) : (si += 1) {
+                                col_collapsed[col_count] = g_collapsed;
+                                col_count += 1;
+                            }
+                        }
+                    }
+                    gc = gnode.next_sibling;
+                }
+                if (!had_col_child) {
+                    const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                    if (self_collapsed) has_collapsed_col = true;
+                    let si: usize = 0;
+                    while (si < span_n && col_count < 256) : (si += 1) {
+                        col_collapsed[col_count] = self_collapsed;
+                        col_count += 1;
+                    }
+                }
+            }
+        }
+        child_dom = dnode.next_sibling;
+    }
+
+    if (!has_collapsed_col || col_count == 0) return;
+
+    let rows = std.ArrayListUnmanaged(u32).empty;
+    defer rows.deinit(ctx.allocator);
+    td_collectTableVisualRows(ctx, child_box_ids, &rows)?;
+    let ri: usize = 0;
+    while (ri < rows.items.len) : (ri += 1) {
+        const rbid = rows.items[ri];
+        if (@as(usize, rbid) >= total) continue;
+        const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
+        let cur_col: usize = 0;
+        let cbid = rnode.first_child;
+        while (cbid != NULL_BOX_ID && @as(usize, cbid) < total && cur_col < col_count) {
+            const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+            if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+                const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+                let cs: usize = 1;
+                if (c_tid != NULL_TAFFY_NODE) {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                        if (cs == 1 && col_collapsed[cur_col]) {
+                            let ns = c_style_val;
+                            ns.display = .None;
+                            td_setStylePreservingTracks(ctx, c_tid, ns)?;
+                        }
+                    }
+                }
+                cur_col += cs;
+            }
+            cbid = cnode.next_sibling;
         }
     }
 }
@@ -5872,6 +6027,149 @@ fn td_applyCollapsedTableBorders(
             new_s.border.bottom = taffy.LengthPercentage.length(eff_bb);
             new_s.border.left = taffy.LengthPercentage.length(eff_bl);
             td_setStylePreservingTracks(ctx, s.tid, new_s)?;
+        }
+    }
+}
+
+/// CSS 2.1 §17.5.2.1: In `table-layout: fixed`, when explicit column/cell widths in the
+/// first row consume the full available table width, remaining auto-width columns receive
+/// 0px width and their cells' horizontal padding (and separated borders) must not expand
+/// those 0-width columns past 0px.
+fn td_clampZeroWidthFixedTableCells(
+    ctx: *TaffyDriverCtx,
+    table_style: *const taffy.Style,
+    child_box_ids: []const u32,
+)! {
+    if (table_style.table_layout != .Fixed) return;
+    if (table_style.size.width.kind != .Length || !std.math.isFinite(table_style.size.width.value) || table_style.size.width.value <= 0.0) return;
+
+    let rows = std.ArrayListUnmanaged(u32).empty;
+    defer rows.deinit(ctx.allocator);
+    td_collectTableVisualRows(ctx, child_box_ids, &rows)?;
+    if (rows.items.len == 0) return;
+
+    const total = ctx.box_tree.nodes.items.len;
+    const first_row_id = rows.items[0];
+    if (@as(usize, first_row_id) >= total) return;
+    const first_row = &ctx.box_tree.nodes.items[@as(usize, first_row_id)];
+
+    const is_collapse = (table_style.border_collapse == .Collapse);
+    const tbl_bdr_h = table_style.border.left.resolveOrZero(0.0) + table_style.border.right.resolveOrZero(0.0);
+    const tbl_pad_h = if (is_collapse) 0.0 else (table_style.padding.left.resolveOrZero(0.0) + table_style.padding.right.resolveOrZero(0.0));
+    const inset_w = tbl_bdr_h + tbl_pad_h;
+    const final_table_w = if (table_style.box_sizing == .BorderBox) table_style.size.width.value else (table_style.size.width.value + inset_w);
+
+    // Count columns in first row.
+    let max_cols: usize = 0;
+    let cbid = first_row.first_child;
+    while (cbid != NULL_BOX_ID && @as(usize, cbid) < total) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+        if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+            const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+            let cs: usize = 1;
+            if (c_tid != NULL_TAFFY_NODE) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (c_style_val.display == .None) {
+                        cbid = cnode.next_sibling;
+                        continue;
+                    }
+                    if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                }
+            }
+            max_cols += cs;
+        }
+        cbid = cnode.next_sibling;
+    }
+    if (max_cols == 0 || max_cols > 256) return;
+
+    const h_spacing: f32 = if (is_collapse) 0.0 else @max(0.0, table_style.border_spacing_h);
+    const total_h_spacing = @as(f32, @floatFromInt(max_cols + 1)) * h_spacing;
+    const target_cols_sum = @max(0.0, final_table_w - inset_w - total_h_spacing);
+
+    let col_fixed: [256]bool = [false; 256];
+    let fixed_sum: f32 = 0.0;
+    let auto_bdr_sum: f32 = 0.0;
+    let cur_col: usize = 0;
+    cbid = first_row.first_child;
+    while (cbid != NULL_BOX_ID && @as(usize, cbid) < total && cur_col < max_cols) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+        if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+            const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+            let cs: usize = 1;
+            if (c_tid != NULL_TAFFY_NODE) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (c_style_val.display == .None) {
+                        cbid = cnode.next_sibling;
+                        continue;
+                    }
+                    if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                    const cpad_h = c_style_val.padding.left.resolveOrZero(target_cols_sum) + c_style_val.padding.right.resolveOrZero(target_cols_sum);
+                    const cbdr_h = c_style_val.border.left.resolveOrZero(target_cols_sum) + c_style_val.border.right.resolveOrZero(target_cols_sum);
+                    const cpb_w = cpad_h + cbdr_h;
+                    let ew: f32? = null;
+                    if (c_style_val.size.width.kind == .Length && std.math.isFinite(c_style_val.size.width.value)) {
+                        ew = if (c_style_val.box_sizing == .BorderBox) @max(cpb_w, c_style_val.size.width.value) else (c_style_val.size.width.value + cpb_w);
+                    } else if (c_style_val.size.width.kind == .Percent && std.math.isFinite(c_style_val.size.width.value)) {
+                        const pw = target_cols_sum * c_style_val.size.width.value;
+                        ew = if (c_style_val.box_sizing == .BorderBox) @max(cpb_w, pw) else (pw + cpb_w);
+                    }
+                    if (v := ew) {
+                        fixed_sum += v;
+                        let dc: usize = 0;
+                        while (dc < cs && cur_col + dc < max_cols) : (dc += 1) {
+                            col_fixed[cur_col + dc] = true;
+                        }
+                    } else if (is_collapse) {
+                        auto_bdr_sum += cbdr_h;
+                    }
+                }
+            }
+            cur_col += cs;
+        }
+        cbid = cnode.next_sibling;
+    }
+
+    let auto_cols: usize = 0;
+    let ci: usize = 0;
+    while (ci < max_cols) : (ci += 1) {
+        if (!col_fixed[ci]) auto_cols += 1;
+    }
+    if (auto_cols == 0 || (fixed_sum + auto_bdr_sum) < target_cols_sum - 0.01) return;
+
+    let ri: usize = 0;
+    while (ri < rows.items.len) : (ri += 1) {
+        const rbid = rows.items[ri];
+        if (@as(usize, rbid) >= total) continue;
+        const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
+        let rc: usize = 0;
+        let cell_id = rnode.first_child;
+        while (cell_id != NULL_BOX_ID && @as(usize, cell_id) < total && rc < max_cols) {
+            const cnode = &ctx.box_tree.nodes.items[@as(usize, cell_id)];
+            if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+                const c_tid = if (@as(usize, cell_id) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cell_id)] else NULL_TAFFY_NODE;
+                let cs: usize = 1;
+                if (c_tid != NULL_TAFFY_NODE) {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        if (c_style_val.display == .None) {
+                            cell_id = cnode.next_sibling;
+                            continue;
+                        }
+                        if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                        if (cs == 1 && !col_fixed[rc]) {
+                            let ns = c_style_val;
+                            ns.padding.left = taffy.LengthPercentage.length(0.0);
+                            ns.padding.right = taffy.LengthPercentage.length(0.0);
+                            if (!is_collapse) {
+                                ns.border.left = taffy.LengthPercentage.length(0.0);
+                                ns.border.right = taffy.LengthPercentage.length(0.0);
+                            }
+                            td_setStylePreservingTracks(ctx, c_tid, ns)?;
+                        }
+                    }
+                }
+                rc += cs;
+            }
+            cell_id = cnode.next_sibling;
         }
     }
 }
@@ -7333,6 +7631,43 @@ fn td_buildTaffySubtree(
                 }
             }
         }
+    } else if (style.display == .TableCell
+        && !is_vert_wm
+        && !has_br_child
+        && node.establishes_ifc
+        && child_taffy_ids.items.len > 0
+        && (inflow_child_count > 1 || has_inline_el_child))
+    {
+        td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
+        let cell_ifc_nowrap: bool = false;
+        let cell_dir_rtl: bool = false;
+        if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
+            const ws = cv.inherited_text.white_space;
+            cell_ifc_nowrap = ws == .NoWrap || ws == .Pre;
+            cell_dir_rtl = (cv.inherited_box.direction == .Rtl);
+        }
+        let cell_row_style = taffy.Style{};
+        cell_row_style.display = .Flex;
+        cell_row_style.flex_direction = .Row;
+        cell_row_style.flex_wrap = if (cell_ifc_nowrap || child_taffy_ids.items.len <= 1) .NoWrap else .Wrap;
+        cell_row_style.align_items = .Baseline;
+        if (cell_dir_rtl) {
+            cell_row_style.direction = .Rtl;
+        }
+        if (cell_ifc_nowrap) {
+            for (c_tid of child_taffy_ids.items) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    let c_style = c_style_val;
+                    if (c_style.flex_shrink != 0.0) {
+                        c_style.flex_shrink = 0.0;
+                        td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+                    }
+                }
+            }
+        }
+        const cell_row_tid = ctx.taffy_tree.newWithChildren(cell_row_style, child_taffy_ids.items)?;
+        child_taffy_ids.clearRetainingCapacity();
+        child_taffy_ids.append(ctx.allocator, cell_row_tid)?;
     }
 
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
@@ -7374,8 +7709,10 @@ fn td_buildTaffySubtree(
     }
 
     if ((node.style.display == .Table || node.style.display == .InlineTable) && child_taffy_ids.items.len > 0) {
+        td_applyTableVisibilityCollapse(ctx, node, child_box_ids.items)?;
         td_applyTableColWidths(ctx, node, &style, child_box_ids.items)?;
         td_applyCollapsedTableBorders(ctx, &style, child_box_ids.items)?;
+        td_clampZeroWidthFixedTableCells(ctx, &style, child_box_ids.items)?;
     }
 
     const tid = if (child_taffy_ids.items.len == 0)
@@ -9859,6 +10196,22 @@ fn td_projectSubtree(
     }
 
     if (depth < MAX_DRIVER_DEPTH) {
+        let child_parent_x = abs_x;
+        let child_parent_y = abs_y;
+        if (node.style.display == .TableCell && node.first_child != NULL_BOX_ID && ctx.taffy_tree.childCount(tid) == 1) {
+            const sole_tid = ctx.taffy_tree.children(tid)[0];
+            const first_child_tid = ctx.box_to_taffy.items[@as(usize, node.first_child)];
+            if (sole_tid != first_child_tid) {
+                if (w_style := ctx.taffy_tree.style(sole_tid) catch null) {
+                    if (w_style.display == .Flex) {
+                        if (w_lay := ctx.taffy_tree.layout(sole_tid) catch null) {
+                            child_parent_x += w_lay.location.x;
+                            child_parent_y += w_lay.location.y;
+                        }
+                    }
+                }
+            }
+        }
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             td_projectSubtree(
@@ -9867,8 +10220,8 @@ fn td_projectSubtree(
                 child_id,
                 lbox_id,
                 tid,
-                abs_x,
-                abs_y,
+                child_parent_x,
+                child_parent_y,
                 next_cb,
                 node.style.display,
                 node,
