@@ -961,8 +961,10 @@ struct CalcParser {
                     r = std.math.nan(f64);
                 } else if (std.mem.eql(u8, fn_name, "mod")) {
                     r = a.val - b.val * @floor(a.val / b.val);
+                    if (r == 0.0) r = if (std.math.signbit(b.val)) -0.0 else 0.0;
                 } else {
                     r = a.val - b.val * @trunc(a.val / b.val);
+                    if (r == 0.0) r = if (std.math.signbit(a.val)) -0.0 else 0.0;
                 }
                 return LinearMap{ items: makeSingleUnitList(_.alloc, a.unit, r) ?? return null };
             }
@@ -1118,11 +1120,13 @@ fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcPro
 
 fn cssMinF64(a: f64, b: f64): f64 {
     if (std.math.isNan(a) || std.math.isNan(b)) return std.math.nan(f64);
+    if (a == 0.0 && b == 0.0) return if (std.math.signbit(a) || std.math.signbit(b)) -0.0 else 0.0;
     return if (a < b) a else b;
 }
 
 fn cssMaxF64(a: f64, b: f64): f64 {
     if (std.math.isNan(a) || std.math.isNan(b)) return std.math.nan(f64);
+    if (a == 0.0 && b == 0.0) return if (std.math.signbit(a) && std.math.signbit(b)) -0.0 else 0.0;
     return if (a > b) a else b;
 }
 
@@ -1142,7 +1146,18 @@ fn isSingleTopLevelMathCall(s: []const u8): bool {
     return false;
 }
 
-fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, has_num_factor: *bool, unit_factors: *std.ArrayListUnmanaged([]const u8), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
+fn normalizeSiblingFnCall(s: []const u8): ([]const u8)? {
+    const t = trimCss(s);
+    if (t.len < 14 || t[t.len - 1] != ')') return null;
+    if (startsWithIgnoreCase(t, "sibling-index(")) {
+        if (trimCss(t[14 .. t.len - 1]).len == 0) return "sibling-index()";
+    } else if (startsWithIgnoreCase(t, "sibling-count(")) {
+        if (trimCss(t[14 .. t.len - 1]).len == 0) return "sibling-count()";
+    }
+    return null;
+}
+
+fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, has_num_factor: *bool, unit_factors: *std.ArrayListUnmanaged(UnitEntry), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
     if (!ok.*) return;
     const factors = splitTopLevelMulDiv(alloc, trimCss(raw));
     if (factors.len == 0) {
@@ -1166,6 +1181,10 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
         }
         const tr = trimCss(fac.src);
         const stripped = stripOuterCalcParens(tr);
+        if (sib := normalizeSiblingFnCall(stripped)) {
+            non_num.append(alloc, sib) catch {};
+            continue;
+        }
         if (pm := parseLinearSrc(alloc, stripped)) {
             if (su := getSingleUnitEntry(pm.items)) {
                 if (su.unit.len == 0) {
@@ -1173,7 +1192,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
                     has_num_factor.* = true;
                     continue;
                 }
-                unit_factors.append(alloc, formatLinearMap(alloc, pm.items, false)) catch {};
+                unit_factors.append(alloc, su) catch {};
                 continue;
             }
         }
@@ -1229,13 +1248,18 @@ fn hasTopLevelMul(s: []const u8): bool {
 fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     let coeff: f64 = 1.0;
     let has_num_factor = false;
-    let unit_factors: std.ArrayListUnmanaged([]const u8) = .empty;
+    let unit_factors: std.ArrayListUnmanaged(UnitEntry) = .empty;
     let non_num: std.ArrayListUnmanaged([]const u8) = .empty;
     let ok = true;
     collectProdFactors(alloc, raw, &coeff, &has_num_factor, &unit_factors, &non_num, &ok);
     if (!ok || (unit_factors.items.len == 0 && non_num.items.len == 0)) return null;
+    if (unit_factors.items.len == 1 && (has_num_factor || @abs(coeff - 1.0) > 1e-12 || std.math.isNan(coeff) || std.math.isInf(coeff))) {
+        unit_factors.items[0].val *= coeff;
+        coeff = 1.0;
+        has_num_factor = false;
+    }
     let buf: std.ArrayListUnmanaged(u8) = .empty;
-    const preserve_one = has_num_factor && hasTopLevelMul(raw) && unit_factors.items.len == 0 && non_num.items.len > 0;
+    const preserve_one = has_num_factor && hasTopLevelMul(stripOuterCalcParens(raw)) && unit_factors.items.len == 0 && non_num.items.len > 0;
     const has_coeff = @abs(coeff - 1.0) > 1e-12 || std.math.isNan(coeff) || std.math.isInf(coeff) || preserve_one;
     let wrote = false;
     if (has_coeff) {
@@ -1244,7 +1268,8 @@ fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)?
     }
     for (uf of unit_factors.items) {
         if (wrote) buf.appendSlice(alloc, " * ") catch {};
-        buf.appendSlice(alloc, uf) catch {};
+        let one_entry: [1]UnitEntry = [ uf ];
+        buf.appendSlice(alloc, formatLinearMap(alloc, one_entry[0..], false)) catch {};
         wrote = true;
     }
     for (nn of non_num.items) {
@@ -1280,6 +1305,9 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             return formatLinearMap(alloc, combined.items, true);
         }
         if (std.mem.eql(u8, top_fn, "calc")) {
+            if (sib := normalizeSiblingFnCall(top_src)) {
+                return sib;
+            }
             if (isSingleTopLevelMathCall(top_src) &&
                 (startsWithIgnoreCase(top_src, "calc(") || startsWithIgnoreCase(top_src, "min(") ||
                  startsWithIgnoreCase(top_src, "max(") || startsWithIgnoreCase(top_src, "clamp("))) {
@@ -2195,11 +2223,11 @@ fn addLeadingZeroStr(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn isPosY(x: []const u8): bool {
-    return eqlIgnoreCase(x, "top") || eqlIgnoreCase(x, "bottom");
+    return eqlIgnoreCase(x, "top") || eqlIgnoreCase(x, "bottom") || eqlIgnoreCase(x, "y-start") || eqlIgnoreCase(x, "y-end");
 }
 
 fn isPosX(x: []const u8): bool {
-    return eqlIgnoreCase(x, "left") || eqlIgnoreCase(x, "right");
+    return eqlIgnoreCase(x, "left") || eqlIgnoreCase(x, "right") || eqlIgnoreCase(x, "x-start") || eqlIgnoreCase(x, "x-end");
 }
 
 fn normalizePositionLayer(alloc: std.mem.Allocator, layer_str: []const u8, allow_z: bool): []const u8 {
@@ -7535,7 +7563,7 @@ fn getShorthandLonghands(key: []const u8): ([]const []const u8)? {
     return null;
 }
 
-const ALL_EXPAND_LONGHANDS: [442][]const u8 = [
+const ALL_EXPAND_LONGHANDS: [443][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "anchor-scope",
     "animation-composition", "animation-delay", "animation-direction", "anchor-name", "animation-duration",
     "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state",
@@ -7574,7 +7602,7 @@ const ALL_EXPAND_LONGHANDS: [442][]const u8 = [
     "grid-row-end", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template-areas",
     "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height", "hyphenate-character",
     "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution", "initial-letter",
-    "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start", "interactivity",
+    "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start", "interactivity", "interpolate-size",
     "isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "lighting-color",
     "line-break", "line-clamp", "line-height", "list-style-image", "list-style-position", "list-style-type",
     "margin-block-end", "margin-block-start", "margin-bottom", "margin-inline-end", "margin-inline-start",

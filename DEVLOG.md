@@ -5942,3 +5942,7 @@
 ### Phase 1676 (2026-12-15): +59 Files Surge to 80.7% (IntersectionObserver +32, CSS Values +14/-7 TIMEOUT, Canvas FillStroke +13)
 - **QuickJS `JS_DupAtom` Crash in `wcrParseCssRulesInto`**: Unconditionally running `JS_Eval(ctx, "({defaultNs:null,prefixes:new Map()})", ...)` per stylesheet on every `getComputedStyle` call crashed QuickJS under heavy animation interpolation (`calc-size-width-interpolation.html`). Gating `sheet_ns_map` allocation on `@namespace` presence in `sheet_text` (returning `jsNull()` otherwise) eliminated the crash and all 7 `css/css-values/` TIMEOUTs.
 - **IntersectionObserver V2 Infinite Poll Guard**: `qjs_io_poll_timer_cb` unconditionally re-armed a 25ms timer while `targets.len > 0`, hanging `v2/3d-transform-occlusion.html` when an assertion threw inside the callback before `resolve()`. Capping `poll_count < 30` resolved the hang cleanly.
+
+### Phase 1677 (2026-12-15): +40 Files Past 81.0% (Grid Items +18, CSSOM-View +13, CSS Values +5, Self-Baseline +4)
+- **Dynamic Port Image Sniffing**: `td_sniffLocalImageDims` previously hardcoded `:8000`/`:8443`, failing whenever the WPT runner served assets on dynamic ports (`http://127.0.0.1:<port>/...`). Generalizing authority stripping unlocked 9+ grid replaced-element tests.
+- **CSSOM-View `scrollWidth`/`scrollHeight` Precision**: Switching `dom_binding` `@ceil` to `@round` and only adding container `paddingRight`/`paddingBottom` when a direct child crosses the content edge (per CSS Overflow 3 / `csswg-drafts#129`) flipped 13 `/css/cssom-view/` files with 0 regressions.

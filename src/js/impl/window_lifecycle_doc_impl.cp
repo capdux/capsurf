@@ -49,6 +49,7 @@ import {
     jsNewString,
     jsUndefined,
     jsNull,
+    jsException,
     jsIsUndefined,
     jsIsNull,
     jsIsException,
@@ -1070,9 +1071,37 @@ fn wldTriggerWindowScrollEvents(ctx: *JSContext, g: JSValue) {
     return jsUndefined();
 }
 
-fn wldParseScrollXY(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): [2]f64 {
-    let tx: f64 = 0.0;
-    let ty: f64 = 0.0;
+fn wldValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): bool {
+    if (argc == 1) {
+        const a0 = unsafe { argv[0] };
+        if (!jsIsUndefined(a0) && !jsIsNull(a0) && !wldIsObj(a0)) {
+            * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': parameter 1 is not of type 'ScrollToOptions'.");
+            return false;
+        }
+    }
+    if (argc >= 1) {
+        const a0 = unsafe { argv[0] };
+        if (wldIsObj(a0)) {
+            const bv = unsafe { JS_GetPropertyStr(ctx, a0, "behavior") };
+            defer JS_FreeValue(ctx, bv);
+            if (jsIsException(bv)) return false;
+            if (!jsIsUndefined(bv)) {
+                const alloc = std.heap.c_allocator;
+                const bs = wldToSlice(ctx, alloc, bv);
+                defer alloc.free(bs);
+                if (!std.mem.eql(u8, bs, "auto") && !std.mem.eql(u8, bs, "instant") && !std.mem.eql(u8, bs, "smooth")) {
+                    * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+fn wldParseScrollXYWithDefaults(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, def_x: f64, def_y: f64): [2]f64 {
+    let tx: f64 = def_x;
+    let ty: f64 = def_y;
     if (argc >= 1) {
         const a0 = unsafe { argv[0] };
         if (wldIsObj(a0)) {
@@ -1081,7 +1110,7 @@ fn wldParseScrollXY(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): [2]f64
                 tx = wldToF64OrZero(ctx, lv);
             } else {
                 const xv = unsafe { JS_GetPropertyStr(ctx, a0, "x") };
-                tx = wldToF64OrZero(ctx, xv);
+                if (!jsIsUndefined(xv)) tx = wldToF64OrZero(ctx, xv);
                 JS_FreeValue(ctx, xv);
             }
             JS_FreeValue(ctx, lv);
@@ -1091,13 +1120,13 @@ fn wldParseScrollXY(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): [2]f64
                 ty = wldToF64OrZero(ctx, tv);
             } else {
                 const yv = unsafe { JS_GetPropertyStr(ctx, a0, "y") };
-                ty = wldToF64OrZero(ctx, yv);
+                if (!jsIsUndefined(yv)) ty = wldToF64OrZero(ctx, yv);
                 JS_FreeValue(ctx, yv);
             }
             JS_FreeValue(ctx, tv);
-        } else {
+        } else if (argc >= 2) {
             tx = wldToF64OrZero(ctx, a0);
-            if (argc >= 2) ty = wldToF64OrZero(ctx, unsafe { argv[1] });
+            ty = wldToF64OrZero(ctx, unsafe { argv[1] });
         }
     }
     let out: [2]f64 = [tx, ty];
@@ -1152,18 +1181,22 @@ fn wldApplyScrollTo(ctx: *JSContext, g: JSValue, raw_x: f64, raw_y: f64) {
 
 @c fn qjs_wld_scroll_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
+    if (!wldValidateScrollArgs(ctx, argc, argv)) return jsException();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const xy = wldParseScrollXY(ctx, argc, argv);
+    const cur_x = wldGetPropF64(ctx, g, "scrollX", 0.0);
+    const cur_y = wldGetPropF64(ctx, g, "scrollY", 0.0);
+    const xy = wldParseScrollXYWithDefaults(ctx, argc, argv, cur_x, cur_y);
     wldApplyScrollTo(ctx, g, xy[0], xy[1]);
     return jsUndefined();
 }
 
 @c fn qjs_wld_scroll_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
+    if (!wldValidateScrollArgs(ctx, argc, argv)) return jsException();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const dxy = wldParseScrollXY(ctx, argc, argv);
+    const dxy = wldParseScrollXYWithDefaults(ctx, argc, argv, 0.0, 0.0);
     const cur_x = wldGetPropF64(ctx, g, "scrollX", 0.0);
     const cur_y = wldGetPropF64(ctx, g, "scrollY", 0.0);
     wldApplyScrollTo(ctx, g, cur_x + dxy[0], cur_y + dxy[1]);
@@ -2579,12 +2612,67 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     return r;
 }
 
+fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
+    const gcs = unsafe { JS_GetPropertyStr(ctx, g, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return false;
+    let args: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, g, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cs)) {
+        wldClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!wldIsObj(cs)) return false;
+
+    const alloc = std.heap.c_allocator;
+    const ox_v = unsafe { JS_GetPropertyStr(ctx, cs, "overflowX") };
+    const oy_v = unsafe { JS_GetPropertyStr(ctx, cs, "overflowY") };
+    defer JS_FreeValue(ctx, ox_v);
+    defer JS_FreeValue(ctx, oy_v);
+    const ox = wldToSliceLower(ctx, alloc, ox_v);
+    defer alloc.free(ox);
+    const oy = wldToSliceLower(ctx, alloc, oy_v);
+    defer alloc.free(oy);
+    const ox_t = wldTrimWs(ox);
+    const oy_t = wldTrimWs(oy);
+    const ox_non_vis = ox_t.len > 0 && !std.mem.eql(u8, ox_t, "visible");
+    const oy_non_vis = oy_t.len > 0 && !std.mem.eql(u8, oy_t, "visible");
+    return ox_non_vis || oy_non_vis;
+}
+
 @c fn qjs_wld_doc_scrolling_element_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const de = unsafe { JS_GetPropertyStr(ctx, this_val, "documentElement") };
     if (jsIsUndefined(de) || jsIsNull(de) || !jsToBool(ctx, de)) {
         JS_FreeValue(ctx, de);
         return jsNull();
+    }
+    const cm_v = unsafe { JS_GetPropertyStr(ctx, this_val, "compatMode") };
+    const alloc = std.heap.c_allocator;
+    const cm = wldToSlice(ctx, alloc, cm_v);
+    JS_FreeValue(ctx, cm_v);
+    const is_quirks = std.mem.eql(u8, cm, "BackCompat");
+    alloc.free(cm);
+
+    if (is_quirks) {
+        const body = unsafe { JS_GetPropertyStr(ctx, this_val, "body") };
+        if (!wldIsObj(body)) {
+            JS_FreeValue(ctx, body);
+            JS_FreeValue(ctx, de);
+            return jsNull();
+        }
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const de_non_vis = wldElHasNonVisibleOverflow(ctx, g, de);
+        const body_non_vis = wldElHasNonVisibleOverflow(ctx, g, body);
+        JS_FreeValue(ctx, de);
+        if (de_non_vis && body_non_vis) {
+            JS_FreeValue(ctx, body);
+            return jsNull();
+        }
+        return body;
     }
     return de;
 }
@@ -2719,8 +2807,10 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 
     const scroll_to_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_scroll_to, "scrollTo", 2, JS_CFUNC_generic, 0) };
     wldSetGlobalBoth(ctx, g, "scrollTo", scroll_to_fn);
-    wldSetGlobalBoth(ctx, g, "scroll", scroll_to_fn);
     JS_FreeValue(ctx, scroll_to_fn);
+    const scroll_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_scroll_to, "scroll", 2, JS_CFUNC_generic, 0) };
+    wldSetGlobalBoth(ctx, g, "scroll", scroll_fn);
+    JS_FreeValue(ctx, scroll_fn);
 
     const scroll_by_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_scroll_by, "scrollBy", 2, JS_CFUNC_generic, 0) };
     wldSetGlobalBoth(ctx, g, "scrollBy", scroll_by_fn);

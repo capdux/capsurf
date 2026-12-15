@@ -2010,8 +2010,41 @@ fn ecHasActiveView(ctx: *JSContext, el: JSValue): bool {
     return has_dv;
 }
 
+fn ecValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): bool {
+    if (argc == 1) {
+        const a0 = unsafe { argv[0] };
+        if (!jsIsUndefined(a0) && !jsIsNull(a0) && a0.tag != JS_TAG_OBJECT) {
+            * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': parameter 1 is not of type 'ScrollToOptions'.");
+            return false;
+        }
+    }
+    if (argc >= 1) {
+        const a0 = unsafe { argv[0] };
+        if (a0.tag == JS_TAG_OBJECT) {
+            const bv = JS_GetPropertyStr(ctx, a0, "behavior");
+            defer JS_FreeValue(ctx, bv);
+            if (jsIsException(bv)) return false;
+            if (!jsIsUndefined(bv)) {
+                const alloc = std.heap.c_allocator;
+                if (bs := jsValToAllocSlice(ctx, bv, alloc)) {
+                    defer alloc.free(bs);
+                    if (!std.mem.eql(u8, bs, "auto") && !std.mem.eql(u8, bs, "instant") && !std.mem.eql(u8, bs, "smooth")) {
+                        * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
+                        return false;
+                    }
+                } else {
+                    * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 @c fn qjs_element_scroll_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!ecValidateScrollArgs(ctx, argc, argv)) return jsException();
     if (!ecHasActiveView(ctx, this_val)) return jsUndefined();
 
     let target_x = getPropFloatOrZero(ctx, this_val, "scrollLeft");
@@ -2048,6 +2081,7 @@ fn ecHasActiveView(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_scroll_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!ecValidateScrollArgs(ctx, argc, argv)) return jsException();
     if (!ecHasActiveView(ctx, this_val)) return jsUndefined();
 
     let dx: f64 = 0.0;
@@ -2410,6 +2444,7 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
 
     let check_opacity = false;
     let check_vis = false;
+    let check_cv_auto = false;
     if (argc >= 1 && unsafe { argv[0] }.tag == JS_TAG_OBJECT) {
         const opts = unsafe { argv[0] };
         const op1 = JS_GetPropertyStr(ctx, opts, "opacityProperty");
@@ -2423,6 +2458,10 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
         check_vis = JS_ToBool(ctx, vp1) > 0 || JS_ToBool(ctx, vp2) > 0;
         JS_FreeValue(ctx, vp1);
         JS_FreeValue(ctx, vp2);
+
+        const cva = JS_GetPropertyStr(ctx, opts, "contentVisibilityAuto");
+        check_cv_auto = JS_ToBool(ctx, cva) > 0;
+        JS_FreeValue(ctx, cva);
     }
 
     const global = JS_GetGlobalObject(ctx);
@@ -2432,6 +2471,11 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
 
     if (JS_IsFunction(ctx, gcs_fn)) {
+        let vw = getPropFloatOrZero(ctx, global, "innerWidth");
+        if (vw <= 0.0) vw = 800.0;
+        let vh = getPropFloatOrZero(ctx, global, "innerHeight");
+        if (vh <= 0.0) vh = 600.0;
+
         let cur = JS_DupValue(ctx, this_val);
         let is_self = true;
         let depth: usize = 0;
@@ -2464,6 +2508,48 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
                         }
                     }
                     JS_FreeValue(ctx, disp_v);
+
+                    if (!is_self) {
+                        const cv_v = JS_GetPropertyStr(ctx, cs, "contentVisibility");
+                        let cv_hidden = false;
+                        let cv_auto = false;
+                        if (cv_s := jsValToAllocSlice(ctx, cv_v, alloc)) {
+                            const cv_t = std.mem.trim(u8, cv_s, " \t\n\r");
+                            if (std.ascii.eqlIgnoreCase(cv_t, "hidden")) {
+                                cv_hidden = true;
+                            } else if (check_cv_auto && std.ascii.eqlIgnoreCase(cv_t, "auto")) {
+                                cv_auto = true;
+                            }
+                            alloc.free(cv_s);
+                        }
+                        JS_FreeValue(ctx, cv_v);
+                        if (cv_hidden) {
+                            JS_FreeValue(ctx, cs);
+                            JS_FreeValue(ctx, cur);
+                            return jsBool(false);
+                        }
+                        if (cv_auto) {
+                            const cr = callMethod0(ctx, cur, "getBoundingClientRect");
+                            let offscreen = false;
+                            if (!jsIsException(cr) && cr.tag == JS_TAG_OBJECT) {
+                                const ct = getPropFloatOrZero(ctx, cr, "top");
+                                const cb = getPropFloatOrZero(ctx, cr, "bottom");
+                                const cl = getPropFloatOrZero(ctx, cr, "left");
+                                const crt = getPropFloatOrZero(ctx, cr, "right");
+                                if (cb < 0.0 || ct > vh || crt < 0.0 || cl > vw) {
+                                    offscreen = true;
+                                }
+                            } else if (jsIsException(cr)) {
+                                clearPendingException(ctx);
+                            }
+                            JS_FreeValue(ctx, cr);
+                            if (offscreen) {
+                                JS_FreeValue(ctx, cs);
+                                JS_FreeValue(ctx, cur);
+                                return jsBool(false);
+                            }
+                        }
+                    }
 
                     if (check_opacity) {
                         const op_v = JS_GetPropertyStr(ctx, cs, "opacity");
@@ -2504,10 +2590,14 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
                 }
                 JS_FreeValue(ctx, cs);
             }
-            let next = JS_GetPropertyStr(ctx, cur, "parentElement");
-            if (next.tag != JS_TAG_OBJECT) {
-                JS_FreeValue(ctx, next);
-                next = JS_GetPropertyStr(ctx, cur, "parentNode");
+            let next = JS_GetPropertyStr(ctx, cur, "assignedSlot");
+            if (jsIsException(next) || next.tag != JS_TAG_OBJECT) {
+                if (jsIsException(next)) clearPendingException(ctx) else JS_FreeValue(ctx, next);
+                next = JS_GetPropertyStr(ctx, cur, "parentElement");
+                if (next.tag != JS_TAG_OBJECT) {
+                    JS_FreeValue(ctx, next);
+                    next = JS_GetPropertyStr(ctx, cur, "parentNode");
+                }
             }
             JS_FreeValue(ctx, cur);
             cur = next;

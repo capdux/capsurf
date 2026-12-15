@@ -88,6 +88,10 @@ struct ElementExtState {
     orig_cls_set: JSValue;
     orig_matches: JSValue;
     orig_get_bounding_client_rect: JSValue;
+    orig_scroll_height_get: JSValue;
+    orig_scroll_width_get: JSValue;
+    orig_client_width_get: JSValue;
+    orig_client_left_get: JSValue;
     base_dispatch_event: JSValue;
 
     element_attrs_wm: JSValue;
@@ -140,6 +144,10 @@ struct ElementExtState {
         JS_FreeValueRT(rt, s.orig_cls_set);
         JS_FreeValueRT(rt, s.orig_matches);
         JS_FreeValueRT(rt, s.orig_get_bounding_client_rect);
+        JS_FreeValueRT(rt, s.orig_scroll_height_get);
+        JS_FreeValueRT(rt, s.orig_scroll_width_get);
+        JS_FreeValueRT(rt, s.orig_client_width_get);
+        JS_FreeValueRT(rt, s.orig_client_left_get);
         JS_FreeValueRT(rt, s.base_dispatch_event);
         JS_FreeValueRT(rt, s.element_attrs_wm);
         JS_FreeValueRT(rt, s.element_attr_list_wm);
@@ -191,6 +199,10 @@ struct ElementExtState {
         JS_MarkValue(rt, s.orig_cls_set, mark_func);
         JS_MarkValue(rt, s.orig_matches, mark_func);
         JS_MarkValue(rt, s.orig_get_bounding_client_rect, mark_func);
+        JS_MarkValue(rt, s.orig_scroll_height_get, mark_func);
+        JS_MarkValue(rt, s.orig_scroll_width_get, mark_func);
+        JS_MarkValue(rt, s.orig_client_width_get, mark_func);
+        JS_MarkValue(rt, s.orig_client_left_get, mark_func);
         JS_MarkValue(rt, s.base_dispatch_event, mark_func);
         JS_MarkValue(rt, s.element_attrs_wm, mark_func);
         JS_MarkValue(rt, s.element_attr_list_wm, mark_func);
@@ -3843,6 +3855,10 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
 }
 
 fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
+    const conn = JS_GetPropertyStr(ctx, el, "isConnected");
+    const is_conn = extIsTruthy(ctx, conn);
+    JS_FreeValue(ctx, conn);
+    if (!is_conn) return false;
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     defer JS_FreeValue(ctx, od);
     if (od.tag == JS_TAG_OBJECT) {
@@ -3851,10 +3867,6 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
         JS_FreeValue(ctx, dv);
         return has_dv;
     }
-    const conn = JS_GetPropertyStr(ctx, el, "isConnected");
-    const is_conn = extIsTruthy(ctx, conn);
-    JS_FreeValue(ctx, conn);
-    if (!is_conn) return false;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
@@ -3864,6 +3876,94 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     const has_dv = extIsTruthy(ctx, dv);
     JS_FreeValue(ctx, dv);
     return has_dv;
+}
+
+fn extHasLayoutBox(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    if (!extHasActiveView(ctx, el)) return false;
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return true;
+
+    let cur = JS_DupValue(ctx, el);
+    let is_self = true;
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 128) : (depth += 1) {
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, cur, "host");
+            JS_FreeValue(ctx, cur);
+            cur = host;
+            is_self = false;
+            continue;
+        }
+        if (nt == 1) {
+            let gargs: [1]JSValue = [cur];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                let dbuf: [32]u8 = [0; 32];
+                const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+                if (std.ascii.eqlIgnoreCase(disp, "none") || (is_self && std.ascii.eqlIgnoreCase(disp, "contents"))) {
+                    JS_FreeValue(ctx, cs);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+        is_self = false;
+    }
+    JS_FreeValue(ctx, cur);
+    return true;
+}
+
+fn extRoundSubpixel4(v: f64): f64 {
+    return @round(v * 10000.0) / 10000.0;
+}
+
+fn extIsNegativeScrollAxis(ctx: *JSContext, global: JSValue, el: JSValue, is_vertical: bool): bool {
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return false;
+    let gargs: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return false;
+
+    let wm_buf: [32]u8 = [0; 32];
+    let wm = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "writingMode", wm_buf[0..]));
+    if (wm.len == 0) wm = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "writing-mode", wm_buf[0..]));
+
+    let dir_buf: [16]u8 = [0; 16];
+    const dir = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "direction", dir_buf[0..]));
+    const is_rtl = std.ascii.eqlIgnoreCase(dir, "rtl");
+    const is_vrl = std.ascii.eqlIgnoreCase(wm, "vertical-rl") || std.ascii.eqlIgnoreCase(wm, "sideways-rl");
+    const is_vlr = std.ascii.eqlIgnoreCase(wm, "vertical-lr") || std.ascii.eqlIgnoreCase(wm, "sideways-lr");
+
+    if (!is_vertical) {
+        if (is_vrl) return true;
+        if (!is_vlr && is_rtl) return true;
+        return false;
+    } else {
+        if ((is_vlr || is_vrl) && is_rtl) return true;
+        return false;
+    }
 }
 
 fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
@@ -3892,13 +3992,267 @@ fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*
         std.ascii.eqlIgnoreCase(ov, "auto");
 }
 
+struct ExtScrollMetrics {
+    use_orig: bool;
+    eff_pad_w: f64;
+    eff_pad_h: f64;
+    max_w: f64;
+    max_h: f64;
+}
+
+fn extWalkScrollDescendants(
+    ctx: *JSContext,
+    st: *ElementExtState,
+    global: JSValue,
+    gcs: JSValue,
+    parent: JSValue,
+    pad_left_edge: f64,
+    pad_top_edge: f64,
+    content_right: f64,
+    content_bottom: f64,
+    pad_r: f64,
+    pad_b: f64,
+    depth: u32,
+    max_w: *f64,
+    max_h: *f64,
+) {
+    if (depth >= 24) return;
+    let child = JS_GetPropertyStr(ctx, parent, "firstElementChild");
+    let count: u32 = 0;
+    while (child.tag == JS_TAG_OBJECT && count < 512) : (count += 1) {
+        let skip = false;
+        let clips_x = false;
+        let clips_y = false;
+        if (JS_IsFunction(ctx, gcs)) {
+            let gargs: [1]JSValue = [child];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                let dbuf: [32]u8 = [0; 32];
+                const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+                if (std.ascii.eqlIgnoreCase(disp, "none")) {
+                    skip = true;
+                } else {
+                    let pbuf: [24]u8 = [0; 24];
+                    const pos = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "position", pbuf[0..]));
+                    if (std.ascii.eqlIgnoreCase(pos, "fixed")) skip = true;
+
+                    let oxbuf: [24]u8 = [0; 24];
+                    const ox = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflowX", oxbuf[0..]));
+                    if (ox.len > 0 && !std.ascii.eqlIgnoreCase(ox, "visible")) clips_x = true;
+
+                    let oybuf: [24]u8 = [0; 24];
+                    const oy = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflowY", oybuf[0..]));
+                    if (oy.len > 0 && !std.ascii.eqlIgnoreCase(oy, "visible")) clips_y = true;
+                }
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+
+        if (!skip && JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const cr = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, child, 0, @ptrCast(&dummy[0])) };
+            if (!jsIsException(cr) && cr.tag == JS_TAG_OBJECT) {
+                const cr_rv = JS_GetPropertyStr(ctx, cr, "right");
+                const cr_bv = JS_GetPropertyStr(ctx, cr, "bottom");
+                const cr_r = extGetFloat64(ctx, cr_rv);
+                const cr_b = extGetFloat64(ctx, cr_bv);
+                JS_FreeValue(ctx, cr_rv);
+                JS_FreeValue(ctx, cr_bv);
+                const c_right = extRoundSubpixel4(cr_r - pad_left_edge);
+                const c_bottom = extRoundSubpixel4(cr_b - pad_top_edge);
+                if (depth == 0) {
+                    if (c_right > content_right + 0.01) {
+                        max_w.* = @max(max_w.*, extRoundSubpixel4(c_right + pad_r));
+                    }
+                    if (c_bottom > content_bottom + 0.01) {
+                        max_h.* = @max(max_h.*, extRoundSubpixel4(c_bottom + pad_b));
+                    }
+                } else {
+                    if (c_right > max_w.*) max_w.* = c_right;
+                    if (c_bottom > max_h.*) max_h.* = c_bottom;
+                }
+            } else if (jsIsException(cr)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cr);
+
+            if (!clips_x || !clips_y) {
+                extWalkScrollDescendants(ctx, st, global, gcs, child, pad_left_edge, pad_top_edge, content_right, content_bottom, pad_r, pad_b, depth + 1, max_w, max_h);
+            }
+        }
+
+        const next = JS_GetPropertyStr(ctx, child, "nextElementSibling");
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+}
+
+fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValue, el: JSValue): ExtScrollMetrics {
+    let out = ExtScrollMetrics{ use_orig: true, eff_pad_w: 0.0, eff_pad_h: 0.0, max_w: 0.0, max_h: 0.0 };
+    if (!JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) return out;
+    if (!extHasLayoutBox(ctx, global, el)) {
+        out.use_orig = false;
+        return out;
+    }
+
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
+    const doc_body = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "body") else jsUndefined();
+    const is_doc_el = extIsSameObj(el, doc_el);
+    const is_body = extIsSameObj(el, doc_body);
+    JS_FreeValue(ctx, doc_el);
+    JS_FreeValue(ctx, doc_body);
+
+    if (is_doc_el) {
+        JS_FreeValue(ctx, doc);
+        return out;
+    }
+    if (is_body) {
+        let is_quirks_pot_scrollable = false;
+        if (doc.tag == JS_TAG_OBJECT) {
+            let cm_buf: [24]u8 = [0; 24];
+            const cm = extGetPropStringAlloc(ctx, doc, "compatMode", cm_buf[0..]);
+            if (std.mem.eql(u8, cm, "BackCompat")) {
+                const se = JS_GetPropertyStr(ctx, doc, "scrollingElement");
+                if (jsIsNull(se)) is_quirks_pot_scrollable = true;
+                JS_FreeValue(ctx, se);
+            }
+        }
+        JS_FreeValue(ctx, doc);
+        if (!is_quirks_pot_scrollable) return out;
+    } else {
+        JS_FreeValue(ctx, doc);
+    }
+
+    let tag_buf: [32]u8 = [0; 32];
+    let is_svg = false;
+    let is_replaced = false;
+    {
+        const tag = extGetElementLowerTag(ctx, el, tag_buf[0..]);
+        if (std.mem.eql(u8, tag, "table") || std.mem.eql(u8, tag, "caption") ||
+            std.mem.eql(u8, tag, "thead") || std.mem.eql(u8, tag, "tbody") ||
+            std.mem.eql(u8, tag, "tfoot") || std.mem.eql(u8, tag, "tr") ||
+            std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th") ||
+            std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
+            std.mem.eql(u8, tag, "select"))
+        {
+            return out;
+        }
+        is_svg = std.mem.eql(u8, tag, "svg");
+        is_replaced = is_svg || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas");
+    }
+
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return out;
+
+    let gargs: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return out;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return out;
+
+    let dbuf: [32]u8 = [0; 32];
+    let is_inline_non_replaced = false;
+    {
+        const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+        if (std.ascii.eqlIgnoreCase(disp, "inline") && !is_replaced) {
+            is_inline_non_replaced = true;
+        }
+    }
+    if (is_inline_non_replaced) {
+        out.use_orig = false;
+        return out;
+    }
+
+    // Check if element has no element children but has direct text content -> delegate to orig for text overflow
+    const first_el = JS_GetPropertyStr(ctx, el, "firstElementChild");
+    const has_el_child = first_el.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, first_el);
+    if (!has_el_child && !is_svg) {
+        const first_ch = JS_GetPropertyStr(ctx, el, "firstChild");
+        const has_any_child = first_ch.tag == JS_TAG_OBJECT;
+        JS_FreeValue(ctx, first_ch);
+        if (has_any_child) return out;
+    }
+
+    let dummy: [1]JSValue = [jsUndefined()];
+    const r = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, el, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(r)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, r);
+        return out;
+    }
+    defer JS_FreeValue(ctx, r);
+    if (r.tag != JS_TAG_OBJECT) return out;
+
+    const rl_v = JS_GetPropertyStr(ctx, r, "left");
+    const rt_v = JS_GetPropertyStr(ctx, r, "top");
+    const rw_v = JS_GetPropertyStr(ctx, r, "width");
+    const rh_v = JS_GetPropertyStr(ctx, r, "height");
+    const r_left = extGetFloat64(ctx, rl_v);
+    const r_top = extGetFloat64(ctx, rt_v);
+    const r_w = extGetFloat64(ctx, rw_v);
+    const r_h = extGetFloat64(ctx, rh_v);
+    JS_FreeValue(ctx, rl_v);
+    JS_FreeValue(ctx, rt_v);
+    JS_FreeValue(ctx, rw_v);
+    JS_FreeValue(ctx, rh_v);
+
+    const bdr_l = extGetCssPxProp(ctx, cs, "borderLeftWidth");
+    const bdr_r = extGetCssPxProp(ctx, cs, "borderRightWidth");
+    const bdr_t = extGetCssPxProp(ctx, cs, "borderTopWidth");
+    const bdr_b = extGetCssPxProp(ctx, cs, "borderBottomWidth");
+    const pad_r = extGetCssPxProp(ctx, cs, "paddingRight");
+    const pad_b = extGetCssPxProp(ctx, cs, "paddingBottom");
+
+    const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
+    const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
+    const cw = extGetFloat64(ctx, cw_v);
+    const ch = extGetFloat64(ctx, ch_v);
+    JS_FreeValue(ctx, cw_v);
+    JS_FreeValue(ctx, ch_v);
+
+    const raw_pad_w = @max(0.0, extRoundSubpixel4(r_w - bdr_l - bdr_r));
+    const raw_pad_h = @max(0.0, extRoundSubpixel4(r_h - bdr_t - bdr_b));
+    const sb_w = if (@round(raw_pad_w) - cw >= 1.0) (@round(raw_pad_w) - cw) else 0.0;
+    const sb_h = if (@round(raw_pad_h) - ch >= 1.0) (@round(raw_pad_h) - ch) else 0.0;
+    const eff_pad_w = @max(0.0, extRoundSubpixel4(raw_pad_w - sb_w));
+    const eff_pad_h = @max(0.0, extRoundSubpixel4(raw_pad_h - sb_h));
+
+    let max_w = eff_pad_w;
+    let max_h = eff_pad_h;
+
+    if (has_el_child && !is_svg) {
+        const pad_left_edge = r_left + bdr_l;
+        const pad_top_edge = r_top + bdr_t;
+        const content_right = @max(0.0, extRoundSubpixel4(eff_pad_w - pad_r));
+        const content_bottom = @max(0.0, extRoundSubpixel4(eff_pad_h - pad_b));
+        extWalkScrollDescendants(ctx, st, global, gcs, el, pad_left_edge, pad_top_edge, content_right, content_bottom, pad_r, pad_b, 0, &max_w, &max_h);
+    }
+
+    out.use_orig = false;
+    out.eff_pad_w = eff_pad_w;
+    out.eff_pad_h = eff_pad_h;
+    out.max_w = max_w;
+    out.max_h = max_h;
+    return out;
+}
+
 @c fn qjs_element_get_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!extHasActiveView(ctx, this_val)) return jsInt(0);
-
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (!extHasLayoutBox(ctx, global, this_val)) return jsInt(0);
+
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const is_doc_el = extIsSameObj(this_val, doc_el);
@@ -3935,30 +4289,43 @@ fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*
 }
 
 @c fn qjs_element_set_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!extHasActiveView(ctx, this_val)) return jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!extHasLayoutBox(ctx, global, this_val)) return jsUndefined();
 
     const v = if (argc >= 1) unsafe { argv[0] } else jsInt(0);
     let num = extGetFloat64(ctx, v);
     if (std.math.isNan(num)) num = 0.0;
-    let target = @max(0.0, num);
 
-    const sh_v = JS_GetPropertyStr(ctx, this_val, "scrollHeight");
-    const ch_v = JS_GetPropertyStr(ctx, this_val, "clientHeight");
-    const sh = extGetFloat64(ctx, sh_v);
-    const ch = extGetFloat64(ctx, ch_v);
-    JS_FreeValue(ctx, sh_v);
-    JS_FreeValue(ctx, ch_v);
-    if (ch > 0.0) {
-        target = @min(target, @max(0.0, sh - ch));
-    }
-
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const is_doc_el = extIsSameObj(this_val, doc_el);
     JS_FreeValue(ctx, doc_el);
     JS_FreeValue(ctx, doc);
+
+    let max_scroll: f64 = 0.0;
+    let have_max = false;
+    if (!is_doc_el) {
+        if (st := getExtState(ctx)) {
+            const m = extComputeScrollMetrics(ctx, st, global, this_val);
+            if (!m.use_orig) {
+                max_scroll = @max(0.0, extRoundSubpixel4(m.max_h - m.eff_pad_h));
+                have_max = true;
+            }
+        }
+    }
+    if (!have_max) {
+        const sh_v = JS_GetPropertyStr(ctx, this_val, "scrollHeight");
+        const ch_v = JS_GetPropertyStr(ctx, this_val, "clientHeight");
+        const sh = extGetFloat64(ctx, sh_v);
+        const ch = extGetFloat64(ctx, ch_v);
+        JS_FreeValue(ctx, sh_v);
+        JS_FreeValue(ctx, ch_v);
+        max_scroll = @max(0.0, sh - ch);
+    }
+
+    const is_neg = !is_doc_el && extIsNegativeScrollAxis(ctx, global, this_val, true);
+    let target = if (is_neg) @max(-max_scroll, @min(0.0, num)) else @max(0.0, @min(max_scroll, num));
 
     if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowY", "overflow-y")) {
         target = 0.0;
@@ -4000,10 +4367,10 @@ fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*
 @c fn qjs_element_get_scroll_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!extHasActiveView(ctx, this_val)) return jsInt(0);
-
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (!extHasLayoutBox(ctx, global, this_val)) return jsInt(0);
+
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const is_doc_el = extIsSameObj(this_val, doc_el);
@@ -4040,30 +4407,43 @@ fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*
 }
 
 @c fn qjs_element_set_scroll_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!extHasActiveView(ctx, this_val)) return jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!extHasLayoutBox(ctx, global, this_val)) return jsUndefined();
 
     const v = if (argc >= 1) unsafe { argv[0] } else jsInt(0);
     let num = extGetFloat64(ctx, v);
     if (std.math.isNan(num)) num = 0.0;
-    let target = @max(0.0, num);
 
-    const sw_v = JS_GetPropertyStr(ctx, this_val, "scrollWidth");
-    const cw_v = JS_GetPropertyStr(ctx, this_val, "clientWidth");
-    const sw = extGetFloat64(ctx, sw_v);
-    const cw = extGetFloat64(ctx, cw_v);
-    JS_FreeValue(ctx, sw_v);
-    JS_FreeValue(ctx, cw_v);
-    if (cw > 0.0) {
-        target = @min(target, @max(0.0, sw - cw));
-    }
-
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const is_doc_el = extIsSameObj(this_val, doc_el);
     JS_FreeValue(ctx, doc_el);
     JS_FreeValue(ctx, doc);
+
+    let max_scroll: f64 = 0.0;
+    let have_max = false;
+    if (!is_doc_el) {
+        if (st := getExtState(ctx)) {
+            const m = extComputeScrollMetrics(ctx, st, global, this_val);
+            if (!m.use_orig) {
+                max_scroll = @max(0.0, extRoundSubpixel4(m.max_w - m.eff_pad_w));
+                have_max = true;
+            }
+        }
+    }
+    if (!have_max) {
+        const sw_v = JS_GetPropertyStr(ctx, this_val, "scrollWidth");
+        const cw_v = JS_GetPropertyStr(ctx, this_val, "clientWidth");
+        const sw = extGetFloat64(ctx, sw_v);
+        const cw = extGetFloat64(ctx, cw_v);
+        JS_FreeValue(ctx, sw_v);
+        JS_FreeValue(ctx, cw_v);
+        max_scroll = @max(0.0, sw - cw);
+    }
+
+    const is_neg = !is_doc_el && extIsNegativeScrollAxis(ctx, global, this_val, false);
+    let target = if (is_neg) @max(-max_scroll, @min(0.0, num)) else @max(0.0, @min(max_scroll, num));
 
     if (!is_doc_el && !extHasScrollBox(ctx, global, this_val, "overflowX", "overflow-x")) {
         target = 0.0;
@@ -5317,8 +5697,8 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
         return extMakeDomRect(ctx, 0.0, 0.0, 0.0, 0.0);
     }
 
-    const win_x = extGetWinScroll(ctx, win, "scrollX", "pageXOffset");
-    const win_y = extGetWinScroll(ctx, win, "scrollY", "pageYOffset");
+    let win_x = extGetWinScroll(ctx, win, "scrollX", "pageXOffset");
+    let win_y = extGetWinScroll(ctx, win, "scrollY", "pageYOffset");
     let scroll_off_x: f64 = 0.0;
     let scroll_off_y: f64 = 0.0;
 
@@ -5329,7 +5709,81 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     defer JS_FreeValue(ctx, doc_body);
     defer JS_FreeValue(ctx, doc_el);
 
-    let cur = extCallGlobal1(ctx, "__capsurf_getScrollParent", this_val);
+    let self_pos_fixed = false;
+    let self_pos_abs = false;
+    if (JS_IsFunction(ctx, gcs)) {
+        let sargs: [1]JSValue = [this_val];
+        const scs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&sargs[0])) };
+        if (!jsIsException(scs) && scs.tag == JS_TAG_OBJECT) {
+            let pbuf: [24]u8 = [0; 24];
+            const pos = extAsciiTrim(extGetPropStringAlloc(ctx, scs, "position", pbuf[0..]));
+            if (std.ascii.eqlIgnoreCase(pos, "fixed")) {
+                self_pos_fixed = true;
+            } else if (std.ascii.eqlIgnoreCase(pos, "absolute")) {
+                self_pos_abs = true;
+            }
+        } else if (jsIsException(scs)) {
+            extClearExc(ctx);
+        }
+        JS_FreeValue(ctx, scs);
+    }
+
+    let cur = jsUndefined();
+    if (self_pos_fixed || self_pos_abs) {
+        let p = JS_GetPropertyStr(ctx, this_val, "parentElement");
+        let found_cb = jsUndefined();
+        let cb_depth: usize = 0;
+        while (p.tag == JS_TAG_OBJECT && !extIsSameObj(p, doc_el) && !extIsSameObj(p, doc) && cb_depth < 256) : (cb_depth += 1) {
+            let is_cb = false;
+            if (JS_IsFunction(ctx, gcs)) {
+                let pargs: [1]JSValue = [p];
+                const pcs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&pargs[0])) };
+                if (!jsIsException(pcs) && pcs.tag == JS_TAG_OBJECT) {
+                    let tr_buf: [64]u8 = [0; 64];
+                    const tr = extAsciiTrim(extGetPropStringAlloc(ctx, pcs, "transform", tr_buf[0..]));
+                    let wc_buf: [64]u8 = [0; 64];
+                    const wc = extAsciiTrim(extGetPropStringAlloc(ctx, pcs, "willChange", wc_buf[0..]));
+                    let fl_buf: [32]u8 = [0; 32];
+                    const fl = extAsciiTrim(extGetPropStringAlloc(ctx, pcs, "filter", fl_buf[0..]));
+                    let ct_buf: [32]u8 = [0; 32];
+                    const ct = extAsciiTrim(extGetPropStringAlloc(ctx, pcs, "contain", ct_buf[0..]));
+                    const is_fixed_cb = (tr.len > 0 && !std.ascii.eqlIgnoreCase(tr, "none")) ||
+                        (std.mem.indexOf(u8, wc, "transform") != null || std.mem.indexOf(u8, wc, "perspective") != null || std.mem.indexOf(u8, wc, "filter") != null) ||
+                        (fl.len > 0 && !std.ascii.eqlIgnoreCase(fl, "none")) ||
+                        (std.mem.indexOf(u8, ct, "paint") != null || std.mem.indexOf(u8, ct, "layout") != null || std.mem.indexOf(u8, ct, "strict") != null || std.mem.indexOf(u8, ct, "content") != null);
+                    if (is_fixed_cb) {
+                        is_cb = true;
+                    } else if (self_pos_abs) {
+                        let pp_buf: [24]u8 = [0; 24];
+                        const pp = extAsciiTrim(extGetPropStringAlloc(ctx, pcs, "position", pp_buf[0..]));
+                        if (pp.len > 0 && !std.ascii.eqlIgnoreCase(pp, "static")) is_cb = true;
+                    }
+                } else if (jsIsException(pcs)) {
+                    extClearExc(ctx);
+                }
+                JS_FreeValue(ctx, pcs);
+            }
+            if (is_cb) {
+                found_cb = p;
+                break;
+            }
+            const next_p = JS_GetPropertyStr(ctx, p, "parentElement");
+            JS_FreeValue(ctx, p);
+            p = next_p;
+        }
+        if (found_cb.tag == JS_TAG_OBJECT) {
+            cur = found_cb;
+        } else {
+            JS_FreeValue(ctx, p);
+            if (self_pos_fixed) {
+                win_x = 0.0;
+                win_y = 0.0;
+            }
+        }
+    } else {
+        cur = extCallGlobal1(ctx, "__capsurf_getScrollParent", this_val);
+    }
+
     let depth: usize = 0;
     while (cur.tag == JS_TAG_OBJECT && !extIsSameObj(cur, doc_body) && !extIsSameObj(cur, doc_el) && !extIsSameObj(cur, doc) && depth < 512) : (depth += 1) {
         const st_v = JS_GetPropertyStr(ctx, cur, "_scrollTop");
@@ -5353,6 +5807,17 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const st = getExtState(ctx) orelse return jsInt(0);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+
+    const m = extComputeScrollMetrics(ctx, st, global, this_val);
+    if (!m.use_orig) {
+        return jsFloat(@round(m.max_h));
+    }
+
+    if (JS_IsFunction(ctx, st.orig_scroll_height_get)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        return unsafe { JS_Call(ctx, st.orig_scroll_height_get, this_val, 0, @ptrCast(&dummy[0])) };
+    }
+
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const doc_body = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "body") else jsUndefined();
@@ -5387,6 +5852,17 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const st = getExtState(ctx) orelse return jsInt(0);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+
+    const m = extComputeScrollMetrics(ctx, st, global, this_val);
+    if (!m.use_orig) {
+        return jsFloat(@round(m.max_w));
+    }
+
+    if (JS_IsFunction(ctx, st.orig_scroll_width_get)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        return unsafe { JS_Call(ctx, st.orig_scroll_width_get, this_val, 0, @ptrCast(&dummy[0])) };
+    }
+
     const doc = JS_GetPropertyStr(ctx, global, "document");
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
     const doc_body = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "body") else jsUndefined();
@@ -5413,6 +5889,77 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const w = JS_GetPropertyStr(ctx, res, "width");
     JS_FreeValue(ctx, res);
     return w;
+}
+
+@c fn qjs_element_get_client_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const st = getExtState(ctx) orelse return jsInt(0);
+    if (!JS_IsFunction(ctx, st.orig_client_width_get)) return jsInt(0);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const raw = unsafe { JS_Call(ctx, st.orig_client_width_get, this_val, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(raw)) return raw;
+
+    let tag_buf: [16]u8 = [0; 16];
+    const tag = extGetElementLowerTag(ctx, this_val, tag_buf[0..]);
+    if (std.mem.eql(u8, tag, "input")) {
+        const cw = extGetFloat64(ctx, raw);
+        JS_FreeValue(ctx, raw);
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+        defer JS_FreeValue(ctx, gcs);
+        if (JS_IsFunction(ctx, gcs)) {
+            let gargs: [1]JSValue = [this_val];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                const pl = extGetCssPxProp(ctx, cs, "paddingLeft");
+                const pr = extGetCssPxProp(ctx, cs, "paddingRight");
+                JS_FreeValue(ctx, cs);
+                return jsFloat(@max(0.0, cw - @round(pl + pr)));
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+        return jsFloat(cw);
+    }
+    return raw;
+}
+
+@c fn qjs_element_get_client_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const st = getExtState(ctx) orelse return jsInt(0);
+    if (!JS_IsFunction(ctx, st.orig_client_left_get)) return jsInt(0);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const raw = unsafe { JS_Call(ctx, st.orig_client_left_get, this_val, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(raw)) return raw;
+
+    let tag_buf: [16]u8 = [0; 16];
+    const tag = extGetElementLowerTag(ctx, this_val, tag_buf[0..]);
+    if (std.mem.eql(u8, tag, "input")) {
+        const cl = extGetFloat64(ctx, raw);
+        JS_FreeValue(ctx, raw);
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+        defer JS_FreeValue(ctx, gcs);
+        if (JS_IsFunction(ctx, gcs)) {
+            let gargs: [1]JSValue = [this_val];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                const pl = extGetCssPxProp(ctx, cs, "paddingLeft");
+                JS_FreeValue(ctx, cs);
+                return jsFloat(cl + @round(pl));
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+        return jsFloat(cl);
+    }
+    return raw;
 }
 
 // ============================================================================
@@ -6885,13 +7432,25 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     st.orig_get_bounding_client_rect = JS_GetPropertyStr(ctx, proto, "getBoundingClientRect");
     webidlDefineMethod(ctx, proto, "getBoundingClientRect", qjs_element_get_bounding_client_rect, 0);
 
-    const sh_desc = extGetPropDesc(ctx, st, proto, "scrollHeight");
-    if (jsIsUndefined(sh_desc)) extDefineGetter(ctx, proto, "scrollHeight", qjs_element_get_scroll_height, JS_PROP_CONFIGURABLE);
-    JS_FreeValue(ctx, sh_desc);
+    JS_FreeValue(ctx, st.orig_scroll_height_get);
+    st.orig_scroll_height_get = extGetDescAccessor(ctx, st, proto, "scrollHeight", "get");
+    extDefineGetter(ctx, proto, "scrollHeight", qjs_element_get_scroll_height, JS_PROP_CONFIGURABLE);
 
-    const sw_desc = extGetPropDesc(ctx, st, proto, "scrollWidth");
-    if (jsIsUndefined(sw_desc)) extDefineGetter(ctx, proto, "scrollWidth", qjs_element_get_scroll_width, JS_PROP_CONFIGURABLE);
-    JS_FreeValue(ctx, sw_desc);
+    JS_FreeValue(ctx, st.orig_scroll_width_get);
+    st.orig_scroll_width_get = extGetDescAccessor(ctx, st, proto, "scrollWidth", "get");
+    extDefineGetter(ctx, proto, "scrollWidth", qjs_element_get_scroll_width, JS_PROP_CONFIGURABLE);
+
+    JS_FreeValue(ctx, st.orig_client_width_get);
+    st.orig_client_width_get = extGetDescAccessor(ctx, st, proto, "clientWidth", "get");
+    if (JS_IsFunction(ctx, st.orig_client_width_get)) {
+        extDefineGetter(ctx, proto, "clientWidth", qjs_element_get_client_width, JS_PROP_CONFIGURABLE);
+    }
+
+    JS_FreeValue(ctx, st.orig_client_left_get);
+    st.orig_client_left_get = extGetDescAccessor(ctx, st, proto, "clientLeft", "get");
+    if (JS_IsFunction(ctx, st.orig_client_left_get)) {
+        extDefineGetter(ctx, proto, "clientLeft", qjs_element_get_client_left, JS_PROP_CONFIGURABLE);
+    }
 
     const gh_v = JS_GetPropertyStr(ctx, proto, "getHTML");
     if (!extIsTruthy(ctx, gh_v)) webidlDefineMethod(ctx, proto, "getHTML", qjs_element_get_html, 0);
@@ -6999,6 +7558,10 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
             orig_cls_set: jsUndefined(),
             orig_matches: jsUndefined(),
             orig_get_bounding_client_rect: jsUndefined(),
+            orig_scroll_height_get: jsUndefined(),
+            orig_scroll_width_get: jsUndefined(),
+            orig_client_width_get: jsUndefined(),
+            orig_client_left_get: jsUndefined(),
             base_dispatch_event: jsUndefined(),
 
             element_attrs_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
