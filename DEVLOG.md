@@ -6064,3 +6064,7 @@
 ### Phase 1707 (2026-12-16) — 🏆 +27 PASS / 0 回归 (`10,292 / 11,795 = 87.3% / 87.9% runnable`)
 - **Canvas Path-Objects 203/203 (100% 满贯) & FillStroke 256/257 (99.6%, +19)**：`c2dDecodeImageElementRgbaEx` 接入 `__capsurf_native_load_binary_fixture` 一次清空全部 19 个 `2d.pattern.*` 图像测试，`pointInStrokedSegment` 精准匹配 `butt` 端点几何收官 `path-objects/` 满贯。
 - **CSS Grid 1-Track % & `overflow: clip` (+7, 0 reg)**：`parent_grid_cols/rows >= 1` 延后百分比求值与 `sb_mapOverflow` `.Clip => .Visible`（仅布局最小尺寸，保留视觉裁剪）零回归连收 7 个 Grid 用例。
+
+### Phase 1708 (2026-12-16) — 🏆 FAIL < 1,400 + `fill-and-stroke-styles/` 257/257 满贯 (`10,297 / 11,795`)
+- **Canvas2D FillStroke 257/257 (100% 满贯)**：补齐 `CanvasRenderingContext2D.prototype.reset()`，至此整个 `html/canvas/element/` 全库仅余 2 个 `text/` 失败用例！
+- **DOM Observable (`17 → 20/23`)**：`ensureAbortControllerPatched()` 懒注入解决启动顺序问题，`_reportError` 补齐 `lineno/colno >= 1`，一次翻绿 4 个核心 Observable 套件。

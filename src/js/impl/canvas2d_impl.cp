@@ -5037,6 +5037,51 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     return jsUndefined();
 }
 
+fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
+    JS_FreeValue(ctx, s.stroke_style_val);
+    JS_FreeValue(ctx, s.fill_style_val);
+    freeOwnedSlice(s.line_cap);
+    freeOwnedSlice(s.line_join);
+    s.line_dash.deinit(std.heap.c_allocator);
+    freeOwnedSlice(s.global_composite_op);
+    freeOwnedSlice(s.shadow_color);
+    freeOwnedSlice(s.font);
+    freeOwnedSlice(s.text_align);
+    freeOwnedSlice(s.text_baseline);
+    freeOwnedSlice(s.direction);
+    freeOwnedSlice(s.letter_spacing);
+    freeOwnedSlice(s.word_spacing);
+    freeOwnedSlice(s.font_kerning);
+    freeOwnedSlice(s.font_stretch);
+    freeOwnedSlice(s.font_variant_caps);
+    freeOwnedSlice(s.text_rendering);
+    freeOwnedSlice(s.lang);
+    freeOwnedSlice(s.filter);
+    freeOwnedSlice(s.clip_mask);
+}
+
+@c fn qjs_ctx2d_reset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    // 1. Clear the backing bitmap to transparent black
+    JS_FreeValue(ctx, c.bitmap_val);
+    c.bitmap_val = jsUndefined();
+    c.bitmap_width = 0;
+    c.bitmap_height = 0;
+    // 2. Clear the current path
+    c.current_path.items.len = 0;
+    // 3. Empty the drawing state stack
+    let si: usize = 0;
+    while (si < c.stack.items.len) : (si += 1) {
+        freeCanvasStateCtx(ctx, &c.stack.items[si]);
+    }
+    c.stack.items.len = 0;
+    // 4. Reset drawing state to defaults
+    freeCanvasStateCtx(ctx, &c.state);
+    c.state = defaultCanvasState(ctx);
+    return jsUndefined();
+}
+
 // --- Transforms ---
 
 @c fn qjs_ctx2d_scale(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -9241,6 +9286,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 
     webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
     webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
+    webidlDefineMethod(ctx, ctx_proto, "reset", qjs_ctx2d_reset, 0);
     webidlDefineMethod(ctx, ctx_proto, "scale", qjs_ctx2d_scale, 2);
     webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
     webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);

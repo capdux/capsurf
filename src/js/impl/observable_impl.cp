@@ -26,11 +26,63 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  const _Symbol = globalThis.Symbol;
     \\  const _WeakMap = globalThis.WeakMap;
     \\  function newAC() {
+    \\    ensureAbortControllerPatched();
     \\    const AC = globalThis.AbortController;
     \\    if (typeof AC !== 'function') throw new _TypeError('AbortController is not available');
     \\    return new AC();
     \\  }
-    \\  function _reportError(e) {
+    \\  function getCurrentRealmWindow() {
+    \\    try {
+    \\      const stack = globalThis.__capsurf_active_window_stack;
+    \\      if (_Array.isArray(stack) && stack.length > 0) {
+    \\        return stack[stack.length - 1];
+    \\      }
+    \\    } catch (_) {}
+    \\    return globalThis;
+    \\  }
+    \\  function _reportError(e, realmWin) {
+    \\    if (isDetachedDoc(realmWin)) return;
+    \\    const targetWin = realmWin || getCurrentRealmWindow() || globalThis;
+    \\    if (typeof globalThis.ErrorEvent === 'function' && typeof targetWin.dispatchEvent === 'function') {
+    \\      let msg = '';
+    \\      if (e !== null && typeof e === 'object' && e instanceof globalThis.Error) {
+    \\        msg = e.message ? String(e.message) : 'Error';
+    \\      } else {
+    \\        msg = 'Uncaught ' + String(e);
+    \\      }
+    \\      let filename = '';
+    \\      let lineno = 0;
+    \\      let colno = 0;
+    \\      const stack = (e && typeof e === 'object' && typeof e.stack === 'string') ? e.stack : (new globalThis.Error().stack || '');
+    \\      if (typeof stack === 'string') {
+    \\        const lines = stack.split('\n');
+    \\        for (let i = 0; i < lines.length; i++) {
+    \\          const line = lines[i];
+    \\          if (line.indexOf('<observable>') >= 0) continue;
+    \\          const m = line.match(/\(?([^\s()]+):(\d+):(\d+)\)?/) || line.match(/\(?([^\s()]+):(\d+)\)?/);
+    \\          if (m) {
+    \\            filename = m[1] || '';
+    \\            lineno = parseInt(m[2], 10) || 1;
+    \\            colno = m[3] ? (parseInt(m[3], 10) || 1) : 1;
+    \\            break;
+    \\          }
+    \\        }
+    \\      }
+    \\      if (lineno <= 0) lineno = 1;
+    \\      if (colno <= 0) colno = 1;
+    \\      try {
+    \\        const ev = new globalThis.ErrorEvent('error', {
+    \\          message: msg,
+    \\          filename: filename,
+    \\          lineno: lineno,
+    \\          colno: colno,
+    \\          error: e,
+    \\          cancelable: true
+    \\        });
+    \\        targetWin.dispatchEvent(ev);
+    \\        return;
+    \\      } catch (_) {}
+    \\    }
     \\    if (typeof globalThis.reportError === 'function') globalThis.reportError(e);
     \\    else if (typeof console !== 'undefined' && console.error) console.error(e);
     \\  }
@@ -40,12 +92,15 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\  const obsState = new _WeakMap();
     \\  const abortAlgos = new _WeakMap();
     \\
-    \\  function isDetachedDoc() {
+    \\  function isDetachedDoc(realmWin) {
     \\    try {
-    \\      if (globalThis._detached || globalThis._closed) return true;
-    \\      const fe = globalThis.frameElement || globalThis._frameElement;
+    \\      const w = realmWin || getCurrentRealmWindow();
+    \\      if (!w) return false;
+    \\      if (w._detached || w._closed) return true;
+    \\      const fe = w._frameElement || (w.document && w.document._iframeElement) || w.frameElement;
     \\      if (fe && (fe._capsurf_disconnected || fe.isConnected === false)) return true;
-    \\      if (globalThis.document && globalThis.document.defaultView === null) return true;
+    \\      if (w.document && w.document.defaultView === null) return true;
+    \\      if (w !== globalThis && w.parent === null) return true;
     \\    } catch (_) {}
     \\    return false;
     \\  }
@@ -61,6 +116,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\
     \\  function addAbortAlgorithm(sig, fn) {
     \\    if (!sig) return null;
+    \\    ensureAbortControllerPatched();
     \\    let list = abortAlgos.get(sig);
     \\    if (!list) {
     \\      list = [];
@@ -96,7 +152,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\    }
     \\  }
     \\
-    \\  (function patchAbortController() {
+    \\  function ensureAbortControllerPatched() {
     \\    const AC = globalThis.AbortController;
     \\    if (!AC || !AC.prototype || typeof AC.prototype.abort !== 'function') return;
     \\    if (AC.prototype.abort.__capsurf_obs_patched) return;
@@ -128,7 +184,8 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        value: abort, writable: true, enumerable: true, configurable: true
     \\      });
     \\    } catch (_) {}
-    \\  })();
+    \\  }
+    \\  ensureAbortControllerPatched();
     \\
     \\  function requireSub(self) {
     \\    const st = subState.get(self);
@@ -193,6 +250,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        teardowns: [],
     \\        internalObservers: [],
     \\        ownerObsState: null,
+    \\        realmWin: getCurrentRealmWindow(),
     \\      });
     \\    }
     \\
@@ -209,16 +267,16 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (arguments.length < 1) {
     \\        throw new _TypeError("Failed to execute 'next' on 'Subscriber': 1 argument required, but only 0 present.");
     \\      }
-    \\      if (!st.active || isDetachedDoc()) return;
+    \\      if (!st.active || isDetachedDoc(st.realmWin)) return;
     \\      const observers = st.internalObservers.slice();
     \\      for (let i = 0; i < observers.length; i++) {
     \\        const obs = observers[i];
-    \\        if (!obs.active || isDetachedDoc()) continue;
+    \\        if (!obs.active || isDetachedDoc(st.realmWin)) continue;
     \\        if (obs.nextFn) {
     \\          try {
     \\            obs.nextFn.call(obs.observerObj, value);
     \\          } catch (e) {
-    \\            if (!isDetachedDoc()) _reportError(e);
+    \\            if (!isDetachedDoc(st.realmWin)) _reportError(e, st.realmWin);
     \\          }
     \\        }
     \\      }
@@ -229,16 +287,16 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (arguments.length < 1) {
     \\        throw new _TypeError("Failed to execute 'error' on 'Subscriber': 1 argument required, but only 0 present.");
     \\      }
-    \\      if (isDetachedDoc()) return;
+    \\      if (isDetachedDoc(st.realmWin)) return;
     \\      if (!st.active) {
-    \\        _reportError(err);
+    \\        _reportError(err, st.realmWin);
     \\        return;
     \\      }
     \\      const observers = st.internalObservers.slice();
     \\      try {
     \\        closeSubscription(this, err, true);
     \\      } catch (e) {
-    \\        _reportError(e);
+    \\        _reportError(e, st.realmWin);
     \\      }
     \\      for (let i = 0; i < observers.length; i++) {
     \\        const obs = observers[i];
@@ -246,22 +304,22 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          try {
     \\            obs.errorFn.call(obs.observerObj, err);
     \\          } catch (e) {
-    \\            if (!isDetachedDoc()) _reportError(e);
+    \\            if (!isDetachedDoc(st.realmWin)) _reportError(e, st.realmWin);
     \\          }
     \\        } else {
-    \\          if (!isDetachedDoc()) _reportError(err);
+    \\          if (!isDetachedDoc(st.realmWin)) _reportError(err, st.realmWin);
     \\        }
     \\      }
     \\    }
     \\
     \\    complete() {
     \\      const st = requireSub(this);
-    \\      if (!st.active || isDetachedDoc()) return;
+    \\      if (!st.active || isDetachedDoc(st.realmWin)) return;
     \\      const observers = st.internalObservers.slice();
     \\      try {
     \\        closeSubscription(this, undefined, false);
     \\      } catch (e) {
-    \\        _reportError(e);
+    \\        _reportError(e, st.realmWin);
     \\      }
     \\      for (let i = 0; i < observers.length; i++) {
     \\        const obs = observers[i];
@@ -269,7 +327,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          try {
     \\            obs.completeFn.call(obs.observerObj);
     \\          } catch (e) {
-    \\            if (!isDetachedDoc()) _reportError(e);
+    \\            if (!isDetachedDoc(st.realmWin)) _reportError(e, st.realmWin);
     \\          }
     \\        }
     \\      }
@@ -372,14 +430,14 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      if (typeof callback !== 'function') {
     \\        throw new _TypeError("Failed to construct 'Observable': parameter 1 is not of type 'Function'.");
     \\      }
-    \\      obsState.set(this, { callback, activeSub: null });
+    \\      obsState.set(this, { callback, activeSub: null, realmWin: getCurrentRealmWindow() });
     \\    }
     \\
     \\    subscribe(observer = {}, options = {}) {
     \\      const ost = requireObs(this);
     \\      const parsedObs = parseObserver(observer);
     \\      const sig = parseSignalOption(options);
-    \\      if (isDetachedDoc()) return;
+    \\      if (isDetachedDoc(ost.realmWin) || isDetachedDoc()) return;
     \\
     \\      const existingSub = ost.activeSub;
     \\      const existingSt = existingSub ? subState.get(existingSub) : null;
@@ -497,70 +555,121 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\              sub.error(e);
     \\              return;
     \\            }
-    \\            if (typeof asyncIterMethod !== 'function') {
-    \\              sub.error(new _TypeError('Symbol.asyncIterator is not a function'));
-    \\              return;
-    \\            }
     \\            let iter;
-    \\            try {
-    \\              iter = asyncIterMethod.call(value);
-    \\            } catch (e) {
-    \\              sub.error(e);
-    \\              return;
+    \\            if (asyncIterMethod === undefined || asyncIterMethod === null) {
+    \\              let syncIterMethod;
+    \\              try {
+    \\                syncIterMethod = value[_Symbol.iterator];
+    \\              } catch (e) {
+    \\                sub.error(e);
+    \\                return;
+    \\              }
+    \\              if (syncIterMethod === undefined || syncIterMethod === null || typeof syncIterMethod !== 'function') {
+    \\                sub.error(new _TypeError('Object is not async iterable'));
+    \\                return;
+    \\              }
+    \\              try {
+    \\                iter = syncIterMethod.call(value);
+    \\              } catch (e) {
+    \\                sub.error(e);
+    \\                return;
+    \\              }
+    \\            } else {
+    \\              if (typeof asyncIterMethod !== 'function') {
+    \\                sub.error(new _TypeError('Symbol.asyncIterator is not a function'));
+    \\                return;
+    \\              }
+    \\              try {
+    \\                iter = asyncIterMethod.call(value);
+    \\              } catch (e) {
+    \\                sub.error(e);
+    \\                return;
+    \\              }
     \\            }
     \\            if (!iter || (typeof iter !== 'object' && typeof iter !== 'function')) {
     \\              sub.error(new _TypeError('AsyncIterator must be an object'));
     \\              return;
     \\            }
+    \\            if (!sub.active || sub.signal.aborted) return;
     \\            let nextMethod;
+    \\            let hasNextMethodErr = false;
+    \\            let nextMethodErr = undefined;
     \\            try {
     \\              nextMethod = iter.next;
+    \\              if (typeof nextMethod !== 'function') {
+    \\                hasNextMethodErr = true;
+    \\                nextMethodErr = new _TypeError('AsyncIterator must have a next method');
+    \\              }
     \\            } catch (e) {
-    \\              sub.error(e);
-    \\              return;
-    \\            }
-    \\            if (typeof nextMethod !== 'function') {
-    \\              sub.error(new _TypeError('AsyncIterator must have a next method'));
-    \\              return;
+    \\              hasNextMethodErr = true;
+    \\              nextMethodErr = e;
     \\            }
     \\            if (!sub.active || sub.signal.aborted) return;
     \\            let stopped = false;
-    \\            sub.addTeardown(() => {
+    \\            let completedOrErrored = false;
+    \\            const abortEntry = addAbortAlgorithm(sub.signal, (reason) => {
+    \\              if (stopped || completedOrErrored) return;
     \\              stopped = true;
-    \\              if (typeof iter.return === 'function') {
-    \\                try {
-    \\                  const retP = _Promise.resolve(iter.return(sub.signal.reason));
-    \\                  retP.then(r => {
-    \\                    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) {
-    \\                      _reportError(new _TypeError('AsyncIterator return() result is not an Object'));
-    \\                    }
-    \\                  }, e => {
-    \\                    _reportError(e);
-    \\                  });
-    \\                } catch (e) {
-    \\                  _reportError(e);
+    \\              let retFn;
+    \\              try {
+    \\                retFn = iter.return;
+    \\              } catch (e) {
+    \\                _Promise.reject(e);
+    \\                return;
+    \\              }
+    \\              if (retFn !== undefined && retFn !== null) {
+    \\                if (typeof retFn !== 'function') {
+    \\                  _Promise.reject(new _TypeError('AsyncIterator return() is not a function'));
+    \\                  return;
     \\                }
+    \\                let retP;
+    \\                try {
+    \\                  retP = _Promise.resolve(retFn.call(iter, reason));
+    \\                } catch (e) {
+    \\                  _Promise.reject(e);
+    \\                  return;
+    \\                }
+    \\                retP.then(r => {
+    \\                  if (r === null || (typeof r !== 'object' && typeof r !== 'function')) {
+    \\                    throw new _TypeError('AsyncIterator return() result is not an Object');
+    \\                  }
+    \\                });
     \\              }
     \\            });
     \\            function step() {
     \\              if (stopped || !sub.active) return;
     \\              let p;
-    \\              try { p = _Promise.resolve(nextMethod.call(iter)); } catch (e) { sub.error(e); return; }
+    \\              if (hasNextMethodErr) {
+    \\                p = _Promise.reject(nextMethodErr);
+    \\              } else {
+    \\                try { p = _Promise.resolve(nextMethod.call(iter)); } catch (e) { p = _Promise.reject(e); }
+    \\              }
     \\              p.then(res => {
-    \\                if (stopped || !sub.active) return;
     \\                if (!res || (typeof res !== 'object' && typeof res !== 'function')) {
-    \\                  sub.error(new _TypeError('Iterator result is not an object'));
+    \\                  if (!stopped && sub.active) {
+    \\                    completedOrErrored = true;
+    \\                    removeAbortAlgorithm(sub.signal, abortEntry);
+    \\                    sub.error(new _TypeError('Iterator result is not an object'));
+    \\                  }
     \\                  return;
     \\                }
-    \\                if (res.done) {
+    \\                const done = Boolean(res.done);
+    \\                if (stopped || !sub.active) return;
+    \\                if (done) {
     \\                  stopped = true;
+    \\                  completedOrErrored = true;
+    \\                  removeAbortAlgorithm(sub.signal, abortEntry);
     \\                  sub.complete();
     \\                } else {
     \\                  sub.next(res.value);
     \\                  step();
     \\                }
     \\              }, err => {
-    \\                if (!stopped && sub.active) sub.error(err);
+    \\                if (!stopped && sub.active) {
+    \\                  completedOrErrored = true;
+    \\                  removeAbortAlgorithm(sub.signal, abortEntry);
+    \\                  sub.error(err);
+    \\                }
     \\              });
     \\            }
     \\            step();
@@ -1171,9 +1280,10 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\          const hasPassive = opts.passive !== undefined;
     \\          const passive = Boolean(opts.passive);
     \\          const target = this;
+    \\          const whenRealmWin = getCurrentRealmWindow();
     \\          return new Observable(subscriber => {
     \\            const listener = event => {
-    \\              if (isDetachedDoc()) return;
+    \\              if (isDetachedDoc(whenRealmWin) || isDetachedDoc()) return;
     \\              subscriber.next(event);
     \\            };
     \\            const addOpts = hasPassive

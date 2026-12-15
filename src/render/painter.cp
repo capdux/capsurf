@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, PROP_DISPLAY, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, PROP_DISPLAY, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -8125,14 +8125,20 @@ fn paintNodeRecursive(
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+            let eff_before_h = @max(0.0, r.height - pad_t);
+            if (tr_b := findFirstTextRect(doc, styles, rects, node_id)) {
+                if (tr_b.height > 0.0 && tr_b.height < eff_before_h && @abs(tr_b.y - (r.y + pad_t)) < fsz * 1.5) {
+                    eff_before_h = tr_b.height;
+                }
+            }
             if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
-                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                const draw_y = r.y + pad_t + @max(0.0, (eff_before_h - fsz) * 0.5);
                 computed_before_x = r.x + pad_l;
                 has_computed_before_x = true;
                 canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
-                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
+                const draw_y = r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5);
                 let before_x = r.x + pad_l;
                 if (!style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
                     let ifc_root = node.parent;

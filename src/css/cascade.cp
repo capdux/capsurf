@@ -14594,6 +14594,50 @@ pub struct StyleSheet {
         return s[0..i];
     }
 
+    static fn trimTrailingWsAndComments(raw: []const u8): []const u8 {
+        let s = std.mem.trim(u8, raw, " \t\r\n");
+        while (s.len >= 4 && s[s.len - 2] == '*' && s[s.len - 1] == '/') {
+            if (open_c := std.mem.lastIndexOf(u8, s[0 .. s.len - 2], "/*")) {
+                s = std.mem.trim(u8, s[0..open_c], " \t\r\n");
+            } else {
+                break;
+            }
+        }
+        return s;
+    }
+
+    static fn stripTrailingImportant(raw: []const u8): ([]const u8)? {
+        const s = StyleSheet.trimTrailingWsAndComments(raw);
+        if (s.len < 10) return null;
+        if (!std.ascii.endsWithIgnoreCase(s, "important")) return null;
+        const before_kw = StyleSheet.trimTrailingWsAndComments(s[0 .. s.len - 9]);
+        if (before_kw.len == 0 || before_kw[before_kw.len - 1] != '!') return null;
+        return StyleSheet.trimTrailingWsAndComments(before_kw[0 .. before_kw.len - 1]);
+    }
+
+    static fn normalizeImportantProp(p: CssProperty): CssProperty? {
+        if (p.important) {
+            if (StyleSheet.stripTrailingImportant(p.value) != null) return null;
+            return p;
+        }
+        if (cleaned := StyleSheet.stripTrailingImportant(p.value)) {
+            if (StyleSheet.stripTrailingImportant(cleaned) != null) return null;
+            return CssProperty{
+                name: p.name,
+                value: cleaned,
+                important: true,
+            };
+        }
+        return p;
+    }
+
+    static fn parsePropertyNormalized(raw_decl: []const u8): CssProperty? {
+        if (p := CssProperty.parse(raw_decl)) {
+            return StyleSheet.normalizeImportantProp(p);
+        }
+        return null;
+    }
+
     static fn parseDeclsFromBody(body: []const u8, rule: *CssRule) {
         let i: usize = 0;
         let start: usize = 0;
@@ -14638,7 +14682,7 @@ pub struct StyleSheet {
             }
             if (is_split) {
                 if (b_depth == 0) {
-                    if (p := CssProperty.parse(body[start..i])) {
+                    if (p := StyleSheet.parsePropertyNormalized(body[start..i])) {
                         rule.properties[rule.prop_count] = p;
                         rule.prop_count += 1;
                     }
@@ -15083,7 +15127,10 @@ pub struct StyleSheet {
         const src_cnt = if (use_reparsed) reparsed.prop_count else r.prop_count;
         let p_i: usize = 0;
         while (p_i < src_cnt) : (p_i += 1) {
-            const prop = if (use_reparsed) reparsed.properties[p_i] else r.properties[p_i];
+            const raw_prop = if (use_reparsed) reparsed.properties[p_i] else r.properties[p_i];
+            const prop_opt = StyleSheet.normalizeImportantProp(raw_prop);
+            if (prop_opt == null) continue;
+            const prop = prop_opt.?;
             if (prop.important) {
                 if (entry.important_count < 16) {
                     entry.important_declarations[entry.important_count] = prop;
@@ -15195,8 +15242,11 @@ pub struct StyleSheet {
                         const p_take = @min(kr.prop_count, 16);
                         let pi: usize = 0;
                         while (pi < p_take) : (pi += 1) {
-                            if (kr.properties[pi].important) continue;
-                            stop.properties[stop.prop_count] = kr.properties[pi];
+                            const kp_opt = StyleSheet.normalizeImportantProp(kr.properties[pi]);
+                            if (kp_opt == null) continue;
+                            const kp = kp_opt.?;
+                            if (kp.important) continue;
+                            stop.properties[stop.prop_count] = kp;
                             stop.prop_count += 1;
                         }
                         entry.stops[entry.stop_count] = stop;
@@ -16840,7 +16890,7 @@ pub struct Cascade {
             if (!has_revert_or_all && node.inline_style.len > 0) {
                 let it_chk = std.mem.splitScalar(u8, node.inline_style, ';');
                 while (raw_decl := it_chk.next()) {
-                    if (prop := CssProperty.parse(raw_decl)) {
+                    if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                         if (Cascade.isRevertOrAllDecl(&prop)) {
                             has_revert_or_all = true;
                             break;
@@ -16889,7 +16939,7 @@ pub struct Cascade {
                 if (node.inline_style.len > 0) {
                     let it_cp = std.mem.splitScalar(u8, node.inline_style, ';');
                     while (raw_decl := it_cp.next()) {
-                        if (prop := CssProperty.parse(raw_decl)) {
+                        if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
                             if (ComputedStyle.isCustomPropName(pname) && sheet.isCustomPropValueValid(pname, prop.value)) {
                                 const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, cp_order);
@@ -16947,7 +16997,7 @@ pub struct Cascade {
                 if (node.inline_style.len > 0) {
                     let it = std.mem.splitScalar(u8, node.inline_style, ';');
                     while (raw_decl := it.next()) {
-                        if (prop := CssProperty.parse(raw_decl)) {
+                        if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
@@ -16983,7 +17033,7 @@ pub struct Cascade {
                 if (node.inline_style.len > 0) {
                     let it = std.mem.splitScalar(u8, node.inline_style, ';');
                     while (raw_decl := it.next()) {
-                        if (prop := CssProperty.parse(raw_decl)) {
+                        if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
                             Cascade.appendDeclForRevert(decls[0..], &decl_count, &prop, w, UNLAYERED_ORDER, 0x7FFFFFFF, NULL_NODE, true, prop.important, false);
@@ -17901,7 +17951,7 @@ pub struct Cascade {
                 if (cnode.inline_style.len > 0) {
                     let it = std.mem.splitScalar(u8, cnode.inline_style, ';');
                     while (raw_decl := it.next()) {
-                        if (prop := CssProperty.parse(raw_decl)) {
+                        if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
                             if (!std.mem.startsWith(u8, pname, "--") && ComputedStyle.hasVarCallIgnoreCase(prop.value)) {
                                 const rw = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, 0x00FF_FFFF);
@@ -19683,7 +19733,7 @@ pub struct Cascade {
             if (matched_any && node.inline_style.len > 0) {
                 let it = std.mem.splitScalar(u8, node.inline_style, ';');
                 while (raw_decl := it.next()) {
-                    if (prop := CssProperty.parse(raw_decl)) {
+                    if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                         const w = Cascade.packWeight(prop.important, true, 0, source_order);
                         source_order += 1;
                         out_styles[nid].applyProperty(&prop, w, root_font_px);

@@ -8543,3 +8543,9 @@
 - `src/layout/taffy_driver.cp`, `src/layout/style_bridge.cp`：单轨网格百分比延后求值、相邻命名线括号剥离、绝对定位 auto-repeat 容器探测、`overflow: clip` 自动最小尺寸与 checkbox/radio 网格拉伸（`grid-items/` **160/173 (+3)**、`grid-definition/` **23/41 (+2)**、`css-grid/` **+2**, 0 reg）。
 - `src/js/impl/window_css_gcs_impl.cp`：`rotate` 三角/`sibling-*` 与 `color` 含 `var(` 原生快路径回退。
 - `test/stats.md`：更新至 **10,292 PASS (87.3%)** / 1,402 FAIL / 18 TIMEOUT / 83 PENDING（1,630,699 subtest PASS）。
+
+### Phase 1708 (2026-12-16) — 🏆 FAIL < 1,400！`fill-and-stroke-styles/` 257/257 满贯！WPT 10,297 / 11,795 (87.3% / 87.9% runnable, +6 gained / +5 net)
+- `src/js/impl/canvas2d_impl.cp`：实现 `CanvasRenderingContext2D.prototype.reset()`（**`html/canvas/element/fill-and-stroke-styles/` 257/257 = 100.0% 满贯**）。
+- `src/js/impl/observable_impl.cp`：修复 `AbortController` 懒注入、`ErrorEvent` `lineno/colno > 0`、`Observable.from()` 异步/同步迭代协议与 detached iframe 判定（`dom/observable/` **17→20/23, +4/-1**）。
+- `src/css/cascade.cp`, `src/layout/box_builder.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：支持 `! important` 空白/注释解析、替换元素禁止为内部表框、空单行 `inline-table` 合成基线与 `::before` 同行 Flex 包装（`css/css-lists/` **+1, 0 reg**）。
+- `test/stats.md`：更新至 **10,297 PASS (87.3%)** / 1,397 FAIL / 18 TIMEOUT / 83 PENDING（1,630,722 subtest PASS）。

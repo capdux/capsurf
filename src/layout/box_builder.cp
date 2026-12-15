@@ -667,6 +667,7 @@ fn bb_tableRoleOf(tree: *const BoxTree, box_id: u32): TableRole {
         .TableRow => return .Row,
         .TableCell => return .Cell,
         .TableCaption => return .Caption,
+        .Replaced => return .None,
         else => return TableRole.fromDisplay(b.style.display),
     }
 }
@@ -1309,6 +1310,12 @@ struct BoxBuilderCtx {
         let box_kind = classifyBoxKind(node_data.tag_name, resolved_style.display);
         if (dom_idx < _.replaced_content_flags.len && _.replaced_content_flags[dom_idx]) {
             box_kind = .Replaced;
+        }
+        // CSS Display 3 §2.2 / CSS 2.1 §17.2.1: Replaced elements (e.g. <img>) cannot
+        // act as internal table boxes (table-cell, table-row, etc.); treat as inline.
+        if (box_kind == .Replaced && TableRole.fromDisplay(resolved_style.display).requiresParent()) {
+            resolved_style.display = .Inline;
+            resolved_style.taffy_style.display = toTaffyDisplay(.Inline);
         }
         let item_list_index: i32 = 0;
         if (resolved_style.display.isListItem()) {

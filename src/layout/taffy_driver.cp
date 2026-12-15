@@ -7851,6 +7851,58 @@ fn td_buildTaffySubtree(
     const is_vert_wm = (node_wm == .VerticalLr || node_wm == .VerticalRl);
     const is_vrl_wm = (node_wm == .VerticalRl);
 
+    // Inline `::before` pseudo-element preceding a leading `MixedFlowInlineRun` anonymous block
+    // (e.g. `<li>Text<ul>...</ul></li>` with `li::before { content: ... }`): pair them into
+    // a horizontal inline row so `::before` does not generate an extra block line above the text.
+    if (style.display == .Block
+        && !is_flex_or_grid
+        && !is_vert_wm
+        && !node.establishes_ifc
+        && has_before_pseudo
+        && before_text.len > 0
+        && child_taffy_ids.items.len >= 2
+        && child_box_ids.items[0] == NULL_BOX_ID
+        && child_box_ids.items[1] != NULL_BOX_ID)
+    {
+        const c1_bid = child_box_ids.items[1];
+        if (@as(usize, c1_bid) < ctx.box_tree.nodes.items.len) {
+            const c1_node = &ctx.box_tree.nodes.items[@as(usize, c1_bid)];
+            if (c1_node.kind == .AnonymousBlock
+                && c1_node.establishes_ifc
+                && c1_node.anonymous_reason == .MixedFlowInlineRun
+                && !c1_node.style.out_of_flow)
+            {
+                let before_row_style = taffy.Style{};
+                before_row_style.display = .Flex;
+                before_row_style.flex_direction = .Row;
+                before_row_style.flex_wrap = .NoWrap;
+                before_row_style.align_items = .Baseline;
+                let pair_tids: [2]u32 = [ child_taffy_ids.items[0], child_taffy_ids.items[1] ];
+                const before_row_tid = ctx.taffy_tree.newWithChildren(before_row_style, pair_tids[0..2])?;
+                if (@as(usize, c1_bid) < ctx.box_row_wrapper.items.len) {
+                    ctx.box_row_wrapper.items[@as(usize, c1_bid)] = before_row_tid;
+                }
+                child_taffy_ids.items[0] = before_row_tid;
+                child_box_ids.items[0] = NULL_BOX_ID;
+                let sh: usize = 1;
+                while (sh + 1 < child_taffy_ids.items.len) : (sh += 1) {
+                    child_taffy_ids.items[sh] = child_taffy_ids.items[sh + 1];
+                    child_box_ids.items[sh] = child_box_ids.items[sh + 1];
+                    child_orders.items[sh] = child_orders.items[sh + 1];
+                    child_is_br.items[sh] = child_is_br.items[sh + 1];
+                    child_is_text.items[sh] = child_is_text.items[sh + 1];
+                    child_is_box_only.items[sh] = child_is_box_only.items[sh + 1];
+                }
+                child_taffy_ids.items.len -= 1;
+                child_box_ids.items.len -= 1;
+                child_orders.items.len -= 1;
+                child_is_br.items.len -= 1;
+                child_is_text.items.len -= 1;
+                child_is_box_only.items.len -= 1;
+            }
+        }
+    }
+
     let is_ifc_wrap_block: bool = false;
     if ((style.display == .Block
             && ((node.establishes_ifc && (inflow_child_count > 1 || has_inline_el_child))
@@ -12111,7 +12163,11 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                                             if (cell_tid != NULL_TAFFY_NODE) {
                                                 if (cell_lay := ctx.taffy_tree.layout(cell_tid) catch null) {
                                                     const bl_opt = td_findFirstInFlowBaselineOffset(ctx, cell_id, 0);
-                                                    const cell_bl = bl_opt ?? @max(0.0, cell_lay.size.height - cell_lay.border.bottom - cell_lay.padding.bottom);
+                                                    let eff_cell_h = cell_lay.size.height;
+                                                    if (bl_opt == null && eff_cell_h <= 0.0 && c_lay.size.height > 0.0 && fr_node.next_sibling == NULL_BOX_ID) {
+                                                        eff_cell_h = @max(0.0, c_lay.size.height - c_lay.border.top - c_lay.border.bottom - c_lay.padding.top - c_lay.padding.bottom);
+                                                    }
+                                                    const cell_bl = bl_opt ?? @max(0.0, eff_cell_h - cell_lay.border.bottom - cell_lay.padding.bottom);
                                                     const cell_y_bl = cell_lay.location.y + cell_bl;
                                                     if (!found_cell || cell_y_bl > row_bl) {
                                                         row_bl = cell_y_bl;
