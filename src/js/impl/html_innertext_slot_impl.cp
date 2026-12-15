@@ -842,6 +842,21 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
     return jsUndefined();
 }
 
+fn itsIsValidDocumentReceiver(ctx: *JSContext, obj: JSValue): bool {
+    if (!itsIsNonFuncObject(ctx, obj)) return false;
+    if (itsHasOwnPropStr(ctx, obj, "constructor")) {
+        const ctor = unsafe { JS_GetPropertyStr(ctx, obj, "constructor") };
+        defer JS_FreeValue(ctx, ctor);
+        if (itsIsTruthy(ctx, ctor)) {
+            const cproto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+            defer JS_FreeValue(ctx, cproto);
+            if (JS_IsSameValue(ctx, cproto, obj)) return false;
+        }
+    }
+    if (itsHasOwnSymbolToStringTag(ctx, obj)) return false;
+    return itsGetNodeType(ctx, obj) == 9;
+}
+
 @c fn qjs_its_doc_ev_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -854,8 +869,13 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
     * = argv;
     * = func_data;
     const prop = itsGetEventHandlerName(magic);
+    const prop_slice = std.mem.span(prop);
+    const is_lenient = std.mem.eql(u8, prop_slice, "onmouseenter") || std.mem.eql(u8, prop_slice, "onmouseleave");
+    if (!itsIsValidDocumentReceiver(ctx, this_val)) {
+        if (is_lenient) return jsUndefined();
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const state = itsGetRealmState(ctx) orelse return jsNull();
-    if (!itsIsObject(this_val)) return jsNull();
     const m = itsCallMethod1(ctx, state.doc_event_handlers, "get", this_val);
     defer JS_FreeValue(ctx, m);
     if (itsIsObject(m) && itsHasOwnPropStr(ctx, m, prop)) {

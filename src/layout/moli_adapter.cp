@@ -993,9 +993,31 @@ pub fn computeMoliProjectedBoxesWithSticky(
 
         stylo_styles[si] = cv;
         let gap_calcs = GapCalcPair{};
-        if ((cs.row_gap == 0.0 && cs.row_gap_pct < 0.0) || (cs.column_gap == 0.0 && cs.column_gap_pct < 0.0)) {
+        if (cs.row_gap_has_calc) {
+            gap_calcs.row_calc = MoliCalcDim{
+                has_calc: true,
+                px: cs.row_gap_calc_px,
+                pct_ratio: cs.row_gap_calc_pct,
+            };
+        }
+        if (cs.column_gap_has_calc) {
+            gap_calcs.col_calc = MoliCalcDim{
+                has_calc: true,
+                px: cs.column_gap_calc_px,
+                pct_ratio: cs.column_gap_calc_pct,
+            };
+        }
+        if ((!gap_calcs.row_calc.has_calc && cs.row_gap == 0.0 && cs.row_gap_pct < 0.0)
+            || (!gap_calcs.col_calc.has_calc && cs.column_gap == 0.0 && cs.column_gap_pct < 0.0))
+        {
             if (style_attr := doc.getAttribute(@intCast(si), "style")) {
-                gap_calcs = ma_extractGapCalcsFromStyleAttr(style_attr, font_px, root_font_px);
+                const inline_calcs = ma_extractGapCalcsFromStyleAttr(style_attr, font_px, root_font_px);
+                if (!gap_calcs.row_calc.has_calc && inline_calcs.row_calc.has_calc) {
+                    gap_calcs.row_calc = inline_calcs.row_calc;
+                }
+                if (!gap_calcs.col_calc.has_calc && inline_calcs.col_calc.has_calc) {
+                    gap_calcs.col_calc = inline_calcs.col_calc;
+                }
             }
         }
         const is_vert_ct = cs.writing_mode.isVertical();

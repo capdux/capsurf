@@ -71,6 +71,10 @@ pub let g_abstract_range_class_id: u32 = 0;
 pub let g_static_range_class_id: u32 = 0;
 pub let g_range_class_id: u32 = 0;
 
+pub fn getRangeClassId(): u32 {
+    return g_range_class_id;
+}
+
 struct RangeData {
     start_container: JSValue,
     start_offset: u32,

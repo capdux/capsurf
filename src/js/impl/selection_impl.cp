@@ -53,7 +53,9 @@ import {
     jsIsUndefined,
     jsIsNull,
     jsIsException,
+    jsException,
 } from "../qjs_engine.cp";
+import { getRangeClassId } from "./range_impl.cp";
 import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
@@ -946,6 +948,12 @@ fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, nod
         removeAllRangesInternal(ctx, sel_obj, data);
         return jsUndefined();
     }
+    if (!jsIsObj(node)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'collapse' on 'Selection': parameter 1 is not of type 'Node'.");
+    }
+    if (getNodeType(ctx, node) == 10) {
+        return webidlThrowDOMException(ctx, "collapse: node is a DocumentType", "InvalidNodeTypeError");
+    }
     const o_f = if (jsIsUndefined(offset_val)) 0.0 else jsToDoubleOr(ctx, offset_val, 0.0);
     if (o_f < 0.0) {
         return webidlThrowDOMException(ctx, "collapse: offset out of bounds", "IndexSizeError");
@@ -982,8 +990,14 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     if (!jsIsObj(node)) {
         return webidlThrowTypeError(ctx, "extend: node required");
     }
+    if (!isNodeInDocument(ctx, node, data.doc)) {
+        return jsUndefined();
+    }
     if (!selEnsureLive(ctx, sel_obj, data)) {
         return webidlThrowDOMException(ctx, "extend: there is no selection", "InvalidStateError");
+    }
+    if (getNodeType(ctx, node) == 10) {
+        return webidlThrowDOMException(ctx, "extend: node is a DocumentType", "InvalidNodeTypeError");
     }
     const o_f = if (jsIsUndefined(offset_val)) 0.0 else jsToDoubleOr(ctx, offset_val, 0.0);
     if (o_f < 0.0) {
@@ -994,9 +1008,6 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
         return webidlThrowDOMException(ctx, "extend: offset out of bounds", "IndexSizeError");
     }
     const o: u32 = @intFromFloat(o_f);
-    if (!isNodeInDocument(ctx, node, data.doc)) {
-        return jsUndefined();
-    }
 
     const anchor_node = getAnchorNodeInternal(ctx, sel_obj, data);
     defer JS_FreeValue(ctx, anchor_node);
@@ -1018,15 +1029,28 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     JS_FreeValue(ctx, r_anchor);
     JS_FreeValue(ctx, r_focus);
 
+    const new_range = createNewRange(ctx);
+    if (!jsIsObj(new_range)) {
+        JS_FreeValue(ctx, new_range);
+        return jsUndefined();
+    }
+
     g_sel_suppress_depth += 1;
     if (same_root) {
-        * = callRangeSetPoint(ctx, data.range, "setStart", start_node, start_offset);
-        * = callRangeSetPoint(ctx, data.range, "setEnd", end_node, end_offset);
+        * = callRangeSetPoint(ctx, new_range, "setStart", start_node, start_offset);
+        * = callRangeSetPoint(ctx, new_range, "setEnd", end_node, end_offset);
     } else {
-        * = callRangeSetPoint(ctx, data.range, "setStart", node, o);
-        * = callRangeSetPoint(ctx, data.range, "setEnd", node, o);
+        * = callRangeSetPoint(ctx, new_range, "setStart", node, o);
+        * = callRangeSetPoint(ctx, new_range, "setEnd", node, o);
     }
     g_sel_suppress_depth -= 1;
+
+    if (jsIsObj(data.range)) {
+        detachRangeSelection(ctx, sel_obj, data.range);
+        JS_FreeValue(ctx, data.range);
+    }
+    data.range = new_range;
+    attachRangeSelection(ctx, sel_obj, new_range);
 
     if (jsSameObj(start_node, end_node) && start_offset == end_offset) {
         data.direction = DIR_NONE;
@@ -1042,14 +1066,10 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 // ---- Constructor ----
 
 @c fn qjs_selection_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let proto = jsUndefined();
-    if (jsIsObj(new_target)) {
-        proto = jsGetProp(ctx, new_target, "prototype");
-    }
-    defer JS_FreeValue(ctx, proto);
-
-    const doc = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return createSelectionObject(ctx, if (jsIsObj(proto)) proto else null, doc);
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 // ---- Getters ----
@@ -1058,7 +1078,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     return jsInt(if (selEnsureLive(ctx, this_val, data)) 1 else 0);
 }
@@ -1067,7 +1087,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) return jsBool(true);
     const col_v = jsGetProp(ctx, data.range, "collapsed");
@@ -1079,7 +1099,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) return jsNewString(ctx, "None");
     const col_v = jsGetProp(ctx, data.range, "collapsed");
@@ -1092,7 +1112,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) return jsNewString(ctx, "none");
     if (data.direction == DIR_FORWARD) return jsNewString(ctx, "forward");
@@ -1104,7 +1124,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     return getAnchorNodeInternal(ctx, this_val, data);
 }
@@ -1113,7 +1133,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     return jsInt(@intCast(getAnchorOffsetInternal(ctx, this_val, data)));
 }
@@ -1122,7 +1142,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     return getFocusNodeInternal(ctx, this_val, data);
 }
@@ -1131,7 +1151,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     return jsInt(@intCast(getFocusOffsetInternal(ctx, this_val, data)));
 }
@@ -1140,8 +1160,8 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_get_range_at(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
-    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "getRangeAt")) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "getRangeAt")) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) {
         return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
@@ -1157,7 +1177,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (selEnsureLive(ctx, this_val, data)) {
         g_sel_suppress_depth += 1;
@@ -1176,9 +1196,12 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_add_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
-    if (argc < 1 || !jsIsObj(unsafe { argv[0] })) return jsUndefined();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "addRange")) return jsException();
     const range_obj = unsafe { argv[0] };
+    if (!jsIsObj(range_obj) || JS_GetOpaque(range_obj, getRangeClassId()) == null) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
+    }
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
 
     const sc = jsGetProp(ctx, range_obj, "startContainer");
@@ -1217,9 +1240,12 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_remove_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
-    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "removeRange")) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "removeRange")) return jsException();
     const range_obj = unsafe { argv[0] };
+    if (!jsIsObj(range_obj) || JS_GetOpaque(range_obj, getRangeClassId()) == null) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'.");
+    }
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data) || !jsSameObj(data.range, range_obj)) {
         return webidlThrowDOMException(ctx, "removeRange: the given Range is not in the selection", "NotFoundError");
@@ -1229,13 +1255,6 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     data.range = jsNull();
     clearComposedRange(ctx, data);
     data.direction = DIR_NONE;
-    data.composed_start_node = jsNull();
-    data.composed_start_offset = 0;
-    data.composed_end_node = jsNull();
-    data.composed_end_offset = 0;
-    data.has_composed = false;
-    data.ctx_ptr = unsafe { @intFromPtr(ctx) };
-    * = g_live_selections.append(std.heap.c_allocator, data) catch {};
     selScheduleChange(ctx, data);
     return jsUndefined();
 }
@@ -1244,7 +1263,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     removeAllRangesInternal(ctx, this_val, data);
     return jsUndefined();
@@ -1254,7 +1273,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     removeAllRangesInternal(ctx, this_val, data);
     return jsUndefined();
@@ -1262,18 +1281,20 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_collapse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "collapse")) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
-    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const node = unsafe { argv[0] };
     const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     return collapseInternal(ctx, this_val, data, node, off_v);
 }
 
 @c fn qjs_sel_set_position(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "setPosition")) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
-    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const node = unsafe { argv[0] };
     const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     return collapseInternal(ctx, this_val, data, node, off_v);
 }
@@ -1282,7 +1303,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) {
         return webidlThrowDOMException(ctx, "collapseToStart: there is no selection", "InvalidStateError");
@@ -1298,7 +1319,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) {
         return webidlThrowDOMException(ctx, "collapseToEnd: there is no selection", "InvalidStateError");
@@ -1312,21 +1333,22 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_extend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "extend")) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
-    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const node = unsafe { argv[0] };
     const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     return extendInternal(ctx, this_val, data, node, off_v);
 }
 
 @c fn qjs_sel_set_base_and_extent(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
-    if (argc < 3) return webidlThrowTypeError(ctx, "setBaseAndExtent: nodes required");
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 4, "Selection", "setBaseAndExtent")) return jsException();
     const anchor_node = unsafe { argv[0] };
     const anchor_off_v = unsafe { argv[1] };
     const focus_node = unsafe { argv[2] };
-    const focus_off_v = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
+    const focus_off_v = unsafe { argv[3] };
     if (!jsIsObj(anchor_node) || !jsIsObj(focus_node)) {
         return webidlThrowTypeError(ctx, "setBaseAndExtent: nodes required");
     }
@@ -1403,11 +1425,15 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_select_all_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
-    if (argc < 1 || !jsIsObj(unsafe { argv[0] })) {
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "selectAllChildren")) return jsException();
+    const node = unsafe { argv[0] };
+    if (!jsIsObj(node)) {
         return webidlThrowTypeError(ctx, "selectAllChildren: node required");
     }
-    const node = unsafe { argv[0] };
+    if (getNodeType(ctx, node) == 10) {
+        return webidlThrowDOMException(ctx, "selectAllChildren: node is a DocumentType", "InvalidNodeTypeError");
+    }
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!isNodeInDocument(ctx, node, data.doc)) return jsUndefined();
 
@@ -1437,9 +1463,10 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 @c fn qjs_sel_contains_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "containsNode")) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
-    if (!selEnsureLive(ctx, this_val, data) || argc < 1 || !jsIsObj(unsafe { argv[0] })) {
+    if (!selEnsureLive(ctx, this_val, data) || !jsIsObj(unsafe { argv[0] })) {
         return jsBool(false);
     }
     const node = unsafe { argv[0] };
@@ -1519,7 +1546,7 @@ fn isAsciiSpace(c: u8): bool {
 
 @c fn qjs_sel_modify(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
     if (!selEnsureLive(ctx, this_val, data)) return jsUndefined();
 
@@ -1802,7 +1829,7 @@ fn walkNonInert(
     * = argc;
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
 
     if (selEnsureLive(ctx, this_val, data)) {
@@ -1897,7 +1924,7 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
 
 @c fn qjs_sel_get_composed_ranges(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
 
     let allowed_roots: std.ArrayListUnmanaged(JSValue) = .empty;

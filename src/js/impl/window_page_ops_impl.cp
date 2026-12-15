@@ -186,7 +186,11 @@ fn winEventMethodCommon(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]
 }
 
 @c fn qjs_win_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    const target = poCheckWindowReceiver(ctx, this_val) orelse {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    };
+    defer JS_FreeValue(ctx, target);
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -201,11 +205,11 @@ fn winEventMethodCommon(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]
         }
         JS_FreeValue(ctx, gs);
     }
-    const sel_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Selection") };
-    defer JS_FreeValue(ctx, sel_ctor);
-    if (JS_IsFunction(ctx, sel_ctor)) {
-        let dummy: [1]JSValue = [jsUndefined()];
-        return unsafe { JS_CallConstructor(ctx, sel_ctor, 0, @ptrCast(&dummy[0])) };
+    const get_sel = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getSelection") };
+    defer JS_FreeValue(ctx, get_sel);
+    if (JS_IsFunction(ctx, get_sel)) {
+        let args: [1]JSValue = [doc];
+        return unsafe { JS_Call(ctx, get_sel, g, 1, @ptrCast(&args[0])) };
     }
     return jsNull();
 }

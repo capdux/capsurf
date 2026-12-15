@@ -5924,3 +5924,8 @@
 - **+30 PASS files (`9,316 / 11,795 = 79.0%`, runnable `79.6%`)**:
   - `/css/css-grid/abspos/` **`97/149 → 119/149 (+22, 79.9%)`** (dropped out of Top 12!) via static-grid staticpos/RTL, descendant grid-area CB, equal-line conflict, and removing non-standard `<img>` clamp.
   - `/html/dom/elements/global-attributes/` **`102/146 → 110/146 (+8, 75.3%)`** (dropped out of Top 12!) via Shadow/Slot directionality, `:lang()` ns/meta fallback, `document.dir`, and SVG/MathML `.dataset`.
+
+### Phase 1673 (2026-12-15)
+- **+22 PASS files (`9,338 / 11,795 = 79.2%`, runnable `79.7%`), -3 TIMEOUT (`31`), +10,121 subtests (`1,616,074 = 92.8%`)**:
+  - `td_setStylePreservingTracks` eliminated a `TaffyStore.cloneStyleTracks` UAF across 18 call sites (0 CRASHes on `/css/css-grid/alignment/`, `86 → 97/180`).
+  - `/selection/` reached **`33,849 / 34,092 = 99.3%`** subtests (`87/127`, dropped out of Top 12!).

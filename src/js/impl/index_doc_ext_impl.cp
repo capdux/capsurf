@@ -2930,15 +2930,32 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     * = argv;
     * = magic;
     const global = unsafe { func_data[0] };
-    if (!deIsObj(this_val)) return jsNull();
+    if (!deIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    const nt_ok = JS_ToInt32(ctx, &nt, nt_v) == 0;
+    JS_FreeValue(ctx, nt_v);
+    if (!nt_ok || nt != 9) return webidlThrowTypeError(ctx, "Illegal invocation");
+
+    const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
+    if (jsIsException(dv)) return dv;
+    const has_dv = !jsIsNull(dv) && !jsIsUndefined(dv);
+    JS_FreeValue(ctx, dv);
+    if (!has_dv) return jsNull();
+
     let sel = JS_GetPropertyStr(ctx, this_val, "_selection");
     if (jsToBool(ctx, sel)) return sel;
     JS_FreeValue(ctx, sel);
-    const ctor = deGetGlobalOrFallback(ctx, global, "Selection");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) return jsNull();
+    const get_sel_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_getSelection");
+    defer JS_FreeValue(ctx, get_sel_fn);
+    if (!JS_IsFunction(ctx, get_sel_fn)) return jsNull();
     let args: [1]JSValue = [this_val];
-    sel = JS_CallConstructor(ctx, ctor, 1, &args);
+    sel = JS_Call(ctx, get_sel_fn, global, 1, &args);
     if (jsIsException(sel)) return sel;
     * = JS_SetPropertyStr(ctx, this_val, "_selection", JS_DupValue(ctx, sel));
     return sel;
@@ -4044,24 +4061,40 @@ fn deHasCookieControlChars(s: []const u8): bool {
 }
 
 @c fn qjs_de_gdoc_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
     * = magic;
     const global = unsafe { func_data[0] };
-    const gdoc = JS_GetPropertyStr(ctx, global, "document");
-    defer JS_FreeValue(ctx, gdoc);
-    if (!deIsObj(gdoc)) return jsNull();
-    let sel = JS_GetPropertyStr(ctx, gdoc, "_selection");
+    const target = if (deIsObj(this_val)) JS_DupValue(ctx, this_val) else JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, target);
+    if (!deIsObj(target)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, target, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    const nt_ok = JS_ToInt32(ctx, &nt, nt_v) == 0;
+    JS_FreeValue(ctx, nt_v);
+    if (!nt_ok || nt != 9) return webidlThrowTypeError(ctx, "Illegal invocation");
+
+    const dv = JS_GetPropertyStr(ctx, target, "defaultView");
+    if (jsIsException(dv)) return dv;
+    const has_dv = !jsIsNull(dv) && !jsIsUndefined(dv);
+    JS_FreeValue(ctx, dv);
+    if (!has_dv) return jsNull();
+
+    let sel = JS_GetPropertyStr(ctx, target, "_selection");
     if (jsToBool(ctx, sel)) return sel;
     JS_FreeValue(ctx, sel);
-    const ctor = deGetGlobalOrFallback(ctx, global, "Selection");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) return jsNull();
-    let args: [1]JSValue = [gdoc];
-    sel = JS_CallConstructor(ctx, ctor, 1, &args);
+    const get_sel_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_getSelection");
+    defer JS_FreeValue(ctx, get_sel_fn);
+    if (!JS_IsFunction(ctx, get_sel_fn)) return jsNull();
+    let args: [1]JSValue = [target];
+    sel = JS_Call(ctx, get_sel_fn, global, 1, &args);
     if (jsIsException(sel)) return sel;
-    * = JS_SetPropertyStr(ctx, gdoc, "_selection", JS_DupValue(ctx, sel));
+    * = JS_SetPropertyStr(ctx, target, "_selection", JS_DupValue(ctx, sel));
     return sel;
 }
 

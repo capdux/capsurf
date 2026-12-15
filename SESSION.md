@@ -11415,3 +11415,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/css-grid/abspos/`**：**`97/149` → `119/149 (+22 整文件 = 79.9%, 移出 Top 12!)`**（`taffy_driver.cp` 补齐静态定位 Grid staticpos/RTL/`last-baseline`、Grid 后代 abspos CB、同线起止冲突与移除非标 `<img>` 宽度压缩）。
   - **`/html/dom/elements/global-attributes/`**：**`102/146` → `110/146 (+8 整文件 = 75.3%, 移出 Top 12!)`**（6 文件补齐 Shadow/Slot directionality、`:lang()` XML 命名空间/`lang=""`/`<meta Content-Language>`、`document.dir` 与 `SVGElement`/`MathMLElement` `.dataset`）。
   - SQLite `test/stats.db`: **`PASS = 9,316 / 11,795 (79.0%!, 可运行 79.6%)`** | **`FAIL = 2,359`** | `TIMEOUT = 34` | `PENDING = 86` | **`Subtests PASS = 1,605,953 / 1,732,660 (92.7%)`**。
+- [2026-12-15 Phase 1673] [Agent] 再收 **+22 PASS 文件、-3 TIMEOUT、+10,121 PASS 子测试**，彻底根除 `taffy_driver.cp` 18 处 UAF 段错误（8 个 CRASH 清零）:
+  - **`/selection/`**：**`76/127` → `87/127 (+11 整文件, 33,849/34,092 = 99.3% 子测试!, 移出 Top 12!)`**（`selection_impl.cp` + `range_impl.cp` + `index_doc_ext_impl.cp` + `window_page_ops_impl.cp` + `html_innertext_slot_impl.cp`）。
+  - **`/css/css-grid/alignment/`**：**`86/180 (8 CRASH)` → `97/180 (+11 整文件, 0 CRASH!)`**（`taffy_driver.cp` `td_setStylePreservingTracks` 根除 `cloneTrackList` UAF + 替换元素 Grid `stretch` + `cascade.cp`/`moli_adapter.cp` 修复 `gap` 双值与 `calc(...)`）。
+  - SQLite `test/stats.db`: **`PASS = 9,338 / 11,795 (79.2%, 可运行 79.7%)`** | **`FAIL = 2,341`** | **`TIMEOUT = 31 (-3!)`** | `PENDING = 85` | **`Subtests PASS = 1,616,074 / 1,741,265 (92.8%!)`**。

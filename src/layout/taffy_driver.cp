@@ -1915,6 +1915,7 @@ fn td_applyReplacedMeasurement(
     parent_in_grid: bool,
     parent_flex_is_row: bool,
     parent_align_items: taffy.AlignItems?,
+    parent_justify_items_kind: MoliAlignKind,
     min_w_is_auto: bool,
     min_h_is_auto: bool,
     is_width_intrinsic: bool,
@@ -2289,23 +2290,7 @@ fn td_applyReplacedMeasurement(
     const derive_w_from_h = style.size.width.isAuto() && !style.size.height.isAuto() && eff_pref_ratio != null;
     const derive_h_from_w = style.size.height.isAuto() && !style.size.width.isAuto() && eff_pref_ratio != null;
     const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h && !width_reverted_to_ua) (css_w ?? attr_w) else css_w;
-    let eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w && !height_reverted_to_ua) (css_h ?? attr_h) else css_h;
-    if (parent_in_grid
-        && style.position != .Absolute
-        && style.position != .Fixed
-        && style.align_self == .Stretch
-        && style.size.height.isAuto()
-        && style.size.width.isAuto()
-        && eff_pref_ratio != null
-        && !style.margin.top.isAuto()
-        && !style.margin.bottom.isAuto())
-    {
-        if (ph := parent_avail_h) {
-            if (std.math.isFinite(ph) && ph > 0.0) {
-                eff_css_h = ph;
-            }
-        }
-    }
+    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w && !height_reverted_to_ua) (css_h ?? attr_h) else css_h;
 
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -2320,7 +2305,8 @@ fn td_applyReplacedMeasurement(
 
     let stretch_cross_w = false;
     let stretch_cross_h = false;
-    if (parent_is_flex && style.position != .Absolute) {
+    let eff_measure_ratio: f32? = eff_pref_ratio;
+    if (parent_is_flex && style.position != .Absolute && style.position != .Fixed) {
         const align_self = style.align_self;
         const eff_stretch = (align_self == .Stretch)
             || (align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
@@ -2331,13 +2317,41 @@ fn td_applyReplacedMeasurement(
                 stretch_cross_w = true;
             }
         }
+    } else if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
+        // CSS Grid §10.1 / CSSWG #5713: For replaced grid items, `normal` behaves as `start`
+        // (never stretches), whereas explicit `stretch` stretches auto-sized axes (unless blocked
+        // by auto margins). Stretching one axis preserves aspect-ratio; stretching BOTH axes
+        // ignores aspect-ratio.
+        const is_stretch_w = (style.justify_self == .Stretch)
+            || (style.justify_self == .Auto && parent_justify_items_kind == .Stretch);
+        const is_stretch_h = (style.align_self == .Stretch)
+            || (style.align_self == .Auto && parent_align_items == .Stretch);
+        if (!is_stretch_w && style.justify_self == .Auto
+            && (parent_justify_items_kind == .Normal || parent_justify_items_kind == .Auto))
+        {
+            style.justify_self = .Start;
+        }
+        if (!is_stretch_h && style.align_self == .Auto && parent_align_items == null) {
+            style.align_self = .Start;
+        }
+        if (is_stretch_w && style.size.width.isAuto() && !style.margin.left.isAuto() && !style.margin.right.isAuto()) {
+            stretch_cross_w = true;
+        }
+        if (is_stretch_h && style.size.height.isAuto() && !style.margin.top.isAuto() && !style.margin.bottom.isAuto()) {
+            stretch_cross_h = true;
+        }
+        if (stretch_cross_w && stretch_cross_h) {
+            style.aspect_ratio = null;
+            eff_measure_ratio = null;
+        }
     }
-    const need_stretch_ratio_measure = eff_pref_ratio != null
-        && ((stretch_cross_w && style.size.height.isAuto()) || (stretch_cross_h && style.size.width.isAuto()));
-    if (style.size.width.isAuto() && !stretch_cross_w && !(stretch_cross_h && eff_pref_ratio != null)) {
+    const need_stretch_ratio_measure = (parent_in_grid && (stretch_cross_w || stretch_cross_h))
+        || (eff_measure_ratio != null
+            && ((stretch_cross_w && style.size.height.isAuto()) || (stretch_cross_h && style.size.width.isAuto())));
+    if (style.size.width.isAuto() && !stretch_cross_w && !(stretch_cross_h && eff_measure_ratio != null)) {
         style.size.width = taffy.Dimension.length(concrete[0]);
     }
-    if (style.size.height.isAuto() && !stretch_cross_h && !(stretch_cross_w && eff_pref_ratio != null)) {
+    if (style.size.height.isAuto() && !stretch_cross_h && !(stretch_cross_w && eff_measure_ratio != null)) {
         style.size.height = taffy.Dimension.length(concrete[1]);
     }
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
@@ -2396,7 +2410,7 @@ fn td_applyReplacedMeasurement(
             box_id: box_id,
             intrinsic_w: concrete[0],
             intrinsic_h: concrete[1],
-            aspect_ratio: eff_pref_ratio,
+            aspect_ratio: eff_measure_ratio,
         })?;
         return taffy.MeasureContext{
             user_data: unsafe { @intFromPtr(ctx) },
@@ -2405,6 +2419,30 @@ fn td_applyReplacedMeasurement(
         };
     }
     return null;
+}
+
+/// Updates non-track fields of an existing Taffy node's style in place without
+/// triggering `TaffyStore.cloneStyleTracks` (which frees `owned_cols`/`owned_rows`
+/// before cloning `style.grid_template_*`, causing a Use-After-Free when the caller
+/// obtained `new_style` via `taffy_tree.style(tid)`).
+fn td_setStylePreservingTracks(ctx: *TaffyDriverCtx, tid: taffy.NodeId, new_style: taffy.Style)! {
+    const idx: usize = @as(usize, tid);
+    if (idx < ctx.taffy_tree.store.nodes.len && !ctx.taffy_tree.store.nodes[idx].removed) {
+        const saved_cols = ctx.taffy_tree.store.nodes[idx].style.grid_template_columns;
+        const saved_rows = ctx.taffy_tree.store.nodes[idx].style.grid_template_rows;
+        const saved_areas = ctx.taffy_tree.store.nodes[idx].style.grid_template_areas;
+        const saved_cnames = ctx.taffy_tree.store.nodes[idx].style.grid_template_column_names;
+        const saved_rnames = ctx.taffy_tree.store.nodes[idx].style.grid_template_row_names;
+        ctx.taffy_tree.store.nodes[idx].style = new_style;
+        ctx.taffy_tree.store.nodes[idx].style.grid_template_columns = saved_cols;
+        ctx.taffy_tree.store.nodes[idx].style.grid_template_rows = saved_rows;
+        ctx.taffy_tree.store.nodes[idx].style.grid_template_areas = saved_areas;
+        ctx.taffy_tree.store.nodes[idx].style.grid_template_column_names = saved_cnames;
+        ctx.taffy_tree.store.nodes[idx].style.grid_template_row_names = saved_rnames;
+        ctx.taffy_tree.store.markDirty(tid);
+        return;
+    }
+    ctx.taffy_tree.setStyle(tid, new_style)?;
 }
 
 fn td_isContentIntrinsic(k: MoliIntrinsicKind): bool {
@@ -2444,7 +2482,7 @@ fn td_measureContentSize(
         meas_style.inset.top = taffy.LengthPercentageAuto.auto();
         meas_style.inset.bottom = taffy.LengthPercentageAuto.auto();
     }
-    ctx.taffy_tree.setStyle(tid, meas_style)?;
+    td_setStylePreservingTracks(ctx, tid, meas_style)?;
     const TSize = taffy.Size;
     const TAvail = taffy.AvailableSpace;
     const avail = TSize<TAvail>{ width: w_avail, height: h_avail };
@@ -2560,7 +2598,7 @@ fn td_applyIntrinsicSizing(
     }
 
     if (changed) {
-        ctx.taffy_tree.setStyle(tid, style.*)?;
+        td_setStylePreservingTracks(ctx, tid, style.*)?;
     }
 }
 
@@ -2611,7 +2649,7 @@ fn td_applyPseudoLeafVerticalAlign(
                 const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
                 c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
                 c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                ctx.taffy_tree.setStyle(pseudo_tid, c_style)?;
+                td_setStylePreservingTracks(ctx, pseudo_tid, c_style)?;
             }
         }
     }
@@ -2753,7 +2791,7 @@ fn td_applyIfcChildVerticalAlign(
                                 const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
                                 c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
                                 c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                                ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                                td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                                 if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
                                     ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
                                 }
@@ -2806,7 +2844,7 @@ fn td_applyIfcChildVerticalAlign(
                                     const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
                                     c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
                                     c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                                     if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
                                         ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
                                     }
@@ -2826,12 +2864,12 @@ fn td_applyIfcChildVerticalAlign(
                 let c_style = c_style_val;
                 if (va_kind == .Top) {
                     c_style.align_self = .FlexStart;
-                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     continue;
                 }
                 if (va_kind == .Bottom) {
                     c_style.align_self = .FlexEnd;
-                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     continue;
                 }
                 let shift: f32 = 0.0;
@@ -2865,7 +2903,7 @@ fn td_applyIfcChildVerticalAlign(
                     const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
                     c_style.margin.top = taffy.LengthPercentageAuto.length(mt + shift);
                     c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb - shift);
-                    ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
                         ctx.box_va_shift.items[@as(usize, cb_id)] = shift;
                     }
@@ -2979,6 +3017,62 @@ fn td_buildTaffySubtree(
         child_grid_rows = @intCast(style.grid_template_rows.len);
         child_col_names = style.grid_template_column_names;
         child_row_names = style.grid_template_row_names;
+        // CSS Grid §10.1 / CSS Align 3: `gap: calc(px + %)` on an auto-sized grid container
+        // resolves `%` as 0 during intrinsic sizing, then resolves `%` against the resulting
+        // container size during final layout.
+        if (has_gp) {
+            if (gp_val.column_gap_calc.has_calc && style.size.width.isAuto() && is_inline_grid && style.grid_template_columns.len > 0) {
+                let all_fixed = true;
+                let fixed_sum: f32 = 0.0;
+                for (tf of style.grid_template_columns) {
+                    if (tf.kind == .Length) {
+                        fixed_sum += tf.value;
+                    } else {
+                        all_fixed = false;
+                        break;
+                    }
+                }
+                if (all_fixed) {
+                    const n_gaps: f32 = if (style.grid_template_columns.len > 1)
+                        @as(f32, @floatFromInt(style.grid_template_columns.len - 1))
+                    else
+                        0.0;
+                    const intr_w = fixed_sum + n_gaps * @max(0.0, gp_val.column_gap_calc.px);
+                    const final_cg = gp_val.column_gap_calc.resolve(intr_w);
+                    style.gap.width = taffy.LengthPercentage.length(if (final_cg > 0.0) final_cg else 0.0);
+                    if (gp_val.column_gap_calc.pct_ratio != 0.0) {
+                        style.size.width = taffy.Dimension.length(intr_w);
+                    }
+                }
+            }
+            if (gp_val.row_gap_calc.has_calc && style.size.height.isAuto() && style.grid_template_rows.len > 0) {
+                let all_fixed = true;
+                let fixed_sum: f32 = 0.0;
+                for (tf of style.grid_template_rows) {
+                    if (tf.kind == .Length) {
+                        fixed_sum += tf.value;
+                    } else {
+                        all_fixed = false;
+                        break;
+                    }
+                }
+                if (all_fixed) {
+                    const n_gaps: f32 = if (style.grid_template_rows.len > 1)
+                        @as(f32, @floatFromInt(style.grid_template_rows.len - 1))
+                    else
+                        0.0;
+                    const intr_h = fixed_sum + n_gaps * @max(0.0, gp_val.row_gap_calc.px);
+                    const final_rg = gp_val.row_gap_calc.resolve(intr_h);
+                    style.gap.height = taffy.LengthPercentage.length(if (final_rg > 0.0) final_rg else 0.0);
+                    if (gp_val.row_gap_calc.pct_ratio != 0.0) {
+                        style.size.height = taffy.Dimension.length(intr_h);
+                    }
+                } else {
+                    const base_rg = gp_val.row_gap_calc.px;
+                    style.gap.height = taffy.LengthPercentage.length(if (base_rg > 0.0) base_rg else 0.0);
+                }
+            }
+        }
     }
 
     // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-area`, named lines) and alignment.
@@ -3231,7 +3325,9 @@ fn td_buildTaffySubtree(
 
     // CSS Grid §11.1 / §12.5: When a non-replaced grid item has an explicit `aspect-ratio`,
     // `width: auto`, and a percentage `height` against a definite grid row area (`parent_avail_h`),
-    // materialize the definite height so column track sizing transfers it through `aspect-ratio`.
+    // materialize the definite height when `justify-self` is NOT stretching so column track sizing
+    // transfers it through `aspect-ratio`. When `justify-self` IS stretching (`normal`/`stretch`)
+    // against an auto row, clear percentage `height` so stretched width transfers via `aspect-ratio`.
     if (parent_in_grid
         && node.kind != .Replaced
         && style.position != .Absolute
@@ -3240,10 +3336,19 @@ fn td_buildTaffySubtree(
         && style.size.width.isAuto()
         && style.size.height.kind == .Percent)
     {
-        if (ph := parent_avail_h) {
-            if (std.math.isFinite(ph) && ph >= 0.0) {
-                style.size.height = taffy.Dimension.length(style.size.height.value * ph);
+        const item_eff_justify_stretch = ((style.justify_self == .Stretch)
+            || (style.justify_self == .Auto
+                && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch)))
+            && !style.margin.left.isAuto()
+            && !style.margin.right.isAuto();
+        if (!item_eff_justify_stretch) {
+            if (ph := parent_avail_h) {
+                if (std.math.isFinite(ph) && ph >= 0.0) {
+                    style.size.height = taffy.Dimension.length(style.size.height.value * ph);
+                }
             }
+        } else if (parent_grid_rows == 0) {
+            style.size.height = taffy.Dimension.auto();
         }
     }
 
@@ -3533,7 +3638,7 @@ fn td_buildTaffySubtree(
                     let c_style = c_style_val;
                     if (c_style.flex_shrink != 0.0) {
                         c_style.flex_shrink = 0.0;
-                        ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                        td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     }
                 }
             }
@@ -3548,7 +3653,7 @@ fn td_buildTaffySubtree(
                             let ic_style = ic_style_val;
                             if (ic_style.max_size.width.isAuto()) {
                                 ic_style.max_size.width = taffy.Dimension.percent(1.0);
-                                ctx.taffy_tree.setStyle(ic_tid, ic_style)?;
+                                td_setStylePreservingTracks(ctx, ic_tid, ic_style)?;
                             }
                         }
                     }
@@ -3563,7 +3668,7 @@ fn td_buildTaffySubtree(
                             }
                             if (ic_style.flex_shrink != 0.0) {
                                 ic_style.flex_shrink = 0.0;
-                                ctx.taffy_tree.setStyle(ic_tid, ic_style)?;
+                                td_setStylePreservingTracks(ctx, ic_tid, ic_style)?;
                             }
                         }
                     }
@@ -3645,7 +3750,7 @@ fn td_buildTaffySubtree(
                         br_s.size.height = taffy.Dimension.length(
                             if (seg_len == 0 && parent_strut_h > 0.0) parent_strut_h else 0.0,
                         );
-                        ctx.taffy_tree.setStyle(child_taffy_ids.items[ci], br_s)?;
+                        td_setStylePreservingTracks(ctx, child_taffy_ids.items[ci], br_s)?;
                         line_ids.append(ctx.allocator, child_taffy_ids.items[ci])?;
                     }
                     seg_start = ci + 1;
@@ -3777,6 +3882,7 @@ fn td_buildTaffySubtree(
             parent_in_grid,
             parent_flex_is_row,
             parent_align_items,
+            parent_justify_items,
             has_gp && gp_val.min_width_is_auto,
             has_gp && gp_val.min_height_is_auto,
             has_gp && td_isContentIntrinsic(gp_val.width_intrinsic),
@@ -3831,7 +3937,7 @@ fn td_buildTaffySubtree(
                 style.min_size.width = taffy.Dimension.length(0.0);
                 style.flex_shrink = 0.0;
             }
-            ctx.taffy_tree.setStyle(tid, style)?;
+            td_setStylePreservingTracks(ctx, tid, style)?;
         } else {
             const TAvail = taffy.AvailableSpace;
             const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
@@ -3855,7 +3961,7 @@ fn td_buildTaffySubtree(
                 style.min_size.width = taffy.Dimension.length(0.0);
                 style.flex_shrink = 0.0;
             }
-            ctx.taffy_tree.setStyle(tid, style)?;
+            td_setStylePreservingTracks(ctx, tid, style)?;
         }
     }
 
@@ -4394,9 +4500,9 @@ fn td_resolveOutOfFlowBox(
             forced_style.min_size.height = taffy.Dimension.auto();
             forced_style.max_size.width = taffy.Dimension.auto();
             forced_style.max_size.height = taffy.Dimension.auto();
-            ctx.taffy_tree.setStyle(tid, forced_style)?;
+            td_setStylePreservingTracks(ctx, tid, forced_style)?;
             ctx.taffy_tree.computeLayoutWithMeasure(tid, exact_avail, td_measureTaffyNode, null)?;
-            ctx.taffy_tree.setStyle(tid, orig_style)?;
+            td_setStylePreservingTracks(ctx, tid, orig_style)?;
         } else {
             ctx.taffy_tree.computeLayoutWithMeasure(tid, exact_avail, td_measureTaffyNode, null)?;
         }
@@ -5960,7 +6066,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
             if (lay.size.height - inset_h >= st.max_size.height.value - 0.01) {
                 let mut_st = st;
                 mut_st.size.height = st.max_size.height;
-                ctx.taffy_tree.setStyle(tid, mut_st)?;
+                td_setStylePreservingTracks(&ctx, tid, mut_st)?;
                 needs_relayout = true;
             }
         }
@@ -5979,7 +6085,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
                             0.0;
                         let mut_anc = anc_st;
                         mut_anc.size.height = taffy.Dimension.length(@max(0.0, anc_lay.size.height - inset_h));
-                        ctx.taffy_tree.setStyle(anc_tid, mut_anc)?;
+                        td_setStylePreservingTracks(&ctx, anc_tid, mut_anc)?;
                     }
                     const child_st = ctx.taffy_tree.style(cph.tid) catch continue;
                     let mut_child = child_st;
@@ -5988,7 +6094,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
                     } else {
                         mut_child.size.height = taffy.Dimension.percent(cph.pct);
                     }
-                    ctx.taffy_tree.setStyle(cph.tid, mut_child)?;
+                    td_setStylePreservingTracks(&ctx, cph.tid, mut_child)?;
                     needs_relayout = true;
                 }
             }
