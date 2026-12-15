@@ -617,12 +617,14 @@ pub fn measureCodepointAdvance(cp: u32, style: *const ParleyTextStyle, is_monosp
     let adv: f32 = 0.0;
 
     const wf_r = style.webfont.advanceRatioForCodepoint(cp);
-    if (wf_r > 0.0) {
+    if (style.webfont.is_ahem && wf_r > 0.0) {
         adv = font_size * wf_r;
     } else if (cls == .Emoji) {
         adv = font_size * 1.25;
     } else if (cls == .Cjk) {
         adv = font_size;
+    } else if (wf_r > 0.0) {
+        adv = font_size * wf_r;
     } else {
         adv = parley.fallbackAdvanceForCodepoint(cp, font_size, is_monospace);
     }

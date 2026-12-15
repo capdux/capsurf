@@ -5887,3 +5887,9 @@
 - **All-time single-phase record: +85 PASS files (`7,636 / 11,795 = 64.7%`), +24,078 PASS subtests (`470,101 / 604,426 = 77.8%`)**:
   - Keeping an unmutated `orig_bytecode` copy for `v128`-importing Wasm modules (avoiding `wasm_runtime_load`'s in-place buffer mutation) flipped **`/wasm/` `63/357 → 117/357 (+54 files!)`** and **`183,029 / 189,736 = 96.5%`**!
   - `canvas2d_impl.cp` (`currentColor`, `ImageBitmap`/`createImageBitmap`, spec `arc`/`ellipse`/`arcTo`, `clip("evenodd")`) flipped **+31 Canvas files** (`path-objects/` `110 → 135/203`, dropped out of Top 12!).
+
+### Phase 1665 (2026-12-15)
+- **+55 PASS files (`7,691 / 11,795 = 65.2%`), -2 TIMEOUT (`37`), +7,692 PASS subtests (`477,793 / 605,145 = 79.0%`)**:
+  - **20th full 100.0% directory**: `/css/css-text/i18n/` **`31/31 (417/417)`** via CJK/Emoji width preservation, CSS Text 3 §5.3 `line-break`, and post-wrap inline sibling alignment.
+  - `/intersection-observer/` **`56 → 77/149 (+21)`** with 0 crashes after fixing `sgGetBorderWidthPx` `u4` overflow and rAF-end `flushIntersectionObserversForCtx`.
+  - `/css/css-anchor-position/` **`63/82 (9,771/10,674 = 91.5%)`** via full `anchor()`/`anchor-size()`/`position-area` validation and normalization.

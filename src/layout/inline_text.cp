@@ -468,6 +468,7 @@ pub struct TextMeasureResult {
     height: f32 = 0.0,
     min_content_width: f32 = 0.0,
     max_content_width: f32 = 0.0,
+    last_line_width: f32 = 0.0,
     line_count: u32 = 0,
     first_baseline: f32 = 0.0,
     last_baseline: f32 = 0.0,
@@ -535,12 +536,14 @@ fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
     const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
     let adv: f32 = 0.0;
     const wf_r = style.webfont.advanceRatioForCodepoint(code);
-    if (wf_r > 0.0) {
+    if (style.webfont.is_ahem && wf_r > 0.0) {
         adv = font_size * wf_r;
     } else if (it_isEmojiCodepoint(code)) {
         adv = font_size * 1.25;
     } else if (it_isCjkCodepoint(code)) {
         adv = font_size;
+    } else if (wf_r > 0.0) {
+        adv = font_size * wf_r;
     } else {
         adv = parley.fallbackAdvanceForCodepoint(code, font_size, style.is_monospace);
     }
@@ -596,6 +599,120 @@ pub fn computeLineClampReservation(
 
 fn it_isSpaceLike(code: u32): bool {
     return code == ' ' || code == '\t';
+}
+
+/// Conditional Japanese Starters (UAX #14 CJ, CSS Text 3 §5.3).
+fn it_isCjStarter(cp: u32): bool {
+    if (cp >= 0x31F0 && cp <= 0x31FF) return true;
+    if (cp >= 0xFF67 && cp <= 0xFF70) return true;
+    switch (cp) {
+        0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063,
+        0x3083, 0x3085, 0x3087, 0x308E, 0x3095, 0x3096,
+        0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3,
+        0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6,
+        0x30FC => return true,
+        else => return false,
+    }
+}
+
+/// Centered punctuation marks (CSS Text 3 §5.3).
+fn it_isCenteredPunct(cp: u32): bool {
+    switch (cp) {
+        0x30FB, 0xFF1A, 0xFF1B, 0xFF65,
+        0x203C, 0x2047, 0x2048, 0x2049,
+        0xFF01, 0xFF1F => return true,
+        else => return false,
+    }
+}
+
+/// Postfix characters with East Asian Width A, F, or W (CSS Text 3 §5.3).
+fn it_isEaPostfix(cp: u32): bool {
+    switch (cp) {
+        0x00B0, 0x2030, 0x2032, 0x2033, 0x2035,
+        0x2103, 0x2109, 0xFE6A, 0xFF05, 0xFFE0 => return true,
+        else => return false,
+    }
+}
+
+/// Prefix characters with East Asian Width A, F, or W (CSS Text 3 §5.3).
+fn it_isEaPrefix(cp: u32): bool {
+    switch (cp) {
+        0x00B1, 0x20AC, 0x2116, 0xFE69,
+        0xFF04, 0xFFE1, 0xFFE5, 0xFFE6 => return true,
+        else => return false,
+    }
+}
+
+/// Inseparable characters (UAX #14 IN, CSS Text 3 §5.3).
+fn it_isInseparable(cp: u32): bool {
+    return cp == 0x2024 || cp == 0x2025 || cp == 0x2026;
+}
+
+/// Iteration marks (CSS Text 3 §5.3).
+fn it_isIterationMark(cp: u32): bool {
+    switch (cp) {
+        0x3005, 0x303B, 0x309D, 0x309E, 0x30FD, 0x30FE => return true,
+        else => return false,
+    }
+}
+
+/// Japanese/Chinese hyphens (CSS Text 3 §5.3).
+fn it_isCjkHyphen(cp: u32): bool {
+    return cp == 0x2010 || cp == 0x2013 || cp == 0x301C || cp == 0x30A0;
+}
+
+/// CSS Text 3 §5.3 `line-break` aware soft break opportunity check.
+/// `style.line_break`: 0=auto, 1=loose, 2=normal, 3=strict, 4=anywhere.
+fn it_isSoftBreakAllowedBetween(
+    prev_code: u32,
+    next_code: u32,
+    style: *const ParleyTextStyle,
+    prev_was_sp: bool,
+): bool {
+    if (style.line_break == 4) return true; // line-break: anywhere
+    if (prev_was_sp) return true;
+    const lb = style.line_break;
+    const is_cjk_lang = style.is_cjk_lang;
+    const is_loose = (lb == 1);
+    const is_strict = (lb == 3);
+
+    // CSS Text 3 §5.3: Conditional Japanese Starters (CJ)
+    if (it_isCjStarter(next_code)) {
+        if (is_strict) return false;
+        if (style.word_break != .KeepAll && (it_isCjkCodepoint(prev_code) || it_isCjStarter(prev_code))) return true;
+    }
+    // CSS Text 3 §5.3: Centered Punctuation Marks
+    if (it_isCenteredPunct(next_code)) {
+        if (is_loose && is_cjk_lang && style.word_break != .KeepAll) return true;
+        return false;
+    }
+    // CSS Text 3 §5.3: Postfix characters with East Asian Width A/F/W
+    if (it_isEaPostfix(next_code)) {
+        if (is_loose && is_cjk_lang && style.word_break != .KeepAll) return true;
+        return false;
+    }
+    // CSS Text 3 §5.3: Prefix characters with East Asian Width A/F/W
+    if (it_isEaPrefix(next_code)) {
+        if (is_cjk_lang && !is_loose) return false;
+        if (style.word_break != .KeepAll && it_isCjkCodepoint(prev_code)) return true;
+    }
+    // CSS Text 3 §5.3: Inseparable characters & Iteration marks
+    if (it_isInseparable(next_code) || it_isIterationMark(next_code)) {
+        if (is_loose && style.word_break != .KeepAll) return true;
+        return false;
+    }
+    // CSS Text 3 §5.3: Hyphens before line break
+    if (it_isCjkHyphen(next_code)) {
+        if (is_loose && is_cjk_lang && style.word_break != .KeepAll) return true;
+        return false;
+    }
+    // Allow break after CJ/PR/PO/CPM before a following CJK ideograph
+    if (style.word_break != .KeepAll && it_isCjkCodepoint(next_code)
+        && (it_isCjStarter(prev_code) || it_isCenteredPunct(prev_code) || it_isEaPostfix(prev_code) || it_isEaPrefix(prev_code)))
+    {
+        return true;
+    }
+    return parley.isSoftBreakAllowedBetween(prev_code, next_code, style.word_break, prev_was_sp);
 }
 
 fn it_tabAdvance(pos: f32, style: *const ParleyTextStyle): f32 {
@@ -710,7 +827,7 @@ pub fn measureInlineText(
                     atom_w = 0.0;
                 } else {
                     const can_break = has_prev
-                        && parley.isSoftBreakAllowedBetween(prev_code, step.code, style.word_break, prev_was_sp);
+                        && it_isSoftBreakAllowedBetween(prev_code, step.code, style, prev_was_sp);
                     if (can_break) {
                         if (atom_w > min_content_w) min_content_w = atom_w;
                         atom_w = adv;
@@ -832,7 +949,7 @@ pub fn measureInlineText(
         // Check soft break opportunity before this non-space character.
         const soft_break_before: bool = has_limit && (
             break_all
-            || (has_prev && !prev_was_sp && parley.isSoftBreakAllowedBetween(prev_code, step.code, style.word_break, false))
+            || (has_prev && !prev_was_sp && it_isSoftBreakAllowedBetween(prev_code, step.code, style, false))
         );
 
         if (soft_break_before && word_w > 0.0) {
@@ -917,6 +1034,7 @@ pub fn measureInlineText(
         height: total_height,
         min_content_width: min_content_w,
         max_content_width: max_content_w,
+        last_line_width: cur_line_w,
         line_count: effective_lines,
         first_baseline: baseline_in_line,
         last_baseline: last_baseline,

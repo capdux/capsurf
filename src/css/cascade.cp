@@ -2506,7 +2506,8 @@ pub const PROP_MASK_REPEAT: usize = 157;
 pub const PROP_MASK_COMPOSITE: usize = 158;
 pub const PROP_MASK_CLIP: usize = 159;
 pub const PROP_BACKDROP_FILTER: usize = 160;
-pub const TOTAL_PROP_SLOTS: usize = 161;
+pub const PROP_LINE_BREAK: usize = 161;
+pub const TOTAL_PROP_SLOTS: usize = 162;
 
 struct TimeCalcParser {
     src: []const u8;
@@ -4672,6 +4673,7 @@ pub struct ComputedStyle {
     parent_direction: Direction = Direction.Ltr;
     parent_text_align: CssTextAlign = CssTextAlign.Start;
     parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    parent_line_break: u8 = 0;
     parent_text_transform_case: u8 = 0;
     parent_text_transform_full_width: bool = false;
     parent_text_transform_full_size_kana: bool = false;
@@ -4704,6 +4706,7 @@ pub struct ComputedStyle {
     justify_self_len: u8 = 0;
 
     overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    line_break: u8 = 0; // 0=auto, 1=loose, 2=normal, 3=strict, 4=anywhere
     text_align: CssTextAlign = CssTextAlign.Start;
     text_transform_case: u8 = 0;
     text_transform_full_width: bool = false;
@@ -5452,6 +5455,8 @@ pub struct ComputedStyle {
             _.parent_text_align = p.text_align;
             _.overflow_wrap = p.overflow_wrap;
             _.parent_overflow_wrap = p.overflow_wrap;
+            _.line_break = p.line_break;
+            _.parent_line_break = p.line_break;
             _.text_transform_case = p.text_transform_case;
             _.text_transform_full_width = p.text_transform_full_width;
             _.text_transform_full_size_kana = p.text_transform_full_size_kana;
@@ -9587,6 +9592,31 @@ pub struct ComputedStyle {
                     _.overflow_wrap_needs_js = false;
                     _.overflow_wrap = ow;
                 }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "line-break")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "auto")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) {
+                    _.line_break = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) {
+                    _.line_break = _.parent_line_break;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "loose")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 1;
+            } else if (std.ascii.eqlIgnoreCase(tv, "normal")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 2;
+            } else if (std.ascii.eqlIgnoreCase(tv, "strict")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 3;
+            } else if (std.ascii.eqlIgnoreCase(tv, "anywhere")) {
+                if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 4;
             }
             return;
         }
@@ -15539,6 +15569,7 @@ pub struct Cascade {
                                         style.has_own_tab_size_lpa = false;
                                         style.writing_mode = ps.writing_mode;
                                         style.overflow_wrap = ps.overflow_wrap;
+                                        style.line_break = ps.line_break;
                                         style.list_style_type = ps.list_style_type;
                                         style.list_style_position = ps.list_style_position;
                                         if (ps.font_family_len > 0) {

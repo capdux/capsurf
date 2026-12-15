@@ -61,6 +61,7 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+import { flushIntersectionObserversForCtx } from "./observer_impl.cp";
 
 @c {
     "quickjs.h",
@@ -966,6 +967,7 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
 
     if (ran > 0) {
         state.last_raf_end_ms = nowMs();
+        flushIntersectionObserversForCtx(ctx);
     }
     return ran;
 }

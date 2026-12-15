@@ -512,6 +512,27 @@ struct GapCalcPair {
     col_calc: MoliCalcDim = MoliCalcDim{},
 }
 
+fn ma_isCjkLang(doc: *const Document, start_id: NodeId): bool {
+    let cur: NodeId = start_id;
+    let steps: u32 = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && steps < 128) : (steps += 1) {
+        if (lang_raw := doc.getAttribute(cur, "lang")) {
+            const lang = std.mem.trim(u8, lang_raw, " \t\r\n");
+            if (lang.len >= 2) {
+                const c0 = std.ascii.toLower(lang[0]);
+                const c1 = std.ascii.toLower(lang[1]);
+                const boundary = (lang.len == 2 || lang[2] == '-' || lang[2] == '_');
+                if (boundary && ((c0 == 'j' && c1 == 'a') || (c0 == 'z' && c1 == 'h'))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        cur = doc.nodes.items[@as(usize, cur)].parent;
+    }
+    return false;
+}
+
 fn ma_extractGapCalcsFromStyleAttr(
     style_attr: []const u8,
     font_px: f32,
@@ -1042,6 +1063,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
             margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             webfont: cs.webfont,
+            line_break: cs.line_break,
+            is_cjk_lang: ma_isCjkLang(doc, @intCast(si)),
             line_clamp: if (cs.is_line_clamped && cs.webkit_line_clamp > 0) cs.webkit_line_clamp else 0,
             contain_width: if (is_vert_ct) has_block_contain else has_inline_contain,
             contain_height: if (is_vert_ct) has_inline_contain else has_block_contain,

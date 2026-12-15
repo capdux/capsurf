@@ -490,6 +490,8 @@ pub struct ParleyTextStyle {
     text_decoration_color: stylo.RgbaColor = BLACK_COLOR,
     synthetic_bold: bool = false,
     is_monospace: bool = false,
+    line_break: u8 = 0,
+    is_cjk_lang: bool = false,
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
 
     static fn default(): ParleyTextStyle {

@@ -266,6 +266,8 @@ pub struct MoliGridItemPlacement {
     margin_top_calc: MoliCalcDim = MoliCalcDim{},
     margin_bottom_calc: MoliCalcDim = MoliCalcDim{},
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
+    line_break: u8 = 0,
+    is_cjk_lang: bool = false,
     line_clamp: u32 = 0,
     contain_width: bool = false,
     contain_height: bool = false,
@@ -1219,6 +1221,8 @@ fn td_measureLeafText(
             ps.tab_size_is_length = gp.tab_size_is_length;
             ps.is_monospace = gp.is_monospace;
             ps.webfont = gp.webfont;
+            ps.line_break = gp.line_break;
+            ps.is_cjk_lang = gp.is_cjk_lang;
         }
     }
     let line_clamp: u32 = 0;
@@ -5017,6 +5021,9 @@ fn td_projectSubtree(
             )?;
             child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
         }
+        if (node.establishes_ifc && lbox_id != NULL_BOX) {
+            td_alignInlineAfterWrappedText(ctx, layout_tree, node, lbox_id);
+        }
     }
     if (!is_root
         && node.style.taffy_style.size.height.isAuto()
@@ -5201,6 +5208,91 @@ fn td_propagateScrollbarShrink(
             * = layout_tree.refreshScrollMetrics(gid);
             td_propagateScrollbarShrink(ctx, layout_tree, gid, g_old_cb_w, g_old_cb_h, g_dw, g_dh, depth + 1);
         }
+    }
+}
+
+fn td_shiftSubtreeXY(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32, dy: f32, depth: u32) {
+    if (depth >= 128 || (dx == 0.0 && dy == 0.0) || !layout_tree.isValidBox(box_id)) return;
+    {
+        const b = &layout_tree.boxes.items[@as(usize, box_id)];
+        b.border_box.x += dx;
+        b.padding_box.x += dx;
+        b.content_box.x += dx;
+        b.border_box.y += dy;
+        b.padding_box.y += dy;
+        b.content_box.y += dy;
+    }
+    let child = layout_tree.boxes.items[@as(usize, box_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(child) && guard < 65536) : (guard += 1) {
+        const c_fixed = layout_tree.boxes.items[@as(usize, child)].is_fixed;
+        const next = layout_tree.boxes.items[@as(usize, child)].next_sibling;
+        if (!c_fixed) {
+            td_shiftSubtreeXY(layout_tree, child, dx, dy, depth + 1);
+        }
+        if (next == child) break;
+        child = next;
+    }
+}
+
+/// Aligns inline siblings immediately following a soft-wrapped multi-line text node
+/// onto the tail of the text node's last line when they fit within the IFC content box.
+fn td_alignInlineAfterWrappedText(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    pnode: *const BoxNode,
+    parent_lbox_id: u32,
+) {
+    if (!layout_tree.isValidBox(parent_lbox_id)) return;
+    if (pnode.style.parley_style.direction == .Rtl) return;
+    const p_bb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].border_box;
+    const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
+    if (p_cb.width <= 0.0) return;
+
+    let cid = pnode.first_child;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        const next_id = cnode.next_sibling;
+        if (cnode.kind == .Text && !cnode.style.out_of_flow && next_id != NULL_BOX_ID && @as(usize, next_id) < ctx.box_tree.nodes.items.len) {
+            const first_sib = &ctx.box_tree.nodes.items[@as(usize, next_id)];
+            if (!first_sib.style.out_of_flow && first_sib.style.display.isInlineLevel()) {
+                const c_tid = ctx.box_to_taffy.items[@as(usize, cid)];
+                if (c_tid != NULL_TAFFY_NODE) {
+                    if (mc_opt := ctx.taffy_tree.nodeContext(c_tid)) {
+                        const entry_idx: usize = @as(usize, mc_opt.tag);
+                        if (mc_opt.flags == 0 && entry_idx < ctx.text_entries.items.len) {
+                            const entry = ctx.text_entries.items[entry_idx];
+                            const owner_dom = if (cnode.dom_node != NULL_NODE) cnode.dom_node else cnode.owner_dom_node;
+                            const measured = td_measureLeafText(ctx, owner_dom, cnode, entry.text, p_cb.width);
+                            if (measured.line_count > 1 && measured.last_line_width > 0.0) {
+                                if (t_layout := ctx.taffy_tree.layout(c_tid) catch null) {
+                                    const line_h = measured.height / @as(f32, @floatFromInt(measured.line_count));
+                                    const last_line_y = p_bb.y + t_layout.location.y + @as(f32, @floatFromInt(measured.line_count - 1)) * line_h;
+                                    let cur_x = p_cb.x + measured.last_line_width;
+                                    let sib_id = next_id;
+                                    while (sib_id != NULL_BOX_ID && @as(usize, sib_id) < ctx.box_tree.nodes.items.len) {
+                                        const sib = &ctx.box_tree.nodes.items[@as(usize, sib_id)];
+                                        if (sib.style.out_of_flow || !sib.style.display.isInlineLevel()) break;
+                                        if (sib.dom_node == NULL_NODE) break;
+                                        const sib_lbox_id = layout_tree.boxForDomNode(sib.dom_node);
+                                        if (!layout_tree.isValidBox(sib_lbox_id)) break;
+                                        const sib_bb = layout_tree.boxes.items[@as(usize, sib_lbox_id)].border_box;
+                                        if (cur_x + sib_bb.width <= p_cb.x + p_cb.width + 0.5) {
+                                            td_shiftSubtreeXY(layout_tree, sib_lbox_id, cur_x - sib_bb.x, last_line_y - sib_bb.y, 0);
+                                            cur_x += sib_bb.width;
+                                        } else {
+                                            break;
+                                        }
+                                        sib_id = sib.next_sibling;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cid = next_id;
     }
 }
 

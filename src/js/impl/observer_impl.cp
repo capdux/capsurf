@@ -757,6 +757,7 @@ struct IoData {
     records: std.ArrayListUnmanaged(JSValue);
     pending_microtask: bool;
     poll_scheduled: bool;
+    last_eval_ms: f64;
 }
 
 @c fn qjs_io_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -973,8 +974,295 @@ fn parseClipPathInset(ctx: *JSContext, cs: JSValue, out: *[4]f64): bool {
     return true;
 }
 
+fn getCssPropTrimmedLower(ctx: *JSContext, cs: JSValue, prop: [*c]const u8, buf: []u8): []const u8 {
+    const v = JS_GetPropertyStr(ctx, cs, prop);
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return "";
+    }
+    defer JS_FreeValue(ctx, v);
+    let len: usize = 0;
+    const cstr_opt = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (cstr_opt == null) {
+        clearPendingException(ctx);
+        return "";
+    }
+    defer JS_FreeCString(ctx, cstr_opt);
+    const trimmed = std.mem.trim(u8, unsafe { cstr_opt.?[0..len] }, " \t\n\r");
+    const n = @min(trimmed.len, buf.len);
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        buf[i] = std.ascii.toLower(trimmed[i]);
+    }
+    return buf[0..n];
+}
+
+fn establishesFixedContainingBlock(ctx: *JSContext, cs: JSValue): bool {
+    let b: [64]u8 = undefined;
+    const tf = getCssPropTrimmedLower(ctx, cs, "transform", b[0..]);
+    if (tf.len > 0 && !std.mem.eql(u8, tf, "none")) return true;
+    const fl = getCssPropTrimmedLower(ctx, cs, "filter", b[0..]);
+    if (fl.len > 0 && !std.mem.eql(u8, fl, "none")) return true;
+    const ps = getCssPropTrimmedLower(ctx, cs, "perspective", b[0..]);
+    if (ps.len > 0 && !std.mem.eql(u8, ps, "none")) return true;
+    const bf = getCssPropTrimmedLower(ctx, cs, "backdropFilter", b[0..]);
+    if (bf.len > 0 && !std.mem.eql(u8, bf, "none")) return true;
+    const ct = getCssPropTrimmedLower(ctx, cs, "contain", b[0..]);
+    if (std.mem.indexOf(u8, ct, "paint") != null ||
+        std.mem.indexOf(u8, ct, "layout") != null ||
+        std.mem.indexOf(u8, ct, "strict") != null ||
+        std.mem.indexOf(u8, ct, "content") != null)
+    {
+        return true;
+    }
+    return false;
+}
+
+fn getContainingBlockParent(ctx: *JSContext, el: JSValue): JSValue {
+    let pos_buf: [32]u8 = undefined;
+    let is_abs = false;
+    let is_fixed = false;
+    const el_cs = callGetComputedStyle(ctx, el);
+    if (isJsObject(el_cs)) {
+        const pos = getCssPropTrimmedLower(ctx, el_cs, "position", pos_buf[0..]);
+        if (std.mem.eql(u8, pos, "absolute")) {
+            is_abs = true;
+        } else if (std.mem.eql(u8, pos, "fixed")) {
+            is_fixed = true;
+        }
+    }
+    JS_FreeValue(ctx, el_cs);
+
+    let p = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (jsIsException(p)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    if (!is_abs && !is_fixed) {
+        return p;
+    }
+
+    while (isJsObject(p)) {
+        const p_cs = callGetComputedStyle(ctx, p);
+        let is_cb = false;
+        if (isJsObject(p_cs)) {
+            if (is_fixed) {
+                is_cb = establishesFixedContainingBlock(ctx, p_cs);
+            } else {
+                const p_pos = getCssPropTrimmedLower(ctx, p_cs, "position", pos_buf[0..]);
+                if (p_pos.len > 0 && !std.mem.eql(u8, p_pos, "static")) {
+                    is_cb = true;
+                } else {
+                    is_cb = establishesFixedContainingBlock(ctx, p_cs);
+                }
+            }
+        }
+        JS_FreeValue(ctx, p_cs);
+        if (is_cb) {
+            return p;
+        }
+        let next_p = JS_GetPropertyStr(ctx, p, "parentElement");
+        if (jsIsException(next_p)) {
+            clearPendingException(ctx);
+            next_p = jsNull();
+        }
+        JS_FreeValue(ctx, p);
+        p = next_p;
+    }
+    JS_FreeValue(ctx, p);
+    return jsNull();
+}
+
+fn isInContainingBlockChain(ctx: *JSContext, target: JSValue, root: JSValue): bool {
+    if (sameJsObject(target, root)) return false;
+    let cur = getContainingBlockParent(ctx, target);
+    while (isJsObject(cur)) {
+        if (sameJsObject(cur, root)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getContainingBlockParent(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn getOverflowClipBox(ctx: *JSContext, el: JSValue): IoRect {
+    const rr = callGetBoundingClientRect(ctx, el);
+    const cl = getPropFloat(ctx, el, "clientLeft", 0.0);
+    const ct = getPropFloat(ctx, el, "clientTop", 0.0);
+    const cw = getPropFloat(ctx, el, "clientWidth", rr.width);
+    const ch = getPropFloat(ctx, el, "clientHeight", rr.height);
+    const left = rr.left + cl;
+    const top = rr.top + ct;
+    return IoRect{
+        left: left,
+        top: top,
+        right: left + cw,
+        bottom: top + ch,
+        width: cw,
+        height: ch,
+    };
+}
+
+fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallback_h: f64): IoRect {
+    let w = fallback_w;
+    let h = fallback_h;
+    if (isJsObject(doc_obj)) {
+        const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
+        if (!jsIsException(de) && isJsObject(de)) {
+            const cw = getPropFloat(ctx, de, "clientWidth", 0.0);
+            const ch = getPropFloat(ctx, de, "clientHeight", 0.0);
+            if (cw > 0.0) w = cw;
+            if (ch > 0.0) h = ch;
+        } else if (jsIsException(de)) {
+            clearPendingException(ctx);
+        }
+        if (!jsIsException(de)) JS_FreeValue(ctx, de);
+    }
+    return IoRect{ left: 0.0, top: 0.0, right: w, bottom: h, width: w, height: h };
+}
+
+fn getOrCreateActiveIoList(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const existing = JS_GetPropertyStr(ctx, global, "__capsurf_io_active");
+    if (!jsIsException(existing) && JS_IsArray(existing)) {
+        return existing;
+    }
+    if (jsIsException(existing)) clearPendingException(ctx) else JS_FreeValue(ctx, existing);
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_io_active", JS_DupValue(ctx, arr), 0);
+    return arr;
+}
+
+fn registerActiveIo(ctx: *JSContext, obs_val: JSValue) {
+    const arr = getOrCreateActiveIoList(ctx);
+    if (!JS_IsArray(arr)) {
+        JS_FreeValue(ctx, arr);
+        return;
+    }
+    defer JS_FreeValue(ctx, arr);
+    const len_f = getPropFloat(ctx, arr, "length", 0.0);
+    const len: u32 = if (len_f > 0.0) u32(len_f) else 0;
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const elem = JS_GetPropertyUint32(ctx, arr, i);
+        if (jsIsException(elem)) {
+            clearPendingException(ctx);
+            continue;
+        }
+        const same = sameJsObject(elem, obs_val);
+        JS_FreeValue(ctx, elem);
+        if (same) return;
+    }
+    * = JS_SetPropertyUint32(ctx, arr, len, JS_DupValue(ctx, obs_val));
+}
+
+fn unregisterActiveIo(ctx: *JSContext, obs_val: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const arr = JS_GetPropertyStr(ctx, global, "__capsurf_io_active");
+    if (jsIsException(arr)) {
+        clearPendingException(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, arr);
+    if (!JS_IsArray(arr)) return;
+    const len_f = getPropFloat(ctx, arr, "length", 0.0);
+    const len: u32 = if (len_f > 0.0) u32(len_f) else 0;
+    let write_idx: u32 = 0;
+    let i: u32 = 0;
+    let removed = false;
+    while (i < len) : (i += 1) {
+        const elem = JS_GetPropertyUint32(ctx, arr, i);
+        if (jsIsException(elem)) {
+            clearPendingException(ctx);
+            continue;
+        }
+        if (sameJsObject(elem, obs_val)) {
+            JS_FreeValue(ctx, elem);
+            removed = true;
+            continue;
+        }
+        if (write_idx != i) {
+            * = JS_SetPropertyUint32(ctx, arr, write_idx, elem);
+        } else {
+            JS_FreeValue(ctx, elem);
+        }
+        write_idx += 1;
+    }
+    if (removed) {
+        * = JS_SetPropertyStr(ctx, arr, "length", jsInt(i32(write_idx)));
+    }
+}
+
+pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const arr = JS_GetPropertyStr(ctx, global, "__capsurf_io_active");
+    if (jsIsException(arr)) {
+        clearPendingException(ctx);
+        return;
+    }
+    if (!JS_IsArray(arr)) {
+        JS_FreeValue(ctx, arr);
+        return;
+    }
+    const len_f = getPropFloat(ctx, arr, "length", 0.0);
+    const len: u32 = if (len_f > 0.0) u32(len_f) else 0;
+    if (len == 0) {
+        JS_FreeValue(ctx, arr);
+        return;
+    }
+    let snapshot = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        for (v of snapshot.items) {
+            JS_FreeValue(ctx, v);
+        }
+        snapshot.deinit(std.heap.c_allocator);
+    }
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const elem = JS_GetPropertyUint32(ctx, arr, i);
+        if (jsIsException(elem)) {
+            clearPendingException(ctx);
+            continue;
+        }
+        if (isJsObject(elem)) {
+            snapshot.append(std.heap.c_allocator, elem) catch {
+                JS_FreeValue(ctx, elem);
+            };
+        } else {
+            JS_FreeValue(ctx, elem);
+        }
+    }
+    JS_FreeValue(ctx, arr);
+
+    for (obs_val of snapshot.items) {
+        if (ptr := JS_GetOpaque(obs_val, g_io_class_id)) {
+            const data = unsafe { @as(*IoData, @ptrCast(ptr)) };
+            if (data.targets.items.len > 0) {
+                evaluateIntersectionObserver(ctx, obs_val, data);
+            }
+        }
+    }
+}
+
 fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     if (data.targets.items.len == 0) return;
+
+    const now_ms = getNowMs(ctx);
+    if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) < f64(data.delay)) {
+        return;
+    }
+    data.last_eval_ms = now_ms;
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -984,13 +1272,26 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
     const vw = getPropFloat(ctx, global, "innerWidth", 1920.0);
     const vh = getPropFloat(ctx, global, "innerHeight", 1080.0);
 
-    let base_root = IoRect{ left: 0.0, top: 0.0, right: vw, bottom: vh, width: vw, height: vh };
+    let root_is_element = false;
+    let base_root = getDocViewportRect(ctx, doc, vw, vh);
     if (isJsObject(data.root) && !sameJsObject(data.root, doc)) {
-        const rr_fn = JS_GetPropertyStr(ctx, data.root, "getBoundingClientRect");
-        const has_gbcr = JS_IsFunction(ctx, rr_fn);
-        JS_FreeValue(ctx, rr_fn);
-        if (has_gbcr) {
-            base_root = callGetBoundingClientRect(ctx, data.root);
+        const rnt_v = JS_GetPropertyStr(ctx, data.root, "nodeType");
+        const rnt = if (jsIsException(rnt_v)) 0.0 else toFiniteFloat(ctx, rnt_v, 0.0);
+        if (jsIsException(rnt_v)) clearPendingException(ctx); else JS_FreeValue(ctx, rnt_v);
+        if (rnt == 9.0) {
+            base_root = getDocViewportRect(ctx, data.root, vw, vh);
+        } else if (rnt == 1.0) {
+            root_is_element = true;
+            const root_cs = callGetComputedStyle(ctx, data.root);
+            const root_clipped = isJsObject(root_cs) && (isOverflowClipped(ctx, root_cs, "overflow") ||
+                isOverflowClipped(ctx, root_cs, "overflowX") ||
+                isOverflowClipped(ctx, root_cs, "overflowY"));
+            JS_FreeValue(ctx, root_cs);
+            if (root_clipped) {
+                base_root = getOverflowClipBox(ctx, data.root);
+            } else {
+                base_root = callGetBoundingClientRect(ctx, data.root);
+            }
         }
     }
 
@@ -1001,8 +1302,14 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 
     const exp_left = base_root.left - mLeft;
     const exp_top = base_root.top - mTop;
-    const exp_right = base_root.right + mRight;
-    const exp_bottom = base_root.bottom + mBottom;
+    let exp_right = base_root.right + mRight;
+    let exp_bottom = base_root.bottom + mBottom;
+    if (exp_right < exp_left && (exp_left - exp_right) < 1.0e-6) {
+        exp_right = exp_left;
+    }
+    if (exp_bottom < exp_top && (exp_top - exp_bottom) < 1.0e-6) {
+        exp_bottom = exp_top;
+    }
     const exp_w = if (exp_right > exp_left) exp_right - exp_left else 0.0;
     const exp_h = if (exp_bottom > exp_top) exp_bottom - exp_top else 0.0;
     const expanded_root = IoRect{
@@ -1029,7 +1336,41 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         const conn_v = JS_GetPropertyStr(ctx, target, "isConnected");
         const is_conn = if (jsIsException(conn_v)) false else jsToBool(ctx, conn_v);
         if (jsIsException(conn_v)) clearPendingException(ctx); else JS_FreeValue(ctx, conn_v);
-        if (!is_conn) continue;
+
+        if (!is_conn || isIoNodeBoxless(ctx, target)) {
+            const key = "false|-1|false";
+            let changed = true;
+            if (lk := data.targets.items[ti].last_key) {
+                if (std.mem.eql(u8, lk, key)) changed = false;
+            }
+            if (changed) {
+                if (lk := data.targets.items[ti].last_key) {
+                    std.heap.c_allocator.free(lk);
+                }
+                data.targets.items[ti].last_key = std.heap.c_allocator.dupe(u8, key) catch null;
+                const zero1 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+                const zero2 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+                const zero3 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+                const ent = createIoEntryObj(
+                    ctx,
+                    now_ms,
+                    zero1,
+                    zero2,
+                    zero3,
+                    false,
+                    false,
+                    0.0,
+                    JS_DupValue(ctx, target),
+                );
+                if (!jsIsException(ent)) {
+                    * = JS_SetPropertyUint32(ctx, new_entries, entry_count, ent);
+                    entry_count += 1;
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+            continue;
+        }
 
         // Check ownerDocument compatibility
         let target_doc = JS_GetPropertyStr(ctx, target, "ownerDocument");
@@ -1051,69 +1392,16 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         }
         JS_FreeValue(ctx, target_doc);
 
-        if (isIoNodeBoxless(ctx, target)) {
-            const key = "boxless";
-            let changed = true;
-            if (lk := data.targets.items[ti].last_key) {
-                if (std.mem.eql(u8, lk, key)) changed = false;
-            }
-            if (changed) {
-                if (lk := data.targets.items[ti].last_key) {
-                    std.heap.c_allocator.free(lk);
-                }
-                data.targets.items[ti].last_key = std.heap.c_allocator.dupe(u8, key) catch null;
-                const zero1 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
-                const zero2 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
-                const zero3 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
-                const ent = createIoEntryObj(
-                    ctx,
-                    getNowMs(ctx),
-                    zero1,
-                    zero2,
-                    zero3,
-                    false,
-                    false,
-                    0.0,
-                    JS_DupValue(ctx, target),
-                );
-                if (!jsIsException(ent)) {
-                    * = JS_SetPropertyUint32(ctx, new_entries, entry_count, ent);
-                    entry_count += 1;
-                } else {
-                    clearPendingException(ctx);
-                }
-            }
-            continue;
-        }
-
         const target_rect = callGetBoundingClientRect(ctx, target);
 
         let in_root_tree = true;
-        if (isJsObject(data.root) && !sameJsObject(data.root, doc)) {
-            const nt_v = JS_GetPropertyStr(ctx, data.root, "nodeType");
-            const nt = if (jsIsException(nt_v)) 0.0 else toFiniteFloat(ctx, nt_v, 0.0);
-            if (jsIsException(nt_v)) clearPendingException(ctx); else JS_FreeValue(ctx, nt_v);
-            if (nt == 1.0) {
-                const contains_fn = JS_GetPropertyStr(ctx, data.root, "contains");
-                if (JS_IsFunction(ctx, contains_fn)) {
-                    let cargs: [1]JSValue = [target];
-                    const cres = unsafe { JS_Call(ctx, contains_fn, data.root, 1, @ptrCast(&cargs)) };
-                    in_root_tree = if (jsIsException(cres)) false else jsToBool(ctx, cres);
-                    if (jsIsException(cres)) clearPendingException(ctx); else JS_FreeValue(ctx, cres);
-                } else {
-                    in_root_tree = false;
-                }
-                JS_FreeValue(ctx, contains_fn);
-            }
+        if (root_is_element) {
+            in_root_tree = isInContainingBlockChain(ctx, target, data.root);
         }
 
         let clipped: IoRect? = if (in_root_tree) target_rect else null;
         if (clipped != null) {
-            let anc = JS_GetPropertyStr(ctx, target, "parentElement");
-            if (jsIsException(anc)) {
-                clearPendingException(ctx);
-                anc = jsNull();
-            }
+            let anc = getContainingBlockParent(ctx, target);
             while (isJsObject(anc) && !sameJsObject(anc, data.root)) {
                 const anc_nt_v = JS_GetPropertyStr(ctx, anc, "nodeType");
                 const anc_nt = if (jsIsException(anc_nt_v)) 0.0 else toFiniteFloat(ctx, anc_nt_v, 0.0);
@@ -1126,7 +1414,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                         isOverflowClipped(ctx, anc_cs, "overflowX") ||
                         isOverflowClipped(ctx, anc_cs, "overflowY");
                     if (is_ov_clipped) {
-                        const ar = callGetBoundingClientRect(ctx, anc);
+                        const ar = getOverflowClipBox(ctx, anc);
                         const smT = evalIoMarginPx(data.scroll_margin.tokens[0], ar.height);
                         const smR = evalIoMarginPx(data.scroll_margin.tokens[1], ar.width);
                         const smB = evalIoMarginPx(data.scroll_margin.tokens[2], ar.height);
@@ -1170,11 +1458,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                 }
                 JS_FreeValue(ctx, anc_cs);
 
-                let next_anc = JS_GetPropertyStr(ctx, anc, "parentElement");
-                if (jsIsException(next_anc)) {
-                    clearPendingException(ctx);
-                    next_anc = jsNull();
-                }
+                const next_anc = getContainingBlockParent(ctx, anc);
                 JS_FreeValue(ctx, anc);
                 anc = next_anc;
             }
@@ -1210,8 +1494,8 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 
         const key_str = std.fmt.allocPrint(
             std.heap.c_allocator,
-            "{}|{}|{d},{d},{d},{d}",
-            .{ is_intersecting, thresh_idx, target_rect.top, target_rect.left, target_rect.width, target_rect.height },
+            "{}|{}|false",
+            .{ is_intersecting, thresh_idx },
         ) catch null;
 
         let key_changed = true;
@@ -1238,7 +1522,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 
             const ent = createIoEntryObj(
                 ctx,
-                getNowMs(ctx),
+                now_ms,
                 rb_rect,
                 bcr_rect,
                 ir_rect,
@@ -1613,6 +1897,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         records: std.ArrayListUnmanaged(JSValue).empty,
         pending_microtask: false,
         poll_scheduled: false,
+        last_eval_ms: 0.0,
     };
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;
@@ -1670,9 +1955,19 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     const ptr = webidlCheckBrand(ctx, this_val, g_io_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*IoData, @ptrCast(ptr.?)) };
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'IntersectionObserver': 1 argument required, but only 0 present.");
+    }
     const el = getArg(argc, argv, 0);
-    if (!isJsObject(el)) return jsUndefined();
+    if (!isJsObject(el)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+    }
+    const nt_v = JS_GetPropertyStr(ctx, el, "nodeType");
+    const nt = if (jsIsException(nt_v)) 0.0 else toFiniteFloat(ctx, nt_v, 0.0);
+    if (jsIsException(nt_v)) clearPendingException(ctx); else JS_FreeValue(ctx, nt_v);
+    if (nt != 1.0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+    }
 
     let found = false;
     for (t of data.targets.items) {
@@ -1687,6 +1982,8 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
             last_key: null,
         }) catch {};
     }
+
+    registerActiveIo(ctx, this_val);
 
     if (!data.pending_microtask) {
         data.pending_microtask = true;
@@ -1715,6 +2012,9 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
             break;
         }
     }
+    if (data.targets.items.len == 0) {
+        unregisterActiveIo(ctx, this_val);
+    }
     return jsUndefined();
 }
 
@@ -1734,6 +2034,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         JS_FreeValue(ctx, rec);
     }
     data.records.clearRetainingCapacity();
+    unregisterActiveIo(ctx, this_val);
     return jsUndefined();
 }
 
@@ -1770,6 +2071,7 @@ struct RoData {
     disconnected: bool;
     pending_microtask: bool;
     poll_scheduled: bool;
+    last_eval_ms: f64;
 }
 
 struct RoMeasured {
@@ -2035,6 +2337,7 @@ fn scheduleRoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *RoData) {
         disconnected: false,
         pending_microtask: false,
         poll_scheduled: false,
+        last_eval_ms: 0.0,
     };
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;

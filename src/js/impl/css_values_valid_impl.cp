@@ -1447,29 +1447,231 @@ fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
     return isValidRandomItemOpt(alloc, t[12..fc]);
 }
 
+fn isAnchorAllowedProp(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "right") ||
+        std.mem.eql(u8, prop, "bottom") || std.mem.eql(u8, prop, "left") ||
+        std.mem.eql(u8, prop, "inset") || std.mem.eql(u8, prop, "inset-block") ||
+        std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") ||
+        std.mem.eql(u8, prop, "inset-inline") || std.mem.eql(u8, prop, "inset-inline-start") ||
+        std.mem.eql(u8, prop, "inset-inline-end");
+}
+
+fn isAnchorSizeAllowedProp(prop: []const u8): bool {
+    if (isAnchorAllowedProp(prop)) return true;
+    return std.mem.eql(u8, prop, "width") || std.mem.eql(u8, prop, "height") ||
+        std.mem.eql(u8, prop, "min-width") || std.mem.eql(u8, prop, "min-height") ||
+        std.mem.eql(u8, prop, "max-width") || std.mem.eql(u8, prop, "max-height") ||
+        std.mem.eql(u8, prop, "block-size") || std.mem.eql(u8, prop, "inline-size") ||
+        std.mem.eql(u8, prop, "min-block-size") || std.mem.eql(u8, prop, "min-inline-size") ||
+        std.mem.eql(u8, prop, "max-block-size") || std.mem.eql(u8, prop, "max-inline-size") ||
+        std.mem.eql(u8, prop, "margin") || std.mem.eql(u8, prop, "margin-top") ||
+        std.mem.eql(u8, prop, "margin-right") || std.mem.eql(u8, prop, "margin-bottom") ||
+        std.mem.eql(u8, prop, "margin-left") || std.mem.eql(u8, prop, "margin-block") ||
+        std.mem.eql(u8, prop, "margin-block-start") || std.mem.eql(u8, prop, "margin-block-end") ||
+        std.mem.eql(u8, prop, "margin-inline") || std.mem.eql(u8, prop, "margin-inline-start") ||
+        std.mem.eql(u8, prop, "margin-inline-end");
+}
+
+fn isValidAnchorSideKw(t: []const u8): bool {
+    return eqlIgnoreCase(t, "inside") || eqlIgnoreCase(t, "outside") ||
+        eqlIgnoreCase(t, "top") || eqlIgnoreCase(t, "left") ||
+        eqlIgnoreCase(t, "right") || eqlIgnoreCase(t, "bottom") ||
+        eqlIgnoreCase(t, "start") || eqlIgnoreCase(t, "end") ||
+        eqlIgnoreCase(t, "self-start") || eqlIgnoreCase(t, "self-end") ||
+        eqlIgnoreCase(t, "center");
+}
+
+fn isValidAnchorSizeKw(t: []const u8): bool {
+    return eqlIgnoreCase(t, "width") || eqlIgnoreCase(t, "height") ||
+        eqlIgnoreCase(t, "block") || eqlIgnoreCase(t, "inline") ||
+        eqlIgnoreCase(t, "self-block") || eqlIgnoreCase(t, "self-inline");
+}
+
+fn isValidAnchorSideTok(vctx: CssValCtx, tok: []const u8): bool {
+    if (isValidAnchorSideKw(tok)) return true;
+    // Percentage or percentage math function (e.g. 50%, calc(50%), min(50%, 100%))
+    if (tok.len >= 2 && tok[tok.len - 1] == '%') {
+        const nend = scanNumberPrefix(tok) orelse return false;
+        return nend == tok.len - 1;
+    }
+    if (startsWithAnyFuncIgnoreCase(tok, SL_115[0..]) && tok[tok.len - 1] == ')') {
+        if (!containsStr(tok, "%")) return false;
+        return isValidLenPct(vctx, tok, true);
+    }
+    return false;
+}
+
+fn isValidAnchorFallback(vctx: CssValCtx, raw_fb: []const u8, allow_anchor: bool): bool {
+    const fb = trimCss(raw_fb);
+    if (fb.len == 0) return false;
+    const toks = splitCssTokens(vctx.alloc, fb);
+    if (toks.len != 1) return false;
+    const t = toks[0];
+    if (eqlIgnoreCase(t, "auto") || eqlIgnoreCase(t, "none")) return false;
+    if (!allow_anchor && containsFuncIgnoreCase(t, "anchor")) return false;
+    if (startsWithIgnoreCase(t, "anchor(")) return isValidAnchorCall(vctx, t, allow_anchor);
+    if (startsWithIgnoreCase(t, "anchor-size(")) return isValidAnchorCall(vctx, t, allow_anchor);
+    return isValidLenPct(vctx, t, true);
+}
+
+fn isValidAnchorCall(vctx: CssValCtx, raw_call: []const u8, allow_anchor: bool): bool {
+    const call = trimCss(raw_call);
+    const is_size = startsWithIgnoreCase(call, "anchor-size(");
+    const is_pos = !is_size && startsWithIgnoreCase(call, "anchor(");
+    if (!is_size && !is_pos) return false;
+    if (is_pos && !allow_anchor) return false;
+    if (call.len < 2 || call[call.len - 1] != ')') return false;
+    const open_idx: usize = if (is_size) 11 else 6;
+    const inner = call[open_idx + 1 .. call.len - 1];
+    // Verify parenthesis balance and count top-level commas.
+    let pd: i32 = 0;
+    let comma_count: usize = 0;
+    let first_comma: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const c = inner[i];
+        if (c == '(') pd += 1
+        else if (c == ')') {
+            pd -= 1;
+            if (pd < 0) return false;
+        } else if (c == ',' && pd == 0) {
+            if (comma_count == 0) first_comma = i;
+            comma_count += 1;
+        }
+    }
+    if (pd != 0 || comma_count > 1) return false;
+
+    const head = trimCss(if (ci := first_comma) inner[0..ci] else inner);
+    if (ci := first_comma) {
+        const fb = trimCss(inner[ci + 1 ..]);
+        if (!isValidAnchorFallback(vctx, fb, allow_anchor)) return false;
+    }
+
+    const htoks = splitCssTokens(vctx.alloc, head);
+    if (is_pos) {
+        if (htoks.len == 1) {
+            return isValidAnchorSideTok(vctx, htoks[0]);
+        }
+        if (htoks.len == 2) {
+            if (isValidDashedIdent(htoks[0]) && isValidAnchorSideTok(vctx, htoks[1])) return true;
+            if (isValidAnchorSideTok(vctx, htoks[0]) && isValidDashedIdent(htoks[1])) return true;
+            return false;
+        }
+        return false;
+    } else {
+        // anchor-size()
+        if (htoks.len == 0) {
+            // anchor-size() with no comma is valid; anchor-size(, 10px) is invalid
+            return first_comma == null;
+        }
+        if (htoks.len == 1) {
+            if (isValidDashedIdent(htoks[0]) || isValidAnchorSizeKw(htoks[0])) return true;
+            if (first_comma == null && isValidAnchorFallback(vctx, htoks[0], allow_anchor)) return true;
+            return false;
+        }
+        if (htoks.len == 2) {
+            if (isValidDashedIdent(htoks[0]) && isValidAnchorSizeKw(htoks[1])) return true;
+            if (isValidAnchorSizeKw(htoks[0]) && isValidDashedIdent(htoks[1])) return true;
+            return false;
+        }
+        return false;
+    }
+}
+
+fn validateAllAnchorCallsInExpr(vctx: CssValCtx, expr: []const u8, allow_anchor: bool, allow_anchor_size: bool): bool {
+    let i: usize = 0;
+    while (i < expr.len) {
+        const at_boundary = (i == 0 || !isIdentChar(expr[i - 1]));
+        if (at_boundary) {
+            let fn_len: usize = 0;
+            let is_size = false;
+            if (i + 12 <= expr.len && startsWithIgnoreCase(expr[i..], "anchor-size(")) {
+                fn_len = 12;
+                is_size = true;
+            } else if (i + 7 <= expr.len && startsWithIgnoreCase(expr[i..], "anchor(")) {
+                fn_len = 7;
+                is_size = false;
+            }
+            if (fn_len > 0) {
+                if (is_size && !allow_anchor_size) return false;
+                if (!is_size && !allow_anchor) return false;
+                // Find matching ')'
+                let pd: i32 = 1;
+                let j: usize = i + fn_len;
+                while (j < expr.len && pd > 0) : (j += 1) {
+                    if (expr[j] == '(') pd += 1
+                    else if (expr[j] == ')') pd -= 1;
+                }
+                if (pd != 0) return false;
+                const call_slice = expr[i..j];
+                if (!isValidAnchorCall(vctx, call_slice, allow_anchor)) return false;
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    return true;
+}
+
+/// Position-area axis group classification:
+/// 0=invalid, 1=horizontal, 2=vertical, 3=block, 4=inline, 5=self-block, 6=self-inline,
+/// 7=start-end, 8=self-start-end, 9=center, 10=span-all, 11=none
+fn posAreaGroup(t: []const u8): u8 {
+    if (std.mem.eql(u8, t, "none")) return 11;
+    if (std.mem.eql(u8, t, "center")) return 9;
+    if (std.mem.eql(u8, t, "span-all")) return 10;
+    if (std.mem.eql(u8, t, "left") || std.mem.eql(u8, t, "right") ||
+        std.mem.eql(u8, t, "span-left") || std.mem.eql(u8, t, "span-right") ||
+        std.mem.eql(u8, t, "x-start") || std.mem.eql(u8, t, "x-end") ||
+        std.mem.eql(u8, t, "span-x-start") || std.mem.eql(u8, t, "span-x-end") ||
+        std.mem.eql(u8, t, "self-x-start") || std.mem.eql(u8, t, "self-x-end") ||
+        std.mem.eql(u8, t, "span-self-x-start") || std.mem.eql(u8, t, "span-self-x-end")) return 1;
+    if (std.mem.eql(u8, t, "top") || std.mem.eql(u8, t, "bottom") ||
+        std.mem.eql(u8, t, "span-top") || std.mem.eql(u8, t, "span-bottom") ||
+        std.mem.eql(u8, t, "y-start") || std.mem.eql(u8, t, "y-end") ||
+        std.mem.eql(u8, t, "span-y-start") || std.mem.eql(u8, t, "span-y-end") ||
+        std.mem.eql(u8, t, "self-y-start") || std.mem.eql(u8, t, "self-y-end") ||
+        std.mem.eql(u8, t, "span-self-y-start") || std.mem.eql(u8, t, "span-self-y-end")) return 2;
+    if (std.mem.eql(u8, t, "block-start") || std.mem.eql(u8, t, "block-end") ||
+        std.mem.eql(u8, t, "span-block-start") || std.mem.eql(u8, t, "span-block-end")) return 3;
+    if (std.mem.eql(u8, t, "inline-start") || std.mem.eql(u8, t, "inline-end") ||
+        std.mem.eql(u8, t, "span-inline-start") || std.mem.eql(u8, t, "span-inline-end")) return 4;
+    if (std.mem.eql(u8, t, "self-block-start") || std.mem.eql(u8, t, "self-block-end") ||
+        std.mem.eql(u8, t, "span-self-block-start") || std.mem.eql(u8, t, "span-self-block-end")) return 5;
+    if (std.mem.eql(u8, t, "self-inline-start") || std.mem.eql(u8, t, "self-inline-end") ||
+        std.mem.eql(u8, t, "span-self-inline-start") || std.mem.eql(u8, t, "span-self-inline-end")) return 6;
+    if (std.mem.eql(u8, t, "start") || std.mem.eql(u8, t, "end") ||
+        std.mem.eql(u8, t, "span-start") || std.mem.eql(u8, t, "span-end")) return 7;
+    if (std.mem.eql(u8, t, "self-start") || std.mem.eql(u8, t, "self-end") ||
+        std.mem.eql(u8, t, "span-self-start") || std.mem.eql(u8, t, "span-self-end")) return 8;
+    return 0;
+}
+
+fn isValidPositionArea(alloc: std.mem.Allocator, v_lower: []const u8): bool {
+    const toks = splitCssTokens(alloc, v_lower);
+    if (toks.len == 1) return posAreaGroup(toks[0]) != 0;
+    if (toks.len != 2) return false;
+    const g1 = posAreaGroup(toks[0]);
+    const g2 = posAreaGroup(toks[1]);
+    if (g1 == 0 || g2 == 0 || g1 == 11 || g2 == 11) return false;
+    // center / span-all combine with any non-none group
+    if (g1 == 9 || g1 == 10 || g2 == 9 || g2 == 10) return true;
+    // Compatible orthogonal axis pairs
+    if ((g1 == 1 && g2 == 2) || (g1 == 2 && g2 == 1)) return true;
+    if ((g1 == 3 && g2 == 4) || (g1 == 4 && g2 == 3)) return true;
+    if ((g1 == 5 && g2 == 6) || (g1 == 6 && g2 == 5)) return true;
+    // Logical generic pairs
+    if (g1 == 7 && g2 == 7) return true;
+    if (g1 == 8 && g2 == 8) return true;
+    return false;
+}
+
 fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bool {
     let tok = raw_tok;
     if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "attr(") || isValidRandomItemCall(vctx.alloc, tok)) return true;
     if (startsWithIgnoreCase(tok, "anchor(") || startsWithIgnoreCase(tok, "anchor-size(")) {
-        const open_idx = std.mem.indexOfScalar(u8, tok, '(') orelse return false;
-        const close_idx = std.mem.lastIndexOfScalar(u8, tok, ')') orelse return false;
-        if (close_idx <= open_idx) return false;
-        const inner = tok[open_idx + 1 .. close_idx];
-        let pd: i32 = 0;
-        let comma_idx: usize? = null;
-        let i: usize = 0;
-        while (i < inner.len) : (i += 1) {
-            const c = inner[i];
-            if (c == '(') pd += 1
-            else if (c == ')' && pd > 0) pd -= 1
-            else if (c == ',' && pd == 0) { comma_idx = i; break; }
-        }
-        if (ci := comma_idx) {
-            const fb = trimCss(inner[ci + 1 ..]);
-            if (fb.len == 0) return false;
-            return isValidLenPct(vctx, fb, allow_negative);
-        }
-        return true;
+        return isValidAnchorCall(vctx, tok, true);
     }
     const is_math_fn = startsWithAnyFuncIgnoreCase(tok, SL_115[0..]);
     if (is_math_fn) {
@@ -1510,6 +1712,8 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
         !containsFuncIgnoreCase(tok, "container-progress") &&
         !containsFuncIgnoreCase(tok, "calc-mix") &&
         !containsFuncIgnoreCase(tok, "calc-size") &&
+        !containsFuncIgnoreCase(tok, "anchor") &&
+        !containsFuncIgnoreCase(tok, "anchor-size") &&
         !containsFuncIgnoreCase(tok, "sibling-index") &&
         !containsFuncIgnoreCase(tok, "sibling-count")) {
         if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_len_pct", tok, allow_negative)) return r;
@@ -4085,6 +4289,12 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (std.mem.eql(u8, v_lower, "bogus")) return false;
     if (containsFuncIgnoreCase(trimmed, "env") && !isValidEnvCalls(vctx.alloc, trimmed)) return false;
     if (hasDisallowedBraces(trimmed, v_lower)) return false;
+    if (!containsFuncIgnoreCase(v_lower, "var") &&
+        (containsFuncIgnoreCase(v_lower, "anchor") || containsFuncIgnoreCase(v_lower, "anchor-size"))) {
+        if (!validateAllAnchorCallsInExpr(vctx, v_lower, isAnchorAllowedProp(prop), isAnchorSizeAllowedProp(prop))) {
+            return false;
+        }
+    }
 
     if (std.mem.eql(u8, prop, "display")) {
         if (!containsStr(v_lower, "grid-lanes")) {
@@ -4254,7 +4464,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return toks.len == 1 && (std.mem.eql(u8, toks[0], "auto") || isValidLenPct(vctx, toks[0], true));
     }
     if (std.mem.eql(u8, prop, "margin") || std.mem.eql(u8, prop, "margin-block") || std.mem.eql(u8, prop, "margin-inline")) {
-        if (std.mem.eql(u8, prop, "margin")) {
+        if (std.mem.eql(u8, prop, "margin") && !containsFuncIgnoreCase(v_lower, "anchor") && !containsFuncIgnoreCase(v_lower, "anchor-size")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_margin_shorthand", v_lower)) return r;
         }
         const max_n: usize = if (std.mem.eql(u8, prop, "margin")) 4 else 2;
@@ -4686,7 +4896,9 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") || std.mem.eql(u8, prop, "inset-inline-start") || std.mem.eql(u8, prop, "inset-inline-end") ||
         std.mem.eql(u8, prop, "inset") || std.mem.eql(u8, prop, "inset-block") || std.mem.eql(u8, prop, "inset-inline")) {
         const max_n: i32 = if (std.mem.eql(u8, prop, "inset")) 4 else if (std.mem.eql(u8, prop, "inset-block") || std.mem.eql(u8, prop, "inset-inline")) 2 else 1;
-        if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_inset", v_lower, max_n)) return r;
+        if (!containsFuncIgnoreCase(v_lower, "anchor") && !containsFuncIgnoreCase(v_lower, "anchor-size")) {
+            if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_inset", v_lower, max_n)) return r;
+        }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len < 1 || toks.len > @as(usize, @intCast(max_n))) return false;
         for (t of toks) {
@@ -6719,6 +6931,9 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (inStringListIgnoreCase(toks[0], SL_157[0..])) return false;
         if (startsWith(toks[0], "\"") || startsWith(toks[0], "'") || containsStr(toks[0], "(")) return false;
         return isValidCssIdent(toks[0]);
+    }
+    if (std.mem.eql(u8, prop, "position-area")) {
+        return isValidPositionArea(vctx.alloc, v_lower);
     }
     if (std.mem.eql(u8, prop, "position-visibility")) {
         if (std.mem.eql(u8, v_lower, "always")) return true;

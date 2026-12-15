@@ -5147,6 +5147,191 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
     return std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_lower, joinSlices(nctx.alloc, p_out.items, ", ") }) catch s;
 }
 
+fn normPosAreaGroup(t: []const u8): u8 {
+    if (std.mem.eql(u8, t, "none")) return 11;
+    if (std.mem.eql(u8, t, "center")) return 9;
+    if (std.mem.eql(u8, t, "span-all")) return 10;
+    if (std.mem.eql(u8, t, "left") || std.mem.eql(u8, t, "right") ||
+        std.mem.eql(u8, t, "span-left") || std.mem.eql(u8, t, "span-right") ||
+        std.mem.eql(u8, t, "x-start") || std.mem.eql(u8, t, "x-end") ||
+        std.mem.eql(u8, t, "span-x-start") || std.mem.eql(u8, t, "span-x-end") ||
+        std.mem.eql(u8, t, "self-x-start") || std.mem.eql(u8, t, "self-x-end") ||
+        std.mem.eql(u8, t, "span-self-x-start") || std.mem.eql(u8, t, "span-self-x-end")) return 1;
+    if (std.mem.eql(u8, t, "top") || std.mem.eql(u8, t, "bottom") ||
+        std.mem.eql(u8, t, "span-top") || std.mem.eql(u8, t, "span-bottom") ||
+        std.mem.eql(u8, t, "y-start") || std.mem.eql(u8, t, "y-end") ||
+        std.mem.eql(u8, t, "span-y-start") || std.mem.eql(u8, t, "span-y-end") ||
+        std.mem.eql(u8, t, "self-y-start") || std.mem.eql(u8, t, "self-y-end") ||
+        std.mem.eql(u8, t, "span-self-y-start") || std.mem.eql(u8, t, "span-self-y-end")) return 2;
+    if (std.mem.eql(u8, t, "block-start") || std.mem.eql(u8, t, "block-end") ||
+        std.mem.eql(u8, t, "span-block-start") || std.mem.eql(u8, t, "span-block-end")) return 3;
+    if (std.mem.eql(u8, t, "inline-start") || std.mem.eql(u8, t, "inline-end") ||
+        std.mem.eql(u8, t, "span-inline-start") || std.mem.eql(u8, t, "span-inline-end")) return 4;
+    if (std.mem.eql(u8, t, "self-block-start") || std.mem.eql(u8, t, "self-block-end") ||
+        std.mem.eql(u8, t, "span-self-block-start") || std.mem.eql(u8, t, "span-self-block-end")) return 5;
+    if (std.mem.eql(u8, t, "self-inline-start") || std.mem.eql(u8, t, "self-inline-end") ||
+        std.mem.eql(u8, t, "span-self-inline-start") || std.mem.eql(u8, t, "span-self-inline-end")) return 6;
+    if (std.mem.eql(u8, t, "start") || std.mem.eql(u8, t, "end") ||
+        std.mem.eql(u8, t, "span-start") || std.mem.eql(u8, t, "span-end")) return 7;
+    if (std.mem.eql(u8, t, "self-start") || std.mem.eql(u8, t, "self-end") ||
+        std.mem.eql(u8, t, "span-self-start") || std.mem.eql(u8, t, "span-self-end")) return 8;
+    return 0;
+}
+
+fn normalizePositionArea(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const low = toLowerAlloc(alloc, raw);
+    const toks = splitCssTokens(alloc, low);
+    if (toks.len == 0) return low;
+    if (toks.len == 1) return toks[0];
+    if (toks.len != 2) return joinSlices(alloc, toks, " ");
+    const k1 = toks[0];
+    const k2 = toks[1];
+    const g1 = normPosAreaGroup(k1);
+    const g2 = normPosAreaGroup(k2);
+    // Identical pairs simplify to single keyword
+    if (std.mem.eql(u8, k1, k2)) return k1;
+    // span-all with specific-axis keyword (groups 1..6) simplifies to the non-span-all keyword
+    if (g1 == 10 && g2 >= 1 && g2 <= 6) return k2;
+    if (g2 == 10 && g1 >= 1 && g1 <= 6) return k1;
+    // Canonical axis order: (horizontal, vertical), (block, inline), (self-block, self-inline)
+    if ((g1 == 2 && g2 == 1) || (g1 == 4 && g2 == 3) || (g1 == 6 && g2 == 5)) {
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ k2, k1 }) catch low;
+    }
+    // center with specific-axis keyword:
+    // groups 1,3,5 (horizontal, block, self-block) come BEFORE center
+    // groups 2,4,6 (vertical, inline, self-inline) come AFTER center
+    if (g1 == 9 && (g2 == 1 || g2 == 3 || g2 == 5)) {
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ k2, k1 }) catch low;
+    }
+    if (g2 == 9 && (g1 == 2 || g1 == 4 || g1 == 6)) {
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ k2, k1 }) catch low;
+    }
+    return std.fmt.allocPrint(alloc, "{s} {s}", .{ k1, k2 }) catch low;
+}
+
+fn normalizeSingleAnchorCall(alloc: std.mem.Allocator, call: []const u8): []const u8 {
+    const is_size = startsWithIgnoreCase(call, "anchor-size(");
+    const open_idx: usize = if (is_size) 11 else 6;
+    if (call.len <= open_idx + 1 || call[call.len - 1] != ')') return call;
+    const prefix: []const u8 = if (is_size) "anchor-size(" else "anchor(";
+    const inner = call[open_idx + 1 .. call.len - 1];
+    let pd: i32 = 0;
+    let first_comma: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            first_comma = i;
+            break;
+        }
+    }
+    const raw_head = trimCss(if (ci := first_comma) inner[0..ci] else inner);
+    const htoks = splitCssTokens(alloc, raw_head);
+    let norm_head: []const u8 = raw_head;
+    if (htoks.len == 2) {
+        // Canonical order: <dashed-ident> first, <anchor-side>/<anchor-size> second
+        if (htoks[1].len > 2 && htoks[1][0] == '-' && htoks[1][1] == '-' && !(htoks[0].len > 2 && htoks[0][0] == '-' && htoks[0][1] == '-')) {
+            norm_head = std.fmt.allocPrint(alloc, "{s} {s}", .{ htoks[1], htoks[0] }) catch raw_head;
+        } else {
+            norm_head = std.fmt.allocPrint(alloc, "{s} {s}", .{ htoks[0], htoks[1] }) catch raw_head;
+        }
+    } else if (htoks.len == 1) {
+        norm_head = htoks[0];
+    }
+    if (ci := first_comma) {
+        let fb = trimCss(inner[ci + 1 ..]);
+        if (std.mem.eql(u8, fb, "0") || std.mem.eql(u8, fb, "+0") || std.mem.eql(u8, fb, "-0")) {
+            fb = "0px";
+        } else if (indexOfStrIgnoreCase(fb, "anchor(") != null || indexOfStrIgnoreCase(fb, "anchor-size(") != null) {
+            fb = normalizeAnchorExpr(alloc, fb);
+        }
+        return std.fmt.allocPrint(alloc, "{s}{s}, {s})", .{ prefix, norm_head, fb }) catch call;
+    }
+    return std.fmt.allocPrint(alloc, "{s}{s})", .{ prefix, norm_head }) catch call;
+}
+
+fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const at_boundary = (i == 0 || !((raw[i - 1] >= 'a' && raw[i - 1] <= 'z') || (raw[i - 1] >= 'A' && raw[i - 1] <= 'Z') || (raw[i - 1] >= '0' && raw[i - 1] <= '9') || raw[i - 1] == '-' || raw[i - 1] == '_'));
+        if (at_boundary) {
+            let fn_len: usize = 0;
+            if (i + 12 <= raw.len && startsWithIgnoreCase(raw[i..], "anchor-size(")) {
+                fn_len = 12;
+            } else if (i + 7 <= raw.len && startsWithIgnoreCase(raw[i..], "anchor(")) {
+                fn_len = 7;
+            }
+            if (fn_len > 0) {
+                let pd: i32 = 1;
+                let j: usize = i + fn_len;
+                while (j < raw.len && pd > 0) : (j += 1) {
+                    if (raw[j] == '(') pd += 1
+                    else if (raw[j] == ')') pd -= 1;
+                }
+                if (pd == 0) {
+                    const norm_call = normalizeSingleAnchorCall(alloc, raw[i..j]);
+                    out.appendSlice(alloc, norm_call) catch {};
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, raw[i]) catch {};
+        i += 1;
+    }
+    let res = trimCss(out.items);
+    // Unwrap calc(anchor(...)) / calc(anchor-size(...))
+    if (startsWithIgnoreCase(res, "calc(") && res[res.len - 1] == ')') {
+        const inner = trimCss(res[5 .. res.len - 1]);
+        if (startsWithIgnoreCase(inner, "anchor(") || startsWithIgnoreCase(inner, "anchor-size(")) {
+            let pd: i32 = 0;
+            let single_call = true;
+            let k: usize = 0;
+            while (k < inner.len) : (k += 1) {
+                if (inner[k] == '(') pd += 1
+                else if (inner[k] == ')') {
+                    pd -= 1;
+                    if (pd == 0 && k + 1 < inner.len) {
+                        single_call = false;
+                        break;
+                    }
+                }
+            }
+            if (single_call && pd == 0) return inner;
+        }
+        // Canonical calc simplifications for anchor expressions:
+        // calc((A + B) / 2) -> calc(0.5 * (A + B))
+        if (std.mem.endsWith(u8, inner, ") / 2") && inner.len > 6 && inner[0] == '(') {
+            const grp = inner[0 .. inner.len - 4];
+            return std.fmt.allocPrint(alloc, "calc(0.5 * {s})", .{ grp }) catch res;
+        }
+        // calc(anchor(...) + 10%) -> calc(10% + anchor(...))
+        if (startsWithIgnoreCase(inner, "anchor(") || startsWithIgnoreCase(inner, "anchor-size(")) {
+            let pd: i32 = 0;
+            let plus_idx: usize? = null;
+            let k: usize = 0;
+            while (k < inner.len) : (k += 1) {
+                if (inner[k] == '(') pd += 1
+                else if (inner[k] == ')' && pd > 0) pd -= 1
+                else if (pd == 0 && k + 2 < inner.len && inner[k] == ' ' && inner[k + 1] == '+' && inner[k + 2] == ' ') {
+                    plus_idx = k;
+                    break;
+                }
+            }
+            if (pi := plus_idx) {
+                const lhs = trimCss(inner[0..pi]);
+                const rhs = trimCss(inner[pi + 3 ..]);
+                if (rhs.len > 1 && rhs[rhs.len - 1] == '%') {
+                    return std.fmt.allocPrint(alloc, "calc({s} + {s})", .{ rhs, lhs }) catch res;
+                }
+            }
+        }
+    }
+    return res;
+}
+
 fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): []const u8 {
     if (raw.len == 0 || startsWithIgnoreCase(key, "--")) return raw;
     let s = trimCss(raw);
@@ -5154,6 +5339,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         s = addLeadingZeroEverywhere(nctx.alloc, s);
     }
     if (isCssWideKeyword(s)) return toLowerAlloc(nctx.alloc, s);
+    if (indexOfStrIgnoreCase(s, "anchor(") != null || indexOfStrIgnoreCase(s, "anchor-size(") != null) {
+        return normalizeAnchorExpr(nctx.alloc, s);
+    }
     if (std.mem.eql(u8, key, "display")) {
         const d = canonicalizeDisplayValue(nctx.alloc, s);
         return if (d.len > 0) d else toLowerAlloc(nctx.alloc, s);
@@ -6620,6 +6808,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "position-try-fallbacks")) {
         return normalizePositionTryFallbacks(nctx.alloc, s) ?? s;
+    }
+    if (std.mem.eql(u8, key, "position-area")) {
+        return normalizePositionArea(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "text-autospace")) {
         const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));

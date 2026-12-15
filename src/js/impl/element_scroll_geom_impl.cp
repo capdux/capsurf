@@ -728,7 +728,7 @@ fn sgGetBorderWidthPx(ctx: *JSContext, el: JSValue, side: []const u8): f64 {
 
     let style_key_buf: [32]u8 = [0; 32];
     let width_key_buf: [32]u8 = [0; 32];
-    const side_len = @min(side.len, 10);
+    const side_len: usize = @min(side.len, @as(usize, 10));
     @memcpy(style_key_buf[0..7], "border-");
     @memcpy(style_key_buf[7 .. 7 + side_len], side[0..side_len]);
     @memcpy(style_key_buf[7 + side_len .. 7 + side_len + 6], "-style");
