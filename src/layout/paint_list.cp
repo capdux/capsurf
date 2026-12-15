@@ -88,12 +88,13 @@ fn pl_clampF32(val: f32, lo: f32, hi: f32): f32 {
     return val;
 }
 
-/// 1:1 port of `projection/sticky.rs::solve_sticky_axis`.
+/// 1:1 port of `projection/sticky.rs::solve_sticky_axis`, extended with `end_takes_precedence`
+/// for RTL inline-axis overconstrained resolution (CSS Positioned Layout 3 §3.3.1).
 /// Returns this box's additional displacement along a single axis:
 ///   1. Clamp toward scrollport start/end insets.
 ///   2. Reverse-constrain within the containing block's interior range so the
 ///      sticky box never escapes its containing block.
-fn pl_solveStickyAxis(
+fn pl_solveStickyAxisDir(
     normal_start: f32,
     size: f32,
     scrollport_start: f32,
@@ -103,6 +104,7 @@ fn pl_solveStickyAxis(
     has_cb: bool,
     start_inset: f32?,
     end_inset: f32?,
+    end_takes_precedence: bool,
 ): f32 {
     if (!std.math.isFinite(normal_start)
         || !std.math.isFinite(size)
@@ -115,19 +117,36 @@ fn pl_solveStickyAxis(
     let target: f32 = normal_start;
     let has_constraint: bool = false;
 
-    // Apply end inset (bottom/right) before start inset (top/left) so that
-    // start inset takes precedence when both constraints are overconstrained
-    // (CSS Positioned Layout 3 §3.3.1).
-    if (end := end_inset) {
-        if (std.math.isFinite(end)) {
-            target = pl_minF32(target, scrollport_end - end - size);
-            has_constraint = true;
+    // CSS Positioned Layout 3 §3.3.1:
+    // In LTR / block axis, start inset (top/left) takes precedence over end inset (bottom/right)
+    // when overconstrained, so apply end before start.
+    // In RTL inline axis (`end_takes_precedence == true`), right (end_inset) is inline-start
+    // and takes precedence over left (start_inset), so apply start before end.
+    if (end_takes_precedence) {
+        if (start := start_inset) {
+            if (std.math.isFinite(start)) {
+                target = pl_maxF32(target, scrollport_start + start);
+                has_constraint = true;
+            }
         }
-    }
-    if (start := start_inset) {
-        if (std.math.isFinite(start)) {
-            target = pl_maxF32(target, scrollport_start + start);
-            has_constraint = true;
+        if (end := end_inset) {
+            if (std.math.isFinite(end)) {
+                target = pl_minF32(target, scrollport_end - end - size);
+                has_constraint = true;
+            }
+        }
+    } else {
+        if (end := end_inset) {
+            if (std.math.isFinite(end)) {
+                target = pl_minF32(target, scrollport_end - end - size);
+                has_constraint = true;
+            }
+        }
+        if (start := start_inset) {
+            if (std.math.isFinite(start)) {
+                target = pl_maxF32(target, scrollport_start + start);
+                has_constraint = true;
+            }
         }
     }
 
@@ -143,8 +162,8 @@ fn pl_solveStickyAxis(
 
 /// Computes the CSS Positioned Layout 3 sticky displacement `[dx, dy]` for `box_rect`
 /// inside containing block `cb_rect` relative to `scrollport`, accounting for
-/// the sticky box's margins when clamping within `cb_rect`.
-pub fn computeStickyOffsetWithMargins(
+/// the sticky box's margins and RTL inline direction when clamping within `cb_rect`.
+pub fn computeStickyOffsetWithMarginsDir(
     box_rect: LayoutRect,
     cb_rect: LayoutRect,
     scrollport: LayoutRect,
@@ -153,6 +172,7 @@ pub fn computeStickyOffsetWithMargins(
     margin_right: f32,
     margin_bottom: f32,
     margin_left: f32,
+    rtl_inline: bool,
 ): [2]f32 {
     const has_cb_x = std.math.isFinite(cb_rect.x) && std.math.isFinite(cb_rect.width) && cb_rect.width > 0.0;
     const has_cb_y = std.math.isFinite(cb_rect.y) && std.math.isFinite(cb_rect.height) && cb_rect.height > 0.0;
@@ -167,7 +187,7 @@ pub fn computeStickyOffsetWithMargins(
     const cb_min_y = cb_rect.y + mt;
     const cb_max_y = cb_rect.bottom() - mb - box_rect.height;
 
-    const dx = pl_solveStickyAxis(
+    const dx = pl_solveStickyAxisDir(
         box_rect.x,
         box_rect.width,
         scrollport.x,
@@ -177,8 +197,9 @@ pub fn computeStickyOffsetWithMargins(
         has_cb_x,
         constraints.left,
         constraints.right,
+        rtl_inline,
     );
-    const dy = pl_solveStickyAxis(
+    const dy = pl_solveStickyAxisDir(
         box_rect.y,
         box_rect.height,
         scrollport.y,
@@ -188,10 +209,37 @@ pub fn computeStickyOffsetWithMargins(
         has_cb_y,
         constraints.top,
         constraints.bottom,
+        false,
     );
 
     const out: [2]f32 = [dx, dy];
     return out;
+}
+
+/// Computes the CSS Positioned Layout 3 sticky displacement `[dx, dy]` for `box_rect`
+/// inside containing block `cb_rect` relative to `scrollport`, accounting for
+/// the sticky box's margins when clamping within `cb_rect`.
+pub fn computeStickyOffsetWithMargins(
+    box_rect: LayoutRect,
+    cb_rect: LayoutRect,
+    scrollport: LayoutRect,
+    constraints: StickyConstraints,
+    margin_top: f32,
+    margin_right: f32,
+    margin_bottom: f32,
+    margin_left: f32,
+): [2]f32 {
+    return computeStickyOffsetWithMarginsDir(
+        box_rect,
+        cb_rect,
+        scrollport,
+        constraints,
+        margin_top,
+        margin_right,
+        margin_bottom,
+        margin_left,
+        false,
+    );
 }
 
 /// Computes the CSS Positioned Layout 3 sticky displacement `[dx, dy]` for `box_rect`

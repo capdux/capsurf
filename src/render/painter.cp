@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -22,6 +22,8 @@ import {
     reorderVisual
 } from "../css/bidi.cp";
 import { Rect, LayoutTree } from "../layout/layout.cp";
+import { LayoutRect } from "../layout/layout_model.cp";
+import { StickyConstraints, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
 import { CssColor } from "cap:css";
 import { PngCodec } from "./png.cp";
 import { Png } from "cap:image";
@@ -7140,6 +7142,349 @@ fn cropCanvas(allocator: std.mem.Allocator, canvas: *const Canvas, opts: Screens
     return cropped;
 }
 
+fn painterFindScrollOffset(opts: *const ScreenshotOptions, node_id: NodeId): [2]f32 {
+    if (opts.scroll_offsets.len > 0) {
+        let i: usize = 0;
+        while (i < opts.scroll_offsets.len) : (i += 1) {
+            if (opts.scroll_offsets[i].node_id == node_id) {
+                const out: [2]f32 = [opts.scroll_offsets[i].scroll_left, opts.scroll_offsets[i].scroll_top];
+                return out;
+            }
+        }
+    }
+    const zero: [2]f32 = [0.0, 0.0];
+    return zero;
+}
+
+fn painterComputeScrollableContentSize(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    base_rects: []const Rect,
+    parent_id: NodeId,
+    content_left: f32,
+    content_top: f32,
+    base_w: f32,
+    base_h: f32,
+): [2]f32 {
+    let max_w = base_w;
+    let max_h = base_h;
+    const p_node = &doc.nodes.items[@as(usize, parent_id)];
+    let c = p_node.first_child;
+    while (c != NULL_NODE && @as(usize, c) < doc.nodes.items.len && @as(usize, c) < base_rects.len) {
+        const cn = &doc.nodes.items[@as(usize, c)];
+        let skip = false;
+        if (cn.node_type == NodeType.Element && @as(usize, c) < styles.len) {
+            const cst = &styles[@as(usize, c)];
+            if (cst.display.isNone() || cst.position == CssPosition.Fixed) {
+                skip = true;
+            }
+        }
+        if (!skip) {
+            const cr = base_rects[@as(usize, c)];
+            if (cr.visible) {
+                const cw = (cr.x + cr.width) - content_left;
+                const ch = (cr.y + cr.height) - content_top;
+                if (cw > max_w) max_w = cw;
+                if (ch > max_h) max_h = ch;
+            }
+        }
+        c = cn.next_sibling;
+    }
+    const out: [2]f32 = [max_w, max_h];
+    return out;
+}
+
+fn painterApplyStickyWalk(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    base_rects: []const Rect,
+    adj_rects: *[]Rect,
+    node_id: NodeId,
+    vw: f32,
+    vh: f32,
+    opts: *const ScreenshotOptions,
+    vsx: f32,
+    vsy: f32,
+    cum_scroll_x: f32,
+    cum_scroll_y: f32,
+    cum_sticky_x: f32,
+    cum_sticky_y: f32,
+    abs_scroll_x: f32,
+    abs_scroll_y: f32,
+    abs_sticky_x: f32,
+    abs_sticky_y: f32,
+    anc_ids: *[128]NodeId,
+    anc_vp_x: *[128]f32,
+    anc_vp_y: *[128]f32,
+    anc_sl: *[128]f32,
+    anc_st: *[128]f32,
+    depth: usize,
+) {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= base_rects.len) {
+        return;
+    }
+    const nid_u = @as(usize, node_id);
+    const node = &doc.nodes.items[nid_u];
+    const base_r = base_rects[nid_u];
+
+    if (node.node_type != NodeType.Element) {
+        adj_rects[nid_u].x = base_r.x + cum_sticky_x;
+        adj_rects[nid_u].y = base_r.y + cum_sticky_y;
+        return;
+    }
+    if (nid_u >= styles.len) return;
+    const style = &styles[nid_u];
+    if (style.display.isNone()) return;
+
+    const is_fixed = (style.position == CssPosition.Fixed);
+    const is_abs = (style.position == CssPosition.Absolute);
+    const eff_scroll_x: f32 = if (is_fixed) 0.0 else if (is_abs) abs_scroll_x else cum_scroll_x;
+    const eff_scroll_y: f32 = if (is_fixed) 0.0 else if (is_abs) abs_scroll_y else cum_scroll_y;
+    const eff_sticky_x: f32 = if (is_fixed) 0.0 else if (is_abs) abs_sticky_x else cum_sticky_x;
+    const eff_sticky_y: f32 = if (is_fixed) 0.0 else if (is_abs) abs_sticky_y else cum_sticky_y;
+
+    const base_x = base_r.x + eff_sticky_x - eff_scroll_x;
+    const base_y = base_r.y + eff_sticky_y - eff_scroll_y;
+    let sticky_dx: f32 = 0.0;
+    let sticky_dy: f32 = 0.0;
+
+    if (style.position == CssPosition.Sticky) {
+        let sp_left: f32 = 0.0;
+        let sp_top: f32 = 0.0;
+        let sp_right: f32 = vw;
+        let sp_bottom: f32 = vh;
+        let found_sp_x = false;
+        let found_sp_y = false;
+        let skip_static_sp = false;
+
+        let k: usize = depth;
+        while (k > 0) {
+            k -= 1;
+            const anc_nid = anc_ids[k];
+            const anc_u = @as(usize, anc_nid);
+            const anc_node = &doc.nodes.items[anc_u];
+            const anc_st_ref = &styles[anc_u];
+            const anc_r = base_rects[anc_u];
+            if (skip_static_sp) {
+                if (!anc_node.hasTag("html") && anc_st_ref.position == CssPosition.Static) {
+                    continue;
+                }
+                skip_static_sp = false;
+            }
+            if (!anc_node.hasTag("html") && !anc_node.hasTag("body")) {
+                const ox = anc_st_ref.resolvedOverflowX();
+                const oy = anc_st_ref.resolvedOverflowY();
+                const x_scrolls = (ox == OverflowMode.Auto || ox == OverflowMode.Scroll || ox == OverflowMode.Hidden);
+                const y_scrolls = (oy == OverflowMode.Auto || oy == OverflowMode.Scroll || oy == OverflowMode.Hidden);
+                if (!found_sp_x && x_scrolls) {
+                    sp_left = anc_vp_x[k] + anc_st_ref.border_left_width;
+                    sp_right = anc_vp_x[k] + anc_r.width - anc_st_ref.border_right_width;
+                    found_sp_x = true;
+                }
+                if (!found_sp_y && y_scrolls) {
+                    sp_top = anc_vp_y[k] + anc_st_ref.border_top_width;
+                    sp_bottom = anc_vp_y[k] + anc_r.height - anc_st_ref.border_bottom_width;
+                    found_sp_y = true;
+                }
+                if (found_sp_x && found_sp_y) break;
+            }
+            if (anc_st_ref.position == CssPosition.Fixed) break;
+            if (anc_st_ref.position == CssPosition.Absolute) {
+                skip_static_sp = true;
+            }
+        }
+
+        let cb_left: f32 = -1000000.0;
+        let cb_top: f32 = -1000000.0;
+        let cb_right: f32 = 1000000.0;
+        let cb_bottom: f32 = 1000000.0;
+        let cb_is_rtl = false;
+        let cb_ref_w: f32 = vw;
+
+        const self_is_table_part = style.display.isTableRowGroup() || style.display.isTableRow() || style.display.isTableCell();
+        if (depth > 0) {
+            let p_idx: usize = depth - 1;
+            while (p_idx > 0) {
+                const cand_u = @as(usize, anc_ids[p_idx]);
+                const cst = &styles[cand_u];
+                const skip_tp = self_is_table_part && (cst.display.isTableRowGroup() || cst.display.isTableRow() || cst.display.isTableCell());
+                if (!cst.display.isInline() && !cst.display.isContents() && !skip_tp) {
+                    break;
+                }
+                p_idx -= 1;
+            }
+            const p_nid = anc_ids[p_idx];
+            const p_u = @as(usize, p_nid);
+            const p_node = &doc.nodes.items[p_u];
+            const pst = &styles[p_u];
+            const p_r = base_rects[p_u];
+            cb_is_rtl = (pst.direction == Direction.Rtl);
+            const p_font = if (std.math.isFinite(pst.font_size_px) && pst.font_size_px > 0.0) pst.font_size_px else 16.0;
+            const pad_l = pst.padding_left.resolvePx(p_r.width, p_font, 16.0, vw, vh);
+            const pad_r = pst.padding_right.resolvePx(p_r.width, p_font, 16.0, vw, vh);
+            const pad_t = pst.padding_top.resolvePx(p_r.width, p_font, 16.0, vw, vh);
+            const pad_b = pst.padding_bottom.resolvePx(p_r.width, p_font, 16.0, vw, vh);
+            const content_w = @max(0.0, p_r.width - pst.border_left_width - pst.border_right_width - pad_l - pad_r);
+            const content_h = @max(0.0, p_r.height - pst.border_top_width - pst.border_bottom_width - pad_t - pad_b);
+            cb_ref_w = content_w;
+
+            const pox = pst.resolvedOverflowX();
+            const poy = pst.resolvedOverflowY();
+            const p_is_scroller = (pox == OverflowMode.Auto || pox == OverflowMode.Scroll || pox == OverflowMode.Hidden ||
+                poy == OverflowMode.Auto || poy == OverflowMode.Scroll || poy == OverflowMode.Hidden);
+
+            if (p_node.hasTag("html") || p_node.hasTag("body")) {
+                const raw_cl = p_r.x + pst.border_left_width + pad_l;
+                const raw_ct = p_r.y + pst.border_top_width + pad_t;
+                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h);
+                cb_left = raw_cl - vsx;
+                cb_top = raw_ct - vsy;
+                cb_right = cb_left + sc_sz[0];
+                cb_bottom = cb_top + sc_sz[1];
+            } else if (p_is_scroller) {
+                const raw_cl = p_r.x + pst.border_left_width + pad_l;
+                const raw_ct = p_r.y + pst.border_top_width + pad_t;
+                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h);
+                cb_left = anc_vp_x[p_idx] + pst.border_left_width + pad_l - anc_sl[p_idx];
+                cb_top = anc_vp_y[p_idx] + pst.border_top_width + pad_t - anc_st[p_idx];
+                cb_right = cb_left + sc_sz[0];
+                cb_bottom = cb_top + sc_sz[1];
+            } else {
+                cb_left = anc_vp_x[p_idx] + pst.border_left_width + pad_l;
+                cb_top = anc_vp_y[p_idx] + pst.border_top_width + pad_t;
+                cb_right = cb_left + content_w;
+                cb_bottom = cb_top + content_h;
+            }
+        }
+
+        const sp_w = @max(0.0, sp_right - sp_left);
+        const sp_h = @max(0.0, sp_bottom - sp_top);
+        const font_px: f32 = if (std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) style.font_size_px else 16.0;
+        const c_top: f32? = if (!style.top.is_auto && !style.top.is_none) style.top.resolvePx(sp_h, font_px, 16.0, vw, vh) else null;
+        const c_right: f32? = if (!style.right.is_auto && !style.right.is_none) style.right.resolvePx(sp_w, font_px, 16.0, vw, vh) else null;
+        const c_bottom: f32? = if (!style.bottom.is_auto && !style.bottom.is_none) style.bottom.resolvePx(sp_h, font_px, 16.0, vw, vh) else null;
+        const c_left: f32? = if (!style.left.is_auto && !style.left.is_none) style.left.resolvePx(sp_w, font_px, 16.0, vw, vh) else null;
+
+        const constraints = StickyConstraints{
+            top: c_top,
+            right: c_right,
+            bottom: c_bottom,
+            left: c_left,
+        };
+        if (constraints.hasAny()) {
+            const eff_mt: f32 = if (!style.margin_top.is_auto && !style.margin_top.is_none) style.margin_top.resolvePx(cb_ref_w, font_px, 16.0, vw, vh) else 0.0;
+            const eff_mr: f32 = if (!style.margin_right.is_auto && !style.margin_right.is_none) style.margin_right.resolvePx(cb_ref_w, font_px, 16.0, vw, vh) else 0.0;
+            const eff_mb: f32 = if (!style.margin_bottom.is_auto && !style.margin_bottom.is_none) style.margin_bottom.resolvePx(cb_ref_w, font_px, 16.0, vw, vh) else 0.0;
+            const eff_ml: f32 = if (!style.margin_left.is_auto && !style.margin_left.is_none) style.margin_left.resolvePx(cb_ref_w, font_px, 16.0, vw, vh) else 0.0;
+            const sticky_box_rect = LayoutRect.new(base_x, base_y, base_r.width, base_r.height);
+            const sticky_cb_rect = LayoutRect.new(cb_left, cb_top, cb_right - cb_left, cb_bottom - cb_top);
+            const sticky_sp_rect = LayoutRect.new(sp_left, sp_top, sp_w, sp_h);
+            const delta = computeStickyOffsetWithMarginsDir(
+                sticky_box_rect,
+                sticky_cb_rect,
+                sticky_sp_rect,
+                constraints,
+                eff_mt,
+                eff_mr,
+                eff_mb,
+                eff_ml,
+                cb_is_rtl,
+            );
+            sticky_dx = delta[0];
+            sticky_dy = delta[1];
+        }
+    }
+
+    const total_sticky_x = eff_sticky_x + sticky_dx;
+    const total_sticky_y = eff_sticky_y + sticky_dy;
+    adj_rects[nid_u].x = base_r.x + total_sticky_x;
+    adj_rects[nid_u].y = base_r.y + total_sticky_y;
+
+    let own_sl: f32 = 0.0;
+    let own_st: f32 = 0.0;
+    if (node_id != doc.root_element && !node.hasTag("html")) {
+        const own_sc = painterFindScrollOffset(opts, node_id);
+        own_sl = own_sc[0];
+        own_st = own_sc[1];
+    }
+
+    const next_scroll_x = eff_scroll_x + own_sl;
+    const next_scroll_y = eff_scroll_y + own_st;
+    const is_abs_cb = (style.position != CssPosition.Static);
+    const next_abs_scroll_x = if (is_abs_cb) next_scroll_x else abs_scroll_x;
+    const next_abs_scroll_y = if (is_abs_cb) next_scroll_y else abs_scroll_y;
+    const next_abs_sticky_x = if (is_abs_cb) total_sticky_x else abs_sticky_x;
+    const next_abs_sticky_y = if (is_abs_cb) total_sticky_y else abs_sticky_y;
+
+    if (depth < 128) {
+        anc_ids[depth] = node_id;
+        anc_vp_x[depth] = base_x + sticky_dx;
+        anc_vp_y[depth] = base_y + sticky_dy;
+        anc_sl[depth] = own_sl;
+        anc_st[depth] = own_st;
+    }
+    const next_depth = if (depth < 128) depth + 1 else 128;
+
+    let child = node.first_child;
+    while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+        painterApplyStickyWalk(
+            doc,
+            styles,
+            base_rects,
+            adj_rects,
+            child,
+            vw,
+            vh,
+            opts,
+            vsx,
+            vsy,
+            next_scroll_x,
+            next_scroll_y,
+            total_sticky_x,
+            total_sticky_y,
+            next_abs_scroll_x,
+            next_abs_scroll_y,
+            next_abs_sticky_x,
+            next_abs_sticky_y,
+            anc_ids,
+            anc_vp_x,
+            anc_vp_y,
+            anc_sl,
+            anc_st,
+            next_depth,
+        );
+        child = doc.nodes.items[@as(usize, child)].next_sibling;
+    }
+    if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
+        painterApplyStickyWalk(
+            doc,
+            styles,
+            base_rects,
+            adj_rects,
+            node.shadow_root,
+            vw,
+            vh,
+            opts,
+            vsx,
+            vsy,
+            next_scroll_x,
+            next_scroll_y,
+            total_sticky_x,
+            total_sticky_y,
+            next_abs_scroll_x,
+            next_abs_scroll_y,
+            next_abs_sticky_x,
+            next_abs_sticky_y,
+            anc_ids,
+            anc_vp_x,
+            anc_vp_y,
+            anc_sl,
+            anc_st,
+            next_depth,
+        );
+    }
+}
+
 fn renderDocumentToCanvas(
     allocator: std.mem.Allocator,
     doc: *const Document,
@@ -7231,7 +7576,55 @@ fn renderDocumentToCanvas(
             (if (beyond_viewport) @as(f32, @floatFromInt(opts.clip_y)) else opts.viewport_scroll_y + @as(f32, @floatFromInt(opts.clip_y)))
         else
             opts.viewport_scroll_y;
-        paintNodeRecursive(&canvas, doc, styles, rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id, true, null, null, false);
+
+        let has_any_sticky = false;
+        let si_chk: usize = 0;
+        const chk_len = @min(styles.len, rects.len);
+        while (si_chk < chk_len) : (si_chk += 1) {
+            if (styles[si_chk].position == CssPosition.Sticky) {
+                has_any_sticky = true;
+                break;
+            }
+        }
+        if (has_any_sticky && rects.len > 0) {
+            let adj_rects = allocator.alloc(Rect, rects.len)?;
+            defer allocator.free(adj_rects);
+            @memcpy(adj_rects, rects);
+            let anc_ids: [128]NodeId = [NULL_NODE; 128];
+            let anc_vp_x: [128]f32 = [0.0; 128];
+            let anc_vp_y: [128]f32 = [0.0; 128];
+            let anc_sl: [128]f32 = [0.0; 128];
+            let anc_st: [128]f32 = [0.0; 128];
+            painterApplyStickyWalk(
+                doc,
+                styles,
+                rects,
+                adj_rects,
+                root_id,
+                vw,
+                vh,
+                &opts,
+                vsx,
+                vsy,
+                vsx,
+                vsy,
+                0.0,
+                0.0,
+                vsx,
+                vsy,
+                0.0,
+                0.0,
+                &anc_ids,
+                &anc_vp_x,
+                &anc_vp_y,
+                &anc_sl,
+                &anc_st,
+                0,
+            );
+            paintNodeRecursive(&canvas, doc, styles, adj_rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id, true, null, null, false);
+        } else {
+            paintNodeRecursive(&canvas, doc, styles, rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id, true, null, null, false);
+        }
     }
 
     if (has_clip && !direct_clip) {

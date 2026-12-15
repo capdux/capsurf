@@ -269,7 +269,7 @@ import {
 } from "cap:css";
 import { LayoutTree, LayoutBox, Rect } from "../layout/layout.cp";
 import { LayoutRect } from "../layout/layout_model.cp";
-import { StickyConstraints, computeStickyOffsetWithMargins } from "../layout/paint_list.cp";
+import { StickyConstraints, computeStickyOffsetWithMargins, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
 import { RUNTIME_CHUNKS } from "./runtime_source.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CookieJar } from "../net/cookies.cp";
@@ -4063,11 +4063,23 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                 }
 
                 // Determine sticky containing block bounds in viewport coordinates
-                // (walk up to nearest non-inline, non-contents ancestor).
+                // (walk up to nearest non-inline, non-contents ancestor; for internal table
+                // elements such as td/th/tr/thead/tbody/tfoot, skip internal table wrappers
+                // up to the enclosing table box per CSS Positioned Layout 3).
                 let cb_left: f32 = -1000000.0;
                 let cb_top: f32 = -1000000.0;
                 let cb_right: f32 = 1000000.0;
                 let cb_bottom: f32 = 1000000.0;
+                let cb_is_rtl: bool = false;
+
+                let self_is_table_part = false;
+                if (cstyles := dom_ctx.cached_styles) {
+                    const nid_u0 = @as(usize, nid);
+                    if (nid_u0 < cstyles.len) {
+                        const d0 = cstyles[nid_u0].display;
+                        self_is_table_part = d0.isTableRowGroup() || d0.isTableRow() || d0.isTableCell();
+                    }
+                }
 
                 if (i > 0) {
                     let p_idx: usize = i - 1;
@@ -4076,7 +4088,8 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                             const cand_u = @as(usize, chain[p_idx]);
                             if (cand_u < cstyles.len) {
                                 const cst = &cstyles[cand_u];
-                                if (!cst.display.isInline() && !cst.display.isContents()) {
+                                const skip_table_part = self_is_table_part && (cst.display.isTableRowGroup() || cst.display.isTableRow() || cst.display.isTableCell());
+                                if (!cst.display.isInline() && !cst.display.isContents() && !skip_table_part) {
                                     break;
                                 }
                             } else {
@@ -4093,6 +4106,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     if (cstyles := dom_ctx.cached_styles) {
                         if (p_u < cstyles.len) {
                             const pst = &cstyles[p_u];
+                            cb_is_rtl = (pst.direction == Direction.Rtl);
                             const pox = pst.resolvedOverflowX();
                             const poy = pst.resolvedOverflowY();
                             p_is_scroller = (pox == OverflowMode.Auto || pox == OverflowMode.Scroll || pox == OverflowMode.Hidden ||
@@ -4123,6 +4137,10 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                 let c_right: f32? = if (box.has_sticky_right) box.sticky_right else null;
                 let c_bottom: f32? = if (box.has_sticky_bottom) box.sticky_bottom else null;
                 let c_left: f32? = if (box.has_sticky_left) box.sticky_left else null;
+                let eff_mt: f32 = box.margin_top;
+                let eff_mr: f32 = box.margin_right;
+                let eff_mb: f32 = box.margin_bottom;
+                let eff_ml: f32 = box.margin_left;
                 if (cstyles := dom_ctx.cached_styles) {
                     const nid_u = @as(usize, nid);
                     if (nid_u < cstyles.len) {
@@ -4132,6 +4150,10 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                         if (box.has_sticky_right) c_right = nst.right.resolvePx(sp_w, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
                         if (box.has_sticky_bottom) c_bottom = nst.bottom.resolvePx(sp_h, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
                         if (box.has_sticky_left) c_left = nst.left.resolvePx(sp_w, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                        if (nst.margin_top.is_auto) eff_mt = 0.0;
+                        if (nst.margin_right.is_auto) eff_mr = 0.0;
+                        if (nst.margin_bottom.is_auto) eff_mb = 0.0;
+                        if (nst.margin_left.is_auto) eff_ml = 0.0;
                     }
                 }
                 const constraints = StickyConstraints{
@@ -4144,15 +4166,16 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     const sticky_box_rect = LayoutRect.new(base_x, base_y, box.rect.width, box.rect.height);
                     const sticky_cb_rect = LayoutRect.new(cb_left, cb_top, cb_right - cb_left, cb_bottom - cb_top);
                     const sticky_sp_rect = LayoutRect.new(sp_left, sp_top, sp_right - sp_left, sp_bottom - sp_top);
-                    const sticky_delta = computeStickyOffsetWithMargins(
+                    const sticky_delta = computeStickyOffsetWithMarginsDir(
                         sticky_box_rect,
                         sticky_cb_rect,
                         sticky_sp_rect,
                         constraints,
-                        box.margin_top,
-                        box.margin_right,
-                        box.margin_bottom,
-                        box.margin_left,
+                        eff_mt,
+                        eff_mr,
+                        eff_mb,
+                        eff_ml,
+                        cb_is_rtl,
                     );
                     sticky_dx = sticky_delta[0];
                     sticky_dy = sticky_delta[1];

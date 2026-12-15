@@ -8,6 +8,8 @@ import {
     Canvas2D as GfxCanvas2D,
     ColorRgba as GfxColorRgba,
     FillRule as GfxFillRule,
+    LineCap,
+    LineJoin,
     StrokeStyle as GfxStrokeStyle,
     Path2D as GfxPath2D,
     PathCmdKind,
@@ -2217,48 +2219,250 @@ fn makePathOp(kind: PathOpKind, a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5:
     return obj;
 }
 
-fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), kind: PathOpKind, argc: i32, argv: [*]const JSValue!, matrix: [6]f64, apply_tx: bool) {
+fn clampFiniteCoord(v: f64): f64 {
+    if (std.math.isNan(v)) return 0.0;
+    if (v > 1.0e150) return 1.0e150;
+    if (v < -1.0e150) return -1.0e150;
+    return v;
+}
+
+fn parseRoundRectRadius(ctx: *JSContext, val: JSValue, out_rx: *f64, out_ry: *f64): i32 {
+    if (jsIsUndefined(val)) {
+        out_rx.* = 0.0;
+        out_ry.* = 0.0;
+        return 1;
+    }
+    if (val.tag == JS_TAG_OBJECT) {
+        let rx: f64 = 0.0;
+        let ry: f64 = 0.0;
+        const xv = JS_GetPropertyStr(ctx, val, "x");
+        if (jsIsException(xv)) return -1;
+        if (!jsIsUndefined(xv)) {
+            if (JS_ToFloat64(ctx, &rx, xv) < 0) {
+                JS_FreeValue(ctx, xv);
+                return -1;
+            }
+        }
+        JS_FreeValue(ctx, xv);
+        const yv = JS_GetPropertyStr(ctx, val, "y");
+        if (jsIsException(yv)) return -1;
+        if (!jsIsUndefined(yv)) {
+            if (JS_ToFloat64(ctx, &ry, yv) < 0) {
+                JS_FreeValue(ctx, yv);
+                return -1;
+            }
+        }
+        JS_FreeValue(ctx, yv);
+        if (!std.math.isFinite(rx) || !std.math.isFinite(ry)) return 0;
+        if (rx < 0.0 || ry < 0.0) {
+            * = webidlThrowRangeError(ctx, "Failed to execute 'roundRect': Radius value is negative.");
+            return -1;
+        }
+        out_rx.* = rx;
+        out_ry.* = ry;
+        return 1;
+    }
+    let r: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &r, val) < 0) return -1;
+    if (!std.math.isFinite(r)) return 0;
+    if (r < 0.0) {
+        * = webidlThrowRangeError(ctx, "Failed to execute 'roundRect': Radius value is negative.");
+        return -1;
+    }
+    out_rx.* = r;
+    out_ry.* = r;
+    return 1;
+}
+
+fn appendTransformedEllipseOps(
+    list: *std.ArrayListUnmanaged(PathOp),
+    alloc: std.mem.Allocator,
+    matrix: [6]f64,
+    apply_tx: bool,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    rot: f64,
+    sa: f64,
+    ea: f64,
+    ccw: bool,
+) {
+    const two_pi: f64 = 6.28318530717958647692;
+    const cos_rot = if (rot != 0.0) @cos(rot) else 1.0;
+    const sin_rot = if (rot != 0.0) @sin(rot) else 0.0;
+
+    if (rx == 0.0 && ry == 0.0) {
+        const tx = if (apply_tx) clampFiniteCoord(txX(matrix, cx, cy)) else cx;
+        const ty = if (apply_tx) clampFiniteCoord(txY(matrix, cx, cy)) else cy;
+        const k = if (list.items.len == 0) PathOpKind.MoveTo else PathOpKind.LineTo;
+        list.append(alloc, makePathOp(k, tx, ty, 0, 0, 0, 0, 0, 0, false)) catch {};
+        return;
+    }
+
+    let delta: f64 = 0.0;
+    if (!ccw) {
+        if (ea - sa >= two_pi) {
+            delta = two_pi;
+        } else if (ea == sa) {
+            delta = 0.0;
+        } else {
+            delta = @mod(ea - sa, two_pi);
+            if (delta == 0.0 && ea > sa) delta = two_pi;
+        }
+    } else {
+        if (sa - ea >= two_pi) {
+            delta = -two_pi;
+        } else if (ea == sa) {
+            delta = 0.0;
+        } else {
+            let d = @mod(sa - ea, two_pi);
+            if (d == 0.0 && sa > ea) d = two_pi;
+            delta = -d;
+        }
+    }
+
+    const lx0 = rx * @cos(sa);
+    const ly0 = ry * @sin(sa);
+    const px0 = cx + lx0 * cos_rot - ly0 * sin_rot;
+    const py0 = cy + lx0 * sin_rot + ly0 * cos_rot;
+    const tx0 = if (apply_tx) clampFiniteCoord(txX(matrix, px0, py0)) else px0;
+    const ty0 = if (apply_tx) clampFiniteCoord(txY(matrix, px0, py0)) else py0;
+    const k0 = if (list.items.len == 0) PathOpKind.MoveTo else PathOpKind.LineTo;
+    list.append(alloc, makePathOp(k0, tx0, ty0, 0, 0, 0, 0, 0, 0, false)) catch {};
+
+    if (@abs(delta) <= 1.0e-12) return;
+
+    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 32.0));
+    const segs_raw = @as(usize, @intFromFloat(segs_f));
+    const segs: usize = if (segs_raw < 16) 16 else segs_raw;
+    let si: usize = 1;
+    while (si <= segs) : (si += 1) {
+        const ang = sa + delta * (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs)));
+        const lx = rx * @cos(ang);
+        const ly = ry * @sin(ang);
+        const px = cx + lx * cos_rot - ly * sin_rot;
+        const py = cy + lx * sin_rot + ly * cos_rot;
+        const tx = if (apply_tx) clampFiniteCoord(txX(matrix, px, py)) else px;
+        const ty = if (apply_tx) clampFiniteCoord(txY(matrix, px, py)) else py;
+        list.append(alloc, makePathOp(PathOpKind.LineTo, tx, ty, 0, 0, 0, 0, 0, 0, false)) catch {};
+    }
+}
+
+fn getLastPointInPathOps(ops: []const PathOp, out_x: *f64, out_y: *f64): bool {
+    let has_cur = false;
+    let cur_x: f64 = 0.0;
+    let cur_y: f64 = 0.0;
+    let sub_x: f64 = 0.0;
+    let sub_y: f64 = 0.0;
+    for (op of ops) {
+        switch (op.kind) {
+            PathOpKind.MoveTo => {
+                cur_x = op.args[0];
+                cur_y = op.args[1];
+                sub_x = cur_x;
+                sub_y = cur_y;
+                has_cur = true;
+            },
+            PathOpKind.LineTo => {
+                cur_x = op.args[0];
+                cur_y = op.args[1];
+                if (!has_cur) { sub_x = cur_x; sub_y = cur_y; has_cur = true; }
+            },
+            PathOpKind.QuadTo => {
+                if (!has_cur) { sub_x = op.args[0]; sub_y = op.args[1]; has_cur = true; }
+                cur_x = op.args[2];
+                cur_y = op.args[3];
+            },
+            PathOpKind.CubicTo => {
+                if (!has_cur) { sub_x = op.args[0]; sub_y = op.args[1]; has_cur = true; }
+                cur_x = op.args[4];
+                cur_y = op.args[5];
+            },
+            PathOpKind.Rect, PathOpKind.RoundRect => {
+                cur_x = op.args[0];
+                cur_y = op.args[1];
+                sub_x = cur_x;
+                sub_y = cur_y;
+                has_cur = true;
+            },
+            PathOpKind.Arc => {
+                const ex = op.args[0] + op.args[2] * @cos(op.args[4]);
+                const ey = op.args[1] + op.args[2] * @sin(op.args[4]);
+                if (!has_cur) {
+                    sub_x = op.args[0] + op.args[2] * @cos(op.args[3]);
+                    sub_y = op.args[1] + op.args[2] * @sin(op.args[3]);
+                    has_cur = true;
+                }
+                cur_x = ex;
+                cur_y = ey;
+            },
+            PathOpKind.Ellipse => {
+                const cos_r = @cos(op.args[4]);
+                const sin_r = @sin(op.args[4]);
+                const lx = op.args[2] * @cos(op.args[6]);
+                const ly = op.args[3] * @sin(op.args[6]);
+                cur_x = op.args[0] + lx * cos_r - ly * sin_r;
+                cur_y = op.args[1] + lx * sin_r + ly * cos_r;
+                if (!has_cur) { sub_x = cur_x; sub_y = cur_y; has_cur = true; }
+            },
+            PathOpKind.ArcTo => {
+                cur_x = op.args[0];
+                cur_y = op.args[1];
+                if (!has_cur) { sub_x = cur_x; sub_y = cur_y; has_cur = true; }
+            },
+            PathOpKind.ClosePath => {
+                if (has_cur) { cur_x = sub_x; cur_y = sub_y; }
+            },
+        }
+    }
+    out_x.* = cur_x;
+    out_y.* = cur_y;
+    return has_cur;
+}
+
+fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), kind: PathOpKind, argc: i32, argv: [*]const JSValue!, matrix: [6]f64, apply_tx: bool): bool {
     const alloc = std.heap.c_allocator;
     switch (kind) {
         PathOpKind.ClosePath => {
             list.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.MoveTo => {
-            if (argc < 2) return;
+            if (argc < 2) return true;
             let ok0 = false; let ok1 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
-            if (!ok0 || !ok1) return;
-            const px = if (apply_tx) txX(matrix, x, y) else x;
-            const py = if (apply_tx) txY(matrix, x, y) else y;
+            if (!ok0 || !ok1) return true;
+            const px = if (apply_tx) clampFiniteCoord(txX(matrix, x, y)) else x;
+            const py = if (apply_tx) clampFiniteCoord(txY(matrix, x, y)) else y;
             list.append(alloc, makePathOp(PathOpKind.MoveTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.LineTo => {
-            if (argc < 2) return;
+            if (argc < 2) return true;
             let ok0 = false; let ok1 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
-            if (!ok0 || !ok1) return;
-            const px = if (apply_tx) txX(matrix, x, y) else x;
-            const py = if (apply_tx) txY(matrix, x, y) else y;
+            if (!ok0 || !ok1) return true;
+            const px = if (apply_tx) clampFiniteCoord(txX(matrix, x, y)) else x;
+            const py = if (apply_tx) clampFiniteCoord(txY(matrix, x, y)) else y;
             list.append(alloc, makePathOp(PathOpKind.LineTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.QuadTo => {
-            if (argc < 4) return;
+            if (argc < 4) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const cpx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const cpy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
             const x = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
             const y = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
-            if (!ok0 || !ok1 || !ok2 || !ok3) return;
-            const tcpx = if (apply_tx) txX(matrix, cpx, cpy) else cpx;
-            const tcpy = if (apply_tx) txY(matrix, cpx, cpy) else cpy;
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            if (!ok0 || !ok1 || !ok2 || !ok3) return true;
+            const tcpx = if (apply_tx) clampFiniteCoord(txX(matrix, cpx, cpy)) else cpx;
+            const tcpy = if (apply_tx) clampFiniteCoord(txY(matrix, cpx, cpy)) else cpy;
+            const tx = if (apply_tx) clampFiniteCoord(txX(matrix, x, y)) else x;
+            const ty = if (apply_tx) clampFiniteCoord(txY(matrix, x, y)) else y;
             list.append(alloc, makePathOp(PathOpKind.QuadTo, tcpx, tcpy, tx, ty, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.CubicTo => {
-            if (argc < 6) return;
+            if (argc < 6) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false; let ok5 = false;
             const cp1x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const cp1y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -2266,87 +2470,340 @@ fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), ki
             const cp2y = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
             const x = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
             const y = toFiniteF64(ctx, getArg(argc, argv, 5), &ok5);
-            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5) return;
-            const t1x = if (apply_tx) txX(matrix, cp1x, cp1y) else cp1x;
-            const t1y = if (apply_tx) txY(matrix, cp1x, cp1y) else cp1y;
-            const t2x = if (apply_tx) txX(matrix, cp2x, cp2y) else cp2x;
-            const t2y = if (apply_tx) txY(matrix, cp2x, cp2y) else cp2y;
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5) return true;
+            const t1x = if (apply_tx) clampFiniteCoord(txX(matrix, cp1x, cp1y)) else cp1x;
+            const t1y = if (apply_tx) clampFiniteCoord(txY(matrix, cp1x, cp1y)) else cp1y;
+            const t2x = if (apply_tx) clampFiniteCoord(txX(matrix, cp2x, cp2y)) else cp2x;
+            const t2y = if (apply_tx) clampFiniteCoord(txY(matrix, cp2x, cp2y)) else cp2y;
+            const tx = if (apply_tx) clampFiniteCoord(txX(matrix, x, y)) else x;
+            const ty = if (apply_tx) clampFiniteCoord(txY(matrix, x, y)) else y;
             list.append(alloc, makePathOp(PathOpKind.CubicTo, t1x, t1y, t2x, t2y, tx, ty, 0, 0, false)) catch {};
         },
         PathOpKind.ArcTo => {
-            if (argc < 5) return;
+            if (argc < 5) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
             const x1 = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y1 = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
             const x2 = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
             const y2 = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
             const r = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
-            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return;
-            const t1x = if (apply_tx) txX(matrix, x1, y1) else x1;
-            const t1y = if (apply_tx) txY(matrix, x1, y1) else y1;
-            const t2x = if (apply_tx) txX(matrix, x2, y2) else x2;
-            const t2y = if (apply_tx) txY(matrix, x2, y2) else y2;
-            list.append(alloc, makePathOp(PathOpKind.ArcTo, t1x, t1y, t2x, t2y, r, 0, 0, 0, false)) catch {};
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return true;
+            if (r < 0.0) {
+                * = webidlThrowDOMException(ctx, "The radius provided is negative.", "IndexSizeError");
+                return false;
+            }
+            const is_ident = !apply_tx || (matrix[0] == 1.0 && matrix[1] == 0.0 && matrix[2] == 0.0 && matrix[3] == 1.0 && matrix[4] == 0.0 && matrix[5] == 0.0);
+            if (is_ident) {
+                list.append(alloc, makePathOp(PathOpKind.ArcTo, x1, y1, x2, y2, r, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            // Compute arcTo in local space using inverse CTM, then transform forward
+            let cur_dx: f64 = 0.0;
+            let cur_dy: f64 = 0.0;
+            const has_cur = getLastPointInPathOps(list.items, &cur_dx, &cur_dy);
+            const t1x = clampFiniteCoord(txX(matrix, x1, y1));
+            const t1y = clampFiniteCoord(txY(matrix, x1, y1));
+            if (!has_cur) {
+                list.append(alloc, makePathOp(PathOpKind.MoveTo, t1x, t1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            if (!invertMatrix2D(matrix, &inv_m)) return true;
+            const lx0 = txX(inv_m, cur_dx, cur_dy);
+            const ly0 = txY(inv_m, cur_dx, cur_dy);
+            const v1x = lx0 - x1;
+            const v1y = ly0 - y1;
+            const v2x = x2 - x1;
+            const v2y = y2 - y1;
+            const len1 = @sqrt(v1x * v1x + v1y * v1y);
+            const len2 = @sqrt(v2x * v2x + v2y * v2y);
+            if (len1 < 1.0e-9) return true;
+            if (r == 0.0 || len2 < 1.0e-9) {
+                list.append(alloc, makePathOp(PathOpKind.LineTo, t1x, t1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            const u1x = v1x / len1;
+            const u1y = v1y / len1;
+            const u2x = v2x / len2;
+            const u2y = v2y / len2;
+            const cross = u1x * u2y - u1y * u2x;
+            if (@abs(cross) < 1.0e-9) {
+                list.append(alloc, makePathOp(PathOpKind.LineTo, t1x, t1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            const dot = @max(-1.0, @min(1.0, u1x * u2x + u1y * u2y));
+            const theta = std.math.acos(dot);
+            const half_t = theta * 0.5;
+            const tan_h = @tan(half_t);
+            const sin_h = @sin(half_t);
+            if (@abs(tan_h) < 1.0e-12 || @abs(sin_h) < 1.0e-12) {
+                list.append(alloc, makePathOp(PathOpKind.LineTo, t1x, t1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            const dist = r / tan_h;
+            const lt1x = x1 + u1x * dist;
+            const lt1y = y1 + u1y * dist;
+            const lt2x = x1 + u2x * dist;
+            const lt2y = y1 + u2y * dist;
+            const bis_x = u1x + u2x;
+            const bis_y = u1y + u2y;
+            const bis_len = @sqrt(bis_x * bis_x + bis_y * bis_y);
+            if (bis_len < 1.0e-12) {
+                list.append(alloc, makePathOp(PathOpKind.LineTo, t1x, t1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                return true;
+            }
+            const cdist = r / sin_h;
+            const ccx = x1 + (bis_x / bis_len) * cdist;
+            const ccy = y1 + (bis_y / bis_len) * cdist;
+            const sa = std.math.atan2(lt1y - ccy, lt1x - ccx);
+            const ea = std.math.atan2(lt2y - ccy, lt2x - ccx);
+            const arc_ccw = cross > 0.0;
+            appendTransformedEllipseOps(list, alloc, matrix, true, ccx, ccy, r, r, 0.0, sa, ea, arc_ccw);
         },
         PathOpKind.Rect => {
-            if (argc < 4) return;
+            if (argc < 4) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
             const w = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
             const h = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
-            if (!ok0 || !ok1 || !ok2 || !ok3) return;
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
-            const sx = if (apply_tx) (if (matrix[0] != 0.0) matrix[0] else 1.0) else 1.0;
-            const sy = if (apply_tx) (if (matrix[3] != 0.0) matrix[3] else 1.0) else 1.0;
-            list.append(alloc, makePathOp(PathOpKind.Rect, tx, ty, w * sx, h * sy, 0, 0, 0, 0, false)) catch {};
+            if (!ok0 || !ok1 || !ok2 || !ok3) return true;
+            if (!apply_tx) {
+                list.append(alloc, makePathOp(PathOpKind.Rect, x, y, w, h, 0, 0, 0, 0, false)) catch {};
+            } else if (matrix[1] == 0.0 && matrix[2] == 0.0) {
+                const x0 = clampFiniteCoord(txX(matrix, x, y));
+                const y0 = clampFiniteCoord(txY(matrix, x, y));
+                const x1 = clampFiniteCoord(txX(matrix, x + w, y + h));
+                const y1 = clampFiniteCoord(txY(matrix, x + w, y + h));
+                list.append(alloc, makePathOp(PathOpKind.Rect, x0, y0, x1 - x0, y1 - y0, 0, 0, 0, 0, false)) catch {};
+            } else {
+                const p0x = clampFiniteCoord(txX(matrix, x, y));
+                const p0y = clampFiniteCoord(txY(matrix, x, y));
+                const p1x = clampFiniteCoord(txX(matrix, x + w, y));
+                const p1y = clampFiniteCoord(txY(matrix, x + w, y));
+                const p2x = clampFiniteCoord(txX(matrix, x + w, y + h));
+                const p2y = clampFiniteCoord(txY(matrix, x + w, y + h));
+                const p3x = clampFiniteCoord(txX(matrix, x, y + h));
+                const p3y = clampFiniteCoord(txY(matrix, x, y + h));
+                list.append(alloc, makePathOp(PathOpKind.MoveTo, p0x, p0y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                list.append(alloc, makePathOp(PathOpKind.LineTo, p1x, p1y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                list.append(alloc, makePathOp(PathOpKind.LineTo, p2x, p2y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                list.append(alloc, makePathOp(PathOpKind.LineTo, p3x, p3y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                list.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
+                list.append(alloc, makePathOp(PathOpKind.MoveTo, p0x, p0y, 0, 0, 0, 0, 0, 0, false)) catch {};
+            }
         },
         PathOpKind.RoundRect => {
-            if (argc < 4) return;
+            if (argc < 4) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
             const w = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
             const h = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
-            if (!ok0 || !ok1 || !ok2 || !ok3) return;
-            let rad: f64 = 0.0;
+
+            // Parse radii (must validate and throw even if x/y/w/h are non-finite per WebIDL,
+            // or if radii is invalid)
+            let ul_x: f64 = 0.0; let ul_y: f64 = 0.0;
+            let ur_x: f64 = 0.0; let ur_y: f64 = 0.0;
+            let lr_x: f64 = 0.0; let lr_y: f64 = 0.0;
+            let ll_x: f64 = 0.0; let ll_y: f64 = 0.0;
+            let radii_finite = true;
+
             if (argc >= 5) {
                 const r_val = getArg(argc, argv, 4);
-                if (JS_IsArray(r_val)) {
-                    rad = readElemF64(ctx, r_val, 0, 0.0);
-                } else if (r_val.tag == JS_TAG_OBJECT) {
-                    rad = readPropF64(ctx, r_val, "x", 0.0);
-                } else {
-                    rad = toNumberF64(ctx, r_val, 0.0);
-                    if (!std.math.isFinite(rad)) rad = 0.0;
+                if (!jsIsUndefined(r_val)) {
+                    if (JS_IsArray(r_val)) {
+                        const len_val = JS_GetPropertyStr(ctx, r_val, "length");
+                        if (jsIsException(len_val)) return false;
+                        let arr_len: i32 = 0;
+                        * = JS_ToInt32(ctx, &arr_len, len_val);
+                        JS_FreeValue(ctx, len_val);
+                        if (arr_len < 1 || arr_len > 4) {
+                            * = webidlThrowRangeError(ctx, "Failed to execute 'roundRect': radii must have between 1 and 4 elements.");
+                            return false;
+                        }
+                        let rx_arr: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+                        let ry_arr: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+                        let ri: i32 = 0;
+                        while (ri < arr_len) : (ri += 1) {
+                            const elem = JS_GetPropertyUint32(ctx, r_val, @intCast(ri));
+                            if (jsIsException(elem)) return false;
+                            let erx: f64 = 0.0;
+                            let ery: f64 = 0.0;
+                            const st = parseRoundRectRadius(ctx, elem, &erx, &ery);
+                            JS_FreeValue(ctx, elem);
+                            if (st < 0) return false;
+                            if (st == 0) radii_finite = false;
+                            rx_arr[usize(ri)] = erx;
+                            ry_arr[usize(ri)] = ery;
+                        }
+                        if (arr_len == 1) {
+                            ul_x = rx_arr[0]; ul_y = ry_arr[0];
+                            ur_x = rx_arr[0]; ur_y = ry_arr[0];
+                            lr_x = rx_arr[0]; lr_y = ry_arr[0];
+                            ll_x = rx_arr[0]; ll_y = ry_arr[0];
+                        } else if (arr_len == 2) {
+                            ul_x = rx_arr[0]; ul_y = ry_arr[0];
+                            ur_x = rx_arr[1]; ur_y = ry_arr[1];
+                            lr_x = rx_arr[0]; lr_y = ry_arr[0];
+                            ll_x = rx_arr[1]; ll_y = ry_arr[1];
+                        } else if (arr_len == 3) {
+                            ul_x = rx_arr[0]; ul_y = ry_arr[0];
+                            ur_x = rx_arr[1]; ur_y = ry_arr[1];
+                            lr_x = rx_arr[2]; lr_y = ry_arr[2];
+                            ll_x = rx_arr[1]; ll_y = ry_arr[1];
+                        } else {
+                            ul_x = rx_arr[0]; ul_y = ry_arr[0];
+                            ur_x = rx_arr[1]; ur_y = ry_arr[1];
+                            lr_x = rx_arr[2]; lr_y = ry_arr[2];
+                            ll_x = rx_arr[3]; ll_y = ry_arr[3];
+                        }
+                    } else {
+                        let erx: f64 = 0.0;
+                        let ery: f64 = 0.0;
+                        const st = parseRoundRectRadius(ctx, r_val, &erx, &ery);
+                        if (st < 0) return false;
+                        if (st == 0) radii_finite = false;
+                        ul_x = erx; ul_y = ery;
+                        ur_x = erx; ur_y = ery;
+                        lr_x = erx; lr_y = ery;
+                        ll_x = erx; ll_y = ery;
+                    }
                 }
             }
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
-            const sx = if (apply_tx) (if (matrix[0] != 0.0) matrix[0] else 1.0) else 1.0;
-            const sy = if (apply_tx) (if (matrix[3] != 0.0) matrix[3] else 1.0) else 1.0;
-            list.append(alloc, makePathOp(PathOpKind.RoundRect, tx, ty, w * sx, h * sy, rad, 0, 0, 0, false)) catch {};
+
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !radii_finite) return true;
+
+            // Normalize negative width/height and flip corresponding corners
+            let x0 = x;
+            let y0 = y;
+            let rw = w;
+            let rh = h;
+            if (rw < 0.0) {
+                x0 = x + rw;
+                rw = -rw;
+                const tx_ul = ul_x; const ty_ul = ul_y;
+                ul_x = ur_x; ul_y = ur_y;
+                ur_x = tx_ul; ur_y = ty_ul;
+                const tx_ll = ll_x; const ty_ll = ll_y;
+                ll_x = lr_x; ll_y = lr_y;
+                lr_x = tx_ll; lr_y = ty_ll;
+            }
+            if (rh < 0.0) {
+                y0 = y + rh;
+                rh = -rh;
+                const tx_ul = ul_x; const ty_ul = ul_y;
+                ul_x = ll_x; ul_y = ll_y;
+                ll_x = tx_ul; ll_y = ty_ul;
+                const tx_ur = ur_x; const ty_ur = ur_y;
+                ur_x = lr_x; ur_y = lr_y;
+                lr_x = tx_ur; lr_y = ty_ur;
+            }
+
+            // Scale overlapping radii proportionally per HTML Canvas 2D spec
+            let sc: f64 = 1.0;
+            if (ul_x + ur_x > 0.0) sc = @min(sc, rw / (ul_x + ur_x));
+            if (ll_x + lr_x > 0.0) sc = @min(sc, rw / (ll_x + lr_x));
+            if (ul_y + ll_y > 0.0) sc = @min(sc, rh / (ul_y + ll_y));
+            if (ur_y + lr_y > 0.0) sc = @min(sc, rh / (ur_y + lr_y));
+            if (sc < 1.0) {
+                ul_x *= sc; ul_y *= sc;
+                ur_x *= sc; ur_y *= sc;
+                lr_x *= sc; lr_y *= sc;
+                ll_x *= sc; ll_y *= sc;
+            }
+
+            const k: f64 = 0.5522847498307936;
+            const s0x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ul_x, y0)) else x0 + ul_x;
+            const s0y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x, y0)) else y0;
+            list.append(alloc, makePathOp(PathOpKind.MoveTo, s0x, s0y, 0, 0, 0, 0, 0, 0, false)) catch {};
+
+            // Top edge -> top-right corner
+            const te_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x, y0)) else x0 + rw - ur_x;
+            const te_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x, y0)) else y0;
+            list.append(alloc, makePathOp(PathOpKind.LineTo, te_x, te_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+            if (ur_x > 0.0 || ur_y > 0.0) {
+                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x + ur_x * k, y0)) else x0 + rw - ur_x + ur_x * k;
+                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x + ur_x * k, y0)) else y0;
+                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else x0 + rw;
+                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else y0 + ur_y - ur_y * k;
+                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y)) else x0 + rw;
+                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y)) else y0 + ur_y;
+                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+            }
+
+            // Right edge -> bottom-right corner
+            const re_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y)) else x0 + rw;
+            const re_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y)) else y0 + rh - lr_y;
+            list.append(alloc, makePathOp(PathOpKind.LineTo, re_x, re_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+            if (lr_x > 0.0 || lr_y > 0.0) {
+                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else x0 + rw;
+                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else y0 + rh - lr_y + lr_y * k;
+                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else x0 + rw - lr_x + lr_x * k;
+                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else y0 + rh;
+                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x, y0 + rh)) else x0 + rw - lr_x;
+                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x, y0 + rh)) else y0 + rh;
+                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+            }
+
+            // Bottom edge -> bottom-left corner
+            const be_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x, y0 + rh)) else x0 + ll_x;
+            const be_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x, y0 + rh)) else y0 + rh;
+            list.append(alloc, makePathOp(PathOpKind.LineTo, be_x, be_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+            if (ll_x > 0.0 || ll_y > 0.0) {
+                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else x0 + ll_x - ll_x * k;
+                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else y0 + rh;
+                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y + ll_y * k)) else x0;
+                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y + ll_y * k)) else y0 + rh - ll_y + ll_y * k;
+                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y)) else x0;
+                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y)) else y0 + rh - ll_y;
+                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+            }
+
+            // Left edge -> top-left corner
+            const le_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y)) else x0;
+            const le_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y)) else y0 + ul_y;
+            list.append(alloc, makePathOp(PathOpKind.LineTo, le_x, le_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+            if (ul_x > 0.0 || ul_y > 0.0) {
+                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y - ul_y * k)) else x0;
+                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y - ul_y * k)) else y0 + ul_y - ul_y * k;
+                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ul_x - ul_x * k, y0)) else x0 + ul_x - ul_x * k;
+                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x - ul_x * k, y0)) else y0;
+                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, s0x, s0y, 0, 0, false)) catch {};
+            }
+
+            list.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
+            // HTML spec: create a new subpath with the point (x, y) as the only point
+            const end_x = if (apply_tx) clampFiniteCoord(txX(matrix, x, y)) else x;
+            const end_y = if (apply_tx) clampFiniteCoord(txY(matrix, x, y)) else y;
+            list.append(alloc, makePathOp(PathOpKind.MoveTo, end_x, end_y, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.Arc => {
-            if (argc < 5) return;
+            if (argc < 5) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
             const r = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
             const sa = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
             const ea = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
-            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return;
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return true;
+            if (r < 0.0) {
+                * = webidlThrowDOMException(ctx, "The radius provided is negative.", "IndexSizeError");
+                return false;
+            }
             const ccw = if (argc >= 6) jsToBool(ctx, getArg(argc, argv, 5)) else false;
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
-            const scale_r = if (apply_tx) (if (matrix[0] != 0.0) @abs(matrix[0]) else 1.0) else 1.0;
-            list.append(alloc, makePathOp(PathOpKind.Arc, tx, ty, r * scale_r, sa, ea, 0, 0, 0, ccw)) catch {};
+            if (!apply_tx) {
+                list.append(alloc, makePathOp(PathOpKind.Arc, x, y, r, sa, ea, 0, 0, 0, ccw)) catch {};
+            } else if (matrix[1] == 0.0 && matrix[2] == 0.0 && matrix[0] == matrix[3] && matrix[0] > 0.0) {
+                const tx = clampFiniteCoord(txX(matrix, x, y));
+                const ty = clampFiniteCoord(txY(matrix, x, y));
+                list.append(alloc, makePathOp(PathOpKind.Arc, tx, ty, r * matrix[0], sa, ea, 0, 0, 0, ccw)) catch {};
+            } else {
+                appendTransformedEllipseOps(list, alloc, matrix, true, x, y, r, r, 0.0, sa, ea, ccw);
+            }
         },
         PathOpKind.Ellipse => {
-            if (argc < 7) return;
+            if (argc < 7) return true;
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             let ok4 = false; let ok5 = false; let ok6 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
@@ -2356,13 +2813,20 @@ fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), ki
             const rot = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
             const sa = toFiniteF64(ctx, getArg(argc, argv, 5), &ok5);
             const ea = toFiniteF64(ctx, getArg(argc, argv, 6), &ok6);
-            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6) return;
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6) return true;
+            if (rx < 0.0 || ry < 0.0) {
+                * = webidlThrowDOMException(ctx, "The radius provided is negative.", "IndexSizeError");
+                return false;
+            }
             const ccw = if (argc >= 8) jsToBool(ctx, getArg(argc, argv, 7)) else false;
-            const tx = if (apply_tx) txX(matrix, x, y) else x;
-            const ty = if (apply_tx) txY(matrix, x, y) else y;
-            list.append(alloc, makePathOp(PathOpKind.Ellipse, tx, ty, rx, ry, rot, sa, ea, 0, ccw)) catch {};
+            if (!apply_tx) {
+                list.append(alloc, makePathOp(PathOpKind.Ellipse, x, y, rx, ry, rot, sa, ea, 0, ccw)) catch {};
+            } else {
+                appendTransformedEllipseOps(list, alloc, matrix, true, x, y, rx, ry, rot, sa, ea, ccw);
+            }
         },
     }
+    return true;
 }
 
 fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
@@ -2433,7 +2897,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.ClosePath, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.ClosePath, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2441,7 +2905,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.MoveTo, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.MoveTo, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2449,7 +2913,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.LineTo, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.LineTo, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2457,7 +2921,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.QuadTo, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.QuadTo, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2465,7 +2929,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.CubicTo, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.CubicTo, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2473,7 +2937,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.ArcTo, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.ArcTo, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2481,7 +2945,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.Rect, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.Rect, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2489,7 +2953,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.RoundRect, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.RoundRect, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2497,7 +2961,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.Arc, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.Arc, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -2505,7 +2969,7 @@ fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
     const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
     let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
     const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    appendPathOpToList(ctx, &p.ops, PathOpKind.Ellipse, argc, argv, ident, false);
+    if (!appendPathOpToList(ctx, &p.ops, PathOpKind.Ellipse, argc, argv, ident, false)) return jsException();
     return jsUndefined();
 }
 
@@ -3474,61 +3938,61 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
 
 @c fn qjs_ctx2d_close_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.ClosePath, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.ClosePath, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_move_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.MoveTo, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.MoveTo, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_line_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.LineTo, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.LineTo, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_quad_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.QuadTo, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.QuadTo, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_bezier_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.CubicTo, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.CubicTo, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_arc_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.ArcTo, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.ArcTo, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.Rect, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.Rect, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_round_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.RoundRect, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.RoundRect, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_arc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.Arc, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.Arc, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_ellipse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    appendPathOpToList(ctx, &c.current_path, PathOpKind.Ellipse, argc, argv, c.state.matrix, true);
+    if (!appendPathOpToList(ctx, &c.current_path, PathOpKind.Ellipse, argc, argv, c.state.matrix, true)) return jsException();
     return jsUndefined();
 }
 
@@ -3637,7 +4101,74 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
 
     const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
-    const style = GfxStrokeStyle.init(@max(1.0, c.state.line_width));
+    const m = c.state.matrix;
+    const sx_sq = m[0] * m[0] + m[1] * m[1];
+    const sy_sq = m[2] * m[2] + m[3] * m[3];
+    const dot_xy = m[0] * m[2] + m[1] * m[3];
+    const is_uniform = (@abs(sx_sq - sy_sq) <= 1.0e-6 * @max(1.0, @max(sx_sq, sy_sq))) && (@abs(dot_xy) <= 1.0e-6 * @max(1.0, @sqrt(sx_sq * sy_sq)));
+
+    if (!is_uniform) {
+        let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        if (invertMatrix2D(m, &inv_m)) {
+            // Expand stroke quads in user space (uniform lineWidth), transform forward by CTM, and fill
+            let stroke_poly = GfxPath2D.init();
+            defer stroke_poly.deinit(alloc);
+            const hw = c.state.line_width * 0.5;
+            let segs = std.ArrayListUnmanaged(C2dSeg).empty;
+            defer segs.deinit(alloc);
+            flattenGfxPathToSegments(&path, &segs, alloc, false);
+            for (seg of segs.items) {
+                const ux0 = txX(inv_m, seg.x0, seg.y0);
+                const uy0 = txY(inv_m, seg.x0, seg.y0);
+                const ux1 = txX(inv_m, seg.x1, seg.y1);
+                const uy1 = txY(inv_m, seg.x1, seg.y1);
+                const dx = ux1 - ux0;
+                const dy = uy1 - uy0;
+                const dlen = @sqrt(dx * dx + dy * dy);
+                if (dlen < 1.0e-9) continue;
+                const nx = (-dy / dlen) * hw;
+                const ny = (dx / dlen) * hw;
+                const q0x = txX(m, ux0 + nx, uy0 + ny);
+                const q0y = txY(m, ux0 + nx, uy0 + ny);
+                const q1x = txX(m, ux1 + nx, uy1 + ny);
+                const q1y = txY(m, ux1 + nx, uy1 + ny);
+                const q2x = txX(m, ux1 - nx, uy1 - ny);
+                const q2y = txY(m, ux1 - nx, uy1 - ny);
+                const q3x = txX(m, ux0 - nx, uy0 - ny);
+                const q3y = txY(m, ux0 - nx, uy0 - ny);
+                stroke_poly.moveTo(alloc, q0x, q0y) catch {};
+                stroke_poly.lineTo(alloc, q1x, q1y) catch {};
+                stroke_poly.lineTo(alloc, q2x, q2y) catch {};
+                stroke_poly.lineTo(alloc, q3x, q3y) catch {};
+                stroke_poly.closePath(alloc) catch {};
+            }
+            fillPath(gfx_canvas, &stroke_poly, GfxFillRule.NonZero, gfx_col) catch {};
+            recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
+            return jsUndefined();
+        }
+    }
+
+    const scale_s = @sqrt(@max(0.0, sx_sq));
+    const eff_w = c.state.line_width * scale_s;
+    if (eff_w <= 0.0) {
+        recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
+        return jsUndefined();
+    }
+    const lcap = if (std.mem.eql(u8, c.state.line_cap, "round")) LineCap.Round else if (std.mem.eql(u8, c.state.line_cap, "square")) LineCap.Square else LineCap.Butt;
+    const ljoin = if (std.mem.eql(u8, c.state.line_join, "round")) LineJoin.Round else if (std.mem.eql(u8, c.state.line_join, "bevel")) LineJoin.Bevel else LineJoin.Miter;
+    let scaled_dash = std.ArrayListUnmanaged(f64).empty;
+    defer scaled_dash.deinit(alloc);
+    for (dv of c.state.line_dash.items) {
+        scaled_dash.append(alloc, dv * scale_s) catch {};
+    }
+    const style = GfxStrokeStyle{
+        line_width: eff_w,
+        line_cap: lcap,
+        line_join: ljoin,
+        miter_limit: c.state.miter_limit,
+        dash_pattern: scaled_dash.items,
+        dash_offset: c.state.line_dash_offset * scale_s,
+    };
     strokePath(gfx_canvas, &path, style, gfx_col) catch {};
     recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
     return jsUndefined();
@@ -3653,6 +4184,14 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
             const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
             ops_slice = p.ops.items;
         }
+    }
+    if (ops_slice.len == 0) {
+        c.state.has_clip = true;
+        c.state.clip_x0 = 0.0;
+        c.state.clip_y0 = 0.0;
+        c.state.clip_x1 = 0.0;
+        c.state.clip_y1 = 0.0;
+        return jsUndefined();
     }
     let is_evenodd = false;
     const rule_arg = if (is_path2d) getArg(argc, argv, 1) else getArg(argc, argv, 0);
@@ -3724,40 +4263,355 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     return jsUndefined();
 }
 
-@c fn qjs_ctx2d_is_point_in_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 2) return jsBool(false);
-    let px: f64 = 0.0;
-    let py: f64 = 0.0;
-    let ops_slice: []const PathOp = c.current_path.items;
-    if (p_ptr := JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id)) {
-        const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
-        ops_slice = p.ops.items;
-        px = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
-        py = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
-    } else {
-        px = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
-        py = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
-    }
-    for (op of ops_slice) {
-        if (op.kind == PathOpKind.Rect || op.kind == PathOpKind.RoundRect) {
-            const rx = if (op.args[2] < 0.0) op.args[0] + op.args[2] else op.args[0];
-            const ry = if (op.args[3] < 0.0) op.args[1] + op.args[3] else op.args[1];
-            const rw = @abs(op.args[2]);
-            const rh = @abs(op.args[3]);
-            if (px >= rx && px <= rx + rw && py >= ry && py <= ry + rh) return jsBool(true);
-        } else if (op.kind == PathOpKind.Arc) {
-            const dx = px - op.args[0];
-            const dy = py - op.args[1];
-            if (dx * dx + dy * dy <= op.args[2] * op.args[2]) return jsBool(true);
+struct C2dSeg {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    subpath_id: u32,
+}
+
+fn flattenGfxPathToSegments(path: *const GfxPath2D, out: *std.ArrayListUnmanaged(C2dSeg), alloc: std.mem.Allocator, auto_close: bool) {
+    let has_cur = false;
+    let cur_x: f64 = 0.0;
+    let cur_y: f64 = 0.0;
+    let sub_x: f64 = 0.0;
+    let sub_y: f64 = 0.0;
+    let sub_id: u32 = 0;
+
+    for (cmd of path.cmds.items) {
+        switch (cmd.kind) {
+            PathCmdKind.MoveTo => {
+                if (auto_close && has_cur && (@abs(cur_x - sub_x) > 1.0e-12 || @abs(cur_y - sub_y) > 1.0e-12)) {
+                    out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: sub_x, y1: sub_y, subpath_id: sub_id }) catch {};
+                }
+                sub_id += 1;
+                cur_x = cmd.x1;
+                cur_y = cmd.y1;
+                sub_x = cur_x;
+                sub_y = cur_y;
+                has_cur = true;
+            },
+            PathCmdKind.LineTo => {
+                if (!has_cur) {
+                    sub_id += 1;
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                } else {
+                    out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: cmd.x1, y1: cmd.y1, subpath_id: sub_id }) catch {};
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                }
+            },
+            PathCmdKind.QuadTo => {
+                if (!has_cur) {
+                    sub_id += 1;
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                }
+                const sx = cur_x;
+                const sy = cur_y;
+                const steps: usize = 24;
+                let si: usize = 1;
+                while (si <= steps) : (si += 1) {
+                    const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
+                    const mt = 1.0 - t;
+                    const nx = mt * mt * sx + 2.0 * mt * t * cmd.x1 + t * t * cmd.x2;
+                    const ny = mt * mt * sy + 2.0 * mt * t * cmd.y1 + t * t * cmd.y2;
+                    out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: nx, y1: ny, subpath_id: sub_id }) catch {};
+                    cur_x = nx;
+                    cur_y = ny;
+                }
+            },
+            PathCmdKind.CubicTo => {
+                if (!has_cur) {
+                    sub_id += 1;
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                }
+                const sx = cur_x;
+                const sy = cur_y;
+                const steps: usize = 32;
+                let si: usize = 1;
+                while (si <= steps) : (si += 1) {
+                    const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
+                    const mt = 1.0 - t;
+                    const mt2 = mt * mt;
+                    const t2 = t * t;
+                    const nx = mt2 * mt * sx + 3.0 * mt2 * t * cmd.x1 + 3.0 * mt * t2 * cmd.x2 + t2 * t * cmd.x3;
+                    const ny = mt2 * mt * sy + 3.0 * mt2 * t * cmd.y1 + 3.0 * mt * t2 * cmd.y2 + t2 * t * cmd.y3;
+                    out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: nx, y1: ny, subpath_id: sub_id }) catch {};
+                    cur_x = nx;
+                    cur_y = ny;
+                }
+            },
+            PathCmdKind.Close => {
+                if (has_cur && (@abs(cur_x - sub_x) > 1.0e-12 || @abs(cur_y - sub_y) > 1.0e-12)) {
+                    out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: sub_x, y1: sub_y, subpath_id: sub_id }) catch {};
+                }
+                if (has_cur) {
+                    cur_x = sub_x;
+                    cur_y = sub_y;
+                }
+            },
         }
     }
-    return jsBool(false);
+    if (auto_close && has_cur && (@abs(cur_x - sub_x) > 1.0e-12 || @abs(cur_y - sub_y) > 1.0e-12)) {
+        out.append(alloc, C2dSeg{ x0: cur_x, y0: cur_y, x1: sub_x, y1: sub_y, subpath_id: sub_id }) catch {};
+    }
+}
+
+fn pointToSegmentDistSq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64): f64 {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len_sq = dx * dx + dy * dy;
+    if (len_sq <= 1.0e-18) {
+        const ex = px - x0;
+        const ey = py - y0;
+        return ex * ex + ey * ey;
+    }
+    const t = @max(0.0, @min(1.0, ((px - x0) * dx + (py - y0) * dy) / len_sq));
+    const proj_x = x0 + t * dx;
+    const proj_y = y0 + t * dy;
+    const ex = px - proj_x;
+    const ey = py - proj_y;
+    return ex * ex + ey * ey;
+}
+
+fn isPointInGfxPath(path: *const GfxPath2D, px: f64, py: f64, is_evenodd: bool, alloc: std.mem.Allocator): bool {
+    let segs = std.ArrayListUnmanaged(C2dSeg).empty;
+    defer segs.deinit(alloc);
+    flattenGfxPathToSegments(path, &segs, alloc, true);
+    if (segs.items.len == 0) return false;
+
+    let winding: i32 = 0;
+    for (s of segs.items) {
+        if (s.y0 <= py) {
+            if (s.y1 > py) {
+                // Upward crossing
+                const is_left = (s.x1 - s.x0) * (py - s.y0) - (px - s.x0) * (s.y1 - s.y0);
+                if (is_left > 0.0) winding += 1;
+            }
+        } else {
+            if (s.y1 <= py) {
+                // Downward crossing
+                const is_left = (s.x1 - s.x0) * (py - s.y0) - (px - s.x0) * (s.y1 - s.y0);
+                if (is_left < 0.0) winding -= 1;
+            }
+        }
+    }
+    if (is_evenodd) {
+        return (@mod(@abs(winding), 2) != 0);
+    }
+    return winding != 0;
+}
+
+fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
+    if (jsIsUndefined(val)) {
+        out_evenodd.* = false;
+        return true;
+    }
+    if (val.tag != JS_TAG_STRING) {
+        * = webidlThrowTypeError(ctx, "The provided value is not a valid enum value of type CanvasFillRule.");
+        return false;
+    }
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(ctx, &rlen, val, 0);
+    if (rptr == null) return false;
+    const rs = unsafe { rptr.?[0..rlen] };
+    let ok = false;
+    if (std.mem.eql(u8, rs, "nonzero")) {
+        out_evenodd.* = false;
+        ok = true;
+    } else if (std.mem.eql(u8, rs, "evenodd")) {
+        out_evenodd.* = true;
+        ok = true;
+    }
+    JS_FreeCString(ctx, rptr);
+    if (!ok) {
+        * = webidlThrowTypeError(ctx, "The provided value is not a valid enum value of type CanvasFillRule.");
+        return false;
+    }
+    return true;
+}
+
+@c fn qjs_ctx2d_is_point_in_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'isPointInPath': 2 arguments required.");
+    }
+    let px: f64 = 0.0;
+    let py: f64 = 0.0;
+    let is_path2d = false;
+    let is_evenodd = false;
+    let ops_slice: []const PathOp = c.current_path.items;
+
+    const arg0 = getArg(argc, argv, 0);
+    if (p_ptr := JS_GetOpaque(arg0, g_path2d_class_id)) {
+        if (argc < 3) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'isPointInPath': 3 arguments required when Path2D is provided.");
+        }
+        is_path2d = true;
+        const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+        ops_slice = p.ops.items;
+        if (JS_ToFloat64(ctx, &px, getArg(argc, argv, 1)) < 0) return jsException();
+        if (JS_ToFloat64(ctx, &py, getArg(argc, argv, 2)) < 0) return jsException();
+        if (argc >= 4) {
+            if (!parseFillRuleArg(ctx, getArg(argc, argv, 3), &is_evenodd)) return jsException();
+        }
+    } else {
+        if (argc >= 4) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'isPointInPath': parameter 1 is not of type 'Path2D'.");
+        }
+        if (argc == 3) {
+            // 3-arg overload without Path2D must have arg2 be CanvasFillRule (or undefined)
+            const arg2 = getArg(argc, argv, 2);
+            if (!parseFillRuleArg(ctx, arg2, &is_evenodd)) return jsException();
+            // Also reject non-numeric object/null/undefined as arg0 when caller passed (badPath, x, fillRule)
+            if (jsIsNull(arg0) || jsIsUndefined(arg0) || arg0.tag == JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'isPointInPath': parameter 1 is not of type 'Path2D'.");
+            }
+        }
+        if (JS_ToFloat64(ctx, &px, arg0) < 0) return jsException();
+        if (JS_ToFloat64(ctx, &py, getArg(argc, argv, 1)) < 0) return jsException();
+    }
+
+    if (!std.math.isFinite(px) || !std.math.isFinite(py)) return jsBool(false);
+    if (ops_slice.len == 0) return jsBool(false);
+
+    // Check non-invertible CTM when testing Path2D
+    const m = c.state.matrix;
+    const det = m[0] * m[3] - m[1] * m[2];
+    if (is_path2d && @abs(det) <= 1.0e-18) return jsBool(false);
+
+    const alloc = std.heap.c_allocator;
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
+    return jsBool(isPointInGfxPath(&path, px, py, is_evenodd, alloc));
 }
 
 @c fn qjs_ctx2d_is_point_in_stroke(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
-    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'isPointInStroke': 2 arguments required.");
+    }
+    let px: f64 = 0.0;
+    let py: f64 = 0.0;
+    let is_path2d = false;
+    let ops_slice: []const PathOp = c.current_path.items;
+
+    const arg0 = getArg(argc, argv, 0);
+    if (p_ptr := JS_GetOpaque(arg0, g_path2d_class_id)) {
+        if (argc < 3) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'isPointInStroke': 3 arguments required when Path2D is provided.");
+        }
+        is_path2d = true;
+        const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+        ops_slice = p.ops.items;
+        if (JS_ToFloat64(ctx, &px, getArg(argc, argv, 1)) < 0) return jsException();
+        if (JS_ToFloat64(ctx, &py, getArg(argc, argv, 2)) < 0) return jsException();
+    } else {
+        if (JS_ToFloat64(ctx, &px, arg0) < 0) return jsException();
+        if (JS_ToFloat64(ctx, &py, getArg(argc, argv, 1)) < 0) return jsException();
+    }
+
+    if (!std.math.isFinite(px) || !std.math.isFinite(py)) return jsBool(false);
+    if (ops_slice.len == 0 || c.state.line_width <= 0.0) return jsBool(false);
+
+    const m = c.state.matrix;
+    const scale_s = @sqrt(@max(0.0, m[0] * m[0] + m[1] * m[1]));
+    const half_w = c.state.line_width * scale_s * 0.5;
+    if (half_w <= 0.0) return jsBool(false);
+    const half_w_sq = half_w * half_w;
+
+    const alloc = std.heap.c_allocator;
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
+
+    let segs = std.ArrayListUnmanaged(C2dSeg).empty;
+    defer segs.deinit(alloc);
+    flattenGfxPathToSegments(&path, &segs, alloc, false);
+    if (segs.items.len == 0) return jsBool(false);
+
+    const dash = c.state.line_dash.items;
+    if (dash.len == 0) {
+        for (s of segs.items) {
+            if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= half_w_sq) {
+                return jsBool(true);
+            }
+        }
+        return jsBool(false);
+    }
+
+    // Dash-aware stroke hit testing
+    let dash_total: f64 = 0.0;
+    for (dv of dash) dash_total += dv * scale_s;
+    if (dash_total <= 1.0e-12) {
+        for (s of segs.items) {
+            if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= half_w_sq) {
+                return jsBool(true);
+            }
+        }
+        return jsBool(false);
+    }
+
+    let prev_sub: u32 = 0;
+    let dist_along: f64 = 0.0;
+    const dash_off = c.state.line_dash_offset * scale_s;
+    for (s of segs.items) {
+        if (s.subpath_id != prev_sub) {
+            prev_sub = s.subpath_id;
+            dist_along = 0.0;
+        }
+        const dx = s.x1 - s.x0;
+        const dy = s.y1 - s.y0;
+        const seg_len = @sqrt(dx * dx + dy * dy);
+        if (seg_len <= 1.0e-12) continue;
+
+        let consumed: f64 = 0.0;
+        while (consumed < seg_len - 1.0e-12) {
+            let phase = @mod(dist_along + consumed + dash_off, dash_total);
+            if (phase < 0.0) phase += dash_total;
+            let acc: f64 = 0.0;
+            let di: usize = 0;
+            let in_dash = true;
+            let rem_in_phase: f64 = seg_len - consumed;
+            while (di < dash.len) : (di += 1) {
+                const dlen = dash[di] * scale_s;
+                if (phase < acc + dlen || di + 1 == dash.len) {
+                    in_dash = (di % 2 == 0);
+                    rem_in_phase = @max(1.0e-9, (acc + dlen) - phase);
+                    break;
+                }
+                acc += dlen;
+            }
+            const step = @min(seg_len - consumed, rem_in_phase);
+            if (in_dash) {
+                const t0 = consumed / seg_len;
+                const t1 = (consumed + step) / seg_len;
+                const ax = s.x0 + dx * t0;
+                const ay = s.y0 + dy * t0;
+                const bx = s.x0 + dx * t1;
+                const by = s.y0 + dy * t1;
+                if (pointToSegmentDistSq(px, py, ax, ay, bx, by) <= half_w_sq) {
+                    return jsBool(true);
+                }
+            }
+            consumed += step;
+        }
+        dist_along += seg_len;
+    }
     return jsBool(false);
 }
 

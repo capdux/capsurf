@@ -5914,3 +5914,8 @@
 - **+85 PASS files (`9,189 / 11,795 = 77.9%`, runnable `78.5%`), broke below 2,500 FAIL (`2,486`)**:
   - `/html/canvas/element/fill-and-stroke-styles/` **`168/257 → 213/257 (+45)`** (dropped out of Top 12!) via `CanvasPattern` pixel snapshots, full Radial/Conic/Linear gradients, and shortest-precision RGBA serialization.
   - `/css/CSS2/borders/` **`84/135 → 124/135 (+40, 91.9%)`** (dropped out of Top 12!) via separate `border-*-style`/`width` cascade slots, deferred `em`/`ex`/`ch` resolution, `inherit`, and `@round` pixel-center snapping.
+
+### Phase 1671 (2026-12-15)
+- **+97 PASS files (`9,286 / 11,795 = 78.7%`, runnable `79.3%`, +2,032 PASS files today!)**:
+  - `/html/canvas/element/path-objects/` **`135/203 → 190/203 (+55, 93.6%)`** (dropped out of Top 12!) via full `roundRect`, `isPointInPath`/`isPointInStroke`, full CTM transforms, and empty-path `clip`.
+  - `/css/css-position/sticky/` **`41/99 → 83/99 (+42, 83.8%)`** (dropped out of Top 12!) via `<body onload>` + reftest scroll extraction and on-demand `painterApplyStickyWalk`.

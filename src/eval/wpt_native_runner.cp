@@ -7,7 +7,7 @@ import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
-import { ScreenshotOptions, renderDocumentToRgba } from "../render/painter.cp";
+import { ScreenshotOptions, ScrollOffset, renderDocumentToRgba } from "../render/painter.cp";
 import {
     JsRuntime,
     JsContext,
@@ -2986,6 +2986,9 @@ fn wptExecuteReftestScripts(
     rel_path: []const u8,
     link_css: []const u8,
     script_nodes: []const NodeId,
+    out_scroll_offsets: *std.ArrayListUnmanaged(ScrollOffset),
+    out_win_scroll_x: *f32,
+    out_win_scroll_y: *f32,
 )! {
     let dom_ctx: (*JsDomContext)? = null;
     defer {
@@ -3161,6 +3164,13 @@ fn wptExecuteReftestScripts(
         "  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
         "    try { window.dispatchEvent(new Event('load', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
         "  }\n" ++
+        "  if (typeof document !== 'undefined' && document.body && typeof document.body.getAttribute === 'function') {\n" ++
+        "    var bodyOnload = document.body.getAttribute('onload');\n" ++
+        "    if (bodyOnload && !globalThis.__capsurf_body_onload_ran) {\n" ++
+        "      globalThis.__capsurf_body_onload_ran = true;\n" ++
+        "      try { (new Function(bodyOnload)).call(typeof window !== 'undefined' ? window : globalThis); } catch (_e) {}\n" ++
+        "    }\n" ++
+        "  }\n" ++
         "  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
         "    try { document.documentElement.dispatchEvent(new Event('TestRendered')); } catch (_e) {}\n" ++
         "  }\n" ++
@@ -3205,6 +3215,64 @@ fn wptExecuteReftestScripts(
             total_slept_ms += @as(u64, @intCast(step_ms));
         } else if (rem_ms > 0) {
             break;
+        }
+    }
+
+    // Extract element scrollLeft/scrollTop and window scrollX/scrollY before tearing down JS context
+    {
+        const js_sc = "(function() { try { var cache = globalThis.__capsurf_wrappers; if (!cache) return ''; var out = []; var keys = Object.keys(cache); for (var i = 0; i < keys.length && out.length < 128; i++) { var el = cache[keys[i]]; if (!el || typeof el._nid !== 'number' || el._nid <= 0) continue; var st = Number(el._scrollTop) || 0; var sl = Number(el._scrollLeft) || 0; if (st !== 0 || sl !== 0) out.push(el._nid + ':' + sl + ':' + st); } return out.join(';'); } catch (_e) { return ''; } })();";
+        const val_sc = ctx.eval(js_sc);
+        if (!jsIsException(val_sc)) {
+            const cstr_sc = ctx.toCString(val_sc);
+            if (cstr_sc.len > 0) {
+                let sc_entries = std.mem.splitAny(u8, cstr_sc, ";");
+                while (sc_entry := sc_entries.next()) {
+                    if (sc_entry.len == 0) continue;
+                    let fields = std.mem.splitAny(u8, sc_entry, ":");
+                    if (nid_str := fields.next()) {
+                        if (sl_str := fields.next()) {
+                            if (st_str := fields.next()) {
+                                const snid = std.fmt.parseInt(u32, nid_str, 10) catch 0;
+                                const sl_v = std.fmt.parseFloat(f32, sl_str) catch 0.0;
+                                const st_v = std.fmt.parseFloat(f32, st_str) catch 0.0;
+                                if (snid > 0 && (sl_v != 0.0 || st_v != 0.0)) {
+                                    out_scroll_offsets.append(allocator, ScrollOffset{
+                                        node_id: snid,
+                                        scroll_left: sl_v,
+                                        scroll_top: st_v,
+                                    }) catch {};
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ctx.freeValue(val_sc);
+        } else {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        }
+
+        const v_win_sc = ctx.eval("[Number(window.scrollX) || 0, Number(window.scrollY) || 0].join(',')");
+        if (!jsIsException(v_win_sc)) {
+            const s_win = ctx.toCString(v_win_sc);
+            if (s_win.len > 0) {
+                let it_win = std.mem.splitScalar(u8, s_win, ',');
+                if (sx_str := it_win.next()) {
+                    if (sx_val := std.fmt.parseFloat(f32, sx_str) catch null) {
+                        out_win_scroll_x.* = sx_val;
+                    }
+                }
+                if (sy_str := it_win.next()) {
+                    if (sy_val := std.fmt.parseFloat(f32, sy_str) catch null) {
+                        out_win_scroll_y.* = sy_val;
+                    }
+                }
+            }
+            ctx.freeValue(v_win_sc);
+        } else {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
         }
     }
 }
@@ -3335,15 +3403,35 @@ fn wptRenderHtmlToRgba(
         wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
     }
 
-    if (std.mem.indexOf(u8, html, "<script") != null || std.mem.indexOf(u8, html, "<SCRIPT") != null) {
+    let scroll_offsets = std.ArrayListUnmanaged(ScrollOffset).empty;
+    defer scroll_offsets.deinit(allocator);
+    let win_scroll_x: f32 = 0.0;
+    let win_scroll_y: f32 = 0.0;
+
+    const has_script_tag = std.mem.indexOf(u8, html, "<script") != null || std.mem.indexOf(u8, html, "<SCRIPT") != null;
+    const has_onload_attr = std.mem.indexOf(u8, html, "onload=") != null || std.mem.indexOf(u8, html, "ONLOAD=") != null || std.mem.indexOf(u8, html, "onload =") != null;
+    if (has_script_tag || has_onload_attr) {
         let script_nodes = std.ArrayListUnmanaged(NodeId).empty;
         defer script_nodes.deinit(allocator);
-        wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
-        if (script_nodes.items.len > 0) {
+        if (has_script_tag) {
+            wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
+        }
+        if (script_nodes.items.len > 0 || has_onload_attr) {
             let link_css_buf = std.ArrayListUnmanaged(u8).empty;
             defer link_css_buf.deinit(allocator);
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, rel_path, &link_css_buf, false) catch {};
-            wptExecuteReftestScripts(allocator, &doc, &layout, wpt_root, rel_path, link_css_buf.items, script_nodes.items) catch {};
+            wptExecuteReftestScripts(
+                allocator,
+                &doc,
+                &layout,
+                wpt_root,
+                rel_path,
+                link_css_buf.items,
+                script_nodes.items,
+                &scroll_offsets,
+                &win_scroll_x,
+                &win_scroll_y,
+            ) catch {};
 
             css_buf.clearRetainingCapacity();
             wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
@@ -3376,6 +3464,9 @@ fn wptRenderHtmlToRgba(
         viewport_w: vw_u32,
         viewport_h: vh_u32,
         compress_level: 1,
+        scroll_offsets: scroll_offsets.items,
+        viewport_scroll_x: win_scroll_x,
+        viewport_scroll_y: win_scroll_y,
         doc_url: doc_url,
     };
     return renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts);
