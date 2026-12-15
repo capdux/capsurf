@@ -3729,6 +3729,9 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var frameListeners = new Map();
             \\  var frameCurrentEvent = undefined;
             \\  var frameErrDepth = 0;
+            \\  var frameScrollX = 0;
+            \\  var frameScrollY = 0;
+            \\  var frameScrollendTimer = null;
             \\  function FrameFunction() {
             \\    var fn = Function.apply(null, arguments);
             \\    try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
@@ -3822,6 +3825,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    document: initialDoc,
             \\    get parent() {
             \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (iframeEl.ownerDocument && iframeEl.ownerDocument === contentWindow.document) return null;
             \\      if (parentWin && parentWin.parent === null) return null;
             \\      if (!parentWin) return null;
             \\      if (shouldWrapParentForCaller()) return wrapCrossOriginWin(parentWin);
@@ -3839,6 +3843,28 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    onload: null,
             \\    onerror: null,
             \\    onmessageerror: null,
+            \\    onbeforeunload: null,
+            \\    onunload: null,
+            \\    onscroll: null,
+            \\    onscrollend: null,
+            \\    _capsurf_resetForNewDocument: function () {
+            \\      frameListeners.clear();
+            \\      if (frameScrollendTimer !== null && typeof clearTimeout === "function") {
+            \\        try { clearTimeout(frameScrollendTimer); } catch (_) {}
+            \\      }
+            \\      frameScrollendTimer = null;
+            \\      frameScrollX = 0;
+            \\      frameScrollY = 0;
+            \\      rawContentWindow.onmessage = null;
+            \\      rawContentWindow.onload = null;
+            \\      rawContentWindow.onerror = null;
+            \\      rawContentWindow.onmessageerror = null;
+            \\      rawContentWindow.onbeforeunload = null;
+            \\      rawContentWindow.onunload = null;
+            \\      rawContentWindow.onhashchange = null;
+            \\      rawContentWindow.onscroll = null;
+            \\      rawContentWindow.onscrollend = null;
+            \\    },
             \\    get length() {
             \\      var d = this.document;
             \\      if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;
@@ -4075,6 +4101,117 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  Object.defineProperty(contentWindow, "innerHeight", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "height"); } });
             \\  Object.defineProperty(contentWindow, "outerWidth", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "width"); } });
             \\  Object.defineProperty(contentWindow, "outerHeight", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "height"); } });
+            \\  Object.defineProperty(contentWindow, "scrollX", { enumerable: true, configurable: true, get: function () { return frameScrollX; } });
+            \\  Object.defineProperty(contentWindow, "scrollY", { enumerable: true, configurable: true, get: function () { return frameScrollY; } });
+            \\  Object.defineProperty(contentWindow, "pageXOffset", { enumerable: true, configurable: true, get: function () { return frameScrollX; } });
+            \\  Object.defineProperty(contentWindow, "pageYOffset", { enumerable: true, configurable: true, get: function () { return frameScrollY; } });
+            \\  function dispatchFrameScrollEvt(evName) {
+            \\    var EvCtor = g.Event || (typeof Event === "function" ? Event : null);
+            \\    if (typeof EvCtor !== "function") return;
+            \\    var doc = contentWindow.document;
+            \\    if (doc && typeof doc.dispatchEvent === "function") {
+            \\      var evDoc = new EvCtor(evName, { bubbles: true, cancelable: false });
+            \\      try { evDoc._isTrusted = true; } catch (_) {}
+            \\      try { doc.dispatchEvent(evDoc); } catch (_) {}
+            \\    }
+            \\    var evWin = new EvCtor(evName, { bubbles: false, cancelable: false });
+            \\    try { evWin._isTrusted = true; } catch (_) {}
+            \\    try { contentWindow.dispatchEvent(evWin); } catch (_) {}
+            \\  }
+            \\  function parseFrameScrollArgs(args, defX, defY) {
+            \\    if (args.length === 1) {
+            \\      var a0 = args[0];
+            \\      if (a0 !== undefined && a0 !== null && typeof a0 !== "object") {
+            \\        throw new TypeError("Failed to execute 'scroll': parameter 1 is not of type 'ScrollToOptions'.");
+            \\      }
+            \\    }
+            \\    var tx = defX;
+            \\    var ty = defY;
+            \\    if (args.length >= 1) {
+            \\      var first = args[0];
+            \\      if (first && typeof first === "object") {
+            \\        if (first.behavior !== undefined) {
+            \\          var beh = String(first.behavior);
+            \\          if (beh !== "auto" && beh !== "instant" && beh !== "smooth") {
+            \\            throw new TypeError("Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
+            \\          }
+            \\        }
+            \\        if (first.left !== undefined) tx = Number(first.left) || 0;
+            \\        else if (first.x !== undefined) tx = Number(first.x) || 0;
+            \\        if (first.top !== undefined) ty = Number(first.top) || 0;
+            \\        else if (first.y !== undefined) ty = Number(first.y) || 0;
+            \\      } else if (args.length >= 2) {
+            \\        tx = Number(first) || 0;
+            \\        ty = Number(args[1]) || 0;
+            \\      }
+            \\    }
+            \\    return [tx, ty];
+            \\  }
+            \\  function getFrameScrollBounds() {
+            \\    var vw = Number(contentWindow.innerWidth) || 300;
+            \\    var vh = Number(contentWindow.innerHeight) || 150;
+            \\    var sw = vw;
+            \\    var sh = vh;
+            \\    var doc = contentWindow.document;
+            \\    var de = doc && doc.documentElement;
+            \\    if (de) {
+            \\      try {
+            \\        var dsw = Number(de.scrollWidth);
+            \\        var dsh = Number(de.scrollHeight);
+            \\        if (Number.isFinite(dsw) && dsw > sw) sw = dsw;
+            \\        if (Number.isFinite(dsh) && dsh > sh) sh = dsh;
+            \\      } catch (_) {}
+            \\    }
+            \\    if ((sw <= vw || sh <= vh) && doc && doc.body && doc.body.children) {
+            \\      var ch = doc.body.children;
+            \\      for (var ci = 0; ci < ch.length; ci++) {
+            \\        var c = ch[ci];
+            \\        if (!c || !c.style) continue;
+            \\        var cw = parseFloat(c.style.width);
+            \\        var chh = parseFloat(c.style.height);
+            \\        if (Number.isFinite(cw) && cw > sw) sw = cw;
+            \\        if (Number.isFinite(chh) && chh > sh) sh = chh;
+            \\      }
+            \\    }
+            \\    return [Math.max(0, sw - vw), Math.max(0, sh - vh)];
+            \\  }
+            \\  function applyFrameScrollTo(rawX, rawY) {
+            \\    var tx = Number.isNaN(rawX) ? 0 : rawX;
+            \\    var ty = Number.isNaN(rawY) ? 0 : rawY;
+            \\    var bounds = getFrameScrollBounds();
+            \\    tx = Math.max(0, Math.min(tx, bounds[0]));
+            \\    ty = Math.max(0, Math.min(ty, bounds[1]));
+            \\    var prevX = frameScrollX;
+            \\    var prevY = frameScrollY;
+            \\    frameScrollX = tx;
+            \\    frameScrollY = ty;
+            \\    var doc = contentWindow.document;
+            \\    if (doc && doc.documentElement) {
+            \\      try { doc.documentElement._scrollLeft = tx; } catch (_) {}
+            \\      try { doc.documentElement._scrollTop = ty; } catch (_) {}
+            \\    }
+            \\    if (prevX !== tx || prevY !== ty) {
+            \\      dispatchFrameScrollEvt("scroll");
+            \\      if (frameScrollendTimer !== null && typeof clearTimeout === "function") {
+            \\        try { clearTimeout(frameScrollendTimer); } catch (_) {}
+            \\      }
+            \\      if (typeof setTimeout === "function") {
+            \\        frameScrollendTimer = setTimeout(function () {
+            \\          frameScrollendTimer = null;
+            \\          dispatchFrameScrollEvt("scrollend");
+            \\        }, 0);
+            \\      }
+            \\    }
+            \\  }
+            \\  contentWindow.scrollTo = function () {
+            \\    var xy = parseFrameScrollArgs(arguments, frameScrollX, frameScrollY);
+            \\    applyFrameScrollTo(xy[0], xy[1]);
+            \\  };
+            \\  contentWindow.scroll = contentWindow.scrollTo;
+            \\  contentWindow.scrollBy = function () {
+            \\    var dxy = parseFrameScrollArgs(arguments, 0, 0);
+            \\    applyFrameScrollTo(frameScrollX + dxy[0], frameScrollY + dxy[1]);
+            \\  };
             \\  contentWindow.postMessage = function (message, targetOrigin, transfer) {
             \\    var fn = g.__capsurf_postMessage;
             \\    if (typeof fn === "function") {
@@ -4321,7 +4458,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        for (var nfi = 0; nfi < nestedFrames.length; nfi++) {
             \\          var nf = nestedFrames[nfi];
             \\          if (nf && !nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function") {
-            \\            globalThis.__capsurf_on_iframe_connected(nf);
+            \\            globalThis.__capsurf_on_iframe_connected(nf, allowScripts ? undefined : { forceLazy: true });
             \\          }
             \\        }
             \\      } catch (e) {}
@@ -4352,6 +4489,13 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                  })(hFn);
             \\                } catch (e) {}
             \\              }
+            \\            }
+            \\          }
+            \\          if (tagLower === "img" && typeof globalThis.__capsurf_triggerImageLoad === "function") {
+            \\            var imgSrc = el.getAttribute("src");
+            \\            var imgLoadAttr = String(el.getAttribute("loading") || "").trim().toLowerCase();
+            \\            if (imgSrc && imgLoadAttr !== "lazy") {
+            \\              try { globalThis.__capsurf_triggerImageLoad(el, imgSrc); } catch (_eImg) {}
             \\            }
             \\          }
             \\        }
@@ -4396,6 +4540,8 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  if (!iframeEl) return;
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
+            \\  } else if (iframeEl._hasLoadedDocument && typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {
+            \\    try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  Promise.resolve().then(function () {
@@ -4461,6 +4607,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    try {
             \\      iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
             \\    } catch (e) {}
+            \\    if (typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {
+            \\      try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
+            \\    }
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  function decodeDataUrlInfo(urlStr) {
@@ -4653,7 +4802,14 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (iframeEl._navSeq !== seq) return;
             \\        return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime } : undefined)).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
-            \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\          if (typeof setTimeout === "function") {
+            \\            setTimeout(function () {
+            \\              if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
+            \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\            }, 0);
+            \\          } else if (iframeEl.isConnected) {
+            \\            globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\          }
             \\        });
             \\      });
             \\      return;
@@ -5569,7 +5725,11 @@ fn iiIsOwnerWindowDetached(ctx: *JSContext, el: JSValue): bool {
     const det = unsafe { JS_GetPropertyStr(ctx, dv, "_detached") };
     const is_det = iiIsTruthy(ctx, det);
     JS_FreeValue(ctx, det);
-    return is_det;
+    if (is_det) return true;
+    const par = unsafe { JS_GetPropertyStr(ctx, dv, "parent") };
+    const is_par_null = jsIsNull(par);
+    JS_FreeValue(ctx, par);
+    return is_par_null;
 }
 
 @c fn qjs_iframe_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

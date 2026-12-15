@@ -346,6 +346,7 @@ struct GridBaselineItemRecord {
     item_box_id: u32,
     item_tid: taffy.NodeId,
     is_last_baseline: bool = false,
+    is_row_axis: bool = false,
 }
 
 struct ReplacedMeasureEntry {
@@ -384,6 +385,8 @@ struct SubgridRecord {
     parent_avail_h: f32? = null,
     is_vertical_wm: bool = false,
     parent_inline_grid_auto_w: bool = false,
+    eff_standalone_w: f32? = null,
+    eff_standalone_h: f32? = null,
     proxy_tids: std.ArrayListUnmanaged(taffy.NodeId) = std.ArrayListUnmanaged(taffy.NodeId).empty,
     child_cells: std.ArrayListUnmanaged(SubgridChildCell) = std.ArrayListUnmanaged(SubgridChildCell).empty,
 }
@@ -719,7 +722,10 @@ fn td_resolveDefiniteGridRowAreaHeight(
     let start_idx: usize = 0;
     let end_idx: usize = 1;
     if (gp := c_gp) {
-        if (gp.row_start_raw.len > 0 || gp.row_end_raw.len > 0 || gp.grid_area_raw.len > 0) {
+        const has_named_row = (gp.row_start == 0 && gp.row_span == 0 && gp.row_start_raw.len > 0)
+            || (gp.row_end == 0 && gp.row_span == 0 && gp.row_end_raw.len > 0)
+            || (gp.row_start == 0 && gp.row_end == 0 && gp.row_span == 0 && gp.grid_area_raw.len > 0);
+        if (has_named_row) {
             if (rows.len != 1) return null;
         } else if (gp.row_start > 0) {
             start_idx = @intCast(gp.row_start - 1);
@@ -779,7 +785,10 @@ fn td_resolveDefiniteGridColAreaWidth(
     let start_idx: usize = 0;
     let end_idx: usize = 1;
     if (gp := c_gp) {
-        if (gp.col_start_raw.len > 0 || gp.col_end_raw.len > 0 || gp.grid_area_raw.len > 0) {
+        const has_named_col = (gp.col_start == 0 && gp.col_span == 0 && gp.col_start_raw.len > 0)
+            || (gp.col_end == 0 && gp.col_span == 0 && gp.col_end_raw.len > 0)
+            || (gp.col_start == 0 && gp.col_end == 0 && gp.col_span == 0 && gp.grid_area_raw.len > 0);
+        if (has_named_col) {
             if (cols.len != 1) return null;
         } else if (gp.col_start > 0) {
             start_idx = @intCast(gp.col_start - 1);
@@ -2478,6 +2487,7 @@ fn td_applyReplacedMeasurement(
     is_height_intrinsic: bool,
     width_reverted_to_ua: bool,
     height_reverted_to_ua: bool,
+    parent_def_row: bool,
 ): taffy.MeasureContext?! {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
@@ -2899,6 +2909,26 @@ fn td_applyReplacedMeasurement(
         if (stretch_cross_w && stretch_cross_h) {
             style.aspect_ratio = null;
             eff_measure_ratio = null;
+        } else if (stretch_cross_h && !stretch_cross_w && parent_def_row) {
+            if (ph := parent_avail_h) {
+                if (std.math.isFinite(ph) && ph >= 0.0) {
+                    const mt = style.margin.top.resolveOrZero(parent_avail_w);
+                    const mb = style.margin.bottom.resolveOrZero(parent_avail_w);
+                    const stretched_h = @max(0.0, ph - mt - mb);
+                    style.size.height = taffy.Dimension.length(stretched_h);
+                    if (r := eff_measure_ratio) {
+                        if (style.size.width.isAuto() && r > 0.0) {
+                            const pad_bdr_h = style.padding.top.resolveOrZero(parent_avail_w) + style.padding.bottom.resolveOrZero(parent_avail_w)
+                                + style.border.top.resolveOrZero(parent_avail_w) + style.border.bottom.resolveOrZero(parent_avail_w);
+                            const pad_bdr_w = style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+                                + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w);
+                            const content_h = if (style.box_sizing == .BorderBox) @max(0.0, stretched_h - pad_bdr_h) else stretched_h;
+                            const content_w = content_h * r;
+                            style.size.width = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (content_w + pad_bdr_w) else content_w);
+                        }
+                    }
+                }
+            }
         }
     }
     const need_stretch_ratio_measure = (parent_in_grid && (stretch_cross_w || stretch_cross_h))
@@ -4794,6 +4824,85 @@ fn td_isSubgridTid(ctx: *const TaffyDriverCtx, tid: taffy.NodeId): bool {
     return false;
 }
 
+fn td_resolveStandaloneAxisTrackSize(
+    tracks: []const taffy.TrackSizingFunction,
+    container_inner: f32?,
+    gap_px: f32,
+    start_0: u32,
+    end_0: u32,
+): f32? {
+    if (tracks.len == 0) return container_inner;
+    const s: usize = @intCast(start_0);
+    const e: usize = @intCast(end_0);
+    if (e <= s || e > tracks.len) return null;
+
+    let all_direct = true;
+    let direct_sum: f32 = 0.0;
+    let di: usize = s;
+    while (di < e) : (di += 1) {
+        if (sz := td_resolveDefiniteSingleTrack(tracks[di], container_inner)) {
+            direct_sum += sz;
+        } else {
+            all_direct = false;
+            break;
+        }
+    }
+    if (all_direct) {
+        const sp = e - s;
+        return direct_sum + (if (sp > 1) gap_px * @as(f32, @floatFromInt(sp - 1)) else 0.0);
+    }
+
+    const ci = container_inner ?? return null;
+    if (!std.math.isFinite(ci) || ci < 0.0) return null;
+    let fixed_sum: f32 = 0.0;
+    let total_fr: f32 = 0.0;
+    let ti: usize = 0;
+    while (ti < tracks.len) : (ti += 1) {
+        const tf = tracks[ti];
+        if (tf.kind == .Fr) {
+            total_fr += tf.value;
+        } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
+            total_fr += tf.max_value;
+        } else if (sz := td_resolveDefiniteSingleTrack(tf, container_inner)) {
+            fixed_sum += sz;
+        } else {
+            return null;
+        }
+    }
+    const total_gaps = if (tracks.len > 1) gap_px * @as(f32, @floatFromInt(tracks.len - 1)) else 0.0;
+    const free_space = @max(0.0, ci - fixed_sum - total_gaps);
+    const fr_unit: f32 = if (total_fr > 0.0) (free_space / @max(1.0, total_fr)) else 0.0;
+
+    let sum: f32 = 0.0;
+    let ri: usize = s;
+    while (ri < e) : (ri += 1) {
+        const tf = tracks[ri];
+        if (tf.kind == .Fr) {
+            sum += tf.value * fr_unit;
+        } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
+            let sz = tf.max_value * fr_unit;
+            if (mn := td_resolveTrackBound(tf.min_kind, tf.min_value, ci)) {
+                if (mn > sz) sz = mn;
+            }
+            sum += sz;
+        } else if (sz := td_resolveDefiniteSingleTrack(tf, container_inner)) {
+            sum += sz;
+        } else {
+            return null;
+        }
+    }
+    const sp = e - s;
+    return sum + (if (sp > 1) gap_px * @as(f32, @floatFromInt(sp - 1)) else 0.0);
+}
+
+fn td_findSubgridIndexByTid(ctx: *const TaffyDriverCtx, tid: taffy.NodeId): usize? {
+    let idx: usize = 0;
+    while (idx < ctx.subgrids.items.len) : (idx += 1) {
+        if (ctx.subgrids.items[idx].tid == tid) return idx;
+    }
+    return null;
+}
+
 /// Before Pass 1: injects virtual per-track sizing proxies and edge-MBP spacers into parent grids
 /// for all subgrids, so parent `auto` / `minmax` / `fr` tracks accurately incorporate subgrid items.
 fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
@@ -4809,20 +4918,32 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
     const TSize = taffy.Size;
     const TAvail = taffy.AvailableSpace;
 
-    // Process subgrids inner-to-outer (or outer-to-inner) to inject proxies into their parent grid.
-    for (*rec of ctx.subgrids.items) {
-        if (rec.tid == NULL_TAFFY_NODE || rec.parent_tid == NULL_TAFFY_NODE) continue;
-        td_assignSubgridChildCells(ctx, &rec)?;
+    // Process subgrids outer-to-inner to propagate standalone axis sizes and inject proxies.
+    let sg_i: usize = 0;
+    while (sg_i < ctx.subgrids.items.len) : (sg_i += 1) {
+        if (ctx.subgrids.items[sg_i].tid == NULL_TAFFY_NODE || ctx.subgrids.items[sg_i].parent_tid == NULL_TAFFY_NODE) continue;
+        td_assignSubgridChildCells(ctx, &ctx.subgrids.items[sg_i])?;
 
-        const s_style = ctx.taffy_tree.style(rec.tid) catch continue;
-        const p_style = ctx.taffy_tree.style(rec.parent_tid) catch continue;
+        const rec_tid = ctx.subgrids.items[sg_i].tid;
+        const rec_parent_tid = ctx.subgrids.items[sg_i].parent_tid;
+        const rec_subgrid_cols = ctx.subgrids.items[sg_i].subgrid_cols;
+        const rec_subgrid_rows = ctx.subgrids.items[sg_i].subgrid_rows;
+        const rec_col_start_0 = ctx.subgrids.items[sg_i].col_start_0;
+        const rec_col_span = ctx.subgrids.items[sg_i].col_span;
+        const rec_row_start_0 = ctx.subgrids.items[sg_i].row_start_0;
+        const rec_row_span = ctx.subgrids.items[sg_i].row_span;
+        const rec_p_aw = ctx.subgrids.items[sg_i].parent_avail_w;
+        const rec_p_ah_opt = ctx.subgrids.items[sg_i].parent_avail_h;
 
-        const p_aw = rec.parent_avail_w;
-        const p_ah = rec.parent_avail_h ?? 0.0;
+        const s_style = ctx.taffy_tree.style(rec_tid) catch continue;
+        const p_style = ctx.taffy_tree.style(rec_parent_tid) catch continue;
+
+        const p_aw = rec_p_aw;
+        const p_ah = rec_p_ah_opt ?? 0.0;
         const p_col_gap = p_style.gap.width.resolveOrZero(p_aw);
         const p_row_gap = p_style.gap.height.resolveOrZero(p_ah);
-        const s_col_gap = if (rec.col_gap_is_normal) p_col_gap else rec.orig_col_gap.resolveOrZero(p_aw);
-        const s_row_gap = if (rec.row_gap_is_normal) p_row_gap else rec.orig_row_gap.resolveOrZero(p_ah);
+        const s_col_gap = if (ctx.subgrids.items[sg_i].col_gap_is_normal) p_col_gap else ctx.subgrids.items[sg_i].orig_col_gap.resolveOrZero(p_aw);
+        const s_row_gap = if (ctx.subgrids.items[sg_i].row_gap_is_normal) p_row_gap else ctx.subgrids.items[sg_i].orig_row_gap.resolveOrZero(p_ah);
         const half_diff_col: f32 = (s_col_gap - p_col_gap) * 0.5;
         const half_diff_row: f32 = (s_row_gap - p_row_gap) * 0.5;
 
@@ -4830,26 +4951,102 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         const mbp_r = s_style.margin.right.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw);
         const mbp_t = s_style.margin.top.resolveOrZero(p_aw) + s_style.border.top.resolveOrZero(p_aw) + s_style.padding.top.resolveOrZero(p_aw);
         const mbp_b = s_style.margin.bottom.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw);
+        const bp_w = s_style.border.left.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.left.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw);
+        const bp_h = s_style.border.top.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.top.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw);
 
-        // Compute available width for measuring children when columns are standalone.
-        let standalone_child_w: f32? = null;
-        if (!rec.subgrid_cols && rec.subgrid_rows) {
+        const parent_sg_opt = td_findSubgridIndexByTid(ctx, rec_parent_tid);
+
+        // Compute subgrid's definite inner size on standalone axes (and propagate across nested subgrids).
+        let sub_inner_w: f32? = null;
+        if (!rec_subgrid_cols) {
             if (sw := s_style.size.width.resolve(p_aw)) {
-                standalone_child_w = @max(0.0, sw - s_style.border.left.resolveOrZero(p_aw) - s_style.border.right.resolveOrZero(p_aw) - s_style.padding.left.resolveOrZero(p_aw) - s_style.padding.right.resolveOrZero(p_aw));
-            } else if (p_style.grid_template_columns.len > @as(usize, rec.col_start_0)) {
-                if (dw := td_resolveDefiniteSingleTrack(p_style.grid_template_columns[@as(usize, rec.col_start_0)], p_aw)) {
-                    standalone_child_w = @max(0.0, dw - mbp_l - mbp_r);
+                sub_inner_w = @max(0.0, if (s_style.box_sizing == .BorderBox) (sw - bp_w) else sw);
+            } else if (p_style.grid_template_columns.len > @as(usize, rec_col_start_0)) {
+                if (dw := td_resolveDefiniteSingleTrack(p_style.grid_template_columns[@as(usize, rec_col_start_0)], p_aw)) {
+                    sub_inner_w = @max(0.0, dw - mbp_l - mbp_r);
+                }
+            } else if (psg := parent_sg_opt) {
+                if (pw := ctx.subgrids.items[psg].eff_standalone_w) {
+                    sub_inner_w = @max(0.0, pw - mbp_l - mbp_r);
                 }
             }
+            ctx.subgrids.items[sg_i].eff_standalone_w = td_resolveStandaloneAxisTrackSize(s_style.grid_template_columns, sub_inner_w, s_col_gap, 0, 1) ?? sub_inner_w;
+        } else if (psg := parent_sg_opt) {
+            ctx.subgrids.items[sg_i].eff_standalone_w = ctx.subgrids.items[psg].eff_standalone_w;
         }
 
-        // Inject per-child sizing proxies into parent grid.
-        for (cell of rec.child_cells.items) {
+        let sub_inner_h: f32? = null;
+        if (!rec_subgrid_rows) {
+            if (sh := s_style.size.height.resolve(rec_p_ah_opt)) {
+                sub_inner_h = @max(0.0, if (s_style.box_sizing == .BorderBox) (sh - bp_h) else sh);
+            } else if (p_style.grid_template_rows.len > @as(usize, rec_row_start_0)) {
+                if (dh := td_resolveDefiniteSingleTrack(p_style.grid_template_rows[@as(usize, rec_row_start_0)], rec_p_ah_opt)) {
+                    sub_inner_h = @max(0.0, dh - mbp_t - mbp_b);
+                }
+            } else if (psg := parent_sg_opt) {
+                if (ph := ctx.subgrids.items[psg].eff_standalone_h) {
+                    sub_inner_h = @max(0.0, ph - mbp_t - mbp_b);
+                }
+            }
+            ctx.subgrids.items[sg_i].eff_standalone_h = td_resolveStandaloneAxisTrackSize(s_style.grid_template_rows, sub_inner_h, s_row_gap, 0, 1) ?? sub_inner_h;
+        } else if (psg := parent_sg_opt) {
+            ctx.subgrids.items[sg_i].eff_standalone_h = ctx.subgrids.items[psg].eff_standalone_h;
+        }
+
+        // Resolve target owning grid for proxy injection (walks up nested subgrids sharing a subgridded axis).
+        let target_parent_tid = rec_parent_tid;
+        let target_sg_idx = sg_i;
+        let col_off_total: u32 = rec_col_start_0;
+        let row_off_total: u32 = rec_row_start_0;
+        let walk_guard: usize = 0;
+        while (walk_guard < 16) : (walk_guard += 1) {
+            const anc_opt = td_findSubgridIndexByTid(ctx, target_parent_tid);
+            if (anc_idx := anc_opt) {
+                const anc = ctx.subgrids.items[anc_idx];
+                if ((rec_subgrid_cols && anc.subgrid_cols) || (rec_subgrid_rows && anc.subgrid_rows)) {
+                    if (rec_subgrid_cols && anc.subgrid_cols) col_off_total += anc.col_start_0;
+                    if (rec_subgrid_rows && anc.subgrid_rows) row_off_total += anc.row_start_0;
+                    target_parent_tid = anc.parent_tid;
+                    target_sg_idx = anc_idx;
+                    continue;
+                }
+            }
+            break;
+        }
+
+        // Inject per-child sizing proxies into owning parent grid.
+        let ci: usize = 0;
+        while (ci < ctx.subgrids.items[sg_i].child_cells.items.len) : (ci += 1) {
+            const cell = ctx.subgrids.items[sg_i].child_cells.items[ci];
             if (td_isSubgridTid(ctx, cell.tid)) continue;
             const cst = ctx.taffy_tree.style(cell.tid) catch continue;
+
+            let cell_avail_w: f32? = null;
+            if (!rec_subgrid_cols) {
+                cell_avail_w = td_resolveStandaloneAxisTrackSize(
+                    s_style.grid_template_columns,
+                    sub_inner_w,
+                    s_col_gap,
+                    cell.col_start_0,
+                    cell.col_end_0,
+                ) ?? sub_inner_w;
+            }
+            let cell_avail_h: f32? = null;
+            if (!rec_subgrid_rows) {
+                cell_avail_h = td_resolveStandaloneAxisTrackSize(
+                    s_style.grid_template_rows,
+                    sub_inner_h,
+                    s_row_gap,
+                    cell.row_start_0,
+                    cell.row_end_0,
+                ) ?? sub_inner_h;
+            } else if (inh_h := ctx.subgrids.items[sg_i].eff_standalone_h) {
+                cell_avail_h = inh_h;
+            }
+
             const meas_avail = TSize<TAvail>{
-                width: if (scw := standalone_child_w) TAvail.definite(scw) else TAvail.maxContent(),
-                height: TAvail.maxContent(),
+                width: if (scw := cell_avail_w) TAvail.definite(scw) else TAvail.maxContent(),
+                height: if (sch := cell_avail_h) TAvail.definite(sch) else TAvail.maxContent(),
             };
             ctx.taffy_tree.computeLayoutWithMeasure(cell.tid, meas_avail, td_measureTaffyNode, null) catch continue;
             const clay = ctx.taffy_tree.layout(cell.tid) catch continue;
@@ -4858,14 +5055,14 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             px_style.display = .Block;
             px_style.box_sizing = .BorderBox;
 
-            if (rec.subgrid_cols) {
-                const pc0: i16 = @intCast(rec.col_start_0 + cell.col_start_0 + 1);
-                const pc1: i16 = @intCast(rec.col_start_0 + cell.col_end_0 + 1);
+            if (rec_subgrid_cols) {
+                const pc0: i16 = @intCast(col_off_total + cell.col_start_0 + 1);
+                const pc1: i16 = @intCast(col_off_total + cell.col_end_0 + 1);
                 px_style.grid_column.start = taffy.GridPlacement.line(pc0);
                 px_style.grid_column.end = taffy.GridPlacement.line(pc1);
                 px_style.size.width = taffy.Dimension.length(@max(0.0, clay.size.width));
                 const extra_l: f32 = if (cell.col_start_0 == 0) mbp_l else half_diff_col;
-                const extra_r: f32 = if (cell.col_end_0 >= rec.col_span) mbp_r else half_diff_col;
+                const extra_r: f32 = if (cell.col_end_0 >= rec_col_span) mbp_r else half_diff_col;
                 const ml = cst.margin.left.resolveOrZero(p_aw) + extra_l;
                 const mr = cst.margin.right.resolveOrZero(p_aw) + extra_r;
                 px_style.margin.left = taffy.LengthPercentageAuto.length(ml);
@@ -4875,14 +5072,14 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 px_style.size.width = taffy.Dimension.length(0.0);
             }
 
-            if (rec.subgrid_rows) {
-                const pr0: i16 = @intCast(rec.row_start_0 + cell.row_start_0 + 1);
-                const pr1: i16 = @intCast(rec.row_start_0 + cell.row_end_0 + 1);
+            if (rec_subgrid_rows) {
+                const pr0: i16 = @intCast(row_off_total + cell.row_start_0 + 1);
+                const pr1: i16 = @intCast(row_off_total + cell.row_end_0 + 1);
                 px_style.grid_row.start = taffy.GridPlacement.line(pr0);
                 px_style.grid_row.end = taffy.GridPlacement.line(pr1);
                 px_style.size.height = taffy.Dimension.length(@max(0.0, clay.size.height));
                 const extra_t: f32 = if (cell.row_start_0 == 0) mbp_t else half_diff_row;
-                const extra_b: f32 = if (cell.row_end_0 >= rec.row_span) mbp_b else half_diff_row;
+                const extra_b: f32 = if (cell.row_end_0 >= rec_row_span) mbp_b else half_diff_row;
                 const mt = cst.margin.top.resolveOrZero(p_aw) + extra_t;
                 const mb = cst.margin.bottom.resolveOrZero(p_aw) + extra_b;
                 px_style.margin.top = taffy.LengthPercentageAuto.length(mt);
@@ -4893,71 +5090,71 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             }
 
             const ptid = ctx.taffy_tree.newLeaf(px_style)?;
-            ctx.taffy_tree.addChild(rec.parent_tid, ptid)?;
-            rec.proxy_tids.append(ctx.allocator, ptid)?;
+            ctx.taffy_tree.addChild(target_parent_tid, ptid)?;
+            ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, ptid)?;
         }
 
         // Inject edge-MBP spacer proxies so empty first/last subgrid tracks still size for MBP.
-        if (rec.subgrid_cols) {
+        if (rec_subgrid_cols) {
             if (mbp_l > 0.0) {
                 let sp_st = taffy.Style{};
-                sp_st.grid_column.start = taffy.GridPlacement.line(@intCast(rec.col_start_0 + 1));
-                sp_st.grid_column.end = taffy.GridPlacement.line(@intCast(rec.col_start_0 + 2));
+                sp_st.grid_column.start = taffy.GridPlacement.line(@intCast(col_off_total + 1));
+                sp_st.grid_column.end = taffy.GridPlacement.line(@intCast(col_off_total + 2));
                 sp_st.grid_row = s_style.grid_row;
                 sp_st.size.width = taffy.Dimension.length(mbp_l);
                 sp_st.size.height = taffy.Dimension.length(0.0);
                 const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                ctx.taffy_tree.addChild(rec.parent_tid, stid)?;
-                rec.proxy_tids.append(ctx.allocator, stid)?;
+                ctx.taffy_tree.addChild(target_parent_tid, stid)?;
+                ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
             }
             if (mbp_r > 0.0) {
                 let sp_st = taffy.Style{};
-                const last_c: i16 = @intCast(rec.col_start_0 + rec.col_span);
+                const last_c: i16 = @intCast(col_off_total + rec_col_span);
                 sp_st.grid_column.start = taffy.GridPlacement.line(last_c);
                 sp_st.grid_column.end = taffy.GridPlacement.line(last_c + 1);
                 sp_st.grid_row = s_style.grid_row;
                 sp_st.size.width = taffy.Dimension.length(mbp_r);
                 sp_st.size.height = taffy.Dimension.length(0.0);
                 const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                ctx.taffy_tree.addChild(rec.parent_tid, stid)?;
-                rec.proxy_tids.append(ctx.allocator, stid)?;
+                ctx.taffy_tree.addChild(target_parent_tid, stid)?;
+                ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
             }
         }
-        if (rec.subgrid_rows) {
+        if (rec_subgrid_rows) {
             if (mbp_t > 0.0) {
                 let sp_st = taffy.Style{};
-                sp_st.grid_row.start = taffy.GridPlacement.line(@intCast(rec.row_start_0 + 1));
-                sp_st.grid_row.end = taffy.GridPlacement.line(@intCast(rec.row_start_0 + 2));
+                sp_st.grid_row.start = taffy.GridPlacement.line(@intCast(row_off_total + 1));
+                sp_st.grid_row.end = taffy.GridPlacement.line(@intCast(row_off_total + 2));
                 sp_st.grid_column = s_style.grid_column;
                 sp_st.size.width = taffy.Dimension.length(0.0);
                 sp_st.size.height = taffy.Dimension.length(mbp_t);
                 const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                ctx.taffy_tree.addChild(rec.parent_tid, stid)?;
-                rec.proxy_tids.append(ctx.allocator, stid)?;
+                ctx.taffy_tree.addChild(target_parent_tid, stid)?;
+                ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
             }
             if (mbp_b > 0.0) {
                 let sp_st = taffy.Style{};
-                const last_r: i16 = @intCast(rec.row_start_0 + rec.row_span);
+                const last_r: i16 = @intCast(row_off_total + rec_row_span);
                 sp_st.grid_row.start = taffy.GridPlacement.line(last_r);
                 sp_st.grid_row.end = taffy.GridPlacement.line(last_r + 1);
                 sp_st.grid_column = s_style.grid_column;
                 sp_st.size.width = taffy.Dimension.length(0.0);
                 sp_st.size.height = taffy.Dimension.length(mbp_b);
                 const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                ctx.taffy_tree.addChild(rec.parent_tid, stid)?;
-                rec.proxy_tids.append(ctx.allocator, stid)?;
+                ctx.taffy_tree.addChild(target_parent_tid, stid)?;
+                ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
             }
         }
 
         // Temporarily suppress subgrid's own size in subgridded axes during Pass 1 so proxies size parent tracks cleanly.
         let mut_s = s_style;
-        if (rec.subgrid_cols) {
+        if (rec_subgrid_cols) {
             mut_s.size.width = taffy.Dimension.length(0.0);
         }
-        if (rec.subgrid_rows) {
+        if (rec_subgrid_rows) {
             mut_s.size.height = taffy.Dimension.length(0.0);
         }
-        td_setStylePreservingTracks(ctx, rec.tid, mut_s)?;
+        td_setStylePreservingTracks(ctx, rec_tid, mut_s)?;
     }
 
     // For inline-grid parents with `width: auto` that deferred fit-content measurement until proxies were injected:
@@ -5927,6 +6124,8 @@ fn td_buildTaffySubtree(
     let has_grid_pct_rec = false;
     let is_grid_baseline_item = false;
     let is_grid_last_baseline = false;
+    let is_grid_justify_baseline_item = false;
+    let is_grid_justify_last_baseline = false;
 
     if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
         const def_col = (parent_grid_flags & 1) != 0;
@@ -6045,6 +6244,22 @@ fn td_buildTaffySubtree(
             is_grid_baseline_item = true;
             is_grid_last_baseline = eff_is_last_bl;
             style.align_self = if (is_grid_last_baseline) .End else .Start;
+        }
+        let eff_j_first_bl = false;
+        let eff_j_last_bl = false;
+        if (style.justify_self != .Auto) {
+            eff_j_first_bl = (style.justify_self == .Baseline);
+            eff_j_last_bl = (style.justify_self == .LastBaseline);
+        } else {
+            eff_j_first_bl = (parent_justify_items == .Baseline);
+            eff_j_last_bl = (parent_justify_items == .LastBaseline);
+        }
+        if ((eff_j_first_bl || eff_j_last_bl)
+            && !style.margin.left.isAuto() && !style.margin.right.isAuto())
+        {
+            is_grid_justify_baseline_item = true;
+            is_grid_justify_last_baseline = eff_j_last_bl;
+            style.justify_self = if (is_grid_justify_last_baseline) .End else .Start;
         }
     }
 
@@ -6766,6 +6981,7 @@ fn td_buildTaffySubtree(
             has_gp && td_isContentIntrinsic(gp_val.height_intrinsic),
             has_gp && gp_val.width_reverted_to_ua,
             has_gp && gp_val.height_reverted_to_ua,
+            parent_in_grid && (parent_grid_flags & 2) != 0,
         )?;
     }
 
@@ -7088,6 +7304,16 @@ fn td_buildTaffySubtree(
             item_box_id: box_id,
             item_tid: tid,
             is_last_baseline: is_grid_last_baseline,
+            is_row_axis: false,
+        })?;
+    }
+    if (is_grid_justify_baseline_item && node.parent != NULL_BOX_ID) {
+        ctx.grid_baseline_items.append(ctx.allocator, GridBaselineItemRecord{
+            grid_box_id: node.parent,
+            item_box_id: box_id,
+            item_tid: tid,
+            is_last_baseline: is_grid_justify_last_baseline,
+            is_row_axis: true,
         })?;
     }
 
@@ -10529,9 +10755,72 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+/// Finds the horizontal distance from `box_id`'s left border edge to the first/last
+/// in-flow vertical text line's central baseline inside `box_id` (CSS Align 3 §9 / Writing Modes).
+fn td_findVerticalBaselineOffset(
+    ctx: *TaffyDriverCtx,
+    box_id: u32,
+    is_vrl: bool,
+    is_last: bool,
+    depth: usize,
+): f32? {
+    if (depth > 32 || box_id == NULL_BOX_ID || @as(usize, box_id) >= ctx.box_tree.nodes.items.len) return null;
+    const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+    if (node.style.out_of_flow || node.style.display == .None) return null;
+    const tid = ctx.box_to_taffy.items[@as(usize, box_id)];
+    if (tid == NULL_TAFFY_NODE) return null;
+    const lay = ctx.taffy_tree.layout(tid) catch return null;
+
+    if (node.kind == .Text || node.kind == .GeneratedContent) {
+        if (node.kind == .Text && td_isWhitespaceOnly(node.text_slice) && td_nodeIsCollapsibleWs(ctx, node)) {
+            return null;
+        }
+        const fsz = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
+        const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
+        const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
+        if (is_vrl != is_last) {
+            return @max(0.0, lay.size.width - col_w * 0.5);
+        }
+        return col_w * 0.5;
+    }
+
+    if (node.kind == .Replaced) {
+        return if (is_vrl) lay.size.width else 0.0;
+    }
+
+    let child_id = node.first_child;
+    let found: f32? = null;
+    while (child_id != NULL_BOX_ID && @as(usize, child_id) < ctx.box_tree.nodes.items.len) {
+        const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
+        if (!c_node.style.out_of_flow && c_node.style.display != .None) {
+            const c_tid = ctx.box_to_taffy.items[@as(usize, child_id)];
+            if (c_tid != NULL_TAFFY_NODE) {
+                if (c_bl := td_findVerticalBaselineOffset(ctx, child_id, is_vrl, is_last, depth + 1)) {
+                    const c_lay = ctx.taffy_tree.layout(c_tid) catch {
+                        child_id = c_node.next_sibling;
+                        continue;
+                    };
+                    let offset_x: f32 = c_lay.location.x + c_bl;
+                    const rw_tid = ctx.box_row_wrapper.items[@as(usize, child_id)];
+                    if (rw_tid != NULL_TAFFY_NODE) {
+                        if (rw_lay := ctx.taffy_tree.layout(rw_tid) catch null) {
+                            offset_x += rw_lay.location.x;
+                        }
+                    }
+                    found = offset_x;
+                    if (!is_last) return offset_x;
+                }
+            }
+        }
+        child_id = c_node.next_sibling;
+    }
+    return found;
+}
+
 /// CSS Grid §10.6 / §11.5.1: Applies true first/last self-baseline alignment across grid items
-/// sharing the same row baseline context by shimming `margin.top` (first baseline) or
-/// `margin.bottom` (last baseline) before Pass 2 relayout.
+/// sharing the same row (column-axis) or column (row-axis) baseline context by shimming
+/// `margin.top`/`margin.bottom` (column-axis) or `margin.left`/`margin.right` (row-axis)
+/// before Pass 2 relayout.
 fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
     const n = ctx.grid_baseline_items.items.len;
     if (n < 2) return false;
@@ -10550,10 +10839,17 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         visited[i] = true;
         const seed = ctx.grid_baseline_items.items[i];
         const seed_lay = ctx.taffy_tree.layout(seed.item_tid) catch continue;
-        const seed_row_y: f32 = if (seed.is_last_baseline)
-            (seed_lay.location.y + seed_lay.size.height + seed_lay.margin.bottom)
-        else
-            (seed_lay.location.y - seed_lay.margin.top);
+        const seed_track_pos: f32 = if (seed.is_row_axis) (
+            if (seed.is_last_baseline)
+                (seed_lay.location.x + seed_lay.size.width + seed_lay.margin.right)
+            else
+                (seed_lay.location.x - seed_lay.margin.left)
+        ) else (
+            if (seed.is_last_baseline)
+                (seed_lay.location.y + seed_lay.size.height + seed_lay.margin.bottom)
+            else
+                (seed_lay.location.y - seed_lay.margin.top)
+        );
 
         let grp_idx: [64]usize = [0; 64];
         let grp_metric: [64]f32 = [0.0; 64];
@@ -10564,30 +10860,56 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         while (j < n && grp_cnt < 64) : (j += 1) {
             if (j != i && visited[j]) continue;
             const rec = ctx.grid_baseline_items.items[j];
-            if (rec.grid_box_id != seed.grid_box_id || rec.is_last_baseline != seed.is_last_baseline) continue;
+            if (rec.grid_box_id != seed.grid_box_id
+                || rec.is_last_baseline != seed.is_last_baseline
+                || rec.is_row_axis != seed.is_row_axis) continue;
             const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
-            const row_y: f32 = if (rec.is_last_baseline)
-                (lay.location.y + lay.size.height + lay.margin.bottom)
-            else
-                (lay.location.y - lay.margin.top);
-            if (@abs(row_y - seed_row_y) > 0.5) continue;
+            const track_pos: f32 = if (rec.is_row_axis) (
+                if (rec.is_last_baseline)
+                    (lay.location.x + lay.size.width + lay.margin.right)
+                else
+                    (lay.location.x - lay.margin.left)
+            ) else (
+                if (rec.is_last_baseline)
+                    (lay.location.y + lay.size.height + lay.margin.bottom)
+                else
+                    (lay.location.y - lay.margin.top)
+            );
+            if (@abs(track_pos - seed_track_pos) > 0.5) continue;
             visited[j] = true;
 
             const item_node = &ctx.box_tree.nodes.items[@as(usize, rec.item_box_id)];
             const ov_suppress = item_node.style.overflow_x != .Visible || item_node.style.overflow_y != .Visible;
-            const synth_bl = lay.size.height + lay.margin.bottom;
-            let bl: f32 = synth_bl;
-            if (!ov_suppress && item_node.kind != .Replaced) {
-                if (rec.is_last_baseline) {
-                    bl = td_findLastInFlowBaselineOffset(ctx, rec.item_box_id, 0) ?? synth_bl;
-                } else {
-                    bl = td_findFirstInFlowBaselineOffset(ctx, rec.item_box_id, 0) ?? synth_bl;
+            let metric: f32 = 0.0;
+            if (rec.is_row_axis) {
+                const eff_dom = if (item_node.dom_node != NULL_NODE) item_node.dom_node else item_node.owner_dom_node;
+                const item_wm = td_getNodeWritingMode(ctx, eff_dom);
+                const is_vrl = (item_wm == .VerticalRl);
+                const is_vert = (item_wm == .VerticalLr || is_vrl);
+                const synth_bl_x: f32 = if (is_vrl) (lay.size.width + lay.margin.right) else (if (rec.is_last_baseline) (lay.size.width + lay.margin.right) else 0.0);
+                let bl_x: f32 = synth_bl_x;
+                if (!ov_suppress && item_node.kind != .Replaced && is_vert) {
+                    bl_x = td_findVerticalBaselineOffset(ctx, rec.item_box_id, is_vrl, rec.is_last_baseline, 0) ?? synth_bl_x;
                 }
+                metric = if (rec.is_last_baseline)
+                    (@max(0.0, lay.size.width - bl_x) + lay.margin.right)
+                else
+                    (lay.margin.left + bl_x);
+            } else {
+                const synth_bl = lay.size.height + lay.margin.bottom;
+                let bl: f32 = synth_bl;
+                if (!ov_suppress && item_node.kind != .Replaced) {
+                    if (rec.is_last_baseline) {
+                        bl = td_findLastInFlowBaselineOffset(ctx, rec.item_box_id, 0) ?? synth_bl;
+                    } else {
+                        bl = td_findFirstInFlowBaselineOffset(ctx, rec.item_box_id, 0) ?? synth_bl;
+                    }
+                }
+                metric = if (rec.is_last_baseline)
+                    (@max(0.0, lay.size.height - bl) + lay.margin.bottom)
+                else
+                    (lay.margin.top + bl);
             }
-            const metric: f32 = if (rec.is_last_baseline)
-                (@max(0.0, lay.size.height - bl) + lay.margin.bottom)
-            else
-                (lay.margin.top + bl);
             grp_idx[grp_cnt] = j;
             grp_metric[grp_cnt] = metric;
             if (metric > max_metric) max_metric = metric;
@@ -10603,10 +10925,18 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
                 const st = ctx.taffy_tree.style(rec.item_tid) catch continue;
                 let mut_st = st;
-                if (rec.is_last_baseline) {
-                    mut_st.margin.bottom = taffy.LengthPercentageAuto.length(lay.margin.bottom + shim);
+                if (rec.is_row_axis) {
+                    if (rec.is_last_baseline) {
+                        mut_st.margin.right = taffy.LengthPercentageAuto.length(lay.margin.right + shim);
+                    } else {
+                        mut_st.margin.left = taffy.LengthPercentageAuto.length(lay.margin.left + shim);
+                    }
                 } else {
-                    mut_st.margin.top = taffy.LengthPercentageAuto.length(lay.margin.top + shim);
+                    if (rec.is_last_baseline) {
+                        mut_st.margin.bottom = taffy.LengthPercentageAuto.length(lay.margin.bottom + shim);
+                    } else {
+                        mut_st.margin.top = taffy.LengthPercentageAuto.length(lay.margin.top + shim);
+                    }
                 }
                 td_setStylePreservingTracks(ctx, rec.item_tid, mut_st)?;
                 changed = true;

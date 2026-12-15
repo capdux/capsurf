@@ -6020,3 +6020,7 @@
 - **CSS2 Backgrounds 99.1% (`229/231`, +27, 0 reg)**：在 `cascade.cp` step `0c` 补齐替换元素非负像素 `width`/`height` HTML 属性 Weight-0 展示提示（一次清空 17 个 `388864`/`6912` diff_pixels 用例），并在 `td_applyTableCellBaselineAlignment` 中对显式 `.Length` 高度空单元格使用声明内容高而非行拉伸高（一次清空 6 个 `7200` diff_pixels 用例）。
 - **Vertical Writing Mode & Static Position (`22/26`, +4, 0 reg)**：`taffy_driver.cp` 垂直文本测量宽高互换与垂直 Flex IFC/BFC 转换 + `painter.cp` `drawAhemTextVerticalClipped`。
 - **CSSOM 91.0% (`111/122`, +9, 0 reg) & WPT `.headers` Sidecar**：动态 `<link>` `background` 简写展开与 `adoptedStyleSheets` 失效键名修正一次解封 9 个 CSSOM；`wpt_native_runner.cp` 原生读取 `<file>.headers` 解封 `wasm_stream_compile_test` 与 `wasm_stream_instantiate_test`。
+
+### Phase 1697 (2026-12-16) — `10,085 / 11,795 (85.5% / 86.1% runnable)`
+- **CSS Grid Self-Baseline & Subgrid/Replaced Aspect-Ratio**：补齐 Ahem 多行/垂直折行绘制（解封 `grid-self-baseline-changes-grid-area-size-001/002/004/005/009/012`）、行轴自基线对齐、Subgrid 独立轴轨道测量与替换元素 `align-self: stretch` 宽高比传递（`aspect-ratio-002/004/005` 全绿）。
+- **Iframe Navigation & Scroll Events**：导航清理旧 `frameListeners` 与同步销毁嵌套/自追加 iframe，推动 `the-iframe-element/` 首次突破 `104/152`。

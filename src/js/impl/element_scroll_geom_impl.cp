@@ -1295,7 +1295,10 @@ fn sgCollectRootScrollExtents(ctx: *JSContext, root_el: JSValue, is_doc_el: bool
     if (rr.valid) {
         origin_x = rr.x;
         origin_y = rr.y;
-        if (!is_doc_el) {
+        if (is_doc_el) {
+            if (rr.width > max_w) max_w = sgMathRound(rr.width);
+            if (rr.height > max_h) max_h = sgMathRound(rr.height);
+        } else {
             if (rr.width > 0.0) max_w = sgMathRound(rr.width);
             if (rr.height > 0.0) max_h = sgMathRound(rr.height);
         }

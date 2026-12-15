@@ -3858,7 +3858,7 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
     if (JS_IsFunction(ctx, st_fn)) {
         let fdata: [1]JSValue = [el];
         const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_scrollend_timer_cb, "scrollend", 0, 0, 1, @ptrCast(&fdata[0])) };
-        let sargs: [2]JSValue = [cb, jsInt(20)];
+        let sargs: [2]JSValue = [cb, jsInt(0)];
         const tid = unsafe { JS_Call(ctx, st_fn, global, 2, @ptrCast(&sargs[0])) };
         JS_FreeValue(ctx, cb);
         if (!jsIsException(tid)) {
@@ -4297,6 +4297,38 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     return out;
 }
 
+fn extIsDocElementForOwner(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (od.tag == JS_TAG_OBJECT) {
+        const ode = JS_GetPropertyStr(ctx, od, "documentElement");
+        const is_match = extIsSameObj(el, ode);
+        JS_FreeValue(ctx, ode);
+        JS_FreeValue(ctx, od);
+        if (is_match) return true;
+    } else {
+        JS_FreeValue(ctx, od);
+    }
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
+    const is_doc_el = extIsSameObj(el, doc_el);
+    JS_FreeValue(ctx, doc_el);
+    JS_FreeValue(ctx, doc);
+    return is_doc_el;
+}
+
+fn extGetOwnerView(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (od.tag == JS_TAG_OBJECT) {
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        JS_FreeValue(ctx, od);
+        if (dv.tag == JS_TAG_OBJECT) return dv;
+        JS_FreeValue(ctx, dv);
+    } else {
+        JS_FreeValue(ctx, od);
+    }
+    return JS_GetPropertyStr(ctx, global, "window");
+}
+
 @c fn qjs_element_get_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -4304,14 +4336,10 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     defer JS_FreeValue(ctx, global);
     if (!extHasLayoutBox(ctx, global, this_val)) return jsInt(0);
 
-    const doc = JS_GetPropertyStr(ctx, global, "document");
-    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
-    const is_doc_el = extIsSameObj(this_val, doc_el);
-    JS_FreeValue(ctx, doc_el);
-    JS_FreeValue(ctx, doc);
+    const is_doc_el = extIsDocElementForOwner(ctx, global, this_val);
 
     if (is_doc_el) {
-        const win = JS_GetPropertyStr(ctx, global, "window");
+        const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sy = JS_GetPropertyStr(ctx, win, "scrollY");
             if (extIsTruthy(ctx, sy)) {
@@ -4348,11 +4376,7 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     let num = extGetFloat64(ctx, v);
     if (std.math.isNan(num)) num = 0.0;
 
-    const doc = JS_GetPropertyStr(ctx, global, "document");
-    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
-    const is_doc_el = extIsSameObj(this_val, doc_el);
-    JS_FreeValue(ctx, doc_el);
-    JS_FreeValue(ctx, doc);
+    const is_doc_el = extIsDocElementForOwner(ctx, global, this_val);
 
     let max_scroll: f64 = 0.0;
     let have_max = false;
@@ -4389,7 +4413,7 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     * = JS_SetPropertyStr(ctx, this_val, "_scrollTop", jsFloat(target));
 
     if (is_doc_el) {
-        const win = JS_GetPropertyStr(ctx, global, "window");
+        const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sto = JS_GetPropertyStr(ctx, win, "scrollTo");
             if (JS_IsFunction(ctx, sto)) {
@@ -4422,14 +4446,10 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     defer JS_FreeValue(ctx, global);
     if (!extHasLayoutBox(ctx, global, this_val)) return jsInt(0);
 
-    const doc = JS_GetPropertyStr(ctx, global, "document");
-    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
-    const is_doc_el = extIsSameObj(this_val, doc_el);
-    JS_FreeValue(ctx, doc_el);
-    JS_FreeValue(ctx, doc);
+    const is_doc_el = extIsDocElementForOwner(ctx, global, this_val);
 
     if (is_doc_el) {
-        const win = JS_GetPropertyStr(ctx, global, "window");
+        const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sx = JS_GetPropertyStr(ctx, win, "scrollX");
             if (extIsTruthy(ctx, sx)) {
@@ -4466,11 +4486,7 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     let num = extGetFloat64(ctx, v);
     if (std.math.isNan(num)) num = 0.0;
 
-    const doc = JS_GetPropertyStr(ctx, global, "document");
-    const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsUndefined();
-    const is_doc_el = extIsSameObj(this_val, doc_el);
-    JS_FreeValue(ctx, doc_el);
-    JS_FreeValue(ctx, doc);
+    const is_doc_el = extIsDocElementForOwner(ctx, global, this_val);
 
     let max_scroll: f64 = 0.0;
     let have_max = false;
@@ -4507,7 +4523,7 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     * = JS_SetPropertyStr(ctx, this_val, "_scrollLeft", jsFloat(target));
 
     if (is_doc_el) {
-        const win = JS_GetPropertyStr(ctx, global, "window");
+        const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sto = JS_GetPropertyStr(ctx, win, "scrollTo");
             if (JS_IsFunction(ctx, sto)) {

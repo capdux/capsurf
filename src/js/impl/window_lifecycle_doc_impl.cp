@@ -986,11 +986,24 @@ fn wldDispatchScrollPair(ctx: *JSContext, g: JSValue, ev_name: []const u8) {
     }
     defer JS_FreeValue(ctx, win);
 
-    const targets: [2]JSValue = [doc, win];
-    let i: usize = 0;
-    while (i < 2) : (i += 1) {
-        const tgt = targets[i];
-        if (!wldIsObj(tgt)) continue;
+    if (wldIsObj(doc)) {
+        const init_obj = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true)); }
+        unsafe { * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)); }
+        let args: [2]JSValue = [jsNewString(ctx, ev_name), init_obj];
+        const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+        if (jsIsException(ev)) {
+            wldClearExc(ctx);
+        } else {
+            if (wldIsObj(ev)) {
+                unsafe { * = JS_SetPropertyStr(ctx, ev, "_isTrusted", jsBool(true)); }
+                wldDispatchTrusted(ctx, g, doc, ev);
+            }
+            JS_FreeValue(ctx, ev);
+        }
+    } else if (wldIsObj(win)) {
         const init_obj = JS_NewObject(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(false)); }
         unsafe { * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)); }
@@ -1000,13 +1013,13 @@ fn wldDispatchScrollPair(ctx: *JSContext, g: JSValue, ev_name: []const u8) {
         JS_FreeValue(ctx, args[1]);
         if (jsIsException(ev)) {
             wldClearExc(ctx);
-            continue;
+        } else {
+            if (wldIsObj(ev)) {
+                unsafe { * = JS_SetPropertyStr(ctx, ev, "_isTrusted", jsBool(true)); }
+                wldDispatchTrusted(ctx, g, win, ev);
+            }
+            JS_FreeValue(ctx, ev);
         }
-        if (wldIsObj(ev)) {
-            unsafe { * = JS_SetPropertyStr(ctx, ev, "_isTrusted", jsBool(true)); }
-            wldDispatchTrusted(ctx, g, tgt, ev);
-        }
-        JS_FreeValue(ctx, ev);
     }
 }
 
@@ -1053,7 +1066,7 @@ fn wldTriggerWindowScrollEvents(ctx: *JSContext, g: JSValue) {
     JS_FreeValue(ctx, cur_end);
 
     const cb2 = unsafe { JS_NewCFunction2(ctx, qjs_wld_scrollend_timer_cb, "scrollendTimer", 0, JS_CFUNC_generic, 0) };
-    let args2: [2]JSValue = [cb2, jsInt(20)];
+    let args2: [2]JSValue = [cb2, jsInt(0)];
     const tid2 = unsafe { JS_Call(ctx, set_to, g, 2, @ptrCast(&args2[0])) };
     JS_FreeValue(ctx, cb2);
     if (jsIsException(tid2)) {

@@ -749,6 +749,22 @@ fn stringifyJsValue(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     if (jsIsUndefined(val)) {
         return dupSlice(alloc, "null") ?? return IDBError.OutOfMemory;
     }
+    if (val.tag == JS_TAG_OBJECT) {
+        if (JS_IsFunction(ctx, val)) return IDBError.DataCloneError;
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const wasm_ns = JS_GetPropertyStr(ctx, g, "WebAssembly");
+        defer JS_FreeValue(ctx, wasm_ns);
+        if (wasm_ns.tag == JS_TAG_OBJECT) {
+            const mod_ctor = JS_GetPropertyStr(ctx, wasm_ns, "Module");
+            defer JS_FreeValue(ctx, mod_ctor);
+            const val_ctor = JS_GetPropertyStr(ctx, val, "constructor");
+            defer JS_FreeValue(ctx, val_ctor);
+            if (JS_IsFunction(ctx, mod_ctor) && val_ctor.tag == JS_TAG_OBJECT && val_ctor.u.uint64 == mod_ctor.u.uint64) {
+                return IDBError.DataCloneError;
+            }
+        }
+    }
     const jstr = JS_JSONStringify(ctx, val, jsUndefined(), jsUndefined());
     if (jsIsException(jstr)) {
         const exc = JS_GetException(ctx);

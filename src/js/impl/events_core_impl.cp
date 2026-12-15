@@ -2898,6 +2898,7 @@ fn isWindowBodyHandlerProp(prop_name: []const u8): bool {
         std.mem.eql(u8, prop_name, "onrejectionhandled") ||
         std.mem.eql(u8, prop_name, "onresize") ||
         std.mem.eql(u8, prop_name, "onscroll") ||
+        std.mem.eql(u8, prop_name, "onscrollend") ||
         std.mem.eql(u8, prop_name, "onstorage") ||
         std.mem.eql(u8, prop_name, "onunhandledrejection") ||
         std.mem.eql(u8, prop_name, "onunload");

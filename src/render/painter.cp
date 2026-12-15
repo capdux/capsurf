@@ -1704,6 +1704,161 @@ pub struct Canvas {
         }
     }
 
+    fn drawAhemTextWrappedClipped(
+        *_,
+        x: f32,
+        y: f32,
+        max_w: f32,
+        line_h: f32,
+        text: []const u8,
+        font_size_px: f32,
+        color: CssColor,
+        clip: ClipRect?,
+    ) {
+        if (color.a == 0 || text.len == 0 || font_size_px <= 0.0) return;
+        const eff_lh = if (line_h > 0.0) line_h else font_size_px;
+        const half_leading = @max(0.0, (eff_lh - font_size_px) * 0.5);
+        let cur_line_w: f32 = 0.0;
+        let pending_sp_w: f32 = 0.0;
+        let line_idx: usize = 0;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            if (b0 == '\r') {
+                ti += 1;
+                continue;
+            }
+            if (b0 == '\n') {
+                ti += 1;
+                line_idx += 1;
+                cur_line_w = 0.0;
+                pending_sp_w = 0.0;
+                continue;
+            }
+            if (b0 == ' ' || b0 == '\t') {
+                ti += 1;
+                if (cur_line_w > 0.0) {
+                    pending_sp_w += font_size_px;
+                }
+                continue;
+            }
+            const word_start = ti;
+            let word_glyphs: usize = 0;
+            while (ti < text.len) {
+                const wb = text[ti];
+                if (wb == ' ' || wb == '\t' || wb == '\n' || wb == '\r') break;
+                let cp: u32 = @as(u32, wb);
+                let step: usize = 1;
+                if (wb >= 0x80) {
+                    if ((wb & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x1F) << 6) | @as(u32, text[ti + 1] & 0x3F);
+                        step = 2;
+                    } else if ((wb & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x0F) << 12) | (@as(u32, text[ti + 1] & 0x3F) << 6) | @as(u32, text[ti + 2] & 0x3F);
+                        step = 3;
+                    } else if ((wb & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x07) << 18) | (@as(u32, text[ti + 1] & 0x3F) << 12) | (@as(u32, text[ti + 2] & 0x3F) << 6) | @as(u32, text[ti + 3] & 0x3F);
+                        step = 4;
+                    }
+                }
+                ti += step;
+                if (cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) continue;
+                word_glyphs += 1;
+            }
+            const word_w = @as(f32, @floatFromInt(word_glyphs)) * font_size_px;
+            if (cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w + 0.01) {
+                line_idx += 1;
+                cur_line_w = 0.0;
+                pending_sp_w = 0.0;
+            }
+            const draw_x = x + cur_line_w + pending_sp_w;
+            const draw_y = y + @as(f32, @floatFromInt(line_idx)) * eff_lh + half_leading;
+            _.drawAhemTextClipped(draw_x, draw_y, text[word_start..ti], font_size_px, color, clip);
+            cur_line_w += pending_sp_w + word_w;
+            pending_sp_w = 0.0;
+        }
+    }
+
+    fn drawAhemTextVerticalWrappedClipped(
+        *_,
+        x: f32,
+        y: f32,
+        box_w: f32,
+        max_h: f32,
+        line_h: f32,
+        is_vrl: bool,
+        text: []const u8,
+        font_size_px: f32,
+        color: CssColor,
+        clip: ClipRect?,
+    ) {
+        if (color.a == 0 || text.len == 0 || font_size_px <= 0.0) return;
+        const eff_lh = if (line_h > 0.0) line_h else font_size_px;
+        const half_leading = @max(0.0, (eff_lh - font_size_px) * 0.5);
+        let cur_col_h: f32 = 0.0;
+        let pending_sp_h: f32 = 0.0;
+        let col_idx: usize = 0;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            if (b0 == '\r') {
+                ti += 1;
+                continue;
+            }
+            if (b0 == '\n') {
+                ti += 1;
+                col_idx += 1;
+                cur_col_h = 0.0;
+                pending_sp_h = 0.0;
+                continue;
+            }
+            if (b0 == ' ' || b0 == '\t') {
+                ti += 1;
+                if (cur_col_h > 0.0) {
+                    pending_sp_h += font_size_px;
+                }
+                continue;
+            }
+            const word_start = ti;
+            let word_glyphs: usize = 0;
+            while (ti < text.len) {
+                const wb = text[ti];
+                if (wb == ' ' || wb == '\t' || wb == '\n' || wb == '\r') break;
+                let cp: u32 = @as(u32, wb);
+                let step: usize = 1;
+                if (wb >= 0x80) {
+                    if ((wb & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x1F) << 6) | @as(u32, text[ti + 1] & 0x3F);
+                        step = 2;
+                    } else if ((wb & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x0F) << 12) | (@as(u32, text[ti + 1] & 0x3F) << 6) | @as(u32, text[ti + 2] & 0x3F);
+                        step = 3;
+                    } else if ((wb & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x07) << 18) | (@as(u32, text[ti + 1] & 0x3F) << 12) | (@as(u32, text[ti + 2] & 0x3F) << 6) | @as(u32, text[ti + 3] & 0x3F);
+                        step = 4;
+                    }
+                }
+                ti += step;
+                if (cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) continue;
+                word_glyphs += 1;
+            }
+            const word_h = @as(f32, @floatFromInt(word_glyphs)) * font_size_px;
+            if (cur_col_h > 0.0 && cur_col_h + pending_sp_h + word_h > max_h + 0.01) {
+                col_idx += 1;
+                cur_col_h = 0.0;
+                pending_sp_h = 0.0;
+            }
+            const col_off = @as(f32, @floatFromInt(col_idx)) * eff_lh;
+            const draw_x = if (is_vrl) (x + box_w - col_off - eff_lh + half_leading) else (x + col_off + half_leading);
+            const draw_y = y + cur_col_h + pending_sp_h;
+            _.drawAhemTextVerticalClipped(draw_x, draw_y, text[word_start..ti], font_size_px, color, clip);
+            cur_col_h += pending_sp_h + word_h;
+            pending_sp_h = 0.0;
+        }
+    }
+
     fn drawScaledTextClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, color: CssColor, clip: ClipRect?) {
         if (color.a == 0 || text.len == 0 || pixel_size <= 0.0) {
             return;
@@ -7081,10 +7236,21 @@ fn paintNodeRecursive(
                 if (is_ahem) {
                     if (txt_color.a > 0) {
                         const is_vert_txt = if (ps := p_style_opt) ps.writing_mode.isVertical() else false;
+                        const is_vrl_txt = if (ps := p_style_opt) (ps.writing_mode == .VerticalRl) else false;
+                        const eff_lh_ahem = if (ps := p_style_opt) (if (ps.resolvedLineHeight() > 0.0) ps.resolvedLineHeight() else fsz) else fsz;
+                        const allows_wrap_ahem = if (ps := p_style_opt) (ps.white_space != .NoWrap && ps.white_space != .Pre) else true;
                         if (is_vert_txt) {
-                            canvas.drawAhemTextVerticalClipped(r.x, r.y, trimmed, fsz, txt_color, active_clip);
+                            if (allows_wrap_ahem && r.width >= eff_lh_ahem * 1.5 && r.height > 0.0) {
+                                canvas.drawAhemTextVerticalWrappedClipped(r.x, r.y, r.width, r.height, eff_lh_ahem, is_vrl_txt, trimmed, fsz, txt_color, active_clip);
+                            } else {
+                                canvas.drawAhemTextVerticalClipped(r.x, r.y, trimmed, fsz, txt_color, active_clip);
+                            }
                         } else {
-                            canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
+                            if (allows_wrap_ahem && r.height >= eff_lh_ahem * 1.5 && r.width > 0.0) {
+                                canvas.drawAhemTextWrappedClipped(r.x, r.y, r.width, eff_lh_ahem, trimmed, fsz, txt_color, active_clip);
+                            } else {
+                                canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
+                            }
                         }
                     }
                 } else {

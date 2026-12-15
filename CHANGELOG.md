@@ -8483,3 +8483,9 @@
 - `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/window_css_rules_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`：修复构造样式表 `@import` `SyntaxError`、`CSSFontFeatureValuesRule` 序列化与 setter、`@namespace` 前缀传递、`adoptedStyleSheets` 失效与跨文档校验、动态 `<link>` `background` 简写展开、WHATWG `<quirky-color>` 严格校验、`@supports` 怪异模式与 SVG `<paint>` 校验（`css/cssom/` **102→111/122 = 91.0%, +9, 0 reg**；`quirks/` **+2, 0 reg**）。
 - `src/eval/wpt_native_runner.cp`：支持 WPT `<file>.headers` sidecar 文件响应头解析（`wasm/webapi/` **12→14/16, +2, 0 reg**）。
 - `test/stats.md`：更新至 **10,076 PASS (85.4%)** / 1,618 FAIL / 18 TIMEOUT / 83 PENDING（1,630,197 subtest PASS）。
+
+### Phase 1697 (2026-12-16) — WPT 10,085 / 11,795 (85.5% / 86.1% runnable, +25 gained / +9 net)
+- `src/render/painter.cp`, `src/layout/taffy_driver.cp`：新增 Ahem 多行与垂直折行绘制、行轴 `justify-items/self: baseline` 自基线对齐、Subgrid 独立轴轨道测量与嵌套 proxy 传播、多轨明确网格区解析与替换元素 `align-self: stretch` 宽高比传递（`self-baseline/` 4→9/42, `grid-items/` +9 gained, `subgrid/` 35→36/99）。
+- `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/events_core_impl.cp`, `src/js/impl/element_scroll_geom_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`：修复文档 `scroll`/`scrollend` 冒泡、`onscrollend`、`html` 根滚动尺寸、0ms 合并宏任务、iframe `contentWindow` 滚动 API、iframe 导航清理 `frameListeners`、嵌套/自追加 iframe 同步销毁、fixture `load` 时序与沙盒懒加载（`the-iframe-element/` 98→104/152）。
+- `src/js/impl/idb_impl.cp`：IndexedDB `stringifyJsValue` 拦截 `WebAssembly.Module` 与函数抛出 `DataCloneError`。
+- `test/stats.md`：更新至 **10,085 PASS (85.5%)** / 1,609 FAIL / 18 TIMEOUT / 83 PENDING（1,630,204 subtest PASS）。
