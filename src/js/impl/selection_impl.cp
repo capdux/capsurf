@@ -1571,10 +1571,41 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
 
 // ---- modify() ----
 
-fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *std.ArrayListUnmanaged(JSValue), depth: usize) {
+fn selIsElementEditable(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node) || getNodeType(ctx, node) != 1) return false;
+    const ed_v = jsGetProp(ctx, node, "isContentEditable");
+    defer JS_FreeValue(ctx, ed_v);
+    return jsToBool(ctx, ed_v);
+}
+
+fn selFindEditingHost(ctx: *JSContext, node: JSValue): JSValue {
+    if (!jsIsObj(node)) return jsNull();
+    let cur = if (getNodeType(ctx, node) == 1) JS_DupValue(ctx, node) else getParentNode(ctx, node);
+    if (!selIsElementEditable(ctx, cur)) {
+        JS_FreeValue(ctx, cur);
+        return jsNull();
+    }
+    let guard: usize = 0;
+    while (guard < 256) : (guard += 1) {
+        const p = getParentNode(ctx, cur);
+        if (!selIsElementEditable(ctx, p)) {
+            JS_FreeValue(ctx, p);
+            return cur;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    return cur;
+}
+
+fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *std.ArrayListUnmanaged(JSValue), depth: usize, skip_non_editable: bool) {
     if (!jsIsObj(n) || depth > 512) return;
-    if (getNodeType(ctx, n) == 3) {
+    const nt = getNodeType(ctx, n);
+    if (nt == 3) {
         * = list.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+        return;
+    }
+    if (skip_non_editable && depth > 0 && nt == 1 && !selIsElementEditable(ctx, n)) {
         return;
     }
     const kids = getChildNodesProp(ctx, n);
@@ -1583,7 +1614,7 @@ fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *std.ArrayListUnmanag
     let i: u32 = 0;
     while (i < klen) : (i += 1) {
         const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
-        collectTextNodesWalk(ctx, kid, list, depth + 1);
+        collectTextNodesWalk(ctx, kid, list, depth + 1, skip_non_editable);
         JS_FreeValue(ctx, kid);
     }
 }
@@ -1692,6 +1723,199 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
     return ps_br;
 }
 
+fn selHasAtomicBreakBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue, skip_non_editable: bool): bool {
+    if (selHasBrBetween(ctx, left_node, right_node)) return true;
+    if (skip_non_editable) {
+        const ns = jsGetProp(ctx, left_node, "nextSibling");
+        const ns_ne = jsIsObj(ns) && getNodeType(ctx, ns) == 1 && !selIsElementEditable(ctx, ns);
+        JS_FreeValue(ctx, ns);
+        if (ns_ne) return true;
+        const ps = jsGetProp(ctx, right_node, "previousSibling");
+        const ps_ne = jsIsObj(ps) && getNodeType(ctx, ps) == 1 && !selIsElementEditable(ctx, ps);
+        JS_FreeValue(ctx, ps);
+        if (ps_ne) return true;
+    }
+    return false;
+}
+
+fn selIsNodeRtl(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    let cur = if (getNodeType(ctx, node) == 1) JS_DupValue(ctx, node) else getParentNode(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 256) : (guard += 1) {
+        if (getNodeType(ctx, cur) == 1) {
+            const dir_v = jsGetProp(ctx, cur, "dir");
+            const is_rtl = jsStrEqIgnoreCase(ctx, dir_v, "rtl");
+            const is_ltr = jsStrEqIgnoreCase(ctx, dir_v, "ltr");
+            JS_FreeValue(ctx, dir_v);
+            if (is_rtl) {
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            if (is_ltr) {
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+        }
+        const p = getParentNode(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    const el = if (getNodeType(ctx, node) == 1) JS_DupValue(ctx, node) else getParentNode(ctx, node);
+    defer JS_FreeValue(ctx, el);
+    if (jsIsObj(el) && getNodeType(ctx, el) == 1) {
+        const cs = selGetComputedStyleObj(ctx, el);
+        defer JS_FreeValue(ctx, cs);
+        const dv = selGetStyleProp(ctx, cs, "direction");
+        defer JS_FreeValue(ctx, dv);
+        return jsStrEqIgnoreCase(ctx, dv, "rtl");
+    }
+    return false;
+}
+
+fn selIsNodePreWhitespace(ctx: *JSContext, node: JSValue): bool {
+    const el = if (getNodeType(ctx, node) == 1) JS_DupValue(ctx, node) else getParentNode(ctx, node);
+    defer JS_FreeValue(ctx, el);
+    if (!jsIsObj(el) || getNodeType(ctx, el) != 1) return false;
+    const cs = selGetComputedStyleObj(ctx, el);
+    defer JS_FreeValue(ctx, cs);
+    const ws = selGetStyleProp(ctx, cs, "white-space");
+    defer JS_FreeValue(ctx, ws);
+    return jsStrEqIgnoreCase(ctx, ws, "pre") || jsStrEqIgnoreCase(ctx, ws, "pre-wrap") || jsStrEqIgnoreCase(ctx, ws, "break-spaces");
+}
+
+fn selSameInlineRun(ctx: *JSContext, left_tn: JSValue, right_tn: JSValue, skip_non_editable: bool): bool {
+    if (selHasAtomicBreakBetween(ctx, left_tn, right_tn, skip_non_editable)) return false;
+    const lb = selNearestBlock(ctx, left_tn);
+    const rb = selNearestBlock(ctx, right_tn);
+    const same = jsSameObj(lb, rb);
+    JS_FreeValue(ctx, lb);
+    JS_FreeValue(ctx, rb);
+    return same;
+}
+
+fn selDecodeUtf8At(bytes: []const u8, idx: usize): struct { cp: u32, byte_len: usize, u16_len: u32 } {
+    if (idx >= bytes.len) return .{ cp: 0, byte_len: 0, u16_len: 0 };
+    const b0 = bytes[idx];
+    if (b0 < 0x80) return .{ cp: @as(u32, b0), byte_len: 1, u16_len: 1 };
+    if ((b0 & 0xE0) == 0xC0 && idx + 1 < bytes.len) {
+        const cp = ((@as(u32, b0 & 0x1F)) << 6) | @as(u32, bytes[idx + 1] & 0x3F);
+        return .{ cp: cp, byte_len: 2, u16_len: 1 };
+    }
+    if ((b0 & 0xF0) == 0xE0 && idx + 2 < bytes.len) {
+        const cp = ((@as(u32, b0 & 0x0F)) << 12) | ((@as(u32, bytes[idx + 1] & 0x3F)) << 6) | @as(u32, bytes[idx + 2] & 0x3F);
+        return .{ cp: cp, byte_len: 3, u16_len: 1 };
+    }
+    if ((b0 & 0xF8) == 0xF0 && idx + 3 < bytes.len) {
+        const cp = ((@as(u32, b0 & 0x07)) << 18) | ((@as(u32, bytes[idx + 1] & 0x3F)) << 12) | ((@as(u32, bytes[idx + 2] & 0x3F)) << 6) | @as(u32, bytes[idx + 3] & 0x3F);
+        return .{ cp: cp, byte_len: 4, u16_len: 2 };
+    }
+    return .{ cp: @as(u32, b0), byte_len: 1, u16_len: 1 };
+}
+
+fn selWordCharClass(cp: u32): u8 {
+    if (cp <= 0x20 && isAsciiSpace(@intCast(cp))) return 0;
+    if (cp == 0x00A0) return 0;
+    if ((cp >= 0xAC00 && cp <= 0xD7A3) ||
+        (cp >= 0x1100 && cp <= 0x11FF) ||
+        (cp >= 0x3130 && cp <= 0x318F) ||
+        (cp >= 0xA960 && cp <= 0xA97F) ||
+        (cp >= 0xD7B0 && cp <= 0xD7FF))
+    {
+        return 1;
+    }
+    return 2;
+}
+
+fn selU16OffsetToByteIdx(bytes: []const u8, target_u16: u32): usize {
+    let bidx: usize = 0;
+    let u16_pos: u32 = 0;
+    while (bidx < bytes.len && u16_pos < target_u16) {
+        const d = selDecodeUtf8At(bytes, bidx);
+        if (d.byte_len == 0) break;
+        bidx += d.byte_len;
+        u16_pos += d.u16_len;
+    }
+    return bidx;
+}
+
+fn selWordStepFwd(bytes: []const u8, start_u16: u32): u32 {
+    let bidx = selU16OffsetToByteIdx(bytes, start_u16);
+    let u16_pos = start_u16;
+    while (bidx < bytes.len) {
+        const d = selDecodeUtf8At(bytes, bidx);
+        if (d.byte_len == 0) break;
+        if (selWordCharClass(d.cp) != 0) break;
+        bidx += d.byte_len;
+        u16_pos += d.u16_len;
+    }
+    if (bidx < bytes.len) {
+        const first = selDecodeUtf8At(bytes, bidx);
+        const cls = selWordCharClass(first.cp);
+        while (bidx < bytes.len) {
+            const d = selDecodeUtf8At(bytes, bidx);
+            if (d.byte_len == 0) break;
+            if (selWordCharClass(d.cp) != cls) break;
+            bidx += d.byte_len;
+            u16_pos += d.u16_len;
+        }
+    }
+    return u16_pos;
+}
+
+fn selWordStepBwd(bytes: []const u8, start_u16: u32): u32 {
+    let cur_u16: u32 = 0;
+    let bidx: usize = 0;
+    let starts: std.ArrayListUnmanaged(u32) = .empty;
+    defer starts.deinit(std.heap.c_allocator);
+    let classes: std.ArrayListUnmanaged(u8) = .empty;
+    defer classes.deinit(std.heap.c_allocator);
+    while (bidx < bytes.len && cur_u16 < start_u16) {
+        const d = selDecodeUtf8At(bytes, bidx);
+        if (d.byte_len == 0) break;
+        * = starts.append(std.heap.c_allocator, cur_u16) catch {};
+        * = classes.append(std.heap.c_allocator, selWordCharClass(d.cp)) catch {};
+        bidx += d.byte_len;
+        cur_u16 += d.u16_len;
+    }
+    let idx = starts.items.len;
+    while (idx > 0 && classes.items[idx - 1] == 0) {
+        idx -= 1;
+    }
+    if (idx > 0) {
+        const cls = classes.items[idx - 1];
+        while (idx > 0 && classes.items[idx - 1] == cls) {
+            idx -= 1;
+        }
+    }
+    return if (idx < starts.items.len) starts.items[idx] else start_u16;
+}
+
+fn selTextEndsWithAsciiSpace(ctx: *JSContext, tn: JSValue): bool {
+    const tv = getNodeTextString(ctx, tn);
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return false;
+    return isAsciiSpace(unsafe { ptr.?[len - 1] });
+}
+
+fn selTextIsAsciiSpaceAtU16(ctx: *JSContext, tn: JSValue, u16_off: u32): bool {
+    const tv = getNodeTextString(ctx, tn);
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const bytes = unsafe { ptr.?[0..len] };
+    const bidx = selU16OffsetToByteIdx(bytes, u16_off);
+    if (bidx >= len) return false;
+    return isAsciiSpace(bytes[bidx]);
+}
+
 @c fn qjs_sel_modify(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
     if (ptr == null) return jsException();
@@ -1706,7 +1930,8 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
     defer JS_FreeValue(ctx, gran_s);
 
     const is_extend = jsStrEqIgnoreCase(ctx, alt_s, "extend");
-    const is_fwd = jsStrEqIgnoreCase(ctx, dir_s, "forward") || jsStrEqIgnoreCase(ctx, dir_s, "right");
+    const is_visual_dir = jsStrEqIgnoreCase(ctx, dir_s, "left") || jsStrEqIgnoreCase(ctx, dir_s, "right");
+    const is_fwd_raw = jsStrEqIgnoreCase(ctx, dir_s, "forward") || jsStrEqIgnoreCase(ctx, dir_s, "right");
 
     let cur_node = getFocusNodeInternal(ctx, this_val, data);
     if (!jsIsObj(cur_node)) {
@@ -1716,10 +1941,19 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
     defer JS_FreeValue(ctx, cur_node);
     let cur_offset = getFocusOffsetInternal(ctx, this_val, data);
 
+    const is_boundary_gran = jsStrEqIgnoreCase(ctx, gran_s, "paragraphboundary") || jsStrEqIgnoreCase(ctx, gran_s, "lineboundary");
+    const is_fwd = if (is_boundary_gran && is_visual_dir && selIsNodeRtl(ctx, cur_node)) !is_fwd_raw else is_fwd_raw;
+
+    const editing_host = selFindEditingHost(ctx, cur_node);
+    defer JS_FreeValue(ctx, editing_host);
+    const has_editing_host = jsIsObj(editing_host);
+
     const doc = resolveDoc(ctx, data.doc);
     defer JS_FreeValue(ctx, doc);
     let root = jsNull();
-    if (jsIsObj(doc)) {
+    if (has_editing_host) {
+        root = JS_DupValue(ctx, editing_host);
+    } else if (jsIsObj(doc)) {
         const body = jsGetProp(ctx, doc, "body");
         if (jsIsObj(body)) {
             root = body;
@@ -1746,7 +1980,7 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
         }
         text_nodes.deinit(std.heap.c_allocator);
     }
-    collectTextNodesWalk(ctx, root, &text_nodes, 0);
+    collectTextNodesWalk(ctx, root, &text_nodes, 0, has_editing_host);
 
     // Handle element-positioned caret directly before/after <br> on character move
     if (getNodeType(ctx, cur_node) == 1 && jsStrEqIgnoreCase(ctx, gran_s, "character")) {
@@ -1839,35 +2073,133 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
     }
 
     if (jsStrEqIgnoreCase(ctx, gran_s, "character")) {
-        if (is_fwd) {
-            if (cur_offset < txt_js_len) {
-                new_offset = cur_offset + 1;
-            } else if (cur_idx < text_nodes.items.len) {
-                let j = cur_idx + 1;
-                while (j < text_nodes.items.len) : (j += 1) {
-                    const next_tn = text_nodes.items[j];
-                    if (getNodeLength(ctx, next_tn) > 0) {
+        const is_pre_ws = selIsNodePreWhitespace(ctx, cur_node);
+        if (!is_pre_ws && cur_idx < text_nodes.items.len) {
+            if (is_fwd) {
+                let ni = cur_idx;
+                let off = cur_offset;
+                let prev_is_space = false;
+                if (off > 0) {
+                    prev_is_space = selTextIsAsciiSpaceAtU16(ctx, text_nodes.items[ni], off - 1);
+                } else if (ni > 0 && selSameInlineRun(ctx, text_nodes.items[ni - 1], text_nodes.items[ni], has_editing_host)) {
+                    prev_is_space = selTextEndsWithAsciiSpace(ctx, text_nodes.items[ni - 1]);
+                }
+                let done_char = false;
+                while (!done_char) {
+                    const tn_len = getNodeLength(ctx, text_nodes.items[ni]);
+                    while (off < tn_len) {
+                        const ch_is_sp = selTextIsAsciiSpaceAtU16(ctx, text_nodes.items[ni], off);
+                        if (ch_is_sp && prev_is_space) {
+                            off += 1;
+                            continue;
+                        }
                         JS_FreeValue(ctx, new_node);
-                        new_node = JS_DupValue(ctx, next_tn);
-                        new_offset = if (selHasBrBetween(ctx, cur_node, next_tn)) 0 else 1;
+                        new_node = JS_DupValue(ctx, text_nodes.items[ni]);
+                        new_offset = off + 1;
+                        done_char = true;
                         break;
                     }
+                    if (done_char) break;
+                    let j = ni + 1;
+                    let found_next = false;
+                    while (j < text_nodes.items.len) : (j += 1) {
+                        const next_tn = text_nodes.items[j];
+                        if (getNodeLength(ctx, next_tn) > 0) {
+                            if (selHasAtomicBreakBetween(ctx, text_nodes.items[ni], next_tn, has_editing_host)) {
+                                JS_FreeValue(ctx, new_node);
+                                new_node = JS_DupValue(ctx, next_tn);
+                                new_offset = 0;
+                                done_char = true;
+                            } else {
+                                if (!selSameInlineRun(ctx, text_nodes.items[ni], next_tn, has_editing_host)) {
+                                    prev_is_space = false;
+                                }
+                                ni = j;
+                                off = 0;
+                            }
+                            found_next = true;
+                            break;
+                        }
+                    }
+                    if (!found_next) break;
+                }
+            } else {
+                let ni = cur_idx;
+                let off = cur_offset;
+                let done_char = false;
+                while (!done_char) {
+                    while (off > 0) {
+                        off -= 1;
+                        let is_collapsed_sp = false;
+                        if (selTextIsAsciiSpaceAtU16(ctx, text_nodes.items[ni], off)) {
+                            if (off > 0) {
+                                is_collapsed_sp = selTextIsAsciiSpaceAtU16(ctx, text_nodes.items[ni], off - 1);
+                            } else if (ni > 0 && selSameInlineRun(ctx, text_nodes.items[ni - 1], text_nodes.items[ni], has_editing_host)) {
+                                is_collapsed_sp = selTextEndsWithAsciiSpace(ctx, text_nodes.items[ni - 1]);
+                            }
+                        }
+                        if (is_collapsed_sp) continue;
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, text_nodes.items[ni]);
+                        new_offset = off;
+                        done_char = true;
+                        break;
+                    }
+                    if (done_char) break;
+                    let j = ni;
+                    let found_prev = false;
+                    while (j > 0) {
+                        j -= 1;
+                        const prev_tn = text_nodes.items[j];
+                        const l = getNodeLength(ctx, prev_tn);
+                        if (l > 0) {
+                            if (selHasAtomicBreakBetween(ctx, prev_tn, text_nodes.items[ni], has_editing_host)) {
+                                JS_FreeValue(ctx, new_node);
+                                new_node = JS_DupValue(ctx, prev_tn);
+                                new_offset = l;
+                                done_char = true;
+                            } else {
+                                ni = j;
+                                off = l;
+                            }
+                            found_prev = true;
+                            break;
+                        }
+                    }
+                    if (!found_prev) break;
                 }
             }
         } else {
-            if (cur_offset > 0) {
-                new_offset = cur_offset - 1;
-            } else if (cur_idx < text_nodes.items.len && cur_idx > 0) {
-                let j = cur_idx;
-                while (j > 0) {
-                    j -= 1;
-                    const prev_tn = text_nodes.items[j];
-                    const l = getNodeLength(ctx, prev_tn);
-                    if (l > 0) {
-                        JS_FreeValue(ctx, new_node);
-                        new_node = JS_DupValue(ctx, prev_tn);
-                        new_offset = if (selHasBrBetween(ctx, prev_tn, cur_node)) l else l - 1;
-                        break;
+            if (is_fwd) {
+                if (cur_offset < txt_js_len) {
+                    new_offset = cur_offset + 1;
+                } else if (cur_idx < text_nodes.items.len) {
+                    let j = cur_idx + 1;
+                    while (j < text_nodes.items.len) : (j += 1) {
+                        const next_tn = text_nodes.items[j];
+                        if (getNodeLength(ctx, next_tn) > 0) {
+                            JS_FreeValue(ctx, new_node);
+                            new_node = JS_DupValue(ctx, next_tn);
+                            new_offset = if (selHasAtomicBreakBetween(ctx, cur_node, next_tn, has_editing_host)) 0 else 1;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                if (cur_offset > 0) {
+                    new_offset = cur_offset - 1;
+                } else if (cur_idx < text_nodes.items.len && cur_idx > 0) {
+                    let j = cur_idx;
+                    while (j > 0) {
+                        j -= 1;
+                        const prev_tn = text_nodes.items[j];
+                        const l = getNodeLength(ctx, prev_tn);
+                        if (l > 0) {
+                            JS_FreeValue(ctx, new_node);
+                            new_node = JS_DupValue(ctx, prev_tn);
+                            new_offset = if (selHasAtomicBreakBetween(ctx, prev_tn, cur_node, has_editing_host)) l else l - 1;
+                            break;
+                        }
                     }
                 }
             }
@@ -1876,10 +2208,8 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
         if (txt_cptr != null) {
             const bytes = unsafe { txt_cptr.?[0..txt_len] };
             if (is_fwd) {
-                let pos: usize = @min(@as(usize, cur_offset), txt_len);
-                while (pos < txt_len && isAsciiSpace(bytes[pos])) : (pos += 1) {}
-                while (pos < txt_len && !isAsciiSpace(bytes[pos])) : (pos += 1) {}
-                if (pos == @as(usize, cur_offset) && @as(usize, cur_offset) >= txt_len && cur_idx < text_nodes.items.len) {
+                const next_u16 = selWordStepFwd(bytes, @min(cur_offset, txt_js_len));
+                if (next_u16 == cur_offset && cur_offset >= txt_js_len && cur_idx < text_nodes.items.len) {
                     let j = cur_idx + 1;
                     while (j < text_nodes.items.len) : (j += 1) {
                         const nt_val = getNodeTextString(ctx, text_nodes.items[j]);
@@ -1887,12 +2217,10 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                         const nt_ptr = JS_ToCStringLen2(ctx, &nt_len, nt_val, 0);
                         if (nt_len > 0 && nt_ptr != null) {
                             const nb = unsafe { nt_ptr.?[0..nt_len] };
-                            let k: usize = 0;
-                            while (k < nt_len && isAsciiSpace(nb[k])) : (k += 1) {}
-                            while (k < nt_len && !isAsciiSpace(nb[k])) : (k += 1) {}
+                            const k = selWordStepFwd(nb, 0);
                             JS_FreeValue(ctx, new_node);
                             new_node = JS_DupValue(ctx, text_nodes.items[j]);
-                            new_offset = @intCast(k);
+                            new_offset = k;
                             JS_FreeCString(ctx, nt_ptr);
                             JS_FreeValue(ctx, nt_val);
                             break;
@@ -1901,13 +2229,10 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                         JS_FreeValue(ctx, nt_val);
                     }
                 } else {
-                    new_offset = @intCast(pos);
+                    new_offset = next_u16;
                 }
             } else {
-                let pos: usize = @min(@as(usize, cur_offset), txt_len);
-                while (pos > 0 && isAsciiSpace(bytes[pos - 1])) : (pos -= 1) {}
-                while (pos > 0 && !isAsciiSpace(bytes[pos - 1])) : (pos -= 1) {}
-                new_offset = @intCast(pos);
+                new_offset = selWordStepBwd(bytes, @min(cur_offset, txt_js_len));
             }
         }
     } else if (jsStrEqIgnoreCase(ctx, gran_s, "line")) {
@@ -1923,7 +2248,8 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                     const blk = selNearestBlock(ctx, tn);
                     const same = jsSameObj(blk, cur_block);
                     JS_FreeValue(ctx, blk);
-                    if (!same) {
+                    const has_br = selHasBrBetween(ctx, text_nodes.items[j - 1], tn);
+                    if (!same || has_br) {
                         const tl = getNodeLength(ctx, tn);
                         JS_FreeValue(ctx, new_node);
                         new_node = JS_DupValue(ctx, tn);
@@ -1941,7 +2267,8 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                     const blk = selNearestBlock(ctx, tn);
                     const same = jsSameObj(blk, cur_block);
                     JS_FreeValue(ctx, blk);
-                    if (!same) {
+                    const has_br = selHasBrBetween(ctx, tn, text_nodes.items[j + 1]);
+                    if (!same || has_br) {
                         const tl = getNodeLength(ctx, tn);
                         JS_FreeValue(ctx, new_node);
                         new_node = JS_DupValue(ctx, tn);
@@ -1964,7 +2291,16 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                 let j = cur_idx + 1;
                 while (j < text_nodes.items.len) : (j += 1) {
                     const tn = text_nodes.items[j];
-                    if (selIsNodeInside(ctx, tn, cur_block) || selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    if (selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    if (selHasBrBetween(ctx, text_nodes.items[j - 1], tn) && selIsNodeInside(ctx, tn, cur_block)) {
+                        const tl = getNodeLength(ctx, tn);
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = @min(cur_offset, tl);
+                        moved = true;
+                        break;
+                    }
+                    if (selIsNodeInside(ctx, tn, cur_block)) continue;
                     JS_FreeValue(ctx, new_node);
                     new_node = JS_DupValue(ctx, tn);
                     new_offset = 0;
@@ -1976,7 +2312,16 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
                 while (j > 0) {
                     j -= 1;
                     const tn = text_nodes.items[j];
-                    if (selIsNodeInside(ctx, tn, cur_block) || selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    if (selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    if (selHasBrBetween(ctx, tn, text_nodes.items[j + 1]) && selIsNodeInside(ctx, tn, cur_block)) {
+                        const tl = getNodeLength(ctx, tn);
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = @min(cur_offset, tl);
+                        moved = true;
+                        break;
+                    }
+                    if (selIsNodeInside(ctx, tn, cur_block)) continue;
                     JS_FreeValue(ctx, new_node);
                     new_node = JS_DupValue(ctx, tn);
                     new_offset = getNodeLength(ctx, tn);
@@ -1989,10 +2334,42 @@ fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bo
             new_offset = if (is_fwd) txt_js_len else 0;
         }
     } else if (jsStrEqIgnoreCase(ctx, gran_s, "paragraphboundary") || jsStrEqIgnoreCase(ctx, gran_s, "lineboundary")) {
-        const cur_block = selNearestBlock(ctx, cur_node);
+        const is_line_boundary = jsStrEqIgnoreCase(ctx, gran_s, "lineboundary");
+        let cur_block = selNearestBlock(ctx, cur_node);
+        if (has_editing_host && (!jsIsObj(cur_block) || !selIsNodeInside(ctx, cur_block, editing_host))) {
+            JS_FreeValue(ctx, cur_block);
+            cur_block = JS_DupValue(ctx, editing_host);
+        }
         defer JS_FreeValue(ctx, cur_block);
         let moved = false;
-        if (jsIsObj(cur_block)) {
+        if (is_line_boundary && cur_idx < text_nodes.items.len && jsIsObj(cur_block)) {
+            if (is_fwd) {
+                let j = cur_idx;
+                while (j + 1 < text_nodes.items.len) : (j += 1) {
+                    const next_tn = text_nodes.items[j + 1];
+                    if (!selIsNodeInside(ctx, next_tn, cur_block)) break;
+                    if (selHasBrBetween(ctx, text_nodes.items[j], next_tn)) break;
+                }
+                const end_tn = text_nodes.items[j];
+                JS_FreeValue(ctx, new_node);
+                new_node = JS_DupValue(ctx, end_tn);
+                new_offset = getNodeLength(ctx, end_tn);
+                moved = true;
+            } else {
+                let j = cur_idx;
+                while (j > 0) {
+                    const prev_tn = text_nodes.items[j - 1];
+                    if (!selIsNodeInside(ctx, prev_tn, cur_block)) break;
+                    if (selHasBrBetween(ctx, prev_tn, text_nodes.items[j])) break;
+                    j -= 1;
+                }
+                const start_tn = text_nodes.items[j];
+                JS_FreeValue(ctx, new_node);
+                new_node = JS_DupValue(ctx, start_tn);
+                new_offset = 0;
+                moved = true;
+            }
+        } else if (jsIsObj(cur_block)) {
             if (is_fwd) {
                 let j = text_nodes.items.len;
                 while (j > 0) {

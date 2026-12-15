@@ -8489,3 +8489,9 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/events_core_impl.cp`, `src/js/impl/element_scroll_geom_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`：修复文档 `scroll`/`scrollend` 冒泡、`onscrollend`、`html` 根滚动尺寸、0ms 合并宏任务、iframe `contentWindow` 滚动 API、iframe 导航清理 `frameListeners`、嵌套/自追加 iframe 同步销毁、fixture `load` 时序与沙盒懒加载（`the-iframe-element/` 98→104/152）。
 - `src/js/impl/idb_impl.cp`：IndexedDB `stringifyJsValue` 拦截 `WebAssembly.Module` 与函数抛出 `DataCloneError`。
 - `test/stats.md`：更新至 **10,085 PASS (85.5%)** / 1,609 FAIL / 18 TIMEOUT / 83 PENDING（1,630,204 subtest PASS）。
+
+### Phase 1698 (2026-12-16) — 🚀 单轮 +47 GAINED / +43 NET！WPT 10,128 / 11,795 (85.9% / 86.5% runnable, FAIL=1,566)
+- `src/layout/taffy_driver.cp`, `src/layout/style_bridge.cp`, `src/layout/style_gradient.cp`, `src/render/painter.cp`：修复 `<br>` IFC 空白边界（收复全部 10 个 `grid(-inline)-order-property-auto-placement`）、匿名 `InlineTable` 基线对齐、collapsed-border 表格零 padding、collapsed-border 半宽布局与 CSS 2.1 §17.6.2.1 冲突仲裁、`<col>`/`<colgroup>` 宽度传播与背景绘制（`css/CSS2/tables/` **216→243/370, +31/-4**；`css/css-grid/grid-items/` **147→157/173 = 90.8%, +10, 0 reg**）。
+- `src/js/impl/selection_impl.cp`, `src/js/impl/range_impl.cp`, `src/js/impl/element_scroll_geom_impl.cp`：补全 `Selection.modify` 编辑宿主作用域/不可编辑孤岛/跨行内折叠空白/RTL 方向/`<br>` 行段边界/UTF-16 韩文词边界、SVG `<text>`/`<tspan>` `Range.getClientRects` 与 RTL/`vertical-rl` 负向滚动范围（`selection/` **+4, 0 reg**；`css/cssom-view/` **+2, 0 reg**）。
+- `src/js/impl/idb_impl.cp`：IndexedDB `storeWriteImpl` 同步抛出 `DataCloneError`。
+- `test/stats.md`：更新至 **10,128 PASS (85.9%)** / 1,566 FAIL / 18 TIMEOUT / 83 PENDING（1,630,356 subtest PASS）。

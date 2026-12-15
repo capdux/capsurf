@@ -1846,6 +1846,12 @@ fn td_findAdjacentIfcLeaf(ctx: *const TaffyDriverCtx, box_id: u32, forward: bool
             const s = &ctx.box_tree.nodes.items[s_idx];
             if (!s.isOutOfFlow()) {
                 if (td_isLeafInlineContent(s)) {
+                    if (s.kind == .Replaced && td_eqlIgnoreCaseAscii(s.tag_name, "br")) {
+                        // CSS Text 3 §4.1.1 / CSS 2.1 §16.6.1: A forced line break (<br>)
+                        // acts as a line boundary so collapsible whitespace immediately
+                        // before or after <br> is trimmed.
+                        return NULL_BOX_ID;
+                    }
                     if (s.kind == .Text) {
                         if (s.text_slice.len > 0) {
                             if (skip_collapsible_ws && td_isWhitespaceOnly(s.text_slice) && td_nodeIsCollapsibleWs(ctx, s)) {
@@ -3991,9 +3997,19 @@ fn td_applyIfcChildVerticalAlign(
             continue;
         }
         if (c_node.kind == .Replaced && td_eqlIgnoreCaseAscii(c_node.tag_name, "br")) continue;
-        if (c_node.dom_node == NULL_NODE) continue;
-        if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
-            const va_kind = cv.text_extra.vertical_align;
+        const c_dom = if (c_node.dom_node != NULL_NODE) c_node.dom_node else c_node.owner_dom_node;
+        const is_anon_inline_table = (c_node.dom_node == NULL_NODE
+            && c_node.style.display == .InlineTable
+            && c_node.kind == .Table);
+        if (c_node.dom_node == NULL_NODE && !is_anon_inline_table) continue;
+        const cv_opt = if (c_node.dom_node != NULL_NODE) td_getComputedValues(ctx.styles, c_node.dom_node) else null;
+        if (cv_opt != null || is_anon_inline_table) {
+            let va_kind: stylo.VerticalAlignKind = .Baseline;
+            let va_px: f32 = 0.0;
+            if (cv := cv_opt) {
+                va_kind = cv.text_extra.vertical_align;
+                va_px = cv.text_extra.vertical_align_px;
+            }
             const c_tid = child_taffy_ids[ci];
             if (va_kind == .Baseline) {
                 const is_inline_container = (c_node.style.display == .Inline
@@ -4020,7 +4036,7 @@ fn td_applyIfcChildVerticalAlign(
                         const ib_ok = !is_inline_block_single_text
                             || (c_style_val.overflow.y == .Visible && c_style_val.size.height.isAuto());
                         if ((c_style_val.display == .Block || is_inline_table) && ib_ok) {
-                            const p_strut = td_measureLeafText(ctx, c_node.dom_node, c_node, " ", null);
+                            const p_strut = td_measureLeafText(ctx, c_dom, c_node, " ", null);
                             if (p_strut.line_count > 0 && p_strut.height > p_strut.first_baseline && p_strut.first_baseline >= 0.0) {
                                 const pb_bottom = c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
                                     + c_style_val.border.bottom.resolveOrZero(parent_avail_w);
@@ -4062,7 +4078,7 @@ fn td_applyIfcChildVerticalAlign(
                 let shift: f32 = 0.0;
                 const c_font_sz: f32 = if (c_node.style.font_size > 0.0) c_node.style.font_size else 16.0;
                 if (va_kind == .Length) {
-                    shift = cv.text_extra.vertical_align_px;
+                    shift = va_px;
                 } else if (va_kind == .Super) {
                     shift = c_font_sz * 0.3835;
                 } else if (va_kind == .Sub) {
@@ -5495,6 +5511,369 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
     }
 
     return true;
+}
+
+struct TdTableCellSlot {
+    box_id: u32 = NULL_BOX_ID,
+    tid: taffy.NodeId = NULL_TAFFY_NODE,
+    row: usize = 0,
+    col: usize = 0,
+    rowspan: usize = 1,
+    colspan: usize = 1,
+    raw_bt: f32 = 0.0,
+    raw_br: f32 = 0.0,
+    raw_bb: f32 = 0.0,
+    raw_bl: f32 = 0.0,
+}
+
+fn td_collectTableVisualRows(
+    ctx: *const TaffyDriverCtx,
+    child_box_ids: []const u32,
+    out_rows: *std.ArrayListUnmanaged(u32),
+)! {
+    const total = ctx.box_tree.nodes.items.len;
+    let pass: u8 = 0;
+    while (pass < 3) : (pass += 1) {
+        let ci: usize = 0;
+        while (ci < child_box_ids.len) : (ci += 1) {
+            const cbid = child_box_ids[ci];
+            if (cbid == NULL_BOX_ID || @as(usize, cbid) >= total) continue;
+            const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+            if (cnode.style.display == .None || cnode.style.position.isOutOfFlow()) continue;
+            if (cnode.style.display == .TableCaption) continue;
+            const is_head = cnode.style.display == .TableHeaderGroup;
+            const is_foot = cnode.style.display == .TableFooterGroup;
+            const is_body = cnode.style.display == .TableRowGroup;
+            if (pass == 0 && !is_head) continue;
+            if (pass == 1 && (is_head || is_foot)) continue;
+            if (pass == 2 && !is_foot) continue;
+
+            if (is_head || is_body || is_foot) {
+                let rbid = cnode.first_child;
+                while (rbid != NULL_BOX_ID && @as(usize, rbid) < total) {
+                    const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
+                    if (rnode.style.display != .None && !rnode.style.position.isOutOfFlow()) {
+                        out_rows.append(ctx.allocator, rbid)?;
+                    }
+                    rbid = rnode.next_sibling;
+                }
+            } else {
+                out_rows.append(ctx.allocator, cbid)?;
+            }
+        }
+    }
+}
+
+fn td_parseHtmlSpanAttr(doc: *const Document, dom_node: NodeId): usize {
+    if (raw := doc.getAttribute(dom_node, "span")) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (v := std.fmt.parseInt(usize, trimmed, 10) catch null) {
+            if (v >= 1) {
+                return if (v > 256) 256 else v;
+            }
+        }
+    }
+    return 1;
+}
+
+/// CSS 2.1 §17.5.2.1: Propagates explicit `<col>` / `<colgroup>` widths to first-row
+/// single-column cells (with `box-sizing: border-box` since column widths include cell padding/border).
+fn td_applyTableColWidths(
+    ctx: *TaffyDriverCtx,
+    table_node: *const BoxNode,
+    table_style: *const taffy.Style,
+    child_box_ids: []const u32,
+)! {
+    if (table_node.dom_node == NULL_NODE) return;
+    const dom_len = ctx.doc.nodes.items.len;
+    const t_idx = @as(usize, table_node.dom_node);
+    if (t_idx >= dom_len) return;
+
+    let col_widths: [256]stylo.DimValue = [stylo.DimValue{}; 256];
+    let col_count: usize = 0;
+    let has_any_width: bool = false;
+
+    let child_dom = ctx.doc.nodes.items[t_idx].first_child;
+    while (child_dom != NULL_NODE && @as(usize, child_dom) < dom_len && col_count < 256) {
+        const dnode = &ctx.doc.nodes.items[@as(usize, child_dom)];
+        if (dnode.node_type == NodeType.Element) {
+            const is_col = dnode.hasTag("col");
+            const is_colgroup = dnode.hasTag("colgroup");
+            if (is_col) {
+                const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                let w_val = stylo.DimValue{};
+                if (cv := td_getComputedValues(ctx.styles, child_dom)) {
+                    w_val = cv.box.width;
+                }
+                if (w_val.kind == .Px || w_val.kind == .Percent) has_any_width = true;
+                let si: usize = 0;
+                while (si < span_n && col_count < 256) : (si += 1) {
+                    col_widths[col_count] = w_val;
+                    col_count += 1;
+                }
+            } else if (is_colgroup) {
+                let cg_w = stylo.DimValue{};
+                if (cv := td_getComputedValues(ctx.styles, child_dom)) {
+                    cg_w = cv.box.width;
+                }
+                let had_col_child = false;
+                let gc = dnode.first_child;
+                while (gc != NULL_NODE && @as(usize, gc) < dom_len && col_count < 256) {
+                    const gnode = &ctx.doc.nodes.items[@as(usize, gc)];
+                    if (gnode.node_type == NodeType.Element && gnode.hasTag("col")) {
+                        had_col_child = true;
+                        const span_n = td_parseHtmlSpanAttr(ctx.doc, gc);
+                        let cw = stylo.DimValue{};
+                        if (cv := td_getComputedValues(ctx.styles, gc)) {
+                            cw = cv.box.width;
+                        }
+                        const eff_w = if (cw.kind == .Px || cw.kind == .Percent) cw else cg_w;
+                        if (eff_w.kind == .Px || eff_w.kind == .Percent) has_any_width = true;
+                        let si: usize = 0;
+                        while (si < span_n && col_count < 256) : (si += 1) {
+                            col_widths[col_count] = eff_w;
+                            col_count += 1;
+                        }
+                    }
+                    gc = gnode.next_sibling;
+                }
+                if (!had_col_child) {
+                    const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                    if (cg_w.kind == .Px || cg_w.kind == .Percent) has_any_width = true;
+                    let si: usize = 0;
+                    while (si < span_n && col_count < 256) : (si += 1) {
+                        col_widths[col_count] = cg_w;
+                        col_count += 1;
+                    }
+                }
+            }
+        }
+        child_dom = dnode.next_sibling;
+    }
+
+    if (!has_any_width || col_count == 0) return;
+
+    let rows = std.ArrayListUnmanaged(u32).empty;
+    defer rows.deinit(ctx.allocator);
+    td_collectTableVisualRows(ctx, child_box_ids, &rows)?;
+    if (rows.items.len == 0) return;
+
+    const first_row_id = rows.items[0];
+    const total = ctx.box_tree.nodes.items.len;
+    if (@as(usize, first_row_id) >= total) return;
+    const first_row = &ctx.box_tree.nodes.items[@as(usize, first_row_id)];
+    const is_fixed = (table_style.table_layout == .Fixed);
+
+    let col_idx: usize = 0;
+    let cbid = first_row.first_child;
+    while (cbid != NULL_BOX_ID && @as(usize, cbid) < total && col_idx < col_count) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+        if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+            const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+            let cs: usize = 1;
+            if (c_tid != NULL_TAFFY_NODE) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                    if (cs == 1) {
+                        const cw = col_widths[col_idx];
+                        if ((cw.kind == .Px || cw.kind == .Percent) && (is_fixed || c_style_val.size.width.isAuto())) {
+                            let new_s = c_style_val;
+                            if (cw.kind == .Px && std.math.isFinite(cw.value) && cw.value >= 0.0) {
+                                new_s.size.width = taffy.Dimension.length(cw.value);
+                                new_s.box_sizing = .BorderBox;
+                                td_setStylePreservingTracks(ctx, c_tid, new_s)?;
+                            } else if (cw.kind == .Percent && std.math.isFinite(cw.value) && cw.value >= 0.0) {
+                                new_s.size.width = taffy.Dimension.percent(cw.value / 100.0);
+                                new_s.box_sizing = .BorderBox;
+                                td_setStylePreservingTracks(ctx, c_tid, new_s)?;
+                            }
+                        }
+                    }
+                }
+            }
+            col_idx += cs;
+        }
+        cbid = cnode.next_sibling;
+    }
+}
+
+/// CSS 2.1 §17.6.2 / §17.6.2.1: Resolves collapsed border widths on cells of a
+/// `border-collapse: collapse` table before Taffy table layout so shared inner
+/// borders split half-and-half between adjacent cells and outer edges resolve
+/// against the table's border.
+fn td_applyCollapsedTableBorders(
+    ctx: *TaffyDriverCtx,
+    table_style: *const taffy.Style,
+    child_box_ids: []const u32,
+)! {
+    if (table_style.border_collapse != .Collapse) return;
+    let rows = std.ArrayListUnmanaged(u32).empty;
+    defer rows.deinit(ctx.allocator);
+    td_collectTableVisualRows(ctx, child_box_ids, &rows)?;
+    const num_rows = rows.items.len;
+    if (num_rows == 0 || num_rows > 256) return;
+
+    const total = ctx.box_tree.nodes.items.len;
+    let slots = std.ArrayListUnmanaged(TdTableCellSlot).empty;
+    defer slots.deinit(ctx.allocator);
+
+    let occ = std.ArrayListUnmanaged(i32).empty;
+    defer occ.deinit(ctx.allocator);
+    const max_grid_cols: usize = 256;
+    occ.resize(ctx.allocator, num_rows * max_grid_cols)?;
+    let oi: usize = 0;
+    while (oi < occ.items.len) : (oi += 1) {
+        occ.items[oi] = -1;
+    }
+
+    let num_cols: usize = 0;
+    let has_any_border: bool = false;
+    const tbl_bt = table_style.border.top.resolveOrZero(0.0);
+    const tbl_br = table_style.border.right.resolveOrZero(0.0);
+    const tbl_bb = table_style.border.bottom.resolveOrZero(0.0);
+    const tbl_bl = table_style.border.left.resolveOrZero(0.0);
+    if (tbl_bt > 0.0 || tbl_br > 0.0 || tbl_bb > 0.0 || tbl_bl > 0.0) {
+        has_any_border = true;
+    }
+
+    let r_idx: usize = 0;
+    while (r_idx < num_rows) : (r_idx += 1) {
+        const rbid = rows.items[r_idx];
+        if (@as(usize, rbid) >= total) continue;
+        const rnode = &ctx.box_tree.nodes.items[@as(usize, rbid)];
+        let cur_col: usize = 0;
+        let cbid = rnode.first_child;
+        while (cbid != NULL_BOX_ID && @as(usize, cbid) < total) {
+            const cnode = &ctx.box_tree.nodes.items[@as(usize, cbid)];
+            if (cnode.style.display != .None && !cnode.style.position.isOutOfFlow()) {
+                while (cur_col < max_grid_cols && occ.items[r_idx * max_grid_cols + cur_col] >= 0) {
+                    cur_col += 1;
+                }
+                if (cur_col >= max_grid_cols) break;
+                const c_tid = if (@as(usize, cbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, cbid)] else NULL_TAFFY_NODE;
+                let cs: usize = 1;
+                let rs: usize = 1;
+                let bt: f32 = 0.0;
+                let br: f32 = 0.0;
+                let bb: f32 = 0.0;
+                let bl: f32 = 0.0;
+                if (c_tid != NULL_TAFFY_NODE) {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                        if (c_style_val.rowspan > 1) rs = @as(usize, c_style_val.rowspan);
+                        bt = c_style_val.border.top.resolveOrZero(0.0);
+                        br = c_style_val.border.right.resolveOrZero(0.0);
+                        bb = c_style_val.border.bottom.resolveOrZero(0.0);
+                        bl = c_style_val.border.left.resolveOrZero(0.0);
+                        if (bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0) {
+                            has_any_border = true;
+                        }
+                    }
+                }
+                if (r_idx + rs > num_rows) rs = num_rows - r_idx;
+                if (cur_col + cs > max_grid_cols) cs = max_grid_cols - cur_col;
+                const slot_idx = @as(i32, @intCast(slots.items.len));
+                slots.append(ctx.allocator, TdTableCellSlot{
+                    box_id: cbid,
+                    tid: c_tid,
+                    row: r_idx,
+                    col: cur_col,
+                    rowspan: rs,
+                    colspan: cs,
+                    raw_bt: bt,
+                    raw_br: br,
+                    raw_bb: bb,
+                    raw_bl: bl,
+                })?;
+                let dr: usize = 0;
+                while (dr < rs) : (dr += 1) {
+                    let dc: usize = 0;
+                    while (dc < cs) : (dc += 1) {
+                        occ.items[(r_idx + dr) * max_grid_cols + (cur_col + dc)] = slot_idx;
+                    }
+                }
+                if (cur_col + cs > num_cols) num_cols = cur_col + cs;
+                cur_col += cs;
+            }
+            cbid = cnode.next_sibling;
+        }
+    }
+
+    if (!has_any_border || num_cols == 0 || slots.items.len == 0) return;
+
+    let si: usize = 0;
+    while (si < slots.items.len) : (si += 1) {
+        const s = slots.items[si];
+        if (s.tid == NULL_TAFFY_NODE) continue;
+        let eff_bl: f32 = 0.0;
+        if (s.col == 0) {
+            eff_bl = @max(s.raw_bl, tbl_bl);
+        } else {
+            let max_w: f32 = s.raw_bl;
+            let dr: usize = 0;
+            while (dr < s.rowspan) : (dr += 1) {
+                const n_idx = occ.items[(s.row + dr) * max_grid_cols + (s.col - 1)];
+                if (n_idx >= 0) {
+                    max_w = @max(max_w, slots.items[@as(usize, @intCast(n_idx))].raw_br);
+                }
+            }
+            eff_bl = max_w * 0.5;
+        }
+
+        let eff_br: f32 = 0.0;
+        if (s.col + s.colspan >= num_cols) {
+            eff_br = @max(s.raw_br, tbl_br);
+        } else {
+            let max_w: f32 = s.raw_br;
+            let dr: usize = 0;
+            while (dr < s.rowspan) : (dr += 1) {
+                const n_idx = occ.items[(s.row + dr) * max_grid_cols + (s.col + s.colspan)];
+                if (n_idx >= 0) {
+                    max_w = @max(max_w, slots.items[@as(usize, @intCast(n_idx))].raw_bl);
+                }
+            }
+            eff_br = max_w * 0.5;
+        }
+
+        let eff_bt: f32 = 0.0;
+        if (s.row == 0) {
+            eff_bt = @max(s.raw_bt, tbl_bt);
+        } else {
+            let max_w: f32 = s.raw_bt;
+            let dc: usize = 0;
+            while (dc < s.colspan) : (dc += 1) {
+                const n_idx = occ.items[(s.row - 1) * max_grid_cols + (s.col + dc)];
+                if (n_idx >= 0) {
+                    max_w = @max(max_w, slots.items[@as(usize, @intCast(n_idx))].raw_bb);
+                }
+            }
+            eff_bt = max_w * 0.5;
+        }
+
+        let eff_bb: f32 = 0.0;
+        if (s.row + s.rowspan >= num_rows) {
+            eff_bb = @max(s.raw_bb, tbl_bb);
+        } else {
+            let max_w: f32 = s.raw_bb;
+            let dc: usize = 0;
+            while (dc < s.colspan) : (dc += 1) {
+                const n_idx = occ.items[(s.row + s.rowspan) * max_grid_cols + (s.col + dc)];
+                if (n_idx >= 0) {
+                    max_w = @max(max_w, slots.items[@as(usize, @intCast(n_idx))].raw_bt);
+                }
+            }
+            eff_bb = max_w * 0.5;
+        }
+
+        if (c_style_val := ctx.taffy_tree.style(s.tid) catch null) {
+            let new_s = c_style_val;
+            new_s.border.top = taffy.LengthPercentage.length(eff_bt);
+            new_s.border.right = taffy.LengthPercentage.length(eff_br);
+            new_s.border.bottom = taffy.LengthPercentage.length(eff_bb);
+            new_s.border.left = taffy.LengthPercentage.length(eff_bl);
+            td_setStylePreservingTracks(ctx, s.tid, new_s)?;
+        }
+    }
 }
 
 /// Recursively mirrors `BoxTree` into `ctx.taffy_tree` in post-order, applying leaf intrinsic
@@ -6992,6 +7371,11 @@ fn td_buildTaffySubtree(
         dummy_s.size.height = taffy.Dimension.length(0.0);
         const dummy_tid = ctx.taffy_tree.newLeaf(dummy_s)?;
         child_taffy_ids.append(ctx.allocator, dummy_tid)?;
+    }
+
+    if ((node.style.display == .Table || node.style.display == .InlineTable) && child_taffy_ids.items.len > 0) {
+        td_applyTableColWidths(ctx, node, &style, child_box_ids.items)?;
+        td_applyCollapsedTableBorders(ctx, &style, child_box_ids.items)?;
     }
 
     const tid = if (child_taffy_ids.items.len == 0)

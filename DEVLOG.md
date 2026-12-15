@@ -6024,3 +6024,7 @@
 ### Phase 1697 (2026-12-16) — `10,085 / 11,795 (85.5% / 86.1% runnable)`
 - **CSS Grid Self-Baseline & Subgrid/Replaced Aspect-Ratio**：补齐 Ahem 多行/垂直折行绘制（解封 `grid-self-baseline-changes-grid-area-size-001/002/004/005/009/012`）、行轴自基线对齐、Subgrid 独立轴轨道测量与替换元素 `align-self: stretch` 宽高比传递（`aspect-ratio-002/004/005` 全绿）。
 - **Iframe Navigation & Scroll Events**：导航清理旧 `frameListeners` 与同步销毁嵌套/自追加 iframe，推动 `the-iframe-element/` 首次突破 `104/152`。
+
+### Phase 1698 (2026-12-16) — 🚀 单轮 +47 GAINED / +43 NET (`10,128 / 11,795 = 85.9%`)
+- **CSS2 Tables 爆发 (`216 → 243/370`, +31/-4)**：`td_applyCollapsedTableBorders` 与 `applyCollapsedBorderPaintToCell` 完整实现 CSS 2.1 §17.6.2.1 半宽边框拆分与冲突胜出仲裁，配合匿名 `InlineTable` 基线、collapsed-border 零 padding 与 `<col>`/`<colgroup>` 宽度/背景传播，一次性清空 31 个核心表格用例；`<br>` 作为 `td_findAdjacentIfcLeaf` 行边界一次收复 10 个 Grid Order 用例。
+- **Selection & CSSOM-View (+6, 0 reg)**：`selection_impl.cp` 补全 `contenteditable` 编辑宿主/不可编辑孤岛/RTL/UTF-16 词边界，`range_impl.cp` 修复 SVG 文本边界框。

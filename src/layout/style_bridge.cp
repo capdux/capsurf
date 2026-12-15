@@ -897,6 +897,13 @@ pub fn toTaffyStyle(cv: *const stylo.ComputedValues): taffy.Style {
     // CSS 2.1 §17.5.2.1: `table-layout: fixed` with `width: auto` uses automatic table layout.
     s.table_layout = if (cv.box.table_layout == .Fixed && s.size.width.isAuto()) .Auto else sb_mapTableLayout(cv.box.table_layout);
     s.border_collapse = sb_mapBorderCollapse(cv.inherited_table.border_collapse);
+    // CSS 2.1 §17.6.2: Tables under the collapsing borders model cannot have padding.
+    if (s.display == .Table && s.border_collapse == .Collapse) {
+        s.padding.top = taffy.LengthPercentage.length(0.0);
+        s.padding.right = taffy.LengthPercentage.length(0.0);
+        s.padding.bottom = taffy.LengthPercentage.length(0.0);
+        s.padding.left = taffy.LengthPercentage.length(0.0);
+    }
     s.caption_side = if (cv.inherited_table.caption_side == .Bottom) .Bottom else .Top;
     s.border_spacing_h = if (cv.inherited_table.border_spacing_h_px > 0.0) cv.inherited_table.border_spacing_h_px else 0.0;
     s.border_spacing_v = if (cv.inherited_table.border_spacing_v_px > 0.0) cv.inherited_table.border_spacing_v_px else 0.0;

@@ -1564,6 +1564,10 @@ fn storeWriteImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const 
     if (jsIsException(req)) return jsException();
 
     const json_bytes = stringifyJsValue(ctx, alloc, unsafe { argv[0] }) catch |e| {
+        if (e == IDBError.DataCloneError) {
+            JS_FreeValue(ctx, req);
+            return webidlThrowDOMException(ctx, "Value could not be cloned.", "DataCloneError");
+        }
         scheduleRequestError(ctx, req, sdata.tx_data, idbErrorToName(e), "Value could not be cloned.");
         return req;
     };

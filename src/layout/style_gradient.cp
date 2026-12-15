@@ -3455,6 +3455,12 @@ pub struct NumericStyle {
 
         s.table_layout = _.table_layout;
         s.border_collapse = _.border_collapse;
+        if (s.display == .Table && s.border_collapse == .Collapse) {
+            s.padding.top = taffy.LengthPercentage.length(0.0);
+            s.padding.right = taffy.LengthPercentage.length(0.0);
+            s.padding.bottom = taffy.LengthPercentage.length(0.0);
+            s.padding.left = taffy.LengthPercentage.length(0.0);
+        }
         s.border_spacing_h = _.border_spacing_h;
         s.border_spacing_v = _.border_spacing_v;
         s.contain = taffy.Contain.fromBits(_.contain_bits);

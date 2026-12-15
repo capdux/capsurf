@@ -77,6 +77,10 @@ struct SgScrollContainerFlags {
 struct SgScrollState {
     max_right: f64;
     max_bottom: f64;
+    min_left: f64;
+    min_top: f64;
+    client_w: f64;
+    client_h: f64;
     parent_has_r: bool;
     parent_x: f64;
     parent_y: f64;
@@ -1707,14 +1711,16 @@ fn sgWalkElementScroll(
         }
         defer JS_FreeValue(ctx, child_cs);
 
-        const out_x = if (st.start_x_is_right) (rel_x >= st.max_right) else (r <= 0.0);
-        const out_y = if (st.start_y_is_bottom) (rel_y >= st.max_bottom) else (b <= 0.0);
+        const out_x = if (st.start_x_is_right) (rel_x >= st.client_w) else (r <= 0.0);
+        const out_y = if (st.start_y_is_bottom) (rel_y >= st.client_h) else (b <= 0.0);
         const outside_start = st.el_is_scroll_container && (out_x || out_y);
         if (!outside_start) {
             if (has_limit_r && r > limit_r) r = limit_r;
             if (has_limit_b && b > limit_b) b = limit_b;
             if (r > st.max_right) st.max_right = r;
             if (b > st.max_bottom) st.max_bottom = b;
+            if (st.start_x_is_right && rel_x < st.min_left) st.min_left = rel_x;
+            if (st.start_y_is_bottom && rel_y < st.min_top) st.min_top = rel_y;
         }
 
         let next_has_limit_r = has_limit_r;
@@ -1819,6 +1825,10 @@ fn sgComputeElementScrollExtents(ctx: *JSContext, el: JSValue): JSValue {
     let st = SgScrollState{
         max_right: cw,
         max_bottom: ch,
+        min_left: 0.0,
+        min_top: 0.0,
+        client_w: cw,
+        client_h: ch,
         parent_has_r: parent_has_r,
         parent_x: parent_x,
         parent_y: parent_y,
@@ -1833,9 +1843,12 @@ fn sgComputeElementScrollExtents(ctx: *JSContext, el: JSValue): JSValue {
 
     sgWalkElementScroll(ctx, &st, gcs_pair.gcs, gcs_pair.win, el, false, 0.0, false, 0.0, true);
 
+    const final_w = if (st.start_x_is_right) @max(st.max_right, cw - st.min_left) else st.max_right;
+    const final_h = if (st.start_y_is_bottom) @max(st.max_bottom, ch - st.min_top) else st.max_bottom;
+
     const res = JS_NewObject(ctx);
-    * = JS_SetPropertyStr(ctx, res, "width", jsFloat(@ceil(st.max_right)));
-    * = JS_SetPropertyStr(ctx, res, "height", jsFloat(@ceil(st.max_bottom)));
+    * = JS_SetPropertyStr(ctx, res, "width", jsFloat(@ceil(final_w)));
+    * = JS_SetPropertyStr(ctx, res, "height", jsFloat(@ceil(final_h)));
     return res;
 }
 

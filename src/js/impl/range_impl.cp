@@ -2727,27 +2727,65 @@ fn collectClientRectsWalk(ctx: *JSContext, node: JSValue, data: *const RangeData
                 const xv = jsGetProp(ctx, nrect, "x");
                 const tv = jsGetProp(ctx, nrect, "top");
                 const yv = jsGetProp(ctx, nrect, "y");
+                const wv2 = jsGetProp(ctx, nrect, "width");
                 const hv = jsGetProp(ctx, nrect, "height");
                 const base_x = if (!jsIsUndefined(lv)) jsToDoubleOr(ctx, lv, 0.0) else jsToDoubleOr(ctx, xv, 0.0);
                 const base_y = if (!jsIsUndefined(tv)) jsToDoubleOr(ctx, tv, 0.0) else jsToDoubleOr(ctx, yv, 0.0);
+                const base_w = jsToDoubleOr(ctx, wv2, 0.0);
                 const base_h = jsToDoubleOr(ctx, hv, 0.0);
                 JS_FreeValue(ctx, lv);
                 JS_FreeValue(ctx, xv);
                 JS_FreeValue(ctx, tv);
                 JS_FreeValue(ctx, yv);
+                JS_FreeValue(ctx, wv2);
                 JS_FreeValue(ctx, hv);
 
                 const p_elem = getParentNode(ctx, node);
-                const font_size = getElementFontSizePx(ctx, p_elem);
-                JS_FreeValue(ctx, p_elem);
-                const tm = measureRangeTextSliceMetrics(ctx, txt, s, e, font_size);
-                const rx = base_x + 2.0 + tm.prefix_w;
-                const ry = base_y + 2.0;
-                const rw = tm.slice_w;
-                const rh = if (base_h >= 10.0) base_h else 12.0;
-                const mr = makeDOMRect(ctx, rx, ry, rw, rh);
-                * = JS_SetPropertyUint32(ctx, rects, rect_count.*, mr);
-                rect_count.* += 1;
+                let is_svg_text = false;
+                if (jsIsObj(p_elem) && getNodeType(ctx, p_elem) == 1) {
+                    let pbuf: [64]u8 = [0; 64];
+                    const plen = getLowerTagNameLen(ctx, p_elem, &pbuf);
+                    const ptag = pbuf[0..plen];
+                    if (std.mem.eql(u8, ptag, "text") || std.mem.eql(u8, ptag, "tspan")) {
+                        const ns_v = jsGetProp(ctx, p_elem, "namespaceURI");
+                        defer JS_FreeValue(ctx, ns_v);
+                        if (ns_v.tag == JS_TAG_STRING) {
+                            let nslen: usize = 0;
+                            const nsptr = JS_ToCStringLen2(ctx, &nslen, ns_v, 0);
+                            if (nsptr != null) {
+                                const nss = unsafe { nsptr.?[0..nslen] };
+                                if (std.mem.indexOf(u8, nss, "svg") != null) {
+                                    is_svg_text = true;
+                                }
+                                JS_FreeCString(ctx, nsptr);
+                            }
+                        }
+                    }
+                }
+                if (is_svg_text) {
+                    JS_FreeValue(ctx, p_elem);
+                    let rx = base_x;
+                    let rw = base_w;
+                    if ((s > 0 || e < len) && len > 0) {
+                        const flen = @as(f64, @floatFromInt(len));
+                        rx = base_x + base_w * (@as(f64, @floatFromInt(s)) / flen);
+                        rw = base_w * (@as(f64, @floatFromInt(e - s)) / flen);
+                    }
+                    const mr = makeDOMRect(ctx, rx, base_y, rw, base_h);
+                    * = JS_SetPropertyUint32(ctx, rects, rect_count.*, mr);
+                    rect_count.* += 1;
+                } else {
+                    const font_size = getElementFontSizePx(ctx, p_elem);
+                    JS_FreeValue(ctx, p_elem);
+                    const tm = measureRangeTextSliceMetrics(ctx, txt, s, e, font_size);
+                    const rx = base_x + 2.0 + tm.prefix_w;
+                    const ry = base_y + 2.0;
+                    const rw = tm.slice_w;
+                    const rh = if (base_h >= 10.0) base_h else 12.0;
+                    const mr = makeDOMRect(ctx, rx, ry, rw, rh);
+                    * = JS_SetPropertyUint32(ctx, rects, rect_count.*, mr);
+                    rect_count.* += 1;
+                }
             }
         }
         return;
