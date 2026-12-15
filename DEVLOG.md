@@ -5837,3 +5837,8 @@
 ### Phase 1654 (2026-12-15)
 - Closed **+22 passing WPT files** in a single batch (`21s` rebuild, `6` files): TypedOM properties `146 → 156/158` (100% engine-side, re-verification win), `the-input-element` `91 → 96/103` (including `serializeInputTime` float mod normalization eliminating an `i64` overflow panic), and `performance-timeline` `12 → 19/21` (opaque pointer comparison fix for `disconnect()` and HR-Time 5µs coarsening).
 - Codified Audit #6 in `GEMINI.md` (`wpt_native_cli` env vars, same-turn `invoke_subagent`, full-dir CSS regression checks).
+
+### Phase 1655 (2026-12-15)
+- Closed the **19th full 100.0% WPT directory**: `/css/selectors/invalidation/` **15/15 (850/850)** by expanding CSS Nesting child style rules in `src/css/cascade.cp` (rewriting `&` to `:is(<parent_sel>)` in a TLS buffer pool).
+- `/user-timing/` jumped **`23/36 → 34/36 (94.4%, +11 files)`** via strict WebIDL/User Timing validation and `structuredClone` `detail` cloning in `src/js/impl/performance_impl.cp`.
+- Codified Audit #7 in `GEMINI.md`: always re-verify high-pass directories with the current binary before editing code (+15 free PASS files harvested across Phases 1654–1655).

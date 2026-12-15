@@ -12720,6 +12720,125 @@ pub fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): b
     return res == SupportsEvalState.True;
 }
 
+@tls let g_nested_sel_pool: [65536]u8 = [0; 65536];
+@tls let g_nested_sel_pos: usize = 0;
+
+fn cssAppendBytes(dst: []u8, pos: *usize, src: []const u8): bool {
+    if (pos.* + src.len > dst.len) return false;
+    if (src.len > 0) {
+        @memcpy(dst[pos.* .. pos.* + src.len], src);
+        pos.* += src.len;
+    }
+    return true;
+}
+
+fn cssExpandNestedSelector(parent_sel: []const u8, child_sel: []const u8): []const u8 {
+    const parent_trim = std.mem.trim(u8, parent_sel, " \t\r\n");
+    const child_trim = std.mem.trim(u8, child_sel, " \t\r\n");
+    if (parent_trim.len == 0 || child_trim.len == 0) return child_trim;
+
+    let tmp: [2048]u8 = [0; 2048];
+    let out_pos: usize = 0;
+    let first_part = true;
+
+    let i: usize = 0;
+    let part_start: usize = 0;
+    let p_depth: usize = 0;
+    let b_depth: usize = 0;
+    let in_q: u8 = 0;
+
+    while (i <= child_trim.len) {
+        let is_split = false;
+        if (i == child_trim.len) {
+            is_split = true;
+        } else {
+            const c = child_trim[i];
+            if (in_q != 0) {
+                if (c == '\\' && i + 1 < child_trim.len) {
+                    i += 2;
+                    continue;
+                }
+                if (c == in_q) in_q = 0;
+            } else {
+                if (c == '"' || c == '\'') { in_q = c; }
+                else if (c == '(') { p_depth += 1; }
+                else if (c == ')' && p_depth > 0) { p_depth -= 1; }
+                else if (c == '[') { b_depth += 1; }
+                else if (c == ']' && b_depth > 0) { b_depth -= 1; }
+                else if (c == ',' && p_depth == 0 && b_depth == 0) { is_split = true; }
+            }
+        }
+        if (is_split) {
+            const part = std.mem.trim(u8, child_trim[part_start..i], " \t\r\n");
+            if (part.len > 0) {
+                if (!first_part) {
+                    if (!cssAppendBytes(tmp[0..], &out_pos, ", ")) return child_trim;
+                }
+                first_part = false;
+
+                // Detect whether `part` contains an unquoted '&'
+                let has_amp = false;
+                let k: usize = 0;
+                let qk: u8 = 0;
+                while (k < part.len) : (k += 1) {
+                    const ch = part[k];
+                    if (qk != 0) {
+                        if (ch == '\\' && k + 1 < part.len) { k += 1; continue; }
+                        if (ch == qk) qk = 0;
+                    } else {
+                        if (ch == '"' || ch == '\'') { qk = ch; }
+                        else if (ch == '&') { has_amp = true; break; }
+                    }
+                }
+
+                if (has_amp) {
+                    let j: usize = 0;
+                    let qj: u8 = 0;
+                    while (j < part.len) : (j += 1) {
+                        const ch = part[j];
+                        if (qj != 0) {
+                            if (!cssAppendBytes(tmp[0..], &out_pos, part[j .. j + 1])) return child_trim;
+                            if (ch == '\\' && j + 1 < part.len) {
+                                j += 1;
+                                if (!cssAppendBytes(tmp[0..], &out_pos, part[j .. j + 1])) return child_trim;
+                                continue;
+                            }
+                            if (ch == qj) qj = 0;
+                        } else {
+                            if (ch == '"' || ch == '\'') {
+                                qj = ch;
+                                if (!cssAppendBytes(tmp[0..], &out_pos, part[j .. j + 1])) return child_trim;
+                            } else if (ch == '&') {
+                                if (!cssAppendBytes(tmp[0..], &out_pos, ":is(")) return child_trim;
+                                if (!cssAppendBytes(tmp[0..], &out_pos, parent_trim)) return child_trim;
+                                if (!cssAppendBytes(tmp[0..], &out_pos, ")")) return child_trim;
+                            } else {
+                                if (!cssAppendBytes(tmp[0..], &out_pos, part[j .. j + 1])) return child_trim;
+                            }
+                        }
+                    }
+                } else {
+                    if (!cssAppendBytes(tmp[0..], &out_pos, ":is(")) return child_trim;
+                    if (!cssAppendBytes(tmp[0..], &out_pos, parent_trim)) return child_trim;
+                    if (!cssAppendBytes(tmp[0..], &out_pos, ") ")) return child_trim;
+                    if (!cssAppendBytes(tmp[0..], &out_pos, part)) return child_trim;
+                }
+            }
+            part_start = i + 1;
+        }
+        i += 1;
+    }
+
+    if (out_pos == 0) return child_trim;
+    if (g_nested_sel_pos + out_pos > g_nested_sel_pool.len) {
+        return child_trim;
+    }
+    const start = g_nested_sel_pos;
+    @memcpy(g_nested_sel_pool[start .. start + out_pos], tmp[0..out_pos]);
+    g_nested_sel_pos += out_pos;
+    return g_nested_sel_pool[start .. start + out_pos];
+}
+
 pub const MAX_SHEET_RULES: usize = 512;
 
 pub struct KeyframeStop {
@@ -13005,14 +13124,7 @@ pub struct StyleSheet {
         depth: u8,
     ) {
         if (depth >= 8) return;
-        const at_idx = std.mem.indexOfScalar(u8, nested_body, '@') orelse return;
-        let parse_slice = nested_body;
-        if (at_idx > 0) {
-            const prefix = nested_body[0..at_idx];
-            if (std.mem.indexOfScalar(u8, prefix, '{') == null && std.mem.indexOfScalar(u8, prefix, ';') != null) {
-                parse_slice = nested_body[at_idx..];
-            }
-        }
+        if (std.mem.indexOfScalar(u8, nested_body, '{') == null) return;
         const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
         if (nested_opt == null) return;
         let nested_rules = nested_opt.?;
@@ -13021,27 +13133,44 @@ pub struct StyleSheet {
         while (ni < 32) : (ni += 1) {
             nested_rules[ni] = CssRule{};
         }
-        const n_cnt = CssStylesheetParser.parseStylesheet(parse_slice, nested_rules);
+        const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
         let j: usize = 0;
         while (j < n_cnt) : (j += 1) {
             const nr = &nested_rules[j];
-            let matched = false;
-            if (nr.kind == CssRuleKind.Supports) {
-                matched = StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes);
-            } else if (nr.kind == CssRuleKind.Media) {
-                matched = StyleSheet.evalMediaPreludeWithMediaAndDpr(nr, viewport_w, is_dark, sheet.is_print, sheet.dpr);
-            }
-            if (matched && sheet.rule_count < MAX_SHEET_RULES) {
-                let sr = CssRule{};
-                sr.kind = CssRuleKind.Style;
-                sr.prelude = parent_sel;
-                sr.nested_body = nr.nested_body;
-                StyleSheet.parseDeclsFromBody(nr.nested_body, &sr);
-                if (sr.prop_count > 0) {
-                    StyleSheet.appendStyleRule(sheet, &sr);
+            if (nr.kind == CssRuleKind.Style && sheet.rule_count < MAX_SHEET_RULES) {
+                const expanded_sel = cssExpandNestedSelector(parent_sel, nr.prelude);
+                if (!cssHasUndeclaredSelectorNs(expanded_sel, ns_prefixes)) {
+                    let sr = CssRule{};
+                    sr.kind = CssRuleKind.Style;
+                    sr.prelude = expanded_sel;
+                    sr.nested_body = nr.nested_body;
+                    StyleSheet.parseDeclsFromBody(nr.nested_body, &sr);
+                    if (sr.prop_count > 0) {
+                        StyleSheet.appendStyleRule(sheet, &sr);
+                    }
+                    if (std.mem.indexOfScalar(u8, nr.nested_body, '{') != null) {
+                        StyleSheet.appendNestedStyleConditionalsDepth(sheet, expanded_sel, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
+                    }
                 }
-                if (std.mem.indexOfScalar(u8, nr.nested_body, '@') != null) {
-                    StyleSheet.appendNestedStyleConditionalsDepth(sheet, parent_sel, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
+            } else {
+                let matched = false;
+                if (nr.kind == CssRuleKind.Supports) {
+                    matched = StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes);
+                } else if (nr.kind == CssRuleKind.Media) {
+                    matched = StyleSheet.evalMediaPreludeWithMediaAndDpr(nr, viewport_w, is_dark, sheet.is_print, sheet.dpr);
+                }
+                if (matched && sheet.rule_count < MAX_SHEET_RULES) {
+                    let sr = CssRule{};
+                    sr.kind = CssRuleKind.Style;
+                    sr.prelude = parent_sel;
+                    sr.nested_body = nr.nested_body;
+                    StyleSheet.parseDeclsFromBody(nr.nested_body, &sr);
+                    if (sr.prop_count > 0) {
+                        StyleSheet.appendStyleRule(sheet, &sr);
+                    }
+                    if (std.mem.indexOfScalar(u8, nr.nested_body, '{') != null) {
+                        StyleSheet.appendNestedStyleConditionalsDepth(sheet, parent_sel, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
+                    }
                 }
             }
         }
@@ -13244,6 +13373,9 @@ pub struct StyleSheet {
     }
 
     static fn parseIntoWithMedia(sheet: *StyleSheet, css_text: []const u8, viewport_w: f32, is_dark: bool, is_print: bool) {
+        if (g_nested_sel_pos > 49152) {
+            g_nested_sel_pos = 0;
+        }
         sheet.is_print = is_print;
         sheet.rule_count = 0;
         sheet.container_rule_count = 0;

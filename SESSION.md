@@ -11337,3 +11337,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/performance-timeline/`**: **`12/21` → `19/21 (90.5%, +7!, 93/100)`**（`performance_impl.cp` 修复构造器/`id`/`navigationId`/`observe` 叠加/排序/缓存 `supportedEntryTypes`/5µs 粗化/`disconnect` 精确指针移除；余 2 例待资源加载写入 `PerformanceResourceTiming`）。
   - 第 6 轮 3h 定时审计固化至 `GEMINI.md`（`wpt_native_cli` 环境变量、`invoke_subagent` 同轮派发、CSS 属性改动全目录回归）。
   - SQLite `test/stats.db`: **`PASS = 7,283 / 11,795 (61.7%!)`** | **`FAIL = 3,177`** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 301,390 / 514,815`**。
+- [2026-12-15 Phase 1655] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 25s, `transpiled=2, cached=632`）并验收 **+16 文件、+725 子测试**，达成第 **19 个 100.0% WPT 满贯目录**:
+  - **`/css/selectors/invalidation/`**: **`10/15` → `15/15 (850/850 = 100.0%!, 满贯!)`**（`src/css/cascade.cp` 补齐完整 CSS Nesting 子风格规则展开，`&` → `:is(<parent>)` 与条件规则递归展开，零悬垂线程局部池）。
+  - **`/user-timing/`**: **`23/36` → `34/36 (94.4%, +11!, 622/629)`**（复测先收 +3，`src/js/impl/performance_impl.cp` 补齐 21 个保留名校验、`PerformanceMarkOptions`/`PerformanceMeasureOptions` 校验、`structuredClone` 克隆 `detail`、`resolveMarkOrTiming` 规范与构造器继承）。
+  - 第 7 轮 3h 定时审计固化至 `GEMINI.md`（高通过率目录先零重编复测收割收益）。
+  - SQLite `test/stats.db`: **`PASS = 7,299 / 11,795 (61.9%!)`** | **`FAIL = 3,161`** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 302,115 / 515,492`**。

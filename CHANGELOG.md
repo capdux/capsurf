@@ -8259,3 +8259,9 @@
 - `src/js/impl/performance_impl.cp`: fixed `PerformanceEntry`/`PerformanceObserverEntryList` constructors, `id`/`navigationId`, `disconnect` opaque ptr match, additive `observe({type})`, `entryTypes` TypeError, `startTime` sort, cached `supportedEntryTypes`, and 5µs HR-Time coarsening (`/performance-timeline/` **`12/21 → 19/21, 93/100`**).
 - `GEMINI.md`: codified 3h Audit #6 lessons.
 - `test/stats.md`: **PASS = 7,283 / 11,795 (61.7%)**, **`FAIL = 3,177`**, **`subtests PASS = 301,390 / 514,815`**.
+
+### Phase 1655 (2026-12-15) — `/css/selectors/invalidation/` **15/15 (850/850 = 100.0%!)** (19th Full Dir) & `/user-timing/` **34/36 (94.4%)**
+- `src/css/cascade.cp`: expanded ordinary CSS Nesting child style rules (`&` → `:is(<parent_sel>)` and implicit descendant) via TLS pool `g_nested_sel_pool`, and recursed into nested `@supports`/`@media` rules (`/css/selectors/invalidation/` **`10/15 → 15/15, 850/850 = 100.0%`**).
+- `src/js/impl/performance_impl.cp`: reserved Navigation Timing name checks, `PerformanceMarkOptions`/`PerformanceMeasureOptions` validation, `structuredClone` `detail` cloning, `resolveMarkOrTiming` error semantics, and `PerformanceMark`/`PerformanceMeasure` constructor inheritance (`/user-timing/` **`23/36 → 34/36, 622/629`**).
+- `GEMINI.md`: codified 3h Audit #7 (re-verify high-pass dirs before editing).
+- `test/stats.md`: **PASS = 7,299 / 11,795 (61.9%)**, **`FAIL = 3,161`**, **`subtests PASS = 302,115 / 515,492`**.

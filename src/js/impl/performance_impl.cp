@@ -498,6 +498,44 @@ fn getNavTimingPtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
 // PerformanceMark
 // ---------------------------------------------------------------------------
 
+fn isReservedTimingName(name: []const u8): bool {
+    if (std.mem.eql(u8, name, "navigationStart")) return true;
+    if (std.mem.eql(u8, name, "unloadEventStart")) return true;
+    if (std.mem.eql(u8, name, "unloadEventEnd")) return true;
+    if (std.mem.eql(u8, name, "redirectStart")) return true;
+    if (std.mem.eql(u8, name, "redirectEnd")) return true;
+    if (std.mem.eql(u8, name, "fetchStart")) return true;
+    if (std.mem.eql(u8, name, "domainLookupStart")) return true;
+    if (std.mem.eql(u8, name, "domainLookupEnd")) return true;
+    if (std.mem.eql(u8, name, "connectStart")) return true;
+    if (std.mem.eql(u8, name, "connectEnd")) return true;
+    if (std.mem.eql(u8, name, "secureConnectionStart")) return true;
+    if (std.mem.eql(u8, name, "requestStart")) return true;
+    if (std.mem.eql(u8, name, "responseStart")) return true;
+    if (std.mem.eql(u8, name, "responseEnd")) return true;
+    if (std.mem.eql(u8, name, "domLoading")) return true;
+    if (std.mem.eql(u8, name, "domInteractive")) return true;
+    if (std.mem.eql(u8, name, "domContentLoadedEventStart")) return true;
+    if (std.mem.eql(u8, name, "domContentLoadedEventEnd")) return true;
+    if (std.mem.eql(u8, name, "domComplete")) return true;
+    if (std.mem.eql(u8, name, "loadEventStart")) return true;
+    if (std.mem.eql(u8, name, "loadEventEnd")) return true;
+    return false;
+}
+
+fn cloneDetailValue(ctx: *JSContext, val: JSValue): JSValue {
+    if (jsIsUndefined(val) || jsIsNull(val)) return jsNull();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sc_fn = unsafe { JS_GetPropertyStr(ctx, global, "structuredClone") };
+    defer JS_FreeValue(ctx, sc_fn);
+    if (!JS_IsFunction(ctx, sc_fn)) {
+        return JS_DupValue(ctx, val);
+    }
+    let args: [1]JSValue = [val];
+    return unsafe { JS_Call(ctx, sc_fn, jsUndefined(), 1, @ptrCast(&args)) };
+}
+
 fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detail: JSValue): JSValue {
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_mark_class_id);
@@ -530,37 +568,48 @@ fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detai
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to construct 'PerformanceMark': 1 argument required, but only 0 present.");
     }
-    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
-    const obj = JS_NewObjectClass(ctx, g_perf_mark_class_id);
-    if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
-        return obj;
-    }
     const a0 = getArg(argc, argv, 0);
     const a1 = getArg(argc, argv, 1);
-    data.name = jsValToCAllocString(ctx, a0);
-    data.entry_type = dupeBytesC("mark");
-    data.duration = 0.0;
 
     let has_start = false;
     let start_time: f64 = 0.0;
     let detail = jsNull();
 
-    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+    if (argc >= 2 && !jsIsUndefined(a1) && !jsIsNull(a1)) {
+        if (a1.tag != JS_TAG_OBJECT) {
+            return webidlThrowTypeError(ctx, "Failed to construct 'PerformanceMark': The provided value is not of type 'PerformanceMarkOptions'.");
+        }
         const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
-        if (!jsIsUndefined(st_val) && !jsIsException(st_val)) {
+        if (jsIsException(st_val)) return jsException();
+        if (!jsIsUndefined(st_val)) {
             has_start = true;
-            start_time = toNumberOrDefault(ctx, st_val, 0.0);
+            let st: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &st, st_val) < 0) {
+                JS_FreeValue(ctx, st_val);
+                return jsException();
+            }
+            if (st < 0.0) {
+                JS_FreeValue(ctx, st_val);
+                return webidlThrowTypeError(ctx, "Failed to construct 'PerformanceMark': 'startTime' cannot be negative.");
+            }
+            start_time = st;
         }
         JS_FreeValue(ctx, st_val);
 
         const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
-        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
-            detail = det_val;
+        if (jsIsException(det_val)) return jsException();
+        if (!jsIsUndefined(det_val)) {
+            const cloned = cloneDetailValue(ctx, det_val);
+            JS_FreeValue(ctx, det_val);
+            if (jsIsException(cloned)) return jsException();
+            detail = cloned;
         } else {
             JS_FreeValue(ctx, det_val);
         }
     }
+
+    const name_s = jsValToCAllocString(ctx, a0);
+    defer freeBytesC(name_s);
 
     if (!has_start) {
         if (pdata := getGlobalPerfData(ctx)) {
@@ -570,10 +619,9 @@ fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detai
         }
     }
 
-    data.start_time = start_time;
-    data.detail = detail;
-    * = JS_SetOpaque(obj, data);
-    return obj;
+    const mark = makePerformanceMark(ctx, name_s, start_time, detail);
+    JS_FreeValue(ctx, detail);
+    return mark;
 }
 
 // ---------------------------------------------------------------------------
@@ -1791,20 +1839,43 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
     const name_s = jsValToCAllocString(ctx, a0);
     defer freeBytesC(name_s);
 
+    if (isReservedTimingName(name_s)) {
+        let msg_buf: [256]u8 = [0; 256];
+        const msg = std.fmt.bufPrint(&msg_buf, "Failed to execute 'mark' on 'Performance': '{s}' is part of the PerformanceTiming interface, and cannot be used as a mark name.", .{ name_s }) catch "Reserved mark name.";
+        return webidlThrowDOMException(ctx, msg, "SyntaxError");
+    }
+
     let start_time = monotonicNowMs(data.origin_mono_ns);
     let detail = jsNull();
     let free_detail = false;
 
-    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+    if (argc >= 2 && !jsIsUndefined(a1) && !jsIsNull(a1)) {
+        if (a1.tag != JS_TAG_OBJECT) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'mark' on 'Performance': The provided value is not of type 'PerformanceMarkOptions'.");
+        }
         const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
-        if (!jsIsUndefined(st_val) && !jsIsException(st_val)) {
-            start_time = toNumberOrDefault(ctx, st_val, 0.0);
+        if (jsIsException(st_val)) return jsException();
+        if (!jsIsUndefined(st_val)) {
+            let st: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &st, st_val) < 0) {
+                JS_FreeValue(ctx, st_val);
+                return jsException();
+            }
+            if (st < 0.0) {
+                JS_FreeValue(ctx, st_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'mark' on 'Performance': 'startTime' cannot be negative.");
+            }
+            start_time = st;
         }
         JS_FreeValue(ctx, st_val);
 
         const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
-        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
-            detail = det_val;
+        if (jsIsException(det_val)) return jsException();
+        if (!jsIsUndefined(det_val)) {
+            const cloned = cloneDetailValue(ctx, det_val);
+            JS_FreeValue(ctx, det_val);
+            if (jsIsException(cloned)) return jsException();
+            detail = cloned;
             free_detail = true;
         } else {
             JS_FreeValue(ctx, det_val);
@@ -1855,7 +1926,12 @@ fn resolveMarkOrTiming(ctx: *JSContext, data: *PerfData, mark_name: []const u8):
             if (val.tag == JS_TAG_INT || val.tag == JS_TAG_FLOAT64) {
                 const v = toNumberOrDefault(ctx, val, 0.0);
                 if (std.mem.eql(u8, mark_name, "navigationStart")) return 0.0;
-                if (v == 0.0) return 0.0;
+                if (v == 0.0) {
+                    let msg_buf: [256]u8 = [0; 256];
+                    const msg = std.fmt.bufPrint(&msg_buf, "Failed to execute 'measure' on 'Performance': The mark '{s}' is invalid because its value is 0.", .{ mark_name }) catch "Invalid mark.";
+                    * = webidlThrowDOMException(ctx, msg, "InvalidAccessError");
+                    return null;
+                }
                 const nav_val = unsafe { JS_GetPropertyStr(ctx, data.timing, "navigationStart") };
                 const nav_start = toNumberOrDefault(ctx, nav_val, 0.0);
                 JS_FreeValue(ctx, nav_val);
@@ -1867,17 +1943,29 @@ fn resolveMarkOrTiming(ctx: *JSContext, data: *PerfData, mark_name: []const u8):
 
     let msg_buf: [256]u8 = [0; 256];
     const msg = std.fmt.bufPrint(&msg_buf, "Failed to execute 'measure' on 'Performance': The mark '{s}' does not exist.", .{ mark_name }) catch "The mark does not exist.";
-    * = webidlThrowError(ctx, "SyntaxError", msg);
+    * = webidlThrowDOMException(ctx, msg, "SyntaxError");
     return null;
 }
 
-fn resolveTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
+fn resolveOptionsTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
     if (val.tag == JS_TAG_STRING) {
         const s = jsValToCAllocString(ctx, val);
         defer freeBytesC(s);
         return resolveMarkOrTiming(ctx, data, s);
     }
-    return toNumberOrDefault(ctx, val, 0.0);
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &out, val) < 0) return null;
+    if (out < 0.0) {
+        * = webidlThrowTypeError(ctx, "Failed to execute 'measure' on 'Performance': Timestamp cannot be negative.");
+        return null;
+    }
+    return out;
+}
+
+fn resolveMarkStringArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
+    const s = jsValToCAllocString(ctx, val);
+    defer freeBytesC(s);
+    return resolveMarkOrTiming(ctx, data, s);
 }
 
 @c fn qjs_perf_measure(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1897,72 +1985,115 @@ fn resolveTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
 
     if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
         const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
-        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
-            detail = det_val;
-            free_detail = true;
-        } else {
-            JS_FreeValue(ctx, det_val);
-        }
-
+        if (jsIsException(det_val)) return jsException();
         const start_val = unsafe { JS_GetPropertyStr(ctx, a1, "start") };
-        defer JS_FreeValue(ctx, start_val);
+        if (jsIsException(start_val)) {
+            JS_FreeValue(ctx, det_val);
+            return jsException();
+        }
         const end_val = unsafe { JS_GetPropertyStr(ctx, a1, "end") };
-        defer JS_FreeValue(ctx, end_val);
+        if (jsIsException(end_val)) {
+            JS_FreeValue(ctx, det_val);
+            JS_FreeValue(ctx, start_val);
+            return jsException();
+        }
         const dur_val = unsafe { JS_GetPropertyStr(ctx, a1, "duration") };
+        if (jsIsException(dur_val)) {
+            JS_FreeValue(ctx, det_val);
+            JS_FreeValue(ctx, start_val);
+            JS_FreeValue(ctx, end_val);
+            return jsException();
+        }
+        defer JS_FreeValue(ctx, start_val);
+        defer JS_FreeValue(ctx, end_val);
         defer JS_FreeValue(ctx, dur_val);
 
         const has_start = !jsIsUndefined(start_val);
         const has_end = !jsIsUndefined(end_val);
         const has_dur = !jsIsUndefined(dur_val);
+        const has_detail = !jsIsUndefined(det_val);
+        const is_options_dict = has_start || has_end || has_dur || has_detail;
 
-        let s: f64 = 0.0;
-        if (has_start) {
-            if (sv := resolveTimeArg(ctx, data, start_val)) {
-                s = sv;
+        if (!is_options_dict) {
+            JS_FreeValue(ctx, det_val);
+            let end_time: f64 = 0.0;
+            if (argc >= 3 && !jsIsUndefined(a2)) {
+                end_time = resolveMarkStringArg(ctx, data, a2) ?? return jsException();
             } else {
-                if (free_detail) JS_FreeValue(ctx, detail);
-                return jsException();
+                end_time = monotonicNowMs(data.origin_mono_ns);
             }
-        }
-        let e: f64 = 0.0;
-        if (has_end) {
-            if (ev := resolveTimeArg(ctx, data, end_val)) {
-                e = ev;
-            } else {
-                if (free_detail) JS_FreeValue(ctx, detail);
-                return jsException();
-            }
-        }
-
-        if (has_start && has_end) {
-            start_time = s;
-            duration = e - s;
-        } else if (has_start && has_dur) {
-            start_time = s;
-            duration = toNumberOrDefault(ctx, dur_val, 0.0);
-        } else if (has_end && has_dur) {
-            duration = toNumberOrDefault(ctx, dur_val, 0.0);
-            start_time = e - duration;
-        } else if (has_start) {
-            start_time = s;
-            duration = monotonicNowMs(data.origin_mono_ns) - s;
-        } else if (has_end) {
             start_time = 0.0;
-            duration = e;
-        } else if (has_dur) {
-            start_time = 0.0;
-            duration = toNumberOrDefault(ctx, dur_val, 0.0);
+            duration = end_time - start_time;
         } else {
-            start_time = 0.0;
-            duration = monotonicNowMs(data.origin_mono_ns);
+            if (argc >= 3 && !jsIsUndefined(a2)) {
+                JS_FreeValue(ctx, det_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, |endMark| must not be passed.");
+            }
+            if (!has_start && !has_end && !has_dur) {
+                JS_FreeValue(ctx, det_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, at least one of its 'start', 'end', or 'duration' members must be specified.");
+            }
+            if (has_start && has_end && has_dur) {
+                JS_FreeValue(ctx, det_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, it must not have all of its 'start', 'end', and 'duration' members specified.");
+            }
+
+            if (has_detail) {
+                const cloned = cloneDetailValue(ctx, det_val);
+                JS_FreeValue(ctx, det_val);
+                if (jsIsException(cloned)) return jsException();
+                detail = cloned;
+                free_detail = true;
+            } else {
+                JS_FreeValue(ctx, det_val);
+            }
+
+            let s: f64 = 0.0;
+            if (has_start) {
+                if (sv := resolveOptionsTimeArg(ctx, data, start_val)) {
+                    s = sv;
+                } else {
+                    if (free_detail) JS_FreeValue(ctx, detail);
+                    return jsException();
+                }
+            }
+            let e: f64 = 0.0;
+            if (has_end) {
+                if (ev := resolveOptionsTimeArg(ctx, data, end_val)) {
+                    e = ev;
+                } else {
+                    if (free_detail) JS_FreeValue(ctx, detail);
+                    return jsException();
+                }
+            }
+
+            if (has_start && has_end) {
+                start_time = s;
+                duration = e - s;
+            } else if (has_start && has_dur) {
+                start_time = s;
+                duration = toNumberOrDefault(ctx, dur_val, 0.0);
+            } else if (has_end && has_dur) {
+                duration = toNumberOrDefault(ctx, dur_val, 0.0);
+                start_time = e - duration;
+            } else if (has_start) {
+                start_time = s;
+                duration = monotonicNowMs(data.origin_mono_ns) - s;
+            } else if (has_end) {
+                start_time = 0.0;
+                duration = e;
+            } else {
+                start_time = 0.0;
+                duration = toNumberOrDefault(ctx, dur_val, 0.0);
+            }
         }
     } else {
-        if (argc >= 2 && !jsIsUndefined(a1)) {
-            start_time = resolveTimeArg(ctx, data, a1) ?? return jsException();
+        if (argc >= 2 && !jsIsUndefined(a1) && !jsIsNull(a1)) {
+            start_time = resolveMarkStringArg(ctx, data, a1) ?? return jsException();
         }
         let end_time: f64 = 0.0;
         if (argc >= 3 && !jsIsUndefined(a2)) {
-            end_time = resolveTimeArg(ctx, data, a2) ?? return jsException();
+            end_time = resolveMarkStringArg(ctx, data, a2) ?? return jsException();
         } else {
             end_time = monotonicNowMs(data.origin_mono_ns);
         }
@@ -2153,6 +2284,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_SetClassProto(ctx, g_perf_mark_class_id, JS_DupValue(ctx, mark_proto));
     const mark_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_ctor, "PerformanceMark", 1, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, mark_ctor, mark_proto);
+    * = JS_SetPrototype(ctx, mark_ctor, entry_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceMark", mark_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, mark_proto);
 
@@ -2165,8 +2297,9 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, measure_proto, "detail", qjs_perf_measure_get_detail, null);
     webidlDefineToStringTag(ctx, measure_proto, "PerformanceMeasure");
     JS_SetClassProto(ctx, g_perf_measure_class_id, JS_DupValue(ctx, measure_proto));
-    const measure_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_measure_ctor, "PerformanceMeasure", 2, JS_CFUNC_constructor, 0) };
+    const measure_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_measure_ctor, "PerformanceMeasure", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, measure_ctor, measure_proto);
+    * = JS_SetPrototype(ctx, measure_ctor, entry_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceMeasure", measure_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, measure_proto);
 
