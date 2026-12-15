@@ -6222,6 +6222,49 @@ fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
     return jsBool(isPointInGfxPath(&path, px, py, is_evenodd, alloc));
 }
 
+fn pointInStrokedSegment(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64, half_w: f64, cap_start: u8, cap_end: u8): bool {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len_sq = dx * dx + dy * dy;
+    const half_w_sq = half_w * half_w;
+    if (len_sq <= 1.0e-18) {
+        if (cap_start == 1 || cap_end == 1) {
+            const ex = px - x0;
+            const ey = py - y0;
+            return ex * ex + ey * ey <= half_w_sq;
+        }
+        return false;
+    }
+    const seg_len = @sqrt(len_sq);
+    const ux = dx / seg_len;
+    const uy = dy / seg_len;
+    const rx = px - x0;
+    const ry = py - y0;
+    const proj = rx * ux + ry * uy;
+    const perp = @abs(-rx * uy + ry * ux);
+    if (proj >= -1.0e-9 && proj <= seg_len + 1.0e-9) {
+        return perp <= half_w + 1.0e-9;
+    }
+    if (proj < 0.0) {
+        if (cap_start == 1) {
+            return rx * rx + ry * ry <= half_w_sq;
+        }
+        if (cap_start == 2) {
+            return proj >= -half_w - 1.0e-9 && perp <= half_w + 1.0e-9;
+        }
+        return false;
+    }
+    if (cap_end == 1) {
+        const ex = px - x1;
+        const ey = py - y1;
+        return ex * ex + ey * ey <= half_w_sq;
+    }
+    if (cap_end == 2) {
+        return proj <= seg_len + half_w + 1.0e-9 && perp <= half_w + 1.0e-9;
+    }
+    return false;
+}
+
 @c fn qjs_ctx2d_is_point_in_stroke(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 2) {
@@ -6255,6 +6298,7 @@ fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
     const half_w = c.state.line_width * scale_s * 0.5;
     if (half_w <= 0.0) return jsBool(false);
     const half_w_sq = half_w * half_w;
+    const line_cap_kind: u8 = if (std.mem.eql(u8, c.state.line_cap, "round")) @as(u8, 1) else if (std.mem.eql(u8, c.state.line_cap, "square")) @as(u8, 2) else @as(u8, 0);
 
     const alloc = std.heap.c_allocator;
     let path = GfxPath2D.init();
@@ -6267,41 +6311,70 @@ fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
     if (segs.items.len == 0) return jsBool(false);
 
     const dash = c.state.line_dash.items;
-    if (dash.len == 0) {
-        for (s of segs.items) {
-            if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= half_w_sq) {
-                return jsBool(true);
-            }
-        }
-        return jsBool(false);
-    }
-
-    // Dash-aware stroke hit testing
     let dash_total: f64 = 0.0;
     for (dv of dash) dash_total += dv * scale_s;
-    if (dash_total <= 1.0e-12) {
-        for (s of segs.items) {
-            if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= half_w_sq) {
+
+    if (dash.len == 0 || dash_total <= 1.0e-12) {
+        let prev_has = false;
+        let prev_sub_id: u32 = 0;
+        let prev_ux: f64 = 0.0;
+        let prev_uy: f64 = 0.0;
+        let si: usize = 0;
+        while (si < segs.items.len) : (si += 1) {
+            const s = segs.items[si];
+            const dx = s.x1 - s.x0;
+            const dy = s.y1 - s.y0;
+            const seg_len = @sqrt(dx * dx + dy * dy);
+            if (seg_len <= 1.0e-12) continue;
+            const ux = dx / seg_len;
+            const uy = dy / seg_len;
+            const has_prev = prev_has && prev_sub_id == s.subpath_id;
+            const has_next = (si + 1 < segs.items.len) && (segs.items[si + 1].subpath_id == s.subpath_id);
+            const cap_s: u8 = if (has_prev) @as(u8, 0) else line_cap_kind;
+            const cap_e: u8 = if (has_next) @as(u8, 0) else line_cap_kind;
+            if (pointInStrokedSegment(px, py, s.x0, s.y0, s.x1, s.y1, half_w, cap_s, cap_e)) {
                 return jsBool(true);
             }
+            if (has_prev) {
+                const jx = px - s.x0;
+                const jy = py - s.y0;
+                if (jx * jx + jy * jy <= half_w_sq && (jx * prev_ux + jy * prev_uy) > 0.0 && (jx * ux + jy * uy) < 0.0) {
+                    return jsBool(true);
+                }
+            }
+            prev_has = true;
+            prev_sub_id = s.subpath_id;
+            prev_ux = ux;
+            prev_uy = uy;
         }
         return jsBool(false);
     }
 
+    // Dash-aware stroke hit testing with exact cap & interior join wedge handling
     let prev_sub: u32 = 0;
     let dist_along: f64 = 0.0;
+    let prev_dash_cont = false;
+    let prev_dash_ux: f64 = 0.0;
+    let prev_dash_uy: f64 = 0.0;
     const dash_off = c.state.line_dash_offset * scale_s;
-    for (s of segs.items) {
+    let si: usize = 0;
+    while (si < segs.items.len) : (si += 1) {
+        const s = segs.items[si];
         if (s.subpath_id != prev_sub) {
             prev_sub = s.subpath_id;
             dist_along = 0.0;
+            prev_dash_cont = false;
         }
         const dx = s.x1 - s.x0;
         const dy = s.y1 - s.y0;
         const seg_len = @sqrt(dx * dx + dy * dy);
         if (seg_len <= 1.0e-12) continue;
+        const ux = dx / seg_len;
+        const uy = dy / seg_len;
+        const has_next = (si + 1 < segs.items.len) && (segs.items[si + 1].subpath_id == s.subpath_id);
 
         let consumed: f64 = 0.0;
+        let ended_in_dash = false;
         while (consumed < seg_len - 1.0e-12) {
             let phase = @mod(dist_along + consumed + dash_off, dash_total);
             if (phase < 0.0) phase += dash_total;
@@ -6309,16 +6382,20 @@ fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
             let di: usize = 0;
             let in_dash = true;
             let rem_in_phase: f64 = seg_len - consumed;
+            let at_phase_start = false;
             while (di < dash.len) : (di += 1) {
                 const dlen = dash[di] * scale_s;
                 if (phase < acc + dlen || di + 1 == dash.len) {
                     in_dash = (di % 2 == 0);
+                    at_phase_start = (phase - acc) <= 1.0e-9;
                     rem_in_phase = @max(1.0e-9, (acc + dlen) - phase);
                     break;
                 }
                 acc += dlen;
             }
-            const step = @min(seg_len - consumed, rem_in_phase);
+            const seg_rem = seg_len - consumed;
+            const step = @min(seg_rem, rem_in_phase);
+            const hits_phase_end = rem_in_phase <= seg_rem + 1.0e-9;
             if (in_dash) {
                 const t0 = consumed / seg_len;
                 const t1 = (consumed + step) / seg_len;
@@ -6326,12 +6403,29 @@ fn parseFillRuleArg(ctx: *JSContext, val: JSValue, out_evenodd: *bool): bool {
                 const ay = s.y0 + dy * t0;
                 const bx = s.x0 + dx * t1;
                 const by = s.y0 + dy * t1;
-                if (pointToSegmentDistSq(px, py, ax, ay, bx, by) <= half_w_sq) {
+                const cont_from_prev = (consumed <= 1.0e-12) && prev_dash_cont && !at_phase_start;
+                const cont_to_next = !hits_phase_end && has_next;
+                const cap_s: u8 = if (cont_from_prev) @as(u8, 0) else line_cap_kind;
+                const cap_e: u8 = if (cont_to_next) @as(u8, 0) else line_cap_kind;
+                if (pointInStrokedSegment(px, py, ax, ay, bx, by, half_w, cap_s, cap_e)) {
                     return jsBool(true);
                 }
+                if (cont_from_prev) {
+                    const jx = px - ax;
+                    const jy = py - ay;
+                    if (jx * jx + jy * jy <= half_w_sq && (jx * prev_dash_ux + jy * prev_dash_uy) > 0.0 && (jx * ux + jy * uy) < 0.0) {
+                        return jsBool(true);
+                    }
+                }
+                ended_in_dash = cont_to_next;
+            } else {
+                ended_in_dash = false;
             }
             consumed += step;
         }
+        prev_dash_cont = ended_in_dash;
+        prev_dash_ux = ux;
+        prev_dash_uy = uy;
         dist_along += seg_len;
     }
     return jsBool(false);
@@ -7466,56 +7560,11 @@ fn blitRgbaToCanvas(
         blitRgbaToCanvas(ctx, c, src_pix, src_c.bitmap_width, src_c.bitmap_height, argc, argv);
     } else {
         let drawn = false;
-        // First try cached fetched image bytes (_imgBytes Uint8Array)
-        const bytes_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgBytes") };
-        if (bytes_v.tag == JS_TAG_OBJECT) {
-            let b_off: usize = 0; let b_len: usize = 0; let b_bpe: usize = 0;
-            const bab = JS_GetTypedArrayBuffer(ctx, bytes_v, &b_off, &b_len, &b_bpe);
-            if (!jsIsException(bab)) {
-                let b_full: usize = 0;
-                if (bp := JS_GetArrayBuffer(ctx, &b_full, bab)) {
-                    if (b_off + b_len <= b_full && b_len > 0) {
-                        const raw_bytes = unsafe { bp[b_off .. b_off + b_len] };
-                        if (decoded := decodePngRgba(raw_bytes)) {
-                            blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
-                            drawn = true;
-                        }
-                    }
-                }
-                JS_FreeValue(ctx, bab);
-            } else {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-            }
-        }
-        JS_FreeValue(ctx, bytes_v);
-
-        if (!drawn) {
-            const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
-            defer JS_FreeValue(ctx, src_v);
-            let src_len: usize = 0;
-            const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
-            if (src_ptr != null) {
-                defer JS_FreeCString(ctx, src_ptr);
-                const src_s = unsafe { src_ptr.?[0..src_len] };
-                if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
-                    const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
-                    if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
-                        if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
-                            defer std.heap.c_allocator.free(dec_buf);
-                            let dec_ok = true;
-                            std.base64.standard.Decoder.decode(dec_buf, b64) catch {
-                                dec_ok = false;
-                            };
-                            if (dec_ok) {
-                                if (decoded := decodePngRgba(dec_buf)) {
-                                    blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
-                                    drawn = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        const img_dec = c2dDecodeImageElementRgbaEx(ctx, image);
+        if (img_dec.status == C2dImgDecodeStatus.Decoded && img_dec.width > 0 && img_dec.height > 0 && img_dec.rgba.len > 0) {
+            blitRgbaToCanvas(ctx, c, img_dec.rgba, img_dec.width, img_dec.height, argc, argv);
+            std.heap.c_allocator.free(img_dec.rgba);
+            drawn = true;
         }
         if (!drawn) {
             const gc_fn = unsafe { JS_GetPropertyStr(ctx, image, "getContext") };
@@ -7838,7 +7887,29 @@ fn c2dDecodeImageBytesRgba(raw_bytes: []const u8, out_w: *u32, out_h: *u32): ([]
     return null;
 }
 
-fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h: *u32): ([]u8)? {
+enum C2dImgDecodeStatus: u8 {
+    Unknown,
+    Decoded,
+    Broken,
+}
+
+struct C2dImgDecodeResult {
+    status: C2dImgDecodeStatus;
+    rgba: []u8;
+    width: u32;
+    height: u32;
+}
+
+fn c2dLooksLikeSvgBytes(raw: []const u8): bool {
+    if (raw.len < 4) return false;
+    const head_len = @min(raw.len, 256);
+    const head = raw[0..head_len];
+    return c2dContainsIgnoreCase(head, "<svg") || c2dContainsIgnoreCase(head, "<?xml");
+}
+
+fn c2dDecodeImageElementRgbaEx(ctx: *JSContext, image: JSValue): C2dImgDecodeResult {
+    let out_w: u32 = 0;
+    let out_h: u32 = 0;
     // 1. Try cached _imgBytes Uint8Array
     const bytes_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgBytes") };
     if (bytes_v.tag == JS_TAG_OBJECT) {
@@ -7849,10 +7920,15 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
             if (bp := JS_GetArrayBuffer(ctx, &b_full, bab)) {
                 if (b_off + b_len <= b_full && b_len > 0) {
                     const raw_bytes = unsafe { bp[b_off .. b_off + b_len] };
-                    if (rgba := c2dDecodeImageBytesRgba(raw_bytes, out_w, out_h)) {
+                    if (rgba := c2dDecodeImageBytesRgba(raw_bytes, &out_w, &out_h)) {
                         JS_FreeValue(ctx, bab);
                         JS_FreeValue(ctx, bytes_v);
-                        return rgba;
+                        return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Decoded, rgba: rgba, width: out_w, height: out_h };
+                    }
+                    if (!c2dLooksLikeSvgBytes(raw_bytes)) {
+                        JS_FreeValue(ctx, bab);
+                        JS_FreeValue(ctx, bytes_v);
+                        return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Broken, rgba: g_empty_u8[0..0], width: 0, height: 0 };
                     }
                 }
             }
@@ -7863,7 +7939,9 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
     }
     JS_FreeValue(ctx, bytes_v);
 
-    // 2. Try data:...;base64, src
+    // 2. Resolve src string (property or attribute)
+    let owned_src: ([]u8)? = null;
+    defer if (os := owned_src) freeOwnedSlice(os);
     const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
     defer JS_FreeValue(ctx, src_v);
     if (src_v.tag == JS_TAG_STRING) {
@@ -7871,19 +7949,81 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
         if (src_ptr != null) {
             defer JS_FreeCString(ctx, src_ptr);
-            const src_s = unsafe { src_ptr.?[0..src_len] };
-            if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
-                const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
-                if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
-                    if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
-                        defer std.heap.c_allocator.free(dec_buf);
-                        let dec_ok = true;
-                        std.base64.standard.Decoder.decode(dec_buf, b64) catch {
-                            dec_ok = false;
-                        };
-                        if (dec_ok) {
-                            if (rgba := c2dDecodeImageBytesRgba(dec_buf, out_w, out_h)) {
-                                return rgba;
+            const s_tmp = unsafe { src_ptr.?[0..src_len] };
+            if (s_tmp.len > 0) {
+                owned_src = dupeStr(s_tmp);
+            }
+        }
+    }
+    if (owned_src == null) {
+        owned_src = c2dGetAttrStrOwned(ctx, image, "src") orelse c2dGetAttrStrOwned(ctx, image, "href") orelse c2dGetAttrStrOwned(ctx, image, "xlink:href");
+    }
+
+    if (src_s := owned_src) {
+        if (src_s.len == 0) {
+            return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Unknown, rgba: g_empty_u8[0..0], width: 0, height: 0 };
+        }
+        // 2a. Try data:...;base64, src
+        if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
+            const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
+            if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                    defer std.heap.c_allocator.free(dec_buf);
+                    let dec_ok = true;
+                    std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                        dec_ok = false;
+                    };
+                    if (dec_ok) {
+                        if (rgba := c2dDecodeImageBytesRgba(dec_buf, &out_w, &out_h)) {
+                            return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Decoded, rgba: rgba, width: out_w, height: out_h };
+                        }
+                    }
+                }
+            }
+            return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Unknown, rgba: g_empty_u8[0..0], width: 0, height: 0 };
+        }
+
+        // 2b. Try native binary fixture loader (for HTML-parsed <img> elements in WPT/native runner)
+        const is_data_or_blob = std.mem.startsWith(u8, src_s, "data:") || std.mem.startsWith(u8, src_s, "blob:");
+        if (!is_data_or_blob) {
+            const g = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, g);
+            const load_bin = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_load_binary_fixture") };
+            defer JS_FreeValue(ctx, load_bin);
+            if (JS_IsFunction(ctx, load_bin)) {
+                const url_js = jsNewString(ctx, src_s);
+                defer JS_FreeValue(ctx, url_js);
+                let call_args: [1]JSValue = [url_js];
+                const bin_res = unsafe { JS_Call(ctx, load_bin, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+                if (jsIsException(bin_res)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    defer JS_FreeValue(ctx, bin_res);
+                    if (jsIsNull(bin_res)) {
+                        return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Broken, rgba: g_empty_u8[0..0], width: 0, height: 0 };
+                    }
+                    if (bin_res.tag == JS_TAG_STRING) {
+                        let blen: usize = 0;
+                        const bptr = JS_ToCStringLen2(ctx, &blen, bin_res, 0);
+                        if (bptr != null) {
+                            defer JS_FreeCString(ctx, bptr);
+                            const b64 = unsafe { bptr.?[0..blen] };
+                            if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                                if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                                    defer std.heap.c_allocator.free(dec_buf);
+                                    let dec_ok = true;
+                                    std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                                        dec_ok = false;
+                                    };
+                                    if (dec_ok) {
+                                        if (rgba := c2dDecodeImageBytesRgba(dec_buf, &out_w, &out_h)) {
+                                            return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Decoded, rgba: rgba, width: out_w, height: out_h };
+                                        }
+                                        if (!c2dLooksLikeSvgBytes(dec_buf)) {
+                                            return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Broken, rgba: g_empty_u8[0..0], width: 0, height: 0 };
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -7891,7 +8031,7 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
             }
         }
     }
-    return null;
+    return C2dImgDecodeResult{ status: C2dImgDecodeStatus.Unknown, rgba: g_empty_u8[0..0], width: 0, height: 0 };
 }
 
 @c fn qjs_ctx2d_create_pattern(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -8025,9 +8165,14 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         }
         let dec_w: u32 = nw;
         let dec_h: u32 = nh;
-        let snap: []u8 = "";
-        if (d := c2dDecodeImageElementRgba(ctx, image, &dec_w, &dec_h)) {
-            snap = d;
+        let snap: []u8 = g_empty_u8[0..0];
+        const svg_dec = c2dDecodeImageElementRgbaEx(ctx, image);
+        if (svg_dec.status == C2dImgDecodeStatus.Broken) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The SVGImageElement provided is in the 'broken' state.", "InvalidStateError");
+        } else if (svg_dec.status == C2dImgDecodeStatus.Decoded) {
+            snap = svg_dec.rgba;
+            dec_w = svg_dec.width;
+            dec_h = svg_dec.height;
         } else {
             snap = allocCopyRgba("", nw, nh) orelse return webidlThrowRangeError(ctx, "Out of memory");
         }
@@ -8072,9 +8217,14 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         }
         let dec_w: u32 = nw;
         let dec_h: u32 = nh;
-        let snap: []u8 = "";
-        if (d := c2dDecodeImageElementRgba(ctx, image, &dec_w, &dec_h)) {
-            snap = d;
+        let snap: []u8 = g_empty_u8[0..0];
+        const img_dec = c2dDecodeImageElementRgbaEx(ctx, image);
+        if (img_dec.status == C2dImgDecodeStatus.Broken) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The HTMLImageElement provided is in the 'broken' state.", "InvalidStateError");
+        } else if (img_dec.status == C2dImgDecodeStatus.Decoded) {
+            snap = img_dec.rgba;
+            dec_w = img_dec.width;
+            dec_h = img_dec.height;
         } else {
             snap = allocCopyRgba("", nw, nh) orelse return webidlThrowRangeError(ctx, "Out of memory");
         }

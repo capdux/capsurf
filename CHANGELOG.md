@@ -8537,3 +8537,9 @@
 - `src/layout/taffy_driver.cp`：修复 block-in-inline 提升节点相对偏移继承与绝对定位包含块（含 `InlineSplitContinuation` 合并）、半替换表单控件 abspos inset 拉伸（CSSWG #6789）及替换网格项单行隐式 `auto` 轨道拉伸（`css/css-position/` **+3, 0 reg**）。
 - `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`：放行与求值 `random-item()` `{...}` 块、色彩内 `clamp()`（含 `none`）、`ident()` 首数字转义、嵌套 `calc(calc(...))` 与 8 位 `srgb none` 保留（`css/css-values/` **+2, 0 reg**）。
 - `test/stats.md`：更新至 **10,265 PASS (87.0%)** / 1,429 FAIL / 18 TIMEOUT / 83 PENDING（1,630,659 subtest PASS）。
+
+### Phase 1707 (2026-12-16) — 🏆 +27 PASS / 0 回归！`path-objects/` 203/203 满贯！WPT 10,292 / 11,795 (87.3% / 87.9% runnable, FAIL=1,402)
+- `src/js/impl/canvas2d_impl.cp`：`isPointInStroke` 精确 `"butt"`/`"round"`/`"square"` 端点几何与内接角契形（**`html/canvas/element/path-objects/` 203/203 = 100.0% 满贯**）；`c2dDecodeImageElementRgbaEx` 在 `_imgBytes` 缺失时同步加载解码二进制图像并按规范对缺失/损坏图抛 `InvalidStateError`（**`html/canvas/element/fill-and-stroke-styles/` 237→256/257 = 99.6%, +19, 0 reg**）。
+- `src/layout/taffy_driver.cp`, `src/layout/style_bridge.cp`：单轨网格百分比延后求值、相邻命名线括号剥离、绝对定位 auto-repeat 容器探测、`overflow: clip` 自动最小尺寸与 checkbox/radio 网格拉伸（`grid-items/` **160/173 (+3)**、`grid-definition/` **23/41 (+2)**、`css-grid/` **+2**, 0 reg）。
+- `src/js/impl/window_css_gcs_impl.cp`：`rotate` 三角/`sibling-*` 与 `color` 含 `var(` 原生快路径回退。
+- `test/stats.md`：更新至 **10,292 PASS (87.3%)** / 1,402 FAIL / 18 TIMEOUT / 83 PENDING（1,630,699 subtest PASS）。

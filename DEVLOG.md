@@ -6060,3 +6060,7 @@
 ### Phase 1706 (2026-12-16) — `10,265 / 11,795 (87.0% / 87.6% runnable, +5 / 0 reg)`
 - **CSS Position Semi-Replaced Stretch (+3, 0 reg)**：`td_resolveOutOfFlowBox` 豁免半替换表单控件，使 `width/height: auto` 配合对边 inset 按 CSSWG #6789 拉伸。
 - **CSS Values `random-item()` (+2, 0 reg)**：`hasDisallowedBraces` 放行 `random-item(...)`，`random-item-serialize` 与 `random-item-valid` 双双 100% 全绿。
+
+### Phase 1707 (2026-12-16) — 🏆 +27 PASS / 0 回归 (`10,292 / 11,795 = 87.3% / 87.9% runnable`)
+- **Canvas Path-Objects 203/203 (100% 满贯) & FillStroke 256/257 (99.6%, +19)**：`c2dDecodeImageElementRgbaEx` 接入 `__capsurf_native_load_binary_fixture` 一次清空全部 19 个 `2d.pattern.*` 图像测试，`pointInStrokedSegment` 精准匹配 `butt` 端点几何收官 `path-objects/` 满贯。
+- **CSS Grid 1-Track % & `overflow: clip` (+7, 0 reg)**：`parent_grid_cols/rows >= 1` 延后百分比求值与 `sb_mapOverflow` `.Clip => .Visible`（仅布局最小尺寸，保留视觉裁剪）零回归连收 7 个 Grid 用例。

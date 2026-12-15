@@ -339,6 +339,10 @@ struct GridPctItemRecord {
     pct_h: f32? = null,
     pct_min_h: f32? = null,
     pct_max_h: f32? = null,
+    restore_justify_self: bool = false,
+    orig_justify_self: taffy.AlignSelf = .Auto,
+    restore_align_self: bool = false,
+    orig_align_self: taffy.AlignSelf = .Auto,
 }
 
 struct GridBaselineItemRecord {
@@ -1254,7 +1258,8 @@ fn td_expandRepeatTracksStr(
         }
         const nr_trim = td_trimAscii(non_rep.items);
         if (nr_trim.len > 0) {
-            if (parsed_nr := taffy.parseGridTemplateTracks(nr_trim) catch null) {
+            const nr_clean = td_stripLineNameBrackets(allocator, nr_trim, owned) catch nr_trim;
+            if (parsed_nr := taffy.parseGridTemplateTracks(nr_clean) catch null) {
                 outside_tracks = parsed_nr.track_len;
                 let ti: usize = 0;
                 while (ti < parsed_nr.track_len) : (ti += 1) {
@@ -1295,7 +1300,8 @@ fn td_expandRepeatTracksStr(
                     do_expand = true;
                 } else if (std.ascii.eqlIgnoreCase(cnt_str, "auto-fill") || std.ascii.eqlIgnoreCase(cnt_str, "auto-fit")) {
                     if (avail_inner := avail_inner_opt) {
-                        if (parsed_body := taffy.parseGridTemplateTracks(body) catch null) {
+                        const body_clean = td_stripLineNameBrackets(allocator, body, owned) catch body;
+                        if (parsed_body := taffy.parseGridTemplateTracks(body_clean) catch null) {
                             if (parsed_body.track_len > 0) {
                                 let unit_sum: f32 = 0.0;
                                 let ti: usize = 0;
@@ -1526,7 +1532,13 @@ fn td_injectGridTemplateTracks(
             const bdr_r = style.border.right.resolveOrZero(parent_avail_w);
             const mar_l = style.margin.left.resolveOrZero(parent_avail_w);
             const mar_r = style.margin.right.resolveOrZero(parent_avail_w);
-            const w = parent_avail_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r;
+            let inset_lr: f32 = 0.0;
+            if ((style.position == .Absolute || style.position == .Fixed)
+                && !style.inset.left.isAuto() && !style.inset.right.isAuto())
+            {
+                inset_lr = style.inset.left.resolveOrZero(parent_avail_w) + style.inset.right.resolveOrZero(parent_avail_w);
+            }
+            const w = parent_avail_w - inset_lr - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r;
             avail_inner_w = if (w > 0.0) w else 0.0;
         } else {
             avail_inner_w = null;
@@ -1701,6 +1713,23 @@ fn td_resolveSubtreeAvailHeight(
                 return if (inner > 0.0) inner else 0.0;
             }
             return h;
+        }
+    } else if ((style.position == .Absolute || style.position == .Fixed)
+        && !style.inset.top.isAuto() && !style.inset.bottom.isAuto())
+    {
+        if (ph := parent_avail_h) {
+            if (std.math.isFinite(ph) && ph >= 0.0) {
+                const top_px = style.inset.top.resolveOrZero(ph);
+                const bot_px = style.inset.bottom.resolveOrZero(ph);
+                const mar_t = style.margin.top.resolveOrZero(parent_avail_w);
+                const mar_b = style.margin.bottom.resolveOrZero(parent_avail_w);
+                const pad_t = style.padding.top.resolveOrZero(parent_avail_w);
+                const pad_b = style.padding.bottom.resolveOrZero(parent_avail_w);
+                const bdr_t = style.border.top.resolveOrZero(parent_avail_w);
+                const bdr_b = style.border.bottom.resolveOrZero(parent_avail_w);
+                const inner = ph - top_px - bot_px - mar_t - mar_b - pad_t - pad_b - bdr_t - bdr_b;
+                return if (inner > 0.0) inner else 0.0;
+            }
         }
     }
     return null;
@@ -2716,11 +2745,36 @@ fn td_applyReplacedMeasurement(
         if (final_h < min_h) final_h = min_h;
         if (final_h > max_h) final_h = max_h;
 
+        const is_grid_check_radio = parent_in_grid && !node.style.position.isOutOfFlow()
+            && td_eqlIgnoreCaseAscii(tag, "input")
+            && (td_eqlIgnoreCaseAscii(input_type, "checkbox") || td_eqlIgnoreCaseAscii(input_type, "radio"));
+        const stretch_grid_w = is_grid_check_radio
+            && !style.margin.left.isAuto() && !style.margin.right.isAuto()
+            && ((style.justify_self == .Stretch)
+                || (style.justify_self == .Auto
+                    && (parent_justify_items_kind == .Normal || parent_justify_items_kind == .Auto || parent_justify_items_kind == .Stretch)));
+        const stretch_grid_h = is_grid_check_radio
+            && !style.margin.top.isAuto() && !style.margin.bottom.isAuto()
+            && ((style.align_self == .Stretch)
+                || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)));
+
         if (style.size.width.isAuto()) {
-            style.size.width = taffy.Dimension.length(if (final_w > 0.0) final_w else 0.0);
+            if (stretch_grid_w) {
+                if (style.min_size.width.isAuto() && final_w > 0.0) {
+                    style.min_size.width = taffy.Dimension.length(final_w);
+                }
+            } else {
+                style.size.width = taffy.Dimension.length(if (final_w > 0.0) final_w else 0.0);
+            }
         }
         if (style.size.height.isAuto()) {
-            style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
+            if (stretch_grid_h) {
+                if (style.min_size.height.isAuto() && final_h > 0.0) {
+                    style.min_size.height = taffy.Dimension.length(final_h);
+                }
+            } else {
+                style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
+            }
         }
         // CSS Flexbox §4.5: Automatic minimum size for replaced form-control flex items
         // (`min-size: auto`, `overflow: visible`). Because form controls return no
@@ -7292,21 +7346,35 @@ fn td_buildTaffySubtree(
             if (style.max_size.width.kind == .Percent) {
                 style.max_size.width = taffy.Dimension.length(style.max_size.width.value * parent_avail_w);
             }
-        } else if (!def_col && parent_grid_cols > 1) {
+        } else if (!def_col && parent_grid_cols >= 1) {
+            let deferred_w_pct = false;
             if (style.size.width.kind == .Percent) {
                 grid_pct_rec.pct_w = style.size.width.value;
                 style.size.width = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
+                deferred_w_pct = true;
             }
             if (style.min_size.width.kind == .Percent) {
                 grid_pct_rec.pct_min_w = style.min_size.width.value;
                 style.min_size.width = taffy.Dimension.length(0.0);
                 has_grid_pct_rec = true;
+                deferred_w_pct = true;
             }
             if (style.max_size.width.kind == .Percent) {
                 grid_pct_rec.pct_max_w = style.max_size.width.value;
                 style.max_size.width = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
+                deferred_w_pct = true;
+            }
+            if (deferred_w_pct && node.kind != .Replaced && !style.margin.left.isAuto() && !style.margin.right.isAuto()) {
+                const eff_j_stretch_pct = (style.justify_self == .Stretch)
+                    || (style.justify_self == .Auto
+                        && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch));
+                if (!eff_j_stretch_pct) {
+                    grid_pct_rec.orig_justify_self = style.justify_self;
+                    grid_pct_rec.restore_justify_self = true;
+                    style.justify_self = .Stretch;
+                }
             }
         }
 
@@ -7324,21 +7392,34 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
-        } else if (!def_row && parent_grid_rows > 1 && parent_avail_h != null) {
+        } else if (!def_row && parent_grid_rows >= 1 && parent_avail_h != null) {
+            let deferred_h_pct = false;
             if (style.size.height.kind == .Percent) {
                 grid_pct_rec.pct_h = style.size.height.value;
                 style.size.height = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
+                deferred_h_pct = true;
             }
             if (style.min_size.height.kind == .Percent) {
                 grid_pct_rec.pct_min_h = style.min_size.height.value;
                 style.min_size.height = taffy.Dimension.length(0.0);
                 has_grid_pct_rec = true;
+                deferred_h_pct = true;
             }
             if (style.max_size.height.kind == .Percent) {
                 grid_pct_rec.pct_max_h = style.max_size.height.value;
                 style.max_size.height = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
+                deferred_h_pct = true;
+            }
+            if (deferred_h_pct && node.kind != .Replaced && !style.margin.top.isAuto() && !style.margin.bottom.isAuto()) {
+                const eff_a_stretch_pct = (style.align_self == .Stretch)
+                    || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
+                if (!eff_a_stretch_pct) {
+                    grid_pct_rec.orig_align_self = style.align_self;
+                    grid_pct_rec.restore_align_self = true;
+                    style.align_self = .Stretch;
+                }
             }
         }
 
@@ -11158,6 +11239,22 @@ fn td_probeAllGridTracks(
             row_probes[ri] = ptid;
         }
 
+        if (g_style.position == .Absolute || g_style.position == .Fixed) {
+            let need_probe_size_override = false;
+            let probe_g_style = g_style;
+            if (probe_g_style.size.width.isAuto() && !probe_g_style.inset.left.isAuto() && !probe_g_style.inset.right.isAuto()) {
+                probe_g_style.size.width = taffy.Dimension.length(if (probe_g_style.box_sizing == .BorderBox) box_w else lbox.content_box.width);
+                need_probe_size_override = true;
+            }
+            if (probe_g_style.size.height.isAuto() && !probe_g_style.inset.top.isAuto() && !probe_g_style.inset.bottom.isAuto()) {
+                probe_g_style.size.height = taffy.Dimension.length(if (probe_g_style.box_sizing == .BorderBox) box_h else lbox.content_box.height);
+                need_probe_size_override = true;
+            }
+            if (need_probe_size_override) {
+                td_setStylePreservingTracks(ctx, tid, probe_g_style)?;
+            }
+        }
+
         const probe_avail = TSize<TAvail>{
             width: TAvail.definite(box_w),
             height: TAvail.definite(box_h),
@@ -12182,6 +12279,14 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
         }
         if (pmxh := rec.pct_max_h) {
             mut_st.max_size.height = taffy.Dimension.length(pmxh * area_h);
+            item_changed = true;
+        }
+        if (rec.restore_justify_self) {
+            mut_st.justify_self = rec.orig_justify_self;
+            item_changed = true;
+        }
+        if (rec.restore_align_self) {
+            mut_st.align_self = rec.orig_align_self;
             item_changed = true;
         }
         if (item_changed) {

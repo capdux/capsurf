@@ -1588,6 +1588,13 @@ fn gcsTryNativeComputedProp(
         if (std.mem.eql(u8, cm_s, "BackCompat")) return null;
     }
 
+    if (std.mem.eql(u8, kebab_prop, "rotate") && anim_style_attr.len > 0 &&
+        (gcsContainsAsciiCI(anim_style_attr, "sibling-") || gcsContainsAsciiCI(anim_style_attr, "sin(") ||
+         gcsContainsAsciiCI(anim_style_attr, "cos(") || gcsContainsAsciiCI(anim_style_attr, "tan(") ||
+         gcsContainsAsciiCI(anim_style_attr, "atan"))) {
+        return null;
+    }
+
     if (std.mem.eql(u8, kebab_prop, "color") || std.mem.endsWith(u8, kebab_prop, "-color") ||
         std.mem.eql(u8, kebab_prop, "fill") || std.mem.eql(u8, kebab_prop, "stroke")) {
         if (has_ld_or_cc && (std.mem.eql(u8, kebab_prop, "color") || gcsContainsAsciiCI(anim_style_attr, "light-dark("))) {
@@ -1597,6 +1604,7 @@ fn gcsTryNativeComputedProp(
             if (gcsContainsAsciiCI(anim_style_attr, "color-mix") || gcsContainsAsciiCI(anim_style_attr, "contrast-color") ||
                 gcsContainsAsciiCI(anim_style_attr, "color(") || gcsContainsAsciiCI(anim_style_attr, "from ") ||
                 gcsHasWordCI(anim_style_attr, "none") || gcsContainsAsciiCI(anim_style_attr, "sign(") ||
+                gcsContainsAsciiCI(anim_style_attr, "var(") ||
                 gcsContainsAsciiCI(anim_style_attr, "currentcolor") || gcsContainsAsciiCI(anim_style_attr, "light-dark(")) {
                 return null;
             }

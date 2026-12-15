@@ -650,8 +650,10 @@ fn sb_usableAspectRatio(ratio: f32?): f32? {
 
 fn sb_mapOverflow(ov: stylo.OverflowKind): taffy.Overflow {
     switch (ov) {
-        .Visible => return .Visible,
-        .Clip => return .Clip,
+        // CSS Overflow 3 §3.1: `overflow: clip` does not create a scroll container
+        // and must behave identically to `overflow: visible` for automatic minimum sizing
+        // (visual clipping is handled separately via `node.style.overflow_x`/`overflow_y`).
+        .Visible, .Clip => return .Visible,
         .Hidden => return .Hidden,
         .Scroll, .Auto => return .Scroll,
     }
