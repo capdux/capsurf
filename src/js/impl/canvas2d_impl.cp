@@ -599,9 +599,17 @@ fn formatCssRgba(r: u8, g: u8, b: u8, a_byte: u8): ([]u8)? {
     if (a_byte == 255) {
         return std.fmt.allocPrint(alloc, "#{x:0>2}{x:0>2}{x:0>2}", .{ r, g, b }) catch null;
     }
+    if (a_byte == 0) {
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, 0)", .{ r, g, b }) catch null;
+    }
     const a_f = @as(f64, @floatFromInt(a_byte)) / 255.0;
-    const a_rounded = @round(a_f * 1000.0) / 1000.0;
-    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, a_rounded }) catch null;
+    const a2 = @round(a_f * 100.0) / 100.0;
+    const back2 = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(a2 * 255.0)))));
+    if (back2 == a_byte) {
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, a2 }) catch null;
+    }
+    const a3 = @round(a_f * 1000.0) / 1000.0;
+    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, a3 }) catch null;
 }
 
 fn parseMatrix2DFromObject(ctx: *JSContext, obj: JSValue, out_m: *[6]f64): bool {
@@ -686,6 +694,49 @@ fn mulMatrix2D(m1: [6]f64, m2: [6]f64): [6]f64 {
         m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
     ];
     return res_m;
+}
+
+fn invertMatrix2D(m: [6]f64, out_inv: *[6]f64): bool {
+    const det = m[0] * m[3] - m[1] * m[2];
+    if (!std.math.isFinite(det) || @abs(det) < 1.0e-12) return false;
+    const inv_det = 1.0 / det;
+    const res_inv: [6]f64 = [
+        m[3] * inv_det,
+        -m[1] * inv_det,
+        -m[2] * inv_det,
+        m[0] * inv_det,
+        (m[2] * m[5] - m[3] * m[4]) * inv_det,
+        (m[1] * m[4] - m[0] * m[5]) * inv_det,
+    ];
+    out_inv.* = res_inv;
+    return true;
+}
+
+fn checkDomMatrixPairConflict(ctx: *JSContext, obj: JSValue, k1: [*c]const u8, k2: [*c]const u8): bool {
+    const v1 = unsafe { JS_GetPropertyStr(ctx, obj, k1) };
+    defer JS_FreeValue(ctx, v1);
+    const v2 = unsafe { JS_GetPropertyStr(ctx, obj, k2) };
+    defer JS_FreeValue(ctx, v2);
+    if (!jsIsUndefined(v1) && !jsIsUndefined(v2)) {
+        const n1 = toNumberF64(ctx, v1, 0.0);
+        const n2 = toNumberF64(ctx, v2, 0.0);
+        if (std.math.isNan(n1) && std.math.isNan(n2)) return false;
+        if (n1 != n2) return true;
+    }
+    return false;
+}
+
+fn hasDomMatrixInitConflict(ctx: *JSContext, obj: JSValue): bool {
+    if (checkDomMatrixPairConflict(ctx, obj, "a", "m11")) return true;
+    if (checkDomMatrixPairConflict(ctx, obj, "b", "m12")) return true;
+    if (checkDomMatrixPairConflict(ctx, obj, "c", "m21")) return true;
+    if (checkDomMatrixPairConflict(ctx, obj, "d", "m22")) return true;
+    if (checkDomMatrixPairConflict(ctx, obj, "e", "m41")) return true;
+    if (checkDomMatrixPairConflict(ctx, obj, "f", "m42")) return true;
+    const is2d_v = unsafe { JS_GetPropertyStr(ctx, obj, "is2D") };
+    defer JS_FreeValue(ctx, is2d_v);
+    if (!jsIsUndefined(is2d_v) && !jsToBool(ctx, is2d_v)) return true;
+    return false;
 }
 
 fn parseFontSizePx(font_str: []const u8): f64 {
@@ -1955,7 +2006,7 @@ fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords:
         stop.g = 0;
         stop.b = 0;
         stop.a = 1.0;
-    } else if (c := CssColor.parse(s)) {
+    } else if (c := parseCanvasCssColor(s)) {
         stop.r = c.r;
         stop.g = c.g;
         stop.b = c.b;
@@ -1963,7 +2014,16 @@ fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords:
     } else {
         return webidlThrowDOMException(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': The value provided could not be parsed as a color.", "SyntaxError");
     }
-    grad.stops.append(std.heap.c_allocator, stop) catch return webidlThrowRangeError(ctx, "Out of memory");
+    // Stable insertion sort by offset so overlapping stops preserve insertion order
+    let ins_idx: usize = grad.stops.items.len;
+    let si: usize = 0;
+    while (si < grad.stops.items.len) : (si += 1) {
+        if (grad.stops.items[si].offset > stop.offset) {
+            ins_idx = si;
+            break;
+        }
+    }
+    grad.stops.insert(std.heap.c_allocator, ins_idx, stop) catch return webidlThrowRangeError(ctx, "Out of memory");
     return jsUndefined();
 }
 
@@ -1975,6 +2035,9 @@ struct CanvasPatternNative {
     image_val: JSValue;
     repetition: []u8;
     matrix: [6]f64;
+    snap_rgba: []u8;
+    snap_width: u32;
+    snap_height: u32;
 }
 
 @c fn qjs_canvas_pattern_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -1982,6 +2045,7 @@ struct CanvasPatternNative {
         const p = unsafe { @as(*CanvasPatternNative, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, p.image_val);
         freeOwnedSlice(p.repetition);
+        freeOwnedSlice(p.snap_rgba);
         std.heap.c_allocator.destroy(p);
     }
 }
@@ -1993,10 +2057,14 @@ struct CanvasPatternNative {
     }
 }
 
-fn createCanvasPatternObject(ctx: *JSContext, image_val: JSValue, rep: []const u8): JSValue {
+fn createCanvasPatternObject(ctx: *JSContext, image_val: JSValue, rep: []const u8, snap_rgba: []u8, snap_w: u32, snap_h: u32): JSValue {
     const alloc = std.heap.c_allocator;
-    let pat = alloc.create(CanvasPatternNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    let pat = alloc.create(CanvasPatternNative) catch {
+        freeOwnedSlice(snap_rgba);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
     const rep_copy = dupeStr(rep) orelse {
+        freeOwnedSlice(snap_rgba);
         alloc.destroy(pat);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -2004,11 +2072,15 @@ fn createCanvasPatternObject(ctx: *JSContext, image_val: JSValue, rep: []const u
         image_val: JS_DupValue(ctx, image_val),
         repetition: rep_copy,
         matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        snap_rgba: snap_rgba,
+        snap_width: snap_w,
+        snap_height: snap_h,
     };
     const obj = JS_NewObjectClass(ctx, g_canvas_pattern_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, pat.image_val);
         freeOwnedSlice(pat.repetition);
+        freeOwnedSlice(pat.snap_rgba);
         alloc.destroy(pat);
         return obj;
     }
@@ -2025,10 +2097,23 @@ fn createCanvasPatternObject(ctx: *JSContext, image_val: JSValue, rep: []const u
     const ptr = webidlCheckBrand(ctx, this_val, g_canvas_pattern_class_id) orelse return jsException();
     let pat = unsafe { @as(*CanvasPatternNative, @ptrCast(ptr)) };
     if (argc >= 1) {
+        const arg0 = getArg(argc, argv, 0);
+        if (jsIsUndefined(arg0) || jsIsNull(arg0)) {
+            const id_mat: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; pat.matrix = id_mat;
+            return jsUndefined();
+        }
+        if (arg0.tag != JS_TAG_OBJECT) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'setTransform' on 'CanvasPattern': The provided value is not of type 'DOMMatrix2DInit'.");
+        }
+        if (hasDomMatrixInitConflict(ctx, arg0)) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'setTransform' on 'CanvasPattern': Conflicting matrix components in DOMMatrix2DInit.");
+        }
         let m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        if (parseMatrix2DFromObject(ctx, getArg(argc, argv, 0), &m)) {
+        if (parseMatrix2DFromObject(ctx, arg0, &m)) {
             pat.matrix = m;
         }
+    } else {
+        const id_mat: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; pat.matrix = id_mat;
     }
     return jsUndefined();
 }
@@ -2736,6 +2821,137 @@ fn ensureCtxBitmap(ctx: *JSContext, c: *CanvasRenderingContext2DNative): ([]u8)?
     return unsafe { ptr_opt.?[offset .. offset + byte_len] };
 }
 
+fn c2dContainsIgnoreCase(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0 || hay.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn c2dHasTrailingDot(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '.') {
+            if (i + 1 >= s.len) return true;
+            const nxt = s[i + 1];
+            if (nxt < '0' || nxt > '9') return true;
+        }
+    }
+    return false;
+}
+
+fn c2dLookupSystemColor(s: []const u8): (CssColor)? {
+    if (std.ascii.eqlIgnoreCase(s, "threeddarkshadow") || std.ascii.eqlIgnoreCase(s, "threedshadow") ||
+        std.ascii.eqlIgnoreCase(s, "buttonshadow") || std.ascii.eqlIgnoreCase(s, "graytext") ||
+        std.ascii.eqlIgnoreCase(s, "activeborder") || std.ascii.eqlIgnoreCase(s, "inactiveborder") ||
+        std.ascii.eqlIgnoreCase(s, "inactivecaption") || std.ascii.eqlIgnoreCase(s, "buttonborder") ||
+        std.ascii.eqlIgnoreCase(s, "appworkspace")) {
+        return CssColor{ r: 105, g: 105, b: 105, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "threedface") || std.ascii.eqlIgnoreCase(s, "buttonface") ||
+        std.ascii.eqlIgnoreCase(s, "threedlightshadow") || std.ascii.eqlIgnoreCase(s, "menu") ||
+        std.ascii.eqlIgnoreCase(s, "scrollbar")) {
+        return CssColor{ r: 240, g: 240, b: 240, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "threedhighlight") || std.ascii.eqlIgnoreCase(s, "buttonhighlight") ||
+        std.ascii.eqlIgnoreCase(s, "window") || std.ascii.eqlIgnoreCase(s, "canvas") ||
+        std.ascii.eqlIgnoreCase(s, "field") || std.ascii.eqlIgnoreCase(s, "highlighttext") ||
+        std.ascii.eqlIgnoreCase(s, "infobackground") || std.ascii.eqlIgnoreCase(s, "accentcolortext") ||
+        std.ascii.eqlIgnoreCase(s, "selecteditemtext")) {
+        return CssColor{ r: 255, g: 255, b: 255, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "buttontext") || std.ascii.eqlIgnoreCase(s, "captiontext") ||
+        std.ascii.eqlIgnoreCase(s, "inactivecaptiontext") || std.ascii.eqlIgnoreCase(s, "infotext") ||
+        std.ascii.eqlIgnoreCase(s, "menutext") || std.ascii.eqlIgnoreCase(s, "windowframe") ||
+        std.ascii.eqlIgnoreCase(s, "windowtext") || std.ascii.eqlIgnoreCase(s, "canvastext") ||
+        std.ascii.eqlIgnoreCase(s, "fieldtext") || std.ascii.eqlIgnoreCase(s, "marktext") ||
+        std.ascii.eqlIgnoreCase(s, "background") || std.ascii.eqlIgnoreCase(s, "activecaption")) {
+        return CssColor{ r: 0, g: 0, b: 0, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "highlight") || std.ascii.eqlIgnoreCase(s, "accentcolor") ||
+        std.ascii.eqlIgnoreCase(s, "selecteditem") || std.ascii.eqlIgnoreCase(s, "linktext")) {
+        return CssColor{ r: 0, g: 102, b: 204, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "visitedtext")) {
+        return CssColor{ r: 85, g: 26, b: 139, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "activetext")) {
+        return CssColor{ r: 204, g: 0, b: 0, a: 255 };
+    }
+    if (std.ascii.eqlIgnoreCase(s, "mark")) {
+        return CssColor{ r: 255, g: 255, b: 0, a: 255 };
+    }
+    return null;
+}
+
+fn c2dValidateFuncColorArgs(fname: []const u8, inner: []const u8): bool {
+    if (c2dContainsIgnoreCase(inner, "nan")) return false;
+    if (c2dHasTrailingDot(inner)) return false;
+    const is_rgb = std.ascii.eqlIgnoreCase(fname, "rgb") || std.ascii.eqlIgnoreCase(fname, "rgba");
+    const is_hsl = std.ascii.eqlIgnoreCase(fname, "hsl") || std.ascii.eqlIgnoreCase(fname, "hsla");
+    if (!is_rgb && !is_hsl) return true;
+    // Check comma-separated legacy syntax rules
+    if (std.mem.indexOfScalar(u8, inner, ',') != null) {
+        let parts: [4][]const u8 = ["", "", "", ""];
+        let count: usize = 0;
+        let start: usize = 0;
+        let i: usize = 0;
+        while (i <= inner.len) : (i += 1) {
+            if (i == inner.len || inner[i] == ',') {
+                if (count >= 4) return false;
+                parts[count] = std.mem.trim(u8, inner[start..i], " \t\r\n");
+                count += 1;
+                start = i + 1;
+            }
+        }
+        if (count < 3) return false;
+        if (is_rgb) {
+            const p0 = parts[0].len > 0 && parts[0][parts[0].len - 1] == '%';
+            const p1 = parts[1].len > 0 && parts[1][parts[1].len - 1] == '%';
+            const p2 = parts[2].len > 0 && parts[2][parts[2].len - 1] == '%';
+            if ((p0 != p1) || (p1 != p2)) return false;
+        } else if (is_hsl) {
+            const p1 = parts[1].len > 0 && parts[1][parts[1].len - 1] == '%';
+            const p2 = parts[2].len > 0 && parts[2][parts[2].len - 1] == '%';
+            if (!p1 || !p2) return false;
+        }
+    }
+    return true;
+}
+
+fn parseCanvasCssColor(raw_s: []const u8): (CssColor)? {
+    const s = std.mem.trim(u8, raw_s, " \t\r\n");
+    if (s.len == 0) return null;
+    if (sys_c := c2dLookupSystemColor(s)) {
+        return sys_c;
+    }
+    // Check functional color syntax: rgb/rgba/hsl/hsla (including EOF auto-close ')')
+    if (lparen := std.mem.indexOfScalar(u8, s, '(')) {
+        const fname = std.mem.trim(u8, s[0..lparen], " \t\r\n");
+        const is_legacy_fn = std.ascii.eqlIgnoreCase(fname, "rgb") || std.ascii.eqlIgnoreCase(fname, "rgba") ||
+            std.ascii.eqlIgnoreCase(fname, "hsl") || std.ascii.eqlIgnoreCase(fname, "hsla");
+        if (is_legacy_fn) {
+            const has_rparen = std.mem.indexOfScalar(u8, s[lparen + 1 ..], ')') != null;
+            if (!has_rparen) {
+                const inner = s[lparen + 1 ..];
+                if (!c2dValidateFuncColorArgs(fname, inner)) return null;
+                let buf: [256]u8 = undefined;
+                if (s.len + 1 <= buf.len) {
+                    @memcpy(buf[0..s.len], s);
+                    buf[s.len] = ')';
+                    return CssColor.parse(buf[0 .. s.len + 1]);
+                }
+            } else if (s[s.len - 1] == ')') {
+                const inner = s[lparen + 1 .. s.len - 1];
+                if (!c2dValidateFuncColorArgs(fname, inner)) return null;
+            }
+        }
+    }
+    return CssColor.parse(s);
+}
+
 fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
     if (val.tag != JS_TAG_STRING) return null;
     let len: usize = 0;
@@ -2747,7 +2963,7 @@ fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
     defer JS_FreeCString(ctx, ptr);
     const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
     if (s.len == 0) return null;
-    return CssColor.parse(s);
+    return parseCanvasCssColor(s);
 }
 
 fn resolveCanvasCurrentColor(ctx: *JSContext, canvas_val: JSValue): CssColor {
@@ -2795,7 +3011,7 @@ fn parseJsCssColorForCanvas(ctx: *JSContext, val: JSValue, canvas_val: JSValue):
     if (std.ascii.eqlIgnoreCase(s, "currentcolor")) {
         return resolveCanvasCurrentColor(ctx, canvas_val);
     }
-    return CssColor.parse(s);
+    return parseCanvasCssColor(s);
 }
 
 fn appendArcPoints(
@@ -3785,41 +4001,13 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
     if (pat_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_pattern_class_id)) {
         const pat = unsafe { @as(*CanvasPatternNative, @ptrCast(pat_ptr)) };
-        let src_pix: []const u8 = "";
-        let src_bw: u32 = 0;
-        let src_bh: u32 = 0;
-        let src_ab_to_free: JSValue = jsUndefined();
-        defer if (!jsIsUndefined(src_ab_to_free)) JS_FreeValue(ctx, src_ab_to_free);
+        const src_pix: []const u8 = pat.snap_rgba;
+        const src_bw: u32 = pat.snap_width;
+        const src_bh: u32 = pat.snap_height;
 
-        if (ib_ptr := JS_GetOpaque(pat.image_val, g_image_bitmap_class_id)) {
-            const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ib_ptr)) };
-            if (!ib.closed && ib.width > 0 && ib.height > 0 && ib.rgba.len >= @as(usize, ib.width) * @as(usize, ib.height) * 4) {
-                src_pix = ib.rgba;
-                src_bw = ib.width;
-                src_bh = ib.height;
-            }
-        } else if (pat.image_val.tag == JS_TAG_OBJECT) {
-            const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, pat.image_val, "_ctx2d") };
-            defer JS_FreeValue(ctx, src_ctx_val);
-            if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
-                const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
-                if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
-                    let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
-                    const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
-                    if (!jsIsException(sab)) {
-                        src_ab_to_free = sab;
-                        let s_full: usize = 0;
-                        if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
-                            src_pix = unsafe { sp[s_off .. s_off + s_len] };
-                            src_bw = sc.bitmap_width;
-                            src_bh = sc.bitmap_height;
-                        }
-                    } else {
-                        JS_FreeValue(ctx, JS_GetException(ctx));
-                    }
-                }
-            }
-        }
+        const comb_m = mulMatrix2D(c.state.matrix, pat.matrix);
+        let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        const has_inv = invertMatrix2D(comb_m, &inv_m);
 
         const rep_x = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-x");
         const rep_y = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-y");
@@ -3828,20 +4016,29 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
             let px = x0;
             while (px < x1) : (px += 1) {
                 const idx = (py * bw + px) * 4;
-                if (src_bw == 0 || src_bh == 0) {
+                if (!has_inv || src_bw == 0 || src_bh == 0) {
                     if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
                     continue;
                 }
-                const sw_u: usize = @intCast(src_bw);
-                const sh_u: usize = @intCast(src_bh);
-                const in_x = rep_x || px < sw_u;
-                const in_y = rep_y || py < sh_u;
+                const cx_p = @as(f64, @floatFromInt(px)) + 0.5;
+                const cy_p = @as(f64, @floatFromInt(py)) + 0.5;
+                const ux = txX(inv_m, cx_p, cy_p);
+                const uy = txY(inv_m, cx_p, cy_p);
+                const ix = @as(i64, @intFromFloat(@floor(ux)));
+                const iy = @as(i64, @intFromFloat(@floor(uy)));
+                const sw_i: i64 = @intCast(src_bw);
+                const sh_i: i64 = @intCast(src_bh);
+                const in_x = rep_x || (ix >= 0 && ix < sw_i);
+                const in_y = rep_y || (iy >= 0 && iy < sh_i);
                 if (!in_x || !in_y) {
                     if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
                     continue;
                 }
-                const sx = if (rep_x) (px % sw_u) else px;
-                const sy = if (rep_y) (py % sh_u) else py;
+                const sx_i = if (rep_x) @mod(ix, sw_i) else ix;
+                const sy_i = if (rep_y) @mod(iy, sh_i) else iy;
+                const sx: usize = @intCast(sx_i);
+                const sy: usize = @intCast(sy_i);
+                const sw_u: usize = @intCast(src_bw);
                 const s_idx = (sy * sw_u + sx) * 4;
                 if (s_idx + 3 < src_pix.len) {
                     const sa = (@as(f64, @floatFromInt(src_pix[s_idx + 3])) / 255.0) * c.state.global_alpha;
@@ -3856,62 +4053,129 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
     if (grad_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_gradient_class_id)) {
         const grad = unsafe { @as(*CanvasGradientNative, @ptrCast(grad_ptr)) };
+        const stops = grad.stops.items;
+        let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        const has_inv = invertMatrix2D(c.state.matrix, &inv_m);
+        const is_empty_grad = stops.len == 0 || !has_inv;
+
         const x0_g = grad.coords[0];
         const y0_g = grad.coords[1];
+        const r0_g = grad.coords[2];
         const x1_g = grad.coords[3];
         const y1_g = grad.coords[4];
+        const r1_g = grad.coords[5];
         const dx_g = x1_g - x0_g;
         const dy_g = y1_g - y0_g;
+        const dr_g = r1_g - r0_g;
         const len_sq = dx_g * dx_g + dy_g * dy_g;
-        let py = y0;
-        while (py < y1) : (py += 1) {
-            let px = x0;
-            while (px < x1) : (px += 1) {
-                const px_f = @as(f64, @floatFromInt(px));
-                const py_f = @as(f64, @floatFromInt(py));
-                let t = if (len_sq > 0.0) ((px_f - x0_g) * dx_g + (py_f - y0_g) * dy_g) / len_sq else 0.0;
-                t = @max(0.0, @min(1.0, t));
-                let r: u8 = 0; let g: u8 = 0; let b: u8 = 0; let a: f64 = 1.0;
-                if (grad.stops.items.len > 0) {
-                    let lo = grad.stops.items[0];
-                    let hi = grad.stops.items[0];
-                    let has_lo = false;
-                    let has_hi = false;
-                    let min_s = grad.stops.items[0];
-                    let max_s = grad.stops.items[0];
-                    for (st of grad.stops.items) {
-                        if (st.offset < min_s.offset) min_s = st;
-                        if (st.offset > max_s.offset) max_s = st;
-                        if (st.offset <= t) {
-                            if (!has_lo || st.offset >= lo.offset) {
-                                lo = st;
-                                has_lo = true;
+        const rad_a = len_sq - dr_g * dr_g;
+        const is_deg_linear = (grad.kind == CanvasGradientKind.Linear) && (len_sq == 0.0);
+        const is_deg_radial = (grad.kind == CanvasGradientKind.Radial) && (dx_g == 0.0 && dy_g == 0.0 && dr_g == 0.0);
+
+        if (!is_empty_grad && !is_deg_linear && !is_deg_radial) {
+            const two_pi: f64 = 2.0 * std.math.pi;
+            let py = y0;
+            while (py < y1) : (py += 1) {
+                let px = x0;
+                while (px < x1) : (px += 1) {
+                    const cx_p = @as(f64, @floatFromInt(px)) + 0.5;
+                    const cy_p = @as(f64, @floatFromInt(py)) + 0.5;
+                    const ux = txX(inv_m, cx_p, cy_p);
+                    const uy = txY(inv_m, cx_p, cy_p);
+                    let valid_t = true;
+                    let t: f64 = 0.0;
+
+                    if (grad.kind == CanvasGradientKind.Linear) {
+                        t = ((ux - x0_g) * dx_g + (uy - y0_g) * dy_g) / len_sq;
+                    } else if (grad.kind == CanvasGradientKind.Radial) {
+                        const px_d = ux - x0_g;
+                        const py_d = uy - y0_g;
+                        const rad_b = -2.0 * (px_d * dx_g + py_d * dy_g + r0_g * dr_g);
+                        const rad_c = px_d * px_d + py_d * py_d - r0_g * r0_g;
+                        if (@abs(rad_a) < 1.0e-12) {
+                            if (@abs(rad_b) < 1.0e-12) {
+                                valid_t = false;
+                            } else {
+                                const t_lin = -rad_c / rad_b;
+                                if (r0_g + t_lin * dr_g >= -1.0e-9) {
+                                    t = t_lin;
+                                } else {
+                                    valid_t = false;
+                                }
+                            }
+                        } else {
+                            const disc = rad_b * rad_b - 4.0 * rad_a * rad_c;
+                            if (disc < 0.0) {
+                                valid_t = false;
+                            } else {
+                                const sq = @sqrt(disc);
+                                const ta = (-rad_b + sq) / (2.0 * rad_a);
+                                const tb = (-rad_b - sq) / (2.0 * rad_a);
+                                const t_hi = if (ta >= tb) ta else tb;
+                                const t_lo = if (ta >= tb) tb else ta;
+                                if (r0_g + t_hi * dr_g >= -1.0e-9) {
+                                    t = t_hi;
+                                } else if (r0_g + t_lo * dr_g >= -1.0e-9) {
+                                    t = t_lo;
+                                } else {
+                                    valid_t = false;
+                                }
                             }
                         }
-                        if (st.offset >= t) {
-                            if (!has_hi || st.offset <= hi.offset) {
-                                hi = st;
-                                has_hi = true;
-                            }
-                        }
-                    }
-                    if (!has_lo) lo = min_s;
-                    if (!has_hi) hi = max_s;
-                    if (hi.offset <= lo.offset) {
-                        r = lo.r; g = lo.g; b = lo.b; a = lo.a;
                     } else {
-                        const frac = (t - lo.offset) / (hi.offset - lo.offset);
-                        r = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.r)) + frac * (@as(f64, @floatFromInt(hi.r)) - @as(f64, @floatFromInt(lo.r))))));
-                        g = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.g)) + frac * (@as(f64, @floatFromInt(hi.g)) - @as(f64, @floatFromInt(lo.g))))));
-                        b = @as(u8, @intFromFloat(@round(@as(f64, @floatFromInt(lo.b)) + frac * (@as(f64, @floatFromInt(hi.b)) - @as(f64, @floatFromInt(lo.b))))));
-                        a = lo.a + frac * (hi.a - lo.a);
+                        // Conic: coords = [startAngle, cx, cy, ...]
+                        const ang = std.math.atan2(uy - grad.coords[2], ux - grad.coords[1]) - grad.coords[0];
+                        t = @mod(ang, two_pi) / two_pi;
                     }
+
+                    const idx = (py * bw + px) * 4;
+                    if (!valid_t || !std.math.isFinite(t)) {
+                        if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
+                        continue;
+                    }
+                    t = @max(0.0, @min(1.0, t));
+
+                    let r: u8 = 0; let g: u8 = 0; let b: u8 = 0; let a: f64 = 0.0;
+                    if (t <= stops[0].offset) {
+                        r = stops[0].r; g = stops[0].g; b = stops[0].b; a = stops[0].a;
+                    } else if (t >= stops[stops.len - 1].offset) {
+                        const last = stops[stops.len - 1];
+                        r = last.r; g = last.g; b = last.b; a = last.a;
+                    } else {
+                        let lo_idx: usize = 0;
+                        let si: usize = 0;
+                        while (si < stops.len) : (si += 1) {
+                            if (stops[si].offset <= t) {
+                                lo_idx = si;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (lo_idx + 1 >= stops.len || stops[lo_idx].offset >= stops[lo_idx + 1].offset) {
+                            const st = stops[lo_idx];
+                            r = st.r; g = st.g; b = st.b; a = st.a;
+                        } else {
+                            const lo = stops[lo_idx];
+                            const hi = stops[lo_idx + 1];
+                            const frac = (t - lo.offset) / (hi.offset - lo.offset);
+                            // Premultiplied alpha interpolation per Canvas 2D spec
+                            const pa0 = lo.a;
+                            const pa1 = hi.a;
+                            a = pa0 + frac * (pa1 - pa0);
+                            if (a <= 1.0e-9) {
+                                r = 0; g = 0; b = 0; a = 0.0;
+                            } else {
+                                const pr = @as(f64, @floatFromInt(lo.r)) * pa0 + frac * (@as(f64, @floatFromInt(hi.r)) * pa1 - @as(f64, @floatFromInt(lo.r)) * pa0);
+                                const pg = @as(f64, @floatFromInt(lo.g)) * pa0 + frac * (@as(f64, @floatFromInt(hi.g)) * pa1 - @as(f64, @floatFromInt(lo.g)) * pa0);
+                                const pb = @as(f64, @floatFromInt(lo.b)) * pa0 + frac * (@as(f64, @floatFromInt(hi.b)) * pa1 - @as(f64, @floatFromInt(lo.b)) * pa0);
+                                r = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pr / a)))));
+                                g = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pg / a)))));
+                                b = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pb / a)))));
+                            }
+                        }
+                    }
+                    compositeRgbaPixel(pix, idx, r, g, b, a * c.state.global_alpha, c.state.global_composite_op);
                 }
-                const idx = (py * bw + px) * 4;
-                pix[idx] = r;
-                pix[idx + 1] = g;
-                pix[idx + 2] = b;
-                pix[idx + 3] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(a * c.state.global_alpha * 255.0)))));
             }
         }
         const grad_args: [4]f64 = [x, y, w, h];
@@ -4401,26 +4665,51 @@ fn blitRgbaToCanvas(
         blitRgbaToCanvas(ctx, c, src_pix, src_c.bitmap_width, src_c.bitmap_height, argc, argv);
     } else {
         let drawn = false;
-        const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
-        defer JS_FreeValue(ctx, src_v);
-        let src_len: usize = 0;
-        const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
-        if (src_ptr != null) {
-            defer JS_FreeCString(ctx, src_ptr);
-            const src_s = unsafe { src_ptr.?[0..src_len] };
-            if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
-                const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
-                if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
-                    if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
-                        defer std.heap.c_allocator.free(dec_buf);
-                        let dec_ok = true;
-                        std.base64.standard.Decoder.decode(dec_buf, b64) catch {
-                            dec_ok = false;
-                        };
-                        if (dec_ok) {
-                            if (decoded := decodePngRgba(dec_buf)) {
-                                blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
-                                drawn = true;
+        // First try cached fetched image bytes (_imgBytes Uint8Array)
+        const bytes_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgBytes") };
+        if (bytes_v.tag == JS_TAG_OBJECT) {
+            let b_off: usize = 0; let b_len: usize = 0; let b_bpe: usize = 0;
+            const bab = JS_GetTypedArrayBuffer(ctx, bytes_v, &b_off, &b_len, &b_bpe);
+            if (!jsIsException(bab)) {
+                let b_full: usize = 0;
+                if (bp := JS_GetArrayBuffer(ctx, &b_full, bab)) {
+                    if (b_off + b_len <= b_full && b_len > 0) {
+                        const raw_bytes = unsafe { bp[b_off .. b_off + b_len] };
+                        if (decoded := decodePngRgba(raw_bytes)) {
+                            blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
+                            drawn = true;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, bab);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        JS_FreeValue(ctx, bytes_v);
+
+        if (!drawn) {
+            const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
+            defer JS_FreeValue(ctx, src_v);
+            let src_len: usize = 0;
+            const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
+            if (src_ptr != null) {
+                defer JS_FreeCString(ctx, src_ptr);
+                const src_s = unsafe { src_ptr.?[0..src_len] };
+                if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
+                    const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
+                    if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                        if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                            defer std.heap.c_allocator.free(dec_buf);
+                            let dec_ok = true;
+                            std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                                dec_ok = false;
+                            };
+                            if (dec_ok) {
+                                if (decoded := decodePngRgba(dec_buf)) {
+                                    blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
+                                    drawn = true;
+                                }
                             }
                         }
                     }
@@ -4486,31 +4775,274 @@ fn blitRgbaToCanvas(
     return createCanvasGradientObject(ctx, CanvasGradientKind.Conic, [sa, x, y, 0.0, 0.0, 0.0]);
 }
 
+fn allocCopyRgba(src: []const u8, w: u32, h: u32): ([]u8)? {
+    const alloc = std.heap.c_allocator;
+    const need: usize = @as(usize, w) * @as(usize, h) * 4;
+    if (need == 0) return alloc.alloc(u8, 0) catch null;
+    let buf = alloc.alloc(u8, need) catch return null;
+    @memset(buf, 0);
+    const copy_n = @min(need, src.len);
+    if (copy_n > 0) @memcpy(buf[0..copy_n], src[0..copy_n]);
+    return buf;
+}
+
+fn c2dGetElementTagName(ctx: *JSContext, obj: JSValue): ([]u8)? {
+    const tv = unsafe { JS_GetPropertyStr(ctx, obj, "tagName") };
+    defer JS_FreeValue(ctx, tv);
+    if (tv.tag != JS_TAG_STRING) return null;
+    return jsValToOwnedString(ctx, tv);
+}
+
+fn c2dGetAttrStrOwned(ctx: *JSContext, obj: JSValue, attr: []const u8): ([]u8)? {
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, obj, "getAttribute") };
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return null;
+    let args: [1]JSValue = [jsNewString(ctx, attr)];
+    defer JS_FreeValue(ctx, args[0]);
+    const res = unsafe { JS_Call(ctx, fn_v, obj, 1, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, res);
+    if (jsIsNull(res) || jsIsUndefined(res)) return null;
+    return jsValToOwnedString(ctx, res);
+}
+
+fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h: *u32): ([]u8)? {
+    // 1. Try cached _imgBytes Uint8Array
+    const bytes_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgBytes") };
+    if (bytes_v.tag == JS_TAG_OBJECT) {
+        let b_off: usize = 0; let b_len: usize = 0; let b_bpe: usize = 0;
+        const bab = JS_GetTypedArrayBuffer(ctx, bytes_v, &b_off, &b_len, &b_bpe);
+        if (!jsIsException(bab)) {
+            let b_full: usize = 0;
+            if (bp := JS_GetArrayBuffer(ctx, &b_full, bab)) {
+                if (b_off + b_len <= b_full && b_len > 0) {
+                    const raw_bytes = unsafe { bp[b_off .. b_off + b_len] };
+                    if (decoded := decodePngRgba(raw_bytes)) {
+                        JS_FreeValue(ctx, bab);
+                        JS_FreeValue(ctx, bytes_v);
+                        out_w.* = decoded.width;
+                        out_h.* = decoded.height;
+                        return allocCopyRgba(decoded.rgba, decoded.width, decoded.height);
+                    }
+                }
+            }
+            JS_FreeValue(ctx, bab);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    JS_FreeValue(ctx, bytes_v);
+
+    // 2. Try data:...;base64, src
+    const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
+    defer JS_FreeValue(ctx, src_v);
+    if (src_v.tag == JS_TAG_STRING) {
+        let src_len: usize = 0;
+        const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
+        if (src_ptr != null) {
+            defer JS_FreeCString(ctx, src_ptr);
+            const src_s = unsafe { src_ptr.?[0..src_len] };
+            if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
+                const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
+                if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                    if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                        defer std.heap.c_allocator.free(dec_buf);
+                        let dec_ok = true;
+                        std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                            dec_ok = false;
+                        };
+                        if (dec_ok) {
+                            if (decoded := decodePngRgba(dec_buf)) {
+                                out_w.* = decoded.width;
+                                out_h.* = decoded.height;
+                                return allocCopyRgba(decoded.rgba, decoded.width, decoded.height);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return null;
+}
+
 @c fn qjs_ctx2d_create_pattern(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': 2 arguments required.");
     const image = getArg(argc, argv, 0);
-    if (image.tag == JS_TAG_OBJECT) {
-        const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
-        const is_w = jsToBool(ctx, withheld);
-        JS_FreeValue(ctx, withheld);
-        if (is_w) {
-            c.origin_clean = false;
-            return jsNull();
-        }
+    if (image.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The provided value is not of type 'CanvasImageSource'.");
     }
+
+    // Validate repetition per WebIDL [LegacyNullToEmptyString] DOMString
     let rep_slice: []const u8 = "repeat";
     let owned_rep: ([]u8)? = null;
     const rep_arg = getArg(argc, argv, 1);
-    if (!jsIsUndefined(rep_arg) && !jsIsNull(rep_arg)) {
-        owned_rep = jsValToOwnedString(ctx, rep_arg);
-        if (r := owned_rep) {
-            if (r.len > 0) rep_slice = r;
+    if (!jsIsNull(rep_arg)) {
+        let rlen: usize = 0;
+        const rptr = JS_ToCStringLen2(ctx, &rlen, rep_arg, 0);
+        if (rptr == null) return jsException();
+        const raw_rep = unsafe { rptr.?[0..rlen] };
+        if (raw_rep.len == 0 || std.mem.eql(u8, raw_rep, "repeat")) {
+            rep_slice = "repeat";
+        } else if (std.mem.eql(u8, raw_rep, "repeat-x")) {
+            rep_slice = "repeat-x";
+        } else if (std.mem.eql(u8, raw_rep, "repeat-y")) {
+            rep_slice = "repeat-y";
+        } else if (std.mem.eql(u8, raw_rep, "no-repeat")) {
+            rep_slice = "no-repeat";
+        } else {
+            JS_FreeCString(ctx, rptr);
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The string provided is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.", "SyntaxError");
         }
+        JS_FreeCString(ctx, rptr);
     }
-    const pat = createCanvasPatternObject(ctx, image, rep_slice);
-    if (r := owned_rep) freeOwnedSlice(r);
-    return pat;
+    * = owned_rep;
+
+    const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
+    const is_w = jsToBool(ctx, withheld);
+    JS_FreeValue(ctx, withheld);
+    if (is_w) {
+        c.origin_clean = false;
+        return jsNull();
+    }
+
+    // 1. ImageBitmap source
+    if (ib_ptr := JS_GetOpaque(image, g_image_bitmap_class_id)) {
+        const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ib_ptr)) };
+        if (ib.closed) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The image source is detached.", "InvalidStateError");
+        }
+        if (ib.width == 0 || ib.height == 0) return jsNull();
+        const snap = allocCopyRgba(ib.rgba, ib.width, ib.height) orelse return webidlThrowRangeError(ctx, "Out of memory");
+        return createCanvasPatternObject(ctx, image, rep_slice, snap, ib.width, ib.height);
+    }
+
+    // 2. HTMLCanvasElement / OffscreenCanvas source
+    const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, image, "_ctx2d") };
+    const gc_fn = unsafe { JS_GetPropertyStr(ctx, image, "getContext") };
+    const is_canvas = (JS_GetOpaque(src_ctx_val, g_ctx2d_class_id) != null) || JS_IsFunction(ctx, gc_fn);
+    JS_FreeValue(ctx, gc_fn);
+    if (is_canvas) {
+        defer JS_FreeValue(ctx, src_ctx_val);
+        const cw = getCanvasDim(ctx, image, "width", 0);
+        const ch = getCanvasDim(ctx, image, "height", 0);
+        if (cw == 0 || ch == 0) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.", "InvalidStateError");
+        }
+        if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+            const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
+            if (!sc.origin_clean) c.origin_clean = false;
+            if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
+                let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+                const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
+                if (!jsIsException(sab)) {
+                    defer JS_FreeValue(ctx, sab);
+                    let s_full: usize = 0;
+                    if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                        if (s_off + s_len <= s_full) {
+                            const raw_pix = unsafe { sp[s_off .. s_off + s_len] };
+                            const snap = allocCopyRgba(raw_pix, sc.bitmap_width, sc.bitmap_height) orelse return webidlThrowRangeError(ctx, "Out of memory");
+                            return createCanvasPatternObject(ctx, image, rep_slice, snap, sc.bitmap_width, sc.bitmap_height);
+                        }
+                    }
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+        }
+        const empty_snap = allocCopyRgba("", cw, ch) orelse return webidlThrowRangeError(ctx, "Out of memory");
+        return createCanvasPatternObject(ctx, image, rep_slice, empty_snap, cw, ch);
+    }
+    JS_FreeValue(ctx, src_ctx_val);
+
+    // 3. HTMLImageElement / SVGImageElement source
+    const tag_owned = c2dGetElementTagName(ctx, image);
+    let is_html_img = false;
+    let is_svg_img = false;
+    if (t := tag_owned) {
+        is_html_img = std.ascii.eqlIgnoreCase(t, "IMG");
+        is_svg_img = std.ascii.eqlIgnoreCase(t, "image");
+        freeOwnedSlice(t);
+    } else {
+        is_html_img = isInstanceOfGlobal(ctx, image, "HTMLImageElement");
+        is_svg_img = isInstanceOfGlobal(ctx, image, "SVGImageElement");
+    }
+
+    if (is_svg_img) {
+        const href_a = c2dGetAttrStrOwned(ctx, image, "href") orelse c2dGetAttrStrOwned(ctx, image, "xlink:href");
+        let has_href = false;
+        let is_zero_svg = false;
+        if (h := href_a) {
+            has_href = h.len > 0;
+            is_zero_svg = c2dContainsIgnoreCase(h, "zeroheight") || c2dContainsIgnoreCase(h, "zerowidth");
+            freeOwnedSlice(h);
+        }
+        if (!has_href || is_zero_svg) return jsNull();
+        const err_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgError") };
+        const is_err = jsToBool(ctx, err_v);
+        JS_FreeValue(ctx, err_v);
+        const nw = getCanvasDim(ctx, image, "naturalWidth", 0);
+        const nh = getCanvasDim(ctx, image, "naturalHeight", 0);
+        if (is_err || nw == 0 || nh == 0) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The SVGImageElement provided is in the 'broken' state.", "InvalidStateError");
+        }
+        let dec_w: u32 = nw;
+        let dec_h: u32 = nh;
+        let snap: []u8 = "";
+        if (d := c2dDecodeImageElementRgba(ctx, image, &dec_w, &dec_h)) {
+            snap = d;
+        } else {
+            snap = allocCopyRgba("", nw, nh) orelse return webidlThrowRangeError(ctx, "Out of memory");
+        }
+        return createCanvasPatternObject(ctx, image, rep_slice, snap, dec_w, dec_h);
+    }
+
+    if (is_html_img) {
+        const src_attr = c2dGetAttrStrOwned(ctx, image, "src");
+        const srcset_attr = c2dGetAttrStrOwned(ctx, image, "srcset");
+        let has_src = false;
+        let has_srcset = false;
+        if (sa := src_attr) {
+            has_src = sa.len > 0;
+            freeOwnedSlice(sa);
+        }
+        if (ss := srcset_attr) {
+            has_srcset = ss.len > 0;
+            freeOwnedSlice(ss);
+        }
+        if (!has_src && !has_srcset) return jsNull();
+
+        const comp_v = unsafe { JS_GetPropertyStr(ctx, image, "complete") };
+        const is_complete = jsToBool(ctx, comp_v);
+        JS_FreeValue(ctx, comp_v);
+        const err_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgError") };
+        const is_err = jsToBool(ctx, err_v);
+        JS_FreeValue(ctx, err_v);
+        if (!is_complete || is_err) return jsNull();
+
+        const nw = getCanvasDim(ctx, image, "naturalWidth", 0);
+        const nh = getCanvasDim(ctx, image, "naturalHeight", 0);
+        if (nw == 0 || nh == 0) return jsNull();
+
+        if (isImageTaintingCanvas(ctx, image)) {
+            c.origin_clean = false;
+        }
+        let dec_w: u32 = nw;
+        let dec_h: u32 = nh;
+        let snap: []u8 = "";
+        if (d := c2dDecodeImageElementRgba(ctx, image, &dec_w, &dec_h)) {
+            snap = d;
+        } else {
+            snap = allocCopyRgba("", nw, nh) orelse return webidlThrowRangeError(ctx, "Out of memory");
+        }
+        return createCanvasPatternObject(ctx, image, rep_slice, snap, dec_w, dec_h);
+    }
+
+    return webidlThrowTypeError(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The provided value is not of type 'CanvasImageSource'.");
 }
 
 // --- Pixel Manipulation ---
@@ -4782,17 +5314,25 @@ fn blitRgbaToCanvas(
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 1) return jsUndefined();
     const v = getArg(argc, argv, 0);
-    if (v.tag == JS_TAG_STRING) {
-        if (col := parseJsCssColorForCanvas(ctx, v, c.canvas_val)) {
+    if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
+        JS_FreeValue(ctx, c.state.fill_style_val);
+        c.state.fill_style_val = JS_DupValue(ctx, v);
+        return jsUndefined();
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
+    if (s.len > 0) {
+        const col_opt: (CssColor)? = if (std.ascii.eqlIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else parseCanvasCssColor(s);
+        if (col := col_opt) {
             if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
                 JS_FreeValue(ctx, c.state.fill_style_val);
                 c.state.fill_style_val = jsNewString(ctx, formatted);
                 freeOwnedSlice(formatted);
             }
         }
-    } else if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
-        JS_FreeValue(ctx, c.state.fill_style_val);
-        c.state.fill_style_val = JS_DupValue(ctx, v);
     }
     return jsUndefined();
 }
@@ -4807,17 +5347,25 @@ fn blitRgbaToCanvas(
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 1) return jsUndefined();
     const v = getArg(argc, argv, 0);
-    if (v.tag == JS_TAG_STRING) {
-        if (col := parseJsCssColorForCanvas(ctx, v, c.canvas_val)) {
+    if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
+        JS_FreeValue(ctx, c.state.stroke_style_val);
+        c.state.stroke_style_val = JS_DupValue(ctx, v);
+        return jsUndefined();
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
+    if (s.len > 0) {
+        const col_opt: (CssColor)? = if (std.ascii.eqlIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else parseCanvasCssColor(s);
+        if (col := col_opt) {
             if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
                 JS_FreeValue(ctx, c.state.stroke_style_val);
                 c.state.stroke_style_val = jsNewString(ctx, formatted);
                 freeOwnedSlice(formatted);
             }
         }
-    } else if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
-        JS_FreeValue(ctx, c.state.stroke_style_val);
-        c.state.stroke_style_val = JS_DupValue(ctx, v);
     }
     return jsUndefined();
 }

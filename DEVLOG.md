@@ -5909,3 +5909,8 @@
 - **+95 PASS files (`9,104 / 11,795 = 77.2%`, runnable `77.8%`), -2 TIMEOUT (`34`)**:
   - **26th full 100.0% directory**: `/html/canvas/element/compositing/` **`25/98 → 98/98 (+73 files in 14.1s!)`** after removing a wrong `c_allocator.free` on `Png.decode`'s `@alloc` buffer and completing `clear`/`lighter`/whitelist/contextless `<canvas>`.
   - `/html/semantics/embedded-content/the-iframe-element/` **`66/152 → 88/152 (+22)`** via `loading="lazy"`, `contentDocument.location`, `isTrusted`, `data:` opaque origin, `getSVGDocument()`, and recursive disconnect.
+
+### Phase 1670 (2026-12-15)
+- **+85 PASS files (`9,189 / 11,795 = 77.9%`, runnable `78.5%`), broke below 2,500 FAIL (`2,486`)**:
+  - `/html/canvas/element/fill-and-stroke-styles/` **`168/257 → 213/257 (+45)`** (dropped out of Top 12!) via `CanvasPattern` pixel snapshots, full Radial/Conic/Linear gradients, and shortest-precision RGBA serialization.
+  - `/css/CSS2/borders/` **`84/135 → 124/135 (+40, 91.9%)`** (dropped out of Top 12!) via separate `border-*-style`/`width` cascade slots, deferred `em`/`ex`/`ch` resolution, `inherit`, and `@round` pixel-center snapping.

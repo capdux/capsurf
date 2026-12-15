@@ -1712,6 +1712,12 @@ fn iiSetImageLoadedStateEx(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i
                         if (skip_h) {
                             unsafe { * = JS_SetPropertyStr(ctx, entry, "noDensityH", jsBool(true)); }
                         }
+                        const img_bytes_v = unsafe { JS_GetPropertyStr(ctx, img, "_imgBytes") };
+                        if (iiIsObjectOrFunction(img_bytes_v)) {
+                            unsafe { * = JS_SetPropertyStr(ctx, entry, "bytes", img_bytes_v); }
+                        } else {
+                            JS_FreeValue(ctx, img_bytes_v);
+                        }
                         unsafe { * = JS_SetPropertyStr(ctx, cache, @ptrCast(rkey_z.ptr), entry); }
                     }
                 }
@@ -1975,6 +1981,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgLoadSeq", jsInt(seq)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(false)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(false)); }
+    unsafe { * = JS_SetPropertyStr(ctx, img, "_imgBytes", jsNull()); }
 
     // Available image cache hit: synchronously complete per HTML spec
     const cache = iiGetLoadedImageCache(ctx, false);
@@ -1999,6 +2006,12 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         const ndv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensity") };
                         const ndwv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensityW") };
                         const ndhv = unsafe { JS_GetPropertyStr(ctx, entry_c, "noDensityH") };
+                        const bv_c = unsafe { JS_GetPropertyStr(ctx, entry_c, "bytes") };
+                        if (iiIsObjectOrFunction(bv_c)) {
+                            unsafe { * = JS_SetPropertyStr(ctx, img, "_imgBytes", bv_c); }
+                        } else {
+                            JS_FreeValue(ctx, bv_c);
+                        }
                         * = JS_ToInt32(ctx, &cw, wv);
                         * = JS_ToInt32(ctx, &ch, hv);
                         cswap = iiIsTruthy(ctx, sv);
@@ -5645,8 +5658,9 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        var natW = (!isSvgNoNatW && density !== 1) ? Math.round(w / density) : w;
         \\        var natH = (!isSvgNoNatH && density !== 1) ? Math.round(h / density) : h;
         \\        img._lastDims = { width: natW, height: natH };
+        \\        img._imgBytes = b;
         \\        if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
-        \\        var cacheEntry = { width: w, height: h };
+        \\        var cacheEntry = { width: w, height: h, bytes: b };
         \\        if (isSvgNoNatW && isSvgNoNatH) cacheEntry.noDensity = true;
         \\        if (isSvgNoNatW) cacheEntry.noDensityW = true;
         \\        if (isSvgNoNatH) cacheEntry.noDensityH = true;

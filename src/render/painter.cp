@@ -1249,21 +1249,27 @@ pub struct Canvas {
         // Fast path: axis-aligned rectangle with no border and no rounded corners
         if (r_tl <= 0.0 && style.border_width <= 0.0) {
             if (bg_clip_text) return;
-            if (bg_clip_pad) {
-                x0 = @max(x0, @as(i32, @intFromFloat(@floor(bg_x0))));
-                y0 = @max(y0, @as(i32, @intFromFloat(@floor(bg_y0))));
-                x1 = @min(x1, @as(i32, @intFromFloat(@ceil(bg_x1 - 0.001))));
-                y1 = @min(y1, @as(i32, @intFromFloat(@ceil(bg_y1 - 0.001))));
-                if (x0 >= x1 || y0 >= y1) return;
-            }
+            const snap_rx0 = if (bg_clip_pad) bg_x0 else rect.x;
+            const snap_ry0 = if (bg_clip_pad) bg_y0 else rect.y;
+            const snap_rx1 = if (bg_clip_pad) bg_x1 else (rect.x + rect.width);
+            const snap_ry1 = if (bg_clip_pad) bg_y1 else (rect.y + rect.height);
+            let sx0 = @max(x0, @as(i32, @intFromFloat(@round(snap_rx0))));
+            let sy0 = @max(y0, @as(i32, @intFromFloat(@round(snap_ry0))));
+            let sx1 = @min(x1, @as(i32, @intFromFloat(@round(snap_rx1))));
+            let sy1 = @min(y1, @as(i32, @intFromFloat(@round(snap_ry1))));
+            if (snap_rx1 > snap_rx0 && sx1 <= sx0 && sx0 < x1) sx1 = sx0 + 1;
+            if (snap_ry1 > snap_ry0 && sy1 <= sy0 && sy0 < y1) sy1 = sy0 + 1;
+            x0 = sx0;
+            y0 = sy0;
+            x1 = sx1;
+            y1 = sy1;
+            if (x0 >= x1 || y0 >= y1) return;
             let py = y0;
             while (py < y1) : (py += 1) {
                 const py_f = @as(f32, @floatFromInt(py)) + 0.5;
-                if (bg_clip_pad && (py_f < bg_y0 || py_f >= bg_y1)) continue;
                 let px = x0;
                 while (px < x1) : (px += 1) {
                     const px_f = @as(f32, @floatFromInt(px)) + 0.5;
-                    if (bg_clip_pad && (px_f < bg_x0 || px_f >= bg_x1)) continue;
                     let base_c = if (has_conic)
                         style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
                     else
@@ -4081,7 +4087,7 @@ fn paintPngBg(
         let xi: usize = 0;
         while (xi < tx_info.count) : (xi += 1) {
             const tx = tx_info.start + @as(f32, @floatFromInt(xi)) * tx_info.step;
-            canvas.blitScaledRgbaClipped(@as(i32, @intFromFloat(@floor(tx))), @as(i32, @intFromFloat(@floor(ty))), dst_w, dst_h, rgba, img_w, img_h, clip_box);
+            canvas.blitScaledRgbaClipped(@as(i32, @intFromFloat(@round(tx))), @as(i32, @intFromFloat(@round(ty))), dst_w, dst_h, rgba, img_w, img_h, clip_box);
         }
     }
 }
