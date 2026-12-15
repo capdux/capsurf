@@ -1653,6 +1653,57 @@ pub struct Canvas {
         }
     }
 
+    fn drawAhemTextVerticalClipped(*_, x: f32, y: f32, text: []const u8, font_size_px: f32, color: CssColor, clip: ClipRect?) {
+        if (color.a == 0 || text.len == 0 || font_size_px <= 0.0) {
+            return;
+        }
+        const step_y = font_size_px;
+        const rx = @round(x);
+        const rw = @round(x + font_size_px) - rx;
+        let cursor_y = y;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            let cp: u32 = @as(u32, b0);
+            let step: usize = 1;
+            if (b0 >= 0x80) {
+                if ((b0 & 0xE0) == 0xC0 && ti + 1 < text.len) {
+                    const b1 = text[ti + 1];
+                    if ((b1 & 0xC0) == 0x80) {
+                        cp = (@as(u32, b0 & 0x1F) << 6) | @as(u32, b1 & 0x3F);
+                        step = 2;
+                    }
+                } else if ((b0 & 0xF0) == 0xE0 && ti + 2 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                        cp = (@as(u32, b0 & 0x0F) << 12) | (@as(u32, b1 & 0x3F) << 6) | @as(u32, b2 & 0x3F);
+                        step = 3;
+                    }
+                } else if ((b0 & 0xF8) == 0xF0 && ti + 3 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    const b3 = text[ti + 3];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                        cp = (@as(u32, b0 & 0x07) << 18) | (@as(u32, b1 & 0x3F) << 12) | (@as(u32, b2 & 0x3F) << 6) | @as(u32, b3 & 0x3F);
+                        step = 4;
+                    }
+                }
+            }
+            ti += step;
+            if (cp == '\r' || cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) continue;
+            if (cp == ' ' || cp == '\t' || cp == '\n') {
+                cursor_y += step_y;
+                continue;
+            }
+            const ry = @round(cursor_y);
+            const rh = @round(cursor_y + step_y) - ry;
+            _.fillRectClipped(rx, ry, rw, rh, color, clip);
+            cursor_y += step_y;
+        }
+    }
+
     fn drawScaledTextClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, color: CssColor, clip: ClipRect?) {
         if (color.a == 0 || text.len == 0 || pixel_size <= 0.0) {
             return;
@@ -4878,6 +4929,7 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     if (node.node_type != NodeType.Element) return false;
     const st = &styles[@as(usize, block_id)];
     if (st.display.isNone() || st.display.isInline()) return false;
+    if (st.writing_mode.isVertical()) return false;
     if (node.hasTag("svg") || node.hasTag("input") || node.hasTag("textarea") || node.hasTag("script") || node.hasTag("style")) return false;
     if (!hasDirectInlineText(doc, styles, block_id, 0)) return false;
     if (st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride || st.unicode_bidi == UnicodeBidi.Plaintext) {
@@ -6737,8 +6789,12 @@ fn paintNodeRecursive(
             const draw_color = if (is_placeholder) (if (style.has_placeholder_color) style.placeholder_color else CssColor.rgb(117, 117, 117)) else paint_style.text_color;
             if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
-                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
-                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, display_text, fsz, draw_color, active_clip);
+                if (style.writing_mode.isVertical()) {
+                    canvas.drawAhemTextVerticalClipped(r.x + pad_l, r.y + pad_t, display_text, fsz, draw_color, active_clip);
+                } else {
+                    const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                    canvas.drawAhemTextClipped(r.x + pad_l, draw_y, display_text, fsz, draw_color, active_clip);
+                }
             } else if (node.hasTag("textarea") && (textHasBidiSignal(display_text) || style.direction == Direction.Rtl || style.unicode_bidi != UnicodeBidi.Normal)) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const line_h = style.resolvedLineHeight();
@@ -7024,7 +7080,12 @@ fn paintNodeRecursive(
                 const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
                 if (is_ahem) {
                     if (txt_color.a > 0) {
-                        canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
+                        const is_vert_txt = if (ps := p_style_opt) ps.writing_mode.isVertical() else false;
+                        if (is_vert_txt) {
+                            canvas.drawAhemTextVerticalClipped(r.x, r.y, trimmed, fsz, txt_color, active_clip);
+                        } else {
+                            canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
+                        }
                     }
                 } else {
                     let painted_grad_text = false;

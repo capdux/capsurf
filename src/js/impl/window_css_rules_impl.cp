@@ -1307,6 +1307,160 @@ fn wcrIsExcludedQuirkShorthand(key: []const u8): bool {
         wcrEql(key, "outline");
 }
 
+fn wcrIsHashlessHexQuirkProp(key: []const u8): bool {
+    return wcrEql(key, "background-color") ||
+        wcrEql(key, "border-color") ||
+        wcrEql(key, "border-top-color") ||
+        wcrEql(key, "border-right-color") ||
+        wcrEql(key, "border-bottom-color") ||
+        wcrEql(key, "border-left-color") ||
+        wcrEql(key, "color");
+}
+
+fn wcrIsCssWideKeywordVal(val_low: []const u8): bool {
+    return wcrEql(val_low, "initial") ||
+        wcrEql(val_low, "inherit") ||
+        wcrEql(val_low, "unset") ||
+        wcrEql(val_low, "revert") ||
+        wcrEql(val_low, "revert-layer") ||
+        wcrEql(val_low, "revert-rule");
+}
+
+fn wcrIsAsciiHex(c: u8): bool {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+fn wcrHexDigitVal(c: u8): u32 {
+    if (c >= '0' && c <= '9') return @as(u32, c - '0');
+    if (c >= 'a' && c <= 'f') return @as(u32, c - 'a' + 10);
+    return @as(u32, c - 'A' + 10);
+}
+
+fn wcrUnescapeIdentHex(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
+    if (s.len == 0) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (ch == '\\') {
+            if (i + 1 >= s.len) return null;
+            if (!wcrIsAsciiHex(s[i + 1])) return null;
+            i += 1;
+            let cp: u32 = 0;
+            let count: usize = 0;
+            while (i < s.len && count < 6 && wcrIsAsciiHex(s[i])) : (count += 1) {
+                cp = (cp << 4) | wcrHexDigitVal(s[i]);
+                i += 1;
+            }
+            if (i < s.len) {
+                if (s[i] == '\r' && i + 1 < s.len && s[i + 1] == '\n') {
+                    i += 2;
+                } else if (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '\x0c') {
+                    i += 1;
+                }
+            }
+            if (cp > 0x7F) return null;
+            const c8 = @as(u8, @intCast(cp));
+            if (!wcrIsAsciiHex(c8)) return null;
+            out.append(alloc, c8) catch return null;
+        } else {
+            if (!wcrIsAsciiHex(ch)) return null;
+            out.append(alloc, ch) catch return null;
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]const u8)? {
+    const tok = wcrTrim(raw_tok);
+    if (tok.len == 0) return null;
+    if (wcrIsDigit(tok[0]) || (tok[0] == '+' && tok.len >= 2 && wcrIsDigit(tok[1]))) {
+        let pos: usize = if (tok[0] == '+') 1 else 0;
+        const dig_start = pos;
+        while (pos < tok.len && wcrIsDigit(tok[pos])) : (pos += 1) {}
+        const digits = tok[dig_start..pos];
+        if (digits.len == 0 || digits.len > 6) return null;
+        if (pos < tok.len) {
+            if (tok[pos] == '.') return null;
+            if (tok[pos] == 'e' || tok[pos] == 'E') {
+                if (pos + 1 < tok.len && wcrIsDigit(tok[pos + 1])) return null;
+                if (pos + 2 < tok.len && (tok[pos + 1] == '+' || tok[pos + 1] == '-') && wcrIsDigit(tok[pos + 2])) return null;
+            }
+            const uch = tok[pos];
+            if (!((uch >= 'a' && uch <= 'f') || (uch >= 'A' && uch <= 'F') || uch == '\\')) return null;
+            const unit_hex = wcrUnescapeIdentHex(alloc, tok[pos..]) orelse return null;
+            const total_len = digits.len + unit_hex.len;
+            if (total_len == 0 || total_len > 6) return null;
+            let buf = alloc.alloc(u8, 7) catch return null;
+            buf[0] = '#';
+            const pad = 6 - total_len;
+            let k: usize = 0;
+            while (k < pad) : (k += 1) buf[1 + k] = '0';
+            unsafe { @memcpy(buf[1 + pad .. 1 + pad + digits.len], digits); }
+            unsafe { @memcpy(buf[1 + pad + digits.len .. 7], unit_hex); }
+            return buf;
+        } else {
+            let buf = alloc.alloc(u8, 7) catch return null;
+            buf[0] = '#';
+            const pad = 6 - digits.len;
+            let k: usize = 0;
+            while (k < pad) : (k += 1) buf[1 + k] = '0';
+            unsafe { @memcpy(buf[1 + pad .. 7], digits); }
+            return buf;
+        }
+    }
+    if ((tok[0] >= 'a' && tok[0] <= 'f') || (tok[0] >= 'A' && tok[0] <= 'F') || tok[0] == '\\') {
+        const ident_hex = wcrUnescapeIdentHex(alloc, tok) orelse return null;
+        if (ident_hex.len != 3 && ident_hex.len != 6) return null;
+        let buf = alloc.alloc(u8, 1 + ident_hex.len) catch return null;
+        buf[0] = '#';
+        unsafe { @memcpy(buf[1 .. 1 + ident_hex.len], ident_hex); }
+        return buf;
+    }
+    return null;
+}
+
+fn wcrIsValidStandardColor(wctx: WcrCtx, tok: []const u8): bool {
+    if (!wcrHasGlobalFn(wctx, "__capsurf_isValidColor")) return true;
+    const jv = jsNewString(wctx.ctx, tok);
+    defer JS_FreeValue(wctx.ctx, jv);
+    const ok = wcrCallGlobal1(wctx, "__capsurf_isValidColor", jv);
+    defer JS_FreeValue(wctx.ctx, ok);
+    return JS_ToBool(wctx.ctx, ok) != 0;
+}
+
+fn wcrValidateAndNormQuirkColorValue(
+    wctx: WcrCtx,
+    key: []const u8,
+    val: []const u8,
+    val_low: []const u8,
+    is_quirks: bool,
+): ([]const u8)? {
+    if (wcrIsCssWideKeywordVal(val_low) || wcrHasVarOrEnvCall(val_low)) return val;
+    if (wcrEql(key, "border-color")) {
+        const toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, val);
+        if (toks.items.len == 0 || toks.items.len > 4) return null;
+        let norm_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (tk of toks.items) {
+            if (wcrIsValidStandardColor(wctx, tk)) {
+                norm_parts.append(wctx.alloc, tk) catch return null;
+            } else if (is_quirks) {
+                const q = wcrTryParseQuirkyColor(wctx.alloc, tk) orelse return null;
+                norm_parts.append(wctx.alloc, q) catch return null;
+            } else {
+                return null;
+            }
+        }
+        return wcrJoinSlice(wctx.alloc, norm_parts.items, " ");
+    }
+    if (wcrIsValidStandardColor(wctx, val)) return val;
+    if (is_quirks && wcrIsHashlessHexQuirkProp(key)) {
+        return wcrTryParseQuirkyColor(wctx.alloc, val);
+    }
+    return null;
+}
+
 fn wcrParseStrictCssNumber(tok: []const u8): f64? {
     if (tok.len == 0) return null;
     let i: usize = 0;
@@ -1635,6 +1789,18 @@ fn wcrParseDeclarationsBlockInto(
             const q_norm = wcrValidateAndNormQuirkLengthValue(wctx.alloc, key, val, val_low, is_quirks_doc);
             if (q_norm == null) continue;
             val = q_norm.?;
+        } else if (wcrIsHashlessHexQuirkProp(key)) {
+            if (!has_quirks_cached) {
+                is_quirks_doc = wcrGetDocIsQuirks(wctx, element);
+                has_quirks_cached = true;
+            }
+            const c_norm = wcrValidateAndNormQuirkColorValue(wctx, key, val, val_low, is_quirks_doc);
+            if (c_norm == null) continue;
+            val = c_norm.?;
+        } else if (wcrEql(key, "outline-color")) {
+            const c_norm = wcrValidateAndNormQuirkColorValue(wctx, key, val, val_low, false);
+            if (c_norm == null) continue;
+            val = c_norm.?;
         }
 
         if (wcrEql(key, "all")) {
@@ -3342,22 +3508,39 @@ fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
     return JS_ToBool(wctx.ctx, mv) != 0;
 }
 
-fn wcrEvalSupports(wctx: WcrCtx, cond: []const u8): bool {
+fn wcrEvalSupports(wctx: WcrCtx, element: JSValue, cond: []const u8): bool {
     if (wcrHasGlobalFn(wctx, "__capsurf_evalSupportsCondition")) {
         const jc = jsNewString(wctx.ctx, cond);
         defer JS_FreeValue(wctx.ctx, jc);
         const res = wcrCallGlobal1(wctx, "__capsurf_evalSupportsCondition", jc);
         defer JS_FreeValue(wctx.ctx, res);
-        return res.tag == JS_TAG_BOOL && JS_ToBool(wctx.ctx, res) != 0;
+        if (res.tag == JS_TAG_BOOL && JS_ToBool(wctx.ctx, res) != 0) return true;
+    } else {
+        const css_obj = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "CSS");
+        defer JS_FreeValue(wctx.ctx, css_obj);
+        if (wcrIsValidObj(css_obj)) {
+            const jc = jsNewString(wctx.ctx, cond);
+            defer JS_FreeValue(wctx.ctx, jc);
+            const res = wcrCallMethod1(wctx.ctx, css_obj, "supports", jc);
+            defer JS_FreeValue(wctx.ctx, res);
+            if (JS_ToBool(wctx.ctx, res) != 0) return true;
+        }
     }
-    const css_obj = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "CSS");
-    defer JS_FreeValue(wctx.ctx, css_obj);
-    if (wcrIsValidObj(css_obj)) {
-        const jc = jsNewString(wctx.ctx, cond);
-        defer JS_FreeValue(wctx.ctx, jc);
-        const res = wcrCallMethod1(wctx.ctx, css_obj, "supports", jc);
-        defer JS_FreeValue(wctx.ctx, res);
-        return JS_ToBool(wctx.ctx, res) != 0;
+    if (wcrGetDocIsQuirks(wctx, element)) {
+        const t = wcrTrim(cond);
+        if (t.len >= 4 && t[0] == '(' && t[t.len - 1] == ')') {
+            const inner = wcrTrim(t[1 .. t.len - 1]);
+            if (colon := wcrIndexOfByte(inner, ':')) {
+                const p_low = wcrToLowerAlloc(wctx.alloc, wcrTrim(inner[0..colon]));
+                const v_str = wcrTrim(inner[colon + 1 ..]);
+                const v_low = wcrToLowerAlloc(wctx.alloc, v_str);
+                if (wcrIsHashlessHexQuirkProp(p_low)) {
+                    if (wcrValidateAndNormQuirkColorValue(wctx, p_low, v_str, v_low, true) != null) return true;
+                } else if (wcrIsUnitlessQuirkProp(p_low)) {
+                    if (wcrValidateAndNormQuirkLengthValue(wctx.alloc, p_low, v_str, v_low, true) != null) return true;
+                }
+            }
+        }
     }
     return false;
 }
@@ -3531,7 +3714,7 @@ fn wcrCollectNestedRules(
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@supports") && (s_sel.len == 9 || wcrIsWs(s_sel[9]))) {
             const sc = wcrTrim(s_sel[9..]);
-            if (wcrEvalSupports(wctx, sc) && s_decl.len < d_text.len) {
+            if (wcrEvalSupports(wctx, element, sc) && s_decl.len < d_text.len) {
                 wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, layer_prefix, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@layer") && (s_sel.len == 6 || wcrIsWs(s_sel[6]))) {
@@ -3708,7 +3891,7 @@ fn wcrCollectFromText(
                 }
             } else if (wcrStartsWithIgnoreCase(sel, "@supports") && (sel.len == 9 || wcrIsWs(sel[9]))) {
                 const cond = wcrTrim(sel[9..]);
-                if (wcrEvalSupports(wctx, cond)) {
+                if (wcrEvalSupports(wctx, element, cond)) {
                     wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, layer_prefix, scope_root, scope_prox, depth + 1, ns_map);
                 }
             } else if (wcrStartsWithIgnoreCase(sel, "@scope") && (sel.len == 6 || wcrIsWs(sel[6]))) {

@@ -1126,7 +1126,14 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     if (data.rule_type == CSS_FONT_FEATURE_VALUES_RULE) {
         buf.appendSlice(alloc, "@font-feature-values ") catch {};
         buf.appendSlice(alloc, getOptSliceOrEmpty(data.fpv_font_family)) catch {};
-        buf.appendSlice(alloc, " { }") catch {};
+        buf.appendSlice(alloc, " { ") catch {};
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "annotation", data.ffv_annotation);
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "ornaments", data.ffv_ornaments);
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "stylistic", data.ffv_stylistic);
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "swash", data.ffv_swash);
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "character-variant", data.ffv_character_variant);
+        crAppendFFVMapToBuf(ctx, alloc, &buf, "styleset", data.ffv_styleset);
+        buf.appendSlice(alloc, "}") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_IMPORT_RULE) {
@@ -1814,6 +1821,7 @@ fn crCreateImportChildSheet(ctx: *JSContext, import_rule: JSValue, parent_sheet:
         owner_node: jsNull(),
         owner_rule: JS_DupValue(ctx, import_rule),
         parent_style_sheet: JS_DupValue(ctx, parent_sheet),
+        constructor_doc: jsUndefined(),
         media: createMediaListInstance(ctx, "", jsUndefined()),
         rules_list: createCSSRuleListInstance(ctx),
         title: null,
@@ -2733,9 +2741,11 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     const canon_fn = getGlobalHelperFn(ctx, "__capsurf_canonicalizeSelector");
     if (!jsIsUndefined(canon_fn)) {
         defer JS_FreeValue(ctx, canon_fn);
-        let args: [3]JSValue = [jsNewString(ctx, sel), jsBool(false), jsBool(false)];
+        const ns_opts = crBuildSheetNsOpts(ctx, parent_sheet);
+        defer JS_FreeValue(ctx, ns_opts);
+        let args: [4]JSValue = [jsNewString(ctx, sel), jsBool(false), jsBool(false), ns_opts];
         defer JS_FreeValue(ctx, args[0]);
-        const res = JS_Call(ctx, canon_fn, jsUndefined(), 3, unsafe { @ptrCast(&args[0]) });
+        const res = JS_Call(ctx, canon_fn, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
         defer JS_FreeValue(ctx, res);
         if (jsIsNull(res) || jsIsException(res)) {
             return webidlThrowDOMException(ctx, "Failed to parse CSS selector.", "SyntaxError");
@@ -3038,9 +3048,11 @@ fn crNormalizeContainerQueryAlloc(raw: []const u8, alloc: std.mem.Allocator): []
     const canon_fn = getGlobalHelperFn(ctx, "__capsurf_canonicalizeSelector");
     if (!jsIsUndefined(canon_fn)) {
         defer JS_FreeValue(ctx, canon_fn);
-        let args: [3]JSValue = [jsNewString(ctx, s), jsBool(false), jsBool(false)];
+        const ns_opts = crBuildSheetNsOpts(ctx, data.parent_style_sheet);
+        defer JS_FreeValue(ctx, ns_opts);
+        let args: [4]JSValue = [jsNewString(ctx, s), jsBool(false), jsBool(false), ns_opts];
         defer JS_FreeValue(ctx, args[0]);
-        const res = JS_Call(ctx, canon_fn, jsUndefined(), 3, unsafe { @ptrCast(&args[0]) });
+        const res = JS_Call(ctx, canon_fn, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
         defer JS_FreeValue(ctx, res);
         if (jsIsNull(res) || jsIsException(res)) return jsUndefined();
         if (canon_slice := jsValToSliceAlloc(ctx, res)) {
@@ -4985,6 +4997,146 @@ fn crParseFontFeatureValuesRule(
     return jsNewString(ctx, getOptSliceOrEmpty(data.fpv_font_family));
 }
 
+@c fn qjs_css_ffv_rule_set_font_family(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
+    let data = unsafe { @as(*CSSRuleData, @ptrCast(ptr)) };
+    if (argc < 1) return jsUndefined();
+    const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
+    defer freeSliceAlloc(s);
+    const trimmed = trimAscii(s);
+    setOptSlice(&data.fpv_font_family, trimmed);
+    ruleNotifyMutate(ctx, data);
+    return jsUndefined();
+}
+
+fn crAppendFFVMapToBuf(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    buf: *std.ArrayListUnmanaged(u8),
+    sec_name: []const u8,
+    map_obj: JSValue,
+) {
+    if (jsIsUndefined(map_obj) || jsIsNull(map_obj)) return;
+    const backing = ffvMapGetBacking(ctx, map_obj);
+    if (jsIsUndefined(backing) || jsIsNull(backing)) return;
+    defer JS_FreeValue(ctx, backing);
+    const size_v = JS_GetPropertyStr(ctx, backing, "size");
+    let sz: i32 = 0;
+    * = JS_ToInt32(ctx, &sz, size_v);
+    JS_FreeValue(ctx, size_v);
+    if (sz <= 0) return;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const arr_ctor = JS_GetPropertyStr(ctx, g, "Array");
+    defer JS_FreeValue(ctx, arr_ctor);
+    const from_fn = JS_GetPropertyStr(ctx, arr_ctor, "from");
+    defer JS_FreeValue(ctx, from_fn);
+    const entries_fn = JS_GetPropertyStr(ctx, backing, "entries");
+    defer JS_FreeValue(ctx, entries_fn);
+    let no_args: [1]JSValue = [jsUndefined()];
+    const iter = JS_Call(ctx, entries_fn, backing, 0, unsafe { @ptrCast(&no_args[0]) });
+    if (jsIsException(iter)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, iter);
+    let fargs: [1]JSValue = [iter];
+    const pairs = JS_Call(ctx, from_fn, arr_ctor, 1, unsafe { @ptrCast(&fargs[0]) });
+    if (jsIsException(pairs)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, pairs);
+
+    buf.append(alloc, '@') catch {};
+    buf.appendSlice(alloc, sec_name) catch {};
+    buf.appendSlice(alloc, " { ") catch {};
+    let pi: u32 = 0;
+    const plen = @as(u32, @intCast(sz));
+    while (pi < plen) : (pi += 1) {
+        const pair = JS_GetPropertyUint32(ctx, pairs, pi);
+        defer JS_FreeValue(ctx, pair);
+        const k_val = JS_GetPropertyUint32(ctx, pair, 0);
+        defer JS_FreeValue(ctx, k_val);
+        const v_arr = JS_GetPropertyUint32(ctx, pair, 1);
+        defer JS_FreeValue(ctx, v_arr);
+        if (k_s := jsValToSliceAlloc(ctx, k_val)) {
+            defer freeSliceAlloc(k_s);
+            buf.appendSlice(alloc, k_s) catch {};
+            buf.appendSlice(alloc, ":") catch {};
+            const vlen_v = JS_GetPropertyStr(ctx, v_arr, "length");
+            let vlen: i32 = 0;
+            * = JS_ToInt32(ctx, &vlen, vlen_v);
+            JS_FreeValue(ctx, vlen_v);
+            let vi: i32 = 0;
+            while (vi < vlen) : (vi += 1) {
+                const elem = JS_GetPropertyUint32(ctx, v_arr, @intCast(vi));
+                let iv: i32 = 0;
+                * = JS_ToInt32(ctx, &iv, elem);
+                JS_FreeValue(ctx, elem);
+                let num_buf: [24]u8 = undefined;
+                const num_s = std.fmt.bufPrint(&num_buf, " {d}", .{ iv }) catch "";
+                buf.appendSlice(alloc, num_s) catch {};
+            }
+            buf.appendSlice(alloc, "; ") catch {};
+        }
+    }
+    buf.appendSlice(alloc, "} ") catch {};
+}
+
+fn crBuildSheetNsOpts(ctx: *JSContext, sheet_val: JSValue): JSValue {
+    if (jsIsNull(sheet_val) || jsIsUndefined(sheet_val)) return jsUndefined();
+    const sp = JS_GetOpaque(sheet_val, g_css_style_sheet_class_id) orelse return jsUndefined();
+    const sdata = unsafe { @as(*const CSSStyleSheetData, @ptrCast(sp)) };
+    const rl = ruleListGetData(sdata.rules_list) orelse return jsUndefined();
+    let has_any_ns = false;
+    let has_default_ns = false;
+    for (r of rl.rules.items) {
+        if (rp := getCSSRuleOpaque(r)) {
+            const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+            if (rdata.rule_type == CSS_NAMESPACE_RULE) {
+                has_any_ns = true;
+                if (getOptSliceOrEmpty(rdata.prefix).len == 0) {
+                    has_default_ns = true;
+                }
+            }
+        }
+    }
+    if (!has_any_ns) return jsUndefined();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const set_ctor = JS_GetPropertyStr(ctx, g, "Set");
+    defer JS_FreeValue(ctx, set_ctor);
+    let no_args: [1]JSValue = [jsUndefined()];
+    const prefix_set = JS_CallConstructor(ctx, set_ctor, 0, unsafe { @ptrCast(&no_args[0]) });
+    if (jsIsException(prefix_set)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    const add_fn = JS_GetPropertyStr(ctx, prefix_set, "add");
+    defer JS_FreeValue(ctx, add_fn);
+    for (r of rl.rules.items) {
+        if (rp := getCSSRuleOpaque(r)) {
+            const rdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
+            if (rdata.rule_type == CSS_NAMESPACE_RULE) {
+                const pfx = getOptSliceOrEmpty(rdata.prefix);
+                if (pfx.len > 0) {
+                    let aargs: [1]JSValue = [jsNewString(ctx, pfx)];
+                    const ar = JS_Call(ctx, add_fn, prefix_set, 1, unsafe { @ptrCast(&aargs[0]) });
+                    JS_FreeValue(ctx, ar);
+                    JS_FreeValue(ctx, aargs[0]);
+                }
+            }
+        }
+    }
+    const opts = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, opts, "hasDefaultNs", jsBool(has_default_ns));
+    * = JS_SetPropertyStr(ctx, opts, "declaredPrefixes", prefix_set);
+    return opts;
+}
+
 @c fn qjs_css_ffv_rule_get_annotation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_css_font_feature_values_rule_class_id) orelse return jsException();
@@ -5109,6 +5261,7 @@ struct CSSStyleSheetData {
     owner_node: JSValue;
     owner_rule: JSValue;
     parent_style_sheet: JSValue;
+    constructor_doc: JSValue;
     media: JSValue;
     rules_list: JSValue;
     title: ([]u8)?;
@@ -5130,6 +5283,7 @@ fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
         JS_FreeValueRT(rt, data.owner_node);
         JS_FreeValueRT(rt, data.owner_rule);
         JS_FreeValueRT(rt, data.parent_style_sheet);
+        JS_FreeValueRT(rt, data.constructor_doc);
         JS_FreeValueRT(rt, data.media);
         JS_FreeValueRT(rt, data.rules_list);
         freeOptSliceAlloc(data.title);
@@ -5153,6 +5307,7 @@ fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
         JS_MarkValue(rt, data.owner_node, mark_func);
         JS_MarkValue(rt, data.owner_rule, mark_func);
         JS_MarkValue(rt, data.parent_style_sheet, mark_func);
+        JS_MarkValue(rt, data.constructor_doc, mark_func);
         JS_MarkValue(rt, data.media, mark_func);
         JS_MarkValue(rt, data.rules_list, mark_func);
     }
@@ -5772,10 +5927,17 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         JS_FreeValue(ctx, obj);
         return jsException();
     };
+    let ctor_doc = jsUndefined();
+    if (is_constructed) {
+        const g_ctor = JS_GetGlobalObject(ctx);
+        ctor_doc = JS_GetPropertyStr(ctx, g_ctor, "document");
+        JS_FreeValue(ctx, g_ctor);
+    }
     data.* = CSSStyleSheetData {
         owner_node: init_owner,
         owner_rule: jsNull(),
         parent_style_sheet: jsNull(),
+        constructor_doc: ctor_doc,
         media: createMediaListInstance(ctx, getOptSliceOrEmpty(init_media), jsUndefined()),
         rules_list: createCSSRuleListInstance(ctx),
         title: if (t := init_title) dupSliceAlloc(t) else null,
@@ -5959,7 +6121,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         if (rdata.rule_type == CSS_IMPORT_RULE) {
             if (data.constructed) {
                 JS_FreeValue(ctx, rule);
-                return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "NotAllowedError");
+                return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "SyntaxError");
             }
             // @import cannot be inserted after any non-@charset/@import rule
             let k: usize = 0;
@@ -6625,7 +6787,7 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     // 3.18 CSSFontFeatureValuesRule (extends CSSRule)
     const ffv_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_font_feature_values_rule_class_id, g_css_rule_class_id, cr_proto, "CSSFontFeatureValuesRule", "CSSFontFeatureValuesRule", qjs_css_ffv_rule_ctor, null);
-    webidlDefineGetterSetter(ctx, ffv_proto, "fontFamily", qjs_css_ffv_rule_get_font_family, null);
+    webidlDefineGetterSetter(ctx, ffv_proto, "fontFamily", qjs_css_ffv_rule_get_font_family, qjs_css_ffv_rule_set_font_family);
     webidlDefineGetterSetter(ctx, ffv_proto, "annotation", qjs_css_ffv_rule_get_annotation, null);
     webidlDefineGetterSetter(ctx, ffv_proto, "ornaments", qjs_css_ffv_rule_get_ornaments, null);
     webidlDefineGetterSetter(ctx, ffv_proto, "stylistic", qjs_css_ffv_rule_get_stylistic, null);
@@ -7378,11 +7540,14 @@ fn crGetOrCreateWeakMap(ctx: *JSContext, g: JSValue, prop_name: [*:0]const u8): 
     if (jsIsException(res)) return res;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "syncAdoptedAndInvalidate") };
+    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncAdoptedAndInvalidate") };
     if (JS_IsFunction(ctx, sync_fn)) {
         let sargs: [1]JSValue = [target];
         const sr = unsafe { JS_Call(ctx, sync_fn, g, 1, @ptrCast(&sargs[0])) };
         if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sr);
+    } else {
+        bumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+        bumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
     }
     JS_FreeValue(ctx, sync_fn);
     return res;
@@ -7465,6 +7630,18 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     JS_FreeValue(ctx, arr_ctor);
     if (jsIsException(next)) return next;
 
+    let target_doc = jsUndefined();
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    let nt_i: i32 = 0;
+    * = JS_ToInt32(ctx, &nt_i, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt_i == 9) {
+        target_doc = JS_DupValue(ctx, this_val);
+    } else {
+        target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    }
+    defer JS_FreeValue(ctx, target_doc);
+
     const nlen_v = unsafe { JS_GetPropertyStr(ctx, next, "length") };
     let nlen: i32 = 0;
     * = JS_ToInt32(ctx, &nlen, nlen_v);
@@ -7472,11 +7649,22 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     let i: u32 = 0;
     while (i < @as(u32, @intCast(if (nlen > 0) nlen else 0))) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, next, i);
-        const is_inst = JS_GetOpaque(item, g_css_style_sheet_class_id) != null;
+        const sp = JS_GetOpaque(item, g_css_style_sheet_class_id);
         JS_FreeValue(ctx, item);
-        if (!is_inst) {
+        if (sp == null) {
             JS_FreeValue(ctx, next);
             return webidlThrowTypeError(ctx, "Failed to set 'adoptedStyleSheets': Failed to convert value to 'CSSStyleSheet'.");
+        }
+        const sdata = unsafe { @as(*const CSSStyleSheetData, @ptrCast(sp.?)) };
+        if (!sdata.constructed) {
+            JS_FreeValue(ctx, next);
+            return webidlThrowDOMException(ctx, "Failed to set 'adoptedStyleSheets': Can't adopt non-constructed stylesheets.", "NotAllowedError");
+        }
+        if (sdata.constructor_doc.tag == JS_TAG_OBJECT && target_doc.tag == JS_TAG_OBJECT &&
+            sdata.constructor_doc.u.uint64 != target_doc.u.uint64)
+        {
+            JS_FreeValue(ctx, next);
+            return webidlThrowDOMException(ctx, "Failed to set 'adoptedStyleSheets': Sharing constructed stylesheets in multiple documents is not allowed.", "NotAllowedError");
         }
     }
 
@@ -7490,11 +7678,14 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     JS_FreeValue(ctx, cache);
     JS_FreeValue(ctx, wrapped);
 
-    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "syncAdoptedAndInvalidate") };
+    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncAdoptedAndInvalidate") };
     if (JS_IsFunction(ctx, sync_fn)) {
         let aargs: [1]JSValue = [this_val];
         const ar = unsafe { JS_Call(ctx, sync_fn, g, 1, @ptrCast(&aargs[0])) };
         if (jsIsException(ar)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ar);
+    } else {
+        bumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+        bumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
     }
     JS_FreeValue(ctx, sync_fn);
     return jsUndefined();

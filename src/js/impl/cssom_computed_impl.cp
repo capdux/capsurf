@@ -1000,6 +1000,69 @@ fn cmMatchHostRule(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, 
     return false;
 }
 
+fn cmIsBgNonColorKeyword(low: []const u8): bool {
+    return std.mem.eql(u8, low, "none") ||
+        std.mem.eql(u8, low, "scroll") ||
+        std.mem.eql(u8, low, "fixed") ||
+        std.mem.eql(u8, low, "local") ||
+        std.mem.eql(u8, low, "repeat") ||
+        std.mem.eql(u8, low, "no-repeat") ||
+        std.mem.eql(u8, low, "repeat-x") ||
+        std.mem.eql(u8, low, "repeat-y") ||
+        std.mem.eql(u8, low, "space") ||
+        std.mem.eql(u8, low, "round") ||
+        std.mem.eql(u8, low, "left") ||
+        std.mem.eql(u8, low, "right") ||
+        std.mem.eql(u8, low, "top") ||
+        std.mem.eql(u8, low, "bottom") ||
+        std.mem.eql(u8, low, "center") ||
+        std.mem.eql(u8, low, "auto") ||
+        std.mem.eql(u8, low, "cover") ||
+        std.mem.eql(u8, low, "contain") ||
+        std.mem.eql(u8, low, "border-box") ||
+        std.mem.eql(u8, low, "padding-box") ||
+        std.mem.eql(u8, low, "content-box") ||
+        std.mem.eql(u8, low, "text");
+}
+
+fn cmExtractBgShorthandColor(alloc: std.mem.Allocator, prop_val: []const u8): ([]const u8)? {
+    const trimmed = cmTrim(prop_val);
+    if (trimmed.len == 0) return null;
+    if (cmStartsWithIgnoreCase(trimmed, "var(")) return null;
+    const layers = cmSplitTopLevelComma(alloc, trimmed);
+    if (layers.len == 0) return null;
+    const last_layer = cmTrim(layers[layers.len - 1]);
+    if (last_layer.len == 0) return null;
+    let tok_start: usize = 0;
+    let i: usize = 0;
+    let depth: i32 = 0;
+    let found_color: ([]const u8)? = null;
+    while (i <= last_layer.len) : (i += 1) {
+        const is_end = i == last_layer.len;
+        const ch: u8 = if (is_end) ' ' else last_layer[i];
+        if (!is_end) {
+            if (ch == '(') { depth += 1; continue; }
+            if (ch == ')') { if (depth > 0) depth -= 1; continue; }
+            if (depth > 0) continue;
+        }
+        if (is_end || cmIsWs(ch)) {
+            if (i > tok_start) {
+                const tok = last_layer[tok_start..i];
+                if (cmIsColorFuncToken(tok)) {
+                    found_color = tok;
+                } else if (tok.len > 0 && cmIsAlpha(tok[0]) && std.mem.indexOfScalar(u8, tok, '(') == null && std.mem.indexOfScalar(u8, tok, '/') == null) {
+                    const low = cmToLowerAlloc(alloc, tok);
+                    if (!cmIsBgNonColorKeyword(low)) {
+                        found_color = tok;
+                    }
+                }
+            }
+            tok_start = i + 1;
+        }
+    }
+    return found_color;
+}
+
 fn cmParseDeclsIntoOverrides(
     alloc: std.mem.Allocator,
     body_text: []const u8,
@@ -1018,6 +1081,13 @@ fn cmParseDeclsIntoOverrides(
         const prop_val = cmStripTrailingImportant(decl[colon + 1 .. decl.len]);
         if (norm_name.len > 0 && prop_val.len > 0) {
             overrides.put(alloc, norm_name, prop_val) catch {};
+            if (std.mem.eql(u8, norm_name, "background")) {
+                if (bg_col := cmExtractBgShorthandColor(alloc, prop_val)) {
+                    overrides.put(alloc, "background-color", bg_col) catch {};
+                } else {
+                    overrides.put(alloc, "background-color", "transparent") catch {};
+                }
+            }
         }
     }
 }

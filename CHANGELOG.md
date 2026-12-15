@@ -8477,3 +8477,9 @@
 - `src/js/impl/url_impl.cp`：补全 `has_host`/`opaque_path`、全部 7 个 URL setter 规范、`file:` 解析、opaque host、IDNA/Punycode 校验与 `webkitURL` 非枚举（`url/idlharness`, `url/url-setters-stripping` PASS，子测试 +1,370）。
 - `src/js/impl/encoding_impl.cp`：补全 207 项 WHATWG `GB18030_RANGES` 与 114 项 `GBK_MAP`。
 - `test/stats.md`：更新至 **10,032 PASS (85.1%)** / 1,662 FAIL / 18 TIMEOUT / 83 PENDING（1,629,486 subtest PASS）。
+
+### Phase 1696 (2026-12-16) — 🚀 单轮 +44 PASS / 0 回归！WPT 10,076 / 11,795 (85.4% / 86.0% runnable, 1,630,197 subtest PASS)
+- `src/css/cascade.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：扩展替换元素（`img`/`iframe`/`object`/`embed`/`video`）HTML `width`/`height` 像素展示提示（Weight 0）、修复空 `table-cell` 显式高度基线反馈环、实现垂直书写模式（`vertical-lr`/`vertical-rl`）布局与 abspos static position 及垂直 Ahem 绘制（`css/CSS2/backgrounds/` **202→229/231 = 99.1%, +27, 0 reg**；`css/css-position/static-position/` **18→22/26, +4, 0 reg**）。
+- `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/window_css_rules_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`：修复构造样式表 `@import` `SyntaxError`、`CSSFontFeatureValuesRule` 序列化与 setter、`@namespace` 前缀传递、`adoptedStyleSheets` 失效与跨文档校验、动态 `<link>` `background` 简写展开、WHATWG `<quirky-color>` 严格校验、`@supports` 怪异模式与 SVG `<paint>` 校验（`css/cssom/` **102→111/122 = 91.0%, +9, 0 reg**；`quirks/` **+2, 0 reg**）。
+- `src/eval/wpt_native_runner.cp`：支持 WPT `<file>.headers` sidecar 文件响应头解析（`wasm/webapi/` **12→14/16, +2, 0 reg**）。
+- `test/stats.md`：更新至 **10,076 PASS (85.4%)** / 1,618 FAIL / 18 TIMEOUT / 83 PENDING（1,630,197 subtest PASS）。

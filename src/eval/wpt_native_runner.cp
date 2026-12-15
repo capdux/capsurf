@@ -6327,6 +6327,28 @@ fn wptDispatchRawHttpRequest(
     let has_pipe_ct = false;
     let has_pipe_acao = false;
     let pipe_status: u16 = 200;
+    // Apply WPT `<file>.headers` sidecar file if present
+    let hdr_path_buf = std.ArrayListUnmanaged(u8).empty;
+    defer hdr_path_buf.deinit(alloc);
+    hdr_path_buf.appendSlice(alloc, full_path) catch {};
+    hdr_path_buf.appendSlice(alloc, ".headers") catch {};
+    if (hdr_raw := wptReadFileAlloc(alloc, hdr_path_buf.items) catch null) {
+        defer alloc.free(hdr_raw);
+        let hit = std.mem.splitScalar(u8, hdr_raw, '\n');
+        while (line_raw := hit.next()) {
+            const line = std.mem.trim(u8, line_raw, " \t\r");
+            if (line.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+                const hk = std.mem.trim(u8, line[0..colon], " \t");
+                const hv = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                if (hk.len > 0) {
+                    if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct = true;
+                    if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao = true;
+                    wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv);
+                }
+            }
+        }
+    }
     if (pipe_val := wptQueryParamAlloc(alloc, query, "pipe")) {
         defer alloc.free(pipe_val);
         let pit = std.mem.splitScalar(u8, pipe_val, '|');

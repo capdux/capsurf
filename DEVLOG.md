@@ -6015,3 +6015,8 @@
 ### Phase 1695 (2026-12-15) — 🏆 85.1% 全量突破 (`10,032 / 11,795`)
 - **CSS Variables 16-File Mega-Slam (`202 → 218/224 = 97.3%`, 0 reg)**：在 `cascade.cp` 中引入 `@tls g_resolved_cp_pool` + `resolveAllCustomProps()` 在 Pass 1 结束（继承前）展开自定义属性 `var()`，消除跨元素伪循环；拆分 parse-time 与 computed-value-time `var()` 校验，补齐 `[...]` 方括号深度与 EOF `<bad-string-token>` 判定。
 - **WHATWG URL & GB18030**：`url_impl.cp` 补全 `has_host`/`opaque_path` 与全量 7 个 setter 规范（单轮子测试净增 **+1,370**）；`encoding_impl.cp` 补齐 207 项 `GB18030_RANGES`。
+
+### Phase 1696 (2026-12-16) — 🚀 单轮 +44 PASS / 0 回归 (`10,076 / 11,795 = 85.4%`)
+- **CSS2 Backgrounds 99.1% (`229/231`, +27, 0 reg)**：在 `cascade.cp` step `0c` 补齐替换元素非负像素 `width`/`height` HTML 属性 Weight-0 展示提示（一次清空 17 个 `388864`/`6912` diff_pixels 用例），并在 `td_applyTableCellBaselineAlignment` 中对显式 `.Length` 高度空单元格使用声明内容高而非行拉伸高（一次清空 6 个 `7200` diff_pixels 用例）。
+- **Vertical Writing Mode & Static Position (`22/26`, +4, 0 reg)**：`taffy_driver.cp` 垂直文本测量宽高互换与垂直 Flex IFC/BFC 转换 + `painter.cp` `drawAhemTextVerticalClipped`。
+- **CSSOM 91.0% (`111/122`, +9, 0 reg) & WPT `.headers` Sidecar**：动态 `<link>` `background` 简写展开与 `adoptedStyleSheets` 失效键名修正一次解封 9 个 CSSOM；`wpt_native_runner.cp` 原生读取 `<file>.headers` 解封 `wasm_stream_compile_test` 与 `wasm_stream_instantiate_test`。

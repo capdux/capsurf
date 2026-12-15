@@ -16239,24 +16239,66 @@ pub struct Cascade {
                 }
             }
 
-            // 0c. HTML percentage `width`/`height` presentational hints at weight 0 (HTML §15.3.2)
-            if (node.node_type == NodeType.Element && (node.hasTag("img") || node.hasTag("iframe") || node.hasTag("object") || node.hasTag("embed") || node.hasTag("video") || node.hasTag("table") || node.hasTag("td") || node.hasTag("th"))) {
-                if (w_attr := node.getAttribute("width")) {
-                    const ws = std.mem.trim(u8, w_attr, " \t\r\n");
-                    if (ws.len >= 2 && ws[ws.len - 1] == '%') {
-                        if (wp := std.fmt.parseFloat(f32, ws[0 .. ws.len - 1]) catch null) {
-                            if (std.math.isFinite(wp) && wp >= 0.0) {
-                                style.width = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: wp, unit: CssUnit.Percent } };
+            // 0c. HTML `width`/`height` presentational hints at weight 0 (HTML §15.3.2).
+            // For replaced elements (`img`, `iframe`, `object`, `embed`, `video`), both percentage
+            // and non-negative pixel dimension attributes map to CSS `width`/`height` at weight 0.
+            // For `table`/`td`/`th`, only percentage hints are mapped here (px hints are handled
+            // by table layout).
+            if (node.node_type == NodeType.Element) {
+                const is_replaced_dim_el = node.hasTag("img") || node.hasTag("iframe") || node.hasTag("object") || node.hasTag("embed") || node.hasTag("video");
+                const is_table_dim_el = node.hasTag("table") || node.hasTag("td") || node.hasTag("th");
+                if (is_replaced_dim_el || is_table_dim_el) {
+                    if (w_attr := node.getAttribute("width")) {
+                        const ws = std.mem.trim(u8, w_attr, " \t\r\n");
+                        let end: usize = 0;
+                        let seen_dot = false;
+                        let seen_digit = false;
+                        while (end < ws.len) : (end += 1) {
+                            const ch = ws[end];
+                            if (ch >= '0' && ch <= '9') {
+                                seen_digit = true;
+                            } else if (ch == '.' && !seen_dot) {
+                                seen_dot = true;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (seen_digit) {
+                            if (wp := std.fmt.parseFloat(f32, ws[0..end]) catch null) {
+                                if (std.math.isFinite(wp) && wp >= 0.0) {
+                                    if (end < ws.len && ws[end] == '%') {
+                                        style.width = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: wp, unit: CssUnit.Percent } };
+                                    } else if (is_replaced_dim_el) {
+                                        style.width = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: wp, unit: CssUnit.Px } };
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                if (h_attr := node.getAttribute("height")) {
-                    const hs = std.mem.trim(u8, h_attr, " \t\r\n");
-                    if (hs.len >= 2 && hs[hs.len - 1] == '%') {
-                        if (hp := std.fmt.parseFloat(f32, hs[0 .. hs.len - 1]) catch null) {
-                            if (std.math.isFinite(hp) && hp >= 0.0) {
-                                style.height = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: hp, unit: CssUnit.Percent } };
+                    if (h_attr := node.getAttribute("height")) {
+                        const hs = std.mem.trim(u8, h_attr, " \t\r\n");
+                        let end: usize = 0;
+                        let seen_dot = false;
+                        let seen_digit = false;
+                        while (end < hs.len) : (end += 1) {
+                            const ch = hs[end];
+                            if (ch >= '0' && ch <= '9') {
+                                seen_digit = true;
+                            } else if (ch == '.' && !seen_dot) {
+                                seen_dot = true;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (seen_digit) {
+                            if (hp := std.fmt.parseFloat(f32, hs[0..end]) catch null) {
+                                if (std.math.isFinite(hp) && hp >= 0.0) {
+                                    if (end < hs.len && hs[end] == '%') {
+                                        style.height = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: hp, unit: CssUnit.Percent } };
+                                    } else if (is_replaced_dim_el) {
+                                        style.height = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: hp, unit: CssUnit.Px } };
+                                    }
+                                }
                             }
                         }
                     }
@@ -16995,12 +17037,14 @@ pub struct Cascade {
                         }
                         if (is_rev) {
                             if (is_all || Cascade.propsOverlapForRevert(dname, "width")) {
+                                style.width = LengthPercentageOrAuto.autoVal();
                                 style.width_reverted_to_ua = true;
                                 has_rev_w = true;
                                 rev_w_inline = cur.is_inline;
                                 rev_w_layer = cur.layer_order;
                             }
                             if (is_all || Cascade.propsOverlapForRevert(dname, "height")) {
+                                style.height = LengthPercentageOrAuto.autoVal();
                                 style.height_reverted_to_ua = true;
                                 has_rev_h = true;
                                 rev_h_inline = cur.is_inline;

@@ -1580,6 +1580,14 @@ fn gcsTryNativeComputedProp(
         return null;
     }
 
+    if (gcsIsObj(live_doc) &&
+        (std.mem.eql(u8, kebab_prop, "background-color") || std.mem.eql(u8, kebab_prop, "color") || std.mem.eql(u8, kebab_prop, "background-position"))) {
+        const cm_v = JS_GetPropertyStr(ctx, live_doc, "compatMode");
+        defer JS_FreeValue(ctx, cm_v);
+        const cm_s = gcsToStr(ctx, alloc, cm_v);
+        if (std.mem.eql(u8, cm_s, "BackCompat")) return null;
+    }
+
     if (std.mem.eql(u8, kebab_prop, "color") || std.mem.endsWith(u8, kebab_prop, "-color") ||
         std.mem.eql(u8, kebab_prop, "fill") || std.mem.eql(u8, kebab_prop, "stroke")) {
         if (has_ld_or_cc && (std.mem.eql(u8, kebab_prop, "color") || gcsContainsAsciiCI(anim_style_attr, "light-dark("))) {
@@ -3416,6 +3424,78 @@ fn gcsIsSvgPresentationDefaultOverride(
         (std.mem.eql(u8, prop_low, "stroke-width") && std.mem.eql(u8, cv, "1px"));
 }
 
+fn gcsValidateAndNormSvgPaintAttr(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw: []const u8,
+): ([]const u8)? {
+    const t = gcsTrim(raw);
+    if (t.len == 0) return null;
+    const low = gcsToLowerAlloc(alloc, t);
+    if (std.mem.eql(u8, low, "none") ||
+        std.mem.eql(u8, low, "currentcolor") ||
+        std.mem.eql(u8, low, "context-fill") ||
+        std.mem.eql(u8, low, "context-stroke") ||
+        std.mem.eql(u8, low, "initial") ||
+        std.mem.eql(u8, low, "inherit") ||
+        std.mem.eql(u8, low, "unset") ||
+        std.mem.eql(u8, low, "revert") ||
+        std.mem.eql(u8, low, "revert-layer"))
+    {
+        return low;
+    }
+    if (gcsStartsWithCI(t, "url(")) {
+        if (close_p := std.mem.indexOfScalar(u8, t, ')')) {
+            let inner = gcsTrim(t[4..close_p]);
+            if (inner.len >= 2 && ((inner[0] == '\'' && inner[inner.len - 1] == '\'') || (inner[0] == '"' && inner[inner.len - 1] == '"'))) {
+                inner = inner[1 .. inner.len - 1];
+            }
+            const rest = gcsTrim(t[close_p + 1 ..]);
+            if (rest.len == 0) {
+                return std.fmt.allocPrint(alloc, "url(\"{s}\")", .{ inner }) catch t;
+            }
+            if (fb := gcsValidateAndNormSvgPaintAttr(ctx, alloc, rest)) {
+                return std.fmt.allocPrint(alloc, "url(\"{s}\") {s}", .{ inner, fb }) catch t;
+            }
+            return null;
+        }
+        return null;
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const valid_fn = JS_GetPropertyStr(ctx, g, "__capsurf_isValidColor");
+    defer JS_FreeValue(ctx, valid_fn);
+    if (JS_IsFunction(ctx, valid_fn)) {
+        const jv = jsNewString(ctx, t);
+        defer JS_FreeValue(ctx, jv);
+        let args: [1]JSValue = [jv];
+        const ok = JS_Call(ctx, valid_fn, g, 1, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(ok)) {
+            gcsClearEx(ctx);
+            return null;
+        }
+        const is_ok = JS_ToBool(ctx, ok) != 0;
+        JS_FreeValue(ctx, ok);
+        if (!is_ok) return null;
+    }
+    const norm_fn = JS_GetPropertyStr(ctx, g, "__capsurf_normalizeSingleColor");
+    defer JS_FreeValue(ctx, norm_fn);
+    if (JS_IsFunction(ctx, norm_fn)) {
+        const jv = jsNewString(ctx, t);
+        defer JS_FreeValue(ctx, jv);
+        let args: [1]JSValue = [jv];
+        const nr = JS_Call(ctx, norm_fn, g, 1, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(nr)) {
+            gcsClearEx(ctx);
+            return t;
+        }
+        const ns = gcsToStr(ctx, alloc, nr);
+        JS_FreeValue(ctx, nr);
+        if (ns.len > 0) return alloc.dupe(u8, ns) catch t;
+    }
+    return t;
+}
+
 fn gcsTryResolveSvgPresentationAttr(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -3430,6 +3510,9 @@ fn gcsTryResolveSvgPresentationAttr(
     const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, lower));
     if (attr_v.len == 0) return null;
     if (resolved_attr := gcsResolveVarInAttr(ctx, alloc, element, cmap, attr_v)) {
+        if (std.mem.eql(u8, lower, "fill") || std.mem.eql(u8, lower, "stroke")) {
+            return gcsValidateAndNormSvgPaintAttr(ctx, alloc, resolved_attr);
+        }
         if (std.mem.eql(u8, lower, "clip")) {
             let fs_px: f64 = 16.0;
             if (fs_s := gcsMapGetOpt(ctx, alloc, cmap, "font-size")) {
