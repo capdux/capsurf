@@ -1852,6 +1852,31 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
     const html_js = jsNewString(ctx, html_str);
     defer JS_FreeValue(ctx, html_js);
 
+    // XML/XHTML documents must throw SyntaxError when markup is not well-formed XML.
+    const doc_ct_v = JS_GetPropertyStr(ctx, doc, "contentType");
+    let is_xml_doc_iah = false;
+    if (dct := jsValToAllocSlice(ctx, doc_ct_v, alloc)) {
+        if (dct.len > 0 && !std.mem.eql(u8, dct, "text/html")) {
+            is_xml_doc_iah = true;
+        }
+        alloc.free(dct);
+    }
+    JS_FreeValue(ctx, doc_ct_v);
+    if (is_xml_doc_iah) {
+        const val_fn = JS_GetPropertyStr(ctx, global, "__capsurf_validateXmlFragment");
+        defer JS_FreeValue(ctx, val_fn);
+        if (JS_IsFunction(ctx, val_fn)) {
+            let vargs: [1]JSValue = [html_js];
+            const vr = JS_Call(ctx, val_fn, global, 1, &vargs);
+            if (jsIsException(vr)) return vr;
+            const ok = (vr.tag == JS_TAG_BOOL && vr.u.uint64 != 0);
+            JS_FreeValue(ctx, vr);
+            if (!ok) {
+                return throwDomErrorWithCode(ctx, "The provided markup is not well-formed XML.", "SyntaxError", 12);
+            }
+        }
+    }
+
     const nodes = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, nodes);
 

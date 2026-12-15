@@ -1692,7 +1692,7 @@ pub struct TreeBuilder {
                         _.insertElement(tag_tok);
                         _.mode = InsertionMode.InTable;
                         return NextTokenizerState.Data;
-                    } else if (tag == HtmlTag.Style || tag == HtmlTag.Xmp || tag == HtmlTag.Iframe) {
+                    } else if (tag == HtmlTag.Style || tag == HtmlTag.Xmp || tag == HtmlTag.Iframe || tag == HtmlTag.Noembed || tag == HtmlTag.Noframes) {
                         * = _.insertElement(tag_tok);
                         if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();
@@ -1868,8 +1868,51 @@ pub struct TreeBuilder {
 
     fn processText(*_, tok: Token): NextTokenizerState {
         switch (tok) {
-            .Characters => |text| {
+            .CData => |text| {
                 _.insertCharacter(text);
+                return _.text_tokenizer_state;
+            },
+            .Characters => |text| {
+                if (_.is_xhtml && _.text_tokenizer_state == NextTokenizerState.ScriptData && std.mem.indexOfScalar(u8, text, '&') != null) {
+                    const alloc = std.heap.c_allocator;
+                    let dec_buf = std.ArrayListUnmanaged(u8).empty;
+                    defer dec_buf.deinit(alloc);
+                    let ri: usize = 0;
+                    while (ri < text.len) {
+                        if (text[ri] == '&') {
+                            if (ri + 4 <= text.len && std.mem.eql(u8, text[ri .. ri + 4], "&lt;")) {
+                                dec_buf.append(alloc, '<') catch {};
+                                ri += 4;
+                                continue;
+                            }
+                            if (ri + 4 <= text.len && std.mem.eql(u8, text[ri .. ri + 4], "&gt;")) {
+                                dec_buf.append(alloc, '>') catch {};
+                                ri += 4;
+                                continue;
+                            }
+                            if (ri + 5 <= text.len && std.mem.eql(u8, text[ri .. ri + 5], "&amp;")) {
+                                dec_buf.append(alloc, '&') catch {};
+                                ri += 5;
+                                continue;
+                            }
+                            if (ri + 6 <= text.len && std.mem.eql(u8, text[ri .. ri + 6], "&quot;")) {
+                                dec_buf.append(alloc, '"') catch {};
+                                ri += 6;
+                                continue;
+                            }
+                            if (ri + 6 <= text.len && std.mem.eql(u8, text[ri .. ri + 6], "&apos;")) {
+                                dec_buf.append(alloc, '\'') catch {};
+                                ri += 6;
+                                continue;
+                            }
+                        }
+                        dec_buf.append(alloc, text[ri]) catch {};
+                        ri += 1;
+                    }
+                    _.insertCharacter(dec_buf.items);
+                } else {
+                    _.insertCharacter(text);
+                }
                 return _.text_tokenizer_state;
             },
             .Tag => |*tag_tok| {

@@ -67,6 +67,7 @@ pub union(enum) Token {
     Tag: TagToken,
     Comment: []const u8,
     Characters: []const u8,
+    CData: []const u8,
     NullChar: bool,
     Eof: bool,
 }

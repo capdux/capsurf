@@ -3184,9 +3184,9 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                         const s0 = wpTrim(inn[0..idx1]);
                         const s1 = wpTrim(inn[idx1 + 1 .. idx2]);
                         const s2 = wpTrim(inn[idx2 + 1 ..]);
-                        const a0_opt: f64? = if (wpEqlIgnoreCase(s0, "none")) -std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s0, 0.0, zi_fs, null);
-                        const a1_opt: f64? = wpEvalCssLengthExpr(wctx, s1, 0.0, zi_fs, null);
-                        const a2_opt: f64? = if (wpEqlIgnoreCase(s2, "none")) std.math.inf(f64) else wpEvalCssLengthExpr(wctx, s2, 0.0, zi_fs, null);
+                        const a0_opt: f64? = if (wpEqlIgnoreCase(s0, "none")) -std.math.inf(f64) else (std.fmt.parseFloat(f64, s0) catch null) ?? wpEvalCssLengthExpr(wctx, s0, 0.0, zi_fs, null);
+                        const a1_opt: f64? = (std.fmt.parseFloat(f64, s1) catch null) ?? wpEvalCssLengthExpr(wctx, s1, 0.0, zi_fs, null);
+                        const a2_opt: f64? = if (wpEqlIgnoreCase(s2, "none")) std.math.inf(f64) else (std.fmt.parseFloat(f64, s2) catch null) ?? wpEvalCssLengthExpr(wctx, s2, 0.0, zi_fs, null);
                         if (a0 := a0_opt) {
                             if (a1 := a1_opt) {
                                 if (a2 := a2_opt) {
@@ -3204,7 +3204,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
             if (zn := zi_num) {
                 if (!std.math.isNan(zn) && !std.math.isInf(zn)) {
-                    const r_str = std.fmt.allocPrint(wctx.alloc, "{d}", .{@as(i64, @intFromFloat(@round(zn)))}) catch "0";
+                    const r_str = std.fmt.allocPrint(wctx.alloc, "{d}", .{@as(i64, @intFromFloat(@floor(zn + 0.5)))}) catch "0";
                     wpMapSet(wctx.ctx, wctx.computed_map, "z-index", r_str);
                 }
             }

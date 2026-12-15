@@ -2245,6 +2245,9 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
 @c fn qjs_range_create_contextual_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.");
+    }
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
 
     const global = JS_GetGlobalObject(ctx);

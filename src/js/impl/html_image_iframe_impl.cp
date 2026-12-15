@@ -2895,9 +2895,49 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.defineProperty(win, "Element", { value: FrameElement, writable: true, enumerable: false, configurable: true });
             \\  }
             \\  if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
-            \\    var FrameDOMParser = function DOMParser() { this._realmWindow = win; };
-            \\    FrameDOMParser.prototype = pageGlobal.DOMParser.prototype;
+            \\    var BaseDP = pageGlobal.DOMParser;
+            \\    var FrameDOMParser = function DOMParser() {
+            \\      var inst = new BaseDP();
+            \\      inst._realmWindow = win;
+            \\      inst._realmDocument = win.document;
+            \\      return inst;
+            \\    };
+            \\    FrameDOMParser.prototype = BaseDP.prototype;
             \\    win.DOMParser = FrameDOMParser;
+            \\  }
+            \\  if (!win.history) {
+            \\    var frameHistoryState = null;
+            \\    var frameHistoryLen = 1;
+            \\    var applyFrameHistoryUrl = function (url) {
+            \\      if (url !== undefined && url !== null && String(url) !== "") {
+            \\        try {
+            \\          var base = (win.document && win.document.URL) || (win.location && win.location.href) || "about:blank";
+            \\          var resolved = new pageGlobal.URL(String(url), base).href;
+            \\          if (win.document) {
+            \\            try { win.document.URL = resolved; } catch (_) {}
+            \\            try { win.document.documentURI = resolved; } catch (_) {}
+            \\            try { win.document.baseURI = resolved; } catch (_) {}
+            \\          }
+            \\        } catch (_) {}
+            \\      }
+            \\    };
+            \\    win.history = {
+            \\      get length() { return frameHistoryLen; },
+            \\      get state() { return frameHistoryState; },
+            \\      scrollRestoration: "auto",
+            \\      back: function () {},
+            \\      forward: function () {},
+            \\      go: function () {},
+            \\      pushState: function (state, unused, url) {
+            \\        frameHistoryState = state;
+            \\        frameHistoryLen++;
+            \\        applyFrameHistoryUrl(url);
+            \\      },
+            \\      replaceState: function (state, unused, url) {
+            \\        frameHistoryState = state;
+            \\        applyFrameHistoryUrl(url);
+            \\      }
+            \\    };
             \\  }
             \\  if (typeof pageGlobal.Object === "function" && (!win.Object || win.Object === pageGlobal.Object)) {
             \\    var FrameObject = function Object(value) {
@@ -4279,6 +4319,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
+            \\      resolvedUrl.indexOf("/encoding/legacy-mb-") === -1 &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {

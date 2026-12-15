@@ -3,6 +3,7 @@
 // - 13. HTML5 Lifecycle Events Dispatcher & Window scroll / viewport globals
 // - 10.5. DocumentType, Document constructor & WHATWG Document members
 
+import { eucKrEncodePtr, jis0208EncodePtr, big5EncodePtr, ISO2022JP_KATAKANA } from "./cjk_tables.cp";
 import {
     JSContext,
     JSValue,
@@ -2216,6 +2217,24 @@ fn wldFindSingleByte(tbl: []const u16, cp: u21): u8? {
     return null;
 }
 
+fn wldAppendEncodedByte(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, b: u8, for_form: bool) {
+    if (for_form) {
+        if (b == 0x20) {
+            out.append(alloc, '+') catch {};
+        } else if ((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '*' || b == '-' || b == '.' || b == '_') {
+            out.append(alloc, b) catch {};
+        } else {
+            wldAppendHexByte(out, alloc, b);
+        }
+    } else {
+        if (b <= 0x20 || b == 0x22 || b == 0x23 || b == 0x27 || b == 0x3C || b == 0x3E || b >= 0x7F) {
+            wldAppendHexByte(out, alloc, b);
+        } else {
+            out.append(alloc, b) catch {};
+        }
+    }
+}
+
 fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u21) {
     let buf: [32]u8 = undefined;
     const ent = std.fmt.bufPrint(&buf, "&#{d};", .{ cp }) catch "";
@@ -2238,6 +2257,10 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     const cs = wldResolveEncodingLabelSlice(cs_raw) orelse "UTF-8";
     const is_utf8 = std.mem.eql(u8, cs, "UTF-8") || std.mem.eql(u8, cs, "UTF-16LE") || std.mem.eql(u8, cs, "UTF-16BE");
     const is_euc_kr = std.mem.eql(u8, cs, "EUC-KR");
+    const is_shift_jis = std.mem.eql(u8, cs, "Shift_JIS");
+    const is_euc_jp = std.mem.eql(u8, cs, "EUC-JP");
+    const is_iso_2022_jp = std.mem.eql(u8, cs, "ISO-2022-JP");
+    const is_big5 = std.mem.eql(u8, cs, "Big5");
     const is_win1251 = std.mem.eql(u8, cs, "windows-1251");
     const is_win1252 = std.mem.eql(u8, cs, "windows-1252");
     const for_form = if (argc >= 3) jsToBool(ctx, unsafe { argv[2] }) else false;
@@ -2245,10 +2268,19 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     let out = std.ArrayListUnmanaged(u8).empty;
     defer out.deinit(alloc);
 
+    // ISO-2022-JP encoder state: 0=ascii, 1=roman, 2=jis0208
+    let iso_state: u8 = 0;
+
     let i: usize = 0;
     while (i < raw_q.len) {
         // Lone CESU-8 surrogate (0xED 0xA0..0xBF 0x80..0xBF): replace with U+FFFD
         if (raw_q[i] == 0xED && i + 2 < raw_q.len && raw_q[i + 1] >= 0xA0 && raw_q[i + 1] <= 0xBF && raw_q[i + 2] >= 0x80 && raw_q[i + 2] <= 0xBF) {
+            if (is_iso_2022_jp && iso_state != 0) {
+                wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+                wldAppendEncodedByte(&out, alloc, 0x42, for_form);
+                iso_state = 0;
+            }
             if (is_utf8) {
                 out.appendSlice(alloc, "%EF%BF%BD") catch {};
             } else {
@@ -2260,36 +2292,138 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
         const seq_len = std.unicode.utf8ByteSequenceLength(raw_q[i]) catch 1;
         const end = @min(i + seq_len, raw_q.len);
         const cp: u21 = if (end - i == seq_len) (std.unicode.utf8Decode(raw_q[i..end]) catch @as(u21, raw_q[i])) else @as(u21, raw_q[i]);
-        if (cp < 0x80) {
-            const b = @as(u8, @intCast(cp));
-            if (for_form) {
-                if (b == 0x20) {
-                    out.append(alloc, '+') catch {};
-                } else if ((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '*' || b == '-' || b == '.' || b == '_') {
-                    out.append(alloc, b) catch {};
+        if (is_iso_2022_jp) {
+            if (cp < 0x80) {
+                const b = @as(u8, @intCast(cp));
+                if (b == 0x0E || b == 0x0F || b == 0x1B) {
+                    if (iso_state != 0) {
+                        wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x42, for_form);
+                        iso_state = 0;
+                    }
+                    wldAppendNumericEntity(&out, alloc, cp);
+                } else if (iso_state == 0) {
+                    wldAppendEncodedByte(&out, alloc, b, for_form);
+                } else if (iso_state == 1 && b != 0x5C && b != 0x7E) {
+                    wldAppendEncodedByte(&out, alloc, b, for_form);
                 } else {
-                    wldAppendHexByte(&out, alloc, b);
+                    wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                    wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+                    wldAppendEncodedByte(&out, alloc, 0x42, for_form);
+                    iso_state = 0;
+                    wldAppendEncodedByte(&out, alloc, b, for_form);
                 }
+            } else if (cp == 0x00A5 || cp == 0x203E) {
+                if (iso_state != 1) {
+                    wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                    wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+                    wldAppendEncodedByte(&out, alloc, 0x4A, for_form);
+                    iso_state = 1;
+                }
+                const rb: u8 = if (cp == 0x00A5) 0x5C else 0x7E;
+                wldAppendEncodedByte(&out, alloc, rb, for_form);
             } else {
-                if (b <= 0x20 || b == 0x22 || b == 0x23 || b == 0x3C || b == 0x3E || b == 0x7F) {
-                    wldAppendHexByte(&out, alloc, b);
+                let eff_cp: u32 = @as(u32, cp);
+                if (eff_cp == 0x2212) eff_cp = 0xFF0D;
+                if (eff_cp >= 0xFF61 && eff_cp <= 0xFF9F) {
+                    eff_cp = @as(u32, ISO2022JP_KATAKANA[eff_cp - 0xFF61]);
+                }
+                const ptr_v = jis0208EncodePtr(eff_cp, false);
+                if (ptr_v >= 0) {
+                    if (iso_state != 2) {
+                        wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x24, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x42, for_form);
+                        iso_state = 2;
+                    }
+                    const pu: usize = @as(usize, @intCast(ptr_v));
+                    const lead: u8 = @as(u8, @intCast(pu / 94 + 0x21));
+                    const trail: u8 = @as(u8, @intCast(pu % 94 + 0x21));
+                    wldAppendEncodedByte(&out, alloc, lead, for_form);
+                    wldAppendEncodedByte(&out, alloc, trail, for_form);
                 } else {
-                    out.append(alloc, b) catch {};
+                    if (iso_state != 0) {
+                        wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+                        wldAppendEncodedByte(&out, alloc, 0x42, for_form);
+                        iso_state = 0;
+                    }
+                    wldAppendNumericEntity(&out, alloc, cp);
                 }
             }
+        } else if (cp < 0x80) {
+            const b = @as(u8, @intCast(cp));
+            wldAppendEncodedByte(&out, alloc, b, for_form);
         } else if (is_euc_kr) {
-            if (cp == 0xAC00) {
-                wldAppendHexByte(&out, alloc, 0xB0);
-                wldAppendHexByte(&out, alloc, 0xA1);
-            } else if (cp == 0xD55C) {
-                wldAppendHexByte(&out, alloc, 0xC7);
-                wldAppendHexByte(&out, alloc, 0xD1);
-            } else if (cp == 0xAD6D) {
-                wldAppendHexByte(&out, alloc, 0xB1);
-                wldAppendHexByte(&out, alloc, 0xB9);
-            } else if (cp == 0xC5B4) {
-                wldAppendHexByte(&out, alloc, 0xBE);
-                wldAppendHexByte(&out, alloc, 0xEE);
+            const ptr_v = eucKrEncodePtr(@as(u32, cp));
+            if (ptr_v >= 0) {
+                const pu: usize = @as(usize, @intCast(ptr_v));
+                const lead: u8 = @as(u8, @intCast(pu / 190 + 0x81));
+                const trail: u8 = @as(u8, @intCast(pu % 190 + 0x41));
+                wldAppendEncodedByte(&out, alloc, lead, for_form);
+                wldAppendEncodedByte(&out, alloc, trail, for_form);
+            } else {
+                wldAppendNumericEntity(&out, alloc, cp);
+            }
+        } else if (is_shift_jis) {
+            if (cp == 0x80) {
+                wldAppendEncodedByte(&out, alloc, 0x80, for_form);
+            } else if (cp == 0x00A5) {
+                wldAppendEncodedByte(&out, alloc, 0x5C, for_form);
+            } else if (cp == 0x203E) {
+                wldAppendEncodedByte(&out, alloc, 0x7E, for_form);
+            } else if (cp >= 0xFF61 && cp <= 0xFF9F) {
+                const kb: u8 = @as(u8, @intCast(cp - 0xFF61 + 0xA1));
+                wldAppendEncodedByte(&out, alloc, kb, for_form);
+            } else {
+                let eff_cp: u32 = @as(u32, cp);
+                if (eff_cp == 0x2212) eff_cp = 0xFF0D;
+                const ptr_v = jis0208EncodePtr(eff_cp, true);
+                if (ptr_v >= 0) {
+                    const pu: usize = @as(usize, @intCast(ptr_v));
+                    const lead = pu / 188;
+                    const trail = pu % 188;
+                    const first: u8 = @as(u8, @intCast(lead + (if (lead < 0x1F) @as(usize, 0x81) else @as(usize, 0xC1))));
+                    const second: u8 = @as(u8, @intCast(trail + (if (trail < 0x3F) @as(usize, 0x40) else @as(usize, 0x41))));
+                    wldAppendEncodedByte(&out, alloc, first, for_form);
+                    wldAppendEncodedByte(&out, alloc, second, for_form);
+                } else {
+                    wldAppendNumericEntity(&out, alloc, cp);
+                }
+            }
+        } else if (is_euc_jp) {
+            if (cp == 0x00A5) {
+                wldAppendEncodedByte(&out, alloc, 0x5C, for_form);
+            } else if (cp == 0x203E) {
+                wldAppendEncodedByte(&out, alloc, 0x7E, for_form);
+            } else if (cp >= 0xFF61 && cp <= 0xFF9F) {
+                const kb: u8 = @as(u8, @intCast(cp - 0xFF61 + 0xA1));
+                wldAppendEncodedByte(&out, alloc, 0x8E, for_form);
+                wldAppendEncodedByte(&out, alloc, kb, for_form);
+            } else {
+                let eff_cp: u32 = @as(u32, cp);
+                if (eff_cp == 0x2212) eff_cp = 0xFF0D;
+                const ptr_v = jis0208EncodePtr(eff_cp, false);
+                if (ptr_v >= 0) {
+                    const pu: usize = @as(usize, @intCast(ptr_v));
+                    const lead: u8 = @as(u8, @intCast(pu / 94 + 0xA1));
+                    const trail: u8 = @as(u8, @intCast(pu % 94 + 0xA1));
+                    wldAppendEncodedByte(&out, alloc, lead, for_form);
+                    wldAppendEncodedByte(&out, alloc, trail, for_form);
+                } else {
+                    wldAppendNumericEntity(&out, alloc, cp);
+                }
+            }
+        } else if (is_big5) {
+            const ptr_v = big5EncodePtr(@as(u32, cp));
+            if (ptr_v >= 0) {
+                const pu: usize = @as(usize, @intCast(ptr_v));
+                const lead: u8 = @as(u8, @intCast(pu / 157 + 0x81));
+                const trail = pu % 157;
+                const second: u8 = @as(u8, @intCast(trail + (if (trail < 0x3F) @as(usize, 0x40) else @as(usize, 0x62))));
+                wldAppendEncodedByte(&out, alloc, lead, for_form);
+                wldAppendEncodedByte(&out, alloc, second, for_form);
             } else {
                 wldAppendNumericEntity(&out, alloc, cp);
             }
@@ -2311,6 +2445,11 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
             }
         }
         i = end;
+    }
+    if (is_iso_2022_jp && iso_state != 0) {
+        wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
+        wldAppendEncodedByte(&out, alloc, 0x28, for_form);
+        wldAppendEncodedByte(&out, alloc, 0x42, for_form);
     }
     return jsNewString(ctx, out.items);
 }

@@ -5574,6 +5574,15 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
 
     // 6. ParsedDocument
     const pd_proto = JS_NewObject(ctx);
+    const doc_ctor_for_pd = JS_GetPropertyStr(ctx, global, "Document");
+    if (jsIsObject(doc_ctor_for_pd) || JS_IsFunction(ctx, doc_ctor_for_pd)) {
+        const doc_proto_for_pd = JS_GetPropertyStr(ctx, doc_ctor_for_pd, "prototype");
+        if (jsIsObject(doc_proto_for_pd)) {
+            * = JS_SetPrototype(ctx, pd_proto, doc_proto_for_pd);
+        }
+        JS_FreeValue(ctx, doc_proto_for_pd);
+    }
+    JS_FreeValue(ctx, doc_ctor_for_pd);
     defineDynamicToStringTag(ctx, pd_proto, qjs_parsed_document_get_to_string_tag);
     webidlDefineGetterSetter(ctx, pd_proto, "isConnected", qjs_parsed_document_get_is_connected, null);
     webidlDefineGetterSetter(ctx, pd_proto, "title", qjs_parsed_document_get_title, qjs_parsed_document_set_title);

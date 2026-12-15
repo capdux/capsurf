@@ -1181,9 +1181,25 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
             }
             let args: std.ArrayListUnmanaged(f64) = .empty;
             while (p.pos < p.s.len) {
-                const v_opt = ugParseAddSub(p);
-                if (v_opt == null) return null;
-                args.append(p.uctx.alloc, v_opt.?) catch return null;
+                ugSkipWs(p);
+                let pushed_none = false;
+                if (std.mem.eql(u8, fn_name, "clamp") && (args.items.len == 0 || args.items.len == 2)) {
+                    if (p.pos + 4 <= p.s.len && std.ascii.eqlIgnoreCase(p.s[p.pos .. p.pos + 4], "none")) {
+                        let nw = p.pos + 4;
+                        while (nw < p.s.len && ugIsWs(p.s[nw])) : (nw += 1) {}
+                        if (nw < p.s.len && ((args.items.len == 0 && p.s[nw] == ',') || (args.items.len == 2 && p.s[nw] == ')'))) {
+                            const bound_v = if (args.items.len == 0) -std.math.inf(f64) else std.math.inf(f64);
+                            args.append(p.uctx.alloc, bound_v) catch return null;
+                            p.pos = nw;
+                            pushed_none = true;
+                        }
+                    }
+                }
+                if (!pushed_none) {
+                    const v_opt = ugParseAddSub(p);
+                    if (v_opt == null) return null;
+                    args.append(p.uctx.alloc, v_opt.?) catch return null;
+                }
                 ugSkipWs(p);
                 if (p.pos < p.s.len && p.s[p.pos] == ',') {
                     p.pos += 1;
@@ -1225,7 +1241,9 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
             }
             if (std.mem.eql(u8, fn_name, "clamp")) {
                 if (a.len != 3) return null;
-                return @max(a[0], @min(a[1], a[2]));
+                if (std.math.isNan(a[0]) || std.math.isNan(a[1]) || std.math.isNan(a[2])) return std.math.nan(f64);
+                const mn = if (a[1] < a[2]) a[1] else a[2];
+                return if (a[0] > mn) a[0] else mn;
             }
             if (std.mem.eql(u8, fn_name, "pow")) return if (a.len == 2) std.math.pow(f64, a[0], a[1]) else null;
             if (std.mem.eql(u8, fn_name, "sqrt")) return if (a.len == 1) std.math.sqrt(a[0]) else null;

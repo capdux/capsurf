@@ -1476,6 +1476,9 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (!jsToBool(ctx, parent)) return jsUndefined();
+    if (ibGetNodeType(ctx, parent) == 9) {
+        return webidlThrowDOMException(ctx, "This element has no parent node.", "NoModificationAllowedError");
+    }
 
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
@@ -1523,7 +1526,7 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
     if (jsIsException(temp)) return temp;
     if (!ibIsObj(temp)) return jsUndefined();
 
-    if (jsIsNull(val) || jsIsUndefined(val)) {
+    if (jsIsNull(val)) {
         unsafe { * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, "")); }
     } else {
         const s = ibToOwnedSlice(ctx, alloc, val) catch return jsException();

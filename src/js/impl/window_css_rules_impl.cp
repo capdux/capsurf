@@ -3596,7 +3596,7 @@ fn wcrParseCssRulesInto(
 
     for (sheet_text of sheet_list.items) {
         if (sheet_text.len == 0) continue;
-        const sheet_ns_map = JS_Eval(wctx.ctx, "({defaultNs:null,prefixes:new Map()})", 34, "<ns>", 0);
+        const sheet_ns_map = JS_Eval(wctx.ctx, "({defaultNs:null,prefixes:new Map()})", 37, "<ns>", 0);
         defer JS_FreeValue(wctx.ctx, sheet_ns_map);
         wcrCollectFromText(
             wctx,

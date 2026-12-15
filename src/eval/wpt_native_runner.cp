@@ -5256,13 +5256,12 @@ fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.me
             child = cn.next_sibling;
         }
     }
+    * = is_xml;
     const trimmed = std.mem.trim(u8, out.items, " \t\r\n");
     if (std.mem.startsWith(u8, trimmed, "<![CDATA[") && std.mem.endsWith(u8, trimmed, "]]>")) {
         const inner = trimmed[9 .. trimmed.len - 3];
         std.mem.copyForwards(u8, out.items[0..inner.len], inner);
         out.items.len = inner.len;
-    } else if (is_xml) {
-        wptDecodeXmlEntitiesInPlace(out);
     }
 }
 

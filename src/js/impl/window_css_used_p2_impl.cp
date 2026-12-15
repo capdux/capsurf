@@ -2574,7 +2574,7 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
     const ord_raw = p2Trim(p2MapGet(p, p.cmap, "order"));
     if (ord_raw.len > 0 && p2IsCalcMinMaxClamp(ord_raw)) {
         if (ov := p2EvalCssLengthExpr(p, ord_raw, 0.0, p.font_size)) {
-            p2MapSet(p, p.cmap, "order", p2FmtInt(p.alloc, @intFromFloat(@round(ov))));
+            p2MapSet(p, p.cmap, "order", p2FmtInt(p.alloc, @intFromFloat(@floor(ov + 0.5))));
         }
     }
 

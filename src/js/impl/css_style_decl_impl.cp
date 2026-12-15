@@ -312,6 +312,7 @@ fn isValidInlinePropValue(ctx: *JSContext, global_obj: JSValue, key: []const u8,
     if (v.len == 0) return false;
     if (std.mem.eql(u8, key, "size") || std.mem.eql(u8, key, "page-orientation")) return false;
     if (std.mem.startsWith(u8, key, "--")) return key.len > 2;
+    if (v[0] == ':') return false;
     if (isCssWideKeyword(v)) return true;
     if (!callGlobalBool2(ctx, global_obj, "__capsurf_isValidCssValue", key, v, true)) return false;
     if (std.mem.eql(u8, key, "z-index")) {

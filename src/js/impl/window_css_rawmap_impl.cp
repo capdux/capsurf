@@ -2105,7 +2105,7 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
             }
             const num_opt = rwEvalCssLengthExpr(st.ctx, st.global_obj, tok, 0.0, fs_px, null);
             if (num_opt == null) return null;
-            const iv = @as(i64, @intFromFloat(@round(num_opt.?)));
+            const iv = @as(i64, @intFromFloat(@floor(num_opt.? + 0.5)));
             const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
             out.appendSlice(st.alloc, num_str) catch return null;
         } else if (iv := std.fmt.parseInt(i64, tok, 10) catch null) {
@@ -2119,6 +2119,14 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
         if (out.items.len > MAX_VAR_LEN) return null;
     }
     if (count == 0 || out.items.len == 0) return null;
+    if (out.items[0] >= '0' && out.items[0] <= '9') {
+        const d_ch = out.items[0];
+        return std.fmt.allocPrint(st.alloc, "\\3{c} {s}", .{ d_ch, out.items[1..] }) catch out.items;
+    }
+    if (out.items.len >= 2 && out.items[0] == '-' && out.items[1] >= '0' && out.items[1] <= '9') {
+        const d_ch = out.items[1];
+        return std.fmt.allocPrint(st.alloc, "-\\3{c} {s}", .{ d_ch, out.items[2..] }) catch out.items;
+    }
     return out.items;
 }
 

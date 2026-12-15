@@ -5898,3 +5898,9 @@
 - **+54 PASS files (`7,745 / 11,795 = 65.7%`, runnable `73.7%`, +491 PASS files today!)**:
   - Real CSS 2.1 Appendix E cross-tree stacking context deferred painting in `painter.cp` + `TableCaption` relative offset flipped **+26** files in `/css/css-position/` (`144/269`).
   - CORS exact-case origin matching, XHR `open`/`send` guards, generic `.asis`/`pipe=`, and 18 native CORS/XHR resource handlers flipped **`/cors/` `0 → 11/21 (+11)`** and **`/xhr/` `48 → 67/102 (+19)`**.
+
+### Phases 1667–1668 (2026-12-15)
+- **Historic milestone: crossed 9,000 PASS files (`9,009 / 11,795 = 76.4%`, runnable `76.9%`) and 1.6M PASS subtests (`1,605,718 / 1,732,657 = 92.7%`)!**
+  - Implemented all 5 WHATWG legacy CJK decoders & encoders in zero-alloc `src/js/impl/cjk_tables.cp` + `encoding_impl.cp` + `window_lifecycle_doc_impl.cp` + `html_image_iframe_impl.cp` → **`1,199/1,199` files (`1,127,086/1,127,086` subtests = 100.000%, ZERO failures!)**, dropping `PENDING` from `1,285` to `86`.
+  - Tip: use parallel `WPT_THREADS=1` processes (each gets the 128MB `ulimit -s` main-thread stack) instead of `WPT_THREADS=8` (worker threads inherit 8MB default stack in Debug).
+  - `/html/canvas/element/text/` **`25 → 63/113 (+38)`**, `/domparsing/` **`10 → 21/33 (+11)`**, `/css/css-values/` **+17 files** + fixed `window_css_rules_impl.cp:3599` SEGV.

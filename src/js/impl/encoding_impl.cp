@@ -3,6 +3,7 @@
 
 import { lookupEncodingLabel, EncodingLabel } from "cap:encoding";
 import { EUC_KR_LUT } from "./euckr_table.cp";
+import { jis0208Decode, jis0212Decode, big5Decode } from "./cjk_tables.cp";
 import {
     JSRuntime,
     JSContext,
@@ -541,6 +542,7 @@ enum DecoderKind {
     Gb18030,
     Iso2022Jp,
     EucKr,
+    EucJp,
     Big5,
     FallbackAscii,
 }
@@ -553,6 +555,10 @@ struct TextDecoderData {
     bom_seen: bool,
     replacement_error_returned: bool,
     iso_state: u8,
+    iso_out_state: u8,
+    iso_out_flag: bool,
+    iso_lead: u8,
+    eucjp_jis0212: bool,
     pending: [4]u8,
     pending_len: u8,
 }
@@ -671,7 +677,7 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
             .Gb18030 => .{ kind: DecoderKind.Gb18030, name: "gb18030" },
             .Iso2022Jp => .{ kind: DecoderKind.Iso2022Jp, name: "iso-2022-jp" },
             .EucKr => .{ kind: DecoderKind.EucKr, name: "euc-kr" },
-            .EucJp => .{ kind: DecoderKind.FallbackAscii, name: "euc-jp" },
+            .EucJp => .{ kind: DecoderKind.EucJp, name: "euc-jp" },
             .Big5 => .{ kind: DecoderKind.Big5, name: "big5" },
         };
     }
@@ -753,6 +759,10 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         bom_seen: false,
         replacement_error_returned: false,
         iso_state: 0,
+        iso_out_state: 0,
+        iso_out_flag: false,
+        iso_lead: 0,
+        eucjp_jis0212: false,
         pending: [0; 4],
         pending_len: 0,
     };
@@ -1154,58 +1164,201 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
 
     if (data.kind == DecoderKind.Iso2022Jp) {
+        // WHATWG ISO-2022-JP decoder states:
+        // 0=ascii, 1=roman, 2=katakana, 3=leadbyte, 4=trailbyte, 5=escStart, 6=escape
         let st = data.iso_state;
+        let out_st = data.iso_out_state;
+        let out_flag = data.iso_out_flag;
+        let iso_lead = data.iso_lead;
+        let pushback: [4]u8 = [0, 0, 0, 0];
+        let pb_len: usize = 0;
         let i: usize = 0;
-        while (i < buf.len) : (i += 1) {
-            const b = buf[i];
-            if (st == 4) {
-                if (b == 0x24) { st = 5; continue; }
-                if (b == 0x28) { st = 6; continue; }
-                if (data.fatal) { data.iso_state = 0; return webidlThrowTypeError(ctx, "The encoded data was not valid."); }
-                appendReplacement(alloc, &out);
-                st = 0;
-                if (b == 0x1B) { st = 4; continue; }
-                if (b == 0x0E || b == 0x0F || b > 0x7F) { appendReplacement(alloc, &out); continue; }
-                appendUtf8Cp(alloc, &out, @as(u32, b));
-                continue;
-            }
-            if (st == 5) {
-                if (b == 0x40 || b == 0x42) { st = 3; continue; }
-                if (data.fatal) { data.iso_state = 0; return webidlThrowTypeError(ctx, "The encoded data was not valid."); }
-                appendReplacement(alloc, &out);
-                st = 0;
-                continue;
-            }
-            if (st == 6) {
-                if (b == 0x42 || b == 0x4A) { st = if (b == 0x4A) 1 else 0; continue; }
-                if (b == 0x49) { st = 2; continue; }
-                if (data.fatal) { data.iso_state = 0; return webidlThrowTypeError(ctx, "The encoded data was not valid."); }
-                appendReplacement(alloc, &out);
-                st = 0;
-                continue;
-            }
-            if (b == 0x1B) { st = 4; continue; }
-            if (b == 0x0E || b == 0x0F || b > 0x7F) {
-                if (data.fatal) { data.iso_state = 0; return webidlThrowTypeError(ctx, "The encoded data was not valid."); }
-                appendReplacement(alloc, &out);
-                continue;
-            }
-            if (st == 2 && b >= 0x21 && b <= 0x5F) {
-                appendUtf8Cp(alloc, &out, 0xFF61 + @as(u32, b - 0x21));
-            } else if (st == 1 && b == 0x5C) {
-                appendUtf8Cp(alloc, &out, 0x00A5);
-            } else if (st == 1 && b == 0x7E) {
-                appendUtf8Cp(alloc, &out, 0x203E);
+        while (pb_len > 0 || i < buf.len) {
+            let b: u8 = 0;
+            if (pb_len > 0) {
+                pb_len -= 1;
+                b = pushback[pb_len];
             } else {
-                appendUtf8Cp(alloc, &out, @as(u32, b));
+                b = buf[i];
+                i += 1;
+            }
+            if (st == 0) {
+                if (b == 0x1B) {
+                    st = 5;
+                } else if (b <= 0x7F && b != 0x0E && b != 0x0F && b != 0x1B) {
+                    out_flag = false;
+                    appendUtf8Cp(alloc, &out, @as(u32, b));
+                } else {
+                    out_flag = false;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else if (st == 1) {
+                if (b == 0x1B) {
+                    st = 5;
+                } else if (b == 0x5C) {
+                    out_flag = false;
+                    appendUtf8Cp(alloc, &out, 0x00A5);
+                } else if (b == 0x7E) {
+                    out_flag = false;
+                    appendUtf8Cp(alloc, &out, 0x203E);
+                } else if (b <= 0x7F && b != 0x0E && b != 0x0F && b != 0x1B) {
+                    out_flag = false;
+                    appendUtf8Cp(alloc, &out, @as(u32, b));
+                } else {
+                    out_flag = false;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else if (st == 2) {
+                if (b == 0x1B) {
+                    st = 5;
+                } else if (b >= 0x21 && b <= 0x5F) {
+                    out_flag = false;
+                    appendUtf8Cp(alloc, &out, 0xFF61 + @as(u32, b - 0x21));
+                } else {
+                    out_flag = false;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else if (st == 3) {
+                if (b == 0x1B) {
+                    st = 5;
+                } else if (b >= 0x21 && b <= 0x7E) {
+                    out_flag = false;
+                    iso_lead = b;
+                    st = 4;
+                } else {
+                    out_flag = false;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else if (st == 4) {
+                if (b == 0x1B) {
+                    st = 5;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                } else if (b >= 0x21 && b <= 0x7E) {
+                    st = 3;
+                    const ptr_v: usize = @as(usize, iso_lead - 0x21) * 94 + @as(usize, b - 0x21);
+                    const cp_v = jis0208Decode(ptr_v);
+                    if (cp_v != 0) {
+                        appendUtf8Cp(alloc, &out, cp_v);
+                    } else {
+                        if (data.fatal) {
+                            data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                            return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        }
+                        appendReplacement(alloc, &out);
+                    }
+                } else {
+                    st = 3;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else if (st == 5) {
+                if (b == 0x24 || b == 0x28) {
+                    iso_lead = b;
+                    st = 6;
+                } else {
+                    if (pb_len < 4) { pushback[pb_len] = b; pb_len += 1; }
+                    out_flag = false;
+                    st = out_st;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
+            } else {
+                // st == 6 (escape)
+                const lead_b = iso_lead;
+                iso_lead = 0;
+                let new_st: u8 = 255;
+                if (lead_b == 0x28 && b == 0x42) new_st = 0;
+                else if (lead_b == 0x28 && b == 0x4A) new_st = 1;
+                else if (lead_b == 0x28 && b == 0x49) new_st = 2;
+                else if (lead_b == 0x24 && (b == 0x40 || b == 0x42)) new_st = 3;
+                if (new_st != 255) {
+                    st = new_st;
+                    out_st = new_st;
+                    const prev_flag = out_flag;
+                    out_flag = true;
+                    if (prev_flag) {
+                        if (data.fatal) {
+                            data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                            return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        }
+                        appendReplacement(alloc, &out);
+                    }
+                } else {
+                    if (pb_len + 2 <= 4) {
+                        pushback[pb_len] = b; pb_len += 1;
+                        pushback[pb_len] = lead_b; pb_len += 1;
+                    }
+                    out_flag = false;
+                    st = out_st;
+                    if (data.fatal) {
+                        data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    }
+                    appendReplacement(alloc, &out);
+                }
             }
         }
-        if (!stream && (st == 4 || st == 5 || st == 6)) {
-            if (data.fatal) { data.iso_state = 0; return webidlThrowTypeError(ctx, "The encoded data was not valid."); }
-            appendReplacement(alloc, &out);
-            st = 0;
+        if (!stream) {
+            if (st == 4 || st == 5) {
+                if (data.fatal) {
+                    data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                    return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                }
+                appendReplacement(alloc, &out);
+            } else if (st == 6) {
+                if (data.fatal) {
+                    data.iso_state = 0; data.iso_out_state = 0; data.iso_out_flag = false; data.iso_lead = 0;
+                    return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                }
+                appendReplacement(alloc, &out);
+                if (out_st == 0 || out_st == 1) {
+                    appendUtf8Cp(alloc, &out, @as(u32, iso_lead));
+                } else if (out_st == 2) {
+                    if (iso_lead >= 0x21 && iso_lead <= 0x5F) {
+                        appendUtf8Cp(alloc, &out, 0xFF61 + @as(u32, iso_lead - 0x21));
+                    } else {
+                        appendReplacement(alloc, &out);
+                    }
+                } else {
+                    appendReplacement(alloc, &out);
+                }
+            }
+            data.iso_state = 0;
+            data.iso_out_state = 0;
+            data.iso_out_flag = false;
+            data.iso_lead = 0;
+        } else {
+            data.iso_state = st;
+            data.iso_out_state = out_st;
+            data.iso_out_flag = out_flag;
+            data.iso_lead = iso_lead;
         }
-        data.iso_state = if (stream) st else 0;
         return jsNewString(ctx, out.items);
     }
 
@@ -1229,59 +1382,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
 
     if (data.kind == DecoderKind.XUserDefined) {
-        if (data.kind == DecoderKind.Big5) {
-        let i: usize = 0;
-        while (i < buf.len) {
-            const b1 = buf[i];
-            if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
-                i += 1;
-            } else if (b1 >= 0x81 && b1 <= 0xFE) {
-                if (i + 1 >= buf.len) {
-                    if (stream) {
-                        data.pending[0] = b1;
-                        data.pending_len = 1;
-                        break;
-                    }
-                    if (data.fatal) {
-                        data.pending_len = 0;
-                        data.bom_seen = false;
-                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
-                    }
-                    appendReplacement(alloc, &out);
-                    i += 1;
-                } else {
-                    const b2 = buf[i + 1];
-                    if (b2 < 0x80) {
-                        i += 1;
-                    } else {
-                        i += 2;
-                    }
-                    if (data.fatal) {
-                        data.pending_len = 0;
-                        data.bom_seen = false;
-                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
-                    }
-                    appendReplacement(alloc, &out);
-                }
-            } else {
-                if (data.fatal) {
-                    data.pending_len = 0;
-                    data.bom_seen = false;
-                    return webidlThrowTypeError(ctx, "The encoded data was not valid.");
-                }
-                appendReplacement(alloc, &out);
-                i += 1;
-            }
-        }
-        if (!stream) {
-            data.bom_seen = false;
-            data.pending_len = 0;
-        }
-        return jsNewString(ctx, out.items);
-    }
-
-    for (b of buf) {
+        for (b of buf) {
             if (b < 0x80) {
                 out.append(alloc, b) catch {};
             } else {
@@ -1302,8 +1403,8 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         let i: usize = 0;
         while (i < buf.len) {
             const b1 = buf[i];
-            if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
+            if (b1 <= 0x80) {
+                appendUtf8Cp(alloc, &out, @as(u32, b1));
                 i += 1;
             } else if (b1 >= 0xA1 && b1 <= 0xDF) {
                 appendUtf8Cp(alloc, &out, 0xFF61 + @as(u32, b1 - 0xA1));
@@ -1316,25 +1417,24 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     i += 1;
                 } else {
                     const b2 = buf[i + 1];
+                    let mapped: u32 = 0;
                     if ((b2 >= 0x40 && b2 <= 0x7E) || (b2 >= 0x80 && b2 <= 0xFC)) {
-                        const key: u16 = (@as(u16, b1) << 8) | @as(u16, b2);
-                        if (b1 == 0x82 && b2 >= 0x9F && b2 <= 0xF1) {
-                            appendUtf8Cp(alloc, &out, 0x3041 + @as(u32, b2 - 0x9F));
-                        } else if (b1 == 0x83 && b2 >= 0x40 && b2 <= 0x96 && b2 != 0x7F) {
-                            const adj: u32 = if (b2 > 0x7F) 1 else 0;
-                            appendUtf8Cp(alloc, &out, 0x30A1 + @as(u32, b2 - 0x40) - adj);
+                        const offset: usize = if (b2 < 0x7F) 0x40 else 0x41;
+                        const lead_offset: usize = if (b1 < 0xA0) 0x81 else 0xC1;
+                        const ptr_v: usize = (@as(usize, b1) - lead_offset) * 188 + (@as(usize, b2) - offset);
+                        if (ptr_v >= 8836 && ptr_v <= 10715) {
+                            mapped = 0xE000 + @as(u32, @intCast(ptr_v - 8836));
                         } else {
-                            let mapped: u32 = 0xFFFD;
-                            for (p of SJIS_MAP) {
-                                if (p.key == key) { mapped = @as(u32, p.cp); break; }
-                            }
-                            appendUtf8Cp(alloc, &out, mapped);
+                            mapped = jis0208Decode(ptr_v);
                         }
+                    }
+                    if (mapped != 0) {
+                        appendUtf8Cp(alloc, &out, mapped);
                         i += 2;
                     } else {
+                        if (b2 < 0x80) { i += 1; } else { i += 2; }
                         if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
                         appendReplacement(alloc, &out);
-                        i += 1;
                     }
                 }
             } else {
@@ -1342,6 +1442,110 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 appendReplacement(alloc, &out);
                 i += 1;
             }
+        }
+        if (!stream) {
+            data.bom_seen = false;
+            data.pending_len = 0;
+        }
+        return jsNewString(ctx, out.items);
+    }
+
+    if (data.kind == DecoderKind.EucJp) {
+        let i: usize = 0;
+        while (i < buf.len) {
+            const b1 = buf[i];
+            if (b1 < 0x80) {
+                out.append(alloc, b1) catch {};
+                i += 1;
+            } else if (b1 == 0x8E) {
+                if (i + 1 >= buf.len) {
+                    if (stream) { data.pending[0] = b1; data.pending_len = 1; break; }
+                    if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    appendReplacement(alloc, &out);
+                    i += 1;
+                } else {
+                    const b2 = buf[i + 1];
+                    if (b2 >= 0xA1 && b2 <= 0xDF) {
+                        appendUtf8Cp(alloc, &out, 0xFF61 + @as(u32, b2 - 0xA1));
+                        i += 2;
+                    } else {
+                        if (b2 < 0x80) { i += 1; } else { i += 2; }
+                        if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        appendReplacement(alloc, &out);
+                    }
+                }
+            } else if (b1 == 0x8F) {
+                if (i + 1 >= buf.len) {
+                    if (stream) { data.pending[0] = b1; data.pending_len = 1; break; }
+                    if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    appendReplacement(alloc, &out);
+                    i += 1;
+                } else {
+                    const b2 = buf[i + 1];
+                    if (b2 >= 0xA1 && b2 <= 0xFE) {
+                        if (i + 2 >= buf.len) {
+                            if (stream) {
+                                data.pending[0] = b1;
+                                data.pending[1] = b2;
+                                data.pending_len = 2;
+                                break;
+                            }
+                            if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                            appendReplacement(alloc, &out);
+                            i += 2;
+                        } else {
+                            const b3 = buf[i + 2];
+                            let cp_v: u32 = 0;
+                            if (b3 >= 0xA1 && b3 <= 0xFE) {
+                                const ptr_v: usize = @as(usize, b2 - 0xA1) * 94 + @as(usize, b3 - 0xA1);
+                                cp_v = jis0212Decode(ptr_v);
+                            }
+                            if (cp_v != 0) {
+                                appendUtf8Cp(alloc, &out, cp_v);
+                                i += 3;
+                            } else {
+                                if (b3 < 0x80) { i += 2; } else { i += 3; }
+                                if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                                appendReplacement(alloc, &out);
+                            }
+                        }
+                    } else {
+                        if (b2 < 0x80) { i += 1; } else { i += 2; }
+                        if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        appendReplacement(alloc, &out);
+                    }
+                }
+            } else if (b1 >= 0xA1 && b1 <= 0xFE) {
+                if (i + 1 >= buf.len) {
+                    if (stream) { data.pending[0] = b1; data.pending_len = 1; break; }
+                    if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                    appendReplacement(alloc, &out);
+                    i += 1;
+                } else {
+                    const b2 = buf[i + 1];
+                    let cp_v: u32 = 0;
+                    if (b2 >= 0xA1 && b2 <= 0xFE) {
+                        const ptr_v: usize = @as(usize, b1 - 0xA1) * 94 + @as(usize, b2 - 0xA1);
+                        cp_v = jis0208Decode(ptr_v);
+                    }
+                    if (cp_v != 0) {
+                        appendUtf8Cp(alloc, &out, cp_v);
+                        i += 2;
+                    } else {
+                        if (b2 < 0x80) { i += 1; } else { i += 2; }
+                        if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        appendReplacement(alloc, &out);
+                    }
+                }
+            } else {
+                if (data.fatal) return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                appendReplacement(alloc, &out);
+                i += 1;
+            }
+        }
+        if (!stream) {
+            data.bom_seen = false;
+            data.pending_len = 0;
         }
         return jsNewString(ctx, out.items);
     }
@@ -1486,17 +1690,45 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     i += 1;
                 } else {
                     const b2 = buf[i + 1];
-                    if (b2 < 0x80) {
-                        i += 1;
-                    } else {
+                    let handled = false;
+                    if ((b2 >= 0x40 && b2 <= 0x7E) || (b2 >= 0xA1 && b2 <= 0xFE)) {
+                        const offset: usize = if (b2 < 0x7F) 0x40 else 0x62;
+                        const ptr_v: usize = @as(usize, b1 - 0x81) * 157 + (@as(usize, b2) - offset);
+                        if (ptr_v == 1133) {
+                            appendUtf8Cp(alloc, &out, 0x00CA);
+                            appendUtf8Cp(alloc, &out, 0x0304);
+                            handled = true;
+                        } else if (ptr_v == 1135) {
+                            appendUtf8Cp(alloc, &out, 0x00CA);
+                            appendUtf8Cp(alloc, &out, 0x030C);
+                            handled = true;
+                        } else if (ptr_v == 1164) {
+                            appendUtf8Cp(alloc, &out, 0x00EA);
+                            appendUtf8Cp(alloc, &out, 0x0304);
+                            handled = true;
+                        } else if (ptr_v == 1166) {
+                            appendUtf8Cp(alloc, &out, 0x00EA);
+                            appendUtf8Cp(alloc, &out, 0x030C);
+                            handled = true;
+                        } else {
+                            const cp_v = big5Decode(ptr_v);
+                            if (cp_v != 0) {
+                                appendUtf8Cp(alloc, &out, cp_v);
+                                handled = true;
+                            }
+                        }
+                    }
+                    if (handled) {
                         i += 2;
+                    } else {
+                        if (b2 < 0x80) { i += 1; } else { i += 2; }
+                        if (data.fatal) {
+                            data.pending_len = 0;
+                            data.bom_seen = false;
+                            return webidlThrowTypeError(ctx, "The encoded data was not valid.");
+                        }
+                        appendReplacement(alloc, &out);
                     }
-                    if (data.fatal) {
-                        data.pending_len = 0;
-                        data.bom_seen = false;
-                        return webidlThrowTypeError(ctx, "The encoded data was not valid.");
-                    }
-                    appendReplacement(alloc, &out);
                 }
             } else {
                 if (data.fatal) {

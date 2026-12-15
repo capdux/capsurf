@@ -4932,9 +4932,14 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         }
     }
     JS_FreeValue(ctx, ns_prop);
-    const html = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.page_allocator.free(html);
-    el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, html, ns_hint) catch return jsUndefined();
+    const arg0 = unsafe { argv[0] };
+    if (arg0.tag == JS_TAG_NULL) {
+        el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, "", ns_hint) catch return jsUndefined();
+    } else {
+        const html = jsToSlice(ctx, arg0);
+        defer std.heap.page_allocator.free(html);
+        el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, html, ns_hint) catch return jsUndefined();
+    }
     el.dom_ctx.recordInnerHtmlRebuilt(el.node_id);
     el.dom_ctx.layout_dirty = true;
     return jsUndefined();
@@ -5673,6 +5678,10 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     * = JS_SetPropertyStr(ctx, doc_val, "_isHtml", jsTrue());
     * = JS_SetPropertyStr(ctx, doc_val, "_contentType", jsNewString(ctx, "text/html"));
     * = JS_DefinePropertyValueStr(ctx, doc_val, "contentType", jsNewString(ctx, "text/html"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "characterSet", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "charset", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "inputEncoding", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "location", jsNull(), 7);
     if (new_doc.has_doctype) {
         const dt_info = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, dt_info, "name", jsNewString(ctx, new_doc.doctype_name));

@@ -419,12 +419,12 @@ fn isNamedOrSystemColor(s: []const u8): bool {
     return false;
 }
 
-const VALID_CALC_UNITS: [61][]const u8 = [
+const VALID_CALC_UNITS: [62][]const u8 = [
     "px", "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh",
     "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax",
     "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
     "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "cm", "mm", "q", "in", "pt", "pc", "%",
-    "deg", "rad", "grad", "turn", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx",
+    "deg", "rad", "grad", "turn", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx", "x",
 ];
 
 fn isValidCalcUnit(u: []const u8): bool {

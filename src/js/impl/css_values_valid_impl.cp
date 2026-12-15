@@ -433,7 +433,7 @@ const EMPTY_STR_LIST: [0][]const u8 = [];
 const SL_0: [6][]const u8 = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
 const SL_1: [4][]const u8 = ["var", "attr", "anchor", "anchor-size"];
 const SL_2: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
-const SL_3: [3][]const u8 = ["dpi", "dpcm", "dppx"];
+const SL_3: [4][]const u8 = ["dpi", "dpcm", "dppx", "x"];
 const SL_4: [5][]const u8 = ["none", "left", "right", "inline-start", "inline-end"];
 const SL_5: [6][]const u8 = ["none", "left", "right", "both", "inline-start", "inline-end"];
 const SL_6: [3][]const u8 = ["visible", "hidden", "collapse"];
@@ -514,7 +514,7 @@ const SL_80: [5][]const u8 = ["initial", "inherit", "unset", "revert", "default"
 const SL_81: [6][]const u8 = ["linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient"];
 const SL_82: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_83: [12][]const u8 = ["linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient", "image", "image-set", "-webkit-image-set", "cross-fade", "-webkit-linear-gradient", "-webkit-radial-gradient"];
-const SL_84: [3][]const u8 = ["dpi", "dpcm", "dppx"];
+const SL_84: [4][]const u8 = ["dpi", "dpcm", "dppx", "x"];
 const SL_85: [4][]const u8 = ["pi", "e", "infinity", "nan"];
 const SL_86: [7][]const u8 = ["sin", "cos", "tan", "pow", "sqrt", "log", "exp"];
 const SL_87: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
@@ -1258,7 +1258,77 @@ fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     return false;
 }
 
-fn isValidCalcSyntax(vctx: CssValCtx, tok: []const u8): bool {
+fn hasNewViewportUnit(tok: []const u8): bool {
+    const units: [18][]const u8 = [
+        "svw", "svh", "svi", "svb", "svmin", "svmax",
+        "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+        "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
+    ];
+    for (u of units) {
+        if (containsIgnoreCase(tok, u)) return true;
+    }
+    return false;
+}
+
+fn stripValidClampNone(alloc: std.mem.Allocator, raw: []const u8, replacement: []const u8): ([]const u8)? {
+    if (!containsWordIgnoreCase(raw, "none")) return raw;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        if (i + 6 <= raw.len && eqlIgnoreCase(raw[i .. i + 6], "clamp(") && (i == 0 || !isIdentChar(raw[i - 1]))) {
+            // Find matching closing paren
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1;
+            }
+            if (d != 0) return null;
+            const inner = raw[i + 6 .. j - 1];
+            const parts = splitTopLevelComma(alloc, inner);
+            if (parts.len != 3) return null;
+            out.appendSlice(alloc, "clamp(") catch return null;
+            let pi: usize = 0;
+            while (pi < 3) : (pi += 1) {
+                if (pi > 0) out.appendSlice(alloc, ", ") catch return null;
+                const p_trim = trimCss(parts[pi]);
+                if (p_trim.len == 0) return null;
+                if (eqlIgnoreCase(p_trim, "none")) {
+                    if (pi == 1) return null;
+                    out.appendSlice(alloc, replacement) catch return null;
+                } else {
+                    const sub_opt = stripValidClampNone(alloc, p_trim, replacement);
+                    if (sub := sub_opt) {
+                        out.appendSlice(alloc, sub) catch return null;
+                    } else {
+                        return null;
+                    }
+                }
+            }
+            out.append(alloc, ')') catch return null;
+            i = j;
+            continue;
+        }
+        if (i + 4 <= raw.len && eqlIgnoreCase(raw[i .. i + 4], "none") &&
+            (i == 0 || !isIdentChar(raw[i - 1])) &&
+            (i + 4 == raw.len || !isIdentChar(raw[i + 4]))) {
+            return null;
+        }
+        out.append(alloc, raw[i]) catch return null;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
+    let tok = raw_tok;
+    if (containsWordIgnoreCase(raw_tok, "none")) {
+        if (cleaned := stripValidClampNone(vctx.alloc, raw_tok, "0px")) {
+            tok = cleaned;
+        } else {
+            return false;
+        }
+    }
     if (hasInvalidCalcUnitMix(vctx.alloc, tok)) return false;
     const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);
     if (!has_unit_mul_div &&
@@ -1267,12 +1337,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, tok: []const u8): bool {
         !containsWordIgnoreCase(tok, "container-progress") &&
         !containsWordIgnoreCase(tok, "calc-mix") &&
         !containsWordIgnoreCase(tok, "calc-size") &&
-        !containsIgnoreCase(tok, "svi") && !containsIgnoreCase(tok, "svb") &&
-        !containsIgnoreCase(tok, "svmin") && !containsIgnoreCase(tok, "svmax") &&
-        !containsIgnoreCase(tok, "lvi") && !containsIgnoreCase(tok, "lvb") &&
-        !containsIgnoreCase(tok, "lvmin") && !containsIgnoreCase(tok, "lvmax") &&
-        !containsIgnoreCase(tok, "dvi") && !containsIgnoreCase(tok, "dvb") &&
-        !containsIgnoreCase(tok, "dvmin") && !containsIgnoreCase(tok, "dvmax") &&
+        !hasNewViewportUnit(tok) &&
         !containsWordIgnoreCase(tok, "sibling-index") && !containsWordIgnoreCase(tok, "sibling-count")) {
         if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_math", tok)) return r;
     }
@@ -1687,6 +1752,13 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             while (k < @as(usize, @intCast(bal))) : (k += 1) buf[tok.len + k] = ')';
             tok = buf;
         }
+        if (containsWordIgnoreCase(tok, "none")) {
+            if (cleaned := stripValidClampNone(vctx.alloc, tok, "0px")) {
+                tok = cleaned;
+            } else {
+                return false;
+            }
+        }
         if (hasInvalidCalcUnitMix(vctx.alloc, tok)) return false;
         if (!containsStr(tok, "/") &&
             !containsFuncIgnoreCase(tok, "progress") &&
@@ -1707,6 +1779,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
     }
     const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);
     if (!has_unit_mul_div &&
+        !hasNewViewportUnit(tok) &&
         !containsFuncIgnoreCase(tok, "progress") &&
         !containsFuncIgnoreCase(tok, "media-progress") &&
         !containsFuncIgnoreCase(tok, "container-progress") &&
@@ -4760,6 +4833,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "font-weight")) {
         if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
+        if (containsStr(v_lower, "%") && !containsFuncIgnoreCase(v_lower, "var") && !containsFuncIgnoreCase(v_lower, "env")) return false;
         if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_font_weight", v_lower)) return r;
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -4907,9 +4981,16 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return true;
     }
     if (std.mem.eql(u8, prop, "z-index")) {
-        const z_src = if (containsFuncIgnoreCase(v_lower, "sign")) replaceValidSignForZIndex(vctx, v_lower) else v_lower;
-        if (!(containsFuncIgnoreCase(z_src, "clamp") && containsWordIgnoreCase(z_src, "none")) &&
-            !containsFuncIgnoreCase(z_src, "sibling-index") &&
+        const z_src0 = if (containsFuncIgnoreCase(v_lower, "sign")) replaceValidSignForZIndex(vctx, v_lower) else v_lower;
+        let z_src = z_src0;
+        if (containsWordIgnoreCase(z_src0, "none")) {
+            if (cleaned := stripValidClampNone(vctx.alloc, z_src0, "0")) {
+                z_src = cleaned;
+            } else {
+                return false;
+            }
+        }
+        if (!containsFuncIgnoreCase(z_src, "sibling-index") &&
             !containsFuncIgnoreCase(z_src, "sibling-count")) {
             const z_arg = padRoundDefaultStep(vctx.alloc, z_src);
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;

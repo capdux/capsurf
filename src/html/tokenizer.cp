@@ -534,7 +534,7 @@ pub struct Tokenizer {
                                 const cdata_text = _.input[cdata_start.._.pos];
                                 _.pos += 3;
                                 if (cdata_text.len > 0) {
-                                    return Token { .Characters = cdata_text };
+                                    return Token { .CData = cdata_text };
                                 }
                                 break;
                             }
@@ -542,7 +542,7 @@ pub struct Tokenizer {
                         if (_.pos + 2 >= _.input.len && _.pos > cdata_start) {
                             const cdata_text = _.input[cdata_start..];
                             _.pos = _.input.len;
-                            return Token { .Characters = cdata_text };
+                            return Token { .CData = cdata_text };
                         }
                         continue;
                     }

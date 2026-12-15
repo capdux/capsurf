@@ -903,7 +903,7 @@ struct CalcParser {
                     const v1 = getSingleUnitEntry(args.items[1]) ?? return null;
                     const v2 = getSingleUnitEntry(args.items[2]) ?? return null;
                     if (!std.mem.eql(u8, v1.unit, first.unit) || !std.mem.eql(u8, v2.unit, first.unit)) return null;
-                    const clamped = @max(first.val, @min(v1.val, v2.val));
+                    const clamped = cssMaxF64(first.val, cssMinF64(v1.val, v2.val));
                     return LinearMap{ items: makeSingleUnitList(_.alloc, first.unit, clamped) ?? return null };
                 }
                 let r = first.val;
@@ -912,7 +912,7 @@ struct CalcParser {
                     const s = getSingleUnitEntry(args.items[ai]) ?? return null;
                     if (!std.mem.eql(u8, s.unit, first.unit)) return null;
                     if (args.items.len > 1 && std.mem.eql(u8, first.unit, "%")) return null;
-                    r = if (std.mem.eql(u8, fn_name, "min")) @min(r, s.val) else @max(r, s.val);
+                    r = if (std.mem.eql(u8, fn_name, "min")) cssMinF64(r, s.val) else cssMaxF64(r, s.val);
                 }
                 return LinearMap{ items: makeSingleUnitList(_.alloc, first.unit, r) ?? return null };
             }
@@ -1116,7 +1116,33 @@ fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcPro
     return out.items;
 }
 
-fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, unit_factors: *std.ArrayListUnmanaged([]const u8), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
+fn cssMinF64(a: f64, b: f64): f64 {
+    if (std.math.isNan(a) || std.math.isNan(b)) return std.math.nan(f64);
+    return if (a < b) a else b;
+}
+
+fn cssMaxF64(a: f64, b: f64): f64 {
+    if (std.math.isNan(a) || std.math.isNan(b)) return std.math.nan(f64);
+    return if (a > b) a else b;
+}
+
+fn isSingleTopLevelMathCall(s: []const u8): bool {
+    if (!isMathTopPrefix(s)) return false;
+    const open_opt = indexOfChar(s, '(');
+    if (open_opt == null || s[s.len - 1] != ')') return false;
+    let d: i32 = 0;
+    let i: usize = open_opt.?;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') d += 1
+        else if (s[i] == ')') {
+            d -= 1;
+            if (d == 0) return i == s.len - 1;
+        }
+    }
+    return false;
+}
+
+fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, has_num_factor: *bool, unit_factors: *std.ArrayListUnmanaged([]const u8), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
     if (!ok.*) return;
     const factors = splitTopLevelMulDiv(alloc, trimCss(raw));
     if (factors.len == 0) {
@@ -1130,6 +1156,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, un
                 if (su := getSingleUnitEntry(pm.items)) {
                     if (su.unit.len == 0 && su.val != 0.0) {
                         coeff.* /= su.val;
+                        has_num_factor.* = true;
                         continue;
                     }
                 }
@@ -1143,6 +1170,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, un
             if (su := getSingleUnitEntry(pm.items)) {
                 if (su.unit.len == 0) {
                     coeff.* *= su.val;
+                    has_num_factor.* = true;
                     continue;
                 }
                 unit_factors.append(alloc, formatLinearMap(alloc, pm.items, false)) catch {};
@@ -1151,7 +1179,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, un
         }
         if (tr.len >= 2 && tr[0] == '(' && tr[tr.len - 1] == ')' && stripped.len < tr.len) {
             if (!hasTopLevelAddSub(stripped)) {
-                collectProdFactors(alloc, stripped, coeff, unit_factors, non_num, ok);
+                collectProdFactors(alloc, stripped, coeff, has_num_factor, unit_factors, non_num, ok);
                 continue;
             }
             const wrapped = std.fmt.allocPrint(alloc, "calc({s})", .{ stripped }) catch stripped;
@@ -1200,13 +1228,15 @@ fn hasTopLevelMul(s: []const u8): bool {
 
 fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     let coeff: f64 = 1.0;
+    let has_num_factor = false;
     let unit_factors: std.ArrayListUnmanaged([]const u8) = .empty;
     let non_num: std.ArrayListUnmanaged([]const u8) = .empty;
     let ok = true;
-    collectProdFactors(alloc, raw, &coeff, &unit_factors, &non_num, &ok);
+    collectProdFactors(alloc, raw, &coeff, &has_num_factor, &unit_factors, &non_num, &ok);
     if (!ok || (unit_factors.items.len == 0 && non_num.items.len == 0)) return null;
     let buf: std.ArrayListUnmanaged(u8) = .empty;
-    const has_coeff = @abs(coeff - 1.0) > 1e-12;
+    const preserve_one = has_num_factor && hasTopLevelMul(raw) && unit_factors.items.len == 0 && non_num.items.len > 0;
+    const has_coeff = @abs(coeff - 1.0) > 1e-12 || std.math.isNan(coeff) || std.math.isInf(coeff) || preserve_one;
     let wrote = false;
     if (has_coeff) {
         buf.appendSlice(alloc, formatFixedTrim(alloc, coeff, 6)) catch {};
@@ -1226,7 +1256,8 @@ fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)?
 }
 
 fn canonicalizeCalcToken(alloc: std.mem.Allocator, raw_t: []const u8): []const u8 {
-    return canonicalizeCalcTokenInner(alloc, padCalcClosingParens(alloc, raw_t));
+    const clean_t = stripComments(alloc, raw_t);
+    return canonicalizeCalcTokenInner(alloc, padCalcClosingParens(alloc, clean_t));
 }
 
 fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const u8 {
@@ -1249,6 +1280,12 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             return formatLinearMap(alloc, combined.items, true);
         }
         if (std.mem.eql(u8, top_fn, "calc")) {
+            if (isSingleTopLevelMathCall(top_src) &&
+                (startsWithIgnoreCase(top_src, "calc(") || startsWithIgnoreCase(top_src, "min(") ||
+                 startsWithIgnoreCase(top_src, "max(") || startsWithIgnoreCase(top_src, "clamp("))) {
+                const sub_res = canonicalizeCalcTokenInner(alloc, top_src);
+                return std.fmt.allocPrint(alloc, "{s}", .{ sub_res }) catch t;
+            }
             const sum_terms = splitTopLevelAddSub(alloc, top_src);
             if (sum_terms.len > 0) {
                 let linear_sum: std.ArrayListUnmanaged(UnitEntry) = .empty;
@@ -1336,6 +1373,25 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
 
     const args = splitTopLevelComma(alloc, top_src);
     if (args.len == 0 || (std.mem.eql(u8, top_fn, "clamp") && args.len != 3)) return t;
+    if (std.mem.eql(u8, top_fn, "clamp")) {
+        const a0_none = eqlIgnoreCase(trimCss(args[0]), "none");
+        const a2_none = eqlIgnoreCase(trimCss(args[2]), "none");
+        if (a0_none && a2_none) {
+            const sub_expr = std.fmt.allocPrint(alloc, "calc({s})", .{ trimCss(args[1]) }) catch return t;
+            const sub_res = canonicalizeCalcTokenInner(alloc, sub_expr);
+            return std.fmt.allocPrint(alloc, "{s}", .{ sub_res }) catch t;
+        }
+        if (a0_none) {
+            const sub_expr = std.fmt.allocPrint(alloc, "min({s}, {s})", .{ trimCss(args[1]), trimCss(args[2]) }) catch return t;
+            const sub_res = canonicalizeCalcTokenInner(alloc, sub_expr);
+            return std.fmt.allocPrint(alloc, "{s}", .{ sub_res }) catch t;
+        }
+        if (a2_none) {
+            const sub_expr = std.fmt.allocPrint(alloc, "max({s}, {s})", .{ trimCss(args[0]), trimCss(args[1]) }) catch return t;
+            const sub_res = canonicalizeCalcTokenInner(alloc, sub_expr);
+            return std.fmt.allocPrint(alloc, "{s}", .{ sub_res }) catch t;
+        }
+    }
     let parsed_args = alloc.alloc(([]const UnitEntry)?, args.len) catch return t;
     let all_same_single = true;
     let common_unit: ([]const u8)? = null;
@@ -1365,13 +1421,13 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             const v0 = getSingleUnitEntry(parsed_args[0].?).?.val;
             const v1 = getSingleUnitEntry(parsed_args[1].?).?.val;
             const v2 = getSingleUnitEntry(parsed_args[2].?).?.val;
-            r = @max(v0, @min(v1, v2));
+            r = cssMaxF64(v0, cssMinF64(v1, v2));
         } else {
             r = getSingleUnitEntry(parsed_args[0].?).?.val;
             let bi: usize = 1;
             while (bi < parsed_args.len) : (bi += 1) {
                 const v = getSingleUnitEntry(parsed_args[bi].?).?.val;
-                r = if (std.mem.eql(u8, top_fn, "min")) @min(r, v) else @max(r, v);
+                r = if (std.mem.eql(u8, top_fn, "min")) cssMinF64(r, v) else cssMaxF64(r, v);
             }
         }
         let res_arr: [1]UnitEntry = [UnitEntry{ unit: cu, val: r }];
@@ -5437,11 +5493,11 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             if (ok && vals.items.len > 0) {
                 let r: f64? = null;
                 if (std.mem.eql(u8, fn_name, "clamp")) {
-                    if (vals.items.len == 3) r = @max(vals.items[0], @min(vals.items[1], vals.items[2]));
+                    if (vals.items.len == 3) r = cssMaxF64(vals.items[0], cssMinF64(vals.items[1], vals.items[2]));
                 } else {
                     let best = vals.items[0];
                     for (v of vals.items[1..]) {
-                        best = if (std.mem.eql(u8, fn_name, "min")) @min(best, v) else @max(best, v);
+                        best = if (std.mem.eql(u8, fn_name, "min")) cssMinF64(best, v) else cssMaxF64(best, v);
                     }
                     r = best;
                 }

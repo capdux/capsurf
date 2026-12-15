@@ -619,3 +619,6 @@
       3. 跨文件共享的 WebIDL/DOM 反射共性缺陷（如 `html/dom/reflection-*.html` 11 文件 / ~5,000 子测试）；
       4. 仅当全库已无 `>= 10` 文件级共性集群时，才转入小目录长尾清零。
     - **WAMR / 崩溃类排查直上 GDB**：遇到进程段错误（`exit 139`）或堆损坏，第一步直接 `gdb --batch -ex run -ex bt` 秒级锁定精确崩溃栈，严禁盲猜。
+  - **Zig 0.17 API 避坑与 10 倍提速战报（2026-12-15 第 8 轮 3h 审计固化）**：
+    - **Zig 0.17 常见改名红线（零重编返工）**：`std.mem.trimStart` / `std.mem.trimEnd`（严禁 `trimLeft`/`trimRight`）；无 `alloc.dupeZ`（改用 `alloc.alloc(u8, s.len + 1)` + `@memcpy` + 置 `0`）；`@ptrCast` 丢 `const` 须嵌套 `@constCast`；`if (cond) 2 else 1` 参与运行时运算须写 `@as(u32, 2)`。
+    - **本 3 小时战果（Phase 1656–1666，SQL 聚类打法提速 10 倍！）**：单 3 小时净增 **`+446 PASS 文件`**（`7,299 → 7,745 = 65.7%`，可运行 `73.7%`）、**`+176,097 PASS 子测试`**（`302,115 → 478,212 = 79.0%`）、`-8 TIMEOUT`（`47 → 37`），连克 WAMR 2.4.3（`wasm/` `12→117/357`, `96.5%` 子测试）、`CSS2/backgrounds`（`+88`）、`CSS2/tables`（`+88`）、`css-text/i18n`（`31/31` 满贯）、`IntersectionObserver`（`+21`）、`CORS/XHR`（`+30`）、`Canvas`（`+31`）。

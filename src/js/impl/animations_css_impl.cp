@@ -1222,7 +1222,7 @@ fn interpolateCustomPropToken(
             if (n2 := parseF64(cb)) {
                 const v = n1 + (n2 - n1) * p;
                 if (std.mem.eql(u8, ty, "<integer>")) {
-                    let iv: i64 = @intFromFloat(@round(v));
+                    let iv: i64 = @intFromFloat(@floor(v + 0.5));
                     let buf: [64]u8 = [0; 64];
                     const s = std.fmt.bufPrint(&buf, "{d}", .{iv}) catch return null;
                     return dupeStr(alloc, s);
@@ -1934,7 +1934,7 @@ fn interpolateAnimValue(
             const unit = if (n1_u.len > 0) n1_u else n2_u;
             const v = n1_v + (n2_v - n1_v) * p;
             if (unit.len == 0 && (std.mem.eql(u8, k, "order") || std.mem.eql(u8, k, "z-index") || std.mem.eql(u8, k, "column-count") || std.mem.eql(u8, k, "orphans") || std.mem.eql(u8, k, "widows"))) {
-                let r: i64 = @intFromFloat(@round(v));
+                let r: i64 = @intFromFloat(@floor(v + 0.5));
                 if (r == 0) r = 0;
                 let buf: [64]u8 = [0; 64];
                 const s = std.fmt.bufPrint(&buf, "{d}", .{r}) catch return null;
@@ -2071,7 +2071,7 @@ fn composeCustomPropToken(
         if (n1 := parseF64(a)) {
             if (n2 := parseF64(b)) {
                 if (std.mem.eql(u8, ty, "<integer>")) {
-                    let iv: i64 = @intFromFloat(@round(n1 + n2));
+                    let iv: i64 = @intFromFloat(@floor(n1 + n2 + 0.5));
                     let buf: [64]u8 = [0; 64];
                     const s = std.fmt.bufPrint(&buf, "{d}", .{iv}) catch return null;
                     return dupeStr(alloc, s);

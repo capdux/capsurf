@@ -2360,6 +2360,52 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
 
 @c fn qjs_ndc_inner_html_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    // XML/XHTML documents use the XML fragment serialization algorithm (require well-formed = true).
+    const od_get = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    let is_xml_doc_get = false;
+    if (od_get.tag == JS_TAG_OBJECT) {
+        const ct_v = JS_GetPropertyStr(ctx, od_get, "contentType");
+        if (cts := jsValToAllocSlice(ctx, ct_v, std.heap.c_allocator)) {
+            if (cts.len > 0 && !std.mem.eql(u8, cts, "text/html")) {
+                is_xml_doc_get = true;
+            }
+            std.heap.c_allocator.free(cts);
+        }
+        JS_FreeValue(ctx, ct_v);
+    }
+    JS_FreeValue(ctx, od_get);
+    if (is_xml_doc_get) {
+        const g_xml = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_xml);
+        const ser_fn = JS_GetPropertyStr(ctx, g_xml, "__capsurf_serializeXmlNode");
+        defer JS_FreeValue(ctx, ser_fn);
+        if (JS_IsFunction(ctx, ser_fn)) {
+            const alloc_xml = std.heap.c_allocator;
+            let out_xml: std.ArrayListUnmanaged(u8) = .empty;
+            defer out_xml.deinit(alloc_xml);
+            const kids_xml = snapshotChildNodes(ctx, this_val);
+            defer JS_FreeValue(ctx, kids_xml);
+            const klen = getArrayLen(ctx, kids_xml);
+            let ki: i32 = 0;
+            while (ki < klen) : (ki += 1) {
+                const k = JS_GetPropertyUint32(ctx, kids_xml, @as(u32, @intCast(ki)));
+                if (k.tag == JS_TAG_OBJECT) {
+                    let sargs: [3]JSValue = [k, jsNull(), jsBool(true)];
+                    const sr = unsafe { JS_Call(ctx, ser_fn, g_xml, 3, @ptrCast(&sargs[0])) };
+                    JS_FreeValue(ctx, k);
+                    if (jsIsException(sr)) return sr;
+                    if (ss := jsValToAllocSlice(ctx, sr, alloc_xml)) {
+                        out_xml.appendSlice(alloc_xml, ss) catch {};
+                        alloc_xml.free(ss);
+                    }
+                    JS_FreeValue(ctx, sr);
+                } else {
+                    JS_FreeValue(ctx, k);
+                }
+            }
+            return jsNewString(ctx, out_xml.items);
+        }
+    }
     const ch = JS_GetPropertyStr(ctx, this_val, "_children");
     if (JS_IsArray(ch)) {
         defer JS_FreeValue(ctx, ch);
@@ -2611,6 +2657,35 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 
 @c fn qjs_ndc_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const od_chk = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    let is_xml_doc_set = false;
+    if (od_chk.tag == JS_TAG_OBJECT) {
+        const ct_v = JS_GetPropertyStr(ctx, od_chk, "contentType");
+        if (cts := jsValToAllocSlice(ctx, ct_v, std.heap.c_allocator)) {
+            if (cts.len > 0 && !std.mem.eql(u8, cts, "text/html")) {
+                is_xml_doc_set = true;
+            }
+            std.heap.c_allocator.free(cts);
+        }
+        JS_FreeValue(ctx, ct_v);
+    }
+    JS_FreeValue(ctx, od_chk);
+    if (is_xml_doc_set && !jsIsNull(v)) {
+        const g_chk = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_chk);
+        const val_fn = JS_GetPropertyStr(ctx, g_chk, "__capsurf_validateXmlFragment");
+        defer JS_FreeValue(ctx, val_fn);
+        if (JS_IsFunction(ctx, val_fn)) {
+            let vargs: [1]JSValue = [v];
+            const vr = unsafe { JS_Call(ctx, val_fn, g_chk, 1, @ptrCast(&vargs[0])) };
+            if (jsIsException(vr)) return vr;
+            const ok = jsToBool(ctx, vr);
+            JS_FreeValue(ctx, vr);
+            if (!ok) {
+                return webidlThrowDOMException(ctx, "The provided markup is not well-formed XML.", "SyntaxError");
+            }
+        }
+    }
     const old_kids = snapshotChildNodes(ctx, this_val);
     defer JS_FreeValue(ctx, old_kids);
     const old_len = getArrayLen(ctx, old_kids);
