@@ -485,7 +485,7 @@ const WCR_HIDDEN_BY_DEFAULT_TAGS: [10][]const u8 = [
     "head", "style", "script", "meta", "link", "title", "template", "datalist", "base", "noscript",
 ];
 
-const WCR_INHERITED_CSS_PROPS: [97][]const u8 = [
+const WCR_INHERITED_CSS_PROPS: [98][]const u8 = [
     "color", "font-size", "font-family", "font-weight", "font-style",
     "line-height", "text-align", "visibility", "direction", "white-space",
     "white-space-collapse", "text-wrap-mode", "text-wrap-style", "text-wrap",
@@ -510,6 +510,7 @@ const WCR_INHERITED_CSS_PROPS: [97][]const u8 = [
     "text-align-all", "text-align-last", "text-fit", "text-indent", "text-justify",
     "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows",
     "quotes", "block-ellipsis", "pointer-events", "text-size-adjust", "dynamic-range-limit",
+    "interpolate-size",
 ];
 
 fn wcrIsInheritedCssProp(prop: []const u8): bool {
@@ -2574,65 +2575,185 @@ fn wcrUnescapeCssPart(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     return out.items;
 }
 
-fn wcrMatchPartSelector(wctx: WcrCtx, element: JSValue, base_sel: []const u8): bool {
-    // Parse ^(:host(?:\(([^)]*)\))?)::part\(\s*([^)]+)\s*\)(.*)$
-    if (!wcrStartsWithIgnoreCase(base_sel, ":host")) return false;
-    let pos: usize = 5;
-    let has_host_arg = false;
-    let host_arg: []const u8 = "";
-    if (pos < base_sel.len && base_sel[pos] == '(') {
-        has_host_arg = true;
-        pos += 1;
-        const hs = pos;
-        while (pos < base_sel.len && base_sel[pos] != ')') : (pos += 1) {}
-        if (pos >= base_sel.len) return false;
-        host_arg = base_sel[hs..pos];
-        pos += 1;
-    }
-    if (pos + 7 > base_sel.len || !wcrStartsWithIgnoreCase(base_sel[pos..], "::part(")) return false;
-    pos += 7;
+fn wcrFindPartHostForSingle(wctx: WcrCtx, element: JSValue, base_sel: []const u8): JSValue {
+    const part_idx_opt = wcrIndexOfIgnoreCase(base_sel, "::part(");
+    if (part_idx_opt == null) return jsNull();
+    const part_idx = part_idx_opt.?;
+    const host_prefix = wcrTrim(base_sel[0..part_idx]);
+    let pos: usize = part_idx + 7;
     const ps = pos;
     while (pos < base_sel.len && base_sel[pos] != ')') : (pos += 1) {}
-    if (pos >= base_sel.len) return false;
+    if (pos >= base_sel.len) return jsNull();
     const part_inside = wcrTrim(base_sel[ps..pos]);
-    if (part_inside.len == 0) return false;
+    if (part_inside.len == 0) return jsNull();
     const tail = wcrTrim(base_sel[pos + 1 ..]);
 
-    if (!wcrIsValidObj(element) || wcrGetIntProp(wctx.ctx, element, "nodeType", 0) != 1) return false;
-    const el_root = wcrCallMethod0(wctx.ctx, element, "getRootNode");
-    defer JS_FreeValue(wctx.ctx, el_root);
-    if (!wcrIsValidObj(el_root) || wcrGetIntProp(wctx.ctx, el_root, "nodeType", 0) != 11) return false;
-    const host = JS_GetPropertyStr(wctx.ctx, el_root, "host");
-    defer JS_FreeValue(wctx.ctx, host);
-    if (!wcrIsValidObj(host)) return false;
-
+    if (!wcrIsValidObj(element) || wcrGetIntProp(wctx.ctx, element, "nodeType", 0) != 1) return jsNull();
     const j_part = jsNewString(wctx.ctx, "part");
     defer JS_FreeValue(wctx.ctx, j_part);
     const raw_part_v = wcrCallMethod1(wctx.ctx, element, "getAttribute", j_part);
     defer JS_FreeValue(wctx.ctx, raw_part_v);
     const raw_part = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, raw_part_v));
-    if (raw_part.len == 0) return false;
+    if (raw_part.len == 0) return jsNull();
 
-    const part_tokens = wcrSplitCssTopLevelWhitespace(wctx.alloc, raw_part);
+    let cur_parts = wcrSplitCssTopLevelWhitespace(wctx.alloc, raw_part);
     const req_parts = wcrSplitCssTopLevelWhitespace(wctx.alloc, part_inside);
-    if (req_parts.items.len == 0) return false;
-    for (rp of req_parts.items) {
-        const unesc = wcrUnescapeCssPart(wctx.alloc, rp);
-        let found = false;
-        for (pt of part_tokens.items) {
-            if (wcrEql(pt, unesc)) {
-                found = true;
+    if (req_parts.items.len == 0) return jsNull();
+
+    if (tail.len > 0) {
+        if (!wcrMatchesSingleSelector(wctx, element, wcrJoin2(wctx.alloc, "*", tail), jsUndefined(), jsUndefined())) return jsNull();
+    }
+
+    // Walk up shadow roots (supporting exportparts forwarding across nested shadows)
+    let cur_el = JS_DupValue(wctx.ctx, element);
+    defer JS_FreeValue(wctx.ctx, cur_el);
+    let depth: i32 = 0;
+    while (depth < 8) : (depth += 1) {
+        const el_root = wcrCallMethod0(wctx.ctx, cur_el, "getRootNode");
+        defer JS_FreeValue(wctx.ctx, el_root);
+        if (!wcrIsValidObj(el_root) || wcrGetIntProp(wctx.ctx, el_root, "nodeType", 0) != 11) break;
+        const host = JS_GetPropertyStr(wctx.ctx, el_root, "host");
+        if (!wcrIsValidObj(host)) {
+            JS_FreeValue(wctx.ctx, host);
+            break;
+        }
+        // Check if cur_parts satisfies all req_parts
+        let all_match = true;
+        for (rp of req_parts.items) {
+            const unesc = wcrUnescapeCssPart(wctx.alloc, rp);
+            let found = false;
+            for (pt of cur_parts.items) {
+                if (wcrEql(pt, unesc)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                all_match = false;
                 break;
             }
         }
-        if (!found) return false;
+        if (all_match) {
+            let host_ok = false;
+            if (host_prefix.len == 0 || wcrEqlIgnoreCase(host_prefix, ":host")) {
+                host_ok = true;
+            } else if (wcrStartsWithIgnoreCase(host_prefix, ":host(") && host_prefix[host_prefix.len - 1] == ')') {
+                const h_arg = wcrTrim(host_prefix[6 .. host_prefix.len - 1]);
+                host_ok = wcrMatchesSingleSelector(wctx, host, h_arg, jsUndefined(), jsUndefined());
+            } else {
+                host_ok = wcrMatchesSingleSelector(wctx, host, host_prefix, jsUndefined(), jsUndefined());
+            }
+            if (host_ok) {
+                return host; // caller owns ref
+            }
+        }
+        // Otherwise check exportparts on host to propagate to outer shadow host
+        const j_ep = jsNewString(wctx.ctx, "exportparts");
+        const raw_ep_v = wcrCallMethod1(wctx.ctx, host, "getAttribute", j_ep);
+        JS_FreeValue(wctx.ctx, j_ep);
+        const raw_ep = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, raw_ep_v));
+        JS_FreeValue(wctx.ctx, raw_ep_v);
+        if (raw_ep.len == 0) {
+            JS_FreeValue(wctx.ctx, host);
+            break;
+        }
+        let next_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        let ei: usize = 0;
+        while (ei < raw_ep.len) {
+            const c_opt = wcrIndexOfByte(raw_ep[ei..], ',');
+            let ee = raw_ep.len;
+            if (c := c_opt) {
+                ee = ei + c;
+            }
+            const seg = wcrTrim(raw_ep[ei..ee]);
+            if (seg.len > 0) {
+                const col_opt = wcrIndexOfByte(seg, ':');
+                let inner_nm = seg;
+                let outer_nm = seg;
+                if (col := col_opt) {
+                    inner_nm = wcrTrim(seg[0..col]);
+                    outer_nm = wcrTrim(seg[col + 1 ..]);
+                }
+                for (pt of cur_parts.items) {
+                    if (wcrEql(pt, inner_nm)) {
+                        next_parts.append(wctx.alloc, outer_nm) catch {};
+                        break;
+                    }
+                }
+            }
+            ei = if (ee < raw_ep.len) ee + 1 else raw_ep.len;
+        }
+        if (next_parts.items.len == 0) {
+            JS_FreeValue(wctx.ctx, host);
+            break;
+        }
+        cur_parts = next_parts;
+        JS_FreeValue(wctx.ctx, cur_el);
+        cur_el = host;
     }
+    return jsNull();
+}
 
-    if (has_host_arg) {
-        if (!wcrMatchesSingleSelector(wctx, host, wcrTrim(host_arg), jsUndefined(), jsUndefined())) return false;
+fn wcrMatchPartSelector(wctx: WcrCtx, element: JSValue, base_sel: []const u8): bool {
+    const h = wcrFindPartHostForSingle(wctx, element, base_sel);
+    const ok = wcrIsValidObj(h);
+    JS_FreeValue(wctx.ctx, h);
+    return ok;
+}
+
+fn wcrReplacePartSiblingCalls(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (wcrIndexOfIgnoreCase(s, "sibling-index") == null && wcrIndexOfIgnoreCase(s, "sibling-count") == null) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (wcrStartsWithIgnoreCase(s[i..], "sibling-index") || wcrStartsWithIgnoreCase(s[i..], "sibling-count")) {
+            let j = i + 13;
+            while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
+            if (j < s.len && s[j] == '(') {
+                j += 1;
+                while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
+                if (j < s.len && s[j] == ')') {
+                    out.append(alloc, '1') catch return s;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, s[i]) catch return s;
+        i += 1;
     }
-    if (tail.len == 0) return true;
-    return wcrMatchesSingleSelector(wctx, element, wcrJoin2(wctx.alloc, "*", tail), jsUndefined(), jsUndefined());
+    return out.items;
+}
+
+fn wcrRewritePartDecl(wctx: WcrCtx, element: JSValue, sel_str: []const u8, decl_block: []const u8): []const u8 {
+    if (wcrIndexOfIgnoreCase(sel_str, "::part(") == null) return decl_block;
+    const selectors = wcrSplitTopLevelComma(wctx.alloc, sel_str);
+    let matched_host = jsNull();
+    for (raw_item of selectors.items) {
+        const raw = wcrTrim(raw_item);
+        if (raw.len == 0) continue;
+        const sp = wcrSplitMatchedPseudoEl(wctx.alloc, raw);
+        if (wcrIndexOfIgnoreCase(sp.base, "::part(") != null) {
+            const h = wcrFindPartHostForSingle(wctx, element, sp.base);
+            if (wcrIsValidObj(h)) {
+                matched_host = h;
+                break;
+            }
+            JS_FreeValue(wctx.ctx, h);
+        }
+    }
+    if (!wcrIsValidObj(matched_host)) return decl_block;
+    let res_buf: std.ArrayListUnmanaged(u8) = .empty;
+    {
+        defer JS_FreeValue(wctx.ctx, matched_host);
+        let tmp = decl_block;
+        if (wcrIndexOfIgnoreCase(tmp, "attr(") != null) {
+            tmp = wcrResolveAttrExpressions(wctx, matched_host, tmp);
+        }
+        tmp = wcrReplacePartSiblingCalls(wctx.alloc, tmp);
+        res_buf.appendSlice(wctx.alloc, tmp) catch return decl_block;
+    }
+    return res_buf.items;
 }
 
 fn wcrSplitMatchedPseudoEl(alloc: std.mem.Allocator, raw: []const u8): struct { pseudo: []const u8, base: []const u8 } {
@@ -2983,9 +3104,146 @@ fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
     return out.items;
 }
 
+fn wcrResolveVpUnitPx(num: f64, unit_raw: []const u8, vw: f64, vh: f64): f64? {
+    let u = unit_raw;
+    if (u.len >= 3 && (u[0] == 's' || u[0] == 'S' || u[0] == 'l' || u[0] == 'L' || u[0] == 'd' || u[0] == 'D')) {
+        if (u[1] == 'v' || u[1] == 'V') u = u[1..];
+    }
+    if (wcrEqlIgnoreCase(u, "vw") || wcrEqlIgnoreCase(u, "vi")) return num * vw / 100.0;
+    if (wcrEqlIgnoreCase(u, "vh") || wcrEqlIgnoreCase(u, "vb")) return num * vh / 100.0;
+    if (wcrEqlIgnoreCase(u, "vmin")) return num * @min(vw, vh) / 100.0;
+    if (wcrEqlIgnoreCase(u, "vmax")) return num * @max(vw, vh) / 100.0;
+    return null;
+}
+
+fn wcrEvalMediaCalc(expr_raw: []const u8, vw: f64, vh: f64): f64? {
+    let s = wcrTrim(expr_raw);
+    if (s.len == 0) return null;
+    while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+        let depth: i32 = 0;
+        let wraps = true;
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') depth += 1
+            else if (s[i] == ')') {
+                depth -= 1;
+                if (depth == 0 && i + 1 < s.len) {
+                    wraps = false;
+                    break;
+                }
+            }
+        }
+        if (!wraps) break;
+        s = wcrTrim(s[1 .. s.len - 1]);
+    }
+    if (wcrStartsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        return wcrEvalMediaCalc(s[5 .. s.len - 1], vw, vh);
+    }
+    let depth: i32 = 0;
+    let i: usize = s.len;
+    while (i > 0) {
+        i -= 1;
+        const c = s[i];
+        if (c == ')') depth += 1
+        else if (c == '(') depth -= 1
+        else if (depth == 0 && (c == '+' || c == '-') && i > 0 && wcrIsWs(s[i - 1]) && i + 1 < s.len && wcrIsWs(s[i + 1])) {
+            const lhs = wcrEvalMediaCalc(s[0..i], vw, vh) ?? return null;
+            const rhs = wcrEvalMediaCalc(s[i + 1 ..], vw, vh) ?? return null;
+            return if (c == '+') lhs + rhs else lhs - rhs;
+        }
+    }
+    depth = 0;
+    i = s.len;
+    while (i > 0) {
+        i -= 1;
+        const c = s[i];
+        if (c == ')') depth += 1
+        else if (c == '(') depth -= 1
+        else if (depth == 0 && (c == '*' || c == '/') && i > 0 && i + 1 < s.len) {
+            const lhs = wcrEvalMediaCalc(s[0..i], vw, vh) ?? return null;
+            const rhs = wcrEvalMediaCalc(s[i + 1 ..], vw, vh) ?? return null;
+            if (c == '*') return lhs * rhs;
+            if (rhs == 0.0) return null;
+            return lhs / rhs;
+        }
+    }
+    let k: usize = 0;
+    if (k < s.len && (s[k] == '+' || s[k] == '-')) k += 1;
+    let has_d = false;
+    while (k < s.len && s[k] >= '0' && s[k] <= '9') : (k += 1) has_d = true;
+    if (k < s.len && s[k] == '.') {
+        k += 1;
+        while (k < s.len && s[k] >= '0' && s[k] <= '9') : (k += 1) has_d = true;
+    }
+    if (!has_d) return null;
+    const num = std.fmt.parseFloat(f64, s[0..k]) catch return null;
+    const unit = wcrTrim(s[k..]);
+    if (unit.len == 0 || wcrEqlIgnoreCase(unit, "px")) return num;
+    if (wcrEqlIgnoreCase(unit, "em") || wcrEqlIgnoreCase(unit, "rem")) return num * 16.0;
+    if (wcrEqlIgnoreCase(unit, "pt")) return num * (96.0 / 72.0);
+    if (wcrEqlIgnoreCase(unit, "pc")) return num * 16.0;
+    if (wcrEqlIgnoreCase(unit, "in")) return num * 96.0;
+    if (wcrEqlIgnoreCase(unit, "cm")) return num * (96.0 / 2.54);
+    if (wcrEqlIgnoreCase(unit, "mm")) return num * (96.0 / 25.4);
+    if (wcrEqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
+    if (wcrEqlIgnoreCase(unit, "ch") || wcrEqlIgnoreCase(unit, "ex")) return num * 8.0;
+    if (wcrEqlIgnoreCase(unit, "lh") || wcrEqlIgnoreCase(unit, "rlh")) return num * 19.2;
+    return wcrResolveVpUnitPx(num, unit, vw, vh);
+}
+
+fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, vh: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < query.len) {
+        if (wcrStartsWithIgnoreCase(query[i..], "calc(")) {
+            let j: usize = i + 5;
+            let depth: i32 = 1;
+            while (j < query.len && depth > 0) : (j += 1) {
+                if (query[j] == '(') depth += 1
+                else if (query[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                if (px := wcrEvalMediaCalc(query[i + 5 .. j - 1], vw, vh)) {
+                    const fs = std.fmt.allocPrint(alloc, "{d:.4}px", .{px}) catch "";
+                    if (fs.len > 0) {
+                        out.appendSlice(alloc, fs) catch return query;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        if ((query[i] >= '0' && query[i] <= '9') || (query[i] == '.' && i + 1 < query.len && query[i + 1] >= '0' && query[i + 1] <= '9')) {
+            const prev_ok = (i == 0) || (!(query[i - 1] >= 'a' && query[i - 1] <= 'z') && !(query[i - 1] >= 'A' && query[i - 1] <= 'Z') && !(query[i - 1] >= '0' && query[i - 1] <= '9') && query[i - 1] != '-' && query[i - 1] != '_');
+            if (prev_ok) {
+                let j: usize = i;
+                while (j < query.len && ((query[j] >= '0' && query[j] <= '9') || query[j] == '.')) : (j += 1) {}
+                const u_start = j;
+                while (j < query.len && ((query[j] >= 'a' && query[j] <= 'z') || (query[j] >= 'A' && query[j] <= 'Z'))) : (j += 1) {}
+                if (j > u_start) {
+                    if (num := std.fmt.parseFloat(f64, query[i..u_start]) catch null) {
+                        if (px := wcrResolveVpUnitPx(num, query[u_start..j], vw, vh)) {
+                            const fs = std.fmt.allocPrint(alloc, "{d:.4}px", .{px}) catch "";
+                            if (fs.len > 0) {
+                                out.appendSlice(alloc, fs) catch return query;
+                                changed = true;
+                                i = j;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.append(alloc, query[i]) catch return query;
+        i += 1;
+    }
+    return if (changed) out.items else query;
+}
+
 fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
-    const jq = jsNewString(wctx.ctx, query);
-    defer JS_FreeValue(wctx.ctx, jq);
     if (wcrIsValidObj(element)) {
         const doc = JS_GetPropertyStr(wctx.ctx, element, "ownerDocument");
         defer JS_FreeValue(wctx.ctx, doc);
@@ -2996,6 +3254,11 @@ fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
                 const mm = JS_GetPropertyStr(wctx.ctx, win, "matchMedia");
                 defer JS_FreeValue(wctx.ctx, mm);
                 if (JS_IsFunction(wctx.ctx, mm)) {
+                    const vw = @as(f64, @floatFromInt(wcrGetIntProp(wctx.ctx, win, "innerWidth", 800)));
+                    const vh = @as(f64, @floatFromInt(wcrGetIntProp(wctx.ctx, win, "innerHeight", 600)));
+                    const norm_q = wcrNormalizeMediaQuery(wctx.alloc, query, vw, vh);
+                    const jq = jsNewString(wctx.ctx, norm_q);
+                    defer JS_FreeValue(wctx.ctx, jq);
                     let args: [1]JSValue = [jq];
                     const res = JS_Call(wctx.ctx, mm, win, 1, unsafe { @ptrCast(&args[0]) });
                     defer JS_FreeValue(wctx.ctx, res);
@@ -3011,6 +3274,11 @@ fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
             }
         }
     }
+    const g_vw = @as(f64, @floatFromInt(wcrGetIntProp(wctx.ctx, wctx.global_obj, "innerWidth", 800)));
+    const g_vh = @as(f64, @floatFromInt(wcrGetIntProp(wctx.ctx, wctx.global_obj, "innerHeight", 600)));
+    const norm_gq = wcrNormalizeMediaQuery(wctx.alloc, query, g_vw, g_vh);
+    const jq = jsNewString(wctx.ctx, norm_gq);
+    defer JS_FreeValue(wctx.ctx, jq);
     if (!wcrHasGlobalFn(wctx, "matchMedia")) return true;
     const res = wcrCallGlobal1(wctx, "matchMedia", jq);
     defer JS_FreeValue(wctx.ctx, res);
@@ -3180,7 +3448,7 @@ fn wcrCollectNestedRules(
         }
         if (wcrMatchesSelector(wctx, element, cur_sel, normalized_pseudo, scope_root, ns_map)) {
             matched.append(wctx.alloc, WcrMatchedRule{
-                decl: d_text,
+                decl: wcrRewritePartDecl(wctx, element, cur_sel, d_text),
                 layer: layer_prefix,
                 spec: wcrCalcMatchedSelectorSpecificity(wctx, element, spec_sel, normalized_pseudo),
                 prox: cur_prox,
@@ -3248,7 +3516,7 @@ fn wcrCollectNestedRules(
     }
     if (own_decls.items.len > 0 && wcrMatchesSelector(wctx, element, cur_sel, normalized_pseudo, scope_root, ns_map)) {
         matched.append(wctx.alloc, WcrMatchedRule{
-            decl: own_decls.items,
+            decl: wcrRewritePartDecl(wctx, element, cur_sel, own_decls.items),
             layer: layer_prefix,
             spec: wcrCalcMatchedSelectorSpecificity(wctx, element, spec_sel, normalized_pseudo),
             prox: cur_prox,
@@ -3502,7 +3770,7 @@ fn wcrCollectFromText(
         if (sel_str.len > 0 && wcrIndexOfByte(sel_str, '}') == null && wcrIndexOfByte(decl_block, '{') == null) {
             if (wcrMatchesSelector(wctx, element, sel_str, normalized_pseudo, jsUndefined(), ns_map)) {
                 matched.append(wctx.alloc, WcrMatchedRule{
-                    decl: decl_block,
+                    decl: wcrRewritePartDecl(wctx, element, sel_str, decl_block),
                     layer: layer_prefix,
                     spec: wcrCalcMatchedSelectorSpecificity(wctx, element, sel_str, normalized_pseudo),
                     prox: -1,
@@ -3596,7 +3864,8 @@ fn wcrParseCssRulesInto(
 
     for (sheet_text of sheet_list.items) {
         if (sheet_text.len == 0) continue;
-        const sheet_ns_map = JS_Eval(wctx.ctx, "({defaultNs:null,prefixes:new Map()})", 37, "<ns>", 0);
+        const has_ns_kw = std.mem.indexOf(u8, sheet_text, "@namespace") != null || std.mem.indexOf(u8, sheet_text, "@NAMESPACE") != null;
+        const sheet_ns_map = if (has_ns_kw) JS_Eval(wctx.ctx, "({defaultNs:null,prefixes:new Map()})", 37, "<ns>", 0) else jsNull();
         defer JS_FreeValue(wctx.ctx, sheet_ns_map);
         wcrCollectFromText(
             wctx,

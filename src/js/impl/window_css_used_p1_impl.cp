@@ -504,8 +504,80 @@ fn wpCallWinHelper(
     return out_val;
 }
 
+fn wpGetRootLineHeightPx(wctx: WpCtx, fallback_fs: f64): f64 {
+    const doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
+    defer JS_FreeValue(wctx.ctx, doc);
+    const doc_el = if (wpIsObj(doc)) wpGetPropStr(wctx.ctx, doc, "documentElement") else jsNull();
+    defer JS_FreeValue(wctx.ctx, doc_el);
+    let lh_raw: []const u8 = "";
+    let root_fs = fallback_fs;
+    if (wpIsObj(doc_el) && wpSameJs(doc_el, wctx.element)) {
+        lh_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height"));
+        const rfs_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "font-size"));
+        if (rfs_raw.len > 0) {
+            if (p := wpParseNumWithUnitAt(rfs_raw, 0)) {
+                if (p.end == rfs_raw.len && wpEqlIgnoreCase(p.unit, "px") && p.num > 0.0) root_fs = p.num;
+            }
+        }
+    } else if (wpIsObj(doc_el)) {
+        const rmap = wpCollectRawComputedMapReadonly(wctx, doc_el, "");
+        defer JS_FreeValue(wctx.ctx, rmap);
+        if (wpIsObj(rmap)) {
+            lh_raw = wpTrim(wpMapGet(wctx, rmap, "line-height"));
+            const rfs_raw = wpTrim(wpMapGet(wctx, rmap, "font-size"));
+            if (rfs_raw.len > 0) {
+                if (p := wpParseNumWithUnitAt(rfs_raw, 0)) {
+                    if (p.end == rfs_raw.len && wpEqlIgnoreCase(p.unit, "px") && p.num > 0.0) root_fs = p.num;
+                }
+            }
+        }
+    }
+    if (lh_raw.len > 0 && !wpEqlIgnoreCase(lh_raw, "normal")) {
+        if (p := wpParseNumWithUnitAt(lh_raw, 0)) {
+            if (p.end == lh_raw.len) {
+                if (wpEqlIgnoreCase(p.unit, "px")) return p.num;
+                if (p.unit.len == 0) return p.num * root_fs;
+                if (std.mem.eql(u8, p.unit, "%")) return (p.num / 100.0) * root_fs;
+                if (wpEqlIgnoreCase(p.unit, "em") || wpEqlIgnoreCase(p.unit, "rem")) return p.num * root_fs;
+            }
+        }
+    }
+    return root_fs * 1.2;
+}
+
+fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < expr.len) {
+        const ch = expr[i];
+        const prev_ok = (i == 0) || (!wpIsAlpha(expr[i - 1]) && !wpIsDigit(expr[i - 1]) && expr[i - 1] != '.' && expr[i - 1] != '_');
+        if (prev_ok && (wpIsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
+            if (p := wpParseNumWithUnitAt(expr, i)) {
+                if (wpEqlIgnoreCase(p.unit, "rlh")) {
+                    const px_s = std.fmt.allocPrint(wctx.alloc, "{s}px", .{wpFmtNum6(wctx.alloc, p.num * root_lh)}) catch "";
+                    if (px_s.len > 0) {
+                        out.appendSlice(wctx.alloc, px_s) catch return expr;
+                        changed = true;
+                        i = p.end;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(wctx.alloc, ch) catch return expr;
+        i += 1;
+    }
+    return if (changed) out.items else expr;
+}
+
 fn wpEvalCssLengthExpr(wctx: WpCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
-    const j_expr = jsNewString(wctx.ctx, expr);
+    let eval_expr = expr;
+    if (wpContainsUnitWord(eval_expr, "rlh")) {
+        const rlh = wpGetRootLineHeightPx(wctx, font_size);
+        eval_expr = wpReplaceRlhUnits(wctx, eval_expr, rlh);
+    }
+    const j_expr = jsNewString(wctx.ctx, eval_expr);
     defer JS_FreeValue(wctx.ctx, j_expr);
     const j_pct = if (pb := pct_base) jsFloat(pb) else jsNull();
     defer JS_FreeValue(wctx.ctx, j_pct);
@@ -1124,101 +1196,264 @@ fn wpReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
     return out.items;
 }
 
-fn wpSimplifySingleCalcInner(alloc: std.mem.Allocator, inner_raw: []const u8): []const u8 {
-    let s = wpTrim(inner_raw);
-    // Try A * B
+fn wpEvalAngleExprToRad(alloc: std.mem.Allocator, expr_raw: []const u8): f64? {
+    let s = wpTrim(expr_raw);
+    if (s.len == 0) return null;
+    while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let wraps = true;
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') d += 1
+            else if (s[i] == ')') {
+                d -= 1;
+                if (d == 0 && i + 1 < s.len) {
+                    wraps = false;
+                    break;
+                }
+            }
+        }
+        if (!wraps) break;
+        s = wpTrim(s[1 .. s.len - 1]);
+    }
+    if (wpStartsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        return wpEvalAngleExprToRad(alloc, s[5 .. s.len - 1]);
+    }
+    // Convert angle units to radians in-place and evaluate arithmetic
+    let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        if (s[i] == '*' && i > 0) {
-            const lhs = wpTrim(s[0..i]);
-            const rhs = wpTrim(s[i + 1 ..]);
-            if (la := wpParseNumWithUnitAt(lhs, 0)) {
-                if (la.end == lhs.len) {
-                    if (rb := wpParseNumWithUnitAt(rhs, 0)) {
-                        if (rb.end == rhs.len && (la.unit.len == 0 || rb.unit.len == 0)) {
-                            const val = la.num * rb.num;
-                            const u = if (la.unit.len > 0) la.unit else rb.unit;
-                            s = std.fmt.allocPrint(alloc, "{s}{s}", .{ wpFmtNum6(alloc, val), u }) catch s;
-                            break;
+    while (i < s.len) {
+        if (wpStartsWithIgnoreCase(s[i..], "calc(")) {
+            out.append(alloc, '(') catch return null;
+            i += 5;
+            continue;
+        }
+        const ch = s[i];
+        const prev_ok = (i == 0) || (!wpIsAlpha(s[i - 1]) && !wpIsDigit(s[i - 1]) && s[i - 1] != '.');
+        if (prev_ok && (wpIsDigit(ch) || ch == '.')) {
+            if (p := wpParseNumWithUnitAt(s, i)) {
+                if (wpEqlIgnoreCase(p.unit, "deg")) {
+                    const rad = p.num * std.math.pi / 180.0;
+                    const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
+                    out.appendSlice(alloc, ns) catch return null;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "grad")) {
+                    const rad = p.num * std.math.pi / 200.0;
+                    const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
+                    out.appendSlice(alloc, ns) catch return null;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "turn")) {
+                    const rad = p.num * 2.0 * std.math.pi;
+                    const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
+                    out.appendSlice(alloc, ns) catch return null;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "rad")) {
+                    const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{p.num}) catch return null;
+                    out.appendSlice(alloc, ns) catch return null;
+                    i = p.end;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, ch) catch return null;
+        i += 1;
+    }
+    return wpEvalArith(out.items);
+}
+
+fn wpEvalTrigCallsWithAngles(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    let cur = raw;
+    let pass: i32 = 0;
+    while (pass < 4) : (pass += 1) {
+        let out: std.ArrayListUnmanaged(u8) = .empty;
+        let changed = false;
+        let i: usize = 0;
+        while (i < cur.len) {
+            const prev_ok = (i == 0) || (!wpIsAlpha(cur[i - 1]) && !wpIsDigit(cur[i - 1]) && cur[i - 1] != '_' && cur[i - 1] != '-');
+            let kind: u8 = 0;
+            if (prev_ok) {
+                if (wpStartsWithIgnoreCase(cur[i..], "sin(")) kind = 1
+                else if (wpStartsWithIgnoreCase(cur[i..], "cos(")) kind = 2
+                else if (wpStartsWithIgnoreCase(cur[i..], "tan(")) kind = 3;
+            }
+            if (kind != 0) {
+                let j = i + 4;
+                let depth: i32 = 1;
+                while (j < cur.len && depth > 0) : (j += 1) {
+                    if (cur[j] == '(') depth += 1
+                    else if (cur[j] == ')') depth -= 1;
+                }
+                if (depth == 0) {
+                    const inner = cur[i + 4 .. j - 1];
+                    if (rad := wpEvalAngleExprToRad(alloc, inner)) {
+                        let val: f64 = if (kind == 1) @sin(rad) else if (kind == 2) @cos(rad) else @tan(rad);
+                        if (@abs(val) < 1.0e-12) val = 0.0;
+                        const ns = wpFmtNum6(alloc, val);
+                        out.appendSlice(alloc, ns) catch return cur;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            out.append(alloc, cur[i]) catch return cur;
+            i += 1;
+        }
+        if (!changed) break;
+        cur = out.items;
+    }
+    return cur;
+}
+
+fn wpSimplifyMulDivTerm(alloc: std.mem.Allocator, term_raw: []const u8): []const u8 {
+    let s = wpTrim(term_raw);
+    let pass: i32 = 0;
+    while (pass < 4) : (pass += 1) {
+        let changed = false;
+        // Find top-level * or /
+        let depth: i32 = 0;
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '(') depth += 1
+            else if (s[i] == ')') {
+                if (depth > 0) depth -= 1;
+            } else if (depth == 0 && (s[i] == '*' || s[i] == '/') && i > 0) {
+                const lhs = wpTrim(s[0..i]);
+                const rhs = wpTrim(s[i + 1 ..]);
+                if (la := wpParseNumWithUnitAt(lhs, 0)) {
+                    if (la.end == lhs.len) {
+                        if (rb := wpParseNumWithUnitAt(rhs, 0)) {
+                            if (rb.end == rhs.len) {
+                                if (s[i] == '*' && (la.unit.len == 0 || rb.unit.len == 0)) {
+                                    const val = la.num * rb.num;
+                                    const u = if (la.unit.len > 0) la.unit else rb.unit;
+                                    s = std.fmt.allocPrint(alloc, "{s}{s}", .{ wpFmtNum6(alloc, val), u }) catch s;
+                                    changed = true;
+                                    break;
+                                } else if (s[i] == '/' && rb.unit.len == 0 && rb.num != 0.0) {
+                                    const val = la.num / rb.num;
+                                    s = std.fmt.allocPrint(alloc, "{s}{s}", .{ wpFmtNum6(alloc, val), la.unit }) catch s;
+                                    changed = true;
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        if (!changed) break;
     }
-    // Try A / B
-    i = 0;
+    return s;
+}
+
+fn wpSimplifySingleCalcInner(alloc: std.mem.Allocator, inner_raw: []const u8): []const u8 {
+    let s = wpTrim(wpEvalTrigCallsWithAngles(alloc, inner_raw));
+    // Pure unitless arithmetic (e.g. "(2 - 1) / (3 - 1)" or "(4 + 2)/4")
+    if (v := wpEvalArith(s)) {
+        return wpFmtNum6(alloc, v);
+    }
+    // Single product/quotient
+    s = wpSimplifyMulDivTerm(alloc, s);
+    // Split top-level + / - terms, simplify each multiplicative sub-term, and combine like units
+    let depth: i32 = 0;
+    let split_idx: usize? = null;
+    let split_op: u8 = '+';
+    let i: usize = 1;
     while (i < s.len) : (i += 1) {
-        if (s[i] == '/' && i > 0) {
-            const lhs = wpTrim(s[0..i]);
-            const rhs = wpTrim(s[i + 1 ..]);
-            if (la := wpParseNumWithUnitAt(lhs, 0)) {
-                if (la.end == lhs.len) {
-                    if (rb := wpParseNumWithUnitAt(rhs, 0)) {
-                        if (rb.end == rhs.len && rb.unit.len == 0 && rb.num != 0.0) {
-                            const val = la.num / rb.num;
-                            s = std.fmt.allocPrint(alloc, "{s}{s}", .{ wpFmtNum6(alloc, val), la.unit }) catch s;
-                            break;
-                        }
-                    }
-                }
-            }
+        if (s[i] == '(') depth += 1
+        else if (s[i] == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 && (s[i] == '+' || s[i] == '-') && wpIsWs(s[i - 1]) && i + 1 < s.len && wpIsWs(s[i + 1])) {
+            split_idx = i;
+            split_op = s[i];
+            break;
         }
     }
-    // Try A +/- B with matching units
-    i = 1;
-    while (i < s.len) : (i += 1) {
-        if ((s[i] == '+' || s[i] == '-') && wpIsWs(s[i - 1])) {
-            const lhs = wpTrim(s[0..i]);
-            const rhs = wpTrim(s[i + 1 ..]);
-            if (la := wpParseNumWithUnitAt(lhs, 0)) {
-                if (la.end == lhs.len) {
-                    if (rb := wpParseNumWithUnitAt(rhs, 0)) {
-                        if (rb.end == rhs.len && wpEqlIgnoreCase(la.unit, rb.unit)) {
-                            const val = if (s[i] == '+') la.num + rb.num else la.num - rb.num;
-                            s = std.fmt.allocPrint(alloc, "{s}{s}", .{ wpFmtNum6(alloc, val), la.unit }) catch s;
-                            break;
+    if (si := split_idx) {
+        const lhs = wpSimplifyMulDivTerm(alloc, s[0..si]);
+        const rhs = wpSimplifyMulDivTerm(alloc, s[si + 1 ..]);
+        if (la := wpParseNumWithUnitAt(lhs, 0)) {
+            if (la.end == lhs.len) {
+                if (rb := wpParseNumWithUnitAt(rhs, 0)) {
+                    if (rb.end == rhs.len) {
+                        let out_buf: std.ArrayListUnmanaged(u8) = .empty;
+                        if (wpEqlIgnoreCase(la.unit, rb.unit)) {
+                            const val = if (split_op == '+') la.num + rb.num else la.num - rb.num;
+                            const num_s = wpFmtNum6(alloc, val);
+                            out_buf.appendSlice(alloc, num_s) catch return inner_raw;
+                            out_buf.appendSlice(alloc, la.unit) catch return inner_raw;
+                            return out_buf.items;
                         }
+                        // Normalize "A + -B" -> "A - B" and "A - -B" -> "A + B"
+                        out_buf.appendSlice(alloc, "calc(") catch return inner_raw;
+                        out_buf.appendSlice(alloc, lhs) catch return inner_raw;
+                        if (rb.num < 0.0) {
+                            out_buf.appendSlice(alloc, if (split_op == '+') " - " else " + ") catch return inner_raw;
+                            out_buf.appendSlice(alloc, wpFmtNum6(alloc, -rb.num)) catch return inner_raw;
+                            out_buf.appendSlice(alloc, rb.unit) catch return inner_raw;
+                        } else {
+                            out_buf.appendSlice(alloc, if (split_op == '+') " + " else " - ") catch return inner_raw;
+                            out_buf.appendSlice(alloc, rhs) catch return inner_raw;
+                        }
+                        out_buf.append(alloc, ')') catch return inner_raw;
+                        return out_buf.items;
                     }
                 }
             }
         }
     }
     if (p := wpParseNumWithUnitAt(s, 0)) {
-        if (p.end == s.len) return s;
+        if (p.end == s.len) {
+            let out_buf: std.ArrayListUnmanaged(u8) = .empty;
+            out_buf.appendSlice(alloc, s) catch return inner_raw;
+            return out_buf.items;
+        }
     }
-    return std.fmt.allocPrint(alloc, "calc({s})", .{s}) catch s;
+    let calc_buf: std.ArrayListUnmanaged(u8) = .empty;
+    calc_buf.appendSlice(alloc, "calc(") catch return inner_raw;
+    calc_buf.appendSlice(alloc, s) catch return inner_raw;
+    calc_buf.append(alloc, ')') catch return inner_raw;
+    return calc_buf.items;
 }
 
 fn wpSimplifySibCalc(alloc: std.mem.Allocator, str: []const u8): []const u8 {
-    let cur = str;
+    let cur = wpEvalTrigCallsWithAngles(alloc, str);
     let pass: i32 = 0;
-    while (pass < 4) : (pass += 1) {
+    while (pass < 6) : (pass += 1) {
+        cur = wpEvalTrigCallsWithAngles(alloc, cur);
         let out: std.ArrayListUnmanaged(u8) = .empty;
         let i: usize = 0;
         while (i < cur.len) {
             if (wpStartsWithIgnoreCase(cur[i..], "calc(")) {
                 let j = i + 5;
-                let has_nested = false;
-                while (j < cur.len && cur[j] != ')') : (j += 1) {
+                let depth: i32 = 1;
+                let has_nested_fn = false;
+                while (j < cur.len && depth > 0) : (j += 1) {
                     if (cur[j] == '(') {
-                        has_nested = true;
-                        break;
+                        if (j > i + 5 && wpIsAlpha(cur[j - 1])) has_nested_fn = true;
+                        depth += 1;
+                    } else if (cur[j] == ')') {
+                        depth -= 1;
                     }
                 }
-                if (!has_nested && j < cur.len && cur[j] == ')') {
-                    const inner = cur[i + 5 .. j];
+                if (!has_nested_fn && depth == 0) {
+                    const inner = cur[i + 5 .. j - 1];
                     const simplified = wpSimplifySingleCalcInner(alloc, inner);
                     out.appendSlice(alloc, simplified) catch return cur;
-                    i = j + 1;
+                    i = j;
                     continue;
                 }
             }
             out.append(alloc, cur[i]) catch return cur;
             i += 1;
         }
-        if (std.mem.eql(u8, out.items, cur)) break;
-        cur = out.items;
+        const next_s = wpEvalTrigCallsWithAngles(alloc, out.items);
+        if (std.mem.eql(u8, next_s, cur)) break;
+        cur = next_s;
     }
     return cur;
 }
@@ -2477,7 +2712,7 @@ fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []con
                 if (raw_val[i] == '(') d += 1
                 else if (raw_val[i] == ')') d -= 1;
             }
-            const sub = raw_val[fn_start..i];
+            const sub = wpEvalTrigCallsWithAngles(wctx.alloc, raw_val[fn_start..i]);
             const has_ang = wpHasAnyAngUnit(sub);
             const sub_no_unitless = wpStripSignAbsCalls(wctx.alloc, sub);
             const has_len = wpHasAnyLenUnit(sub_no_unitless);
@@ -2989,10 +3224,126 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
     }
 }
 
+fn wpHasInheritCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 8 <= s.len) : (i += 1) {
+        const prev_ok = (i == 0) || (!wpIsAlpha(s[i - 1]) && !wpIsDigit(s[i - 1]) && s[i - 1] != '_' && s[i - 1] != '-');
+        if (prev_ok && wpStartsWithIgnoreCase(s[i..], "inherit(")) return true;
+    }
+    return false;
+}
+
+fn wpResolveInheritInStr(wctx: WpCtx, el: JSValue, raw: []const u8, depth: i32): []const u8 {
+    if (depth > 8 || !wpHasInheritCall(raw)) return raw;
+    const parent_el = wpGetParentEl(wctx.ctx, el);
+    defer JS_FreeValue(wctx.ctx, parent_el);
+    let parent_map = jsNull();
+    let has_pmap = false;
+    if (wpIsObj(parent_el)) {
+        parent_map = wpCollectRawComputedMapReadonly(wctx, parent_el, "");
+        has_pmap = wpIsObj(parent_map);
+    }
+    defer JS_FreeValue(wctx.ctx, parent_map);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const prev_ok = (i == 0) || (!wpIsAlpha(raw[i - 1]) && !wpIsDigit(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
+        if (prev_ok && wpStartsWithIgnoreCase(raw[i..], "inherit(")) {
+            let j = i + 8;
+            let d: i32 = 1;
+            let comma_pos: usize? = null;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1
+                else if (raw[j] == ',' && d == 1 && comma_pos == null) comma_pos = j;
+            }
+            if (d == 0) {
+                const inside_end = j - 1;
+                const prop_name = wpTrim(if (cp := comma_pos) raw[i + 8 .. cp] else raw[i + 8 .. inside_end]);
+                const fallback_opt: ([]const u8)? = if (cp := comma_pos) wpTrim(raw[cp + 1 .. inside_end]) else null;
+                let found_parent = false;
+                if (has_pmap && prop_name.len > 0) {
+                    if (pv := wpMapGetOpt(wctx, parent_map, prop_name)) {
+                        const pvt = wpTrim(pv);
+                        if (pvt.len > 0) {
+                            const rv = wpResolveInheritInStr(wctx, parent_el, pvt, depth + 1);
+                            out.appendSlice(wctx.alloc, rv) catch return raw;
+                            found_parent = true;
+                        }
+                    }
+                }
+                if (!found_parent) {
+                    if (fb := fallback_opt) {
+                        out.appendSlice(wctx.alloc, wpResolveInheritInStr(wctx, el, fb, depth + 1)) catch return raw;
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.append(wctx.alloc, raw[i]) catch return raw;
+        i += 1;
+    }
+    return wpTrim(out.items);
+}
+
+fn wpApplyInheritFunctions(wctx: WpCtx) {
+    const ent_fn = wpGetPropStr(wctx.ctx, wctx.computed_map, "entries");
+    defer JS_FreeValue(wctx.ctx, ent_fn);
+    if (!JS_IsFunction(wctx.ctx, ent_fn)) return;
+    const it = JS_Call(wctx.ctx, ent_fn, wctx.computed_map, 0, unsafe { @ptrCast(&wctx.element) });
+    if (jsIsException(it)) {
+        wpClearEx(wctx.ctx);
+        return;
+    }
+    defer JS_FreeValue(wctx.ctx, it);
+    const next_fn = wpGetPropStr(wctx.ctx, it, "next");
+    defer JS_FreeValue(wctx.ctx, next_fn);
+    if (!JS_IsFunction(wctx.ctx, next_fn)) return;
+
+    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    while (true) {
+        const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
+        if (jsIsException(step)) {
+            wpClearEx(wctx.ctx);
+            break;
+        }
+        defer JS_FreeValue(wctx.ctx, step);
+        const done_v = wpGetPropStr(wctx.ctx, step, "done");
+        const is_done = JS_ToBool(wctx.ctx, done_v) > 0;
+        JS_FreeValue(wctx.ctx, done_v);
+        if (is_done) break;
+        const pair = wpGetPropStr(wctx.ctx, step, "value");
+        defer JS_FreeValue(wctx.ctx, pair);
+        if (!wpIsObj(pair)) continue;
+        const j_k = JS_GetPropertyUint32(wctx.ctx, pair, 0);
+        const j_v = JS_GetPropertyUint32(wctx.ctx, pair, 1);
+        defer JS_FreeValue(wctx.ctx, j_k);
+        defer JS_FreeValue(wctx.ctx, j_v);
+        if (j_v.tag == JS_TAG_STRING) {
+            const raw_v = wpJsToStr(wctx, j_v);
+            if (wpHasInheritCall(raw_v)) {
+                const key = wpJsToStr(wctx, j_k);
+                let nv = wpResolveInheritInStr(wctx, wctx.element, raw_v, 0);
+                nv = wpSimplifySibCalc(wctx.alloc, nv);
+                updates_k.append(wctx.alloc, key) catch break;
+                updates_v.append(wctx.alloc, nv) catch break;
+            }
+        }
+    }
+    let ui: usize = 0;
+    while (ui < updates_k.items.len) : (ui += 1) {
+        wpMapSet(wctx.ctx, wctx.computed_map, updates_k.items[ui], updates_v.items[ui]);
+    }
+}
+
 fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     if (!wpIsObj(wctx.element) || wpGetIntProp(wctx.ctx, wctx.element, "nodeType", 0) != 1) return true;
 
     wpApplySiblingFunctions(wctx);
+    wpApplyInheritFunctions(wctx);
 
     if (wpMapHas(wctx.ctx, wctx.computed_map, "flow-tolerance")) {
         const ft = wpTrim(wpMapGet(wctx, wctx.computed_map, "flow-tolerance"));

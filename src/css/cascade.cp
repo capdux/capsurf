@@ -1647,6 +1647,7 @@ pub enum AlignSelf {
 
 @tls let g_cascade_viewport_w: f32 = 800.0;
 @tls let g_cascade_viewport_h: f32 = 600.0;
+@tls let g_cascade_root_lh_px: f32 = 19.2;
 
 pub enum ViewportUnitKind {
     None,
@@ -6876,6 +6877,17 @@ pub struct ComputedStyle {
                 }
                 return;
             }
+            if (tv.len > 3 && std.ascii.endsWithIgnoreCase(tv, "rlh") && !std.ascii.isAlphabetic(tv[tv.len - 4])) {
+                const num_s = std.mem.trim(u8, tv[0 .. tv.len - 3], " \t\r\n");
+                if (rlh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (_.tryClaimSlot(PROP_WIDTH, weight)) {
+                        _.width = LengthPercentageOrAuto.px(rlh_v * g_cascade_root_lh_px);
+                        _.width_reverted_to_ua = false;
+                        if (std.ascii.eqlIgnoreCase(name, "width")) _.svg_width = tv;
+                    }
+                    return;
+                }
+            }
             if (tv.len > 2 && std.ascii.endsWithIgnoreCase(tv, "lh") && !std.ascii.isAlphabetic(tv[tv.len - 3])) {
                 const num_s = std.mem.trim(u8, tv[0 .. tv.len - 2], " \t\r\n");
                 if (lh_v := std.fmt.parseFloat(f32, num_s) catch null) {
@@ -6912,6 +6924,17 @@ pub struct ComputedStyle {
                     if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = "";
                 }
                 return;
+            }
+            if (tv.len > 3 && std.ascii.endsWithIgnoreCase(tv, "rlh") && !std.ascii.isAlphabetic(tv[tv.len - 4])) {
+                const num_s = std.mem.trim(u8, tv[0 .. tv.len - 3], " \t\r\n");
+                if (rlh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
+                        _.height = LengthPercentageOrAuto.px(rlh_v * g_cascade_root_lh_px);
+                        _.height_reverted_to_ua = false;
+                        if (std.ascii.eqlIgnoreCase(name, "height")) _.svg_height = tv;
+                    }
+                    return;
+                }
             }
             if (tv.len > 2 && std.ascii.endsWithIgnoreCase(tv, "lh") && !std.ascii.isAlphabetic(tv[tv.len - 3])) {
                 const num_s = std.mem.trim(u8, tv[0 .. tv.len - 2], " \t\r\n");
@@ -13772,6 +13795,140 @@ pub struct StyleSheet {
         return null;
     }
 
+    static fn evalMediaCalcExpr(expr_raw: []const u8, vw: f64, vh: f64): f64? {
+        let s = std.mem.trim(u8, expr_raw, " \t\r\n");
+        if (s.len == 0) return null;
+        while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+            let depth: i32 = 0;
+            let wraps = true;
+            let i: usize = 0;
+            while (i < s.len) : (i += 1) {
+                if (s[i] == '(') depth += 1
+                else if (s[i] == ')') {
+                    depth -= 1;
+                    if (depth == 0 && i + 1 < s.len) {
+                        wraps = false;
+                        break;
+                    }
+                }
+            }
+            if (!wraps) break;
+            s = std.mem.trim(u8, s[1 .. s.len - 1], " \t\r\n");
+        }
+        if (s.len >= 5 && std.ascii.startsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+            return StyleSheet.evalMediaCalcExpr(s[5 .. s.len - 1], vw, vh);
+        }
+        let depth: i32 = 0;
+        let i: usize = s.len;
+        while (i > 0) {
+            i -= 1;
+            const c = s[i];
+            if (c == ')') depth += 1
+            else if (c == '(') depth -= 1
+            else if (depth == 0 && (c == '+' || c == '-') && i > 0 && cssIsWs(s[i - 1]) && i + 1 < s.len && cssIsWs(s[i + 1])) {
+                const lhs = StyleSheet.evalMediaCalcExpr(s[0..i], vw, vh) ?? return null;
+                const rhs = StyleSheet.evalMediaCalcExpr(s[i + 1 ..], vw, vh) ?? return null;
+                return if (c == '+') lhs + rhs else lhs - rhs;
+            }
+        }
+        depth = 0;
+        i = s.len;
+        while (i > 0) {
+            i -= 1;
+            const c = s[i];
+            if (c == ')') depth += 1
+            else if (c == '(') depth -= 1
+            else if (depth == 0 && (c == '*' || c == '/') && i > 0 && i + 1 < s.len) {
+                const lhs = StyleSheet.evalMediaCalcExpr(s[0..i], vw, vh) ?? return null;
+                const rhs = StyleSheet.evalMediaCalcExpr(s[i + 1 ..], vw, vh) ?? return null;
+                if (c == '*') return lhs * rhs;
+                if (rhs == 0.0) return null;
+                return lhs / rhs;
+            }
+        }
+        let k: usize = 0;
+        if (k < s.len && (s[k] == '+' || s[k] == '-')) k += 1;
+        let has_d = false;
+        while (k < s.len && std.ascii.isDigit(s[k])) : (k += 1) has_d = true;
+        if (k < s.len && s[k] == '.') {
+            k += 1;
+            while (k < s.len && std.ascii.isDigit(s[k])) : (k += 1) has_d = true;
+        }
+        if (!has_d) return null;
+        const num = std.fmt.parseFloat(f64, s[0..k]) catch return null;
+        const unit = std.mem.trim(u8, s[k..], " \t\r\n");
+        if (unit.len == 0 || std.ascii.eqlIgnoreCase(unit, "px")) return num;
+        if (std.ascii.eqlIgnoreCase(unit, "em") || std.ascii.eqlIgnoreCase(unit, "rem")) return num * 16.0;
+        if (std.ascii.eqlIgnoreCase(unit, "pt")) return num * (96.0 / 72.0);
+        if (std.ascii.eqlIgnoreCase(unit, "pc")) return num * 16.0;
+        if (std.ascii.eqlIgnoreCase(unit, "in")) return num * 96.0;
+        if (std.ascii.eqlIgnoreCase(unit, "cm")) return num * (96.0 / 2.54);
+        if (std.ascii.eqlIgnoreCase(unit, "mm")) return num * (96.0 / 25.4);
+        if (std.ascii.eqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
+        if (std.ascii.eqlIgnoreCase(unit, "ch")) return num * 8.0;
+        if (std.ascii.eqlIgnoreCase(unit, "ex")) return num * 8.0;
+        if (std.ascii.eqlIgnoreCase(unit, "lh") || std.ascii.eqlIgnoreCase(unit, "rlh")) return num * 19.2;
+        if (vp := parseViewportLength(s)) {
+            return resolveViewportUnitPx(vp.value, vp.kind, @floatCast(vw), @floatCast(vh), false);
+        }
+        return null;
+    }
+
+    static fn normalizeMediaPreludeBuf(cond: []const u8, vw: f64, vh: f64, out_buf: *[512]u8): []const u8 {
+        let out_len: usize = 0;
+        let i: usize = 0;
+        while (i < cond.len) {
+            if (i + 5 <= cond.len && std.ascii.startsWithIgnoreCase(cond[i..], "calc(")) {
+                let j: usize = i + 5;
+                let depth: i32 = 1;
+                while (j < cond.len && depth > 0) : (j += 1) {
+                    if (cond[j] == '(') depth += 1
+                    else if (cond[j] == ')') depth -= 1;
+                }
+                if (depth == 0) {
+                    if (px := StyleSheet.evalMediaCalcExpr(cond[i + 5 .. j - 1], vw, vh)) {
+                        let tmp: [48]u8 = undefined;
+                        const fs = std.fmt.bufPrint(&tmp, "{d:.4}px", .{px}) catch "";
+                        if (fs.len > 0 && out_len + fs.len <= out_buf.len) {
+                            @memcpy(out_buf[out_len .. out_len + fs.len], fs);
+                            out_len += fs.len;
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (std.ascii.isDigit(cond[i]) || (cond[i] == '.' && i + 1 < cond.len && std.ascii.isDigit(cond[i + 1]))) {
+                const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(cond[i - 1]) && cond[i - 1] != '-' && cond[i - 1] != '_');
+                if (prev_ok) {
+                    let j: usize = i;
+                    while (j < cond.len && (std.ascii.isDigit(cond[j]) || cond[j] == '.')) : (j += 1) {}
+                    const u_start = j;
+                    while (j < cond.len && std.ascii.isAlphabetic(cond[j])) : (j += 1) {}
+                    if (j > u_start) {
+                        if (vp := parseViewportLength(cond[i..j])) {
+                            const px = resolveViewportUnitPx(vp.value, vp.kind, @floatCast(vw), @floatCast(vh), false);
+                            let tmp: [48]u8 = undefined;
+                            const fs = std.fmt.bufPrint(&tmp, "{d:.4}px", .{px}) catch "";
+                            if (fs.len > 0 && out_len + fs.len <= out_buf.len) {
+                                @memcpy(out_buf[out_len .. out_len + fs.len], fs);
+                                out_len += fs.len;
+                                i = j;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            if (out_len < out_buf.len) {
+                out_buf[out_len] = cond[i];
+                out_len += 1;
+            }
+            i += 1;
+        }
+        return out_buf[0..out_len];
+    }
+
     static fn evalMediaPreludeWithMediaAndDpr(r: *const CssRule, viewport_w: f32, is_dark: bool, is_print: bool, dpr: f32): bool {
         let cond = std.mem.trim(u8, r.prelude, " \t\r\n");
         if (cond.len >= 6 && std.ascii.startsWithIgnoreCase(cond, "@media")) {
@@ -13783,11 +13940,14 @@ pub struct StyleSheet {
         if (res_match := StyleSheet.evalResolutionMediaCond(cond, dpr)) {
             return res_match;
         }
-        if (mql := MediaQueryList.parse(cond) catch null) {
+        const env_h: f64 = if (viewport_w == 800.0) @as(f64, 600.0) else @as(f64, 720.0);
+        let norm_buf: [512]u8 = undefined;
+        const eval_cond = if (cond.len <= 480) StyleSheet.normalizeMediaPreludeBuf(cond, @as(f64, viewport_w), env_h, &norm_buf) else cond;
+        if (mql := MediaQueryList.parse(eval_cond) catch null) {
             const env = MediaEnv {
                 media_type: if (is_print) MediaType.print else MediaType.screen,
                 width: @as(f64, viewport_w),
-                height: if (viewport_w == 800.0) @as(f64, 600.0) else @as(f64, 720.0),
+                height: env_h,
                 color_scheme: if (is_dark) .dark else .light,
             };
             return mql.evaluate(env);
@@ -15187,11 +15347,14 @@ pub struct Cascade {
     ) {
         const prev_vw = g_cascade_viewport_w;
         const prev_vh = g_cascade_viewport_h;
+        const prev_root_lh = g_cascade_root_lh_px;
         g_cascade_viewport_w = if (std.math.isFinite(sheet.viewport_w) && sheet.viewport_w > 0.0) sheet.viewport_w else 800.0;
         g_cascade_viewport_h = if (std.math.isFinite(sheet.viewport_h) && sheet.viewport_h > 0.0) sheet.viewport_h else 600.0;
+        g_cascade_root_lh_px = root_font_px * 1.2;
         defer {
             g_cascade_viewport_w = prev_vw;
             g_cascade_viewport_h = prev_vh;
+            g_cascade_root_lh_px = prev_root_lh;
         }
         const total = doc.nodes.items.len;
         if (out_styles.len == 0) return;
@@ -16347,6 +16510,10 @@ pub struct Cascade {
             out_styles[nid] = style;
             if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
                 effective_root_font_px = style.font_size_px;
+                const rlh = style.resolvedLineHeight();
+                if (std.math.isFinite(rlh) && rlh > 0.0) {
+                    g_cascade_root_lh_px = rlh;
+                }
             }
         }
         let dir_nid: usize = 1;

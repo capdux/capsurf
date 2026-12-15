@@ -757,6 +757,7 @@ struct IoData {
     records: std.ArrayListUnmanaged(JSValue);
     pending_microtask: bool;
     poll_scheduled: bool;
+    poll_count: u32;
     last_eval_ms: f64;
 }
 
@@ -1107,9 +1108,45 @@ fn getOverflowClipBox(ctx: *JSContext, el: JSValue): IoRect {
     };
 }
 
+fn getIframeElementForDoc(ctx: *JSContext, doc_obj: JSValue): JSValue {
+    if (!isJsObject(doc_obj)) return jsNull();
+    const fe = JS_GetPropertyStr(ctx, doc_obj, "_iframeElement");
+    if (!jsIsException(fe) && isJsObject(fe)) {
+        return fe;
+    }
+    if (jsIsException(fe)) clearPendingException(ctx) else JS_FreeValue(ctx, fe);
+    const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+    if (!jsIsException(dv) && isJsObject(dv)) {
+        const wfe = JS_GetPropertyStr(ctx, dv, "frameElement");
+        JS_FreeValue(ctx, dv);
+        if (!jsIsException(wfe) && isJsObject(wfe)) {
+            return wfe;
+        }
+        if (jsIsException(wfe)) clearPendingException(ctx) else JS_FreeValue(ctx, wfe);
+        return jsNull();
+    }
+    if (jsIsException(dv)) clearPendingException(ctx) else JS_FreeValue(ctx, dv);
+    return jsNull();
+}
+
+fn hasActiveBrowsingContext(ctx: *JSContext, doc_obj: JSValue, main_doc: JSValue): bool {
+    if (!isJsObject(doc_obj)) return false;
+    if (sameJsObject(doc_obj, main_doc)) return true;
+    const fe = getIframeElementForDoc(ctx, doc_obj);
+    if (isJsObject(fe)) {
+        JS_FreeValue(ctx, fe);
+        return true;
+    }
+    JS_FreeValue(ctx, fe);
+    const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+    const has_dv = !jsIsException(dv) && isJsObject(dv);
+    if (jsIsException(dv)) clearPendingException(ctx) else JS_FreeValue(ctx, dv);
+    return has_dv;
+}
+
 fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallback_h: f64): IoRect {
-    let w = fallback_w;
-    let h = fallback_h;
+    let w: f64 = 0.0;
+    let h: f64 = 0.0;
     if (isJsObject(doc_obj)) {
         const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
         if (!jsIsException(de) && isJsObject(de)) {
@@ -1121,8 +1158,834 @@ fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallba
             clearPendingException(ctx);
         }
         if (!jsIsException(de)) JS_FreeValue(ctx, de);
+
+        if (w <= 0.0 || h <= 0.0) {
+            const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+            if (!jsIsException(dv) && isJsObject(dv)) {
+                if (w <= 0.0) {
+                    const iw = getPropFloat(ctx, dv, "innerWidth", 0.0);
+                    if (iw > 0.0) w = iw;
+                }
+                if (h <= 0.0) {
+                    const ih = getPropFloat(ctx, dv, "innerHeight", 0.0);
+                    if (ih > 0.0) h = ih;
+                }
+            } else if (jsIsException(dv)) {
+                clearPendingException(ctx);
+            }
+            if (!jsIsException(dv)) JS_FreeValue(ctx, dv);
+        }
+
+        if (w <= 0.0 || h <= 0.0) {
+            const fe = getIframeElementForDoc(ctx, doc_obj);
+            if (isJsObject(fe)) {
+                if (w <= 0.0) {
+                    const fw = getPropFloat(ctx, fe, "clientWidth", 0.0);
+                    if (fw > 0.0) w = fw;
+                }
+                if (h <= 0.0) {
+                    const fh = getPropFloat(ctx, fe, "clientHeight", 0.0);
+                    if (fh > 0.0) h = fh;
+                }
+            }
+            JS_FreeValue(ctx, fe);
+        }
     }
+    if (w <= 0.0) w = fallback_w;
+    if (h <= 0.0) h = fallback_h;
     return IoRect{ left: 0.0, top: 0.0, right: w, bottom: h, width: w, height: h };
+}
+
+// 4x4 column-major matrix for CSS transform projection across iframes
+struct IoMat4 {
+    m: [16]f64;
+}
+
+fn ioMat4Identity(): IoMat4 {
+    return IoMat4{
+        m: [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ],
+    };
+}
+
+fn ioMat4Mul(a: IoMat4, b: IoMat4): IoMat4 {
+    let out = IoMat4{ m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
+    let col: usize = 0;
+    while (col < 4) : (col += 1) {
+        let row: usize = 0;
+        while (row < 4) : (row += 1) {
+            let sum: f64 = 0.0;
+            let k: usize = 0;
+            while (k < 4) : (k += 1) {
+                sum += a.m[k * 4 + row] * b.m[col * 4 + k];
+            }
+            out.m[col * 4 + row] = sum;
+        }
+    }
+    return out;
+}
+
+fn ioParseAngleRad(tok: []const u8): f64 {
+    const t = std.mem.trim(u8, tok, " \t\n\r");
+    if (t.len == 0) return 0.0;
+    let num_end: usize = 0;
+    if (num_end < t.len && (t[num_end] == '+' || t[num_end] == '-')) num_end += 1;
+    while (num_end < t.len && (isAsciiDigit(t[num_end]) || t[num_end] == '.' || t[num_end] == 'e' || t[num_end] == 'E' ||
+        ((t[num_end] == '+' || t[num_end] == '-') && num_end > 0 && (t[num_end - 1] == 'e' || t[num_end - 1] == 'E')))) : (num_end += 1) {}
+    if (num_end == 0) return 0.0;
+    const val = std.fmt.parseFloat(f64, t[0..num_end]) catch 0.0;
+    const unit = std.mem.trim(u8, t[num_end..], " \t\n\r");
+    if (eqIgnoreCase(unit, "rad")) return val;
+    if (eqIgnoreCase(unit, "grad")) return val * (std.math.pi / 200.0);
+    if (eqIgnoreCase(unit, "turn")) return val * (2.0 * std.math.pi);
+    return val * (std.math.pi / 180.0);
+}
+
+fn ioParseLenPx(tok: []const u8): f64 {
+    const t = std.mem.trim(u8, tok, " \t\n\r");
+    if (t.len == 0) return 0.0;
+    let num_end: usize = 0;
+    if (num_end < t.len && (t[num_end] == '+' || t[num_end] == '-')) num_end += 1;
+    while (num_end < t.len && (isAsciiDigit(t[num_end]) || t[num_end] == '.' || t[num_end] == 'e' || t[num_end] == 'E' ||
+        ((t[num_end] == '+' || t[num_end] == '-') && num_end > 0 && (t[num_end - 1] == 'e' || t[num_end - 1] == 'E')))) : (num_end += 1) {}
+    if (num_end == 0) return 0.0;
+    return std.fmt.parseFloat(f64, t[0..num_end]) catch 0.0;
+}
+
+fn ioSplitArgs(inner: []const u8, out: *[16][]const u8): usize {
+    let count: usize = 0;
+    let pos: usize = 0;
+    while (pos < inner.len && count < 16) {
+        while (pos < inner.len && (isAsciiSpace(inner[pos]) || inner[pos] == ',')) : (pos += 1) {}
+        if (pos >= inner.len) break;
+        const start = pos;
+        while (pos < inner.len && inner[pos] != ',' && !isAsciiSpace(inner[pos])) : (pos += 1) {}
+        out.*[count] = inner[start..pos];
+        count += 1;
+    }
+    return count;
+}
+
+fn parseCssTransform4x4(raw: []const u8, out_mat: *IoMat4): bool {
+    const s = std.mem.trim(u8, raw, " \t\n\r");
+    if (s.len == 0 || eqIgnoreCase(s, "none")) return false;
+    let mat = ioMat4Identity();
+    let parsed_any = false;
+    let pos: usize = 0;
+    while (pos < s.len) {
+        while (pos < s.len && isAsciiSpace(s[pos])) : (pos += 1) {}
+        if (pos >= s.len) break;
+        const fn_start = pos;
+        while (pos < s.len && s[pos] != '(' && !isAsciiSpace(s[pos])) : (pos += 1) {}
+        const fn_name = s[fn_start..pos];
+        while (pos < s.len && s[pos] != '(') : (pos += 1) {}
+        if (pos >= s.len) break;
+        pos += 1; // skip '('
+        const arg_start = pos;
+        let depth: usize = 1;
+        while (pos < s.len && depth > 0) : (pos += 1) {
+            if (s[pos] == '(') depth += 1 else if (s[pos] == ')') depth -= 1;
+        }
+        const arg_end = if (depth == 0) pos - 1 else pos;
+        const inner = s[arg_start..arg_end];
+        let args: [16][]const u8 = undefined;
+        const argc = ioSplitArgs(inner, &args);
+
+        let cur = ioMat4Identity();
+        if (eqIgnoreCase(fn_name, "matrix3d") && argc >= 16) {
+            let k: usize = 0;
+            while (k < 16) : (k += 1) {
+                cur.m[k] = ioParseLenPx(args[k]);
+            }
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "matrix") && argc >= 6) {
+            cur.m[0] = ioParseLenPx(args[0]);
+            cur.m[1] = ioParseLenPx(args[1]);
+            cur.m[4] = ioParseLenPx(args[2]);
+            cur.m[5] = ioParseLenPx(args[3]);
+            cur.m[12] = ioParseLenPx(args[4]);
+            cur.m[13] = ioParseLenPx(args[5]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "perspective") && argc >= 1) {
+            const d = ioParseLenPx(args[0]);
+            if (d > 0.0) {
+                cur.m[11] = -1.0 / d;
+            }
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "rotatex") && argc >= 1) {
+            const a = ioParseAngleRad(args[0]);
+            const cs_val = @cos(a);
+            const sn = @sin(a);
+            cur.m[5] = cs_val;
+            cur.m[6] = sn;
+            cur.m[9] = -sn;
+            cur.m[10] = cs_val;
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "rotatey") && argc >= 1) {
+            const a = ioParseAngleRad(args[0]);
+            const cs_val = @cos(a);
+            const sn = @sin(a);
+            cur.m[0] = cs_val;
+            cur.m[2] = -sn;
+            cur.m[8] = sn;
+            cur.m[10] = cs_val;
+            parsed_any = true;
+        } else if ((eqIgnoreCase(fn_name, "rotatez") || eqIgnoreCase(fn_name, "rotate")) && argc >= 1) {
+            const a = ioParseAngleRad(args[0]);
+            const cs_val = @cos(a);
+            const sn = @sin(a);
+            cur.m[0] = cs_val;
+            cur.m[1] = sn;
+            cur.m[4] = -sn;
+            cur.m[5] = cs_val;
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "translatex") && argc >= 1) {
+            cur.m[12] = ioParseLenPx(args[0]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "translatey") && argc >= 1) {
+            cur.m[13] = ioParseLenPx(args[0]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "translatez") && argc >= 1) {
+            cur.m[14] = ioParseLenPx(args[0]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "translate") && argc >= 1) {
+            cur.m[12] = ioParseLenPx(args[0]);
+            if (argc >= 2) cur.m[13] = ioParseLenPx(args[1]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "translate3d") && argc >= 3) {
+            cur.m[12] = ioParseLenPx(args[0]);
+            cur.m[13] = ioParseLenPx(args[1]);
+            cur.m[14] = ioParseLenPx(args[2]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "scale") && argc >= 1) {
+            const sx = ioParseLenPx(args[0]);
+            const sy = if (argc >= 2) ioParseLenPx(args[1]) else sx;
+            cur.m[0] = sx;
+            cur.m[5] = sy;
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "scalex") && argc >= 1) {
+            cur.m[0] = ioParseLenPx(args[0]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "scaley") && argc >= 1) {
+            cur.m[5] = ioParseLenPx(args[0]);
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "scale3d") && argc >= 3) {
+            cur.m[0] = ioParseLenPx(args[0]);
+            cur.m[5] = ioParseLenPx(args[1]);
+            cur.m[10] = ioParseLenPx(args[2]);
+            parsed_any = true;
+        }
+        mat = ioMat4Mul(mat, cur);
+    }
+    if (!parsed_any) return false;
+    out_mat.* = mat;
+    return true;
+}
+
+fn ioMat4ProjectPoint(mat: IoMat4, x: f64, y: f64, out_x: *f64, out_y: *f64): bool {
+    const px = mat.m[0] * x + mat.m[4] * y + mat.m[12];
+    const py = mat.m[1] * x + mat.m[5] * y + mat.m[13];
+    const pw = mat.m[3] * x + mat.m[7] * y + mat.m[15];
+    if (pw <= 1.0e-6) return false;
+    out_x.* = px / pw;
+    out_y.* = py / pw;
+    return true;
+}
+
+fn projectRectThroughIframeTransform(
+    mat: IoMat4,
+    local_rect: IoRect,
+    frame_w: f64,
+    frame_h: f64,
+    fe_rect: IoRect,
+): IoRect? {
+    const ox = frame_w * 0.5;
+    const oy = frame_h * 0.5;
+
+    // Project the 4 corners of the iframe itself to compute its projected center
+    const fx: [4]f64 = [-ox, frame_w - ox, frame_w - ox, -ox];
+    const fy: [4]f64 = [-oy, -oy, frame_h - oy, frame_h - oy];
+    let fmin_x: f64 = 1.0e30;
+    let fmax_x: f64 = -1.0e30;
+    let fmin_y: f64 = 1.0e30;
+    let fmax_y: f64 = -1.0e30;
+    let fpx: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    let fpy: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    let fi: usize = 0;
+    while (fi < 4) : (fi += 1) {
+        if (!ioMat4ProjectPoint(mat, fx[fi], fy[fi], &fpx[fi], &fpy[fi])) return null;
+        if (fpx[fi] < fmin_x) fmin_x = fpx[fi];
+        if (fpx[fi] > fmax_x) fmax_x = fpx[fi];
+        if (fpy[fi] < fmin_y) fmin_y = fpy[fi];
+        if (fpy[fi] > fmax_y) fmax_y = fpy[fi];
+    }
+    const f_cross1 = (fpx[1] - fpx[0]) * (fpy[2] - fpy[0]) - (fpy[1] - fpy[0]) * (fpx[2] - fpx[0]);
+    const f_cross2 = (fpx[2] - fpx[0]) * (fpy[3] - fpy[0]) - (fpy[2] - fpy[0]) * (fpx[3] - fpx[0]);
+    const f_area = 0.5 * @abs(f_cross1 + f_cross2);
+    if (f_area < 1.0e-3) return null;
+
+    // Project the 4 corners of local_rect
+    const lx: [4]f64 = [local_rect.left - ox, local_rect.right - ox, local_rect.right - ox, local_rect.left - ox];
+    const ly: [4]f64 = [local_rect.top - oy, local_rect.top - oy, local_rect.bottom - oy, local_rect.bottom - oy];
+    let min_x: f64 = 1.0e30;
+    let max_x: f64 = -1.0e30;
+    let min_y: f64 = 1.0e30;
+    let max_y: f64 = -1.0e30;
+    let ppx: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    let ppy: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    let i: usize = 0;
+    while (i < 4) : (i += 1) {
+        if (!ioMat4ProjectPoint(mat, lx[i], ly[i], &ppx[i], &ppy[i])) return null;
+        if (ppx[i] < min_x) min_x = ppx[i];
+        if (ppx[i] > max_x) max_x = ppx[i];
+        if (ppy[i] < min_y) min_y = ppy[i];
+        if (ppy[i] > max_y) max_y = ppy[i];
+    }
+
+    const fe_cx = fe_rect.left + fe_rect.width * 0.5;
+    const fe_cy = fe_rect.top + fe_rect.height * 0.5;
+    const proj_cx = (fmin_x + fmax_x) * 0.5;
+    const proj_cy = (fmin_y + fmax_y) * 0.5;
+
+    const out_left = fe_cx + (min_x - proj_cx);
+    const out_right = fe_cx + (max_x - proj_cx);
+    const out_top = fe_cy + (min_y - proj_cy);
+    const out_bottom = fe_cy + (max_y - proj_cy);
+    return IoRect{
+        left: out_left,
+        top: out_top,
+        right: out_right,
+        bottom: out_bottom,
+        width: if (out_right > out_left) out_right - out_left else 0.0,
+        height: if (out_bottom > out_top) out_bottom - out_top else 0.0,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// IntersectionObserver V2 (trackVisibility) helpers
+// ---------------------------------------------------------------------------
+
+fn ioUnionRect(a: IoRect, b: IoRect): IoRect {
+    const l = if (a.left < b.left) a.left else b.left;
+    const t = if (a.top < b.top) a.top else b.top;
+    const r = if (a.right > b.right) a.right else b.right;
+    const bt = if (a.bottom > b.bottom) a.bottom else b.bottom;
+    return IoRect{
+        left: l,
+        top: t,
+        right: r,
+        bottom: bt,
+        width: if (r > l) r - l else 0.0,
+        height: if (bt > t) bt - t else 0.0,
+    };
+}
+
+fn ioExtractShadowNums(s: []const u8, out: *[4]f64): usize {
+    let count: usize = 0;
+    let pos: usize = 0;
+    let paren_depth: usize = 0;
+    while (pos < s.len && count < 4) {
+        const ch = s[pos];
+        if (ch == '(') {
+            paren_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if (ch == ')') {
+            if (paren_depth > 0) paren_depth -= 1;
+            pos += 1;
+            continue;
+        }
+        if (paren_depth > 0 || isAsciiSpace(ch) || ch == ',') {
+            pos += 1;
+            continue;
+        }
+        const start = pos;
+        while (pos < s.len && !isAsciiSpace(s[pos]) && s[pos] != ',' && s[pos] != '(' && s[pos] != ')') : (pos += 1) {}
+        const tok = s[start..pos];
+        if (tok.len == 0) continue;
+        const c0 = tok[0];
+        if (isAsciiDigit(c0) || c0 == '+' || c0 == '-' || c0 == '.') {
+            let num_end: usize = 0;
+            if (num_end < tok.len && (tok[num_end] == '+' || tok[num_end] == '-')) num_end += 1;
+            while (num_end < tok.len && (isAsciiDigit(tok[num_end]) || tok[num_end] == '.')) : (num_end += 1) {}
+            if (num_end > 0 && !(num_end == 1 && (tok[0] == '+' || tok[0] == '-' || tok[0] == '.'))) {
+                out.*[count] = std.fmt.parseFloat(f64, tok[0..num_end]) catch 0.0;
+                count += 1;
+            }
+        }
+    }
+    return count;
+}
+
+fn expandRectByShadowAndFilter(ctx: *JSContext, cs: JSValue, base_rect: IoRect, out_rect: *IoRect): bool {
+    let cur = base_rect;
+    let expanded = false;
+    let buf: [256]u8 = undefined;
+
+    // 1. box-shadow
+    const bs = getCssPropTrimmedLower(ctx, cs, "boxShadow", buf[0..]);
+    if (bs.len > 0 && !std.mem.eql(u8, bs, "none")) {
+        let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        const cnt = ioExtractShadowNums(bs, &nums);
+        if (cnt >= 2) {
+            const dx = nums[0];
+            const dy = nums[1];
+            const blur = if (cnt >= 3) @abs(nums[2]) else 0.0;
+            const spread = if (cnt >= 4) nums[3] else 0.0;
+            const pad = spread + blur;
+            const sr = IoRect{
+                left: base_rect.left + dx - pad,
+                top: base_rect.top + dy - pad,
+                right: base_rect.right + dx + pad,
+                bottom: base_rect.bottom + dy + pad,
+                width: (base_rect.right + dx + pad) - (base_rect.left + dx - pad),
+                height: (base_rect.bottom + dy + pad) - (base_rect.top + dy - pad),
+            };
+            if (sr.width > 0.0 && sr.height > 0.0) {
+                cur = if (cur.width > 0.0 && cur.height > 0.0) ioUnionRect(cur, sr) else sr;
+                expanded = true;
+            }
+        }
+    }
+
+    // 2. text-shadow
+    const ts = getCssPropTrimmedLower(ctx, cs, "textShadow", buf[0..]);
+    if (ts.len > 0 && !std.mem.eql(u8, ts, "none")) {
+        let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        const cnt = ioExtractShadowNums(ts, &nums);
+        if (cnt >= 2) {
+            const dx = nums[0];
+            const dy = nums[1];
+            const blur = if (cnt >= 3) @abs(nums[2]) else 0.0;
+            const sr = IoRect{
+                left: base_rect.left + dx - blur,
+                top: base_rect.top + dy - blur,
+                right: base_rect.right + dx + blur,
+                bottom: base_rect.bottom + dy + blur,
+                width: (base_rect.right + dx + blur) - (base_rect.left + dx - blur),
+                height: (base_rect.bottom + dy + blur) - (base_rect.top + dy - blur),
+            };
+            if (sr.width > 0.0 && sr.height > 0.0) {
+                cur = if (cur.width > 0.0 && cur.height > 0.0) ioUnionRect(cur, sr) else sr;
+                expanded = true;
+            }
+        }
+    }
+
+    // 3. filter (blur, drop-shadow, url(#...))
+    const fl = getCssPropTrimmedLower(ctx, cs, "filter", buf[0..]);
+    if (fl.len > 0 && !std.mem.eql(u8, fl, "none")) {
+        if (idx := std.mem.indexOf(u8, fl, "blur(")) {
+            const sub = fl[idx + 5 ..];
+            let end_i: usize = 0;
+            while (end_i < sub.len && sub[end_i] != ')') : (end_i += 1) {}
+            const r = @abs(ioParseLenPx(sub[0..end_i]));
+            if (r > 0.0) {
+                const pad = r * 3.0;
+                const fr = IoRect{
+                    left: base_rect.left - pad,
+                    top: base_rect.top - pad,
+                    right: base_rect.right + pad,
+                    bottom: base_rect.bottom + pad,
+                    width: base_rect.width + 2.0 * pad,
+                    height: base_rect.height + 2.0 * pad,
+                };
+                cur = if (cur.width > 0.0 && cur.height > 0.0) ioUnionRect(cur, fr) else fr;
+                expanded = true;
+            }
+        }
+        if (idx := std.mem.indexOf(u8, fl, "drop-shadow(")) {
+            const sub = fl[idx + 12 ..];
+            let end_i: usize = 0;
+            let depth: usize = 1;
+            while (end_i < sub.len && depth > 0) : (end_i += 1) {
+                if (sub[end_i] == '(') depth += 1 else if (sub[end_i] == ')') depth -= 1;
+            }
+            const inner_end = if (depth == 0) end_i - 1 else end_i;
+            let nums: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+            const cnt = ioExtractShadowNums(sub[0..inner_end], &nums);
+            if (cnt >= 2) {
+                const dx = nums[0];
+                const dy = nums[1];
+                const blur = if (cnt >= 3) @abs(nums[2]) * 3.0 else 0.0;
+                const fr = IoRect{
+                    left: base_rect.left + dx - blur,
+                    top: base_rect.top + dy - blur,
+                    right: base_rect.right + dx + blur,
+                    bottom: base_rect.bottom + dy + blur,
+                    width: (base_rect.right + dx + blur) - (base_rect.left + dx - blur),
+                    height: (base_rect.bottom + dy + blur) - (base_rect.top + dy - blur),
+                };
+                if (fr.width > 0.0 && fr.height > 0.0) {
+                    cur = if (cur.width > 0.0 && cur.height > 0.0) ioUnionRect(cur, fr) else fr;
+                    expanded = true;
+                }
+            }
+        }
+        if (std.mem.indexOf(u8, fl, "url(") != null) {
+            const base_dim = if (base_rect.width > base_rect.height) base_rect.width else base_rect.height;
+            const pad = base_dim * 0.5 + 30.0;
+            const fr = IoRect{
+                left: base_rect.left - pad,
+                top: base_rect.top - pad,
+                right: base_rect.right + pad,
+                bottom: base_rect.bottom + pad,
+                width: base_rect.width + 2.0 * pad,
+                height: base_rect.height + 2.0 * pad,
+            };
+            cur = if (cur.width > 0.0 && cur.height > 0.0) ioUnionRect(cur, fr) else fr;
+            expanded = true;
+        }
+    }
+
+    out_rect.* = cur;
+    return expanded;
+}
+
+fn hasAncestorVisualEffect(ctx: *JSContext, el: JSValue): bool {
+    let cur = JS_DupValue(ctx, el);
+    let buf: [64]u8 = undefined;
+    while (isJsObject(cur)) {
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        const nt = if (jsIsException(nt_v)) 0.0 else toFiniteFloat(ctx, nt_v, 0.0);
+        if (jsIsException(nt_v)) clearPendingException(ctx) else JS_FreeValue(ctx, nt_v);
+        if (nt != 1.0) break;
+
+        const cs = callGetComputedStyle(ctx, cur);
+        if (isJsObject(cs)) {
+            const op_s = getCssPropTrimmedLower(ctx, cs, "opacity", buf[0..]);
+            if (op_s.len > 0) {
+                const op = std.fmt.parseFloat(f64, op_s) catch 1.0;
+                if (op < 0.9999) {
+                    JS_FreeValue(ctx, cs);
+                    JS_FreeValue(ctx, cur);
+                    return true;
+                }
+            }
+            const vis_s = getCssPropTrimmedLower(ctx, cs, "visibility", buf[0..]);
+            if (std.mem.eql(u8, vis_s, "hidden") || std.mem.eql(u8, vis_s, "collapse")) {
+                JS_FreeValue(ctx, cs);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            const fl_s = getCssPropTrimmedLower(ctx, cs, "filter", buf[0..]);
+            if (fl_s.len > 0 && !std.mem.eql(u8, fl_s, "none")) {
+                JS_FreeValue(ctx, cs);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            const bf_s = getCssPropTrimmedLower(ctx, cs, "backdropFilter", buf[0..]);
+            if (bf_s.len > 0 && !std.mem.eql(u8, bf_s, "none")) {
+                JS_FreeValue(ctx, cs);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            const mb_s = getCssPropTrimmedLower(ctx, cs, "mixBlendMode", buf[0..]);
+            if (mb_s.len > 0 && !std.mem.eql(u8, mb_s, "normal")) {
+                JS_FreeValue(ctx, cs);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, cs);
+
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(next)) {
+            clearPendingException(ctx);
+            next = jsNull();
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn getEffectiveZIndex(ctx: *JSContext, el: JSValue): i32 {
+    let cur = JS_DupValue(ctx, el);
+    let buf: [32]u8 = undefined;
+    while (isJsObject(cur)) {
+        const cs = callGetComputedStyle(ctx, cur);
+        if (isJsObject(cs)) {
+            const pos_s = getCssPropTrimmedLower(ctx, cs, "position", buf[0..]);
+            const is_pos = pos_s.len > 0 && !std.mem.eql(u8, pos_s, "static");
+            if (is_pos) {
+                const zi_s = getCssPropTrimmedLower(ctx, cs, "zIndex", buf[0..]);
+                if (zi_s.len > 0 && !std.mem.eql(u8, zi_s, "auto")) {
+                    const zi = std.fmt.parseInt(i32, zi_s, 10) catch 0;
+                    JS_FreeValue(ctx, cs);
+                    JS_FreeValue(ctx, cur);
+                    return zi;
+                }
+            }
+        }
+        JS_FreeValue(ctx, cs);
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(next)) {
+            clearPendingException(ctx);
+            next = jsNull();
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return 0;
+}
+
+fn isNodeAncestorOf(ctx: *JSContext, anc: JSValue, desc: JSValue): bool {
+    let cur = JS_DupValue(ctx, desc);
+    while (isJsObject(cur)) {
+        if (sameJsObject(cur, anc)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(next)) {
+            clearPendingException(ctx);
+            next = jsNull();
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn isSkippedOcclusionTag(ctx: *JSContext, el: JSValue): bool {
+    let buf: [32]u8 = undefined;
+    const tag = getCssPropTrimmedLower(ctx, el, "tagName", buf[0..]);
+    if (std.mem.eql(u8, tag, "script") ||
+        std.mem.eql(u8, tag, "style") ||
+        std.mem.eql(u8, tag, "defs") ||
+        std.mem.eql(u8, tag, "head") ||
+        std.mem.eql(u8, tag, "meta") ||
+        std.mem.eql(u8, tag, "title") ||
+        std.mem.eql(u8, tag, "link") ||
+        std.mem.eql(u8, tag, "pre"))
+    {
+        return true;
+    }
+    const id_s = getCssPropTrimmedLower(ctx, el, "id", buf[0..]);
+    if (std.mem.eql(u8, id_s, "log")) return true;
+    return false;
+}
+
+fn getNearestSvgRect(ctx: *JSContext, el: JSValue): IoRect {
+    let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (jsIsException(cur)) {
+        clearPendingException(ctx);
+        return IoRect{ left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 };
+    }
+    let buf: [32]u8 = undefined;
+    while (isJsObject(cur)) {
+        const tag = getCssPropTrimmedLower(ctx, cur, "tagName", buf[0..]);
+        if (std.mem.eql(u8, tag, "svg")) {
+            const r = callGetBoundingClientRect(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            return r;
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(next)) {
+            clearPendingException(ctx);
+            next = jsNull();
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return IoRect{ left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 };
+}
+
+fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target_rect: IoRect): bool {
+    if (!isJsObject(target_doc) || target_rect.width <= 0.0 || target_rect.height <= 0.0) return false;
+    const body = JS_GetPropertyStr(ctx, target_doc, "body");
+    if (jsIsException(body) || !isJsObject(body)) {
+        if (jsIsException(body)) clearPendingException(ctx) else JS_FreeValue(ctx, body);
+        return false;
+    }
+
+    const target_z = getEffectiveZIndex(ctx, target);
+    let stack = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        for (v of stack.items) {
+            JS_FreeValue(ctx, v);
+        }
+        stack.deinit(std.heap.c_allocator);
+    }
+
+    // Push body's children in reverse order for pre-order DFS
+    const b_children = JS_GetPropertyStr(ctx, body, "children");
+    JS_FreeValue(ctx, body);
+    if (!jsIsException(b_children) && isJsObject(b_children)) {
+        const blen_f = getPropFloat(ctx, b_children, "length", 0.0);
+        const blen: u32 = if (blen_f > 0.0) u32(blen_f) else 0;
+        let bi: u32 = blen;
+        while (bi > 0) {
+            bi -= 1;
+            const ch = JS_GetPropertyUint32(ctx, b_children, bi);
+            if (!jsIsException(ch) && isJsObject(ch)) {
+                stack.append(std.heap.c_allocator, ch) catch { JS_FreeValue(ctx, ch); };
+            } else if (jsIsException(ch)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, ch);
+            }
+        }
+    } else if (jsIsException(b_children)) {
+        clearPendingException(ctx);
+    }
+    if (!jsIsException(b_children)) JS_FreeValue(ctx, b_children);
+
+    let seen_target = false;
+    let visited: usize = 0;
+    let buf: [64]u8 = undefined;
+    while (stack.items.len > 0 && visited < 512) {
+        const el = stack.pop().?;
+        visited += 1;
+
+        if (sameJsObject(el, target)) {
+            seen_target = true;
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+
+        if (isSkippedOcclusionTag(ctx, el)) {
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+
+        const is_anc_of_target = isNodeAncestorOf(ctx, el, target);
+        const cs = callGetComputedStyle(ctx, el);
+        let skip_subtree = false;
+        let is_vis_hidden = false;
+        if (isJsObject(cs)) {
+            const disp_s = getCssPropTrimmedLower(ctx, cs, "display", buf[0..]);
+            if (std.mem.eql(u8, disp_s, "none")) {
+                skip_subtree = true;
+            } else {
+                const op_s = getCssPropTrimmedLower(ctx, cs, "opacity", buf[0..]);
+                if (op_s.len > 0) {
+                    const op = std.fmt.parseFloat(f64, op_s) catch 1.0;
+                    if (op <= 0.0) skip_subtree = true;
+                }
+            }
+            const vis_s = getCssPropTrimmedLower(ctx, cs, "visibility", buf[0..]);
+            if (std.mem.eql(u8, vis_s, "hidden") || std.mem.eql(u8, vis_s, "collapse")) {
+                is_vis_hidden = true;
+            }
+        }
+
+        if (skip_subtree) {
+            JS_FreeValue(ctx, cs);
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+
+        if (!is_anc_of_target && !is_vis_hidden) {
+            const el_z = getEffectiveZIndex(ctx, el);
+            const painted_after = (el_z > target_z) || (el_z == target_z && seen_target);
+            if (painted_after) {
+                let el_rect = callGetBoundingClientRect(ctx, el);
+                let paint_rect = el_rect;
+                let has_effect = false;
+                if (isJsObject(cs)) {
+                    if (el_rect.width <= 0.0 && el_rect.height <= 0.0) {
+                        const fl_s = getCssPropTrimmedLower(ctx, cs, "filter", buf[0..]);
+                        if (fl_s.len > 0 && !std.mem.eql(u8, fl_s, "none")) {
+                            const svg_r = getNearestSvgRect(ctx, el);
+                            if (svg_r.width > 0.0 && svg_r.height > 0.0) {
+                                el_rect = svg_r;
+                                paint_rect = svg_r;
+                            }
+                        }
+                    }
+                    has_effect = expandRectByShadowAndFilter(ctx, cs, el_rect, &paint_rect);
+                }
+                * = has_effect;
+                if (paint_rect.width > 0.0 && paint_rect.height > 0.0) {
+                    const overlaps = paint_rect.left < target_rect.right &&
+                        paint_rect.right > target_rect.left &&
+                        paint_rect.top < target_rect.bottom &&
+                        paint_rect.bottom > target_rect.top;
+                    if (overlaps) {
+                        JS_FreeValue(ctx, cs);
+                        JS_FreeValue(ctx, el);
+                        return true;
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, cs);
+
+        // Push children in reverse order
+        const children = JS_GetPropertyStr(ctx, el, "children");
+        if (!jsIsException(children) && isJsObject(children)) {
+            const clen_f = getPropFloat(ctx, children, "length", 0.0);
+            const clen: u32 = if (clen_f > 0.0) u32(clen_f) else 0;
+            let ci: u32 = clen;
+            while (ci > 0) {
+                ci -= 1;
+                const ch = JS_GetPropertyUint32(ctx, children, ci);
+                if (!jsIsException(ch) && isJsObject(ch)) {
+                    stack.append(std.heap.c_allocator, ch) catch { JS_FreeValue(ctx, ch); };
+                } else if (jsIsException(ch)) {
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, ch);
+                }
+            }
+        } else if (jsIsException(children)) {
+            clearPendingException(ctx);
+        }
+        if (!jsIsException(children)) JS_FreeValue(ctx, children);
+        JS_FreeValue(ctx, el);
+    }
+
+    return false;
+}
+
+fn computeTargetVisibility(ctx: *JSContext, target: JSValue, target_doc: JSValue, target_rect: IoRect): bool {
+    if (hasAncestorVisualEffect(ctx, target)) return false;
+    if (isOccludedInDoc(ctx, target, target_doc, target_rect)) return false;
+
+    let cur_doc = JS_DupValue(ctx, target_doc);
+    let depth: usize = 0;
+    while (depth < 16 && isJsObject(cur_doc)) : (depth += 1) {
+        const fe = getIframeElementForDoc(ctx, cur_doc);
+        if (!isJsObject(fe)) {
+            JS_FreeValue(ctx, fe);
+            break;
+        }
+        if (hasAncestorVisualEffect(ctx, fe)) {
+            JS_FreeValue(ctx, fe);
+            JS_FreeValue(ctx, cur_doc);
+            return false;
+        }
+        const parent_doc = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+        if (!jsIsException(parent_doc) && isJsObject(parent_doc)) {
+            const fe_rect = callGetBoundingClientRect(ctx, fe);
+            if (isOccludedInDoc(ctx, fe, parent_doc, fe_rect)) {
+                JS_FreeValue(ctx, parent_doc);
+                JS_FreeValue(ctx, fe);
+                JS_FreeValue(ctx, cur_doc);
+                return false;
+            }
+            JS_FreeValue(ctx, fe);
+            JS_FreeValue(ctx, cur_doc);
+            cur_doc = parent_doc;
+        } else {
+            if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+            JS_FreeValue(ctx, fe);
+            break;
+        }
+    }
+    JS_FreeValue(ctx, cur_doc);
+    return true;
 }
 
 fn getOrCreateActiveIoList(ctx: *JSContext): JSValue {
@@ -1259,10 +2122,9 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
     if (data.targets.items.len == 0) return;
 
     const now_ms = getNowMs(ctx);
-    if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) < f64(data.delay)) {
+    if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) <= f64(data.delay)) {
         return;
     }
-    data.last_eval_ms = now_ms;
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -1273,15 +2135,28 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
     const vh = getPropFloat(ctx, global, "innerHeight", 1080.0);
 
     let root_is_element = false;
+    let root_doc = JS_DupValue(ctx, doc);
+    defer JS_FreeValue(ctx, root_doc);
     let base_root = getDocViewportRect(ctx, doc, vw, vh);
     if (isJsObject(data.root) && !sameJsObject(data.root, doc)) {
         const rnt_v = JS_GetPropertyStr(ctx, data.root, "nodeType");
         const rnt = if (jsIsException(rnt_v)) 0.0 else toFiniteFloat(ctx, rnt_v, 0.0);
         if (jsIsException(rnt_v)) clearPendingException(ctx); else JS_FreeValue(ctx, rnt_v);
         if (rnt == 9.0) {
+            JS_FreeValue(ctx, root_doc);
+            root_doc = JS_DupValue(ctx, data.root);
             base_root = getDocViewportRect(ctx, data.root, vw, vh);
         } else if (rnt == 1.0) {
             root_is_element = true;
+            const r_od = JS_GetPropertyStr(ctx, data.root, "ownerDocument");
+            if (!jsIsException(r_od) && isJsObject(r_od)) {
+                JS_FreeValue(ctx, root_doc);
+                root_doc = r_od;
+            } else if (jsIsException(r_od)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, r_od);
+            }
             const root_cs = callGetComputedStyle(ctx, data.root);
             const root_clipped = isJsObject(root_cs) && (isOverflowClipped(ctx, root_cs, "overflow") ||
                 isOverflowClipped(ctx, root_cs, "overflowX") ||
@@ -1321,6 +2196,27 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         height: exp_h,
     };
 
+    // Document/viewport root is also a scroll container, so scrollMargin applies to clipping against it
+    let root_clip_box = expanded_root;
+    if (!root_is_element) {
+        const rsmT = evalIoMarginPx(data.scroll_margin.tokens[0], base_root.height);
+        const rsmR = evalIoMarginPx(data.scroll_margin.tokens[1], base_root.width);
+        const rsmB = evalIoMarginPx(data.scroll_margin.tokens[2], base_root.height);
+        const rsmL = evalIoMarginPx(data.scroll_margin.tokens[3], base_root.width);
+        const rcl = expanded_root.left - rsmL;
+        const rct = expanded_root.top - rsmT;
+        const rcr = expanded_root.right + rsmR;
+        const rcb = expanded_root.bottom + rsmB;
+        root_clip_box = IoRect{
+            left: rcl,
+            top: rct,
+            right: rcr,
+            bottom: rcb,
+            width: if (rcr > rcl) rcr - rcl else 0.0,
+            height: if (rcb > rct) rcb - rct else 0.0,
+        };
+    }
+
     const new_entries = JS_NewArray(ctx);
     if (jsIsException(new_entries)) {
         clearPendingException(ctx);
@@ -1333,11 +2229,31 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         const target = data.targets.items[ti].target;
         if (!isJsObject(target)) continue;
 
+        let target_doc = JS_GetPropertyStr(ctx, target, "ownerDocument");
+        if (jsIsException(target_doc) || !isJsObject(target_doc)) {
+            if (jsIsException(target_doc)) clearPendingException(ctx); else JS_FreeValue(ctx, target_doc);
+            target_doc = JS_DupValue(ctx, doc);
+        }
+
+        // For implicit root, skip targets in detached documents (no active browsing context)
+        if (!isJsObject(data.root) && !hasActiveBrowsingContext(ctx, target_doc, doc)) {
+            JS_FreeValue(ctx, target_doc);
+            continue;
+        }
+
         const conn_v = JS_GetPropertyStr(ctx, target, "isConnected");
         const is_conn = if (jsIsException(conn_v)) false else jsToBool(ctx, conn_v);
         if (jsIsException(conn_v)) clearPendingException(ctx); else JS_FreeValue(ctx, conn_v);
 
-        if (!is_conn || isIoNodeBoxless(ctx, target)) {
+        let doc_mismatch = false;
+        if (isJsObject(data.root) && !sameJsObject(data.root, target_doc) && isJsObject(target_doc)) {
+            if (!sameJsObject(root_doc, target_doc)) {
+                doc_mismatch = true;
+            }
+        }
+
+        if (!is_conn || doc_mismatch || isIoNodeBoxless(ctx, target)) {
+            JS_FreeValue(ctx, target_doc);
             const key = "false|-1|false";
             let changed = true;
             if (lk := data.targets.items[ti].last_key) {
@@ -1372,26 +2288,6 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
             continue;
         }
 
-        // Check ownerDocument compatibility
-        let target_doc = JS_GetPropertyStr(ctx, target, "ownerDocument");
-        if (jsIsException(target_doc) || !isJsObject(target_doc)) {
-            if (jsIsException(target_doc)) clearPendingException(ctx); else JS_FreeValue(ctx, target_doc);
-            target_doc = JS_DupValue(ctx, doc);
-        }
-        if (isJsObject(data.root) && !sameJsObject(data.root, target_doc) && isJsObject(target_doc)) {
-            const root_od = JS_GetPropertyStr(ctx, data.root, "ownerDocument");
-            let doc_mismatch = false;
-            if (!jsIsException(root_od) && isJsObject(root_od) && !sameJsObject(root_od, target_doc)) {
-                doc_mismatch = true;
-            }
-            if (jsIsException(root_od)) clearPendingException(ctx); else JS_FreeValue(ctx, root_od);
-            if (doc_mismatch) {
-                JS_FreeValue(ctx, target_doc);
-                continue;
-            }
-        }
-        JS_FreeValue(ctx, target_doc);
-
         const target_rect = callGetBoundingClientRect(ctx, target);
 
         let in_root_tree = true;
@@ -1410,22 +2306,29 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 
                 const anc_cs = callGetComputedStyle(ctx, anc);
                 if (isJsObject(anc_cs)) {
-                    const is_ov_clipped = isOverflowClipped(ctx, anc_cs, "overflow") ||
-                        isOverflowClipped(ctx, anc_cs, "overflowX") ||
-                        isOverflowClipped(ctx, anc_cs, "overflowY");
-                    if (is_ov_clipped) {
+                    let clip_x = isOverflowClipped(ctx, anc_cs, "overflowX");
+                    let clip_y = isOverflowClipped(ctx, anc_cs, "overflowY");
+                    if (!clip_x && !clip_y && isOverflowClipped(ctx, anc_cs, "overflow")) {
+                        clip_x = true;
+                        clip_y = true;
+                    }
+                    if (clip_x || clip_y) {
                         const ar = getOverflowClipBox(ctx, anc);
                         const smT = evalIoMarginPx(data.scroll_margin.tokens[0], ar.height);
                         const smR = evalIoMarginPx(data.scroll_margin.tokens[1], ar.width);
                         const smB = evalIoMarginPx(data.scroll_margin.tokens[2], ar.height);
                         const smL = evalIoMarginPx(data.scroll_margin.tokens[3], ar.width);
+                        const cl_l = if (clip_x) ar.left - smL else -1.0e15;
+                        const cl_r = if (clip_x) ar.right + smR else 1.0e15;
+                        const cl_t = if (clip_y) ar.top - smT else -1.0e15;
+                        const cl_b = if (clip_y) ar.bottom + smB else 1.0e15;
                         const clip_box = IoRect{
-                            left: ar.left - smL,
-                            top: ar.top - smT,
-                            right: ar.right + smR,
-                            bottom: ar.bottom + smB,
-                            width: (ar.right + smR) - (ar.left - smL),
-                            height: (ar.bottom + smB) - (ar.top - smT),
+                            left: cl_l,
+                            top: cl_t,
+                            right: cl_r,
+                            bottom: cl_b,
+                            width: cl_r - cl_l,
+                            height: cl_b - cl_t,
                         };
                         clipped = clipIoRect(clipped.?, clip_box);
                         if (clipped == null) {
@@ -1465,11 +2368,168 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
             JS_FreeValue(ctx, anc);
         }
 
-        if (c_box := clipped) {
-            clipped = clipIoRect(c_box, expanded_root);
+        // Cross-frame (iframe) clipping & coordinate translation up to root_doc
+        let accum_dx: f64 = 0.0;
+        let accum_dy: f64 = 0.0;
+        let had_frame_transform = false;
+        let saved_local_clipped: IoRect? = null;
+        if (clipped != null && !root_is_element && !sameJsObject(target_doc, root_doc)) {
+            let cur_doc = JS_DupValue(ctx, target_doc);
+            let fdepth: usize = 0;
+            let tf_buf: [256]u8 = undefined;
+            while (fdepth < 16 && clipped != null && isJsObject(cur_doc) && !sameJsObject(cur_doc, root_doc)) : (fdepth += 1) {
+                const fe = getIframeElementForDoc(ctx, cur_doc);
+                if (!isJsObject(fe)) {
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+                const fe_conn_v = JS_GetPropertyStr(ctx, fe, "isConnected");
+                const fe_conn = if (jsIsException(fe_conn_v)) false else jsToBool(ctx, fe_conn_v);
+                if (jsIsException(fe_conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, fe_conn_v);
+                if (!fe_conn || isIoNodeBoxless(ctx, fe)) {
+                    clipped = null;
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+
+                // Clip against this iframe's viewport (expanded by scrollMargin)
+                const frame_vp = getDocViewportRect(ctx, cur_doc, vw, vh);
+                const fsmT = evalIoMarginPx(data.scroll_margin.tokens[0], frame_vp.height);
+                const fsmR = evalIoMarginPx(data.scroll_margin.tokens[1], frame_vp.width);
+                const fsmB = evalIoMarginPx(data.scroll_margin.tokens[2], frame_vp.height);
+                const fsmL = evalIoMarginPx(data.scroll_margin.tokens[3], frame_vp.width);
+                const frame_clip = IoRect{
+                    left: frame_vp.left - fsmL,
+                    top: frame_vp.top - fsmT,
+                    right: frame_vp.right + fsmR,
+                    bottom: frame_vp.bottom + fsmB,
+                    width: (frame_vp.right + fsmR) - (frame_vp.left - fsmL),
+                    height: (frame_vp.bottom + fsmB) - (frame_vp.top - fsmT),
+                };
+                clipped = clipIoRect(clipped.?, frame_clip);
+                if (clipped == null) {
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+                if (fdepth == 0) saved_local_clipped = clipped;
+
+                // Map from iframe coordinate space to parent document coordinate space
+                const fe_rect = callGetBoundingClientRect(ctx, fe);
+                const fe_cs = callGetComputedStyle(ctx, fe);
+                let tf_mat = ioMat4Identity();
+                let has_tf = false;
+                if (isJsObject(fe_cs)) {
+                    const tf_s = getCssPropTrimmedLower(ctx, fe_cs, "transform", tf_buf[0..]);
+                    has_tf = parseCssTransform4x4(tf_s, &tf_mat);
+                }
+                JS_FreeValue(ctx, fe_cs);
+
+                if (has_tf) {
+                    had_frame_transform = true;
+                    const fw = if (frame_vp.width > 0.0) frame_vp.width else fe_rect.width;
+                    const fh = if (frame_vp.height > 0.0) frame_vp.height else fe_rect.height;
+                    clipped = projectRectThroughIframeTransform(tf_mat, clipped.?, fw, fh, fe_rect);
+                    if (clipped == null) {
+                        JS_FreeValue(ctx, fe);
+                        break;
+                    }
+                } else {
+                    const fe_cl = getPropFloat(ctx, fe, "clientLeft", 0.0);
+                    const fe_ct = getPropFloat(ctx, fe, "clientTop", 0.0);
+                    const dx = fe_rect.left + fe_cl;
+                    const dy = fe_rect.top + fe_ct;
+                    accum_dx += dx;
+                    accum_dy += dy;
+                    const cr = clipped.?;
+                    clipped = IoRect{
+                        left: cr.left + dx,
+                        top: cr.top + dy,
+                        right: cr.right + dx,
+                        bottom: cr.bottom + dy,
+                        width: cr.width,
+                        height: cr.height,
+                    };
+                }
+
+                // Walk overflow-clipped ancestors of iframe in parent document
+                let panc = getContainingBlockParent(ctx, fe);
+                while (clipped != null && isJsObject(panc)) {
+                    const pnt_v = JS_GetPropertyStr(ctx, panc, "nodeType");
+                    const pnt = if (jsIsException(pnt_v)) 0.0 else toFiniteFloat(ctx, pnt_v, 0.0);
+                    if (jsIsException(pnt_v)) clearPendingException(ctx) else JS_FreeValue(ctx, pnt_v);
+                    if (pnt != 1.0) break;
+                    const panc_cs = callGetComputedStyle(ctx, panc);
+                    if (isJsObject(panc_cs)) {
+                        let p_clip_x = isOverflowClipped(ctx, panc_cs, "overflowX");
+                        let p_clip_y = isOverflowClipped(ctx, panc_cs, "overflowY");
+                        if (!p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
+                            p_clip_x = true;
+                            p_clip_y = true;
+                        }
+                        if (p_clip_x || p_clip_y) {
+                            const par = getOverflowClipBox(ctx, panc);
+                            const psmT = evalIoMarginPx(data.scroll_margin.tokens[0], par.height);
+                            const psmR = evalIoMarginPx(data.scroll_margin.tokens[1], par.width);
+                            const psmB = evalIoMarginPx(data.scroll_margin.tokens[2], par.height);
+                            const psmL = evalIoMarginPx(data.scroll_margin.tokens[3], par.width);
+                            const pcl_l = if (p_clip_x) par.left - psmL else -1.0e15;
+                            const pcl_r = if (p_clip_x) par.right + psmR else 1.0e15;
+                            const pcl_t = if (p_clip_y) par.top - psmT else -1.0e15;
+                            const pcl_b = if (p_clip_y) par.bottom + psmB else 1.0e15;
+                            const pclip_box = IoRect{
+                                left: pcl_l,
+                                top: pcl_t,
+                                right: pcl_r,
+                                bottom: pcl_b,
+                                width: pcl_r - pcl_l,
+                                height: pcl_b - pcl_t,
+                            };
+                            clipped = clipIoRect(clipped.?, pclip_box);
+                        }
+                    }
+                    JS_FreeValue(ctx, panc_cs);
+                    const next_panc = getContainingBlockParent(ctx, panc);
+                    JS_FreeValue(ctx, panc);
+                    panc = next_panc;
+                }
+                JS_FreeValue(ctx, panc);
+
+                const parent_doc = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+                JS_FreeValue(ctx, fe);
+                if (!jsIsException(parent_doc) && isJsObject(parent_doc)) {
+                    JS_FreeValue(ctx, cur_doc);
+                    cur_doc = parent_doc;
+                } else {
+                    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+                    break;
+                }
+            }
+            JS_FreeValue(ctx, cur_doc);
         }
 
-        const is_intersecting = clipped != null;
+        if (c_box := clipped) {
+            clipped = clipIoRect(c_box, root_clip_box);
+        }
+
+        // Convert intersectionRect back to target's coordinate space if translated across iframes
+        if (c_box := clipped) {
+            if (had_frame_transform) {
+                if (sl := saved_local_clipped) {
+                    clipped = sl;
+                }
+            } else if (accum_dx != 0.0 || accum_dy != 0.0) {
+                clipped = IoRect{
+                    left: c_box.left - accum_dx,
+                    top: c_box.top - accum_dy,
+                    right: c_box.right - accum_dx,
+                    bottom: c_box.bottom - accum_dy,
+                    width: c_box.width,
+                    height: c_box.height,
+                };
+            }
+        }
+
+        const geom_intersecting = clipped != null;
         let ratio: f64 = 0.0;
         if (c_box := clipped) {
             const target_area = target_rect.width * target_rect.height;
@@ -1487,15 +2547,24 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         let thi: usize = 0;
         while (thi < data.thresholds.len) : (thi += 1) {
             const th = data.thresholds[thi];
-            if (if (th == 0.0) is_intersecting else ratio >= th) {
+            if (if (th == 0.0) geom_intersecting else ratio >= th) {
                 thresh_idx = i32(thi);
             }
         }
 
+        const is_intersecting = thresh_idx >= 0;
+        let is_visible = false;
+        if (data.track_visibility && is_intersecting) {
+            if (c_box := clipped) {
+                is_visible = computeTargetVisibility(ctx, target, target_doc, c_box);
+            }
+        }
+        JS_FreeValue(ctx, target_doc);
+
         const key_str = std.fmt.allocPrint(
             std.heap.c_allocator,
-            "{}|{}|false",
-            .{ is_intersecting, thresh_idx },
+            "{}|{}|{}",
+            .{ is_intersecting, thresh_idx, is_visible },
         ) catch null;
 
         let key_changed = true;
@@ -1527,7 +2596,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                 bcr_rect,
                 ir_rect,
                 is_intersecting,
-                false,
+                is_visible,
                 ratio,
                 JS_DupValue(ctx, target),
             );
@@ -1540,6 +2609,10 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         } else if (ks := key_str) {
             std.heap.c_allocator.free(ks);
         }
+    }
+
+    if (entry_count > 0 || data.last_eval_ms == 0.0) {
+        data.last_eval_ms = now_ms;
     }
 
     if (entry_count > 0) {
@@ -1581,8 +2654,9 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         const data = unsafe { @as(*IoData, @ptrCast(ptr)) };
         data.poll_scheduled = false;
         if (data.targets.items.len > 0) {
+            data.poll_count += 1;
             evaluateIntersectionObserver(ctx, obs_val, data);
-            if (data.targets.items.len > 0) {
+            if (data.targets.items.len > 0 && data.poll_count < 30) {
                 scheduleIoPollTimer(ctx, obs_val, data);
             }
         }
@@ -1605,7 +2679,8 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         return;
     }
     data.poll_scheduled = true;
-    let args: [2]JSValue = [cb, jsInt(50)];
+    const poll_ms: i32 = if (data.delay > 0) 25 else 50;
+    let args: [2]JSValue = [cb, jsInt(poll_ms)];
     const r = unsafe { JS_Call(ctx, st_fn, global, 2, @ptrCast(&args)) };
     if (jsIsException(r)) {
         clearPendingException(ctx);
@@ -1897,6 +2972,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         records: std.ArrayListUnmanaged(JSValue).empty,
         pending_microtask: false,
         poll_scheduled: false,
+        poll_count: 0,
         last_eval_ms: 0.0,
     };
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -1998,8 +3074,19 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     const ptr = webidlCheckBrand(ctx, this_val, g_io_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*IoData, @ptrCast(ptr.?)) };
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'unobserve' on 'IntersectionObserver': 1 argument required, but only 0 present.");
+    }
     const el = getArg(argc, argv, 0);
+    if (!isJsObject(el)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'unobserve' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+    }
+    const nt_v = JS_GetPropertyStr(ctx, el, "nodeType");
+    const nt = if (jsIsException(nt_v)) 0.0 else toFiniteFloat(ctx, nt_v, 0.0);
+    if (jsIsException(nt_v)) clearPendingException(ctx) else JS_FreeValue(ctx, nt_v);
+    if (nt != 1.0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'unobserve' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+    }
 
     let idx: usize = 0;
     while (idx < data.targets.items.len) : (idx += 1) {
@@ -2071,6 +3158,7 @@ struct RoData {
     disconnected: bool;
     pending_microtask: bool;
     poll_scheduled: bool;
+    poll_count: u32;
     last_eval_ms: f64;
 }
 
@@ -2337,6 +3425,7 @@ fn scheduleRoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *RoData) {
         disconnected: false,
         pending_microtask: false,
         poll_scheduled: false,
+        poll_count: 0,
         last_eval_ms: 0.0,
     };
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }

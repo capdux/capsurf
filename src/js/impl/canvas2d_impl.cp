@@ -18,6 +18,8 @@ import {
 } from "cap:gfx";
 import { PngCodec } from "../../render/png.cp";
 import { decodePngRgba } from "../../render/image_codec.cp";
+import { decodeGifStrict, GifImage } from "cap:image";
+import { decompressZlib } from "cap:deflate";
 import {
     JSRuntime,
     JSContext,
@@ -26,6 +28,8 @@ import {
     JSValue,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
@@ -2520,6 +2524,9 @@ struct GradientStop {
     r: u8;
     g: u8;
     b: u8;
+    r_f: f64;
+    g_f: f64;
+    b_f: f64;
     a: f64;
 }
 
@@ -2527,6 +2534,7 @@ struct CanvasGradientNative {
     kind: CanvasGradientKind;
     coords: [6]f64;
     stops: std.ArrayListUnmanaged(GradientStop);
+    has_css4_color: bool;
 }
 
 @c fn qjs_canvas_gradient_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -2545,6 +2553,7 @@ fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords:
         kind: kind,
         coords: coords,
         stops: .empty,
+        has_css4_color: false,
     };
     const obj = JS_NewObjectClass(ctx, g_canvas_gradient_class_id);
     if (jsIsException(obj)) {
@@ -2578,17 +2587,26 @@ fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords:
     defer JS_FreeCString(ctx, c_ptr);
     const s = std.mem.trim(u8, unsafe { c_ptr.?[0..len] }, " \t\r\n");
 
-    let stop = GradientStop{ offset: offset, r: 0, g: 0, b: 0, a: 1.0 };
+    let stop = GradientStop{ offset: offset, r: 0, g: 0, b: 0, r_f: 0.0, g_f: 0.0, b_f: 0.0, a: 1.0 };
     if (std.ascii.eqlIgnoreCase(s, "currentcolor")) {
         stop.r = 0;
         stop.g = 0;
         stop.b = 0;
+        stop.r_f = 0.0;
+        stop.g_f = 0.0;
+        stop.b_f = 0.0;
         stop.a = 1.0;
-    } else if (c := parseCanvasCssColor(s)) {
-        stop.r = c.r;
-        stop.g = c.g;
-        stop.b = c.b;
-        stop.a = @as(f64, @floatFromInt(c.a)) / 255.0;
+    } else if (pc := c2dParseColorFull(s, null)) {
+        stop.r_f = pc.r_f;
+        stop.g_f = pc.g_f;
+        stop.b_f = pc.b_f;
+        stop.a = pc.a_f;
+        stop.r = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.r_f * 255.0)))));
+        stop.g = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.g_f * 255.0)))));
+        stop.b = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.b_f * 255.0)))));
+        if (pc.is_css4) {
+            grad.has_css4_color = true;
+        }
     } else {
         return webidlThrowDOMException(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': The value provided could not be parsed as a color.", "SyntaxError");
     }
@@ -3961,7 +3979,471 @@ fn c2dValidateFuncColorArgs(fname: []const u8, inner: []const u8): bool {
     return true;
 }
 
-fn parseCanvasCssColor(raw_s: []const u8): (CssColor)? {
+struct C2dParsedColor {
+    r_f: f64;
+    g_f: f64;
+    b_f: f64;
+    a_f: f64;
+    is_css4: bool;
+}
+
+fn c2dSrgbToLinear(c: f64): f64 {
+    if (c <= 0.04045) return c / 12.92;
+    return std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
+}
+
+fn c2dLinearToSrgb(c_in: f64): f64 {
+    const c = @max(0.0, @min(1.0, c_in));
+    if (c <= 0.0031308) return 12.92 * c;
+    return 1.055 * std.math.pow(f64, c, 1.0 / 2.4) - 0.055;
+}
+
+fn c2dCbrtSigned(v: f64): f64 {
+    if (v == 0.0) return 0.0;
+    if (v < 0.0) return -std.math.pow(f64, -v, 1.0 / 3.0);
+    return std.math.pow(f64, v, 1.0 / 3.0);
+}
+
+fn c2dSrgbToOklab(r: f64, g: f64, b: f64): [3]f64 {
+    const lr = c2dSrgbToLinear(r);
+    const lg = c2dSrgbToLinear(g);
+    const lb = c2dSrgbToLinear(b);
+    const l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb;
+    const m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb;
+    const s = 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb;
+    const l_ = c2dCbrtSigned(l);
+    const m_ = c2dCbrtSigned(m);
+    const s_ = c2dCbrtSigned(s);
+    const out: [3]f64 = [
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+    ];
+    return out;
+}
+
+fn c2dOklabToSrgb(L: f64, a: f64, b: f64): [3]f64 {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+    const lr = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    const lb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    const out: [3]f64 = [c2dLinearToSrgb(lr), c2dLinearToSrgb(lg), c2dLinearToSrgb(lb)];
+    return out;
+}
+
+fn c2dAppendShortFloat(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), v_in: f64) {
+    let v = v_in;
+    if (@abs(v) < 1.0e-7) v = 0.0;
+    let buf: [48]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "{d:.6}", .{v}) catch return;
+    let end = s.len;
+    if (std.mem.indexOfScalar(u8, s, '.') != null) {
+        while (end > 0 && s[end - 1] == '0') {
+            end -= 1;
+        }
+        if (end > 0 && s[end - 1] == '.') {
+            end -= 1;
+        }
+    }
+    if (end == 0 || (end == 2 && s[0] == '-' && s[1] == '0')) {
+        out.append(alloc, '0') catch {};
+        return;
+    }
+    out.appendSlice(alloc, s[0..end]) catch {};
+}
+
+fn formatCssColor4Srgb(r_f: f64, g_f: f64, b_f: f64, a_f: f64): ([]u8)? {
+    const alloc = std.heap.c_allocator;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.appendSlice(alloc, "color(srgb ") catch {
+        out.deinit(alloc);
+        return null;
+    };
+    c2dAppendShortFloat(alloc, &out, r_f);
+    out.append(alloc, ' ') catch {};
+    c2dAppendShortFloat(alloc, &out, g_f);
+    out.append(alloc, ' ') catch {};
+    c2dAppendShortFloat(alloc, &out, b_f);
+    const ac = @max(0.0, @min(1.0, a_f));
+    if (ac < 1.0 - 1.0e-7) {
+        out.appendSlice(alloc, " / ") catch {};
+        c2dAppendShortFloat(alloc, &out, ac);
+    }
+    out.append(alloc, ')') catch {};
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn c2dSplitTopLevel(s: []const u8, delim: u8, out_parts: [][]const u8): usize {
+    let count: usize = 0;
+    let depth: i32 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= s.len) : (i += 1) {
+        if (i < s.len) {
+            if (s[i] == '(') depth += 1 else if (s[i] == ')') depth -= 1;
+        }
+        if (i == s.len || (depth == 0 && s[i] == delim)) {
+            if (count < out_parts.len) {
+                out_parts[count] = std.mem.trim(u8, s[start..i], " \t\r\n");
+                count += 1;
+            }
+            start = i + 1;
+        }
+    }
+    return count;
+}
+
+fn c2dSplitTopLevelTokens(s: []const u8, out_toks: [][]const u8): usize {
+    let count: usize = 0;
+    let depth: i32 = 0;
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && c2dIsSpace(s[i])) : (i += 1) {}
+        if (i >= s.len) break;
+        if (s[i] == '/' && depth == 0) {
+            if (count < out_toks.len) {
+                out_toks[count] = s[i .. i + 1];
+                count += 1;
+            }
+            i += 1;
+            continue;
+        }
+        const start = i;
+        while (i < s.len) : (i += 1) {
+            const ch = s[i];
+            if (ch == '(') {
+                depth += 1;
+            } else if (ch == ')') {
+                if (depth > 0) depth -= 1;
+            } else if (depth == 0 && (c2dIsSpace(ch) || ch == '/')) {
+                break;
+            }
+        }
+        if (i > start && count < out_toks.len) {
+            out_toks[count] = s[start..i];
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn c2dParsePercent01(tok: []const u8): f64? {
+    if (tok.len < 2 || tok[tok.len - 1] != '%') return null;
+    const num = std.fmt.parseFloat(f64, tok[0 .. tok.len - 1]) catch return null;
+    if (!std.math.isFinite(num) || num < 0.0 || num > 100.0) return null;
+    return num / 100.0;
+}
+
+fn c2dParseRelChannel(tok: []const u8, orig: C2dParsedColor, is_rgb255: bool, is_alpha: bool): f64? {
+    if (std.ascii.eqlIgnoreCase(tok, "none")) return 0.0;
+    if (std.ascii.eqlIgnoreCase(tok, "r")) return orig.r_f;
+    if (std.ascii.eqlIgnoreCase(tok, "g")) return orig.g_f;
+    if (std.ascii.eqlIgnoreCase(tok, "b")) return orig.b_f;
+    if (std.ascii.eqlIgnoreCase(tok, "alpha")) return orig.a_f;
+    if (tok.len >= 2 && tok[tok.len - 1] == '%') {
+        const num = std.fmt.parseFloat(f64, tok[0 .. tok.len - 1]) catch return null;
+        if (!std.math.isFinite(num)) return null;
+        return num / 100.0;
+    }
+    const num = std.fmt.parseFloat(f64, tok) catch return null;
+    if (!std.math.isFinite(num)) return null;
+    if (is_rgb255 && !is_alpha) return num / 255.0;
+    return num;
+}
+
+fn c2dParseColorMixItem(raw_item: []const u8, current_col: (CssColor)?, out_pct: *f64, out_has_pct: *bool): (C2dParsedColor)? {
+    let toks: [8][]const u8 = ["", "", "", "", "", "", "", ""];
+    const n = c2dSplitTopLevelTokens(raw_item, toks[0..]);
+    if (n == 0 || n > 2) return null;
+    out_has_pct.* = false;
+    out_pct.* = 0.5;
+    if (n == 1) {
+        return c2dParseColorFull(toks[0], current_col);
+    }
+    if (p := c2dParsePercent01(toks[1])) {
+        out_has_pct.* = true;
+        out_pct.* = p;
+        return c2dParseColorFull(toks[0], current_col);
+    }
+    if (p := c2dParsePercent01(toks[0])) {
+        out_has_pct.* = true;
+        out_pct.* = p;
+        return c2dParseColorFull(toks[1], current_col);
+    }
+    return null;
+}
+
+fn c2dParseColorFull(raw_s: []const u8, current_col: (CssColor)?): (C2dParsedColor)? {
+    const s = std.mem.trim(u8, raw_s, " \t\r\n");
+    if (s.len == 0) return null;
+
+    if (std.ascii.eqlIgnoreCase(s, "currentcolor")) {
+        if (cc := current_col) {
+            return C2dParsedColor{
+                r_f: @as(f64, @floatFromInt(cc.r)) / 255.0,
+                g_f: @as(f64, @floatFromInt(cc.g)) / 255.0,
+                b_f: @as(f64, @floatFromInt(cc.b)) / 255.0,
+                a_f: @as(f64, @floatFromInt(cc.a)) / 255.0,
+                is_css4: false,
+            };
+        }
+        return C2dParsedColor{ r_f: 0.0, g_f: 0.0, b_f: 0.0, a_f: 1.0, is_css4: false };
+    }
+
+    if (lparen := std.mem.indexOfScalar(u8, s, '(')) {
+        if (s[s.len - 1] == ')') {
+            const fname = std.mem.trim(u8, s[0..lparen], " \t\r\n");
+            const inner = std.mem.trim(u8, s[lparen + 1 .. s.len - 1], " \t\r\n");
+
+            // 1. color-mix(in <space>, <c1> [p1%], <c2> [p2%])
+            if (std.ascii.eqlIgnoreCase(fname, "color-mix")) {
+                let parts: [4][]const u8 = ["", "", "", ""];
+                const pn = c2dSplitTopLevel(inner, ',', parts[0..]);
+                if (pn != 3) return null;
+                let sp_toks: [4][]const u8 = ["", "", "", ""];
+                const sn = c2dSplitTopLevelTokens(parts[0], sp_toks[0..]);
+                if (sn < 2 || !std.ascii.eqlIgnoreCase(sp_toks[0], "in")) return null;
+                const space = sp_toks[1];
+                let p1: f64 = 0.5; let has_p1 = false;
+                let p2: f64 = 0.5; let has_p2 = false;
+                const c1 = c2dParseColorMixItem(parts[1], current_col, &p1, &has_p1) orelse return null;
+                const c2 = c2dParseColorMixItem(parts[2], current_col, &p2, &has_p2) orelse return null;
+                if (!has_p1 && !has_p2) {
+                    p1 = 0.5; p2 = 0.5;
+                } else if (has_p1 && !has_p2) {
+                    p2 = 1.0 - p1;
+                } else if (!has_p1 && has_p2) {
+                    p1 = 1.0 - p2;
+                }
+                const sum = p1 + p2;
+                if (sum <= 0.0) return null;
+                let alpha_mult: f64 = 1.0;
+                if (sum < 1.0) {
+                    alpha_mult = sum;
+                }
+                const w1 = p1 / sum;
+                const w2 = p2 / sum;
+                const out_a = (c1.a_f * w1 + c2.a_f * w2) * alpha_mult;
+                const denom = c1.a_f * w1 + c2.a_f * w2;
+                if (std.ascii.eqlIgnoreCase(space, "srgb")) {
+                    if (denom <= 1.0e-12) {
+                        return C2dParsedColor{ r_f: 0.0, g_f: 0.0, b_f: 0.0, a_f: 0.0, is_css4: true };
+                    }
+                    const mr = (c1.r_f * c1.a_f * w1 + c2.r_f * c2.a_f * w2) / denom;
+                    const mg = (c1.g_f * c1.a_f * w1 + c2.g_f * c2.a_f * w2) / denom;
+                    const mb = (c1.b_f * c1.a_f * w1 + c2.b_f * c2.a_f * w2) / denom;
+                    return C2dParsedColor{ r_f: mr, g_f: mg, b_f: mb, a_f: out_a, is_css4: true };
+                } else if (std.ascii.eqlIgnoreCase(space, "srgb-linear")) {
+                    if (denom <= 1.0e-12) {
+                        return C2dParsedColor{ r_f: 0.0, g_f: 0.0, b_f: 0.0, a_f: 0.0, is_css4: true };
+                    }
+                    const mr = (c2dSrgbToLinear(c1.r_f) * c1.a_f * w1 + c2dSrgbToLinear(c2.r_f) * c2.a_f * w2) / denom;
+                    const mg = (c2dSrgbToLinear(c1.g_f) * c1.a_f * w1 + c2dSrgbToLinear(c2.g_f) * c2.a_f * w2) / denom;
+                    const mb = (c2dSrgbToLinear(c1.b_f) * c1.a_f * w1 + c2dSrgbToLinear(c2.b_f) * c2.a_f * w2) / denom;
+                    return C2dParsedColor{ r_f: c2dLinearToSrgb(mr), g_f: c2dLinearToSrgb(mg), b_f: c2dLinearToSrgb(mb), a_f: out_a, is_css4: true };
+                } else if (std.ascii.eqlIgnoreCase(space, "oklab")) {
+                    if (denom <= 1.0e-12) {
+                        return C2dParsedColor{ r_f: 0.0, g_f: 0.0, b_f: 0.0, a_f: 0.0, is_css4: true };
+                    }
+                    const o1 = c2dSrgbToOklab(c1.r_f, c1.g_f, c1.b_f);
+                    const o2 = c2dSrgbToOklab(c2.r_f, c2.g_f, c2.b_f);
+                    const mL = (o1[0] * c1.a_f * w1 + o2[0] * c2.a_f * w2) / denom;
+                    const ma = (o1[1] * c1.a_f * w1 + o2[1] * c2.a_f * w2) / denom;
+                    const mb = (o1[2] * c1.a_f * w1 + o2[2] * c2.a_f * w2) / denom;
+                    const rgb = c2dOklabToSrgb(mL, ma, mb);
+                    return C2dParsedColor{ r_f: rgb[0], g_f: rgb[1], b_f: rgb[2], a_f: out_a, is_css4: true };
+                }
+                return null;
+            }
+
+            // 2. color(...) - both absolute color(srgb r g b [/ a]) and relative color(from <orig> srgb r g b [/ a])
+            if (std.ascii.eqlIgnoreCase(fname, "color")) {
+                let toks: [12][]const u8 = ["", "", "", "", "", "", "", "", "", "", "", ""];
+                const tn = c2dSplitTopLevelTokens(inner, toks[0..]);
+                if (tn >= 6 && std.ascii.eqlIgnoreCase(toks[0], "from")) {
+                    const orig = c2dParseColorFull(toks[1], current_col) orelse return null;
+                    const space = toks[2];
+                    if (!std.ascii.eqlIgnoreCase(space, "srgb") && !std.ascii.eqlIgnoreCase(space, "srgb-linear")) return null;
+                    const r_v = c2dParseRelChannel(toks[3], orig, false, false) orelse return null;
+                    const g_v = c2dParseRelChannel(toks[4], orig, false, false) orelse return null;
+                    const b_v = c2dParseRelChannel(toks[5], orig, false, false) orelse return null;
+                    let a_v: f64 = orig.a_f;
+                    if (tn == 8 && std.mem.eql(u8, toks[6], "/")) {
+                        a_v = c2dParseRelChannel(toks[7], orig, false, true) orelse return null;
+                    } else if (tn != 6) {
+                        return null;
+                    }
+                    if (std.ascii.eqlIgnoreCase(space, "srgb-linear")) {
+                        return C2dParsedColor{ r_f: c2dLinearToSrgb(r_v), g_f: c2dLinearToSrgb(g_v), b_f: c2dLinearToSrgb(b_v), a_f: @max(0.0, @min(1.0, a_v)), is_css4: true };
+                    }
+                    return C2dParsedColor{ r_f: r_v, g_f: g_v, b_f: b_v, a_f: @max(0.0, @min(1.0, a_v)), is_css4: true };
+                } else if (tn >= 4) {
+                    const space = toks[0];
+                    if (!std.ascii.eqlIgnoreCase(space, "srgb") && !std.ascii.eqlIgnoreCase(space, "srgb-linear")) return null;
+                    const dummy = C2dParsedColor{ r_f: 0.0, g_f: 0.0, b_f: 0.0, a_f: 1.0, is_css4: true };
+                    const r_v = c2dParseRelChannel(toks[1], dummy, false, false) orelse return null;
+                    const g_v = c2dParseRelChannel(toks[2], dummy, false, false) orelse return null;
+                    const b_v = c2dParseRelChannel(toks[3], dummy, false, false) orelse return null;
+                    let a_v: f64 = 1.0;
+                    if (tn == 6 && std.mem.eql(u8, toks[4], "/")) {
+                        a_v = c2dParseRelChannel(toks[5], dummy, false, true) orelse return null;
+                    } else if (tn != 4) {
+                        return null;
+                    }
+                    if (std.ascii.eqlIgnoreCase(space, "srgb-linear")) {
+                        return C2dParsedColor{ r_f: c2dLinearToSrgb(r_v), g_f: c2dLinearToSrgb(g_v), b_f: c2dLinearToSrgb(b_v), a_f: @max(0.0, @min(1.0, a_v)), is_css4: true };
+                    }
+                    return C2dParsedColor{ r_f: r_v, g_f: g_v, b_f: b_v, a_f: @max(0.0, @min(1.0, a_v)), is_css4: true };
+                }
+                return null;
+            }
+
+            // 3. Relative rgb(from <orig> r g b [/ a]) / rgba(from <orig> r g b [/ a])
+            if (std.ascii.eqlIgnoreCase(fname, "rgb") || std.ascii.eqlIgnoreCase(fname, "rgba")) {
+                let toks: [10][]const u8 = ["", "", "", "", "", "", "", "", "", ""];
+                const tn = c2dSplitTopLevelTokens(inner, toks[0..]);
+                if (tn >= 5 && std.ascii.eqlIgnoreCase(toks[0], "from")) {
+                    const orig = c2dParseColorFull(toks[1], current_col) orelse return null;
+                    const r_v = c2dParseRelChannel(toks[2], orig, true, false) orelse return null;
+                    const g_v = c2dParseRelChannel(toks[3], orig, true, false) orelse return null;
+                    const b_v = c2dParseRelChannel(toks[4], orig, true, false) orelse return null;
+                    let a_v: f64 = orig.a_f;
+                    if (tn == 7 && std.mem.eql(u8, toks[5], "/")) {
+                        a_v = c2dParseRelChannel(toks[6], orig, true, true) orelse return null;
+                    } else if (tn != 5) {
+                        return null;
+                    }
+                    return C2dParsedColor{
+                        r_f: @max(0.0, @min(1.0, r_v)),
+                        g_f: @max(0.0, @min(1.0, g_v)),
+                        b_f: @max(0.0, @min(1.0, b_v)),
+                        a_f: @max(0.0, @min(1.0, a_v)),
+                        is_css4: true,
+                    };
+                }
+            }
+        }
+    }
+
+    if (legacy := parseCanvasCssColorLegacy(s)) {
+        return C2dParsedColor{
+            r_f: @as(f64, @floatFromInt(legacy.r)) / 255.0,
+            g_f: @as(f64, @floatFromInt(legacy.g)) / 255.0,
+            b_f: @as(f64, @floatFromInt(legacy.b)) / 255.0,
+            a_f: @as(f64, @floatFromInt(legacy.a)) / 255.0,
+            is_css4: false,
+        };
+    }
+    return null;
+}
+
+fn c2dReadColorChannelVal(ctx: *JSContext, v: JSValue, out_f: *f64): bool {
+    if (v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64) {
+        let f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &f, v) < 0) {
+            clearPendingException(ctx);
+            return false;
+        }
+        if (!std.math.isFinite(f)) return false;
+        out_f.* = f;
+        return true;
+    }
+    if (v.tag == JS_TAG_OBJECT) {
+        const val_p = unsafe { JS_GetPropertyStr(ctx, v, "value") };
+        const unit_p = unsafe { JS_GetPropertyStr(ctx, v, "unit") };
+        defer JS_FreeValue(ctx, val_p);
+        defer JS_FreeValue(ctx, unit_p);
+        if ((val_p.tag == JS_TAG_INT || val_p.tag == JS_TAG_FLOAT64) && unit_p.tag == JS_TAG_STRING) {
+            let num: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &num, val_p) < 0 || !std.math.isFinite(num)) {
+                clearPendingException(ctx);
+                return false;
+            }
+            let ulen: usize = 0;
+            const uptr = JS_ToCStringLen2(ctx, &ulen, unit_p, 0);
+            if (uptr == null) {
+                clearPendingException(ctx);
+                return false;
+            }
+            defer JS_FreeCString(ctx, uptr);
+            const u = unsafe { uptr.?[0..ulen] };
+            if (std.ascii.eqlIgnoreCase(u, "percent")) {
+                out_f.* = num / 100.0;
+                return true;
+            }
+            if (std.ascii.eqlIgnoreCase(u, "number")) {
+                out_f.* = num;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn c2dExtractColorObject(ctx: *JSContext, val: JSValue, out_r: *u8, out_g: *u8, out_b: *u8, out_a: *u8): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const rv = unsafe { JS_GetPropertyStr(ctx, val, "r") };
+    const gv = unsafe { JS_GetPropertyStr(ctx, val, "g") };
+    const bv = unsafe { JS_GetPropertyStr(ctx, val, "b") };
+    defer JS_FreeValue(ctx, rv);
+    defer JS_FreeValue(ctx, gv);
+    defer JS_FreeValue(ctx, bv);
+    if (jsIsUndefined(rv) || jsIsUndefined(gv) || jsIsUndefined(bv)) return false;
+
+    let rf: f64 = 0.0;
+    let gf: f64 = 0.0;
+    let bf: f64 = 0.0;
+    if (!c2dReadColorChannelVal(ctx, rv, &rf)) return false;
+    if (!c2dReadColorChannelVal(ctx, gv, &gf)) return false;
+    if (!c2dReadColorChannelVal(ctx, bv, &bf)) return false;
+
+    let af: f64 = 1.0;
+    const alphav = unsafe { JS_GetPropertyStr(ctx, val, "alpha") };
+    defer JS_FreeValue(ctx, alphav);
+    if (!jsIsUndefined(alphav)) {
+        if (!c2dReadColorChannelVal(ctx, alphav, &af)) return false;
+    } else {
+        const av = unsafe { JS_GetPropertyStr(ctx, val, "a") };
+        defer JS_FreeValue(ctx, av);
+        if (!jsIsUndefined(av)) {
+            if (!c2dReadColorChannelVal(ctx, av, &af)) return false;
+        }
+    }
+
+    out_r.* = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(@max(0.0, @min(1.0, rf)) * 255.0)))));
+    out_g.* = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(@max(0.0, @min(1.0, gf)) * 255.0)))));
+    out_b.* = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(@max(0.0, @min(1.0, bf)) * 255.0)))));
+    out_a.* = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(@max(0.0, @min(1.0, af)) * 255.0)))));
+    return true;
+}
+
+@c fn qjs_css_rgb_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    if (argc < 3) return webidlThrowTypeError(ctx, "Failed to construct 'CSSRGB': 3 arguments required.");
+    const obj = JS_NewObject(ctx);
+    if (jsIsException(obj)) return obj;
+    const r_v = getArg(argc, argv, 0);
+    const g_v = getArg(argc, argv, 1);
+    const b_v = getArg(argc, argv, 2);
+    const a_v = if (argc >= 4 && !jsIsUndefined(getArg(argc, argv, 3))) getArg(argc, argv, 3) else jsFloat(1.0);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "r", JS_DupValue(ctx, r_v));
+        * = JS_SetPropertyStr(ctx, obj, "g", JS_DupValue(ctx, g_v));
+        * = JS_SetPropertyStr(ctx, obj, "b", JS_DupValue(ctx, b_v));
+        * = JS_SetPropertyStr(ctx, obj, "alpha", JS_DupValue(ctx, a_v));
+    }
+    return obj;
+}
+
+fn parseCanvasCssColorLegacy(raw_s: []const u8): (CssColor)? {
     const s = std.mem.trim(u8, raw_s, " \t\r\n");
     if (s.len == 0) return null;
     if (sys_c := c2dLookupSystemColor(s)) {
@@ -3990,6 +4472,18 @@ fn parseCanvasCssColor(raw_s: []const u8): (CssColor)? {
         }
     }
     return CssColor.parse(s);
+}
+
+fn parseCanvasCssColor(raw_s: []const u8): (CssColor)? {
+    if (pc := c2dParseColorFull(raw_s, null)) {
+        return CssColor{
+            r: @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.r_f * 255.0))))),
+            g: @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.g_f * 255.0))))),
+            b: @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.b_f * 255.0))))),
+            a: @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.a_f * 255.0))))),
+        };
+    }
+    return null;
 }
 
 fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
@@ -5588,19 +6082,33 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
                             const lo = stops[lo_idx];
                             const hi = stops[lo_idx + 1];
                             const frac = (t - lo.offset) / (hi.offset - lo.offset);
-                            // Premultiplied alpha interpolation per Canvas 2D spec
-                            const pa0 = lo.a;
-                            const pa1 = hi.a;
-                            a = pa0 + frac * (pa1 - pa0);
-                            if (a <= 1.0e-9) {
-                                r = 0; g = 0; b = 0; a = 0.0;
+                            if (grad.has_css4_color) {
+                                // CSS Color 4 OKLab interpolation when any stop uses color()/color-mix()/relative color
+                                const pa0 = lo.a;
+                                const pa1 = hi.a;
+                                a = pa0 + frac * (pa1 - pa0);
+                                if (a <= 1.0e-9) {
+                                    r = 0; g = 0; b = 0; a = 0.0;
+                                } else {
+                                    const o0 = c2dSrgbToOklab(lo.r_f, lo.g_f, lo.b_f);
+                                    const o1 = c2dSrgbToOklab(hi.r_f, hi.g_f, hi.b_f);
+                                    const pL = (o0[0] * pa0 + frac * (o1[0] * pa1 - o0[0] * pa0)) / a;
+                                    const pA = (o0[1] * pa0 + frac * (o1[1] * pa1 - o0[1] * pa0)) / a;
+                                    const pB = (o0[2] * pa0 + frac * (o1[2] * pa1 - o0[2] * pa0)) / a;
+                                    const rgb = c2dOklabToSrgb(pL, pA, pB);
+                                    r = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(rgb[0] * 255.0)))));
+                                    g = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(rgb[1] * 255.0)))));
+                                    b = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(rgb[2] * 255.0)))));
+                                }
                             } else {
-                                const pr = @as(f64, @floatFromInt(lo.r)) * pa0 + frac * (@as(f64, @floatFromInt(hi.r)) * pa1 - @as(f64, @floatFromInt(lo.r)) * pa0);
-                                const pg = @as(f64, @floatFromInt(lo.g)) * pa0 + frac * (@as(f64, @floatFromInt(hi.g)) * pa1 - @as(f64, @floatFromInt(lo.g)) * pa0);
-                                const pb = @as(f64, @floatFromInt(lo.b)) * pa0 + frac * (@as(f64, @floatFromInt(hi.b)) * pa1 - @as(f64, @floatFromInt(lo.b)) * pa0);
-                                r = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pr / a)))));
-                                g = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pg / a)))));
-                                b = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pb / a)))));
+                                // Legacy Canvas 2D spec: straight (non-premultiplied) sRGB RGBA interpolation
+                                a = lo.a + frac * (hi.a - lo.a);
+                                const rf = @as(f64, @floatFromInt(lo.r)) + frac * (@as(f64, @floatFromInt(hi.r)) - @as(f64, @floatFromInt(lo.r)));
+                                const gf = @as(f64, @floatFromInt(lo.g)) + frac * (@as(f64, @floatFromInt(hi.g)) - @as(f64, @floatFromInt(lo.g)));
+                                const bf = @as(f64, @floatFromInt(lo.b)) + frac * (@as(f64, @floatFromInt(hi.b)) - @as(f64, @floatFromInt(lo.b)));
+                                r = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(rf)))));
+                                g = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(gf)))));
+                                b = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(bf)))));
                             }
                         }
                     }
@@ -6441,6 +6949,234 @@ fn c2dGetAttrStrOwned(ctx: *JSContext, obj: JSValue, attr: []const u8): ([]u8)? 
     return jsValToOwnedString(ctx, res);
 }
 
+fn c2dPaeth(a: u8, b: u8, c: u8): u8 {
+    const ai: i32 = @intCast(a);
+    const bi: i32 = @intCast(b);
+    const ci: i32 = @intCast(c);
+    const p = ai + bi - ci;
+    const pa = @abs(p - ai);
+    const pb = @abs(p - bi);
+    const pc = @abs(p - ci);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+fn c2dReadBeU32(bytes: []const u8, off: usize): u32 {
+    return (@as(u32, bytes[off]) << 24) | (@as(u32, bytes[off + 1]) << 16) | (@as(u32, bytes[off + 2]) << 8) | @as(u32, bytes[off + 3]);
+}
+
+fn c2dDecodePngFull(raw_bytes: []const u8, out_w: *u32, out_h: *u32): ([]u8)? {
+    if (raw_bytes.len < 33) return null;
+    if (raw_bytes[0] != 0x89 || raw_bytes[1] != 'P' || raw_bytes[2] != 'N' || raw_bytes[3] != 'G' ||
+        raw_bytes[4] != 0x0D || raw_bytes[5] != 0x0A || raw_bytes[6] != 0x1A || raw_bytes[7] != 0x0A) return null;
+
+    const alloc = std.heap.c_allocator;
+    let width: u32 = 0;
+    let height: u32 = 0;
+    let bit_depth: u8 = 0;
+    let color_type: u8 = 0;
+    let has_ihdr = false;
+    let plte: [768]u8 = undefined;
+    let plte_len: usize = 0;
+    let trns: [256]u8 = undefined;
+    let trns_len: usize = 0;
+    let idat: std.ArrayListUnmanaged(u8) = .empty;
+    defer idat.deinit(alloc);
+
+    let pos: usize = 8;
+    while (pos + 12 <= raw_bytes.len) {
+        const clen = @as(usize, c2dReadBeU32(raw_bytes, pos));
+        const ctype = raw_bytes[pos + 4 .. pos + 8];
+        if (pos + 12 + clen > raw_bytes.len) break;
+        const payload = raw_bytes[pos + 8 .. pos + 8 + clen];
+        if (std.mem.eql(u8, ctype, "IHDR") && clen >= 13) {
+            width = c2dReadBeU32(payload, 0);
+            height = c2dReadBeU32(payload, 4);
+            bit_depth = payload[8];
+            color_type = payload[9];
+            if (payload[10] != 0 || payload[11] != 0 || payload[12] != 0) return null;
+            has_ihdr = true;
+        } else if (std.mem.eql(u8, ctype, "PLTE")) {
+            const n = @min(clen, plte.len);
+            @memcpy(plte[0..n], payload[0..n]);
+            plte_len = n;
+        } else if (std.mem.eql(u8, ctype, "tRNS")) {
+            const n = @min(clen, trns.len);
+            @memcpy(trns[0..n], payload[0..n]);
+            trns_len = n;
+        } else if (std.mem.eql(u8, ctype, "IDAT")) {
+            idat.appendSlice(alloc, payload) catch return null;
+        } else if (std.mem.eql(u8, ctype, "IEND")) {
+            break;
+        }
+        pos += 12 + clen;
+    }
+
+    if (!has_ihdr || width == 0 || height == 0 || width > 16384 || height > 16384 || idat.items.len == 0) return null;
+    if (bit_depth != 1 && bit_depth != 2 && bit_depth != 4 && bit_depth != 8 && bit_depth != 16) return null;
+
+    let channels: usize = 1;
+    if (color_type == 0) {
+        channels = 1;
+    } else if (color_type == 2) {
+        channels = 3;
+    } else if (color_type == 3) {
+        channels = 1;
+        if (plte_len < 3) return null;
+    } else if (color_type == 4) {
+        channels = 2;
+    } else if (color_type == 6) {
+        channels = 4;
+    } else {
+        return null;
+    }
+
+    const raw = decompressZlib(alloc, idat.items) catch return null;
+    defer alloc.free(raw);
+
+    const bits_per_pixel: usize = channels * @as(usize, bit_depth);
+    const row_bytes: usize = (@as(usize, width) * bits_per_pixel + 7) / 8;
+    const filter_bpp: usize = @max(@as(usize, 1), (bits_per_pixel + 7) / 8);
+    const expected_raw = (@as(usize, height)) * (row_bytes + 1);
+    if (raw.len < expected_raw) return null;
+
+    let prev_row = alloc.alloc(u8, row_bytes) catch return null;
+    defer alloc.free(prev_row);
+    @memset(prev_row, 0);
+    let cur_row = alloc.alloc(u8, row_bytes) catch return null;
+    defer alloc.free(cur_row);
+
+    const out_len = @as(usize, width) * @as(usize, height) * 4;
+    let rgba = alloc.alloc(u8, out_len) catch return null;
+
+    let y: usize = 0;
+    while (y < @as(usize, height)) : (y += 1) {
+        const src_off = y * (row_bytes + 1);
+        const ftype = raw[src_off];
+        const src_line = raw[src_off + 1 .. src_off + 1 + row_bytes];
+        let x_b: usize = 0;
+        while (x_b < row_bytes) : (x_b += 1) {
+            const left: u8 = if (x_b >= filter_bpp) cur_row[x_b - filter_bpp] else 0;
+            const up: u8 = prev_row[x_b];
+            const up_left: u8 = if (x_b >= filter_bpp) prev_row[x_b - filter_bpp] else 0;
+            const bval = src_line[x_b];
+            if (ftype == 0) {
+                cur_row[x_b] = bval;
+            } else if (ftype == 1) {
+                cur_row[x_b] = bval +% left;
+            } else if (ftype == 2) {
+                cur_row[x_b] = bval +% up;
+            } else if (ftype == 3) {
+                const avg: u8 = @intCast((@as(u16, left) + @as(u16, up)) / 2);
+                cur_row[x_b] = bval +% avg;
+            } else if (ftype == 4) {
+                cur_row[x_b] = bval +% c2dPaeth(left, up, up_left);
+            } else {
+                alloc.free(rgba);
+                return null;
+            }
+        }
+
+        let x: usize = 0;
+        while (x < @as(usize, width)) : (x += 1) {
+            const dst = (y * @as(usize, width) + x) * 4;
+            if (color_type == 3) {
+                let idx_val: usize = 0;
+                if (bit_depth == 8) {
+                    idx_val = @as(usize, cur_row[x]);
+                } else {
+                    const ppb: usize = 8 / @as(usize, bit_depth);
+                    const byte_v = cur_row[x / ppb];
+                    const shift_amt: u3 = @intCast((ppb - 1 - (x % ppb)) * @as(usize, bit_depth));
+                    const mask: u8 = @as(u8, @intCast((@as(u16, 1) << @as(u4, @intCast(bit_depth))) - 1));
+                    idx_val = @as(usize, (byte_v >> shift_amt) & mask);
+                }
+                if (idx_val * 3 + 2 < plte_len) {
+                    rgba[dst] = plte[idx_val * 3];
+                    rgba[dst + 1] = plte[idx_val * 3 + 1];
+                    rgba[dst + 2] = plte[idx_val * 3 + 2];
+                } else {
+                    rgba[dst] = 0;
+                    rgba[dst + 1] = 0;
+                    rgba[dst + 2] = 0;
+                }
+                rgba[dst + 3] = if (idx_val < trns_len) trns[idx_val] else 255;
+            } else if (color_type == 0) {
+                let g8: u8 = 0;
+                if (bit_depth == 8) {
+                    g8 = cur_row[x];
+                } else if (bit_depth == 16) {
+                    g8 = cur_row[x * 2];
+                } else {
+                    const ppb: usize = 8 / @as(usize, bit_depth);
+                    const byte_v = cur_row[x / ppb];
+                    const shift_amt: u3 = @intCast((ppb - 1 - (x % ppb)) * @as(usize, bit_depth));
+                    const max_v: u16 = (@as(u16, 1) << @as(u4, @intCast(bit_depth))) - 1;
+                    const sample: u16 = @as(u16, (byte_v >> shift_amt) & @as(u8, @intCast(max_v)));
+                    g8 = @intCast((sample * 255) / max_v);
+                }
+                rgba[dst] = g8;
+                rgba[dst + 1] = g8;
+                rgba[dst + 2] = g8;
+                rgba[dst + 3] = 255;
+            } else if (color_type == 2) {
+                const step: usize = if (bit_depth == 16) 6 else 3;
+                const off = x * step;
+                rgba[dst] = cur_row[off];
+                rgba[dst + 1] = cur_row[off + (step / 3)];
+                rgba[dst + 2] = cur_row[off + (step / 3) * 2];
+                rgba[dst + 3] = 255;
+            } else if (color_type == 4) {
+                const step: usize = if (bit_depth == 16) 4 else 2;
+                const off = x * step;
+                const g8 = cur_row[off];
+                rgba[dst] = g8;
+                rgba[dst + 1] = g8;
+                rgba[dst + 2] = g8;
+                rgba[dst + 3] = cur_row[off + (step / 2)];
+            } else {
+                const step: usize = if (bit_depth == 16) 8 else 4;
+                const off = x * step;
+                rgba[dst] = cur_row[off];
+                rgba[dst + 1] = cur_row[off + (step / 4)];
+                rgba[dst + 2] = cur_row[off + (step / 4) * 2];
+                rgba[dst + 3] = cur_row[off + (step / 4) * 3];
+            }
+        }
+        @memcpy(prev_row, cur_row);
+    }
+
+    out_w.* = width;
+    out_h.* = height;
+    return rgba;
+}
+
+fn c2dDecodeImageBytesRgba(raw_bytes: []const u8, out_w: *u32, out_h: *u32): ([]u8)? {
+    if (raw_bytes.len == 0) return null;
+    if (decoded := decodePngRgba(raw_bytes)) {
+        out_w.* = decoded.width;
+        out_h.* = decoded.height;
+        return allocCopyRgba(decoded.rgba, decoded.width, decoded.height);
+    }
+    if (png_rgba := c2dDecodePngFull(raw_bytes, out_w, out_h)) {
+        return png_rgba;
+    }
+    if (raw_bytes.len >= 6 && raw_bytes[0] == 'G' && raw_bytes[1] == 'I' && raw_bytes[2] == 'F') {
+        let gif_opt: (GifImage)? = decodeGifStrict(raw_bytes) catch null;
+        if (gif := gif_opt) {
+            let g_mut = gif;
+            defer g_mut.deinit();
+            const gw: u32 = @intCast(g_mut.width);
+            const gh: u32 = @intCast(g_mut.height);
+            out_w.* = gw;
+            out_h.* = gh;
+            return allocCopyRgba(g_mut.rgba, gw, gh);
+        }
+    }
+    return null;
+}
+
 fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h: *u32): ([]u8)? {
     // 1. Try cached _imgBytes Uint8Array
     const bytes_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgBytes") };
@@ -6452,12 +7188,10 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
             if (bp := JS_GetArrayBuffer(ctx, &b_full, bab)) {
                 if (b_off + b_len <= b_full && b_len > 0) {
                     const raw_bytes = unsafe { bp[b_off .. b_off + b_len] };
-                    if (decoded := decodePngRgba(raw_bytes)) {
+                    if (rgba := c2dDecodeImageBytesRgba(raw_bytes, out_w, out_h)) {
                         JS_FreeValue(ctx, bab);
                         JS_FreeValue(ctx, bytes_v);
-                        out_w.* = decoded.width;
-                        out_h.* = decoded.height;
-                        return allocCopyRgba(decoded.rgba, decoded.width, decoded.height);
+                        return rgba;
                     }
                 }
             }
@@ -6487,10 +7221,8 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
                             dec_ok = false;
                         };
                         if (dec_ok) {
-                            if (decoded := decodePngRgba(dec_buf)) {
-                                out_w.* = decoded.width;
-                                out_h.* = decoded.height;
-                                return allocCopyRgba(decoded.rgba, decoded.width, decoded.height);
+                            if (rgba := c2dDecodeImageBytesRgba(dec_buf, out_w, out_h)) {
+                                return rgba;
                             }
                         }
                     }
@@ -6638,23 +7370,29 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         const srcset_attr = c2dGetAttrStrOwned(ctx, image, "srcset");
         let has_src = false;
         let has_srcset = false;
+        let is_zero_svg = false;
         if (sa := src_attr) {
             has_src = sa.len > 0;
+            is_zero_svg = c2dContainsIgnoreCase(sa, "zeroheight") || c2dContainsIgnoreCase(sa, "zerowidth");
             freeOwnedSlice(sa);
         }
         if (ss := srcset_attr) {
             has_srcset = ss.len > 0;
             freeOwnedSlice(ss);
         }
-        if (!has_src && !has_srcset) return jsNull();
+        if ((!has_src && !has_srcset) || is_zero_svg) return jsNull();
 
         const comp_v = unsafe { JS_GetPropertyStr(ctx, image, "complete") };
         const is_complete = jsToBool(ctx, comp_v);
         JS_FreeValue(ctx, comp_v);
+        if (!is_complete) return jsNull();
+
         const err_v = unsafe { JS_GetPropertyStr(ctx, image, "_imgError") };
         const is_err = jsToBool(ctx, err_v);
         JS_FreeValue(ctx, err_v);
-        if (!is_complete || is_err) return jsNull();
+        if (is_err) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The HTMLImageElement provided is in the 'broken' state.", "InvalidStateError");
+        }
 
         const nw = getCanvasDim(ctx, image, "naturalWidth", 0);
         const nh = getCanvasDim(ctx, image, "naturalHeight", 0);
@@ -6951,15 +7689,30 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         c.state.fill_style_val = JS_DupValue(ctx, v);
         return jsUndefined();
     }
+    let cr: u8 = 0; let cg: u8 = 0; let cb: u8 = 0; let ca: u8 = 255;
+    if (c2dExtractColorObject(ctx, v, &cr, &cg, &cb, &ca)) {
+        if (formatted := formatCssRgba(cr, cg, cb, ca)) {
+            JS_FreeValue(ctx, c.state.fill_style_val);
+            c.state.fill_style_val = jsNewString(ctx, formatted);
+            freeOwnedSlice(formatted);
+        }
+        return jsUndefined();
+    }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
     if (ptr == null) return jsException();
     defer JS_FreeCString(ctx, ptr);
     const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
     if (s.len > 0) {
-        const col_opt: (CssColor)? = if (std.ascii.eqlIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else parseCanvasCssColor(s);
-        if (col := col_opt) {
-            if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
+        const cur_col: (CssColor)? = if (c2dContainsIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else null;
+        if (pc := c2dParseColorFull(s, cur_col)) {
+            const fmt_opt: ([]u8)? = if (pc.is_css4) formatCssColor4Srgb(pc.r_f, pc.g_f, pc.b_f, pc.a_f) else formatCssRgba(
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.r_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.g_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.b_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.a_f * 255.0))))),
+            );
+            if (formatted := fmt_opt) {
                 JS_FreeValue(ctx, c.state.fill_style_val);
                 c.state.fill_style_val = jsNewString(ctx, formatted);
                 freeOwnedSlice(formatted);
@@ -6984,15 +7737,30 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         c.state.stroke_style_val = JS_DupValue(ctx, v);
         return jsUndefined();
     }
+    let cr: u8 = 0; let cg: u8 = 0; let cb: u8 = 0; let ca: u8 = 255;
+    if (c2dExtractColorObject(ctx, v, &cr, &cg, &cb, &ca)) {
+        if (formatted := formatCssRgba(cr, cg, cb, ca)) {
+            JS_FreeValue(ctx, c.state.stroke_style_val);
+            c.state.stroke_style_val = jsNewString(ctx, formatted);
+            freeOwnedSlice(formatted);
+        }
+        return jsUndefined();
+    }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
     if (ptr == null) return jsException();
     defer JS_FreeCString(ctx, ptr);
     const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
     if (s.len > 0) {
-        const col_opt: (CssColor)? = if (std.ascii.eqlIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else parseCanvasCssColor(s);
-        if (col := col_opt) {
-            if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
+        const cur_col: (CssColor)? = if (c2dContainsIgnoreCase(s, "currentcolor")) resolveCanvasCurrentColor(ctx, c.canvas_val) else null;
+        if (pc := c2dParseColorFull(s, cur_col)) {
+            const fmt_opt: ([]u8)? = if (pc.is_css4) formatCssColor4Srgb(pc.r_f, pc.g_f, pc.b_f, pc.a_f) else formatCssRgba(
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.r_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.g_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.b_f * 255.0))))),
+                @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pc.a_f * 255.0))))),
+            );
+            if (formatted := fmt_opt) {
                 JS_FreeValue(ctx, c.state.stroke_style_val);
                 c.state.stroke_style_val = jsNewString(ctx, formatted);
                 freeOwnedSlice(formatted);
@@ -7533,6 +8301,14 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = JS_SetConstructor(ctx, cp_ctor, cp_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CanvasPattern", cp_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, cp_proto);
+
+    // 6b. CSSRGB constructor (CSS Color 4 Typed OM color object)
+    const css_rgb_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, css_rgb_proto, "CSSRGB");
+    const css_rgb_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_rgb_ctor, "CSSRGB", 3, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, css_rgb_ctor, css_rgb_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CSSRGB", css_rgb_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, css_rgb_proto);
 
     // 7. Path2D prototype & constructor
     const p2d_proto = JS_NewObject(ctx);

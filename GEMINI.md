@@ -622,3 +622,8 @@
   - **Zig 0.17 API 避坑与 10 倍提速战报（2026-12-15 第 8 轮 3h 审计固化）**：
     - **Zig 0.17 常见改名红线（零重编返工）**：`std.mem.trimStart` / `std.mem.trimEnd`（严禁 `trimLeft`/`trimRight`）；无 `alloc.dupeZ`（改用 `alloc.alloc(u8, s.len + 1)` + `@memcpy` + 置 `0`）；`@ptrCast` 丢 `const` 须嵌套 `@constCast`；`if (cond) 2 else 1` 参与运行时运算须写 `@as(u32, 2)`。
     - **本 3 小时战果（Phase 1656–1666，SQL 聚类打法提速 10 倍！）**：单 3 小时净增 **`+446 PASS 文件`**（`7,299 → 7,745 = 65.7%`，可运行 `73.7%`）、**`+176,097 PASS 子测试`**（`302,115 → 478,212 = 79.0%`）、`-8 TIMEOUT`（`47 → 37`），连克 WAMR 2.4.3（`wasm/` `12→117/357`, `96.5%` 子测试）、`CSS2/backgrounds`（`+88`）、`CSS2/tables`（`+88`）、`css-text/i18n`（`31/31` 满贯）、`IntersectionObserver`（`+21`）、`CORS/XHR`（`+30`）、`Canvas`（`+31`）。
+
+  - **定时审计 #10（2026-12-15，Phase 1674–1675，突破 `80.2%` 全量 / `80.7%` Runnable）**：
+    - **超大目录前缀分片并发实测**：禁止对 `editing/run/` 等单文件耗时 >20s 的目录用单 `WPT_THREADS=1` 进程串行跑全量；按前缀拆为 3~4 路并发 `WPT_THREADS=1` 进程，将实测耗时压至 `<90s`。
+    - **`taffy_driver.cp` 样式写回双轨铁律**：严禁直接调 `ctx.taffy_tree.setStyle`（触发 `cloneStyleTracks` UAF）；修改非轨道样式用 `td_setStylePreservingTracks`，更新 `grid_template_columns/rows` 必须用 `td_setStyleWithNewTracks`（避免新轨道被回滚）。
+    - **入库提交前 2 秒 `PASS→FAIL` 回退门禁**：实测 JSONL 生成后先与 `test/stats.db` 旧 `PASS` 集比对，发现集中回退（如 40 份 `fixed-table-layout-003*`）立即定点修正再入库提交，杜绝负向合入。

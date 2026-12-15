@@ -1032,6 +1032,7 @@ fn p2ResolvePosComputed(p: P2Ctx, raw_pos: []const u8): []const u8 {
 }
 
 fn p2ResolveComputedUrlString(p: P2Ctx, raw_url: []const u8): []const u8 {
+    let out_s = raw_url;
     const j_u = jsNewString(p.ctx, raw_url);
     defer JS_FreeValue(p.ctx, j_u);
     let args: [2]JSValue = [j_u, p.element];
@@ -1042,10 +1043,62 @@ fn p2ResolveComputedUrlString(p: P2Ctx, raw_url: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch raw_url;
+            if (s_len > 0) out_s = p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch raw_url;
         }
     }
-    return raw_url;
+    // Fallback: if still a relative url("..."), resolve against ownerDocument.baseURI via JS URL
+    const tr = p2Trim(out_s);
+    if (p2StartsWithIC(tr, "url(") && tr[tr.len - 1] == ')') {
+        let inn = p2Trim(tr[4 .. tr.len - 1]);
+        if (inn.len >= 2 && ((inn[0] == '"' && inn[inn.len - 1] == '"') || (inn[0] == '\'' && inn[inn.len - 1] == '\''))) {
+            inn = inn[1 .. inn.len - 1];
+        }
+        const is_abs = inn.len == 0 ||
+            p2StartsWithIC(inn, "http://") || p2StartsWithIC(inn, "https://") ||
+            p2StartsWithIC(inn, "data:") || p2StartsWithIC(inn, "blob:") ||
+            p2StartsWithIC(inn, "about:") || p2StartsWith(inn, "//") || p2StartsWith(inn, "#");
+        if (!is_abs && p2IsValidObj(p.element)) {
+            const doc = p2GetPropStr(p.ctx, p.element, "ownerDocument");
+            defer JS_FreeValue(p.ctx, doc);
+            if (p2IsValidObj(doc)) {
+                const base_v = p2GetPropStr(p.ctx, doc, "baseURI");
+                defer JS_FreeValue(p.ctx, base_v);
+                const base_s = p2JsToStr(p.ctx, p.alloc, base_v);
+                if (base_s.len > 0 && (p2StartsWithIC(base_s, "http://") || p2StartsWithIC(base_s, "https://"))) {
+                    const scheme_end = (std.mem.indexOf(u8, base_s, "://") orelse 0) + 3;
+                    let origin_end = base_s.len;
+                    if (sl := std.mem.indexOfScalarPos(u8, base_s, scheme_end, '/')) {
+                        origin_end = sl;
+                    }
+                    let url_buf: std.ArrayListUnmanaged(u8) = .empty;
+                    url_buf.appendSlice(p.alloc, "url(\"") catch return out_s;
+                    url_buf.appendSlice(p.alloc, base_s[0..origin_end]) catch return out_s;
+                    if (inn[0] == '/') {
+                        url_buf.appendSlice(p.alloc, inn) catch return out_s;
+                    } else {
+                        let dir_end: usize = 0;
+                        if (origin_end < base_s.len) {
+                            let path_end = base_s.len;
+                            if (q := std.mem.indexOfScalarPos(u8, base_s, origin_end, '?')) path_end = @min(path_end, q);
+                            if (h := std.mem.indexOfScalarPos(u8, base_s, origin_end, '#')) path_end = @min(path_end, h);
+                            if (last_sl := std.mem.lastIndexOfScalar(u8, base_s[origin_end..path_end], '/')) {
+                                dir_end = origin_end + last_sl + 1;
+                            }
+                        }
+                        if (dir_end > origin_end) {
+                            url_buf.appendSlice(p.alloc, base_s[origin_end..dir_end]) catch return out_s;
+                        } else {
+                            url_buf.append(p.alloc, '/') catch return out_s;
+                        }
+                        url_buf.appendSlice(p.alloc, inn) catch return out_s;
+                    }
+                    url_buf.appendSlice(p.alloc, "\")") catch return out_s;
+                    return url_buf.items;
+                }
+            }
+        }
+    }
+    return out_s;
 }
 
 fn p2EvalCssAngleDeg(p: P2Ctx, raw_ang: []const u8): f64? {
@@ -2228,7 +2281,7 @@ const P2DefaultEntry = struct {
     v: []const u8,
 };
 
-const P2_TEXT_DECOR_DEFS: [261]P2DefaultEntry = [
+const P2_TEXT_DECOR_DEFS: [262]P2DefaultEntry = [
     P2DefaultEntry{ k: "text-decoration-line", v: "none" },
     P2DefaultEntry{ k: "text-decoration-style", v: "solid" },
     P2DefaultEntry{ k: "text-emphasis-position", v: "auto" },
@@ -2463,6 +2516,7 @@ const P2_TEXT_DECOR_DEFS: [261]P2DefaultEntry = [
     P2DefaultEntry{ k: "container-name", v: "none" },
     P2DefaultEntry{ k: "container-type", v: "normal" },
     P2DefaultEntry{ k: "initial-letter", v: "normal" },
+    P2DefaultEntry{ k: "interpolate-size", v: "numeric-only" },
     P2DefaultEntry{ k: "box-decoration-break", v: "slice" },
     P2DefaultEntry{ k: "break-after", v: "auto" },
     P2DefaultEntry{ k: "break-before", v: "auto" },
@@ -3279,7 +3333,9 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
                         }
                     }
                     let final_img = img_tok;
-                    if (img_tok.len > 0 && !p2StartsWithIC(img_tok, "url(") && !p2StartsWithIC(img_tok, "image(") &&
+                    if (img_tok.len > 0 && p2IsGradientPrefix(img_tok)) {
+                        final_img = p2EvalGradientComputed(p, img_tok);
+                    } else if (img_tok.len > 0 && !p2StartsWithIC(img_tok, "url(") && !p2StartsWithIC(img_tok, "image(") &&
                         !p2StartsWithIC(img_tok, "image-set(") && !p2StartsWithIC(img_tok, "-webkit-image-set(") &&
                         !p2StartsWithIC(img_tok, "cross-fade(") && !p2IsGradientPrefix(img_tok)) {
                         let col_val = p2ReplaceWordIC(p.alloc, img_tok, "currentcolor", p.el_color);
