@@ -6036,3 +6036,7 @@
 ### Phase 1700 (2026-12-16) — 🏆 里程碑 +40 PASS / 0 回归 (`10,194 / 11,795 = 86.4% / 87.0% runnable`)
 - **CSS2 Tables 突破 80.5% (`298/370`, +36, 0 reg)**：`advanceInlineScaledXImpl` 补齐行内前导折叠空白步进与 `pt_isInlineTablePartInInline` 匿名 `inline-table` 单元格步进，一次性清空 30+ 个 `table-anonymous-objects-167..213` 与 `caption-side-applies-to` 用例；`cascade.cp` 补齐 `display: inherit`。
 - **Editing/Run 首批整文件突破 (`1 → 5/120`, 0 reg)**：`styleWithCSS` 活跃选区门禁、全套 `createlink`（相邻 `<a>` 合并/禁嵌套/`<a name>` 转 `<span>`/拆边界）、`formatblock` 选区恢复与空 `<li>` 删除，4 个大文件 100% 全绿。
+
+### Phase 1701 (2026-12-16) — 🏆 突破 10,208 PASS / FAIL < 1,500 (`86.5% / 87.2% runnable`)
+- **CSS2 Tables 突破 84.1% (`311/370`, +13, 0 reg)**：`paintTableLayersBehindCell` 按 CSS 2.1 §17.5.1 顺序逐单元格裁剪绘制 `colgroup`/`col`/`rowgroup`/`row` 图层背景（5 个 `table-backgrounds-*` 转绿）；`white-space: pre` 空白保留与 `pt_isSingleRowPreAnonTablePart` 再收 8 个 `table-anonymous-objects-*`。
+- **Editing Undo/Redo 事务模型**：`insertLineBreak` 记录 `{ parent, nodes, nextSibling }` 事务并支持 DOM 变更后 `undo`/`redo`，`undo-redo-after-mutation.html` 7/7 全绿。

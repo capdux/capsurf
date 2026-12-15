@@ -2285,7 +2285,7 @@ fn td_extractSvgAttrDim(tag_slice: []const u8, name: []const u8): f32? {
                 }
             }
             const parsed = std.fmt.parseFloat(f32, tag_slice[num_start..pos]) catch continue;
-            if (std.math.isFinite(parsed) && parsed > 0.0) {
+            if (std.math.isFinite(parsed) && parsed >= 0.0) {
                 return parsed;
             }
         }
@@ -2718,6 +2718,50 @@ fn td_applyReplacedMeasurement(
         if (w < 0.0) w = 0.0;
         if (h < 0.0) h = 0.0;
 
+        if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
+            const is_stretch_w = (style.justify_self == .Stretch)
+                || (style.justify_self == .Auto && parent_justify_items_kind == .Stretch);
+            const is_stretch_h = (style.align_self == .Stretch)
+                || (style.align_self == .Auto && parent_align_items == .Stretch);
+            if (!is_stretch_w && style.justify_self == .Auto
+                && (parent_justify_items_kind == .Normal || parent_justify_items_kind == .Auto))
+            {
+                style.justify_self = .Start;
+            }
+            if (!is_stretch_h && style.align_self == .Auto && parent_align_items == null) {
+                style.align_self = .Start;
+            }
+            const stretch_w = is_stretch_w && style.size.width.isAuto() && !style.margin.left.isAuto() && !style.margin.right.isAuto();
+            const stretch_h = is_stretch_h && style.size.height.isAuto() && !style.margin.top.isAuto() && !style.margin.bottom.isAuto();
+            let eff_svg_ratio: f32? = svg_ratio;
+            if (stretch_w && stretch_h) {
+                style.aspect_ratio = null;
+                eff_svg_ratio = null;
+            } else if (eff_svg_ratio != null && style.aspect_ratio == null) {
+                style.aspect_ratio = eff_svg_ratio;
+            }
+            if (stretch_w || stretch_h) {
+                if (style.size.width.isAuto() && !stretch_w && !(stretch_h && eff_svg_ratio != null)) {
+                    style.size.width = taffy.Dimension.length(w);
+                }
+                if (style.size.height.isAuto() && !stretch_h && !(stretch_w && eff_svg_ratio != null)) {
+                    style.size.height = taffy.Dimension.length(h);
+                }
+                const rep_idx = ctx.replaced_entries.items.len;
+                ctx.replaced_entries.append(ctx.allocator, ReplacedMeasureEntry{
+                    box_id: box_id,
+                    intrinsic_w: w,
+                    intrinsic_h: h,
+                    aspect_ratio: eff_svg_ratio,
+                })?;
+                return taffy.MeasureContext{
+                    user_data: unsafe { @intFromPtr(ctx) },
+                    tag: @as(u32, @intCast(rep_idx)),
+                    flags: 1,
+                };
+            }
+        }
+
         if (style.size.width.isAuto()) {
             style.size.width = taffy.Dimension.length(w);
         }
@@ -2831,6 +2875,11 @@ fn td_applyReplacedMeasurement(
                 intrinsic.aspect_ratio = null;
             }
         } else {
+            // Preserve null on any unspecified SVG dimension so CSS Images 3 §5.3.1
+            // falls back to 300x150 default object size (rather than 0x0) when no
+            // aspect ratio is present.
+            intrinsic.width = svg_data_w ?? eff_attr_w;
+            intrinsic.height = svg_data_h ?? eff_attr_h;
             if (intrinsic.aspect_ratio == null) {
                 if (sr := svg_data_ratio) {
                     intrinsic.aspect_ratio = sr;

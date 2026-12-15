@@ -8506,3 +8506,8 @@
 - `src/css/cascade.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：支持 `display: inherit`、行内缩放位图前导空格与匿名 `inline-table` 单元格步进（`pt_isInlineTablePartInInline`）、`visibility: collapse` 列折叠边框、显式 `tr { height }` 外半宽展开及 separated border 固定表宽下限（`css/CSS2/tables/` **262→298/370 = 80.5%, +36, 0 reg**）。
 - `src/js/impl/editing_modelcontext_impl.cp`：修复 `styleWithCSS` 活跃选区门禁、`formatblock` 选区端点恢复、`delete` 空 `<li>` 合并、`createlink` 全套 W3C 规范及 `bold`/`italic`/`underline`/`strikethrough` 开关拆边界与非可编辑孤岛解包（`editing/run/` **1→5/120, +4 整文件全绿, 0 reg**）。
 - `test/stats.md`：更新至 **10,194 PASS (86.4%)** / 1,500 FAIL / 18 TIMEOUT / 83 PENDING（1,630,546 subtest PASS）。
+
+### Phase 1701 (2026-12-16) — 🏆 突破 10,208 PASS / FAIL < 1,500！WPT 10,208 / 11,795 (86.5% / 87.2% runnable, +14 PASS / 0 回归)
+- `src/render/painter.cp`, `src/layout/taffy_driver.cp`：实现 CSS 2.1 §17.5.1 表格分层背景（`colgroup`/`col`/`rowgroup`/`row` 的 `background-color` + `background-image` 按单元格裁剪绘制）、`background-clip: border-box` 平铺锚定与 `white-space: pre` 空白保留及单行匿名 `pre` 表格步进、Grid `<svg>` 替换拉伸与单轴 SVG 内在尺寸（`css/CSS2/tables/` **298→311/370 = 84.1%, +13, 0 reg**）。
+- `src/js/impl/editing_modelcontext_impl.cp`：实现 `insertLineBreak` + `undo`/`redo` 事务栈、`styleWithCSS` 行内样式生成转换、`bold` 边界修正与 `applyInlineValueStyle` / `queryCommandIndeterm`（`editing/run/` **5→6/120, +1, 0 reg**）。
+- `test/stats.md`：更新至 **10,208 PASS (86.5%)** / 1,486 FAIL / 18 TIMEOUT / 83 PENDING（1,630,614 subtest PASS）。

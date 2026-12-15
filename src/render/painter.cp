@@ -3955,6 +3955,29 @@ fn computeBgAxisTiling(area_origin: f32, area_len: f32, raw_tile_len: f32, pos_p
     }
 }
 
+fn computeBgAxisTilingClipped(area_origin: f32, area_len: f32, clip_origin: f32, clip_len: f32, raw_tile_len: f32, pos_pct: f32, pos_px: f32, mode: BgRepeatMode): BgAxisTiling {
+    if (raw_tile_len <= 0.0 || clip_len <= 0.0) {
+        return BgAxisTiling { tile_len: raw_tile_len, start: area_origin, step: raw_tile_len, count: 0 };
+    }
+    switch (mode) {
+        .Repeat => {
+            let st = area_origin + (area_len - raw_tile_len) * pos_pct + pos_px;
+            let guard: usize = 0;
+            while (st > clip_origin && guard < 4096) : (guard += 1) {
+                st -= raw_tile_len;
+            }
+            guard = 0;
+            while (st + raw_tile_len <= clip_origin && guard < 4096) : (guard += 1) {
+                st += raw_tile_len;
+            }
+            const span = (clip_origin + clip_len) - st;
+            const cnt = if (span > 0.0) @min(@as(usize, @intFromFloat(@ceil(span / raw_tile_len))), 4096) else 0;
+            return BgAxisTiling { tile_len: raw_tile_len, start: st, step: raw_tile_len, count: cnt };
+        },
+        else => return computeBgAxisTiling(area_origin, area_len, raw_tile_len, pos_pct, pos_px, mode),
+    }
+}
+
 fn paintImgSvgBg(
     canvas: *Canvas,
     allocator: std.mem.Allocator,
@@ -4034,8 +4057,8 @@ fn paintImgSvgBg(
         return;
     }
 
-    const tx_info = computeBgAxisTiling(pos_rect.x, pos_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
-    const ty_info = computeBgAxisTiling(pos_rect.y, pos_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
+    const tx_info = computeBgAxisTilingClipped(pos_rect.x, pos_rect.width, box_rect.x, box_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
+    const ty_info = computeBgAxisTilingClipped(pos_rect.y, pos_rect.height, box_rect.y, box_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
     let yi: usize = 0;
     while (yi < ty_info.count) : (yi += 1) {
         const ty = ty_info.start + @as(f32, @floatFromInt(yi)) * ty_info.step;
@@ -4289,8 +4312,8 @@ fn paintPngBg(
     const tile = computeBgTileSize(pos_rect.width, pos_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, h_kind, h_val);
     if (!std.math.isFinite(tile.width) || !std.math.isFinite(tile.height) || tile.width <= 0.0 || tile.height <= 0.0) return;
     const clip_box = intersectBoxClip(box_rect, parent_clip);
-    const tx_info = computeBgAxisTiling(pos_rect.x, pos_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
-    const ty_info = computeBgAxisTiling(pos_rect.y, pos_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
+    const tx_info = computeBgAxisTilingClipped(pos_rect.x, pos_rect.width, box_rect.x, box_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
+    const ty_info = computeBgAxisTilingClipped(pos_rect.y, pos_rect.height, box_rect.y, box_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
     const dst_w = @as(u32, @intFromFloat(@max(1.0, @round(tx_info.tile_len))));
     const dst_h = @as(u32, @intFromFloat(@max(1.0, @round(ty_info.tile_len))));
     let yi: usize = 0;
@@ -5621,6 +5644,56 @@ fn advanceInlineScaledX(
     return advanceInlineScaledXImpl(doc, styles, rects, cur_node, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, &prev_ends_ws, depth);
 }
 
+fn pt_isSingleRowPreAnonTablePart(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    node_id: NodeId,
+): bool {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= styles.len) return false;
+    const st = &styles[@as(usize, node_id)];
+    if (!st.display.isTableCell() && !st.display.isTableRow()) return false;
+    let cur = doc.nodes.items[@as(usize, node_id)].parent;
+    let row_container: NodeId = NULL_NODE;
+    if (st.display.isTableRow()) {
+        row_container = node_id;
+    } else if (cur != NULL_NODE && @as(usize, cur) < styles.len) {
+        if (styles[@as(usize, cur)].display.isTableRow()) {
+            row_container = cur;
+            cur = doc.nodes.items[@as(usize, cur)].parent;
+        } else {
+            row_container = cur;
+        }
+    }
+    if (cur == NULL_NODE || @as(usize, cur) >= styles.len) return false;
+    const pst = &styles[@as(usize, cur)];
+    if (pst.display.isTable() || pst.display.isTableRowGroup() || pst.display.isTableRow()) return false;
+    if (row_container != cur) {
+        // Check that there is only 1 table-row child under `cur`.
+        let row_cnt: usize = 0;
+        let sib = doc.nodes.items[@as(usize, cur)].first_child;
+        while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
+            const sn = &doc.nodes.items[@as(usize, sib)];
+            if (sn.node_type == NodeType.Element && @as(usize, sib) < styles.len && styles[@as(usize, sib)].display.isTableRow()) {
+                row_cnt += 1;
+                if (row_cnt > 1) return false;
+            }
+            sib = sn.next_sibling;
+        }
+    }
+    if (@as(usize, row_container) < styles.len && styles[@as(usize, row_container)].white_space.preservesSpaces()) {
+        return true;
+    }
+    let ch = doc.nodes.items[@as(usize, row_container)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len && styles[@as(usize, ch)].white_space.preservesSpaces()) {
+            return true;
+        }
+        ch = cn.next_sibling;
+    }
+    return false;
+}
+
 fn pt_isInlineTablePartInInline(
     doc: *const Document,
     styles: []const ComputedStyle,
@@ -5640,9 +5713,9 @@ fn pt_isInlineTablePartInInline(
             cur = doc.nodes.items[@as(usize, cur)].parent;
             continue;
         }
-        return false;
+        break;
     }
-    return false;
+    return pt_isSingleRowPreAnonTablePart(doc, styles, node_id);
 }
 
 fn advanceInlineScaledXImpl(
@@ -5661,10 +5734,11 @@ fn advanceInlineScaledXImpl(
     depth: usize,
 ): bool {
     if (cur_node == NULL_NODE || @as(usize, cur_node) >= doc.nodes.items.len || depth > 48) return false;
+    const cur_preserves_spaces = (@as(usize, cur_node) < styles.len) && styles[@as(usize, cur_node)].white_space.preservesSpaces();
     let cid = doc.nodes.items[@as(usize, cur_node)].first_child;
     while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
         if (cid == target_node) {
-            if (have_item.* && !prev_ends_ws.*) {
+            if (!cur_preserves_spaces && have_item.* && !prev_ends_ws.*) {
                 const tn = &doc.nodes.items[@as(usize, target_node)];
                 if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
                     const fb = tn.text_content[0];
@@ -5685,11 +5759,18 @@ fn advanceInlineScaledXImpl(
                 if (cr.visible && cr.width > 0.0 && @abs(cr.y - target_y) < fsz * 0.5) {
                     const ctrim = std.mem.trim(u8, cn.text_content, " \t\r\n");
                     const base_x = if (have_item.*) @max(cur_x.*, cr.x - eff_scroll_dx) else (cr.x - eff_scroll_dx);
-                    if (ctrim.len > 0) {
+                    if (cur_preserves_spaces) {
+                        const cols = countUtf8Cols(cn.text_content);
+                        if (cols > 0) {
+                            cur_x.* = base_x + @as(f32, @floatFromInt(cols)) * scaled_h;
+                            const last_b = cn.text_content[cn.text_content.len - 1];
+                            prev_ends_ws.* = (last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r');
+                            have_item.* = true;
+                        }
+                    } else if (ctrim.len > 0) {
                         const last_b = cn.text_content[cn.text_content.len - 1];
                         const has_trail = (last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r');
-                        const preserves_spaces = (@as(usize, cur_node) < styles.len) && styles[@as(usize, cur_node)].white_space.preservesSpaces();
-                        const text_cols = if (preserves_spaces) countUtf8Cols(ctrim) else countCollapsedUtf8Cols(ctrim);
+                        const text_cols = countCollapsedUtf8Cols(ctrim);
                         const cols = text_cols + (if (has_trail) @as(usize, 1) else @as(usize, 0));
                         cur_x.* = base_x + @as(f32, @floatFromInt(cols)) * scaled_h;
                         prev_ends_ws.* = has_trail;
@@ -6093,6 +6174,344 @@ fn pt_resolvedSideBorderColor(st: *const ComputedStyle, side: u8): CssColor {
 
 /// CSS 2.1 §17.5.1: When a table cell has a transparent background, inherit background-color
 /// from the `<col>` or `<colgroup>` covering its column index.
+fn pt_unionCellsInSubtree(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    root_id: NodeId,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    out_min_x: *f32,
+    out_min_y: *f32,
+    out_max_x: *f32,
+    out_max_y: *f32,
+    out_any: *bool,
+    depth: usize,
+) {
+    if (root_id == NULL_NODE || @as(usize, root_id) >= doc.nodes.items.len || depth > 8) return;
+    let ch = doc.nodes.items[@as(usize, root_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len && @as(usize, ch) < rects.len) {
+            const cst = &styles[@as(usize, ch)];
+            if (!cst.display.isNone()) {
+                if (cst.display.isTableCell()) {
+                    const cr = rects[@as(usize, ch)];
+                    if (cr.visible && cr.width > 0.0 && cr.height > 0.0) {
+                        const x0 = cr.x - scroll_dx;
+                        const y0 = cr.y - scroll_dy;
+                        const x1 = x0 + cr.width;
+                        const y1 = y0 + cr.height;
+                        if (!out_any.*) {
+                            out_min_x.* = x0;
+                            out_min_y.* = y0;
+                            out_max_x.* = x1;
+                            out_max_y.* = y1;
+                            out_any.* = true;
+                        } else {
+                            if (x0 < out_min_x.*) out_min_x.* = x0;
+                            if (y0 < out_min_y.*) out_min_y.* = y0;
+                            if (x1 > out_max_x.*) out_max_x.* = x1;
+                            if (y1 > out_max_y.*) out_max_y.* = y1;
+                        }
+                    }
+                } else if (cst.display.isTableRow() || cst.display.isTableRowGroup()) {
+                    pt_unionCellsInSubtree(doc, styles, rects, ch, scroll_dx, scroll_dy, out_min_x, out_min_y, out_max_x, out_max_y, out_any, depth + 1);
+                }
+            }
+        }
+        ch = cn.next_sibling;
+    }
+}
+
+fn pt_unionCellsForColRange(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    table_id: NodeId,
+    col_start: usize,
+    col_end: usize,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    out_min_x: *f32,
+    out_min_y: *f32,
+    out_max_x: *f32,
+    out_max_y: *f32,
+    out_any: *bool,
+) {
+    if (table_id == NULL_NODE || @as(usize, table_id) >= doc.nodes.items.len) return;
+    let stack: [128]NodeId = [@as(NodeId, NULL_NODE); 128];
+    let sp: usize = 0;
+    let tc = doc.nodes.items[@as(usize, table_id)].first_child;
+    while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len) {
+        const tn = &doc.nodes.items[@as(usize, tc)];
+        if (tn.node_type == NodeType.Element && @as(usize, tc) < styles.len) {
+            const tst = &styles[@as(usize, tc)];
+            if (!tst.display.isNone()) {
+                if (tst.display.isTableRow()) {
+                    if (sp < stack.len) {
+                        stack[sp] = tc;
+                        sp += 1;
+                    }
+                } else if (tst.display.isTableRowGroup()) {
+                    let rc = tn.first_child;
+                    while (rc != NULL_NODE && @as(usize, rc) < doc.nodes.items.len) {
+                        const rn = &doc.nodes.items[@as(usize, rc)];
+                        if (rn.node_type == NodeType.Element && @as(usize, rc) < styles.len && styles[@as(usize, rc)].display.isTableRow() && !styles[@as(usize, rc)].display.isNone()) {
+                            if (sp < stack.len) {
+                                stack[sp] = rc;
+                                sp += 1;
+                            }
+                        }
+                        rc = rn.next_sibling;
+                    }
+                }
+            }
+        }
+        tc = tn.next_sibling;
+    }
+    let ri: usize = 0;
+    while (ri < sp) : (ri += 1) {
+        const rid = stack[ri];
+        let c_idx: usize = 0;
+        let cc = doc.nodes.items[@as(usize, rid)].first_child;
+        while (cc != NULL_NODE && @as(usize, cc) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, cc)];
+            if (cn.node_type == NodeType.Element && @as(usize, cc) < styles.len && @as(usize, cc) < rects.len) {
+                const cst = &styles[@as(usize, cc)];
+                if (!cst.display.isNone() && cst.display.isTableCell()) {
+                    const span_n = pt_parseTableAttrSpan(doc, cc, "colspan");
+                    if (c_idx + span_n > col_start && c_idx < col_end) {
+                        const cr = rects[@as(usize, cc)];
+                        if (cr.visible && cr.width > 0.0 && cr.height > 0.0) {
+                            const x0 = cr.x - scroll_dx;
+                            const y0 = cr.y - scroll_dy;
+                            const x1 = x0 + cr.width;
+                            const y1 = y0 + cr.height;
+                            if (!out_any.*) {
+                                out_min_x.* = x0;
+                                out_min_y.* = y0;
+                                out_max_x.* = x1;
+                                out_max_y.* = y1;
+                                out_any.* = true;
+                            } else {
+                                if (x0 < out_min_x.*) out_min_x.* = x0;
+                                if (y0 < out_min_y.*) out_min_y.* = y0;
+                                if (x1 > out_max_x.*) out_max_x.* = x1;
+                                if (y1 > out_max_y.*) out_max_y.* = y1;
+                            }
+                        }
+                    }
+                    c_idx += span_n;
+                }
+            }
+            cc = cn.next_sibling;
+        }
+    }
+}
+
+fn pt_paintSingleTableLayerBg(
+    canvas: *Canvas,
+    doc_url: []const u8,
+    layer_st: *const ComputedStyle,
+    cell_rect: Rect,
+    layer_pos_rect: Rect,
+    active_clip: ClipRect?,
+    group_opacity: f32,
+) {
+    if (layer_st.background_color.a > 0) {
+        const bg_c = if (group_opacity < 1.0) scaleColorAlpha(layer_st.background_color, group_opacity) else layer_st.background_color;
+        canvas.fillRectClipped(cell_rect.x, cell_rect.y, cell_rect.width, cell_rect.height, bg_c, active_clip);
+    }
+    if (layer_st.bg_image_url_len > 0) {
+        const bg_fit = switch (layer_st.bg_size_kw) {
+            .Auto => ObjectFit.Fill,
+            .Contain => ObjectFit.Contain,
+            .Cover => ObjectFit.Cover,
+        };
+        const bg_src = layer_st.bg_image_url_buf[0..layer_st.bg_image_url_len];
+        if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
+            paintImgSvgBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y, false);
+        } else {
+            paintPngBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y);
+        }
+    }
+}
+
+/// CSS 2.1 §17.5.1: Paints table layer backgrounds (`colgroup`, `col`, `rowgroup`, `row`)
+/// clipped to `cell_rect`, anchored to each layer's union-of-cells bounding box.
+fn paintTableLayersBehindCell(
+    canvas: *Canvas,
+    doc_url: []const u8,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    cell_id: NodeId,
+    cell_rect: Rect,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    active_clip: ClipRect?,
+    group_opacity: f32,
+) {
+    const table_id = pt_findEnclosingTable(doc, styles, cell_id);
+    if (table_id == NULL_NODE) return;
+
+    const row_id = doc.nodes.items[@as(usize, cell_id)].parent;
+    if (row_id == NULL_NODE || @as(usize, row_id) >= doc.nodes.items.len) return;
+    const parent_is_row = (@as(usize, row_id) < styles.len && styles[@as(usize, row_id)].display.isTableRow());
+    let rg_id: NodeId = NULL_NODE;
+    if (parent_is_row) {
+        const rp = doc.nodes.items[@as(usize, row_id)].parent;
+        if (rp != NULL_NODE && @as(usize, rp) < styles.len && styles[@as(usize, rp)].display.isTableRowGroup()) {
+            rg_id = rp;
+        }
+    } else if (@as(usize, row_id) < styles.len && styles[@as(usize, row_id)].display.isTableRowGroup()) {
+        rg_id = row_id;
+    }
+
+    // Determine cell column index within its parent row.
+    let col_idx: usize = 0;
+    let sib = doc.nodes.items[@as(usize, row_id)].first_child;
+    while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
+        if (sib == cell_id) break;
+        const sn = &doc.nodes.items[@as(usize, sib)];
+        if (sn.node_type == NodeType.Element && @as(usize, sib) < styles.len) {
+            const sst = &styles[@as(usize, sib)];
+            if (!sst.display.isNone()) {
+                if (sst.display.isTableCell()) {
+                    col_idx += pt_parseTableAttrSpan(doc, sib, "colspan");
+                } else if (!parent_is_row) {
+                    col_idx = 0;
+                }
+            }
+        }
+        sib = sn.next_sibling;
+    }
+
+    // Locate matching `<colgroup>` and `<col>` and their column ranges.
+    let match_cg: NodeId = NULL_NODE;
+    let cg_start: usize = 0;
+    let cg_end: usize = 0;
+    let match_col: NodeId = NULL_NODE;
+    let col_start: usize = 0;
+    let col_end: usize = 0;
+
+    let cur_col: usize = 0;
+    let tchild = doc.nodes.items[@as(usize, table_id)].first_child;
+    while (tchild != NULL_NODE && @as(usize, tchild) < doc.nodes.items.len) {
+        const tn = &doc.nodes.items[@as(usize, tchild)];
+        if (tn.node_type == NodeType.Element && @as(usize, tchild) < styles.len) {
+            const tst = &styles[@as(usize, tchild)];
+            const is_col_el = !tst.display.isNone()
+                && (tn.hasTag("col") || (!tst.display.is_keyword && tst.display.pair.inside == .TableColumn));
+            const is_cg_el = !tst.display.isNone()
+                && (tn.hasTag("colgroup") || (!tst.display.is_keyword && tst.display.pair.inside == .TableColumnGroup));
+            if (is_col_el) {
+                const span_n = pt_parseTableAttrSpan(doc, tchild, "span");
+                if (col_idx >= cur_col && col_idx < cur_col + span_n) {
+                    match_col = tchild;
+                    col_start = cur_col;
+                    col_end = cur_col + span_n;
+                }
+                cur_col += span_n;
+            } else if (is_cg_el) {
+                const this_cg_start = cur_col;
+                let had_col = false;
+                let gc = tn.first_child;
+                while (gc != NULL_NODE && @as(usize, gc) < doc.nodes.items.len) {
+                    const gn = &doc.nodes.items[@as(usize, gc)];
+                    if (gn.node_type == NodeType.Element && @as(usize, gc) < styles.len) {
+                        const gst = &styles[@as(usize, gc)];
+                        const is_gcol = !gst.display.isNone()
+                            && (gn.hasTag("col") || (!gst.display.is_keyword && gst.display.pair.inside == .TableColumn));
+                        if (is_gcol) {
+                            had_col = true;
+                            const span_n = pt_parseTableAttrSpan(doc, gc, "span");
+                            if (col_idx >= cur_col && col_idx < cur_col + span_n) {
+                                match_col = gc;
+                                col_start = cur_col;
+                                col_end = cur_col + span_n;
+                            }
+                            cur_col += span_n;
+                        }
+                    }
+                    gc = gn.next_sibling;
+                }
+                if (!had_col) {
+                    const span_n = pt_parseTableAttrSpan(doc, tchild, "span");
+                    cur_col += span_n;
+                }
+                if (col_idx >= this_cg_start && col_idx < cur_col) {
+                    match_cg = tchild;
+                    cg_start = this_cg_start;
+                    cg_end = cur_col;
+                }
+            }
+        }
+        tchild = tn.next_sibling;
+    }
+
+    // Layer 2: Column group (`<colgroup>`)
+    if (match_cg != NULL_NODE && @as(usize, match_cg) < styles.len) {
+        const cg_st = &styles[@as(usize, match_cg)];
+        if (cg_st.background_color.a > 0 || cg_st.bg_image_url_len > 0) {
+            let min_x: f32 = 0.0;
+            let min_y: f32 = 0.0;
+            let max_x: f32 = 0.0;
+            let max_y: f32 = 0.0;
+            let has_any = false;
+            pt_unionCellsForColRange(doc, styles, rects, table_id, cg_start, cg_end, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any);
+            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
+            pt_paintSingleTableLayerBg(canvas, doc_url, cg_st, cell_rect, pos_r, active_clip, group_opacity);
+        }
+    }
+
+    // Layer 3: Column (`<col>`)
+    if (match_col != NULL_NODE && @as(usize, match_col) < styles.len) {
+        const col_st = &styles[@as(usize, match_col)];
+        if (col_st.background_color.a > 0 || col_st.bg_image_url_len > 0) {
+            let min_x: f32 = 0.0;
+            let min_y: f32 = 0.0;
+            let max_x: f32 = 0.0;
+            let max_y: f32 = 0.0;
+            let has_any = false;
+            pt_unionCellsForColRange(doc, styles, rects, table_id, col_start, col_end, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any);
+            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
+            pt_paintSingleTableLayerBg(canvas, doc_url, col_st, cell_rect, pos_r, active_clip, group_opacity);
+        }
+    }
+
+    // Layer 4: Row group (`<tbody>` / `<thead>` / `<tfoot>`)
+    if (rg_id != NULL_NODE && @as(usize, rg_id) < styles.len) {
+        const rg_st = &styles[@as(usize, rg_id)];
+        if (rg_st.background_color.a > 0 || rg_st.bg_image_url_len > 0) {
+            let min_x: f32 = 0.0;
+            let min_y: f32 = 0.0;
+            let max_x: f32 = 0.0;
+            let max_y: f32 = 0.0;
+            let has_any = false;
+            pt_unionCellsInSubtree(doc, styles, rects, rg_id, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any, 0);
+            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
+            pt_paintSingleTableLayerBg(canvas, doc_url, rg_st, cell_rect, pos_r, active_clip, group_opacity);
+        }
+    }
+
+    // Layer 5: Row (`<tr>`)
+    if (parent_is_row && @as(usize, row_id) < styles.len) {
+        const r_st = &styles[@as(usize, row_id)];
+        if (r_st.background_color.a > 0 || r_st.bg_image_url_len > 0) {
+            let min_x: f32 = 0.0;
+            let min_y: f32 = 0.0;
+            let max_x: f32 = 0.0;
+            let max_y: f32 = 0.0;
+            let has_any = false;
+            pt_unionCellsInSubtree(doc, styles, rects, row_id, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any, 0);
+            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
+            pt_paintSingleTableLayerBg(canvas, doc_url, r_st, cell_rect, pos_r, active_clip, group_opacity);
+        }
+    }
+}
+
 fn applyTableColBackgroundToCell(
     doc: *const Document,
     styles: []const ComputedStyle,
@@ -7031,9 +7450,18 @@ fn paintNodeRecursive(
         } else {
             let paint_box_r = r;
             let skip_table_box_paint = false;
+            let collapsed_tbl_bdr_t: f32 = 0.0;
+            let collapsed_tbl_bdr_r: f32 = 0.0;
+            let collapsed_tbl_bdr_b: f32 = 0.0;
+            let collapsed_tbl_bdr_l: f32 = 0.0;
+            let skip_row_bg_for_cells = false;
             if (style.display.isTable()) {
                 paint_box_r = computeTableGridPaintRect(doc, styles, rects, node_id, r, eff_scroll_dy, vw, vh);
                 if (style.border_collapse == BorderCollapse.Collapse && hasTableRowOrGroupContent(doc, styles, node_id, 0)) {
+                    collapsed_tbl_bdr_t = effective_paint_style.border_top_width * 0.5;
+                    collapsed_tbl_bdr_r = effective_paint_style.border_right_width * 0.5;
+                    collapsed_tbl_bdr_b = effective_paint_style.border_bottom_width * 0.5;
+                    collapsed_tbl_bdr_l = effective_paint_style.border_left_width * 0.5;
                     // Outer cells paint resolved collapsed outer borders (CSS 2.1 §17.6.2.1).
                     effective_paint_style.border_width = 0.0;
                     effective_paint_style.border_top_width = 0.0;
@@ -7051,35 +7479,60 @@ fn paintNodeRecursive(
                     effective_paint_style.border_left_width = 0.0;
                     if (!hasTableRowOrGroupContent(doc, styles, node_id, 0)) {
                         skip_table_box_paint = true;
+                    } else if (pt_findEnclosingTable(doc, styles, node_id) != NULL_NODE) {
+                        // CSS 2.1 §17.5.1: Row & row-group backgrounds paint only behind cells.
+                        effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
+                        skip_row_bg_for_cells = true;
                     }
                 } else if (style.display.isTableCell() && style.empty_cells_hide) {
                     if (isTableCellEmptyForEmptyCells(doc, styles, node_id, 0)) {
                         skip_table_box_paint = true;
                     }
                 }
-            } else if (style.border_collapse == BorderCollapse.Collapse && style.display.isTableCell()) {
-                applyCollapsedBorderPaintToCell(doc, styles, node_id, &effective_paint_style);
+            } else if (style.border_collapse == BorderCollapse.Collapse) {
+                if (style.display.isTableCell()) {
+                    applyCollapsedBorderPaintToCell(doc, styles, node_id, &effective_paint_style);
+                } else if ((style.display.isTableRow() || style.display.isTableRowGroup()) && hasTableRowOrGroupContent(doc, styles, node_id, 0) && pt_findEnclosingTable(doc, styles, node_id) != NULL_NODE) {
+                    effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
+                    skip_row_bg_for_cells = true;
+                }
             }
             if (style.display.isTableCell() && !skip_table_box_paint) {
-                applyTableColBackgroundToCell(doc, styles, node_id, &effective_paint_style);
+                paintTableLayersBehindCell(canvas, opts.doc_url, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, eff_scroll_dy, active_clip, group_opacity);
             }
             if (!skip_table_box_paint) {
                 canvas.paintBoxClipped(paint_box_r, effective_paint_style, active_clip);
-                if (node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
+                if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
                     const bg_fit = switch (style.bg_size_kw) {
                         .Auto => ObjectFit.Fill,
                         .Contain => ObjectFit.Contain,
                         .Cover => ObjectFit.Cover,
                     };
+                    const has_vis_bdr = (effective_paint_style.border_top_width > 0.0 && effective_paint_style.border_top_color.a > 0 && style.border_top_style != 0)
+                        || (effective_paint_style.border_right_width > 0.0 && effective_paint_style.border_right_color.a > 0 && style.border_right_style != 0)
+                        || (effective_paint_style.border_bottom_width > 0.0 && effective_paint_style.border_bottom_color.a > 0 && style.border_bottom_style != 0)
+                        || (effective_paint_style.border_left_width > 0.0 && effective_paint_style.border_left_color.a > 0 && style.border_left_style != 0);
                     const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
                         computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
+                    else if (style.background_clip == BackgroundClip.PaddingBox || has_vis_bdr)
+                        computeNodePaddingRect(paint_box_r, effective_paint_style)
                     else
-                        computeNodePaddingRect(paint_box_r, effective_paint_style);
+                        paint_box_r;
                     const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
                     const bg_pos_rect = if (style.bg_attachment_fixed)
                         Rect{ x: 0.0, y: 0.0, width: vw, height: vh, visible: true }
+                    else if (style.background_clip == BackgroundClip.ContentBox)
+                        computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
+                    else if (style.display.isTable() && style.border_collapse == BorderCollapse.Collapse && (collapsed_tbl_bdr_t > 0.0 || collapsed_tbl_bdr_r > 0.0 || collapsed_tbl_bdr_b > 0.0 || collapsed_tbl_bdr_l > 0.0))
+                        Rect{
+                            x: paint_box_r.x + collapsed_tbl_bdr_l,
+                            y: paint_box_r.y + collapsed_tbl_bdr_t,
+                            width: @max(0.0, paint_box_r.width - collapsed_tbl_bdr_l - collapsed_tbl_bdr_r),
+                            height: @max(0.0, paint_box_r.height - collapsed_tbl_bdr_t - collapsed_tbl_bdr_b),
+                            visible: paint_box_r.visible,
+                        }
                     else
-                        bg_rect;
+                        computeNodePaddingRect(paint_box_r, effective_paint_style);
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
                         paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
                     } else {
@@ -7905,7 +8358,7 @@ fn paintNodeRecursive(
                                 line_y += pre_lh;
                             }
                         } else if (fsz >= 14.0) {
-                            let draw_slice = trimmed;
+                            let draw_slice = if (preserves_spaces) node.text_content else trimmed;
                             let ws_buf: [4096]u8 = undefined;
                             if (!preserves_spaces && trimmed.len <= ws_buf.len) {
                                 let has_uncollapsed_ws = false;
