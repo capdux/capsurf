@@ -8303,3 +8303,9 @@
 - `html_element_impl.cp`, `element_ext_impl.cp`, `html_classes_batch2_impl.cp`, `html_media_track_impl.cp`: fixed `HTMLElement.prototype.{dir, accessKey, autofocus, inputMode, enterKeyHint}`, `HTMLDialogElement.prototype` inheritance, `className = ""`, and 13 HTML element reflection specs (`html/dom/reflection-*` **`34,958 → 52,562 / 56,661 = 92.8% (+17,604!)`**, `reflection-text.html` **10,202/10,202 PASS**).
 - `GEMINI.md`: codified SQL error-signature clustering systemic workflow.
 - `test/stats.md`: **PASS = 7,504 / 11,795 (63.6%)**, **`FAIL = 2,964`**, **`TIMEOUT = 39`**, **`subtests PASS = 432,551 / 567,429 (76.2%)`**.
+
+### Phase 1663 (2026-12-15) — **+47 PASS Files, +13,472 Subtests (`64.0%`!)**: `/wasm/` **63/357 (83.8%)**, `/css/CSS2/backgrounds/` **186/231 (+32)**
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: saved/restored `wasm_runtime_get_exec_env_tls()` across nested cross-instance calls (eliminated **100%** of 14,134 `invalid exec env` errors) and added pure-CP `wasmRewriteV128ImportModule` + `callRaw` (`/wasm/` **`43/357 → 63/357 (+20)`**, **`158,980 / 189,736 = 83.8% (+13,445)`**).
+- `src/css/cascade.cp`: full CSS length units & signed zero in `ObjectPos`, 2-value `background-position`, `center left`/`center right`, and `inherit` for `background-position`/`background-color`/`border-*-color` (`/css/CSS2/backgrounds/` **`154/231 → 186/231 (+32)`**).
+- `src/layout/taffy_driver.cp`, `src/render/painter.cp`: definite grid row area height, `!parent_in_grid` replaced min-size, and 64KB→512KB image read buffers (`grid-items/aspect-ratio-*` `3/5`).
+- `test/stats.md`: **PASS = 7,551 / 11,795 (64.0%)**, **`FAIL = 2,917`**, **`TIMEOUT = 39`**, **`subtests PASS = 446,023 / 580,348 (76.9%)`**.

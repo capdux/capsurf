@@ -2896,24 +2896,72 @@ pub struct ObjectPos {
     y_pct: f32 = 0.5;
     y_px: f32 = 0.0;
 
-    static fn parseOffsetPxOrPct(tok: []const u8): (struct { is_pct: bool, val: f32 })? {
+    static fn parseOffsetPxOrPct(tok: []const u8, font_size_px: f32): (struct { is_pct: bool, val: f32 })? {
         const s = std.mem.trim(u8, tok, " \t\r\n");
         if (s.len == 0) return null;
         if (s[s.len - 1] == '%') {
             const v = std.fmt.parseFloat(f32, s[0 .. s.len - 1]) catch return null;
             return .{ is_pct: true, val: v / 100.0 };
         }
-        if (std.mem.endsWith(u8, s, "px") || std.mem.endsWith(u8, s, "PX")) {
-            const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
-            return .{ is_pct: false, val: v };
+        if (s.len >= 3) {
+            const unit3 = s[s.len - 3 ..];
+            if (std.ascii.eqlIgnoreCase(unit3, "rem")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 3]) catch return null;
+                return .{ is_pct: false, val: v * 16.0 };
+            }
         }
-        if (std.mem.eql(u8, s, "0")) {
-            return .{ is_pct: false, val: 0.0 };
+        if (s.len >= 2) {
+            const unit2 = s[s.len - 2 ..];
+            if (std.ascii.eqlIgnoreCase(unit2, "px")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "pt")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * (96.0 / 72.0) };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "pc")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * 16.0 };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "in")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * 96.0 };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "cm")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * (96.0 / 2.54) };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "mm")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * (96.0 / 25.4) };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "em")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * font_size_px };
+            }
+            if (std.ascii.eqlIgnoreCase(unit2, "ex") || std.ascii.eqlIgnoreCase(unit2, "ch")) {
+                const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+                return .{ is_pct: false, val: v * font_size_px * 0.5 };
+            }
+        }
+        if (s.len >= 2 && (s[s.len - 1] == 'q' || s[s.len - 1] == 'Q')) {
+            const v = std.fmt.parseFloat(f32, s[0 .. s.len - 1]) catch return null;
+            return .{ is_pct: false, val: v * (96.0 / 101.6) };
+        }
+        if (v := std.fmt.parseFloat(f32, s) catch null) {
+            if (v == 0.0) {
+                return .{ is_pct: false, val: 0.0 };
+            }
         }
         return null;
     }
 
     static fn parse(raw: []const u8, default_pct: f32): ObjectPos {
+        return ObjectPos.parseWithFont(raw, default_pct, 16.0);
+    }
+
+    static fn parseWithFont(raw: []const u8, default_pct: f32, font_size_px: f32): ObjectPos {
         let res = ObjectPos { x_pct: default_pct, x_px: 0.0, y_pct: default_pct, y_px: 0.0 };
         let toks: [4][]const u8 = ["", "", "", ""];
         let count: usize = 0;
@@ -2933,15 +2981,20 @@ pub struct ObjectPos {
             else if (std.ascii.eqlIgnoreCase(t, "right")) { res.x_pct = 1.0; res.y_pct = 0.5; }
             else if (std.ascii.eqlIgnoreCase(t, "top")) { res.x_pct = 0.5; res.y_pct = 0.0; }
             else if (std.ascii.eqlIgnoreCase(t, "bottom")) { res.x_pct = 0.5; res.y_pct = 1.0; }
-            else if (p := ObjectPos.parseOffsetPxOrPct(t)) {
+            else if (p := ObjectPos.parseOffsetPxOrPct(t, font_size_px)) {
                 if (p.is_pct) { res.x_pct = p.val; res.x_px = 0.0; } else { res.x_pct = 0.0; res.x_px = p.val; }
                 res.y_pct = 0.5; res.y_px = 0.0;
             }
             return res;
         }
-        // Parse 2..4 tokens with optional edge keywords (left/right/top/bottom/center)
+        // Parse 2..4 tokens with optional edge keywords (left/right/top/bottom/center).
+        // Per CSS Values / Backgrounds, `<edge-keyword> <length-percentage>` offset pairs only
+        // apply in 3-value and 4-value syntax (`count >= 3`); in 2-value syntax (`left 100%`),
+        // the second token is the vertical axis value.
         let has_x = false;
         let has_y = false;
+        let center_on_x = false;
+        let center_on_y = false;
         let i: usize = 0;
         while (i < count) : (i += 1) {
             const t = toks[i];
@@ -2949,8 +3002,8 @@ pub struct ObjectPos {
                 const is_right = std.ascii.eqlIgnoreCase(t, "right");
                 let xp: f32 = if (is_right) 1.0 else 0.0;
                 let xpx: f32 = 0.0;
-                if (i + 1 < count) {
-                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1])) {
+                if (count >= 3 && i + 1 < count) {
+                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1], font_size_px)) {
                         if (off.is_pct) {
                             xp = if (is_right) (1.0 - off.val) else off.val;
                         } else {
@@ -2959,13 +3012,16 @@ pub struct ObjectPos {
                         i += 1;
                     }
                 }
-                res.x_pct = xp; res.x_px = xpx; has_x = true;
+                if (has_x && center_on_x && !has_y) {
+                    res.y_pct = 0.5; res.y_px = 0.0; has_y = true; center_on_x = false;
+                }
+                res.x_pct = xp; res.x_px = xpx; has_x = true; center_on_x = false;
             } else if (std.ascii.eqlIgnoreCase(t, "top") || std.ascii.eqlIgnoreCase(t, "bottom")) {
                 const is_bot = std.ascii.eqlIgnoreCase(t, "bottom");
                 let yp: f32 = if (is_bot) 1.0 else 0.0;
                 let ypx: f32 = 0.0;
-                if (i + 1 < count) {
-                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1])) {
+                if (count >= 3 && i + 1 < count) {
+                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1], font_size_px)) {
                         if (off.is_pct) {
                             yp = if (is_bot) (1.0 - off.val) else off.val;
                         } else {
@@ -2974,14 +3030,17 @@ pub struct ObjectPos {
                         i += 1;
                     }
                 }
-                res.y_pct = yp; res.y_px = ypx; has_y = true;
+                if (has_y && center_on_y && !has_x) {
+                    res.x_pct = 0.5; res.x_px = 0.0; has_x = true; center_on_y = false;
+                }
+                res.y_pct = yp; res.y_px = ypx; has_y = true; center_on_y = false;
             } else if (std.ascii.eqlIgnoreCase(t, "center")) {
                 if (!has_x && (i == 0 || has_y)) {
-                    res.x_pct = 0.5; res.x_px = 0.0; has_x = true;
+                    res.x_pct = 0.5; res.x_px = 0.0; has_x = true; center_on_x = true;
                 } else {
-                    res.y_pct = 0.5; res.y_px = 0.0; has_y = true;
+                    res.y_pct = 0.5; res.y_px = 0.0; has_y = true; center_on_y = true;
                 }
-            } else if (off := ObjectPos.parseOffsetPxOrPct(t)) {
+            } else if (off := ObjectPos.parseOffsetPxOrPct(t, font_size_px)) {
                 if (!has_x) {
                     if (off.is_pct) { res.x_pct = off.val; res.x_px = 0.0; } else { res.x_pct = 0.0; res.x_px = off.val; }
                     has_x = true;
@@ -2991,6 +3050,8 @@ pub struct ObjectPos {
                 }
             }
         }
+        if (has_x && !has_y) { res.y_pct = 0.5; res.y_px = 0.0; }
+        else if (has_y && !has_x) { res.x_pct = 0.5; res.x_px = 0.0; }
         return res;
     }
 }
@@ -4602,6 +4663,12 @@ pub struct ComputedStyle {
     parent_min_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     parent_max_width: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_max_height: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
+    parent_bg_pos: ObjectPos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
+    parent_bg_color: CssColor = CssColor.rgba(0, 0, 0, 0);
+    parent_border_top_color: CssColor = CssColor.rgba(0, 0, 0, 255);
+    parent_border_right_color: CssColor = CssColor.rgba(0, 0, 0, 255);
+    parent_border_bottom_color: CssColor = CssColor.rgba(0, 0, 0, 255);
+    parent_border_left_color: CssColor = CssColor.rgba(0, 0, 0, 255);
     parent_direction: Direction = Direction.Ltr;
     parent_text_align: CssTextAlign = CssTextAlign.Start;
     parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
@@ -5415,6 +5482,12 @@ pub struct ComputedStyle {
             _.parent_min_height = p.min_height;
             _.parent_max_width = p.max_width;
             _.parent_max_height = p.max_height;
+            _.parent_bg_pos = p.bg_pos;
+            _.parent_bg_color = p.background_color;
+            _.parent_border_top_color = if (p.has_border_top_color) p.border_top_color else p.color;
+            _.parent_border_right_color = if (p.has_border_right_color) p.border_right_color else p.color;
+            _.parent_border_bottom_color = if (p.has_border_bottom_color) p.border_bottom_color else p.color;
+            _.parent_border_left_color = if (p.has_border_left_color) p.border_left_color else p.color;
             _.writing_mode = p.writing_mode;
             _.parent_writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
@@ -7040,6 +7113,15 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-top-color")) {
+            const tv_btc = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv_btc, "inherit")) {
+                if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
+                    _.border_top_color = _.parent_border_top_color;
+                    _.has_border_top_color = true;
+                    _.has_border_top_light_dark = false;
+                }
+                return;
+            }
             if (ld := parseLightDarkPairFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_TOP_COLOR, weight)) {
                     _.border_top_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
@@ -7058,6 +7140,15 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-right-color")) {
+            const tv_brc = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv_brc, "inherit")) {
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
+                    _.border_right_color = _.parent_border_right_color;
+                    _.has_border_right_color = true;
+                    _.has_border_right_light_dark = false;
+                }
+                return;
+            }
             if (ld := parseLightDarkPairFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_RIGHT_COLOR, weight)) {
                     _.border_right_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
@@ -7076,6 +7167,15 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-bottom-color")) {
+            const tv_bbc = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv_bbc, "inherit")) {
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
+                    _.border_bottom_color = _.parent_border_bottom_color;
+                    _.has_border_bottom_color = true;
+                    _.has_border_bottom_light_dark = false;
+                }
+                return;
+            }
             if (ld := parseLightDarkPairFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_BOTTOM_COLOR, weight)) {
                     _.border_bottom_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
@@ -7094,6 +7194,15 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-left-color")) {
+            const tv_blc = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv_blc, "inherit")) {
+                if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
+                    _.border_left_color = _.parent_border_left_color;
+                    _.has_border_left_color = true;
+                    _.has_border_left_light_dark = false;
+                }
+                return;
+            }
             if (ld := parseLightDarkPairFromShorthand(val)) {
                 if (_.tryClaimSlot(PROP_BORDER_LEFT_COLOR, weight)) {
                     _.border_left_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
@@ -9763,8 +9872,25 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "background-position")) {
+            const tv_bp = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv_bp, "inherit")) {
+                if (_.tryClaimSlot(PROP_BG_POS, weight)) {
+                    _.bg_pos = _.parent_bg_pos;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv_bp, "initial") ||
+                std.ascii.eqlIgnoreCase(tv_bp, "unset") ||
+                std.ascii.eqlIgnoreCase(tv_bp, "revert") ||
+                std.ascii.eqlIgnoreCase(tv_bp, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_BG_POS, weight)) {
+                    _.bg_pos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
+                }
+                return;
+            }
             if (_.tryClaimSlot(PROP_BG_POS, weight)) {
-                _.bg_pos = ObjectPos.parse(val, 0.0);
+                _.bg_pos = ObjectPos.parseWithFont(val, 0.0, _.font_size_px);
             }
             return;
         }
@@ -10355,6 +10481,13 @@ pub struct ComputedStyle {
                         _.bg_gradient = BgGradient{};
                         _.bg_gradient_layer_idx = 0;
                     }
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_bg, "inherit")) {
+                if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                    _.has_bg_light_dark = false;
+                    _.background_color = _.parent_bg_color;
                 }
                 return;
             }

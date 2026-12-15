@@ -569,6 +569,99 @@ fn td_resolveDefiniteTrackSize(tf: taffy.TrackSizingFunction, avail_inner: f32):
     return td_resolveTrackBound(tf.kind, tf.value, avail_inner);
 }
 
+fn td_resolveDefiniteSingleTrack(tf: taffy.TrackSizingFunction, avail_inner: f32?): f32? {
+    if (tf.kind == .Length) return tf.value;
+    if (tf.kind == .Percent) {
+        if (av := avail_inner) {
+            if (std.math.isFinite(av)) return tf.value * av;
+        }
+        return null;
+    }
+    if (tf.kind == .MinMax) {
+        let min_px: f32? = null;
+        if (tf.min_kind == .Length) {
+            min_px = tf.min_value;
+        } else if (tf.min_kind == .Percent) {
+            if (av := avail_inner) {
+                if (std.math.isFinite(av)) min_px = tf.min_value * av;
+            }
+        }
+        let max_px: f32? = null;
+        if (tf.max_kind == .Length) {
+            max_px = tf.max_value;
+        } else if (tf.max_kind == .Percent) {
+            if (av := avail_inner) {
+                if (std.math.isFinite(av)) max_px = tf.max_value * av;
+            }
+        }
+        if (mn := min_px) {
+            if (mx := max_px) {
+                if (@abs(mn - mx) <= 0.001 || mn >= mx) return @max(mn, mx);
+            }
+        }
+    }
+    return null;
+}
+
+fn td_resolveDefiniteGridRowAreaHeight(
+    style: *const taffy.Style,
+    c_gp: MoliGridItemPlacement?,
+    cur_avail_h: f32?,
+): f32? {
+    const rows = style.grid_template_rows;
+    if (rows.len == 0) return null;
+    let start_idx: usize = 0;
+    let end_idx: usize = 1;
+    if (gp := c_gp) {
+        if (gp.row_start_raw.len > 0 || gp.row_end_raw.len > 0 || gp.grid_area_raw.len > 0) {
+            if (rows.len != 1) return null;
+        } else if (gp.row_start > 0) {
+            start_idx = @intCast(gp.row_start - 1);
+            if (gp.row_end > gp.row_start) {
+                end_idx = @intCast(gp.row_end - 1);
+            } else {
+                const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+                end_idx = start_idx + sp;
+            }
+        } else if (gp.row_end > 0) {
+            const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+            const e: usize = @intCast(gp.row_end - 1);
+            if (e < sp) return null;
+            start_idx = e - sp;
+            end_idx = e;
+        } else {
+            const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+            if (rows.len != sp) {
+                if (sp != 1) return null;
+                const first_sz = td_resolveDefiniteSingleTrack(rows[0], cur_avail_h) ?? return null;
+                let ri: usize = 1;
+                while (ri < rows.len) : (ri += 1) {
+                    const rsz = td_resolveDefiniteSingleTrack(rows[ri], cur_avail_h) ?? return null;
+                    if (@abs(rsz - first_sz) > 0.001) return null;
+                }
+                return first_sz;
+            }
+            start_idx = 0;
+            end_idx = sp;
+        }
+    } else if (rows.len != 1) {
+        return null;
+    }
+    if (end_idx <= start_idx || end_idx > rows.len) return null;
+    let total: f32 = 0.0;
+    let ri: usize = start_idx;
+    while (ri < end_idx) : (ri += 1) {
+        const sz = td_resolveDefiniteSingleTrack(rows[ri], cur_avail_h) ?? return null;
+        total += sz;
+    }
+    const span_cnt = end_idx - start_idx;
+    if (span_cnt > 1) {
+        const gap_h = style.gap.height.resolveOrZero(cur_avail_h ?? 0.0);
+        total += gap_h * @as(f32, @floatFromInt(span_cnt - 1));
+    }
+    return total;
+}
+
 fn td_findRepeatCall(s: []const u8, start: usize): usize? {
     if (s.len < start + 7) return null;
     let i: usize = start;
@@ -1810,6 +1903,7 @@ fn td_applyReplacedMeasurement(
     parent_avail_w: f32,
     parent_avail_h: f32?,
     parent_is_flex: bool,
+    parent_in_grid: bool,
     parent_flex_is_row: bool,
     parent_align_items: taffy.AlignItems?,
     min_w_is_auto: bool,
@@ -2180,6 +2274,7 @@ fn td_applyReplacedMeasurement(
     let eff_max_w = max_w;
     if (td_eqlIgnoreCaseAscii(eff_tag, "img")
         && !parent_is_flex
+        && !parent_in_grid
         && style.position != .Absolute
         && style.max_size.width.isAuto()
         && css_w == null
@@ -2198,7 +2293,23 @@ fn td_applyReplacedMeasurement(
     const derive_w_from_h = style.size.width.isAuto() && !style.size.height.isAuto() && eff_pref_ratio != null;
     const derive_h_from_w = style.size.height.isAuto() && !style.size.width.isAuto() && eff_pref_ratio != null;
     const eff_css_w: f32? = if (use_attr_hints && style.size.width.isAuto() && !is_width_intrinsic && !derive_w_from_h && !width_reverted_to_ua) (css_w ?? attr_w) else css_w;
-    const eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w && !height_reverted_to_ua) (css_h ?? attr_h) else css_h;
+    let eff_css_h: f32? = if (use_attr_hints && style.size.height.isAuto() && !is_height_intrinsic && !derive_h_from_w && !height_reverted_to_ua) (css_h ?? attr_h) else css_h;
+    if (parent_in_grid
+        && style.position != .Absolute
+        && style.position != .Fixed
+        && style.align_self == .Stretch
+        && style.size.height.isAuto()
+        && style.size.width.isAuto()
+        && eff_pref_ratio != null
+        && !style.margin.top.isAuto()
+        && !style.margin.bottom.isAuto())
+    {
+        if (ph := parent_avail_h) {
+            if (std.math.isFinite(ph) && ph > 0.0) {
+                eff_css_h = ph;
+            }
+        }
+    }
 
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -2780,6 +2891,7 @@ fn td_buildTaffySubtree(
     parent_col_names: []const taffy.NamedGridLine,
     parent_row_names: []const taffy.NamedGridLine,
     parent_is_flex: bool,
+    parent_in_grid: bool,
     parent_flex_is_row: bool,
     parent_align_items: taffy.AlignItems?,
     parent_is_rtl: bool,
@@ -3096,6 +3208,24 @@ fn td_buildTaffySubtree(
         }
     }
 
+    // CSS Grid §11.1 / §12.5: When a non-replaced grid item has an explicit `aspect-ratio`,
+    // `width: auto`, and a percentage `height` against a definite grid row area (`parent_avail_h`),
+    // materialize the definite height so column track sizing transfers it through `aspect-ratio`.
+    if (parent_in_grid
+        && node.kind != .Replaced
+        && style.position != .Absolute
+        && style.position != .Fixed
+        && style.aspect_ratio != null
+        && style.size.width.isAuto()
+        && style.size.height.kind == .Percent)
+    {
+        if (ph := parent_avail_h) {
+            if (std.math.isFinite(ph) && ph >= 0.0) {
+                style.size.height = taffy.Dimension.length(style.size.height.value * ph);
+            }
+        }
+    }
+
     // CSS Sizing 3: percentage `min-height` and `max-height` on a flex item in an indefinite-height
     // flex container behave as `0` and `none` (`auto`) respectively.
     if (parent_is_flex && parent_avail_h == null) {
@@ -3222,17 +3352,31 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
+            let child_avail_h: f32? = cur_avail_h;
+            if (node.style.display.isGridContainer() && !c_node.style.position.isOutOfFlow() && style.grid_template_rows.len > 0) {
+                let c_gp_opt: MoliGridItemPlacement? = null;
+                if (c_node.dom_node != NULL_NODE) {
+                    const c_gp_idx: usize = @as(usize, c_node.dom_node);
+                    if (c_gp_idx < ctx.grid_placements.len) {
+                        c_gp_opt = ctx.grid_placements[c_gp_idx];
+                    }
+                }
+                if (row_h := td_resolveDefiniteGridRowAreaHeight(&style, c_gp_opt, cur_avail_h)) {
+                    child_avail_h = row_h;
+                }
+            }
             const c_tid = td_buildTaffySubtree(
                 ctx,
                 child_id,
                 cur_avail_w,
                 cur_cb_w,
-                cur_avail_h,
+                child_avail_h,
                 child_grid_cols,
                 child_grid_rows,
                 child_col_names,
                 child_row_names,
                 cur_is_flex,
+                node.style.display.isGridContainer(),
                 cur_flex_is_row,
                 style.align_items,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
@@ -3609,6 +3753,7 @@ fn td_buildTaffySubtree(
             parent_avail_w,
             parent_avail_h,
             parent_is_flex,
+            parent_in_grid,
             parent_flex_is_row,
             parent_align_items,
             has_gp && gp_val.min_width_is_auto,
@@ -5422,7 +5567,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, true, null, false, .Normal, false, false, NULL_BOX_ID, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, false, true, null, false, .Normal, false, false, NULL_BOX_ID, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

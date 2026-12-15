@@ -102,6 +102,7 @@ import {
     WASM_VALKIND_I64,
     WASM_VALKIND_F32,
     WASM_VALKIND_F64,
+    WASM_VALKIND_V128,
     WASMMemoryInstance,
     WASMFuncType,
     WASMGlobalType,
@@ -133,6 +134,7 @@ import {
     wasmValAsF64,
     wasmValidateBytes,
     wasmLoadModule,
+    wasmRewriteV128ImportModule,
     wasmInstantiateModule,
     wasmInstantiateModuleWithImports,
     wasmCreateTrap,
@@ -2751,12 +2753,16 @@ struct WasmImportFuncEnv {
     target_func_name: []u8;
     p_kinds: []u8;
     r_kinds: []u8;
+    orig_p_kinds: []u8;
+    orig_r_kinds: []u8;
+    has_v128: bool;
 }
 
 struct WasmInstObjData {
     handle: WasmInstanceHandle;
     mod_val: JSValue;
     mod_data: (*WasmModObjData)?;
+    rewritten_mod: WasmModuleHandle;
     import_envs: []const (*WasmImportFuncEnv);
 }
 
@@ -2784,6 +2790,8 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
     if (env.target_func_name.len > 0) alloc.free(env.target_func_name);
     if (env.p_kinds.len > 0) alloc.free(env.p_kinds);
     if (env.r_kinds.len > 0) alloc.free(env.r_kinds);
+    if (env.orig_p_kinds.len > 0) alloc.free(env.orig_p_kinds);
+    if (env.orig_r_kinds.len > 0) alloc.free(env.orig_r_kinds);
     alloc.destroy(env);
 }
 
@@ -2799,6 +2807,9 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
     if (ptr := JS_GetOpaque(val, g_wasm_inst_class_id)) {
         let data = unsafe { @as(*WasmInstObjData, @ptrCast(ptr)) };
         data.handle.destroy();
+        if (data.rewritten_mod.isValid()) {
+            data.rewritten_mod.unload(std.heap.c_allocator);
+        }
         for (env of data.import_envs) {
             wtgFreeWasmImportEnv(rt, env);
         }
@@ -3240,6 +3251,19 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
     return mod_obj;
 }
 
+let g_wasm_v128_ret_hi: i64 = 0;
+
+@c fn wtgWasmV128GetHiTrampoline(env_ptr: *!?, args_vec: *const WasmValVecT, results_vec: *WasmValVecT): (*WasmTrapT)? {
+    * = env_ptr;
+    * = args_vec;
+    if (results_vec.data != null) {
+        let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
+        unsafe { dst[0] = wasmValI64(g_wasm_v128_ret_hi); }
+        results_vec.num_elems = 1;
+    }
+    return null;
+}
+
 @c fn wtgWasmImportTrampoline(env_ptr: *!?, args_vec: *const WasmValVecT, results_vec: *WasmValVecT): (*WasmTrapT)? {
     if (env_ptr == null) return null;
     const env = unsafe { @as(*WasmImportFuncEnv, @ptrCast(env_ptr.?)) };
@@ -3283,6 +3307,82 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
             const name_z = unsafe { @as([*:0]const u8, @ptrCast(env.target_func_name.ptr)) };
             const f_inst = tdata.handle.lookupFunction(name_z);
             if (f_inst != null) {
+                if (env.has_v128) {
+                    let raw_argv: [64]u32 = @splat(0);
+                    let cell: u32 = 0;
+                    let ai: usize = 0;
+                    for (okind of env.orig_p_kinds) {
+                        if (okind == WASM_VALKIND_V128) {
+                            if (ai + 1 < arg_vals.len && cell + 4 <= 64) {
+                                const lo64 = @as(u64, @bitCast(arg_vals[ai].of.i64_val));
+                                const hi64 = @as(u64, @bitCast(arg_vals[ai + 1].of.i64_val));
+                                raw_argv[cell] = @as(u32, @truncate(lo64));
+                                raw_argv[cell + 1] = @as(u32, @truncate(lo64 >> 32));
+                                raw_argv[cell + 2] = @as(u32, @truncate(hi64));
+                                raw_argv[cell + 3] = @as(u32, @truncate(hi64 >> 32));
+                                cell += 4;
+                                ai += 2;
+                            }
+                        } else if (okind == WASM_VALKIND_I64 || okind == WASM_VALKIND_F64) {
+                            if (ai < arg_vals.len && cell + 2 <= 64) {
+                                const v64 = @as(u64, @bitCast(arg_vals[ai].of.i64_val));
+                                raw_argv[cell] = @as(u32, @truncate(v64));
+                                raw_argv[cell + 1] = @as(u32, @truncate(v64 >> 32));
+                                cell += 2;
+                                ai += 1;
+                            }
+                        } else {
+                            if (ai < arg_vals.len && cell + 1 <= 64) {
+                                const v64 = @as(u64, @bitCast(arg_vals[ai].of.i64_val));
+                                raw_argv[cell] = @as(u32, @truncate(v64));
+                                cell += 1;
+                                ai += 1;
+                            }
+                        }
+                    }
+                    const ok = tdata.handle.callRaw(f_inst, cell, unsafe { @ptrCast(&raw_argv[0]) });
+                    if (!ok) {
+                        const exc_opt = tdata.handle.getException();
+                        let trap_msg: []const u8 = "Wasm trap in imported function";
+                        if (exc_p := exc_opt) {
+                            trap_msg = unsafe { std.mem.span(exc_p) };
+                        }
+                        const trap = wasmCreateTrap(trap_msg);
+                        tdata.handle.clearException();
+                        return trap;
+                    }
+                    if (env.orig_r_kinds.len == 1 && results_vec.data != null) {
+                        let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
+                        const rk = env.orig_r_kinds[0];
+                        if (rk == WASM_VALKIND_V128) {
+                            const lo64: u64 = (@as(u64, raw_argv[1]) << 32) | @as(u64, raw_argv[0]);
+                            const hi64: u64 = (@as(u64, raw_argv[3]) << 32) | @as(u64, raw_argv[2]);
+                            g_wasm_v128_ret_hi = @as(i64, @bitCast(hi64));
+                            unsafe { dst[0] = wasmValI64(@as(i64, @bitCast(lo64))); }
+                            results_vec.num_elems = 1;
+                        } else if (rk == WASM_VALKIND_I64 || rk == WASM_VALKIND_F64) {
+                            const v64: u64 = (@as(u64, raw_argv[1]) << 32) | @as(u64, raw_argv[0]);
+                            unsafe {
+                                dst[0] = WasmValT{
+                                    kind: rk,
+                                    paddings: [ 0, 0, 0, 0, 0, 0, 0 ],
+                                    of: .{ i64_val: @as(i64, @bitCast(v64)) },
+                                };
+                            }
+                            results_vec.num_elems = 1;
+                        } else {
+                            unsafe {
+                                dst[0] = WasmValT{
+                                    kind: rk,
+                                    paddings: [ 0, 0, 0, 0, 0, 0, 0 ],
+                                    of: .{ i64_val: @as(i64, raw_argv[0]) },
+                                };
+                            }
+                            results_vec.num_elems = 1;
+                        }
+                    }
+                    return null;
+                }
                 let dummy_a: [1]WasmValT = [ wasmValI32(0) ];
                 let dummy_r: [1]WasmValT = [ wasmValI32(0) ];
                 const a_ptr: [*]WasmValT! = if (p_count > 0) arg_vals.ptr else unsafe { @ptrCast(&dummy_a[0]) };
@@ -3377,28 +3477,103 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
     let err_buf: [256]u8 = @splat(0);
     let inst_handle = WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
     let env_list: std.ArrayList(*WasmImportFuncEnv) = .empty;
+    let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [] };
+    let active_mod_handle = mod_data.handle;
+    let active_mod_raw = mod_raw;
+    let active_imp_count = imp_count;
 
-    if (imp_count > 0) {
+    // Detect if any imported function uses v128; if so, rewrite module to scalarize v128 imports
+    if (imp_count > 0 && mod_raw != null && mod_data.handle.bytecode.len > 0) {
+        let has_any_v128_imp: bool = false;
+        let vi: i32 = 0;
+        while (vi < imp_count && !has_any_v128_imp) : (vi += 1) {
+            let v_imp = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
+            unsafe { wasm_runtime_get_import_type(mod_raw.?, vi, &v_imp); }
+            if (v_imp.kind == WASM_KIND_FUNC && v_imp.type_ptr != null) {
+                const vft = unsafe { @as(*WASMFuncType, @ptrCast(v_imp.type_ptr.?)) };
+                const vpc = unsafe { wasm_func_type_get_param_count(vft) };
+                const vrc = unsafe { wasm_func_type_get_result_count(vft) };
+                let vp: u32 = 0;
+                while (vp < vpc) : (vp += 1) {
+                    if (unsafe { wasm_func_type_get_param_valkind(vft, vp) } == WASM_VALKIND_V128) {
+                        has_any_v128_imp = true;
+                        break;
+                    }
+                }
+                let vr: u32 = 0;
+                while (vr < vrc && !has_any_v128_imp) : (vr += 1) {
+                    if (unsafe { wasm_func_type_get_result_valkind(vft, vr) } == WASM_VALKIND_V128) {
+                        has_any_v128_imp = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (has_any_v128_imp) {
+            const rw_opt = wasmRewriteV128ImportModule(alloc, mod_data.handle.bytecode);
+            if (rw_bytes := rw_opt) {
+                let rw_err: [128]u8 = @splat(0);
+                rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
+                alloc.free(rw_bytes);
+                if (rewritten_mod.isValid()) {
+                    active_mod_handle = rewritten_mod;
+                    active_mod_raw = rewritten_mod.raw;
+                    active_imp_count = unsafe { wasm_runtime_get_import_count(active_mod_raw.?) };
+                }
+            }
+        }
+    }
+
+    if (active_imp_count > 0) {
         const store_opt = wasmRtStore();
         if (store_opt == null) {
+            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
             return wtgWasmThrowLinkError(ctx, "WAMR store not initialized");
         }
         const store = store_opt.?;
         let imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-        unsafe { wasm_extern_vec_new_uninitialized(&imports, @as(usize, @intCast(imp_count))); }
+        unsafe { wasm_extern_vec_new_uninitialized(&imports, @as(usize, @intCast(active_imp_count))); }
         let imp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(imports.data.?)) };
         let ii_z: i32 = 0;
-        while (ii_z < imp_count) : (ii_z += 1) {
+        while (ii_z < active_imp_count) : (ii_z += 1) {
             unsafe { imp_data[ii_z] = null; }
         }
 
         let ii: i32 = 0;
         let imp_added: usize = 0;
         let link_err: bool = false;
-        while (ii < imp_count) : (ii += 1) {
+        while (ii < active_imp_count) : (ii += 1) {
             let imp_t = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
-            unsafe { wasm_runtime_get_import_type(mod_raw.?, ii, &imp_t); }
+            unsafe { wasm_runtime_get_import_type(active_mod_raw.?, ii, &imp_t); }
             if (imp_t.kind == WASM_KIND_FUNC && imp_t.type_ptr != null) {
+                // Handle synthetic __cap_v128.get_hi helper import injected by v128 rewriter
+                if (rewritten_mod.isValid() && imp_t.module_name != null && imp_t.name != null) {
+                    const mn_s = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) };
+                    const fn_s = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.name))) };
+                    if (std.mem.eql(u8, mn_s, "__cap_v128") && std.mem.eql(u8, fn_s, "get_hi")) {
+                        let hp_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                        let hr_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                        unsafe { wasm_valtype_vec_new_uninitialized(&hp_vec, 0); }
+                        unsafe { wasm_valtype_vec_new_uninitialized(&hr_vec, 1); }
+                        hp_vec.num_elems = 0;
+                        let hrv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(hr_vec.data.?)) };
+                        unsafe { hrv_data[0] = wasm_valtype_new(WASM_VALKIND_I64); }
+                        hr_vec.num_elems = 1;
+                        const h_ft = unsafe { wasm_functype_new(&hp_vec, &hr_vec) };
+                        if (h_ft != null) {
+                            const h_wf = unsafe { wasm_func_new_with_env(store, h_ft.?, @ptrCast(@constCast(&wtgWasmV128GetHiTrampoline)), null, null) };
+                            unsafe { wasm_functype_delete(h_ft.?); }
+                            if (wf := h_wf) {
+                                unsafe { imp_data[imp_added] = wasm_func_as_extern(wf); }
+                                imp_added += 1;
+                                continue;
+                            }
+                        }
+                        wtgWasmCopyErr(err_buf[0..256], "Failed to bind __cap_v128.get_hi helper");
+                        link_err = true;
+                        break;
+                    }
+                }
                 if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
                     wtgWasmCopyErr(err_buf[0..256], "Missing import object for imported function");
                     link_err = true;
@@ -3518,10 +3693,55 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 }
                 JS_FreeValue(ctx, maybe_name);
 
+                let orig_p_kinds: []u8 = [];
+                let orig_r_kinds: []u8 = [];
+                let imp_has_v128: bool = false;
+                if (rewritten_mod.isValid() && mod_raw != null && ii < imp_count) {
+                    let orig_imp = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
+                    unsafe { wasm_runtime_get_import_type(mod_raw.?, ii, &orig_imp); }
+                    if (orig_imp.kind == WASM_KIND_FUNC && orig_imp.type_ptr != null) {
+                        const oft = unsafe { @as(*WASMFuncType, @ptrCast(orig_imp.type_ptr.?)) };
+                        const opc = unsafe { wasm_func_type_get_param_count(oft) };
+                        const orc = unsafe { wasm_func_type_get_result_count(oft) };
+                        let has_v: bool = false;
+                        let opi: u32 = 0;
+                        while (opi < opc) : (opi += 1) {
+                            if (unsafe { wasm_func_type_get_param_valkind(oft, opi) } == WASM_VALKIND_V128) has_v = true;
+                        }
+                        let ori: u32 = 0;
+                        while (ori < orc) : (ori += 1) {
+                            if (unsafe { wasm_func_type_get_result_valkind(oft, ori) } == WASM_VALKIND_V128) has_v = true;
+                        }
+                        if (has_v) {
+                            imp_has_v128 = true;
+                            if (opc > 0) {
+                                orig_p_kinds = alloc.alloc(u8, opc) catch [];
+                                if (orig_p_kinds.len == opc) {
+                                    opi = 0;
+                                    while (opi < opc) : (opi += 1) {
+                                        orig_p_kinds[opi] = unsafe { wasm_func_type_get_param_valkind(oft, opi) };
+                                    }
+                                }
+                            }
+                            if (orc > 0) {
+                                orig_r_kinds = alloc.alloc(u8, orc) catch [];
+                                if (orig_r_kinds.len == orc) {
+                                    ori = 0;
+                                    while (ori < orc) : (ori += 1) {
+                                        orig_r_kinds[ori] = unsafe { wasm_func_type_get_result_valkind(oft, ori) };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 let env = alloc.create(WasmImportFuncEnv) catch {
                     unsafe { wasm_functype_delete(c_ft_opt.?); }
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
+                    if (orig_p_kinds.len > 0) alloc.free(orig_p_kinds);
+                    if (orig_r_kinds.len > 0) alloc.free(orig_r_kinds);
                     if (target_func_name.len > 0) alloc.free(target_func_name);
                     JS_FreeValue(ctx, target_inst_val);
                     JS_FreeValue(ctx, imp_val);
@@ -3536,6 +3756,9 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     target_func_name: target_func_name,
                     p_kinds: p_kinds,
                     r_kinds: r_kinds,
+                    orig_p_kinds: orig_p_kinds,
+                    orig_r_kinds: orig_r_kinds,
+                    has_v128: imp_has_v128,
                 };
                 env_list.append(alloc, env) catch {
                     unsafe { wasm_functype_delete(c_ft_opt.?); }
@@ -3635,7 +3858,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
 
         imports.num_elems = imp_added;
         if (!link_err) {
-            inst_handle = wasmInstantiateModuleWithImports(mod_data.handle, &imports, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
+            inst_handle = wasmInstantiateModuleWithImports(active_mod_handle, &imports, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
         }
         unsafe { wasm_extern_vec_delete(&imports); }
         if (link_err || !inst_handle.isValid()) {
@@ -3644,12 +3867,14 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 wtgFreeWasmImportEnv(rt, env);
             }
             env_list.deinit(alloc);
+            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
             const msg = wtgWasmErrBufSlice(err_buf[0..256]);
             return wtgWasmThrowLinkError(ctx, if (msg.len > 0) msg else "Failed to instantiate WebAssembly module");
         }
     } else {
-        inst_handle = wasmInstantiateModule(mod_data.handle, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
+        inst_handle = wasmInstantiateModule(active_mod_handle, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
         if (!inst_handle.isValid()) {
+            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
             const msg = wtgWasmErrBufSlice(err_buf[0..256]);
             return wtgWasmThrowLinkError(ctx, if (msg.len > 0) msg else "Failed to instantiate WebAssembly module");
         }
@@ -3663,6 +3888,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         }
         if (import_envs_owned.len > 0) alloc.free(import_envs_owned);
         inst_handle.destroy();
+        if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
     mod_data.ref_count += 1;
@@ -3670,6 +3896,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         handle: inst_handle,
         mod_val: JS_DupValue(ctx, mod),
         mod_data: mod_data,
+        rewritten_mod: rewritten_mod,
         import_envs: import_envs_owned,
     };
 
@@ -3677,6 +3904,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
     if (jsIsException(inst_obj)) {
         const rt = JS_GetRuntime(ctx);
         inst_data.handle.destroy();
+        if (inst_data.rewritten_mod.isValid()) inst_data.rewritten_mod.unload(alloc);
         for (env of inst_data.import_envs) {
             wtgFreeWasmImportEnv(rt, env);
         }

@@ -4052,7 +4052,7 @@ fn paintPngBg(
     repeat_y: BgRepeatMode,
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
-    const file_buf = allocator.alloc(u8, 65536) catch return;
+    const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
     defer allocator.free(file_buf);
     const png_bytes = loadBgPngBytesWithDoc(src, doc_url, file_buf) ?? return;
     if (png_bytes.len < 8) return;
@@ -4102,7 +4102,7 @@ fn paintBackgroundImage(
         paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, parent_clip, fit, pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
         return;
     }
-    const file_buf = allocator.alloc(u8, 65536) catch return;
+    const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
     defer allocator.free(file_buf);
     const png_bytes_opt = loadBgPngBytesWithDoc(src, doc_url, file_buf);
     if (png_bytes_opt == null) return;
@@ -4272,7 +4272,7 @@ fn renderExternalSvgToRgba(
     out_w: *u32,
     out_h: *u32,
 ): ([]u8)? {
-    const file_buf = allocator.alloc(u8, 65536) catch return null;
+    const file_buf = allocator.alloc(u8, 512 * 1024) catch return null;
     defer allocator.free(file_buf);
     const svg_bytes_opt = loadSvgAssetForImg(src, doc_url, file_buf);
     if (svg_bytes_opt == null) return null;
@@ -4343,7 +4343,7 @@ fn buildUrlMaskAlphaLayer(
     if (is_svg) {
         rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, box_w, box_h, &img_w, &img_h);
     } else {
-        const file_buf = allocator.alloc(u8, 65536) catch return null;
+        const file_buf = allocator.alloc(u8, 512 * 1024) catch return null;
         defer allocator.free(file_buf);
         if (png_bytes := loadBgPngBytesWithDoc(src, doc_url, file_buf)) {
             if (png_bytes.len >= 8) {

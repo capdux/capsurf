@@ -5877,3 +5877,8 @@
   - GDB revealed WAMR's `init_stack_guard_pages()` placed a 12KB `PROT_NONE` hole at `stack_top - 8MB`, crashing `Cascade.computeStylesInternal` (~47.6MB debug frame) on the 2nd test. `wasmRtUnprotectStackGuard()` + `WASM_EXTERN_FUNC` fallback for GC ref-type imports unblocked ALL **357 `/wasm/` files** in 70.4s (**`43/357`**, **`145,535/189,736 = 76.7%`**, `/wasm/core/` dropped out of Top 12!).
   - Fixed `HTMLElement` global reflection (`dir`, `accessKey`, `autofocus`, `inputMode`, `enterKeyHint`), `HTMLDialogElement` proto, `className=""`, and 13 HTML element specs → `html/dom/reflection-*` **`34,958 → 52,562 / 56,661 (92.8%)`**, `reflection-text.html` **10,202/10,202 PASS**.
   - Codified SQL error-signature clustering systemic rules in `GEMINI.md`.
+
+### Phase 1663 (2026-12-15)
+- **+47 PASS files (`7,551 / 11,795 = 64.0%`), +13,472 PASS subtests (`446,023 / 580,348 = 76.9%`)**:
+  - Saving/restoring WAMR `exec_env_tls` eliminated 100% of 14,134 `invalid exec env` errors, lifting `/wasm/` to **`63/357` (`158,980/189,736 = 83.8%`)**. Next: relax `wasmRewriteV128ImportModule` section whitelist to capture all 50 SIMD files (`23,439` `unsupported param type` + `639` `unsupported result type`).
+  - `cascade.cp` `ObjectPos` + `inherit` flipped **`/css/CSS2/backgrounds/` `154/231 → 186/231 (+32 files!)`** (now **+88 files** on `CSS2/backgrounds` since Phase 1659!).

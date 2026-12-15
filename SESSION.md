@@ -11374,3 +11374,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/dom/reflection-*`（11 文件）**：子测试 **`34,958` → `52,562 / 56,661 (92.8%, +17,604!)`**，**`html/dom/reflection-text.html` `10,202 / 10,202 (100.0% PASS!)`**（`html_element_impl.cp`、`element_ext_impl.cp`、`html_classes_batch2_impl.cp`、`html_media_track_impl.cp`）。
   - `GEMINI.md` 固化「高杠杆报错指纹 SQL 聚类系统攻坚铁律」。
   - SQLite `test/stats.db`: **`PASS = 7,504 / 11,795 (63.6%!)`** | **`FAIL = 2,964`** | **`TIMEOUT = 39 (-1)`** | `PENDING = 1,288` | **`Subtests PASS = 432,551 / 567,429 (76.2%!)`**（失败子测试直降 **78,599**！）。
+- [2026-12-15 Phase 1663] [Agent] 连续大捷！单轮 **+47 PASS 文件、+13,472 PASS 子测试**（今日累计 **+297 PASS 文件、+145,846 PASS 子测试**！）:
+  - **`/wasm/`（全部 357 文件 67.2s 零崩溃）**：**`43/357` → `63/357 (+20 整文件!)`**，子测试 **`145,535` → `158,980 / 189,736 (83.8%, +13,445!)`**（14,134 条 `invalid exec env` 100% 清零！`wasmRewriteV128ImportModule` 下轮放宽段白名单即可再收 50 文件 / 24,078 子测试）。
+  - **`/css/CSS2/backgrounds/`**：**`154/231` → `186/231 (+32 整文件, 18.1s!)`**（累计 `98 → 186/231 = +88 文件`！`src/css/cascade.cp` `ObjectPos` 全套长度单位/带符号零/2-value/`center left`/`inherit`）。
+  - **`/css/css-grid/`**：`src/layout/taffy_driver.cp` + `src/render/painter.cp`（512KB PNG 读缓冲 + definite grid row track 高度 + `!parent_in_grid`），`grid-items/aspect-ratio-*` `3/5 PASS`。
+  - SQLite `test/stats.db`: **`PASS = 7,551 / 11,795 (64.0%!)`** | **`FAIL = 2,917`** | `TIMEOUT = 39` | `PENDING = 1,288` | **`Subtests PASS = 446,023 / 580,348 (76.9%!)`**。
