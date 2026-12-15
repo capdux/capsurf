@@ -2902,7 +2902,7 @@ fn appendTransformedEllipseOps(
             delta = 0.0;
         } else {
             delta = @mod(ea - sa, two_pi);
-            if (delta == 0.0 && ea > sa) delta = two_pi;
+            if (delta <= 1.0e-12 && ea != sa) delta = two_pi;
         }
     } else {
         if (sa - ea >= two_pi) {
@@ -2911,7 +2911,7 @@ fn appendTransformedEllipseOps(
             delta = 0.0;
         } else {
             let d = @mod(sa - ea, two_pi);
-            if (d == 0.0 && sa > ea) d = two_pi;
+            if (d <= 1.0e-12 && ea != sa) d = two_pi;
             delta = -d;
         }
     }
@@ -2927,7 +2927,7 @@ fn appendTransformedEllipseOps(
 
     if (@abs(delta) <= 1.0e-12) return;
 
-    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 32.0));
+    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 128.0));
     const segs_raw = @as(usize, @intFromFloat(segs_f));
     const segs: usize = if (segs_raw < 16) 16 else segs_raw;
     let si: usize = 1;
@@ -3269,6 +3269,7 @@ fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), ki
             if (!ok0 || !ok1 || !ok2 || !ok3 || !radii_finite) return true;
 
             // Normalize negative width/height and flip corresponding corners
+            const reverse_winding = (w < 0.0) != (h < 0.0);
             let x0 = x;
             let y0 = y;
             let rw = w;
@@ -3312,58 +3313,105 @@ fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), ki
             const s0y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x, y0)) else y0;
             list.append(alloc, makePathOp(PathOpKind.MoveTo, s0x, s0y, 0, 0, 0, 0, 0, 0, false)) catch {};
 
-            // Top edge -> top-right corner
-            const te_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x, y0)) else x0 + rw - ur_x;
-            const te_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x, y0)) else y0;
-            list.append(alloc, makePathOp(PathOpKind.LineTo, te_x, te_y, 0, 0, 0, 0, 0, 0, false)) catch {};
-            if (ur_x > 0.0 || ur_y > 0.0) {
-                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x + ur_x * k, y0)) else x0 + rw - ur_x + ur_x * k;
-                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x + ur_x * k, y0)) else y0;
-                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else x0 + rw;
-                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else y0 + ur_y - ur_y * k;
-                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y)) else x0 + rw;
-                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y)) else y0 + ur_y;
-                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
-            }
+            if (!reverse_winding) {
+                // CW: Top edge -> top-right -> right -> bottom-right -> bottom -> bottom-left -> left -> top-left
+                const te_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x, y0)) else x0 + rw - ur_x;
+                const te_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x, y0)) else y0;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, te_x, te_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (ur_x > 0.0 || ur_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x + ur_x * k, y0)) else x0 + rw - ur_x + ur_x * k;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x + ur_x * k, y0)) else y0;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else x0 + rw;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else y0 + ur_y - ur_y * k;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y)) else x0 + rw;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y)) else y0 + ur_y;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
 
-            // Right edge -> bottom-right corner
-            const re_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y)) else x0 + rw;
-            const re_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y)) else y0 + rh - lr_y;
-            list.append(alloc, makePathOp(PathOpKind.LineTo, re_x, re_y, 0, 0, 0, 0, 0, 0, false)) catch {};
-            if (lr_x > 0.0 || lr_y > 0.0) {
-                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else x0 + rw;
-                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else y0 + rh - lr_y + lr_y * k;
-                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else x0 + rw - lr_x + lr_x * k;
-                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else y0 + rh;
-                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x, y0 + rh)) else x0 + rw - lr_x;
-                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x, y0 + rh)) else y0 + rh;
-                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
-            }
+                const re_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y)) else x0 + rw;
+                const re_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y)) else y0 + rh - lr_y;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, re_x, re_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (lr_x > 0.0 || lr_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else x0 + rw;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else y0 + rh - lr_y + lr_y * k;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else x0 + rw - lr_x + lr_x * k;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else y0 + rh;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x, y0 + rh)) else x0 + rw - lr_x;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x, y0 + rh)) else y0 + rh;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
 
-            // Bottom edge -> bottom-left corner
-            const be_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x, y0 + rh)) else x0 + ll_x;
-            const be_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x, y0 + rh)) else y0 + rh;
-            list.append(alloc, makePathOp(PathOpKind.LineTo, be_x, be_y, 0, 0, 0, 0, 0, 0, false)) catch {};
-            if (ll_x > 0.0 || ll_y > 0.0) {
-                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else x0 + ll_x - ll_x * k;
-                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else y0 + rh;
-                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y + ll_y * k)) else x0;
-                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y + ll_y * k)) else y0 + rh - ll_y + ll_y * k;
-                const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y)) else x0;
-                const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y)) else y0 + rh - ll_y;
-                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
-            }
+                const be_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x, y0 + rh)) else x0 + ll_x;
+                const be_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x, y0 + rh)) else y0 + rh;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, be_x, be_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (ll_x > 0.0 || ll_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else x0 + ll_x - ll_x * k;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else y0 + rh;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y + ll_y * k)) else x0;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y + ll_y * k)) else y0 + rh - ll_y + ll_y * k;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y)) else x0;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y)) else y0 + rh - ll_y;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
 
-            // Left edge -> top-left corner
-            const le_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y)) else x0;
-            const le_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y)) else y0 + ul_y;
-            list.append(alloc, makePathOp(PathOpKind.LineTo, le_x, le_y, 0, 0, 0, 0, 0, 0, false)) catch {};
-            if (ul_x > 0.0 || ul_y > 0.0) {
-                const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y - ul_y * k)) else x0;
-                const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y - ul_y * k)) else y0 + ul_y - ul_y * k;
-                const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ul_x - ul_x * k, y0)) else x0 + ul_x - ul_x * k;
-                const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x - ul_x * k, y0)) else y0;
-                list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, s0x, s0y, 0, 0, false)) catch {};
+                const le_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y)) else x0;
+                const le_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y)) else y0 + ul_y;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, le_x, le_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (ul_x > 0.0 || ul_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y - ul_y * k)) else x0;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y - ul_y * k)) else y0 + ul_y - ul_y * k;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ul_x - ul_x * k, y0)) else x0 + ul_x - ul_x * k;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x - ul_x * k, y0)) else y0;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, s0x, s0y, 0, 0, false)) catch {};
+                }
+            } else {
+                // CCW (when exactly one of w or h is negative): UL -> left -> LL -> bottom -> LR -> right -> UR -> top
+                if (ul_x > 0.0 || ul_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ul_x - ul_x * k, y0)) else x0 + ul_x - ul_x * k;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ul_x - ul_x * k, y0)) else y0;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y - ul_y * k)) else x0;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y - ul_y * k)) else y0 + ul_y - ul_y * k;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + ul_y)) else x0;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + ul_y)) else y0 + ul_y;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
+                const le_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y)) else x0;
+                const le_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y)) else y0 + rh - ll_y;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, le_x, le_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (ll_x > 0.0 || ll_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0, y0 + rh - ll_y + ll_y * k)) else x0;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0, y0 + rh - ll_y + ll_y * k)) else y0 + rh - ll_y + ll_y * k;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else x0 + ll_x - ll_x * k;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x - ll_x * k, y0 + rh)) else y0 + rh;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + ll_x, y0 + rh)) else x0 + ll_x;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + ll_x, y0 + rh)) else y0 + rh;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
+                const be_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x, y0 + rh)) else x0 + rw - lr_x;
+                const be_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x, y0 + rh)) else y0 + rh;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, be_x, be_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (lr_x > 0.0 || lr_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else x0 + rw - lr_x + lr_x * k;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - lr_x + lr_x * k, y0 + rh)) else y0 + rh;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else x0 + rw;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y + lr_y * k)) else y0 + rh - lr_y + lr_y * k;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + rh - lr_y)) else x0 + rw;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + rh - lr_y)) else y0 + rh - lr_y;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
+                const re_x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y)) else x0 + rw;
+                const re_y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y)) else y0 + ur_y;
+                list.append(alloc, makePathOp(PathOpKind.LineTo, re_x, re_y, 0, 0, 0, 0, 0, 0, false)) catch {};
+                if (ur_x > 0.0 || ur_y > 0.0) {
+                    const c1x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else x0 + rw;
+                    const c1y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw, y0 + ur_y - ur_y * k)) else y0 + ur_y - ur_y * k;
+                    const c2x = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x + ur_x * k, y0)) else x0 + rw - ur_x + ur_x * k;
+                    const c2y = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x + ur_x * k, y0)) else y0;
+                    const ex = if (apply_tx) clampFiniteCoord(txX(matrix, x0 + rw - ur_x, y0)) else x0 + rw - ur_x;
+                    const ey = if (apply_tx) clampFiniteCoord(txY(matrix, x0 + rw - ur_x, y0)) else y0;
+                    list.append(alloc, makePathOp(PathOpKind.CubicTo, c1x, c1y, c2x, c2y, ex, ey, 0, 0, false)) catch {};
+                }
+                list.append(alloc, makePathOp(PathOpKind.LineTo, s0x, s0y, 0, 0, 0, 0, 0, 0, false)) catch {};
             }
 
             list.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
@@ -3605,6 +3653,9 @@ struct CanvasState {
     clip_y0: f64;
     clip_x1: f64;
     clip_y1: f64;
+    clip_mask: []u8;
+    clip_mask_w: u32;
+    clip_mask_h: u32;
 }
 
 struct CanvasRenderingContext2DNative {
@@ -3689,6 +3740,9 @@ fn defaultCanvasState(ctx: *JSContext): CanvasState {
         clip_y0: 0.0,
         clip_x1: 0.0,
         clip_y1: 0.0,
+        clip_mask: g_empty_u8[0..0],
+        clip_mask_w: 0,
+        clip_mask_h: 0,
     };
 }
 
@@ -3696,6 +3750,17 @@ fn cloneCanvasState(ctx: *JSContext, s: *const CanvasState): CanvasState {
     const alloc = std.heap.c_allocator;
     let dash: std.ArrayListUnmanaged(f64) = .empty;
     dash.appendSlice(alloc, s.line_dash.items) catch {};
+    let cm_copy: []u8 = g_empty_u8[0..0];
+    let cm_w: u32 = 0;
+    let cm_h: u32 = 0;
+    if (s.clip_mask.len > 0) {
+        if (buf := alloc.alloc(u8, s.clip_mask.len) catch null) {
+            @memcpy(buf, s.clip_mask);
+            cm_copy = buf;
+            cm_w = s.clip_mask_w;
+            cm_h = s.clip_mask_h;
+        }
+    }
     return CanvasState{
         stroke_style_val: JS_DupValue(ctx, s.stroke_style_val),
         fill_style_val: JS_DupValue(ctx, s.fill_style_val),
@@ -3730,6 +3795,9 @@ fn cloneCanvasState(ctx: *JSContext, s: *const CanvasState): CanvasState {
         clip_y0: s.clip_y0,
         clip_x1: s.clip_x1,
         clip_y1: s.clip_y1,
+        clip_mask: cm_copy,
+        clip_mask_w: cm_w,
+        clip_mask_h: cm_h,
     };
 }
 
@@ -3753,6 +3821,7 @@ fn freeCanvasStateRT(rt: *JSRuntime, s: *CanvasState) {
     freeOwnedSlice(s.text_rendering);
     freeOwnedSlice(s.lang);
     freeOwnedSlice(s.filter);
+    freeOwnedSlice(s.clip_mask);
 }
 
 fn markCanvasState(rt: *JSRuntime, s: *const CanvasState, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4595,7 +4664,7 @@ fn appendArcPoints(
             delta = 0.0;
         } else {
             delta = @mod(ea - sa, two_pi);
-            if (delta == 0.0 && ea > sa) delta = two_pi;
+            if (delta <= 1.0e-12 && ea != sa) delta = two_pi;
         }
     } else {
         if (sa - ea >= two_pi) {
@@ -4604,7 +4673,7 @@ fn appendArcPoints(
             delta = 0.0;
         } else {
             let d = @mod(sa - ea, two_pi);
-            if (d == 0.0 && sa > ea) d = two_pi;
+            if (d <= 1.0e-12 && ea != sa) d = two_pi;
             delta = -d;
         }
     }
@@ -4629,7 +4698,7 @@ fn appendArcPoints(
 
     if (@abs(delta) <= 1.0e-12) return;
 
-    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 32.0));
+    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 128.0));
     const segs_raw = @as(usize, @intFromFloat(segs_f));
     const segs: usize = if (segs_raw < 16) 16 else segs_raw;
     let si: usize = 1;
@@ -4729,6 +4798,8 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
                 path.lineTo(alloc, x2, y2) catch {};
                 path.lineTo(alloc, x3, y3) catch {};
                 path.closePath(alloc) catch {};
+                // HTML spec: rect() creates a new subpath with (x, y) as its only point
+                path.moveTo(alloc, x0, y0) catch {};
                 has_cur = true;
                 cur_x = x0;
                 cur_y = y0;
@@ -5068,6 +5139,445 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
 
 // --- Fill / Stroke / Clip / Hit Testing ---
 
+fn c2dApplyClipMaskAfterDraw(c: *const CanvasRenderingContext2DNative, pix: []u8, backup: ([]u8)?) {
+    if (bk := backup) {
+        const bw = @as(usize, c.bitmap_width);
+        const bh = @as(usize, c.bitmap_height);
+        const total = bw * bh;
+        if (c.state.clip_mask.len == total && bk.len >= total * 4 && pix.len >= total * 4) {
+            let pi: usize = 0;
+            while (pi < total) : (pi += 1) {
+                if (c.state.clip_mask[pi] == 0) {
+                    const idx = pi * 4;
+                    pix[idx] = bk[idx];
+                    pix[idx + 1] = bk[idx + 1];
+                    pix[idx + 2] = bk[idx + 2];
+                    pix[idx + 3] = bk[idx + 3];
+                }
+            }
+        }
+        std.heap.c_allocator.free(bk);
+    }
+}
+
+fn c2dSnapshotPixForClipMask(c: *const CanvasRenderingContext2DNative, pix: []const u8): ([]u8)? {
+    const total = @as(usize, c.bitmap_width) * @as(usize, c.bitmap_height);
+    if (c.state.clip_mask.len != total || total == 0 || pix.len < total * 4) return null;
+    const bk = std.heap.c_allocator.alloc(u8, total * 4) catch return null;
+    @memcpy(bk, pix[0 .. total * 4]);
+    return bk;
+}
+
+struct C2dPt {
+    x: f64,
+    y: f64,
+}
+
+struct C2dSubpath {
+    pts: std.ArrayListUnmanaged(C2dPt),
+    closed: bool,
+}
+
+fn c2dAppendPositiveWindingPoly(stroke_poly: *GfxPath2D, alloc: std.mem.Allocator, pts: []const C2dPt) {
+    if (pts.len < 3) return;
+    let area2: f64 = 0.0;
+    let i: usize = 0;
+    while (i < pts.len) : (i += 1) {
+        const p0 = pts[i];
+        const p1 = pts[(i + 1) % pts.len];
+        area2 += (p0.x * p1.y - p1.x * p0.y);
+    }
+    if (@abs(area2) <= 1.0e-12) return;
+    if (area2 > 0.0) {
+        stroke_poly.moveTo(alloc, pts[0].x, pts[0].y) catch {};
+        let k: usize = 1;
+        while (k < pts.len) : (k += 1) {
+            stroke_poly.lineTo(alloc, pts[k].x, pts[k].y) catch {};
+        }
+        stroke_poly.closePath(alloc) catch {};
+    } else {
+        stroke_poly.moveTo(alloc, pts[pts.len - 1].x, pts[pts.len - 1].y) catch {};
+        let k: usize = pts.len - 1;
+        while (k > 0) {
+            k -= 1;
+            stroke_poly.lineTo(alloc, pts[k].x, pts[k].y) catch {};
+        }
+        stroke_poly.closePath(alloc) catch {};
+    }
+}
+
+fn c2dAppendJoinPoly(
+    stroke_poly: *GfxPath2D,
+    alloc: std.mem.Allocator,
+    m: [6]f64,
+    v: C2dPt,
+    n0x: f64,
+    n0y: f64,
+    n1x: f64,
+    n1y: f64,
+    hw: f64,
+    join_mode: LineJoin,
+    miter_limit: f64,
+) {
+    const dot = n0x * n1x + n0y * n1y;
+    if (dot > 0.999999) return;
+    let jpts = std.ArrayListUnmanaged(C2dPt).empty;
+    defer jpts.deinit(alloc);
+    jpts.append(alloc, C2dPt{ x: txX(m, v.x, v.y), y: txY(m, v.x, v.y) }) catch {};
+    jpts.append(alloc, C2dPt{ x: txX(m, v.x + n0x * hw, v.y + n0y * hw), y: txY(m, v.x + n0x * hw, v.y + n0y * hw) }) catch {};
+    if (join_mode == LineJoin.Round) {
+        const a0 = std.math.atan2(n0y, n0x);
+        const a1 = std.math.atan2(n1y, n1x);
+        let diff = a1 - a0;
+        const two_pi: f64 = 2.0 * std.math.pi;
+        while (diff > std.math.pi) diff -= two_pi;
+        while (diff < -std.math.pi) diff += two_pi;
+        const steps_f = @ceil(@abs(diff) / (std.math.pi / 16.0));
+        const steps = @max(@as(usize, 2), @as(usize, @intFromFloat(steps_f)));
+        let si: usize = 1;
+        while (si < steps) : (si += 1) {
+            const ang = a0 + diff * (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps)));
+            const ux = v.x + @cos(ang) * hw;
+            const uy = v.y + @sin(ang) * hw;
+            jpts.append(alloc, C2dPt{ x: txX(m, ux, uy), y: txY(m, ux, uy) }) catch {};
+        }
+    } else if (join_mode == LineJoin.Miter) {
+        const denom = 1.0 + dot;
+        if (denom > 1.0e-6) {
+            const miter_ratio = @sqrt(2.0 / denom);
+            const ml = if (miter_limit >= 1.0) miter_limit else 1.0;
+            if (miter_ratio <= ml) {
+                const sc = hw / denom;
+                const mx = v.x + (n0x + n1x) * sc;
+                const my = v.y + (n0y + n1y) * sc;
+                jpts.append(alloc, C2dPt{ x: txX(m, mx, my), y: txY(m, mx, my) }) catch {};
+            }
+        }
+    }
+    jpts.append(alloc, C2dPt{ x: txX(m, v.x + n1x * hw, v.y + n1y * hw), y: txY(m, v.x + n1x * hw, v.y + n1y * hw) }) catch {};
+    c2dAppendPositiveWindingPoly(stroke_poly, alloc, jpts.items);
+}
+
+fn c2dAppendCapPoly(
+    stroke_poly: *GfxPath2D,
+    alloc: std.mem.Allocator,
+    m: [6]f64,
+    p: C2dPt,
+    tx: f64,
+    ty: f64,
+    nx: f64,
+    ny: f64,
+    hw: f64,
+    cap_mode: LineCap,
+) {
+    if (cap_mode == LineCap.Butt) return;
+    if (cap_mode == LineCap.Square) {
+        const q: [4]C2dPt = [
+            C2dPt{ x: txX(m, p.x + nx * hw, p.y + ny * hw), y: txY(m, p.x + nx * hw, p.y + ny * hw) },
+            C2dPt{ x: txX(m, p.x + nx * hw + tx * hw, p.y + ny * hw + ty * hw), y: txY(m, p.x + nx * hw + tx * hw, p.y + ny * hw + ty * hw) },
+            C2dPt{ x: txX(m, p.x - nx * hw + tx * hw, p.y - ny * hw + ty * hw), y: txY(m, p.x - nx * hw + tx * hw, p.y - ny * hw + ty * hw) },
+            C2dPt{ x: txX(m, p.x - nx * hw, p.y - ny * hw), y: txY(m, p.x - nx * hw, p.y - ny * hw) },
+        ];
+        c2dAppendPositiveWindingPoly(stroke_poly, alloc, q[0..]);
+        return;
+    }
+    // Round cap: semicircle fan centered at p
+    let cpts = std.ArrayListUnmanaged(C2dPt).empty;
+    defer cpts.deinit(alloc);
+    cpts.append(alloc, C2dPt{ x: txX(m, p.x, p.y), y: txY(m, p.x, p.y) }) catch {};
+    const a0 = std.math.atan2(ny, nx);
+    const cross = nx * ty - ny * tx;
+    const sweep: f64 = if (cross >= 0.0) std.math.pi else -std.math.pi;
+    const steps: usize = 32;
+    let si: usize = 0;
+    while (si <= steps) : (si += 1) {
+        const ang = a0 + sweep * (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps)));
+        const ux = p.x + @cos(ang) * hw;
+        const uy = p.y + @sin(ang) * hw;
+        cpts.append(alloc, C2dPt{ x: txX(m, ux, uy), y: txY(m, ux, uy) }) catch {};
+    }
+    c2dAppendPositiveWindingPoly(stroke_poly, alloc, cpts.items);
+}
+
+fn c2dExpandOneSubpathToStrokePoly(
+    stroke_poly: *GfxPath2D,
+    alloc: std.mem.Allocator,
+    m: [6]f64,
+    raw_pts: []const C2dPt,
+    closed: bool,
+    hw: f64,
+    cap_mode: LineCap,
+    join_mode: LineJoin,
+    miter_limit: f64,
+) {
+    if (raw_pts.len < 2 || hw <= 1.0e-9) return;
+    let pts = std.ArrayListUnmanaged(C2dPt).empty;
+    defer pts.deinit(alloc);
+    pts.append(alloc, raw_pts[0]) catch return;
+    let ri: usize = 1;
+    while (ri < raw_pts.len) : (ri += 1) {
+        const last = pts.items[pts.items.len - 1];
+        const dx = raw_pts[ri].x - last.x;
+        const dy = raw_pts[ri].y - last.y;
+        if (dx * dx + dy * dy > 1.0e-12) {
+            pts.append(alloc, raw_pts[ri]) catch {};
+        }
+    }
+    if (closed && pts.items.len > 1) {
+        const first = pts.items[0];
+        const last = pts.items[pts.items.len - 1];
+        const dx = last.x - first.x;
+        const dy = last.y - first.y;
+        if (dx * dx + dy * dy <= 1.0e-12) {
+            pts.items.len -= 1;
+        }
+    }
+    if (pts.items.len < 2) return;
+
+    const n_pts = pts.items.len;
+    const n_segs = if (closed) n_pts else (n_pts - 1);
+    let txs = alloc.alloc(f64, n_segs) catch return;
+    defer alloc.free(txs);
+    let tys = alloc.alloc(f64, n_segs) catch return;
+    defer alloc.free(tys);
+    let nxs = alloc.alloc(f64, n_segs) catch return;
+    defer alloc.free(nxs);
+    let nys = alloc.alloc(f64, n_segs) catch return;
+    defer alloc.free(nys);
+
+    let si: usize = 0;
+    while (si < n_segs) : (si += 1) {
+        const a = pts.items[si];
+        const b = pts.items[(si + 1) % n_pts];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = @sqrt(dx * dx + dy * dy);
+        txs[si] = dx / len;
+        tys[si] = dy / len;
+        nxs[si] = -tys[si];
+        nys[si] = txs[si];
+
+        const q: [4]C2dPt = [
+            C2dPt{ x: txX(m, a.x + nxs[si] * hw, a.y + nys[si] * hw), y: txY(m, a.x + nxs[si] * hw, a.y + nys[si] * hw) },
+            C2dPt{ x: txX(m, b.x + nxs[si] * hw, b.y + nys[si] * hw), y: txY(m, b.x + nxs[si] * hw, b.y + nys[si] * hw) },
+            C2dPt{ x: txX(m, b.x - nxs[si] * hw, b.y - nys[si] * hw), y: txY(m, b.x - nxs[si] * hw, b.y - nys[si] * hw) },
+            C2dPt{ x: txX(m, a.x - nxs[si] * hw, a.y - nys[si] * hw), y: txY(m, a.x - nxs[si] * hw, a.y - nys[si] * hw) },
+        ];
+        c2dAppendPositiveWindingPoly(stroke_poly, alloc, q[0..]);
+    }
+
+    // Joins at vertices between consecutive segments
+    const n_joins = if (closed) n_segs else (if (n_segs >= 2) n_segs - 1 else 0);
+    let ji: usize = 0;
+    while (ji < n_joins) : (ji += 1) {
+        const next_i = (ji + 1) % n_segs;
+        const v = pts.items[(ji + 1) % n_pts];
+        const cross = txs[ji] * tys[next_i] - tys[ji] * txs[next_i];
+        if (@abs(cross) > 1.0e-6) {
+            if (cross < 0.0) {
+                c2dAppendJoinPoly(stroke_poly, alloc, m, v, nxs[ji], nys[ji], nxs[next_i], nys[next_i], hw, join_mode, miter_limit);
+            } else {
+                c2dAppendJoinPoly(stroke_poly, alloc, m, v, -nxs[ji], -nys[ji], -nxs[next_i], -nys[next_i], hw, join_mode, miter_limit);
+            }
+        }
+    }
+
+    // Caps for open subpaths
+    if (!closed) {
+        const last_seg = n_segs - 1;
+        c2dAppendCapPoly(stroke_poly, alloc, m, pts.items[n_pts - 1], txs[last_seg], tys[last_seg], nxs[last_seg], nys[last_seg], hw, cap_mode);
+        c2dAppendCapPoly(stroke_poly, alloc, m, pts.items[0], -txs[0], -tys[0], -nxs[0], -nys[0], hw, cap_mode);
+    }
+}
+
+fn c2dFlattenPathToUserSubpaths(path: *const GfxPath2D, inv_m: [6]f64, out: *std.ArrayListUnmanaged(C2dSubpath), alloc: std.mem.Allocator) {
+    let has_cur = false;
+    let cur_x: f64 = 0.0;
+    let cur_y: f64 = 0.0;
+    let sub_x: f64 = 0.0;
+    let sub_y: f64 = 0.0;
+    let cur_pts = std.ArrayListUnmanaged(C2dPt).empty;
+    defer cur_pts.deinit(alloc);
+
+    for (cmd of path.cmds.items) {
+        switch (cmd.kind) {
+            PathCmdKind.MoveTo => {
+                if (cur_pts.items.len > 0) {
+                    let saved = std.ArrayListUnmanaged(C2dPt).empty;
+                    saved.appendSlice(alloc, cur_pts.items) catch {};
+                    out.append(alloc, C2dSubpath{ pts: saved, closed: false }) catch {};
+                    cur_pts.items.len = 0;
+                }
+                cur_x = cmd.x1;
+                cur_y = cmd.y1;
+                sub_x = cur_x;
+                sub_y = cur_y;
+                has_cur = true;
+                cur_pts.append(alloc, C2dPt{ x: txX(inv_m, cur_x, cur_y), y: txY(inv_m, cur_x, cur_y) }) catch {};
+            },
+            PathCmdKind.LineTo => {
+                if (!has_cur) {
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                } else {
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                }
+                cur_pts.append(alloc, C2dPt{ x: txX(inv_m, cur_x, cur_y), y: txY(inv_m, cur_x, cur_y) }) catch {};
+            },
+            PathCmdKind.QuadTo => {
+                if (!has_cur) {
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                    cur_pts.append(alloc, C2dPt{ x: txX(inv_m, cur_x, cur_y), y: txY(inv_m, cur_x, cur_y) }) catch {};
+                }
+                const sx = cur_x;
+                const sy = cur_y;
+                const steps: usize = 24;
+                let si: usize = 1;
+                while (si <= steps) : (si += 1) {
+                    const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
+                    const mt = 1.0 - t;
+                    const nx = mt * mt * sx + 2.0 * mt * t * cmd.x1 + t * t * cmd.x2;
+                    const ny = mt * mt * sy + 2.0 * mt * t * cmd.y1 + t * t * cmd.y2;
+                    cur_pts.append(alloc, C2dPt{ x: txX(inv_m, nx, ny), y: txY(inv_m, nx, ny) }) catch {};
+                    cur_x = nx;
+                    cur_y = ny;
+                }
+            },
+            PathCmdKind.CubicTo => {
+                if (!has_cur) {
+                    cur_x = cmd.x1;
+                    cur_y = cmd.y1;
+                    sub_x = cur_x;
+                    sub_y = cur_y;
+                    has_cur = true;
+                    cur_pts.append(alloc, C2dPt{ x: txX(inv_m, cur_x, cur_y), y: txY(inv_m, cur_x, cur_y) }) catch {};
+                }
+                const sx = cur_x;
+                const sy = cur_y;
+                const steps: usize = 32;
+                let si: usize = 1;
+                while (si <= steps) : (si += 1) {
+                    const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
+                    const mt = 1.0 - t;
+                    const mt2 = mt * mt;
+                    const t2 = t * t;
+                    const nx = mt2 * mt * sx + 3.0 * mt2 * t * cmd.x1 + 3.0 * mt * t2 * cmd.x2 + t2 * t * cmd.x3;
+                    const ny = mt2 * mt * sy + 3.0 * mt2 * t * cmd.y1 + 3.0 * mt * t2 * cmd.y2 + t2 * t * cmd.y3;
+                    cur_pts.append(alloc, C2dPt{ x: txX(inv_m, nx, ny), y: txY(inv_m, nx, ny) }) catch {};
+                    cur_x = nx;
+                    cur_y = ny;
+                }
+            },
+            PathCmdKind.Close => {
+                if (cur_pts.items.len > 0) {
+                    let saved = std.ArrayListUnmanaged(C2dPt).empty;
+                    saved.appendSlice(alloc, cur_pts.items) catch {};
+                    out.append(alloc, C2dSubpath{ pts: saved, closed: true }) catch {};
+                    cur_pts.items.len = 0;
+                }
+                if (has_cur) {
+                    cur_x = sub_x;
+                    cur_y = sub_y;
+                    cur_pts.append(alloc, C2dPt{ x: txX(inv_m, cur_x, cur_y), y: txY(inv_m, cur_x, cur_y) }) catch {};
+                }
+            },
+        }
+    }
+    if (cur_pts.items.len > 0) {
+        let saved = std.ArrayListUnmanaged(C2dPt).empty;
+        saved.appendSlice(alloc, cur_pts.items) catch {};
+        out.append(alloc, C2dSubpath{ pts: saved, closed: false }) catch {};
+    }
+}
+
+fn c2dDashAndExpandSubpath(
+    stroke_poly: *GfxPath2D,
+    alloc: std.mem.Allocator,
+    m: [6]f64,
+    pts: []const C2dPt,
+    closed: bool,
+    hw: f64,
+    cap_mode: LineCap,
+    join_mode: LineJoin,
+    miter_limit: f64,
+    dash: []const f64,
+    dash_offset: f64,
+) {
+    if (dash.len == 0) {
+        c2dExpandOneSubpathToStrokePoly(stroke_poly, alloc, m, pts, closed, hw, cap_mode, join_mode, miter_limit);
+        return;
+    }
+    let dash_total: f64 = 0.0;
+    for (dv of dash) dash_total += dv;
+    if (dash_total <= 1.0e-12) {
+        c2dExpandOneSubpathToStrokePoly(stroke_poly, alloc, m, pts, closed, hw, cap_mode, join_mode, miter_limit);
+        return;
+    }
+    if (pts.len < 2) return;
+    const n_segs = if (closed) pts.len else (pts.len - 1);
+    let dist_along: f64 = 0.0;
+    let cur_dash = std.ArrayListUnmanaged(C2dPt).empty;
+    defer cur_dash.deinit(alloc);
+
+    let si: usize = 0;
+    while (si < n_segs) : (si += 1) {
+        const a = pts[si];
+        const b = pts[(si + 1) % pts.len];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const seg_len = @sqrt(dx * dx + dy * dy);
+        if (seg_len <= 1.0e-12) continue;
+
+        let consumed: f64 = 0.0;
+        while (consumed < seg_len - 1.0e-12) {
+            let phase = @mod(dist_along + consumed + dash_offset, dash_total);
+            if (phase < 0.0) phase += dash_total;
+            let acc: f64 = 0.0;
+            let di: usize = 0;
+            let in_dash = true;
+            let rem: f64 = seg_len - consumed;
+            while (di < dash.len) : (di += 1) {
+                const dlen = dash[di];
+                if (phase < acc + dlen || di + 1 == dash.len) {
+                    in_dash = (di % 2 == 0);
+                    rem = @max(1.0e-9, (acc + dlen) - phase);
+                    break;
+                }
+                acc += dlen;
+            }
+            const step = @min(seg_len - consumed, rem);
+            if (in_dash) {
+                const t0 = consumed / seg_len;
+                const t1 = (consumed + step) / seg_len;
+                const p0 = C2dPt{ x: a.x + dx * t0, y: a.y + dy * t0 };
+                const p1 = C2dPt{ x: a.x + dx * t1, y: a.y + dy * t1 };
+                if (cur_dash.items.len == 0) {
+                    cur_dash.append(alloc, p0) catch {};
+                }
+                cur_dash.append(alloc, p1) catch {};
+            } else {
+                if (cur_dash.items.len >= 2) {
+                    c2dExpandOneSubpathToStrokePoly(stroke_poly, alloc, m, cur_dash.items, false, hw, cap_mode, join_mode, miter_limit);
+                }
+                cur_dash.items.len = 0;
+            }
+            consumed += step;
+        }
+        dist_along += seg_len;
+    }
+    if (cur_dash.items.len >= 2) {
+        c2dExpandOneSubpathToStrokePoly(stroke_poly, alloc, m, cur_dash.items, false, hw, cap_mode, join_mode, miter_limit);
+    }
+}
+
 @c fn qjs_ctx2d_fill(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
@@ -5121,9 +5631,11 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     defer path.deinit(alloc);
     appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
 
+    const clip_bk = c2dSnapshotPixForClipMask(c, pix);
     const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
     const rule = if (is_evenodd) GfxFillRule.EvenOdd else GfxFillRule.NonZero;
     fillPath(gfx_canvas, &path, rule, gfx_col) catch {};
+    c2dApplyClipMaskAfterDraw(c, pix, clip_bk);
     recordCanvasOp(ctx, c, "fill", g_empty_f64[0..0]);
     return jsUndefined();
 }
@@ -5166,80 +5678,57 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
         gfx_canvas.setClip(0, 0, @intCast(c.bitmap_width), @intCast(c.bitmap_height));
     }
 
-    let path = GfxPath2D.init();
-    defer path.deinit(alloc);
-    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
-
-    const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
-    const m = c.state.matrix;
-    const sx_sq = m[0] * m[0] + m[1] * m[1];
-    const sy_sq = m[2] * m[2] + m[3] * m[3];
-    const dot_xy = m[0] * m[2] + m[1] * m[3];
-    const is_uniform = (@abs(sx_sq - sy_sq) <= 1.0e-6 * @max(1.0, @max(sx_sq, sy_sq))) && (@abs(dot_xy) <= 1.0e-6 * @max(1.0, @sqrt(sx_sq * sy_sq)));
-
-    if (!is_uniform) {
-        let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        if (invertMatrix2D(m, &inv_m)) {
-            // Expand stroke quads in user space (uniform lineWidth), transform forward by CTM, and fill
-            let stroke_poly = GfxPath2D.init();
-            defer stroke_poly.deinit(alloc);
-            const hw = c.state.line_width * 0.5;
-            let segs = std.ArrayListUnmanaged(C2dSeg).empty;
-            defer segs.deinit(alloc);
-            flattenGfxPathToSegments(&path, &segs, alloc, false);
-            for (seg of segs.items) {
-                const ux0 = txX(inv_m, seg.x0, seg.y0);
-                const uy0 = txY(inv_m, seg.x0, seg.y0);
-                const ux1 = txX(inv_m, seg.x1, seg.y1);
-                const uy1 = txY(inv_m, seg.x1, seg.y1);
-                const dx = ux1 - ux0;
-                const dy = uy1 - uy0;
-                const dlen = @sqrt(dx * dx + dy * dy);
-                if (dlen < 1.0e-9) continue;
-                const nx = (-dy / dlen) * hw;
-                const ny = (dx / dlen) * hw;
-                const q0x = txX(m, ux0 + nx, uy0 + ny);
-                const q0y = txY(m, ux0 + nx, uy0 + ny);
-                const q1x = txX(m, ux1 + nx, uy1 + ny);
-                const q1y = txY(m, ux1 + nx, uy1 + ny);
-                const q2x = txX(m, ux1 - nx, uy1 - ny);
-                const q2y = txY(m, ux1 - nx, uy1 - ny);
-                const q3x = txX(m, ux0 - nx, uy0 - ny);
-                const q3y = txY(m, ux0 - nx, uy0 - ny);
-                stroke_poly.moveTo(alloc, q0x, q0y) catch {};
-                stroke_poly.lineTo(alloc, q1x, q1y) catch {};
-                stroke_poly.lineTo(alloc, q2x, q2y) catch {};
-                stroke_poly.lineTo(alloc, q3x, q3y) catch {};
-                stroke_poly.closePath(alloc) catch {};
-            }
-            fillPath(gfx_canvas, &stroke_poly, GfxFillRule.NonZero, gfx_col) catch {};
-            recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
-            return jsUndefined();
-        }
-    }
-
-    const scale_s = @sqrt(@max(0.0, sx_sq));
-    const eff_w = c.state.line_width * scale_s;
-    if (eff_w <= 0.0) {
+    if (c.state.line_width <= 0.0) {
         recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
         return jsUndefined();
     }
+
+    const m = c.state.matrix;
+    let inv_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    if (!invertMatrix2D(m, &inv_m)) {
+        recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
+        return jsUndefined();
+    }
+
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, m, is_path2d, &path, alloc);
+
     const lcap = if (std.mem.eql(u8, c.state.line_cap, "round")) LineCap.Round else if (std.mem.eql(u8, c.state.line_cap, "square")) LineCap.Square else LineCap.Butt;
     const ljoin = if (std.mem.eql(u8, c.state.line_join, "round")) LineJoin.Round else if (std.mem.eql(u8, c.state.line_join, "bevel")) LineJoin.Bevel else LineJoin.Miter;
-    let scaled_dash = std.ArrayListUnmanaged(f64).empty;
-    defer scaled_dash.deinit(alloc);
-    for (dv of c.state.line_dash.items) {
-        scaled_dash.append(alloc, dv * scale_s) catch {};
+
+    let subpaths = std.ArrayListUnmanaged(C2dSubpath).empty;
+    defer {
+        for (*sp of subpaths.items) {
+            sp.pts.deinit(alloc);
+        }
+        subpaths.deinit(alloc);
     }
-    const style = GfxStrokeStyle{
-        line_width: eff_w,
-        line_cap: lcap,
-        line_join: ljoin,
-        miter_limit: c.state.miter_limit,
-        dash_pattern: scaled_dash.items,
-        dash_offset: c.state.line_dash_offset * scale_s,
-    };
-    strokePath(gfx_canvas, &path, style, gfx_col) catch {};
+    c2dFlattenPathToUserSubpaths(&path, inv_m, &subpaths, alloc);
+
+    let stroke_poly = GfxPath2D.init();
+    defer stroke_poly.deinit(alloc);
+    const hw = c.state.line_width * 0.5;
+    for (sp of subpaths.items) {
+        c2dDashAndExpandSubpath(
+            &stroke_poly,
+            alloc,
+            m,
+            sp.pts.items,
+            sp.closed,
+            hw,
+            lcap,
+            ljoin,
+            c.state.miter_limit,
+            c.state.line_dash.items,
+            c.state.line_dash_offset,
+        );
+    }
+
+    const clip_bk = c2dSnapshotPixForClipMask(c, pix);
+    const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
+    fillPath(gfx_canvas, &stroke_poly, GfxFillRule.NonZero, gfx_col) catch {};
+    c2dApplyClipMaskAfterDraw(c, pix, clip_bk);
     recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
     return jsUndefined();
 }
@@ -5305,7 +5794,7 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
         }
     }
 
-    if (rect_count > 0) {
+    if (rect_count > 0 && rect_count == ops_slice.len) {
         if (is_evenodd && all_same_rect && (rect_count % 2 == 0)) {
             c.state.has_clip = true;
             c.state.clip_x0 = 0.0;
@@ -5328,6 +5817,53 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
             c.state.clip_y0 = y0;
             c.state.clip_x1 = x1;
             c.state.clip_y1 = y1;
+        }
+        return jsUndefined();
+    }
+
+    // General path clip: rasterize into per-pixel alpha mask
+    * = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const bw = c.bitmap_width;
+    const bh = c.bitmap_height;
+    const total = @as(usize, bw) * @as(usize, bh);
+    if (total == 0) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const tmp_rgba = alloc.alloc(u8, total * 4) catch return jsUndefined();
+    defer alloc.free(tmp_rgba);
+    @memset(tmp_rgba, 0);
+
+    let gfx_canvas = alloc.create(GfxCanvas2D) catch return jsUndefined();
+    defer alloc.destroy(gfx_canvas);
+    gfx_canvas.* = GfxCanvas2D{
+        allocator: alloc,
+        width: bw,
+        height: bh,
+        pixels: tmp_rgba,
+    };
+    gfx_canvas.setClip(0, 0, @intCast(bw), @intCast(bh));
+
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
+
+    const rule = if (is_evenodd) GfxFillRule.EvenOdd else GfxFillRule.NonZero;
+    fillPath(gfx_canvas, &path, rule, GfxColorRgba.rgba(255, 255, 255, 255)) catch {};
+
+    if (c.state.clip_mask.len != total) {
+        freeOwnedSlice(c.state.clip_mask);
+        let new_mask = alloc.alloc(u8, total) catch return jsUndefined();
+        let pi: usize = 0;
+        while (pi < total) : (pi += 1) {
+            new_mask[pi] = if (tmp_rgba[pi * 4 + 3] >= 128) 255 else 0;
+        }
+        c.state.clip_mask = new_mask;
+        c.state.clip_mask_w = bw;
+        c.state.clip_mask_h = bh;
+    } else {
+        let pi: usize = 0;
+        while (pi < total) : (pi += 1) {
+            const m_bit: u8 = if (tmp_rgba[pi * 4 + 3] >= 128) 255 else 0;
+            if (m_bit == 0) c.state.clip_mask[pi] = 0;
         }
     }
     return jsUndefined();
@@ -5465,6 +6001,9 @@ fn isPointInGfxPath(path: *const GfxPath2D, px: f64, py: f64, is_evenodd: bool, 
 
     let winding: i32 = 0;
     for (s of segs.items) {
+        if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= 1.0e-12) {
+            return true;
+        }
         if (s.y0 <= py) {
             if (s.y1 > py) {
                 // Upward crossing
@@ -5935,10 +6474,12 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
         const rep_x = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-x");
         const rep_y = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-y");
+        const has_cm_pat = c.state.clip_mask.len == bw * @as(usize, c.bitmap_height);
         let py = y0;
         while (py < y1) : (py += 1) {
             let px = x0;
             while (px < x1) : (px += 1) {
+                if (has_cm_pat && c.state.clip_mask[py * bw + px] == 0) continue;
                 const idx = (py * bw + px) * 4;
                 if (!has_inv || src_bw == 0 || src_bh == 0) {
                     if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
@@ -5998,10 +6539,12 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
         if (!is_empty_grad && !is_deg_linear && !is_deg_radial) {
             const two_pi: f64 = 2.0 * std.math.pi;
+            const has_cm_grad = c.state.clip_mask.len == bw * @as(usize, c.bitmap_height);
             let py = y0;
             while (py < y1) : (py += 1) {
                 let px = x0;
                 while (px < x1) : (px += 1) {
+                    if (has_cm_grad && c.state.clip_mask[py * bw + px] == 0) continue;
                     const cx_p = @as(f64, @floatFromInt(px)) + 0.5;
                     const cy_p = @as(f64, @floatFromInt(py)) + 0.5;
                     const ux = txX(inv_m, cx_p, cy_p);
@@ -6126,11 +6669,13 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
     const is_src_over = std.mem.eql(u8, c.state.global_composite_op, "source-over");
     if (alpha <= 0.0 && is_src_over) return jsUndefined();
 
+    const has_cm_solid = c.state.clip_mask.len == bw * @as(usize, c.bitmap_height);
     if (is_src_over && alpha >= 1.0) {
         let py = y0;
         while (py < y1) : (py += 1) {
             let px = x0;
             while (px < x1) : (px += 1) {
+                if (has_cm_solid && c.state.clip_mask[py * bw + px] == 0) continue;
                 const idx = (py * bw + px) * 4;
                 pix[idx] = col.r;
                 pix[idx + 1] = col.g;
@@ -6143,6 +6688,7 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
         while (py < y1) : (py += 1) {
             let px = x0;
             while (px < x1) : (px += 1) {
+                if (has_cm_solid && c.state.clip_mask[py * bw + px] == 0) continue;
                 const idx = (py * bw + px) * 4;
                 compositeRgbaPixel(pix, idx, col.r, col.g, col.b, alpha, c.state.global_composite_op);
             }
@@ -7285,56 +7831,64 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
         return createCanvasPatternObject(ctx, image, rep_slice, snap, ib.width, ib.height);
     }
 
-    // 2. HTMLCanvasElement / OffscreenCanvas source
-    const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, image, "_ctx2d") };
-    const gc_fn = unsafe { JS_GetPropertyStr(ctx, image, "getContext") };
-    const is_canvas = (JS_GetOpaque(src_ctx_val, g_ctx2d_class_id) != null) || JS_IsFunction(ctx, gc_fn);
-    JS_FreeValue(ctx, gc_fn);
-    if (is_canvas) {
-        defer JS_FreeValue(ctx, src_ctx_val);
-        const cw = getCanvasDim(ctx, image, "width", 0);
-        const ch = getCanvasDim(ctx, image, "height", 0);
-        if (cw == 0 || ch == 0) {
-            return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.", "InvalidStateError");
-        }
-        if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
-            const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
-            if (!sc.origin_clean) c.origin_clean = false;
-            if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
-                let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
-                const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
-                if (!jsIsException(sab)) {
-                    defer JS_FreeValue(ctx, sab);
-                    let s_full: usize = 0;
-                    if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
-                        if (s_off + s_len <= s_full) {
-                            const raw_pix = unsafe { sp[s_off .. s_off + s_len] };
-                            const snap = allocCopyRgba(raw_pix, sc.bitmap_width, sc.bitmap_height) orelse return webidlThrowRangeError(ctx, "Out of memory");
-                            return createCanvasPatternObject(ctx, image, rep_slice, snap, sc.bitmap_width, sc.bitmap_height);
-                        }
-                    }
-                } else {
-                    JS_FreeValue(ctx, JS_GetException(ctx));
-                }
-            }
-        }
-        const empty_snap = allocCopyRgba("", cw, ch) orelse return webidlThrowRangeError(ctx, "Out of memory");
-        return createCanvasPatternObject(ctx, image, rep_slice, empty_snap, cw, ch);
-    }
-    JS_FreeValue(ctx, src_ctx_val);
-
-    // 3. HTMLImageElement / SVGImageElement source
+    // Determine element tag before checking canvas, since Element.prototype may expose getContext
     const tag_owned = c2dGetElementTagName(ctx, image);
     let is_html_img = false;
     let is_svg_img = false;
+    let is_canvas_tag = false;
+    let has_tag = false;
     if (t := tag_owned) {
+        has_tag = true;
         is_html_img = std.ascii.eqlIgnoreCase(t, "IMG");
         is_svg_img = std.ascii.eqlIgnoreCase(t, "image");
+        is_canvas_tag = std.ascii.eqlIgnoreCase(t, "CANVAS");
         freeOwnedSlice(t);
     } else {
         is_html_img = isInstanceOfGlobal(ctx, image, "HTMLImageElement");
         is_svg_img = isInstanceOfGlobal(ctx, image, "SVGImageElement");
     }
+
+    // 2. HTMLCanvasElement / OffscreenCanvas source
+    if (!is_html_img && !is_svg_img) {
+        const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, image, "_ctx2d") };
+        const gc_fn = unsafe { JS_GetPropertyStr(ctx, image, "getContext") };
+        const is_canvas = is_canvas_tag || (JS_GetOpaque(src_ctx_val, g_ctx2d_class_id) != null) || (!has_tag && JS_IsFunction(ctx, gc_fn));
+        JS_FreeValue(ctx, gc_fn);
+        if (is_canvas) {
+            defer JS_FreeValue(ctx, src_ctx_val);
+            const cw = getCanvasDim(ctx, image, "width", 0);
+            const ch = getCanvasDim(ctx, image, "height", 0);
+            if (cw == 0 || ch == 0) {
+                return webidlThrowDOMException(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.", "InvalidStateError");
+            }
+            if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+                const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
+                if (!sc.origin_clean) c.origin_clean = false;
+                if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
+                    let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+                    const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
+                    if (!jsIsException(sab)) {
+                        defer JS_FreeValue(ctx, sab);
+                        let s_full: usize = 0;
+                        if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                            if (s_off + s_len <= s_full) {
+                                const raw_pix = unsafe { sp[s_off .. s_off + s_len] };
+                                const snap = allocCopyRgba(raw_pix, sc.bitmap_width, sc.bitmap_height) orelse return webidlThrowRangeError(ctx, "Out of memory");
+                                return createCanvasPatternObject(ctx, image, rep_slice, snap, sc.bitmap_width, sc.bitmap_height);
+                            }
+                        }
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                }
+            }
+            const empty_snap = allocCopyRgba("", cw, ch) orelse return webidlThrowRangeError(ctx, "Out of memory");
+            return createCanvasPatternObject(ctx, image, rep_slice, empty_snap, cw, ch);
+        }
+        JS_FreeValue(ctx, src_ctx_val);
+    }
+
+    // 3. HTMLImageElement / SVGImageElement source
 
     if (is_svg_img) {
         const href_a = c2dGetAttrStrOwned(ctx, image, "href") orelse c2dGetAttrStrOwned(ctx, image, "xlink:href");

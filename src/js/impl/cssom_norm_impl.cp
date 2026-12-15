@@ -5482,6 +5482,276 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     return res;
 }
 
+const CsLinVal = struct {
+    ok: bool,
+    has_pct: bool,
+    pct: f64,
+    has_px: bool,
+    px: f64,
+    has_size: bool,
+    size_coeff: f64,
+    is_num: bool,
+    num: f64,
+};
+
+fn csZeroLin(): CsLinVal {
+    return CsLinVal{ ok: false, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+}
+
+fn csFmtNum(alloc: std.mem.Allocator, v_in: f64): []const u8 {
+    let v = @round(v_in * 1000000.0) / 1000000.0;
+    if (@abs(v) < 1e-9) v = 0.0;
+    const rounded_i = @round(v);
+    if (@abs(v - rounded_i) < 1e-6 && @abs(rounded_i) < 1e12) {
+        return std.fmt.allocPrint(alloc, "{d}", .{ @as(i64, @intFromFloat(rounded_i)) }) catch "0";
+    }
+    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{ v }) catch "0";
+    let end = raw.len;
+    if (std.mem.indexOfScalar(u8, raw, '.') != null) {
+        while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && raw[end - 1] == '.') end -= 1;
+    }
+    return raw[0..end];
+}
+
+fn csParseLinearAdd(s_raw: []const u8): CsLinVal {
+    const s = trimCss(s_raw);
+    if (s.len == 0) return csZeroLin();
+    // Split on top-level '+' or '-' (with whitespace or after operand)
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '+';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '+' || c == '-') && i > 0) {
+            // Must be binary op: previous non-ws char is not '(', '+', '-', '*', '/', 'e', 'E'
+            let p = i;
+            while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
+            if (p > 0) {
+                const prev = s[p - 1];
+                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && prev != 'e' && prev != 'E') {
+                    last_op_idx = i;
+                    last_op_ch = c;
+                }
+            }
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = csParseLinearAdd(s[0..oi]);
+        const rhs = csParseLinearMul(s[(oi + 1)..]);
+        if (!lhs.ok || !rhs.ok) return csZeroLin();
+        if (lhs.is_num != rhs.is_num) return csZeroLin();
+        const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
+        if (lhs.is_num) {
+            return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
+        }
+        return CsLinVal{
+            ok: true,
+            has_pct: lhs.has_pct || rhs.has_pct,
+            pct: lhs.pct + sign * rhs.pct,
+            has_px: lhs.has_px || rhs.has_px,
+            px: lhs.px + sign * rhs.px,
+            has_size: lhs.has_size || rhs.has_size,
+            size_coeff: lhs.size_coeff + sign * rhs.size_coeff,
+            is_num: false,
+            num: 0.0,
+        };
+    }
+    return csParseLinearMul(s);
+}
+
+fn csParseLinearMul(s_raw: []const u8): CsLinVal {
+    const s = trimCss(s_raw);
+    if (s.len == 0) return csZeroLin();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '*';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '*' || c == '/')) {
+            last_op_idx = i;
+            last_op_ch = c;
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = csParseLinearMul(s[0..oi]);
+        const rhs = csParseLinearAtom(s[(oi + 1)..]);
+        if (!lhs.ok || !rhs.ok) return csZeroLin();
+        if (last_op_ch == '/') {
+            if (!rhs.is_num || rhs.num == 0.0) return csZeroLin();
+            if (lhs.is_num) {
+                return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num / rhs.num };
+            }
+            return CsLinVal{
+                ok: true,
+                has_pct: lhs.has_pct, pct: lhs.pct / rhs.num,
+                has_px: lhs.has_px, px: lhs.px / rhs.num,
+                has_size: lhs.has_size, size_coeff: lhs.size_coeff / rhs.num,
+                is_num: false, num: 0.0,
+            };
+        } else {
+            if (lhs.is_num && rhs.is_num) {
+                return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num * rhs.num };
+            }
+            if (lhs.is_num && !rhs.is_num) {
+                return CsLinVal{
+                    ok: true,
+                    has_pct: rhs.has_pct, pct: rhs.pct * lhs.num,
+                    has_px: rhs.has_px, px: rhs.px * lhs.num,
+                    has_size: rhs.has_size, size_coeff: rhs.size_coeff * lhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            if (!lhs.is_num && rhs.is_num) {
+                return CsLinVal{
+                    ok: true,
+                    has_pct: lhs.has_pct, pct: lhs.pct * rhs.num,
+                    has_px: lhs.has_px, px: lhs.px * rhs.num,
+                    has_size: lhs.has_size, size_coeff: lhs.size_coeff * rhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            return csZeroLin();
+        }
+    }
+    return csParseLinearAtom(s);
+}
+
+fn csParseLinearAtom(s_raw: []const u8): CsLinVal {
+    const s = trimCss(s_raw);
+    if (s.len == 0) return csZeroLin();
+    if (s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let wraps = true;
+        let k: usize = 0;
+        while (k < s.len) : (k += 1) {
+            if (s[k] == '(') d += 1
+            else if (s[k] == ')') {
+                d -= 1;
+                if (d == 0 && k + 1 < s.len) { wraps = false; break; }
+            }
+        }
+        if (wraps && d == 0) return csParseLinearAdd(s[1 .. s.len - 1]);
+    }
+    if (eqlIgnoreCase(s, "size")) {
+        return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
+    }
+    if (s.len > 1 && s[0] == '-' && eqlIgnoreCase(s[1..], "size")) {
+        return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: -1.0, is_num: false, num: 0.0 };
+    }
+    // Parse number + optional unit
+    let end: usize = 0;
+    if (end < s.len && (s[end] == '+' || s[end] == '-')) end += 1;
+    let has_dig = false;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    if (end < s.len && s[end] == '.') {
+        end += 1;
+        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    }
+    if (!has_dig) return csZeroLin();
+    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
+        let e_end = end + 1;
+        if (e_end < s.len && (s[e_end] == '+' || s[e_end] == '-')) e_end += 1;
+        let ed = false;
+        while (e_end < s.len && s[e_end] >= '0' && s[e_end] <= '9') : (e_end += 1) ed = true;
+        if (ed) end = e_end;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..end]) catch return csZeroLin();
+    const unit = s[end..];
+    if (unit.len == 0) {
+        return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: num };
+    }
+    if (std.mem.eql(u8, unit, "%")) {
+        return CsLinVal{ ok: true, has_pct: true, pct: num, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    let px_mult: f64? = null;
+    if (eqlIgnoreCase(unit, "px")) px_mult = 1.0
+    else if (eqlIgnoreCase(unit, "in")) px_mult = 96.0
+    else if (eqlIgnoreCase(unit, "cm")) px_mult = 96.0 / 2.54
+    else if (eqlIgnoreCase(unit, "mm")) px_mult = 96.0 / 25.4
+    else if (eqlIgnoreCase(unit, "q")) px_mult = 96.0 / 101.6
+    else if (eqlIgnoreCase(unit, "pt")) px_mult = 96.0 / 72.0
+    else if (eqlIgnoreCase(unit, "pc")) px_mult = 16.0;
+    if (m := px_mult) {
+        return CsLinVal{ ok: true, has_pct: false, pct: 0.0, has_px: true, px: num * m, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    return csZeroLin();
+}
+
+fn csFormatLinearExpr(alloc: std.mem.Allocator, v: CsLinVal): []const u8 {
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    const emit_size = v.has_size && @abs(v.size_coeff) >= 1e-9;
+    const emit_pct = v.has_pct;
+    const emit_px = v.has_px || (!emit_pct && !emit_size);
+    if (emit_pct) {
+        const ps = std.fmt.allocPrint(alloc, "{s}%", .{ csFmtNum(alloc, v.pct) }) catch "0%";
+        parts.append(alloc, ps) catch {};
+    }
+    if (emit_px) {
+        const ls = std.fmt.allocPrint(alloc, "{s}px", .{ csFmtNum(alloc, v.px) }) catch "0px";
+        parts.append(alloc, ls) catch {};
+    }
+    if (emit_size) {
+        const is_one = @abs(v.size_coeff - 1.0) < 1e-6;
+        if (is_one) {
+            parts.append(alloc, "size") catch {};
+        } else if (parts.items.len > 0) {
+            const ss = std.fmt.allocPrint(alloc, "({s} * size)", .{ csFmtNum(alloc, v.size_coeff) }) catch "size";
+            parts.append(alloc, ss) catch {};
+        } else {
+            const ss = std.fmt.allocPrint(alloc, "{s} * size", .{ csFmtNum(alloc, v.size_coeff) }) catch "size";
+            parts.append(alloc, ss) catch {};
+        }
+    }
+    return joinSlices(alloc, parts.items, " + ");
+}
+
+fn normalizeCalcSizeExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const s = trimCss(raw);
+    if (!startsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return s;
+    const inner = trimCss(s[10 .. s.len - 1]);
+    // Split on top-level comma
+    let pd: i32 = 0;
+    let comma_idx: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const ci = comma_idx orelse return s;
+    const raw_basis = trimCss(inner[0..ci]);
+    const raw_expr = trimCss(inner[(ci + 1)..]);
+
+    let norm_basis: []const u8 = raw_basis;
+    if (startsWithIgnoreCase(raw_basis, "calc-size(")) {
+        norm_basis = normalizeCalcSizeExpr(alloc, raw_basis);
+    } else {
+        const bl = csParseLinearAtom(raw_basis);
+        if (bl.ok && !bl.is_num && bl.has_px && !bl.has_pct && !bl.has_size) {
+            norm_basis = std.fmt.allocPrint(alloc, "{s}px", .{ csFmtNum(alloc, bl.px) }) catch raw_basis;
+        } else {
+            norm_basis = toLowerAlloc(alloc, raw_basis);
+        }
+    }
+
+    let norm_expr: []const u8 = raw_expr;
+    const el = csParseLinearAdd(raw_expr);
+    if (el.ok && !el.is_num) {
+        norm_expr = csFormatLinearExpr(alloc, el);
+    }
+    return std.fmt.allocPrint(alloc, "calc-size({s}, {s})", .{ norm_basis, norm_expr }) catch s;
+}
+
 fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): []const u8 {
     if (raw.len == 0 || startsWithIgnoreCase(key, "--")) return raw;
     let s = trimCss(raw);
@@ -5491,6 +5761,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (isCssWideKeyword(s)) return toLowerAlloc(nctx.alloc, s);
     if (indexOfStrIgnoreCase(s, "anchor(") != null || indexOfStrIgnoreCase(s, "anchor-size(") != null) {
         return normalizeAnchorExpr(nctx.alloc, s);
+    }
+    if (startsWithIgnoreCase(s, "calc-size(")) {
+        return normalizeCalcSizeExpr(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "display")) {
         const d = canonicalizeDisplayValue(nctx.alloc, s);
@@ -6961,6 +7234,24 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "position-area")) {
         return normalizePositionArea(nctx.alloc, s);
+    }
+    if (std.mem.eql(u8, key, "container-type")) {
+        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        if (p.len <= 1) return if (p.len == 1) p[0] else "normal";
+        let sz_kw: []const u8 = "";
+        let has_ss = false;
+        let has_anc = false;
+        for (t of p) {
+            if (std.mem.eql(u8, t, "size") || std.mem.eql(u8, t, "inline-size")) sz_kw = t
+            else if (std.mem.eql(u8, t, "scroll-state")) has_ss = true
+            else if (std.mem.eql(u8, t, "anchored")) has_anc = true;
+        }
+        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        if (sz_kw.len > 0) out.append(nctx.alloc, sz_kw) catch {};
+        if (has_ss) out.append(nctx.alloc, "scroll-state") catch {};
+        if (has_anc) out.append(nctx.alloc, "anchored") catch {};
+        if (out.items.len > 0) return joinSlices(nctx.alloc, out.items, " ");
+        return toLowerAlloc(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "text-autospace")) {
         const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));

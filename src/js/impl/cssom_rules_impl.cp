@@ -131,6 +131,7 @@ pub let g_css_counter_style_rule_class_id: u32 = 0;
 pub let g_css_font_palette_values_rule_class_id: u32 = 0;
 pub let g_css_font_feature_values_rule_class_id: u32 = 0;
 pub let g_css_font_feature_values_map_class_id: u32 = 0;
+pub let g_css_position_try_rule_class_id: u32 = 0;
 pub let g_style_sheet_class_id: u32 = 0;
 pub let g_css_style_sheet_class_id: u32 = 0;
 pub let g_style_sheet_list_class_id: u32 = 0;
@@ -153,6 +154,7 @@ pub const CSS_LAYER_BLOCK_RULE: i32 = 100;
 pub const CSS_LAYER_STATEMENT_RULE: i32 = 101;
 pub const CSS_PROPERTY_RULE: i32 = 102;
 pub const CSS_CONTAINER_RULE: i32 = 103;
+pub const CSS_POSITION_TRY_RULE: i32 = 104;
 
 // ============================================================================
 // Memory & String Helpers
@@ -806,7 +808,7 @@ fn markCSSRuleData(rt: *JSRuntime, ptr: *!?, mark_func: (@c fn(*JSRuntime, *JSGC
 }
 
 fn getCSSRuleOpaque(val: JSValue): *!? {
-    const cids: [20]u32 = [
+    const cids: [21]u32 = [
         g_css_rule_class_id,
         g_css_grouping_rule_class_id,
         g_css_condition_rule_class_id,
@@ -827,6 +829,7 @@ fn getCSSRuleOpaque(val: JSValue): *!? {
         g_css_counter_style_rule_class_id,
         g_css_font_palette_values_rule_class_id,
         g_css_font_feature_values_rule_class_id,
+        g_css_position_try_rule_class_id,
     ];
     for (cid of cids) {
         if (cid != 0) {
@@ -1096,6 +1099,22 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         buf.appendSlice(alloc, " { ") catch {};
         serializeStyleDeclToBuf(ctx, data.style, &buf);
         buf.appendSlice(alloc, " }") catch {};
+        return jsNewString(ctx, buf.items);
+    }
+    if (data.rule_type == CSS_POSITION_TRY_RULE) {
+        buf.appendSlice(alloc, "@position-try ") catch {};
+        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
+        let style_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer style_buf.deinit(alloc);
+        serializeStyleDeclToBuf(ctx, data.style, &style_buf);
+        const st_trim = trimAscii(style_buf.items);
+        if (st_trim.len == 0) {
+            buf.appendSlice(alloc, " { }") catch {};
+        } else {
+            buf.appendSlice(alloc, " { ") catch {};
+            buf.appendSlice(alloc, st_trim) catch {};
+            buf.appendSlice(alloc, " }") catch {};
+        }
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_FONT_FACE_RULE) {
@@ -2671,6 +2690,10 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         return crParsePropertyRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
 
+    if (crStartsWithAtKeyword(trimmed, "@position-try")) {
+        return crParsePositionTryRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
+    }
+
     if (crStartsWithAtKeyword(trimmed, "@page")) {
         return crParsePageRule(ctx, trimmed, parent_sheet, parent_rule, on_mutate);
     }
@@ -3646,6 +3669,160 @@ fn crParsePropertyRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSVal
                     setOptSlice(&rdata.initial_value, v);
                 }
             }
+        }
+    }
+    return rule;
+}
+
+fn crIsAllowedPositionTryProp(prop_raw: []const u8): bool {
+    const allowed: [39][]const u8 = [
+        "top", "bottom", "left", "right",
+        "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+        "inset-block", "inset-inline", "inset", "position-area",
+        "margin-top", "margin-bottom", "margin-left", "margin-right",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "margin-block", "margin-inline", "margin",
+        "width", "height", "block-size", "inline-size",
+        "min-width", "min-height", "min-block-size", "min-inline-size",
+        "max-width", "max-height", "max-block-size", "max-inline-size",
+        "justify-self", "align-self", "place-self", "position-anchor",
+    ];
+    for (p of allowed) {
+        if (std.ascii.eqlIgnoreCase(prop_raw, p)) return true;
+    }
+    return false;
+}
+
+fn crHasImportantFlag(val: []const u8): bool {
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        if (val[i] == '!') {
+            const rest = trimAscii(val[(i + 1)..]);
+            if (rest.len >= 9 && std.ascii.startsWithIgnoreCase(rest, "important")) {
+                const after = trimAscii(rest[9..]);
+                if (after.len == 0) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn crIsValidDashedIdentName(s: []const u8): bool {
+    if (s.len < 3 || s[0] != '-' || s[1] != '-') return false;
+    for (c of s) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',' || c == '{' || c == '}' || c == ';' || c == ':' || c == '(' || c == ')') {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn crFilterPositionTryDecls(alloc: std.mem.Allocator, body: []const u8): []u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < body.len) {
+        while (i < body.len && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r' || body[i] == ';')) : (i += 1) {}
+        if (i >= body.len) break;
+        const start = i;
+        let paren: i32 = 0;
+        let hit_brace = false;
+        while (i < body.len) : (i += 1) {
+            const c = body[i];
+            if (c == '(') paren += 1
+            else if (c == ')' && paren > 0) paren -= 1
+            else if (c == '{' && paren == 0) {
+                hit_brace = true;
+                if (close_b := crFindMatchingBrace(body, i)) {
+                    i = close_b + 1;
+                } else {
+                    i = body.len;
+                }
+                break;
+            } else if (c == ';' && paren == 0) {
+                break;
+            }
+        }
+        if (hit_brace) continue;
+        const stmt = trimAscii(body[start..i]);
+        if (i < body.len && body[i] == ';') i += 1;
+        if (stmt.len == 0) continue;
+        if (colon := std.mem.indexOfScalar(u8, stmt, ':')) {
+            const k = trimAscii(stmt[0..colon]);
+            const v = trimAscii(stmt[(colon + 1)..]);
+            if (k.len == 0 || v.len == 0) continue;
+            if (!crIsAllowedPositionTryProp(k)) continue;
+            if (crHasImportantFlag(v)) continue;
+            out.appendSlice(alloc, k) catch {};
+            out.appendSlice(alloc, ": ") catch {};
+            out.appendSlice(alloc, v) catch {};
+            out.appendSlice(alloc, "; ") catch {};
+        }
+    }
+    if (owned := out.toOwnedSlice(alloc) catch null) return owned;
+    return alloc.alloc(u8, 0) catch unreachable;
+}
+
+@c fn qjs_css_position_try_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return createCSSRuleInstance(ctx, g_css_position_try_rule_class_id, CSS_POSITION_TRY_RULE);
+}
+
+@c fn qjs_css_position_try_rule_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_position_try_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return jsNewString(ctx, getOptSliceOrEmpty(data.name));
+}
+
+@c fn qjs_css_position_try_rule_get_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_css_position_try_rule_class_id) orelse return jsException();
+    const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, data.style);
+}
+
+fn crParsePositionTryRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
+    const open_brace = std.mem.indexOfScalar(u8, trimmed, '{') orelse {
+        return webidlThrowDOMException(ctx, "Invalid @position-try rule.", "SyntaxError");
+    };
+    const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
+        return webidlThrowDOMException(ctx, "Invalid @position-try rule.", "SyntaxError");
+    };
+    if (trimAscii(trimmed[(close_brace + 1)..]).len > 0) {
+        return webidlThrowDOMException(ctx, "Invalid @position-try rule.", "SyntaxError");
+    }
+    const try_name = trimAscii(trimmed[13..open_brace]);
+    if (!crIsValidDashedIdentName(try_name)) {
+        return webidlThrowDOMException(ctx, "Invalid @position-try name.", "SyntaxError");
+    }
+    const raw_body = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+    const alloc = std.heap.c_allocator;
+    const filtered_decls = crFilterPositionTryDecls(alloc, raw_body);
+    defer freeSliceAlloc(filtered_decls);
+
+    const rule = createCSSRuleInstance(ctx, g_css_position_try_rule_class_id, CSS_POSITION_TRY_RULE);
+    if (jsIsException(rule)) return rule;
+    if (p := JS_GetOpaque(rule, g_css_position_try_rule_class_id)) {
+        let rdata = unsafe { @as(*CSSRuleData, @ptrCast(p)) };
+        rdata.parent_rule = JS_DupValue(ctx, parent_rule);
+        rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
+        rdata.on_mutate = JS_DupValue(ctx, on_mutate);
+        setOptSlice(&rdata.name, try_name);
+
+        const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
+        if (!jsIsUndefined(make_decl)) {
+            defer JS_FreeValue(ctx, make_decl);
+            let args: [4]JSValue = [
+                jsNewString(ctx, filtered_decls),
+                jsNewString(ctx, "style"),
+                rule,
+                on_mutate,
+            ];
+            rdata.style = JS_Call(ctx, make_decl, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        } else {
+            rdata.style = JS_NewObject(ctx);
         }
     }
     return rule;
@@ -6376,6 +6553,12 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, pr_proto, "inherits", qjs_css_property_rule_get_inherits, null);
     webidlDefineGetterSetter(ctx, pr_proto, "initialValue", qjs_css_property_rule_get_initial_value, null);
     JS_FreeValue(ctx, pr_proto);
+
+    // 3.12b CSSPositionTryRule (extends CSSRule)
+    const pt_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_position_try_rule_class_id, g_css_rule_class_id, cr_proto, "CSSPositionTryRule", "CSSPositionTryRule", qjs_css_position_try_rule_ctor, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "name", qjs_css_position_try_rule_get_name, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "style", qjs_css_position_try_rule_get_style, null);
+    JS_FreeValue(ctx, pt_proto);
 
     // 3.13 CSSLayerStatementRule (extends CSSRule)
     const lsr_proto = registerRuleSubclass(ctx, rt, global_obj, &g_css_layer_statement_rule_class_id, g_css_rule_class_id, cr_proto, "CSSLayerStatementRule", "CSSLayerStatementRule", qjs_css_layer_statement_rule_ctor, null);

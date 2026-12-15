@@ -1405,6 +1405,8 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         !containsWordIgnoreCase(tok, "container-progress") &&
         !containsWordIgnoreCase(tok, "calc-mix") &&
         !containsWordIgnoreCase(tok, "calc-size") &&
+        !containsFuncIgnoreCase(tok, "anchor") &&
+        !containsFuncIgnoreCase(tok, "anchor-size") &&
         !hasNewViewportUnit(tok) &&
         !containsWordIgnoreCase(tok, "sibling-index") && !containsWordIgnoreCase(tok, "sibling-count")) {
         if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_math", tok)) return r;
@@ -1487,6 +1489,18 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
             while (id_end < rest.len && isIdentChar(rest[id_end])) : (id_end += 1) {}
             const id_slice = rest[0..id_end];
             if (id_end < rest.len && rest[id_end] == '(') {
+                if (eqlIgnoreCase(id_slice, "anchor") || eqlIgnoreCase(id_slice, "anchor-size")) {
+                    let pd: i32 = 1;
+                    let k = id_end + 1;
+                    while (k < rest.len && pd > 0) : (k += 1) {
+                        if (rest[k] == '(') pd += 1
+                        else if (rest[k] == ')') pd -= 1;
+                    }
+                    if (pd != 0) return false;
+                    i += k;
+                    expect_val = false;
+                    continue;
+                }
                 if (!isMathFuncName(id_slice)) return false;
                 if (eqlIgnoreCase(id_slice, "sibling-index") || eqlIgnoreCase(id_slice, "sibling-count")) {
                     let k = id_end + 1;
@@ -1516,7 +1530,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         let has_unit = false;
         for (t of top_add_terms.items) {
             if (isPlainNumber(t)) has_num_only = true
-            else if (containsUnitToken(t)) has_unit = true;
+            else if (containsUnitToken(t) || containsFuncIgnoreCase(t, "anchor") || containsFuncIgnoreCase(t, "anchor-size")) has_unit = true;
         }
         if (has_num_only && has_unit) return false;
     }
@@ -1882,7 +1896,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
                 k = j;
             }
         }
-        if (!containsUnitToken(tok) && !containsFuncIgnoreCase(tok, "var") && !containsFuncIgnoreCase(tok, "env") && !containsStr(tok, "%")) {
+        if (!containsUnitToken(tok) && !containsFuncIgnoreCase(tok, "var") && !containsFuncIgnoreCase(tok, "env") && !containsFuncIgnoreCase(tok, "anchor") && !containsFuncIgnoreCase(tok, "anchor-size") && !containsStr(tok, "%")) {
             return false;
         }
         return true;
@@ -1955,7 +1969,7 @@ fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool
         if (startsWith(prop, "max-")) return false;
     } else if (std.mem.eql(u8, basis, "content")) {
         if (!std.mem.eql(u8, prop, "flex-basis")) return false;
-    } else if (std.mem.eql(u8, basis, "min-content") || std.mem.eql(u8, basis, "max-content") || std.mem.eql(u8, basis, "fit-content")) {
+    } else if (std.mem.eql(u8, basis, "min-content") || std.mem.eql(u8, basis, "max-content") || std.mem.eql(u8, basis, "fit-content") || std.mem.eql(u8, basis, "stretch") || std.mem.eql(u8, basis, "contain")) {
         // valid intrinsic basis
     } else if (startsWithIgnoreCase(basis, "calc-size(")) {
         if (!isValidCalcSize(vctx, prop, basis)) return false;
@@ -7242,7 +7256,29 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         }
         return true;
     }
-    if (std.mem.eql(u8, prop, "container-type")) return std.mem.eql(u8, v_lower, "normal") || std.mem.eql(u8, v_lower, "size") || std.mem.eql(u8, v_lower, "inline-size");
+    if (std.mem.eql(u8, prop, "container-type")) {
+        if (std.mem.eql(u8, v_lower, "normal")) return true;
+        const toks = splitCssTokens(vctx.alloc, v_lower);
+        if (toks.len < 1 || toks.len > 3) return false;
+        let has_sz = false;
+        let has_ss = false;
+        let has_anc = false;
+        for (t of toks) {
+            if (std.mem.eql(u8, t, "size") || std.mem.eql(u8, t, "inline-size")) {
+                if (has_sz) return false;
+                has_sz = true;
+            } else if (std.mem.eql(u8, t, "scroll-state")) {
+                if (has_ss) return false;
+                has_ss = true;
+            } else if (std.mem.eql(u8, t, "anchored")) {
+                if (has_anc) return false;
+                has_anc = true;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
     if (std.mem.eql(u8, prop, "container")) {
         const slash = splitTopLevelSlash(vctx.alloc, trimmed);
         if (slash.len == 1) return isValidCssValueNative(vctx, "container-name", slash[0]);

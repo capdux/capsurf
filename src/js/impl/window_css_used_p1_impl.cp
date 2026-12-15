@@ -3306,6 +3306,272 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
     }
 }
 
+const WpCsLin = struct {
+    ok: bool,
+    has_pct: bool,
+    pct: f64,
+    has_px: bool,
+    px: f64,
+    has_size: bool,
+    size_coeff: f64,
+    is_num: bool,
+    num: f64,
+};
+
+fn wpCsFail(): WpCsLin {
+    return WpCsLin{ ok: false, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+}
+
+fn wpCsParseAdd(s_raw: []const u8, font_size: f64): WpCsLin {
+    const s = wpTrim(s_raw);
+    if (s.len == 0) return wpCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '+';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '+' || c == '-') && i > 0) {
+            let p = i;
+            while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
+            if (p > 0) {
+                const prev = s[p - 1];
+                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && prev != 'e' && prev != 'E') {
+                    last_op_idx = i;
+                    last_op_ch = c;
+                }
+            }
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = wpCsParseAdd(s[0..oi], font_size);
+        const rhs = wpCsParseMul(s[(oi + 1)..], font_size);
+        if (!lhs.ok || !rhs.ok || lhs.is_num != rhs.is_num) return wpCsFail();
+        const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
+        if (lhs.is_num) {
+            return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
+        }
+        return WpCsLin{
+            ok: true,
+            has_pct: lhs.has_pct || rhs.has_pct, pct: lhs.pct + sign * rhs.pct,
+            has_px: lhs.has_px || rhs.has_px, px: lhs.px + sign * rhs.px,
+            has_size: lhs.has_size || rhs.has_size, size_coeff: lhs.size_coeff + sign * rhs.size_coeff,
+            is_num: false, num: 0.0,
+        };
+    }
+    return wpCsParseMul(s, font_size);
+}
+
+fn wpCsParseMul(s_raw: []const u8, font_size: f64): WpCsLin {
+    const s = wpTrim(s_raw);
+    if (s.len == 0) return wpCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '*';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '*' || c == '/')) {
+            last_op_idx = i;
+            last_op_ch = c;
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = wpCsParseMul(s[0..oi], font_size);
+        const rhs = wpCsParseAtom(s[(oi + 1)..], font_size);
+        if (!lhs.ok || !rhs.ok) return wpCsFail();
+        if (last_op_ch == '/') {
+            if (!rhs.is_num || rhs.num == 0.0) return wpCsFail();
+            if (lhs.is_num) {
+                return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num / rhs.num };
+            }
+            return WpCsLin{
+                ok: true,
+                has_pct: lhs.has_pct, pct: lhs.pct / rhs.num,
+                has_px: lhs.has_px, px: lhs.px / rhs.num,
+                has_size: lhs.has_size, size_coeff: lhs.size_coeff / rhs.num,
+                is_num: false, num: 0.0,
+            };
+        } else {
+            if (lhs.is_num && rhs.is_num) {
+                return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num * rhs.num };
+            }
+            if (lhs.is_num && !rhs.is_num) {
+                return WpCsLin{
+                    ok: true,
+                    has_pct: rhs.has_pct, pct: rhs.pct * lhs.num,
+                    has_px: rhs.has_px, px: rhs.px * lhs.num,
+                    has_size: rhs.has_size, size_coeff: rhs.size_coeff * lhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            if (!lhs.is_num && rhs.is_num) {
+                return WpCsLin{
+                    ok: true,
+                    has_pct: lhs.has_pct, pct: lhs.pct * rhs.num,
+                    has_px: lhs.has_px, px: lhs.px * rhs.num,
+                    has_size: lhs.has_size, size_coeff: lhs.size_coeff * rhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            return wpCsFail();
+        }
+    }
+    return wpCsParseAtom(s, font_size);
+}
+
+fn wpCsParseAtom(s_raw: []const u8, font_size: f64): WpCsLin {
+    const s = wpTrim(s_raw);
+    if (s.len == 0) return wpCsFail();
+    if (s.len >= 6 && wpStartsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        return wpCsParseAdd(s[5 .. s.len - 1], font_size);
+    }
+    if (s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let wraps = true;
+        let k: usize = 0;
+        while (k < s.len) : (k += 1) {
+            if (s[k] == '(') d += 1
+            else if (s[k] == ')') {
+                d -= 1;
+                if (d == 0 && k + 1 < s.len) { wraps = false; break; }
+            }
+        }
+        if (wraps && d == 0) return wpCsParseAdd(s[1 .. s.len - 1], font_size);
+    }
+    if (wpEqlIgnoreCase(s, "size")) {
+        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
+    }
+    if (s.len > 1 && s[0] == '-' && wpEqlIgnoreCase(s[1..], "size")) {
+        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: -1.0, is_num: false, num: 0.0 };
+    }
+    let end: usize = 0;
+    if (end < s.len && (s[end] == '+' || s[end] == '-')) end += 1;
+    let has_dig = false;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    if (end < s.len && s[end] == '.') {
+        end += 1;
+        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    }
+    if (!has_dig) return wpCsFail();
+    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
+        let e_end = end + 1;
+        if (e_end < s.len && (s[e_end] == '+' || s[e_end] == '-')) e_end += 1;
+        let ed = false;
+        while (e_end < s.len && s[e_end] >= '0' && s[e_end] <= '9') : (e_end += 1) ed = true;
+        if (ed) end = e_end;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..end]) catch return wpCsFail();
+    const unit = s[end..];
+    if (unit.len == 0) {
+        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: num };
+    }
+    if (std.mem.eql(u8, unit, "%")) {
+        return WpCsLin{ ok: true, has_pct: true, pct: num, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    let px_mult: f64? = null;
+    if (wpEqlIgnoreCase(unit, "px")) px_mult = 1.0
+    else if (wpEqlIgnoreCase(unit, "em") || wpEqlIgnoreCase(unit, "rem")) px_mult = font_size
+    else if (wpEqlIgnoreCase(unit, "in")) px_mult = 96.0
+    else if (wpEqlIgnoreCase(unit, "cm")) px_mult = 96.0 / 2.54
+    else if (wpEqlIgnoreCase(unit, "mm")) px_mult = 96.0 / 25.4
+    else if (wpEqlIgnoreCase(unit, "q")) px_mult = 96.0 / 101.6
+    else if (wpEqlIgnoreCase(unit, "pt")) px_mult = 96.0 / 72.0
+    else if (wpEqlIgnoreCase(unit, "pc")) px_mult = 16.0;
+    if (m := px_mult) {
+        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: true, px: num * m, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    return wpCsFail();
+}
+
+fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
+    let total: f64 = 0.0;
+    const pseudos: [2][]const u8 = [ "::before", "::after" ];
+    for (ps of pseudos) {
+        const pmap = wpCollectRawComputedMapReadonly(wctx, wctx.element, ps);
+        defer JS_FreeValue(wctx.ctx, pmap);
+        const cont = wpTrim(wpMapGet(wctx, pmap, "content"));
+        if (cont.len > 0 && !wpEqlIgnoreCase(cont, "none") && !wpEqlIgnoreCase(cont, "normal")) {
+            const prop_k = if (is_horiz) "width" else "height";
+            const pv = wpTrim(wpMapGet(wctx, pmap, prop_k));
+            if (pv.len > 0) {
+                if (px := wpEvalCssLengthExpr(wctx, pv, null, font_size, null)) {
+                    if (is_horiz) {
+                        if (px > total) total = px;
+                    } else {
+                        total += px;
+                    }
+                }
+            }
+        }
+    }
+    const ch = wpGetPropStr(wctx.ctx, wctx.element, "children");
+    defer JS_FreeValue(wctx.ctx, ch);
+    if (wpIsObj(ch)) {
+        const c_len = wpGetIntProp(wctx.ctx, ch, "length", 0);
+        let ci: i32 = 0;
+        while (ci < c_len) : (ci += 1) {
+            const c_el = JS_GetPropertyUint32(wctx.ctx, ch, @as(u32, @intCast(ci)));
+            defer JS_FreeValue(wctx.ctx, c_el);
+            const c_px = if (is_horiz) wpComputeElementUsedWidthPx(wctx, c_el, 0) else wpComputeElementUsedHeightPx(wctx, c_el, 0);
+            if (is_horiz) {
+                if (c_px > total) total = c_px;
+            } else {
+                total += c_px;
+            }
+        }
+    }
+    return total;
+}
+
+fn wpEvalCalcSizeUsedPx(wctx: WpCtx, st: *WpState, parent_el: JSValue, raw: []const u8, is_horiz: bool, font_size: f64): f64? {
+    const s = wpTrim(raw);
+    if (!wpStartsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return null;
+    const inner = wpTrim(s[10 .. s.len - 1]);
+    let pd: i32 = 0;
+    let comma_idx: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const ci = comma_idx orelse return null;
+    const basis = wpTrim(inner[0..ci]);
+    const expr = wpTrim(inner[(ci + 1)..]);
+    const ev = wpCsParseAdd(expr, font_size);
+    if (!ev.ok || ev.is_num) return null;
+
+    const cb_axis = if (is_horiz) wpGetCbW(wctx, st) else wpGetCbH(wctx, st, parent_el);
+    let basis_px: f64 = 0.0;
+    if (ev.has_size && @abs(ev.size_coeff) >= 1e-9) {
+        if (wpEqlIgnoreCase(basis, "any")) {
+            basis_px = 0.0;
+        } else if (wpStartsWithIgnoreCase(basis, "calc-size(")) {
+            basis_px = wpEvalCalcSizeUsedPx(wctx, st, parent_el, basis, is_horiz, font_size) ?? 0.0;
+        } else if (wpEqlIgnoreCase(basis, "stretch")) {
+            basis_px = cb_axis;
+        } else if (wpEqlIgnoreCase(basis, "auto")) {
+            basis_px = if (is_horiz) cb_axis else wpMeasureIntrinsicAxisPx(wctx, false, font_size);
+        } else if (wpEqlIgnoreCase(basis, "min-content") || wpEqlIgnoreCase(basis, "max-content") || wpEqlIgnoreCase(basis, "fit-content")) {
+            basis_px = wpMeasureIntrinsicAxisPx(wctx, is_horiz, font_size);
+        } else {
+            basis_px = wpEvalCssLengthExpr(wctx, basis, cb_axis, font_size, null) ?? 0.0;
+        }
+    }
+    let res = ev.px + ev.size_coeff * basis_px;
+    if (ev.has_pct) res += (ev.pct / 100.0) * cb_axis;
+    if (res < 0.0) res = 0.0;
+    return res;
+}
+
 fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     if (!wpIsObj(wctx.element) || wpGetIntProp(wctx.ctx, wctx.element, "nodeType", 0) != 1) return true;
 
@@ -4175,16 +4441,34 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     if (!is_non_replaced_inline && !is_inside_replaced_content) {
         const is_replaced_img = std.mem.eql(u8, tag, "img");
         const w_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "width")));
-        if ((w_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || w_raw.len > 0) {
+        if (w_raw.len >= 12 && wpStartsWithIgnoreCase(w_raw, "calc-size(")) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, w_raw, true, font_size)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "width", wpFormatCssPx(wctx, cs_px));
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
+            }
+        } else if ((w_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || w_raw.len > 0) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
         }
         const h_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "height")));
-        if ((h_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || h_raw.len > 0) {
+        if (h_raw.len >= 12 && wpStartsWithIgnoreCase(h_raw, "calc-size(")) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, h_raw, false, font_size)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "height", wpFormatCssPx(wctx, cs_px));
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(false));
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
+            }
+        } else if ((h_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || h_raw.len > 0) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
         }
 
         const bs_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "block-size")));
-        if (bs_raw.len == 0 || std.mem.eql(u8, bs_raw, "auto") || std.mem.eql(u8, bs_raw, "min-content") || std.mem.eql(u8, bs_raw, "max-content")) {
+        if (bs_raw.len >= 12 && wpStartsWithIgnoreCase(bs_raw, "calc-size(")) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, bs_raw, false, font_size)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "block-size", wpFormatCssPx(wctx, cs_px));
+            }
+        } else if (bs_raw.len == 0 || std.mem.eql(u8, bs_raw, "auto") || std.mem.eql(u8, bs_raw, "min-content") || std.mem.eql(u8, bs_raw, "max-content")) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(true));
         } else {
             const cbh = wpGetCbH(wctx, &st, parent_el);
@@ -4195,7 +4479,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
         }
         const is_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "inline-size")));
-        if (is_raw.len == 0 || std.mem.eql(u8, is_raw, "auto")) {
+        if (is_raw.len >= 12 && wpStartsWithIgnoreCase(is_raw, "calc-size(")) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, is_raw, true, font_size)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", wpFormatCssPx(wctx, cs_px));
+            }
+        } else if (is_raw.len == 0 || std.mem.eql(u8, is_raw, "auto")) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(true));
         } else if (std.mem.eql(u8, is_raw, "min-content") || std.mem.eql(u8, is_raw, "max-content")) {
             const ch = wpGetPropStr(wctx.ctx, wctx.element, "children");
@@ -4331,6 +4619,34 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
 
             if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
+                const pa_anc = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "auto");
+                const has_valid_anc = pa_anc.len > 2 && pa_anc[0] == '-' && pa_anc[1] == '-';
+                if (has_valid_anc) {
+                    const pa_area = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-area") ?? "none"));
+                    const pa_js = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "justify-self") ?? "auto"));
+                    const pa_as = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "align-self") ?? "auto"));
+                    const has_pa = pa_area.len > 0 && !std.mem.eql(u8, pa_area, "none");
+                    const zero_horiz = has_pa || std.mem.eql(u8, pa_js, "anchor-center");
+                    const zero_vert = has_pa || std.mem.eql(u8, pa_as, "anchor-center");
+                    if (zero_horiz) {
+                        const h_props: [4][]const u8 = [ "left", "right", "margin-left", "margin-right" ];
+                        for (hk of h_props) {
+                            const hv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, hk) ?? "auto"));
+                            if (hv.len == 0 || std.mem.eql(u8, hv, "auto")) {
+                                wpMapSet(wctx.ctx, wctx.computed_map, hk, "0px");
+                            }
+                        }
+                    }
+                    if (zero_vert) {
+                        const v_props: [4][]const u8 = [ "top", "bottom", "margin-top", "margin-bottom" ];
+                        for (vk of v_props) {
+                            const vv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, vk) ?? "auto"));
+                            if (vv.len == 0 || std.mem.eql(u8, vv, "auto")) {
+                                wpMapSet(wctx.ctx, wctx.computed_map, vk, "0px");
+                            }
+                        }
+                    }
+                }
                 const m_top = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-top") ?? "0px"));
                 const m_bot = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-bottom") ?? "0px"));
                 const m_left = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-left") ?? "0px"));

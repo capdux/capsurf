@@ -8454,3 +8454,8 @@
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/cssom_props_impl.cp`：修正 `extWalkScrollDescendants` 对 `position: absolute` 尾 padding 的处理与 `CSS.supports("named-feature(single-axis-scroll-container)")`。
 - `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_element_impl.cp`, `src/js/impl/html_input_impl.cp`, `src/js/impl/element_style_dir_impl.cp`, `src/dom/dom.cp`, `src/js/impl/node_core_impl.cp`, `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/dom_binding_tail_impl.cp`：修复 MathML `.dataset`、`HTMLElement.accessKeyLabel`、Shadow DOM 未连接 `<input form>` 归属、`<slot dir="auto">` 方向性、ShadowRoot `innerHTML`/嵌套 `<slot>` 的 `slotchange` 调度与跨 Shadow 边界 `offsetParent`。
 - `test/stats.md`：更新至 9,949 PASS / 1,745 FAIL / 18 TIMEOUT / 83 PENDING（1,627,091 subtest PASS）。
+
+### Phase 1692 (2026-12-15) — WPT 9,982 / 11,795 (84.6%, +36 gained / +33 net, +820 subtests)
+- `src/js/impl/canvas2d_impl.cp`：修复 `createPattern` 将 `<img>`/`<image>` 误判为 `<canvas>` 的根因（`fill-and-stroke-styles/` +11, 0 reg）；统一正绕向 stroke 展开器、arc/ellipse 整圆回绕与细分、`rect()` 尾子路径、`roundRect()` 负宽高绕向、`isPointInPath` 边界判定与通用路径 `clip()` 逐像素掩码（`path-objects/` 190→199/203）。
+- `src/js/impl/cssom_props_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`, `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/animations_css_impl.cp`：实现 `interpolate-size`、`calc-size()` 规范化与插值组合、数学函数内 `anchor()`/`anchor-size()` 校验、`position-area` 计算值、`container-type: anchored`、`CSSPositionTryRule`（`@position-try`）及 `auto` inset/margin 计算（`css-anchor-position/` +7, `calc-size/` +6, 0 reg）。
+- `test/stats.md`：更新至 9,982 PASS / 1,712 FAIL / 18 TIMEOUT / 83 PENDING（1,627,911 subtest PASS）。

@@ -1615,6 +1615,324 @@ fn splitTrailingGeometryBox(s: []const u8, shape_out: *[]const u8, box_out: *[]c
     box_out.* = "";
 }
 
+@tls let g_anim_allow_size_kw: bool = false;
+
+const AnimCsVal = struct {
+    ok: bool,
+    basis: []const u8,
+    has_pct: bool,
+    pct: f64,
+    has_px: bool,
+    px: f64,
+    has_size: bool,
+    size_coeff: f64,
+    is_num: bool,
+    num: f64,
+};
+
+fn animCsFail(): AnimCsVal {
+    return AnimCsVal{ ok: false, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+}
+
+fn isAnimSizingProp(k: []const u8): bool {
+    return std.mem.eql(u8, k, "width") || std.mem.eql(u8, k, "height") ||
+        std.mem.eql(u8, k, "min-width") || std.mem.eql(u8, k, "min-height") ||
+        std.mem.eql(u8, k, "max-width") || std.mem.eql(u8, k, "max-height") ||
+        std.mem.eql(u8, k, "block-size") || std.mem.eql(u8, k, "inline-size") ||
+        std.mem.eql(u8, k, "min-block-size") || std.mem.eql(u8, k, "min-inline-size") ||
+        std.mem.eql(u8, k, "max-block-size") || std.mem.eql(u8, k, "max-inline-size") ||
+        std.mem.eql(u8, k, "flex-basis");
+}
+
+fn isAnimIntrinsicKw(s: []const u8): bool {
+    return eqlIgnoreCase(s, "auto") || eqlIgnoreCase(s, "min-content") ||
+        eqlIgnoreCase(s, "max-content") || eqlIgnoreCase(s, "fit-content") ||
+        eqlIgnoreCase(s, "stretch") || eqlIgnoreCase(s, "contain") ||
+        eqlIgnoreCase(s, "content");
+}
+
+fn animCsParseAdd(s_raw: []const u8): AnimCsVal {
+    const s = trimAscii(s_raw);
+    if (s.len == 0) return animCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '+';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '+' || c == '-') && i > 0) {
+            let p = i;
+            while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
+            if (p > 0) {
+                const prev = s[p - 1];
+                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && prev != 'e' && prev != 'E') {
+                    last_op_idx = i;
+                    last_op_ch = c;
+                }
+            }
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = animCsParseAdd(s[0..oi]);
+        const rhs = animCsParseMul(s[(oi + 1)..]);
+        if (!lhs.ok || !rhs.ok || lhs.is_num != rhs.is_num) return animCsFail();
+        const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
+        if (lhs.is_num) {
+            return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
+        }
+        return AnimCsVal{
+            ok: true, basis: "",
+            has_pct: lhs.has_pct || rhs.has_pct, pct: lhs.pct + sign * rhs.pct,
+            has_px: lhs.has_px || rhs.has_px, px: lhs.px + sign * rhs.px,
+            has_size: lhs.has_size || rhs.has_size, size_coeff: lhs.size_coeff + sign * rhs.size_coeff,
+            is_num: false, num: 0.0,
+        };
+    }
+    return animCsParseMul(s);
+}
+
+fn animCsParseMul(s_raw: []const u8): AnimCsVal {
+    const s = trimAscii(s_raw);
+    if (s.len == 0) return animCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '*';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '*' || c == '/')) {
+            last_op_idx = i;
+            last_op_ch = c;
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = animCsParseMul(s[0..oi]);
+        const rhs = animCsParseAtom(s[(oi + 1)..]);
+        if (!lhs.ok || !rhs.ok) return animCsFail();
+        if (last_op_ch == '/') {
+            if (!rhs.is_num || rhs.num == 0.0) return animCsFail();
+            if (lhs.is_num) {
+                return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num / rhs.num };
+            }
+            return AnimCsVal{
+                ok: true, basis: "",
+                has_pct: lhs.has_pct, pct: lhs.pct / rhs.num,
+                has_px: lhs.has_px, px: lhs.px / rhs.num,
+                has_size: lhs.has_size, size_coeff: lhs.size_coeff / rhs.num,
+                is_num: false, num: 0.0,
+            };
+        } else {
+            if (lhs.is_num && rhs.is_num) {
+                return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num * rhs.num };
+            }
+            if (lhs.is_num && !rhs.is_num) {
+                return AnimCsVal{
+                    ok: true, basis: "",
+                    has_pct: rhs.has_pct, pct: rhs.pct * lhs.num,
+                    has_px: rhs.has_px, px: rhs.px * lhs.num,
+                    has_size: rhs.has_size, size_coeff: rhs.size_coeff * lhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            if (!lhs.is_num && rhs.is_num) {
+                return AnimCsVal{
+                    ok: true, basis: "",
+                    has_pct: lhs.has_pct, pct: lhs.pct * rhs.num,
+                    has_px: lhs.has_px, px: lhs.px * rhs.num,
+                    has_size: lhs.has_size, size_coeff: lhs.size_coeff * rhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            return animCsFail();
+        }
+    }
+    return animCsParseAtom(s);
+}
+
+fn animCsParseAtom(s_raw: []const u8): AnimCsVal {
+    const s = trimAscii(s_raw);
+    if (s.len == 0) return animCsFail();
+    if (s.len >= 6 && startsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        return animCsParseAdd(s[5 .. s.len - 1]);
+    }
+    if (s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let wraps = true;
+        let k: usize = 0;
+        while (k < s.len) : (k += 1) {
+            if (s[k] == '(') d += 1
+            else if (s[k] == ')') {
+                d -= 1;
+                if (d == 0 && k + 1 < s.len) { wraps = false; break; }
+            }
+        }
+        if (wraps && d == 0) return animCsParseAdd(s[1 .. s.len - 1]);
+    }
+    if (eqlIgnoreCase(s, "size")) {
+        return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
+    }
+    if (s.len > 1 && s[0] == '-' && eqlIgnoreCase(s[1..], "size")) {
+        return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: -1.0, is_num: false, num: 0.0 };
+    }
+    let end: usize = 0;
+    if (end < s.len && (s[end] == '+' || s[end] == '-')) end += 1;
+    let has_dig = false;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    if (end < s.len && s[end] == '.') {
+        end += 1;
+        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    }
+    if (!has_dig) return animCsFail();
+    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
+        let e_end = end + 1;
+        if (e_end < s.len && (s[e_end] == '+' || s[e_end] == '-')) e_end += 1;
+        let ed = false;
+        while (e_end < s.len && s[e_end] >= '0' && s[e_end] <= '9') : (e_end += 1) ed = true;
+        if (ed) end = e_end;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..end]) catch return animCsFail();
+    const unit = s[end..];
+    if (unit.len == 0) {
+        return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: num };
+    }
+    if (std.mem.eql(u8, unit, "%")) {
+        return AnimCsVal{ ok: true, basis: "", has_pct: true, pct: num, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    let px_mult: f64? = null;
+    if (eqlIgnoreCase(unit, "px")) px_mult = 1.0
+    else if (eqlIgnoreCase(unit, "in")) px_mult = 96.0
+    else if (eqlIgnoreCase(unit, "cm")) px_mult = 96.0 / 2.54
+    else if (eqlIgnoreCase(unit, "mm")) px_mult = 96.0 / 25.4
+    else if (eqlIgnoreCase(unit, "q")) px_mult = 96.0 / 101.6
+    else if (eqlIgnoreCase(unit, "pt")) px_mult = 96.0 / 72.0
+    else if (eqlIgnoreCase(unit, "pc")) px_mult = 16.0;
+    if (m := px_mult) {
+        return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: true, px: num * m, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    return animCsFail();
+}
+
+fn animParseCalcSizeVal(raw: []const u8, allow_kw: bool): AnimCsVal {
+    const s = trimAscii(raw);
+    if (s.len == 0 || eqlIgnoreCase(s, "none")) return animCsFail();
+    if (startsWithIgnoreCase(s, "calc-size(") && s.len >= 12 && s[s.len - 1] == ')') {
+        const inner = trimAscii(s[10 .. s.len - 1]);
+        let pd: i32 = 0;
+        let comma_idx: usize? = null;
+        let i: usize = 0;
+        while (i < inner.len) : (i += 1) {
+            if (inner[i] == '(') pd += 1
+            else if (inner[i] == ')' && pd > 0) pd -= 1
+            else if (inner[i] == ',' && pd == 0) {
+                comma_idx = i;
+                break;
+            }
+        }
+        const ci = comma_idx orelse return animCsFail();
+        const basis = trimAscii(inner[0..ci]);
+        const expr = trimAscii(inner[(ci + 1)..]);
+        const ev = animCsParseAdd(expr);
+        if (!ev.ok || ev.is_num) return animCsFail();
+        if (startsWithIgnoreCase(basis, "calc-size(")) {
+            const bv = animParseCalcSizeVal(basis, true);
+            if (bv.ok) {
+                return AnimCsVal{
+                    ok: true,
+                    basis: bv.basis,
+                    has_pct: ev.has_pct || (ev.has_size && bv.has_pct),
+                    pct: ev.pct + ev.size_coeff * bv.pct,
+                    has_px: ev.has_px || (ev.has_size && bv.has_px),
+                    px: ev.px + ev.size_coeff * bv.px,
+                    has_size: ev.has_size && bv.has_size,
+                    size_coeff: ev.size_coeff * bv.size_coeff,
+                    is_num: false,
+                    num: 0.0,
+                };
+            }
+        }
+        let res = ev;
+        res.basis = basis;
+        return res;
+    }
+    if (isAnimIntrinsicKw(s)) {
+        if (!allow_kw) return animCsFail();
+        return AnimCsVal{ ok: true, basis: s, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
+    }
+    const lv = animCsParseAdd(s);
+    if (lv.ok && !lv.is_num && !lv.has_size) {
+        let res = lv;
+        res.basis = "any";
+        return res;
+    }
+    return animCsFail();
+}
+
+fn animFormatCalcSize(alloc: std.mem.Allocator, basis: []const u8, has_pct: bool, pct: f64, has_px: bool, px: f64, has_size: bool, size_coeff: f64): ([]u8)? {
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    * = buf.appendSlice(alloc, "calc-size(") catch return null;
+    * = buf.appendSlice(alloc, basis) catch return null;
+    * = buf.appendSlice(alloc, ", ") catch return null;
+    const emit_size = has_size && @abs(size_coeff) >= 1e-9;
+    const emit_pct = has_pct;
+    const emit_px = has_px || (!emit_pct && !emit_size);
+    let count: usize = 0;
+    if (emit_pct) {
+        const ns = formatAnimNum(alloc, @round(pct * 1000000.0) / 1000000.0) ?? return null;
+        defer freeSlice(alloc, ns);
+        * = buf.appendSlice(alloc, ns) catch return null;
+        * = buf.append(alloc, '%') catch return null;
+        count += 1;
+    }
+    if (emit_px) {
+        if (count > 0) * = buf.appendSlice(alloc, " + ") catch return null;
+        const ns = formatAnimNum(alloc, @round(px * 1000000.0) / 1000000.0) ?? return null;
+        defer freeSlice(alloc, ns);
+        * = buf.appendSlice(alloc, ns) catch return null;
+        * = buf.appendSlice(alloc, "px") catch return null;
+        count += 1;
+    }
+    if (emit_size) {
+        if (count > 0) * = buf.appendSlice(alloc, " + ") catch return null;
+        const sc_r = @round(size_coeff * 1000000.0) / 1000000.0;
+        if (@abs(sc_r - 1.0) < 1e-6) {
+            * = buf.appendSlice(alloc, "size") catch return null;
+        } else {
+            const ns = formatAnimNum(alloc, sc_r) ?? return null;
+            defer freeSlice(alloc, ns);
+            if (count > 0) {
+                * = buf.append(alloc, '(') catch return null;
+                * = buf.appendSlice(alloc, ns) catch return null;
+                * = buf.appendSlice(alloc, " * size)") catch return null;
+            } else {
+                * = buf.appendSlice(alloc, ns) catch return null;
+                * = buf.appendSlice(alloc, " * size") catch return null;
+            }
+        }
+    }
+    * = buf.append(alloc, ')') catch return null;
+    return buf.toOwnedSlice(alloc) catch null;
+}
+
+fn animCanInterpolateSizing(a_raw: []const u8, b_raw: []const u8, allow_kw: bool): bool {
+    const a = trimAscii(a_raw);
+    const b = trimAscii(b_raw);
+    if (eqlIgnoreCase(a, "none") || eqlIgnoreCase(b, "none")) return false;
+    const a_cs = startsWithIgnoreCase(a, "calc-size(");
+    const b_cs = startsWithIgnoreCase(b, "calc-size(");
+    const a_kw = isAnimIntrinsicKw(a);
+    const b_kw = isAnimIntrinsicKw(b);
+    if (!a_cs && !b_cs && !a_kw && !b_kw) return true;
+    const eff_kw = allow_kw || a_cs || b_cs;
+    const av = animParseCalcSizeVal(a, eff_kw);
+    const bv = animParseCalcSizeVal(b, eff_kw);
+    if (!av.ok || !bv.ok) return false;
+    return eqlIgnoreCase(av.basis, bv.basis) || eqlIgnoreCase(av.basis, "any") || eqlIgnoreCase(bv.basis, "any");
+}
+
 fn interpolateAnimValue(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1674,6 +1992,35 @@ fn interpolateAnimValue(
 
     const k = asciiLowerAlloc(alloc, prop) ?? return dupeStr(alloc, if (p < 0.5) from_val else to_val);
     defer freeSlice(alloc, k);
+
+    if (isAnimSizingProp(k)) {
+        const ft = trimAscii(from_val);
+        const tt = trimAscii(to_val);
+        const f_cs = startsWithIgnoreCase(ft, "calc-size(");
+        const t_cs = startsWithIgnoreCase(tt, "calc-size(");
+        const f_kw = isAnimIntrinsicKw(ft);
+        const t_kw = isAnimIntrinsicKw(tt);
+        if (f_cs || t_cs || (g_anim_allow_size_kw && (f_kw || t_kw))) {
+            const eff_kw = g_anim_allow_size_kw || f_cs || t_cs;
+            const av = animParseCalcSizeVal(ft, eff_kw);
+            const bv = animParseCalcSizeVal(tt, eff_kw);
+            if (av.ok && bv.ok && (eqlIgnoreCase(av.basis, bv.basis) || eqlIgnoreCase(av.basis, "any") || eqlIgnoreCase(bv.basis, "any"))) {
+                const res_basis = if (eqlIgnoreCase(av.basis, "any")) bv.basis else av.basis;
+                const q = 1.0 - p;
+                return animFormatCalcSize(
+                    alloc,
+                    res_basis,
+                    av.has_pct || bv.has_pct,
+                    av.pct * q + bv.pct * p,
+                    av.has_px || bv.has_px,
+                    av.px * q + bv.px * p,
+                    av.has_size || bv.has_size,
+                    av.size_coeff * q + bv.size_coeff * p,
+                );
+            }
+            return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+        }
+    }
 
     if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "color")) {
         let c1: [4]f64 = [0.0; 4];
@@ -2647,6 +2994,33 @@ fn composeAnimValue(
                 }
             }
         }
+        if (isAnimSizingProp(prop)) {
+            const ut = trimAscii(u_val);
+            const kt = trimAscii(k_val);
+            const u_cs = startsWithIgnoreCase(ut, "calc-size(");
+            const k_cs = startsWithIgnoreCase(kt, "calc-size(");
+            const u_kw = isAnimIntrinsicKw(ut);
+            const k_kw = isAnimIntrinsicKw(kt);
+            if (u_cs || k_cs || (g_anim_allow_size_kw && (u_kw || k_kw))) {
+                const eff_kw = g_anim_allow_size_kw || u_cs || k_cs;
+                const uv = animParseCalcSizeVal(ut, eff_kw);
+                const kv = animParseCalcSizeVal(kt, eff_kw);
+                if (uv.ok && kv.ok && (eqlIgnoreCase(uv.basis, kv.basis) || eqlIgnoreCase(uv.basis, "any") || eqlIgnoreCase(kv.basis, "any"))) {
+                    const res_basis = if (eqlIgnoreCase(uv.basis, "any")) kv.basis else uv.basis;
+                    return animFormatCalcSize(
+                        alloc,
+                        res_basis,
+                        uv.has_pct || kv.has_pct,
+                        uv.pct + kv.pct,
+                        uv.has_px || kv.has_px,
+                        uv.px + kv.px,
+                        uv.has_size || kv.has_size,
+                        uv.size_coeff + kv.size_coeff,
+                    );
+                }
+                return dupeStr(alloc, k_val);
+            }
+        }
         if (std.mem.eql(u8, prop, "clip-path")) {
             if (cp_out := composeClipPathBasicShape(alloc, u_val, k_val)) {
                 return cp_out;
@@ -2801,6 +3175,7 @@ struct TransitionRecord {
     easing: []u8,
     has_start_timer: bool,
     start_timer_id: i64,
+    allow_size_kw: bool,
     anim: JSValue,
 }
 
@@ -4334,6 +4709,15 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         * = matching.append(alloc, anim) catch {};
     }
 
+    const prev_allow_kw = g_anim_allow_size_kw;
+    defer g_anim_allow_size_kw = prev_allow_kw;
+    if (isz := mapGetStr(ctx, alloc, underlying_map, "interpolate-size")) {
+        g_anim_allow_size_kw = eqlIgnoreCase(trimAscii(isz), "allow-keywords");
+        freeSlice(alloc, isz);
+    } else {
+        g_anim_allow_size_kw = false;
+    }
+
     const pass_count: usize = if (matching.items.len > 1) 2 else 1;
     let pass_idx: usize = 0;
     while (pass_idx < pass_count) : (pass_idx += 1) {
@@ -4450,6 +4834,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
                         const kebab = camelToKebabCase(alloc, prop_name) ?? continue;
                         defer freeSlice(alloc, kebab);
+                        if (std.mem.eql(u8, kebab, "interpolate-size")) continue;
 
                         let u_opt: ([]u8)? = mapGetStr(ctx, alloc, underlying_map, kebab);
                         if (u_opt == null && std.mem.startsWith(u8, kebab, "--")) {
@@ -4608,6 +4993,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
             for (prop of prop_names.items) {
                 const kebab = camelToKebabCase(alloc, prop) ?? continue;
                 defer freeSlice(alloc, kebab);
+                if (std.mem.eql(u8, kebab, "interpolate-size")) continue;
 
                 let u_opt: ([]u8)? = mapGetStr(ctx, alloc, underlying_map, kebab);
                 if (u_opt == null && std.mem.startsWith(u8, kebab, "--")) {
@@ -5082,6 +5468,9 @@ fn evalTransitionValue(ctx: *JSContext, alloc: std.mem.Allocator, tr: *const Tra
     if (active_ms >= tr.duration_ms) return dupeStr(alloc, tr.to_val);
     const raw_t = @max(0.0, active_ms / tr.duration_ms);
     const eased_t = evaluateAnimationEasing(ctx, tr.easing, raw_t);
+    const prev_allow_kw = g_anim_allow_size_kw;
+    g_anim_allow_size_kw = tr.allow_size_kw;
+    defer g_anim_allow_size_kw = prev_allow_kw;
     return interpolateAnimValue(ctx, alloc, tr.prop, tr.from_val, tr.to_val, eased_t, 16.0);
 }
 
@@ -5785,9 +6174,19 @@ fn evalCssAnimationStyles(
     let cached_si: i32 = 0;
     let cached_sc: i32 = 0;
 
+    const prev_allow_kw = g_anim_allow_size_kw;
+    defer g_anim_allow_size_kw = prev_allow_kw;
+    if (isz := mapGetStr(ctx, alloc, base_styles, "interpolate-size")) {
+        g_anim_allow_size_kw = eqlIgnoreCase(trimAscii(isz), "allow-keywords");
+        freeSlice(alloc, isz);
+    } else {
+        g_anim_allow_size_kw = false;
+    }
+
     for (prop of all_props.items) {
         if (std.mem.eql(u8, prop, "text-combine-upright") || std.mem.eql(u8, prop, "unicode-bidi") ||
-            std.mem.eql(u8, prop, "direction") || std.mem.eql(u8, prop, "animation-composition"))
+            std.mem.eql(u8, prop, "direction") || std.mem.eql(u8, prop, "animation-composition") ||
+            std.mem.eql(u8, prop, "interpolate-size"))
         {
             continue;
         }
@@ -5834,6 +6233,10 @@ fn evalCssAnimationStyles(
                     resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
                 } else if (eqlIgnoreCase(tv, "revert-layer")) {
                     resolved_v = mapGetStr(ctx, alloc, base_styles, prop) ?? (dupeStr(alloc, v) ?? "");
+                } else if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && isAnimSizingProp(prop)) {
+                    resolved_v = dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? "";
+                } else if (eqlIgnoreCase(tv, "inherit") && isAnimSizingProp(prop)) {
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? "");
                 } else {
                     resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
                 }
@@ -6469,11 +6872,24 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             defer if (s := next_opt) freeSlice(alloc, s);
             if (prev_opt == null || next_opt == null) continue;
             if (std.mem.eql(u8, prev_opt.?, next_opt.?)) continue;
+            if (std.mem.eql(u8, prop, "interpolate-size")) continue;
             if (std.mem.eql(u8, prop, "display") || std.mem.eql(u8, prop, "interactivity") ||
                 std.mem.eql(u8, prop, "color-scheme") || std.mem.eql(u8, prop, "forced-color-adjust") ||
-                std.mem.eql(u8, prop, "clip-rule") || std.mem.eql(u8, prop, "mask-image")) {
+                std.mem.eql(u8, prop, "clip-rule") || std.mem.eql(u8, prop, "mask-image") ||
+                std.mem.eql(u8, prop, "anchor-name") || std.mem.eql(u8, prop, "anchor-scope") ||
+                std.mem.eql(u8, prop, "position-anchor") || std.mem.eql(u8, prop, "position-area") ||
+                std.mem.eql(u8, prop, "position-try-fallbacks") || std.mem.eql(u8, prop, "position-try-order") ||
+                std.mem.eql(u8, prop, "position-visibility")) {
                 if (!std.mem.eql(u8, spec.behavior, "allow-discrete")) continue;
                 if (std.mem.eql(u8, prop, "display") && eqlIgnoreCase(trimAscii(prev_opt.?), "none")) continue;
+            }
+            let tr_allow_size_kw = false;
+            if (isz_after := mapGetStr(ctx, alloc, static_snapshot, "interpolate-size")) {
+                tr_allow_size_kw = eqlIgnoreCase(trimAscii(isz_after), "allow-keywords");
+                freeSlice(alloc, isz_after);
+            }
+            if (isAnimSizingProp(prop) && !std.mem.eql(u8, spec.behavior, "allow-discrete")) {
+                if (!animCanInterpolateSizing(prev_opt.?, next_opt.?, tr_allow_size_kw)) continue;
             }
 
             let start_from = dupeStr(alloc, prev_opt.?) ?? continue;
@@ -6538,6 +6954,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 easing: dupeStr(alloc, spec.easing) ?? "",
                 has_start_timer: false,
                 start_timer_id: 0,
+                allow_size_kw: tr_allow_size_kw,
                 anim: tr_anim,
             }) catch {
                 JS_FreeValue(ctx, tr_anim);

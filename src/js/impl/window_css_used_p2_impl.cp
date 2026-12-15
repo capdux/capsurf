@@ -2418,7 +2418,7 @@ const P2DefaultEntry = struct {
     v: []const u8,
 };
 
-const P2_TEXT_DECOR_DEFS: [262]P2DefaultEntry = [
+const P2_TEXT_DECOR_DEFS: [265]P2DefaultEntry = [
     P2DefaultEntry{ k: "text-decoration-line", v: "none" },
     P2DefaultEntry{ k: "text-decoration-style", v: "solid" },
     P2DefaultEntry{ k: "text-emphasis-position", v: "auto" },
@@ -2486,7 +2486,10 @@ const P2_TEXT_DECOR_DEFS: [262]P2DefaultEntry = [
     P2DefaultEntry{ k: "font-palette", v: "normal" },
     P2DefaultEntry{ k: "font-variant-emoji", v: "normal" },
     P2DefaultEntry{ k: "font-variant-position", v: "normal" },
+    P2DefaultEntry{ k: "anchor-name", v: "none" },
     P2DefaultEntry{ k: "anchor-scope", v: "none" },
+    P2DefaultEntry{ k: "position-anchor", v: "auto" },
+    P2DefaultEntry{ k: "position-area", v: "none" },
     P2DefaultEntry{ k: "position-try-order", v: "normal" },
     P2DefaultEntry{ k: "position-try-fallbacks", v: "none" },
     P2DefaultEntry{ k: "position-visibility", v: "anchors-visible" },
@@ -5074,16 +5077,38 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     const norm_fn = p2GetPropStr(p.ctx, p.global_obj, "__capsurf_normalizeCssValue");
     defer JS_FreeValue(p.ctx, norm_fn);
     if (JS_IsFunction(p.ctx, norm_fn)) {
-        const canon_props: [21][]const u8 = [
+        const canon_props: [23][]const u8 = [
             "counter-reset", "counter-increment", "counter-set", "animation-name", "text-transform",
             "grid-auto-flow", "scrollbar-gutter", "text-decoration-line", "text-decoration-skip-spaces", "text-decoration-inset",
             "aspect-ratio", "text-emphasis-position", "text-emphasis-style", "text-underline-position",
             "font-synthesis", "font-variant-numeric", "font-variant-east-asian", "font-variant-ligatures",
-            "hyphenate-character", "hyphenate-limit-chars", "hanging-punctuation",
+            "hyphenate-character", "hyphenate-limit-chars", "hanging-punctuation", "position-area", "container-type",
         ];
         for (ck of canon_props) {
             const cv = p2MapGet(p, p.cmap, ck);
             if (cv.len > 0) {
+                const jk = jsNewString(p.ctx, ck);
+                const jv = jsNewString(p.ctx, cv);
+                let args: [2]JSValue = [jk, jv];
+                const res = JS_Call(p.ctx, norm_fn, p.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(p.ctx, jk);
+                JS_FreeValue(p.ctx, jv);
+                if (jsIsException(res)) {
+                    p2ClearEx(p.ctx);
+                } else {
+                    const ns = p2JsToStr(p.ctx, p.alloc, res);
+                    JS_FreeValue(p.ctx, res);
+                    if (ns.len > 0) p2MapSet(p, p.cmap, ck, ns);
+                }
+            }
+        }
+        const cs_props: [8][]const u8 = [
+            "min-width", "min-height", "max-width", "max-height",
+            "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+        ];
+        for (ck of cs_props) {
+            const cv = p2Trim(p2MapGet(p, p.cmap, ck));
+            if (cv.len >= 12 && p2StartsWithIC(cv, "calc-size(")) {
                 const jk = jsNewString(p.ctx, ck);
                 const jv = jsNewString(p.ctx, cv);
                 let args: [2]JSValue = [jk, jv];
