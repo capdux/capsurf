@@ -8527,3 +8527,8 @@
 - `src/js/impl/canvas2d_impl.cp`：实现 `resolveEffectiveCanvasDirectionIsRtl`（`ctx.direction === "inherit"` 沿 DOM/父元素/`documentElement` 继承 `dir`/`direction`），`html/canvas/element/text/` **109→111/113 (98.2%, +2, 0 reg)**。
 - `src/js/impl/xhr_sse_impl.cp`, `src/js/impl/fetch_core_impl.cp`, `src/eval/wpt_native_runner.cp`：补齐 XHR `Blob`/`File` 请求体提取与 MIME 传递（`XhrBlobBody`）、`Access-Control-Request-Headers` 无空格逗号拼接与 `pipe=header(...)` 反斜杠转义（`xhr/` **+3**）。
 - `test/stats.md`：更新至 **10,238 PASS (86.8%)** / 1,456 FAIL / 18 TIMEOUT / 83 PENDING（1,630,651 subtest PASS）。
+
+### Phase 1705 (2026-12-16) — 🏆 突破 87.0% 全量！`the-input-element/` 103/103 满贯！WPT 10,260 / 11,795 (87.0% / 87.6% runnable, +24 gained / +22 net)
+- `src/eval/wpt_native_runner.cp`：实现 Reftest 渲染前实时 JS `form_values`/`placeholder` 同步，并在 `__capsurf_test_driver_send_keys` 中实现 `<input>`/`<textarea>`/`contenteditable` 完整默认编辑动作（**`html/semantics/forms/the-input-element/` 96→103/103 = 100.0% 满贯, +7, 0 reg**）。
+- `src/layout/taffy_driver.cp`, `src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/render/painter.cp`：移除冗余 `td_alignGridStaticPos` 覆盖、规范化 `start == end` 绝对定位网格线、实现 CSS 2.1 §17.6.2.1 `border-style: hidden` 6 层冲突压制（`css/CSS2/borders/` **124→132/135 = 97.8%, +8, 0 reg**；`css/css-grid/abspos/` **123→130/149, +9/-2**）。
+- `test/stats.md`：更新至 **10,260 PASS (87.0%)** / 1,434 FAIL / 18 TIMEOUT / 83 PENDING（1,630,679 subtest PASS）。

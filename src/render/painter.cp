@@ -6387,16 +6387,16 @@ fn pt_maxEdgeCellCollapsedBorders(
                         const y0 = cr.y - scroll_dy;
                         const x1 = x0 + cr.width;
                         const y1 = y0 + cr.height;
-                        if (y0 <= all_min_y + 0.5 && cst.border_top_style != 0 && cst.border_top_width > out_t.*) {
+                        if (y0 <= all_min_y + 0.5 && cst.border_top_style == 1 && cst.border_top_width > out_t.*) {
                             out_t.* = cst.border_top_width;
                         }
-                        if (x1 >= all_max_x - 0.5 && cst.border_right_style != 0 && cst.border_right_width > out_r.*) {
+                        if (x1 >= all_max_x - 0.5 && cst.border_right_style == 1 && cst.border_right_width > out_r.*) {
                             out_r.* = cst.border_right_width;
                         }
-                        if (y1 >= all_max_y - 0.5 && cst.border_bottom_style != 0 && cst.border_bottom_width > out_b.*) {
+                        if (y1 >= all_max_y - 0.5 && cst.border_bottom_style == 1 && cst.border_bottom_width > out_b.*) {
                             out_b.* = cst.border_bottom_width;
                         }
-                        if (x0 <= all_min_x + 0.5 && cst.border_left_style != 0 && cst.border_left_width > out_l.*) {
+                        if (x0 <= all_min_x + 0.5 && cst.border_left_style == 1 && cst.border_left_width > out_l.*) {
                             out_l.* = cst.border_left_width;
                         }
                     }
@@ -6541,10 +6541,10 @@ fn paintTableLayersBehindCell(
         pt_unionCellsInSubtree(doc, styles, rects, table_id, scroll_dx, scroll_dy, &all_min_x, &all_min_y, &all_max_x, &all_max_y, &all_any, 0);
         if (all_any) {
             const tbl_st = &styles[@as(usize, table_id)];
-            let max_bt: f32 = if (tbl_st.border_top_style != 0) tbl_st.border_top_width else 0.0;
-            let max_br: f32 = if (tbl_st.border_right_style != 0) tbl_st.border_right_width else 0.0;
-            let max_bb: f32 = if (tbl_st.border_bottom_style != 0) tbl_st.border_bottom_width else 0.0;
-            let max_bl: f32 = if (tbl_st.border_left_style != 0) tbl_st.border_left_width else 0.0;
+            let max_bt: f32 = if (tbl_st.border_top_style == 1) tbl_st.border_top_width else 0.0;
+            let max_br: f32 = if (tbl_st.border_right_style == 1) tbl_st.border_right_width else 0.0;
+            let max_bb: f32 = if (tbl_st.border_bottom_style == 1) tbl_st.border_bottom_width else 0.0;
+            let max_bl: f32 = if (tbl_st.border_left_style == 1) tbl_st.border_left_width else 0.0;
             pt_maxEdgeCellCollapsedBorders(doc, styles, rects, table_id, scroll_dx, scroll_dy, all_min_x, all_min_y, all_max_x, all_max_y, &max_bt, &max_br, &max_bb, &max_bl, 0);
             bc_grid_x0 = all_min_x + max_bl * 0.5;
             bc_grid_y0 = all_min_y + max_bt * 0.5;
@@ -6718,6 +6718,15 @@ fn applyTableColBackgroundToCell(
     }
 }
 
+fn pt_sideBorderHidden(styles: []const ComputedStyle, nid: NodeId, side: u8): bool {
+    if (nid == NULL_NODE || @as(usize, nid) >= styles.len) return false;
+    const st = &styles[@as(usize, nid)];
+    if (side == 0) return st.border_top_style == 2;
+    if (side == 1) return st.border_right_style == 2;
+    if (side == 2) return st.border_bottom_style == 2;
+    return st.border_left_style == 2;
+}
+
 /// CSS 2.1 §17.6.2.1: Resolves collapsed border widths and winning colors for a cell in a
 /// `border-collapse: collapse` table so adjacent cells paint matching half-borders and
 /// outer cells paint resolved outer borders.
@@ -6734,6 +6743,7 @@ fn applyCollapsedBorderPaintToCell(
 
     // Collect visual rows in CSS order: thead -> tbody/direct tr -> tfoot.
     let rows: [128]NodeId = [@as(NodeId, NULL_NODE); 128];
+    let row_groups: [128]NodeId = [@as(NodeId, NULL_NODE); 128];
     let num_rows: usize = 0;
     let pass: u8 = 0;
     while (pass < 3) : (pass += 1) {
@@ -6757,6 +6767,7 @@ fn applyCollapsedBorderPaintToCell(
                                         const rst = &styles[@as(usize, rc)];
                                         if (!rst.display.isNone() && rst.display.isTableRow() && rst.visibility != Visibility.Collapse) {
                                             rows[num_rows] = rc;
+                                            row_groups[num_rows] = tc;
                                             num_rows += 1;
                                         }
                                     }
@@ -6765,6 +6776,7 @@ fn applyCollapsedBorderPaintToCell(
                             }
                         } else if (tst.display.isTableRow() && tst.visibility != Visibility.Collapse) {
                             rows[num_rows] = tc;
+                            row_groups[num_rows] = NULL_NODE;
                             num_rows += 1;
                         }
                     }
@@ -6833,8 +6845,10 @@ fn applyCollapsedBorderPaintToCell(
     const c_cb = pt_resolvedSideBorderColor(cst, 2);
     const c_cl = pt_resolvedSideBorderColor(cst, 3);
 
-    // Collect `visibility: collapse` columns so outer-edge border resolution skips collapsed tracks.
+    // Collect `visibility: collapse` columns and col/colgroup nodes per track for border-conflict resolution.
     let col_collapsed: [64]bool = [false; 64];
+    let col_nodes: [64]NodeId = [@as(NodeId, NULL_NODE); 64];
+    let colgroup_nodes: [64]NodeId = [@as(NodeId, NULL_NODE); 64];
     {
         let col_idx_c: usize = 0;
         let t_ch = doc.nodes.items[@as(usize, table_id)].first_child;
@@ -6843,25 +6857,28 @@ fn applyCollapsedBorderPaintToCell(
             if (dn.node_type == NodeType.Element && @as(usize, t_ch) < styles.len) {
                 const dst = &styles[@as(usize, t_ch)];
                 const self_col = (dst.visibility == Visibility.Collapse);
-                if (dn.hasTag("col")) {
+                if (dn.hasTag("col") || (!dst.display.is_keyword && dst.display.pair.inside == DisplayInside.TableColumn)) {
                     const sp = pt_parseTableAttrSpan(doc, t_ch, "span");
                     let si_c: usize = 0;
                     while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
                         col_collapsed[col_idx_c] = self_col;
+                        col_nodes[col_idx_c] = t_ch;
                         col_idx_c += 1;
                     }
-                } else if (dn.hasTag("colgroup")) {
+                } else if (dn.hasTag("colgroup") || (!dst.display.is_keyword && dst.display.pair.inside == DisplayInside.TableColumnGroup)) {
                     let had_col = false;
                     let gc = dn.first_child;
                     while (gc != NULL_NODE && @as(usize, gc) < doc.nodes.items.len && col_idx_c < MAX_C) {
                         const gn = &doc.nodes.items[@as(usize, gc)];
-                        if (gn.node_type == NodeType.Element && gn.hasTag("col") && @as(usize, gc) < styles.len) {
+                        if (gn.node_type == NodeType.Element && @as(usize, gc) < styles.len && (gn.hasTag("col") || styles[@as(usize, gc)].display.isTableColumn())) {
                             had_col = true;
                             const gcol = self_col || (styles[@as(usize, gc)].visibility == Visibility.Collapse);
                             const sp = pt_parseTableAttrSpan(doc, gc, "span");
                             let si_c: usize = 0;
                             while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
                                 col_collapsed[col_idx_c] = gcol;
+                                col_nodes[col_idx_c] = gc;
+                                colgroup_nodes[col_idx_c] = t_ch;
                                 col_idx_c += 1;
                             }
                         }
@@ -6872,6 +6889,7 @@ fn applyCollapsedBorderPaintToCell(
                         let si_c: usize = 0;
                         while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
                             col_collapsed[col_idx_c] = self_col;
+                            colgroup_nodes[col_idx_c] = t_ch;
                             col_idx_c += 1;
                         }
                     }
@@ -7011,6 +7029,68 @@ fn applyCollapsedBorderPaintToCell(
         paint_style.border_bottom_width = win_w * 0.5;
         paint_style.border_bottom_color = win_c;
     }
+
+    // CSS 2.1 §17.6.2.1 Rule 1: `border-style: hidden` on any participating table layer
+    // (cell, neighbor cell, row, row-group, col, col-group, table) suppresses all borders at that edge.
+    const rc_end = target_c + target_cs - 1;
+    const rr_end = target_r + target_rs - 1;
+
+    let left_hidden = pt_sideBorderHidden(styles, cell_id, 3)
+        || pt_sideBorderHidden(styles, col_nodes[target_c], 3)
+        || (target_c > 0 && pt_sideBorderHidden(styles, col_nodes[target_c - 1], 1))
+        || (colgroup_nodes[target_c] != NULL_NODE && (target_c == 0 || colgroup_nodes[target_c - 1] != colgroup_nodes[target_c]) && pt_sideBorderHidden(styles, colgroup_nodes[target_c], 3))
+        || (target_c > 0 && colgroup_nodes[target_c - 1] != NULL_NODE && colgroup_nodes[target_c - 1] != colgroup_nodes[target_c] && pt_sideBorderHidden(styles, colgroup_nodes[target_c - 1], 1));
+    if (left_is_outer) {
+        if (pt_sideBorderHidden(styles, table_id, 3) || pt_sideBorderHidden(styles, rows[target_r], 3) || pt_sideBorderHidden(styles, row_groups[target_r], 3)) {
+            left_hidden = true;
+        }
+    } else if (pt_sideBorderHidden(styles, row_cells[target_r][target_c - 1], 1)) {
+        left_hidden = true;
+    }
+
+    let right_hidden = pt_sideBorderHidden(styles, cell_id, 1)
+        || pt_sideBorderHidden(styles, col_nodes[rc_end], 1)
+        || (target_c + target_cs < max_cols && pt_sideBorderHidden(styles, col_nodes[target_c + target_cs], 3))
+        || (colgroup_nodes[rc_end] != NULL_NODE && (target_c + target_cs >= max_cols || colgroup_nodes[target_c + target_cs] != colgroup_nodes[rc_end]) && pt_sideBorderHidden(styles, colgroup_nodes[rc_end], 1))
+        || (target_c + target_cs < max_cols && colgroup_nodes[target_c + target_cs] != NULL_NODE && colgroup_nodes[target_c + target_cs] != colgroup_nodes[rc_end] && pt_sideBorderHidden(styles, colgroup_nodes[target_c + target_cs], 3));
+    if (right_is_outer) {
+        if (pt_sideBorderHidden(styles, table_id, 1) || pt_sideBorderHidden(styles, rows[target_r], 1) || pt_sideBorderHidden(styles, row_groups[target_r], 1)) {
+            right_hidden = true;
+        }
+    } else if (pt_sideBorderHidden(styles, row_cells[target_r][target_c + target_cs], 3)) {
+        right_hidden = true;
+    }
+
+    let top_hidden = pt_sideBorderHidden(styles, cell_id, 0)
+        || pt_sideBorderHidden(styles, rows[target_r], 0)
+        || (target_r > 0 && pt_sideBorderHidden(styles, rows[target_r - 1], 2))
+        || (row_groups[target_r] != NULL_NODE && (target_r == 0 || row_groups[target_r - 1] != row_groups[target_r]) && pt_sideBorderHidden(styles, row_groups[target_r], 0))
+        || (target_r > 0 && row_groups[target_r - 1] != NULL_NODE && row_groups[target_r - 1] != row_groups[target_r] && pt_sideBorderHidden(styles, row_groups[target_r - 1], 2));
+    if (target_r == 0) {
+        if (pt_sideBorderHidden(styles, table_id, 0) || pt_sideBorderHidden(styles, col_nodes[target_c], 0) || pt_sideBorderHidden(styles, colgroup_nodes[target_c], 0)) {
+            top_hidden = true;
+        }
+    } else if (pt_sideBorderHidden(styles, row_cells[target_r - 1][target_c], 2)) {
+        top_hidden = true;
+    }
+
+    let bottom_hidden = pt_sideBorderHidden(styles, cell_id, 2)
+        || pt_sideBorderHidden(styles, rows[rr_end], 2)
+        || (target_r + target_rs < num_rows && pt_sideBorderHidden(styles, rows[target_r + target_rs], 0))
+        || (row_groups[rr_end] != NULL_NODE && (target_r + target_rs >= num_rows || row_groups[target_r + target_rs] != row_groups[rr_end]) && pt_sideBorderHidden(styles, row_groups[rr_end], 2))
+        || (target_r + target_rs < num_rows && row_groups[target_r + target_rs] != NULL_NODE && row_groups[target_r + target_rs] != row_groups[rr_end] && pt_sideBorderHidden(styles, row_groups[target_r + target_rs], 0));
+    if (target_r + target_rs >= num_rows) {
+        if (pt_sideBorderHidden(styles, table_id, 2) || pt_sideBorderHidden(styles, col_nodes[target_c], 2) || pt_sideBorderHidden(styles, colgroup_nodes[target_c], 2)) {
+            bottom_hidden = true;
+        }
+    } else if (pt_sideBorderHidden(styles, row_cells[target_r + target_rs][target_c], 0)) {
+        bottom_hidden = true;
+    }
+
+    if (left_hidden) paint_style.border_left_width = 0.0;
+    if (right_hidden) paint_style.border_right_width = 0.0;
+    if (top_hidden) paint_style.border_top_width = 0.0;
+    if (bottom_hidden) paint_style.border_bottom_width = 0.0;
 
     const max_bw = @max(
         @max(paint_style.border_top_width, paint_style.border_right_width),
@@ -7618,10 +7698,10 @@ fn paintNodeRecursive(
                         .Contain => ObjectFit.Contain,
                         .Cover => ObjectFit.Cover,
                     };
-                    const has_vis_bdr = (effective_paint_style.border_top_width > 0.0 && effective_paint_style.border_top_color.a > 0 && style.border_top_style != 0)
-                        || (effective_paint_style.border_right_width > 0.0 && effective_paint_style.border_right_color.a > 0 && style.border_right_style != 0)
-                        || (effective_paint_style.border_bottom_width > 0.0 && effective_paint_style.border_bottom_color.a > 0 && style.border_bottom_style != 0)
-                        || (effective_paint_style.border_left_width > 0.0 && effective_paint_style.border_left_color.a > 0 && style.border_left_style != 0);
+                    const has_vis_bdr = (effective_paint_style.border_top_width > 0.0 && effective_paint_style.border_top_color.a > 0 && style.border_top_style == 1)
+                        || (effective_paint_style.border_right_width > 0.0 && effective_paint_style.border_right_color.a > 0 && style.border_right_style == 1)
+                        || (effective_paint_style.border_bottom_width > 0.0 && effective_paint_style.border_bottom_color.a > 0 && style.border_bottom_style == 1)
+                        || (effective_paint_style.border_left_width > 0.0 && effective_paint_style.border_left_color.a > 0 && style.border_left_style == 1);
                     const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
                         computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
                     else if (style.background_clip == BackgroundClip.PaddingBox || has_vis_bdr)

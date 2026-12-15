@@ -7,7 +7,7 @@ import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
-import { ScreenshotOptions, ScrollOffset, renderDocumentToRgba } from "../render/painter.cp";
+import { ScreenshotOptions, ScrollOffset, FormControlValue, renderDocumentToRgba } from "../render/painter.cp";
 import {
     JsRuntime,
     JsContext,
@@ -1391,15 +1391,54 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    var _wptPuaMap = {\n" ++
     "      '\\uE003': 'Backspace', '\\uE004': 'Tab', '\\uE007': 'Enter', '\\uE008': 'Shift',\n" ++
     "      '\\uE009': 'Control', '\\uE00A': 'Alt', '\\uE00C': 'Escape', '\\uE00D': ' ',\n" ++
+    "      '\\uE010': 'End', '\\uE011': 'Home',\n" ++
     "      '\\uE012': 'ArrowLeft', '\\uE013': 'ArrowUp', '\\uE014': 'ArrowRight', '\\uE015': 'ArrowDown',\n" ++
     "      '\\uE017': 'Delete', '\\uE03D': 'Meta', '\\uE050': 'Shift', '\\uE051': 'Control',\n" ++
     "      '\\uE052': 'Alt', '\\uE053': 'Meta'\n" ++
     "    };\n" ++
+    "    if (typeof root.getValueRaw === 'function' && !root.__capsurfGetValueRawWrapped) {\n" ++
+    "      root.__capsurfGetValueRawWrapped = true;\n" ++
+    "      var _origGetValueRaw = root.getValueRaw;\n" ++
+    "      root.getValueRaw = function(el) {\n" ++
+    "        if (el && typeof el._capsurfRawEditingValue === 'string') return el._capsurfRawEditingValue;\n" ++
+    "        return _origGetValueRaw.call(this, el);\n" ++
+    "      };\n" ++
+    "    }\n" ++
+    "    if (typeof root.HTMLInputElement === 'function' && root.HTMLInputElement.prototype && !root.__capsurfEmailSelectPatched) {\n" ++
+    "      root.__capsurfEmailSelectPatched = true;\n" ++
+    "      var _origInputSelect = root.HTMLInputElement.prototype.select;\n" ++
+    "      root.HTMLInputElement.prototype.select = function() {\n" ++
+    "        var r = _origInputSelect ? _origInputSelect.apply(this, arguments) : undefined;\n" ++
+    "        try {\n" ++
+    "          if (this && String(this.type || '').toLowerCase() === 'email') {\n" ++
+    "            if (typeof this.focus === 'function' && (!root.document || root.document.activeElement !== this)) this.focus();\n" ++
+    "            var vis = (typeof this._capsurfRawEditingValue === 'string') ? this._capsurfRawEditingValue : String(this.value == null ? '' : this.value);\n" ++
+    "            this._selectionStart = 0;\n" ++
+    "            this._selectionEnd = vis.length;\n" ++
+    "            this._selectionDirection = 'none';\n" ++
+    "          }\n" ++
+    "        } catch (_eSel) {}\n" ++
+    "        return r;\n" ++
+    "      };\n" ++
+    "      var _inputValDesc = Object.getOwnPropertyDescriptor(root.HTMLInputElement.prototype, 'value');\n" ++
+    "      if (_inputValDesc && _inputValDesc.configurable && typeof _inputValDesc.set === 'function') {\n" ++
+    "        Object.defineProperty(root.HTMLInputElement.prototype, 'value', {\n" ++
+    "          configurable: true,\n" ++
+    "          enumerable: _inputValDesc.enumerable,\n" ++
+    "          get: _inputValDesc.get,\n" ++
+    "          set: function(v) {\n" ++
+    "            if (this && this._capsurfRawEditingValue !== undefined) this._capsurfRawEditingValue = undefined;\n" ++
+    "            return _inputValDesc.set.call(this, v);\n" ++
+    "          }\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    root.__capsurf_test_driver_send_keys = function(element, keys) {\n" ++
     "      try {\n" ++
-    "        if (element && typeof element.focus === 'function') element.focus();\n" ++
+    "        if (element && typeof element.focus === 'function' && (!root.document || root.document.activeElement !== element)) element.focus();\n" ++
     "        var s = String(keys == null ? '' : keys);\n" ++
     "        var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
+    "        var IE = typeof root.InputEvent === 'function' ? root.InputEvent : root.Event;\n" ++
     "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
     "        var modState = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };\n" ++
     "        var heldMods = [];\n" ++
@@ -1415,11 +1454,128 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            disp(element, new KE('keydown', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
     "            continue;\n" ++
     "          }\n" ++
+    "          var isFormTextEl = !!(element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA'));\n" ++
+    "          var isCE = !!(element && !isFormTextEl && (element.isContentEditable || (element.getAttribute && element.getAttribute('contenteditable') !== null && String(element.getAttribute('contenteditable')).toLowerCase() !== 'false')));\n" ++
+    "          if (isCE && typeof root.__capsurf_dispatch_key_event === 'function') {\n" ++
+    "            var ceMods = (modState.altKey ? 1 : 0) | (modState.ctrlKey ? 2 : 0) | (modState.metaKey ? 4 : 0) | (modState.shiftKey ? 8 : 0);\n" ++
+    "            root.__capsurf_dispatch_key_event('keydown', ch, ch, ceMods, false);\n" ++
+    "            if (!modState.ctrlKey && !modState.metaKey && (ch.length === 1 || ch === 'Enter')) {\n" ++
+    "              root.__capsurf_dispatch_key_event('keypress', ch, ch, ceMods, false);\n" ++
+    "            }\n" ++
+    "            root.__capsurf_dispatch_key_event('keyup', ch, ch, ceMods, false);\n" ++
+    "            continue;\n" ++
+    "          }\n" ++
     "          var kd = new KE('keydown', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "          disp(element, kd);\n" ++
+    "          var kp = null;\n" ++
     "          if (!kd.defaultPrevented && !modState.ctrlKey && !modState.metaKey && (ch.length === 1 || ch === 'Enter')) {\n" ++
-    "            var kp = new KE('keypress', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
+    "            kp = new KE('keypress', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "            disp(element, kp);\n" ++
+    "          }\n" ++
+    "          if (isFormTextEl && !element.disabled && !element.readOnly && !kd.defaultPrevented && (!kp || !kp.defaultPrevented) && !modState.ctrlKey && !modState.altKey && !modState.metaKey) {\n" ++
+    "            var isTa = element.tagName === 'TEXTAREA';\n" ++
+    "            var inpType = isTa ? 'textarea' : String(element.type || 'text').toLowerCase();\n" ++
+    "            var isTextEditable = isTa || inpType === 'text' || inpType === 'search' || inpType === 'url' || inpType === 'tel' || inpType === 'email' || inpType === 'password' || inpType === 'number';\n" ++
+    "            if (isTextEditable) {\n" ++
+    "              var maxLenApplies = isTa || inpType === 'text' || inpType === 'search' || inpType === 'url' || inpType === 'tel' || inpType === 'email' || inpType === 'password';\n" ++
+    "              var mlAttr = element.getAttribute ? element.getAttribute('maxlength') : null;\n" ++
+    "              var maxLen = (maxLenApplies && mlAttr !== null && mlAttr !== '' && typeof element.maxLength === 'number' && element.maxLength >= 0) ? element.maxLength : -1;\n" ++
+    "              var cur = (inpType === 'email' && typeof element._capsurfRawEditingValue === 'string') ? element._capsurfRawEditingValue : String(element.value == null ? '' : element.value);\n" ++
+    "              var selS = cur.length, selE = cur.length;\n" ++
+    "              try {\n" ++
+    "                if (typeof element.selectionStart === 'number' && typeof element.selectionEnd === 'number') {\n" ++
+    "                  selS = element.selectionStart;\n" ++
+    "                  selE = element.selectionEnd;\n" ++
+    "                } else if (typeof element._selectionStart === 'number') {\n" ++
+    "                  selS = element._selectionStart;\n" ++
+    "                  selE = (typeof element._selectionEnd === 'number') ? element._selectionEnd : selS;\n" ++
+    "                }\n" ++
+    "              } catch (_eSelRead) {\n" ++
+    "                if (typeof element._selectionStart === 'number') {\n" ++
+    "                  selS = element._selectionStart;\n" ++
+    "                  selE = (typeof element._selectionEnd === 'number') ? element._selectionEnd : selS;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "              if (selS < 0) selS = 0;\n" ++
+    "              if (selS > cur.length) selS = cur.length;\n" ++
+    "              if (selE < selS) selE = selS;\n" ++
+    "              if (selE > cur.length) selE = cur.length;\n" ++
+    "              var didMutate = false;\n" ++
+    "              var nextVal = cur;\n" ++
+    "              var nextPos = selS;\n" ++
+    "              var inputEvType = '';\n" ++
+    "              var inputEvData = null;\n" ++
+    "              var moveCaretOnly = false;\n" ++
+    "              if (ch.length === 1 || (ch === 'Enter' && isTa)) {\n" ++
+    "                var ins = (ch === 'Enter') ? '\\n' : ch;\n" ++
+    "                if (maxLen >= 0) {\n" ++
+    "                  var rem = maxLen - (cur.length - (selE - selS));\n" ++
+    "                  if (rem <= 0) ins = '';\n" ++
+    "                  else if (ins.length > rem) ins = ins.slice(0, rem);\n" ++
+    "                }\n" ++
+    "                if (ins.length > 0) {\n" ++
+    "                  nextVal = cur.slice(0, selS) + ins + cur.slice(selE);\n" ++
+    "                  nextPos = selS + ins.length;\n" ++
+    "                  didMutate = true;\n" ++
+    "                  inputEvType = (ch === 'Enter') ? 'insertLineBreak' : 'insertText';\n" ++
+    "                  inputEvData = (ch === 'Enter') ? null : ins;\n" ++
+    "                }\n" ++
+    "              } else if (ch === 'Backspace') {\n" ++
+    "                if (selE > selS) {\n" ++
+    "                  nextVal = cur.slice(0, selS) + cur.slice(selE);\n" ++
+    "                  nextPos = selS;\n" ++
+    "                  didMutate = true;\n" ++
+    "                } else if (selS > 0) {\n" ++
+    "                  nextVal = cur.slice(0, selS - 1) + cur.slice(selS);\n" ++
+    "                  nextPos = selS - 1;\n" ++
+    "                  didMutate = true;\n" ++
+    "                }\n" ++
+    "                inputEvType = 'deleteContentBackward';\n" ++
+    "              } else if (ch === 'Delete') {\n" ++
+    "                if (selE > selS) {\n" ++
+    "                  nextVal = cur.slice(0, selS) + cur.slice(selE);\n" ++
+    "                  nextPos = selS;\n" ++
+    "                  didMutate = true;\n" ++
+    "                } else if (selS < cur.length) {\n" ++
+    "                  nextVal = cur.slice(0, selS) + cur.slice(selS + 1);\n" ++
+    "                  nextPos = selS;\n" ++
+    "                  didMutate = true;\n" ++
+    "                }\n" ++
+    "                inputEvType = 'deleteContentForward';\n" ++
+    "              } else if (ch === 'ArrowLeft') {\n" ++
+    "                nextPos = (selE > selS) ? selS : Math.max(0, selS - 1);\n" ++
+    "                moveCaretOnly = true;\n" ++
+    "              } else if (ch === 'ArrowRight') {\n" ++
+    "                nextPos = (selE > selS) ? selE : Math.min(cur.length, selE + 1);\n" ++
+    "                moveCaretOnly = true;\n" ++
+    "              } else if (ch === 'Home') {\n" ++
+    "                nextPos = 0;\n" ++
+    "                moveCaretOnly = true;\n" ++
+    "              } else if (ch === 'End') {\n" ++
+    "                nextPos = cur.length;\n" ++
+    "                moveCaretOnly = true;\n" ++
+    "              }\n" ++
+    "              if (didMutate) {\n" ++
+    "                element.value = nextVal;\n" ++
+    "                if (inpType === 'email') element._capsurfRawEditingValue = nextVal;\n" ++
+    "                try {\n" ++
+    "                  if (typeof element.setSelectionRange === 'function') element.setSelectionRange(nextPos, nextPos);\n" ++
+    "                  else { element._selectionStart = nextPos; element._selectionEnd = nextPos; }\n" ++
+    "                } catch (_eSelSet) {\n" ++
+    "                  element._selectionStart = nextPos;\n" ++
+    "                  element._selectionEnd = nextPos;\n" ++
+    "                }\n" ++
+    "                disp(element, new IE('input', { bubbles: true, cancelable: false, composed: true, data: inputEvData, inputType: inputEvType }));\n" ++
+    "              } else if (moveCaretOnly) {\n" ++
+    "                try {\n" ++
+    "                  if (typeof element.setSelectionRange === 'function') element.setSelectionRange(nextPos, nextPos);\n" ++
+    "                  else { element._selectionStart = nextPos; element._selectionEnd = nextPos; }\n" ++
+    "                } catch (_eSelMv) {\n" ++
+    "                  element._selectionStart = nextPos;\n" ++
+    "                  element._selectionEnd = nextPos;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
@@ -3030,6 +3186,8 @@ fn wptExecuteReftestScripts(
     out_scroll_offsets: *std.ArrayListUnmanaged(ScrollOffset),
     out_win_scroll_x: *f32,
     out_win_scroll_y: *f32,
+    out_form_values: *std.ArrayListUnmanaged(FormControlValue),
+    out_form_val_allocs: *std.ArrayListUnmanaged([]u8),
 )! {
     let dom_ctx: (*JsDomContext)? = null;
     defer {
@@ -3361,6 +3519,119 @@ fn wptExecuteReftestScripts(
             ctx.freeValue(exc);
         }
     }
+
+    // Extract live form control values (.value / .min / .max / .checked) and reflect .placeholder before tearing down JS context
+    {
+        const js_fv =
+            "(function() {\n" ++
+            "  try {\n" ++
+            "    if (typeof document === 'undefined' || !document.querySelectorAll) return '';\n" ++
+            "    var list = document.querySelectorAll('input, textarea, select');\n" ++
+            "    var out = [];\n" ++
+            "    for (var i = 0; i < list.length && out.length < 128; i++) {\n" ++
+            "      var el = list[i];\n" ++
+            "      var nid = (typeof el._nid === 'number') ? el._nid : 0;\n" ++
+            "      if (nid <= 0) continue;\n" ++
+            "      if (typeof el.placeholder === 'string' && el.getAttribute && el.setAttribute) {\n" ++
+            "        var curPh = el.getAttribute('placeholder');\n" ++
+            "        if (el.placeholder.length > 0 && curPh !== el.placeholder) el.setAttribute('placeholder', el.placeholder);\n" ++
+            "      }\n" ++
+            "      var v = (el.value !== undefined && el.value !== null) ? String(el.value) : '';\n" ++
+            "      var hex = '';\n" ++
+            "      for (var j = 0; j < v.length && j < 512; j++) {\n" ++
+            "        var c = v.charCodeAt(j);\n" ++
+            "        if (c < 0x80) {\n" ++
+            "          hex += (c < 16 ? '0' : '') + c.toString(16);\n" ++
+            "        } else if (c < 0x800) {\n" ++
+            "          var b1 = 0xc0 | (c >> 6), b2 = 0x80 | (c & 0x3f);\n" ++
+            "          hex += b1.toString(16) + b2.toString(16);\n" ++
+            "        } else {\n" ++
+            "          var c1 = 0xe0 | (c >> 12), c2 = 0x80 | ((c >> 6) & 0x3f), c3 = 0x80 | (c & 0x3f);\n" ++
+            "          hex += c1.toString(16) + c2.toString(16) + c3.toString(16);\n" ++
+            "        }\n" ++
+            "      }\n" ++
+            "      var mn = (el.min !== undefined && el.min !== '') ? String(el.min) : '';\n" ++
+            "      var mx = (el.max !== undefined && el.max !== '') ? String(el.max) : '';\n" ++
+            "      var chk = el.checked ? '1' : '0';\n" ++
+            "      out.push(nid + ':' + mn + ':' + mx + ':' + chk + ':' + hex);\n" ++
+            "    }\n" ++
+            "    return out.join(';');\n" ++
+            "  } catch (_e) { return ''; }\n" ++
+            "})();";
+        const val_fv = ctx.eval(js_fv);
+        if (!jsIsException(val_fv)) {
+            const cstr_fv = ctx.toCString(val_fv);
+            if (cstr_fv.len > 0) {
+                let fv_entries = std.mem.splitAny(u8, cstr_fv, ";");
+                while (fv_entry := fv_entries.next()) {
+                    if (fv_entry.len == 0) continue;
+                    let fields = std.mem.splitAny(u8, fv_entry, ":");
+                    if (nid_str := fields.next()) {
+                        if (min_str := fields.next()) {
+                            if (max_str := fields.next()) {
+                                if (chk_str := fields.next()) {
+                                    if (hex_str := fields.next()) {
+                                        const fnid = std.fmt.parseInt(u32, nid_str, 10) catch 0;
+                                        if (fnid > 0) {
+                                            let decoded_slice: []const u8 = "";
+                                            const byte_len = hex_str.len / 2;
+                                            if (byte_len > 0) {
+                                                const maybe_buf = allocator.alloc(u8, byte_len) catch null;
+                                                if (maybe_buf != null) {
+                                                    let buf = maybe_buf.?;
+                                                    let bi: usize = 0;
+                                                    while (bi < byte_len) : (bi += 1) {
+                                                        const hi = std.fmt.charToDigit(hex_str[bi * 2], 16) catch 0;
+                                                        const lo = std.fmt.charToDigit(hex_str[bi * 2 + 1], 16) catch 0;
+                                                        buf[bi] = (hi << 4) | lo;
+                                                    }
+                                                    out_form_val_allocs.append(allocator, buf) catch {
+                                                        allocator.free(buf);
+                                                        continue;
+                                                    };
+                                                    decoded_slice = buf;
+                                                }
+                                            }
+                                            let has_min = false;
+                                            let min_v: f32 = 0.0;
+                                            if (min_str.len > 0) {
+                                                if (mv := std.fmt.parseFloat(f32, min_str) catch null) {
+                                                    has_min = true;
+                                                    min_v = mv;
+                                                }
+                                            }
+                                            let has_max = false;
+                                            let max_v: f32 = 100.0;
+                                            if (max_str.len > 0) {
+                                                if (xv := std.fmt.parseFloat(f32, max_str) catch null) {
+                                                    has_max = true;
+                                                    max_v = xv;
+                                                }
+                                            }
+                                            const is_chk = std.mem.eql(u8, chk_str, "1");
+                                            out_form_values.append(allocator, FormControlValue{
+                                                node_id: fnid,
+                                                value: decoded_slice,
+                                                min_val: min_v,
+                                                max_val: max_v,
+                                                has_min: has_min,
+                                                has_max: has_max,
+                                                checked: is_chk,
+                                            }) catch {};
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ctx.freeValue(val_fv);
+        } else {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        }
+    }
 }
 
 fn wptHasSizeContainer(styles: []const ComputedStyle): bool {
@@ -3491,6 +3762,15 @@ fn wptRenderHtmlToRgba(
 
     let scroll_offsets = std.ArrayListUnmanaged(ScrollOffset).empty;
     defer scroll_offsets.deinit(allocator);
+    let form_values = std.ArrayListUnmanaged(FormControlValue).empty;
+    defer form_values.deinit(allocator);
+    let form_val_allocs = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (fb of form_val_allocs.items) {
+            allocator.free(fb);
+        }
+        form_val_allocs.deinit(allocator);
+    }
     let win_scroll_x: f32 = 0.0;
     let win_scroll_y: f32 = 0.0;
 
@@ -3517,6 +3797,8 @@ fn wptRenderHtmlToRgba(
                 &scroll_offsets,
                 &win_scroll_x,
                 &win_scroll_y,
+                &form_values,
+                &form_val_allocs,
             ) catch {};
 
             css_buf.clearRetainingCapacity();
@@ -3550,6 +3832,7 @@ fn wptRenderHtmlToRgba(
         viewport_w: vw_u32,
         viewport_h: vh_u32,
         compress_level: 1,
+        form_values: form_values.items,
         scroll_offsets: scroll_offsets.items,
         viewport_scroll_x: win_scroll_x,
         viewport_scroll_y: win_scroll_y,

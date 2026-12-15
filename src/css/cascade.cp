@@ -2673,7 +2673,8 @@ fn resolveRawBorderWidth(raw: f32, unit: u8, font_size_px: f32): f32 {
 }
 
 fn parseBorderStyleKeyword(tok: []const u8): u8? {
-    if (std.ascii.eqlIgnoreCase(tok, "none") || std.ascii.eqlIgnoreCase(tok, "hidden")) return 0;
+    if (std.ascii.eqlIgnoreCase(tok, "none")) return 0;
+    if (std.ascii.eqlIgnoreCase(tok, "hidden")) return 2;
     if (std.ascii.eqlIgnoreCase(tok, "solid") ||
         std.ascii.eqlIgnoreCase(tok, "dashed") ||
         std.ascii.eqlIgnoreCase(tok, "dotted") ||
@@ -6077,10 +6078,10 @@ pub struct ComputedStyle {
 
     fn finalizeBorders(*_) {
         const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
-        _.border_top_width = if (_.border_top_style == 0) 0.0 else resolveRawBorderWidth(_.border_top_width_raw, _.border_top_width_unit, fs);
-        _.border_right_width = if (_.border_right_style == 0) 0.0 else resolveRawBorderWidth(_.border_right_width_raw, _.border_right_width_unit, fs);
-        _.border_bottom_width = if (_.border_bottom_style == 0) 0.0 else resolveRawBorderWidth(_.border_bottom_width_raw, _.border_bottom_width_unit, fs);
-        _.border_left_width = if (_.border_left_style == 0) 0.0 else resolveRawBorderWidth(_.border_left_width_raw, _.border_left_width_unit, fs);
+        _.border_top_width = if (_.border_top_style != 1) 0.0 else resolveRawBorderWidth(_.border_top_width_raw, _.border_top_width_unit, fs);
+        _.border_right_width = if (_.border_right_style != 1) 0.0 else resolveRawBorderWidth(_.border_right_width_raw, _.border_right_width_unit, fs);
+        _.border_bottom_width = if (_.border_bottom_style != 1) 0.0 else resolveRawBorderWidth(_.border_bottom_width_raw, _.border_bottom_width_unit, fs);
+        _.border_left_width = if (_.border_left_style != 1) 0.0 else resolveRawBorderWidth(_.border_left_width_raw, _.border_left_width_unit, fs);
     }
 
     fn applyPhysicalBorderWidthParsed(*_, side: u8, bw: ParsedBorderWidth, weight: u64) {

@@ -795,10 +795,10 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.mpb.border_right_width_px = br;
     cv.mpb.border_bottom_width_px = bb;
     cv.mpb.border_left_width_px = bl;
-    cv.mpb.border_top_style = if (bt > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
-    cv.mpb.border_right_style = if (br > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
-    cv.mpb.border_bottom_style = if (bb > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
-    cv.mpb.border_left_style = if (bl > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_top_style = if (cs.border_top_style == 2) stylo.BorderStyleKind.Hidden else if (bt > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_right_style = if (cs.border_right_style == 2) stylo.BorderStyleKind.Hidden else if (br > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_bottom_style = if (cs.border_bottom_style == 2) stylo.BorderStyleKind.Hidden else if (bb > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_left_style = if (cs.border_left_style == 2) stylo.BorderStyleKind.Hidden else if (bl > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
 
     cv.mpb.border_top_color = ma_mapColor(if (cs.has_border_top_color) cs.border_top_color else cs.border_color);
     cv.mpb.border_right_color = ma_mapColor(if (cs.has_border_right_color) cs.border_right_color else cs.border_color);

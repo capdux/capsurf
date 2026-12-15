@@ -6052,3 +6052,7 @@
 ### Phase 1704 (2026-12-16) — `10,238 / 11,795 (86.8% / 87.4% runnable, +5 / 0 reg)`
 - **Canvas Text RTL 98.2% (`111/113`, +2, 0 reg) & XHR (+3)**：`canvas2d_impl.cp` 补齐 `direction: inherit` DOM 继承；`xhr_sse_impl.cp` 用 `XhrBlobBody` 结构体返回提取 `Blob` 字节与 MIME；`fetch_core_impl.cp` 与 `wpt_native_runner.cp` 修复 ACRH 逗号拼接与 `pipe=header` 反斜杠转义。
 - **回归门禁保护**：1704A `taffy_driver.cp` `flags=2` subgrid proxy 重写触发 -11 回归，经门禁立即单文件回滚，守住零回归合入铁律。
+
+### Phase 1705 (2026-12-16) — 🏆 87.0% 全量突破 + `the-input-element/` 103/103 满贯 (`10,260 / 11,795`)
+- **HTML Input Element 103/103 (100.0% 满贯, 0 reg)**：`wptExecuteReftestScripts` 退出前采集实时 JS `form_values`（UTF-8 hex）传入 `ScreenshotOptions`，并在 `__capsurf_test_driver_send_keys` 中补全 `<input>`/`<textarea>` 默认键入/Backspace/Delete/方向键/`maxLength` 与 `type="email"` 原始编辑缓冲，一次性清空最后 7 个失败达成 100% 满贯。
+- **CSS2 Borders 97.8% (`132/135`, +8, 0 reg) & Grid Abspos (`130/149`, +9/-2)**：`cascade.cp` 将 `border-style: hidden` 独立编码为 `2`（区分 `none=0`），`painter.cp` 实现 6 层 `hidden` 折叠边框压制；移除 `taffy_driver.cp` 旧版 `td_alignGridStaticPos` 覆盖，连收 9 个垂直书写 abspos 用例。
