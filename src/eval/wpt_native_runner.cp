@@ -6423,9 +6423,20 @@ fn wptDispatchRawHttpRequest(
                         hv = hv[0 .. hv.len - 6];
                     }
                     hv = std.mem.trim(u8, hv, " \t");
+                    let hv_buf = std.ArrayListUnmanaged(u8).empty;
+                    defer hv_buf.deinit(alloc);
+                    let hi: usize = 0;
+                    while (hi < hv.len) : (hi += 1) {
+                        if (hv[hi] == '\\' && hi + 1 < hv.len) {
+                            hi += 1;
+                            hv_buf.append(alloc, hv[hi]) catch {};
+                        } else {
+                            hv_buf.append(alloc, hv[hi]) catch {};
+                        }
+                    }
                     if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct = true;
                     if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao = true;
-                    wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv);
+                    wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv_buf.items);
                 }
             } else if (std.mem.startsWith(u8, seg, "status(") && std.mem.endsWith(u8, seg, ")")) {
                 const inner = std.mem.trim(u8, seg[7 .. seg.len - 1], " \t");

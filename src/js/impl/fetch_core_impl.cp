@@ -1238,7 +1238,7 @@ fn fcRunCorsPreflight(
     defer acrh_buf.deinit(alloc);
     let idx_i: usize = 0;
     for (name_item of unsafe_names.items) {
-        if (idx_i > 0) acrh_buf.appendSlice(alloc, ", ") catch {};
+        if (idx_i > 0) acrh_buf.appendSlice(alloc, ",") catch {};
         acrh_buf.appendSlice(alloc, name_item) catch {};
         idx_i += 1;
     }

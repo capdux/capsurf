@@ -1836,6 +1836,84 @@ fn resolveEffectiveCanvasLang(ctx: *JSContext, canvas_val: JSValue, state_lang: 
     return "";
 }
 
+fn resolveEffectiveCanvasDirectionIsRtl(ctx: *JSContext, canvas_val: JSValue, state_dir: []const u8): bool {
+    if (std.mem.eql(u8, state_dir, "rtl")) return true;
+    if (std.mem.eql(u8, state_dir, "ltr")) return false;
+    let cur = JS_DupValue(ctx, canvas_val);
+    let depth: u32 = 0;
+    while (depth < 64 && !jsIsNull(cur) && !jsIsUndefined(cur) && cur.tag == JS_TAG_OBJECT) : (depth += 1) {
+        const st = unsafe { JS_GetPropertyStr(ctx, cur, "style") };
+        if (st.tag == JS_TAG_OBJECT) {
+            const sd = unsafe { JS_GetPropertyStr(ctx, st, "direction") };
+            if (sd.tag == JS_TAG_STRING) {
+                let sl: usize = 0;
+                const sp = JS_ToCStringLen2(ctx, &sl, sd, 0);
+                if (sp != null) {
+                    const s = unsafe { sp.?[0..sl] };
+                    const is_rtl = std.ascii.eqlIgnoreCase(s, "rtl");
+                    const is_ltr = std.ascii.eqlIgnoreCase(s, "ltr");
+                    JS_FreeCString(ctx, sp);
+                    if (is_rtl || is_ltr) {
+                        JS_FreeValue(ctx, sd);
+                        JS_FreeValue(ctx, st);
+                        JS_FreeValue(ctx, cur);
+                        return is_rtl;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, sd);
+        }
+        JS_FreeValue(ctx, st);
+
+        const dv = unsafe { JS_GetPropertyStr(ctx, cur, "dir") };
+        if (dv.tag == JS_TAG_STRING) {
+            let dl: usize = 0;
+            const dp = JS_ToCStringLen2(ctx, &dl, dv, 0);
+            if (dp != null) {
+                const s = unsafe { dp.?[0..dl] };
+                const is_rtl = std.ascii.eqlIgnoreCase(s, "rtl");
+                const is_ltr = std.ascii.eqlIgnoreCase(s, "ltr");
+                JS_FreeCString(ctx, dp);
+                if (is_rtl || is_ltr) {
+                    JS_FreeValue(ctx, dv);
+                    JS_FreeValue(ctx, cur);
+                    return is_rtl;
+                }
+            }
+        }
+        JS_FreeValue(ctx, dv);
+
+        const next_p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT) {
+        const de = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+        defer JS_FreeValue(ctx, de);
+        if (de.tag == JS_TAG_OBJECT) {
+            const dv = unsafe { JS_GetPropertyStr(ctx, de, "dir") };
+            defer JS_FreeValue(ctx, dv);
+            if (dv.tag == JS_TAG_STRING) {
+                let dl: usize = 0;
+                const dp = JS_ToCStringLen2(ctx, &dl, dv, 0);
+                if (dp != null) {
+                    const s = unsafe { dp.?[0..dl] };
+                    const is_rtl = std.ascii.eqlIgnoreCase(s, "rtl");
+                    JS_FreeCString(ctx, dp);
+                    if (is_rtl) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 @c fn qjs_text_metrics_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_text_metrics_class_id)) {
@@ -6857,7 +6935,8 @@ fn c2dDrawTextImpl(
         eff_w = max_w;
     }
 
-    const anchor_x = c2dHorizontalAnchor(align_use, c.state.direction, eff_w);
+    const eff_dir: []const u8 = if (resolveEffectiveCanvasDirectionIsRtl(ctx, c.canvas_val, c.state.direction)) "rtl" else "ltr";
+    const anchor_x = c2dHorizontalAnchor(align_use, eff_dir, eff_w);
     const dy = c2dBaselineOffsetFromAlphabetic(baseline_use, fm);
     const origin_x = x - anchor_x;
     const alpha_y = y + dy;
@@ -7108,6 +7187,7 @@ fn c2dDrawTextClusterImpl(ctx: *JSContext, c: *CanvasRenderingContext2DNative, a
         }
     }
     defer if (p := owned_ptr) JS_FreeCString(ctx, p);
+    const eff_dir: []const u8 = if (resolveEffectiveCanvasDirectionIsRtl(ctx, c.canvas_val, c.state.direction)) "rtl" else "ltr";
     return createTextMetricsDetailed(
         ctx,
         c.canvas_val,
@@ -7115,7 +7195,7 @@ fn c2dDrawTextClusterImpl(ctx: *JSContext, c: *CanvasRenderingContext2DNative, a
         c.state.font,
         c.state.text_align,
         c.state.text_baseline,
-        c.state.direction,
+        eff_dir,
         c.state.letter_spacing,
         c.state.word_spacing,
         c.state.font_kerning,

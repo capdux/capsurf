@@ -26,12 +26,16 @@ import {
     EventStreamParser,
 } from "../../net/sse_parser.cp";
 import {
+    encodeBlobToPayloadJS,
+} from "./blob_file_impl.cp";
+import {
     JSRuntime,
     JSContext,
     JSClassDef,
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
@@ -45,6 +49,7 @@ import {
     JS_AtomToCStringLen,
     JS_GetProperty,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
     JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
@@ -1732,36 +1737,101 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
     return jsUndefined();
 }
 
+struct XhrBlobBody {
+    bytes: []u8,
+    mime: []u8,
+}
+
+fn xhrExtractBlobBody(ctx: *JSContext, body_arg: JSValue): XhrBlobBody? {
+    if (jsIsUndefined(body_arg) || jsIsNull(body_arg) || body_arg.tag != JS_TAG_OBJECT) return null;
+    const payload = encodeBlobToPayloadJS(ctx, body_arg);
+    if (jsIsUndefined(payload) || jsIsNull(payload) || jsIsException(payload) || payload.tag != JS_TAG_OBJECT) {
+        if (jsIsException(payload)) clearPendingException(ctx) else JS_FreeValue(ctx, payload);
+        return null;
+    }
+    defer JS_FreeValue(ctx, payload);
+
+    let mime_out: []u8 = dupSlice("");
+    const mime_val = unsafe { JS_GetPropertyStr(ctx, payload, "t") };
+    if (mime_val.tag == JS_TAG_STRING) {
+        if (ms := jsValToOwnedSlice(ctx, mime_val)) {
+            freeSlice(mime_out);
+            mime_out = ms;
+        }
+    }
+    JS_FreeValue(ctx, mime_val);
+
+    const arr = unsafe { JS_GetPropertyStr(ctx, payload, "d") };
+    defer JS_FreeValue(ctx, arr);
+    if (arr.tag != JS_TAG_OBJECT) {
+        return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
+    }
+    const len_val = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+    let arr_len_i32: i32 = 0;
+    if (!jsIsUndefined(len_val) && !jsIsException(len_val)) {
+        * = JS_ToInt32(ctx, &arr_len_i32, len_val);
+    }
+    if (jsIsException(len_val)) clearPendingException(ctx) else JS_FreeValue(ctx, len_val);
+    if (arr_len_i32 <= 0) {
+        return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
+    }
+    const n: usize = @intCast(arr_len_i32);
+    let out = std.heap.c_allocator.alloc(u8, n) catch return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        const el = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(i)));
+        let bv: i32 = 0;
+        * = JS_ToInt32(ctx, &bv, el);
+        JS_FreeValue(ctx, el);
+        out[i] = @as(u8, @intCast(bv & 0xff));
+    }
+    return XhrBlobBody{ bytes: out, mime: mime_out };
+}
+
 fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValue, body_arg: JSValue): bool {
     let ser_body = jsNewString(ctx, "");
+    let blob_mime_sync: []u8 = dupSlice("");
+    defer freeSlice(blob_mime_sync);
     if (!jsIsUndefined(body_arg) && !jsIsNull(body_arg) &&
         !std.mem.eql(u8, d.method, "GET") && !std.mem.eql(u8, d.method, "HEAD"))
     {
-        let byte_off: usize = 0;
-        let byte_len: usize = 0;
-        let bpe: usize = 0;
-        const ta_buf = JS_GetTypedArrayBuffer(ctx, body_arg, &byte_off, &byte_len, &bpe);
-        if (!jsIsException(ta_buf)) {
-            let ab_size: usize = 0;
-            const ab_ptr = JS_GetArrayBuffer(ctx, &ab_size, ta_buf);
-            if (ab_ptr != null && byte_off + byte_len <= ab_size) {
-                const slice_ptr = unsafe { ab_ptr.? + byte_off };
-                JS_FreeValue(ctx, ser_body);
-                ser_body = unsafe { JS_NewStringLen(ctx, @ptrCast(slice_ptr), byte_len) };
-            }
-            JS_FreeValue(ctx, ta_buf);
+        if (blob_res := xhrExtractBlobBody(ctx, body_arg)) {
+            const blob_bytes = blob_res.bytes;
+            defer freeSlice(blob_bytes);
+            freeSlice(blob_mime_sync);
+            blob_mime_sync = blob_res.mime;
+            JS_FreeValue(ctx, ser_body);
+            ser_body = if (blob_bytes.len > 0)
+                unsafe { JS_NewStringLen(ctx, @ptrCast(blob_bytes.ptr), blob_bytes.len) }
+            else
+                jsNewString(ctx, "");
         } else {
-            clearPendingException(ctx);
-            let ab_size: usize = 0;
-            const ab_ptr = JS_GetArrayBuffer(ctx, &ab_size, body_arg);
-            if (ab_ptr != null) {
-                JS_FreeValue(ctx, ser_body);
-                ser_body = unsafe { JS_NewStringLen(ctx, @ptrCast(ab_ptr.?), ab_size) };
-            } else {
-                if (b_s := jsValToOwnedSlice(ctx, body_arg)) {
+            let byte_off: usize = 0;
+            let byte_len: usize = 0;
+            let bpe: usize = 0;
+            const ta_buf = JS_GetTypedArrayBuffer(ctx, body_arg, &byte_off, &byte_len, &bpe);
+            if (!jsIsException(ta_buf)) {
+                let ab_size: usize = 0;
+                const ab_ptr = JS_GetArrayBuffer(ctx, &ab_size, ta_buf);
+                if (ab_ptr != null && byte_off + byte_len <= ab_size) {
+                    const slice_ptr = unsafe { ab_ptr.? + byte_off };
                     JS_FreeValue(ctx, ser_body);
-                    ser_body = newJsStr(ctx, b_s);
-                    freeSlice(b_s);
+                    ser_body = unsafe { JS_NewStringLen(ctx, @ptrCast(slice_ptr), byte_len) };
+                }
+                JS_FreeValue(ctx, ta_buf);
+            } else {
+                clearPendingException(ctx);
+                let ab_size: usize = 0;
+                const ab_ptr = JS_GetArrayBuffer(ctx, &ab_size, body_arg);
+                if (ab_ptr != null) {
+                    JS_FreeValue(ctx, ser_body);
+                    ser_body = unsafe { JS_NewStringLen(ctx, @ptrCast(ab_ptr.?), ab_size) };
+                } else {
+                    if (b_s := jsValToOwnedSlice(ctx, body_arg)) {
+                        JS_FreeValue(ctx, ser_body);
+                        ser_body = newJsStr(ctx, b_s);
+                        freeSlice(b_s);
+                    }
                 }
             }
         }
@@ -1771,6 +1841,8 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     let req_ct: []const u8 = "";
     if (ct := findHeaderValue(&d.req_headers, "content-type")) {
         req_ct = ct;
+    } else if (blob_mime_sync.len > 0) {
+        req_ct = blob_mime_sync;
     }
     const hdr_obj = JS_NewObject(ctx);
     let hi: usize = 0;
@@ -2049,7 +2121,26 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     if (!jsIsUndefined(body_arg) && !jsIsNull(body_arg) &&
         !std.mem.eql(u8, d.method, "GET") && !std.mem.eql(u8, d.method, "HEAD"))
     {
-        unsafe { * = JS_SetPropertyStr(ctx, init_obj, "body", JS_DupValue(ctx, body_arg)); }
+        if (blob_res := xhrExtractBlobBody(ctx, body_arg)) {
+            const blob_bytes = blob_res.bytes;
+            const blob_mime_async = blob_res.mime;
+            defer freeSlice(blob_bytes);
+            defer freeSlice(blob_mime_async);
+            const u8_body = if (blob_bytes.len > 0)
+                unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(blob_bytes.ptr), blob_bytes.len) }
+            else
+                unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast("".ptr), 0) };
+            if (!jsIsException(u8_body)) {
+                unsafe { * = JS_SetPropertyStr(ctx, init_obj, "body", u8_body); }
+            } else {
+                clearPendingException(ctx);
+            }
+            if (blob_mime_async.len > 0 && findHeaderValue(&d.req_headers, "content-type") == null) {
+                unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, "content-type", newJsStr(ctx, blob_mime_async)); }
+            }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, init_obj, "body", JS_DupValue(ctx, body_arg)); }
+        }
     }
 
     const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };

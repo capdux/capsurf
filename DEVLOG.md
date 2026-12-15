@@ -6048,3 +6048,7 @@
 ### Phase 1703 (2026-12-16) — `10,233 / 11,795 (86.8% / 87.4% runnable, +13 / 0 reg)`
 - **CSS Grid Level 2 Subgrid (`36 → 45/99`, +9, 0 reg)**：Pass 1 临时钉住未指定轴防止 proxy 撞出幽灵轨道、父网格 `min-content`/`max-content` 延迟至 proxy 注入后求值、`td_appendAreaNamedLinesAxis` 向下传播父 `grid-template-areas` 命名线、`gap` 差值直接折入非负子轨道、嵌套 subgrid 边缘 MBP 累加。
 - **WPT Multi-Ref (`CSS2/tables/` `325/370 = 87.8%`, +4, 0 reg)**：`WptReftestMeta` 支持最多 8 个 `<link rel="match|mismatch">`，解锁全部多 ref 规范测试。
+
+### Phase 1704 (2026-12-16) — `10,238 / 11,795 (86.8% / 87.4% runnable, +5 / 0 reg)`
+- **Canvas Text RTL 98.2% (`111/113`, +2, 0 reg) & XHR (+3)**：`canvas2d_impl.cp` 补齐 `direction: inherit` DOM 继承；`xhr_sse_impl.cp` 用 `XhrBlobBody` 结构体返回提取 `Blob` 字节与 MIME；`fetch_core_impl.cp` 与 `wpt_native_runner.cp` 修复 ACRH 逗号拼接与 `pipe=header` 反斜杠转义。
+- **回归门禁保护**：1704A `taffy_driver.cp` `flags=2` subgrid proxy 重写触发 -11 回归，经门禁立即单文件回滚，守住零回归合入铁律。

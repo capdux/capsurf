@@ -8522,3 +8522,8 @@
 - `src/layout/taffy_driver.cp`：6 大 CSS Grid Level 2 Subgrid 根因修复（Pass 1 proxy 防撞轨、父网格内在宽延迟、独立轴百分比轨道探测、`grid-template-areas` 隐式命名线、`gap` 折入子轨道、嵌套 subgrid 边缘 MBP 累加与 `<fieldset>` subgrid；`css/css-grid/subgrid/` **36→45/99, +9, 0 reg**）。
 - `GEMINI.md`：固化 3 小时定时审计 #13（单文件精准回滚保收益、循环单测 JSONL 强制清空与去重、WAMR 4 字节对齐与 `ComputedStyle`/`stylo.DimValue` 避坑）。
 - `test/stats.md`：更新至 **10,233 PASS (86.8%)** / 1,461 FAIL / 18 TIMEOUT / 83 PENDING（1,630,646 subtest PASS）。
+
+### Phase 1704 (2026-12-16) — WPT 10,238 / 11,795 (86.8% / 87.4% runnable, +5 PASS / 0 回归)
+- `src/js/impl/canvas2d_impl.cp`：实现 `resolveEffectiveCanvasDirectionIsRtl`（`ctx.direction === "inherit"` 沿 DOM/父元素/`documentElement` 继承 `dir`/`direction`），`html/canvas/element/text/` **109→111/113 (98.2%, +2, 0 reg)**。
+- `src/js/impl/xhr_sse_impl.cp`, `src/js/impl/fetch_core_impl.cp`, `src/eval/wpt_native_runner.cp`：补齐 XHR `Blob`/`File` 请求体提取与 MIME 传递（`XhrBlobBody`）、`Access-Control-Request-Headers` 无空格逗号拼接与 `pipe=header(...)` 反斜杠转义（`xhr/` **+3**）。
+- `test/stats.md`：更新至 **10,238 PASS (86.8%)** / 1,456 FAIL / 18 TIMEOUT / 83 PENDING（1,630,651 subtest PASS）。
