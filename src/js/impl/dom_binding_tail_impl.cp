@@ -2300,6 +2300,14 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
     let s_args: [1]JSValue = [dtlGetArg(argc, argv, 0)];
     const res = JS_Call(ctx, orig_siv, this_val, 1, unsafe { @ptrCast(&s_args[0]) });
     * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(false));
+    const chk_lazy = JS_GetPropertyStr(ctx, global, "__capsurf_checkLazyIframes");
+    if (JS_IsFunction(ctx, chk_lazy)) {
+        let l_args: [1]JSValue = [this_val];
+        const lres = JS_Call(ctx, chk_lazy, global, 1, unsafe { @ptrCast(&l_args[0]) });
+        if (jsIsException(lres)) dtlClearExc(ctx);
+        JS_FreeValue(ctx, lres);
+    }
+    JS_FreeValue(ctx, chk_lazy);
     return res;
 }
 

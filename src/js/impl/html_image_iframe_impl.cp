@@ -2536,6 +2536,37 @@ fn iiEnsureIframeLocationFacade(ctx: *JSContext, content_win: JSValue, iframe_el
         const set_res = iiCallMethod2(ctx, st.iframe_location_map, "set", content_win, loc);
         JS_FreeValue(ctx, set_res);
     }
+    const cw_doc = unsafe { JS_GetPropertyStr(ctx, content_win, "document") };
+    if (iiIsObjectOrFunction(cw_doc)) {
+        const g_doc = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_doc);
+        let def_doc_loc = unsafe { JS_GetPropertyStr(ctx, g_doc, "__capsurf_defineIframeDocLocation") };
+        if (!JS_IsFunction(ctx, def_doc_loc)) {
+            JS_FreeValue(ctx, def_doc_loc);
+            const doc_loc_js =
+                \\(function(doc, contentWindow) {
+                \\  try {
+                \\    Object.defineProperty(doc, "location", {
+                \\      enumerable: true,
+                \\      configurable: true,
+                \\      get: function () { return (contentWindow && !contentWindow._detached) ? contentWindow.location : null; },
+                \\      set: function (value) { if (contentWindow && !contentWindow._detached) contentWindow.location = value; }
+                \\    });
+                \\  } catch (e) {}
+                \\})
+            ;
+            def_doc_loc = iiEvalCode(ctx, doc_loc_js, "capsurf_iframe_doc_loc.js");
+            if (!jsIsException(def_doc_loc)) {
+                unsafe { * = JS_SetPropertyStr(ctx, g_doc, "__capsurf_defineIframeDocLocation", JS_DupValue(ctx, def_doc_loc)); }
+            }
+        }
+        if (JS_IsFunction(ctx, def_doc_loc)) {
+            const dl_res = iiCall2(ctx, def_doc_loc, jsUndefined(), cw_doc, content_win);
+            JS_FreeValue(ctx, dl_res);
+        }
+        JS_FreeValue(ctx, def_doc_loc);
+    }
+    JS_FreeValue(ctx, cw_doc);
     return loc;
 }
 
@@ -3475,6 +3506,7 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
             let eargs: [2]JSValue = [ev_name, ev_opts];
             const win_evt = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&eargs[0])) };
             if (!jsIsException(win_evt)) {
+                unsafe { * = JS_SetPropertyStr(ctx, win_evt, "_isTrusted", jsBool(true)); }
                 const dr = iiCall1(ctx, disp, win, win_evt);
                 JS_FreeValue(ctx, dr);
                 const w_onload = unsafe { JS_GetPropertyStr(ctx, win, "onload") };
@@ -3510,6 +3542,7 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
         return;
     }
     defer JS_FreeValue(ctx, evt);
+    unsafe { * = JS_SetPropertyStr(ctx, evt, "_isTrusted", jsBool(true)); }
 
     const el_disp = unsafe { JS_GetPropertyStr(ctx, iframe_el, "dispatchEvent") };
     defer JS_FreeValue(ctx, el_disp);
@@ -4565,9 +4598,26 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
         defer alloc.free(loading_s);
         if (std.ascii.eqlIgnoreCase(loading_s, "lazy") && !force_lazy) {
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(true)); }
+            let lazy_base = jsUndefined();
+            const owner_doc_l = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
+            if (iiIsObjectOrFunction(owner_doc_l)) {
+                const dbu_l = unsafe { JS_GetPropertyStr(ctx, owner_doc_l, "baseURI") };
+                if (!jsIsNull(dbu_l) && !jsIsUndefined(dbu_l) && iiIsTruthy(ctx, dbu_l)) {
+                    lazy_base = dbu_l;
+                } else {
+                    JS_FreeValue(ctx, dbu_l);
+                }
+            }
+            JS_FreeValue(ctx, owner_doc_l);
+            if (jsIsUndefined(lazy_base)) {
+                lazy_base = iiResolveBaseHref(ctx, "about:blank");
+            }
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyBaseUrl", lazy_base); }
             return jsUndefined();
         }
     }
+    unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(false)); }
 
     const skip_opts = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, skip_opts, "skipInitialNavigation", jsBool(true)); }
@@ -4596,16 +4646,26 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             }
 
             let base_v = jsUndefined();
-            const owner_doc = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
-            if (iiIsObjectOrFunction(owner_doc)) {
-                const dbu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
-                if (!jsIsNull(dbu) && !jsIsUndefined(dbu) && iiIsTruthy(ctx, dbu)) {
-                    base_v = dbu;
+            if (force_lazy) {
+                const lb = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyBaseUrl") };
+                if (!jsIsNull(lb) && !jsIsUndefined(lb) && iiIsTruthy(ctx, lb)) {
+                    base_v = lb;
                 } else {
-                    JS_FreeValue(ctx, dbu);
+                    JS_FreeValue(ctx, lb);
                 }
             }
-            JS_FreeValue(ctx, owner_doc);
+            if (jsIsUndefined(base_v)) {
+                const owner_doc = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
+                if (iiIsObjectOrFunction(owner_doc)) {
+                    const dbu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
+                    if (!jsIsNull(dbu) && !jsIsUndefined(dbu) && iiIsTruthy(ctx, dbu)) {
+                        base_v = dbu;
+                    } else {
+                        JS_FreeValue(ctx, dbu);
+                    }
+                }
+                JS_FreeValue(ctx, owner_doc);
+            }
             if (jsIsUndefined(base_v)) {
                 base_v = iiResolveBaseHref(ctx, "about:blank");
             }
@@ -4650,25 +4710,97 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     const key_s = iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsUndefined();
     defer alloc.free(key_s);
 
-    if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {
-        const val_v = if (argc >= 3) JS_DupValue(ctx, unsafe { argv[2] }) else iiGetAttribute(ctx, iframe_el, "srcdoc");
-        defer JS_FreeValue(ctx, val_v);
-        iiHandleIframeSrcdocNavigation(ctx, iframe_el, val_v);
+    if (std.ascii.eqlIgnoreCase(key_s, "loading")) {
+        const def_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyDeferred") };
+        const is_def = iiIsTruthy(ctx, def_v);
+        JS_FreeValue(ctx, def_v);
+        if (is_def) {
+            let still_lazy = false;
+            if (ls := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
+                still_lazy = std.ascii.eqlIgnoreCase(ls, "lazy");
+                alloc.free(ls);
+            }
+            if (!still_lazy) {
+                const force_opts = JS_NewObject(ctx);
+                unsafe { * = JS_SetPropertyStr(ctx, force_opts, "forceLazy", jsBool(true)); }
+                let cargs: [2]JSValue = [iframe_el, force_opts];
+                const cr = unsafe { qjs_ii_on_iframe_connected(ctx, jsUndefined(), 2, @ptrCast(&cargs[0])) };
+                JS_FreeValue(ctx, cr);
+                JS_FreeValue(ctx, force_opts);
+            }
+        }
         return jsUndefined();
     }
 
-    if (!std.ascii.eqlIgnoreCase(key_s, "src")) return jsUndefined();
+    if (std.ascii.eqlIgnoreCase(key_s, "hidden")) {
+        const def_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyDeferred") };
+        const is_def = iiIsTruthy(ctx, def_v);
+        JS_FreeValue(ctx, def_v);
+        if (is_def && !iiHasAttribute(ctx, iframe_el, "hidden")) {
+            const g_chk = JS_GetGlobalObject(ctx);
+            const chk_fn = unsafe { JS_GetPropertyStr(ctx, g_chk, "__capsurf_checkLazyIframes") };
+            if (JS_IsFunction(ctx, chk_fn)) {
+                const cr = iiCall0(ctx, chk_fn, g_chk);
+                JS_FreeValue(ctx, cr);
+            }
+            JS_FreeValue(ctx, chk_fn);
+            JS_FreeValue(ctx, g_chk);
+        }
+        return jsUndefined();
+    }
+
+    if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {
+        const is_removed = (argc >= 3 && jsIsNull(unsafe { argv[2] }));
+        if (!is_removed) {
+            const val_v = if (argc >= 3) JS_DupValue(ctx, unsafe { argv[2] }) else iiGetAttribute(ctx, iframe_el, "srcdoc");
+            defer JS_FreeValue(ctx, val_v);
+            iiHandleIframeSrcdocNavigation(ctx, iframe_el, val_v);
+            return jsUndefined();
+        }
+        // srcdoc removed: fall through to process src attribute (or about:blank)
+    } else if (!std.ascii.eqlIgnoreCase(key_s, "src")) {
+        return jsUndefined();
+    }
     if (iiHasAttribute(ctx, iframe_el, "srcdoc")) return jsUndefined();
 
     if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
         defer alloc.free(loading_s);
-        if (std.ascii.eqlIgnoreCase(loading_s, "lazy")) return jsUndefined();
+        if (std.ascii.eqlIgnoreCase(loading_s, "lazy")) {
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(true)); }
+            let lazy_base = jsUndefined();
+            const owner_doc_l = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
+            if (iiIsObjectOrFunction(owner_doc_l)) {
+                const dbu_l = unsafe { JS_GetPropertyStr(ctx, owner_doc_l, "baseURI") };
+                if (!jsIsNull(dbu_l) && !jsIsUndefined(dbu_l) && iiIsTruthy(ctx, dbu_l)) {
+                    lazy_base = dbu_l;
+                } else {
+                    JS_FreeValue(ctx, dbu_l);
+                }
+            }
+            JS_FreeValue(ctx, owner_doc_l);
+            if (jsIsUndefined(lazy_base)) lazy_base = iiResolveBaseHref(ctx, "about:blank");
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyBaseUrl", lazy_base); }
+            return jsUndefined();
+        }
     }
 
-    const raw_src = if (argc >= 3)
+    const is_src_removed = std.ascii.eqlIgnoreCase(key_s, "src") && (argc >= 3 && jsIsNull(unsafe { argv[2] }));
+    if (is_src_removed) {
+        const ab = jsNewString(ctx, "about:blank");
+        iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
+        JS_FreeValue(ctx, ab);
+        return jsUndefined();
+    }
+
+    const raw_src = if (std.ascii.eqlIgnoreCase(key_s, "src") && argc >= 3 && !jsIsNull(unsafe { argv[2] }))
         (iiToSliceAlloc(ctx, unsafe { argv[2] }, alloc) orelse return jsUndefined())
     else
-        (iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse return jsUndefined());
+        (iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse {
+            const ab = jsNewString(ctx, "about:blank");
+            iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
+            JS_FreeValue(ctx, ab);
+            return jsUndefined();
+        });
     defer alloc.free(raw_src);
 
     const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
@@ -4785,6 +4917,34 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         }
         JS_FreeValue(ctx, ul_ev);
     }
+    // Synchronously discard nested child iframes/frames inside this browsing context
+    {
+        const cw_doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
+        if (iiIsObjectOrFunction(cw_doc)) {
+            const q_sel = jsNewString(ctx, "iframe, frame");
+            const nested = iiCallMethod1(ctx, cw_doc, "querySelectorAll", q_sel);
+            JS_FreeValue(ctx, q_sel);
+            if (iiIsObjectOrFunction(nested)) {
+                const len_v = unsafe { JS_GetPropertyStr(ctx, nested, "length") };
+                let nlen: i32 = 0;
+                * = JS_ToInt32(ctx, &nlen, len_v);
+                JS_FreeValue(ctx, len_v);
+                let ni: i32 = 0;
+                while (ni < nlen) : (ni += 1) {
+                    const nf = JS_GetPropertyUint32(ctx, nested, @as(u32, @intCast(ni)));
+                    if (iiIsObjectOrFunction(nf)) {
+                        unsafe { * = JS_SetPropertyStr(ctx, nf, "_capsurf_disconnected", jsBool(true)); }
+                        let dargs: [1]JSValue = [nf];
+                        const dr = unsafe { qjs_ii_on_iframe_disconnected(ctx, jsUndefined(), 1, @ptrCast(&dargs[0])) };
+                        JS_FreeValue(ctx, dr);
+                    }
+                    JS_FreeValue(ctx, nf);
+                }
+            }
+            JS_FreeValue(ctx, nested);
+        }
+        JS_FreeValue(ctx, cw_doc);
+    }
     unsafe {
         * = JS_SetPropertyStr(ctx, cw, "_detached", jsBool(true));
         * = JS_SetPropertyStr(ctx, iframe_el, "_contentWindow", jsNull());
@@ -4843,6 +5003,9 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const raw_src = iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse return false;
     defer alloc.free(raw_src);
+    if (iiAsciiStartsWithIgnoreCase(raw_src, "data:")) {
+        return true;
+    }
     if (raw_src.len == 0 ||
         std.mem.eql(u8, raw_src, "about:blank") ||
         std.mem.eql(u8, raw_src, "about:srcdoc") ||
@@ -4967,6 +5130,29 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
     const is_conn = iiIsTruthy(ctx, conn);
     JS_FreeValue(ctx, conn);
     if (is_conn && (!check_srcdoc || !iiHasAttribute(ctx, this_val, "srcdoc"))) {
+        if (check_srcdoc) {
+            if (loading_s := iiGetAttrSlice(ctx, this_val, "loading", alloc)) {
+                const is_lazy = std.ascii.eqlIgnoreCase(loading_s, "lazy");
+                alloc.free(loading_s);
+                if (is_lazy) {
+                    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lazyDeferred", jsBool(true)); }
+                    let lazy_base = jsUndefined();
+                    const owner_doc_l = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+                    if (iiIsObjectOrFunction(owner_doc_l)) {
+                        const dbu_l = unsafe { JS_GetPropertyStr(ctx, owner_doc_l, "baseURI") };
+                        if (!jsIsNull(dbu_l) && !jsIsUndefined(dbu_l) && iiIsTruthy(ctx, dbu_l)) {
+                            lazy_base = dbu_l;
+                        } else {
+                            JS_FreeValue(ctx, dbu_l);
+                        }
+                    }
+                    JS_FreeValue(ctx, owner_doc_l);
+                    if (jsIsUndefined(lazy_base)) lazy_base = iiResolveBaseHref(ctx, "about:blank");
+                    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lazyBaseUrl", lazy_base); }
+                    return jsUndefined();
+                }
+            }
+        }
         const base_v = iiResolveBaseHref(ctx, "about:blank");
         defer JS_FreeValue(ctx, base_v);
         let resolved = iiResolveUrlWithBase(ctx, js_s, base_v);
@@ -5055,6 +5241,36 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
     * = argc;
     * = argv;
     return iiFrameContentDocCommon(ctx, this_val, true);
+}
+
+@c fn qjs_iframe_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return iiFrameContentDocCommon(ctx, this_val, true);
+}
+
+@c fn qjs_iframe_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const alloc = std.heap.c_allocator;
+    if (ls := iiGetAttrSlice(ctx, this_val, "loading", alloc)) {
+        defer alloc.free(ls);
+        if (std.ascii.eqlIgnoreCase(ls, "lazy")) return jsNewString(ctx, "lazy");
+    }
+    return jsNewString(ctx, "eager");
+}
+
+@c fn qjs_iframe_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
+    defer alloc.free(s);
+    const js_s = iiJsNewStringSlice(ctx, s);
+    defer JS_FreeValue(ctx, js_s);
+    iiSetAttribute(ctx, this_val, "loading", js_s);
+    return jsUndefined();
 }
 
 @c fn qjs_frame_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5607,6 +5823,52 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_attr_changed", qjs_ii_on_iframe_attr_changed, 3);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_disconnected", qjs_ii_on_iframe_disconnected, 1);
 
+    const check_lazy_js =
+        \\(function() {
+        \\  globalThis.__capsurf_checkLazyIframes = function(scrolledTarget) {
+        \\    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+        \\    var vw = (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) ? window.innerWidth : 1280;
+        \\    var vh = (typeof window !== "undefined" && typeof window.innerHeight === "number" && window.innerHeight > 0) ? window.innerHeight : 720;
+        \\    var margin = 1250;
+        \\    var ifs = document.querySelectorAll("iframe");
+        \\    for (var i = 0; i < ifs.length; i++) {
+        \\      var f = ifs[i];
+        \\      if (!f || !f._lazyDeferred || !f.isConnected) continue;
+        \\      if (f.hidden || (f.hasAttribute && f.hasAttribute("hidden"))) continue;
+        \\      var isHiddenCss = false;
+        \\      try {
+        \\        if (typeof getComputedStyle === "function") {
+        \\          var cs = getComputedStyle(f);
+        \\          if (cs && cs.display === "none") isHiddenCss = true;
+        \\        }
+        \\      } catch (_e) {}
+        \\      if (isHiddenCss) continue;
+        \\      var shouldLoad = false;
+        \\      if (scrolledTarget && (scrolledTarget === f || (typeof scrolledTarget.contains === "function" && scrolledTarget.contains(f)))) {
+        \\        shouldLoad = true;
+        \\      } else {
+        \\        try {
+        \\          if (typeof f.getBoundingClientRect === "function") {
+        \\            var r = f.getBoundingClientRect();
+        \\            if (r && r.top < vh + margin && r.bottom > -margin && r.left < vw + margin && r.right > -margin) {
+        \\              shouldLoad = true;
+        \\            }
+        \\          }
+        \\        } catch (_e2) {}
+        \\      }
+        \\      if (shouldLoad) {
+        \\        f._lazyDeferred = false;
+        \\        if (typeof globalThis.__capsurf_on_iframe_connected === "function") {
+        \\          try { globalThis.__capsurf_on_iframe_connected(f, { forceLazy: true }); } catch (_e3) {}
+        \\        }
+        \\      }
+        \\    }
+        \\  };
+        \\})();
+    ;
+    const cl_res = iiEvalCode(ctx, check_lazy_js, "capsurf_check_lazy_iframes.js");
+    JS_FreeValue(ctx, cl_res);
+
     // 3. Hook Element.prototype.innerHTML for dynamically inserted iframes/frames
     iiInstallElementInnerHtmlIframeHook(ctx);
 
@@ -5636,6 +5898,8 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, iframe_proto, "src", qjs_iframe_src_get, qjs_iframe_src_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "contentWindow", qjs_iframe_content_window_get, null);
     webidlDefineGetterSetter(ctx, iframe_proto, "contentDocument", qjs_iframe_content_document_get, null);
+    webidlDefineGetterSetter(ctx, iframe_proto, "loading", qjs_iframe_loading_get, qjs_iframe_loading_set);
+    webidlDefineMethod(ctx, iframe_proto, "getSVGDocument", qjs_iframe_get_svg_document, 0);
 
     // HTMLFrameElement
     const frame_proto = iiInitHtmlElementSubclass(

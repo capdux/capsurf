@@ -3605,11 +3605,42 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
 }
 
 fn isClearOutsideCompositeOp(op: []const u8): bool {
-    return std.mem.eql(u8, op, "copy") ||
+    return std.mem.eql(u8, op, "clear") ||
+        std.mem.eql(u8, op, "copy") ||
         std.mem.eql(u8, op, "source-in") ||
         std.mem.eql(u8, op, "source-out") ||
         std.mem.eql(u8, op, "destination-in") ||
         std.mem.eql(u8, op, "destination-atop");
+}
+
+fn isValidCompositeOp(op: []const u8): bool {
+    return std.mem.eql(u8, op, "source-over") ||
+        std.mem.eql(u8, op, "source-in") ||
+        std.mem.eql(u8, op, "source-out") ||
+        std.mem.eql(u8, op, "source-atop") ||
+        std.mem.eql(u8, op, "destination-over") ||
+        std.mem.eql(u8, op, "destination-in") ||
+        std.mem.eql(u8, op, "destination-out") ||
+        std.mem.eql(u8, op, "destination-atop") ||
+        std.mem.eql(u8, op, "lighter") ||
+        std.mem.eql(u8, op, "copy") ||
+        std.mem.eql(u8, op, "xor") ||
+        std.mem.eql(u8, op, "clear") ||
+        std.mem.eql(u8, op, "multiply") ||
+        std.mem.eql(u8, op, "screen") ||
+        std.mem.eql(u8, op, "overlay") ||
+        std.mem.eql(u8, op, "darken") ||
+        std.mem.eql(u8, op, "lighten") ||
+        std.mem.eql(u8, op, "color-dodge") ||
+        std.mem.eql(u8, op, "color-burn") ||
+        std.mem.eql(u8, op, "hard-light") ||
+        std.mem.eql(u8, op, "soft-light") ||
+        std.mem.eql(u8, op, "difference") ||
+        std.mem.eql(u8, op, "exclusion") ||
+        std.mem.eql(u8, op, "hue") ||
+        std.mem.eql(u8, op, "saturation") ||
+        std.mem.eql(u8, op, "color") ||
+        std.mem.eql(u8, op, "luminosity");
 }
 
 fn clearClipOutsideRect(c: *const CanvasRenderingContext2DNative, pix: []u8, rx0: usize, ry0: usize, rx1: usize, ry1: usize) {
@@ -3657,9 +3688,31 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
     const sg_f: f64 = @floatFromInt(sg);
     const sb_f: f64 = @floatFromInt(sb);
 
+    if (std.mem.eql(u8, op, "lighter")) {
+        const out_a_l = @min(1.0, sa + da);
+        if (out_a_l <= 1.0e-9) {
+            pix[idx] = 0;
+            pix[idx + 1] = 0;
+            pix[idx + 2] = 0;
+            pix[idx + 3] = 0;
+            return;
+        }
+        const pr = @min(255.0, sr_f * sa + dr * da);
+        const pg = @min(255.0, sg_f * sa + dg * da);
+        const pb = @min(255.0, sb_f * sa + db * da);
+        pix[idx] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pr / out_a_l)))));
+        pix[idx + 1] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pg / out_a_l)))));
+        pix[idx + 2] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(pb / out_a_l)))));
+        pix[idx + 3] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(out_a_l * 255.0)))));
+        return;
+    }
+
     let fs: f64 = 1.0;
     let fd: f64 = 1.0 - sa;
-    if (std.mem.eql(u8, op, "copy")) {
+    if (std.mem.eql(u8, op, "clear")) {
+        fs = 0.0;
+        fd = 0.0;
+    } else if (std.mem.eql(u8, op, "copy")) {
         fs = 1.0;
         fd = 0.0;
     } else if (std.mem.eql(u8, op, "source-in")) {
@@ -4273,10 +4326,15 @@ fn blitRgbaToCanvas(
         const sample_y = @min(@as(i32, @intCast(src_bh)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sy + ((@as(f64, @floatFromInt(py)) - dy) * sh) / dh)))));
         let px = x0;
         while (px < x1) : (px += 1) {
+            const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
+            if (d_idx + 3 >= dst_pix.len) continue;
+            if (src_pix.len == 0) {
+                compositeRgbaPixel(dst_pix, d_idx, 0, 0, 0, 0.0, c.state.global_composite_op);
+                continue;
+            }
             const sample_x = @min(@as(i32, @intCast(src_bw)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sx + ((@as(f64, @floatFromInt(px)) - dx) * sw) / dw)))));
             const s_idx: usize = (@as(usize, @intCast(sample_y)) * @as(usize, src_bw) + @as(usize, @intCast(sample_x))) * 4;
-            const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
-            if (s_idx + 3 >= src_pix.len || d_idx + 3 >= dst_pix.len) continue;
+            if (s_idx + 3 >= src_pix.len) continue;
             const sa = (@as(f64, @floatFromInt(src_pix[s_idx + 3])) / 255.0) * c.state.global_alpha;
             if (is_src_over && sa >= 1.0) {
                 dst_pix[d_idx] = src_pix[s_idx];
@@ -4320,7 +4378,15 @@ fn blitRgbaToCanvas(
             c.origin_clean = false;
             return jsUndefined();
         }
-        if (src_c.bitmap_width == 0 || src_c.bitmap_height == 0 || jsIsUndefined(src_c.bitmap_val)) return jsUndefined();
+        if (src_c.bitmap_width == 0 || src_c.bitmap_height == 0 || jsIsUndefined(src_c.bitmap_val)) {
+            const cw = getCanvasDim(ctx, image, "width", src_c.bitmap_width);
+            const ch = getCanvasDim(ctx, image, "height", src_c.bitmap_height);
+            if (cw > 0 && ch > 0) {
+                blitRgbaToCanvas(ctx, c, "", cw, ch, argc, argv);
+            }
+            recordCanvasOp(ctx, c, "drawImage", g_empty_f64[0..0]);
+            return jsUndefined();
+        }
         let src_offset: usize = 0; let src_len: usize = 0; let src_bpe: usize = 0;
         const src_ab = JS_GetTypedArrayBuffer(ctx, src_c.bitmap_val, &src_offset, &src_len, &src_bpe);
         if (jsIsException(src_ab)) {
@@ -4334,6 +4400,7 @@ fn blitRgbaToCanvas(
         const src_pix = unsafe { src_ptr_opt.?[src_offset .. src_offset + src_len] };
         blitRgbaToCanvas(ctx, c, src_pix, src_c.bitmap_width, src_c.bitmap_height, argc, argv);
     } else {
+        let drawn = false;
         const src_v = unsafe { JS_GetPropertyStr(ctx, image, "src") };
         defer JS_FreeValue(ctx, src_v);
         let src_len: usize = 0;
@@ -4353,9 +4420,21 @@ fn blitRgbaToCanvas(
                         if (dec_ok) {
                             if (decoded := decodePngRgba(dec_buf)) {
                                 blitRgbaToCanvas(ctx, c, decoded.rgba, decoded.width, decoded.height, argc, argv);
+                                drawn = true;
                             }
                         }
                     }
+                }
+            }
+        }
+        if (!drawn) {
+            const gc_fn = unsafe { JS_GetPropertyStr(ctx, image, "getContext") };
+            defer JS_FreeValue(ctx, gc_fn);
+            if (JS_IsFunction(ctx, gc_fn)) {
+                const cw = getCanvasDim(ctx, image, "width", 300);
+                const ch = getCanvasDim(ctx, image, "height", 150);
+                if (cw > 0 && ch > 0) {
+                    blitRgbaToCanvas(ctx, c, "", cw, ch, argc, argv);
                 }
             }
         }
@@ -4852,8 +4931,12 @@ fn blitRgbaToCanvas(
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc >= 1) {
         if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
-            freeOwnedSlice(c.state.global_composite_op);
-            c.state.global_composite_op = s;
+            if (isValidCompositeOp(s)) {
+                freeOwnedSlice(c.state.global_composite_op);
+                c.state.global_composite_op = s;
+            } else {
+                freeOwnedSlice(s);
+            }
         }
     }
     return jsUndefined();
@@ -5831,7 +5914,6 @@ fn resolvePromiseWith(ctx: *JSContext, resolve_fn: JSValue, val: JSValue) {
     if (bytes := raw_bytes) {
         defer alloc.free(bytes);
         if (decoded := decodePngRgba(bytes)) {
-            defer if (decoded.rgba.len > 0) alloc.free(decoded.rgba);
             const bm = cropImageBitmap(ctx, decoded.rgba, decoded.width, decoded.height, has_crop, sx, sy, sw, sh);
             if (jsIsException(bm)) {
                 const exc = JS_GetException(ctx);
@@ -6043,7 +6125,6 @@ fn resolvePromiseWith(ctx: *JSContext, resolve_fn: JSValue, val: JSValue) {
                         };
                         if (dec_ok) {
                             if (decoded := decodePngRgba(dec_buf)) {
-                                defer if (decoded.rgba.len > 0) std.heap.c_allocator.free(decoded.rgba);
                                 const bm = cropImageBitmap(ctx, decoded.rgba, decoded.width, decoded.height, has_crop, sx, sy, sw, sh);
                                 if (jsIsException(bm)) {
                                     const exc = JS_GetException(ctx);

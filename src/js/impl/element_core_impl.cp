@@ -871,7 +871,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             }
         }
     }
-    if ((std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc")) && isElementConnected(ctx, this_val)) {
+    if ((std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc") || std.mem.eql(u8, key, "loading") || std.mem.eql(u8, key, "hidden")) && isElementConnected(ctx, this_val)) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
             defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "iframe") || (std.mem.eql(u8, tag_l, "frame") && std.mem.eql(u8, key, "src"))) {
@@ -989,7 +989,8 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
 
     syncAttributesMap(ctx, this_val);
-    if (!jsIsNull(old_val)) {
+    const had_attr = !jsIsNull(old_val);
+    if (had_attr) {
         notifyAttrMutation(ctx, this_val, name_arg, jsUndefined(), old_val);
         notifyCeAttrChanged(ctx, this_val, key_js, old_val, jsNull(), jsNull());
     }
@@ -997,6 +998,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
     if ((std.mem.eql(u8, key, "id") || std.mem.eql(u8, key, "name")) && isElementConnected(ctx, this_val)) {
         callGlobal0(ctx, "__capsurf_syncNamedGlobals");
+    }
+    if (had_attr && (std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc") || std.mem.eql(u8, key, "loading") || std.mem.eql(u8, key, "hidden")) && isElementConnected(ctx, this_val)) {
+        if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
+            defer alloc.free(tag_l);
+            if (std.mem.eql(u8, tag_l, "iframe") || (std.mem.eql(u8, tag_l, "frame") && std.mem.eql(u8, key, "src"))) {
+                callGlobal3(ctx, "__capsurf_on_iframe_attr_changed", this_val, key_js, jsNull());
+            }
+        }
     }
     return jsUndefined();
 }

@@ -11399,3 +11399,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/domparsing/`**：**`10/33` → `21/33 (+11 整文件, 410/468 = 87.6%)`**（13 文件补齐跨 iframe `DOMParser`、XML 良构校验/`<parsererror>`、DOCTYPE 内部实体、XHTML CDATA、`XMLSerializer` 与 `innerHTML`/`outerHTML`）。
   - 第 8 轮 3h 定时审计固化至 `GEMINI.md`（Zig 0.17 `trimStart`/`trimEnd`/无 `dupeZ` 避坑红线）。
   - SQLite `test/stats.db`: **`PASS = 9,009 / 11,795 (76.4%!, 可运行 76.9%)`** | **`FAIL = 2,664`** | **`TIMEOUT = 36 (-1)`** | **`PENDING = 86 (-1,199)`** | **`Subtests PASS = 1,605,718 / 1,732,657 (92.7%!)`**。
+- [2026-12-15 Phase 1669] [Agent] 再创佳绩！单轮 **+95 PASS 文件、-2 TIMEOUT**，冲破 **9,104 PASS (77.2%)**，达成第 **26 个 100.0% WPT 满贯目录**:
+  - **`/html/canvas/element/compositing/`**：**`25/98` → `98/98 (100.0% 全绿满贯!, +73 整文件, 仅 14.1s!)`**（`canvas2d_impl.cp` 根除 `createImageBitmap(blob)` 误 `free` `@alloc` 缓冲 SIGSEGV + 补齐 `clear`/`lighter` 合成算子、`globalCompositeOperation` 白名单、无上下文 `<canvas>` 透明合成）。
+  - **`/html/semantics/embedded-content/the-iframe-element/`**：**`66/152` → `88/152 (+22 整文件!)`**（`html_image_iframe_impl.cp` + `element_core_impl.cp` + `dom_binding_tail_impl.cp` + `wpt_native_runner.cp` 补齐 `loading="lazy"`、`contentDocument.location`、`isTrusted`、`data:` 跨源、`getSVGDocument()`、`removeAttribute` 与递归断连卸载）。
+  - SQLite `test/stats.db`: **`PASS = 9,104 / 11,795 (77.2%!, 可运行 77.8%)`** | **`FAIL = 2,571`** | **`TIMEOUT = 34 (-2)`** | `PENDING = 86` | **`Subtests PASS = 1,605,768 / 1,732,660 (92.7%)`**。

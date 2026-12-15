@@ -1912,8 +1912,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var win = null;\n" ++
     "          if (origCwGet) {\n" ++
     "            try { win = origCwGet.call(this); } catch (_e) {}\n" ++
+    "            if (win === null) return null;\n" ++
     "          }\n" ++
     "          if (!win || typeof win !== 'object') {\n" ++
+    "            if (!this.isConnected || this._capsurf_disconnected) return null;\n" ++
     "            if (this._capsurfWptWin) return this._capsurfWptWin;\n" ++
     "            var fdoc = ensureFrameDoc(this);\n" ++
     "            win = { document: fdoc, Uint8Array: Uint8Array, ArrayBuffer: ArrayBuffer, Response: Response, Request: Request, Headers: Headers, addEventListener: function(){}, removeEventListener: function(){}, dispatchEvent: function(){ return true; } };\n" ++
@@ -1928,6 +1930,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var fdoc = null;\n" ++
     "          if (origCdGet) {\n" ++
     "            try { fdoc = origCdGet.call(this); } catch (_e) {}\n" ++
+    "            if (fdoc === null) return null;\n" ++
     "          }\n" ++
     "          if (fdoc && typeof fdoc === 'object') {\n" ++
     "            applyWptFrameContentType(this, fdoc);\n" ++
@@ -1936,6 +1939,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            return fdoc;\n" ++
     "          }\n" ++
     "          var win = this.contentWindow;\n" ++
+    "          if (!win) return null;\n" ++
     "          var resDoc = (win && win.document) || ensureFrameDoc(this);\n" ++
     "          applyWptFrameContentType(this, resDoc);\n" ++
     "          return resDoc;\n" ++
@@ -2097,12 +2101,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    try {\n" ++
     "      if (typeof root.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "        root.dispatchEvent(new root.Event('load', { bubbles: false, cancelable: false }));\n" ++
+    "        if (typeof root.__capsurf_checkLazyIframes === 'function') { try { root.__capsurf_checkLazyIframes(); } catch (_li) {} }\n" ++
     "        return;\n" ++
     "      }\n" ++
     "    } catch (_e) {}\n" ++
     "    if (typeof root.onload === 'function') {\n" ++
     "      try { root.onload.call(root, { type: 'load', target: root.document || root }); } catch (_e2) {}\n" ++
     "    }\n" ++
+    "    if (typeof root.__capsurf_checkLazyIframes === 'function') { try { root.__capsurf_checkLazyIframes(); } catch (_li2) {} }\n" ++
     "  };\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
     "    if (!report.complete && !_setupProps.explicit_done) { report.complete = true; }\n" ++

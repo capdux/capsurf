@@ -5904,3 +5904,8 @@
   - Implemented all 5 WHATWG legacy CJK decoders & encoders in zero-alloc `src/js/impl/cjk_tables.cp` + `encoding_impl.cp` + `window_lifecycle_doc_impl.cp` + `html_image_iframe_impl.cp` → **`1,199/1,199` files (`1,127,086/1,127,086` subtests = 100.000%, ZERO failures!)**, dropping `PENDING` from `1,285` to `86`.
   - Tip: use parallel `WPT_THREADS=1` processes (each gets the 128MB `ulimit -s` main-thread stack) instead of `WPT_THREADS=8` (worker threads inherit 8MB default stack in Debug).
   - `/html/canvas/element/text/` **`25 → 63/113 (+38)`**, `/domparsing/` **`10 → 21/33 (+11)`**, `/css/css-values/` **+17 files** + fixed `window_css_rules_impl.cp:3599` SEGV.
+
+### Phase 1669 (2026-12-15)
+- **+95 PASS files (`9,104 / 11,795 = 77.2%`, runnable `77.8%`), -2 TIMEOUT (`34`)**:
+  - **26th full 100.0% directory**: `/html/canvas/element/compositing/` **`25/98 → 98/98 (+73 files in 14.1s!)`** after removing a wrong `c_allocator.free` on `Png.decode`'s `@alloc` buffer and completing `clear`/`lighter`/whitelist/contextless `<canvas>`.
+  - `/html/semantics/embedded-content/the-iframe-element/` **`66/152 → 88/152 (+22)`** via `loading="lazy"`, `contentDocument.location`, `isTrusted`, `data:` opaque origin, `getSVGDocument()`, and recursive disconnect.
