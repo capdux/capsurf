@@ -5962,3 +5962,7 @@
 ### Phase 1681 (2026-12-15): +36 Files to 9,684 (82.1% / 82.7% Runnable) — XHR 97/102 (+25), Iframe +10, CORS +1
 - **WPT Native Runner XHR `.py` Endpoints & Async Delay**: Fixing `headers.py` ByteString escaping (`\u00e2\u0080\u00a6`) + adding 20 `xhr/resources/*.py` endpoints + non-blocking `setTimeout` delay hook (`__capsurf_http_request_async`) propelled `/xhr/` from `72/102` to `97/102` (`95.1%`, 0 regressions).
 - **Iframe `isTrusted` Load & Deferred Maturation**: Dispatching iframe `load` via `__capsurf_dispatchTrustedEvent` and moving fixture HTML application into `Promise.resolve().then(...)` flipped 10 net files in `the-iframe-element/`.
+
+### Phase 1682 (2026-12-15): +39 Files (0 Regressions) Past 9,723 & FAIL < 2,000 — Bidi Formatting 27/27 Slam (+27), DOM Events +12
+- **UAX #9 L4 Mirroring & Bidi Line Width**: Implementing `bidiMirrorChar` + X10 `sos`/`eos` snapshot + `measureBidiLineWidth` flipped all 27/27 tests in `requirements-relating-to-bidirectional-algorithm-formatting-characters/` in 3.4s with 0 regressions.
+- **`getHydratedSetData` WeakMap Dangling Pointer**: `wmSet` followed by `JS_FreeValue(new_holder)` freed `d` whenever `target` wasn't retained in the WeakMap; adding `target.tag == JS_TAG_OBJECT` and `wmGet` verification eliminated the segfault in `dom/events/`.

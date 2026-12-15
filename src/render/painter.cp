@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, PROP_DISPLAY, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -19,7 +19,9 @@ import {
     isBidiFormatControl,
     textHasBidiSignal,
     resolveParagraphFirstStrong,
-    reorderVisual
+    bidiMirrorChar,
+    reorderVisual,
+    reorderVisualWithLevels
 } from "../css/bidi.cp";
 import { Rect, LayoutTree } from "../layout/layout.cp";
 import { LayoutRect } from "../layout/layout_model.cp";
@@ -4886,6 +4888,11 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     if (subtreeHasInlineBidiSignal(doc, styles, block_id, 0)) {
         return subtreeNeedsBidiReorder(doc, styles, block_id, 0);
     }
+    if ((st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0)) && st.list_style_position == ListStylePosition.Inside) {
+        let mbuf: [128]u8 = undefined;
+        const mstr = formatListMarker(doc, styles, block_id, &mbuf);
+        if (mstr.len > 0 && textHasBidiSignal(mstr)) return true;
+    }
     return false;
 }
 
@@ -5016,6 +5023,32 @@ fn collectInlineBidiItems(
     }
 }
 
+fn measureBidiLineWidth(items: []const BidiCharItem, fsz: f32): f32 {
+    const use_scaled = (fsz >= 14.0);
+    const scaled_h = if (use_scaled) (fsz * 0.75) else 8.0;
+    const scale = @max(1.0, scaled_h / 8.0);
+    const step_x = if (use_scaled) (8.0 * scale) else 8.0;
+    let total_w: f32 = 0.0;
+    let i: usize = 0;
+    while (i < items.len) : (i += 1) {
+        const it = items[i];
+        if (it.spacer_w > 0.0) {
+            total_w += it.spacer_w;
+            continue;
+        }
+        const cp = it.cp;
+        if (cp == '\n' || cp == '\r' || cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) {
+            continue;
+        }
+        if (it.is_ahem) {
+            total_w += it.font_size;
+        } else {
+            total_w += step_x;
+        }
+    }
+    return total_w;
+}
+
 fn drawBidiParagraphLine(
     canvas: *Canvas,
     items: []const BidiCharItem,
@@ -5028,12 +5061,13 @@ fn drawBidiParagraphLine(
     if (items.len == 0) return;
     let cps: [1024]u32 = [0; 1024];
     let order: [1024]usize = [0; 1024];
+    let levels: [1024]u8 = [0; 1024];
     const n = @min(items.len, @as(usize, 1024));
     let i: usize = 0;
     while (i < n) : (i += 1) {
         cps[i] = items[i].cp;
     }
-    const vis_n = reorderVisual(cps[0..n], base_rtl, order[0..n]);
+    const vis_n = reorderVisualWithLevels(cps[0..n], base_rtl, order[0..n], levels[0..n]);
 
     const use_scaled = (fsz >= 14.0);
     const scaled_h = if (use_scaled) (fsz * 0.75) else 8.0;
@@ -5043,14 +5077,19 @@ fn drawBidiParagraphLine(
 
     let k: usize = 0;
     while (k < vis_n) : (k += 1) {
-        const it = items[order[k]];
+        const orig_idx = order[k];
+        const it = items[orig_idx];
         if (it.spacer_w > 0.0) {
             cursor_x += it.spacer_w;
             continue;
         }
-        const cp = it.cp;
+        let cp = it.cp;
         if (cp == '\n' || cp == '\r' || cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) {
             continue;
+        }
+        // UAX #9 L4: Mirror Bidi_Mirrored characters at odd (RTL) resolved embedding levels
+        if ((levels[orig_idx] & 1) == 1) {
+            cp = bidiMirrorChar(cp);
         }
         if (it.is_ahem) {
             const ahem_adv = it.font_size;
@@ -5135,9 +5174,40 @@ fn paintBlockBidiParagraphs(
     clip: ClipRect?,
     group_opacity: f32,
 ) {
+    const node = &doc.nodes.items[@as(usize, block_id)];
     const st = &styles[@as(usize, block_id)];
+    const fsz = if (st.font_size_px > 0.0) st.font_size_px else 16.0;
+    const block_is_ahem = (st.hasFontFamily("ahem") || st.webfont.is_ahem);
     let items: [1024]BidiCharItem = [BidiCharItem{}; 1024];
     let count: usize = 0;
+
+    // CSS Lists 3 §3.1: Inside ::marker is an isolated inline child before block content.
+    const is_li_block = st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0);
+    if (is_li_block && st.list_style_position == ListStylePosition.Inside && node.parent != NULL_NODE) {
+        let mbuf: [128]u8 = undefined;
+        const mstr = formatListMarker(doc, styles, block_id, &mbuf);
+        if (mstr.len > 0) {
+            const raw_mcol = if (st.has_text_fill_color) st.text_fill_color else st.color;
+            const mcol = if (group_opacity < 1.0) scaleColorAlpha(raw_mcol, group_opacity) else raw_mcol;
+            const mvis = (st.visibility == Visibility.Visible);
+            const mfsz = if (st.has_marker_font_size && st.marker_font_size_px > 0.0) st.marker_font_size_px else fsz;
+            const iso_open = if (st.direction.isRtl()) CP_RLI else CP_LRI;
+            pushBidiItem(items[0..], &count, BidiCharItem { cp: iso_open, visible: false });
+            let mi: usize = 0;
+            while (mi < mstr.len) {
+                const mcp = decodeUtf8Next(mstr, &mi);
+                pushBidiItem(items[0..], &count, BidiCharItem {
+                    cp: mcp,
+                    color: mcol,
+                    font_size: mfsz,
+                    visible: mvis,
+                    is_ahem: block_is_ahem,
+                });
+            }
+            pushBidiItem(items[0..], &count, BidiCharItem { cp: CP_PDI, visible: false });
+        }
+    }
+
     const block_has_override = (st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride);
     if (block_has_override) {
         const ov_cp = if (st.direction.isRtl()) CP_RLO else CP_LRO;
@@ -5149,15 +5219,19 @@ fn paintBlockBidiParagraphs(
     }
     if (count == 0) return;
 
-    const fsz = if (st.font_size_px > 0.0) st.font_size_px else 16.0;
-    const block_is_ahem = (st.hasFontFamily("ahem") || st.webfont.is_ahem);
     const scaled_h = if (block_is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
     const pad_l = st.padding_left.resolvePx(block_rect.width, fsz, 16.0, vw, vh);
+    const pad_r = st.padding_right.resolvePx(block_rect.width, fsz, 16.0, vw, vh);
     const pad_t = st.padding_top.resolvePx(block_rect.height, fsz, 16.0, vw, vh);
     const content_x = block_rect.x + st.border_left_width + pad_l;
+    const content_w = @max(0.0, block_rect.width - st.border_left_width - st.border_right_width - pad_l - pad_r);
     const content_y = block_rect.y + st.border_top_width + pad_t;
     const line_h = st.resolvedLineHeight();
     const nat_h = st.naturalLineHeight();
+    const is_align_right = (st.text_align == CssTextAlign.Right)
+        || (st.text_align == CssTextAlign.Start && st.direction.isRtl())
+        || (st.text_align == CssTextAlign.End && !st.direction.isRtl());
+    const is_align_center = (st.text_align == CssTextAlign.Center);
 
     if (st.white_space.preservesNewlines()) {
         // Split into hard-break paragraphs on '\n'
@@ -5179,7 +5253,14 @@ fn paintBlockBidiParagraphs(
                 }
                 const ly = content_y + @as(f32, @floatFromInt(line_idx)) * line_h;
                 const draw_y = if (fsz >= 14.0) (ly + @max(0.0, (nat_h - scaled_h) * 0.5)) else (ly + 2.0);
-                const draw_x = if (fsz >= 14.0) content_x else (content_x + 1.0);
+                const line_w = measureBidiLineWidth(seg, fsz);
+                const line_start_x = if (is_align_right)
+                    (content_x + @max(0.0, content_w - line_w))
+                else if (is_align_center)
+                    (content_x + @max(0.0, (content_w - line_w) * 0.5))
+                else
+                    content_x;
+                const draw_x = if (fsz >= 14.0) line_start_x else (line_start_x + 1.0);
                 drawBidiParagraphLine(canvas, seg, base_rtl, draw_x, draw_y, fsz, clip);
                 line_idx += 1;
                 start = i + 1;
@@ -5256,13 +5337,16 @@ fn paintBlockBidiParagraphs(
         base_rtl = resolveParagraphFirstStrong(line_cps[0..seg.len]).isRtl();
     }
 
-    let start_x = content_x;
+    const line_w = measureBidiLineWidth(seg, fsz);
+    const start_x = if (is_align_right)
+        (content_x + @max(0.0, content_w - line_w))
+    else if (is_align_center)
+        (content_x + @max(0.0, (content_w - line_w) * 0.5))
+    else
+        content_x;
     let start_y = content_y;
     let text_h = nat_h;
     if (tr := findFirstVisibleTextRect(doc, styles, rects, block_id, 0)) {
-        if (st.text_align != CssTextAlign.Left) {
-            start_x = tr.x - eff_scroll_dx;
-        }
         start_y = tr.y - eff_scroll_dy;
         text_h = tr.height;
     }
@@ -6137,7 +6221,11 @@ fn paintNodeRecursive(
     const child_abs_scroll_dy = if (style.position != CssPosition.Static) child_scroll_dy else abs_scroll_dy;
 
     if (node.node_type == NodeType.Element && is_self_visible) {
-        if ((node.hasTag("li") || style.display.isListItem()) && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
+        const is_effective_li = style.display.isListItem() || (node.hasTag("li") && style.weights[PROP_DISPLAY] == 0);
+        const inside_handled_by_bidi = (style.list_style_position == ListStylePosition.Inside)
+            && isBlockOrOutOfFlowForBidi(node, style)
+            && needsBidiParagraphPaint(doc, styles, node_id);
+        if (is_effective_li && !inside_handled_by_bidi && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
             let marker_buf: [128]u8 = undefined;
             const marker_str = formatListMarker(doc, styles, node_id, &marker_buf);
             if (marker_str.len > 0) {
@@ -6151,6 +6239,7 @@ fn paintNodeRecursive(
                 const marker_fsz = if (style.has_marker_font_size && style.marker_font_size_px > 0.0) style.marker_font_size_px else fsz;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside);
                 const pad_l = style.padding_left.resolvePx(r.width, fsz, 16.0, vw, vh);
+                const pad_r = style.padding_right.resolvePx(r.width, fsz, 16.0, vw, vh);
                 const is_ahem_m = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
                 const scaled_h_m = if (is_ahem_m) marker_fsz else (if (marker_fsz >= 14.0) (marker_fsz * 0.75) else 8.0);
                 const marker_cols = countUtf8Cols(marker_str);
@@ -6158,18 +6247,36 @@ fn paintNodeRecursive(
                 const is_rtl_m = (style.direction == Direction.Rtl);
                 const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square || style.list_style_type == ListStyleType.DisclosureOpen || style.list_style_type == ListStyleType.DisclosureClosed) && !is_explicit_str;
                 const marker_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
+                const marker_w_px = @as(f32, @floatFromInt(marker_cols)) * scaled_h_m;
                 const marker_x = if (is_inside)
-                    (r.x + effective_paint_style.border_left_width + pad_l)
+                    (if (is_rtl_m) (r.x + r.width - effective_paint_style.border_right_width - pad_r - marker_w_px) else (r.x + effective_paint_style.border_left_width + pad_l))
                 else if (is_rtl_m)
                     (r.x + r.width)
                 else if (is_explicit_str || marker_str[marker_str.len - 1] == ' ')
-                    (r.x - @as(f32, @floatFromInt(marker_cols)) * scaled_h_m)
+                    (r.x - marker_w_px)
                 else if (!is_bullet_m)
                     (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
                 else
                     @max(2.0, r.x - 24.0);
                 if (marker_color.a > 0) {
-                    if (is_ahem_m) {
+                    if (textHasBidiSignal(marker_str) || (is_rtl_m && is_explicit_str)) {
+                        let mitems: [128]BidiCharItem = [BidiCharItem{}; 128];
+                        let mcnt: usize = 0;
+                        let mti: usize = 0;
+                        while (mti < marker_str.len && mcnt < 128) {
+                            const mcp = decodeUtf8Next(marker_str, &mti);
+                            mitems[mcnt] = BidiCharItem {
+                                cp: mcp,
+                                color: marker_color,
+                                font_size: marker_fsz,
+                                visible: true,
+                                is_ahem: is_ahem_m,
+                            };
+                            mcnt += 1;
+                        }
+                        const draw_y = if (is_ahem_m || marker_fsz >= 14.0) (marker_y + @max(0.0, (line_h - scaled_h_m) * 0.5)) else (marker_y + 2.0);
+                        drawBidiParagraphLine(canvas, mitems[0..mcnt], is_rtl_m, marker_x, draw_y, marker_fsz, active_clip);
+                    } else if (is_ahem_m) {
                         const draw_y = marker_y + @max(0.0, (line_h - marker_fsz) * 0.5);
                         canvas.drawAhemTextClipped(marker_x, draw_y, marker_str, marker_fsz, marker_color, active_clip);
                     } else if (marker_fsz >= 14.0) {

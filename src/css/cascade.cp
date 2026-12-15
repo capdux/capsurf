@@ -1406,6 +1406,68 @@ pub struct Display {
         if (std.ascii.eqlIgnoreCase(s, "table-caption")) return Display.tableCaption();
         if (std.ascii.eqlIgnoreCase(s, "table-column")) return Display.tableColumn();
         if (std.ascii.eqlIgnoreCase(s, "table-column-group")) return Display.tableColumnGroup();
+
+        // CSS Display Level 3 multi-keyword syntax:
+        // [ <display-outside> || <display-inside> ] | [ <display-outside>? && [ flow | flow-root ]? && list-item ]
+        if (std.mem.indexOfAny(u8, s, " \t\r\n") != null) {
+            let has_outside = false;
+            let outside = DisplayOutside.Block;
+            let has_inside = false;
+            let inside = DisplayInside.Flow;
+            let has_list_item = false;
+            let tok_count: usize = 0;
+            let it = std.mem.tokenizeAny(u8, s, " \t\r\n");
+            while (tok := it.next()) {
+                tok_count += 1;
+                if (tok_count > 3) return null;
+                if (std.ascii.eqlIgnoreCase(tok, "block")) {
+                    if (has_outside) return null;
+                    has_outside = true;
+                    outside = DisplayOutside.Block;
+                } else if (std.ascii.eqlIgnoreCase(tok, "inline")) {
+                    if (has_outside) return null;
+                    has_outside = true;
+                    outside = DisplayOutside.Inline;
+                } else if (std.ascii.eqlIgnoreCase(tok, "flow")) {
+                    if (has_inside) return null;
+                    has_inside = true;
+                    inside = DisplayInside.Flow;
+                } else if (std.ascii.eqlIgnoreCase(tok, "flow-root")) {
+                    if (has_inside) return null;
+                    has_inside = true;
+                    inside = DisplayInside.FlowRoot;
+                } else if (std.ascii.eqlIgnoreCase(tok, "flex")) {
+                    if (has_inside) return null;
+                    has_inside = true;
+                    inside = DisplayInside.Flex;
+                } else if (std.ascii.eqlIgnoreCase(tok, "grid")) {
+                    if (has_inside) return null;
+                    has_inside = true;
+                    inside = DisplayInside.Grid;
+                } else if (std.ascii.eqlIgnoreCase(tok, "table")) {
+                    if (has_inside) return null;
+                    has_inside = true;
+                    inside = DisplayInside.Table;
+                } else if (std.ascii.eqlIgnoreCase(tok, "list-item")) {
+                    if (has_list_item) return null;
+                    has_list_item = true;
+                } else {
+                    return null;
+                }
+            }
+            if (tok_count < 2) return null;
+            if (has_list_item && has_inside && inside != DisplayInside.Flow && inside != DisplayInside.FlowRoot) {
+                return null;
+            }
+            return Display {
+                is_keyword: false,
+                pair: DisplayPair {
+                    outside: outside,
+                    inside: inside,
+                    is_list_item: has_list_item,
+                },
+            };
+        }
         return null;
     }
 
@@ -17363,7 +17425,7 @@ pub struct Cascade {
             if (cst.display.isNone()) return;
             is_contents = cst.display.isContents();
             if (!is_contents) {
-                const is_list_item = cst.display.isListItem() || cnode.hasTag("li");
+                const is_list_item = cst.display.isListItem() || (cnode.hasTag("li") && cst.weights[PROP_DISPLAY] == 0);
                 const is_list_container = (cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu")) && !cst.has_counter_reset;
                 const resets_cname = !is_root_reset && (Cascade.styleHasCounterReset(cst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container));
                 if (resets_cname) return;
@@ -17596,7 +17658,8 @@ pub struct Cascade {
                     }
                     if (st.counter_inc_count == 0) inc_list_item = true; // counter-increment: none
                 }
-                if (!inc_list_item && (st.display.isListItem() || node.hasTag("li"))) {
+                const is_li_elem = st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0);
+                if (!inc_list_item && is_li_elem) {
                     const delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
                     stack.increment("list-item", delta);
                 }
@@ -17620,7 +17683,7 @@ pub struct Cascade {
                     }
                 }
 
-                if (st.display.isListItem() || node.hasTag("li")) {
+                if (is_li_elem) {
                     if (li_val := stack.getCounterValue("list-item")) {
                         st.resolved_list_item_val = li_val;
                         st.has_resolved_list_item_val = true;

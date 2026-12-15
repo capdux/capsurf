@@ -114,6 +114,12 @@ fn ma_mapDisplay(d: Display): stylo.DisplayKind {
         return stylo.DisplayKind.Block;
     }
     if (d.pair.is_list_item) {
+        if (d.pair.outside == DisplayOutside.Inline) {
+            if (d.pair.inside == DisplayInside.FlowRoot) {
+                return stylo.DisplayKind.InlineBlock;
+            }
+            return stylo.DisplayKind.Inline;
+        }
         return stylo.DisplayKind.ListItem;
     }
     if (d.pair.inside == DisplayInside.Flow) {

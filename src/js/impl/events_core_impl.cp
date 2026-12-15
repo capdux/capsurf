@@ -120,6 +120,7 @@ struct EventsCoreState {
     ws_add: JSValue,
     ws_delete: JSValue,
     current_event: JSValue,
+    next_listener_id: u64,
     error_reporting_depth: i32,
     in_report_error: bool,
 }
@@ -159,6 +160,7 @@ struct ListenerEntry {
     removed: bool,
     signal: JSValue,
     on_abort: JSValue,
+    id: u64,
 }
 
 struct ListenerBucket {
@@ -1417,11 +1419,34 @@ fn isGlobalOrWindow(ctx: *JSContext, obj: JSValue): bool {
     return false;
 }
 
+fn getGlobalCurrentEvent(ctx: *JSContext, core: *EventsCoreState): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const v = getPropStr(ctx, global, "_currentEvent");
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return JS_DupValue(ctx, core.current_event);
+    }
+    if (!jsIsUndefined(v)) return v;
+    JS_FreeValue(ctx, v);
+    return JS_DupValue(ctx, core.current_event);
+}
+
+fn setGlobalCurrentEvent(ctx: *JSContext, core: *EventsCoreState, ev: JSValue) {
+    JS_FreeValue(ctx, core.current_event);
+    core.current_event = JS_DupValue(ctx, ev);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (unsafe { JS_SetPropertyStr(ctx, global, "_currentEvent", JS_DupValue(ctx, ev)) } < 0) {
+        clearPendingException(ctx);
+    }
+}
+
 @c fn qjs_capsurf_get_window_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const win = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (!jsToBool(ctx, win) || isGlobalOrWindow(ctx, win)) {
-        if (core := getCoreState(ctx)) return JS_DupValue(ctx, core.current_event);
+        if (core := getCoreState(ctx)) return getGlobalCurrentEvent(ctx, core);
         return jsUndefined();
     }
     const ev = getPropStr(ctx, win, "event");
@@ -1438,8 +1463,7 @@ fn isGlobalOrWindow(ctx: *JSContext, obj: JSValue): bool {
     const ev = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     if (!jsToBool(ctx, win) || isGlobalOrWindow(ctx, win)) {
         if (core := getCoreState(ctx)) {
-            JS_FreeValue(ctx, core.current_event);
-            core.current_event = JS_DupValue(ctx, ev);
+            setGlobalCurrentEvent(ctx, core, ev);
         }
         return jsUndefined();
     }
@@ -1742,6 +1766,7 @@ fn getHandlerSlotsData(ctx: *JSContext, core: *EventsCoreState, target: JSValue,
 }
 
 fn getHydratedSetData(ctx: *JSContext, core: *EventsCoreState, target: JSValue, create: bool): (*HydratedSetData)? {
+    if (target.tag != JS_TAG_OBJECT) return null;
     const holder = wmGet(ctx, core, core.hydrated_handlers_wm, target);
     if (holder.tag == JS_TAG_OBJECT) {
         defer JS_FreeValue(ctx, holder);
@@ -1763,7 +1788,16 @@ fn getHydratedSetData(ctx: *JSContext, core: *EventsCoreState, target: JSValue, 
     * = unsafe { JS_SetOpaque(new_holder, @ptrCast(d)) };
     wmSet(ctx, core, core.hydrated_handlers_wm, target, new_holder);
     JS_FreeValue(ctx, new_holder);
-    return d;
+    const verify = wmGet(ctx, core, core.hydrated_handlers_wm, target);
+    if (verify.tag == JS_TAG_OBJECT) {
+        defer JS_FreeValue(ctx, verify);
+        if (ptr := JS_GetOpaque(verify, g_hydrated_set_class_id)) {
+            return unsafe { @as(*HydratedSetData, @ptrCast(ptr)) };
+        }
+    } else {
+        JS_FreeValue(ctx, verify);
+    }
+    return null;
 }
 
 fn hasHydratedProp(d: *HydratedSetData, prop_name: []const u8): bool {
@@ -2428,7 +2462,9 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         removed: false,
         signal: jsUndefined(),
         on_abort: jsUndefined(),
+        id: core.next_listener_id,
     };
+    core.next_listener_id += 1;
 
     if (signal.tag == JS_TAG_OBJECT) {
         const sig_add = getPropStr(ctx, signal, "addEventListener");
@@ -2993,6 +3029,22 @@ fn invokePhaseEntry(
                         if (phase == PHASE_BUBBLING && item.capture) continue;
                         if (check_cap && item.capture != want_cap) continue;
 
+                        // Re-check live listener list in case an earlier listener removed/aborted this entry
+                        let still_live = false;
+                        if (live_map := getListenersMap(ctx, core, entry, false)) {
+                            if (live_bucket := findOrCreateBucket(live_map, lookup_type, false)) {
+                                let li: usize = 0;
+                                while (li < live_bucket.entries.items.len) : (li += 1) {
+                                    const le = live_bucket.entries.items[li];
+                                    if (le.id == item.id && !le.removed) {
+                                        still_live = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (!still_live) continue;
+
                         if (item.once) {
                             const rem_fn = getPropStr(ctx, entry, "removeEventListener");
                             if (JS_IsFunction(ctx, rem_fn)) {
@@ -3009,10 +3061,9 @@ fn invokePhaseEntry(
                         if (s := ev_state) s.in_passive_listener = item.passive;
 
                         const cb_realm = getCallbackRealmNative(ctx, item.callback);
-                        const saved_realm_ev = if (isGlobalOrWindow(ctx, cb_realm)) JS_DupValue(ctx, core.current_event) else getPropStr(ctx, cb_realm, "event");
+                        const saved_realm_ev = if (isGlobalOrWindow(ctx, cb_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, cb_realm, "event");
                         if (isGlobalOrWindow(ctx, cb_realm)) {
-                            JS_FreeValue(ctx, core.current_event);
-                            core.current_event = if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event);
+                            setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);
                         } else if (cb_realm.tag == JS_TAG_OBJECT) {
                             * = unsafe { JS_SetPropertyStr(ctx, cb_realm, "event", if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event)) };
                         }
@@ -3029,7 +3080,11 @@ fn invokePhaseEntry(
                             }
                         } else if (item.callback.tag == JS_TAG_OBJECT) {
                             const handle_fn = getPropStr(ctx, item.callback, "handleEvent");
-                            if (!JS_IsFunction(ctx, handle_fn)) {
+                            if (jsIsException(handle_fn)) {
+                                const exc = JS_GetException(ctx);
+                                reportListenerError(ctx, core, exc, item.callback);
+                                JS_FreeValue(ctx, exc);
+                            } else if (!JS_IsFunction(ctx, handle_fn)) {
                                 JS_FreeValue(ctx, handle_fn);
                                 let r_te = getPropStr(ctx, cb_realm, "TypeError");
                                 if (!JS_IsFunction(ctx, r_te)) {
@@ -3064,8 +3119,8 @@ fn invokePhaseEntry(
                         }
 
                         if (isGlobalOrWindow(ctx, cb_realm)) {
-                            JS_FreeValue(ctx, core.current_event);
-                            core.current_event = saved_realm_ev;
+                            setGlobalCurrentEvent(ctx, core, saved_realm_ev);
+                            JS_FreeValue(ctx, saved_realm_ev);
                         } else {
                             if (cb_realm.tag == JS_TAG_OBJECT) {
                                 * = unsafe { JS_SetPropertyStr(ctx, cb_realm, "event", saved_realm_ev) };
@@ -3194,10 +3249,9 @@ fn invokePhaseEntry(
         defer JS_FreeValue(ctx, fn_val);
         if (JS_IsFunction(ctx, fn_val) && !isEventImmediateStopped(ctx, ev_state, event)) {
             const fn_realm = getCallbackRealmNative(ctx, fn_val);
-            const saved_fn_ev = if (isGlobalOrWindow(ctx, fn_realm)) JS_DupValue(ctx, core.current_event) else getPropStr(ctx, fn_realm, "event");
+            const saved_fn_ev = if (isGlobalOrWindow(ctx, fn_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, fn_realm, "event");
             if (isGlobalOrWindow(ctx, fn_realm)) {
-                JS_FreeValue(ctx, core.current_event);
-                core.current_event = if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event);
+                setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);
             } else if (fn_realm.tag == JS_TAG_OBJECT) {
                 * = unsafe { JS_SetPropertyStr(ctx, fn_realm, "event", if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event)) };
             }
@@ -3290,8 +3344,8 @@ fn invokePhaseEntry(
             }
 
             if (isGlobalOrWindow(ctx, fn_realm)) {
-                JS_FreeValue(ctx, core.current_event);
-                core.current_event = saved_fn_ev;
+                setGlobalCurrentEvent(ctx, core, saved_fn_ev);
+                JS_FreeValue(ctx, saved_fn_ev);
             } else {
                 if (fn_realm.tag == JS_TAG_OBJECT) {
                     * = unsafe { JS_SetPropertyStr(ctx, fn_realm, "event", saved_fn_ev) };
@@ -3334,9 +3388,11 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         s.dispatched = true;
     }
 
-    const prev_win_event = JS_DupValue(ctx, core.current_event);
+    const prev_win_event = getGlobalCurrentEvent(ctx, core);
     let post_path = jsNull();
     let post_orig_related = jsNull();
+    let post_final_related = jsUndefined();
+    let post_skip_all = false;
     let post_composed = false;
     let post_target = JS_DupValue(ctx, target);
     let post_target_root = jsNull();
@@ -3355,7 +3411,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
         }
         const out_root = getNodeRoot(ctx, outermost);
-        const clear_target = post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed);
+        const clear_target = post_skip_all || (post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed));
         if (s := ev_state) {
             s.is_dispatching = false;
             s.event_phase = PHASE_NONE;
@@ -3376,6 +3432,8 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             if (jsToBool(ctx, post_orig_related)) {
                 if (clear_target || (post_related_in_shadow && jsSameObj(out_root, post_related_root))) {
                     setRetargetedRelated(ctx, event, ev_state, jsNull());
+                } else if (!jsIsUndefined(post_final_related)) {
+                    setRetargetedRelated(ctx, event, ev_state, post_final_related);
                 } else {
                     const rt_rel = retargetEventTarget(ctx, post_orig_related, outermost);
                     setRetargetedRelated(ctx, event, ev_state, rt_rel);
@@ -3396,11 +3454,12 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         JS_FreeValue(ctx, outermost);
         JS_FreeValue(ctx, post_path);
         JS_FreeValue(ctx, post_orig_related);
+        JS_FreeValue(ctx, post_final_related);
         JS_FreeValue(ctx, post_target);
         JS_FreeValue(ctx, post_target_root);
         JS_FreeValue(ctx, post_related_root);
-        JS_FreeValue(ctx, core.current_event);
-        core.current_event = prev_win_event;
+        setGlobalCurrentEvent(ctx, core, prev_win_event);
+        JS_FreeValue(ctx, prev_win_event);
     }
 
     if (trusted && target.tag == JS_TAG_OBJECT) {
@@ -3682,6 +3741,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
         }
         if (skip_all) {
+            post_skip_all = true;
             JS_FreeValue(ctx, path);
             JS_FreeValue(ctx, closed_snapshot);
             if (s := ev_state) {
@@ -3694,6 +3754,12 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const res = jsBool(!jsToBool(ctx, cv));
             JS_FreeValue(ctx, cv);
             return res;
+        }
+        if (path_idx > 0) {
+            const pre_outer = JS_GetPropertyUint32(ctx, path, path_idx - 1);
+            JS_FreeValue(ctx, post_final_related);
+            post_final_related = retargetEventTarget(ctx, orig_related, pre_outer);
+            JS_FreeValue(ctx, pre_outer);
         }
     }
 
@@ -3856,7 +3922,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         }
         const pre_out_root = getNodeRoot(ctx, pre_out);
         const pre_t_root = getNodeRoot(ctx, post_target);
-        const pre_clear = isShadowRootNode(ctx, pre_t_root) && (jsSameObj(pre_out_root, pre_t_root) || !post_composed);
+        const pre_clear = (isShadowRootNode(ctx, pre_t_root) && (jsSameObj(pre_out_root, pre_t_root) || !post_composed)) || post_related_in_shadow;
         if (s := ev_state) {
             s.event_phase = PHASE_NONE;
             JS_FreeValue(ctx, s.current_target);
@@ -3958,21 +4024,25 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 JS_FreeValue(ctx, ev_ctor);
             }
         } else if (act_info.kind == 3) {
-            const hba = getPropStr(ctx, global, "handleButtonActivation");
-            if (JS_IsFunction(ctx, hba)) {
-                let args: [1]JSValue = [act_el];
-                const r = unsafe { JS_Call(ctx, hba, global, 1, @ptrCast(&args[0])) };
-                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            if (!isElementDisabledForActivation(ctx, act_el)) {
+                const hba = getPropStr(ctx, global, "handleButtonActivation");
+                if (JS_IsFunction(ctx, hba)) {
+                    let args: [1]JSValue = [act_el];
+                    const r = unsafe { JS_Call(ctx, hba, global, 1, @ptrCast(&args[0])) };
+                    if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+                }
+                JS_FreeValue(ctx, hba);
             }
-            JS_FreeValue(ctx, hba);
         } else if (act_info.kind == 4) {
-            const nfc = getPropStr(ctx, global, "__capsurf_notifyFileChooser");
-            if (JS_IsFunction(ctx, nfc)) {
-                let args: [1]JSValue = [act_el];
-                const r = unsafe { JS_Call(ctx, nfc, global, 1, @ptrCast(&args[0])) };
-                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            if (!isElementDisabledForActivation(ctx, act_el)) {
+                const nfc = getPropStr(ctx, global, "__capsurf_notifyFileChooser");
+                if (JS_IsFunction(ctx, nfc)) {
+                    let args: [1]JSValue = [act_el];
+                    const r = unsafe { JS_Call(ctx, nfc, global, 1, @ptrCast(&args[0])) };
+                    if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+                }
+                JS_FreeValue(ctx, nfc);
             }
-            JS_FreeValue(ctx, nfc);
         } else if (act_info.kind == 5) {
             const ce_v = getPropStr(ctx, act_el, "isContentEditable");
             const is_ce = !jsIsException(ce_v) && jsToBool(ctx, ce_v);
@@ -4318,6 +4388,38 @@ fn defineNonEnumGetterSetter(
     * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_CONFIGURABLE);
 }
 
+@c fn qjs_event_state_compat_get_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const ev = unsafe { func_data[0] };
+    if (s := getEventState(ctx, ev)) return jsBool(s.initialized);
+    return jsTrue();
+}
+
+@c fn qjs_event_state_compat_set_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const ev = unsafe { func_data[0] };
+    const val = if (argc >= 1) unsafe { argv[0] } else jsFalse();
+    if (s := getEventState(ctx, ev)) {
+        s.initialized = jsToBool(ctx, val);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_event_state_compat_map_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const ev = unsafe { argv[0] };
+    if (getEventState(ctx, ev) == null) return jsUndefined();
+    const proxy = JS_NewObject(ctx);
+    let fdata: [1]JSValue = [ev];
+    const g_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_event_state_compat_get_init, "get initialized", 0, 0, 1, @ptrCast(&fdata[0])) };
+    const s_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_event_state_compat_set_init, "set initialized", 1, 0, 1, @ptrCast(&fdata[0])) };
+    const atom = JS_NewAtom(ctx, "initialized");
+    * = JS_DefinePropertyGetSet(ctx, proxy, atom, g_fn, s_fn, JS_PROP_CONFIGURABLE);
+    JS_FreeAtom(ctx, atom);
+    return proxy;
+}
+
 pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. Register internal helper classes
     registerInternalClass(rt, &g_events_core_state_class_id, "__CapsurfEventsCoreState", qjs_events_core_state_finalizer, qjs_events_core_state_gc_mark);
@@ -4351,6 +4453,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
             ws_add: getPropStr(ctx, ws_proto, "add"),
             ws_delete: getPropStr(ctx, ws_proto, "delete"),
             current_event: jsUndefined(),
+            next_listener_id: 1,
             error_reporting_depth: 0,
             in_report_error: false,
         };
@@ -4459,6 +4562,13 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_recordCanonicalId", JS_NewCFunction2(ctx, qjs_capsurf_record_canonical_id, "__capsurf_recordCanonicalId", 1, JS_CFUNC_generic, 0), JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_getCanonicalId", JS_NewCFunction2(ctx, qjs_capsurf_get_canonical_id, "__capsurf_getCanonicalId", 1, JS_CFUNC_generic, 0), JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_filterComposedPath", JS_NewCFunction2(ctx, qjs_capsurf_filter_composed_path, "__capsurf_filterComposedPath", 3, JS_CFUNC_generic, 0), JS_PROP_C_W_E);
+    }
+
+    // Legacy _eventState compat shim for document.createEvent() uninitialized flag
+    const ev_state_compat = JS_NewObject(ctx);
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, ev_state_compat, "get", JS_NewCFunction2(ctx, qjs_event_state_compat_map_get, "get", 1, JS_CFUNC_generic, 0), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, global_obj, "_eventState", ev_state_compat, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
 
     const win = getPropStr(ctx, global_obj, "window");

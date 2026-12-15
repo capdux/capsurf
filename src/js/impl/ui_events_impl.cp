@@ -452,9 +452,19 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     return jsFloat(d.which);
 }
 
+fn isEventDispatching(ctx: *JSContext, this_val: JSValue): bool {
+    const ep = unsafe { JS_GetPropertyStr(ctx, this_val, "eventPhase") };
+    if (jsIsException(ep)) return false;
+    defer JS_FreeValue(ctx, ep);
+    let phase: i32 = 0;
+    * = JS_ToInt32(ctx, &phase, ep);
+    return phase != 0;
+}
+
 @c fn qjs_uievent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_uievent_class_id);
     if (ptr == null) return jsException();
+    if (isEventDispatching(ctx, this_val)) return jsUndefined();
     if (!callThisInitEvent(ctx, this_val, argc, argv)) return jsException();
 
     const d = unsafe { @as(*UIEventData, @ptrCast(ptr.?)) };
@@ -812,6 +822,7 @@ fn checkModifierName(ctx: *JSContext, name_val: JSValue, alt: bool, ctrl: bool, 
 @c fn qjs_mouseevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_mouseevent_class_id);
     if (ptr == null) return jsException();
+    if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
     if (JS_IsFunction(ctx, init_ui)) {
@@ -1055,6 +1066,7 @@ fn deriveKeyLocation(code: []const u8): f64 {
 @c fn qjs_keyboardevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_keyboardevent_class_id);
     if (ptr == null) return jsException();
+    if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
     if (JS_IsFunction(ctx, init_ui)) {
@@ -1487,6 +1499,7 @@ struct CompositionEventData {
 @c fn qjs_compositionevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_compositionevent_class_id);
     if (ptr == null) return jsException();
+    if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
     if (JS_IsFunction(ctx, init_ui)) {
@@ -1593,6 +1606,7 @@ struct TextEventData {
 @c fn qjs_textevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_textevent_class_id);
     if (ptr == null) return jsException();
+    if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
     if (JS_IsFunction(ctx, init_ui)) {

@@ -3966,7 +3966,41 @@ fn extIsNegativeScrollAxis(ctx: *JSContext, global: JSValue, el: JSValue, is_ver
     }
 }
 
+fn extIsScrollableTextInput(ctx: *JSContext, el: JSValue): bool {
+    let tag_buf: [32]u8 = [0; 32];
+    const tag = extGetPropStringAlloc(ctx, el, "tagName", tag_buf[0..]);
+    if (std.ascii.eqlIgnoreCase(tag, "textarea")) return true;
+    if (!std.ascii.eqlIgnoreCase(tag, "input")) return false;
+    let type_buf: [32]u8 = [0; 32];
+    const inp_type = extAsciiTrim(extGetPropStringAlloc(ctx, el, "type", type_buf[0..]));
+    if (inp_type.len == 0) return true;
+    return std.ascii.eqlIgnoreCase(inp_type, "text") ||
+        std.ascii.eqlIgnoreCase(inp_type, "search") ||
+        std.ascii.eqlIgnoreCase(inp_type, "url") ||
+        std.ascii.eqlIgnoreCase(inp_type, "tel") ||
+        std.ascii.eqlIgnoreCase(inp_type, "email") ||
+        std.ascii.eqlIgnoreCase(inp_type, "password") ||
+        std.ascii.eqlIgnoreCase(inp_type, "number");
+}
+
+fn extTextInputMinScrollWidth(ctx: *JSContext, el: JSValue): f64 {
+    if (!extIsScrollableTextInput(ctx, el)) return 0.0;
+    const val_js = JS_GetPropertyStr(ctx, el, "value");
+    if (jsIsException(val_js)) {
+        extClearExc(ctx);
+        return 0.0;
+    }
+    defer JS_FreeValue(ctx, val_js);
+    if (val_js.tag != JS_TAG_STRING) return 0.0;
+    let vlen: usize = 0;
+    const vp = JS_ToCStringLen2(ctx, &vlen, val_js, 0);
+    if (vp == null) return 0.0;
+    JS_FreeCString(ctx, vp);
+    return @as(f64, @floatFromInt(vlen)) * 8.0;
+}
+
 fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
+    if (extIsScrollableTextInput(ctx, el)) return true;
     const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
     defer JS_FreeValue(ctx, gcs);
     if (!JS_IsFunction(ctx, gcs)) return true;
@@ -5855,7 +5889,8 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 
     const m = extComputeScrollMetrics(ctx, st, global, this_val);
     if (!m.use_orig) {
-        return jsFloat(@round(m.max_w));
+        const min_w = extTextInputMinScrollWidth(ctx, this_val);
+        return jsFloat(@round(@max(m.max_w, min_w)));
     }
 
     if (JS_IsFunction(ctx, st.orig_scroll_width_get)) {

@@ -557,10 +557,62 @@ fn resolveIsolatingRunSequence(
     }
 }
 
+/// UAX #9 L4: Return the mirrored glyph codepoint for Bidi_Mirrored characters
+/// when rendered at an odd (RTL) resolved embedding level.
+pub fn bidiMirrorChar(cp: u32): u32 {
+    return switch (cp) {
+        '(' => ')',
+        ')' => '(',
+        '<' => '>',
+        '>' => '<',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        0x00AB => 0x00BB,
+        0x00BB => 0x00AB,
+        0x2039 => 0x203A,
+        0x203A => 0x2039,
+        0x2045 => 0x2046,
+        0x2046 => 0x2045,
+        0x2329 => 0x232A,
+        0x232A => 0x2329,
+        0x27E8 => 0x27E9,
+        0x27E9 => 0x27E8,
+        0x3008 => 0x3009,
+        0x3009 => 0x3008,
+        0x300A => 0x300B,
+        0x300B => 0x300A,
+        0x300C => 0x300D,
+        0x300D => 0x300C,
+        0x300E => 0x300F,
+        0x300F => 0x300E,
+        0x3010 => 0x3011,
+        0x3011 => 0x3010,
+        0xFF08 => 0xFF09,
+        0xFF09 => 0xFF08,
+        0xFF1C => 0xFF1E,
+        0xFF1E => 0xFF1C,
+        0xFF3B => 0xFF3D,
+        0xFF3D => 0xFF3B,
+        0xFF5B => 0xFF5D,
+        0xFF5D => 0xFF5B,
+        * => cp,
+    };
+}
+
 /// Reorders a paragraph of codepoints into visual order using UAX #9.
 /// Writes original indices into `out_indices[0..n]` and returns `n`.
 pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): usize {
-    const n = @min(cps.len, @min(out_indices.len, MAX_BIDI_LEN));
+    let dummy_levels: [MAX_BIDI_LEN]u8 = [0; MAX_BIDI_LEN];
+    return reorderVisualWithLevels(cps, base_rtl, out_indices, dummy_levels[0..]);
+}
+
+/// Reorders a paragraph of codepoints into visual order using UAX #9.
+/// Writes original indices into `out_indices[0..n]` and resolved embedding levels
+/// (indexed by original logical position) into `out_levels[0..n]`, and returns `n`.
+pub fn reorderVisualWithLevels(cps: []const u32, base_rtl: bool, out_indices: []usize, out_levels: []u8): usize {
+    const n = @min(cps.len, @min(out_indices.len, @min(out_levels.len, MAX_BIDI_LEN)));
     if (n == 0) return 0;
 
     let orig_types: [MAX_BIDI_LEN]BidiClass = [BidiClass.ON; MAX_BIDI_LEN];
@@ -673,6 +725,13 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
         }
     }
 
+    // Snapshot explicit embedding levels before BD13 so sos/eos use pre-implicit levels (UAX #9 X10).
+    let explicit_levels: [MAX_BIDI_LEN]u8 = [0; MAX_BIDI_LEN];
+    let el_i: usize = 0;
+    while (el_i < n) : (el_i += 1) {
+        explicit_levels[el_i] = levels[el_i];
+    }
+
     // BD13: Build isolating run sequences (group maximal level runs linked by LRI/RLI/FSI -> matching PDI)
     let visited: [MAX_BIDI_LEN]bool = [false; MAX_BIDI_LEN];
     let seq_buf: [MAX_BIDI_LEN]usize = [0; MAX_BIDI_LEN];
@@ -684,7 +743,7 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
             visited[idx3] = true;
             continue;
         }
-        const run_lvl = levels[idx3];
+        const run_lvl = explicit_levels[idx3];
         let seq_len: usize = 0;
         let cur_pos: usize = idx3;
 
@@ -695,7 +754,7 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
             while (p > 0) {
                 p -= 1;
                 if (!isExplicitFormat(orig_types[p])) {
-                    prev_lvl = levels[p];
+                    prev_lvl = explicit_levels[p];
                     break;
                 }
             }
@@ -704,7 +763,7 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
 
         let last_idx: usize = idx3;
         while (cur_pos < n) {
-            if (visited[cur_pos] || levels[cur_pos] != run_lvl) break;
+            if (visited[cur_pos] || explicit_levels[cur_pos] != run_lvl) break;
             if (isExplicitFormat(orig_types[cur_pos])) {
                 visited[cur_pos] = true;
                 cur_pos += 1;
@@ -727,7 +786,7 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
         let q: usize = last_idx + 1;
         while (q < n) : (q += 1) {
             if (!isExplicitFormat(orig_types[q])) {
-                next_lvl = levels[q];
+                next_lvl = explicit_levels[q];
                 break;
             }
         }
@@ -782,6 +841,12 @@ pub fn reorderVisual(cps: []const u32, base_rtl: bool, out_indices: []usize): us
             if (lvl == 0) break;
             lvl -= 1;
         }
+    }
+
+    // Export resolved embedding levels for UAX #9 L4 mirroring
+    let li: usize = 0;
+    while (li < n) : (li += 1) {
+        out_levels[li] = levels[li];
     }
 
     return n;
