@@ -1616,6 +1616,7 @@ fn fsGetOrCreateUnscopables(ctx: *JSContext, proto: JSValue): JSValue {
     JS_FreeValue(ctx, existing);
 
     const obj = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, obj, jsNull());
     * = JS_DefinePropertyValue(ctx, proto, atom, JS_DupValue(ctx, obj), JS_PROP_CONFIGURABLE);
     return obj;
 }

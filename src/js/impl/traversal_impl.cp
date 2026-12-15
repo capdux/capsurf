@@ -1231,9 +1231,14 @@ fn defineNodeFilterConst(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, val
     }
 }
 
+@c fn qjs_node_filter_illegal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
 pub fn registerTraversalClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
-    // NodeFilter
-    const nf_obj = JS_NewObject(ctx);
+    // NodeFilter (legacy callback interface object: must be a function without .prototype)
+    const nf_obj = unsafe { JS_NewCFunction2(ctx, qjs_node_filter_illegal, "NodeFilter", 0, 0, 0) };
     defineNodeFilterConst(ctx, nf_obj, "SHOW_ALL", SHOW_ALL);
     defineNodeFilterConst(ctx, nf_obj, "SHOW_ELEMENT", SHOW_ELEMENT);
     defineNodeFilterConst(ctx, nf_obj, "SHOW_ATTRIBUTE", SHOW_ATTRIBUTE);

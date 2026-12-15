@@ -5852,3 +5852,7 @@
 - **+17 PASS files, -4 TIMEOUTs, +8,999 passing subtests** in one batch (`24s` rebuild, 6/6 targeted tests green in 1.5s):
   - `/css/css-color/parsing/`: `22/42 → 30/43` via zero-rebuild re-verification, then **`34/43`** via `cssom_norm_impl.cp` (`hsl`/`hwb` `none`, `lab` `calc()` alpha, `color()` `calc(NaN)`).
   - `/dom/nodes/`: **`244/251 (97.2%)`** via exact-case `getAttribute` and `leading_comments`/`doctype` ordering.
+
+### Phase 1658 (2026-12-15)
+- Closed 5 WebIDL binding defects (`fragment_shadow_impl.cp`, `url_impl.cp`, `traversal_impl.cp`, `window_core_env_impl.cp`, `cssom_rules_impl.cp`), lifting `/webidl/ecmascript-binding/` to **`23/41`**.
+- **Strategic pivot**: SQL error-signature clustering revealed **4 systemic bottlenecks account for >85% of all remaining failures** — led by `wasm/` (`345` files, `142,776` subtests = `66.9%` of all failing subtests), where `window_tail_globals_impl.cp:2809` is currently a 4-module stub despite `vendor/wasm-micro-runtime` (WAMR) already being vendored. Switching Phase 1659+ from leaf-directory chasing to systemic high-leverage fixes.

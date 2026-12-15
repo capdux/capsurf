@@ -791,12 +791,46 @@ fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
         let aw_proto = unsafe { JS_GetPropertyStr(ctx, active_window, "prototype") };
         if (!wceIsObj(aw_proto) || wceSameObj(aw_proto, obj_proto)) {
             JS_FreeValue(ctx, aw_proto);
-            aw_proto = wceObjectCreate(ctx, et_proto);
+            const win_props = wceObjectCreate(ctx, et_proto);
+            const sym_ctor_wp = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+            const tag_sym_wp = unsafe { JS_GetPropertyStr(ctx, sym_ctor_wp, "toStringTag") };
+            if (!jsIsUndefined(tag_sym_wp) && !jsIsException(tag_sym_wp)) {
+                const tag_desc_wp = JS_NewObject(ctx);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, tag_desc_wp, "value", jsNewString(ctx, "WindowProperties"));
+                    * = JS_SetPropertyStr(ctx, tag_desc_wp, "writable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, tag_desc_wp, "enumerable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, tag_desc_wp, "configurable", jsBool(true));
+                }
+                * = wceDefinePropDesc(ctx, win_props, tag_sym_wp, tag_desc_wp);
+                JS_FreeValue(ctx, tag_desc_wp);
+            }
+            JS_FreeValue(ctx, tag_sym_wp);
+            JS_FreeValue(ctx, sym_ctor_wp);
+            aw_proto = wceObjectCreate(ctx, win_props);
+            JS_FreeValue(ctx, win_props);
             unsafe { * = JS_SetPropertyStr(ctx, active_window, "prototype", JS_DupValue(ctx, aw_proto)); }
         } else if (JS_IsFunction(ctx, et_ctor) && wceIsObj(et_proto)) {
             const cur_p = JS_GetPrototype(ctx, aw_proto);
-            if (wceSameObj(cur_p, obj_proto)) {
-                if (JS_SetPrototype(ctx, aw_proto, et_proto) < 0) wceClearExc(ctx);
+            if (wceSameObj(cur_p, obj_proto) || wceSameObj(cur_p, et_proto)) {
+                const win_props = wceObjectCreate(ctx, et_proto);
+                const sym_ctor_wp = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+                const tag_sym_wp = unsafe { JS_GetPropertyStr(ctx, sym_ctor_wp, "toStringTag") };
+                if (!jsIsUndefined(tag_sym_wp) && !jsIsException(tag_sym_wp)) {
+                    const tag_desc_wp = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, tag_desc_wp, "value", jsNewString(ctx, "WindowProperties"));
+                        * = JS_SetPropertyStr(ctx, tag_desc_wp, "writable", jsBool(false));
+                        * = JS_SetPropertyStr(ctx, tag_desc_wp, "enumerable", jsBool(false));
+                        * = JS_SetPropertyStr(ctx, tag_desc_wp, "configurable", jsBool(true));
+                    }
+                    * = wceDefinePropDesc(ctx, win_props, tag_sym_wp, tag_desc_wp);
+                    JS_FreeValue(ctx, tag_desc_wp);
+                }
+                JS_FreeValue(ctx, tag_sym_wp);
+                JS_FreeValue(ctx, sym_ctor_wp);
+                if (JS_SetPrototype(ctx, aw_proto, win_props) < 0) wceClearExc(ctx);
+                JS_FreeValue(ctx, win_props);
             }
             JS_FreeValue(ctx, cur_p);
         }

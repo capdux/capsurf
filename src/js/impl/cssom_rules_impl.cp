@@ -6861,6 +6861,8 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     defer JS_FreeValue(ctx, arr_ctor);
     const arr_proto = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "prototype") };
     defer JS_FreeValue(ctx, arr_proto);
+    const obs_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, obs_proto, arr_proto);
     const muts: [5][*:0]const u8 = [
         @as([*:0]const u8, "push"),
         @as([*:0]const u8, "pop"),
@@ -6873,10 +6875,12 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
         if (JS_IsFunction(ctx, orig_fn)) {
             let fd: [2]JSValue = [target, orig_fn];
             const wfn = unsafe { JS_NewCFunctionData2(ctx, qjs_cr_adopted_mutator_wrap, m, 0, 0, 2, @ptrCast(&fd[0])) };
-            unsafe { * = JS_DefinePropertyValueStr(ctx, arr, m, wfn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, obs_proto, m, wfn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
         }
         JS_FreeValue(ctx, orig_fn);
     }
+    * = JS_SetPrototype(ctx, arr, obs_proto);
+    JS_FreeValue(ctx, obs_proto);
     return arr;
 }
 

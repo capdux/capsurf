@@ -20,6 +20,7 @@ import {
     JS_SetPrototype,
     JS_SetConstructor,
     JS_GetGlobalObject,
+    JS_GetProperty,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyStr,
@@ -55,6 +56,10 @@ import {
     jsIsNull,
     jsIsException,
 } from "../qjs_engine.cp";
+@c {
+    "quickjs.h",
+    fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
+}
 import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
@@ -2829,8 +2834,30 @@ pub fn registerURLClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) 
     * = JS_NewClass(rt, g_url_sp_iter_class_id, &iter_def);
     webidlRegisterDescriptor(g_url_sp_iter_class_id, 0, "URLSearchParams Iterator");
     const iter_proto = JS_NewObject(ctx);
-    webidlDefineMethod(ctx, iter_proto, "next", qjs_sp_iter_next, 0);
     const iter_atom = getSymbolIteratorAtom(ctx);
+    if (iter_atom != 0) {
+        const arr_tmp = JS_NewArray(ctx);
+        const arr_iter_fn = JS_GetProperty(ctx, arr_tmp, iter_atom);
+        if (JS_IsFunction(ctx, arr_iter_fn)) {
+            let no_args: [1]JSValue = [ jsUndefined() ];
+            const arr_iter_obj = unsafe { JS_Call(ctx, arr_iter_fn, arr_tmp, 0, @ptrCast(&no_args[0])) };
+            if (!jsIsException(arr_iter_obj) && arr_iter_obj.tag == JS_TAG_OBJECT) {
+                const arr_iter_proto = JS_GetPrototype(ctx, arr_iter_obj);
+                if (arr_iter_proto.tag == JS_TAG_OBJECT) {
+                    const es_iter_proto = JS_GetPrototype(ctx, arr_iter_proto);
+                    if (es_iter_proto.tag == JS_TAG_OBJECT) {
+                        * = JS_SetPrototype(ctx, iter_proto, es_iter_proto);
+                    }
+                    JS_FreeValue(ctx, es_iter_proto);
+                }
+                JS_FreeValue(ctx, arr_iter_proto);
+            }
+            JS_FreeValue(ctx, arr_iter_obj);
+        }
+        JS_FreeValue(ctx, arr_iter_fn);
+        JS_FreeValue(ctx, arr_tmp);
+    }
+    webidlDefineMethod(ctx, iter_proto, "next", qjs_sp_iter_next, 0);
     if (iter_atom != 0) {
         const self_fn = unsafe { JS_NewCFunction2(ctx, qjs_sp_iter_self, "[Symbol.iterator]", 0, 0, 0) };
         * = JS_DefinePropertyValue(ctx, iter_proto, iter_atom, self_fn, JS_PROP_C_W_E);
