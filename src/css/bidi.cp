@@ -795,6 +795,17 @@ pub fn reorderVisualWithLevels(cps: []const u32, base_rtl: bool, out_indices: []
         resolveIsolatingRunSequence(seq_buf[0..seq_len], types[0..n], levels[0..n], sos, eos);
     }
 
+    // UAX #9 Section 5.2 (Retaining X9 Explicit Formatting Characters):
+    // Set the embedding level of retained X9 characters (LRE, RLE, LRO, RLO, PDF, BN)
+    // to the resolved level of the preceding character (or base_level at index 0),
+    // so they never split contiguous higher-level runs during L2 reordering.
+    let x9_i: usize = 0;
+    while (x9_i < n) : (x9_i += 1) {
+        if (isExplicitFormat(orig_types[x9_i])) {
+            levels[x9_i] = if (x9_i > 0) levels[x9_i - 1] else base_level;
+        }
+    }
+
     // L1 (simplified): Trailing whitespace/separators reset to base_level
     let tr: usize = n;
     while (tr > 0) {

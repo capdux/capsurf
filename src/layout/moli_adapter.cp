@@ -4,7 +4,7 @@
 
 import * as stylo from "cap:css/stylo";
 import { CssColor, CssUnit } from "cap:css";
-import { Document, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { Direction, UnicodeBidi } from "../css/bidi.cp";
 import {
     ComputedStyle,
@@ -1137,6 +1137,41 @@ pub fn computeMoliProjectedBoxesWithSticky(
             prohibits_subgrid: (cs.contain_layout || cs.contain_paint || (cs.container_type == ContainerType.Size) || (cs.container_type == ContainerType.InlineSize)),
             is_vertical_wm: is_vert_ct,
         };
+    }
+
+    // CSS Overflow 3 §3.1: When root `<html>` has `overflow: visible` (and no containment),
+    // propagate the first child `<body>`'s non-visible `overflow` to the viewport so `<body>`'s
+    // used `overflow` becomes `visible` (preventing `<body>` from establishing a BFC and
+    // blocking root/first-child margin collapsing).
+    if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len) {
+        const root_idx: usize = @as(usize, doc.root_element);
+        const root_node = &doc.nodes.items[root_idx];
+        const root_cs = &styles[root_idx];
+        const root_cv = &stylo_styles[root_idx];
+        if (root_node.hasTag("html")
+            && root_cv.box.display != .None
+            && root_cv.box.overflow_x == .Visible
+            && root_cv.box.overflow_y == .Visible
+            && !root_cs.contain_paint && !root_cs.contain_layout && !root_cs.contain_size)
+        {
+            let ch = root_node.first_child;
+            while (ch != NULL_NODE && @as(usize, ch) < styles.len) {
+                const cn = &doc.nodes.items[@as(usize, ch)];
+                if (cn.node_type == NodeType.Element && cn.hasTag("body")) {
+                    const b_idx: usize = @as(usize, ch);
+                    const b_cs = &styles[b_idx];
+                    if (stylo_styles[b_idx].box.display != .None
+                        && !b_cs.contain_paint && !b_cs.contain_layout && !b_cs.contain_size
+                        && (stylo_styles[b_idx].box.overflow_x != .Visible || stylo_styles[b_idx].box.overflow_y != .Visible))
+                    {
+                        stylo_styles[b_idx].box.overflow_x = .Visible;
+                        stylo_styles[b_idx].box.overflow_y = .Visible;
+                    }
+                    break;
+                }
+                ch = cn.next_sibling;
+            }
+        }
     }
 
     let grid_tracks_out = allocator.alloc(MoliGridUsedTracks, styles.len)?;

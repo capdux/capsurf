@@ -749,7 +749,7 @@ pub fn measureInlineText(
         @round(font_size * 0.20)
     else
         @round(font_size * (5.0 / 16.0));
-    const line_height: f32 = if (!style.line_height_is_normal && style.line_height_px > 0.0)
+    const line_height: f32 = if (!style.line_height_is_normal && style.line_height_px >= 0.0)
         style.line_height_px
     else
         nat_ascent + nat_descent;

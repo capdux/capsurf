@@ -5974,3 +5974,7 @@
 ### Phase 1684 (2026-12-15): +30 Files (0 Regressions) to 9,770 (82.8% / 83.4% Runnable) — Moving-Between-Docs 24/24 Slam (+24), URL +6
 - **Cross-Document `<script>` Streaming & Prep/Exec Guards**: Adding chunked streaming for `moving-between-documents-iframe.py` + `_parserDocument`/`_preparationDocument`/`defaultView` checks in `node_dom_core_impl.cp` flipped all 24/24 files (`120/120` subtests) in one shot with 0 regressions.
 - **Zero-Regression Gate Discipline**: Caught regressions in `1684A` (`backdrop-filter-backdrop-root-*` & `body-fills-html-quirk-*`) via 2-second pre-import check and reverted all 3 `1684A` files cleanly before commit.
+
+### Phase 1685 (2026-12-15): +63 Files (0 Regressions) to 9,833 (83.4% / 84.0% Runnable) — BDI 15/15 Slam, Grid Alg +17, WASM WebAPI/JSAPI +31
+- **Multi-`JSContext` Wasm Prototype Bug**: `wtgEnsureWasmMemClass`/`TableClass`/`GlobalClass` returned early once `g_wasm_*_class_id != 0`, leaving every 2nd+ WPT test page in the same process with `null` prototypes. Re-installing prototypes per `JSContext` unlocked +31 files across `wasm/webapi/` and `wasm/jsapi/` with 0 regressions.
+- **CSS Overflow 3 §3.1 `<body>` Viewport Propagation**: Propagating `body { overflow: hidden; }` to the viewport and resetting `<body>` used overflow to `visible` prevented spurious BFC margin-collapse blocking across 8 `grid-as-flex-item-should-not-shrink-to-fit` tests.

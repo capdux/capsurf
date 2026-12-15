@@ -854,6 +854,95 @@ fn td_gridAxisHasFixedZeroMax(
     return true;
 }
 
+fn td_trackIsFlexible(tf: taffy.TrackSizingFunction): bool {
+    if (tf.kind == .Fr) return true;
+    if (tf.kind == .MinMax && tf.max_kind == .Fr) return true;
+    return false;
+}
+
+/// CSS Grid §6.6: Returns true if the grid item explicitly spans >1 track on the
+/// given axis and at least one spanned track has a flexible (`fr`) max sizing function.
+fn td_gridItemSpansMultiWithFlex(
+    tracks: []const taffy.TrackSizingFunction,
+    c_gp: MoliGridItemPlacement?,
+    is_col: bool,
+): bool {
+    if (tracks.len < 2) return false;
+    const gp = c_gp ?? return false;
+    const st_line = if (is_col) gp.col_start else gp.row_start;
+    const en_line = if (is_col) gp.col_end else gp.row_end;
+    const sp_raw = if (is_col) gp.col_span else gp.row_span;
+    let start_idx: usize = 0;
+    let end_idx: usize = 0;
+    if (st_line > 0) {
+        start_idx = @intCast(st_line - 1);
+        if (en_line > st_line) {
+            end_idx = @intCast(en_line - 1);
+        } else if (sp_raw > 1) {
+            end_idx = start_idx + @as(usize, @intCast(sp_raw));
+        } else {
+            return false;
+        }
+    } else if (sp_raw > 1) {
+        start_idx = 0;
+        end_idx = @min(tracks.len, @as(usize, @intCast(sp_raw)));
+        // When start is auto, only return true if ALL possible spans include a flex track
+        // (e.g. all tracks are flexible).
+        let ti: usize = 0;
+        while (ti < tracks.len) : (ti += 1) {
+            if (!td_trackIsFlexible(tracks[ti])) return false;
+        }
+        return true;
+    } else {
+        return false;
+    }
+    if (end_idx <= start_idx + 1) return false;
+    const clamped_end = @min(end_idx, tracks.len);
+    let ti: usize = start_idx;
+    while (ti < clamped_end) : (ti += 1) {
+        if (td_trackIsFlexible(tracks[ti])) return true;
+    }
+    return false;
+}
+
+fn td_trackHasPercent(tf: taffy.TrackSizingFunction): bool {
+    if (tf.kind == .Percent) return true;
+    if (tf.kind == .MinMax && (tf.min_kind == .Percent || tf.max_kind == .Percent)) return true;
+    return false;
+}
+
+fn td_tracksHavePercent(tracks: []const taffy.TrackSizingFunction): bool {
+    for (tf of tracks) {
+        if (td_trackHasPercent(tf)) return true;
+    }
+    return false;
+}
+
+fn td_makeAutoPercentTracks(
+    allocator: std.mem.Allocator,
+    tracks: []const taffy.TrackSizingFunction,
+): ([]taffy.TrackSizingFunction)! {
+    let out = allocator.alloc(taffy.TrackSizingFunction, tracks.len)?;
+    let i: usize = 0;
+    while (i < tracks.len) : (i += 1) {
+        let tf = tracks[i];
+        if (tf.kind == .Percent) {
+            tf = taffy.TrackSizingFunction.auto();
+        } else if (tf.kind == .MinMax) {
+            if (tf.min_kind == .Percent) {
+                tf.min_kind = .Auto;
+                tf.min_value = 0.0;
+            }
+            if (tf.max_kind == .Percent) {
+                tf.max_kind = .Auto;
+                tf.max_value = 0.0;
+            }
+        }
+        out[i] = tf;
+    }
+    return out;
+}
+
 fn td_findRepeatCall(s: []const u8, start: usize): usize? {
     if (s.len < start + 7) return null;
     let i: usize = start;
@@ -5014,6 +5103,16 @@ fn td_buildTaffySubtree(
         const def_row = (parent_grid_flags & 2) != 0;
         const zero_max_col = (parent_grid_flags & 4) != 0;
         const zero_max_row = (parent_grid_flags & 8) != 0;
+        const multi_flex_col = (parent_grid_flags & 16) != 0;
+        const multi_flex_row = (parent_grid_flags & 32) != 0;
+
+        // CSS Grid §6.6: Automatic minimum size is 0 when spanning >1 track with >=1 flexible track.
+        if (multi_flex_col && style.min_size.width.isAuto() && style.overflow.x == .Visible) {
+            style.min_size.width = taffy.Dimension.length(0.0);
+        }
+        if (multi_flex_row && style.min_size.height.isAuto() && style.overflow.y == .Visible) {
+            style.min_size.height = taffy.Dimension.length(0.0);
+        }
 
         // CSS Grid §4 / §11.5: Grid item percentage sizes resolve against the grid AREA,
         // NOT the grid container. Materialize when the spanned tracks are definite in Pass 1;
@@ -5293,6 +5392,9 @@ fn td_buildTaffySubtree(
                     if (td_gridAxisHasFixedZeroMax(style.grid_template_columns, c_gp_opt, true)) {
                         child_grid_flags |= 4;
                     }
+                    if (td_gridItemSpansMultiWithFlex(style.grid_template_columns, c_gp_opt, true)) {
+                        child_grid_flags |= 16;
+                    }
                 }
                 if (style.grid_template_rows.len > 0) {
                     if (row_h := td_resolveDefiniteGridRowAreaHeight(&style, c_gp_opt, cur_avail_h)) {
@@ -5301,6 +5403,9 @@ fn td_buildTaffySubtree(
                     }
                     if (td_gridAxisHasFixedZeroMax(style.grid_template_rows, c_gp_opt, false)) {
                         child_grid_flags |= 8;
+                    }
+                    if (td_gridItemSpansMultiWithFlex(style.grid_template_rows, c_gp_opt, false)) {
+                        child_grid_flags |= 32;
                     }
                 }
             }
@@ -5794,8 +5899,138 @@ fn td_buildTaffySubtree(
         }
     }
 
+    // CSS Grid §7.2.1: Percentage track sizes in an indefinite-size grid container
+    // behave as `auto` during intrinsic sizing (Pass 1), then resolve against the
+    // resulting intrinsic container size during final layout (Pass 2).
+    let pct_grid_resolved_w = false;
+    let pct_grid_resolved_h = false;
+    if (node.style.display.isGridContainer()
+        && child_taffy_ids.items.len > 0
+        && !is_subgrid_cols
+        && !is_subgrid_rows)
+    {
+        const has_pct_cols = td_tracksHavePercent(style.grid_template_columns);
+        const has_pct_rows = td_tracksHavePercent(style.grid_template_rows);
+        if (has_pct_cols || has_pct_rows) {
+            const is_oof_both_x = (style.position == .Absolute || style.position == .Fixed)
+                && !style.inset.left.isAuto() && !style.inset.right.isAuto();
+            const is_oof_both_y = (style.position == .Absolute || style.position == .Fixed)
+                && !style.inset.top.isAuto() && !style.inset.bottom.isAuto();
+            const w_intr_k: MoliIntrinsicKind = if (has_gp) gp_val.width_intrinsic else .None;
+            const indef_w = style.size.width.isAuto()
+                && !is_oof_both_x
+                && (node.style.display == .InlineGrid
+                    || style.float != .None
+                    || td_isContentIntrinsic(w_intr_k)
+                    || style.position == .Absolute
+                    || style.position == .Fixed);
+            const indef_h = style.size.height.isAuto()
+                && cur_avail_h == null
+                && !is_oof_both_y;
+            const need_pct_cols = has_pct_cols && indef_w;
+            const need_pct_rows = has_pct_rows && indef_h;
+            if (need_pct_cols || need_pct_rows) {
+                let probe_s = style;
+                let probe_cols_opt: ([]taffy.TrackSizingFunction)? = null;
+                defer {
+                    if (pc := probe_cols_opt) {
+                        ctx.allocator.free(pc);
+                    }
+                }
+                let probe_rows_opt: ([]taffy.TrackSizingFunction)? = null;
+                defer {
+                    if (pr := probe_rows_opt) {
+                        ctx.allocator.free(pr);
+                    }
+                }
+                if (need_pct_cols) {
+                    const pc = td_makeAutoPercentTracks(ctx.allocator, style.grid_template_columns)?;
+                    probe_cols_opt = pc;
+                    probe_s.grid_template_columns = pc;
+                }
+                if (need_pct_rows) {
+                    const pr = td_makeAutoPercentTracks(ctx.allocator, style.grid_template_rows)?;
+                    probe_rows_opt = pr;
+                    probe_s.grid_template_rows = pr;
+                }
+                td_setStyleWithNewTracks(ctx, tid, probe_s)?;
+                const TSize = taffy.Size;
+                const TAvail = taffy.AvailableSpace;
+                if (need_pct_cols || (need_pct_rows && td_isContentIntrinsic(w_intr_k))) {
+                    const max_avail = TSize<TAvail>{
+                        width: TAvail.maxContent(),
+                        height: TAvail.maxContent(),
+                    };
+                    ctx.taffy_tree.computeLayoutWithMeasure(tid, max_avail, td_measureTaffyNode, null)?;
+                    const max_lay = ctx.taffy_tree.layout(tid)?;
+                    const pb_w = max_lay.padding.left + max_lay.padding.right + max_lay.border.left + max_lay.border.right;
+                    const max_w = @max(0.0, max_lay.size.width - pb_w);
+                    let resolved_w = max_w;
+                    if (w_intr_k == .MinContent) {
+                        const min_avail = TSize<TAvail>{
+                            width: TAvail.minContent(),
+                            height: TAvail.maxContent(),
+                        };
+                        ctx.taffy_tree.computeLayoutWithMeasure(tid, min_avail, td_measureTaffyNode, null)?;
+                        const min_lay = ctx.taffy_tree.layout(tid)?;
+                        resolved_w = @max(0.0, min_lay.size.width - pb_w);
+                    } else if (w_intr_k != .MaxContent) {
+                        const ml = style.margin.left.resolveOrZero(parent_avail_w);
+                        const mr = style.margin.right.resolveOrZero(parent_avail_w);
+                        const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0)
+                            @max(0.0, parent_avail_w - ml - mr - pb_w)
+                        else
+                            max_w;
+                        if (max_w > eff_avail) {
+                            const min_avail = TSize<TAvail>{
+                                width: TAvail.minContent(),
+                                height: TAvail.maxContent(),
+                            };
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, min_avail, td_measureTaffyNode, null)?;
+                            const min_lay = ctx.taffy_tree.layout(tid)?;
+                            const min_w = @max(0.0, min_lay.size.width - pb_w);
+                            resolved_w = @min(max_w, @max(min_w, eff_avail));
+                        }
+                    }
+                    style.size.width = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (resolved_w + pb_w) else resolved_w);
+                    probe_s.size.width = style.size.width;
+                    pct_grid_resolved_w = true;
+                }
+                if (need_pct_rows) {
+                    if (pct_grid_resolved_w) {
+                        td_setStyleWithNewTracks(ctx, tid, probe_s)?;
+                    }
+                    const w_av = if (style.size.width.kind == .Length)
+                        TAvail.definite(style.size.width.value)
+                    else if (std.math.isFinite(cur_avail_w))
+                        TAvail.definite(cur_avail_w)
+                    else
+                        TAvail.maxContent();
+                    const h_avail = TSize<TAvail>{
+                        width: w_av,
+                        height: TAvail.maxContent(),
+                    };
+                    ctx.taffy_tree.computeLayoutWithMeasure(tid, h_avail, td_measureTaffyNode, null)?;
+                    const h_lay = ctx.taffy_tree.layout(tid)?;
+                    const pb_h = h_lay.padding.top + h_lay.padding.bottom + h_lay.border.top + h_lay.border.bottom;
+                    const intr_h = @max(0.0, h_lay.size.height - pb_h);
+                    style.size.height = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (intr_h + pb_h) else intr_h);
+                    pct_grid_resolved_h = true;
+                }
+                td_setStyleWithNewTracks(ctx, tid, style)?;
+            }
+        }
+    }
+
     if (has_gp && node.kind != .Replaced && !(is_subgrid_cols && is_subgrid_rows)) {
-        td_applyIntrinsicSizing(ctx, tid, &style, gp_val, cur_avail_w)?;
+        let intr_gp = gp_val;
+        if (pct_grid_resolved_w) {
+            intr_gp.width_intrinsic = .None;
+        }
+        if (pct_grid_resolved_h) {
+            intr_gp.height_intrinsic = .None;
+        }
+        td_applyIntrinsicSizing(ctx, tid, &style, intr_gp, cur_avail_w)?;
         if (is_subgrid_cols || is_subgrid_rows) {
             if (is_subgrid_cols) {
                 style.size.width = taffy.Dimension.auto();

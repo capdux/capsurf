@@ -36,10 +36,19 @@ pub @c {
     @opaque struct WasmValtypeT {}
     @opaque struct WasmFunctypeT {}
     @opaque struct WasmGlobaltypeT {}
+    @opaque struct WasmMemorytypeT {}
+    @opaque struct WasmTabletypeT {}
     @opaque struct WasmFuncT {}
     @opaque struct WasmGlobalT {}
+    @opaque struct WasmMemoryT {}
+    @opaque struct WasmTableT {}
     @opaque struct WasmExternT {}
     @opaque struct WasmTrapT {}
+
+    struct WasmLimitsT {
+        min: u32;
+        max: u32;
+    }
 
     struct WasmByteVecT {
         size: usize;
@@ -222,6 +231,16 @@ pub @c {
     fn wasm_globaltype_delete(gt: *WasmGlobaltypeT);
     fn wasm_global_new(store: *WasmStoreT, gt: *const WasmGlobaltypeT, init: *const WasmValT): (*WasmGlobalT)?;
     fn wasm_global_as_extern(g: *WasmGlobalT): (*WasmExternT)?;
+
+    fn wasm_memorytype_new(limits: *const WasmLimitsT): (*WasmMemorytypeT)?;
+    fn wasm_memorytype_delete(mt: *WasmMemorytypeT);
+    fn wasm_memory_new(store: *WasmStoreT, mt: *const WasmMemorytypeT): (*WasmMemoryT)?;
+    fn wasm_memory_as_extern(m: *WasmMemoryT): (*WasmExternT)?;
+
+    fn wasm_tabletype_new(vt: *WasmValtypeT, limits: *const WasmLimitsT): (*WasmTabletypeT)?;
+    fn wasm_tabletype_delete(tt: *WasmTabletypeT);
+    fn wasm_table_new(store: *WasmStoreT, tt: *const WasmTabletypeT, init: *!?): (*WasmTableT)?;
+    fn wasm_table_as_extern(t: *WasmTableT): (*WasmExternT)?;
 
     fn wasm_byte_vec_new(out: *WasmByteVecT, size: usize, data: [*]const u8!);
     fn wasm_byte_vec_delete(vec: *WasmByteVecT);
@@ -1277,4 +1296,43 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     const result = out.toOwnedSlice(alloc) catch return null;
     out_owned = true;
     return result;
+}
+
+pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32? {
+    if (bytes.len < 8) return null;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sec_id = bytes[pos];
+        pos += 1;
+        const slen = wasmReadUleb32(bytes, pos);
+        if (!slen.ok) return null;
+        pos = slen.next;
+        const sec_end = pos + @as(usize, slen.val);
+        if (sec_end > bytes.len) return null;
+        if (sec_id == 7) {
+            const cnt = wasmReadUleb32(bytes, pos);
+            if (!cnt.ok) return null;
+            let p = cnt.next;
+            let i: u32 = 0;
+            while (i < cnt.val) : (i += 1) {
+                const nlen = wasmReadUleb32(bytes, p);
+                if (!nlen.ok) return null;
+                p = nlen.next;
+                const nend = p + @as(usize, nlen.val);
+                if (nend + 1 > sec_end) return null;
+                const name_s = bytes[p..nend];
+                const kind = bytes[nend];
+                const idx = wasmReadUleb32(bytes, nend + 1);
+                if (!idx.ok) return null;
+                p = idx.next;
+                if (kind == 0 && std.mem.eql(u8, name_s, export_name)) {
+                    return idx.val;
+                }
+            }
+            return null;
+        }
+        pos = sec_end;
+    }
+    return null;
 }
