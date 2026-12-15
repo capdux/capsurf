@@ -1649,22 +1649,8 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
     const sr = JS_GetPropertyStr(ctx, parent, "_shadowRoot");
     if (jsToBool(ctx, sr)) {
         callGlobal1(ctx, "__capsurf_scheduleSlotChange", parent);
-    } else if (getNodeType(ctx, parent) == ELEMENT_NODE) {
-        if (ptag := getLowerTagName(ctx, parent, alloc)) {
-            defer alloc.free(ptag);
-            if (std.mem.eql(u8, ptag, "slot")) {
-                const rn = callMethod0(ctx, parent, "getRootNode");
-                if (rn.tag == JS_TAG_OBJECT && getNodeType(ctx, rn) == DOCUMENT_FRAGMENT_NODE) {
-                    const host = JS_GetPropertyStr(ctx, rn, "host");
-                    if (host.tag == JS_TAG_OBJECT) {
-                        * = JS_SetPropertyStr(ctx, parent, "_slotchangeDirty", jsBool(true));
-                        callGlobal1(ctx, "__capsurf_scheduleSlotChange", host);
-                    }
-                    JS_FreeValue(ctx, host);
-                }
-                JS_FreeValue(ctx, rn);
-            }
-        }
+    } else {
+        ncNotifySlotTreeMutation(ctx, parent, child);
     }
     JS_FreeValue(ctx, sr);
 
@@ -1672,6 +1658,111 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
 
     if (nodeIsConnected(ctx, parent) && nt == ELEMENT_NODE) {
         callGlobal0(ctx, "__capsurf_syncNamedGlobals");
+    }
+}
+
+fn ncAddPendingSlotToHost(ctx: *JSContext, host: JSValue, slot_el: JSValue) {
+    let pset = JS_GetPropertyStr(ctx, host, "_pendingSlotSet");
+    if (pset.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, pset);
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const set_ctor = JS_GetPropertyStr(ctx, g, "Set");
+        defer JS_FreeValue(ctx, set_ctor);
+        if (!JS_IsFunction(ctx, set_ctor)) return;
+        let dummy: [1]JSValue = [jsUndefined()];
+        pset = unsafe { JS_CallConstructor(ctx, set_ctor, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(pset)) {
+            clearPendingException(ctx);
+            return;
+        }
+        * = JS_SetPropertyStr(ctx, host, "_pendingSlotSet", JS_DupValue(ctx, pset));
+    }
+    defer JS_FreeValue(ctx, pset);
+    const add_fn = JS_GetPropertyStr(ctx, pset, "add");
+    defer JS_FreeValue(ctx, add_fn);
+    if (JS_IsFunction(ctx, add_fn)) {
+        let aargs: [1]JSValue = [slot_el];
+        const r = unsafe { JS_Call(ctx, add_fn, pset, 1, @ptrCast(&aargs[0])) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
+fn ncCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue, depth: u32): bool {
+    if (depth > 32 || node.tag != JS_TAG_OBJECT) return false;
+    const nt = getNodeType(ctx, node);
+    if (nt != ELEMENT_NODE && nt != DOCUMENT_FRAGMENT_NODE) return false;
+    let found = false;
+    if (nt == ELEMENT_NODE) {
+        const alloc = std.heap.c_allocator;
+        if (tag := getLowerTagName(ctx, node, alloc)) {
+            const is_slot = std.mem.eql(u8, tag, "slot");
+            alloc.free(tag);
+            if (is_slot) {
+                ncAddPendingSlotToHost(ctx, host, node);
+                found = true;
+            }
+        }
+    }
+    const kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    defer JS_FreeValue(ctx, kids);
+    if (kids.tag == JS_TAG_OBJECT) {
+        const lv = JS_GetPropertyStr(ctx, kids, "length");
+        let len: i32 = 0;
+        * = unsafe { JS_ToInt32(ctx, &len, lv) };
+        JS_FreeValue(ctx, lv);
+        let i: i32 = 0;
+        while (i < len) : (i += 1) {
+            const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+            if (ncCollectSlotsInSubtreeForHost(ctx, k, host, depth + 1)) found = true;
+            JS_FreeValue(ctx, k);
+        }
+    }
+    return found;
+}
+
+fn ncNotifySlotTreeMutation(ctx: *JSContext, parent: JSValue, child: JSValue) {
+    const rn = callMethod0(ctx, parent, "getRootNode");
+    defer JS_FreeValue(ctx, rn);
+    if (rn.tag != JS_TAG_OBJECT || getNodeType(ctx, rn) != DOCUMENT_FRAGMENT_NODE) return;
+    const host = JS_GetPropertyStr(ctx, rn, "host");
+    defer JS_FreeValue(ctx, host);
+    if (host.tag != JS_TAG_OBJECT) return;
+
+    let need_schedule = false;
+    if (getNodeType(ctx, parent) == ELEMENT_NODE) {
+        const alloc = std.heap.c_allocator;
+        if (ptag := getLowerTagName(ctx, parent, alloc)) {
+            const is_slot = std.mem.eql(u8, ptag, "slot");
+            alloc.free(ptag);
+            if (is_slot) {
+                // Fallback content added/removed on a <slot>: mark this slot and any enclosing ancestor <slot>s dirty.
+                let cur = JS_DupValue(ctx, parent);
+                let hops: u32 = 0;
+                while (cur.tag == JS_TAG_OBJECT && hops < 32) : (hops += 1) {
+                    if (getNodeType(ctx, cur) == ELEMENT_NODE) {
+                        if (ctag := getLowerTagName(ctx, cur, alloc)) {
+                            const cur_is_slot = std.mem.eql(u8, ctag, "slot");
+                            alloc.free(ctag);
+                            if (cur_is_slot) {
+                                * = JS_SetPropertyStr(ctx, cur, "_slotchangeDirty", jsBool(true));
+                                need_schedule = true;
+                            }
+                        }
+                    }
+                    const next_p = JS_GetPropertyStr(ctx, cur, "parentNode");
+                    JS_FreeValue(ctx, cur);
+                    cur = next_p;
+                }
+                JS_FreeValue(ctx, cur);
+            }
+        }
+    }
+    if (ncCollectSlotsInSubtreeForHost(ctx, child, host, 0)) {
+        need_schedule = true;
+    }
+    if (need_schedule) {
+        callGlobal1(ctx, "__capsurf_scheduleSlotChange", host);
     }
 }
 
@@ -1784,6 +1875,8 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     const sr = JS_GetPropertyStr(ctx, parent, "_shadowRoot");
     if (jsToBool(ctx, sr)) {
         callGlobal1(ctx, "__capsurf_scheduleSlotChange", parent);
+    } else {
+        ncNotifySlotTreeMutation(ctx, parent, child);
     }
     JS_FreeValue(ctx, sr);
 

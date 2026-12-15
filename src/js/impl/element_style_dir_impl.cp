@@ -2072,10 +2072,8 @@ fn computeNodeDirectionalityCode(ctx: *JSContext, el: JSValue, depth: u32): u8 {
                     JS_FreeValue(ctx, cur);
                     return d;
                 }
-                if (!(is_html && std.mem.eql(u8, tag, "slot"))) {
-                    JS_FreeValue(ctx, cur);
-                    return 1;
-                }
+                JS_FreeValue(ctx, cur);
+                return 1;
             }
         } else if (nt == 11) {
             const host = JS_GetPropertyStr(ctx, cur, "host");
@@ -2199,10 +2197,8 @@ fn computeNodeDirectionalityCode(ctx: *JSContext, el: JSValue, depth: u32): u8 {
                 JS_FreeValue(ctx, cur);
                 return dirCodeToJs(ctx, d);
             }
-            if (!(is_html && std.mem.eql(u8, tag, "slot"))) {
-                JS_FreeValue(ctx, cur);
-                return jsNewString(ctx, "ltr");
-            }
+            JS_FreeValue(ctx, cur);
+            return jsNewString(ctx, "ltr");
         }
         const next = getFlatTreeParent(ctx, cur);
         JS_FreeValue(ctx, cur);

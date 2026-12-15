@@ -5995,3 +5995,7 @@
 
 ### Phase 1690 (2026-12-15): +26 Files / +1,083 Subtests (0 Regressions) to 9,936 (84.2% / 84.8% Runnable) — 64 Files to 10,000!
 - **Grid Parsing 59/61 (99.87% Subtests) + ML-KEM & `SubtleCrypto.supports()`**: Zero-regression sweep across all 4 suites (`+13` grid parsing, `+6` WebCryptoAPI, `+4` color parsing, `+3` console) lifted CapSurf to `9,936/11,795` (`+598` files since Phase 1674).
+
+### Phase 1691 (2026-12-15)
+- **Sticky & First-Pseudo Layout/Painter**：`td_refreshAllScrollMetrics` 先对 `width: auto` 子项扣减 `sb_w` 再判定水平滚动条，消除垂直 `overflow: auto` 的 15px 伪水平滚动条；`moli_adapter` 为 multicol 启用 BFC 防外边距折叠；`cascade.cp`/`painter.cp` 补齐仅对块容器生效的 `::first-letter`/`::first-line` 着色（跳过 grid/flex），4 个 `grid-*-first-letter/line-003` 全绿。
+- **Shadow DOM & Global Attributes**：补齐 `createElementNS` 对 MathML 命名空间升级、`accessKeyLabel`、`<input form>` `isConnected` 门禁、`<slot dir="auto">` assigned nodes 扫描、ShadowRoot `innerHTML`/嵌套 `<slot>` 触发 `slotchange` 与跨 Shadow `offsetParent` flat-tree 上溯。

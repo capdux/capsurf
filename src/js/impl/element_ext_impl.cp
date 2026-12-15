@@ -4070,6 +4070,7 @@ fn extWalkScrollDescendants(
     let count: u32 = 0;
     while (child.tag == JS_TAG_OBJECT && count < 512) : (count += 1) {
         let skip = false;
+        let is_abspos = false;
         let clips_x = false;
         let clips_y = false;
         if (JS_IsFunction(ctx, gcs)) {
@@ -4084,6 +4085,7 @@ fn extWalkScrollDescendants(
                     let pbuf: [24]u8 = [0; 24];
                     const pos = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "position", pbuf[0..]));
                     if (std.ascii.eqlIgnoreCase(pos, "fixed")) skip = true;
+                    if (std.ascii.eqlIgnoreCase(pos, "absolute")) is_abspos = true;
 
                     let oxbuf: [24]u8 = [0; 24];
                     const ox = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflowX", oxbuf[0..]));
@@ -4111,7 +4113,7 @@ fn extWalkScrollDescendants(
                 JS_FreeValue(ctx, cr_bv);
                 const c_right = extRoundSubpixel4(cr_r - pad_left_edge);
                 const c_bottom = extRoundSubpixel4(cr_b - pad_top_edge);
-                if (depth == 0) {
+                if (depth == 0 && !is_abspos) {
                     if (c_right > content_right + 0.01) {
                         max_w.* = @max(max_w.*, extRoundSubpixel4(c_right + pad_r));
                     }

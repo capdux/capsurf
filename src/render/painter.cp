@@ -6978,7 +6978,37 @@ fn paintNodeRecursive(
                 fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
                 is_ahem = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
             }
+            let has_fl_letter = false;
+            let fl_letter_raw = raw_fill;
+            {
+                let fl_blk = parent_id;
+                let fl_guard: usize = 0;
+                while (fl_blk != NULL_NODE && @as(usize, fl_blk) < doc.nodes.items.len && @as(usize, fl_blk) < styles.len && fl_guard < 32) : (fl_guard += 1) {
+                    const fst = &styles[@as(usize, fl_blk)];
+                    const is_inline_or_contents = fst.display.isContents() || (!fst.display.is_keyword && fst.display.pair.outside == .Inline && fst.display.pair.inside == .Flow);
+                    if (!is_inline_or_contents) break;
+                    fl_blk = doc.nodes.items[@as(usize, fl_blk)].parent;
+                }
+                if (fl_blk != NULL_NODE && @as(usize, fl_blk) < styles.len) {
+                    const bst = &styles[@as(usize, fl_blk)];
+                    if ((bst.has_first_line_color || bst.has_first_letter_color) && painterIsBlockContainerForFirstPseudo(bst)) {
+                        const first_txt = painterFindFirstTextInBlock(doc, styles, fl_blk, 0);
+                        if (first_txt != NULL_NODE) {
+                            if (bst.has_first_line_color && @as(usize, first_txt) < rects.len && @as(usize, node_id) < rects.len) {
+                                if (@abs(rects[@as(usize, node_id)].y - rects[@as(usize, first_txt)].y) <= 2.0) {
+                                    raw_fill = bst.first_line_color;
+                                }
+                            }
+                            if (bst.has_first_letter_color && first_txt == node_id) {
+                                has_fl_letter = true;
+                                fl_letter_raw = bst.first_letter_color;
+                            }
+                        }
+                    }
+                }
+            }
             const txt_color = if (group_opacity < 1.0) scaleColorAlpha(raw_fill, group_opacity) else raw_fill;
+            const fl_letter_color = if (group_opacity < 1.0) scaleColorAlpha(fl_letter_raw, group_opacity) else fl_letter_raw;
             const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
             if (trimmed.len > 0) {
                 const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
@@ -7200,9 +7230,27 @@ fn paintNodeRecursive(
                                     draw_slice = ws_buf[0..out_n];
                                 }
                             }
-                            canvas.drawScaledTextClipped(text_x, draw_y, draw_slice, scaled_h, txt_color, active_clip);
+                            if (has_fl_letter && draw_slice.len > 0) {
+                                const cp_len: usize = std.unicode.utf8ByteSequenceLength(draw_slice[0]) catch 1;
+                                const split_idx = @min(cp_len, draw_slice.len);
+                                canvas.drawScaledTextClipped(text_x, draw_y, draw_slice[0..split_idx], scaled_h, fl_letter_color, active_clip);
+                                if (split_idx < draw_slice.len) {
+                                    canvas.drawScaledTextClipped(text_x + scaled_h, draw_y, draw_slice[split_idx..], scaled_h, txt_color, active_clip);
+                                }
+                            } else {
+                                canvas.drawScaledTextClipped(text_x, draw_y, draw_slice, scaled_h, txt_color, active_clip);
+                            }
                         } else {
-                            canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
+                            if (has_fl_letter && trimmed.len > 0) {
+                                const cp_len: usize = std.unicode.utf8ByteSequenceLength(trimmed[0]) catch 1;
+                                const split_idx = @min(cp_len, trimmed.len);
+                                canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed[0..split_idx], fl_letter_color, active_clip);
+                                if (split_idx < trimmed.len) {
+                                    canvas.drawTextClipped(r.x + 1.0 + 8.0, r.y + 2.0, trimmed[split_idx..], txt_color, active_clip);
+                                }
+                            } else {
+                                canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
+                            }
                         }
                     }
                 }
@@ -7471,6 +7519,44 @@ fn painterFindScrollOffset(opts: *const ScreenshotOptions, node_id: NodeId): [2]
     return zero;
 }
 
+fn painterIsBlockContainerForFirstPseudo(st: *const ComputedStyle): bool {
+    if (st.display.isNone() || st.display.isContents()) return false;
+    if (st.display.is_keyword) {
+        return st.display.isTableCell() || st.display.isTableCaption();
+    }
+    const ins = st.display.pair.inside;
+    if (ins != .Flow && ins != .FlowRoot) return false;
+    if (st.display.pair.outside == .Inline && ins == .Flow) return false;
+    return true;
+}
+
+fn painterFindFirstTextInBlock(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    parent_id: NodeId,
+    depth: u32,
+): NodeId {
+    if (parent_id == NULL_NODE || @as(usize, parent_id) >= doc.nodes.items.len || depth > 32) return NULL_NODE;
+    let c = doc.nodes.items[@as(usize, parent_id)].first_child;
+    let guard: usize = 0;
+    while (c != NULL_NODE && @as(usize, c) < doc.nodes.items.len && guard < 1024) : (guard += 1) {
+        const cn = &doc.nodes.items[@as(usize, c)];
+        if (cn.node_type == NodeType.Text) {
+            if (std.mem.trim(u8, cn.text_content, " \t\r\n").len > 0) {
+                return c;
+            }
+        } else if (cn.node_type == NodeType.Element && @as(usize, c) < styles.len) {
+            const cst = &styles[@as(usize, c)];
+            if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed && cst.float_mode == FloatMode.None) {
+                const sub = painterFindFirstTextInBlock(doc, styles, c, depth + 1);
+                if (sub != NULL_NODE) return sub;
+            }
+        }
+        c = cn.next_sibling;
+    }
+    return NULL_NODE;
+}
+
 fn painterComputeScrollableContentSize(
     doc: *const Document,
     styles: []const ComputedStyle,
@@ -7480,6 +7566,8 @@ fn painterComputeScrollableContentSize(
     content_top: f32,
     base_w: f32,
     base_h: f32,
+    pad_r: f32,
+    pad_b: f32,
 ): [2]f32 {
     let max_w = base_w;
     let max_h = base_h;
@@ -7488,17 +7576,24 @@ fn painterComputeScrollableContentSize(
     while (c != NULL_NODE && @as(usize, c) < doc.nodes.items.len && @as(usize, c) < base_rects.len) {
         const cn = &doc.nodes.items[@as(usize, c)];
         let skip = false;
+        let is_abs = false;
         if (cn.node_type == NodeType.Element && @as(usize, c) < styles.len) {
             const cst = &styles[@as(usize, c)];
             if (cst.display.isNone() || cst.position == CssPosition.Fixed) {
                 skip = true;
+            } else if (cst.position == CssPosition.Absolute) {
+                is_abs = true;
             }
         }
         if (!skip) {
             const cr = base_rects[@as(usize, c)];
             if (cr.visible) {
-                const cw = (cr.x + cr.width) - content_left;
-                const ch = (cr.y + cr.height) - content_top;
+                // CSS Positioned Layout 3 §3.3: When a sticky element's containing block is a
+                // scroll container, the sticky-constraint rect is the scrollable overflow area
+                // inset by the scroll container's padding. In-flow overflow includes trailing
+                // padding (which cancels the inset), whereas abspos overflow does not.
+                const cw = (cr.x + cr.width) - content_left - (if (is_abs) pad_r else 0.0);
+                const ch = (cr.y + cr.height) - content_top - (if (is_abs) pad_b else 0.0);
                 if (cw > max_w) max_w = cw;
                 if (ch > max_h) max_h = ch;
             }
@@ -7651,7 +7746,7 @@ fn painterApplyStickyWalk(
             if (p_node.hasTag("html") || p_node.hasTag("body")) {
                 const raw_cl = p_r.x + pst.border_left_width + pad_l;
                 const raw_ct = p_r.y + pst.border_top_width + pad_t;
-                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h);
+                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h, pad_r, pad_b);
                 cb_left = raw_cl - vsx;
                 cb_top = raw_ct - vsy;
                 cb_right = cb_left + sc_sz[0];
@@ -7659,7 +7754,7 @@ fn painterApplyStickyWalk(
             } else if (p_is_scroller) {
                 const raw_cl = p_r.x + pst.border_left_width + pad_l;
                 const raw_ct = p_r.y + pst.border_top_width + pad_t;
-                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h);
+                const sc_sz = painterComputeScrollableContentSize(doc, styles, base_rects, p_nid, raw_cl, raw_ct, content_w, content_h, pad_r, pad_b);
                 cb_left = anc_vp_x[p_idx] + pst.border_left_width + pad_l - anc_sl[p_idx];
                 cb_top = anc_vp_y[p_idx] + pst.border_top_width + pad_t - anc_st[p_idx];
                 cb_right = cb_left + sc_sz[0];

@@ -1011,6 +1011,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
     const is_html_ns = has_ns && std.mem.eql(u8, ns_slice, DE_HTML_NS);
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
+    const is_mathml_ns = has_ns && std.mem.eql(u8, ns_slice, "http://www.w3.org/1998/Math/MathML");
 
     let ns_args: [2]JSValue = [ns_arg, tag_arg];
     let el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
@@ -1115,7 +1116,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
                 JS_FreeValue(ctx, unk_ctor);
             }
 
-            if (is_svg_ns) {
+            if (is_svg_ns || is_mathml_ns) {
                 const up_el = deCallUpgradeElement(ctx, global, el);
                 JS_FreeValue(ctx, el);
                 el = up_el;

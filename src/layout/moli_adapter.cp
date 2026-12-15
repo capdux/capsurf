@@ -1123,7 +1123,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_ahem: (cs.hasFontFamily("ahem") || cs.webfont.is_ahem),
             is_monospace: cs.hasFontFamily("monospace"),
             x_height_ratio: cs.xHeightRatio(),
-            is_flow_root: cs.display.isFlowRoot(),
+            is_flow_root: cs.display.isFlowRoot() || cs.column_count > 0,
             is_table_caption: cs.display.isTableCaption(),
             table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else @as(u8, 0),
             tab_size: cs.tab_size,

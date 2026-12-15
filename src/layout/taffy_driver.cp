@@ -9996,6 +9996,38 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             let has_vbar: bool = false;
             has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || (sticky_mask & 1) != 0 || cur_scroll_h > pb_h + 0.5));
             const sb_w: f32 = if (has_vbar) thickness else 0.0;
+            // Shrink auto-width direct children for the vertical scrollbar BEFORE testing
+            // whether horizontal overflow still exists; otherwise `width: auto` children
+            // still have `width == pb_w > pb_w - sb_w` and falsely trigger a horizontal scrollbar.
+            if (sb_w > 0.0) {
+                let bi_w: usize = si + 1;
+                while (bi_w < total) : (bi_w += 1) {
+                    let c_old_cb_w: f32 = 0.0;
+                    let c_old_cb_h: f32 = 0.0;
+                    let c_dw: f32 = 0.0;
+                    {
+                        const cbox = &layout_tree.boxes.items[bi_w];
+                        if (cbox.parent != box_id || cbox.is_fixed) continue;
+                        const c_cv = td_getComputedValues(ctx.styles, cbox.dom_node);
+                        const allow_shrink_w = if (ccv := c_cv) (ccv.box.width.kind != .Px) else true;
+                        c_old_cb_w = cbox.content_box.width;
+                        c_old_cb_h = cbox.content_box.height;
+                        if (allow_shrink_w && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
+                            cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
+                            cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
+                            cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                            c_dw = sb_w;
+                        }
+                    }
+                    if (c_dw > 0.0) {
+                        const cid: u32 = @intCast(bi_w);
+                        * = layout_tree.refreshScrollMetrics(cid);
+                        td_propagateScrollbarShrink(ctx, layout_tree, cid, c_old_cb_w, c_old_cb_h, c_dw, 0.0, 0);
+                    }
+                }
+                const after_v = layout_tree.refreshScrollMetricsWithScrollbars(box_id, sb_w, 0.0, is_rtl);
+                cur_scroll_w = after_v.scroll_width;
+            }
             let eff_scroll_w: f32 = cur_scroll_w;
             if (is_rtl) {
                 const rtl_sw = td_rtlScrollWidth(layout_tree, box_id, sb_w);
@@ -10006,38 +10038,30 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             let has_hbar: bool = false;
             has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && ((sticky_mask & 2) != 0 || eff_scroll_w > (pb_w - sb_w) + 0.5));
             const sb_h: f32 = if (has_hbar) thickness else 0.0;
-            if (sb_w > 0.0 || sb_h > 0.0) {
-                let bi: usize = si + 1;
-                while (bi < total) : (bi += 1) {
+            if (sb_h > 0.0) {
+                let bi_h: usize = si + 1;
+                while (bi_h < total) : (bi_h += 1) {
                     let c_old_cb_w: f32 = 0.0;
                     let c_old_cb_h: f32 = 0.0;
-                    let c_dw: f32 = 0.0;
                     let c_dh: f32 = 0.0;
                     {
-                        const cbox = &layout_tree.boxes.items[bi];
+                        const cbox = &layout_tree.boxes.items[bi_h];
                         if (cbox.parent != box_id || cbox.is_fixed) continue;
                         const c_cv = td_getComputedValues(ctx.styles, cbox.dom_node);
-                        const allow_shrink_w = if (ccv := c_cv) (ccv.box.width.kind != .Px) else true;
                         const allow_shrink_h = if (ccv := c_cv) (ccv.box.height.kind != .Px) else true;
                         c_old_cb_w = cbox.content_box.width;
                         c_old_cb_h = cbox.content_box.height;
-                        if (allow_shrink_w && sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
-                            cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
-                            cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
-                            cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
-                            c_dw = sb_w;
-                        }
-                        if (allow_shrink_h && sb_h > 0.0 && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
+                        if (allow_shrink_h && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
                             cbox.border_box.height = @max(0.0, cbox.border_box.height - sb_h);
                             cbox.padding_box.height = @max(0.0, cbox.padding_box.height - sb_h);
                             cbox.content_box.height = @max(0.0, cbox.content_box.height - sb_h);
                             c_dh = sb_h;
                         }
                     }
-                    if (c_dw > 0.0 || c_dh > 0.0) {
-                        const cid: u32 = @intCast(bi);
+                    if (c_dh > 0.0) {
+                        const cid: u32 = @intCast(bi_h);
                         * = layout_tree.refreshScrollMetrics(cid);
-                        td_propagateScrollbarShrink(ctx, layout_tree, cid, c_old_cb_w, c_old_cb_h, c_dw, c_dh, 0);
+                        td_propagateScrollbarShrink(ctx, layout_tree, cid, c_old_cb_w, c_old_cb_h, 0.0, c_dh, 0);
                     }
                 }
             }

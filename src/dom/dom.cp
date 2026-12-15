@@ -1401,12 +1401,52 @@ pub struct Document {
         let stack: [64]NodeId = [NULL_NODE; 64];
         let stack_len: usize = 0;
 
-        let child = _.nodes.items[@as(usize, node_id)].first_child;
         let children: [32]NodeId = [NULL_NODE; 32];
         let ch_count: usize = 0;
-        while (child != NULL_NODE && @as(usize, child) < _.nodes.items.len && ch_count < 32) : (child = _.nodes.items[@as(usize, child)].next_sibling) {
-            children[ch_count] = child;
-            ch_count += 1;
+
+        const root_node = &_.nodes.items[@as(usize, node_id)];
+        if (root_node.isElement() && root_node.hasTag("slot")) {
+            let sr_id: NodeId = NULL_NODE;
+            let up = root_node.parent;
+            let hops: usize = 0;
+            while (up != NULL_NODE && @as(usize, up) < _.nodes.items.len && hops < 128) : (hops += 1) {
+                const un = &_.nodes.items[@as(usize, up)];
+                if (un.node_type == NodeType.Document && std.mem.eql(u8, un.tag_name, "#shadow-root")) {
+                    sr_id = up;
+                    break;
+                }
+                up = un.parent;
+            }
+            if (sr_id != NULL_NODE) {
+                const host_id = _.nodes.items[@as(usize, sr_id)].parent;
+                const slot_name = root_node.getAttribute("name") ?? "";
+                if (host_id != NULL_NODE && @as(usize, host_id) < _.nodes.items.len && _.findSlotInSubtree(sr_id, slot_name) == node_id) {
+                    let hc = _.nodes.items[@as(usize, host_id)].first_child;
+                    while (hc != NULL_NODE && @as(usize, hc) < _.nodes.items.len && ch_count < 32) : (hc = _.nodes.items[@as(usize, hc)].next_sibling) {
+                        const hn = &_.nodes.items[@as(usize, hc)];
+                        if (hn.node_type == NodeType.Text) {
+                            if (slot_name.len == 0) {
+                                children[ch_count] = hc;
+                                ch_count += 1;
+                            }
+                        } else if (hn.isElement()) {
+                            const want = hn.getAttribute("slot") ?? "";
+                            if (std.mem.eql(u8, want, slot_name)) {
+                                children[ch_count] = hc;
+                                ch_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (ch_count == 0) {
+            let child = root_node.first_child;
+            while (child != NULL_NODE && @as(usize, child) < _.nodes.items.len && ch_count < 32) : (child = _.nodes.items[@as(usize, child)].next_sibling) {
+                children[ch_count] = child;
+                ch_count += 1;
+            }
         }
         let ci = ch_count;
         while (ci > 0) {
@@ -1433,6 +1473,7 @@ pub struct Document {
                 }
             } else if (cur_node.isElement()) {
                 if (cur_node.getAttribute("dir") != null) continue;
+                if (cur_node.hasTag("bdi") || cur_node.hasTag("script") || cur_node.hasTag("style") || cur_node.hasTag("textarea")) continue;
                 let sub_child = cur_node.first_child;
                 let sub_children: [32]NodeId = [NULL_NODE; 32];
                 let sub_count: usize = 0;

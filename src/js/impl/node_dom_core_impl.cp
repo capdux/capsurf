@@ -2078,7 +2078,23 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
                 if (!jsIsException(rn) && rn.tag == JS_TAG_OBJECT && getNodeType(ctx, rn) == DOCUMENT_FRAGMENT_NODE) {
                     const host = JS_GetPropertyStr(ctx, rn, "host");
                     if (jsToBool(ctx, host)) {
-                        * = JS_SetPropertyStr(ctx, parent, "_slotchangeDirty", jsBool(true));
+                        let cur = JS_DupValue(ctx, parent);
+                        let hops: u32 = 0;
+                        while (cur.tag == JS_TAG_OBJECT && hops < 32) : (hops += 1) {
+                            if (getNodeType(ctx, cur) == ELEMENT_NODE) {
+                                if (ct := getTagLower(ctx, cur, alloc)) {
+                                    const cis = std.mem.eql(u8, ct, "slot");
+                                    alloc.free(ct);
+                                    if (cis) {
+                                        * = JS_SetPropertyStr(ctx, cur, "_slotchangeDirty", jsBool(true));
+                                    }
+                                }
+                            }
+                            const next_p = JS_GetPropertyStr(ctx, cur, "parentNode");
+                            JS_FreeValue(ctx, cur);
+                            cur = next_p;
+                        }
+                        JS_FreeValue(ctx, cur);
                         const r = callGlobal1(ctx, "__capsurf_scheduleSlotChange", host);
                         JS_FreeValue(ctx, r);
                     }
@@ -2913,6 +2929,17 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     if (jsToBool(ctx, sr)) {
         const r = callGlobal1(ctx, "__capsurf_scheduleSlotChange", this_val);
         JS_FreeValue(ctx, r);
+    } else {
+        const rn = callMethod0(ctx, this_val, "getRootNode");
+        if (!jsIsException(rn) && rn.tag == JS_TAG_OBJECT && getNodeType(ctx, rn) == DOCUMENT_FRAGMENT_NODE) {
+            const host = JS_GetPropertyStr(ctx, rn, "host");
+            if (jsToBool(ctx, host)) {
+                const r = callGlobal1(ctx, "__capsurf_scheduleSlotChange", host);
+                JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, host);
+        } else if (jsIsException(rn)) clearExc(ctx);
+        JS_FreeValue(ctx, rn);
     }
     JS_FreeValue(ctx, sr);
 

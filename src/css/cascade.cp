@@ -4686,6 +4686,10 @@ pub struct ComputedStyle {
     marker_quote_close_len: usize = 0,
     has_marker_font_size: bool = false,
     marker_font_size_px: f32 = 0.0,
+    has_first_letter_color: bool = false,
+    first_letter_color: CssColor = CssColor.rgba(0, 0, 0, 0),
+    has_first_line_color: bool = false,
+    first_line_color: CssColor = CssColor.rgba(0, 0, 0, 0),
     custom_list_style_buf: [32]u8 = [0; 32],
     custom_list_style_len: usize = 0,
     before_counter_resets: [2]CssCounterOp = [CssCounterOp{}; 2],
@@ -13805,6 +13809,19 @@ fn cssEvalSupportsInParens(s: []const u8, pos: *usize, ns_prefixes: []const []co
         return if (cssValidateSupportsSelector(inner, ns_prefixes)) SupportsEvalState.True else SupportsEvalState.False;
     }
 
+    // `named-feature(...)` (CSS Conditional 5 / single-axis-scroll-container)
+    if (pos.* + 14 <= s.len && std.ascii.startsWithIgnoreCase(s[pos.*..], "named-feature(")) {
+        const open_p = pos.* + 13;
+        const close_p = cssFindMatchingParen(s, open_p) ?? return SupportsEvalState.Invalid;
+        const inner = std.mem.trim(u8, s[open_p + 1 .. close_p], " \t\r\n");
+        pos.* = close_p + 1;
+        if (inner.len == 0) return SupportsEvalState.Invalid;
+        if (std.ascii.eqlIgnoreCase(inner, "single-axis-scroll-container")) {
+            return SupportsEvalState.True;
+        }
+        return SupportsEvalState.False;
+    }
+
     // `(` ... `)`
     if (s[pos.*] == '(') {
         const open_p = pos.*;
@@ -13815,7 +13832,8 @@ fn cssEvalSupportsInParens(s: []const u8, pos: *usize, ns_prefixes: []const []co
 
         // Nested supports-condition: `(not ...)`, `((...) ...)`, `(selector(...) ...)`
         if (cssStartsWithSupportsKw(inner, "not") || inner[0] == '(' ||
-            (inner.len >= 9 && std.ascii.startsWithIgnoreCase(inner, "selector(")))
+            (inner.len >= 9 && std.ascii.startsWithIgnoreCase(inner, "selector(")) ||
+            (inner.len >= 14 && std.ascii.startsWithIgnoreCase(inner, "named-feature(")))
         {
             let sub_pos: usize = 0;
             const sub_res = cssEvalSupportsCond(inner, &sub_pos, ns_prefixes);
@@ -15747,6 +15765,50 @@ pub struct Cascade {
         return null;
     }
 
+    static fn findFirstLetterPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::first-letter")) return p;
+        if (p := std.mem.indexOf(u8, raw_sel, ":first-letter")) return p;
+        let i: usize = 0;
+        while (i < raw_sel.len) : (i += 1) {
+            if (raw_sel[i] == ':') {
+                if (i + 14 <= raw_sel.len && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 14], "::first-letter")) return i;
+                if (i + 13 <= raw_sel.len && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 13], ":first-letter")) return i;
+            }
+        }
+        return null;
+    }
+
+    static fn findFirstLinePseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::first-line")) return p;
+        if (p := std.mem.indexOf(u8, raw_sel, ":first-line")) return p;
+        let i: usize = 0;
+        while (i < raw_sel.len) : (i += 1) {
+            if (raw_sel[i] == ':') {
+                if (i + 12 <= raw_sel.len && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 12], "::first-line")) return i;
+                if (i + 11 <= raw_sel.len && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 11], ":first-line")) return i;
+            }
+        }
+        return null;
+    }
+
+    static fn applyFirstLetterDecl(st: *ComputedStyle, decl: *const CssProperty) {
+        if (std.ascii.eqlIgnoreCase(decl.name, "color")) {
+            if (c := CssColor.parse(decl.value)) {
+                st.has_first_letter_color = true;
+                st.first_letter_color = c;
+            }
+        }
+    }
+
+    static fn applyFirstLineDecl(st: *ComputedStyle, decl: *const CssProperty) {
+        if (std.ascii.eqlIgnoreCase(decl.name, "color")) {
+            if (c := CssColor.parse(decl.value)) {
+                st.has_first_line_color = true;
+                st.first_line_color = c;
+            }
+        }
+    }
+
     static fn findPlaceholderPseudo(raw_sel: []const u8): usize? {
         if (p := std.mem.indexOf(u8, raw_sel, "::placeholder")) return p;
         if (p := std.mem.indexOf(u8, raw_sel, "::-webkit-input-placeholder")) return p;
@@ -16103,6 +16165,8 @@ pub struct Cascade {
                 let matched_before_pseudo = false;
                 let matched_after_pseudo = false;
                 let matched_marker_pseudo = false;
+                let matched_first_letter_pseudo = false;
+                let matched_first_line_pseudo = false;
                 let matched_webkit_scrollbar_pseudo = false;
                 let matched_placeholder_pseudo = false;
                 let placeholder_spec: u32 = 0;
@@ -16170,7 +16234,27 @@ pub struct Cascade {
                                 matched_marker_pseudo = true;
                             }
                         }
-                    } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null) {
+                    } else if (flp := Cascade.findFirstLetterPseudo(raw_sel)) {
+                        if (!matched_first_letter_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..flp], " \t\r\n");
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_first_letter_pseudo = true;
+                            }
+                        }
+                    } else if (flnp := Cascade.findFirstLinePseudo(raw_sel)) {
+                        if (!matched_first_line_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..flnp], " \t\r\n");
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_first_line_pseudo = true;
+                            }
+                        }
+                    } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null && Cascade.findFirstLetterPseudo(raw_sel) == null && Cascade.findFirstLinePseudo(raw_sel) == null) {
                         has_non_pseudo_sel = true;
                     }
                 }
@@ -16408,6 +16492,26 @@ pub struct Cascade {
                     while (mi_i < rule.important_count) : (mi_i += 1) {
                         const decl = &rule.important_declarations[mi_i];
                         Cascade.applyMarkerDecl(*style, decl, effective_root_font_px);
+                    }
+                }
+                if (matched_first_letter_pseudo) {
+                    let fld_i: usize = 0;
+                    while (fld_i < rule.decl_count) : (fld_i += 1) {
+                        Cascade.applyFirstLetterDecl(*style, &rule.declarations[fld_i]);
+                    }
+                    let fli_i: usize = 0;
+                    while (fli_i < rule.important_count) : (fli_i += 1) {
+                        Cascade.applyFirstLetterDecl(*style, &rule.important_declarations[fli_i]);
+                    }
+                }
+                if (matched_first_line_pseudo) {
+                    let flnd_i: usize = 0;
+                    while (flnd_i < rule.decl_count) : (flnd_i += 1) {
+                        Cascade.applyFirstLineDecl(*style, &rule.declarations[flnd_i]);
+                    }
+                    let flni_i: usize = 0;
+                    while (flni_i < rule.important_count) : (flni_i += 1) {
+                        Cascade.applyFirstLineDecl(*style, &rule.important_declarations[flni_i]);
                     }
                 }
                 if (is_shadow_scoped_rule) {
@@ -19074,6 +19178,8 @@ pub struct Cascade {
                     let matched_before_pseudo = false;
                     let matched_after_pseudo = false;
                     let matched_marker_pseudo = false;
+                    let matched_first_letter_pseudo = false;
+                    let matched_first_line_pseudo = false;
                     let matched_webkit_scrollbar_pseudo = false;
                     let matched_placeholder_pseudo = false;
                     let placeholder_spec: u32 = 0;
@@ -19143,7 +19249,27 @@ pub struct Cascade {
                                     matched_marker_pseudo = true;
                                 }
                             }
-                        } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null) {
+                        } else if (flp := Cascade.findFirstLetterPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_first_letter_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..flp], " \t\r\n");
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_first_letter_pseudo = true;
+                                }
+                            }
+                        } else if (flnp := Cascade.findFirstLinePseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_first_line_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..flnp], " \t\r\n");
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_first_line_pseudo = true;
+                                }
+                            }
+                        } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null && Cascade.findFirstLetterPseudo(raw_sel) == null && Cascade.findFirstLinePseudo(raw_sel) == null) {
                             has_non_pseudo_sel = true;
                         }
                     }
@@ -19207,6 +19333,26 @@ pub struct Cascade {
                             while (mi_i < rule.important_count) : (mi_i += 1) {
                                 const decl = &rule.important_declarations[mi_i];
                                 Cascade.applyMarkerDecl(*out_styles[nid], decl, effective_root_font_px);
+                            }
+                        }
+                        if (matched_first_letter_pseudo) {
+                            let fld_i: usize = 0;
+                            while (fld_i < rule.decl_count) : (fld_i += 1) {
+                                Cascade.applyFirstLetterDecl(*out_styles[nid], &rule.declarations[fld_i]);
+                            }
+                            let fli_i: usize = 0;
+                            while (fli_i < rule.important_count) : (fli_i += 1) {
+                                Cascade.applyFirstLetterDecl(*out_styles[nid], &rule.important_declarations[fli_i]);
+                            }
+                        }
+                        if (matched_first_line_pseudo) {
+                            let flnd_i: usize = 0;
+                            while (flnd_i < rule.decl_count) : (flnd_i += 1) {
+                                Cascade.applyFirstLineDecl(*out_styles[nid], &rule.declarations[flnd_i]);
+                            }
+                            let flni_i: usize = 0;
+                            while (flni_i < rule.important_count) : (flni_i += 1) {
+                                Cascade.applyFirstLineDecl(*out_styles[nid], &rule.important_declarations[flni_i]);
                             }
                         }
                         if (has_range_thumb_pseudo && !has_non_pseudo_sel) {

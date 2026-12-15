@@ -3691,10 +3691,30 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 }
 
 @c fn qjs_he_get_access_key_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
-    return jsNewString(ctx, "");
+    const raw = heElGetAttr(ctx, this_val, "accesskey");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(ctx, &rlen, raw, 0);
+    if (rptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, rptr);
+    const s = unsafe { rptr.?[0..rlen] };
+    if (s.len == 0) return jsNewString(ctx, "");
+    // Valid single-key accesskey: exactly one non-ASCII-whitespace Unicode code point (no spaces).
+    const first = s[0];
+    if (first == ' ' || first == '\t' || first == '\n' || first == '\r' || first == 0x0C) {
+        return jsNewString(ctx, "");
+    }
+    const seq_len = std.unicode.utf8ByteSequenceLength(first) catch return jsNewString(ctx, "");
+    if (seq_len != s.len) return jsNewString(ctx, "");
+    let buf: [16]u8 = [0; 16];
+    const prefix = "Alt+";
+    if (prefix.len + s.len > buf.len) return jsNewString(ctx, "");
+    std.mem.copyForwards(u8, buf[0..prefix.len], prefix);
+    std.mem.copyForwards(u8, buf[prefix.len .. prefix.len + s.len], s);
+    return jsNewString(ctx, buf[0 .. prefix.len + s.len]);
 }
 
 @c fn qjs_he_get_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

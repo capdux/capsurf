@@ -896,7 +896,7 @@ pub struct MoliLayoutTree {
     // =========================================================================
 
     /// Recursively accumulates scrollable overflow bounds of `box_id`'s subtree.
-    fn accumulateSubtreeOverflow(box_id: u32, max_right: *f32, max_bottom: *f32, depth: u32) {
+    fn accumulateSubtreeOverflow(box_id: u32, max_right: *f32, max_bottom: *f32, max_inflow_right: *f32, max_inflow_bottom: *f32, depth: u32) {
         if (!_.isValidBox(box_id) || depth > 256) {
             return;
         }
@@ -913,9 +913,17 @@ pub struct MoliLayoutTree {
                 if (cb > max_bottom.*) {
                     max_bottom.* = cb;
                 }
+                if (!cnode.is_out_of_flow) {
+                    if (cr > max_inflow_right.*) {
+                        max_inflow_right.* = cr;
+                    }
+                    if (cb > max_inflow_bottom.*) {
+                        max_inflow_bottom.* = cb;
+                    }
+                }
                 // Do not bleed descendants out of a nested box that clips its own overflow.
                 if (!cnode.clipsAnyOverflow()) {
-                    _.accumulateSubtreeOverflow(child, max_right, max_bottom, depth + 1);
+                    _.accumulateSubtreeOverflow(child, max_right, max_bottom, max_inflow_right, max_inflow_bottom, depth + 1);
                 }
             }
             const next = cnode.next_sibling;
@@ -946,15 +954,20 @@ pub struct MoliLayoutTree {
         const origin_x = if (is_rtl) (pb.x + sb_w) else pb.x;
         let max_right = origin_x + client_w;
         let max_bottom = pb.y + client_h;
-        _.accumulateSubtreeOverflow(box_id, &max_right, &max_bottom, 0);
+        let max_inflow_right = node.content_box.x + node.content_box.width;
+        let max_inflow_bottom = node.content_box.y + node.content_box.height;
+        _.accumulateSubtreeOverflow(box_id, &max_right, &max_bottom, &max_inflow_right, &max_inflow_bottom, 0);
 
-        // Add trailing padding when children extend past the content edge.
+        // CSS Overflow 3 §2.2: Add trailing padding when in-flow content extends past the content edge
+        // (out-of-flow abspos children do not add block/inline-end padding to scrollable overflow).
         const pad_r = @max(0.0, (pb.x + pb.width) - (node.content_box.x + node.content_box.width));
         const pad_b = @max(0.0, (pb.y + pb.height) - (node.content_box.y + node.content_box.height));
-        const extra_r = if (max_right > node.content_box.x + node.content_box.width + 0.5) pad_r else 0.0;
-        const extra_b = if (max_bottom > node.content_box.y + node.content_box.height + 0.5) pad_b else 0.0;
-        const raw_scroll_w = (max_right + extra_r) - origin_x;
-        const raw_scroll_h = (max_bottom + extra_b) - pb.y;
+        const inflow_with_pad_r = if (max_inflow_right > node.content_box.x + node.content_box.width + 0.5) (max_inflow_right + pad_r) else max_inflow_right;
+        const inflow_with_pad_b = if (max_inflow_bottom > node.content_box.y + node.content_box.height + 0.5) (max_inflow_bottom + pad_b) else max_inflow_bottom;
+        const eff_right = if (inflow_with_pad_r > max_right) inflow_with_pad_r else max_right;
+        const eff_bottom = if (inflow_with_pad_b > max_bottom) inflow_with_pad_b else max_bottom;
+        const raw_scroll_w = eff_right - origin_x;
+        const raw_scroll_h = eff_bottom - pb.y;
         const scroll_w = if (raw_scroll_w > client_w) raw_scroll_w else client_w;
         const scroll_h = if (raw_scroll_h > client_h) raw_scroll_h else client_h;
 

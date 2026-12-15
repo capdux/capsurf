@@ -3889,6 +3889,205 @@ fn dtlGetPos(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue
     return dtlLowerInto(out_buf[0..], trimmed).len;
 }
 
+fn dtlSameObj(a: JSValue, b: JSValue): bool {
+    return a.tag == JS_TAG_OBJECT && b.tag == JS_TAG_OBJECT && a.u.uint64 == b.u.uint64;
+}
+
+fn dtlIsShadowIncludingAncestor(ctx: *JSContext, candidate: JSValue, node: JSValue): bool {
+    if (!dtlIsObj(candidate) || !dtlIsObj(node)) return false;
+    let cur = JS_DupValue(ctx, node);
+    let hops: u32 = 0;
+    while (dtlIsObj(cur) && hops < 128) : (hops += 1) {
+        if (dtlSameObj(cur, candidate)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, cur, "host");
+            JS_FreeValue(ctx, cur);
+            cur = host;
+            continue;
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        if (!dtlIsObj(next)) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn dtlFindSlotInShadowSubtree(ctx: *JSContext, root: JSValue, want_slot: []const u8, depth: u32): JSValue {
+    if (depth > 32 || !dtlIsObj(root)) return jsNull();
+    const kids = JS_GetPropertyStr(ctx, root, "childNodes");
+    defer JS_FreeValue(ctx, kids);
+    if (!dtlIsObj(kids)) return jsNull();
+    const lv = JS_GetPropertyStr(ctx, kids, "length");
+    let len: i32 = 0;
+    * = JS_ToInt32(ctx, &len, lv);
+    JS_FreeValue(ctx, lv);
+    const alloc = std.heap.c_allocator;
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        if (dtlIsObj(k)) {
+            const nt_v = JS_GetPropertyStr(ctx, k, "nodeType");
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, nt_v);
+            JS_FreeValue(ctx, nt_v);
+            if (nt == 1) {
+                let kbuf: [64]u8 = undefined;
+                const ktag = kbuf[0..dtlGetTagLower(ctx, k, &kbuf)];
+                if (std.mem.eql(u8, ktag, "slot")) {
+                    const ga = JS_GetPropertyStr(ctx, k, "getAttribute");
+                    let sname_sl: []u8 = "";
+                    if (JS_IsFunction(ctx, ga)) {
+                        let a: [1]JSValue = [jsNewString(ctx, "name")];
+                        const nv = JS_Call(ctx, ga, k, 1, unsafe { @ptrCast(&a[0]) });
+                        JS_FreeValue(ctx, a[0]);
+                        if (jsIsException(nv)) {
+                            dtlClearExc(ctx);
+                        } else {
+                            if (dtlIsStr(nv)) {
+                                sname_sl = dtlToOwnedSlice(ctx, alloc, nv);
+                            }
+                            JS_FreeValue(ctx, nv);
+                        }
+                    }
+                    JS_FreeValue(ctx, ga);
+                    const matched = std.mem.eql(u8, sname_sl, want_slot);
+                    if (sname_sl.len > 0) alloc.free(sname_sl);
+                    if (matched) return k;
+                }
+                const sub = dtlFindSlotInShadowSubtree(ctx, k, want_slot, depth + 1);
+                if (dtlIsObj(sub)) {
+                    JS_FreeValue(ctx, k);
+                    return sub;
+                }
+                JS_FreeValue(ctx, sub);
+            }
+        }
+        JS_FreeValue(ctx, k);
+    }
+    return jsNull();
+}
+
+fn dtlGetFlatTreeParentElement(ctx: *JSContext, el: JSValue): JSValue {
+    if (!dtlIsObj(el)) return jsNull();
+    let p = JS_GetPropertyStr(ctx, el, "parentNode");
+    if (!dtlIsObj(p)) {
+        JS_FreeValue(ctx, p);
+        p = JS_GetPropertyStr(ctx, el, "parentElement");
+    }
+    if (!dtlIsObj(p)) {
+        JS_FreeValue(ctx, p);
+        return jsNull();
+    }
+    const pnt_v = JS_GetPropertyStr(ctx, p, "nodeType");
+    let pnt: i32 = 0;
+    * = JS_ToInt32(ctx, &pnt, pnt_v);
+    JS_FreeValue(ctx, pnt_v);
+    if (pnt == 1) {
+        const sr = JS_GetPropertyStr(ctx, p, "_shadowRoot");
+        if (dtlIsObj(sr)) {
+            const alloc = std.heap.c_allocator;
+            const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+            let want_sl: []u8 = "";
+            if (JS_IsFunction(ctx, ga)) {
+                let a: [1]JSValue = [jsNewString(ctx, "slot")];
+                const sv = JS_Call(ctx, ga, el, 1, unsafe { @ptrCast(&a[0]) });
+                JS_FreeValue(ctx, a[0]);
+                if (jsIsException(sv)) {
+                    dtlClearExc(ctx);
+                } else {
+                    if (dtlIsStr(sv)) {
+                        want_sl = dtlToOwnedSlice(ctx, alloc, sv);
+                    }
+                    JS_FreeValue(ctx, sv);
+                }
+            }
+            JS_FreeValue(ctx, ga);
+            const slot_el = dtlFindSlotInShadowSubtree(ctx, sr, want_sl, 0);
+            if (want_sl.len > 0) alloc.free(want_sl);
+            JS_FreeValue(ctx, sr);
+            if (dtlIsObj(slot_el)) {
+                JS_FreeValue(ctx, p);
+                return slot_el;
+            }
+            JS_FreeValue(ctx, slot_el);
+            return p;
+        }
+        JS_FreeValue(ctx, sr);
+        return p;
+    }
+    if (pnt == 11) {
+        const host = JS_GetPropertyStr(ctx, p, "host");
+        JS_FreeValue(ctx, p);
+        if (dtlIsObj(host)) return host;
+        JS_FreeValue(ctx, host);
+        return jsNull();
+    }
+    JS_FreeValue(ctx, p);
+    return jsNull();
+}
+
+fn dtlIsFixedContainingBlock(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue): bool {
+    let args: [1]JSValue = [el];
+    const cs = JS_Call(ctx, wrapped_gcs, global, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(cs)) {
+        dtlClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!dtlIsObj(cs)) return false;
+    const alloc = std.heap.c_allocator;
+    const props: [4][:0]const u8 = ["transform", "filter", "perspective", "backdropFilter"];
+    let pi: usize = 0;
+    while (pi < 4) : (pi += 1) {
+        const pv = JS_GetPropertyStr(ctx, cs, props[pi].ptr);
+        if (dtlIsStr(pv)) {
+            const sl = dtlToOwnedSlice(ctx, alloc, pv);
+            JS_FreeValue(ctx, pv);
+            const trimmed = dtlTrimAscii(sl);
+            const is_cb = trimmed.len > 0 && !dtlAsciiLowerEql(trimmed, "none");
+            if (sl.len > 0) alloc.free(sl);
+            if (is_cb) return true;
+        } else {
+            JS_FreeValue(ctx, pv);
+        }
+    }
+    return false;
+}
+
+fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, start: JSValue): bool {
+    let anc = dtlGetFlatTreeParentElement(ctx, start);
+    let hops: u32 = 0;
+    while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
+        let abuf: [64]u8 = undefined;
+        const atag = abuf[0..dtlGetTagLower(ctx, anc, &abuf)];
+        if (std.mem.eql(u8, atag, "html") || std.mem.eql(u8, atag, "body")) {
+            JS_FreeValue(ctx, anc);
+            return false;
+        }
+        if (dtlIsFixedContainingBlock(ctx, global, wrapped_gcs, anc)) {
+            JS_FreeValue(ctx, anc);
+            return true;
+        }
+        const next = dtlGetFlatTreeParentElement(ctx, anc);
+        JS_FreeValue(ctx, anc);
+        anc = next;
+    }
+    JS_FreeValue(ctx, anc);
+    return false;
+}
+
 @c fn dtlOffsetParentGetter(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3926,13 +4125,53 @@ fn dtlGetPos(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue
 
     let pbuf: [32]u8 = undefined;
     const pos = pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, this_val, box, &pbuf)];
-    if (std.mem.eql(u8, pos, "fixed")) return jsNull();
+    const is_self_fixed = std.mem.eql(u8, pos, "fixed");
 
-    let anc = JS_GetPropertyStr(ctx, this_val, "parentElement");
-    while (dtlIsObj(anc)) {
+    if (is_self_fixed) {
+        // Fixed element only has an offsetParent if a fixed-position containing block exists.
+        let anc = dtlGetFlatTreeParentElement(ctx, this_val);
+        let found_cb = false;
+        let hops: u32 = 0;
+        while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
+            let abuf: [64]u8 = undefined;
+            const atag = abuf[0..dtlGetTagLower(ctx, anc, &abuf)];
+            if (std.mem.eql(u8, atag, "html")) {
+                JS_FreeValue(ctx, anc);
+                return jsNull();
+            }
+            if (!found_cb) {
+                if (std.mem.eql(u8, atag, "body")) {
+                    JS_FreeValue(ctx, anc);
+                    return jsNull();
+                }
+                if (dtlIsFixedContainingBlock(ctx, global, wrapped_gcs, anc)) {
+                    found_cb = true;
+                    if (dtlIsShadowIncludingAncestor(ctx, anc, this_val)) return anc;
+                }
+            } else {
+                if (dtlIsShadowIncludingAncestor(ctx, anc, this_val)) {
+                    if (std.mem.eql(u8, atag, "body")) return anc;
+                    const abox = dtlGetLayoutBox(ctx, global, anc);
+                    let apbuf: [32]u8 = undefined;
+                    const apos = apbuf[0..dtlGetPos(ctx, global, wrapped_gcs, anc, abox, &apbuf)];
+                    JS_FreeValue(ctx, abox);
+                    if (apos.len > 0 && !std.mem.eql(u8, apos, "static")) return anc;
+                    if (dtlIsFixedContainingBlock(ctx, global, wrapped_gcs, anc)) return anc;
+                }
+            }
+            const next_anc = dtlGetFlatTreeParentElement(ctx, anc);
+            JS_FreeValue(ctx, anc);
+            anc = next_anc;
+        }
+        JS_FreeValue(ctx, anc);
+        return jsNull();
+    }
+
+    let anc = dtlGetFlatTreeParentElement(ctx, this_val);
+    let hops: u32 = 0;
+    while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
         let abuf: [64]u8 = undefined;
         const atag = abuf[0..dtlGetTagLower(ctx, anc, &abuf)];
-        if (std.mem.eql(u8, atag, "body")) return anc;
         if (std.mem.eql(u8, atag, "html")) {
             JS_FreeValue(ctx, anc);
             return jsNull();
@@ -3941,11 +4180,27 @@ fn dtlGetPos(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue
         let apbuf: [32]u8 = undefined;
         const apos = apbuf[0..dtlGetPos(ctx, global, wrapped_gcs, anc, abox, &apbuf)];
         JS_FreeValue(ctx, abox);
+
+        const is_shadow_inc = dtlIsShadowIncludingAncestor(ctx, anc, this_val);
+        if (!is_shadow_inc) {
+            if (std.mem.eql(u8, apos, "fixed")) {
+                if (!dtlHasFixedContainingBlockAbove(ctx, global, wrapped_gcs, anc)) {
+                    JS_FreeValue(ctx, anc);
+                    return jsNull();
+                }
+            }
+            const next_anc = dtlGetFlatTreeParentElement(ctx, anc);
+            JS_FreeValue(ctx, anc);
+            anc = next_anc;
+            continue;
+        }
+
+        if (std.mem.eql(u8, atag, "body")) return anc;
         if (apos.len > 0 && !std.mem.eql(u8, apos, "static")) return anc;
         if (std.mem.eql(u8, pos, "static") && (std.mem.eql(u8, atag, "td") || std.mem.eql(u8, atag, "th") || std.mem.eql(u8, atag, "table"))) {
             return anc;
         }
-        const next_anc = JS_GetPropertyStr(ctx, anc, "parentElement");
+        const next_anc = dtlGetFlatTreeParentElement(ctx, anc);
         JS_FreeValue(ctx, anc);
         anc = next_anc;
     }

@@ -1175,6 +1175,10 @@ fn findAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
     if (!isObjectOrFunction(element)) return jsNull();
     const has_form_attr = hasAttrBool(ctx, element, "form");
     if (has_form_attr) {
+        const ic = unsafe { JS_GetPropertyStr(ctx, element, "isConnected") };
+        const is_conn = JS_ToBool(ctx, ic) > 0;
+        JS_FreeValue(ctx, ic);
+        if (!is_conn) return jsNull();
         const form_attr_v = getAttrVal(ctx, element, "form");
         defer JS_FreeValue(ctx, form_attr_v);
         if (jsIsNull(form_attr_v) || jsIsUndefined(form_attr_v)) return jsNull();

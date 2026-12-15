@@ -1776,6 +1776,11 @@ fn parseSupportsInParens(
             if (std.ascii.eqlIgnoreCase(fn_name, "selector")) {
                 return if (selectorSupportedNative(ctx, global_obj, inner)) .true_val else .false_val;
             }
+            if (std.ascii.eqlIgnoreCase(fn_name, "named-feature")) {
+                const feat = trimCss(inner);
+                if (std.ascii.eqlIgnoreCase(feat, "single-axis-scroll-container")) return .true_val;
+                return .false_val;
+            }
             return .unknown_val;
         }
     }
