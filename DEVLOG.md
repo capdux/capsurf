@@ -5829,3 +5829,7 @@
 ### Phase 1652 (2026-12-15)
 - Fixed `HtmlTag.isTableBodyContext()` misfiring on `context_tag == "html"` (it included `.Template` and `.Html`), closing the 18th 100.0% WPT directory: `/html/syntax/parsing/` **12/12 (2,517/2,517)**.
 - Implemented `test_driver.Actions()` hit-testing and UI Events dispatch in `wpt_native_runner.cp` (`/uievents/order-of-events/mouse-events/` `4/12 → 6/12`). Note: `wpt_native_cli` uses env vars `WPT_FILTER`/`WPT_JSONL_OUT`/`WPT_THREADS` (not CLI flags), and `/html/syntax/parsing/` should be run with `WPT_THREADS=1` to avoid a multi-thread segfault (`exit 139`).
+
+### Phase 1653 (2026-12-15)
+- `test_driver.Actions().send()` must dispatch events inside a microtask (`Promise.resolve().then(...)`) so listeners referencing the assigned `actions_promise` see a Promise rather than `undefined`. Closed 4 more tests in `/uievents/order-of-events/mouse-events/` (`4/12 → 6/12 → 10/12`).
+- Always verify full directories after CSS property validation edits: allowing CSS2 `outline: invert` fixed `canonical-order-outline-sub-properties-001.html` but regressed 3 CSS-UI Level 3/4 tests (`outline-color-invalid`, `outline-invalid`, `outline-valid`), so it was cleanly reverted.

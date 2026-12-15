@@ -1452,6 +1452,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
+    "      return Promise.resolve().then(function() {\n" ++
     "      var doc = root.document;\n" ++
     "      var ptrDown = false;\n" ++
     "      var ptrOrigin = null;\n" ++
@@ -1699,7 +1700,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      return Promise.resolve();\n" ++
+    "      });\n" ++
     "    };\n" ++
     "    _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "    try {\n" ++

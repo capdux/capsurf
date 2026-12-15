@@ -8247,3 +8247,8 @@
 - `src/html/tree_builder.cp`: narrowed line 1061 from `t.isTableBodyContext()` to `t == HtmlTag.Tbody || t == HtmlTag.Tfoot || t == HtmlTag.Thead`, closing `tests_innerHTML_1` (**81/81 PASS**) and **`/html/syntax/parsing/` 12/12 (2,517/2,517 = 100.0%)**.
 - `src/eval/wpt_native_runner.cp`: implemented `test_driver.Actions()` `pointerMove`/`pointerDown`/`pointerUp`/`wheel` hit-testing and W3C UI Events dispatch (`/uievents/order-of-events/mouse-events/` **`4/12 → 6/12`**).
 - `test/stats.md`: **PASS = 7,257 / 11,795 (61.5%)**, **`subtests PASS = 300,183 / 513,654`**.
+
+### Phase 1653 (2026-12-15) — `/uievents/order-of-events/mouse-events/` **6/12 → 10/12 (+4)**
+- `src/eval/wpt_native_runner.cp`: wrapped `root.__capsurf_test_driver_action_sequence` body in `Promise.resolve().then(...)` so `.send()` returns the Promise before firing events, passing `mouseover-out.html`, `mouseevents-mousemove.htm`, `wheel-basic.html`, and `wheel-scrolling.html` (`6/12 → 10/12`).
+- Confirmed upstream WPT test bugs (left untouched): `css/css-syntax/non-ascii-codepoints.html` (missing comma L73), `css/css-ui/parsing/outline-color-computed.html`, `css/css-ui/parsing/cursor-computed.html`. Reverted CSS2 `outline: invert` patch to preserve CSS-UI Level 3/4 compliance (`36/39` on `/css/css-ui/parsing/`).
+- `test/stats.md`: **PASS = 7,261 / 11,795 (61.6%)**, **`FAIL = 3,199`**, **`subtests PASS = 300,187 / 513,654`**.

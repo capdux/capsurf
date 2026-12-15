@@ -11325,3 +11325,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/html/syntax/parsing/`**: **`11/12` → `12/12 (2,517/2,517 = 100.0%!, 满贯!)`**（`src/html/tree_builder.cp:1061` 排除 `.Template`/`.Html` 误入 `InTableBody`，`tests_innerHTML_1` **`81/81 PASS`**；注：多线程默认 `threads=8` 在该目录触发 segfault，需 `WPT_THREADS=1` 稳定 6.89s 通过）。
   - **`/uievents/order-of-events/mouse-events/`**: **`4/12` → `6/12 (+2!)`**（`src/eval/wpt_native_runner.cp` 补齐 `test_driver.Actions()` `pointerMove`/`pointerDown`/`pointerUp`/`wheel` 命中测试与事件派发；余下 6 例定位为 `mouseover-out`缺 Promise、`mousemove-*` 顺序及 `wheel-*` 异步未完成）。
   - SQLite `test/stats.db`: **`PASS = 7,257 / 11,795 (61.5%)`** | `FAIL = 3,203` | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,183 / 513,654`**。
+- [2026-12-15 Phase 1653] [Agent] 合批验证并提交 **+4 文件、+4 子测试**（`temp/fast_build.sh`, 21–23s）:
+  - **`/uievents/order-of-events/mouse-events/`**: **`6/12` → `10/12 (+4!)`**（`src/eval/wpt_native_runner.cp` 将 `action_sequence` 改为 `Promise.resolve().then(...)` 微任务派发，一次性转绿 `mouseover-out.html`、`mouseevents-mousemove.htm`、`wheel-basic.html`、`wheel-scrolling.html`）。
+  - 确认 3 例为上游 WPT 测试自身缺陷（未改测试）：`css/css-syntax/non-ascii-codepoints.html`（L73 缺逗号）、`css/css-ui/parsing/outline-color-computed.html`（`computed-testcommon.js` 未清内联样式）、`css/css-ui/parsing/cursor-computed.html`（期望串缺 `)` 与误写 `pointer`）。
+  - 拒绝 CSS2 `outline: invert` 改动（回滚 `css_values_valid_impl.cp`、`cssom_norm_impl.cp`），保持 `/css/css-ui/parsing/` CSS-UI Level 3/4 规范一致（**36/39** 无回归）。
+  - 定时审计 (iter 6)：清理思路已落地，坚持 `WPT_THREADS=1` + 精准环境变量过滤避免 segfault 与无效重编。
+  - SQLite `test/stats.db`: **`PASS = 7,261 / 11,795 (61.6%)`** | **`FAIL = 3,199`（突破 3,200 以下!）** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,187 / 513,654`**。
