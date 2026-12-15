@@ -5966,3 +5966,7 @@
 ### Phase 1682 (2026-12-15): +39 Files (0 Regressions) Past 9,723 & FAIL < 2,000 — Bidi Formatting 27/27 Slam (+27), DOM Events +12
 - **UAX #9 L4 Mirroring & Bidi Line Width**: Implementing `bidiMirrorChar` + X10 `sos`/`eos` snapshot + `measureBidiLineWidth` flipped all 27/27 tests in `requirements-relating-to-bidirectional-algorithm-formatting-characters/` in 3.4s with 0 regressions.
 - **`getHydratedSetData` WeakMap Dangling Pointer**: `wmSet` followed by `JS_FreeValue(new_holder)` freed `d` whenever `target` wasn't retained in the WeakMap; adding `target.tag == JS_TAG_OBJECT` and `wmGet` verification eliminated the segfault in `dom/events/`.
+
+### Phase 1683 (2026-12-15): +17 Files to 9,740 (82.6% / 83.2% Runnable) — Selection +9, Grid Alignment +4, Grid Abspos +4
+- **Per-Worker `timeout 120` Guard**: Wrapping each parallel `WPT_THREADS=1` invocation with `timeout 120` prevented large/slow `selection/` suites from stalling the entire verification run while letting targeted `selection/` tests finish in 5s (`10/11`, `+9`).
+- **Pre-Import Regression Gate**: Caught `-1` net regression from `element_style_dir_impl.cp` on `global-attributes` (`dir-shadow-26/30`), reverted that single file cleanly before commit while keeping `+17` net gains across `selection/` + `css-grid/`.

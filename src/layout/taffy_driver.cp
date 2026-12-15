@@ -226,13 +226,21 @@ pub struct MoliGridItemPlacement {
     grid_auto_columns_raw: []const u8 = "",
     grid_auto_rows_raw: []const u8 = "",
     is_rtl: bool = false,
+    writing_mode: u8 = 0,
     align_items_kind: MoliAlignKind = .Normal,
+    align_items_safe: bool = false,
     align_self_kind: MoliAlignKind = .Auto,
+    align_self_safe: bool = false,
     justify_items_kind: MoliAlignKind = .Normal,
+    justify_items_safe: bool = false,
     justify_self_kind: MoliAlignKind = .Auto,
+    justify_self_safe: bool = false,
     align_content_kind: MoliContentAlignKind = .Normal,
+    align_content_safe: bool = false,
     align_content_unsafe: bool = false,
     justify_content_kind: MoliContentAlignKind = .Normal,
+    justify_content_safe: bool = false,
+    justify_content_unsafe: bool = false,
     width_intrinsic: MoliIntrinsicKind = .None,
     height_intrinsic: MoliIntrinsicKind = .None,
     min_width_intrinsic: MoliIntrinsicKind = .None,
@@ -4501,11 +4509,13 @@ fn td_buildTaffySubtree(
         child_grid_rows = @intCast(style.grid_template_rows.len);
         child_col_names = style.grid_template_column_names;
         child_row_names = style.grid_template_row_names;
-        // CSS Grid §10.1 / CSS Align 3: `gap: calc(px + %)` on an auto-sized grid container
-        // resolves `%` as 0 during intrinsic sizing, then resolves `%` against the resulting
+        // CSS Grid §10.1 / CSS Align 3: percentage / `calc(px + %)` gaps on an auto-sized grid container
+        // resolve `%` as 0 during intrinsic sizing, then resolve `%` against the resulting
         // container size during final layout.
         if (has_gp) {
-            if (gp_val.column_gap_calc.has_calc && style.size.width.isAuto() && is_inline_grid && style.grid_template_columns.len > 0) {
+            const has_pct_cg = (gp_val.column_gap_pct >= 0.0)
+                || (gp_val.column_gap_calc.has_calc && gp_val.column_gap_calc.pct_ratio != 0.0);
+            if (has_pct_cg && style.size.width.isAuto() && (is_inline_grid || style.float != .None) && style.grid_template_columns.len > 0) {
                 let all_fixed = true;
                 let fixed_sum: f32 = 0.0;
                 for (tf of style.grid_template_columns) {
@@ -4521,15 +4531,24 @@ fn td_buildTaffySubtree(
                         @as(f32, @floatFromInt(style.grid_template_columns.len - 1))
                     else
                         0.0;
-                    const intr_w = fixed_sum + n_gaps * @max(0.0, gp_val.column_gap_calc.px);
-                    const final_cg = gp_val.column_gap_calc.resolve(intr_w);
+                    const base_px = if (gp_val.column_gap_calc.has_calc) @max(0.0, gp_val.column_gap_calc.px) else 0.0;
+                    const intr_w = fixed_sum + n_gaps * base_px;
+                    const final_cg = if (gp_val.column_gap_calc.has_calc)
+                        gp_val.column_gap_calc.resolve(intr_w)
+                    else
+                        intr_w * (gp_val.column_gap_pct / 100.0);
                     style.gap.width = taffy.LengthPercentage.length(if (final_cg > 0.0) final_cg else 0.0);
-                    if (gp_val.column_gap_calc.pct_ratio != 0.0) {
-                        style.size.width = taffy.Dimension.length(intr_w);
-                    }
+                    const pad_bdr_w: f32 = if (style.box_sizing == .BorderBox)
+                        (style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+                            + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w))
+                    else
+                        0.0;
+                    style.size.width = taffy.Dimension.length(intr_w + pad_bdr_w);
                 }
             }
-            if (gp_val.row_gap_calc.has_calc && style.size.height.isAuto() && style.grid_template_rows.len > 0) {
+            const has_pct_rg = (gp_val.row_gap_pct >= 0.0)
+                || (gp_val.row_gap_calc.has_calc && gp_val.row_gap_calc.pct_ratio != 0.0);
+            if (has_pct_rg && style.size.height.isAuto() && style.grid_template_rows.len > 0) {
                 let all_fixed = true;
                 let fixed_sum: f32 = 0.0;
                 for (tf of style.grid_template_rows) {
@@ -4545,13 +4564,20 @@ fn td_buildTaffySubtree(
                         @as(f32, @floatFromInt(style.grid_template_rows.len - 1))
                     else
                         0.0;
-                    const intr_h = fixed_sum + n_gaps * @max(0.0, gp_val.row_gap_calc.px);
-                    const final_rg = gp_val.row_gap_calc.resolve(intr_h);
+                    const base_px = if (gp_val.row_gap_calc.has_calc) @max(0.0, gp_val.row_gap_calc.px) else 0.0;
+                    const intr_h = fixed_sum + n_gaps * base_px;
+                    const final_rg = if (gp_val.row_gap_calc.has_calc)
+                        gp_val.row_gap_calc.resolve(intr_h)
+                    else
+                        intr_h * (gp_val.row_gap_pct / 100.0);
                     style.gap.height = taffy.LengthPercentage.length(if (final_rg > 0.0) final_rg else 0.0);
-                    if (gp_val.row_gap_calc.pct_ratio != 0.0) {
-                        style.size.height = taffy.Dimension.length(intr_h);
-                    }
-                } else {
+                    const pad_bdr_h: f32 = if (style.box_sizing == .BorderBox)
+                        (style.padding.top.resolveOrZero(parent_avail_w) + style.padding.bottom.resolveOrZero(parent_avail_w)
+                            + style.border.top.resolveOrZero(parent_avail_w) + style.border.bottom.resolveOrZero(parent_avail_w))
+                    else
+                        0.0;
+                    style.size.height = taffy.Dimension.length(intr_h + pad_bdr_h);
+                } else if (gp_val.row_gap_calc.has_calc) {
                     const base_rg = gp_val.row_gap_calc.px;
                     style.gap.height = taffy.LengthPercentage.length(if (base_rg > 0.0) base_rg else 0.0);
                 }
@@ -4605,30 +4631,31 @@ fn td_buildTaffySubtree(
             style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
         }
 
-        if (style.grid_column.start.kind == .Line && style.grid_column.end.kind == .Line) {
-            const cs = style.grid_column.start.value;
-            const ce = style.grid_column.end.value;
-            if (cs == ce) {
-                style.grid_column.end = taffy.GridPlacement.auto();
-            } else if ((cs > 0 && ce > 0 && cs > ce) || (cs < 0 && ce < 0 && cs > ce)) {
-                const tmp_p = style.grid_column.start;
-                style.grid_column.start = style.grid_column.end;
-                style.grid_column.end = tmp_p;
-            }
-        }
-        if (style.grid_row.start.kind == .Line && style.grid_row.end.kind == .Line) {
-            const rs = style.grid_row.start.value;
-            const re = style.grid_row.end.value;
-            if (rs == re) {
-                style.grid_row.end = taffy.GridPlacement.auto();
-            } else if ((rs > 0 && re > 0 && rs > re) || (rs < 0 && re < 0 && rs > re)) {
-                const tmp_p = style.grid_row.start;
-                style.grid_row.start = style.grid_row.end;
-                style.grid_row.end = tmp_p;
-            }
-        }
-
         const is_abspos_item = (node.style.position == .Absolute);
+        if (!is_abspos_item) {
+            if (style.grid_column.start.kind == .Line && style.grid_column.end.kind == .Line) {
+                const cs = style.grid_column.start.value;
+                const ce = style.grid_column.end.value;
+                if (cs == ce) {
+                    style.grid_column.end = taffy.GridPlacement.auto();
+                } else if ((cs > 0 && ce > 0 && cs > ce) || (cs < 0 && ce < 0 && cs > ce)) {
+                    const tmp_p = style.grid_column.start;
+                    style.grid_column.start = style.grid_column.end;
+                    style.grid_column.end = tmp_p;
+                }
+            }
+            if (style.grid_row.start.kind == .Line && style.grid_row.end.kind == .Line) {
+                const rs = style.grid_row.start.value;
+                const re = style.grid_row.end.value;
+                if (rs == re) {
+                    style.grid_row.end = taffy.GridPlacement.auto();
+                } else if ((rs > 0 && re > 0 && rs > re) || (rs < 0 && re < 0 && rs > re)) {
+                    const tmp_p = style.grid_row.start;
+                    style.grid_row.start = style.grid_row.end;
+                    style.grid_row.end = tmp_p;
+                }
+            }
+        }
         if (gp.align_items_kind != .Normal && gp.align_items_kind != .Auto) {
             style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl, false);
         }
@@ -4848,7 +4875,55 @@ fn td_buildTaffySubtree(
         if (gp_val.max_width_calc.has_calc && std.math.isFinite(parent_avail_w)) {
             style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(parent_avail_w));
         }
-        const margin_cb_w = if (std.math.isFinite(parent_cb_w)) parent_cb_w else parent_avail_w;
+        let margin_cb_w = if (std.math.isFinite(parent_cb_w)) parent_cb_w else parent_avail_w;
+        // CSS Grid §6.4: Percentage margins on in-flow grid items resolve against the inline size
+        // of the item's grid area rather than the grid container's width.
+        if (parent_in_grid && !node.style.position.isOutOfFlow()
+            && (gp_val.margin_left_calc.has_calc || gp_val.margin_right_calc.has_calc
+                || gp_val.margin_top_calc.has_calc || gp_val.margin_bottom_calc.has_calc))
+        {
+            if (node.parent != NULL_BOX_ID && @as(usize, node.parent) < ctx.box_tree.nodes.items.len) {
+                const p_bnode = &ctx.box_tree.nodes.items[@as(usize, node.parent)];
+                if (p_bnode.dom_node != NULL_NODE) {
+                    if (pcv := td_getComputedValues(ctx.styles, p_bnode.dom_node)) {
+                        const cols_raw_m = td_trimAscii(pcv.grid_extra.grid_template_columns_raw);
+                        if (cols_raw_m.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw_m, "none") && !td_startsWithSubgrid(cols_raw_m)) {
+                            if (pc_m := taffy.parseGridTemplateTracks(cols_raw_m) catch null) {
+                                if (pc_m.track_len > 0) {
+                                    let c0: usize = 0;
+                                    let c1: usize = 1;
+                                    if (style.grid_column.start.kind == .Line && style.grid_column.start.value > 0) {
+                                        c0 = @as(usize, @intCast(style.grid_column.start.value - 1));
+                                        c1 = c0 + 1;
+                                        if (style.grid_column.end.kind == .Line && style.grid_column.end.value > style.grid_column.start.value) {
+                                            c1 = @as(usize, @intCast(style.grid_column.end.value - 1));
+                                        } else if (style.grid_column.end.kind == .Span && style.grid_column.end.value > 0) {
+                                            c1 = c0 + @as(usize, @intCast(style.grid_column.end.value));
+                                        }
+                                    }
+                                    if (c0 < pc_m.track_len && c1 <= pc_m.track_len) {
+                                        let area_w_sum: f32 = 0.0;
+                                        let all_def = true;
+                                        let ci_m: usize = c0;
+                                        while (ci_m < c1) : (ci_m += 1) {
+                                            if (dw := td_resolveDefiniteTrackSize(pc_m.tracks[ci_m], margin_cb_w)) {
+                                                area_w_sum += dw;
+                                            } else {
+                                                all_def = false;
+                                                break;
+                                            }
+                                        }
+                                        if (all_def && area_w_sum > 0.0) {
+                                            margin_cb_w = area_w_sum;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (std.math.isFinite(margin_cb_w)) {
             if (gp_val.margin_left_calc.has_calc) {
                 style.margin.left = taffy.LengthPercentageAuto.length(gp_val.margin_left_calc.resolveSigned(margin_cb_w));
@@ -5735,6 +5810,57 @@ fn td_buildTaffySubtree(
             td_setStylePreservingTracks(ctx, tid, style)?;
         }
     }
+
+    // CSS Grid §10.1 / CSS Align 3: General two-pass resolution for percentage gaps on auto-sized
+    // grid containers whose tracks are not all fixed lengths (e.g. `grid: auto auto / auto auto; float: left;`).
+    if (node.style.display.isGridContainer() && has_gp && child_taffy_ids.items.len > 0) {
+        const need_probe_cg = (gp_val.column_gap_pct >= 0.0 || (gp_val.column_gap_calc.has_calc && gp_val.column_gap_calc.pct_ratio != 0.0))
+            && style.size.width.isAuto()
+            && (node.style.display == .InlineGrid || style.float != .None);
+        const need_probe_rg = (gp_val.row_gap_pct >= 0.0 || (gp_val.row_gap_calc.has_calc && gp_val.row_gap_calc.pct_ratio != 0.0))
+            && style.size.height.isAuto();
+        if (need_probe_cg || need_probe_rg) {
+            let probe_s = style;
+            if (need_probe_cg) {
+                const base_cg = if (gp_val.column_gap_calc.has_calc) @max(0.0, gp_val.column_gap_calc.px) else 0.0;
+                probe_s.gap.width = taffy.LengthPercentage.length(base_cg);
+            }
+            if (need_probe_rg) {
+                const base_rg = if (gp_val.row_gap_calc.has_calc) @max(0.0, gp_val.row_gap_calc.px) else 0.0;
+                probe_s.gap.height = taffy.LengthPercentage.length(base_rg);
+            }
+            td_setStylePreservingTracks(ctx, tid, probe_s)?;
+            const TSize = taffy.Size;
+            const TAvail = taffy.AvailableSpace;
+            const probe_avail = TSize<TAvail>{
+                width: if (need_probe_cg) TAvail.maxContent() else if (std.math.isFinite(parent_avail_w)) TAvail.definite(parent_avail_w) else TAvail.maxContent(),
+                height: TAvail.maxContent(),
+            };
+            ctx.taffy_tree.computeLayoutWithMeasure(tid, probe_avail, td_measureTaffyNode, null)?;
+            const probe_lay = ctx.taffy_tree.layout(tid)?;
+            const pad_bdr_w = probe_lay.padding.left + probe_lay.padding.right + probe_lay.border.left + probe_lay.border.right;
+            const pad_bdr_h = probe_lay.padding.top + probe_lay.padding.bottom + probe_lay.border.top + probe_lay.border.bottom;
+            const intr_w = @max(0.0, probe_lay.size.width - pad_bdr_w);
+            const intr_h = @max(0.0, probe_lay.size.height - pad_bdr_h);
+            if (need_probe_cg) {
+                const final_cg = if (gp_val.column_gap_calc.has_calc)
+                    gp_val.column_gap_calc.resolve(intr_w)
+                else
+                    intr_w * (gp_val.column_gap_pct / 100.0);
+                style.gap.width = taffy.LengthPercentage.length(if (final_cg > 0.0) final_cg else 0.0);
+                style.size.width = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (intr_w + pad_bdr_w) else intr_w);
+            }
+            if (need_probe_rg) {
+                const final_rg = if (gp_val.row_gap_calc.has_calc)
+                    gp_val.row_gap_calc.resolve(intr_h)
+                else
+                    intr_h * (gp_val.row_gap_pct / 100.0);
+                style.gap.height = taffy.LengthPercentage.length(if (final_rg > 0.0) final_rg else 0.0);
+                style.size.height = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (intr_h + pad_bdr_h) else intr_h);
+            }
+            td_setStylePreservingTracks(ctx, tid, style)?;
+        }
+    }
     const is_atomic_inline = (node.style.display == .InlineBlock
         || node.style.display == .InlineFlex
         || node.style.display == .InlineGrid
@@ -6086,7 +6212,9 @@ fn td_resolveGridAxisForDescendant(
     }
     if (s_idx != null && e_idx != null) {
         if (s_idx.? == e_idx.?) {
-            e_idx = null;
+            const off_eq: f32 = if (s_idx.? < n_i32) track_starts[@as(usize, @intCast(s_idx.?))] else track_ends[n - 1];
+            const eq_pos: f32 = if (is_rtl) (content_origin + content_size - off_eq) else (content_origin + off_eq);
+            return GridAxisRange{ origin: eq_pos, size: 0.0 };
         } else if (s_idx.? > e_idx.?) {
             const tmp_i = s_idx;
             s_idx = e_idx;
@@ -6110,6 +6238,224 @@ fn td_resolveGridAxisForDescendant(
         return GridAxisRange{ origin: left_e, size: @max(0.0, right_e - left_e) };
     }
     return GridAxisRange{ origin: start_pos, size: @max(0.0, end_pos - start_pos) };
+}
+
+fn td_alignAbsposInAxis(
+    rect_origin: f32,
+    rect_size: f32,
+    box_size: f32,
+    margin_phys_start: f32,
+    margin_phys_end: f32,
+    self_kind: MoliAlignKind,
+    self_safe: bool,
+    items_kind: MoliAlignKind,
+    items_safe: bool,
+    axis_reversed: bool,
+    self_reversed: bool,
+    is_inline_axis: bool,
+    phys_left_is_start: bool,
+): f32 {
+    const eff_kind = if (self_kind == .Auto) items_kind else self_kind;
+    const eff_safe = if (self_kind == .Auto) items_safe else self_safe;
+    // 0 = Start, 1 = Center, 2 = End
+    let pos_mode: u8 = 0;
+    switch (eff_kind) {
+        .Auto, .Normal, .Stretch, .Start, .FlexStart, .Baseline => pos_mode = 0,
+        .End, .FlexEnd, .LastBaseline => pos_mode = 2,
+        .Center => pos_mode = 1,
+        .SelfStart => pos_mode = if (self_reversed) 2 else 0,
+        .SelfEnd => pos_mode = if (self_reversed) 0 else 2,
+        .Left => {
+            if (!is_inline_axis) {
+                pos_mode = 0;
+            } else {
+                pos_mode = if (phys_left_is_start) 0 else 2;
+            }
+        }
+        .Right => {
+            if (!is_inline_axis) {
+                pos_mode = 0;
+            } else {
+                pos_mode = if (phys_left_is_start) 2 else 0;
+            }
+        }
+    }
+    const free = rect_size - box_size - margin_phys_start - margin_phys_end;
+    if (eff_safe && free < 0.0) {
+        pos_mode = 0;
+    }
+    if (!axis_reversed) {
+        if (pos_mode == 1) return rect_origin + margin_phys_start + free * 0.5;
+        if (pos_mode == 2) return rect_origin + margin_phys_start + free;
+        return rect_origin + margin_phys_start;
+    }
+    if (pos_mode == 1) return rect_origin + margin_phys_start + free * 0.5;
+    if (pos_mode == 2) return rect_origin + margin_phys_start;
+    return rect_origin + margin_phys_start + free;
+}
+
+/// Returns whether a box's own axis parallel to the given physical axis (`is_phys_x`) runs
+/// in the reversed physical direction (right-to-left for X, bottom-to-top for Y).
+fn td_boxAxisReversed(wm: u8, is_rtl: bool, is_phys_x: bool): bool {
+    if (is_phys_x) {
+        if (wm == 0) return is_rtl; // horizontal-tb: X is inline axis
+        return wm == 1; // vertical-rl: X is block axis (right-to-left); vertical-lr: left-to-right
+    }
+    if (wm == 0) return false; // horizontal-tb: Y is block axis (top-to-bottom)
+    return is_rtl; // vertical-rl/lr: Y is inline axis (LTR: top-to-bottom, RTL: bottom-to-top)
+}
+
+fn td_shiftLayoutSubtree(layout_tree: *MoliLayoutTree, lbox_id: u32, dx: f32, dy: f32, depth: u32) {
+    if (lbox_id == NULL_BOX || @as(usize, lbox_id) >= layout_tree.boxes.items.len || depth > MAX_DRIVER_DEPTH) {
+        return;
+    }
+    const lb = &layout_tree.boxes.items[@as(usize, lbox_id)];
+    lb.border_box.x += dx;
+    lb.border_box.y += dy;
+    lb.padding_box.x += dx;
+    lb.padding_box.y += dy;
+    lb.content_box.x += dx;
+    lb.content_box.y += dy;
+    let cid = lb.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX && guard < 4096) : (guard += 1) {
+        td_shiftLayoutSubtree(layout_tree, cid, dx, dy, depth + 1);
+        cid = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+    }
+}
+
+fn td_applyGridSafeContentAlignment(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    node: *const BoxNode,
+    tid: taffy.NodeId,
+    lbox_id: u32,
+) {
+    if (node.dom_node == NULL_NODE || @as(usize, node.dom_node) >= ctx.grid_placements.len) {
+        return;
+    }
+    const gp = ctx.grid_placements[@as(usize, node.dom_node)];
+    if (!gp.justify_content_safe && !gp.align_content_safe) {
+        return;
+    }
+    const g_style = ctx.taffy_tree.style(tid) catch return;
+    const lbox = layout_tree.boxes.items[@as(usize, lbox_id)];
+    const cb_x = lbox.content_box.x;
+    const cb_y = lbox.content_box.y;
+    const cb_w = lbox.content_box.width;
+    const cb_h = lbox.content_box.height;
+
+    let min_x: f32 = std.math.inf(f32);
+    let max_x: f32 = -std.math.inf(f32);
+    let min_y: f32 = std.math.inf(f32);
+    let max_y: f32 = -std.math.inf(f32);
+    let has_inflow = false;
+    let c_lbox_id = lbox.first_child;
+    let guard: u32 = 0;
+    while (c_lbox_id != NULL_BOX && @as(usize, c_lbox_id) < layout_tree.boxes.items.len && guard < 4096) : (guard += 1) {
+        const clb = layout_tree.boxes.items[@as(usize, c_lbox_id)];
+        let clb_inflow = true;
+        if (ccv := td_getComputedValues(ctx.styles, clb.dom_node)) {
+            if (ccv.position.position == .Absolute || ccv.position.position == .Fixed) clb_inflow = false;
+        }
+        if (clb_inflow) {
+            has_inflow = true;
+            const lx = clb.border_box.x - clb.margin.left;
+            const rx = clb.border_box.x + clb.border_box.width + clb.margin.right;
+            const ty = clb.border_box.y - clb.margin.top;
+            const by = clb.border_box.y + clb.border_box.height + clb.margin.bottom;
+            if (lx < min_x) min_x = lx;
+            if (rx > max_x) max_x = rx;
+            if (ty < min_y) min_y = ty;
+            if (by > max_y) max_y = by;
+        }
+        c_lbox_id = clb.next_sibling;
+    }
+    if (!has_inflow) return;
+
+    let shift_x: f32 = 0.0;
+    let shift_y: f32 = 0.0;
+    if (gp.justify_content_safe) {
+        const span_w = max_x - min_x;
+        let tracks_w = span_w;
+        if (g_style.grid_template_columns.len > 0) {
+            let all_def = true;
+            let s_w: f32 = 0.0;
+            for (tf of g_style.grid_template_columns) {
+                if (dw := td_resolveDefiniteTrackSize(tf, cb_w)) {
+                    s_w += dw;
+                } else {
+                    all_def = false;
+                    break;
+                }
+            }
+            if (all_def) {
+                const gap_w: f32 = switch (g_style.gap.width.kind) {
+                    .Length => g_style.gap.width.value,
+                    .Percent => g_style.gap.width.value * cb_w,
+                };
+                const ng: f32 = if (g_style.grid_template_columns.len > 1)
+                    @as(f32, @floatFromInt(g_style.grid_template_columns.len - 1))
+                else
+                    0.0;
+                tracks_w = s_w + gap_w * ng;
+            }
+        }
+        const free_x = cb_w - tracks_w;
+        if (free_x < -0.01) {
+            if (!gp.is_rtl && min_x < cb_x - 0.01) {
+                shift_x = cb_x - min_x;
+            } else if (gp.is_rtl && max_x > cb_x + cb_w + 0.01) {
+                shift_x = (cb_x + cb_w) - max_x;
+            }
+        }
+    }
+    if (gp.align_content_safe) {
+        const span_h = max_y - min_y;
+        let tracks_h = span_h;
+        if (g_style.grid_template_rows.len > 0) {
+            let all_def = true;
+            let s_h: f32 = 0.0;
+            for (tf of g_style.grid_template_rows) {
+                if (dh := td_resolveDefiniteTrackSize(tf, cb_h)) {
+                    s_h += dh;
+                } else {
+                    all_def = false;
+                    break;
+                }
+            }
+            if (all_def) {
+                const gap_h: f32 = switch (g_style.gap.height.kind) {
+                    .Length => g_style.gap.height.value,
+                    .Percent => g_style.gap.height.value * cb_h,
+                };
+                const ng: f32 = if (g_style.grid_template_rows.len > 1)
+                    @as(f32, @floatFromInt(g_style.grid_template_rows.len - 1))
+                else
+                    0.0;
+                tracks_h = s_h + gap_h * ng;
+            }
+        }
+        const free_y = cb_h - tracks_h;
+        if (free_y < -0.01 && min_y < cb_y - 0.01) {
+            shift_y = cb_y - min_y;
+        }
+    }
+    if (shift_x != 0.0 || shift_y != 0.0) {
+        c_lbox_id = lbox.first_child;
+        guard = 0;
+        while (c_lbox_id != NULL_BOX && @as(usize, c_lbox_id) < layout_tree.boxes.items.len && guard < 4096) : (guard += 1) {
+            const clb = layout_tree.boxes.items[@as(usize, c_lbox_id)];
+            let clb_inflow = true;
+            if (ccv := td_getComputedValues(ctx.styles, clb.dom_node)) {
+                if (ccv.position.position == .Absolute || ccv.position.position == .Fixed) clb_inflow = false;
+            }
+            if (clb_inflow) {
+                td_shiftLayoutSubtree(layout_tree, c_lbox_id, shift_x, shift_y, 0);
+            }
+            c_lbox_id = clb.next_sibling;
+        }
+    }
 }
 
 fn td_resolveOofAxisPos(
@@ -6808,13 +7154,176 @@ fn td_projectSubtree(
             }
         }
     } else if (node.style.position == .Absolute) {
+        let p_gp_abs = MoliGridItemPlacement{};
+        let c_gp_abs = MoliGridItemPlacement{};
+        if (pnode := parent_node_opt) {
+            if (pnode.dom_node != NULL_NODE && @as(usize, pnode.dom_node) < ctx.grid_placements.len) {
+                p_gp_abs = ctx.grid_placements[@as(usize, pnode.dom_node)];
+            }
+        }
+        if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len) {
+            c_gp_abs = ctx.grid_placements[@as(usize, node.dom_node)];
+        }
         if (parent_display.isGridContainer() && parent_is_abs_cb) {
-            // Taffy's `layoutGridAbsoluteChildren` already resolved this abspos item against
-            // its grid area (including auto-fit collapsing, content alignment, and gaps).
-            abs_x = parent_x + t_layout.location.x;
-            abs_y = parent_y + t_layout.location.y;
-            box_w = t_layout.size.width;
-            box_h = t_layout.size.height;
+            if (p_gp_abs.writing_mode != 0 && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+                // Vertical writing-mode grid container (`vertical-rl` / `vertical-lr`):
+                // rows map to physical X (right-to-left for vertical-rl, left-to-right for vertical-lr),
+                // columns map to physical Y (top-to-bottom for LTR, bottom-to-top for RTL).
+                const g_style = ctx.taffy_tree.style(parent_tid) catch taffy.Style{};
+                const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                const p_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+                const row_rev = (p_gp_abs.writing_mode == 1);
+                const col_rev = p_gp_abs.is_rtl;
+                const row_r = td_resolveGridAxisForDescendant(
+                    g_style.grid_template_rows,
+                    g_style.gap.height,
+                    p_lbox.padding_box.x,
+                    p_lbox.padding_box.width,
+                    p_lbox.content_box.x,
+                    p_lbox.content_box.width,
+                    c_style.grid_row.start,
+                    c_style.grid_row.end,
+                    g_style.justify_content,
+                    g_style.align_content,
+                    false,
+                    row_rev,
+                );
+                const col_r = td_resolveGridAxisForDescendant(
+                    g_style.grid_template_columns,
+                    g_style.gap.width,
+                    p_lbox.padding_box.y,
+                    p_lbox.padding_box.height,
+                    p_lbox.content_box.y,
+                    p_lbox.content_box.height,
+                    c_style.grid_column.start,
+                    c_style.grid_column.end,
+                    g_style.justify_content,
+                    g_style.align_content,
+                    true,
+                    col_rev,
+                );
+                const res = td_resolveOutOfFlowBox(
+                    ctx,
+                    tid,
+                    node,
+                    parent_x,
+                    parent_y,
+                    row_r.origin,
+                    col_r.origin,
+                    row_r.size,
+                    col_r.size,
+                    false,
+                    &t_layout,
+                )?;
+                abs_x = res.abs_x;
+                abs_y = res.abs_y;
+                box_w = res.box_w;
+                box_h = res.box_h;
+                let auto_x = true;
+                let auto_y = true;
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                    auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                }
+                if (auto_x) {
+                    const child_x_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, true);
+                    abs_x = td_alignAbsposInAxis(
+                        row_r.origin,
+                        row_r.size,
+                        box_w,
+                        t_layout.margin.left,
+                        t_layout.margin.right,
+                        c_gp_abs.align_self_kind,
+                        c_gp_abs.align_self_safe,
+                        p_gp_abs.align_items_kind,
+                        p_gp_abs.align_items_safe,
+                        row_rev,
+                        child_x_rev != row_rev,
+                        false,
+                        !row_rev,
+                    );
+                }
+                if (auto_y) {
+                    const child_y_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, false);
+                    abs_y = td_alignAbsposInAxis(
+                        col_r.origin,
+                        col_r.size,
+                        box_h,
+                        t_layout.margin.top,
+                        t_layout.margin.bottom,
+                        c_gp_abs.justify_self_kind,
+                        c_gp_abs.justify_self_safe,
+                        p_gp_abs.justify_items_kind,
+                        p_gp_abs.justify_items_safe,
+                        col_rev,
+                        child_y_rev != col_rev,
+                        true,
+                        !col_rev,
+                    );
+                }
+            } else {
+                // Taffy's `layoutGridAbsoluteChildren` already resolved this abspos item against
+                // its grid area (including auto-fit collapsing, content alignment, and gaps).
+                abs_x = parent_x + t_layout.location.x;
+                abs_y = parent_y + t_layout.location.y;
+                box_w = t_layout.size.width;
+                box_h = t_layout.size.height;
+                // Apply `safe` overflow alignment fallback on horizontal-tb positioned grid abspos items.
+                const eff_js_safe = if (c_gp_abs.justify_self_kind == .Auto) p_gp_abs.justify_items_safe else c_gp_abs.justify_self_safe;
+                const eff_as_safe = if (c_gp_abs.align_self_kind == .Auto) p_gp_abs.align_items_safe else c_gp_abs.align_self_safe;
+                if ((eff_js_safe || eff_as_safe) && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+                    let auto_x = true;
+                    let auto_y = true;
+                    if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                        auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                        auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                    }
+                    const g_style = ctx.taffy_tree.style(parent_tid) catch taffy.Style{};
+                    const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                    const p_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+                    if (eff_js_safe && auto_x) {
+                        const col_r = td_resolveGridAxisForDescendant(
+                            g_style.grid_template_columns,
+                            g_style.gap.width,
+                            p_lbox.padding_box.x,
+                            p_lbox.padding_box.width,
+                            p_lbox.content_box.x,
+                            p_lbox.content_box.width,
+                            c_style.grid_column.start,
+                            c_style.grid_column.end,
+                            g_style.justify_content,
+                            g_style.align_content,
+                            true,
+                            p_gp_abs.is_rtl,
+                        );
+                        if (box_w + t_layout.margin.left + t_layout.margin.right > col_r.size) {
+                            abs_x = if (p_gp_abs.is_rtl)
+                                (col_r.origin + col_r.size - box_w - t_layout.margin.right)
+                            else
+                                (col_r.origin + t_layout.margin.left);
+                        }
+                    }
+                    if (eff_as_safe && auto_y) {
+                        const row_r = td_resolveGridAxisForDescendant(
+                            g_style.grid_template_rows,
+                            g_style.gap.height,
+                            p_lbox.padding_box.y,
+                            p_lbox.padding_box.height,
+                            p_lbox.content_box.y,
+                            p_lbox.content_box.height,
+                            c_style.grid_row.start,
+                            c_style.grid_row.end,
+                            g_style.justify_content,
+                            g_style.align_content,
+                            false,
+                            false,
+                        );
+                        if (box_h + t_layout.margin.top + t_layout.margin.bottom > row_r.size) {
+                            abs_y = row_r.origin + t_layout.margin.top;
+                        }
+                    }
+                }
+            }
         } else {
             let eff_cb_x = cb.abs_origin_x;
             let eff_cb_y = cb.abs_origin_y;
@@ -6875,6 +7384,96 @@ fn td_projectSubtree(
             abs_y = res.abs_y;
             box_w = res.box_w;
             box_h = res.box_h;
+            // CSS Grid §9.1: When a grid container is NOT the containing block of its abspos child
+            // (`position: static`), the child's static position aligns against the grid container's
+            // content box (ignoring `grid-area`/`grid-column`/`grid-row`).
+            if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+                let auto_x = true;
+                let auto_y = true;
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                    auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                }
+                const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
+                if (p_gp_abs.writing_mode == 0) {
+                    if (auto_x) {
+                        const px_rev = p_gp_abs.is_rtl;
+                        const cx_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, true);
+                        abs_x = td_alignAbsposInAxis(
+                            p_cb.x,
+                            p_cb.width,
+                            box_w,
+                            t_layout.margin.left,
+                            t_layout.margin.right,
+                            c_gp_abs.justify_self_kind,
+                            c_gp_abs.justify_self_safe,
+                            p_gp_abs.justify_items_kind,
+                            p_gp_abs.justify_items_safe,
+                            px_rev,
+                            cx_rev != px_rev,
+                            true,
+                            !px_rev,
+                        );
+                    }
+                    if (auto_y) {
+                        const cy_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, false);
+                        abs_y = td_alignAbsposInAxis(
+                            p_cb.y,
+                            p_cb.height,
+                            box_h,
+                            t_layout.margin.top,
+                            t_layout.margin.bottom,
+                            c_gp_abs.align_self_kind,
+                            c_gp_abs.align_self_safe,
+                            p_gp_abs.align_items_kind,
+                            p_gp_abs.align_items_safe,
+                            false,
+                            cy_rev,
+                            false,
+                            true,
+                        );
+                    }
+                } else {
+                    const row_rev = (p_gp_abs.writing_mode == 1);
+                    const col_rev = p_gp_abs.is_rtl;
+                    if (auto_x) {
+                        const cx_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, true);
+                        abs_x = td_alignAbsposInAxis(
+                            p_cb.x,
+                            p_cb.width,
+                            box_w,
+                            t_layout.margin.left,
+                            t_layout.margin.right,
+                            c_gp_abs.align_self_kind,
+                            c_gp_abs.align_self_safe,
+                            p_gp_abs.align_items_kind,
+                            p_gp_abs.align_items_safe,
+                            row_rev,
+                            cx_rev != row_rev,
+                            false,
+                            !row_rev,
+                        );
+                    }
+                    if (auto_y) {
+                        const cy_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, false);
+                        abs_y = td_alignAbsposInAxis(
+                            p_cb.y,
+                            p_cb.height,
+                            box_h,
+                            t_layout.margin.top,
+                            t_layout.margin.bottom,
+                            c_gp_abs.justify_self_kind,
+                            c_gp_abs.justify_self_safe,
+                            p_gp_abs.justify_items_kind,
+                            p_gp_abs.justify_items_safe,
+                            col_rev,
+                            cy_rev != col_rev,
+                            true,
+                            !col_rev,
+                        );
+                    }
+                }
+            }
         }
         if (node.style.display.isInlineLevel()
             && !parent_display.isGridContainer()
@@ -7084,6 +7683,86 @@ fn td_projectSubtree(
     if (@as(usize, box_id) < ctx.box_va_shift.items.len) {
         va_shift = ctx.box_va_shift.items[@as(usize, box_id)];
         abs_y -= va_shift;
+    }
+
+    // CSS Box Alignment §5.4: `safe` overflow alignment for in-flow grid items
+    // (`align-self`/`align-items`/`justify-self`/`justify-items`).
+    if (parent_display.isGridContainer() && !node.style.position.isOutOfFlow()
+        && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX
+        && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len)
+    {
+        let p_gp_s = MoliGridItemPlacement{};
+        let c_gp_s = MoliGridItemPlacement{};
+        if (pnode := parent_node_opt) {
+            if (pnode.dom_node != NULL_NODE && @as(usize, pnode.dom_node) < ctx.grid_placements.len) {
+                p_gp_s = ctx.grid_placements[@as(usize, pnode.dom_node)];
+            }
+        }
+        if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len) {
+            c_gp_s = ctx.grid_placements[@as(usize, node.dom_node)];
+        }
+        const eff_js_safe = if (c_gp_s.justify_self_kind == .Auto) p_gp_s.justify_items_safe else c_gp_s.justify_self_safe;
+        const eff_as_safe = if (c_gp_s.align_self_kind == .Auto) p_gp_s.align_items_safe else c_gp_s.align_self_safe;
+        if (eff_js_safe || eff_as_safe) {
+            const g_style = ctx.taffy_tree.style(parent_tid) catch taffy.Style{};
+            const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+            const p_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+            if (eff_js_safe && !c_style.margin.left.isAuto() && !c_style.margin.right.isAuto()) {
+                let col_start_p = c_style.grid_column.start;
+                let col_end_p = c_style.grid_column.end;
+                if (col_start_p.kind == .Line && col_end_p.kind == .Auto) {
+                    col_end_p = taffy.GridPlacement.span(1);
+                }
+                if (col_start_p.kind != .Auto || col_end_p.kind != .Auto) {
+                    const col_r = td_resolveGridAxisForDescendant(
+                        g_style.grid_template_columns,
+                        g_style.gap.width,
+                        p_lbox.padding_box.x,
+                        p_lbox.padding_box.width,
+                        p_lbox.content_box.x,
+                        p_lbox.content_box.width,
+                        col_start_p,
+                        col_end_p,
+                        g_style.justify_content,
+                        g_style.align_content,
+                        true,
+                        p_gp_s.is_rtl,
+                    );
+                    if (box_w + t_layout.margin.left + t_layout.margin.right > col_r.size) {
+                        abs_x = if (p_gp_s.is_rtl)
+                            (col_r.origin + col_r.size - box_w - t_layout.margin.right)
+                        else
+                            (col_r.origin + t_layout.margin.left);
+                    }
+                }
+            }
+            if (eff_as_safe && !c_style.margin.top.isAuto() && !c_style.margin.bottom.isAuto()) {
+                let row_start_p = c_style.grid_row.start;
+                let row_end_p = c_style.grid_row.end;
+                if (row_start_p.kind == .Line && row_end_p.kind == .Auto) {
+                    row_end_p = taffy.GridPlacement.span(1);
+                }
+                if (row_start_p.kind != .Auto || row_end_p.kind != .Auto) {
+                    const row_r = td_resolveGridAxisForDescendant(
+                        g_style.grid_template_rows,
+                        g_style.gap.height,
+                        p_lbox.padding_box.y,
+                        p_lbox.padding_box.height,
+                        p_lbox.content_box.y,
+                        p_lbox.content_box.height,
+                        row_start_p,
+                        row_end_p,
+                        g_style.justify_content,
+                        g_style.align_content,
+                        false,
+                        false,
+                    );
+                    if (box_h + t_layout.margin.top + t_layout.margin.bottom > row_r.size) {
+                        abs_y = row_r.origin + t_layout.margin.top;
+                    }
+                }
+            }
+        }
     }
 
     const lkind = td_mapBoxKindToLayoutKind(node.kind, node.style.display);
@@ -7366,6 +8045,9 @@ fn td_projectSubtree(
         }
         if (node.establishes_ifc && lbox_id != NULL_BOX) {
             td_alignInlineAfterWrappedText(ctx, layout_tree, node, lbox_id);
+        }
+        if (node.style.display.isGridContainer() && lbox_id != NULL_BOX) {
+            td_applyGridSafeContentAlignment(ctx, layout_tree, node, tid, lbox_id);
         }
     }
     if (!is_root

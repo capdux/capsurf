@@ -345,12 +345,35 @@ fn ma_hasUnsafePrefix(raw: []const u8): bool {
     return t.len >= 7 && std.ascii.startsWithIgnoreCase(t, "unsafe") && (t[6] == ' ' || t[6] == '\t');
 }
 
+fn ma_hasSafePrefix(raw: []const u8): bool {
+    const t = std.mem.trim(u8, raw, " \t\r\n");
+    if (t.len >= 5 && std.ascii.startsWithIgnoreCase(t, "safe") && (t[4] == ' ' || t[4] == '\t')) {
+        return true;
+    }
+    if (t.len >= 5 && std.ascii.endsWithIgnoreCase(t, "safe") && (t[t.len - 5] == ' ' || t[t.len - 5] == '\t')) {
+        return true;
+    }
+    return false;
+}
+
+fn ma_writingModeCode(wm: WritingMode): u8 {
+    switch (wm) {
+        .HorizontalTb => return 0,
+        .VerticalRl, .SidewaysRl => return 1,
+        .VerticalLr, .SidewaysLr => return 2,
+    }
+}
+
 fn ma_stripSafePrefix(raw: []const u8): []const u8 {
     let s = std.mem.trim(u8, raw, " \t\r\n");
     if (std.ascii.startsWithIgnoreCase(s, "safe ")) {
         s = std.mem.trim(u8, s[5..], " \t\r\n");
     } else if (std.ascii.startsWithIgnoreCase(s, "unsafe ")) {
         s = std.mem.trim(u8, s[7..], " \t\r\n");
+    } else if (s.len >= 5 && std.ascii.endsWithIgnoreCase(s, " safe")) {
+        s = std.mem.trim(u8, s[0 .. s.len - 5], " \t\r\n");
+    } else if (s.len >= 7 && std.ascii.endsWithIgnoreCase(s, " unsafe")) {
+        s = std.mem.trim(u8, s[0 .. s.len - 7], " \t\r\n");
     }
     return s;
 }
@@ -1046,13 +1069,21 @@ pub fn computeMoliProjectedBoxesWithSticky(
             grid_auto_columns_raw: cs.gridAutoColumnsStr(),
             grid_auto_rows_raw: cs.gridAutoRowsStr(),
             is_rtl: cs.direction == Direction.Rtl,
+            writing_mode: ma_writingModeCode(cs.writing_mode),
             align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
+            align_items_safe: ma_hasSafePrefix(cs.alignItemsStr()),
             align_self_kind: ma_parseAlignKind(cs.alignSelfStr()),
+            align_self_safe: ma_hasSafePrefix(cs.alignSelfStr()),
             justify_items_kind: ma_parseAlignKind(cs.justifyItemsStr()),
+            justify_items_safe: ma_hasSafePrefix(cs.justifyItemsStr()),
             justify_self_kind: ma_parseAlignKind(cs.justifySelfStr()),
+            justify_self_safe: ma_hasSafePrefix(cs.justifySelfStr()),
             align_content_kind: ma_parseContentAlignKind(cs.alignContentStr()),
+            align_content_safe: ma_hasSafePrefix(cs.alignContentStr()),
             align_content_unsafe: ma_hasUnsafePrefix(cs.alignContentStr()),
             justify_content_kind: ma_parseContentAlignKind(cs.justifyContentStr()),
+            justify_content_safe: ma_hasSafePrefix(cs.justifyContentStr()),
+            justify_content_unsafe: ma_hasUnsafePrefix(cs.justifyContentStr()),
             width_intrinsic: ma_mapIntrinsicKind(cs.width),
             height_intrinsic: ma_mapIntrinsicKind(cs.height),
             min_width_intrinsic: ma_mapIntrinsicKind(cs.min_width),

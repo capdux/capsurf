@@ -943,6 +943,53 @@ fn removeAllRangesInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionDa
     }
 }
 
+fn selFocusEditingHostIfNeeded(ctx: *JSContext, data: *const SelectionData, node: JSValue) {
+    let cur = if (getNodeType(ctx, node) == 1) JS_DupValue(ctx, node) else getParentNode(ctx, node);
+    defer JS_FreeValue(ctx, cur);
+    if (!jsIsObj(cur) || getNodeType(ctx, cur) != 1) return;
+
+    const ice_init = jsGetProp(ctx, cur, "isContentEditable");
+    const is_ed = jsToBool(ctx, ice_init);
+    JS_FreeValue(ctx, ice_init);
+    if (!is_ed) return;
+
+    let host = JS_DupValue(ctx, cur);
+    defer JS_FreeValue(ctx, host);
+    let guard: usize = 0;
+    while (guard < 256) : (guard += 1) {
+        const p = getParentNode(ctx, host);
+        if (!jsIsObj(p) || getNodeType(ctx, p) != 1) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        const p_ice = jsGetProp(ctx, p, "isContentEditable");
+        const p_ed = jsToBool(ctx, p_ice);
+        JS_FreeValue(ctx, p_ice);
+        if (!p_ed) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        JS_FreeValue(ctx, host);
+        host = p;
+    }
+
+    const doc = resolveDoc(ctx, data.doc);
+    defer JS_FreeValue(ctx, doc);
+    if (jsIsObj(doc)) {
+        const ae = jsGetProp(ctx, doc, "activeElement");
+        const already = jsSameObj(ae, host);
+        JS_FreeValue(ctx, ae);
+        if (already) return;
+    }
+    const focus_fn = jsGetProp(ctx, host, "focus");
+    defer JS_FreeValue(ctx, focus_fn);
+    if (JS_IsFunction(ctx, focus_fn)) {
+        let args: [1]JSValue = [jsUndefined()];
+        const res = jsClearException(ctx, JS_Call(ctx, focus_fn, host, 0, unsafe { @ptrCast(&args[0]) }));
+        JS_FreeValue(ctx, res);
+    }
+}
+
 fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node: JSValue, offset_val: JSValue): JSValue {
     if (jsIsNull(node) || jsIsUndefined(node)) {
         removeAllRangesInternal(ctx, sel_obj, data);
@@ -982,6 +1029,7 @@ fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, nod
     attachRangeSelection(ctx, sel_obj, r);
     setComposedRange(ctx, data, node, o, node, o);
     data.direction = DIR_NONE;
+    selFocusEditingHostIfNeeded(ctx, data, node);
     selScheduleChange(ctx, data);
     return jsUndefined();
 }
@@ -1544,6 +1592,106 @@ fn isAsciiSpace(c: u8): bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c || c == 0x0b;
 }
 
+fn selIsTagIgnoreCase(ctx: *JSContext, node: JSValue, target_lower: []const u8): bool {
+    if (!jsIsObj(node) || getNodeType(ctx, node) != 1) return false;
+    let tag_v = jsGetProp(ctx, node, "localName");
+    if (tag_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = jsGetProp(ctx, node, "tagName");
+    }
+    defer JS_FreeValue(ctx, tag_v);
+    return jsStrEqIgnoreCase(ctx, tag_v, target_lower);
+}
+
+fn selIsBlockElement(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node) || getNodeType(ctx, node) != 1) return false;
+    let tag_v = jsGetProp(ctx, node, "localName");
+    if (tag_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = jsGetProp(ctx, node, "tagName");
+    }
+    defer JS_FreeValue(ctx, tag_v);
+    return jsStrEqIgnoreCase(ctx, tag_v, "p") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "div") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "li") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h1") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h2") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h3") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h4") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h5") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "h6") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "blockquote") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "pre") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "section") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "article") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "header") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "footer") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "main") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "nav") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "aside") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "dd") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "dt") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "td") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "th") ||
+        jsStrEqIgnoreCase(ctx, tag_v, "body");
+}
+
+fn selNearestBlock(ctx: *JSContext, node: JSValue): JSValue {
+    let cur = getParentNode(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 256) : (guard += 1) {
+        if (selIsBlockElement(ctx, cur)) return cur;
+        const p = getParentNode(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn selIsNodeInside(ctx: *JSContext, node: JSValue, ancestor: JSValue): bool {
+    if (!jsIsObj(node) || !jsIsObj(ancestor)) return false;
+    let cur = JS_DupValue(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 256) : (guard += 1) {
+        if (jsSameObj(cur, ancestor)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const p = getParentNode(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn selIsWhitespaceOnlyText(ctx: *JSContext, tn: JSValue): bool {
+    const tv = getNodeTextString(ctx, tn);
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return true;
+    defer JS_FreeCString(ctx, ptr);
+    const bytes = unsafe { ptr.?[0..len] };
+    let i: usize = 0;
+    while (i < len) : (i += 1) {
+        if (!isAsciiSpace(bytes[i])) return false;
+    }
+    return true;
+}
+
+fn selHasBrBetween(ctx: *JSContext, left_node: JSValue, right_node: JSValue): bool {
+    const ns = jsGetProp(ctx, left_node, "nextSibling");
+    const ns_br = selIsTagIgnoreCase(ctx, ns, "br");
+    JS_FreeValue(ctx, ns);
+    if (ns_br) return true;
+    const ps = jsGetProp(ctx, right_node, "previousSibling");
+    const ps_br = selIsTagIgnoreCase(ctx, ps, "br");
+    JS_FreeValue(ctx, ps);
+    return ps_br;
+}
+
 @c fn qjs_sel_modify(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
     if (ptr == null) return jsException();
@@ -1600,6 +1748,48 @@ fn isAsciiSpace(c: u8): bool {
     }
     collectTextNodesWalk(ctx, root, &text_nodes, 0);
 
+    // Handle element-positioned caret directly before/after <br> on character move
+    if (getNodeType(ctx, cur_node) == 1 && jsStrEqIgnoreCase(ctx, gran_s, "character")) {
+        const kids = getChildNodesProp(ctx, cur_node);
+        defer JS_FreeValue(ctx, kids);
+        const klen = getArrayLen(ctx, kids);
+        if (is_fwd && cur_offset < klen) {
+            const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, cur_offset));
+            const is_br = selIsTagIgnoreCase(ctx, kid, "br");
+            JS_FreeValue(ctx, kid);
+            if (is_br) {
+                let i: usize = 0;
+                while (i < text_nodes.items.len) : (i += 1) {
+                    const tn = text_nodes.items[i];
+                    if (getNodeLength(ctx, tn) == 0) continue;
+                    if (compareBoundaryPointsInternal(ctx, tn, 0, cur_node, cur_offset + 1) >= 0) {
+                        const off_js = jsInt(0);
+                        if (is_extend) return extendInternal(ctx, this_val, data, tn, off_js);
+                        return collapseInternal(ctx, this_val, data, tn, off_js);
+                    }
+                }
+            }
+        } else if (!is_fwd && cur_offset > 0 && cur_offset <= klen) {
+            const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, cur_offset - 1));
+            const is_br = selIsTagIgnoreCase(ctx, kid, "br");
+            JS_FreeValue(ctx, kid);
+            if (is_br) {
+                let i: usize = text_nodes.items.len;
+                while (i > 0) {
+                    i -= 1;
+                    const tn = text_nodes.items[i];
+                    const tlen = getNodeLength(ctx, tn);
+                    if (tlen == 0) continue;
+                    if (compareBoundaryPointsInternal(ctx, tn, tlen, cur_node, cur_offset - 1) <= 0) {
+                        const off_js = jsInt(@intCast(tlen));
+                        if (is_extend) return extendInternal(ctx, this_val, data, tn, off_js);
+                        return collapseInternal(ctx, this_val, data, tn, off_js);
+                    }
+                }
+            }
+        }
+    }
+
     if (getNodeType(ctx, cur_node) != 3) {
         let found_tn = jsNull();
         let i: usize = 0;
@@ -1655,10 +1845,11 @@ fn isAsciiSpace(c: u8): bool {
             } else if (cur_idx < text_nodes.items.len) {
                 let j = cur_idx + 1;
                 while (j < text_nodes.items.len) : (j += 1) {
-                    if (getNodeLength(ctx, text_nodes.items[j]) > 0) {
+                    const next_tn = text_nodes.items[j];
+                    if (getNodeLength(ctx, next_tn) > 0) {
                         JS_FreeValue(ctx, new_node);
-                        new_node = JS_DupValue(ctx, text_nodes.items[j]);
-                        new_offset = 1;
+                        new_node = JS_DupValue(ctx, next_tn);
+                        new_offset = if (selHasBrBetween(ctx, cur_node, next_tn)) 0 else 1;
                         break;
                     }
                 }
@@ -1670,11 +1861,12 @@ fn isAsciiSpace(c: u8): bool {
                 let j = cur_idx;
                 while (j > 0) {
                     j -= 1;
-                    const l = getNodeLength(ctx, text_nodes.items[j]);
+                    const prev_tn = text_nodes.items[j];
+                    const l = getNodeLength(ctx, prev_tn);
                     if (l > 0) {
                         JS_FreeValue(ctx, new_node);
-                        new_node = JS_DupValue(ctx, text_nodes.items[j]);
-                        new_offset = l - 1;
+                        new_node = JS_DupValue(ctx, prev_tn);
+                        new_offset = if (selHasBrBetween(ctx, prev_tn, cur_node)) l else l - 1;
                         break;
                     }
                 }
@@ -1718,7 +1910,122 @@ fn isAsciiSpace(c: u8): bool {
                 new_offset = @intCast(pos);
             }
         }
-    } else if (jsStrEqIgnoreCase(ctx, gran_s, "line") || jsStrEqIgnoreCase(ctx, gran_s, "paragraph") || jsStrEqIgnoreCase(ctx, gran_s, "sentence")) {
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "line")) {
+        const cur_block = selNearestBlock(ctx, cur_node);
+        defer JS_FreeValue(ctx, cur_block);
+        let moved = false;
+        if (cur_idx < text_nodes.items.len && jsIsObj(cur_block)) {
+            if (is_fwd) {
+                let j = cur_idx + 1;
+                while (j < text_nodes.items.len) : (j += 1) {
+                    const tn = text_nodes.items[j];
+                    if (selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    const blk = selNearestBlock(ctx, tn);
+                    const same = jsSameObj(blk, cur_block);
+                    JS_FreeValue(ctx, blk);
+                    if (!same) {
+                        const tl = getNodeLength(ctx, tn);
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = @min(cur_offset, tl);
+                        moved = true;
+                        break;
+                    }
+                }
+            } else {
+                let j = cur_idx;
+                while (j > 0) {
+                    j -= 1;
+                    const tn = text_nodes.items[j];
+                    if (selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    const blk = selNearestBlock(ctx, tn);
+                    const same = jsSameObj(blk, cur_block);
+                    JS_FreeValue(ctx, blk);
+                    if (!same) {
+                        const tl = getNodeLength(ctx, tn);
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = @min(cur_offset, tl);
+                        moved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!moved) {
+            new_offset = if (is_fwd) txt_js_len else 0;
+        }
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "paragraph")) {
+        const cur_block = selNearestBlock(ctx, cur_node);
+        defer JS_FreeValue(ctx, cur_block);
+        let moved = false;
+        if (cur_idx < text_nodes.items.len && jsIsObj(cur_block)) {
+            if (is_fwd) {
+                let j = cur_idx + 1;
+                while (j < text_nodes.items.len) : (j += 1) {
+                    const tn = text_nodes.items[j];
+                    if (selIsNodeInside(ctx, tn, cur_block) || selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    JS_FreeValue(ctx, new_node);
+                    new_node = JS_DupValue(ctx, tn);
+                    new_offset = 0;
+                    moved = true;
+                    break;
+                }
+            } else {
+                let j = cur_idx;
+                while (j > 0) {
+                    j -= 1;
+                    const tn = text_nodes.items[j];
+                    if (selIsNodeInside(ctx, tn, cur_block) || selIsWhitespaceOnlyText(ctx, tn)) continue;
+                    JS_FreeValue(ctx, new_node);
+                    new_node = JS_DupValue(ctx, tn);
+                    new_offset = getNodeLength(ctx, tn);
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        if (!moved) {
+            new_offset = if (is_fwd) txt_js_len else 0;
+        }
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "paragraphboundary") || jsStrEqIgnoreCase(ctx, gran_s, "lineboundary")) {
+        const cur_block = selNearestBlock(ctx, cur_node);
+        defer JS_FreeValue(ctx, cur_block);
+        let moved = false;
+        if (jsIsObj(cur_block)) {
+            if (is_fwd) {
+                let j = text_nodes.items.len;
+                while (j > 0) {
+                    j -= 1;
+                    const tn = text_nodes.items[j];
+                    if (getNodeLength(ctx, tn) == 0) continue;
+                    if (selIsNodeInside(ctx, tn, cur_block)) {
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = getNodeLength(ctx, tn);
+                        moved = true;
+                        break;
+                    }
+                }
+            } else {
+                let j: usize = 0;
+                while (j < text_nodes.items.len) : (j += 1) {
+                    const tn = text_nodes.items[j];
+                    if (getNodeLength(ctx, tn) == 0) continue;
+                    if (selIsNodeInside(ctx, tn, cur_block)) {
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, tn);
+                        new_offset = 0;
+                        moved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!moved) {
+            new_offset = if (is_fwd) txt_js_len else 0;
+        }
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "sentence")) {
         new_offset = if (is_fwd) txt_js_len else 0;
     } else if (jsStrEqIgnoreCase(ctx, gran_s, "documentboundary")) {
         if (text_nodes.items.len > 0) {
@@ -1772,6 +2079,111 @@ fn isHtmlInert(ctx: *JSContext, node: JSValue): bool {
     return false;
 }
 
+struct SelElemStyleFlags {
+    skip_subtree: bool,
+    user_select_none: bool,
+    block_newlines: u8,
+    is_pre: bool,
+}
+
+fn selGetComputedStyleObj(ctx: *JSContext, el: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gcs = jsGetProp(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return jsUndefined();
+    let args: [1]JSValue = [el];
+    return jsClearException(ctx, JS_Call(ctx, gcs, global, 1, unsafe { @ptrCast(&args[0]) }));
+}
+
+fn selGetStyleProp(ctx: *JSContext, cs: JSValue, prop: [*:0]const u8): JSValue {
+    if (!jsIsObj(cs)) return jsUndefined();
+    const gpv = jsGetProp(ctx, cs, "getPropertyValue");
+    defer JS_FreeValue(ctx, gpv);
+    if (!JS_IsFunction(ctx, gpv)) return jsUndefined();
+    const k = jsNewString(ctx, std.mem.span(prop));
+    defer JS_FreeValue(ctx, k);
+    let args: [1]JSValue = [k];
+    return jsClearException(ctx, JS_Call(ctx, gpv, cs, 1, unsafe { @ptrCast(&args[0]) }));
+}
+
+fn selGetElementStyleFlags(ctx: *JSContext, el: JSValue, parent_us_none: bool, parent_pre: bool): SelElemStyleFlags {
+    let res = SelElemStyleFlags{
+        skip_subtree: false,
+        user_select_none: parent_us_none,
+        block_newlines: 0,
+        is_pre: parent_pre,
+    };
+    const cs = selGetComputedStyleObj(ctx, el);
+    defer JS_FreeValue(ctx, cs);
+    if (jsIsObj(cs)) {
+        const disp = selGetStyleProp(ctx, cs, "display");
+        defer JS_FreeValue(ctx, disp);
+        if (jsStrEqIgnoreCase(ctx, disp, "none")) {
+            res.skip_subtree = true;
+            return res;
+        }
+        const cv = selGetStyleProp(ctx, cs, "content-visibility");
+        defer JS_FreeValue(ctx, cv);
+        if (jsStrEqIgnoreCase(ctx, cv, "hidden")) {
+            res.skip_subtree = true;
+            return res;
+        }
+        const us = selGetStyleProp(ctx, cs, "user-select");
+        defer JS_FreeValue(ctx, us);
+        if (jsStrEqIgnoreCase(ctx, us, "none")) {
+            res.user_select_none = true;
+        } else if (jsStrEqIgnoreCase(ctx, us, "text") || jsStrEqIgnoreCase(ctx, us, "all") || jsStrEqIgnoreCase(ctx, us, "contain")) {
+            res.user_select_none = false;
+        }
+        const ws = selGetStyleProp(ctx, cs, "white-space");
+        defer JS_FreeValue(ctx, ws);
+        if (jsStrEqIgnoreCase(ctx, ws, "pre") || jsStrEqIgnoreCase(ctx, ws, "pre-wrap") || jsStrEqIgnoreCase(ctx, ws, "break-spaces")) {
+            res.is_pre = true;
+        } else if (jsStrEqIgnoreCase(ctx, ws, "normal") || jsStrEqIgnoreCase(ctx, ws, "nowrap")) {
+            res.is_pre = false;
+        }
+        if (selIsTagIgnoreCase(ctx, el, "p")) {
+            res.block_newlines = 2;
+        } else if (jsStrEqIgnoreCase(ctx, disp, "block") || jsStrEqIgnoreCase(ctx, disp, "flex") ||
+            jsStrEqIgnoreCase(ctx, disp, "grid") || jsStrEqIgnoreCase(ctx, disp, "list-item") ||
+            jsStrEqIgnoreCase(ctx, disp, "table-row") || jsStrEqIgnoreCase(ctx, disp, "flow-root"))
+        {
+            res.block_newlines = 1;
+        }
+    } else if (selIsTagIgnoreCase(ctx, el, "script") || selIsTagIgnoreCase(ctx, el, "style")) {
+        res.skip_subtree = true;
+    } else if (selIsTagIgnoreCase(ctx, el, "p")) {
+        res.block_newlines = 2;
+    } else if (selIsBlockElement(ctx, el)) {
+        res.block_newlines = 1;
+    }
+    return res;
+}
+
+fn selStrIsAllAsciiSpace(ctx: *JSContext, s: JSValue): bool {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, s, 0);
+    if (ptr == null) return true;
+    defer JS_FreeCString(ctx, ptr);
+    const bytes = unsafe { ptr.?[0..len] };
+    let i: usize = 0;
+    while (i < len) : (i += 1) {
+        if (!isAsciiSpace(bytes[i])) return false;
+    }
+    return true;
+}
+
+fn selFlushPendingNl(buf: *std.ArrayListUnmanaged(u8), has_emitted: *bool, pending_nl: *u8) {
+    if (has_emitted.* && pending_nl.* > 0) {
+        let k: u8 = 0;
+        while (k < pending_nl.*) : (k += 1) {
+            * = buf.append(std.heap.c_allocator, '\n') catch {};
+        }
+        pending_nl.* = 0;
+    }
+}
+
 fn walkNonInert(
     ctx: *JSContext,
     n: JSValue,
@@ -1780,36 +2192,72 @@ fn walkNonInert(
     ec: JSValue,
     eo: u32,
     buf: *std.ArrayListUnmanaged(u8),
+    has_emitted: *bool,
+    pending_nl: *u8,
+    us_none: bool,
+    in_pre: bool,
     depth: usize,
 ) {
     if (!jsIsObj(n) || depth > 512) return;
     const nt = getNodeType(ctx, n);
-    if (nt == 1 && isElementInert(ctx, n)) return;
+    let next_us_none = us_none;
+    let next_pre = in_pre;
+    let blk_nl: u8 = 0;
+    if (nt == 1) {
+        if (isElementInert(ctx, n)) return;
+        const flags = selGetElementStyleFlags(ctx, n, us_none, in_pre);
+        if (flags.skip_subtree) return;
+        next_us_none = flags.user_select_none;
+        next_pre = flags.is_pre;
+        blk_nl = flags.block_newlines;
+        if (blk_nl > 0 && has_emitted.* && blk_nl > pending_nl.*) {
+            pending_nl.* = blk_nl;
+        }
+        if (selIsTagIgnoreCase(ctx, n, "br")) {
+            if (!next_us_none &&
+                compareBoundaryPointsInternal(ctx, n, 0, sc, so) >= 0 &&
+                compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0)
+            {
+                selFlushPendingNl(buf, has_emitted, pending_nl);
+                * = buf.append(std.heap.c_allocator, '\n') catch {};
+                has_emitted.* = true;
+            }
+            return;
+        }
+    }
     if (nt == 3) {
-        if (isHtmlInert(ctx, n)) return;
+        if (us_none || isHtmlInert(ctx, n)) return;
         const txt = getNodeTextString(ctx, n);
         defer JS_FreeValue(ctx, txt);
         const same_s = jsSameObj(n, sc);
         const same_e = jsSameObj(n, ec);
+        let seg = jsUndefined();
         if (same_s && same_e) {
-            const sl = jsStringSlice(ctx, txt, so, eo);
-            appendJsString(ctx, buf, sl);
-            JS_FreeValue(ctx, sl);
+            seg = jsStringSlice(ctx, txt, so, eo);
         } else if (same_s) {
-            const sl = jsStringSlice(ctx, txt, so, null);
-            appendJsString(ctx, buf, sl);
-            JS_FreeValue(ctx, sl);
+            seg = jsStringSlice(ctx, txt, so, null);
         } else if (same_e) {
-            const sl = jsStringSlice(ctx, txt, 0, eo);
-            appendJsString(ctx, buf, sl);
-            JS_FreeValue(ctx, sl);
+            seg = jsStringSlice(ctx, txt, 0, eo);
         } else {
             const tlen = getJsStringLength(ctx, txt);
             if (compareBoundaryPointsInternal(ctx, n, tlen, sc, so) > 0 &&
                 compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0)
             {
-                appendJsString(ctx, buf, txt);
+                seg = JS_DupValue(ctx, txt);
             }
+        }
+        if (seg.tag == JS_TAG_STRING) {
+            defer JS_FreeValue(ctx, seg);
+            if (getJsStringLength(ctx, seg) > 0) {
+                if (!in_pre && pending_nl.* > 0 && selStrIsAllAsciiSpace(ctx, seg)) {
+                    return;
+                }
+                selFlushPendingNl(buf, has_emitted, pending_nl);
+                appendJsString(ctx, buf, seg);
+                has_emitted.* = true;
+            }
+        } else {
+            JS_FreeValue(ctx, seg);
         }
         return;
     }
@@ -1820,8 +2268,11 @@ fn walkNonInert(
     let i: u32 = 0;
     while (i < klen) : (i += 1) {
         const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
-        walkNonInert(ctx, kid, sc, so, ec, eo, buf, depth + 1);
+        walkNonInert(ctx, kid, sc, so, ec, eo, buf, has_emitted, pending_nl, next_us_none, next_pre, depth + 1);
         JS_FreeValue(ctx, kid);
+    }
+    if (nt == 1 && blk_nl > 0 && has_emitted.* && blk_nl > pending_nl.*) {
+        pending_nl.* = blk_nl;
     }
 }
 
@@ -1851,11 +2302,44 @@ fn walkNonInert(
                 const eo = jsToUint32(ctx, eo_v);
                 JS_FreeValue(ctx, eo_v);
 
+                // Inherit user-select & white-space from ancestors above root
+                let init_us_none = false;
+                let init_pre = false;
+                if (getNodeType(ctx, root) == 3) {
+                    const p = getParentNode(ctx, root);
+                    defer JS_FreeValue(ctx, p);
+                    if (jsIsObj(p) && getNodeType(ctx, p) == 1) {
+                        const pf = selGetElementStyleFlags(ctx, p, false, false);
+                        if (pf.skip_subtree) return jsNewString(ctx, "");
+                        init_us_none = pf.user_select_none;
+                        init_pre = pf.is_pre;
+                    }
+                } else if (getNodeType(ctx, root) == 1) {
+                    const p = getParentNode(ctx, root);
+                    defer JS_FreeValue(ctx, p);
+                    if (jsIsObj(p) && getNodeType(ctx, p) == 1) {
+                        const pf = selGetElementStyleFlags(ctx, p, false, false);
+                        init_us_none = pf.user_select_none;
+                        init_pre = pf.is_pre;
+                    }
+                }
+
                 let buf: std.ArrayListUnmanaged(u8) = .empty;
                 defer buf.deinit(std.heap.c_allocator);
-                walkNonInert(ctx, root, sc, so, ec, eo, &buf, 0);
+                let has_emitted = false;
+                let pending_nl: u8 = 0;
+                walkNonInert(ctx, root, sc, so, ec, eo, &buf, &has_emitted, &pending_nl, init_us_none, init_pre, 0);
                 if (buf.items.len == 0) return jsNewString(ctx, "");
-                return unsafe { JS_NewStringLen(ctx, buf.items.ptr, buf.items.len) };
+                let start_idx: usize = 0;
+                let end_idx: usize = buf.items.len;
+                if (!init_pre && getNodeType(ctx, sc) == 1) {
+                    while (start_idx < end_idx && isAsciiSpace(buf.items[start_idx])) : (start_idx += 1) {}
+                }
+                if (!init_pre && getNodeType(ctx, ec) == 1) {
+                    while (end_idx > start_idx && isAsciiSpace(buf.items[end_idx - 1])) : (end_idx -= 1) {}
+                }
+                if (end_idx <= start_idx) return jsNewString(ctx, "");
+                return unsafe { JS_NewStringLen(ctx, buf.items.ptr + start_idx, end_idx - start_idx) };
             }
             const ts_fn = jsGetProp(ctx, data.range, "toString");
             defer JS_FreeValue(ctx, ts_fn);
