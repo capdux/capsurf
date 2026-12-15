@@ -3965,8 +3965,11 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
             JS_FreeValue(ctx, nfc);
         } else if (act_info.kind == 5) {
-            let raw_href = getAnchorHref(ctx, act_el);
-            if (jsIsNull(raw_href) || jsIsUndefined(raw_href)) {
+            const ce_v = getPropStr(ctx, act_el, "isContentEditable");
+            const is_ce = !jsIsException(ce_v) && jsToBool(ctx, ce_v);
+            if (jsIsException(ce_v)) clearPendingException(ctx) else JS_FreeValue(ctx, ce_v);
+            let raw_href = if (is_ce) jsNull() else getAnchorHref(ctx, act_el);
+            if (!is_ce && (jsIsNull(raw_href) || jsIsUndefined(raw_href))) {
                 JS_FreeValue(ctx, raw_href);
                 raw_href = getPropStr(ctx, act_el, "href");
             }

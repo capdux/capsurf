@@ -5833,3 +5833,7 @@
 ### Phase 1653 (2026-12-15)
 - `test_driver.Actions().send()` must dispatch events inside a microtask (`Promise.resolve().then(...)`) so listeners referencing the assigned `actions_promise` see a Promise rather than `undefined`. Closed 4 more tests in `/uievents/order-of-events/mouse-events/` (`4/12 → 6/12 → 10/12`).
 - Always verify full directories after CSS property validation edits: allowing CSS2 `outline: invert` fixed `canonical-order-outline-sub-properties-001.html` but regressed 3 CSS-UI Level 3/4 tests (`outline-color-invalid`, `outline-invalid`, `outline-valid`), so it was cleanly reverted.
+
+### Phase 1654 (2026-12-15)
+- Closed **+22 passing WPT files** in a single batch (`21s` rebuild, `6` files): TypedOM properties `146 → 156/158` (100% engine-side, re-verification win), `the-input-element` `91 → 96/103` (including `serializeInputTime` float mod normalization eliminating an `i64` overflow panic), and `performance-timeline` `12 → 19/21` (opaque pointer comparison fix for `disconnect()` and HR-Time 5µs coarsening).
+- Codified Audit #6 in `GEMINI.md` (`wpt_native_cli` env vars, same-turn `invoke_subagent`, full-dir CSS regression checks).

@@ -884,6 +884,11 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
             unsafe { * = JS_SetPropertyStr(ctx, dst, "_checked", JS_GetPropertyStr(ctx, src, "_checked")); }
         }
         JS_FreeValue(ctx, cd);
+        const ind = JS_GetPropertyStr(ctx, src, "_indeterminate");
+        if (jsToBool(ctx, ind)) {
+            unsafe { * = JS_SetPropertyStr(ctx, dst, "_indeterminate", jsBool(true)); }
+        }
+        JS_FreeValue(ctx, ind);
     } else if (std.mem.eql(u8, tag, "textarea")) {
         const vd = JS_GetPropertyStr(ctx, src, "_valueDirty");
         if (jsToBool(ctx, vd)) {

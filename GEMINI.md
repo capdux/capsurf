@@ -603,3 +603,8 @@
     - **严禁子智能体编辑期间并发跑 `fast_build.sh`**：必须等两路子智能体均汇报并通过 `cpc brief -n 8` 后，再统一跑 **1 次** `temp/fast_build.sh`（规避并发撞上未完编辑触发 `[Up-to-date]` 假跳过）。
     - **WebIDL 类型与原型只读属性**：`u32 -> i32` `@intCast` 前一律 `@min(v, 0x7FFFFFFF)`；覆写原型链 getter-only accessor（如 `Document.prototype.compatMode`）必须用 `JS_DefinePropertyValueStr(..., JS_PROP_C_W_E)` 而非 `JS_SetPropertyStr`。
     - **本 3 小时审计战果（Phase 1622–1647）**：连闭 **17 个 100.0% WPT 目录**，精确 `PASS` 文件 **`5,712 → 7,248 (61.4%, +1,536)`**，精确 `PASS` 子测试 **`46,465 → 299,838 (+253,373)`**，可运行 WPT **100.0% 落库**（`PENDING` `4,546 → 1,288` 仅余 `encoding/legacy-mb-*` 与 `*-print.html`）。
+  - **`wpt_native_cli` 环境变量、同轮派发与全目录回归铁律（2026-12-15 第 6 轮 3h 审计固化）**：
+    - **`wpt_native_cli` 仅认环境变量**：严禁传 `--dir`/`--jsonl` 参数，统一使用 `WPT_THREADS=1 WPT_FILTER="..." WPT_JSONL_OUT="temp/..." bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`（`/html/syntax/parsing/` 须加 `WPT_THREADS=1` 规避多线程 segfault `exit 139`）。
+    - **动作卡片与 `invoke_subagent` 必须同轮发出**：禁止只打印「正在启动子智能体」就结束轮次空转等待。
+    - **CSS 属性校验改动须全目录回归**：涉及 CSS2 vs CSS3/4 关键字（如 `outline: invert`）改动时必须跑全目录确认无规范回归后再入库。
+    - **阶段战果（Phase 1651–1653）**：累计 **18 个 100.0% WPT 目录**（`/html/syntax/parsing/` **12/12 = 2,517/2,517**），`uievents/order-of-events/mouse-events/` **`4/12 → 10/12`**，精确 `PASS = 7,261 / 11,795 (61.6%)`，`FAIL = 3,199`（突破 3,200 以下），子测试 `PASS = 300,187 / 513,654`。

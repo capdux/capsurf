@@ -784,7 +784,10 @@ fn padInt(val: i64, width: usize, out: []u8, pos: *usize) {
 }
 
 fn serializeInputDate(ms: f64, out: []u8): []const u8 {
-    const days: i64 = @intFromFloat(@floor(ms / MS_PER_DAY));
+    if (!std.math.isFinite(ms)) return "";
+    const days_f = @floor(ms / MS_PER_DAY);
+    if (days_f < -9007199254740991.0 || days_f > 9007199254740991.0) return "";
+    const days: i64 = @intFromFloat(days_f);
     const cd = civilFromDays(days);
     let pos: usize = 0;
     padInt(cd.year, 4, out, &pos);
@@ -796,7 +799,10 @@ fn serializeInputDate(ms: f64, out: []u8): []const u8 {
 }
 
 fn serializeInputMonth(n_months: f64, out: []u8): []const u8 {
-    const total: i64 = @intFromFloat(@floor(n_months));
+    if (!std.math.isFinite(n_months)) return "";
+    const total_f = @floor(n_months);
+    if (total_f < -9007199254740991.0 || total_f > 9007199254740991.0) return "";
+    const total: i64 = @intFromFloat(total_f);
     const y = MONTH_VALUE_EPOCH_YEAR + @divFloor(total, 12);
     const m = @mod(total, 12) + 1;
     let pos: usize = 0;
@@ -807,7 +813,10 @@ fn serializeInputMonth(n_months: f64, out: []u8): []const u8 {
 }
 
 fn serializeInputWeek(ms: f64, out: []u8): []const u8 {
-    const days: i64 = @intFromFloat(@floor(ms / MS_PER_DAY));
+    if (!std.math.isFinite(ms)) return "";
+    const days_f = @floor(ms / MS_PER_DAY);
+    if (days_f < -9007199254740991.0 || days_f > 9007199254740991.0) return "";
+    const days: i64 = @intFromFloat(days_f);
     const dow0 = dayOfWeekFromDays(days);
     const iso_dow: i64 = if (dow0 == 0) 7 else dow0;
     const thursday_days = days + (4 - iso_dow);
@@ -828,9 +837,9 @@ fn serializeInputWeek(ms: f64, out: []u8): []const u8 {
 
 fn serializeInputTime(ms: f64, out: []u8): []const u8 {
     if (!std.math.isFinite(ms)) return "";
-    const total_ms_i: i64 = @intFromFloat(@floor(ms));
-    const day_ms: i64 = 86400000;
-    const norm = @mod(total_ms_i, day_ms);
+    let norm_f = @rem(@floor(ms), 86400000.0);
+    if (norm_f < 0.0) norm_f += 86400000.0;
+    const norm: i64 = @intFromFloat(norm_f);
     const h = @divTrunc(norm, 3600000);
     const mi = @divTrunc(@mod(norm, 3600000), 60000);
     const s = @divTrunc(@mod(norm, 60000), 1000);
@@ -852,7 +861,9 @@ fn serializeInputTime(ms: f64, out: []u8): []const u8 {
 
 fn serializeInputDateTimeLocal(ms: f64, out: []u8): []const u8 {
     if (!std.math.isFinite(ms)) return "";
-    const total_ms_i: i64 = @intFromFloat(@floor(ms));
+    const total_f = @floor(ms);
+    if (total_f < -8.64e15 || total_f > 8.64e15) return "";
+    const total_ms_i: i64 = @intFromFloat(total_f);
     const day_ms: i64 = 86400000;
     const days = @divFloor(total_ms_i, day_ms);
     const norm = @mod(total_ms_i, day_ms);

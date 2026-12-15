@@ -187,6 +187,8 @@ struct PerfData {
     timing: JSValue,
     navigation: JSValue,
     resource_timing_buffer_size: f64,
+    cached_supported_types: JSValue,
+    dropped_resource_count: u64,
 }
 
 struct PerfObsEntryListData {
@@ -201,6 +203,7 @@ struct PerfObsData {
     scheduled: bool,
     observe_mode: u8, // 0 = unset, 1 = entryTypes, 2 = type
     active: bool,
+    needs_dropped_count: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +281,9 @@ fn freeJsValListRT(rt: *JSRuntime, list: []JSValue, cap: usize) {
 fn monotonicNowMs(origin_ns: u64): f64 {
     const now_ns = osMonotonicNs();
     const diff_ns: u64 = if (now_ns >= origin_ns) now_ns - origin_ns else 0;
-    return @as(f64, @floatFromInt(diff_ns)) / 1000000.0;
+    // HR-Time spec: coarsen resolution to at least 5 microseconds (5000 ns).
+    const coarsened_ns = (diff_ns / 5000) * 5000;
+    return @as(f64, @floatFromInt(coarsened_ns)) / 1000000.0;
 }
 
 fn toNumberOrDefault(ctx: *JSContext, val: JSValue, def_val: f64): f64 {
@@ -438,6 +443,24 @@ fn getNavTimingPtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
     return jsException();
 }
 
+@c fn qjs_perf_entry_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (getEntryPtr(ctx, this_val) != null) {
+        return jsInt(0);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_get_navigation_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (getEntryPtr(ctx, this_val) != null) {
+        return jsInt(0);
+    }
+    return jsException();
+}
+
 @c fn qjs_perf_entry_get_duration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -466,30 +489,9 @@ fn getNavTimingPtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
 
 @c fn qjs_perf_entry_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
-    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
-    const obj = JS_NewObjectClass(ctx, g_perf_entry_class_id);
-    if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
-        return obj;
-    }
-    const a0 = getArg(argc, argv, 0);
-    const a1 = getArg(argc, argv, 1);
-    const a2 = getArg(argc, argv, 2);
-    const a3 = getArg(argc, argv, 3);
-    if (!jsIsUndefined(a0)) {
-        data.name = jsValToCAllocString(ctx, a0);
-    }
-    if (!jsIsUndefined(a1)) {
-        data.entry_type = jsValToCAllocString(ctx, a1);
-    }
-    if (argc >= 3) {
-        data.start_time = toNumberOrDefault(ctx, a2, 0.0);
-    }
-    if (argc >= 4) {
-        data.duration = toNumberOrDefault(ctx, a3, 0.0);
-    }
-    * = JS_SetOpaque(obj, data);
-    return obj;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 // ---------------------------------------------------------------------------
@@ -1277,40 +1279,51 @@ fn makeObsEntryListFromSlice(ctx: *JSContext, items: []JSValue): JSValue {
 
 @c fn qjs_perf_obs_list_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
-    const obj = JS_NewObjectClass(ctx, g_perf_obs_entry_list_class_id);
-    if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfObsEntryListData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
-    data.* = PerfObsEntryListData{ entries: emptyJsSlice() };
-    const a0 = getArg(argc, argv, 0);
-    if (argc >= 1 && JS_IsArray(a0)) {
-        const len_val = unsafe { JS_GetPropertyStr(ctx, a0, "length") };
-        const len_f = toNumberOrDefault(ctx, len_val, 0.0);
-        JS_FreeValue(ctx, len_val);
-        const count: usize = if (len_f > 0.0) @as(usize, @intFromFloat(len_f)) else 0;
-        if (count > 0) {
-            let buf = std.heap.c_allocator.alloc(JSValue, count) catch {
-                std.heap.c_allocator.destroy(data);
-                JS_FreeValue(ctx, obj);
-                return webidlThrowTypeError(ctx, "Out of memory");
-            };
-            let i: usize = 0;
-            while (i < count) : (i += 1) {
-                buf[i] = JS_GetPropertyUint32(ctx, a0, @as(u32, @intCast(i)));
-            }
-            data.entries = buf;
-        }
-    }
-    * = JS_SetOpaque(obj, data);
-    return obj;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+struct SortedPerfEntry {
+    start_time: f64,
+    item: JSValue,
 }
 
 fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]const u8)?, type_filter: ([]const u8)?): JSValue {
     const arr = JS_NewArray(ctx);
     if (jsIsException(arr)) return arr;
-    let out_idx: u32 = 0;
+    if (items.len == 0) return arr;
+
+    let sorted = std.heap.c_allocator.alloc(SortedPerfEntry, items.len) catch {
+        let out_idx_fb: u32 = 0;
+        for (item of items) {
+            let matched = true;
+            if (nf := name_filter) {
+                const nval = unsafe { JS_GetPropertyStr(ctx, item, "name") };
+                const nstr = jsValToCAllocString(ctx, nval);
+                JS_FreeValue(ctx, nval);
+                if (!std.mem.eql(u8, nstr, nf)) matched = false;
+                freeBytesC(nstr);
+            }
+            if (matched) {
+                if (tf := type_filter) {
+                    const tval = unsafe { JS_GetPropertyStr(ctx, item, "entryType") };
+                    const tstr = jsValToCAllocString(ctx, tval);
+                    JS_FreeValue(ctx, tval);
+                    if (!std.mem.eql(u8, tstr, tf)) matched = false;
+                    freeBytesC(tstr);
+                }
+            }
+            if (matched) {
+                * = JS_SetPropertyUint32(ctx, arr, out_idx_fb, JS_DupValue(ctx, item));
+                out_idx_fb += 1;
+            }
+        }
+        return arr;
+    };
+    defer std.heap.c_allocator.free(sorted);
+
+    let count: usize = 0;
     for (item of items) {
         let matched = true;
         if (nf := name_filter) {
@@ -1330,9 +1343,28 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
             }
         }
         if (matched) {
-            * = JS_SetPropertyUint32(ctx, arr, out_idx, JS_DupValue(ctx, item));
-            out_idx += 1;
+            const st_val = unsafe { JS_GetPropertyStr(ctx, item, "startTime") };
+            const st = toNumberOrDefault(ctx, st_val, 0.0);
+            JS_FreeValue(ctx, st_val);
+            sorted[count] = SortedPerfEntry{ start_time: st, item: item };
+            count += 1;
         }
+    }
+
+    // Stable insertion sort by startTime ascending
+    let i: usize = 1;
+    while (i < count) : (i += 1) {
+        const key = sorted[i];
+        let j: usize = i;
+        while (j > 0 && sorted[j - 1].start_time > key.start_time) : (j -= 1) {
+            sorted[j] = sorted[j - 1];
+        }
+        sorted[j] = key;
+    }
+
+    let k: usize = 0;
+    while (k < count) : (k += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, @as(u32, @intCast(k)), JS_DupValue(ctx, sorted[k].item));
     }
     return arr;
 }
@@ -1347,6 +1379,7 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
 
 @c fn qjs_perf_obs_list_get_by_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (d := getObsListPtr(ctx, this_val)) {
+        if (!webidlRequireArgc(ctx, argc, 1, "PerformanceObserverEntryList", "getEntriesByType")) return jsException();
         const type_val = getArg(argc, argv, 0);
         const tstr = jsValToCAllocString(ctx, type_val);
         defer freeBytesC(tstr);
@@ -1357,6 +1390,7 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
 
 @c fn qjs_perf_obs_list_get_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (d := getObsListPtr(ctx, this_val)) {
+        if (!webidlRequireArgc(ctx, argc, 1, "PerformanceObserverEntryList", "getEntriesByName")) return jsException();
         const name_val = getArg(argc, argv, 0);
         const nstr = jsValToCAllocString(ctx, name_val);
         defer freeBytesC(nstr);
@@ -1415,14 +1449,29 @@ fn getObsPtr(ctx: *JSContext, val: JSValue): (*PerfObsData)? {
             }
             data.records = unsafe { data.records.ptr[0..0] };
 
-            let cb_args: [2]JSValue = [list_obj, obs_val];
-            const res = unsafe { JS_Call(ctx, data.callback, obs_val, 2, @ptrCast(&cb_args)) };
+            const opts_obj = JS_NewObject(ctx);
+            if (data.needs_dropped_count) {
+                data.needs_dropped_count = false;
+                let dropped: u64 = 0;
+                if ((data.type_mask & OBS_TYPE_RESOURCE) != 0) {
+                    if (pdata := getGlobalPerfData(ctx)) {
+                        dropped += pdata.dropped_resource_count;
+                    }
+                }
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, opts_obj, "droppedEntriesCount", jsFloat(@as(f64, @floatFromInt(dropped))));
+                }
+            }
+
+            let cb_args: [3]JSValue = [list_obj, obs_val, opts_obj];
+            const res = unsafe { JS_Call(ctx, data.callback, obs_val, 3, @ptrCast(&cb_args)) };
             if (jsIsException(res)) {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
             } else {
                 JS_FreeValue(ctx, res);
             }
+            JS_FreeValue(ctx, opts_obj);
             JS_FreeValue(ctx, list_obj);
         }
     }
@@ -1452,6 +1501,20 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
 
 @c fn qjs_perf_obs_get_supported_types(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
+    if (pdata := getGlobalPerfData(ctx)) {
+        if (!jsIsUndefined(pdata.cached_supported_types)) {
+            return JS_DupValue(ctx, pdata.cached_supported_types);
+        }
+        const arr = JS_NewArray(ctx);
+        if (jsIsException(arr)) return arr;
+        * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "mark"));
+        * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "measure"));
+        * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "navigation"));
+        * = JS_SetPropertyUint32(ctx, arr, 3, jsNewString(ctx, "paint"));
+        * = JS_SetPropertyUint32(ctx, arr, 4, jsNewString(ctx, "resource"));
+        pdata.cached_supported_types = JS_DupValue(ctx, arr);
+        return arr;
+    }
     const arr = JS_NewArray(ctx);
     if (jsIsException(arr)) return arr;
     * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "mark"));
@@ -1482,6 +1545,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         scheduled: false,
         observe_mode: 0,
         active: false,
+        needs_dropped_count: false,
     };
     * = JS_SetOpaque(obj, data);
     return obj;
@@ -1513,22 +1577,24 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         return webidlThrowDOMException(ctx, "Failed to execute 'observe' on 'PerformanceObserver': An observer cannot switch between 'entryTypes' and 'type'.", "InvalidModificationError");
     }
     data.observe_mode = mode;
-    data.type_mask = 0;
+    data.needs_dropped_count = true;
 
     if (has_entry_types) {
-        if (et_val.tag == JS_TAG_OBJECT) {
-            const len_val = unsafe { JS_GetPropertyStr(ctx, et_val, "length") };
-            const len_f = toNumberOrDefault(ctx, len_val, 0.0);
-            JS_FreeValue(ctx, len_val);
-            const count: usize = if (len_f > 0.0) @as(usize, @intFromFloat(len_f)) else 0;
-            let i: usize = 0;
-            while (i < count) : (i += 1) {
-                const item = JS_GetPropertyUint32(ctx, et_val, @as(u32, @intCast(i)));
-                const s = jsValToCAllocString(ctx, item);
-                JS_FreeValue(ctx, item);
-                data.type_mask |= entryTypeToMask(s);
-                freeBytesC(s);
-            }
+        if (!JS_IsArray(et_val)) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'PerformanceObserver': Failed to read the 'entryTypes' property from 'PerformanceObserverInit': The provided value cannot be converted to a sequence.");
+        }
+        data.type_mask = 0;
+        const len_val = unsafe { JS_GetPropertyStr(ctx, et_val, "length") };
+        const len_f = toNumberOrDefault(ctx, len_val, 0.0);
+        JS_FreeValue(ctx, len_val);
+        const count: usize = if (len_f > 0.0) @as(usize, @intFromFloat(len_f)) else 0;
+        let i: usize = 0;
+        while (i < count) : (i += 1) {
+            const item = JS_GetPropertyUint32(ctx, et_val, @as(u32, @intCast(i)));
+            const s = jsValToCAllocString(ctx, item);
+            JS_FreeValue(ctx, item);
+            data.type_mask |= entryTypeToMask(s);
+            freeBytesC(s);
         }
     } else {
         const s = jsValToCAllocString(ctx, t_val);
@@ -1581,7 +1647,12 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         let write_idx: usize = 0;
         while (j < pdata.observers.len) : (j += 1) {
             const cur = pdata.observers[j];
-            if (JS_GetOpaque(cur, g_perf_obs_class_id) == data) {
+            const cur_ptr = JS_GetOpaque(cur, g_perf_obs_class_id);
+            let is_same = false;
+            if (cptr := cur_ptr) {
+                is_same = unsafe { @intFromPtr(cptr) == @intFromPtr(data) };
+            }
+            if (is_same) {
                 JS_FreeValue(ctx, cur);
             } else {
                 pdata.observers[write_idx] = cur;
@@ -1617,6 +1688,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         freeJsValListRT(rt, data.observers, data.observers_cap);
         JS_FreeValueRT(rt, data.timing);
         JS_FreeValueRT(rt, data.navigation);
+        JS_FreeValueRT(rt, data.cached_supported_types);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -1632,6 +1704,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         }
         JS_MarkValue(rt, data.timing, mark_func);
         JS_MarkValue(rt, data.navigation, mark_func);
+        JS_MarkValue(rt, data.cached_supported_types, mark_func);
     }
 }
 
@@ -1659,6 +1732,8 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
         timing: makePerfTimingInstance(ctx, origin_epoch),
         navigation: makePerfNavInstance(ctx),
         resource_timing_buffer_size: 250.0,
+        cached_supported_types: jsUndefined(),
+        dropped_resource_count: 0,
     };
     const nav_entry = makeNavigationTimingInstance(ctx, "about:blank", "navigate");
     if (!jsIsException(nav_entry)) {
@@ -1911,6 +1986,7 @@ fn resolveTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
 
 @c fn qjs_perf_get_entries_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Performance", "getEntriesByName")) return jsException();
     const name_val = getArg(argc, argv, 0);
     const nstr = jsValToCAllocString(ctx, name_val);
     defer freeBytesC(nstr);
@@ -1925,6 +2001,7 @@ fn resolveTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
 
 @c fn qjs_perf_get_entries_by_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Performance", "getEntriesByType")) return jsException();
     const type_val = getArg(argc, argv, 0);
     const tstr = jsValToCAllocString(ctx, type_val);
     defer freeBytesC(tstr);
@@ -2052,14 +2129,16 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_NewClass(rt, g_perf_entry_class_id, &entry_def);
     webidlRegisterDescriptor(g_perf_entry_class_id, 0, "PerformanceEntry");
     const entry_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, entry_proto, "id", qjs_perf_entry_get_id, null);
     webidlDefineGetterSetter(ctx, entry_proto, "name", qjs_perf_entry_get_name, null);
     webidlDefineGetterSetter(ctx, entry_proto, "entryType", qjs_perf_entry_get_entry_type, null);
     webidlDefineGetterSetter(ctx, entry_proto, "startTime", qjs_perf_entry_get_start_time, null);
     webidlDefineGetterSetter(ctx, entry_proto, "duration", qjs_perf_entry_get_duration, null);
+    webidlDefineGetterSetter(ctx, entry_proto, "navigationId", qjs_perf_entry_get_navigation_id, null);
     webidlDefineMethod(ctx, entry_proto, "toJSON", qjs_perf_entry_to_json, 0);
     webidlDefineToStringTag(ctx, entry_proto, "PerformanceEntry");
     JS_SetClassProto(ctx, g_perf_entry_class_id, JS_DupValue(ctx, entry_proto));
-    const entry_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_entry_ctor, "PerformanceEntry", 4, JS_CFUNC_constructor, 0) };
+    const entry_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_entry_ctor, "PerformanceEntry", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, entry_ctor, entry_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceEntry", entry_ctor, JS_PROP_C_W_E); }
 
@@ -2247,7 +2326,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineMethod(ctx, list_proto, "getEntriesByName", qjs_perf_obs_list_get_by_name, 1);
     webidlDefineToStringTag(ctx, list_proto, "PerformanceObserverEntryList");
     JS_SetClassProto(ctx, g_perf_obs_entry_list_class_id, JS_DupValue(ctx, list_proto));
-    const list_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_obs_list_ctor, "PerformanceObserverEntryList", 1, JS_CFUNC_constructor, 0) };
+    const list_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_obs_list_ctor, "PerformanceObserverEntryList", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, list_ctor, list_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceObserverEntryList", list_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, list_proto);
@@ -2257,7 +2336,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_NewClass(rt, g_perf_obs_class_id, &obs_def);
     webidlRegisterDescriptor(g_perf_obs_class_id, 0, "PerformanceObserver");
     const obs_proto = JS_NewObject(ctx);
-    webidlDefineMethod(ctx, obs_proto, "observe", qjs_perf_obs_observe, 1);
+    webidlDefineMethod(ctx, obs_proto, "observe", qjs_perf_obs_observe, 0);
     webidlDefineMethod(ctx, obs_proto, "disconnect", qjs_perf_obs_disconnect, 0);
     webidlDefineMethod(ctx, obs_proto, "takeRecords", qjs_perf_obs_take_records, 0);
     webidlDefineToStringTag(ctx, obs_proto, "PerformanceObserver");

@@ -1310,6 +1310,24 @@ struct DataTransferData {
     drop_effect: []u8;
     effect_allowed: []u8;
     item_list: JSValue;
+    files_list: JSValue;
+}
+
+fn syncDtFilesList(ctx: *JSContext, d: *DataTransferData) {
+    if (d.files_list.tag != JS_TAG_OBJECT) return;
+    const fl_ptr = JS_GetOpaque(d.files_list, g_filelist_class_id) orelse return;
+    let fld = unsafe { @as(*FileListData, @ptrCast(fl_ptr)) };
+    const alloc = std.heap.c_allocator;
+    for (f of fld.files.items) JS_FreeValue(ctx, f);
+    fld.files.clearRetainingCapacity();
+    for (it of d.items.items) {
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "file")) {
+                fld.files.append(alloc, JS_DupValue(ctx, idata.file_val)) catch {};
+            }
+        }
+    }
 }
 
 struct DataTransferItemListData {
@@ -1555,7 +1573,10 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         defer alloc.free(mime);
         JS_FreeValue(ctx, tv);
         const item = createDtiJS(ctx, "file", mime, "", data_v);
-        if (!jsIsException(item)) dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+        if (!jsIsException(item)) {
+            dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+            syncDtFilesList(ctx, dtd);
+        }
         return item;
     }
     const raw_type = dtJsToSlice(ctx, alloc, unsafe { argv[1] });
@@ -1587,6 +1608,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     if (idx >= dtd.items.items.len) return jsUndefined();
     const removed = dtd.items.orderedRemove(idx);
     JS_FreeValue(ctx, removed);
+    syncDtFilesList(ctx, dtd);
     return jsUndefined();
 }
 
@@ -1596,6 +1618,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     let dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     for (it of dtd.items.items) JS_FreeValue(ctx, it);
     dtd.items.clearRetainingCapacity();
+    syncDtFilesList(ctx, dtd);
     return jsUndefined();
 }
 
@@ -1633,6 +1656,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         alloc.free(d.drop_effect);
         alloc.free(d.effect_allowed);
         JS_FreeValueRT(rt, d.item_list);
+        JS_FreeValueRT(rt, d.files_list);
         alloc.destroy(d);
     }
 }
@@ -1642,6 +1666,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
         for (it of d.items.items) JS_MarkValue(rt, it, mark_func);
         JS_MarkValue(rt, d.item_list, mark_func);
+        JS_MarkValue(rt, d.files_list, mark_func);
     }
 }
 
@@ -1661,11 +1686,14 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         ld.* = DataTransferItemListData{ dt: JS_DupValue(ctx, obj) };
         * = unsafe { JS_SetOpaque(dtil, @ptrCast(ld)) };
     }
+    let empty_files: [0]JSValue = [];
+    const fl = createFileListJS(ctx, empty_files[0..0]);
     d.* = DataTransferData{
         items: .empty,
         drop_effect: alloc.dupe(u8, "none") catch unreachable,
         effect_allowed: alloc.dupe(u8, "uninitialized") catch unreachable,
         item_list: dtil,
+        files_list: fl,
     };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
     return obj;
@@ -1730,18 +1758,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
-    const alloc = std.heap.c_allocator;
-    let files: std.ArrayListUnmanaged(JSValue) = .empty;
-    defer files.deinit(alloc);
-    for (it of d.items.items) {
-        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
-            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
-            if (std.mem.eql(u8, idata.kind, "file")) {
-                files.append(alloc, idata.file_val) catch {};
-            }
-        }
-    }
-    return createFileListJS(ctx, files.items);
+    return JS_DupValue(ctx, d.files_list);
 }
 
 @c fn qjs_dt_get_types(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

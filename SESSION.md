@@ -11331,3 +11331,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 拒绝 CSS2 `outline: invert` 改动（回滚 `css_values_valid_impl.cp`、`cssom_norm_impl.cp`），保持 `/css/css-ui/parsing/` CSS-UI Level 3/4 规范一致（**36/39** 无回归）。
   - 定时审计 (iter 6)：清理思路已落地，坚持 `WPT_THREADS=1` + 精准环境变量过滤避免 segfault 与无效重编。
   - SQLite `test/stats.db`: **`PASS = 7,261 / 11,795 (61.6%)`** | **`FAIL = 3,199`（突破 3,200 以下!）** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 300,187 / 513,654`**。
+- [2026-12-15 Phase 1654] [Agent] 合批编译 6 文件（`temp/fast_build.sh`, 21s, `transpiled=6, cached=628`）并验收 **+22 文件、+1,203 子测试**，3 大目录全面逼近/达成引擎侧 100%:
+  - **`/css/css-typed-om/the-stylepropertymap/properties/`**: **`146/158` → `156/158 (98.7%, +10!, 6,003/6,005 子测试，引擎侧 100.0%!)`**（仅余 `background-position.html`、`object-position.html` 为上游 `testsuite.js:485` 缺失 `'<position>'` harness 错误）。
+  - **`/html/semantics/forms/the-input-element/`**: **`91/103` → `96/103 (93.2%, +5!, 1,250/1,257)`**（`html_input_impl.cp` `serializeInputTime` 防 `i64` 溢出 panic、`blob_file_impl.cp` `DataTransfer.files` 共享缓存、`index_boot_impl.cp` 克隆 `_indeterminate`、`html_forms_extra_impl.cp` orphan tree 同组 radio `required` 校验、`events_core_impl.cp` `<a contenteditable>` 跳过导航）。
+  - **`/performance-timeline/`**: **`12/21` → `19/21 (90.5%, +7!, 93/100)`**（`performance_impl.cp` 修复构造器/`id`/`navigationId`/`observe` 叠加/排序/缓存 `supportedEntryTypes`/5µs 粗化/`disconnect` 精确指针移除；余 2 例待资源加载写入 `PerformanceResourceTiming`）。
+  - 第 6 轮 3h 定时审计固化至 `GEMINI.md`（`wpt_native_cli` 环境变量、`invoke_subagent` 同轮派发、CSS 属性改动全目录回归）。
+  - SQLite `test/stats.db`: **`PASS = 7,283 / 11,795 (61.7%!)`** | **`FAIL = 3,177`** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 301,390 / 514,815`**。

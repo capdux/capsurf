@@ -25,6 +25,7 @@ import {
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
@@ -1239,6 +1240,67 @@ struct FeValidityFlags {
     valid: bool,
 }
 
+fn feRadioGroupHasChecked(ctx: *JSContext, control: JSValue): bool {
+    if (feGetPropBool(ctx, control, "checked")) return true;
+    const name_v = feGetAttr(ctx, control, "name");
+    defer JS_FreeValue(ctx, name_v);
+    const my_name = feJsValToAlloc(ctx, name_v) ?? return false;
+    defer feFreeAlloc(my_name);
+    if (my_name.len == 0) return false;
+
+    const my_form = unsafe { JS_GetPropertyStr(ctx, control, "form") };
+    defer JS_FreeValue(ctx, my_form);
+
+    let root = feCallMethod0(ctx, control, "getRootNode");
+    if (!feIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = JS_DupValue(ctx, control);
+        while (true) {
+            const p = unsafe { JS_GetPropertyStr(ctx, root, "parentNode") };
+            if (!feIsObj(p)) {
+                JS_FreeValue(ctx, p);
+                break;
+            }
+            JS_FreeValue(ctx, root);
+            root = p;
+        }
+    }
+    defer JS_FreeValue(ctx, root);
+
+    const sel = jsNewString(ctx, "input[type=\"radio\"]");
+    defer JS_FreeValue(ctx, sel);
+    const radios = feCallMethod1(ctx, root, "querySelectorAll", sel);
+    defer JS_FreeValue(ctx, radios);
+    if (!feIsObj(radios)) return false;
+    const n = feGetPropU32(ctx, radios, "length");
+    let i: u32 = 0;
+    while (i < n) : (i += 1) {
+        const r = JS_GetPropertyUint32(ctx, radios, i);
+        if (!feIsObj(r)) {
+            JS_FreeValue(ctx, r);
+            continue;
+        }
+        const rn_v = feGetAttr(ctx, r, "name");
+        let same_name = false;
+        if (rn := feJsValToAlloc(ctx, rn_v)) {
+            same_name = std.mem.eql(u8, rn, my_name);
+            feFreeAlloc(rn);
+        }
+        JS_FreeValue(ctx, rn_v);
+        if (same_name) {
+            const rf = unsafe { JS_GetPropertyStr(ctx, r, "form") };
+            const same_form = (jsIsNull(my_form) && jsIsNull(rf)) || feSameObj(my_form, rf);
+            JS_FreeValue(ctx, rf);
+            if (same_form && feGetPropBool(ctx, r, "checked")) {
+                JS_FreeValue(ctx, r);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, r);
+    }
+    return false;
+}
+
 fn feComputeValidityFlags(ctx: *JSContext, control: JSValue): FeValidityFlags {
     let f = FeValidityFlags{
         value_missing: false,
@@ -1277,8 +1339,10 @@ fn feComputeValidityFlags(ctx: *JSContext, control: JSValue): FeValidityFlags {
             !std.mem.eql(u8, t, "submit") && !std.mem.eql(u8, t, "reset") &&
             !std.mem.eql(u8, t, "button") && !std.mem.eql(u8, t, "image"))
         {
-            if (std.mem.eql(u8, t, "checkbox") || std.mem.eql(u8, t, "radio")) {
+            if (std.mem.eql(u8, t, "checkbox")) {
                 if (!feGetPropBool(ctx, control, "checked")) f.value_missing = true;
+            } else if (std.mem.eql(u8, t, "radio")) {
+                if (!feRadioGroupHasChecked(ctx, control)) f.value_missing = true;
             } else if (val_s.len == 0) {
                 f.value_missing = true;
             }

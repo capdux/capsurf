@@ -8252,3 +8252,10 @@
 - `src/eval/wpt_native_runner.cp`: wrapped `root.__capsurf_test_driver_action_sequence` body in `Promise.resolve().then(...)` so `.send()` returns the Promise before firing events, passing `mouseover-out.html`, `mouseevents-mousemove.htm`, `wheel-basic.html`, and `wheel-scrolling.html` (`6/12 → 10/12`).
 - Confirmed upstream WPT test bugs (left untouched): `css/css-syntax/non-ascii-codepoints.html` (missing comma L73), `css/css-ui/parsing/outline-color-computed.html`, `css/css-ui/parsing/cursor-computed.html`. Reverted CSS2 `outline: invert` patch to preserve CSS-UI Level 3/4 compliance (`36/39` on `/css/css-ui/parsing/`).
 - `test/stats.md`: **PASS = 7,261 / 11,795 (61.6%)**, **`FAIL = 3,199`**, **`subtests PASS = 300,187 / 513,654`**.
+
+### Phase 1654 (2026-12-15) — **+22 PASS Files**: TypedOM **156/158 (98.7%)**, InputElement **96/103 (93.2%)**, PerfTimeline **19/21 (90.5%)**
+- Verified `/css/css-typed-om/the-stylepropertymap/properties/`: **`146/158 → 156/158 (+10, 6,003/6,005 subtests = 100% engine-side)`** (remaining 2 are upstream `testsuite.js:485` missing `'<position>'`).
+- `src/js/impl/html_input_impl.cp`, `blob_file_impl.cp`, `index_boot_impl.cp`, `html_forms_extra_impl.cp`, `events_core_impl.cp`: fixed `serializeInputTime` float overflow panic, shared `DataTransfer.files` `FileList`, `_indeterminate` cloning, orphan-tree radio group validity, and `<a contenteditable>` click nav (`/html/semantics/forms/the-input-element/` **`91/103 → 96/103, 1,250/1,257`**).
+- `src/js/impl/performance_impl.cp`: fixed `PerformanceEntry`/`PerformanceObserverEntryList` constructors, `id`/`navigationId`, `disconnect` opaque ptr match, additive `observe({type})`, `entryTypes` TypeError, `startTime` sort, cached `supportedEntryTypes`, and 5µs HR-Time coarsening (`/performance-timeline/` **`12/21 → 19/21, 93/100`**).
+- `GEMINI.md`: codified 3h Audit #6 lessons.
+- `test/stats.md`: **PASS = 7,283 / 11,795 (61.7%)**, **`FAIL = 3,177`**, **`subtests PASS = 301,390 / 514,815`**.
