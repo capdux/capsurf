@@ -5871,3 +5871,9 @@
 - **Broke below 3,000 failing WPT files (`FAIL = 2,994`, `PASS = 7,473 / 11,795 = 63.4%`)**:
   - A 30-line CSS 2.1 §10.3.7 shrink-to-fit fix in `taffy_driver.cp` (`td_resolveOutOfFlowBox`) flipped **`/css/CSS2/tables/` `116/370 → 196/370 (+80 FULL PASS FILES!)`** in one shot (combined with Phase 1659's `+56`, **+136 PASS files** from just 2 clustered root-cause fixes!).
   - Fixed WAMR `wasm_functype_new` double-free, `*_vec.num_elems`, `wasm_global_new` linking, and rebuilt `libiwasm.a` with `-DWAMR_BUILD_MULTI_MODULE=0` (eliminating `malloc_consolidate` crashes).
+
+### Phase 1662 (2026-12-15)
+- **Historic single-phase leap: +31 PASS files (`7,504 / 11,795 = 63.6%`), +103,583 PASS subtests (`432,551 / 567,429 = 76.2%`), -1 TIMEOUT (`39`)**:
+  - GDB revealed WAMR's `init_stack_guard_pages()` placed a 12KB `PROT_NONE` hole at `stack_top - 8MB`, crashing `Cascade.computeStylesInternal` (~47.6MB debug frame) on the 2nd test. `wasmRtUnprotectStackGuard()` + `WASM_EXTERN_FUNC` fallback for GC ref-type imports unblocked ALL **357 `/wasm/` files** in 70.4s (**`43/357`**, **`145,535/189,736 = 76.7%`**, `/wasm/core/` dropped out of Top 12!).
+  - Fixed `HTMLElement` global reflection (`dir`, `accessKey`, `autofocus`, `inputMode`, `enterKeyHint`), `HTMLDialogElement` proto, `className=""`, and 13 HTML element specs → `html/dom/reflection-*` **`34,958 → 52,562 / 56,661 (92.8%)`**, `reflection-text.html` **10,202/10,202 PASS**.
+  - Codified SQL error-signature clustering systemic rules in `GEMINI.md`.

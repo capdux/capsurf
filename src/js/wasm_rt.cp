@@ -242,6 +242,10 @@ pub @c {
     fn wasm_trap_new(store: *WasmStoreT, msg: *const WasmByteVecT): (*WasmTrapT)?;
     fn wasm_trap_message(trap: *const WasmTrapT, out: *WasmByteVecT);
     fn wasm_trap_delete(trap: *WasmTrapT);
+
+    fn os_thread_get_stack_boundary(): *!?;
+    fn os_mprotect(addr: *!?, size: usize, prot: i32): i32;
+    fn getpagesize(): i32;
 }
 
 // ============================================================================
@@ -255,10 +259,24 @@ let g_wamr_store: (*WasmStoreT)? = null;
 pub const DEFAULT_WASM_STACK_SIZE: u32 = 64 * 1024;
 pub const DEFAULT_WASM_HEAP_SIZE: u32 = 64 * 1024;
 
+fn wasmRtUnprotectStackGuard() {
+    // WAMR init_stack_guard_pages() clamps thread stack size to APP_THREAD_STACK_SIZE_MAX (8MB)
+    // and mprotects 3 pages (STACK_OVERFLOW_CHECK_GUARD_PAGE_COUNT) with PROT_NONE right in the
+    // middle of larger stacks (e.g. debug Cascade frames). Since we run WAMR in FAST_INTERP mode
+    // (AOT=0, JIT=0), restore RW on those pages so host stack probing never hits a stray PROT_NONE.
+    const stack_min = unsafe { os_thread_get_stack_boundary() };
+    if (stack_min != null) {
+        const ps_i32 = unsafe { getpagesize() };
+        const ps: usize = if (ps_i32 > 0) @as(usize, @intCast(ps_i32)) else 4096;
+        * = unsafe { os_mprotect(stack_min, ps * 3, 3) };
+    }
+}
+
 pub fn wasmRtEnsureInit(): bool {
     if (g_wamr_initialized) return true;
     const eng = unsafe { wasm_engine_new() };
     if (eng == null) return false;
+    wasmRtUnprotectStackGuard();
     const st = unsafe { wasm_store_new(eng.?) };
     if (st == null) {
         unsafe { wasm_engine_delete(eng.?); }
@@ -290,7 +308,9 @@ pub fn wasmRtDestroy() {
 
 pub fn wasmRtInitThread(): bool {
     if (!wasmRtEnsureInit()) return false;
-    return unsafe { wasm_runtime_init_thread_env() };
+    const ok = unsafe { wasm_runtime_init_thread_env() };
+    if (ok) wasmRtUnprotectStackGuard();
+    return ok;
 }
 
 pub fn wasmRtDestroyThread() {
@@ -533,9 +553,10 @@ pub fn wasmInstantiateModuleWithImports(
     if (t := trap) {
         let msg_vec = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
         unsafe { wasm_trap_message(t, &msg_vec); }
-        if (msg_vec.data != null && msg_vec.num_elems > 0 && err_out.len > 0) {
+        const msg_len = if (msg_vec.num_elems > 0) msg_vec.num_elems else msg_vec.size;
+        if (msg_vec.data != null && msg_len > 0 && err_out.len > 0) {
             const src = unsafe { @as([*]const u8!, @ptrCast(msg_vec.data.?)) };
-            const n = @min(msg_vec.num_elems, err_out.len - 1);
+            const n = @min(msg_len, err_out.len - 1);
             if (n > 0) {
                 unsafe { @memcpy(err_out[0..n], src[0..n]); }
                 err_out[n] = 0;

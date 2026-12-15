@@ -611,3 +611,11 @@
   - **高通过率目录“先零重编复测收割”铁律（2026-12-15 第 7 轮 3h 审计固化）**：
     - 子智能体排查任一历史失败目录前，**第一步先用当前最新 `bin_wpt_dbg/.../wpt_native_cli` 零重编复测一次并落盘 JSONL**，直接收割前序底层升级带来的免费转绿收益，避免盲改代码（Phase 1654–1655 仅此一项即零改动白收 **+15 个 PASS 文件**：`typed-om/properties` +10、`user-timing` +3、`selectors/invalidation` +2）。
     - **本 3 小时战果（Phase 1654–1655）**：连收 **+38 个 PASS 文件**，累计 **19 个 100.0% WPT 目录**（新增 `/css/selectors/invalidation/` **15/15 = 850/850**），精确 **`PASS = 7,299 / 11,795 (61.9%)`**，`FAIL = 3,161`，子测试 **`PASS = 302,115 / 515,492`**。
+  - **高杠杆「报错指纹 SQL 聚类」系统攻坚铁律（2026-12-15 最高优先级固化）**：
+    - **严禁逐个啃小叶子目录磨洋工**：每阶段选型前，**必须先对 `test/stats.db` 的 `test_subtests` / `test_files` 执行报错指纹与 `diff_pixels` 聚类 SQL**，只打「1 次根因修复 / 1 次引擎接线可翻盘 **20~300 个文件或数千~十万子测试**」的系统性集群。
+    - **四大高杠杆优先顺序**：
+      1. 相同 `diff_pixels` / 相同 `message` 的大集群（已验证：`doc_url` 图片尺寸嗅探 1 处翻 **`CSS2/backgrounds` +56 文件**；`td_resolveOutOfFlowBox` shrink-to-fit 30 行翻 **`CSS2/tables` +80 文件**，仅两轮即 **+136 文件**、首次跌破 `3,000 FAIL`！）；
+      2. 缺失/未接通的核心引擎子系统（如 WAMR 2.4.3 接通打穿 `wasm/` 345 文件 / 142,776 子测试，`editing/run/` 120 文件 / 16,543 子测试，`encoding/legacy-mb-*` 1,199 PENDING 文件）；
+      3. 跨文件共享的 WebIDL/DOM 反射共性缺陷（如 `html/dom/reflection-*.html` 11 文件 / ~5,000 子测试）；
+      4. 仅当全库已无 `>= 10` 文件级共性集群时，才转入小目录长尾清零。
+    - **WAMR / 崩溃类排查直上 GDB**：遇到进程段错误（`exit 139`）或堆损坏，第一步直接 `gdb --batch -ex run -ex bt` 秒级锁定精确崩溃栈，严禁盲猜。

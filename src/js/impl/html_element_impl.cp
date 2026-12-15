@@ -3617,11 +3617,108 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    return heGetAttrOrEmpty(ctx, this_val, "dir");
+    const raw = heElGetAttr(ctx, this_val, "dir");
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    const alloc = std.heap.c_allocator;
+    const low = heJsValToLowerSlice(ctx, raw, alloc);
+    JS_FreeValue(ctx, raw);
+    if (ls := low) {
+        defer alloc.free(ls);
+        if (std.mem.eql(u8, ls, "ltr")) return jsNewString(ctx, "ltr");
+        if (std.mem.eql(u8, ls, "rtl")) return jsNewString(ctx, "rtl");
+        if (std.mem.eql(u8, ls, "auto")) return jsNewString(ctx, "auto");
+    }
+    return jsNewString(ctx, "");
 }
 
 @c fn qjs_he_set_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     return heSetAttrStringified(ctx, this_val, "dir", argc, argv);
+}
+
+@c fn qjs_he_get_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return jsBool(heElHasAttr(ctx, this_val, "autofocus"));
+}
+
+@c fn qjs_he_set_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (JS_ToBool(ctx, v) > 0) {
+        heElSetAttrStr(ctx, this_val, "autofocus", "");
+    } else {
+        callElRemoveAttr(ctx, this_val, "autofocus");
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_he_get_access_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return heGetAttrOrEmpty(ctx, this_val, "accesskey");
+}
+
+@c fn qjs_he_set_access_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return heSetAttrStringified(ctx, this_val, "accesskey", argc, argv);
+}
+
+@c fn qjs_he_get_input_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const raw = heElGetAttr(ctx, this_val, "inputmode");
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    const alloc = std.heap.c_allocator;
+    const low = heJsValToLowerSlice(ctx, raw, alloc);
+    JS_FreeValue(ctx, raw);
+    if (ls := low) {
+        defer alloc.free(ls);
+        if (std.mem.eql(u8, ls, "none")) return jsNewString(ctx, "none");
+        if (std.mem.eql(u8, ls, "text")) return jsNewString(ctx, "text");
+        if (std.mem.eql(u8, ls, "tel")) return jsNewString(ctx, "tel");
+        if (std.mem.eql(u8, ls, "url")) return jsNewString(ctx, "url");
+        if (std.mem.eql(u8, ls, "email")) return jsNewString(ctx, "email");
+        if (std.mem.eql(u8, ls, "numeric")) return jsNewString(ctx, "numeric");
+        if (std.mem.eql(u8, ls, "decimal")) return jsNewString(ctx, "decimal");
+        if (std.mem.eql(u8, ls, "search")) return jsNewString(ctx, "search");
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_he_set_input_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return heSetAttrStringified(ctx, this_val, "inputmode", argc, argv);
+}
+
+@c fn qjs_he_get_enter_key_hint(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const raw = heElGetAttr(ctx, this_val, "enterkeyhint");
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    const alloc = std.heap.c_allocator;
+    const low = heJsValToLowerSlice(ctx, raw, alloc);
+    JS_FreeValue(ctx, raw);
+    if (ls := low) {
+        defer alloc.free(ls);
+        if (std.mem.eql(u8, ls, "enter")) return jsNewString(ctx, "enter");
+        if (std.mem.eql(u8, ls, "done")) return jsNewString(ctx, "done");
+        if (std.mem.eql(u8, ls, "go")) return jsNewString(ctx, "go");
+        if (std.mem.eql(u8, ls, "next")) return jsNewString(ctx, "next");
+        if (std.mem.eql(u8, ls, "previous")) return jsNewString(ctx, "previous");
+        if (std.mem.eql(u8, ls, "search")) return jsNewString(ctx, "search");
+        if (std.mem.eql(u8, ls, "send")) return jsNewString(ctx, "send");
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_he_set_enter_key_hint(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return heSetAttrStringified(ctx, this_val, "enterkeyhint", argc, argv);
 }
 
 @c fn qjs_he_get_content_editable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4661,9 +4758,27 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineGetterSetterFlags(ctx, proto, "title", qjs_he_get_title, qjs_he_set_title, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "lang", qjs_he_get_lang, qjs_he_set_lang, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "dir", qjs_he_get_dir, qjs_he_set_dir, JS_PROP_CONFIGURABLE);
+    heDefineGetterSetterFlags(ctx, proto, "autofocus", qjs_he_get_autofocus, qjs_he_set_autofocus, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "accessKey", qjs_he_get_access_key, qjs_he_set_access_key, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "inputMode", qjs_he_get_input_mode, qjs_he_set_input_mode, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "enterKeyHint", qjs_he_get_enter_key_hint, qjs_he_set_enter_key_hint, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "contentEditable", qjs_he_get_content_editable, qjs_he_set_content_editable, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "isContentEditable", qjs_he_get_is_content_editable, null, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "writingSuggestions", qjs_he_get_writing_suggestions, qjs_he_set_writing_suggestions, JS_PROP_CONFIGURABLE);
+
+    // Ensure HTMLDialogElement inherits from HTMLElement even if registered earlier
+    const dlg_ctor = unsafe { JS_GetPropertyStr(ctx, global, "HTMLDialogElement") };
+    if (isObjectOrFunction(dlg_ctor)) {
+        const dlg_proto = unsafe { JS_GetPropertyStr(ctx, dlg_ctor, "prototype") };
+        if (isObjectOrFunction(dlg_proto)) {
+            * = JS_SetPrototype(ctx, dlg_proto, proto);
+        }
+        JS_FreeValue(ctx, dlg_proto);
+        if (JS_IsFunction(ctx, html_el_ctor)) {
+            * = JS_SetPrototype(ctx, dlg_ctor, html_el_ctor);
+        }
+    }
+    JS_FreeValue(ctx, dlg_ctor);
 
     // click, focus, blur (only if missing)
     heDefineMethodIfMissing(ctx, proto, "click", qjs_he_click, 0);

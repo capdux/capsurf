@@ -372,6 +372,33 @@ fn hmtCallAttrSet(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValue):
     return hmtCall2(ctx, fn_val, el, k, val);
 }
 
+fn hmtCallAttrHas(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) {
+        const raw = hmtCallAttrGet(ctx, el, attr);
+        const present = !jsIsNull(raw) && !jsIsUndefined(raw);
+        JS_FreeValue(ctx, raw);
+        return present;
+    }
+    const k = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, k);
+    const r = hmtCall1(ctx, fn_val, el, k);
+    const present = JS_ToBool(ctx, r) > 0;
+    JS_FreeValue(ctx, r);
+    return present;
+}
+
+fn hmtCallAttrRemove(ctx: *JSContext, el: JSValue, attr: []const u8) {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "removeAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return;
+    const k = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, k);
+    const r = hmtCall1(ctx, fn_val, el, k);
+    JS_FreeValue(ctx, r);
+}
+
 // ============================================================================
 // 1. TextTrackCueList
 // ============================================================================
@@ -1600,6 +1627,48 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
     magic: i32,
     func_data: [*]JSValue!,
 ): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const attr_js = unsafe { func_data[0] };
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, attr_js, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    // magic == 1 => [LegacyNullToEmptyString]
+    const s = if (magic == 1 && jsIsNull(v)) jsNewString(ctx, "") else hmtToJsString(ctx, v);
+    if (jsIsException(s)) return s;
+    const res = hmtCallAttrSet(ctx, this_val, unsafe { ptr.?[0..len] }, s);
+    JS_FreeValue(ctx, s);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+@c fn qjs_hmt_reflect_bool_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const attr_js = unsafe { func_data[0] };
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, attr_js, 0);
+    if (ptr == null) return jsBool(false);
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(hmtCallAttrHas(ctx, this_val, unsafe { ptr.?[0..len] }));
+}
+
+@c fn qjs_hmt_reflect_bool_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
     * = magic;
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const attr_js = unsafe { func_data[0] };
@@ -1607,12 +1676,50 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
     const ptr = JS_ToCStringLen2(ctx, &len, attr_js, 0);
     if (ptr == null) return jsUndefined();
     defer JS_FreeCString(ctx, ptr);
-    const s = if (jsIsNull(v) || jsIsUndefined(v)) jsNewString(ctx, "") else hmtToJsString(ctx, v);
-    if (jsIsException(s)) return s;
-    const res = hmtCallAttrSet(ctx, this_val, unsafe { ptr.?[0..len] }, s);
-    JS_FreeValue(ctx, s);
-    JS_FreeValue(ctx, res);
+    const attr_slice = unsafe { ptr.?[0..len] };
+    if (JS_ToBool(ctx, v) > 0) {
+        const empty = jsNewString(ctx, "");
+        const res = hmtCallAttrSet(ctx, this_val, attr_slice, empty);
+        JS_FreeValue(ctx, empty);
+        JS_FreeValue(ctx, res);
+    } else {
+        hmtCallAttrRemove(ctx, this_val, attr_slice);
+    }
     return jsUndefined();
+}
+
+fn hmtDefineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_frameset_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_frameset_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
+fn hmtDefineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_reflect_bool_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_reflect_bool_set, "", 1, 0, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
+fn hmtGetClassProto(ctx: *JSContext, global_obj: JSValue, cls_name: [*:0]const u8): JSValue {
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, cls_name) };
+    if (!JS_IsFunction(ctx, ctor)) {
+        JS_FreeValue(ctx, ctor);
+        return jsUndefined();
+    }
+    const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    JS_FreeValue(ctx, ctor);
+    return proto;
 }
 
 fn hmtResolveWinForElement(ctx: *JSContext, el: JSValue): JSValue {
@@ -2383,6 +2490,57 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     const body_proto = if (JS_IsFunction(ctx, body_ctor)) unsafe { JS_GetPropertyStr(ctx, body_ctor, "prototype") } else jsUndefined();
     JS_FreeValue(ctx, body_ctor);
     defer JS_FreeValue(ctx, body_proto);
+
+    // 9b. Simple HTML element obsolete/standard reflected attributes
+    if (hmtIsObj(body_proto)) {
+        hmtDefineReflectStr(ctx, body_proto, "text", "text", true);
+        hmtDefineReflectStr(ctx, body_proto, "link", "link", true);
+        hmtDefineReflectStr(ctx, body_proto, "vLink", "vlink", true);
+        hmtDefineReflectStr(ctx, body_proto, "aLink", "alink", true);
+        hmtDefineReflectStr(ctx, body_proto, "bgColor", "bgcolor", true);
+        hmtDefineReflectStr(ctx, body_proto, "background", "background", false);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLHeadingElement");
+        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLBRElement");
+        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "clear", "clear", false);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLHtmlElement");
+        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "version", "version", false);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLDivElement");
+        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLParagraphElement");
+        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLHRElement");
+        if (hmtIsObj(p)) {
+            hmtDefineReflectStr(ctx, p, "align", "align", false);
+            hmtDefineReflectStr(ctx, p, "color", "color", false);
+            hmtDefineReflectStr(ctx, p, "size", "size", false);
+            hmtDefineReflectStr(ctx, p, "width", "width", false);
+            hmtDefineReflectBool(ctx, p, "noShade", "noshade");
+        }
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLDListElement");
+        if (hmtIsObj(p)) hmtDefineReflectBool(ctx, p, "compact", "compact");
+        JS_FreeValue(ctx, p);
+    }
 
     const targets: [2]JSValue = [body_proto, fs_proto];
     let has_target = false;

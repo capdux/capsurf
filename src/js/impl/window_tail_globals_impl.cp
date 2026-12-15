@@ -96,6 +96,7 @@ import {
     WASM_KIND_TABLE,
     WASM_KIND_MEMORY,
     WASM_KIND_GLOBAL,
+    WASM_EXTERN_FUNC,
     WASM_EXTERN_GLOBAL,
     WASM_VALKIND_I32,
     WASM_VALKIND_I64,
@@ -157,6 +158,7 @@ import {
     wasm_valtype_new,
     wasm_valtype_delete,
     wasm_valtype_vec_new_uninitialized,
+    wasm_valtype_vec_delete,
     wasm_functype_new,
     wasm_functype_delete,
     wasm_globaltype_new,
@@ -2739,6 +2741,7 @@ pub let g_wasm_inst_class_id: u32 = 0;
 
 struct WasmModObjData {
     handle: WasmModuleHandle;
+    ref_count: u32;
 }
 
 struct WasmImportFuncEnv {
@@ -2753,7 +2756,25 @@ struct WasmImportFuncEnv {
 struct WasmInstObjData {
     handle: WasmInstanceHandle;
     mod_val: JSValue;
+    mod_data: (*WasmModObjData)?;
     import_envs: []const (*WasmImportFuncEnv);
+}
+
+fn wtgWasmModRelease(data: *WasmModObjData) {
+    if (data.ref_count > 1) {
+        data.ref_count -= 1;
+        return;
+    }
+    data.ref_count = 0;
+    data.handle.unload(std.heap.c_allocator);
+    std.heap.c_allocator.destroy(data);
+}
+
+fn wtgWasmCopyErr(err_buf: []u8, msg: []const u8) {
+    if (err_buf.len == 0) return;
+    const n = @min(msg.len, err_buf.len - 1);
+    if (n > 0) @memcpy(err_buf[0..n], msg[0..n]);
+    err_buf[n] = 0;
 }
 
 fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
@@ -2770,8 +2791,7 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_wasm_mod_class_id)) {
         let data = unsafe { @as(*WasmModObjData, @ptrCast(ptr)) };
-        data.handle.unload(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        wtgWasmModRelease(data);
     }
 }
 
@@ -2786,6 +2806,10 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
             std.heap.c_allocator.free(data.import_envs);
         }
         JS_FreeValueRT(rt, data.mod_val);
+        if (md := data.mod_data) {
+            wtgWasmModRelease(md);
+            data.mod_data = null;
+        }
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -3199,7 +3223,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         handle.unload(alloc);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
-    data.* = WasmModObjData{ handle: handle };
+    data.* = WasmModObjData{ handle: handle, ref_count: 1 };
 
     const mod_obj = JS_NewObjectClass(ctx, g_wasm_mod_class_id);
     if (jsIsException(mod_obj)) {
@@ -3343,7 +3367,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
     if (mod_ptr == null) {
         return webidlThrowTypeError(ctx, "WebAssembly.Instance: Argument 0 must be a WebAssembly.Module");
     }
-    const mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
+    let mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
     const alloc = std.heap.c_allocator;
 
     const mod_raw = mod_data.handle.raw;
@@ -3376,12 +3400,14 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
             unsafe { wasm_runtime_get_import_type(mod_raw.?, ii, &imp_t); }
             if (imp_t.kind == WASM_KIND_FUNC && imp_t.type_ptr != null) {
                 if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
+                    wtgWasmCopyErr(err_buf[0..256], "Missing import object for imported function");
                     link_err = true;
                     break;
                 }
                 const mod_ns = unsafe { JS_GetPropertyStr(ctx, import_obj, imp_t.module_name) };
                 if (!wtgIsObj(mod_ns)) {
                     JS_FreeValue(ctx, mod_ns);
+                    wtgWasmCopyErr(err_buf[0..256], "Missing import module namespace");
                     link_err = true;
                     break;
                 }
@@ -3389,6 +3415,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 JS_FreeValue(ctx, mod_ns);
                 if (!JS_IsFunction(ctx, imp_val)) {
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Imported function is not callable");
                     link_err = true;
                     break;
                 }
@@ -3399,12 +3426,14 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
 
                 let p_kinds = alloc.alloc(u8, p_count) catch {
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating param kinds");
                     link_err = true;
                     break;
                 };
                 let r_kinds = alloc.alloc(u8, r_count) catch {
                     alloc.free(p_kinds);
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating result kinds");
                     link_err = true;
                     break;
                 };
@@ -3414,22 +3443,53 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 unsafe { wasm_valtype_vec_new_uninitialized(&params_vec, p_count); }
                 unsafe { wasm_valtype_vec_new_uninitialized(&results_vec, r_count); }
 
+                let has_unsupported_vt: bool = false;
                 let pi: u32 = 0;
                 while (pi < p_count) : (pi += 1) {
                     const vk = unsafe { wasm_func_type_get_param_valkind(ft_raw, pi) };
                     p_kinds[pi] = vk;
+                    const vt_opt = unsafe { wasm_valtype_new(vk) };
                     let pv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(params_vec.data.?)) };
-                    unsafe { pv_data[pi] = wasm_valtype_new(vk); }
+                    unsafe { pv_data[pi] = vt_opt; }
+                    if (vt_opt == null) {
+                        has_unsupported_vt = true;
+                    }
                 }
                 params_vec.num_elems = p_count;
                 let ri: u32 = 0;
                 while (ri < r_count) : (ri += 1) {
                     const vk = unsafe { wasm_func_type_get_result_valkind(ft_raw, ri) };
                     r_kinds[ri] = vk;
+                    const vt_opt = unsafe { wasm_valtype_new(vk) };
                     let rv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(results_vec.data.?)) };
-                    unsafe { rv_data[ri] = wasm_valtype_new(vk); }
+                    unsafe { rv_data[ri] = vt_opt; }
+                    if (vt_opt == null) {
+                        has_unsupported_vt = true;
+                    }
                 }
                 results_vec.num_elems = r_count;
+
+                // WAMR wasm-c-api (WASM_ENABLE_GC=1) rejects GC ref types (anyref/eqref/externref)
+                // in wasm_valtype_new/cmp_val_kind_with_val_type. Use an empty placeholder extern
+                // so modules that import unused GC-ref harness helpers (e.g. spectest.hostref/eq_ref)
+                // still link and instantiate cleanly.
+                if (has_unsupported_vt) {
+                    unsafe { wasm_valtype_vec_delete(&params_vec); }
+                    unsafe { wasm_valtype_vec_delete(&results_vec); }
+                    alloc.free(p_kinds);
+                    alloc.free(r_kinds);
+                    JS_FreeValue(ctx, imp_val);
+                    const empty_f = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_FUNC) };
+                    if (empty_f != null) {
+                        unsafe { imp_data[imp_added] = empty_f; }
+                        imp_added += 1;
+                    } else {
+                        wtgWasmCopyErr(err_buf[0..256], "Failed to create placeholder extern for GC-ref imported function");
+                        link_err = true;
+                        break;
+                    }
+                    continue;
+                }
 
                 // wasm_functype_new takes ownership of params_vec and results_vec; do NOT delete them here
                 const c_ft_opt = unsafe { wasm_functype_new(&params_vec, &results_vec) };
@@ -3437,6 +3497,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Failed to allocate wasm_functype_t for imported function");
                     link_err = true;
                     break;
                 }
@@ -3464,6 +3525,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     if (target_func_name.len > 0) alloc.free(target_func_name);
                     JS_FreeValue(ctx, target_inst_val);
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating import func env");
                     link_err = true;
                     break;
                 };
@@ -3478,6 +3540,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 env_list.append(alloc, env) catch {
                     unsafe { wasm_functype_delete(c_ft_opt.?); }
                     wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
+                    wtgWasmCopyErr(err_buf[0..256], "Out of memory recording import func env");
                     link_err = true;
                     break;
                 };
@@ -3488,17 +3551,20 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     unsafe { imp_data[imp_added] = wasm_func_as_extern(wf); }
                     imp_added += 1;
                 } else {
+                    wtgWasmCopyErr(err_buf[0..256], "wasm_func_new_with_env failed for imported function");
                     link_err = true;
                     break;
                 }
             } else if (imp_t.kind == WASM_KIND_GLOBAL && imp_t.type_ptr != null) {
                 if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
+                    wtgWasmCopyErr(err_buf[0..256], "Missing import object for imported global");
                     link_err = true;
                     break;
                 }
                 const mod_ns = unsafe { JS_GetPropertyStr(ctx, import_obj, imp_t.module_name) };
                 if (!wtgIsObj(mod_ns)) {
                     JS_FreeValue(ctx, mod_ns);
+                    wtgWasmCopyErr(err_buf[0..256], "Missing import module namespace for global");
                     link_err = true;
                     break;
                 }
@@ -3506,6 +3572,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 JS_FreeValue(ctx, mod_ns);
                 if (jsIsUndefined(imp_val)) {
                     JS_FreeValue(ctx, imp_val);
+                    wtgWasmCopyErr(err_buf[0..256], "Imported global is undefined");
                     link_err = true;
                     break;
                 }
@@ -3526,12 +3593,14 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     JS_FreeValue(ctx, imp_val);
                     if (wv_opt == null) {
                         wtgClearExc(ctx);
+                        wtgWasmCopyErr(err_buf[0..256], "Invalid value for imported global");
                         link_err = true;
                         break;
                     }
                     let wv = wv_opt.?;
                     const vt_opt = unsafe { wasm_valtype_new(vk) };
                     if (vt_opt == null) {
+                        wtgWasmCopyErr(err_buf[0..256], "Unsupported valtype for imported global");
                         link_err = true;
                         break;
                     }
@@ -3539,6 +3608,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     const c_gt_opt = unsafe { wasm_globaltype_new(vt_opt.?, mut_u8) };
                     if (c_gt_opt == null) {
                         unsafe { wasm_valtype_delete(vt_opt.?); }
+                        wtgWasmCopyErr(err_buf[0..256], "Failed to allocate wasm_globaltype_t");
                         link_err = true;
                         break;
                     }
@@ -3548,6 +3618,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                         unsafe { imp_data[imp_added] = wasm_global_as_extern(wg); }
                         imp_added += 1;
                     } else {
+                        wtgWasmCopyErr(err_buf[0..256], "wasm_global_new failed for imported global");
                         link_err = true;
                         break;
                     }
@@ -3594,9 +3665,11 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         inst_handle.destroy();
         return webidlThrowRangeError(ctx, "Out of memory");
     };
+    mod_data.ref_count += 1;
     inst_data.* = WasmInstObjData{
         handle: inst_handle,
         mod_val: JS_DupValue(ctx, mod),
+        mod_data: mod_data,
         import_envs: import_envs_owned,
     };
 
@@ -3609,6 +3682,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         }
         if (inst_data.import_envs.len > 0) alloc.free(inst_data.import_envs);
         JS_FreeValue(ctx, inst_data.mod_val);
+        wtgWasmModRelease(mod_data);
         alloc.destroy(inst_data);
         return inst_obj;
     }

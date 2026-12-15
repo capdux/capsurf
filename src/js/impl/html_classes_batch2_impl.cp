@@ -512,10 +512,14 @@ const REFLECT_STR_ATTRS: [12][]const u8 = [
     "integrity",      // 11
 ];
 
-const REFLECT_STR_ATTRS_2: [3][]const u8 = [
-    "as",             // 0
-    "srcset",         // 1
-    "sizes",          // 2
+const REFLECT_STR_ATTRS_2: [7][]const u8 = [
+    "as",             // 0 (12)
+    "srcset",         // 1 (13)
+    "sizes",          // 2 (14)
+    "charset",        // 3 (15)
+    "rev",            // 4 (16)
+    "event",          // 5 (17)
+    "for",            // 6 (18)
 ];
 
 @c fn qjs_b2_reflect_str_get(
@@ -561,12 +565,13 @@ const REFLECT_STR_ATTRS_2: [3][]const u8 = [
     return jsUndefined();
 }
 
-const REFLECT_BOOL_ATTRS: [5][]const u8 = [
+const REFLECT_BOOL_ATTRS: [6][]const u8 = [
     "nohref",         // 0
     "ismap",          // 1
     "nomodule",       // 2
     "defer",          // 3
     "disabled",       // 4
+    "compact",        // 5
 ];
 
 @c fn qjs_b2_reflect_bool_get(
@@ -2692,6 +2697,10 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineAttrTokenList(ctx, a_proto, "relList", 0);
     defineReflectStr(ctx, a_proto, "hreflang", 4);
     defineReflectStr(ctx, a_proto, "type", 5);
+    defineReflectStr(ctx, a_proto, "coords", 7);
+    defineReflectStr(ctx, a_proto, "shape", 8);
+    defineReflectStr(ctx, a_proto, "charset", 15);
+    defineReflectStr(ctx, a_proto, "rev", 16);
     webidlDefineGetterSetter(ctx, a_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
     webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
 
@@ -2779,6 +2788,9 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, script_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
     webidlDefineGetterSetter(ctx, script_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
     defineReflectStr(ctx, script_proto, "integrity", 11);
+    defineReflectStr(ctx, script_proto, "charset", 15);
+    defineReflectStr(ctx, script_proto, "event", 17);
+    defineReflectStr(ctx, script_proto, "htmlFor", 18);
     webidlDefineGetterSetter(ctx, script_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
     defineAttrTokenList(ctx, script_proto, "blocking", 2);
     const script_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLScriptElement") };
@@ -2808,6 +2820,10 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStr(ctx, link_proto, "hreflang", 4);
     defineReflectStr(ctx, link_proto, "type", 5);
     defineReflectStr(ctx, link_proto, "as", 12);
+    defineReflectStr(ctx, link_proto, "integrity", 11);
+    defineReflectStr(ctx, link_proto, "charset", 15);
+    defineReflectStr(ctx, link_proto, "rev", 16);
+    defineReflectStr(ctx, link_proto, "target", 0);
     webidlDefineGetterSetter(ctx, link_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
     defineAttrTokenList(ctx, link_proto, "sizes", 1);
     webidlDefineGetterSetter(ctx, link_proto, "sheet", qjs_link_sheet_get, null);
@@ -2821,6 +2837,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 10. HTMLDirectoryElement
     const dir_proto = initBatch2Class(ctx, rt, global_obj, &g_html_directory_element_class_id, "HTMLDirectoryElement", "HTMLDirectoryElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, dir_proto);
+    defineReflectBool(ctx, dir_proto, "compact", 5);
 
     // 11. HTMLFontElement
     const font_proto = initBatch2Class(ctx, rt, global_obj, &g_html_font_element_class_id, "HTMLFontElement", "HTMLFontElement", html_el_ctor, html_el_proto);

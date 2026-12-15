@@ -8297,3 +8297,9 @@
 - `src/layout/taffy_driver.cp`: implemented CSS 2.1 §10.3.7 shrink-to-fit (`min(max_w, max(min_w, cb_avail_w))`) for `left:auto; right:auto; width:auto` abspos boxes and skipped forced stretch on `table`/`inline-table` boxes (**`/css/CSS2/tables/` `116/370 → 196/370 (+80 FULL PASS FILES!)`**).
 - `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: eliminated `wasm_functype_new` double-free (`malloc_consolidate`), populated `*_vec.num_elems`, added `wasm_global_new` & `wasmCreateTrap`, and rebuilt `libiwasm.a` (974 KB) with `-DWAMR_BUILD_MULTI_MODULE=0`.
 - `test/stats.md`: **PASS = 7,473 / 11,795 (63.4%)**, **`FAIL = 2,994`**, **`TIMEOUT = 40`**, **`subtests PASS = 328,968 / 533,525`**.
+
+### Phase 1662 (2026-12-15) — **Crossed 7,500 PASS & +103,583 Subtests (76.2%!)**: `/wasm/` **43/357 (145,535/189,736)**, `reflection-*` **52,562/56,661 (92.8%)**
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: added `wasmRtUnprotectStackGuard()` (restoring WAMR's 3-page `PROT_NONE` stack guard hole that crashed 2nd-file `Cascade.computeStylesInternal`), ref-counted `WasmModObjData`, and `WASM_EXTERN_FUNC` fallback for GC ref-type imports. Full 357-file `/wasm/` sweep ran in 70.4s with 0 crashes: **`12/357 → 43/357 (+31)`**, **`145,535 / 189,736 (76.7%, +99,026 subtests!)`**.
+- `html_element_impl.cp`, `element_ext_impl.cp`, `html_classes_batch2_impl.cp`, `html_media_track_impl.cp`: fixed `HTMLElement.prototype.{dir, accessKey, autofocus, inputMode, enterKeyHint}`, `HTMLDialogElement.prototype` inheritance, `className = ""`, and 13 HTML element reflection specs (`html/dom/reflection-*` **`34,958 → 52,562 / 56,661 = 92.8% (+17,604!)`**, `reflection-text.html` **10,202/10,202 PASS**).
+- `GEMINI.md`: codified SQL error-signature clustering systemic workflow.
+- `test/stats.md`: **PASS = 7,504 / 11,795 (63.6%)**, **`FAIL = 2,964`**, **`TIMEOUT = 39`**, **`subtests PASS = 432,551 / 567,429 (76.2%)`**.

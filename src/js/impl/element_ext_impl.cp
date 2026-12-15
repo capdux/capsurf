@@ -2633,7 +2633,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
 
     const str_val = extToStringVal(ctx, v);
     defer JS_FreeValue(ctx, str_val);
-    extSyncAttrEntry(ctx, st, this_val, "class", str_val, true);
+    extSyncAttrEntry(ctx, st, this_val, "class", str_val, false);
     extNotifyAttrMutation(ctx, this_val, "class", old_val);
 
     const ncs = extCallGlobal1(ctx, "__capsurf_notifyCssStyleChange", this_val);
