@@ -1978,8 +1978,8 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
 
         let attr_obj = jsUndefined();
         if (has_attr_ctor) {
-            let cargs: [3]JSValue = [name_v, val_v, this_val];
-            attr_obj = JS_CallConstructor(ctx, attr_ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+            let cargs: [6]JSValue = [name_v, val_v, this_val, ns_uri, local_name, prefix];
+            attr_obj = JS_CallConstructor(ctx, attr_ctor, 6, unsafe { @ptrCast(&cargs[0]) });
             * = JS_SetPropertyStr(ctx, attr_obj, "_ownerDocument", if (jsToBool(ctx, owner_doc)) JS_DupValue(ctx, owner_doc) else jsNull());
             if (!jsIsNull(ns_uri)) * = JS_SetPropertyStr(ctx, attr_obj, "_namespaceURI", JS_DupValue(ctx, ns_uri));
             if (!jsIsNull(prefix)) * = JS_SetPropertyStr(ctx, attr_obj, "_prefix", JS_DupValue(ctx, prefix));
@@ -2970,17 +2970,48 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
 }
 
 @c fn qjs_parsed_element_set_inner_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = JS_SetPropertyStr(ctx, this_val, "_children", JS_NewArray(ctx));
+    const alloc = std.heap.c_allocator;
+    const raw = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+
+    // XML documents require well-formed fragment markup; throw SyntaxError before mutating children.
+    if (!jsIsNull(raw)) {
+        const od_chk = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        let is_xml_doc_set = false;
+        if (jsIsObject(od_chk)) {
+            const ct_v = JS_GetPropertyStr(ctx, od_chk, "contentType");
+            const ct_s = jsValToOwnedSlice(ctx, alloc, ct_v) catch "";
+            if (ct_s.len > 0) {
+                if (!std.mem.eql(u8, ct_s, "text/html")) is_xml_doc_set = true;
+                alloc.free(ct_s);
+            }
+            JS_FreeValue(ctx, ct_v);
+        }
+        JS_FreeValue(ctx, od_chk);
+        if (is_xml_doc_set) {
+            const val_fn = JS_GetPropertyStr(ctx, g, "__capsurf_validateXmlFragment");
+            defer JS_FreeValue(ctx, val_fn);
+            if (JS_IsFunction(ctx, val_fn)) {
+                let vargs: [1]JSValue = [raw];
+                const vr = JS_Call(ctx, val_fn, g, 1, unsafe { @ptrCast(&vargs[0]) });
+                if (jsIsException(vr)) return vr;
+                const ok = jsToBool(ctx, vr);
+                JS_FreeValue(ctx, vr);
+                if (!ok) {
+                    return webidlThrowDOMException(ctx, "The provided markup is not well-formed XML.", "SyntaxError");
+                }
+            }
+        }
+    }
+
+    * = JS_SetPropertyStr(ctx, this_val, "_children", JS_NewArray(ctx));
     const ep_v = JS_GetPropertyStr(ctx, g, "__capsurf_domMutationEpoch");
     let ep: i32 = 0;
     if (ep_v.tag == JS_TAG_INT) ep = @truncate(@as(i64, @bitCast(ep_v.u.uint64)));
     JS_FreeValue(ctx, ep_v);
     * = JS_SetPropertyStr(ctx, g, "__capsurf_domMutationEpoch", jsInt(ep + 1));
 
-    const alloc = std.heap.c_allocator;
-    const raw = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const str = jsValToOwnedSlice(ctx, alloc, raw) catch return jsException();
     defer alloc.free(str);
 

@@ -1193,6 +1193,31 @@ fn serializeXmlNodeToBufEx(
                     try tag_buf.appendSlice(alloc, cand);
                     try tag_buf.append(alloc, ':');
                     try tag_buf.appendSlice(alloc, local_s);
+                    // Preserve explicit xmlns="..." attribute if it declares this element's own namespace
+                    // and differs from the inherited default namespace (W3C DOM-Parsing issue #52).
+                    const attrs_chk = JS_GetPropertyStr(ctx, node, "attributes");
+                    defer JS_FreeValue(ctx, attrs_chk);
+                    if (jsIsObject(attrs_chk)) {
+                        const alen_chk = getArrayLength(ctx, attrs_chk);
+                        let ai_chk: u32 = 0;
+                        while (ai_chk < alen_chk) : (ai_chk += 1) {
+                            const attr_chk = JS_GetPropertyUint32(ctx, attrs_chk, ai_chk);
+                            defer JS_FreeValue(ctx, attr_chk);
+                            if (!jsIsObject(attr_chk)) continue;
+                            const an_chk = getPropOwnedStr(ctx, alloc, attr_chk, "name") ?? continue;
+                            defer alloc.free(an_chk);
+                            if (std.mem.eql(u8, an_chk, "xmlns")) {
+                                const av_chk = getPropOwnedStr(ctx, alloc, attr_chk, "value") ?? continue;
+                                defer alloc.free(av_chk);
+                                if (std.mem.eql(u8, av_chk, ns_s)) {
+                                    try ns_prefix_buf.appendSlice(alloc, " xmlns=\"");
+                                    try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
+                                    try ns_prefix_buf.append(alloc, '"');
+                                }
+                                break;
+                            }
+                        }
+                    }
                 } else {
                     try tag_buf.appendSlice(alloc, local_s);
                     try ns_prefix_buf.appendSlice(alloc, " xmlns=\"");

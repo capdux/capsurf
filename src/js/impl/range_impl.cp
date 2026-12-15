@@ -172,9 +172,6 @@ fn getParentNode(ctx: *JSContext, node: JSValue): JSValue {
     const p = jsGetProp(ctx, node, "parentNode");
     if (jsIsObj(p)) return p;
     JS_FreeValue(ctx, p);
-    const pe = jsGetProp(ctx, node, "parentElement");
-    if (jsIsObj(pe)) return pe;
-    JS_FreeValue(ctx, pe);
     return jsNull();
 }
 
@@ -283,7 +280,8 @@ fn getRangeRoot(ctx: *JSContext, node: JSValue): JSValue {
 
 fn isInclusiveAncestorNode(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     if (!jsIsObj(a) || !jsIsObj(b)) return false;
-    let cur = JS_DupValue(ctx, b);
+    if (jsSameObj(a, b)) return true;
+    let cur = getParentNode(ctx, b);
     let guard: usize = 0;
     while (jsIsObj(cur) && guard < 4096) : (guard += 1) {
         if (jsSameObj(cur, a)) {
@@ -3090,28 +3088,65 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     const removed = unsafe { argv[1] };
     const removed_idx = jsToUint32(ctx, unsafe { argv[2] });
 
-    for (data of g_live_ranges.items) {
-        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
-        let changed = false;
-        if (jsIsObj(data.start_container) && isInclusiveAncestorNode(ctx, removed, data.start_container)) {
-            JS_FreeValue(ctx, data.start_container);
-            data.start_container = JS_DupValue(ctx, parent);
-            data.start_offset = removed_idx;
-            changed = true;
-        } else if (jsSameObj(data.start_container, parent) && data.start_offset > removed_idx) {
-            data.start_offset -= 1;
-            changed = true;
+    if (g_live_ranges.items.len > 0) {
+        const ctx_addr = unsafe { @intFromPtr(ctx) };
+        const rem_nt = getNodeType(ctx, removed);
+        let rem_is_leaf = (rem_nt == 3 || rem_nt == 4 || rem_nt == 7 || rem_nt == 8 || rem_nt == 10);
+        if (!rem_is_leaf) {
+            const fc = getFirstChild(ctx, removed);
+            rem_is_leaf = !jsIsObj(fc);
+            JS_FreeValue(ctx, fc);
         }
-        if (jsIsObj(data.end_container) && isInclusiveAncestorNode(ctx, removed, data.end_container)) {
-            JS_FreeValue(ctx, data.end_container);
-            data.end_container = JS_DupValue(ctx, parent);
-            data.end_offset = removed_idx;
-            changed = true;
-        } else if (jsSameObj(data.end_container, parent) && data.end_offset > removed_idx) {
-            data.end_offset -= 1;
-            changed = true;
+
+        for (data of g_live_ranges.items) {
+            if (data.ctx_ptr != ctx_addr) continue;
+            let changed = false;
+            const sc = data.start_container;
+            const ec = data.end_container;
+            const same_sc_ec = jsSameObj(sc, ec);
+            let sc_in_removed = false;
+
+            if (jsSameObj(sc, parent)) {
+                if (data.start_offset > removed_idx) {
+                    data.start_offset -= 1;
+                    changed = true;
+                }
+            } else if (jsIsObj(sc)) {
+                sc_in_removed = if (rem_is_leaf) jsSameObj(removed, sc) else isInclusiveAncestorNode(ctx, removed, sc);
+                if (sc_in_removed) {
+                    JS_FreeValue(ctx, data.start_container);
+                    data.start_container = JS_DupValue(ctx, parent);
+                    data.start_offset = removed_idx;
+                    changed = true;
+                }
+            }
+
+            if (same_sc_ec) {
+                if (sc_in_removed) {
+                    JS_FreeValue(ctx, data.end_container);
+                    data.end_container = JS_DupValue(ctx, parent);
+                    data.end_offset = removed_idx;
+                    changed = true;
+                } else if (jsSameObj(ec, parent) && data.end_offset > removed_idx) {
+                    data.end_offset -= 1;
+                    changed = true;
+                }
+            } else if (jsSameObj(ec, parent)) {
+                if (data.end_offset > removed_idx) {
+                    data.end_offset -= 1;
+                    changed = true;
+                }
+            } else if (jsIsObj(ec)) {
+                const ec_in_removed = if (rem_is_leaf) jsSameObj(removed, ec) else isInclusiveAncestorNode(ctx, removed, ec);
+                if (ec_in_removed) {
+                    JS_FreeValue(ctx, data.end_container);
+                    data.end_container = JS_DupValue(ctx, parent);
+                    data.end_offset = removed_idx;
+                    changed = true;
+                }
+            }
+            if (changed) updateRangeCollapsed(data);
         }
-        if (changed) updateRangeCollapsed(data);
     }
 
     const global = JS_GetGlobalObject(ctx);

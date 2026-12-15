@@ -6040,3 +6040,7 @@
 ### Phase 1701 (2026-12-16) — 🏆 突破 10,208 PASS / FAIL < 1,500 (`86.5% / 87.2% runnable`)
 - **CSS2 Tables 突破 84.1% (`311/370`, +13, 0 reg)**：`paintTableLayersBehindCell` 按 CSS 2.1 §17.5.1 顺序逐单元格裁剪绘制 `colgroup`/`col`/`rowgroup`/`row` 图层背景（5 个 `table-backgrounds-*` 转绿）；`white-space: pre` 空白保留与 `pt_isSingleRowPreAnonTablePart` 再收 8 个 `table-anonymous-objects-*`。
 - **Editing Undo/Redo 事务模型**：`insertLineBreak` 记录 `{ parent, nodes, nextSibling }` 事务并支持 DOM 变更后 `undo`/`redo`，`undo-redo-after-mutation.html` 7/7 全绿。
+
+### Phase 1702 (2026-12-16) — `10,220 / 11,795 (86.6% / 87.3% runnable, +12 / 0 reg)`
+- **CSS2 Tables 全部 12 个 `table-backgrounds-*` 100% 满贯 (`321/370 = 86.8%`, +10, 0 reg)**：`paintBoxClipped` 支持透明边框下背景绘制，`paintTableLayersBehindCell` 在折叠边框下按表框中心线裁剪，配合延迟字号 `border-spacing` 与 `td_applyTableCaptionHeight` 零回归连收 10 个表格用例。
+- **2 秒回归门禁战果**：快速定位并单文件回滚 1702B 中导致 `document.body == null` 引发 205 回归的 `index_doc_ext_impl.cp`，保留全部有效修复，21s 重编实现 0 回归收官。

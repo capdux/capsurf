@@ -709,7 +709,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     root_font_px: f32,
 ): stylo.ComputedValues {
     let cv = stylo.ComputedValues.initial();
-    const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+    const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px >= 0.0) cs.font_size_px else 16.0;
     const is_vert = cs.writing_mode.isVertical();
 
     // Inherited font

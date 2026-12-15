@@ -533,6 +533,7 @@ fn it_isCombiningOrControl(code: u32): bool {
 fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
     if (code == '\n' || code == '\r') return 0.0;
     if (it_isCombiningOrControl(code)) return 0.0;
+    if (style.font_size == 0.0) return 0.0;
     const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
     let adv: f32 = 0.0;
     const wf_r = style.webfont.advanceRatioForCodepoint(code);
@@ -740,7 +741,7 @@ pub fn measureInlineText(
         return TextMeasureResult{};
     }
 
-    const font_size: f32 = if (style.font_size > 0.0) style.font_size else 16.0;
+    const font_size: f32 = if (style.font_size >= 0.0 && std.math.isFinite(style.font_size)) style.font_size else 16.0;
     const nat_ascent: f32 = if (style.is_monospace)
         @round(font_size * 0.80)
     else

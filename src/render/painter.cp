@@ -1206,14 +1206,16 @@ pub struct Canvas {
                     else
                         style.bg_color;
 
+                    let in_border = false;
+                    let side_col = style.border_color;
                     if (has_any_border && !isInsideInnerShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, bt, br, bb, bl, r_tl, r_tr, r_br, r_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl)) {
+                        in_border = true;
                         const dx_l = px_f - rect.x;
                         const dx_r = (rect.x + rect.width) - px_f;
                         const dy_t = py_f - rect.y;
                         const dy_b = (rect.y + rect.height) - py_f;
 
                         let best_score: f32 = 1.0e9;
-                        let side_col = style.border_color;
                         if (bt > 0.0 && (py_f < pad_cy || dy_t < bt)) {
                             const s = dy_t / bt;
                             if (s < best_score) { best_score = s; side_col = style.border_top_color; }
@@ -1230,11 +1232,8 @@ pub struct Canvas {
                             const s = dx_r / br;
                             if (s < best_score) { best_score = s; side_col = style.border_right_color; }
                         }
-                        final_color = side_col;
-                        if (final_color.a > 0) {
-                            _.blendPixel(px, py, final_color);
-                        }
-                    } else if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
+                    }
+                    if ((!in_border || side_col.a < 255) && !bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         if (final_color.a > 0) {
                             _.blendPixel(px, py, final_color);
                         }
@@ -1244,6 +1243,9 @@ pub struct Canvas {
                                 _.blendPixel(px, py, gc);
                             }
                         }
+                    }
+                    if (in_border && side_col.a > 0) {
+                        _.blendPixel(px, py, side_col);
                     }
                 }
             }
@@ -1319,11 +1321,8 @@ pub struct Canvas {
                 if (out_dist < 0.5) {
                     const edge_cov = std.math.clamp(0.5 - out_dist, 0.0, 1.0);
                     const neg_bw = 0.0 - style.border_width;
-                    if (style.border_width > 0.0 && out_dist >= neg_bw && uniform_bc.a > 0) {
-                        const bc = uniform_bc;
-                        const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
-                        _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
-                    } else if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
+                    const in_u_border = (style.border_width > 0.0 && out_dist >= neg_bw);
+                    if ((!in_u_border || uniform_bc.a < 255) && !bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         const base_c = if (has_conic)
                             style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
                         else
@@ -1339,6 +1338,11 @@ pub struct Canvas {
                                 _.blendPixel(px, py, CssColor.rgba(gc.r, gc.g, gc.b, blended_a));
                             }
                         }
+                    }
+                    if (in_u_border && uniform_bc.a > 0) {
+                        const bc = uniform_bc;
+                        const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
+                        _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
                     }
                 }
             }
@@ -6338,6 +6342,73 @@ fn pt_paintSingleTableLayerBg(
     }
 }
 
+fn pt_clampRectToGrid(r: Rect, gx0: f32, gy0: f32, gx1: f32, gy1: f32): Rect {
+    const nx0 = @max(r.x, gx0);
+    const ny0 = @max(r.y, gy0);
+    const nx1 = @min(r.x + r.width, gx1);
+    const ny1 = @min(r.y + r.height, gy1);
+    return Rect{
+        x: nx0,
+        y: ny0,
+        width: @max(0.0, nx1 - nx0),
+        height: @max(0.0, ny1 - ny0),
+        visible: r.visible && nx1 > nx0 && ny1 > ny0,
+    };
+}
+
+fn pt_maxEdgeCellCollapsedBorders(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    root_id: NodeId,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    all_min_x: f32,
+    all_min_y: f32,
+    all_max_x: f32,
+    all_max_y: f32,
+    out_t: *f32,
+    out_r: *f32,
+    out_b: *f32,
+    out_l: *f32,
+    depth: usize,
+) {
+    if (root_id == NULL_NODE || @as(usize, root_id) >= doc.nodes.items.len || depth > 8) return;
+    let ch = doc.nodes.items[@as(usize, root_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len && @as(usize, ch) < rects.len) {
+            const cst = &styles[@as(usize, ch)];
+            if (!cst.display.isNone()) {
+                if (cst.display.isTableCell()) {
+                    const cr = rects[@as(usize, ch)];
+                    if (cr.visible && cr.width > 0.0 && cr.height > 0.0) {
+                        const x0 = cr.x - scroll_dx;
+                        const y0 = cr.y - scroll_dy;
+                        const x1 = x0 + cr.width;
+                        const y1 = y0 + cr.height;
+                        if (y0 <= all_min_y + 0.5 && cst.border_top_style != 0 && cst.border_top_width > out_t.*) {
+                            out_t.* = cst.border_top_width;
+                        }
+                        if (x1 >= all_max_x - 0.5 && cst.border_right_style != 0 && cst.border_right_width > out_r.*) {
+                            out_r.* = cst.border_right_width;
+                        }
+                        if (y1 >= all_max_y - 0.5 && cst.border_bottom_style != 0 && cst.border_bottom_width > out_b.*) {
+                            out_b.* = cst.border_bottom_width;
+                        }
+                        if (x0 <= all_min_x + 0.5 && cst.border_left_style != 0 && cst.border_left_width > out_l.*) {
+                            out_l.* = cst.border_left_width;
+                        }
+                    }
+                } else if (cst.display.isTableRow() || cst.display.isTableRowGroup()) {
+                    pt_maxEdgeCellCollapsedBorders(doc, styles, rects, ch, scroll_dx, scroll_dy, all_min_x, all_min_y, all_max_x, all_max_y, out_t, out_r, out_b, out_l, depth + 1);
+                }
+            }
+        }
+        ch = cn.next_sibling;
+    }
+}
+
 /// CSS 2.1 §17.5.1: Paints table layer backgrounds (`colgroup`, `col`, `rowgroup`, `row`)
 /// clipped to `cell_rect`, anchored to each layer's union-of-cells bounding box.
 fn paintTableLayersBehindCell(
@@ -6451,6 +6522,41 @@ fn paintTableLayersBehindCell(
         tchild = tn.next_sibling;
     }
 
+    // CSS 2.1 §17.6.2: Under `border-collapse: collapse`, outer cells' layout boxes include
+    // the full outer collapsed border; table layer backgrounds (colgroup, col, rowgroup, row)
+    // must be bounded by and positioned relative to the table border grid (centerlines of
+    // outer collapsed borders).
+    let has_bc_grid = false;
+    let bc_grid_x0: f32 = 0.0;
+    let bc_grid_y0: f32 = 0.0;
+    let bc_grid_x1: f32 = 0.0;
+    let bc_grid_y1: f32 = 0.0;
+    let eff_cell_rect = cell_rect;
+    if (@as(usize, table_id) < styles.len && styles[@as(usize, table_id)].border_collapse == BorderCollapse.Collapse) {
+        let all_min_x: f32 = 0.0;
+        let all_min_y: f32 = 0.0;
+        let all_max_x: f32 = 0.0;
+        let all_max_y: f32 = 0.0;
+        let all_any = false;
+        pt_unionCellsInSubtree(doc, styles, rects, table_id, scroll_dx, scroll_dy, &all_min_x, &all_min_y, &all_max_x, &all_max_y, &all_any, 0);
+        if (all_any) {
+            const tbl_st = &styles[@as(usize, table_id)];
+            let max_bt: f32 = if (tbl_st.border_top_style != 0) tbl_st.border_top_width else 0.0;
+            let max_br: f32 = if (tbl_st.border_right_style != 0) tbl_st.border_right_width else 0.0;
+            let max_bb: f32 = if (tbl_st.border_bottom_style != 0) tbl_st.border_bottom_width else 0.0;
+            let max_bl: f32 = if (tbl_st.border_left_style != 0) tbl_st.border_left_width else 0.0;
+            pt_maxEdgeCellCollapsedBorders(doc, styles, rects, table_id, scroll_dx, scroll_dy, all_min_x, all_min_y, all_max_x, all_max_y, &max_bt, &max_br, &max_bb, &max_bl, 0);
+            bc_grid_x0 = all_min_x + max_bl * 0.5;
+            bc_grid_y0 = all_min_y + max_bt * 0.5;
+            bc_grid_x1 = all_max_x - max_br * 0.5;
+            bc_grid_y1 = all_max_y - max_bb * 0.5;
+            if (bc_grid_x1 > bc_grid_x0 && bc_grid_y1 > bc_grid_y0) {
+                has_bc_grid = true;
+                eff_cell_rect = pt_clampRectToGrid(cell_rect, bc_grid_x0, bc_grid_y0, bc_grid_x1, bc_grid_y1);
+            }
+        }
+    }
+
     // Layer 2: Column group (`<colgroup>`)
     if (match_cg != NULL_NODE && @as(usize, match_cg) < styles.len) {
         const cg_st = &styles[@as(usize, match_cg)];
@@ -6461,8 +6567,9 @@ fn paintTableLayersBehindCell(
             let max_y: f32 = 0.0;
             let has_any = false;
             pt_unionCellsForColRange(doc, styles, rects, table_id, cg_start, cg_end, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any);
-            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
-            pt_paintSingleTableLayerBg(canvas, doc_url, cg_st, cell_rect, pos_r, active_clip, group_opacity);
+            let pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else eff_cell_rect;
+            if (has_bc_grid) pos_r = pt_clampRectToGrid(pos_r, bc_grid_x0, bc_grid_y0, bc_grid_x1, bc_grid_y1);
+            pt_paintSingleTableLayerBg(canvas, doc_url, cg_st, eff_cell_rect, pos_r, active_clip, group_opacity);
         }
     }
 
@@ -6476,8 +6583,9 @@ fn paintTableLayersBehindCell(
             let max_y: f32 = 0.0;
             let has_any = false;
             pt_unionCellsForColRange(doc, styles, rects, table_id, col_start, col_end, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any);
-            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
-            pt_paintSingleTableLayerBg(canvas, doc_url, col_st, cell_rect, pos_r, active_clip, group_opacity);
+            let pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else eff_cell_rect;
+            if (has_bc_grid) pos_r = pt_clampRectToGrid(pos_r, bc_grid_x0, bc_grid_y0, bc_grid_x1, bc_grid_y1);
+            pt_paintSingleTableLayerBg(canvas, doc_url, col_st, eff_cell_rect, pos_r, active_clip, group_opacity);
         }
     }
 
@@ -6491,8 +6599,9 @@ fn paintTableLayersBehindCell(
             let max_y: f32 = 0.0;
             let has_any = false;
             pt_unionCellsInSubtree(doc, styles, rects, rg_id, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any, 0);
-            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
-            pt_paintSingleTableLayerBg(canvas, doc_url, rg_st, cell_rect, pos_r, active_clip, group_opacity);
+            let pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else eff_cell_rect;
+            if (has_bc_grid) pos_r = pt_clampRectToGrid(pos_r, bc_grid_x0, bc_grid_y0, bc_grid_x1, bc_grid_y1);
+            pt_paintSingleTableLayerBg(canvas, doc_url, rg_st, eff_cell_rect, pos_r, active_clip, group_opacity);
         }
     }
 
@@ -6506,8 +6615,9 @@ fn paintTableLayersBehindCell(
             let max_y: f32 = 0.0;
             let has_any = false;
             pt_unionCellsInSubtree(doc, styles, rects, row_id, scroll_dx, scroll_dy, &min_x, &min_y, &max_x, &max_y, &has_any, 0);
-            const pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else cell_rect;
-            pt_paintSingleTableLayerBg(canvas, doc_url, r_st, cell_rect, pos_r, active_clip, group_opacity);
+            let pos_r = if (has_any) Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true } else eff_cell_rect;
+            if (has_bc_grid) pos_r = pt_clampRectToGrid(pos_r, bc_grid_x0, bc_grid_y0, bc_grid_x1, bc_grid_y1);
+            pt_paintSingleTableLayerBg(canvas, doc_url, r_st, eff_cell_rect, pos_r, active_clip, group_opacity);
         }
     }
 }

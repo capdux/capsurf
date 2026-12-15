@@ -828,6 +828,7 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
         child = next_child;
     }
     JS_FreeValue(ctx, child);
+    * = JS_DefinePropertyValueStr(ctx, node, "_capsurfChildrenInited", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return kids;
 }
 
@@ -3307,7 +3308,9 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const has_prefix = std.mem.indexOfScalar(u8, qname_str, ':') != null;
 
         let clone = jsNull();
-        if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
+        if (jsIsNull(ns)) {
+            clone = callMethod2(ctx, doc, "createElementNS", jsNull(), qname);
+        } else if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);
         } else {
             const tag = getLowerTagName(ctx, node, alloc);

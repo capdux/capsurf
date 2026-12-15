@@ -4922,6 +4922,9 @@ pub struct ComputedStyle {
     parent_border_collapse: BorderCollapse = BorderCollapse.Separate;
     border_spacing_h: f32 = 0.0;
     border_spacing_v: f32 = 0.0;
+    has_own_border_spacing_lpa: bool = false;
+    own_border_spacing_h_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    own_border_spacing_v_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     caption_side: CaptionSide = CaptionSide.Top;
     parent_caption_side: CaptionSide = CaptionSide.Top;
     empty_cells_hide: bool = false;
@@ -5299,7 +5302,7 @@ pub struct ComputedStyle {
             return _.naturalLineHeight();
         }
         if (_.line_height_is_number) {
-            const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
+            const fs = if (_.font_size_px >= 0.0 && std.math.isFinite(_.font_size_px)) _.font_size_px else 16.0;
             return fs * _.line_height_number;
         }
         return _.line_height_px;
@@ -12290,6 +12293,7 @@ pub struct ComputedStyle {
                 if (_.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
                     _.border_spacing_h = 0.0;
                     _.border_spacing_v = 0.0;
+                    _.has_own_border_spacing_lpa = false;
                 }
                 return;
             }
@@ -12311,10 +12315,12 @@ pub struct ComputedStyle {
                     }
                     const h_px: f32 = @floatCast(h_px_f64);
                     let v_px: f32 = h_px;
+                    let l2_saved: CssLength = l1;
                     if (t2 := it.next()) {
                         if (it.next() != null) return;
                         if (l2 := CssLength.parse(t2)) {
                             if (l2.unit == CssUnit.Percent || l2.value < 0.0) return;
+                            l2_saved = l2;
                             let v_px_f64: f64 = 0.0;
                             if (l2.unit == CssUnit.Em) {
                                 v_px_f64 = l2.value * eff_fs;
@@ -12331,6 +12337,15 @@ pub struct ComputedStyle {
                     if (h_px >= 0.0 && v_px >= 0.0 && _.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
                         _.border_spacing_h = h_px;
                         _.border_spacing_v = v_px;
+                        const is_font_rel = (l1.unit == CssUnit.Em || l1.unit == CssUnit.Ex || l1.unit == CssUnit.Ch
+                            || l2_saved.unit == CssUnit.Em || l2_saved.unit == CssUnit.Ex || l2_saved.unit == CssUnit.Ch);
+                        if (is_font_rel) {
+                            _.has_own_border_spacing_lpa = true;
+                            _.own_border_spacing_h_lpa = LengthPercentageOrAuto{ is_auto: false, length: l1 };
+                            _.own_border_spacing_v_lpa = LengthPercentageOrAuto{ is_auto: false, length: l2_saved };
+                        } else {
+                            _.has_own_border_spacing_lpa = false;
+                        }
                     }
                 }
             }
@@ -17256,6 +17271,15 @@ pub struct Cascade {
                 if (std.math.isFinite(ts_px) && ts_px >= 0.0) {
                     style.tab_size = ts_px;
                     style.tab_size_is_length = true;
+                }
+            }
+
+            if (style.has_own_border_spacing_lpa) {
+                const bs_h = style.own_border_spacing_h_lpa.resolvePx(0.0, style.font_size_px, effective_root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                const bs_v = style.own_border_spacing_v_lpa.resolvePx(0.0, style.font_size_px, effective_root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                if (std.math.isFinite(bs_h) && bs_h >= 0.0 && std.math.isFinite(bs_v) && bs_v >= 0.0) {
+                    style.border_spacing_h = bs_h;
+                    style.border_spacing_v = bs_v;
                 }
             }
 
