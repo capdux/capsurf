@@ -6882,7 +6882,14 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "position")) {
-            if (pos := CssPosition.parse(val)) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset") || std.ascii.eqlIgnoreCase(tv, "revert")) {
+                if (_.tryClaimSlot(PROP_POSITION, weight)) {
+                    _.position = CssPosition.Static;
+                }
+                return;
+            }
+            if (pos := CssPosition.parse(tv)) {
                 if (_.tryClaimSlot(PROP_POSITION, weight)) {
                     _.position = pos;
                 }

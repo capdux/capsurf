@@ -270,6 +270,10 @@ pub struct MoliGridItemPlacement {
     margin_right_calc: MoliCalcDim = MoliCalcDim{},
     margin_top_calc: MoliCalcDim = MoliCalcDim{},
     margin_bottom_calc: MoliCalcDim = MoliCalcDim{},
+    top_calc: MoliCalcDim = MoliCalcDim{},
+    bottom_calc: MoliCalcDim = MoliCalcDim{},
+    left_calc: MoliCalcDim = MoliCalcDim{},
+    right_calc: MoliCalcDim = MoliCalcDim{},
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
     line_break: u8 = 0,
     is_cjk_lang: bool = false,
@@ -2935,6 +2939,62 @@ fn td_resolveJustifyContent(k: MoliContentAlignKind, container_is_rtl: bool): ta
 /// Applies CSS2.1 §10.8.1 `vertical-align` baseline shifts (`Length`/`Percent`/`Super`/`Sub`/`Middle`)
 /// to inline-level children of a baseline-aligned IFC flex row by adjusting their Taffy vertical margins
 /// (so line box ascent/descent expand accurately) and recording `box_va_shift` for extraction.
+fn td_inlineHasVisibleInFlowContent(ctx: *const TaffyDriverCtx, node: *const BoxNode, depth: u32): bool {
+    if (depth > 64) return false;
+    if (td_nodeHasBeforeContent(ctx, node) || td_nodeHasAfterContent(ctx, node)) {
+        return true;
+    }
+    let cid = node.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
+        const cn = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cn.style.out_of_flow) {
+            if (cn.kind == .Text || cn.kind == .GeneratedContent) {
+                const c_tid = ctx.box_to_taffy.items[@as(usize, cid)];
+                if (c_tid != NULL_TAFFY_NODE && ctx.taffy_tree.nodeContext(c_tid) != null) {
+                    return true;
+                }
+            } else if (cn.style.display == .Inline && cn.kind != .Replaced) {
+                if (td_inlineHasVisibleInFlowContent(ctx, cn, depth + 1)) {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return false;
+}
+
+fn td_inlineHasVisibleInlineFlowChild(ctx: *const TaffyDriverCtx, node: *const BoxNode, depth: u32): bool {
+    if (depth > 64) return false;
+    if (td_nodeHasBeforeContent(ctx, node) || td_nodeHasAfterContent(ctx, node)) {
+        return true;
+    }
+    let cid = node.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
+        const cn = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cn.style.out_of_flow) {
+            if (cn.kind == .Text || cn.kind == .GeneratedContent) {
+                const c_tid = ctx.box_to_taffy.items[@as(usize, cid)];
+                if (c_tid != NULL_TAFFY_NODE && ctx.taffy_tree.nodeContext(c_tid) != null) {
+                    return true;
+                }
+            } else if (cn.style.display == .Inline && cn.kind != .Replaced) {
+                if (td_inlineHasVisibleInlineFlowChild(ctx, cn, depth + 1)) {
+                    return true;
+                }
+            } else if (cn.style.display.isInlineLevel() || cn.kind == .Replaced) {
+                return true;
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return false;
+}
+
 fn td_applyIfcChildVerticalAlign(
     ctx: *TaffyDriverCtx,
     parent_node: *const BoxNode,
@@ -3002,9 +3062,7 @@ fn td_applyIfcChildVerticalAlign(
             if (va_kind == .Baseline) {
                 const is_inline_container = (c_node.style.display == .Inline
                     && c_node.kind != .Replaced
-                    && (c_node.first_child != NULL_BOX_ID
-                        || td_nodeHasBeforeContent(ctx, c_node)
-                        || td_nodeHasAfterContent(ctx, c_node)));
+                    && td_inlineHasVisibleInFlowContent(ctx, c_node, 0));
                 let is_inline_block_single_text = false;
                 if (c_node.style.display == .InlineBlock
                     && c_node.kind != .Replaced
@@ -5043,14 +5101,22 @@ fn td_buildTaffySubtree(
         }
     }
 
-    // Clear percentage `top`/`bottom` on `position: relative` so Taffy does not resolve them
-    // against an indefinite flex item's layout height; `td_projectSubtree` resolves them via `block_cb_h`.
+    // Clear percentage `top`/`bottom` (and `calc(...)` with percentage) on `position: relative` so Taffy
+    // does not resolve them against an indefinite layout height; `td_projectSubtree` resolves them via `block_cb_h`.
     if (node.style.position == .Relative) {
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             if (cv.position.top.kind == .Percent) {
                 style.inset.top = taffy.LengthPercentageAuto.auto();
             }
             if (cv.position.bottom.kind == .Percent) {
+                style.inset.bottom = taffy.LengthPercentageAuto.auto();
+            }
+        }
+        if (has_gp) {
+            if (gp_val.top_calc.has_calc && gp_val.top_calc.pct_ratio != 0.0) {
+                style.inset.top = taffy.LengthPercentageAuto.auto();
+            }
+            if (gp_val.bottom_calc.has_calc && gp_val.bottom_calc.pct_ratio != 0.0) {
                 style.inset.bottom = taffy.LengthPercentageAuto.auto();
             }
         }
@@ -6110,11 +6176,27 @@ fn td_resolveOutOfFlowBox(
     const static_y: f32 = parent_y + t_layout.location.y;
     const orig_box_w: f32 = box_w;
 
+    let has_gp_oof: bool = false;
+    let gp_oof = MoliGridItemPlacement{};
+    if (node.dom_node != NULL_NODE) {
+        const gp_idx: usize = @as(usize, node.dom_node);
+        if (gp_idx < ctx.grid_placements.len) {
+            has_gp_oof = true;
+            gp_oof = ctx.grid_placements[gp_idx];
+        }
+    }
+
     if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
         top_px = td_resolveDimValue(cv.position.top, cb_h);
         right_px = td_resolveDimValue(cv.position.right, cb_w);
         bottom_px = td_resolveDimValue(cv.position.bottom, cb_h);
         left_px = td_resolveDimValue(cv.position.left, cb_w);
+        if (has_gp_oof) {
+            if (gp_oof.top_calc.has_calc) { top_px = gp_oof.top_calc.resolveSigned(cb_h); }
+            if (gp_oof.bottom_calc.has_calc) { bottom_px = gp_oof.bottom_calc.resolveSigned(cb_h); }
+            if (gp_oof.left_calc.has_calc) { left_px = gp_oof.left_calc.resolveSigned(cb_w); }
+            if (gp_oof.right_calc.has_calc) { right_px = gp_oof.right_calc.resolveSigned(cb_w); }
+        }
         has_def_w = cv.box.width.kind != .Auto;
         has_def_h = cv.box.height.kind != .Auto;
         margin_l_auto = cv.mpb.margin_left.kind == .Auto;
@@ -6142,10 +6224,13 @@ fn td_resolveOutOfFlowBox(
         }
 
         const is_table_box = (node.style.display == .Table || node.style.display == .InlineTable);
+        const is_replaced_box = (node.kind == .Replaced);
+        const is_intrinsic_w = has_gp_oof && td_isContentIntrinsic(gp_oof.width_intrinsic);
+        const is_intrinsic_h = has_gp_oof && td_isContentIntrinsic(gp_oof.height_intrinsic);
         if (!has_def_w) {
             if (l := left_px) {
                 if (r := right_px) {
-                    if (!is_table_box) {
+                    if (!is_table_box && !is_replaced_box && !is_intrinsic_w) {
                         const span_w = cb_w - l - r - t_layout.margin.left - t_layout.margin.right;
                         box_w = if (span_w > 0.0) span_w else 0.0;
                     }
@@ -6187,7 +6272,7 @@ fn td_resolveOutOfFlowBox(
         if (!has_def_h) {
             if (t := top_px) {
                 if (b := bottom_px) {
-                    if (!is_table_box) {
+                    if (!is_table_box && !is_replaced_box && !is_intrinsic_h) {
                         const span_h = cb_h - t - b - t_layout.margin.top - t_layout.margin.bottom;
                         box_h = if (span_h > 0.0) span_h else 0.0;
                     }
@@ -6251,7 +6336,7 @@ fn td_resolveOutOfFlowBox(
                 const mnh = gp.min_height_calc.resolve(cb_h) + pad_bdr_h;
                 if (box_h < mnh) { box_h = mnh; }
             }
-            if (td_isContentIntrinsic(gp.max_height_intrinsic) || td_isContentIntrinsic(gp.height_intrinsic)) {
+            if (node.kind != .Replaced && (td_isContentIntrinsic(gp.max_height_intrinsic) || td_isContentIntrinsic(gp.height_intrinsic))) {
                 const cur_style = node.style.taffy_style;
                 const h_sz = td_measureContentSize(ctx, tid, &cur_style, TAvail.definite(box_w), TAvail.maxContent(), false, true)?;
                 if (td_isContentIntrinsic(gp.height_intrinsic)) {
@@ -6816,6 +6901,55 @@ fn td_projectSubtree(
                     }
                 }
             }
+        } else if (!node.style.display.isInlineLevel()
+            && !parent_display.isGridContainer()
+            && !parent_display.isFlexContainer()
+            && parent_display != .Inline
+            && parent_lbox_id != NULL_BOX
+            && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len)
+        {
+            if (pnode := parent_node_opt) {
+                if (pnode.establishes_ifc) {
+                    if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                        const auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                        const auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                        if (auto_x || auto_y) {
+                            const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+                            const p_cb = p_lbox.content_box;
+                            let found_prev = false;
+                            let max_prev_b: f32 = p_cb.y;
+                            let cid = p_lbox.first_child;
+                            let guard: u32 = 0;
+                            while (cid != NULL_BOX && @as(usize, cid) < layout_tree.boxes.items.len && guard < 4096) : (guard += 1) {
+                                const cbox = &layout_tree.boxes.items[@as(usize, cid)];
+                                if (!cbox.is_out_of_flow) {
+                                    found_prev = true;
+                                    const cb_bottom = cbox.border_box.y + cbox.border_box.height;
+                                    if (cb_bottom > max_prev_b) {
+                                        max_prev_b = cb_bottom;
+                                    }
+                                }
+                                cid = cbox.next_sibling;
+                            }
+                            if (found_prev) {
+                                if (auto_y) {
+                                    abs_y = max_prev_b + t_layout.margin.top;
+                                }
+                                if (auto_x) {
+                                    let is_rtl = false;
+                                    if (pcv := td_getComputedValues(ctx.styles, pnode.dom_node)) {
+                                        is_rtl = (pcv.inherited_box.direction == .Rtl);
+                                    }
+                                    abs_x = if (is_rtl)
+                                        (p_cb.x + p_cb.width - box_w - t_layout.margin.right)
+                                    else
+                                        (p_cb.x + t_layout.margin.left);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else if (parent_display == .Inline && parent_lbox_id != NULL_BOX) {
             if (pnode := parent_node_opt) {
                 if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
@@ -6884,7 +7018,23 @@ fn td_projectSubtree(
         // Block-level `position: relative` inside `display: inline` resolves percentage `top`/`bottom`
         // against the nearest block container ancestor's definite height rather than the inline box.
         if (bh := block_cb_h) {
-            if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            const gp_rel: MoliGridItemPlacement? = if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len)
+                ctx.grid_placements[@as(usize, node.dom_node)]
+            else
+                null;
+            if (gp := gp_rel) {
+                if (gp.top_calc.has_calc && gp.top_calc.pct_ratio != 0.0) {
+                    abs_y += gp.top_calc.resolveSigned(bh);
+                } else if (gp.bottom_calc.has_calc && gp.bottom_calc.pct_ratio != 0.0) {
+                    abs_y -= gp.bottom_calc.resolveSigned(bh);
+                } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
+                        abs_y += bh * (cv.position.top.value / 100.0);
+                    } else if (cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
+                        abs_y -= bh * (cv.position.bottom.value / 100.0);
+                    }
+                }
+            } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
                 if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
                     abs_y += bh * (cv.position.top.value / 100.0);
                 } else if (cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
@@ -6904,7 +7054,23 @@ fn td_projectSubtree(
         }
     } else if (node.style.position == .Relative) {
         if (bh := block_cb_h) {
-            if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            const gp_rel: MoliGridItemPlacement? = if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len)
+                ctx.grid_placements[@as(usize, node.dom_node)]
+            else
+                null;
+            if (gp := gp_rel) {
+                if (gp.top_calc.has_calc && gp.top_calc.pct_ratio != 0.0) {
+                    abs_y += gp.top_calc.resolveSigned(bh);
+                } else if (gp.bottom_calc.has_calc && gp.bottom_calc.pct_ratio != 0.0) {
+                    abs_y -= gp.bottom_calc.resolveSigned(bh);
+                } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
+                        abs_y += bh * (cv.position.top.value / 100.0);
+                    } else if (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
+                        abs_y -= bh * (cv.position.bottom.value / 100.0);
+                    }
+                }
+            } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
                 if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
                     abs_y += bh * (cv.position.top.value / 100.0);
                 } else if (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
@@ -7081,8 +7247,16 @@ fn td_projectSubtree(
     if (establishes_abs_cb) {
         next_cb.abs_origin_x = pad_x;
         next_cb.abs_origin_y = pad_y;
-        next_cb.abs_width = pad_w;
-        next_cb.abs_height = pad_h;
+        if (node.style.display == .Inline
+            && node.kind != .Replaced
+            && !td_inlineHasVisibleInlineFlowChild(ctx, node, 0))
+        {
+            next_cb.abs_width = t_layout.padding.left + t_layout.padding.right;
+            next_cb.abs_height = t_layout.padding.top + t_layout.padding.bottom;
+        } else {
+            next_cb.abs_width = pad_w;
+            next_cb.abs_height = pad_h;
+        }
         if (node.style.display.isGridContainer()) {
             next_cb.abs_grid_tid = tid;
             next_cb.abs_grid_content_x = lbox.content_box.x;
@@ -7110,7 +7284,11 @@ fn td_projectSubtree(
             }
         } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             if (cv.box.height.kind == .Px) {
-                if (node.style.display.isInternalTableContainmentIneligible() && std.math.isFinite(cv.box.height.value)) {
+                if ((node.style.display == .Table
+                        || node.style.display == .InlineTable
+                        || node.style.display.isInternalTableContainmentIneligible())
+                    && std.math.isFinite(cv.box.height.value))
+                {
                     next_block_cb_h = cv.box.height.value;
                 } else {
                     next_block_cb_h = lbox.content_box.height;
@@ -7143,6 +7321,20 @@ fn td_projectSubtree(
                         if (has_flex) {
                             next_block_cb_h = lbox.content_box.height;
                         }
+                    }
+                }
+            } else if (parent_display.isGridContainer() && !node.style.out_of_flow && block_cb_h != null) {
+                // CSS Grid §6.6 / §12.7: stretched grid items in a grid container with a definite
+                // block size have a definite height equal to their used grid area height.
+                if (pnode := parent_node_opt) {
+                    const p_style = if (parent_tid != NULL_TAFFY_NODE)
+                        (ctx.taffy_tree.style(parent_tid) catch pnode.style.taffy_style)
+                    else
+                        pnode.style.taffy_style;
+                    const eff_align_stretch = (node.style.taffy_style.align_self == .Stretch)
+                        || (node.style.taffy_style.align_self == .Auto && (p_style.align_items == null || p_style.align_items == .Stretch));
+                    if (eff_align_stretch) {
+                        next_block_cb_h = lbox.content_box.height;
                     }
                 }
             }

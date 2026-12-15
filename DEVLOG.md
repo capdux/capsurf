@@ -5950,3 +5950,7 @@
 ### Phase 1678 (2026-12-15): +49 Files Past 9,602 (81.4% / 82.0% Runnable) — Bidi +19, Backgrounds +16, CSS Variables +14
 - **Bidi Ahem & MBP**: `drawBidiParagraphLine` previously hardcoded 8x8 ASCII bitmaps ignoring `font-family: Ahem` and dropped inline margin/border/padding; adding `BidiCharItem.is_ahem` + `spacer_w` flipped 19 `/css/CSS2/bidi-text/` files with 0 regressions.
 - **Custom Property Overlapping Cycles & Shorthand Order**: Continuing sibling `var()` scanning on `cur_cycled` + BFS `rwMarkCycleReachable` + `_varDeclSeq` shorthand cascade ordering flipped 14 `/css/css-variables/` files to `90.2%` with 0 regressions.
+
+### Phase 1679 (2026-12-15): +30 Files to 9,632 (81.7% / 82.2% Runnable) — WebMCP +23, CSS Position +7
+- **WebMCP Frame Tree Registry & Abort Timing**: Registering each document's `ModelContext` in `top_win.__capsurf_mc_nodes` with `allow="tools ..."` Permissions Policy checks and macrotask `AbortError` + `toolcancel` propagation flipped 23 `/webmcp/imperative/` files (0 regressions).
+- **QuickJS-NG `JS_IsArray(val)`**: QuickJS-NG uses single-argument `JS_IsArray(val): bool` (unlike upstream QuickJS's 2-arg `JS_IsArray(ctx, val): int`).
