@@ -5985,3 +5985,7 @@
 
 ### Phase 1687 (2026-12-15): +18 Files / +1,807 Subtests (0 Regressions) to 9,877 (83.7% / 84.3% Runnable)
 - **RFC 9111 `RichHttpCache` & Native `test_driver_internal.action_sequence`**: Adding full RFC 9111 HTTP caching (`304`, `Vary`, `No-Vary-Search`, Range/206) and native WebDriver `action_sequence` pointer/key tick dispatch unlocked `fetch/http-cache/` (`7/12`), `uievents/mouse/` (`5/17`), `cors/` (`14/21`), and `html/dom/reflection-*` (`+4` files / `+1,700+` subtests) with 0 regressions across all 4 suites.
+
+### Phase 1688 (2026-12-15): +21 Files to 9,898 (83.9% / 84.5% Runnable), FAIL < 1,800 — DOMParsing +8, Bidi +5, StaticPos +4, Encoding +4
+- **`ParsedDocument._isJsDocument` & `XMLSerializer`**: Defining own `contentType`/`readyState` and `_isJsDocument = true` on `ParsedDocument` unblocked 8 `/domparsing/` files (`29/33`, `97.0%` subtests) with 0 regressions.
+- **2-Second Regression Gate Rescue**: Caught a 12-file RTL regression in `bidi-text/` caused by `td_ifcSliceHasPureLtrText`/`td_ifcRowJustifyContent`, removed those two hunks while preserving post-`<br>` inline alignment & Ahem trailing space, flipping `bidi-text/` from `-3` to `+5` net.

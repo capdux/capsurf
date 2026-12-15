@@ -4804,7 +4804,7 @@ fn isSimpleLtrAsciiText(s: []const u8): bool {
     return true;
 }
 
-fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
+fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, block_is_rtl: bool, depth: usize): bool {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return false;
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
@@ -4814,8 +4814,9 @@ fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, 
         } else if (cn.node_type == NodeType.Element) {
             const cst = &styles[@as(usize, ch)];
             if (!isBlockOrOutOfFlowForBidi(cn, cst)) {
-                if (cst.unicode_bidi != UnicodeBidi.Normal || cst.is_dir_auto) return true;
-                if (subtreeNeedsBidiReorder(doc, styles, ch, depth + 1)) return true;
+                const is_override = (cst.unicode_bidi == UnicodeBidi.BidiOverride || cst.unicode_bidi == UnicodeBidi.IsolateOverride || cst.unicode_bidi == UnicodeBidi.Plaintext);
+                if (is_override || cst.is_dir_auto || (block_is_rtl && cst.unicode_bidi != UnicodeBidi.Normal)) return true;
+                if (subtreeNeedsBidiReorder(doc, styles, ch, block_is_rtl, depth + 1)) return true;
             }
         }
         ch = cn.next_sibling;
@@ -4883,10 +4884,10 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
         return true;
     }
     if (st.direction == Direction.Rtl) {
-        return subtreeNeedsBidiReorder(doc, styles, block_id, 0);
+        return subtreeNeedsBidiReorder(doc, styles, block_id, true, 0);
     }
     if (subtreeHasInlineBidiSignal(doc, styles, block_id, 0)) {
-        return subtreeNeedsBidiReorder(doc, styles, block_id, 0);
+        return subtreeNeedsBidiReorder(doc, styles, block_id, false, 0);
     }
     if ((st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0)) && st.list_style_position == ListStylePosition.Inside) {
         let mbuf: [128]u8 = undefined;

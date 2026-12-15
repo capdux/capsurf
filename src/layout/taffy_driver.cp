@@ -1569,7 +1569,14 @@ fn td_isAhemForDom(ctx: *const TaffyDriverCtx, dom_id: NodeId): bool {
     return false;
 }
 
-fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?): TextMeasureResult {
+fn td_isZeroWidthBidiControl(cp: u32): bool {
+    return cp == 0x200E || cp == 0x200F ||
+        (cp >= 0x202A && cp <= 0x202E) ||
+        (cp >= 0x2066 && cp <= 0x2069) ||
+        cp == 0xFE0E || cp == 0xFE0F;
+}
+
+fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?, preserve_trailing_sp: bool): TextMeasureResult {
     const fsz = if (font_size_px > 0.0) font_size_px else 16.0;
     const eff_lh = if (line_h > 0.0) line_h else fsz;
     let has_max_w = false;
@@ -1594,17 +1601,21 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
     while (ti < text.len) {
         const b0 = text[ti];
         let step: usize = 1;
+        let cp: u32 = @as(u32, b0);
         if (b0 >= 0x80) {
             if ((b0 & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
                 step = 2;
+                cp = (@as(u32, b0 & 0x1F) << 6) | @as(u32, text[ti + 1] & 0x3F);
             } else if ((b0 & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
                 step = 3;
+                cp = (@as(u32, b0 & 0x0F) << 12) | (@as(u32, text[ti + 1] & 0x3F) << 6) | @as(u32, text[ti + 2] & 0x3F);
             } else if ((b0 & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
                 step = 4;
+                cp = (@as(u32, b0 & 0x07) << 18) | (@as(u32, text[ti + 1] & 0x3F) << 12) | (@as(u32, text[ti + 2] & 0x3F) << 6) | @as(u32, text[ti + 3] & 0x3F);
             }
         }
         ti += step;
-        if (b0 == '\r') continue;
+        if (b0 == '\r' || td_isZeroWidthBidiControl(cp)) continue;
         if (b0 == '\n') {
             if (word_w > 0.0) {
                 if (word_w > min_content_w) min_content_w = word_w;
@@ -1617,6 +1628,9 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
                 }
                 uncon_line_w += uncon_sp_w + word_w;
                 word_w = 0.0;
+            } else if (preserve_trailing_sp && pending_sp_w > 0.0) {
+                cur_line_w += pending_sp_w;
+                uncon_line_w += uncon_sp_w;
             }
             pending_sp_w = 0.0;
             uncon_sp_w = 0.0;
@@ -1659,6 +1673,9 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
             cur_line_w += pending_sp_w + word_w;
         }
         uncon_line_w += uncon_sp_w + word_w;
+    } else if (preserve_trailing_sp && pending_sp_w > 0.0) {
+        cur_line_w += pending_sp_w;
+        uncon_line_w += uncon_sp_w;
     }
     if (cur_line_w > max_line_w) max_line_w = cur_line_w;
     if (uncon_line_w > max_content_w) max_content_w = uncon_line_w;
@@ -1689,7 +1706,8 @@ fn td_measureLeafText(
     if (td_isAhemForDom(ctx, owner_dom)) {
         const fsz = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
-        return td_measureAhemText(text, fsz, lh, max_w_opt);
+        const preserve_sp = (node.style.parley_style.white_space == .Pre || node.style.parley_style.white_space == .PreWrap);
+        return td_measureAhemText(text, fsz, lh, max_w_opt, preserve_sp);
     }
     let ps = node.style.parley_style;
     if (owner_dom != NULL_NODE) {
@@ -5944,7 +5962,8 @@ fn td_buildTaffySubtree(
                         row_style.flex_wrap = if (ifc_wrap == .NoWrap || seg_len <= 1) .NoWrap else .Wrap;
                         row_style.align_items = .Baseline;
                         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
-                            if (cv.inherited_box.direction == .Rtl) {
+                            const dir_rtl = (cv.inherited_box.direction == .Rtl);
+                            if (dir_rtl) {
                                 row_style.direction = .Rtl;
                             }
                         }
@@ -5987,7 +6006,8 @@ fn td_buildTaffySubtree(
             style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
             style.align_items = .Baseline;
             if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
-                if (cv.inherited_box.direction == .Rtl) {
+                const dir_rtl = (cv.inherited_box.direction == .Rtl);
+                if (dir_rtl) {
                     style.direction = .Rtl;
                 }
             }
@@ -7364,6 +7384,7 @@ fn td_computeInlineParentAbsStaticPos(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
     parent_lbox_id: u32,
+    parent_tid: taffy.NodeId,
     is_inline_abs: bool,
     box_w: f32,
     pcv: *const stylo.ComputedValues,
@@ -7404,9 +7425,17 @@ fn td_computeInlineParentAbsStaticPos(
 
     const is_rtl = (pcv.inherited_box.direction == .Rtl);
     if (is_inline_abs) {
+        let inline_visual_rtl = is_rtl;
+        if (parent_tid != NULL_TAFFY_NODE) {
+            if (pts := ctx.taffy_tree.style(parent_tid) catch null) {
+                if (pts.display == .Flex) {
+                    inline_visual_rtl = (pts.direction == .Rtl);
+                }
+            }
+        }
         if (auto_x) {
             out.has_x = true;
-            out.x = if (is_rtl) (prev_x - box_w) else prev_r;
+            out.x = if (inline_visual_rtl) (prev_x - box_w) else prev_r;
         }
         if (auto_y) {
             out.has_y = true;
@@ -8032,6 +8061,7 @@ fn td_projectSubtree(
                                 ctx,
                                 layout_tree,
                                 parent_lbox_id,
+                                parent_tid,
                                 node.style.display.isInlineLevel(),
                                 box_w,
                                 pcv,
@@ -8517,6 +8547,9 @@ fn td_projectSubtree(
         }
         if (node.establishes_ifc && lbox_id != NULL_BOX) {
             td_alignInlineAfterWrappedText(ctx, layout_tree, node, lbox_id);
+        }
+        if (node.style.display == .Inline && node.kind != .Replaced && lbox_id != NULL_BOX) {
+            td_alignInlinePostBrRows(ctx, layout_tree, node, lbox_id);
         }
         if (node.style.display.isGridContainer() && lbox_id != NULL_BOX) {
             td_applyGridSafeContentAlignment(ctx, layout_tree, node, tid, lbox_id);
@@ -9098,6 +9131,166 @@ fn td_shiftSubtreeX(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32, depth: u
         }
         if (next == child) break;
         child = next;
+    }
+}
+
+fn td_boxSubtreeHasPureLtrText(ctx: *const TaffyDriverCtx, box_id: u32, depth: u32, found_ltr: *bool): bool {
+    if (box_id == NULL_BOX_ID || @as(usize, box_id) >= ctx.box_tree.nodes.items.len || depth > 32) return true;
+    const bnode = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+    if (bnode.style.out_of_flow || bnode.style.taffy_style.float != .None) return true;
+    if (bnode.kind == .Text) {
+        let i: usize = 0;
+        while (i < bnode.text_slice.len) : (i += 1) {
+            const ch = bnode.text_slice[i];
+            if (ch >= 0x80) return false;
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+                found_ltr.* = true;
+            }
+        }
+        return true;
+    }
+    if (bnode.style.display == .Inline && bnode.kind != .Replaced) {
+        let cid = bnode.first_child;
+        let guard: u32 = 0;
+        while (cid != NULL_BOX_ID && guard < 1024) : (guard += 1) {
+            if (!td_boxSubtreeHasPureLtrText(ctx, cid, depth + 1, found_ltr)) return false;
+            cid = ctx.box_tree.nodes.items[@as(usize, cid)].next_sibling;
+        }
+    }
+    return true;
+}
+
+fn td_ifcSliceHasPureLtrText(ctx: *const TaffyDriverCtx, box_ids: []const u32): bool {
+    let found_ltr = false;
+    let i: usize = 0;
+    while (i < box_ids.len) : (i += 1) {
+        const bid = box_ids[i];
+        if (bid == NULL_BOX_ID) continue;
+        if (!td_boxSubtreeHasPureLtrText(ctx, bid, 0, &found_ltr)) return false;
+    }
+    return found_ltr;
+}
+
+fn td_ifcRowJustifyContent(ta: stylo.TextAlignKind, is_rtl: bool, flex_is_rtl: bool): taffy.JustifyContent? {
+    if (ta == .Center) return .Center;
+    const phys_right = (ta == .Right) || ((ta == .Start || ta == .Justify) && is_rtl) || (ta == .End && !is_rtl);
+    if (flex_is_rtl) {
+        return if (phys_right) .FlexStart else .FlexEnd;
+    }
+    if (phys_right) return .FlexEnd;
+    return null;
+}
+
+/// Aligns in-flow lines following a `<br>` inside a `display: inline` wrapper to the
+/// enclosing block container's start edge (per CSS 2.1 §9.4.2), rather than indenting
+/// them to the inline wrapper's first-line X offset.
+fn td_alignInlinePostBrRows(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    pnode: *const BoxNode,
+    inline_lbox_id: u32,
+) {
+    if (!layout_tree.isValidBox(inline_lbox_id)) return;
+    // Fast check: only run when the inline element has a direct `<br>` child.
+    let has_br = false;
+    let scan_id = pnode.first_child;
+    let sguard: u32 = 0;
+    while (scan_id != NULL_BOX_ID && @as(usize, scan_id) < ctx.box_tree.nodes.items.len && sguard < 4096) : (sguard += 1) {
+        const sn = &ctx.box_tree.nodes.items[@as(usize, scan_id)];
+        if (sn.dom_node != NULL_NODE && @as(usize, sn.dom_node) < ctx.doc.nodes.items.len) {
+            if (ctx.doc.nodes.items[@as(usize, sn.dom_node)].hasTag("br")) {
+                has_br = true;
+                break;
+            }
+        }
+        scan_id = sn.next_sibling;
+    }
+    if (!has_br) return;
+
+    // Find enclosing non-inline block container.
+    let block_id: u32 = layout_tree.boxes.items[@as(usize, inline_lbox_id)].parent;
+    let bguard: u32 = 0;
+    while (layout_tree.isValidBox(block_id) && bguard < 64) : (bguard += 1) {
+        const bnode = &layout_tree.boxes.items[@as(usize, block_id)];
+        if (bnode.kind != .Inline) break;
+        block_id = bnode.parent;
+    }
+    if (!layout_tree.isValidBox(block_id)) return;
+    const b_cb = layout_tree.boxes.items[@as(usize, block_id)].content_box;
+    const b_dom = layout_tree.boxes.items[@as(usize, block_id)].dom_node;
+    let block_is_rtl = false;
+    let block_ta: stylo.TextAlignKind = .Start;
+    if (b_dom != NULL_DOM_NODE) {
+        if (bcv := td_getComputedValues(ctx.styles, b_dom)) {
+            block_is_rtl = (bcv.inherited_box.direction == .Rtl);
+            block_ta = bcv.inherited_text.text_align;
+        }
+    }
+
+    // Walk projected children of `inline_lbox_id`, shifting each post-<br> line segment.
+    let seen_br = false;
+    let seg_boxes: [128]u32 = [0; 128];
+    let seg_len: usize = 0;
+    let cid = layout_tree.boxes.items[@as(usize, inline_lbox_id)].first_child;
+    let cguard: u32 = 0;
+    while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        let is_br_box = false;
+        if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+            is_br_box = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].hasTag("br");
+        }
+        if (is_br_box) {
+            if (seen_br && seg_len > 0) {
+                td_flushInlinePostBrSeg(layout_tree, seg_boxes[0..seg_len], b_cb, block_is_rtl, block_ta);
+                seg_len = 0;
+            }
+            seen_br = true;
+        } else if (seen_br && !cbox.is_out_of_flow && !cbox.is_fixed) {
+            if (seg_len < seg_boxes.len) {
+                seg_boxes[seg_len] = cid;
+                seg_len += 1;
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
+    }
+    if (seen_br && seg_len > 0) {
+        td_flushInlinePostBrSeg(layout_tree, seg_boxes[0..seg_len], b_cb, block_is_rtl, block_ta);
+    }
+}
+
+fn td_flushInlinePostBrSeg(
+    layout_tree: *MoliLayoutTree,
+    seg_boxes: []const u32,
+    b_cb: LayoutRect,
+    block_is_rtl: bool,
+    block_ta: stylo.TextAlignKind,
+) {
+    if (seg_boxes.len == 0) return;
+    let min_x: f32 = layout_tree.boxes.items[@as(usize, seg_boxes[0])].border_box.x;
+    let max_x: f32 = layout_tree.boxes.items[@as(usize, seg_boxes[0])].border_box.right();
+    let i: usize = 1;
+    while (i < seg_boxes.len) : (i += 1) {
+        const bb = layout_tree.boxes.items[@as(usize, seg_boxes[i])].border_box;
+        if (bb.x < min_x) min_x = bb.x;
+        const r = bb.right();
+        if (r > max_x) max_x = r;
+    }
+    const seg_w = @max(0.0, max_x - min_x);
+    const phys_right = (block_ta == .Right) || ((block_ta == .Start || block_ta == .Justify) && block_is_rtl) || (block_ta == .End && !block_is_rtl);
+    const target_x: f32 = if (block_ta == .Center)
+        (b_cb.x + (b_cb.width - seg_w) * 0.5)
+    else if (phys_right)
+        (b_cb.x + b_cb.width - seg_w)
+    else
+        b_cb.x;
+    const dx = target_x - min_x;
+    if (@abs(dx) > 0.01) {
+        let j: usize = 0;
+        while (j < seg_boxes.len) : (j += 1) {
+            td_shiftSubtreeX(layout_tree, seg_boxes[j], dx, 0);
+        }
     }
 }
 

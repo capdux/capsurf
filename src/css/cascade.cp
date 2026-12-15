@@ -1840,6 +1840,13 @@ pub struct LengthPercentageOrAuto {
         };
     }
 
+    static fn em(v: f32): LengthPercentageOrAuto {
+        return LengthPercentageOrAuto {
+            is_auto: false,
+            length: CssLength { value: @as(f64, v), unit: CssUnit.Em },
+        };
+    }
+
     static fn extractAnchorFallback(raw: []const u8): StringSlice? {
         const s = std.mem.trim(u8, raw, " \t\r\n");
         let inner: []const u8 = "";
@@ -5598,8 +5605,8 @@ pub struct ComputedStyle {
                 _.margin_bottom = LengthPercentageOrAuto.px(24.97);
             },
             .P => {
-                _.margin_top = LengthPercentageOrAuto.px(16.0);
-                _.margin_bottom = LengthPercentageOrAuto.px(16.0);
+                _.margin_top = LengthPercentageOrAuto.em(1.0);
+                _.margin_bottom = LengthPercentageOrAuto.em(1.0);
             },
             .Ul, .Ol => {
                 _.margin_top = LengthPercentageOrAuto.px(16.0);

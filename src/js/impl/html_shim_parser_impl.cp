@@ -3979,7 +3979,9 @@ fn hasScopePseudo(s: []const u8): bool {
 
     * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT));
     * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#document"));
-    * = JS_SetPropertyStr(ctx, obj, "contentType", ct);
+    * = JS_SetPropertyStr(ctx, obj, "_isJsDocument", jsBool(true));
+    * = JS_SetPropertyStr(ctx, obj, "_contentType", JS_DupValue(ctx, ct));
+    * = JS_DefinePropertyValueStr(ctx, obj, "contentType", ct, JS_PROP_C_W_E);
     * = JS_SetPropertyStr(ctx, obj, "compatMode", cm);
     * = JS_SetPropertyStr(ctx, obj, "characterSet", jsNewString(ctx, "UTF-8"));
     * = JS_SetPropertyStr(ctx, obj, "charset", jsNewString(ctx, "UTF-8"));
@@ -3988,7 +3990,7 @@ fn hasScopePseudo(s: []const u8): bool {
     * = JS_SetPropertyStr(ctx, obj, "URL", jsNewString(ctx, ""));
     * = JS_SetPropertyStr(ctx, obj, "documentURI", jsNewString(ctx, ""));
     * = JS_SetPropertyStr(ctx, obj, "baseURI", jsNewString(ctx, ""));
-    * = JS_SetPropertyStr(ctx, obj, "readyState", jsNewString(ctx, "complete"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "readyState", jsNewString(ctx, "complete"), JS_PROP_C_W_E);
     * = JS_SetPropertyStr(ctx, obj, "defaultView", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "location", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", jsNull());

@@ -541,7 +541,7 @@ fn serializeXmlDoctypeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, dt: JSVal
         try out.appendSlice(alloc, " PUBLIC \"");
         try out.appendSlice(alloc, pub_s);
         try out.append(alloc, '"');
-        if (!jsIsUndefined(sys_val) && !jsIsNull(sys_val)) {
+        if (!jsIsUndefined(sys_val) && !jsIsNull(sys_val) && jsToBool(ctx, sys_val)) {
             const sys_s = jsValToOwnedSlice(ctx, alloc, sys_val) catch return;
             defer alloc.free(sys_s);
             try out.appendSlice(alloc, " \"");
@@ -1117,52 +1117,98 @@ fn serializeXmlNodeToBufEx(
         }
         defer if (po := prefix_owned) alloc.free(po);
 
-        let tag_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer tag_buf.deinit(alloc);
-        if (po := prefix_owned) {
-            try tag_buf.appendSlice(alloc, po);
-            try tag_buf.append(alloc, ':');
-        }
-        try tag_buf.appendSlice(alloc, local_s);
-        const tag_s = tag_buf.items;
-
         let local_scope = try nsScopeClone(alloc, prefix_scope);
         defer nsScopeDeinit(alloc, &local_scope);
+        const scope_before_attrs = local_scope.entries.items.len;
 
         let attrs_buf: std.ArrayListUnmanaged(u8) = .empty;
         defer attrs_buf.deinit(alloc);
         try serializeXmlAttrsEx(ctx, alloc, node, &local_scope, gen_idx, &attrs_buf);
 
+        let tag_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer tag_buf.deinit(alloc);
         let ns_prefix_buf: std.ArrayListUnmanaged(u8) = .empty;
         defer ns_prefix_buf.deinit(alloc);
         let child_default_ns = parent_ns;
+
         if (po := prefix_owned) {
             if (ns_s := ns_slice) {
-                const already_mapped = if (ex := nsScopeLookup(&local_scope, po)) std.mem.eql(u8, ex, ns_s) else false;
-                if (!already_mapped) {
-                    try ns_prefix_buf.appendSlice(alloc, " xmlns:");
-                    try ns_prefix_buf.appendSlice(alloc, po);
-                    try ns_prefix_buf.appendSlice(alloc, "=\"");
-                    try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
-                    try ns_prefix_buf.append(alloc, '"');
-                    try nsScopeAddPrefixMapping(alloc, &local_scope, po, ns_s);
+                if (optStrEql(ns_slice, parent_ns)) {
+                    // Inherited default namespace matches element's namespace: drop prefix.
+                    try tag_buf.appendSlice(alloc, local_s);
+                } else {
+                    // Check if this element itself declared xmlns:<po> with a different namespace URI.
+                    let local_conflict = false;
+                    let li: usize = scope_before_attrs;
+                    while (li < local_scope.entries.items.len) : (li += 1) {
+                        const le = local_scope.entries.items[li];
+                        if (!le.is_null && std.mem.eql(u8, le.prefix, po) && !std.mem.eql(u8, le.uri, ns_s)) {
+                            local_conflict = true;
+                            break;
+                        }
+                    }
+                    if (local_conflict) {
+                        const idx_num = gen_idx.*;
+                        gen_idx.* = idx_num + 1;
+                        const gen_p = try std.fmt.allocPrint(alloc, "ns{d}", .{ idx_num });
+                        defer alloc.free(gen_p);
+                        try tag_buf.appendSlice(alloc, gen_p);
+                        try tag_buf.append(alloc, ':');
+                        try tag_buf.appendSlice(alloc, local_s);
+                        try ns_prefix_buf.appendSlice(alloc, " xmlns:");
+                        try ns_prefix_buf.appendSlice(alloc, gen_p);
+                        try ns_prefix_buf.appendSlice(alloc, "=\"");
+                        try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
+                        try ns_prefix_buf.append(alloc, '"');
+                        try nsScopeAddPrefixMapping(alloc, &local_scope, gen_p, ns_s);
+                    } else {
+                        try tag_buf.appendSlice(alloc, po);
+                        try tag_buf.append(alloc, ':');
+                        try tag_buf.appendSlice(alloc, local_s);
+                        const already_mapped = if (ex := nsScopeLookup(&local_scope, po)) std.mem.eql(u8, ex, ns_s) else false;
+                        if (!already_mapped) {
+                            try ns_prefix_buf.appendSlice(alloc, " xmlns:");
+                            try ns_prefix_buf.appendSlice(alloc, po);
+                            try ns_prefix_buf.appendSlice(alloc, "=\"");
+                            try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
+                            try ns_prefix_buf.append(alloc, '"');
+                            try nsScopeAddPrefixMapping(alloc, &local_scope, po, ns_s);
+                        }
+                    }
                 }
+            } else {
+                try tag_buf.appendSlice(alloc, po);
+                try tag_buf.append(alloc, ':');
+                try tag_buf.appendSlice(alloc, local_s);
             }
         } else {
             if (ns_s := ns_slice) {
-                if (!optStrEql(ns_slice, parent_ns)) {
+                if (std.mem.eql(u8, ns_s, "http://www.w3.org/XML/1998/namespace")) {
+                    try tag_buf.appendSlice(alloc, "xml:");
+                    try tag_buf.appendSlice(alloc, local_s);
+                } else if (optStrEql(ns_slice, parent_ns)) {
+                    try tag_buf.appendSlice(alloc, local_s);
+                    child_default_ns = ns_slice;
+                } else if (cand := nsScopeFindPrefixForUri(&local_scope, ns_s)) {
+                    try tag_buf.appendSlice(alloc, cand);
+                    try tag_buf.append(alloc, ':');
+                    try tag_buf.appendSlice(alloc, local_s);
+                } else {
+                    try tag_buf.appendSlice(alloc, local_s);
                     try ns_prefix_buf.appendSlice(alloc, " xmlns=\"");
                     try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
                     try ns_prefix_buf.append(alloc, '"');
+                    child_default_ns = ns_slice;
                 }
-                child_default_ns = ns_slice;
             } else {
+                try tag_buf.appendSlice(alloc, local_s);
                 if (parent_ns != null) {
                     try ns_prefix_buf.appendSlice(alloc, " xmlns=\"\"");
                 }
                 child_default_ns = null;
             }
         }
+        const tag_s = tag_buf.items;
 
         let cs = jsUndefined();
         if (std.mem.eql(u8, tag_s, "template")) {
@@ -1190,15 +1236,13 @@ fn serializeXmlNodeToBufEx(
             if (!ok) return false;
         }
 
-        const is_xml_node = !is_xhtml_ns || (if (oct := owner_ct) (oct.len > 0 && !std.mem.eql(u8, oct, "text/html")) else false);
-
         try out.append(alloc, '<');
         try out.appendSlice(alloc, tag_s);
         try out.appendSlice(alloc, ns_prefix_buf.items);
         try out.appendSlice(alloc, attrs_buf.items);
 
-        if (inner.items.len == 0 && (is_xml_node || isHtmlVoidTag(tag_s))) {
-            if (is_xhtml_ns && isHtmlVoidTag(tag_s)) {
+        if (inner.items.len == 0 && (!is_xhtml_ns || isHtmlVoidTag(local_s))) {
+            if (is_xhtml_ns && isHtmlVoidTag(local_s)) {
                 try out.appendSlice(alloc, " />");
             } else {
                 try out.appendSlice(alloc, "/>");
