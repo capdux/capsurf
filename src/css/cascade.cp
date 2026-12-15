@@ -1710,6 +1710,60 @@ pub enum AlignSelf {
 @tls let g_cascade_viewport_w: f32 = 800.0;
 @tls let g_cascade_viewport_h: f32 = 600.0;
 @tls let g_cascade_root_lh_px: f32 = 19.2;
+@tls let g_resolved_cp_pool: [65536]u8 = [0; 65536];
+@tls let g_resolved_cp_pos: usize = 0;
+
+fn internResolvedCustomProp(src: []const u8): []const u8 {
+    if (src.len == 0) return " ";
+    if (src.len > g_resolved_cp_pool.len) return src;
+    if (g_resolved_cp_pos + src.len > g_resolved_cp_pool.len) {
+        g_resolved_cp_pos = 0;
+    }
+    const start = g_resolved_cp_pos;
+    @memcpy(g_resolved_cp_pool[start .. start + src.len], src);
+    g_resolved_cp_pos += src.len;
+    return g_resolved_cp_pool[start .. start + src.len];
+}
+
+fn cssEndsWithBadStringAtEof(css_text: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    let bad_str_in_last_decl = false;
+    while (i < css_text.len) : (i += 1) {
+        const c = css_text[i];
+        if (in_q != 0) {
+            if (c == '\\' && i + 1 < css_text.len) {
+                i += 1;
+                continue;
+            }
+            if (c == '\n' || c == '\r') {
+                in_q = 0;
+                bad_str_in_last_decl = true;
+                continue;
+            }
+            if (c == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < css_text.len && css_text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css_text.len && !(css_text[i] == '*' && css_text[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < css_text.len) {
+                i += 1;
+            } else {
+                break;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_q = c;
+        } else if (c == ';' || c == '{' || c == '}') {
+            bad_str_in_last_decl = false;
+        }
+    }
+    return bad_str_in_last_decl;
+}
 
 pub enum ViewportUnitKind {
     None,
@@ -6278,6 +6332,15 @@ pub struct ComputedStyle {
         return std.mem.eql(u8, ComputedStyle.unescapeCssIdentBuf(a, &ba), ComputedStyle.unescapeCssIdentBuf(b, &bb));
     }
 
+    static fn isCustomPropName(raw_name: []const u8): bool {
+        if (std.mem.indexOfScalar(u8, raw_name, '\\') == null) {
+            return raw_name.len > 2 && std.mem.startsWith(u8, raw_name, "--");
+        }
+        let buf: [128]u8 = undefined;
+        const unesc = ComputedStyle.unescapeCssIdentBuf(raw_name, &buf);
+        return unesc.len > 2 && std.mem.startsWith(u8, unesc, "--");
+    }
+
     fn setCustomProp(*_, name: []const u8, value: []const u8, weight: u64) {
         let i: usize = 0;
         while (i < _.custom_prop_count) : (i += 1) {
@@ -6455,15 +6518,18 @@ pub struct ComputedStyle {
                     let j: usize = i + 4;
                     let in_sq = false;
                     let in_dq = false;
+                    let had_bad_str = false;
                     while (j < cur.len && depth > 0) : (j += 1) {
                         const c = cur[j];
                         if (in_sq) {
                             if (c == '\\' && j + 1 < cur.len) { j += 1; continue; }
+                            if (c == '\n' || c == '\r') { had_bad_str = true; in_sq = false; continue; }
                             if (c == '\'') in_sq = false;
                             continue;
                         }
                         if (in_dq) {
                             if (c == '\\' && j + 1 < cur.len) { j += 1; continue; }
+                            if (c == '\n' || c == '\r') { had_bad_str = true; in_dq = false; continue; }
                             if (c == '"') in_dq = false;
                             continue;
                         }
@@ -6472,16 +6538,27 @@ pub struct ComputedStyle {
                         if (c == '(') depth += 1;
                         else if (c == ')') depth -= 1;
                     }
+                    if (had_bad_str) {
+                        syntax_invalid.* = true;
+                        return "";
+                    }
                     let closed_buf: [1024]u8 = undefined;
                     let inner: []const u8 = "";
                     if (depth == 0) {
                         inner = cur[i + 4 .. j - 1];
                     } else {
-                        // CSS Syntax Level 3: EOF implicitly closes open var( functions
+                        // CSS Syntax Level 3: EOF implicitly closes open strings and var( functions
                         const raw_inner = cur[i + 4 .. cur.len];
-                        const take_in = @min(raw_inner.len, closed_buf.len - 8);
+                        const take_in = @min(raw_inner.len, closed_buf.len - 10);
                         @memcpy(closed_buf[0..take_in], raw_inner[0..take_in]);
                         let clen: usize = take_in;
+                        if (in_sq && clen < closed_buf.len) {
+                            closed_buf[clen] = '\'';
+                            clen += 1;
+                        } else if (in_dq && clen < closed_buf.len) {
+                            closed_buf[clen] = '"';
+                            clen += 1;
+                        }
                         let extra: i32 = 1;
                         while (extra < depth && clen < closed_buf.len) : (extra += 1) {
                             closed_buf[clen] = ')';
@@ -6537,9 +6614,14 @@ pub struct ComputedStyle {
                     const take = @min(sub_val.len, dst.len - out_len);
                     @memcpy(dst[out_len .. out_len + take], sub_val[0..take]);
                     out_len += take;
-                    if (j + 4 <= cur.len && std.ascii.eqlIgnoreCase(cur[j .. j + 4], "var(") && out_len < dst.len) {
-                        dst[out_len] = ' ';
-                        out_len += 1;
+                    if (j < cur.len && out_len < dst.len) {
+                        const next_is_var = (j + 4 <= cur.len && std.ascii.eqlIgnoreCase(cur[j .. j + 4], "var("));
+                        const prev_ident = (take > 0 && cssIsIdentChar(dst[out_len - 1]));
+                        const next_ident = cssIsIdentChar(cur[j]);
+                        if (next_is_var || (prev_ident && next_ident)) {
+                            dst[out_len] = ' ';
+                            out_len += 1;
+                        }
                     }
                     i = j;
                     replaced = true;
@@ -6726,9 +6808,65 @@ pub struct ComputedStyle {
         return ComputedStyle.isValidDeclValueInner(raw, false);
     }
 
+    fn resolveAllCustomProps(*_) {
+        if (_.custom_prop_count == 0) return;
+        let has_any_var = false;
+        let ci: usize = 0;
+        while (ci < _.custom_prop_count) : (ci += 1) {
+            if (!_.custom_props[ci].is_unset && ComputedStyle.hasVarCallIgnoreCase(_.custom_props[ci].value)) {
+                has_any_var = true;
+                break;
+            }
+        }
+        if (!has_any_var) return;
+        let new_vals: [16][]const u8 = [""; 16];
+        let new_unset: [16]bool = [false; 16];
+        let i: usize = 0;
+        while (i < _.custom_prop_count) : (i += 1) {
+            const cp = _.custom_props[i];
+            if (cp.is_unset) {
+                new_unset[i] = true;
+                continue;
+            }
+            if (!ComputedStyle.hasVarCallIgnoreCase(cp.value)) {
+                new_vals[i] = cp.value;
+                continue;
+            }
+            if (_.customPropHasCycle(cp.name, 0)) {
+                new_unset[i] = true;
+                continue;
+            }
+            let tmp_buf: [1024]u8 = undefined;
+            let syn_inv = false;
+            let cmp_inv = false;
+            const resolved = _.resolveVarExprBuf(cp.value, &tmp_buf, &syn_inv, &cmp_inv);
+            if (syn_inv || cmp_inv) {
+                new_unset[i] = true;
+            } else if (isCssWideKeyword(resolved)) {
+                const use_inherit = !std.ascii.eqlIgnoreCase(resolved, "initial");
+                if (use_inherit && cp.inherited_value.len > 0) {
+                    new_vals[i] = cp.inherited_value;
+                } else {
+                    new_unset[i] = true;
+                }
+            } else {
+                new_vals[i] = internResolvedCustomProp(resolved);
+            }
+        }
+        let j: usize = 0;
+        while (j < _.custom_prop_count) : (j += 1) {
+            if (new_unset[j]) {
+                _.custom_props[j].value = "";
+                _.custom_props[j].is_unset = true;
+            } else {
+                _.custom_props[j].value = new_vals[j];
+            }
+        }
+    }
+
     fn applyProperty(*_, prop: *const CssProperty, weight: u64, root_font_px: f32) {
         const raw_name = std.mem.trim(u8, prop.name, " \t\r\n");
-        if (std.mem.startsWith(u8, raw_name, "--")) {
+        if (ComputedStyle.isCustomPropName(raw_name)) {
             if (!ComputedStyle.isValidCustomPropValue(prop.value)) return;
             const trimmed_cp = std.mem.trim(u8, prop.value, " \t\r\n");
             if (isCssWideKeyword(trimmed_cp)) {
@@ -6748,7 +6886,8 @@ pub struct ComputedStyle {
                     return;
                 }
             }
-            _.setCustomProp(raw_name, trimmed_cp, weight);
+            const stored_cp = if (trimmed_cp.len == 0 && prop.value.len > 0) " " else trimmed_cp;
+            _.setCustomProp(raw_name, stored_cp, weight);
             return;
         }
         const name = canonicalizeCssPropertyName(raw_name);
@@ -6756,7 +6895,8 @@ pub struct ComputedStyle {
         let var_syntax_invalid = false;
         let var_computed_invalid = false;
         const val = _.resolveVarExprBuf(prop.value, &var_buf, &var_syntax_invalid, &var_computed_invalid);
-        if (var_syntax_invalid || var_computed_invalid) {
+        if (var_syntax_invalid) return;
+        if (var_computed_invalid) {
             if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
                 if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                     _.has_bg_light_dark = false;
@@ -13378,8 +13518,30 @@ fn cssIsIdentChar(c: u8): bool {
 fn cssIsValidPropIdent(s: []const u8): bool {
     if (s.len == 0) return false;
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
+    while (i < s.len) {
+        if (s[i] == '\\') {
+            if (i + 1 >= s.len) return false;
+            const next = s[i + 1];
+            if (next == '\n' || next == '\r' || next == 0x0C) return false;
+            i += 1;
+            const is_hex = (next >= '0' && next <= '9') || (next >= 'a' && next <= 'f') || (next >= 'A' && next <= 'F');
+            if (is_hex) {
+                let digits: usize = 0;
+                while (i < s.len && digits < 6) : (digits += 1) {
+                    const h = s[i];
+                    if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) break;
+                    i += 1;
+                }
+                if (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+            continue;
+        }
         if (!cssIsIdentChar(s[i])) return false;
+        i += 1;
     }
     return true;
 }
@@ -13658,19 +13820,28 @@ pub fn cssEvalSupportsDecl(p_name: []const u8, p_val_raw: []const u8, ns_prefixe
             }
         }
     }
-    if (std.mem.eql(u8, p_name, "--")) return false;
-    if (std.mem.startsWith(u8, p_name, "--") && p_name.len > 2) {
+    let name_unesc_buf: [128]u8 = undefined;
+    const eff_name = if (std.mem.indexOfScalar(u8, p_name, '\\') != null)
+        ComputedStyle.unescapeCssIdentBuf(p_name, &name_unesc_buf)
+    else
+        p_name;
+    if (std.mem.eql(u8, eff_name, "--")) return false;
+    if (std.mem.startsWith(u8, eff_name, "--") && eff_name.len > 2) {
         return ComputedStyle.isValidDeclValueInner(p_val, true);
     }
-    if (std.ascii.startsWithIgnoreCase(p_name, "var-") ||
-        std.ascii.eqlIgnoreCase(p_name, "user-modify") ||
-        std.ascii.eqlIgnoreCase(p_name, "-webkit-user-modify") ||
-        std.ascii.eqlIgnoreCase(p_name, "-moz-user-modify"))
+    if (std.ascii.startsWithIgnoreCase(eff_name, "var-") ||
+        std.ascii.eqlIgnoreCase(eff_name, "user-modify") ||
+        std.ascii.eqlIgnoreCase(eff_name, "-webkit-user-modify") ||
+        std.ascii.eqlIgnoreCase(eff_name, "-moz-user-modify"))
     {
         return false;
     }
     if (p_val.len == 0) return false;
-    if (!cssIsKnownCssProperty(p_name)) return false;
+    if (!cssIsKnownCssProperty(eff_name)) return false;
+    if (ComputedStyle.hasVarCallIgnoreCase(p_val)) {
+        if (cssHasAttrWithUndeclaredNs(p_val, ns_prefixes)) return false;
+        return ComputedStyle.isValidDeclValueInner(p_val, false);
+    }
     if (cssHasInvalidValueTokens(p_val)) return false;
     if (cssHasAttrWithUndeclaredNs(p_val, ns_prefixes)) return false;
     return ComputedStyle.isValidCustomPropValue(p_val);
@@ -14402,6 +14573,7 @@ pub struct StyleSheet {
         let i: usize = 0;
         let start: usize = 0;
         let p_depth: usize = 0;
+        let sq_depth: usize = 0;
         let b_depth: usize = 0;
         let in_q: u8 = 0;
         while (i <= body.len && rule.prop_count < 16) {
@@ -14432,9 +14604,11 @@ pub struct StyleSheet {
                     if (c == '"' || c == '\'') { in_q = c; }
                     else if (c == '(') { p_depth += 1; }
                     else if (c == ')' && p_depth > 0) { p_depth -= 1; }
+                    else if (c == '[') { sq_depth += 1; }
+                    else if (c == ']' && sq_depth > 0) { sq_depth -= 1; }
                     else if (c == '{') { b_depth += 1; }
                     else if (c == '}' && b_depth > 0) { b_depth -= 1; }
-                    else if (c == ';' && p_depth == 0 && b_depth == 0) { is_split = true; }
+                    else if (c == ';' && p_depth == 0 && sq_depth == 0 && b_depth == 0) { is_split = true; }
                 }
             }
             if (is_split) {
@@ -14746,6 +14920,11 @@ pub struct StyleSheet {
             raw_rules[ri_init] = CssRule{};
         }
         const parsed_count = CssStylesheetParser.parseStylesheet(css_text, raw_rules);
+        if (parsed_count > 0 && cssEndsWithBadStringAtEof(css_text)) {
+            if (raw_rules[parsed_count - 1].kind == CssRuleKind.Style && raw_rules[parsed_count - 1].prop_count > 0) {
+                raw_rules[parsed_count - 1].prop_count -= 1;
+            }
+        }
 
         let ns_buf: [32][]const u8 = [""; 32];
         let ns_count: usize = 0;
@@ -14869,9 +15048,17 @@ pub struct StyleSheet {
         entry.important_count = 0;
         entry.layer_order = UNLAYERED_ORDER;
         entry.scope_shadow_root = NULL_NODE;
+        let reparsed = CssRule{};
+        const use_reparsed = (r.nested_body.len > 0 &&
+            std.mem.indexOfScalar(u8, r.nested_body, '[') != null &&
+            std.mem.indexOfScalar(u8, r.nested_body, ';') != null);
+        if (use_reparsed) {
+            StyleSheet.parseDeclsFromBody(r.nested_body, &reparsed);
+        }
+        const src_cnt = if (use_reparsed) reparsed.prop_count else r.prop_count;
         let p_i: usize = 0;
-        while (p_i < r.prop_count) : (p_i += 1) {
-            const prop = r.properties[p_i];
+        while (p_i < src_cnt) : (p_i += 1) {
+            const prop = if (use_reparsed) reparsed.properties[p_i] else r.properties[p_i];
             if (prop.important) {
                 if (entry.important_count < 16) {
                     entry.important_declarations[entry.important_count] = prop;
@@ -15924,6 +16111,7 @@ pub struct Cascade {
         }
         const total = doc.nodes.items.len;
         if (out_styles.len == 0) return;
+        g_resolved_cp_pos = 0;
         out_styles[0] = ComputedStyle{};
 
         let effective_root_font_px: f32 = root_font_px;
@@ -16616,7 +16804,7 @@ pub struct Cascade {
                     let cd_i: usize = 0;
                     while (cd_i < rule.decl_count) : (cd_i += 1) {
                         const dname = std.mem.trim(u8, rule.declarations[cd_i].name, " \t\r\n");
-                        if (std.mem.startsWith(u8, dname, "--") && sheet.isCustomPropValueValid(dname, rule.declarations[cd_i].value)) {
+                        if (ComputedStyle.isCustomPropName(dname) && sheet.isCustomPropValueValid(dname, rule.declarations[cd_i].value)) {
                             const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(cd_i)));
                             style.applyProperty(&rule.declarations[cd_i], w, effective_root_font_px);
                         }
@@ -16624,7 +16812,7 @@ pub struct Cascade {
                     let cimp_i: usize = 0;
                     while (cimp_i < rule.important_count) : (cimp_i += 1) {
                         const iname = std.mem.trim(u8, rule.important_declarations[cimp_i].name, " \t\r\n");
-                        if (std.mem.startsWith(u8, iname, "--") && sheet.isCustomPropValueValid(iname, rule.important_declarations[cimp_i].value)) {
+                        if (ComputedStyle.isCustomPropName(iname) && sheet.isCustomPropValueValid(iname, rule.important_declarations[cimp_i].value)) {
                             const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, cp_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
                             style.applyProperty(&rule.important_declarations[cimp_i], w, effective_root_font_px);
                         }
@@ -16636,7 +16824,7 @@ pub struct Cascade {
                     while (raw_decl := it_cp.next()) {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
-                            if (std.mem.startsWith(u8, pname, "--") && sheet.isCustomPropValueValid(pname, prop.value)) {
+                            if (ComputedStyle.isCustomPropName(pname) && sheet.isCustomPropValueValid(pname, prop.value)) {
                                 const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, cp_order);
                                 style.applyProperty(&prop, w, effective_root_font_px);
                             }
@@ -16644,6 +16832,7 @@ pub struct Cascade {
                         }
                     }
                 }
+                style.resolveAllCustomProps();
 
                 // SVG presentation attributes with var() support (weight 0 so author CSS overrides)
                 if (node.node_type == NodeType.Element) {
@@ -16671,7 +16860,7 @@ pub struct Cascade {
                         const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
-                        if (!std.mem.startsWith(u8, dname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
+                        if (!ComputedStyle.isCustomPropName(dname) && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
                             Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
@@ -16681,7 +16870,7 @@ pub struct Cascade {
                         const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
-                        if (!std.mem.startsWith(u8, iname, "--") && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
+                        if (!ComputedStyle.isCustomPropName(iname) && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
                             Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
@@ -16695,7 +16884,7 @@ pub struct Cascade {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
-                            if (!std.mem.startsWith(u8, pname, "--")) {
+                            if (!ComputedStyle.isCustomPropName(pname)) {
                                 Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                             }
                         }
@@ -16885,10 +17074,11 @@ pub struct Cascade {
                 while (r_c < decl_count) : (r_c += 1) {
                     if (decls[r_c].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_c].prop.name, " \t\r\n");
-                    if (std.mem.startsWith(u8, dname, "--") && sheet.isCustomPropValueValid(dname, decls[r_c].prop.value)) {
+                    if (ComputedStyle.isCustomPropName(dname) && sheet.isCustomPropValueValid(dname, decls[r_c].prop.value)) {
                         style.applyProperty(&decls[r_c].prop, decls[r_c].weight, effective_root_font_px);
                     }
                 }
+                style.resolveAllCustomProps();
                 let r_dw: usize = 0;
                 while (r_dw < decl_count) : (r_dw += 1) {
                     if (decls[r_dw].cancelled) continue;
@@ -16901,7 +17091,7 @@ pub struct Cascade {
                 while (r_p < decl_count) : (r_p += 1) {
                     if (decls[r_p].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_p].prop.name, " \t\r\n");
-                    if (!std.mem.startsWith(u8, dname, "--")) {
+                    if (!ComputedStyle.isCustomPropName(dname)) {
                         if (std.ascii.eqlIgnoreCase(dname, "all")) {
                             const aval = std.mem.trim(u8, decls[r_p].prop.value, " \t\r\n");
                             if (decls[r_p].is_visited_only) {

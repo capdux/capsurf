@@ -6011,3 +6011,7 @@
 ### Phase 1694 (2026-12-15)
 - **WASM Binary Import Order & Alignment-Safe Globals**：`wasmParseBinaryImports` 直接从 `orig_bytecode` Section 2 解析真实声明顺序与精确 `has_max`/`min`/`max`/`shared`，解决 WAMR 重排 imports 与伪 `max_page_count=0` 问题；`wasmReadGlobalValue`/`wasmWriteGlobalValue` 改用 `[*]u8` + `@memcpy` + `std.mem.readInt/writeInt`，根除 Debug 模式 `f64`/`i64` global 对齐 panic。
 - **回归门禁保护**：1694B `backdrop-filter` 改动经 2 秒回归门禁检出 -17 回归后立即干净回滚，守住正向合入铁律。
+
+### Phase 1695 (2026-12-15) — 🏆 85.1% 全量突破 (`10,032 / 11,795`)
+- **CSS Variables 16-File Mega-Slam (`202 → 218/224 = 97.3%`, 0 reg)**：在 `cascade.cp` 中引入 `@tls g_resolved_cp_pool` + `resolveAllCustomProps()` 在 Pass 1 结束（继承前）展开自定义属性 `var()`，消除跨元素伪循环；拆分 parse-time 与 computed-value-time `var()` 校验，补齐 `[...]` 方括号深度与 EOF `<bad-string-token>` 判定。
+- **WHATWG URL & GB18030**：`url_impl.cp` 补全 `has_host`/`opaque_path` 与全量 7 个 setter 规范（单轮子测试净增 **+1,370**）；`encoding_impl.cp` 补齐 207 项 `GB18030_RANGES`。

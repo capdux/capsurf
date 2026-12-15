@@ -8471,3 +8471,9 @@
 - `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`：新增 Section 2 二进制导入解析 `wasmParseBinaryImports`（精确顺序与 memory/table limits）、多返回值标量导入重写（`multi-value`）、`AbstractModuleSource`、`js-string` builtins、以及 `wasmReadGlobalValue`/`wasmWriteGlobalValue` 未对齐安全字节读写（消除 WAMR 4 字节对齐 `f64`/`i64` global 的 Debug panic）。
 - `src/eval/wpt_native_runner.cp`：静态文件服务补齐 `.wasm -> application/wasm` MIME 类型（`wasm/webapi/` 10→12/16, 0 reg）。
 - `test/stats.md`：更新至 10,015 PASS / 1,679 FAIL / 18 TIMEOUT / 83 PENDING（1,628,116 subtest PASS）。
+
+### Phase 1695 (2026-12-15) — 🏆 突破 85.1% 全量！WPT 10,032 / 11,795 (85.1% / 85.7% runnable, +18 gained / +17 net, +1,370 subtests)
+- `src/css/cascade.cp`：修复 `css/css-variables/` 16 个同源 `diff_pixels=1008` reftest（`var()` token pasting、非法 `--` 与反斜杠转义自定义属性名、继承前 computed-value `var()` 展开、纯空白自定义属性保留、parse-time vs computed-value-time `var()` 区分、`[...]` 内分号、EOF 未闭合字符串 vs `<bad-string-token>`、`@supports` 含 `var()` 与转义），`css/css-variables/` 达 **218/224 (97.3%, +16, 0 reg)**。
+- `src/js/impl/url_impl.cp`：补全 `has_host`/`opaque_path`、全部 7 个 URL setter 规范、`file:` 解析、opaque host、IDNA/Punycode 校验与 `webkitURL` 非枚举（`url/idlharness`, `url/url-setters-stripping` PASS，子测试 +1,370）。
+- `src/js/impl/encoding_impl.cp`：补全 207 项 WHATWG `GB18030_RANGES` 与 114 项 `GBK_MAP`。
+- `test/stats.md`：更新至 **10,032 PASS (85.1%)** / 1,662 FAIL / 18 TIMEOUT / 83 PENDING（1,629,486 subtest PASS）。

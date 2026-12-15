@@ -498,20 +498,113 @@ const SJIS_MAP: [4]CodePair = [
     CodePair{ key: 0x9085, cp: 0x6C34 },
 ];
 
-const GBK_MAP: [12]CodePair = [
-    CodePair{ key: 0xD6D0, cp: 0x4E2D },
-    CodePair{ key: 0xCEC4, cp: 0x6587 },
-    CodePair{ key: 0x8182, cp: 0x4E97 },
-    CodePair{ key: 0xFE40, cp: 0xFA0C },
-    CodePair{ key: 0xA8BB, cp: 0x0251 },
-    CodePair{ key: 0xA8BC, cp: 0x1E3F },
-    CodePair{ key: 0xA8BD, cp: 0x0144 },
-    CodePair{ key: 0xA6D9, cp: 0xFE10 },
-    CodePair{ key: 0xA6ED, cp: 0xFE18 },
-    CodePair{ key: 0xA6F3, cp: 0xFE19 },
-    CodePair{ key: 0xFE59, cp: 0x9FB4 },
-    CodePair{ key: 0xFEA0, cp: 0x9FBB },
+const GBK_MAP: [114]CodePair = [
+    CodePair{ key: 0x8140, cp: 0x4E02 }, CodePair{ key: 0x817E, cp: 0x4E8A }, CodePair{ key: 0x8180, cp: 0x4E90 }, CodePair{ key: 0x8182, cp: 0x4E97 },
+    CodePair{ key: 0x81FE, cp: 0x4FA2 }, CodePair{ key: 0xA1AB, cp: 0xFF5E }, CodePair{ key: 0xA1AD, cp: 0x2026 }, CodePair{ key: 0xA2E3, cp: 0x20AC },
+    CodePair{ key: 0xA3A0, cp: 0x3000 }, CodePair{ key: 0xA6D9, cp: 0xFE10 }, CodePair{ key: 0xA6DA, cp: 0xFE12 }, CodePair{ key: 0xA6DB, cp: 0xFE11 },
+    CodePair{ key: 0xA6DC, cp: 0xFE13 }, CodePair{ key: 0xA6DD, cp: 0xFE14 }, CodePair{ key: 0xA6DE, cp: 0xFE15 }, CodePair{ key: 0xA6DF, cp: 0xFE16 },
+    CodePair{ key: 0xA6EC, cp: 0xFE17 }, CodePair{ key: 0xA6ED, cp: 0xFE18 }, CodePair{ key: 0xA6F3, cp: 0xFE19 }, CodePair{ key: 0xA8BB, cp: 0x0251 },
+    CodePair{ key: 0xA8BC, cp: 0x1E3F }, CodePair{ key: 0xA8BD, cp: 0x0144 }, CodePair{ key: 0xA8BF, cp: 0x01F9 }, CodePair{ key: 0xA989, cp: 0x303E },
+    CodePair{ key: 0xA98A, cp: 0x2FF0 }, CodePair{ key: 0xA98B, cp: 0x2FF1 }, CodePair{ key: 0xA98C, cp: 0x2FF2 }, CodePair{ key: 0xA98D, cp: 0x2FF3 },
+    CodePair{ key: 0xA98E, cp: 0x2FF4 }, CodePair{ key: 0xA98F, cp: 0x2FF5 }, CodePair{ key: 0xA990, cp: 0x2FF6 }, CodePair{ key: 0xA991, cp: 0x2FF7 },
+    CodePair{ key: 0xA992, cp: 0x2FF8 }, CodePair{ key: 0xA993, cp: 0x2FF9 }, CodePair{ key: 0xA994, cp: 0x2FFA }, CodePair{ key: 0xA995, cp: 0x2FFB },
+    CodePair{ key: 0xCEC4, cp: 0x6587 }, CodePair{ key: 0xD6D0, cp: 0x4E2D }, CodePair{ key: 0xFE40, cp: 0xFA0C }, CodePair{ key: 0xFE50, cp: 0x2E81 },
+    CodePair{ key: 0xFE54, cp: 0x2E84 }, CodePair{ key: 0xFE55, cp: 0x3473 }, CodePair{ key: 0xFE56, cp: 0x3447 }, CodePair{ key: 0xFE57, cp: 0x2E88 },
+    CodePair{ key: 0xFE58, cp: 0x2E8B }, CodePair{ key: 0xFE59, cp: 0x9FB4 }, CodePair{ key: 0xFE5A, cp: 0x359E }, CodePair{ key: 0xFE5B, cp: 0x361A },
+    CodePair{ key: 0xFE5C, cp: 0x360E }, CodePair{ key: 0xFE5D, cp: 0x2E8C }, CodePair{ key: 0xFE5E, cp: 0x2E97 }, CodePair{ key: 0xFE5F, cp: 0x396E },
+    CodePair{ key: 0xFE60, cp: 0x3918 }, CodePair{ key: 0xFE61, cp: 0x9FB5 }, CodePair{ key: 0xFE62, cp: 0x39CF }, CodePair{ key: 0xFE63, cp: 0x39DF },
+    CodePair{ key: 0xFE64, cp: 0x3A73 }, CodePair{ key: 0xFE65, cp: 0x39D0 }, CodePair{ key: 0xFE66, cp: 0x9FB6 }, CodePair{ key: 0xFE67, cp: 0x9FB7 },
+    CodePair{ key: 0xFE68, cp: 0x3B4E }, CodePair{ key: 0xFE69, cp: 0x3C6E }, CodePair{ key: 0xFE6A, cp: 0x3CE0 }, CodePair{ key: 0xFE6B, cp: 0x2EA7 },
+    CodePair{ key: 0xFE6D, cp: 0x9FB8 }, CodePair{ key: 0xFE6E, cp: 0x2EAA }, CodePair{ key: 0xFE6F, cp: 0x4056 }, CodePair{ key: 0xFE70, cp: 0x415F },
+    CodePair{ key: 0xFE71, cp: 0x2EAE }, CodePair{ key: 0xFE72, cp: 0x4337 }, CodePair{ key: 0xFE73, cp: 0x2EB3 }, CodePair{ key: 0xFE74, cp: 0x2EB6 },
+    CodePair{ key: 0xFE75, cp: 0x2EB7 }, CodePair{ key: 0xFE77, cp: 0x43B1 }, CodePair{ key: 0xFE78, cp: 0x43AC }, CodePair{ key: 0xFE79, cp: 0x2EBB },
+    CodePair{ key: 0xFE7A, cp: 0x43DD }, CodePair{ key: 0xFE7B, cp: 0x44D6 }, CodePair{ key: 0xFE7C, cp: 0x4661 }, CodePair{ key: 0xFE7D, cp: 0x464C },
+    CodePair{ key: 0xFE7E, cp: 0x9FB9 }, CodePair{ key: 0xFE80, cp: 0x4723 }, CodePair{ key: 0xFE81, cp: 0x4729 }, CodePair{ key: 0xFE82, cp: 0x477C },
+    CodePair{ key: 0xFE83, cp: 0x478D }, CodePair{ key: 0xFE84, cp: 0x2ECA }, CodePair{ key: 0xFE85, cp: 0x4947 }, CodePair{ key: 0xFE86, cp: 0x497A },
+    CodePair{ key: 0xFE87, cp: 0x497D }, CodePair{ key: 0xFE88, cp: 0x4982 }, CodePair{ key: 0xFE89, cp: 0x4983 }, CodePair{ key: 0xFE8A, cp: 0x4985 },
+    CodePair{ key: 0xFE8B, cp: 0x4986 }, CodePair{ key: 0xFE8C, cp: 0x499F }, CodePair{ key: 0xFE8D, cp: 0x499B }, CodePair{ key: 0xFE8E, cp: 0x49B7 },
+    CodePair{ key: 0xFE8F, cp: 0x49B6 }, CodePair{ key: 0xFE90, cp: 0x9FBA }, CodePair{ key: 0xFE92, cp: 0x4CA3 }, CodePair{ key: 0xFE93, cp: 0x4C9F },
+    CodePair{ key: 0xFE94, cp: 0x4CA0 }, CodePair{ key: 0xFE95, cp: 0x4CA1 }, CodePair{ key: 0xFE96, cp: 0x4C77 }, CodePair{ key: 0xFE97, cp: 0x4CA2 },
+    CodePair{ key: 0xFE98, cp: 0x4D13 }, CodePair{ key: 0xFE99, cp: 0x4D14 }, CodePair{ key: 0xFE9A, cp: 0x4D15 }, CodePair{ key: 0xFE9B, cp: 0x4D16 },
+    CodePair{ key: 0xFE9C, cp: 0x4D17 }, CodePair{ key: 0xFE9D, cp: 0x4D18 }, CodePair{ key: 0xFE9E, cp: 0x4D19 }, CodePair{ key: 0xFE9F, cp: 0x4DAE },
+    CodePair{ key: 0xFEA0, cp: 0x9FBB }, CodePair{ key: 0xFEFE, cp: 0xE4C5 },
 ];
+
+struct Gb18030Range {
+    ptr: u32,
+    cp: u32,
+}
+
+const GB18030_RANGES: [207]Gb18030Range = [
+    Gb18030Range{ ptr: 0, cp: 0x0080 }, Gb18030Range{ ptr: 36, cp: 0x00A5 }, Gb18030Range{ ptr: 38, cp: 0x00A9 }, Gb18030Range{ ptr: 45, cp: 0x00B2 },
+    Gb18030Range{ ptr: 50, cp: 0x00B8 }, Gb18030Range{ ptr: 81, cp: 0x00D8 }, Gb18030Range{ ptr: 89, cp: 0x00E2 }, Gb18030Range{ ptr: 95, cp: 0x00EB },
+    Gb18030Range{ ptr: 96, cp: 0x00EE }, Gb18030Range{ ptr: 100, cp: 0x00F4 }, Gb18030Range{ ptr: 103, cp: 0x00F8 }, Gb18030Range{ ptr: 104, cp: 0x00FB },
+    Gb18030Range{ ptr: 105, cp: 0x00FD }, Gb18030Range{ ptr: 109, cp: 0x0102 }, Gb18030Range{ ptr: 126, cp: 0x0114 }, Gb18030Range{ ptr: 133, cp: 0x011C },
+    Gb18030Range{ ptr: 148, cp: 0x012C }, Gb18030Range{ ptr: 172, cp: 0x0145 }, Gb18030Range{ ptr: 175, cp: 0x0149 }, Gb18030Range{ ptr: 179, cp: 0x014E },
+    Gb18030Range{ ptr: 208, cp: 0x016C }, Gb18030Range{ ptr: 306, cp: 0x01CF }, Gb18030Range{ ptr: 307, cp: 0x01D1 }, Gb18030Range{ ptr: 308, cp: 0x01D3 },
+    Gb18030Range{ ptr: 309, cp: 0x01D5 }, Gb18030Range{ ptr: 310, cp: 0x01D7 }, Gb18030Range{ ptr: 311, cp: 0x01D9 }, Gb18030Range{ ptr: 312, cp: 0x01DB },
+    Gb18030Range{ ptr: 313, cp: 0x01DD }, Gb18030Range{ ptr: 341, cp: 0x01FA }, Gb18030Range{ ptr: 428, cp: 0x0252 }, Gb18030Range{ ptr: 443, cp: 0x0262 },
+    Gb18030Range{ ptr: 544, cp: 0x02C8 }, Gb18030Range{ ptr: 545, cp: 0x02CC }, Gb18030Range{ ptr: 558, cp: 0x02DA }, Gb18030Range{ ptr: 741, cp: 0x03A2 },
+    Gb18030Range{ ptr: 742, cp: 0x03AA }, Gb18030Range{ ptr: 749, cp: 0x03C2 }, Gb18030Range{ ptr: 750, cp: 0x03CA }, Gb18030Range{ ptr: 805, cp: 0x0402 },
+    Gb18030Range{ ptr: 819, cp: 0x0450 }, Gb18030Range{ ptr: 820, cp: 0x0452 }, Gb18030Range{ ptr: 7922, cp: 0x2011 }, Gb18030Range{ ptr: 7924, cp: 0x2017 },
+    Gb18030Range{ ptr: 7925, cp: 0x201A }, Gb18030Range{ ptr: 7927, cp: 0x201E }, Gb18030Range{ ptr: 7934, cp: 0x2027 }, Gb18030Range{ ptr: 7943, cp: 0x2031 },
+    Gb18030Range{ ptr: 7944, cp: 0x2034 }, Gb18030Range{ ptr: 7945, cp: 0x2036 }, Gb18030Range{ ptr: 7950, cp: 0x203C }, Gb18030Range{ ptr: 8062, cp: 0x20AD },
+    Gb18030Range{ ptr: 8148, cp: 0x2104 }, Gb18030Range{ ptr: 8149, cp: 0x2106 }, Gb18030Range{ ptr: 8152, cp: 0x210A }, Gb18030Range{ ptr: 8164, cp: 0x2117 },
+    Gb18030Range{ ptr: 8174, cp: 0x2122 }, Gb18030Range{ ptr: 8236, cp: 0x216C }, Gb18030Range{ ptr: 8240, cp: 0x217A }, Gb18030Range{ ptr: 8262, cp: 0x2194 },
+    Gb18030Range{ ptr: 8264, cp: 0x219A }, Gb18030Range{ ptr: 8374, cp: 0x2209 }, Gb18030Range{ ptr: 8380, cp: 0x2210 }, Gb18030Range{ ptr: 8381, cp: 0x2212 },
+    Gb18030Range{ ptr: 8384, cp: 0x2216 }, Gb18030Range{ ptr: 8388, cp: 0x221B }, Gb18030Range{ ptr: 8390, cp: 0x2221 }, Gb18030Range{ ptr: 8392, cp: 0x2224 },
+    Gb18030Range{ ptr: 8393, cp: 0x2226 }, Gb18030Range{ ptr: 8394, cp: 0x222C }, Gb18030Range{ ptr: 8396, cp: 0x222F }, Gb18030Range{ ptr: 8401, cp: 0x2238 },
+    Gb18030Range{ ptr: 8406, cp: 0x223E }, Gb18030Range{ ptr: 8416, cp: 0x2249 }, Gb18030Range{ ptr: 8419, cp: 0x224D }, Gb18030Range{ ptr: 8424, cp: 0x2253 },
+    Gb18030Range{ ptr: 8437, cp: 0x2262 }, Gb18030Range{ ptr: 8439, cp: 0x2268 }, Gb18030Range{ ptr: 8445, cp: 0x2270 }, Gb18030Range{ ptr: 8482, cp: 0x2296 },
+    Gb18030Range{ ptr: 8485, cp: 0x229A }, Gb18030Range{ ptr: 8496, cp: 0x22A6 }, Gb18030Range{ ptr: 8521, cp: 0x22C0 }, Gb18030Range{ ptr: 8603, cp: 0x2313 },
+    Gb18030Range{ ptr: 8936, cp: 0x246A }, Gb18030Range{ ptr: 8946, cp: 0x249C }, Gb18030Range{ ptr: 9046, cp: 0x254C }, Gb18030Range{ ptr: 9050, cp: 0x2574 },
+    Gb18030Range{ ptr: 9063, cp: 0x2590 }, Gb18030Range{ ptr: 9066, cp: 0x2596 }, Gb18030Range{ ptr: 9076, cp: 0x25A2 }, Gb18030Range{ ptr: 9092, cp: 0x25B4 },
+    Gb18030Range{ ptr: 9100, cp: 0x25BE }, Gb18030Range{ ptr: 9108, cp: 0x25C8 }, Gb18030Range{ ptr: 9111, cp: 0x25CC }, Gb18030Range{ ptr: 9113, cp: 0x25D0 },
+    Gb18030Range{ ptr: 9131, cp: 0x25E6 }, Gb18030Range{ ptr: 9162, cp: 0x2607 }, Gb18030Range{ ptr: 9164, cp: 0x260A }, Gb18030Range{ ptr: 9218, cp: 0x2641 },
+    Gb18030Range{ ptr: 9219, cp: 0x2643 }, Gb18030Range{ ptr: 11329, cp: 0x2E82 }, Gb18030Range{ ptr: 11331, cp: 0x2E85 }, Gb18030Range{ ptr: 11334, cp: 0x2E89 },
+    Gb18030Range{ ptr: 11336, cp: 0x2E8D }, Gb18030Range{ ptr: 11346, cp: 0x2E98 }, Gb18030Range{ ptr: 11361, cp: 0x2EA8 }, Gb18030Range{ ptr: 11363, cp: 0x2EAB },
+    Gb18030Range{ ptr: 11366, cp: 0x2EAF }, Gb18030Range{ ptr: 11370, cp: 0x2EB4 }, Gb18030Range{ ptr: 11372, cp: 0x2EB8 }, Gb18030Range{ ptr: 11375, cp: 0x2EBC },
+    Gb18030Range{ ptr: 11389, cp: 0x2ECB }, Gb18030Range{ ptr: 11682, cp: 0x2FFC }, Gb18030Range{ ptr: 11686, cp: 0x3004 }, Gb18030Range{ ptr: 11687, cp: 0x3018 },
+    Gb18030Range{ ptr: 11692, cp: 0x301F }, Gb18030Range{ ptr: 11694, cp: 0x302A }, Gb18030Range{ ptr: 11714, cp: 0x303F }, Gb18030Range{ ptr: 11716, cp: 0x3094 },
+    Gb18030Range{ ptr: 11723, cp: 0x309F }, Gb18030Range{ ptr: 11725, cp: 0x30F7 }, Gb18030Range{ ptr: 11730, cp: 0x30FF }, Gb18030Range{ ptr: 11736, cp: 0x312A },
+    Gb18030Range{ ptr: 11982, cp: 0x322A }, Gb18030Range{ ptr: 11989, cp: 0x3232 }, Gb18030Range{ ptr: 12102, cp: 0x32A4 }, Gb18030Range{ ptr: 12336, cp: 0x3390 },
+    Gb18030Range{ ptr: 12348, cp: 0x339F }, Gb18030Range{ ptr: 12350, cp: 0x33A2 }, Gb18030Range{ ptr: 12384, cp: 0x33C5 }, Gb18030Range{ ptr: 12393, cp: 0x33CF },
+    Gb18030Range{ ptr: 12395, cp: 0x33D3 }, Gb18030Range{ ptr: 12397, cp: 0x33D6 }, Gb18030Range{ ptr: 12510, cp: 0x3448 }, Gb18030Range{ ptr: 12553, cp: 0x3474 },
+    Gb18030Range{ ptr: 12851, cp: 0x359F }, Gb18030Range{ ptr: 12962, cp: 0x360F }, Gb18030Range{ ptr: 12973, cp: 0x361B }, Gb18030Range{ ptr: 13738, cp: 0x3919 },
+    Gb18030Range{ ptr: 13823, cp: 0x396F }, Gb18030Range{ ptr: 13919, cp: 0x39D1 }, Gb18030Range{ ptr: 13933, cp: 0x39E0 }, Gb18030Range{ ptr: 14080, cp: 0x3A74 },
+    Gb18030Range{ ptr: 14298, cp: 0x3B4F }, Gb18030Range{ ptr: 14585, cp: 0x3C6F }, Gb18030Range{ ptr: 14698, cp: 0x3CE1 }, Gb18030Range{ ptr: 15583, cp: 0x4057 },
+    Gb18030Range{ ptr: 15847, cp: 0x4160 }, Gb18030Range{ ptr: 16318, cp: 0x4338 }, Gb18030Range{ ptr: 16434, cp: 0x43AD }, Gb18030Range{ ptr: 16438, cp: 0x43B2 },
+    Gb18030Range{ ptr: 16481, cp: 0x43DE }, Gb18030Range{ ptr: 16729, cp: 0x44D7 }, Gb18030Range{ ptr: 17102, cp: 0x464D }, Gb18030Range{ ptr: 17122, cp: 0x4662 },
+    Gb18030Range{ ptr: 17315, cp: 0x4724 }, Gb18030Range{ ptr: 17320, cp: 0x472A }, Gb18030Range{ ptr: 17402, cp: 0x477D }, Gb18030Range{ ptr: 17418, cp: 0x478E },
+    Gb18030Range{ ptr: 17859, cp: 0x4948 }, Gb18030Range{ ptr: 17909, cp: 0x497B }, Gb18030Range{ ptr: 17911, cp: 0x497E }, Gb18030Range{ ptr: 17915, cp: 0x4984 },
+    Gb18030Range{ ptr: 17916, cp: 0x4987 }, Gb18030Range{ ptr: 17936, cp: 0x499C }, Gb18030Range{ ptr: 17939, cp: 0x49A0 }, Gb18030Range{ ptr: 17961, cp: 0x49B8 },
+    Gb18030Range{ ptr: 18664, cp: 0x4C78 }, Gb18030Range{ ptr: 18703, cp: 0x4CA4 }, Gb18030Range{ ptr: 18814, cp: 0x4D1A }, Gb18030Range{ ptr: 18962, cp: 0x4DAF },
+    Gb18030Range{ ptr: 19043, cp: 0x9FA6 }, Gb18030Range{ ptr: 33469, cp: 0xE76C }, Gb18030Range{ ptr: 33470, cp: 0xE7C8 }, Gb18030Range{ ptr: 33471, cp: 0xE7E7 },
+    Gb18030Range{ ptr: 33484, cp: 0xE815 }, Gb18030Range{ ptr: 33485, cp: 0xE819 }, Gb18030Range{ ptr: 33490, cp: 0xE81F }, Gb18030Range{ ptr: 33497, cp: 0xE827 },
+    Gb18030Range{ ptr: 33501, cp: 0xE82D }, Gb18030Range{ ptr: 33505, cp: 0xE833 }, Gb18030Range{ ptr: 33513, cp: 0xE83C }, Gb18030Range{ ptr: 33520, cp: 0xE844 },
+    Gb18030Range{ ptr: 33536, cp: 0xE856 }, Gb18030Range{ ptr: 33550, cp: 0xE865 }, Gb18030Range{ ptr: 37845, cp: 0xF92D }, Gb18030Range{ ptr: 37921, cp: 0xF97A },
+    Gb18030Range{ ptr: 37948, cp: 0xF996 }, Gb18030Range{ ptr: 38029, cp: 0xF9E8 }, Gb18030Range{ ptr: 38038, cp: 0xF9F2 }, Gb18030Range{ ptr: 38064, cp: 0xFA10 },
+    Gb18030Range{ ptr: 38065, cp: 0xFA12 }, Gb18030Range{ ptr: 38066, cp: 0xFA15 }, Gb18030Range{ ptr: 38069, cp: 0xFA19 }, Gb18030Range{ ptr: 38075, cp: 0xFA22 },
+    Gb18030Range{ ptr: 38076, cp: 0xFA25 }, Gb18030Range{ ptr: 38078, cp: 0xFA2A }, Gb18030Range{ ptr: 39108, cp: 0xFE32 }, Gb18030Range{ ptr: 39109, cp: 0xFE45 },
+    Gb18030Range{ ptr: 39113, cp: 0xFE53 }, Gb18030Range{ ptr: 39114, cp: 0xFE58 }, Gb18030Range{ ptr: 39115, cp: 0xFE67 }, Gb18030Range{ ptr: 39116, cp: 0xFE6C },
+    Gb18030Range{ ptr: 39265, cp: 0xFF5F }, Gb18030Range{ ptr: 39394, cp: 0xFFE6 }, Gb18030Range{ ptr: 189000, cp: 0x10000 },
+];
+
+fn gb18030RangesDecode(ptr_v: u32): u32? {
+    if ((ptr_v > 39419 && ptr_v < 189000) || ptr_v > 1237575) return null;
+    if (ptr_v == 7457) return 0xE7C7;
+    let offset: u32 = 0;
+    let cp_offset: u32 = 0;
+    for (r of GB18030_RANGES) {
+        if (r.ptr <= ptr_v) {
+            offset = r.ptr;
+            cp_offset = r.cp;
+        } else {
+            break;
+        }
+    }
+    return cp_offset + (ptr_v - offset);
+}
 
 enum DecoderKind {
     Utf8,
@@ -1671,24 +1764,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                             continue;
                         }
                         const ptr_v: u32 = (((@as(u32, b1) - 0x81) * 10 + (@as(u32, b2) - 0x30)) * 126 + (@as(u32, b3) - 0x81)) * 10 + (@as(u32, b4) - 0x30);
-                        let valid_4 = true;
-                        let cp4: u32 = 0xFFFD;
-                        if (ptr_v == 7456) {
-                            cp4 = 0x1E3E;
-                        } else if (ptr_v == 7457) {
-                            cp4 = 0xE7C7;
-                        } else if (ptr_v == 7458) {
-                            cp4 = 0x1E40;
-                        } else if (ptr_v == 39263) {
-                            cp4 = 0xFEFF;
-                        } else if (ptr_v >= 39416 && ptr_v <= 39419) {
-                            cp4 = 0xFFFC + (ptr_v - 39416);
-                        } else if (ptr_v >= 189000 && ptr_v <= 1237575) {
-                            cp4 = ptr_v - 189000 + 0x10000;
-                        } else {
-                            valid_4 = false;
-                        }
-                        if (valid_4) {
+                        if (cp4 := gb18030RangesDecode(ptr_v)) {
                             appendUtf8Cp(alloc, &out, cp4);
                             i += 4;
                         } else {
