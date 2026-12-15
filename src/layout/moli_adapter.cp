@@ -1024,6 +1024,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot(),
             is_table_caption: cs.display.isTableCaption(),
+            table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else @as(u8, 0),
             tab_size: cs.tab_size,
             tab_size_is_length: cs.tab_size_is_length,
             width_calc: ma_extractCalcDim(cs.width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),

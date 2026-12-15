@@ -5860,3 +5860,9 @@
 ### Phase 1659 (2026-12-15)
 - **Systemic pivot immediately paid off (+56 PASS files in ONE 4-line fix!)**: `strace` proved the 68 identical `diff_pixels=9216` reftests in `css/CSS2/backgrounds/` were caused by `td_sniffLocalImageDims` missing `doc_url`, collapsing attributeless `<img>` references to `0×0`. Threading `doc_url` through `layout.cp` → `moli_adapter.cp` → `taffy_driver.cp` flipped **`/css/CSS2/backgrounds/` `98/231 → 154/231 (+56 files!)`**.
 - Compiled **WAMR 2.4.3** (`vendor/wasm-micro-runtime/build-capsurf/libiwasm.a`, 751 KB, `FAST_INTERP=1, SIMD=1, BULK_MEMORY=1, MULTI_MODULE=1, REF_TYPES=1`), created `src/js/wasm_rt.cp`, and wired it into `window_tail_globals_impl.cp`. Phase 1660 is finishing `WebAssembly.Table`/`Global` and `wtgWasmCompile` harness wiring while attacking `editing/run/`.
+
+### Phase 1660 (2026-12-15)
+- **+17,502 passing subtests (`311,386 → 328,888`), +11 PASS files (`7,393 / 11,795 = 62.7%`), -3 TIMEOUTs (`43 → 40`)**:
+  - Rebuilding WAMR with `-DWAMR_BUILD_GC=1` + adding `WebAssembly.Table`/`Global` + ES6 `CompileError`/`LinkError`/`RuntimeError` classes achieved **`/wasm/core/i32.wast.js.html` `549/549 = 100.0% PASS`** (first full Wasm core spec test green!) and lifted `f32`/`simd` by `+19,492` subtests. Remaining Wasm blocker: disable `WAMR_BUILD_MULTI_MODULE` and fix `wasm_instance_new_with_args` heap corruption (`malloc_consolidate`) in `wasm_rt.cp`.
+  - Adding `<table>` `cellspacing`/`cellpadding` hints and restoring `table-row-group` boxes lifted `/css/CSS2/tables/` to `116/370` and collapsed **84** `table-anonymous-objects-*` failures into ONE single identical `diff_pixels=20505` cluster.
+  - Verified & acked `cp_agy` ticket `task-capsurf-20261214-urlpattern-3bugs` (`urlpattern-empty-regexp-group.html` `2/2 PASS`).

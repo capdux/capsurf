@@ -17,6 +17,11 @@ pub const WASM_VALKIND_V128: u8 = 4;
 pub const WASM_VALKIND_EXTERNREF: u8 = 128;
 pub const WASM_VALKIND_FUNCREF: u8 = 129;
 
+pub const WASM_EXTERN_FUNC: u8 = 0;
+pub const WASM_EXTERN_GLOBAL: u8 = 1;
+pub const WASM_EXTERN_TABLE: u8 = 2;
+pub const WASM_EXTERN_MEMORY: u8 = 3;
+
 pub @c {
     @opaque struct WASMModuleCommon {}
     @opaque struct WASMModuleInstanceCommon {}
@@ -26,6 +31,45 @@ pub @c {
     @opaque struct WASMTableType {}
     @opaque struct WASMGlobalType {}
     @opaque struct WASMMemory {}
+    @opaque struct WasmEngineT {}
+    @opaque struct WasmStoreT {}
+    @opaque struct WasmValtypeT {}
+    @opaque struct WasmFunctypeT {}
+    @opaque struct WasmFuncT {}
+    @opaque struct WasmExternT {}
+    @opaque struct WasmTrapT {}
+
+    struct WasmValtypeVecT {
+        size: usize;
+        data: *!?;
+        num_elems: usize;
+        size_of_elem: usize;
+        lock: *!?;
+    }
+
+    struct WasmExternVecT {
+        size: usize;
+        data: *!?;
+        num_elems: usize;
+        size_of_elem: usize;
+        lock: *!?;
+    }
+
+    struct WasmValVecT {
+        size: usize;
+        data: *!?;
+        num_elems: usize;
+        size_of_elem: usize;
+        lock: *!?;
+    }
+
+    struct WasmInstanceT {
+        store: (*WasmStoreT)?;
+        exports: *!?;
+        host_info_info: *!?;
+        host_info_finalizer: *!?;
+        inst_comm_rt: (*WASMModuleInstanceCommon)?;
+    }
 
     struct WasmValPayload {
         i64_val: i64;
@@ -143,6 +187,40 @@ pub @c {
 
     fn wasm_runtime_get_exception(module_inst: *WASMModuleInstanceCommon): ([*:0]const u8)?;
     fn wasm_runtime_clear_exception(module_inst: *WASMModuleInstanceCommon);
+
+    fn wasm_engine_new(): (*WasmEngineT)?;
+    fn wasm_engine_delete(engine: *WasmEngineT);
+    fn wasm_store_new(engine: *WasmEngineT): (*WasmStoreT)?;
+    fn wasm_store_delete(store: *WasmStoreT);
+
+    fn wasm_valtype_new(kind: u8): (*WasmValtypeT)?;
+    fn wasm_valtype_vec_new_uninitialized(out: *WasmValtypeVecT, size: usize);
+    fn wasm_valtype_vec_delete(vec: *WasmValtypeVecT);
+    fn wasm_functype_new(params: *WasmValtypeVecT, results: *WasmValtypeVecT): (*WasmFunctypeT)?;
+    fn wasm_functype_delete(ft: *WasmFunctypeT);
+
+    fn wasm_func_new_with_env(
+        store: *WasmStoreT,
+        ft: *const WasmFunctypeT,
+        callback: *!?,
+        env: *!?,
+        finalizer: *!?,
+    ): (*WasmFuncT)?;
+    fn wasm_func_as_extern(func: *WasmFuncT): (*WasmExternT)?;
+    fn wasm_extern_new_empty(store: *WasmStoreT, kind: u8): (*WasmExternT)?;
+    fn wasm_extern_vec_new_uninitialized(out: *WasmExternVecT, size: usize);
+    fn wasm_extern_vec_delete(vec: *WasmExternVecT);
+
+    fn wasm_instance_new_with_args(
+        store: *WasmStoreT,
+        module: *const (*WASMModuleCommon)?,
+        imports: *const WasmExternVecT,
+        trap: *((*WasmTrapT)?),
+        stack_size: u32,
+        heap_size: u32,
+    ): (*WasmInstanceT)?;
+    fn wasm_instance_delete(inst: *WasmInstanceT);
+    fn wasm_trap_delete(trap: *WasmTrapT);
 }
 
 // ============================================================================
@@ -150,22 +228,42 @@ pub @c {
 // ============================================================================
 
 let g_wamr_initialized: bool = false;
+let g_wamr_engine: (*WasmEngineT)? = null;
+let g_wamr_store: (*WasmStoreT)? = null;
 
 pub const DEFAULT_WASM_STACK_SIZE: u32 = 64 * 1024;
 pub const DEFAULT_WASM_HEAP_SIZE: u32 = 64 * 1024;
 
 pub fn wasmRtEnsureInit(): bool {
     if (g_wamr_initialized) return true;
-    const ok = unsafe { wasm_runtime_init() };
-    if (ok) {
-        g_wamr_initialized = true;
+    const eng = unsafe { wasm_engine_new() };
+    if (eng == null) return false;
+    const st = unsafe { wasm_store_new(eng.?) };
+    if (st == null) {
+        unsafe { wasm_engine_delete(eng.?); }
+        return false;
     }
-    return ok;
+    g_wamr_engine = eng;
+    g_wamr_store = st;
+    g_wamr_initialized = true;
+    return true;
+}
+
+pub fn wasmRtStore(): (*WasmStoreT)? {
+    if (!wasmRtEnsureInit()) return null;
+    return g_wamr_store;
 }
 
 pub fn wasmRtDestroy() {
     if (!g_wamr_initialized) return;
-    unsafe { wasm_runtime_destroy(); }
+    if (s := g_wamr_store) {
+        unsafe { wasm_store_delete(s); }
+        g_wamr_store = null;
+    }
+    if (e := g_wamr_engine) {
+        unsafe { wasm_engine_delete(e); }
+        g_wamr_engine = null;
+    }
     g_wamr_initialized = false;
 }
 
@@ -277,6 +375,7 @@ pub struct WasmModuleHandle {
 pub struct WasmInstanceHandle {
     raw: (*WASMModuleInstanceCommon)?;
     exec_env: (*WASMExecEnv)?;
+    c_inst: (*WasmInstanceT)?;
 
     fn isValid(): bool {
         return _.raw != null && _.exec_env != null;
@@ -328,7 +427,11 @@ pub struct WasmInstanceHandle {
             unsafe { wasm_runtime_destroy_exec_env(ee); }
             _.exec_env = null;
         }
-        if (inst := _.raw) {
+        if (ci := _.c_inst) {
+            unsafe { wasm_instance_delete(ci); }
+            _.c_inst = null;
+            _.raw = null;
+        } else if (inst := _.raw) {
             unsafe { wasm_runtime_deinstantiate(inst); }
             _.raw = null;
         }
@@ -374,18 +477,56 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
 
 pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: u32, err_out: []u8): WasmInstanceHandle {
     const m = mod.raw;
-    if (m == null) return WasmInstanceHandle{ raw: null, exec_env: null };
+    if (m == null) return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
     const err_len: u32 = @as(u32, @intCast(err_out.len));
     const inst_opt = unsafe { wasm_runtime_instantiate(m.?, stack_size, heap_size, err_out.ptr, err_len) };
     if (inst := inst_opt) {
         const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
         if (ee_opt == null) {
             unsafe { wasm_runtime_deinstantiate(inst); }
-            return WasmInstanceHandle{ raw: null, exec_env: null };
+            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
         }
-        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt };
+        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: null };
     }
-    return WasmInstanceHandle{ raw: null, exec_env: null };
+    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+}
+
+pub fn wasmInstantiateModuleWithImports(
+    mod: WasmModuleHandle,
+    imports: *const WasmExternVecT,
+    stack_size: u32,
+    heap_size: u32,
+    err_out: []u8,
+): WasmInstanceHandle {
+    const store_opt = wasmRtStore();
+    if (store_opt == null || mod.raw == null) {
+        const msg = "WAMR store not initialized";
+        const n = @min(msg.len, err_out.len);
+        if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
+        return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+    }
+    const mod_raw: (*WASMModuleCommon)? = mod.raw;
+    let trap: (*WasmTrapT)? = null;
+    const ci_opt = unsafe { wasm_instance_new_with_args(store_opt.?, &mod_raw, imports, &trap, stack_size, heap_size) };
+    if (t := trap) {
+        unsafe { wasm_trap_delete(t); }
+    }
+    if (ci := ci_opt) {
+        const inst_opt = ci.inst_comm_rt;
+        if (inst := inst_opt) {
+            const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+            if (ee_opt == null) {
+                unsafe { wasm_instance_delete(ci); }
+                return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+            }
+            return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci };
+        }
+        unsafe { wasm_instance_delete(ci); }
+    }
+    const msg = "Failed to instantiate WebAssembly module with imports";
+    const n = @min(msg.len, err_out.len);
+    if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
+    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
 }
 
 pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {

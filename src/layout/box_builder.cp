@@ -685,6 +685,7 @@ struct BoxBuilderCtx {
     styles: []const stylo.ComputedValues,
     table_caption_flags: []const bool = [],
     replaced_content_flags: []const bool = [],
+    table_row_group_flags: []const u8 = [],
     tree: BoxTree,
 
     fn flushInlineRun(
@@ -1247,6 +1248,19 @@ struct BoxBuilderCtx {
             resolved_style.display = .TableCaption;
             resolved_style.taffy_style.display = .TableCaption;
         }
+        if (dom_idx < _.table_row_group_flags.len && _.table_row_group_flags[dom_idx] != 0 && resolved_style.display == .Contents) {
+            const rg_kind = _.table_row_group_flags[dom_idx];
+            if (rg_kind == 2) {
+                resolved_style.display = .TableHeaderGroup;
+                resolved_style.taffy_style.display = toTaffyDisplay(.TableHeaderGroup);
+            } else if (rg_kind == 3) {
+                resolved_style.display = .TableFooterGroup;
+                resolved_style.taffy_style.display = toTaffyDisplay(.TableFooterGroup);
+            } else {
+                resolved_style.display = .TableRowGroup;
+                resolved_style.taffy_style.display = toTaffyDisplay(.TableRowGroup);
+            }
+        }
 
         if (resolved_style.display == .None) {
             return;
@@ -1404,12 +1418,24 @@ pub fn buildBoxTreeWithFlags(
     table_caption_flags: []const bool,
     replaced_content_flags: []const bool,
 ): BoxTree! {
+    return buildBoxTreeWithAllFlags(allocator, doc, styles, table_caption_flags, replaced_content_flags, []);
+}
+
+pub fn buildBoxTreeWithAllFlags(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool,
+    replaced_content_flags: []const bool,
+    table_row_group_flags: []const u8,
+): BoxTree! {
     let ctx = BoxBuilderCtx{
         allocator: allocator,
         doc: doc,
         styles: styles,
         table_caption_flags: table_caption_flags,
         replaced_content_flags: replaced_content_flags,
+        table_row_group_flags: table_row_group_flags,
         tree: BoxTree.init(allocator)?,
     };
     errdefer ctx.tree.deinit();

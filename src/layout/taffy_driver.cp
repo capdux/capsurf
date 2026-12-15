@@ -23,7 +23,7 @@ import {
     NULL_BOX_ID,
     buildBoxTree,
     buildBoxTreeWithCaptionFlags,
-    buildBoxTreeWithFlags,
+    buildBoxTreeWithAllFlags,
 } from "./box_builder.cp";
 import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
@@ -248,6 +248,7 @@ pub struct MoliGridItemPlacement {
     x_height_ratio: f32 = 0.50,
     is_flow_root: bool = false,
     is_table_caption: bool = false,
+    table_row_group_kind: u8 = 0,
     tab_size: f32 = 8.0,
     tab_size_is_length: bool = false,
     width_calc: MoliCalcDim = MoliCalcDim{},
@@ -5337,16 +5338,20 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     defer caption_flags.deinit(allocator);
     let replaced_content_flags = std.ArrayListUnmanaged(bool).empty;
     defer replaced_content_flags.deinit(allocator);
+    let row_group_flags = std.ArrayListUnmanaged(u8).empty;
+    defer row_group_flags.deinit(allocator);
     if (grid_placements.len > 0) {
         caption_flags.resize(allocator, grid_placements.len)?;
         replaced_content_flags.resize(allocator, grid_placements.len)?;
+        row_group_flags.resize(allocator, grid_placements.len)?;
         let cfi: usize = 0;
         while (cfi < grid_placements.len) : (cfi += 1) {
             caption_flags.items[cfi] = grid_placements[cfi].is_table_caption;
             replaced_content_flags.items[cfi] = grid_placements[cfi].content_url.len > 0;
+            row_group_flags.items[cfi] = grid_placements[cfi].table_row_group_kind;
         }
     }
-    let box_tree = buildBoxTreeWithFlags(allocator, doc, styles, caption_flags.items, replaced_content_flags.items)?;
+    let box_tree = buildBoxTreeWithAllFlags(allocator, doc, styles, caption_flags.items, replaced_content_flags.items, row_group_flags.items)?;
     defer box_tree.deinit();
     * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 

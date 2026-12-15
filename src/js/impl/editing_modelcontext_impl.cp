@@ -798,6 +798,10 @@ fn isSupportedEditingCommand(cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "strikethrough")) return true;
     if (std.mem.eql(u8, cmd, "subscript")) return true;
     if (std.mem.eql(u8, cmd, "superscript")) return true;
+    if (std.mem.eql(u8, cmd, "justifycenter")) return true;
+    if (std.mem.eql(u8, cmd, "justifyfull")) return true;
+    if (std.mem.eql(u8, cmd, "justifyleft")) return true;
+    if (std.mem.eql(u8, cmd, "justifyright")) return true;
     if (std.mem.eql(u8, cmd, "stylewithcss")) return true;
     if (std.mem.eql(u8, cmd, "usecss")) return true;
     if (std.mem.eql(u8, cmd, "defaultparagraphseparator")) return true;
@@ -809,6 +813,18 @@ fn isSupportedEditingCommand(cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "removeformat")) return true;
     if (std.mem.eql(u8, cmd, "unlink")) return true;
     return false;
+}
+
+fn justifyTargetAlign(cmd: []const u8): []const u8 {
+    if (std.mem.eql(u8, cmd, "justifycenter")) return "center";
+    if (std.mem.eql(u8, cmd, "justifyfull")) return "justify";
+    if (std.mem.eql(u8, cmd, "justifyleft")) return "left";
+    if (std.mem.eql(u8, cmd, "justifyright")) return "right";
+    return "";
+}
+
+fn isJustifyCommand(cmd: []const u8): bool {
+    return justifyTargetAlign(cmd).len > 0;
 }
 
 fn commandTagName(cmd: []const u8): []const u8 {
@@ -1283,6 +1299,625 @@ fn collectAnchorAncestors(ctx: *JSContext, node: JSValue, anchors: *std.ArrayLis
     JS_FreeValue(ctx, cur);
 }
 
+fn getNodeTagLower(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): []u8 {
+    let tag_s: []u8 = [];
+    const ln = getPropCStr(ctx, node, "localName");
+    if (jsToBool(ctx, ln)) {
+        if (s := valueToLowerSlice(ctx, ln, alloc)) tag_s = s;
+    } else {
+        const tn = getPropCStr(ctx, node, "tagName");
+        if (jsToBool(ctx, tn)) {
+            if (s := valueToLowerSlice(ctx, tn, alloc)) tag_s = s;
+        }
+        JS_FreeValue(ctx, tn);
+    }
+    JS_FreeValue(ctx, ln);
+    return tag_s;
+}
+
+fn callGetAttributeLower(ctx: *JSContext, elem: JSValue, attr_name: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    const get_attr = getPropCStr(ctx, elem, "getAttribute");
+    defer JS_FreeValue(ctx, get_attr);
+    if (!JS_IsFunction(ctx, get_attr)) return null;
+    const key = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, key);
+    let args: [1]JSValue = [key];
+    const v = unsafe { JS_Call(ctx, get_attr, elem, 1, @ptrCast(&args[0])) };
+    if (jsIsException(v)) {
+        * = JS_GetException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return null;
+    return valueToLowerSlice(ctx, v, alloc);
+}
+
+fn callRemoveAttribute(ctx: *JSContext, elem: JSValue, attr_name: []const u8) {
+    const rem_fn = getPropCStr(ctx, elem, "removeAttribute");
+    defer JS_FreeValue(ctx, rem_fn);
+    if (!JS_IsFunction(ctx, rem_fn)) return;
+    const key = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, key);
+    let args: [1]JSValue = [key];
+    const r = unsafe { JS_Call(ctx, rem_fn, elem, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+}
+
+fn callSetAttribute(ctx: *JSContext, elem: JSValue, attr_name: []const u8, attr_val: []const u8) {
+    const set_fn = getPropCStr(ctx, elem, "setAttribute");
+    defer JS_FreeValue(ctx, set_fn);
+    if (!JS_IsFunction(ctx, set_fn)) return;
+    const key = jsNewString(ctx, attr_name);
+    const val = jsNewString(ctx, attr_val);
+    defer JS_FreeValue(ctx, key);
+    defer JS_FreeValue(ctx, val);
+    let args: [2]JSValue = [key, val];
+    const r = unsafe { JS_Call(ctx, set_fn, elem, 2, @ptrCast(&args[0])) };
+    if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+}
+
+fn isBlockTagForAlign(tag: []const u8): bool {
+    if (tag.len == 0) return false;
+    return std.mem.eql(u8, tag, "address") ||
+        std.mem.eql(u8, tag, "article") ||
+        std.mem.eql(u8, tag, "aside") ||
+        std.mem.eql(u8, tag, "blockquote") ||
+        std.mem.eql(u8, tag, "body") ||
+        std.mem.eql(u8, tag, "caption") ||
+        std.mem.eql(u8, tag, "center") ||
+        std.mem.eql(u8, tag, "dd") ||
+        std.mem.eql(u8, tag, "details") ||
+        std.mem.eql(u8, tag, "dialog") ||
+        std.mem.eql(u8, tag, "div") ||
+        std.mem.eql(u8, tag, "dl") ||
+        std.mem.eql(u8, tag, "dt") ||
+        std.mem.eql(u8, tag, "fieldset") ||
+        std.mem.eql(u8, tag, "figcaption") ||
+        std.mem.eql(u8, tag, "figure") ||
+        std.mem.eql(u8, tag, "footer") ||
+        std.mem.eql(u8, tag, "form") ||
+        std.mem.eql(u8, tag, "h1") ||
+        std.mem.eql(u8, tag, "h2") ||
+        std.mem.eql(u8, tag, "h3") ||
+        std.mem.eql(u8, tag, "h4") ||
+        std.mem.eql(u8, tag, "h5") ||
+        std.mem.eql(u8, tag, "h6") ||
+        std.mem.eql(u8, tag, "header") ||
+        std.mem.eql(u8, tag, "hgroup") ||
+        std.mem.eql(u8, tag, "hr") ||
+        std.mem.eql(u8, tag, "li") ||
+        std.mem.eql(u8, tag, "main") ||
+        std.mem.eql(u8, tag, "nav") ||
+        std.mem.eql(u8, tag, "ol") ||
+        std.mem.eql(u8, tag, "p") ||
+        std.mem.eql(u8, tag, "pre") ||
+        std.mem.eql(u8, tag, "section") ||
+        std.mem.eql(u8, tag, "summary") ||
+        std.mem.eql(u8, tag, "table") ||
+        std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "td") ||
+        std.mem.eql(u8, tag, "tfoot") ||
+        std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tr") ||
+        std.mem.eql(u8, tag, "ul");
+}
+
+fn isAllowedChildOfDiv(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3) return true;
+    if (nt != 1) return false;
+    const alloc = std.heap.c_allocator;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    if (std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tfoot") ||
+        std.mem.eql(u8, tag, "tr") ||
+        std.mem.eql(u8, tag, "td") ||
+        std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "caption") ||
+        std.mem.eql(u8, tag, "col") ||
+        std.mem.eql(u8, tag, "colgroup") ||
+        std.mem.eql(u8, tag, "li") ||
+        std.mem.eql(u8, tag, "dt") ||
+        std.mem.eql(u8, tag, "dd") ||
+        std.mem.eql(u8, tag, "html") ||
+        std.mem.eql(u8, tag, "head") ||
+        std.mem.eql(u8, tag, "body"))
+    {
+        return false;
+    }
+    return true;
+}
+
+fn isBlockNodeForEditing(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const alloc = std.heap.c_allocator;
+    const style_obj = getPropCStr(ctx, node, "style");
+    defer JS_FreeValue(ctx, style_obj);
+    if (jsIsObj(style_obj)) {
+        const disp = getPropCStr(ctx, style_obj, "display");
+        if (s := valueToLowerSlice(ctx, disp, alloc)) {
+            const trimmed = std.mem.trim(u8, s, " \t\r\n");
+            if (trimmed.len > 0) {
+                const is_inline = std.mem.eql(u8, trimmed, "inline") || std.mem.eql(u8, trimmed, "none");
+                alloc.free(s);
+                JS_FreeValue(ctx, disp);
+                return !is_inline;
+            }
+            alloc.free(s);
+        }
+        JS_FreeValue(ctx, disp);
+    }
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return isBlockTagForAlign(tag);
+}
+
+fn normalizeAlignValue(raw: []const u8, is_rtl: bool): []const u8 {
+    let s = std.mem.trim(u8, raw, " \t\r\n");
+    if (std.mem.startsWith(u8, s, "-webkit-")) s = s[8..s.len];
+    if (std.mem.startsWith(u8, s, "-moz-")) s = s[5..s.len];
+    if (std.mem.eql(u8, s, "start") || std.mem.eql(u8, s, "auto")) {
+        return if (is_rtl) "right" else "left";
+    }
+    if (std.mem.eql(u8, s, "end")) {
+        return if (is_rtl) "left" else "right";
+    }
+    if (std.mem.eql(u8, s, "center") || std.mem.eql(u8, s, "middle")) return "center";
+    if (std.mem.eql(u8, s, "justify")) return "justify";
+    if (std.mem.eql(u8, s, "left")) return "left";
+    if (std.mem.eql(u8, s, "right")) return "right";
+    return "";
+}
+
+fn getNodeDirectionIsRtl(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    while (jsIsObj(cur)) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
+        const style_obj = getPropCStr(ctx, cur, "style");
+        if (jsIsObj(style_obj)) {
+            const dir_v = getPropCStr(ctx, style_obj, "direction");
+            if (s := valueToLowerSlice(ctx, dir_v, alloc)) {
+                const t = std.mem.trim(u8, s, " \t\r\n");
+                if (std.mem.eql(u8, t, "rtl")) {
+                    alloc.free(s);
+                    JS_FreeValue(ctx, dir_v);
+                    JS_FreeValue(ctx, style_obj);
+                    JS_FreeValue(ctx, cur);
+                    return true;
+                }
+                if (std.mem.eql(u8, t, "ltr")) {
+                    alloc.free(s);
+                    JS_FreeValue(ctx, dir_v);
+                    JS_FreeValue(ctx, style_obj);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+                alloc.free(s);
+            }
+            JS_FreeValue(ctx, dir_v);
+        }
+        JS_FreeValue(ctx, style_obj);
+        if (dir_attr := callGetAttributeLower(ctx, cur, "dir", alloc)) {
+            const t = std.mem.trim(u8, dir_attr, " \t\r\n");
+            if (std.mem.eql(u8, t, "rtl")) {
+                alloc.free(dir_attr);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            if (std.mem.eql(u8, t, "ltr")) {
+                alloc.free(dir_attr);
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+            alloc.free(dir_attr);
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn canonicalAlignLiteral(norm: []const u8): []const u8 {
+    if (std.mem.eql(u8, norm, "center")) return "center";
+    if (std.mem.eql(u8, norm, "justify")) return "justify";
+    if (std.mem.eql(u8, norm, "left")) return "left";
+    if (std.mem.eql(u8, norm, "right")) return "right";
+    return "";
+}
+
+fn getNodeAlignmentValue(ctx: *JSContext, node: JSValue): []const u8 {
+    if (!jsIsObj(node)) return "left";
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    const is_rtl = getNodeDirectionIsRtl(ctx, cur);
+
+    while (jsIsObj(cur)) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
+        const style_obj = getPropCStr(ctx, cur, "style");
+        let skip_inline = false;
+        if (jsIsObj(style_obj)) {
+            const disp = getPropCStr(ctx, style_obj, "display");
+            if (ds := valueToLowerSlice(ctx, disp, alloc)) {
+                const dt = std.mem.trim(u8, ds, " \t\r\n");
+                if (std.mem.eql(u8, dt, "inline") || std.mem.eql(u8, dt, "none")) {
+                    skip_inline = true;
+                }
+                alloc.free(ds);
+            }
+            JS_FreeValue(ctx, disp);
+        }
+
+        if (!skip_inline) {
+            if (jsIsObj(style_obj)) {
+                const ta = getPropCStr(ctx, style_obj, "textAlign");
+                if (ts := valueToLowerSlice(ctx, ta, alloc)) {
+                    const norm = canonicalAlignLiteral(normalizeAlignValue(ts, is_rtl));
+                    alloc.free(ts);
+                    if (norm.len > 0) {
+                        JS_FreeValue(ctx, ta);
+                        JS_FreeValue(ctx, style_obj);
+                        JS_FreeValue(ctx, cur);
+                        if (std.mem.eql(u8, norm, "center")) return "center";
+                        if (std.mem.eql(u8, norm, "justify")) return "justify";
+                        if (std.mem.eql(u8, norm, "right")) return "right";
+                        return "left";
+                    }
+                }
+                JS_FreeValue(ctx, ta);
+            }
+            if (aa := callGetAttributeLower(ctx, cur, "align", alloc)) {
+                const norm = canonicalAlignLiteral(normalizeAlignValue(aa, is_rtl));
+                alloc.free(aa);
+                if (norm.len > 0) {
+                    JS_FreeValue(ctx, style_obj);
+                    JS_FreeValue(ctx, cur);
+                    if (std.mem.eql(u8, norm, "center")) return "center";
+                    if (std.mem.eql(u8, norm, "justify")) return "justify";
+                    if (std.mem.eql(u8, norm, "right")) return "right";
+                    return "left";
+                }
+            }
+            const tag = getNodeTagLower(ctx, cur, alloc);
+            const is_center = std.mem.eql(u8, tag, "center");
+            const is_th = std.mem.eql(u8, tag, "th");
+            if (tag.len > 0) alloc.free(tag);
+            if (is_center || is_th) {
+                JS_FreeValue(ctx, style_obj);
+                JS_FreeValue(ctx, cur);
+                return "center";
+            }
+        }
+        JS_FreeValue(ctx, style_obj);
+
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return "left";
+}
+
+fn unwrapPreservingChildren(ctx: *JSContext, elem: JSValue) {
+    const parent = getPropCStr(ctx, elem, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+    const rem_fn = getPropCStr(ctx, parent, "removeChild");
+    defer JS_FreeValue(ctx, ins_fn);
+    defer JS_FreeValue(ctx, rem_fn);
+    if (JS_IsFunction(ctx, ins_fn)) {
+        while (true) {
+            const fc = getPropCStr(ctx, elem, "firstChild");
+            if (!jsIsObj(fc)) {
+                JS_FreeValue(ctx, fc);
+                break;
+            }
+            let ins_args: [2]JSValue = [fc, elem];
+            const r = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ins_args[0])) };
+            if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, fc);
+        }
+    }
+    if (JS_IsFunction(ctx, rem_fn)) {
+        let rem_args: [1]JSValue = [elem];
+        const r = unsafe { JS_Call(ctx, rem_fn, parent, 1, @ptrCast(&rem_args[0])) };
+        if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
+fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
+    if (!jsIsObj(node)) return;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return;
+    const alloc = std.heap.c_allocator;
+
+    // Collect children first so unwrapping does not invalidate iteration
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, node, &kids);
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        stripAlignmentFromSubtree(ctx, kids.items[i]);
+    }
+
+    if (!isNodeEditable(ctx, node)) return;
+
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+
+    if (aa := callGetAttributeLower(ctx, node, "align", alloc)) {
+        alloc.free(aa);
+        callRemoveAttribute(ctx, node, "align");
+    }
+
+    const style_obj = getPropCStr(ctx, node, "style");
+    if (jsIsObj(style_obj)) {
+        const ta = getPropCStr(ctx, style_obj, "textAlign");
+        let has_ta = false;
+        if (ts := valueToLowerSlice(ctx, ta, alloc)) {
+            has_ta = std.mem.trim(u8, ts, " \t\r\n").len > 0;
+            alloc.free(ts);
+        }
+        JS_FreeValue(ctx, ta);
+        if (has_ta) {
+            unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textAlign", jsNewString(ctx, "")); }
+            if (sv := callGetAttributeLower(ctx, node, "style", alloc)) {
+                const empty_s = std.mem.trim(u8, sv, " \t\r\n").len == 0;
+                alloc.free(sv);
+                if (empty_s) callRemoveAttribute(ctx, node, "style");
+            }
+        }
+    }
+    JS_FreeValue(ctx, style_obj);
+
+    if (std.mem.eql(u8, tag, "div") || std.mem.eql(u8, tag, "span") || std.mem.eql(u8, tag, "center")) {
+        const attrs = getPropCStr(ctx, node, "attributes");
+        const attrs_len = getPropInt(ctx, attrs, "length", 0);
+        JS_FreeValue(ctx, attrs);
+        if (attrs_len == 0) {
+            unwrapPreservingChildren(ctx, node);
+        }
+    }
+}
+
+fn isDivWithOnlyAlign(ctx: *JSContext, node: JSValue, alignment: []const u8): bool {
+    if (!jsIsObj(node)) return false;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const alloc = std.heap.c_allocator;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    const is_div = std.mem.eql(u8, tag, "div");
+    if (tag.len > 0) alloc.free(tag);
+    if (!is_div) return false;
+
+    const attrs = getPropCStr(ctx, node, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    const attrs_len = getPropInt(ctx, attrs, "length", 0);
+    if (attrs_len == 0) return false;
+    let i: i32 = 0;
+    while (i < attrs_len) : (i += 1) {
+        const at = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i)));
+        const aname_v = getPropCStr(ctx, at, "name");
+        const aval_v = getPropCStr(ctx, at, "value");
+        JS_FreeValue(ctx, at);
+        let ok = false;
+        if (an := valueToLowerSlice(ctx, aname_v, alloc)) {
+            if (std.mem.eql(u8, an, "align")) {
+                if (av := valueToLowerSlice(ctx, aval_v, alloc)) {
+                    ok = std.mem.eql(u8, std.mem.trim(u8, av, " \t\r\n"), alignment);
+                    alloc.free(av);
+                }
+            } else if (std.mem.eql(u8, an, "style")) {
+                const style_obj = getPropCStr(ctx, node, "style");
+                if (jsIsObj(style_obj)) {
+                    const slen = getPropInt(ctx, style_obj, "length", 0);
+                    const ta = getPropCStr(ctx, style_obj, "textAlign");
+                    if (ts := valueToLowerSlice(ctx, ta, alloc)) {
+                        ok = (slen == 1) && std.mem.eql(u8, std.mem.trim(u8, ts, " \t\r\n"), alignment);
+                        alloc.free(ts);
+                    }
+                    JS_FreeValue(ctx, ta);
+                }
+                JS_FreeValue(ctx, style_obj);
+            }
+            alloc.free(an);
+        }
+        JS_FreeValue(ctx, aname_v);
+        JS_FreeValue(ctx, aval_v);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []const u8) {
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    // Resolve start/end boundary nodes as direct children of a common container
+    let parent = jsNull();
+    let start_idx: i32 = 0;
+    let end_idx: i32 = 0;
+
+    if (jsStrictEq(sc, ec) && jsIsObj(sc)) {
+        const snt = getPropInt(ctx, sc, "nodeType", 0);
+        if (snt == 3) {
+            // Text node: operate on its parent container around this inline run
+            parent = getPropCStr(ctx, sc, "parentNode");
+        } else if (snt == 1) {
+            parent = JS_DupValue(ctx, sc);
+            start_idx = so;
+            end_idx = if (eo > so) eo else so + 1;
+        }
+    } else {
+        let anc = getPropCStr(ctx, range, "commonAncestorContainer");
+        if (!jsIsObj(anc)) {
+            JS_FreeValue(ctx, anc);
+            anc = if (jsIsObj(sc)) getPropCStr(ctx, sc, "parentNode") else jsNull();
+        }
+        parent = anc;
+    }
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+
+    // If parent itself is not a block container (e.g. inside <span>/<b>), walk up
+    while (jsIsObj(parent)) {
+        if (getPropInt(ctx, parent, "nodeType", 0) != 1) break;
+        if (isBlockNodeForEditing(ctx, parent)) break;
+        const p2 = getPropCStr(ctx, parent, "parentNode");
+        if (!jsIsObj(p2) || !isNodeEditable(ctx, p2)) {
+            JS_FreeValue(ctx, p2);
+            break;
+        }
+        JS_FreeValue(ctx, parent);
+        parent = p2;
+    }
+
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, parent, &kids);
+    if (kids.items.len == 0) return;
+
+    // Find range [start_idx, end_idx) of children overlapping the selection
+    if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+        let found_i: i32 = -1;
+        let i: usize = 0;
+        while (i < kids.items.len) : (i += 1) {
+            if (jsStrictEq(kids.items[i], sc)) {
+                found_i = @as(i32, @intCast(i));
+                break;
+            }
+        }
+        if (found_i < 0) return;
+        start_idx = found_i;
+        end_idx = found_i + 1;
+    } else if (!jsStrictEq(sc, ec)) {
+        start_idx = 0;
+        end_idx = @as(i32, @intCast(kids.items.len));
+    }
+
+    const klen = @as(i32, @intCast(kids.items.len));
+    if (start_idx < 0) start_idx = 0;
+    if (start_idx >= klen) start_idx = klen - 1;
+    if (end_idx <= start_idx) end_idx = start_idx + 1;
+    if (end_idx > klen) end_idx = klen;
+
+    // Block-extend: if start_idx points at an inline node, expand left/right to adjacent inline nodes
+    const s_node = kids.items[@as(usize, @intCast(start_idx))];
+    if (!isBlockNodeForEditing(ctx, s_node)) {
+        while (start_idx > 0) {
+            const prev_n = kids.items[@as(usize, @intCast(start_idx - 1))];
+            if (isBlockNodeForEditing(ctx, prev_n)) break;
+            start_idx -= 1;
+        }
+    }
+    const e_node = kids.items[@as(usize, @intCast(end_idx - 1))];
+    if (!isBlockNodeForEditing(ctx, e_node)) {
+        while (end_idx < klen) {
+            const next_n = kids.items[@as(usize, @intCast(end_idx))];
+            if (isBlockNodeForEditing(ctx, next_n)) break;
+            end_idx += 1;
+        }
+    }
+
+    // Pass 1: strip existing align/style.text-align/center within selected nodes
+    let si: i32 = start_idx;
+    while (si < end_idx) : (si += 1) {
+        stripAlignmentFromSubtree(ctx, kids.items[@as(usize, @intCast(si))]);
+    }
+
+    // Re-collect children after possible unwraps
+    freeJSValueList(ctx, &kids);
+    kids = std.ArrayListUnmanaged(JSValue).empty;
+    collectNodeChildren(ctx, parent, &kids);
+    if (kids.items.len == 0) return;
+
+    // Clamp range to new child list
+    const nklen = @as(i32, @intCast(kids.items.len));
+    if (start_idx >= nklen) return;
+    if (end_idx > nklen) end_idx = nklen;
+
+    // Pass 2: wrap contiguous editable allowed children whose alignment != target
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+    defer JS_FreeValue(ctx, ce_fn);
+    defer JS_FreeValue(ctx, ins_fn);
+    if (!JS_IsFunction(ctx, ce_fn) || !JS_IsFunction(ctx, ins_fn)) return;
+
+    let style_buf: [64]u8 = undefined;
+    const style_str = std.fmt.bufPrint(&style_buf, "text-align: {s}", .{alignment}) catch "text-align: left";
+
+    let idx: i32 = start_idx;
+    while (idx < end_idx) {
+        const ch = kids.items[@as(usize, @intCast(idx))];
+        if (!isNodeEditable(ctx, ch) || !isAllowedChildOfDiv(ctx, ch) || std.mem.eql(u8, getNodeAlignmentValue(ctx, ch), alignment)) {
+            idx += 1;
+            continue;
+        }
+        let run_end = idx + 1;
+        while (run_end < end_idx) {
+            const nxt = kids.items[@as(usize, @intCast(run_end))];
+            if (!isNodeEditable(ctx, nxt) || !isAllowedChildOfDiv(ctx, nxt) || std.mem.eql(u8, getNodeAlignmentValue(ctx, nxt), alignment)) {
+                break;
+            }
+            run_end += 1;
+        }
+
+        // Reuse previous sibling if it's already a matching align-only div
+        let reused_div = jsNull();
+        const prev_sib = getPropCStr(ctx, ch, "previousSibling");
+        if (jsIsObj(prev_sib) && isDivWithOnlyAlign(ctx, prev_sib, alignment)) {
+            reused_div = prev_sib;
+        } else {
+            JS_FreeValue(ctx, prev_sib);
+        }
+
+        let wrapper = reused_div;
+        const is_new = !jsIsObj(wrapper);
+        if (is_new) {
+            const div_tag = jsNewString(ctx, "div");
+            let ce_args: [1]JSValue = [div_tag];
+            wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ce_args[0])) };
+            JS_FreeValue(ctx, div_tag);
+            if (jsIsException(wrapper)) {
+                * = JS_GetException(ctx);
+                break;
+            }
+            callSetAttribute(ctx, wrapper, "style", style_str);
+            let ins_args: [2]JSValue = [wrapper, ch];
+            const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ins_args[0])) };
+            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+        }
+
+        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+        if (JS_IsFunction(ctx, app_fn)) {
+            let ri = idx;
+            while (ri < run_end) : (ri += 1) {
+                const move_n = kids.items[@as(usize, @intCast(ri))];
+                let aa: [1]JSValue = [move_n];
+                const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+            }
+        }
+        JS_FreeValue(ctx, app_fn);
+        JS_FreeValue(ctx, wrapper);
+
+        idx = run_end;
+    }
+}
+
 fn performUnlink(ctx: *JSContext, range: JSValue) {
     const alloc = std.heap.c_allocator;
     let anchors = std.ArrayListUnmanaged(JSValue).empty;
@@ -1445,15 +2080,38 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
         }
         return jsBool(true);
     }
-    if (std.mem.eql(u8, cmd, "usecss")) {
-        return jsBool(true);
-    }
-    if (std.mem.eql(u8, cmd, "unlink")) {
+    if (isJustifyCommand(cmd)) {
+        const target_align = justifyTargetAlign(cmd);
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
-        performUnlink(ctx, range);
-        return jsBool(true);
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+
+        if (texts.items.len == 0) {
+            const sc = getPropCStr(ctx, range, "startContainer");
+            defer JS_FreeValue(ctx, sc);
+            if (!isNodeEditable(ctx, sc)) return jsBool(false);
+            return jsBool(std.mem.eql(u8, getNodeAlignmentValue(ctx, sc), target_align));
+        }
+        let any_editable = false;
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            if (!isNodeEditable(ctx, texts.items[i])) continue;
+            any_editable = true;
+            if (!std.mem.eql(u8, getNodeAlignmentValue(ctx, texts.items[i]), target_align)) {
+                return jsBool(false);
+            }
+        }
+        return jsBool(any_editable);
+    }
+    if (std.mem.eql(u8, cmd, "usecss")) {
+        return jsBool(false);
+    }
+    if (std.mem.eql(u8, cmd, "unlink")) {
+        return jsBool(false);
     }
     return jsBool(false);
 }
@@ -1486,6 +2144,30 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
             if (has_true && has_false) return jsBool(true);
         }
     }
+    if (isJustifyCommand(cmd)) {
+        const target_align = justifyTargetAlign(cmd);
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsBool(false);
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+        if (texts.items.len < 2) return jsBool(false);
+
+        let has_true = false;
+        let has_false = false;
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            if (!isNodeEditable(ctx, texts.items[i])) continue;
+            if (std.mem.eql(u8, getNodeAlignmentValue(ctx, texts.items[i]), target_align)) {
+                has_true = true;
+            } else {
+                has_false = true;
+            }
+            if (has_true && has_false) return jsBool(true);
+        }
+    }
     return jsBool(false);
 }
 
@@ -1504,6 +2186,28 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
 
     if (std.mem.eql(u8, cmd, "defaultparagraphseparator")) {
         return getPropCStr(ctx, st, "defaultParagraphSeparator");
+    }
+    if (isJustifyCommand(cmd)) {
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsNewString(ctx, "");
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            if (isNodeEditable(ctx, texts.items[i])) {
+                return jsNewString(ctx, getNodeAlignmentValue(ctx, texts.items[i]));
+            }
+        }
+        const sc = getPropCStr(ctx, range, "startContainer");
+        defer JS_FreeValue(ctx, sc);
+        if (jsIsObj(sc) && isNodeEditable(ctx, sc)) {
+            return jsNewString(ctx, getNodeAlignmentValue(ctx, sc));
+        }
+        return jsNewString(ctx, "left");
     }
     return jsNewString(ctx, "");
 }
@@ -1533,6 +2237,18 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
             }
         }
         unsafe { * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(!is_false)); }
+        return jsBool(true);
+    }
+
+    if (std.mem.eql(u8, cmd, "usecss")) {
+        let is_false = false;
+        if (!jsIsUndefined(value) && !jsIsNull(value)) {
+            if (vs := valueToLowerSlice(ctx, value, alloc)) {
+                is_false = std.mem.eql(u8, vs, "false");
+                alloc.free(vs);
+            }
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(is_false)); }
         return jsBool(true);
     }
 
@@ -1830,7 +2546,23 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
         return jsBool(true);
     }
 
-    if (std.mem.eql(u8, cmd, "usecss")) {
+    if (isJustifyCommand(cmd)) {
+        const target_align = justifyTargetAlign(cmd);
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const this_ce = getPropCStr(ctx, this_val, "createElement");
+        const has_this_ce = JS_IsFunction(ctx, this_ce);
+        JS_FreeValue(ctx, this_ce);
+
+        let doc = jsUndefined();
+        if (jsIsObj(this_val) && has_this_ce) {
+            doc = JS_DupValue(ctx, this_val);
+        } else {
+            doc = getPropCStr(ctx, g, "document");
+        }
+        defer JS_FreeValue(ctx, doc);
+
+        performJustify(ctx, doc, range, target_align);
         return jsBool(true);
     }
 

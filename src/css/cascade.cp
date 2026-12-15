@@ -14511,6 +14511,56 @@ pub struct Cascade {
                 style.applyProperty(&prop, w, effective_root_font_px);
             }
 
+            // 0b. HTML Table presentational hints (`cellspacing`, `cellpadding`) at weight 0
+            if (node.node_type == NodeType.Element) {
+                if (node.hasTag("table")) {
+                    if (cs_attr := node.getAttribute("cellspacing")) {
+                        let cs_str = std.mem.trim(u8, cs_attr, " \t\r\n");
+                        if (cs_str.len > 2 && std.ascii.endsWithIgnoreCase(cs_str, "px")) {
+                            cs_str = std.mem.trim(u8, cs_str[0 .. cs_str.len - 2], " \t\r\n");
+                        }
+                        if (cs_str.len > 0 && cs_str[cs_str.len - 1] != '%') {
+                            if (tbl_cs_px := std.fmt.parseFloat(f32, cs_str) catch null) {
+                                if (std.math.isFinite(tbl_cs_px) && tbl_cs_px >= 0.0) {
+                                    style.border_spacing_h = tbl_cs_px;
+                                    style.border_spacing_v = tbl_cs_px;
+                                }
+                            }
+                        }
+                    }
+                } else if (node.hasTag("td") || node.hasTag("th")) {
+                    let anc = node.parent;
+                    let found_tbl = false;
+                    let depth_guard: usize = 0;
+                    while (anc != NULL_NODE && @as(usize, anc) < doc.nodes.items.len && depth_guard < 32) : (depth_guard += 1) {
+                        const an = &doc.nodes.items[@as(usize, anc)];
+                        if (an.node_type == NodeType.Element && an.hasTag("table")) {
+                            if (cp_attr := an.getAttribute("cellpadding")) {
+                                let cp_str = std.mem.trim(u8, cp_attr, " \t\r\n");
+                                if (cp_str.len > 2 && std.ascii.endsWithIgnoreCase(cp_str, "px")) {
+                                    cp_str = std.mem.trim(u8, cp_str[0 .. cp_str.len - 2], " \t\r\n");
+                                }
+                                if (cp_str.len > 0 && cp_str[cp_str.len - 1] != '%') {
+                                    if (tbl_cp_px := std.fmt.parseFloat(f32, cp_str) catch null) {
+                                        if (std.math.isFinite(tbl_cp_px) && tbl_cp_px >= 0.0) {
+                                            const pad_lpa = LengthPercentageOrAuto.px(tbl_cp_px);
+                                            style.padding_top = pad_lpa;
+                                            style.padding_right = pad_lpa;
+                                            style.padding_bottom = pad_lpa;
+                                            style.padding_left = pad_lpa;
+                                        }
+                                    }
+                                }
+                            }
+                            found_tbl = true;
+                            break;
+                        }
+                        anc = an.parent;
+                    }
+                    * = found_tbl;
+                }
+            }
+
             // 1. Match stylesheet rules in source order
             const is_range_input = node.hasTag("input") && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "range");
             let placeholder_color_raw: []const u8 = "";
