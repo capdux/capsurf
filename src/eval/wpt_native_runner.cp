@@ -3300,8 +3300,25 @@ fn wptRenderHtmlToRgba(
     StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
     wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
 
+    let doc_url_buf = std.ArrayListUnmanaged(u8).empty;
+    defer doc_url_buf.deinit(allocator);
+    let doc_url: []const u8 = "";
+    if (wpt_root.len > 0 && rel_path.len > 0) {
+        let trimmed_rel = rel_path;
+        while (trimmed_rel.len > 0 && trimmed_rel[0] == '/') {
+            trimmed_rel = trimmed_rel[1..];
+        }
+        if (trimmed_rel.len > 0) {
+            const base_origin = if (std.mem.indexOf(u8, trimmed_rel, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
+            doc_url_buf.appendSlice(allocator, base_origin)?;
+            doc_url_buf.appendSlice(allocator, trimmed_rel)?;
+            doc_url = doc_url_buf.items;
+        }
+    }
+
     let layout = LayoutTree.init(allocator, vw, vh)?;
     defer layout.deinit();
+    layout.doc_url = doc_url;
 
     let node_count = doc.nodeCount();
     let alloc_count = @max(node_count, @as(usize, 1));
@@ -3345,22 +3362,6 @@ fn wptRenderHtmlToRgba(
     let nid: usize = 0;
     while (nid < node_count) : (nid += 1) {
         rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
-    }
-
-    let doc_url_buf = std.ArrayListUnmanaged(u8).empty;
-    defer doc_url_buf.deinit(allocator);
-    let doc_url: []const u8 = "";
-    if (wpt_root.len > 0 && rel_path.len > 0) {
-        let trimmed_rel = rel_path;
-        while (trimmed_rel.len > 0 && trimmed_rel[0] == '/') {
-            trimmed_rel = trimmed_rel[1..];
-        }
-        if (trimmed_rel.len > 0) {
-            const base_origin = if (std.mem.indexOf(u8, trimmed_rel, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
-            doc_url_buf.appendSlice(allocator, base_origin)?;
-            doc_url_buf.appendSlice(allocator, trimmed_rel)?;
-            doc_url = doc_url_buf.items;
-        }
     }
 
     const vw_u32 = @as(u32, @intFromFloat(vw));

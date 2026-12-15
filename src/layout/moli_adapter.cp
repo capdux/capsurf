@@ -901,7 +901,7 @@ pub fn computeMoliProjectedBoxes(
     viewport_w: f32,
     viewport_h: f32,
 ): std.ArrayList(MoliProjectedBox)! {
-    return computeMoliProjectedBoxesWithSticky(allocator, doc, styles, viewport_w, viewport_h, []);
+    return computeMoliProjectedBoxesWithSticky(allocator, doc, styles, viewport_w, viewport_h, [], "");
 }
 
 pub fn computeMoliProjectedBoxesWithSticky(
@@ -911,6 +911,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
     viewport_w: f32,
     viewport_h: f32,
     sticky_sb: []const u8,
+    doc_url: []const u8,
 ): std.ArrayList(MoliProjectedBox)! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 600.0;
@@ -1063,6 +1064,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
         eff_vw,
         eff_vh,
         sticky_sb,
+        doc_url,
     )?;
     defer moli_tree.deinit();
 

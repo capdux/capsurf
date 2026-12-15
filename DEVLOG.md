@@ -5856,3 +5856,7 @@
 ### Phase 1658 (2026-12-15)
 - Closed 5 WebIDL binding defects (`fragment_shadow_impl.cp`, `url_impl.cp`, `traversal_impl.cp`, `window_core_env_impl.cp`, `cssom_rules_impl.cp`), lifting `/webidl/ecmascript-binding/` to **`23/41`**.
 - **Strategic pivot**: SQL error-signature clustering revealed **4 systemic bottlenecks account for >85% of all remaining failures** — led by `wasm/` (`345` files, `142,776` subtests = `66.9%` of all failing subtests), where `window_tail_globals_impl.cp:2809` is currently a 4-module stub despite `vendor/wasm-micro-runtime` (WAMR) already being vendored. Switching Phase 1659+ from leaf-directory chasing to systemic high-leverage fixes.
+
+### Phase 1659 (2026-12-15)
+- **Systemic pivot immediately paid off (+56 PASS files in ONE 4-line fix!)**: `strace` proved the 68 identical `diff_pixels=9216` reftests in `css/CSS2/backgrounds/` were caused by `td_sniffLocalImageDims` missing `doc_url`, collapsing attributeless `<img>` references to `0×0`. Threading `doc_url` through `layout.cp` → `moli_adapter.cp` → `taffy_driver.cp` flipped **`/css/CSS2/backgrounds/` `98/231 → 154/231 (+56 files!)`**.
+- Compiled **WAMR 2.4.3** (`vendor/wasm-micro-runtime/build-capsurf/libiwasm.a`, 751 KB, `FAST_INTERP=1, SIMD=1, BULK_MEMORY=1, MULTI_MODULE=1, REF_TYPES=1`), created `src/js/wasm_rt.cp`, and wired it into `window_tail_globals_impl.cp`. Phase 1660 is finishing `WebAssembly.Table`/`Global` and `wtgWasmCompile` harness wiring while attacking `editing/run/`.

@@ -243,6 +243,7 @@ pub struct LayoutTree {
     bfc_float_right_bottom: f32 = 0.0;
     use_moli_engine: bool = true;
     cq_sticky_sb: []const u8 = [];
+    doc_url: []const u8 = "";
 
     static fn parseSvgTranslate(attr: []const u8): [2]f32 {
         let tx: f32 = 0.0;
@@ -5065,6 +5066,7 @@ pub struct LayoutTree {
             _.viewport_width,
             _.viewport_height,
             _.cq_sticky_sb,
+            _.doc_url,
         )?;
         defer projected.deinit(_.allocator);
 

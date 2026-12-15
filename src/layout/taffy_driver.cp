@@ -319,6 +319,7 @@ struct TaffyDriverCtx {
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
+    doc_url: []const u8 = "",
     stats: TaffyBuildStats = TaffyBuildStats{},
 
     fn deinit(*_) {
@@ -1715,7 +1716,7 @@ fn td_trySniffPrefixedPath(prefix: []const u8, rel: []const u8): ImageDims? {
     return td_trySniffImagePath(buf[0 .. prefix.len + rel.len]);
 }
 
-fn td_sniffLocalImageDims(raw_src: []const u8): ImageDims? {
+fn td_sniffLocalImageDims(raw_src: []const u8, doc_url: []const u8): ImageDims? {
     let clean = std.mem.trim(u8, raw_src, " \t\r\n");
     if (clean.len == 0) return null;
     if (hash_i := std.mem.indexOfScalar(u8, clean, '#')) {
@@ -1725,6 +1726,60 @@ fn td_sniffLocalImageDims(raw_src: []const u8): ImageDims? {
         clean = clean[0..q_i];
     }
     if (clean.len == 0) return null;
+
+    if (std.mem.indexOf(u8, clean, "://") == null && doc_url.len > 0) {
+        let base_path: []const u8 = "";
+        if (std.mem.startsWith(u8, doc_url, "http://web-platform.test:8000/")) {
+            base_path = doc_url[30..];
+        } else if (std.mem.startsWith(u8, doc_url, "https://web-platform.test:8443/")) {
+            base_path = doc_url[31..];
+        } else if (std.mem.startsWith(u8, doc_url, "http://127.0.0.1:8000/")) {
+            base_path = doc_url[22..];
+        }
+        if (base_path.len > 0) {
+            if (clean[0] == '/') {
+                if (d := td_trySniffPrefixedPath("test/wpt/.wpt", clean)) return d;
+                if (d := td_trySniffPrefixedPath("/data/dev/capsurf/test/wpt/.wpt", clean)) return d;
+            } else {
+                let dir_end: usize = 0;
+                if (ls := std.mem.lastIndexOfScalar(u8, base_path, '/')) {
+                    dir_end = ls + 1;
+                }
+                let dir = base_path[0..dir_end];
+                let rel_src = clean;
+                let ok = true;
+                while (true) {
+                    if (std.mem.startsWith(u8, rel_src, "./")) {
+                        rel_src = rel_src[2..];
+                    } else if (std.mem.startsWith(u8, rel_src, "../")) {
+                        rel_src = rel_src[3..];
+                        if (dir.len == 0) {
+                            ok = false;
+                            break;
+                        }
+                        const trimmed = dir[0 .. dir.len - 1];
+                        if (prev_slash := std.mem.lastIndexOfScalar(u8, trimmed, '/')) {
+                            dir = trimmed[0 .. prev_slash + 1];
+                        } else {
+                            dir = "";
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if (ok) {
+                    let joined_buf: [512]u8 = [0; 512];
+                    if (joined := std.fmt.bufPrint(&joined_buf, "{s}{s}", .{ dir, rel_src }) catch null) {
+                        if (std.mem.indexOf(u8, joined, "..") == null) {
+                            if (d := td_trySniffPrefixedPath("test/wpt/.wpt/", joined)) return d;
+                            if (d := td_trySniffPrefixedPath("/data/dev/capsurf/test/wpt/.wpt/", joined)) return d;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (std.mem.startsWith(u8, clean, "file://")) {
         clean = clean[7..];
     } else if (scheme_i := std.mem.indexOf(u8, clean, "://")) {
@@ -1737,7 +1792,8 @@ fn td_sniffLocalImageDims(raw_src: []const u8): ImageDims? {
     }
     if (d := td_trySniffImagePath(clean)) return d;
     if (clean.len > 0 && clean[0] == '/') {
-        return td_trySniffPrefixedPath("test/wpt/.wpt", clean);
+        if (d := td_trySniffPrefixedPath("test/wpt/.wpt", clean)) return d;
+        return td_trySniffPrefixedPath("/data/dev/capsurf/test/wpt/.wpt", clean);
     }
     if (d := td_trySniffPrefixedPath("test/wpt/.wpt/css/css-flexbox/", clean)) return d;
     return td_trySniffPrefixedPath("test/wpt/.wpt/", clean);
@@ -2066,7 +2122,7 @@ fn td_applyReplacedMeasurement(
                     }
                 }
                 if (svg_data_w == null && svg_data_h == null) {
-                    if (dims := td_sniffLocalImageDims(src_attr)) {
+                    if (dims := td_sniffLocalImageDims(src_attr, ctx.doc_url)) {
                         svg_data_w = @floatFromInt(dims.width);
                         svg_data_h = @floatFromInt(dims.height);
                     }
@@ -5257,6 +5313,7 @@ pub fn computeMoliLayoutWithGridTracks(
         viewport_w,
         viewport_h,
         [],
+        "",
     );
 }
 
@@ -5270,6 +5327,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     viewport_w: f32,
     viewport_h: f32,
     sticky_sb: []const u8,
+    doc_url: []const u8,
 ): MoliLayoutTree! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
@@ -5316,6 +5374,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
         viewport_w: eff_vw,
         viewport_h: eff_vh,
+        doc_url: doc_url,
     };
     defer ctx.deinit();
 
