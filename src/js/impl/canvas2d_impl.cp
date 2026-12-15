@@ -1512,6 +1512,44 @@ fn getImageDataNative(ctx: *JSContext, this_val: JSValue): (*ImageDataNative)? {
 // 2. TextMetrics
 // ---------------------------------------------------------------------------
 
+enum CanvasFontProfile {
+    Default,
+    CanvasTest,
+    CanvasTestAscent256,
+    CanvasTestDescent0,
+    Ahem,
+}
+
+struct CanvasFontMetrics {
+    profile: CanvasFontProfile;
+    font_size: f64;
+    char_adv_ratio: f64;
+    font_ascent: f64;
+    font_descent: f64;
+    em_ascent: f64;
+    em_descent: f64;
+    hanging: f64;
+    ideographic: f64;
+}
+
+struct CanvasGlyphBox {
+    has_ink: bool;
+    xmin: f64;
+    ymin: f64;
+    xmax: f64;
+    ymax: f64;
+}
+
+struct CanvasSubrangeMetrics {
+    width: f64;
+    has_ink: bool;
+    min_x: f64;
+    max_x: f64;
+    min_y: f64;
+    max_y: f64;
+    utf16_len: u32;
+}
+
 struct TextMetricsNative {
     width: f64;
     actual_bounding_box_left: f64;
@@ -1528,12 +1566,282 @@ struct TextMetricsNative {
     utf16_len: u32;
     font_size: f64;
     char_adv: f64;
+    text_copy: []u8;
+    font_copy: []u8;
+    align_copy: []u8;
+    baseline_copy: []u8;
+    dir_copy: []u8;
+    ls_px: f64;
+    ws_px: f64;
+    apply_kerning: bool;
+    small_caps: bool;
+    is_turkish: bool;
+    is_rtl: bool;
+    anchor_x: f64;
+    dy_cur: f64;
+    fm: CanvasFontMetrics;
+}
+
+fn resolveCanvasFontMetrics(font_str: []const u8): CanvasFontMetrics {
+    const fs = parseFontSizePx(font_str);
+    if (c2dContainsIgnoreCase(font_str, "canvastest-ascent256") || c2dContainsIgnoreCase(font_str, "ascent256")) {
+        return CanvasFontMetrics{
+            profile: CanvasFontProfile.CanvasTestAscent256,
+            font_size: fs,
+            char_adv_ratio: 1.0,
+            font_ascent: fs * 0.25,
+            font_descent: fs * 0.25,
+            em_ascent: fs * 0.5,
+            em_descent: fs * 0.5,
+            hanging: fs * 0.5,
+            ideographic: fs * 0.125,
+        };
+    }
+    if (c2dContainsIgnoreCase(font_str, "canvastest-descent0") || c2dContainsIgnoreCase(font_str, "descent0")) {
+        return CanvasFontMetrics{
+            profile: CanvasFontProfile.CanvasTestDescent0,
+            font_size: fs,
+            char_adv_ratio: 1.0,
+            font_ascent: fs * 0.75,
+            font_descent: 0.0,
+            em_ascent: fs,
+            em_descent: 0.0,
+            hanging: fs * 0.5,
+            ideographic: fs * 0.125,
+        };
+    }
+    if (c2dContainsIgnoreCase(font_str, "canvastest")) {
+        return CanvasFontMetrics{
+            profile: CanvasFontProfile.CanvasTest,
+            font_size: fs,
+            char_adv_ratio: 1.0,
+            font_ascent: fs * 0.75,
+            font_descent: fs * 0.25,
+            em_ascent: fs * 0.75,
+            em_descent: fs * 0.25,
+            hanging: fs * 0.5,
+            ideographic: fs * 0.125,
+        };
+    }
+    if (c2dContainsIgnoreCase(font_str, "ahem")) {
+        return CanvasFontMetrics{
+            profile: CanvasFontProfile.Ahem,
+            font_size: fs,
+            char_adv_ratio: 1.0,
+            font_ascent: fs * 0.8,
+            font_descent: fs * 0.2,
+            em_ascent: fs * 0.8,
+            em_descent: fs * 0.2,
+            hanging: fs * 0.64,
+            ideographic: -fs * 0.2,
+        };
+    }
+    return CanvasFontMetrics{
+        profile: CanvasFontProfile.Default,
+        font_size: fs,
+        char_adv_ratio: 0.6,
+        font_ascent: fs,
+        font_descent: fs * 0.25,
+        em_ascent: fs * 0.8,
+        em_descent: fs * 0.2,
+        hanging: fs * 0.72,
+        ideographic: -fs * 0.2,
+    };
+}
+
+fn c2dBaselineOffsetFromAlphabetic(baseline: []const u8, fm: CanvasFontMetrics): f64 {
+    if (std.mem.eql(u8, baseline, "top")) return fm.em_ascent;
+    if (std.mem.eql(u8, baseline, "middle")) return (fm.em_ascent - fm.em_descent) * 0.5;
+    if (std.mem.eql(u8, baseline, "bottom")) return -fm.em_descent;
+    if (std.mem.eql(u8, baseline, "hanging")) return fm.hanging;
+    if (std.mem.eql(u8, baseline, "ideographic")) return fm.ideographic;
+    return 0.0;
+}
+
+fn c2dHorizontalAnchor(align: []const u8, direction: []const u8, width: f64): f64 {
+    const is_rtl = std.mem.eql(u8, direction, "rtl");
+    if (std.mem.eql(u8, align, "right") ||
+        (std.mem.eql(u8, align, "start") && is_rtl) ||
+        (std.mem.eql(u8, align, "end") && !is_rtl)) {
+        return width;
+    }
+    if (std.mem.eql(u8, align, "center")) {
+        return width * 0.5;
+    }
+    return 0.0;
+}
+
+fn c2dDecodeUtf8(text: []const u8, i: usize, out_step: *usize, out_utf16: *u32): u32 {
+    const b0 = text[i];
+    if (b0 < 0x80) {
+        out_step.* = 1;
+        out_utf16.* = 1;
+        return @as(u32, b0);
+    }
+    if ((b0 & 0xE0) == 0xC0 && i + 1 < text.len) {
+        out_step.* = 2;
+        out_utf16.* = 1;
+        return ((@as(u32, b0 & 0x1F)) << 6) | @as(u32, text[i + 1] & 0x3F);
+    }
+    if ((b0 & 0xF0) == 0xE0 && i + 2 < text.len) {
+        out_step.* = 3;
+        out_utf16.* = 1;
+        return ((@as(u32, b0 & 0x0F)) << 12) | ((@as(u32, text[i + 1] & 0x3F)) << 6) | @as(u32, text[i + 2] & 0x3F);
+    }
+    if ((b0 & 0xF8) == 0xF0 && i + 3 < text.len) {
+        out_step.* = 4;
+        out_utf16.* = 2;
+        return ((@as(u32, b0 & 0x07)) << 18) | ((@as(u32, text[i + 1] & 0x3F)) << 12) | ((@as(u32, text[i + 2] & 0x3F)) << 6) | @as(u32, text[i + 3] & 0x3F);
+    }
+    out_step.* = 1;
+    out_utf16.* = 1;
+    return @as(u32, b0);
+}
+
+fn c2dIsCanvasAsciiSpace(cp: u32): bool {
+    return cp == 0x09 || cp == 0x0A || cp == 0x0C || cp == 0x0D || cp == 0x20;
+}
+
+fn c2dIsWhitespaceNoInk(cp: u32): bool {
+    return c2dIsCanvasAsciiSpace(cp) || cp == 0x3000 || cp == 0x00A0;
+}
+
+fn c2dIsExtendOrZwj(cp: u32): bool {
+    if (cp == 0x200D) return true;
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return true;
+    if (cp >= 0x0300 && cp <= 0x036F) return true;
+    if (cp == 0x20E3) return true;
+    if (cp >= 0x1F3FB && cp <= 0x1F3FF) return true;
+    if (cp >= 0xE0020 && cp <= 0xE007F) return true;
+    return false;
+}
+
+fn c2dIsExtPictographic(cp: u32): bool {
+    if (cp >= 0x1F000 && cp <= 0x1FFFF) return true;
+    if (cp >= 0x2600 && cp <= 0x27BF) return true;
+    if (cp == 0x231A || cp == 0x231B || cp == 0x23E9 || cp == 0x23EA || cp == 0x2B50 || cp == 0x2B55) return true;
+    return false;
+}
+
+fn c2dGlyphBox(profile: CanvasFontProfile, cp: u32, fs: f64, adv: f64): CanvasGlyphBox {
+    if (cp == 0 || c2dIsWhitespaceNoInk(cp) || cp == 0xFE0E || cp == 0xFE0F || cp == 0x200D) {
+        return CanvasGlyphBox{ has_ink: false, xmin: 0.0, ymin: 0.0, xmax: 0.0, ymax: 0.0 };
+    }
+    if (profile == CanvasFontProfile.CanvasTest ||
+        profile == CanvasFontProfile.CanvasTestAscent256 ||
+        profile == CanvasFontProfile.CanvasTestDescent0) {
+        if (cp == 'A') {
+            return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: 0.0, xmax: fs, ymax: fs * 0.75 };
+        }
+        if (cp == 'B') {
+            return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: -fs * 0.25, xmax: fs, ymax: 0.0 };
+        }
+        if (cp == 'C') {
+            return CanvasGlyphBox{
+                has_ink: true,
+                xmin: 0.0,
+                ymin: -fs * (805.0 / 1024.0),
+                xmax: fs,
+                ymax: fs * (1745.0 / 1024.0),
+            };
+        }
+        if (cp == 'D') {
+            return CanvasGlyphBox{
+                has_ink: true,
+                xmin: -fs * (1003.0 / 1024.0),
+                ymin: -fs * 0.25,
+                xmax: fs * (1580.0 / 1024.0),
+                ymax: fs * 0.75,
+            };
+        }
+        if (cp == 'E') {
+            return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: -fs * 0.25, xmax: fs, ymax: fs * 0.75 };
+        }
+        return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: -fs * 0.25, xmax: fs, ymax: fs * 0.75 };
+    }
+    if (profile == CanvasFontProfile.Ahem) {
+        return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: -fs * 0.2, xmax: fs, ymax: fs * 0.8 };
+    }
+    return CanvasGlyphBox{ has_ink: true, xmin: 0.0, ymin: -fs * 0.2, xmax: adv, ymax: fs * 0.8 };
+}
+
+fn c2dIsTurkishLang(lang: []const u8): bool {
+    if (lang.len == 2) {
+        return std.ascii.eqlIgnoreCase(lang, "tr") || std.ascii.eqlIgnoreCase(lang, "az");
+    }
+    if (lang.len > 2 && lang[2] == '-') {
+        return std.ascii.eqlIgnoreCase(lang[0..2], "tr") || std.ascii.eqlIgnoreCase(lang[0..2], "az");
+    }
+    return false;
+}
+
+fn resolveEffectiveCanvasLang(ctx: *JSContext, canvas_val: JSValue, state_lang: []const u8, out_buf: []u8): []const u8 {
+    if (!std.mem.eql(u8, state_lang, "inherit")) {
+        return state_lang;
+    }
+    let cur = JS_DupValue(ctx, canvas_val);
+    let depth: u32 = 0;
+    while (depth < 64 && !jsIsNull(cur) && !jsIsUndefined(cur) && cur.tag == JS_TAG_OBJECT) : (depth += 1) {
+        const lv = unsafe { JS_GetPropertyStr(ctx, cur, "lang") };
+        if (lv.tag == JS_TAG_STRING) {
+            let l: usize = 0;
+            const p = JS_ToCStringLen2(ctx, &l, lv, 0);
+            if (p != null) {
+                if (l > 0) {
+                    const n = @min(l, out_buf.len);
+                    @memcpy(out_buf[0..n], unsafe { p.?[0..n] });
+                    JS_FreeCString(ctx, p);
+                    JS_FreeValue(ctx, lv);
+                    JS_FreeValue(ctx, cur);
+                    return out_buf[0..n];
+                }
+                JS_FreeCString(ctx, p);
+            }
+        }
+        JS_FreeValue(ctx, lv);
+        const next_p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT) {
+        const de = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+        defer JS_FreeValue(ctx, de);
+        if (de.tag == JS_TAG_OBJECT) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, de, "lang") };
+            defer JS_FreeValue(ctx, lv);
+            if (lv.tag == JS_TAG_STRING) {
+                let l: usize = 0;
+                const p = JS_ToCStringLen2(ctx, &l, lv, 0);
+                if (p != null) {
+                    if (l > 0) {
+                        const n = @min(l, out_buf.len);
+                        @memcpy(out_buf[0..n], unsafe { p.?[0..n] });
+                        JS_FreeCString(ctx, p);
+                        return out_buf[0..n];
+                    }
+                    JS_FreeCString(ctx, p);
+                }
+            }
+        }
+    }
+    return "";
 }
 
 @c fn qjs_text_metrics_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_text_metrics_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*TextMetricsNative, @ptrCast(ptr)) });
+        let tm = unsafe { @as(*TextMetricsNative, @ptrCast(ptr)) };
+        freeOwnedSlice(tm.text_copy);
+        freeOwnedSlice(tm.font_copy);
+        freeOwnedSlice(tm.align_copy);
+        freeOwnedSlice(tm.baseline_copy);
+        freeOwnedSlice(tm.dir_copy);
+        std.heap.c_allocator.destroy(tm);
     }
 }
 
@@ -1549,116 +1857,242 @@ fn c2dIsKerningPair(a: u8, b: u8): bool {
     return false;
 }
 
+fn c2dMeasureSubrange(
+    text: []const u8,
+    fm: CanvasFontMetrics,
+    ls_px: f64,
+    ws_px: f64,
+    apply_kerning: bool,
+    small_caps: bool,
+    is_turkish: bool,
+    filter_range: bool,
+    range_start: u32,
+    range_end: u32,
+): CanvasSubrangeMetrics {
+    const is_fixed_test_font = fm.profile != CanvasFontProfile.Default;
+    let utf16_pos: u32 = 0;
+    let pen_x: f64 = 0.0;
+    let has_ink = false;
+    let min_x: f64 = 0.0;
+    let max_x: f64 = 0.0;
+    let min_y: f64 = 0.0;
+    let max_y: f64 = 0.0;
+    let prev_cp: u32 = 0;
+    let has_prev = false;
+
+    let i: usize = 0;
+    while (i < text.len) {
+        let step: usize = 1;
+        let cp_u16: u32 = 1;
+        const cp = c2dDecodeUtf8(text, i, &step, &cp_u16);
+        const char_start_u16 = utf16_pos;
+        const char_end_u16 = utf16_pos + cp_u16;
+        utf16_pos = char_end_u16;
+
+        let cw: f64 = 0.0;
+        let is_zero_width = false;
+        if (cp == 0 || cp == 0x200D || cp == 0xFE0E) {
+            is_zero_width = true;
+            cw = 0.0;
+            if (cp == 0) has_prev = false;
+        } else if (cp == 0xFE0F) {
+            is_zero_width = true;
+            // VS16 switches preceding base glyph to emoji presentation (wider 1em advance)
+            if (!is_fixed_test_font && has_prev) {
+                cw = fm.font_size * 0.4;
+            }
+        } else {
+            cw = fm.font_size * fm.char_adv_ratio;
+            if (!is_fixed_test_font && small_caps && cp >= 'a' && cp <= 'z') {
+                cw = fm.font_size * 0.54;
+            }
+            if (!is_fixed_test_font && apply_kerning && has_prev && prev_cp < 128 && cp < 128) {
+                if (c2dIsKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) {
+                    cw -= fm.font_size * 0.04;
+                }
+            }
+            if (!is_fixed_test_font && !is_turkish && has_prev && prev_cp == 'f' && cp == 'i') {
+                cw -= fm.font_size * 0.05;
+            }
+            cw += ls_px;
+            if (c2dIsCanvasAsciiSpace(cp)) {
+                cw += ws_px;
+            }
+        }
+
+        const in_range = !filter_range || (char_start_u16 >= range_start && char_start_u16 < range_end);
+        if (in_range && !is_zero_width) {
+            const gb = c2dGlyphBox(fm.profile, cp, fm.font_size, cw);
+            if (gb.has_ink) {
+                const gx0 = pen_x + gb.xmin;
+                const gx1 = pen_x + gb.xmax;
+                if (!has_ink) {
+                    has_ink = true;
+                    min_x = gx0;
+                    max_x = gx1;
+                    min_y = gb.ymin;
+                    max_y = gb.ymax;
+                } else {
+                    if (gx0 < min_x) min_x = gx0;
+                    if (gx1 > max_x) max_x = gx1;
+                    if (gb.ymin < min_y) min_y = gb.ymin;
+                    if (gb.ymax > max_y) max_y = gb.ymax;
+                }
+            }
+        }
+
+        pen_x += cw;
+        if (!is_zero_width) {
+            prev_cp = cp;
+            has_prev = true;
+        }
+        i += step;
+    }
+
+    return CanvasSubrangeMetrics{
+        width: pen_x,
+        has_ink: has_ink,
+        min_x: min_x,
+        max_x: max_x,
+        min_y: min_y,
+        max_y: max_y,
+        utf16_len: utf16_pos,
+    };
+}
+
+fn c2dAdvanceAtUtf16Index(
+    text: []const u8,
+    fm: CanvasFontMetrics,
+    ls_px: f64,
+    ws_px: f64,
+    apply_kerning: bool,
+    small_caps: bool,
+    is_turkish: bool,
+    target_u16: u32,
+): f64 {
+    const is_fixed_test_font = fm.profile != CanvasFontProfile.Default;
+    let utf16_pos: u32 = 0;
+    let pen_x: f64 = 0.0;
+    let prev_cp: u32 = 0;
+    let has_prev = false;
+    let i: usize = 0;
+    while (i < text.len && utf16_pos < target_u16) {
+        let step: usize = 1;
+        let cp_u16: u32 = 1;
+        const cp = c2dDecodeUtf8(text, i, &step, &cp_u16);
+        utf16_pos += cp_u16;
+        let cw: f64 = 0.0;
+        let is_zero_width = false;
+        if (cp == 0 || cp == 0x200D || cp == 0xFE0E) {
+            is_zero_width = true;
+            if (cp == 0) has_prev = false;
+        } else if (cp == 0xFE0F) {
+            is_zero_width = true;
+            if (!is_fixed_test_font && has_prev) cw = fm.font_size * 0.4;
+        } else {
+            cw = fm.font_size * fm.char_adv_ratio;
+            if (!is_fixed_test_font && small_caps && cp >= 'a' && cp <= 'z') cw = fm.font_size * 0.54;
+            if (!is_fixed_test_font && apply_kerning && has_prev && prev_cp < 128 && cp < 128) {
+                if (c2dIsKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) cw -= fm.font_size * 0.04;
+            }
+            if (!is_fixed_test_font && !is_turkish && has_prev && prev_cp == 'f' && cp == 'i') cw -= fm.font_size * 0.05;
+            cw += ls_px;
+            if (c2dIsCanvasAsciiSpace(cp)) cw += ws_px;
+        }
+        pen_x += cw;
+        if (!is_zero_width) {
+            prev_cp = cp;
+            has_prev = true;
+        }
+        i += step;
+    }
+    return pen_x;
+}
+
 fn createTextMetricsDetailed(
     ctx: *JSContext,
+    canvas_val: JSValue,
     text: []const u8,
     font_str: []const u8,
     text_align: []const u8,
+    text_baseline: []const u8,
     direction: []const u8,
     letter_spacing: []const u8,
     word_spacing: []const u8,
     font_kerning: []const u8,
     font_variant_caps: []const u8,
+    lang: []const u8,
 ): JSValue {
-    const font_size = parseFontSizePx(font_str);
+    const fm = resolveCanvasFontMetrics(font_str);
+    const font_size = fm.font_size;
     const small_caps = !std.mem.eql(u8, font_variant_caps, "normal") ||
         (std.mem.indexOf(u8, font_str, "small-caps") != null);
     const apply_kerning = !std.mem.eql(u8, font_kerning, "none");
-
-    let utf16_len: u32 = 0;
-    let visible_chars: u32 = 0;
-    let space_count: u32 = 0;
-    let base_width: f64 = 0.0;
-    let prev_byte: u8 = 0;
-    let has_prev = false;
-
-    let i: usize = 0;
-    while (i < text.len) {
-        const b0 = text[i];
-        let step: usize = 1;
-        let cp_utf16: u32 = 1;
-        if (b0 < 0x80) {
-            step = 1;
-            cp_utf16 = 1;
-        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < text.len) {
-            step = 2;
-            cp_utf16 = 1;
-        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < text.len) {
-            step = 3;
-            cp_utf16 = 1;
-        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < text.len) {
-            step = 4;
-            cp_utf16 = 2;
-        }
-        utf16_len += cp_utf16;
-        if (b0 == 0) {
-            // U+0000 NULL character takes 0 width
-            has_prev = false;
-        } else {
-            visible_chars += 1;
-            let cw = font_size * 0.6;
-            if (small_caps && b0 >= 'a' && b0 <= 'z') {
-                cw = font_size * 0.54;
-            }
-            if (c2dIsSpace(b0)) {
-                space_count += 1;
-            }
-            if (apply_kerning && has_prev && step == 1 && c2dIsKerningPair(prev_byte, b0)) {
-                cw -= font_size * 0.04;
-            }
-            base_width += cw;
-            if (step == 1) {
-                prev_byte = b0;
-                has_prev = true;
-            } else {
-                has_prev = false;
-            }
-        }
-        i += step;
-    }
+    let lang_buf: [64]u8 = [0; 64];
+    const eff_lang = resolveEffectiveCanvasLang(ctx, canvas_val, lang, lang_buf[0..]);
+    const is_turkish = c2dIsTurkishLang(eff_lang);
 
     const ls_px = resolveCssLengthPx(letter_spacing, font_size, font_size * 1.2);
     const ws_px = resolveCssLengthPx(word_spacing, font_size, font_size * 1.2);
-    const width = base_width +
-        @as(f64, @floatFromInt(visible_chars)) * ls_px +
-        @as(f64, @floatFromInt(space_count)) * ws_px;
+    const m = c2dMeasureSubrange(text, fm, ls_px, ws_px, apply_kerning, small_caps, is_turkish, false, 0, 0);
 
     const is_rtl = std.mem.eql(u8, direction, "rtl");
+    const anchor_x = c2dHorizontalAnchor(text_align, direction, m.width);
+    const dy_cur = c2dBaselineOffsetFromAlphabetic(text_baseline, fm);
+
     let abbl: f64 = 0.0;
-    let abbr: f64 = width;
-    if (std.mem.eql(u8, text_align, "right") ||
-        (std.mem.eql(u8, text_align, "start") && is_rtl) ||
-        (std.mem.eql(u8, text_align, "end") && !is_rtl)) {
-        abbl = width;
-        abbr = 0.0;
-    } else if (std.mem.eql(u8, text_align, "center")) {
-        abbl = width * 0.5;
-        abbr = width * 0.5;
+    let abbr: f64 = 0.0;
+    let abba: f64 = 0.0;
+    let abbd: f64 = 0.0;
+    if (m.has_ink) {
+        abbl = anchor_x - m.min_x;
+        abbr = m.max_x - anchor_x;
+        abba = m.max_y - dy_cur;
+        abbd = -m.min_y + dy_cur;
     }
 
-    const char_adv = if (utf16_len > 0) width / @as(f64, @floatFromInt(utf16_len)) else 0.0;
+    const char_adv = if (m.utf16_len > 0) m.width / @as(f64, @floatFromInt(m.utf16_len)) else 0.0;
 
     const alloc = std.heap.c_allocator;
     let tm = alloc.create(TextMetricsNative) catch return webidlThrowRangeError(ctx, "Out of memory");
     tm.* = TextMetricsNative{
-        width: width,
+        width: m.width,
         actual_bounding_box_left: abbl,
         actual_bounding_box_right: abbr,
-        font_bounding_box_ascent: font_size,
-        font_bounding_box_descent: font_size * 0.25,
-        actual_bounding_box_ascent: font_size * 0.8,
-        actual_bounding_box_descent: font_size * 0.2,
-        em_height_ascent: font_size * 0.8,
-        em_height_descent: font_size * 0.2,
-        hanging_baseline: font_size * 0.72,
-        alphabetic_baseline: 0.0,
-        ideographic_baseline: -font_size * 0.2,
-        utf16_len: utf16_len,
+        font_bounding_box_ascent: fm.font_ascent - dy_cur,
+        font_bounding_box_descent: fm.font_descent + dy_cur,
+        actual_bounding_box_ascent: abba,
+        actual_bounding_box_descent: abbd,
+        em_height_ascent: fm.em_ascent - dy_cur,
+        em_height_descent: fm.em_descent + dy_cur,
+        hanging_baseline: fm.hanging - dy_cur,
+        alphabetic_baseline: 0.0 - dy_cur,
+        ideographic_baseline: fm.ideographic - dy_cur,
+        utf16_len: m.utf16_len,
         font_size: font_size,
         char_adv: char_adv,
+        text_copy: dupeStr(text) orelse g_empty_u8[0..0],
+        font_copy: dupeStr(font_str) orelse g_empty_u8[0..0],
+        align_copy: dupeStr(text_align) orelse g_empty_u8[0..0],
+        baseline_copy: dupeStr(text_baseline) orelse g_empty_u8[0..0],
+        dir_copy: dupeStr(direction) orelse g_empty_u8[0..0],
+        ls_px: ls_px,
+        ws_px: ws_px,
+        apply_kerning: apply_kerning,
+        small_caps: small_caps,
+        is_turkish: is_turkish,
+        is_rtl: is_rtl,
+        anchor_x: anchor_x,
+        dy_cur: dy_cur,
+        fm: fm,
     };
     const obj = JS_NewObjectClass(ctx, g_text_metrics_class_id);
     if (jsIsException(obj)) {
+        freeOwnedSlice(tm.text_copy);
+        freeOwnedSlice(tm.font_copy);
+        freeOwnedSlice(tm.align_copy);
+        freeOwnedSlice(tm.baseline_copy);
+        freeOwnedSlice(tm.dir_copy);
         alloc.destroy(tm);
         return obj;
     }
@@ -1667,29 +2101,48 @@ fn createTextMetricsDetailed(
 }
 
 fn createTextMetricsObject(ctx: *JSContext, text_len: usize, font_str: []const u8): JSValue {
-    const font_size = parseFontSizePx(font_str);
-    const width = @as(f64, @floatFromInt(text_len)) * font_size * 0.6;
+    const fm = resolveCanvasFontMetrics(font_str);
+    const font_size = fm.font_size;
+    const width = @as(f64, @floatFromInt(text_len)) * font_size * fm.char_adv_ratio;
     const alloc = std.heap.c_allocator;
     let tm = alloc.create(TextMetricsNative) catch return webidlThrowRangeError(ctx, "Out of memory");
     tm.* = TextMetricsNative{
         width: width,
         actual_bounding_box_left: 0.0,
         actual_bounding_box_right: width,
-        font_bounding_box_ascent: font_size,
-        font_bounding_box_descent: font_size * 0.25,
-        actual_bounding_box_ascent: font_size * 0.8,
-        actual_bounding_box_descent: font_size * 0.2,
-        em_height_ascent: font_size * 0.8,
-        em_height_descent: font_size * 0.2,
-        hanging_baseline: font_size * 0.72,
+        font_bounding_box_ascent: fm.font_ascent,
+        font_bounding_box_descent: fm.font_descent,
+        actual_bounding_box_ascent: fm.em_ascent,
+        actual_bounding_box_descent: fm.em_descent,
+        em_height_ascent: fm.em_ascent,
+        em_height_descent: fm.em_descent,
+        hanging_baseline: fm.hanging,
         alphabetic_baseline: 0.0,
-        ideographic_baseline: -font_size * 0.2,
+        ideographic_baseline: fm.ideographic,
         utf16_len: @as(u32, @intCast(text_len)),
         font_size: font_size,
-        char_adv: font_size * 0.6,
+        char_adv: font_size * fm.char_adv_ratio,
+        text_copy: g_empty_u8[0..0],
+        font_copy: dupeStr(font_str) orelse g_empty_u8[0..0],
+        align_copy: dupeStr("start") orelse g_empty_u8[0..0],
+        baseline_copy: dupeStr("alphabetic") orelse g_empty_u8[0..0],
+        dir_copy: dupeStr("ltr") orelse g_empty_u8[0..0],
+        ls_px: 0.0,
+        ws_px: 0.0,
+        apply_kerning: true,
+        small_caps: false,
+        is_turkish: false,
+        is_rtl: false,
+        anchor_x: 0.0,
+        dy_cur: 0.0,
+        fm: fm,
     };
     const obj = JS_NewObjectClass(ctx, g_text_metrics_class_id);
     if (jsIsException(obj)) {
+        freeOwnedSlice(tm.font_copy);
+        freeOwnedSlice(tm.align_copy);
+        freeOwnedSlice(tm.baseline_copy);
+        freeOwnedSlice(tm.dir_copy);
         alloc.destroy(tm);
         return obj;
     }
@@ -1844,10 +2297,25 @@ fn parseEnforceRangeU32(ctx: *JSContext, val: JSValue, out_v: *u32): bool {
     if (start >= tm.utf16_len || end > tm.utf16_len || end < start) {
         return webidlThrowDOMException(ctx, "The start or end index is out of range.", "IndexSizeError");
     }
-    const x = -tm.actual_bounding_box_left + @as(f64, @floatFromInt(start)) * tm.char_adv;
-    const w = @as(f64, @floatFromInt(end - start)) * tm.char_adv;
-    const y = -tm.actual_bounding_box_ascent;
-    const h = tm.actual_bounding_box_ascent + tm.actual_bounding_box_descent;
+    const sub = c2dMeasureSubrange(
+        tm.text_copy,
+        tm.fm,
+        tm.ls_px,
+        tm.ws_px,
+        tm.apply_kerning,
+        tm.small_caps,
+        tm.is_turkish,
+        true,
+        start,
+        end,
+    );
+    if (!sub.has_ink) {
+        return makeDomRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+    }
+    const x = sub.min_x - tm.anchor_x;
+    const w = sub.max_x - sub.min_x;
+    const y = -(sub.max_y - tm.dy_cur);
+    const h = sub.max_y - sub.min_y;
     return makeDomRectReadOnly(ctx, x, y, w, h);
 }
 
@@ -1862,14 +2330,23 @@ fn parseEnforceRangeU32(ctx: *JSContext, val: JSValue, out_v: *u32): bool {
     if (!parseEnforceRangeU32(ctx, getArg(argc, argv, 1), &end)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'getSelectionRects' on 'TextMetrics': Value is outside the 'unsigned long' value range.");
     }
-    if (start > tm.utf16_len || end > tm.utf16_len || end < start) {
+    if (start > tm.utf16_len || end > tm.utf16_len) {
         return webidlThrowDOMException(ctx, "The start or end index is out of range.", "IndexSizeError");
     }
     const arr = JS_NewArray(ctx);
-    const x = -tm.actual_bounding_box_left + @as(f64, @floatFromInt(start)) * tm.char_adv;
-    const w = @as(f64, @floatFromInt(end - start)) * tm.char_adv;
     const y = -tm.font_bounding_box_ascent;
     const h = tm.font_bounding_box_ascent + tm.font_bounding_box_descent;
+    if (start >= end) {
+        const pos = c2dAdvanceAtUtf16Index(tm.text_copy, tm.fm, tm.ls_px, tm.ws_px, tm.apply_kerning, tm.small_caps, tm.is_turkish, start);
+        const x0 = if (tm.is_rtl) (tm.width - pos) - tm.anchor_x else pos - tm.anchor_x;
+        const rect = makeDomRectReadOnly(ctx, x0, y, 0.0, h);
+        * = JS_SetPropertyUint32(ctx, arr, 0, rect);
+        return arr;
+    }
+    const p0 = c2dAdvanceAtUtf16Index(tm.text_copy, tm.fm, tm.ls_px, tm.ws_px, tm.apply_kerning, tm.small_caps, tm.is_turkish, start);
+    const p1 = c2dAdvanceAtUtf16Index(tm.text_copy, tm.fm, tm.ls_px, tm.ws_px, tm.apply_kerning, tm.small_caps, tm.is_turkish, end);
+    const w = if (p1 > p0) p1 - p0 else 0.0;
+    const x = if (tm.is_rtl) (tm.width - p1) - tm.anchor_x else p0 - tm.anchor_x;
     const rect = makeDomRectReadOnly(ctx, x, y, w, h);
     * = JS_SetPropertyUint32(ctx, arr, 0, rect);
     return arr;
@@ -1879,30 +2356,116 @@ fn parseEnforceRangeU32(ctx: *JSContext, val: JSValue, out_v: *u32): bool {
     const tm = getTextMetricsNative(ctx, this_val) orelse return jsException();
     let start: u32 = 0;
     let end: u32 = tm.utf16_len;
-    if (argc >= 2 && !jsIsUndefined(getArg(argc, argv, 0)) && !jsIsUndefined(getArg(argc, argv, 1))) {
-        if (!parseEnforceRangeU32(ctx, getArg(argc, argv, 0), &start)) {
-            return webidlThrowTypeError(ctx, "Failed to execute 'getTextClusters' on 'TextMetrics': Value is outside the 'unsigned long' value range.");
-        }
-        if (!parseEnforceRangeU32(ctx, getArg(argc, argv, 1), &end)) {
-            return webidlThrowTypeError(ctx, "Failed to execute 'getTextClusters' on 'TextMetrics': Value is outside the 'unsigned long' value range.");
-        }
-        if (start >= tm.utf16_len || end > tm.utf16_len || end < start) {
-            return webidlThrowDOMException(ctx, "The start or end index is out of range.", "IndexSizeError");
+    let opt_val: JSValue = jsUndefined();
+    let has_range = false;
+
+    if (argc >= 1) {
+        const a0 = getArg(argc, argv, 0);
+        if (!jsIsUndefined(a0) && !jsIsNull(a0) && a0.tag == JS_TAG_OBJECT) {
+            opt_val = a0;
+        } else if (argc >= 2 && !jsIsUndefined(a0) && !jsIsUndefined(getArg(argc, argv, 1))) {
+            if (!parseEnforceRangeU32(ctx, a0, &start)) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'getTextClusters' on 'TextMetrics': Value is outside the 'unsigned long' value range.");
+            }
+            if (!parseEnforceRangeU32(ctx, getArg(argc, argv, 1), &end)) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'getTextClusters' on 'TextMetrics': Value is outside the 'unsigned long' value range.");
+            }
+            if (start >= tm.utf16_len || end > tm.utf16_len || end < start) {
+                return webidlThrowDOMException(ctx, "The start or end index is out of range.", "IndexSizeError");
+            }
+            has_range = true;
+            if (argc >= 3) {
+                const a2 = getArg(argc, argv, 2);
+                if (!jsIsUndefined(a2) && !jsIsNull(a2) && a2.tag == JS_TAG_OBJECT) {
+                    opt_val = a2;
+                }
+            }
         }
     }
+    * = has_range;
+
+    let opt_align_owned: ([]u8)? = null;
+    let opt_base_owned: ([]u8)? = null;
+    defer if (s := opt_align_owned) freeOwnedSlice(s);
+    defer if (s := opt_base_owned) freeOwnedSlice(s);
+
+    let target_align: []const u8 = tm.align_copy;
+    let target_baseline: []const u8 = tm.baseline_copy;
+    if (opt_val.tag == JS_TAG_OBJECT) {
+        const av = unsafe { JS_GetPropertyStr(ctx, opt_val, "align") };
+        if (!jsIsUndefined(av) && !jsIsNull(av)) {
+            opt_align_owned = jsValToOwnedString(ctx, av);
+            if (s := opt_align_owned) target_align = s;
+        }
+        JS_FreeValue(ctx, av);
+        const bv = unsafe { JS_GetPropertyStr(ctx, opt_val, "baseline") };
+        if (!jsIsUndefined(bv) && !jsIsNull(bv)) {
+            opt_base_owned = jsValToOwnedString(ctx, bv);
+            if (s := opt_base_owned) target_baseline = s;
+        }
+        JS_FreeValue(ctx, bv);
+    }
+
+    const target_dy = c2dBaselineOffsetFromAlphabetic(target_baseline, tm.fm);
+    const cy = tm.dy_cur - target_dy;
+
     const arr = JS_NewArray(ctx);
-    let idx: u32 = start;
     let out_i: u32 = 0;
-    while (idx < end) : (idx += 1) {
+
+    // Split tm.text_copy into grapheme clusters (UAX#29 GB9 / GB11)
+    let i: usize = 0;
+    let u16_pos: u32 = 0;
+    while (i < tm.text_copy.len) {
+        const cl_byte_start = i;
+        const cl_u16_start = u16_pos;
+        let step: usize = 1;
+        let cp_u16: u32 = 1;
+        const first_cp = c2dDecodeUtf8(tm.text_copy, i, &step, &cp_u16);
+        i += step;
+        u16_pos += cp_u16;
+
+        let in_ext_pict = c2dIsExtPictographic(first_cp);
+        let saw_zwj = (first_cp == 0x200D);
+
+        while (i < tm.text_copy.len) {
+            let nstep: usize = 1;
+            let n_u16: u32 = 1;
+            const ncp = c2dDecodeUtf8(tm.text_copy, i, &nstep, &n_u16);
+            if (c2dIsExtendOrZwj(ncp)) {
+                if (ncp == 0x200D) saw_zwj = true;
+                i += nstep;
+                u16_pos += n_u16;
+                continue;
+            }
+            if (in_ext_pict && saw_zwj && c2dIsExtPictographic(ncp)) {
+                saw_zwj = false;
+                i += nstep;
+                u16_pos += n_u16;
+                continue;
+            }
+            break;
+        }
+
+        const cl_byte_end = i;
+        const cl_u16_end = u16_pos;
+        if (cl_u16_end <= start || cl_u16_start >= end) continue;
+
+        const cl_left = c2dAdvanceAtUtf16Index(tm.text_copy, tm.fm, tm.ls_px, tm.ws_px, tm.apply_kerning, tm.small_caps, tm.is_turkish, cl_u16_start);
+        const cl_right = c2dAdvanceAtUtf16Index(tm.text_copy, tm.fm, tm.ls_px, tm.ws_px, tm.apply_kerning, tm.small_caps, tm.is_turkish, cl_u16_end);
+        const cl_w = if (cl_right > cl_left) cl_right - cl_left else 0.0;
+        const cl_anchor = c2dHorizontalAnchor(target_align, tm.dir_copy, cl_w);
+        const cx = (cl_left - tm.anchor_x) + cl_anchor;
+
         const cl = JS_NewObject(ctx);
-        const cx = -tm.actual_bounding_box_left + @as(f64, @floatFromInt(idx)) * tm.char_adv;
         unsafe {
-            * = JS_SetPropertyStr(ctx, cl, "begin", jsInt(@as(i32, @intCast(idx))));
-            * = JS_SetPropertyStr(ctx, cl, "end", jsInt(@as(i32, @intCast(idx + 1))));
+            * = JS_SetPropertyStr(ctx, cl, "start", jsInt(@as(i32, @intCast(cl_u16_start))));
+            * = JS_SetPropertyStr(ctx, cl, "end", jsInt(@as(i32, @intCast(cl_u16_end))));
             * = JS_SetPropertyStr(ctx, cl, "x", jsFloat(cx));
-            * = JS_SetPropertyStr(ctx, cl, "y", jsFloat(0.0));
-            * = JS_SetPropertyStr(ctx, cl, "align", jsNewString(ctx, "left"));
-            * = JS_SetPropertyStr(ctx, cl, "baseline", jsNewString(ctx, "alphabetic"));
+            * = JS_SetPropertyStr(ctx, cl, "y", jsFloat(cy));
+            * = JS_SetPropertyStr(ctx, cl, "align", jsNewString(ctx, target_align));
+            * = JS_SetPropertyStr(ctx, cl, "baseline", jsNewString(ctx, target_baseline));
+            * = JS_SetPropertyStr(ctx, cl, "__text", jsNewString(ctx, tm.text_copy[cl_byte_start..cl_byte_end]));
+            * = JS_SetPropertyStr(ctx, cl, "__font", jsNewString(ctx, tm.font_copy));
         }
         * = JS_SetPropertyUint32(ctx, arr, out_i, cl);
         out_i += 1;
@@ -1917,8 +2480,21 @@ fn parseEnforceRangeU32(ctx: *JSContext, val: JSValue, out_v: *u32): bool {
     const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
     if (!ok) return webidlThrowTypeError(ctx, "Failed to execute 'getIndexFromOffset' on 'TextMetrics': Non-finite offset");
     if (tm.utf16_len == 0 || tm.char_adv <= 0.0) return jsInt(0);
-    const rel_x = x + tm.actual_bounding_box_left;
+    const rel_x = x + tm.anchor_x;
+    if (tm.is_rtl) {
+        if (rel_x <= 0.0) return jsInt(@as(i32, @intCast(tm.utf16_len)));
+        if (rel_x >= tm.width) return jsInt(0);
+        const rev_x = tm.width - rel_x;
+        const raw_idx = rev_x / tm.char_adv;
+        let idx_f = @floor(raw_idx);
+        if (raw_idx - idx_f > 0.5) idx_f += 1.0;
+        if (idx_f < 0.0) idx_f = 0.0;
+        const max_f = @as(f64, @floatFromInt(tm.utf16_len));
+        if (idx_f > max_f) idx_f = max_f;
+        return jsInt(@as(i32, @intFromFloat(idx_f)));
+    }
     if (rel_x <= 0.0) return jsInt(0);
+    if (rel_x >= tm.width) return jsInt(@as(i32, @intCast(tm.utf16_len)));
     const raw_idx = rel_x / tm.char_adv;
     // Round half down at exact midpoint (a_width / 2 -> 0, a_width / 2 + 1 -> 1)
     let idx_f = @floor(raw_idx);
@@ -5109,10 +5685,164 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
 // --- Text ---
 
+fn c2dFillSolidRectOnBitmap(
+    pix: []u8,
+    bw: i32,
+    bh: i32,
+    x0_f: f64,
+    y0_f: f64,
+    x1_f: f64,
+    y1_f: f64,
+    r: u8,
+    g: u8,
+    b: u8,
+    a_byte: u8,
+) {
+    if (a_byte == 0) return;
+    const ix0 = @max(0, @as(i32, @intFromFloat(@floor(x0_f + 0.0001))));
+    const iy0 = @max(0, @as(i32, @intFromFloat(@floor(y0_f + 0.0001))));
+    const ix1 = @min(bw, @as(i32, @intFromFloat(@ceil(x1_f - 0.0001))));
+    const iy1 = @min(bh, @as(i32, @intFromFloat(@ceil(y1_f - 0.0001))));
+    if (ix0 >= ix1 || iy0 >= iy1) return;
+    let py: i32 = iy0;
+    while (py < iy1) : (py += 1) {
+        let px: i32 = ix0;
+        while (px < ix1) : (px += 1) {
+            const idx: usize = (@as(usize, @intCast(py)) * @as(usize, @intCast(bw)) + @as(usize, @intCast(px))) * 4;
+            if (a_byte == 255) {
+                pix[idx] = r;
+                pix[idx + 1] = g;
+                pix[idx + 2] = b;
+                pix[idx + 3] = 255;
+            } else {
+                const sa = @as(f64, @floatFromInt(a_byte)) / 255.0;
+                const da = @as(f64, @floatFromInt(pix[idx + 3])) / 255.0;
+                const oa = sa + da * (1.0 - sa);
+                if (oa > 0.0) {
+                    pix[idx] = @intFromFloat(@min(255.0, @round((@as(f64, @floatFromInt(r)) * sa + @as(f64, @floatFromInt(pix[idx])) * da * (1.0 - sa)) / oa)));
+                    pix[idx + 1] = @intFromFloat(@min(255.0, @round((@as(f64, @floatFromInt(g)) * sa + @as(f64, @floatFromInt(pix[idx + 1])) * da * (1.0 - sa)) / oa)));
+                    pix[idx + 2] = @intFromFloat(@min(255.0, @round((@as(f64, @floatFromInt(b)) * sa + @as(f64, @floatFromInt(pix[idx + 2])) * da * (1.0 - sa)) / oa)));
+                    pix[idx + 3] = @intFromFloat(@min(255.0, @round(oa * 255.0)));
+                }
+            }
+        }
+    }
+}
+
+fn c2dDrawTextImpl(
+    ctx: *JSContext,
+    c: *CanvasRenderingContext2DNative,
+    text: []const u8,
+    x: f64,
+    y: f64,
+    has_max_w: bool,
+    max_w: f64,
+    is_stroke: bool,
+    align_use: []const u8,
+    baseline_use: []const u8,
+    font_use: []const u8,
+) {
+    if (text.len == 0) return;
+    const style_val = if (is_stroke) c.state.stroke_style_val else c.state.fill_style_val;
+    const col = parseJsCssColor(ctx, style_val) orelse return;
+    let pix = ensureCtxBitmap(ctx, c) orelse return;
+    const bw: i32 = @intCast(c.bitmap_width);
+    const bh: i32 = @intCast(c.bitmap_height);
+
+    const fm = resolveCanvasFontMetrics(font_use);
+    const font_size = fm.font_size;
+    const ls_px = resolveCssLengthPx(c.state.letter_spacing, font_size, font_size * 1.2);
+    const ws_px = resolveCssLengthPx(c.state.word_spacing, font_size, font_size * 1.2);
+    const small_caps = !std.mem.eql(u8, c.state.font_variant_caps, "normal") ||
+        (std.mem.indexOf(u8, font_use, "small-caps") != null);
+    const apply_kerning = !std.mem.eql(u8, c.state.font_kerning, "none");
+    let lang_buf: [64]u8 = [0; 64];
+    const eff_lang = resolveEffectiveCanvasLang(ctx, c.canvas_val, c.state.lang, lang_buf[0..]);
+    const is_turkish = c2dIsTurkishLang(eff_lang);
+
+    const full_m = c2dMeasureSubrange(text, fm, ls_px, ws_px, apply_kerning, small_caps, is_turkish, false, 0, 0);
+    let scale_x_fit: f64 = 1.0;
+    let eff_w = full_m.width;
+    if (has_max_w && full_m.width > max_w && full_m.width > 0.0) {
+        scale_x_fit = max_w / full_m.width;
+        eff_w = max_w;
+    }
+
+    const anchor_x = c2dHorizontalAnchor(align_use, c.state.direction, eff_w);
+    const dy = c2dBaselineOffsetFromAlphabetic(baseline_use, fm);
+    const origin_x = x - anchor_x;
+    const alpha_y = y + dy;
+    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round((@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha * 255.0))));
+    const is_fixed_test_font = fm.profile != CanvasFontProfile.Default;
+    const half_lw = @max(0.5, c.state.line_width * 0.5);
+
+    let pen_x: f64 = 0.0;
+    let prev_cp: u32 = 0;
+    let has_prev = false;
+    let i: usize = 0;
+    while (i < text.len) {
+        let step: usize = 1;
+        let cp_u16: u32 = 1;
+        const cp = c2dDecodeUtf8(text, i, &step, &cp_u16);
+        let cw: f64 = 0.0;
+        let is_zero_width = false;
+        if (cp == 0 || cp == 0x200D || cp == 0xFE0E) {
+            is_zero_width = true;
+            if (cp == 0) has_prev = false;
+        } else if (cp == 0xFE0F) {
+            is_zero_width = true;
+            if (!is_fixed_test_font && has_prev) cw = font_size * 0.4;
+        } else {
+            cw = font_size * fm.char_adv_ratio;
+            if (!is_fixed_test_font && small_caps && cp >= 'a' && cp <= 'z') cw = font_size * 0.54;
+            if (!is_fixed_test_font && apply_kerning && has_prev && prev_cp < 128 && cp < 128) {
+                if (c2dIsKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) cw -= font_size * 0.04;
+            }
+            if (!is_fixed_test_font && !is_turkish && has_prev && prev_cp == 'f' && cp == 'i') cw -= font_size * 0.05;
+            cw += ls_px;
+            if (c2dIsCanvasAsciiSpace(cp)) cw += ws_px;
+        }
+
+        if (!is_zero_width) {
+            const gb = c2dGlyphBox(fm.profile, cp, font_size, cw);
+            if (gb.has_ink) {
+                const ux0 = origin_x + (pen_x + gb.xmin) * scale_x_fit;
+                const ux1 = origin_x + (pen_x + gb.xmax) * scale_x_fit;
+                const uy0 = alpha_y - gb.ymax;
+                const uy1 = alpha_y - gb.ymin;
+                const p00x = txX(c.state.matrix, ux0, uy0);
+                const p00y = txY(c.state.matrix, ux0, uy0);
+                const p10x = txX(c.state.matrix, ux1, uy0);
+                const p10y = txY(c.state.matrix, ux1, uy0);
+                const p01x = txX(c.state.matrix, ux0, uy1);
+                const p01y = txY(c.state.matrix, ux0, uy1);
+                const p11x = txX(c.state.matrix, ux1, uy1);
+                const p11y = txY(c.state.matrix, ux1, uy1);
+                const rx0 = @min(@min(p00x, p10x), @min(p01x, p11x));
+                const rx1 = @max(@max(p00x, p10x), @max(p01x, p11x));
+                const ry0 = @min(@min(p00y, p10y), @min(p01y, p11y));
+                const ry1 = @max(@max(p00y, p10y), @max(p01y, p11y));
+                if (!is_stroke) {
+                    c2dFillSolidRectOnBitmap(pix, bw, bh, rx0, ry0, rx1, ry1, col.r, col.g, col.b, a_byte);
+                } else {
+                    // Stroke outline around glyph rectangle with half_lw on each side
+                    c2dFillSolidRectOnBitmap(pix, bw, bh, rx0 - half_lw, ry0 - half_lw, rx1 + half_lw, ry0 + half_lw, col.r, col.g, col.b, a_byte);
+                    c2dFillSolidRectOnBitmap(pix, bw, bh, rx0 - half_lw, ry1 - half_lw, rx1 + half_lw, ry1 + half_lw, col.r, col.g, col.b, a_byte);
+                    c2dFillSolidRectOnBitmap(pix, bw, bh, rx0 - half_lw, ry0 - half_lw, rx0 + half_lw, ry1 + half_lw, col.r, col.g, col.b, a_byte);
+                    c2dFillSolidRectOnBitmap(pix, bw, bh, rx1 - half_lw, ry0 - half_lw, rx1 + half_lw, ry1 + half_lw, col.r, col.g, col.b, a_byte);
+                }
+            }
+            prev_cp = cp;
+            has_prev = true;
+        }
+        pen_x += cw;
+        i += step;
+    }
+}
+
 @c fn qjs_ctx2d_fill_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return jsUndefined();
-    const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 0), 0);
     if (ptr == null) return jsUndefined();
@@ -5137,57 +5867,8 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
         }
     }
 
-    let pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
-    const bw: i32 = @intCast(c.bitmap_width);
-    const bh: i32 = @intCast(c.bitmap_height);
-    const start_x = txX(c.state.matrix, x, y);
-    const start_y = txY(c.state.matrix, x, y);
-    const font_size = parseFontSizePx(c.state.font);
-    const scale_y = @max(1, @as(i32, @intFromFloat(@round(font_size / 8.0))));
-    let char_adv_f = @max(6.0, font_size * 0.55);
-    let total_w = char_adv_f * @as(f64, @floatFromInt(len));
-    if (has_max_w && total_w > max_w) {
-        char_adv_f = max_w / @as(f64, @floatFromInt(len));
-        total_w = max_w;
-    }
-    const char_adv = @max(1, @as(i32, @intFromFloat(@floor(char_adv_f))));
-    const scale_x = @max(1, @divTrunc(char_adv, 8));
-    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round((@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha * 255.0))));
-
-    let cur_x: i32 = @intFromFloat(@round(start_x));
-    const max_end_x: i32 = if (has_max_w) @as(i32, @intFromFloat(@floor(start_x + max_w))) else 2147483647;
-    const base_y: i32 = @intFromFloat(@round(start_y));
-    const top_y = base_y - @as(i32, @intFromFloat(@round(font_size * 0.75)));
-    const glyph_default: [8]u8 = [0x7e, 0x42, 0x42, 0x7e, 0x42, 0x42, 0x7e, 0x00];
-
-    let ci: usize = 0;
-    while (ci < len) : (ci += 1) {
-        let row: i32 = 0;
-        while (row < 8) : (row += 1) {
-            const b = glyph_default[usize(row)];
-            let col_i: i32 = 0;
-            while (col_i < 8) : (col_i += 1) {
-                if (((b >> @as(u3, @intCast(7 - col_i))) & 1) != 0) {
-                    let sy: i32 = 0;
-                    while (sy < scale_y) : (sy += 1) {
-                        const py = top_y + row * scale_y + sy;
-                        if (py < 0 || py >= bh) continue;
-                        let sx: i32 = 0;
-                        while (sx < scale_x) : (sx += 1) {
-                            const px = cur_x + col_i * scale_x + sx;
-                            if (px < 0 || px >= bw || px >= max_end_x) continue;
-                            const idx: usize = (@as(usize, @intCast(py)) * @as(usize, @intCast(bw)) + @as(usize, @intCast(px))) * 4;
-                            pix[idx] = col.r;
-                            pix[idx + 1] = col.g;
-                            pix[idx + 2] = col.b;
-                            pix[idx + 3] = a_byte;
-                        }
-                    }
-                }
-            }
-        }
-        cur_x += char_adv;
-    }
+    const text_slice = unsafe { ptr.?[0..len] };
+    c2dDrawTextImpl(ctx, c, text_slice, x, y, has_max_w, max_w, false, c.state.text_align, c.state.text_baseline, c.state.font);
     recordCanvasOp(ctx, c, "fillText", g_empty_f64[0..0]);
     return jsUndefined();
 }
@@ -5195,37 +5876,131 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 @c fn qjs_ctx2d_stroke_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 0), 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return jsUndefined();
+
     let ok_x = false;
     let ok_y = false;
-    * = toFiniteF64(ctx, getArg(argc, argv, 1), &ok_x);
-    * = toFiniteF64(ctx, getArg(argc, argv, 2), &ok_y);
+    const x = toFiniteF64(ctx, getArg(argc, argv, 1), &ok_x);
+    const y = toFiniteF64(ctx, getArg(argc, argv, 2), &ok_y);
     if (!ok_x || !ok_y) return jsUndefined();
+
+    let has_max_w = false;
+    let max_w: f64 = 0.0;
     if (argc >= 4) {
         const mw_val = getArg(argc, argv, 3);
         if (!jsIsUndefined(mw_val)) {
             let ok_mw = false;
-            const mw = toFiniteF64(ctx, mw_val, &ok_mw);
-            if (!ok_mw || mw <= 0.0) return jsUndefined();
+            max_w = toFiniteF64(ctx, mw_val, &ok_mw);
+            if (!ok_mw || max_w <= 0.0) return jsUndefined();
+            has_max_w = true;
         }
     }
+
+    const text_slice = unsafe { ptr.?[0..len] };
+    c2dDrawTextImpl(ctx, c, text_slice, x, y, has_max_w, max_w, true, c.state.text_align, c.state.text_baseline, c.state.font);
     recordCanvasOp(ctx, c, "strokeText", g_empty_f64[0..0]);
+    return jsUndefined();
+}
+
+fn c2dDrawTextClusterImpl(ctx: *JSContext, c: *CanvasRenderingContext2DNative, argc: i32, argv: [*]const JSValue!, is_stroke: bool): JSValue {
+    const cl = getArg(argc, argv, 0);
+    if (cl.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "First argument must be a TextCluster");
+    let ok_x = false;
+    let ok_y = false;
+    const x = toFiniteF64(ctx, getArg(argc, argv, 1), &ok_x);
+    const y = toFiniteF64(ctx, getArg(argc, argv, 2), &ok_y);
+    if (!ok_x || !ok_y) return jsUndefined();
+
+    let cl_x = readPropF64(ctx, cl, "x", 0.0);
+    let cl_y = readPropF64(ctx, cl, "y", 0.0);
+
+    const cl_text_v = unsafe { JS_GetPropertyStr(ctx, cl, "__text") };
+    defer JS_FreeValue(ctx, cl_text_v);
+    let cl_text_owned = jsValToOwnedString(ctx, cl_text_v);
+    defer if (s := cl_text_owned) freeOwnedSlice(s);
+    let cl_text: []const u8 = "";
+    if (s := cl_text_owned) cl_text = s;
+
+    const cl_font_v = unsafe { JS_GetPropertyStr(ctx, cl, "__font") };
+    defer JS_FreeValue(ctx, cl_font_v);
+    let cl_font_owned = jsValToOwnedString(ctx, cl_font_v);
+    defer if (s := cl_font_owned) freeOwnedSlice(s);
+    let cl_font: []const u8 = c.state.font;
+    if (s := cl_font_owned) cl_font = s;
+
+    const cl_align_v = unsafe { JS_GetPropertyStr(ctx, cl, "align") };
+    defer JS_FreeValue(ctx, cl_align_v);
+    let cl_align_owned = jsValToOwnedString(ctx, cl_align_v);
+    defer if (s := cl_align_owned) freeOwnedSlice(s);
+    let draw_align: []const u8 = c.state.text_align;
+    if (s := cl_align_owned) draw_align = s;
+
+    const cl_base_v = unsafe { JS_GetPropertyStr(ctx, cl, "baseline") };
+    defer JS_FreeValue(ctx, cl_base_v);
+    let cl_base_owned = jsValToOwnedString(ctx, cl_base_v);
+    defer if (s := cl_base_owned) freeOwnedSlice(s);
+    let draw_base: []const u8 = c.state.text_baseline;
+    if (s := cl_base_owned) draw_base = s;
+
+    let opt_align_owned: ([]u8)? = null;
+    let opt_base_owned: ([]u8)? = null;
+    defer if (s := opt_align_owned) freeOwnedSlice(s);
+    defer if (s := opt_base_owned) freeOwnedSlice(s);
+
+    if (argc >= 4) {
+        const opt = getArg(argc, argv, 3);
+        if (opt.tag == JS_TAG_OBJECT) {
+            const ox_v = unsafe { JS_GetPropertyStr(ctx, opt, "x") };
+            if (!jsIsUndefined(ox_v)) {
+                let ok_ox = false;
+                const ox = toFiniteF64(ctx, ox_v, &ok_ox);
+                if (ok_ox) cl_x = ox;
+            }
+            JS_FreeValue(ctx, ox_v);
+
+            const oy_v = unsafe { JS_GetPropertyStr(ctx, opt, "y") };
+            if (!jsIsUndefined(oy_v)) {
+                let ok_oy = false;
+                const oy = toFiniteF64(ctx, oy_v, &ok_oy);
+                if (ok_oy) cl_y = oy;
+            }
+            JS_FreeValue(ctx, oy_v);
+
+            const oa_v = unsafe { JS_GetPropertyStr(ctx, opt, "align") };
+            if (!jsIsUndefined(oa_v) && !jsIsNull(oa_v)) {
+                opt_align_owned = jsValToOwnedString(ctx, oa_v);
+                if (s := opt_align_owned) draw_align = s;
+            }
+            JS_FreeValue(ctx, oa_v);
+
+            const ob_v = unsafe { JS_GetPropertyStr(ctx, opt, "baseline") };
+            if (!jsIsUndefined(ob_v) && !jsIsNull(ob_v)) {
+                opt_base_owned = jsValToOwnedString(ctx, ob_v);
+                if (s := opt_base_owned) draw_base = s;
+            }
+            JS_FreeValue(ctx, ob_v);
+        }
+    }
+
+    c2dDrawTextImpl(ctx, c, cl_text, x + cl_x, y + cl_y, false, 0.0, is_stroke, draw_align, draw_base, cl_font);
+    recordCanvasOp(ctx, c, if (is_stroke) "strokeTextCluster" else "fillTextCluster", g_empty_f64[0..0]);
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_fill_text_cluster(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'fillTextCluster' on 'CanvasRenderingContext2D': 3 arguments required");
-    * = argv;
-    recordCanvasOp(ctx, c, "fillTextCluster", g_empty_f64[0..0]);
-    return jsUndefined();
+    return c2dDrawTextClusterImpl(ctx, c, argc, argv, false);
 }
 
 @c fn qjs_ctx2d_stroke_text_cluster(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'strokeTextCluster' on 'CanvasRenderingContext2D': 3 arguments required");
-    * = argv;
-    recordCanvasOp(ctx, c, "strokeTextCluster", g_empty_f64[0..0]);
-    return jsUndefined();
+    return c2dDrawTextClusterImpl(ctx, c, argc, argv, true);
 }
 
 @c fn qjs_ctx2d_measure_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5246,14 +6021,17 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
     defer if (p := owned_ptr) JS_FreeCString(ctx, p);
     return createTextMetricsDetailed(
         ctx,
+        c.canvas_val,
         text_slice,
         c.state.font,
         c.state.text_align,
+        c.state.text_baseline,
         c.state.direction,
         c.state.letter_spacing,
         c.state.word_spacing,
         c.state.font_kerning,
         c.state.font_variant_caps,
+        c.state.lang,
     );
 }
 

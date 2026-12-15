@@ -2511,7 +2511,8 @@ pub const PROP_BORDER_TOP_STYLE: usize = 162;
 pub const PROP_BORDER_RIGHT_STYLE: usize = 163;
 pub const PROP_BORDER_BOTTOM_STYLE: usize = 164;
 pub const PROP_BORDER_LEFT_STYLE: usize = 165;
-pub const TOTAL_PROP_SLOTS: usize = 166;
+pub const PROP_EMPTY_CELLS: usize = 166;
+pub const TOTAL_PROP_SLOTS: usize = 167;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -4780,6 +4781,9 @@ pub struct ComputedStyle {
     border_spacing_h: f32 = 0.0;
     border_spacing_v: f32 = 0.0;
     caption_side: CaptionSide = CaptionSide.Top;
+    parent_caption_side: CaptionSide = CaptionSide.Top;
+    empty_cells_hide: bool = false;
+    parent_empty_cells_hide: bool = false;
     table_layout: TableLayout = TableLayout.Auto;
     float_mode: FloatMode = FloatMode.None;
     clear_mode: ClearMode = ClearMode.None;
@@ -5775,6 +5779,9 @@ pub struct ComputedStyle {
                 _.border_spacing_v = p.border_spacing_v;
             }
             _.caption_side = p.caption_side;
+            _.parent_caption_side = p.caption_side;
+            _.empty_cells_hide = p.empty_cells_hide;
+            _.parent_empty_cells_hide = p.empty_cells_hide;
             let dst_cpi: usize = 0;
             let cpi: usize = 0;
             while (cpi < p.custom_prop_count && cpi < 16) : (cpi += 1) {
@@ -11694,17 +11701,50 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-spacing")) {
-            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
+                    _.border_spacing_h = 0.0;
+                    _.border_spacing_v = 0.0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                return;
+            }
+            let it = std.mem.tokenizeAny(u8, tv, " \t\r\n");
             if (t1 := it.next()) {
                 if (l1 := CssLength.parse(t1)) {
-                    const h_px: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                    if (l1.unit == CssUnit.Percent || l1.value < 0.0) return;
+                    const eff_fs: f64 = if (_.font_size_px > 0.0) @as(f64, _.font_size_px) else @as(f64, root_font_px);
+                    let h_px_f64: f64 = 0.0;
+                    if (l1.unit == CssUnit.Em) {
+                        h_px_f64 = l1.value * eff_fs;
+                    } else if (l1.unit == CssUnit.Ex || l1.unit == CssUnit.Ch) {
+                        h_px_f64 = l1.value * eff_fs * 0.5;
+                    } else {
+                        h_px_f64 = l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h));
+                    }
+                    const h_px: f32 = @floatCast(h_px_f64);
                     let v_px: f32 = h_px;
                     if (t2 := it.next()) {
+                        if (it.next() != null) return;
                         if (l2 := CssLength.parse(t2)) {
-                            v_px = @floatCast(l2.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                            if (l2.unit == CssUnit.Percent || l2.value < 0.0) return;
+                            let v_px_f64: f64 = 0.0;
+                            if (l2.unit == CssUnit.Em) {
+                                v_px_f64 = l2.value * eff_fs;
+                            } else if (l2.unit == CssUnit.Ex || l2.unit == CssUnit.Ch) {
+                                v_px_f64 = l2.value * eff_fs * 0.5;
+                            } else {
+                                v_px_f64 = l2.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h));
+                            }
+                            v_px = @floatCast(v_px_f64);
+                        } else {
+                            return;
                         }
                     }
-                    if (_.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
+                    if (h_px >= 0.0 && v_px >= 0.0 && _.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
                         _.border_spacing_h = h_px;
                         _.border_spacing_v = v_px;
                     }
@@ -11713,8 +11753,33 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "caption-side")) {
-            if (cs := CaptionSide.parse(val)) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_CAPTION_SIDE, weight)) _.caption_side = CaptionSide.Top;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_CAPTION_SIDE, weight)) _.caption_side = _.parent_caption_side;
+                return;
+            }
+            if (cs := CaptionSide.parse(tv)) {
                 if (_.tryClaimSlot(PROP_CAPTION_SIDE, weight)) _.caption_side = cs;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "empty-cells")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "show")) {
+                if (_.tryClaimSlot(PROP_EMPTY_CELLS, weight)) _.empty_cells_hide = false;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "hide")) {
+                if (_.tryClaimSlot(PROP_EMPTY_CELLS, weight)) _.empty_cells_hide = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_EMPTY_CELLS, weight)) _.empty_cells_hide = _.parent_empty_cells_hide;
+                return;
             }
             return;
         }
@@ -18182,6 +18247,9 @@ pub struct Cascade {
                 }
                 if (st.weights[PROP_CAPTION_SIDE] == 0) {
                     st.caption_side = p_st.caption_side;
+                }
+                if (st.weights[PROP_EMPTY_CELLS] == 0) {
+                    st.empty_cells_hide = p_st.empty_cells_hide;
                 }
                 let p_cpi: usize = 0;
                 while (p_cpi < p_st.custom_prop_count && p_cpi < 16) : (p_cpi += 1) {

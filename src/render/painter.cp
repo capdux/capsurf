@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -5551,6 +5551,106 @@ fn collectNegZInStackingContext(
     }
 }
 
+/// CSS 2.1 §17.4: Table background, border, and box-shadow apply only to the table grid box,
+/// excluding top and bottom `table-caption` boxes.
+fn computeTableGridPaintRect(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    table_id: NodeId,
+    r: Rect,
+    scroll_dy: f32,
+    vw: f32,
+    vh: f32,
+): Rect {
+    let grid_top = r.y;
+    let grid_bot = r.y + r.height;
+    let cid = doc.nodes.items[@as(usize, table_id)].first_child;
+    while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len && @as(usize, cid) < styles.len && @as(usize, cid) < rects.len) {
+        const cn = &doc.nodes.items[@as(usize, cid)];
+        if (cn.node_type == NodeType.Element) {
+            const cst = &styles[@as(usize, cid)];
+            if (cst.display.isTableCaption() && !cst.display.isNone()
+                && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed)
+            {
+                const cr = rects[@as(usize, cid)];
+                const cap_fs = if (cst.font_size_px > 0.0) cst.font_size_px else 16.0;
+                if (cst.caption_side == CaptionSide.Bottom) {
+                    const cap_mt = if (cst.margin_top.is_auto) 0.0 else cst.margin_top.resolvePx(r.width, cap_fs, 16.0, vw, vh);
+                    const cap_top = (cr.y - scroll_dy) - cap_mt;
+                    if (cap_top < grid_bot) grid_bot = cap_top;
+                } else {
+                    const cap_mb = if (cst.margin_bottom.is_auto) 0.0 else cst.margin_bottom.resolvePx(r.width, cap_fs, 16.0, vw, vh);
+                    const cap_bot = (cr.y - scroll_dy) + cr.height + cap_mb;
+                    if (cap_bot > grid_top) grid_top = cap_bot;
+                }
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    if (grid_bot < grid_top) grid_bot = grid_top;
+    return Rect{
+        x: r.x,
+        y: grid_top,
+        width: r.width,
+        height: grid_bot - grid_top,
+        visible: r.visible,
+    };
+}
+
+/// Returns true if a `table-row` or `table-row-group` has any child content that generates cells.
+fn hasTableRowOrGroupContent(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
+    if (depth > 8 || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
+    let cid = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, cid)];
+        if (cn.node_type == NodeType.Text) {
+            if (std.mem.trim(u8, cn.text_content, " \t\r\n").len > 0) return true;
+        } else if (cn.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
+            const cst = &styles[@as(usize, cid)];
+            if (!cst.display.isNone()) {
+                if (cst.display.isTableCell() || (!cst.display.isTableInternal() && !cst.display.isTable())) {
+                    return true;
+                }
+                if (hasTableRowOrGroupContent(doc, styles, cid, depth + 1)) return true;
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return false;
+}
+
+/// CSS 2.1 §17.6.1.1: Returns true if a `table-cell` has no visible content for `empty-cells: hide`.
+fn isTableCellEmptyForEmptyCells(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
+    if (depth > 16 || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return true;
+    const st = &styles[@as(usize, node_id)];
+    if ((st.has_before_content && st.before_content_len > 0) || (st.has_after_content && st.after_content_len > 0)) return false;
+    const preserves_ws = (st.white_space == WhiteSpace.Pre || st.white_space == WhiteSpace.PreWrap);
+    let cid = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, cid)];
+        if (cn.node_type == NodeType.Text) {
+            if (preserves_ws) {
+                if (cn.text_content.len > 0) return false;
+            } else {
+                if (std.mem.trim(u8, cn.text_content, " \t\r\n").len > 0) return false;
+            }
+        } else if (cn.node_type == NodeType.Element && @as(usize, cid) < styles.len) {
+            const cst = &styles[@as(usize, cid)];
+            if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed) {
+                if (cst.visibility == Visibility.Visible) {
+                    if (cn.hasTag("img") || cn.hasTag("svg") || cn.hasTag("canvas") || cn.hasTag("input") || cn.hasTag("br") || cn.hasTag("hr")) {
+                        return false;
+                    }
+                    if (!isTableCellEmptyForEmptyCells(doc, styles, cid, depth + 1)) return false;
+                }
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return true;
+}
+
 fn paintNodeRecursive(
     canvas: *Canvas,
     doc: *const Document,
@@ -6058,22 +6158,45 @@ fn paintNodeRecursive(
                 paintSvgPath(canvas, d_attr, r.x, r.y, 0.0, 0.0, 1.0, path_fill, active_clip);
             }
         } else {
-            canvas.paintBoxClipped(r, effective_paint_style, active_clip);
-            if (node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
-                const bg_fit = switch (style.bg_size_kw) {
-                    .Auto => ObjectFit.Fill,
-                    .Contain => ObjectFit.Contain,
-                    .Cover => ObjectFit.Cover,
-                };
-                const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
-                    computeNodeContentRect(r, style, effective_paint_style, vw, vh)
-                else
-                    computeNodePaddingRect(r, effective_paint_style);
-                const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
-                if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                    paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
-                } else {
-                    paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
+            let paint_box_r = r;
+            let skip_table_box_paint = false;
+            if (style.display.isTable()) {
+                paint_box_r = computeTableGridPaintRect(doc, styles, rects, node_id, r, eff_scroll_dy, vw, vh);
+            } else if (style.border_collapse == BorderCollapse.Separate) {
+                if (style.display.isTableRow() || style.display.isTableRowGroup()) {
+                    // CSS 2.1 §17.6.1: Borders do not apply to rows/row-groups in separated borders model.
+                    effective_paint_style.border_width = 0.0;
+                    effective_paint_style.border_top_width = 0.0;
+                    effective_paint_style.border_right_width = 0.0;
+                    effective_paint_style.border_bottom_width = 0.0;
+                    effective_paint_style.border_left_width = 0.0;
+                    if (!hasTableRowOrGroupContent(doc, styles, node_id, 0)) {
+                        skip_table_box_paint = true;
+                    }
+                } else if (style.display.isTableCell() && style.empty_cells_hide) {
+                    if (isTableCellEmptyForEmptyCells(doc, styles, node_id, 0)) {
+                        skip_table_box_paint = true;
+                    }
+                }
+            }
+            if (!skip_table_box_paint) {
+                canvas.paintBoxClipped(paint_box_r, effective_paint_style, active_clip);
+                if (node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
+                    const bg_fit = switch (style.bg_size_kw) {
+                        .Auto => ObjectFit.Fill,
+                        .Contain => ObjectFit.Contain,
+                        .Cover => ObjectFit.Cover,
+                    };
+                    const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
+                        computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
+                    else
+                        computeNodePaddingRect(paint_box_r, effective_paint_style);
+                    const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
+                    if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
+                        paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
+                    } else {
+                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
+                    }
                 }
             }
         }

@@ -2881,11 +2881,12 @@ fn td_applyIfcChildVerticalAlign(
                         is_inline_block_single_text = true;
                     }
                 }
-                if (is_inline_container || is_inline_block_single_text) {
+                const is_inline_table = (c_node.style.display == .InlineTable && c_node.kind == .Table);
+                if (is_inline_container || is_inline_block_single_text || is_inline_table) {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                         const ib_ok = !is_inline_block_single_text
                             || (c_style_val.overflow.y == .Visible && c_style_val.size.height.isAuto());
-                        if (c_style_val.display == .Block && ib_ok) {
+                        if ((c_style_val.display == .Block || is_inline_table) && ib_ok) {
                             const p_strut = td_measureLeafText(ctx, c_node.dom_node, c_node, " ", null);
                             if (p_strut.line_count > 0 && p_strut.height > p_strut.first_baseline && p_strut.first_baseline >= 0.0) {
                                 const pb_bottom = c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
@@ -5264,7 +5265,7 @@ fn td_buildTaffySubtree(
                                         } else if (sc_bl >= 0.0 && sc_bl <= ch) {
                                             if (sc_bl > max_above) max_above = sc_bl;
                                             if (ch - sc_bl > max_below) max_below = ch - sc_bl;
-                                        } else if (sc_node.style.display == .InlineBlock || sc_node.kind == .Replaced) {
+                                        } else if (sc_node.style.display == .InlineBlock || sc_node.style.display == .InlineTable || sc_node.kind == .Replaced) {
                                             if (ch > max_above) max_above = ch;
                                         }
                                     }
@@ -7355,6 +7356,130 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
 // Public Entry Point (`pass.rs`)
 // ============================================================================
 
+/// Recursively finds the vertical distance from `box_id`'s top border edge to the first
+/// in-flow line box baseline inside `box_id` (CSS 2.1 §17.5.3).
+fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: usize): f32? {
+    if (depth > 32 || box_id == NULL_BOX_ID || @as(usize, box_id) >= ctx.box_tree.nodes.items.len) return null;
+    const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+    if (node.style.out_of_flow || node.style.display == .None) return null;
+    const tid = ctx.box_to_taffy.items[@as(usize, box_id)];
+    if (tid == NULL_TAFFY_NODE) return null;
+    const lay = ctx.taffy_tree.layout(tid) catch return null;
+
+    if (node.kind == .Text || node.kind == .GeneratedContent) {
+        if (node.kind == .Text && td_isWhitespaceOnly(node.text_slice) && td_nodeIsCollapsibleWs(ctx, node)) {
+            return null;
+        }
+        const bl = ctx.box_baseline.items[@as(usize, box_id)];
+        if (bl >= 0.0 && std.math.isFinite(bl)) return bl;
+        return lay.size.height;
+    }
+
+    if (node.kind == .Replaced) {
+        return lay.size.height;
+    }
+
+    let child_id = node.first_child;
+    while (child_id != NULL_BOX_ID && @as(usize, child_id) < ctx.box_tree.nodes.items.len) {
+        const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
+        if (!c_node.style.out_of_flow && c_node.style.display != .None) {
+            const c_tid = ctx.box_to_taffy.items[@as(usize, child_id)];
+            if (c_tid != NULL_TAFFY_NODE) {
+                if (c_bl := td_findFirstInFlowBaselineOffset(ctx, child_id, depth + 1)) {
+                    const c_lay = ctx.taffy_tree.layout(c_tid) catch {
+                        child_id = c_node.next_sibling;
+                        continue;
+                    };
+                    let offset_y: f32 = c_lay.location.y + c_bl;
+                    // If child was wrapped inside an IFC row wrapper, add the wrapper's y offset.
+                    const rw_tid = ctx.box_row_wrapper.items[@as(usize, child_id)];
+                    if (rw_tid != NULL_TAFFY_NODE) {
+                        if (rw_lay := ctx.taffy_tree.layout(rw_tid) catch null) {
+                            offset_y += rw_lay.location.y;
+                        }
+                    }
+                    return offset_y;
+                }
+            }
+        }
+        child_id = c_node.next_sibling;
+    }
+    return null;
+}
+
+/// CSS 2.1 §17.5.3: Aligns `vertical-align: baseline` table cells within each row
+/// by adding extra top padding to cells whose first-line baseline sits above the row baseline.
+fn td_applyTableCellBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
+    let changed = false;
+    const total_boxes = ctx.box_tree.nodes.items.len;
+    let bi: usize = 0;
+    while (bi < total_boxes) : (bi += 1) {
+        const row_node = &ctx.box_tree.nodes.items[bi];
+        if (row_node.kind != .TableRow && row_node.style.display != .TableRow) continue;
+
+        let cell_ids: [64]u32 = [NULL_BOX_ID; 64];
+        let cell_bls: [64]f32 = [0.0; 64];
+        let cell_count: usize = 0;
+        let max_bl: f32 = 0.0;
+
+        let cid = row_node.first_child;
+        while (cid != NULL_BOX_ID && @as(usize, cid) < total_boxes && cell_count < 64) {
+            const c_node = &ctx.box_tree.nodes.items[@as(usize, cid)];
+            if ((c_node.kind == .TableCell || c_node.style.display == .TableCell) && !c_node.style.out_of_flow) {
+                let is_baseline = false;
+                if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
+                    is_baseline = (cv.text_extra.vertical_align == .Baseline);
+                }
+                if (is_baseline) {
+                    const c_tid = ctx.box_to_taffy.items[@as(usize, cid)];
+                    if (c_tid != NULL_TAFFY_NODE) {
+                        if (c_lay := ctx.taffy_tree.layout(c_tid) catch null) {
+                            let bl_opt = td_findFirstInFlowBaselineOffset(ctx, cid, 0);
+                            if (bl_opt == null) {
+                                const c_st_check = ctx.taffy_tree.style(c_tid) catch null;
+                                if (c_st_val := c_st_check) {
+                                    if (!c_st_val.size.height.isAuto()) {
+                                        bl_opt = @max(0.0, c_lay.size.height - c_lay.border.bottom - c_lay.padding.bottom);
+                                    } else {
+                                        bl_opt = c_lay.border.top + c_lay.padding.top;
+                                    }
+                                } else {
+                                    bl_opt = c_lay.border.top + c_lay.padding.top;
+                                }
+                            }
+                            const bl = bl_opt ?? (c_lay.border.top + c_lay.padding.top);
+                            cell_ids[cell_count] = cid;
+                            cell_bls[cell_count] = bl;
+                            if (bl > max_bl) max_bl = bl;
+                            cell_count += 1;
+                        }
+                    }
+                }
+            }
+            cid = c_node.next_sibling;
+        }
+
+        if (cell_count < 2) continue;
+        let ci: usize = 0;
+        while (ci < cell_count) : (ci += 1) {
+            const extra = max_bl - cell_bls[ci];
+            if (extra > 0.01 && std.math.isFinite(extra)) {
+                const c_tid = ctx.box_to_taffy.items[@as(usize, cell_ids[ci])];
+                const c_lay = ctx.taffy_tree.layout(c_tid) catch continue;
+                const c_st = ctx.taffy_tree.style(c_tid) catch continue;
+                let mut_st = c_st;
+                mut_st.padding.top = taffy.LengthPercentage.length(c_lay.padding.top + extra);
+                if (mut_st.box_sizing == .BorderBox && mut_st.size.height.kind == .Length) {
+                    mut_st.size.height = taffy.Dimension.length(mut_st.size.height.value + extra);
+                }
+                td_setStylePreservingTracks(ctx, c_tid, mut_st)?;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 /// Executes the full 5-stage Moli browser layout pipeline:
 /// 1. Builds the normalized Arena `BoxTree` from DOM + `stylo.ComputedValues`.
 /// 2. Mirrors `BoxTree` into `taffy.TaffyTree` with intrinsic leaf sizing and Grid track injection.
@@ -7509,6 +7634,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         if (td_resolveSubgridTracks(&ctx)?) {
             needs_relayout = true;
         }
+    }
+    if (td_applyTableCellBaselineAlignment(&ctx)?) {
+        needs_relayout = true;
     }
     for (tid of ctx.box_to_taffy.items) {
         if (tid == NULL_TAFFY_NODE) continue;

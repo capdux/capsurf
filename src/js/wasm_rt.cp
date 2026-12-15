@@ -251,6 +251,11 @@ pub @c {
     fn wasm_trap_message(trap: *const WasmTrapT, out: *WasmByteVecT);
     fn wasm_trap_delete(trap: *WasmTrapT);
 
+    fn wasm_externref_obj_new(exec_env: *WASMExecEnv, host_obj: *!?): *!?;
+    fn wasm_externref_obj_get_value(externref_obj: *!?): *!?;
+    fn wasm_obj_is_externref_obj(obj: *!?): bool;
+    fn wasm_obj_is_func_obj(obj: *!?): bool;
+
     fn os_thread_get_stack_boundary(): *!?;
     fn os_mprotect(addr: *!?, size: usize, prot: i32): i32;
     fn getpagesize(): i32;
@@ -265,7 +270,7 @@ let g_wamr_engine: (*WasmEngineT)? = null;
 let g_wamr_store: (*WasmStoreT)? = null;
 
 pub const DEFAULT_WASM_STACK_SIZE: u32 = 64 * 1024;
-pub const DEFAULT_WASM_HEAP_SIZE: u32 = 64 * 1024;
+pub const DEFAULT_WASM_HEAP_SIZE: u32 = 0;
 
 fn wasmRtUnprotectStackGuard() {
     // WAMR init_stack_guard_pages() clamps thread stack size to APP_THREAD_STACK_SIZE_MAX (8MB)
@@ -361,6 +366,14 @@ pub fn wasmValF64(v: f64): WasmValT {
         kind: WASM_VALKIND_F64,
         paddings: [ 0, 0, 0, 0, 0, 0, 0 ],
         of: WasmValPayload{ i64_val: bits },
+    };
+}
+
+pub fn wasmValRef(kind: u8, raw_ptr: usize): WasmValT {
+    return WasmValT{
+        kind: kind,
+        paddings: [ 0, 0, 0, 0, 0, 0, 0 ],
+        of: WasmValPayload{ i64_val: @as(i64, @bitCast(@as(u64, raw_ptr))) },
     };
 }
 
@@ -705,6 +718,9 @@ pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {
     } else if (gi.kind == WASM_VALKIND_F64) {
         const p = unsafe { @as(*const f64, @ptrCast(ptr.?)) };
         return wasmValF64(p.*);
+    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+        const p = unsafe { @as(*const usize, @ptrCast(ptr.?)) };
+        return wasmValRef(gi.kind, p.*);
     }
     return wasmValI32(0);
 }
@@ -728,6 +744,10 @@ pub fn wasmWriteGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
     } else if (gi.kind == WASM_VALKIND_F64) {
         let p = unsafe { @as(*f64, @ptrCast(ptr.?)) };
         p.* = wasmValAsF64(val);
+        return true;
+    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+        let p = unsafe { @as(*usize, @ptrCast(ptr.?)) };
+        p.* = @as(usize, @intCast(@as(u64, @bitCast(val.of.i64_val))));
         return true;
     }
     return false;

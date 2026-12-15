@@ -981,9 +981,18 @@ struct BoxBuilderCtx {
             defer run.deinit(_.allocator);
             run.append(_.allocator, cid)?;
 
+            // CSS 2.1 §17.2.1: Keep interior collapsible whitespace between non-fitting
+            // children (e.g. inline spans inside a table-row wrapped into one anonymous cell),
+            // while trimming trailing ignorable whitespace before the next fitting table part.
+            let pending_ws = std.ArrayListUnmanaged(u32).empty;
+            defer pending_ws.deinit(_.allocator);
+
             while (i < children.len) {
                 const cand = children[i];
                 if (bb_isIgnorableWhitespaceBox(&_.tree, cand, false)) {
+                    if (wrapper_display == .TableCell) {
+                        pending_ws.append(_.allocator, cand)?;
+                    }
                     i += 1;
                     continue;
                 }
@@ -998,6 +1007,13 @@ struct BoxBuilderCtx {
                 }
                 if (cand_fits) {
                     break;
+                }
+                if (pending_ws.items.len > 0) {
+                    let pwi: usize = 0;
+                    while (pwi < pending_ws.items.len) : (pwi += 1) {
+                        run.append(_.allocator, pending_ws.items[pwi])?;
+                    }
+                    pending_ws.clearRetainingCapacity();
                 }
                 run.append(_.allocator, cand)?;
                 i += 1;

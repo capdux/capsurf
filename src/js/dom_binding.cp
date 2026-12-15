@@ -4375,6 +4375,83 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return true;
 }
 
+@c fn js_caret_pos_get_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const rng = JS_GetPropertyStr(ctx, this_val, "__range");
+    defer JS_FreeValue(ctx, rng);
+    if (rng.tag != JS_TAG_NULL && !jsIsUndefined(rng) && jsIsObject(rng)) {
+        const fn_v = JS_GetPropertyStr(ctx, rng, "getBoundingClientRect");
+        defer JS_FreeValue(ctx, fn_v);
+        if (JS_IsFunction(ctx, fn_v)) {
+            let no_args: [1]JSValue = [jsUndefined()];
+            return unsafe { JS_Call(ctx, fn_v, rng, 0, @ptrCast(&no_args[0])) };
+        }
+    }
+    return jsNull();
+}
+
+@c fn js_document_caret_position_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return jsNull();
+    let px_f64: f64 = 0.0;
+    let py_f64: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &px_f64, unsafe { argv[0] }) != 0 || JS_ToFloat64(ctx, &py_f64, unsafe { argv[1] }) != 0) {
+        return jsNull();
+    }
+    if (!std.math.isFinite(px_f64) || !std.math.isFinite(py_f64)) return jsNull();
+
+    const crf_fn = JS_GetPropertyStr(ctx, this_val, "caretRangeFromPoint");
+    defer JS_FreeValue(ctx, crf_fn);
+    if (JS_IsFunction(ctx, crf_fn)) {
+        let call_args: [2]JSValue = [jsFloat(px_f64), jsFloat(py_f64)];
+        const rng = JS_Call(ctx, crf_fn, this_val, 2, unsafe { @ptrCast(&call_args[0]) });
+        if (jsIsException(rng)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return jsNull();
+        }
+        if (rng.tag == JS_TAG_NULL || jsIsUndefined(rng)) {
+            JS_FreeValue(ctx, rng);
+            return jsNull();
+        }
+        const offset_node = JS_GetPropertyStr(ctx, rng, "startContainer");
+        const offset_val = JS_GetPropertyStr(ctx, rng, "startOffset");
+        const res = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, res, "offsetNode", offset_node);
+        * = JS_SetPropertyStr(ctx, res, "offset", offset_val);
+        * = JS_SetPropertyStr(ctx, res, "__range", rng);
+        defineMethod(ctx, res, "getClientRect", js_caret_pos_get_client_rect, 0);
+        return res;
+    }
+
+    const efp_fn = JS_GetPropertyStr(ctx, this_val, "elementFromPoint");
+    defer JS_FreeValue(ctx, efp_fn);
+    if (JS_IsFunction(ctx, efp_fn)) {
+        let call_args: [2]JSValue = [jsFloat(px_f64), jsFloat(py_f64)];
+        const el = JS_Call(ctx, efp_fn, this_val, 2, unsafe { @ptrCast(&call_args[0]) });
+        if (jsIsException(el)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return jsNull();
+        }
+        if (el.tag == JS_TAG_NULL || jsIsUndefined(el)) {
+            JS_FreeValue(ctx, el);
+            return jsNull();
+        }
+        const fc = JS_GetPropertyStr(ctx, el, "firstChild");
+        let node = el;
+        if (fc.tag != JS_TAG_NULL && !jsIsUndefined(fc)) {
+            JS_FreeValue(ctx, el);
+            node = fc;
+        } else {
+            JS_FreeValue(ctx, fc);
+        }
+        const res = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, res, "offsetNode", node);
+        * = JS_SetPropertyStr(ctx, res, "offset", jsInt(0));
+        defineMethod(ctx, res, "getClientRect", js_caret_pos_get_client_rect, 0);
+        return res;
+    }
+    return jsNull();
+}
+
 @c fn js_document_element_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -6727,6 +6804,7 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, doc_proto, "parentNode", js_document_get_parent_node, null);
     defineMethod(raw_ctx, doc_proto, "getElementsByName", js_document_get_elements_by_name, 1);
     defineMethod(raw_ctx, doc_proto, "elementFromPoint", js_document_element_from_point, 2);
+    defineMethod(raw_ctx, doc_proto, "caretPositionFromPoint", js_document_caret_position_from_point, 2);
     defineGetterSetter(raw_ctx, doc_proto, "head", js_document_get_head, null);
     defineGetterSetter(raw_ctx, doc_proto, "implementation", js_document_get_implementation, null);
     defineGetterSetter(raw_ctx, doc_proto, "body", js_document_get_body, null);
