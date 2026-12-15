@@ -3477,49 +3477,23 @@ let g_wasm_v128_ret_hi: i64 = 0;
     let err_buf: [256]u8 = @splat(0);
     let inst_handle = WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
     let env_list: std.ArrayList(*WasmImportFuncEnv) = .empty;
-    let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [] };
+    let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     let active_mod_handle = mod_data.handle;
     let active_mod_raw = mod_raw;
     let active_imp_count = imp_count;
 
-    // Detect if any imported function uses v128; if so, rewrite module to scalarize v128 imports
-    if (imp_count > 0 && mod_raw != null && mod_data.handle.bytecode.len > 0) {
-        let has_any_v128_imp: bool = false;
-        let vi: i32 = 0;
-        while (vi < imp_count && !has_any_v128_imp) : (vi += 1) {
-            let v_imp = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
-            unsafe { wasm_runtime_get_import_type(mod_raw.?, vi, &v_imp); }
-            if (v_imp.kind == WASM_KIND_FUNC && v_imp.type_ptr != null) {
-                const vft = unsafe { @as(*WASMFuncType, @ptrCast(v_imp.type_ptr.?)) };
-                const vpc = unsafe { wasm_func_type_get_param_count(vft) };
-                const vrc = unsafe { wasm_func_type_get_result_count(vft) };
-                let vp: u32 = 0;
-                while (vp < vpc) : (vp += 1) {
-                    if (unsafe { wasm_func_type_get_param_valkind(vft, vp) } == WASM_VALKIND_V128) {
-                        has_any_v128_imp = true;
-                        break;
-                    }
-                }
-                let vr: u32 = 0;
-                while (vr < vrc && !has_any_v128_imp) : (vr += 1) {
-                    if (unsafe { wasm_func_type_get_result_valkind(vft, vr) } == WASM_VALKIND_V128) {
-                        has_any_v128_imp = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if (has_any_v128_imp) {
-            const rw_opt = wasmRewriteV128ImportModule(alloc, mod_data.handle.bytecode);
-            if (rw_bytes := rw_opt) {
-                let rw_err: [128]u8 = @splat(0);
-                rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
-                alloc.free(rw_bytes);
-                if (rewritten_mod.isValid()) {
-                    active_mod_handle = rewritten_mod;
-                    active_mod_raw = rewritten_mod.raw;
-                    active_imp_count = unsafe { wasm_runtime_get_import_count(active_mod_raw.?) };
-                }
+    // If the module has any imported function using v128, rewrite its pristine original bytecode
+    // to scalarize v128 imports (note: mod_data.handle.bytecode is mutated in-place by WAMR load).
+    if (imp_count > 0 && mod_raw != null && mod_data.handle.orig_bytecode.len > 0) {
+        const rw_opt = wasmRewriteV128ImportModule(alloc, mod_data.handle.orig_bytecode);
+        if (rw_bytes := rw_opt) {
+            let rw_err: [128]u8 = @splat(0);
+            rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
+            alloc.free(rw_bytes);
+            if (rewritten_mod.isValid()) {
+                active_mod_handle = rewritten_mod;
+                active_mod_raw = rewritten_mod.raw;
+                active_imp_count = unsafe { wasm_runtime_get_import_count(active_mod_raw.?) };
             }
         }
     }

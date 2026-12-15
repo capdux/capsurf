@@ -41,6 +41,7 @@ import {
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_Call,
     JS_CallConstructor,
@@ -89,6 +90,7 @@ import {
 // ---------------------------------------------------------------------------
 
 pub let g_image_data_class_id: u32 = 0;
+pub let g_image_bitmap_class_id: u32 = 0;
 pub let g_text_metrics_class_id: u32 = 0;
 pub let g_canvas_gradient_class_id: u32 = 0;
 pub let g_canvas_pattern_class_id: u32 = 0;
@@ -1129,7 +1131,12 @@ fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords:
     const s = std.mem.trim(u8, unsafe { c_ptr.?[0..len] }, " \t\r\n");
 
     let stop = GradientStop{ offset: offset, r: 0, g: 0, b: 0, a: 1.0 };
-    if (c := CssColor.parse(s)) {
+    if (std.ascii.eqlIgnoreCase(s, "currentcolor")) {
+        stop.r = 0;
+        stop.g = 0;
+        stop.b = 0;
+        stop.a = 1.0;
+    } else if (c := CssColor.parse(s)) {
         stop.r = c.r;
         stop.g = c.g;
         stop.b = c.b;
@@ -1896,25 +1903,199 @@ fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
     return CssColor.parse(s);
 }
 
+fn resolveCanvasCurrentColor(ctx: *JSContext, canvas_val: JSValue): CssColor {
+    const black = CssColor{ r: 0, g: 0, b: 0, a: 255 };
+    if (canvas_val.tag != JS_TAG_OBJECT) return black;
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, canvas_val, "isConnected") };
+    const is_conn = jsToBool(ctx, conn_v);
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return black;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const gcs = unsafe { JS_GetPropertyStr(ctx, g, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return black;
+
+    let args: [1]JSValue = [canvas_val];
+    const cs = unsafe { JS_Call(ctx, gcs, g, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cs)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return black;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return black;
+
+    const col_v = unsafe { JS_GetPropertyStr(ctx, cs, "color") };
+    defer JS_FreeValue(ctx, col_v);
+    if (col := parseJsCssColor(ctx, col_v)) {
+        return col;
+    }
+    return black;
+}
+
+fn parseJsCssColorForCanvas(ctx: *JSContext, val: JSValue, canvas_val: JSValue): (CssColor)? {
+    if (val.tag != JS_TAG_STRING) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
+    if (s.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(s, "currentcolor")) {
+        return resolveCanvasCurrentColor(ctx, canvas_val);
+    }
+    return CssColor.parse(s);
+}
+
+fn appendArcPoints(
+    path: *GfxPath2D,
+    alloc: std.mem.Allocator,
+    matrix: [6]f64,
+    apply_tx: bool,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    rot: f64,
+    sa: f64,
+    ea: f64,
+    ccw: bool,
+    has_cur: *bool,
+    cur_x: *f64,
+    cur_y: *f64,
+    sub_x: *f64,
+    sub_y: *f64,
+) {
+    const two_pi: f64 = 6.28318530717958647692;
+    const cos_rot = if (rot != 0.0) @cos(rot) else 1.0;
+    const sin_rot = if (rot != 0.0) @sin(rot) else 0.0;
+
+    if (rx == 0.0 && ry == 0.0) {
+        const tx = if (apply_tx) txX(matrix, cx, cy) else cx;
+        const ty = if (apply_tx) txY(matrix, cx, cy) else cy;
+        if (!has_cur.*) {
+            path.moveTo(alloc, tx, ty) catch {};
+            has_cur.* = true;
+            sub_x.* = tx;
+            sub_y.* = ty;
+        } else if (@abs(tx - cur_x.*) > 1.0e-9 || @abs(ty - cur_y.*) > 1.0e-9) {
+            path.lineTo(alloc, tx, ty) catch {};
+        }
+        cur_x.* = tx;
+        cur_y.* = ty;
+        return;
+    }
+
+    let delta: f64 = 0.0;
+    if (!ccw) {
+        if (ea - sa >= two_pi) {
+            delta = two_pi;
+        } else if (ea == sa) {
+            delta = 0.0;
+        } else {
+            delta = @mod(ea - sa, two_pi);
+            if (delta == 0.0 && ea > sa) delta = two_pi;
+        }
+    } else {
+        if (sa - ea >= two_pi) {
+            delta = -two_pi;
+        } else if (ea == sa) {
+            delta = 0.0;
+        } else {
+            let d = @mod(sa - ea, two_pi);
+            if (d == 0.0 && sa > ea) d = two_pi;
+            delta = -d;
+        }
+    }
+
+    const lx0 = rx * @cos(sa);
+    const ly0 = ry * @sin(sa);
+    const px0 = cx + lx0 * cos_rot - ly0 * sin_rot;
+    const py0 = cy + lx0 * sin_rot + ly0 * cos_rot;
+    const tx0 = if (apply_tx) txX(matrix, px0, py0) else px0;
+    const ty0 = if (apply_tx) txY(matrix, px0, py0) else py0;
+
+    if (!has_cur.*) {
+        path.moveTo(alloc, tx0, ty0) catch {};
+        has_cur.* = true;
+        sub_x.* = tx0;
+        sub_y.* = ty0;
+    } else if (@abs(tx0 - cur_x.*) > 1.0e-9 || @abs(ty0 - cur_y.*) > 1.0e-9) {
+        path.lineTo(alloc, tx0, ty0) catch {};
+    }
+    cur_x.* = tx0;
+    cur_y.* = ty0;
+
+    if (@abs(delta) <= 1.0e-12) return;
+
+    const segs_f = @ceil(@abs(delta) / (3.141592653589793 / 32.0));
+    const segs_raw = @as(usize, @intFromFloat(segs_f));
+    const segs: usize = if (segs_raw < 16) 16 else segs_raw;
+    let si: usize = 1;
+    while (si <= segs) : (si += 1) {
+        const ang = sa + delta * (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs)));
+        const lx = rx * @cos(ang);
+        const ly = ry * @sin(ang);
+        const px = cx + lx * cos_rot - ly * sin_rot;
+        const py = cy + lx * sin_rot + ly * cos_rot;
+        const tx = if (apply_tx) txX(matrix, px, py) else px;
+        const ty = if (apply_tx) txY(matrix, px, py) else py;
+        path.lineTo(alloc, tx, ty) catch {};
+        cur_x.* = tx;
+        cur_y.* = ty;
+    }
+}
+
 fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool, path: *GfxPath2D, alloc: std.mem.Allocator) {
+    let has_cur = false;
+    let cur_x: f64 = 0.0;
+    let cur_y: f64 = 0.0;
+    let sub_x: f64 = 0.0;
+    let sub_y: f64 = 0.0;
     for (op of ops) {
         switch (op.kind) {
             PathOpKind.MoveTo => {
                 const px = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
                 const py = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
                 path.moveTo(alloc, px, py) catch {};
+                has_cur = true;
+                cur_x = px;
+                cur_y = py;
+                sub_x = px;
+                sub_y = py;
             },
             PathOpKind.LineTo => {
                 const px = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
                 const py = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
-                path.lineTo(alloc, px, py) catch {};
+                if (!has_cur) {
+                    path.moveTo(alloc, px, py) catch {};
+                    has_cur = true;
+                    sub_x = px;
+                    sub_y = py;
+                } else if (@abs(px - cur_x) > 1.0e-9 || @abs(py - cur_y) > 1.0e-9) {
+                    path.lineTo(alloc, px, py) catch {};
+                }
+                cur_x = px;
+                cur_y = py;
             },
             PathOpKind.QuadTo => {
                 const cx = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
                 const cy = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
                 const px = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
                 const py = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
+                if (!has_cur) {
+                    path.moveTo(alloc, cx, cy) catch {};
+                    has_cur = true;
+                    sub_x = cx;
+                    sub_y = cy;
+                }
                 path.quadTo(alloc, cx, cy, px, py) catch {};
+                cur_x = px;
+                cur_y = py;
             },
             PathOpKind.CubicTo => {
                 const c1x = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
@@ -1923,7 +2104,15 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
                 const c2y = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
                 const px = if (apply_tx) txX(matrix, op.args[4], op.args[5]) else op.args[4];
                 const py = if (apply_tx) txY(matrix, op.args[4], op.args[5]) else op.args[5];
+                if (!has_cur) {
+                    path.moveTo(alloc, c1x, c1y) catch {};
+                    has_cur = true;
+                    sub_x = c1x;
+                    sub_y = c1y;
+                }
                 path.cubicTo(alloc, c1x, c1y, c2x, c2y, px, py) catch {};
+                cur_x = px;
+                cur_y = py;
             },
             PathOpKind.Rect, PathOpKind.RoundRect => {
                 const x = op.args[0];
@@ -1943,23 +2132,20 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
                 path.lineTo(alloc, x2, y2) catch {};
                 path.lineTo(alloc, x3, y3) catch {};
                 path.closePath(alloc) catch {};
+                has_cur = true;
+                cur_x = x0;
+                cur_y = y0;
+                sub_x = x0;
+                sub_y = y0;
             },
             PathOpKind.Arc => {
                 const cx = op.args[0];
                 const cy = op.args[1];
                 const r = op.args[2];
-                if (r > 0.0) {
-                    const segs: usize = 32;
-                    let si: usize = 0;
-                    while (si <= segs) : (si += 1) {
-                        const ang = (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs))) * 6.283185307179586;
-                        const px = cx + r * @cos(ang);
-                        const py = cy + r * @sin(ang);
-                        const tx = if (apply_tx) txX(matrix, px, py) else px;
-                        const ty = if (apply_tx) txY(matrix, px, py) else py;
-                        if (si == 0) path.moveTo(alloc, tx, ty) catch {} else path.lineTo(alloc, tx, ty) catch {};
-                    }
-                    path.closePath(alloc) catch {};
+                const sa = op.args[3];
+                const ea = op.args[4];
+                if (r >= 0.0) {
+                    appendArcPoints(path, alloc, matrix, apply_tx, cx, cy, r, r, 0.0, sa, ea, op.ccw, &has_cur, &cur_x, &cur_y, &sub_x, &sub_y);
                 }
             },
             PathOpKind.Ellipse => {
@@ -1967,27 +2153,97 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
                 const cy = op.args[1];
                 const rx = op.args[2];
                 const ry = op.args[3];
-                if (rx > 0.0 && ry > 0.0) {
-                    const segs: usize = 32;
-                    let si: usize = 0;
-                    while (si <= segs) : (si += 1) {
-                        const ang = (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs))) * 6.283185307179586;
-                        const px = cx + rx * @cos(ang);
-                        const py = cy + ry * @sin(ang);
-                        const tx = if (apply_tx) txX(matrix, px, py) else px;
-                        const ty = if (apply_tx) txY(matrix, px, py) else py;
-                        if (si == 0) path.moveTo(alloc, tx, ty) catch {} else path.lineTo(alloc, tx, ty) catch {};
-                    }
-                    path.closePath(alloc) catch {};
+                const rot = op.args[4];
+                const sa = op.args[5];
+                const ea = op.args[6];
+                if (rx >= 0.0 && ry >= 0.0) {
+                    appendArcPoints(path, alloc, matrix, apply_tx, cx, cy, rx, ry, rot, sa, ea, op.ccw, &has_cur, &cur_x, &cur_y, &sub_x, &sub_y);
                 }
             },
             PathOpKind.ArcTo => {
-                const px = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
-                const py = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
-                path.lineTo(alloc, px, py) catch {};
+                const p1x = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
+                const p1y = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
+                const p2x = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
+                const p2y = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
+                const r = op.args[4];
+                if (r < 0.0) continue;
+                if (!has_cur) {
+                    path.moveTo(alloc, p1x, p1y) catch {};
+                    has_cur = true;
+                    cur_x = p1x;
+                    cur_y = p1y;
+                    sub_x = p1x;
+                    sub_y = p1y;
+                    continue;
+                }
+                const v1x = cur_x - p1x;
+                const v1y = cur_y - p1y;
+                const v2x = p2x - p1x;
+                const v2y = p2y - p1y;
+                const len1 = @sqrt(v1x * v1x + v1y * v1y);
+                const len2 = @sqrt(v2x * v2x + v2y * v2y);
+                if (len1 < 1.0e-9) {
+                    // P0 == P1: zero-length, prune without drawing
+                    continue;
+                }
+                if (r == 0.0 || len2 < 1.0e-9) {
+                    path.lineTo(alloc, p1x, p1y) catch {};
+                    cur_x = p1x;
+                    cur_y = p1y;
+                    continue;
+                }
+                const u1x = v1x / len1;
+                const u1y = v1y / len1;
+                const u2x = v2x / len2;
+                const u2y = v2y / len2;
+                const cross = u1x * u2y - u1y * u2x;
+                if (@abs(cross) < 1.0e-9) {
+                    // Collinear: straight line to P1
+                    path.lineTo(alloc, p1x, p1y) catch {};
+                    cur_x = p1x;
+                    cur_y = p1y;
+                    continue;
+                }
+                const dot = @max(-1.0, @min(1.0, u1x * u2x + u1y * u2y));
+                const theta = std.math.acos(dot);
+                const half_t = theta * 0.5;
+                const tan_h = @tan(half_t);
+                const sin_h = @sin(half_t);
+                if (@abs(tan_h) < 1.0e-12 || @abs(sin_h) < 1.0e-12) {
+                    path.lineTo(alloc, p1x, p1y) catch {};
+                    cur_x = p1x;
+                    cur_y = p1y;
+                    continue;
+                }
+                const dist = r / tan_h;
+                const t1x = p1x + u1x * dist;
+                const t1y = p1y + u1y * dist;
+                const t2x = p1x + u2x * dist;
+                const t2y = p1y + u2y * dist;
+                const bis_x = u1x + u2x;
+                const bis_y = u1y + u2y;
+                const bis_len = @sqrt(bis_x * bis_x + bis_y * bis_y);
+                if (bis_len < 1.0e-12) {
+                    path.lineTo(alloc, p1x, p1y) catch {};
+                    cur_x = p1x;
+                    cur_y = p1y;
+                    continue;
+                }
+                const cdist = r / sin_h;
+                const ccx = p1x + (bis_x / bis_len) * cdist;
+                const ccy = p1y + (bis_y / bis_len) * cdist;
+                const sa = std.math.atan2(t1y - ccy, t1x - ccx);
+                const ea = std.math.atan2(t2y - ccy, t2x - ccx);
+                const arc_ccw = cross > 0.0;
+                const id_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                appendArcPoints(path, alloc, id_m, false, ccx, ccy, r, r, 0.0, sa, ea, arc_ccw, &has_cur, &cur_x, &cur_y, &sub_x, &sub_y);
             },
             PathOpKind.ClosePath => {
                 path.closePath(alloc) catch {};
+                if (has_cur) {
+                    cur_x = sub_x;
+                    cur_y = sub_y;
+                }
             },
         }
     }
@@ -2318,14 +2574,70 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
 }
 
 @c fn qjs_ctx2d_clip(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    for (op of c.current_path.items) {
+    let is_path2d = false;
+    let ops_slice: []const PathOp = c.current_path.items;
+    if (argc >= 1) {
+        if (p_ptr := JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id)) {
+            is_path2d = true;
+            const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+            ops_slice = p.ops.items;
+        }
+    }
+    let is_evenodd = false;
+    const rule_arg = if (is_path2d) getArg(argc, argv, 1) else getArg(argc, argv, 0);
+    if (rule_arg.tag == JS_TAG_STRING) {
+        let rlen: usize = 0;
+        const rptr = JS_ToCStringLen2(ctx, &rlen, rule_arg, 0);
+        if (rptr != null) {
+            is_evenodd = std.mem.eql(u8, unsafe { rptr.?[0..rlen] }, "evenodd");
+            JS_FreeCString(ctx, rptr);
+        }
+    }
+
+    let rect_count: usize = 0;
+    let first_x0: f64 = 0.0;
+    let first_y0: f64 = 0.0;
+    let first_x1: f64 = 0.0;
+    let first_y1: f64 = 0.0;
+    let all_same_rect = true;
+
+    for (op of ops_slice) {
         if (op.kind == PathOpKind.Rect || op.kind == PathOpKind.RoundRect) {
-            let x0 = if (op.args[2] < 0.0) op.args[0] + op.args[2] else op.args[0];
-            let y0 = if (op.args[3] < 0.0) op.args[1] + op.args[3] else op.args[1];
-            let x1 = x0 + @abs(op.args[2]);
-            let y1 = y0 + @abs(op.args[3]);
+            const rx_base = if (is_path2d) txX(c.state.matrix, op.args[0], op.args[1]) else op.args[0];
+            const ry_base = if (is_path2d) txY(c.state.matrix, op.args[0], op.args[1]) else op.args[1];
+            const rw_s = if (is_path2d) op.args[2] * (if (c.state.matrix[0] != 0.0) c.state.matrix[0] else 1.0) else op.args[2];
+            const rh_s = if (is_path2d) op.args[3] * (if (c.state.matrix[3] != 0.0) c.state.matrix[3] else 1.0) else op.args[3];
+            const x0 = if (rw_s < 0.0) rx_base + rw_s else rx_base;
+            const y0 = if (rh_s < 0.0) ry_base + rh_s else ry_base;
+            const x1 = x0 + @abs(rw_s);
+            const y1 = y0 + @abs(rh_s);
+            if (rect_count == 0) {
+                first_x0 = x0;
+                first_y0 = y0;
+                first_x1 = x1;
+                first_y1 = y1;
+            } else {
+                if (@abs(x0 - first_x0) > 1.0e-6 || @abs(y0 - first_y0) > 1.0e-6 || @abs(x1 - first_x1) > 1.0e-6 || @abs(y1 - first_y1) > 1.0e-6) {
+                    all_same_rect = false;
+                }
+            }
+            rect_count += 1;
+        }
+    }
+
+    if (rect_count > 0) {
+        if (is_evenodd && all_same_rect && (rect_count % 2 == 0)) {
+            c.state.has_clip = true;
+            c.state.clip_x0 = 0.0;
+            c.state.clip_y0 = 0.0;
+            c.state.clip_x1 = 0.0;
+            c.state.clip_y1 = 0.0;
+        } else {
+            let x0 = first_x0;
+            let y0 = first_y0;
+            let x1 = first_x1;
+            let y1 = first_y1;
             if (c.state.has_clip) {
                 x0 = @max(x0, c.state.clip_x0);
                 y0 = @max(y0, c.state.clip_y0);
@@ -2337,7 +2649,6 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
             c.state.clip_y0 = y0;
             c.state.clip_x1 = x1;
             c.state.clip_y1 = y1;
-            break;
         }
     }
     return jsUndefined();
@@ -2439,6 +2750,107 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
     return jsUndefined();
 }
 
+fn isClearOutsideCompositeOp(op: []const u8): bool {
+    return std.mem.eql(u8, op, "copy") ||
+        std.mem.eql(u8, op, "source-in") ||
+        std.mem.eql(u8, op, "source-out") ||
+        std.mem.eql(u8, op, "destination-in") ||
+        std.mem.eql(u8, op, "destination-atop");
+}
+
+fn clearClipOutsideRect(c: *const CanvasRenderingContext2DNative, pix: []u8, rx0: usize, ry0: usize, rx1: usize, ry1: usize) {
+    const bw_i: i32 = @intCast(c.bitmap_width);
+    const bh_i: i32 = @intCast(c.bitmap_height);
+    let cx0: i32 = 0;
+    let cy0: i32 = 0;
+    let cx1: i32 = bw_i;
+    let cy1: i32 = bh_i;
+    if (c.state.has_clip) {
+        cx0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_x0))));
+        cy0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_y0))));
+        cx1 = @min(bw_i, @as(i32, @intFromFloat(@ceil(c.state.clip_x1))));
+        cy1 = @min(bh_i, @as(i32, @intFromFloat(@ceil(c.state.clip_y1))));
+    }
+    if (cx0 >= cx1 || cy0 >= cy1) return;
+    const bw: usize = @intCast(c.bitmap_width);
+    let py: usize = @intCast(cy0);
+    const end_y: usize = @intCast(cy1);
+    const start_x: usize = @intCast(cx0);
+    const end_x: usize = @intCast(cx1);
+    while (py < end_y) : (py += 1) {
+        let px: usize = start_x;
+        while (px < end_x) : (px += 1) {
+            if (px >= rx0 && px < rx1 && py >= ry0 && py < ry1) continue;
+            const idx = (py * bw + px) * 4;
+            if (idx + 3 < pix.len) {
+                pix[idx] = 0;
+                pix[idx + 1] = 0;
+                pix[idx + 2] = 0;
+                pix[idx + 3] = 0;
+            }
+        }
+    }
+}
+
+fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64, op: []const u8) {
+    if (idx + 3 >= pix.len) return;
+    const sa = @max(0.0, @min(1.0, sa_in));
+    const dr: f64 = @floatFromInt(pix[idx]);
+    const dg: f64 = @floatFromInt(pix[idx + 1]);
+    const db: f64 = @floatFromInt(pix[idx + 2]);
+    const da: f64 = @as(f64, @floatFromInt(pix[idx + 3])) / 255.0;
+    const sr_f: f64 = @floatFromInt(sr);
+    const sg_f: f64 = @floatFromInt(sg);
+    const sb_f: f64 = @floatFromInt(sb);
+
+    let fs: f64 = 1.0;
+    let fd: f64 = 1.0 - sa;
+    if (std.mem.eql(u8, op, "copy")) {
+        fs = 1.0;
+        fd = 0.0;
+    } else if (std.mem.eql(u8, op, "source-in")) {
+        fs = da;
+        fd = 0.0;
+    } else if (std.mem.eql(u8, op, "source-out")) {
+        fs = 1.0 - da;
+        fd = 0.0;
+    } else if (std.mem.eql(u8, op, "source-atop")) {
+        fs = da;
+        fd = 1.0 - sa;
+    } else if (std.mem.eql(u8, op, "destination-over")) {
+        fs = 1.0 - da;
+        fd = 1.0;
+    } else if (std.mem.eql(u8, op, "destination-in")) {
+        fs = 0.0;
+        fd = sa;
+    } else if (std.mem.eql(u8, op, "destination-out")) {
+        fs = 0.0;
+        fd = 1.0 - sa;
+    } else if (std.mem.eql(u8, op, "destination-atop")) {
+        fs = 1.0 - da;
+        fd = sa;
+    } else if (std.mem.eql(u8, op, "xor")) {
+        fs = 1.0 - da;
+        fd = 1.0 - sa;
+    }
+
+    const out_a = sa * fs + da * fd;
+    if (out_a <= 1.0e-9) {
+        pix[idx] = 0;
+        pix[idx + 1] = 0;
+        pix[idx + 2] = 0;
+        pix[idx + 3] = 0;
+        return;
+    }
+    const out_r = (sr_f * sa * fs + dr * da * fd) / out_a;
+    const out_g = (sg_f * sa * fs + dg * da * fd) / out_a;
+    const out_b = (sb_f * sa * fs + db * da * fd) / out_a;
+    pix[idx] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(out_r)))));
+    pix[idx + 1] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(out_g)))));
+    pix[idx + 2] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(out_b)))));
+    pix[idx + 3] = @as(u8, @intFromFloat(@max(0.0, @min(255.0, @round(out_a * 255.0)))));
+}
+
 @c fn qjs_ctx2d_fill_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc < 4) return jsUndefined();
@@ -2446,10 +2858,94 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
     const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
     const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
     const h = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+    if (!std.math.isFinite(x) || !std.math.isFinite(y) || !std.math.isFinite(w) || !std.math.isFinite(h)) return jsUndefined();
     let pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
     let x0: usize = 0; let y0: usize = 0; let x1: usize = 0; let y1: usize = 0;
-    if (!computeRectPixelBounds(c, x, y, w, h, &x0, &y0, &x1, &y1)) return jsUndefined();
+    const has_bounds = computeRectPixelBounds(c, x, y, w, h, &x0, &y0, &x1, &y1);
+    const clear_outside = isClearOutsideCompositeOp(c.state.global_composite_op);
+    if (!has_bounds) {
+        if (clear_outside && w != 0.0 && h != 0.0) {
+            clearClipOutsideRect(c, pix, 0, 0, 0, 0);
+        }
+        const args_oob: [4]f64 = [x, y, w, h];
+        recordCanvasOp(ctx, c, "fillRect", args_oob[0..]);
+        return jsUndefined();
+    }
+    if (clear_outside) {
+        clearClipOutsideRect(c, pix, x0, y0, x1, y1);
+    }
     const bw: usize = @intCast(c.bitmap_width);
+
+    if (pat_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_pattern_class_id)) {
+        const pat = unsafe { @as(*CanvasPatternNative, @ptrCast(pat_ptr)) };
+        let src_pix: []const u8 = "";
+        let src_bw: u32 = 0;
+        let src_bh: u32 = 0;
+        let src_ab_to_free: JSValue = jsUndefined();
+        defer if (!jsIsUndefined(src_ab_to_free)) JS_FreeValue(ctx, src_ab_to_free);
+
+        if (ib_ptr := JS_GetOpaque(pat.image_val, g_image_bitmap_class_id)) {
+            const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ib_ptr)) };
+            if (!ib.closed && ib.width > 0 && ib.height > 0 && ib.rgba.len >= @as(usize, ib.width) * @as(usize, ib.height) * 4) {
+                src_pix = ib.rgba;
+                src_bw = ib.width;
+                src_bh = ib.height;
+            }
+        } else if (pat.image_val.tag == JS_TAG_OBJECT) {
+            const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, pat.image_val, "_ctx2d") };
+            defer JS_FreeValue(ctx, src_ctx_val);
+            if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+                const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
+                if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
+                    let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+                    const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
+                    if (!jsIsException(sab)) {
+                        src_ab_to_free = sab;
+                        let s_full: usize = 0;
+                        if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                            src_pix = unsafe { sp[s_off .. s_off + s_len] };
+                            src_bw = sc.bitmap_width;
+                            src_bh = sc.bitmap_height;
+                        }
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                }
+            }
+        }
+
+        const rep_x = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-x");
+        const rep_y = std.mem.eql(u8, pat.repetition, "repeat") || std.mem.eql(u8, pat.repetition, "repeat-y");
+        let py = y0;
+        while (py < y1) : (py += 1) {
+            let px = x0;
+            while (px < x1) : (px += 1) {
+                const idx = (py * bw + px) * 4;
+                if (src_bw == 0 || src_bh == 0) {
+                    if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
+                    continue;
+                }
+                const sw_u: usize = @intCast(src_bw);
+                const sh_u: usize = @intCast(src_bh);
+                const in_x = rep_x || px < sw_u;
+                const in_y = rep_y || py < sh_u;
+                if (!in_x || !in_y) {
+                    if (clear_outside) compositeRgbaPixel(pix, idx, 0, 0, 0, 0.0, c.state.global_composite_op);
+                    continue;
+                }
+                const sx = if (rep_x) (px % sw_u) else px;
+                const sy = if (rep_y) (py % sh_u) else py;
+                const s_idx = (sy * sw_u + sx) * 4;
+                if (s_idx + 3 < src_pix.len) {
+                    const sa = (@as(f64, @floatFromInt(src_pix[s_idx + 3])) / 255.0) * c.state.global_alpha;
+                    compositeRgbaPixel(pix, idx, src_pix[s_idx], src_pix[s_idx + 1], src_pix[s_idx + 2], sa, c.state.global_composite_op);
+                }
+            }
+        }
+        const pat_args: [4]f64 = [x, y, w, h];
+        recordCanvasOp(ctx, c, "fillRect", pat_args[0..]);
+        return jsUndefined();
+    }
 
     if (grad_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_gradient_class_id)) {
         const grad = unsafe { @as(*CanvasGradientNative, @ptrCast(grad_ptr)) };
@@ -2518,9 +3014,10 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
 
     const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
     const alpha = (@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha;
-    if (alpha <= 0.0) return jsUndefined();
+    const is_src_over = std.mem.eql(u8, c.state.global_composite_op, "source-over");
+    if (alpha <= 0.0 && is_src_over) return jsUndefined();
 
-    if (alpha >= 1.0) {
+    if (is_src_over && alpha >= 1.0) {
         let py = y0;
         while (py < y1) : (py += 1) {
             let px = x0;
@@ -2533,26 +3030,12 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
             }
         }
     } else {
-        const inv_a = 1.0 - alpha;
-        const src_r: f64 = @floatFromInt(col.r);
-        const src_g: f64 = @floatFromInt(col.g);
-        const src_b: f64 = @floatFromInt(col.b);
         let py = y0;
         while (py < y1) : (py += 1) {
             let px = x0;
             while (px < x1) : (px += 1) {
                 const idx = (py * bw + px) * 4;
-                const dst_r: f64 = @floatFromInt(pix[idx]);
-                const dst_g: f64 = @floatFromInt(pix[idx + 1]);
-                const dst_b: f64 = @floatFromInt(pix[idx + 2]);
-                const dst_a = @as(f64, @floatFromInt(pix[idx + 3])) / 255.0;
-                const out_a = alpha + dst_a * inv_a;
-                if (out_a > 0.0) {
-                    pix[idx] = @intFromFloat(@round((src_r * alpha + dst_r * dst_a * inv_a) / out_a));
-                    pix[idx + 1] = @intFromFloat(@round((src_g * alpha + dst_g * dst_a * inv_a) / out_a));
-                    pix[idx + 2] = @intFromFloat(@round((src_b * alpha + dst_b * dst_a * inv_a) / out_a));
-                    pix[idx + 3] = @intFromFloat(@round(out_a * 255.0));
-                }
+                compositeRgbaPixel(pix, idx, col.r, col.g, col.b, alpha, c.state.global_composite_op);
             }
         }
     }
@@ -2843,10 +3326,26 @@ fn blitRgbaToCanvas(
     let dst_pix = ensureCtxBitmap(ctx, c) orelse return;
     const bw: i32 = @intCast(c.bitmap_width);
     const bh: i32 = @intCast(c.bitmap_height);
-    const x0 = @max(0, @as(i32, @intFromFloat(@floor(dx))));
-    const y0 = @max(0, @as(i32, @intFromFloat(@floor(dy))));
-    const x1 = @min(bw, @as(i32, @intFromFloat(@ceil(dx + dw))));
-    const y1 = @min(bh, @as(i32, @intFromFloat(@ceil(dy + dh))));
+    let x0 = @max(0, @as(i32, @intFromFloat(@floor(dx))));
+    let y0 = @max(0, @as(i32, @intFromFloat(@floor(dy))));
+    let x1 = @min(bw, @as(i32, @intFromFloat(@ceil(dx + dw))));
+    let y1 = @min(bh, @as(i32, @intFromFloat(@ceil(dy + dh))));
+    if (c.state.has_clip) {
+        x0 = @max(x0, @as(i32, @intFromFloat(@floor(c.state.clip_x0))));
+        y0 = @max(y0, @as(i32, @intFromFloat(@floor(c.state.clip_y0))));
+        x1 = @min(x1, @as(i32, @intFromFloat(@ceil(c.state.clip_x1))));
+        y1 = @min(y1, @as(i32, @intFromFloat(@ceil(c.state.clip_y1))));
+    }
+    const clear_outside = isClearOutsideCompositeOp(c.state.global_composite_op);
+    if (clear_outside) {
+        const ux0: usize = if (x0 < x1) @intCast(x0) else 0;
+        const uy0: usize = if (y0 < y1) @intCast(y0) else 0;
+        const ux1: usize = if (x0 < x1) @intCast(x1) else 0;
+        const uy1: usize = if (y0 < y1) @intCast(y1) else 0;
+        clearClipOutsideRect(c, dst_pix, ux0, uy0, ux1, uy1);
+    }
+    if (x0 >= x1 || y0 >= y1) return;
+    const is_src_over = std.mem.eql(u8, c.state.global_composite_op, "source-over");
     let py = y0;
     while (py < y1) : (py += 1) {
         const sample_y = @min(@as(i32, @intCast(src_bh)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sy + ((@as(f64, @floatFromInt(py)) - dy) * sh) / dh)))));
@@ -2856,10 +3355,15 @@ fn blitRgbaToCanvas(
             const s_idx: usize = (@as(usize, @intCast(sample_y)) * @as(usize, src_bw) + @as(usize, @intCast(sample_x))) * 4;
             const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
             if (s_idx + 3 >= src_pix.len || d_idx + 3 >= dst_pix.len) continue;
-            dst_pix[d_idx] = src_pix[s_idx];
-            dst_pix[d_idx + 1] = src_pix[s_idx + 1];
-            dst_pix[d_idx + 2] = src_pix[s_idx + 2];
-            dst_pix[d_idx + 3] = src_pix[s_idx + 3];
+            const sa = (@as(f64, @floatFromInt(src_pix[s_idx + 3])) / 255.0) * c.state.global_alpha;
+            if (is_src_over && sa >= 1.0) {
+                dst_pix[d_idx] = src_pix[s_idx];
+                dst_pix[d_idx + 1] = src_pix[s_idx + 1];
+                dst_pix[d_idx + 2] = src_pix[s_idx + 2];
+                dst_pix[d_idx + 3] = 255;
+            } else {
+                compositeRgbaPixel(dst_pix, d_idx, src_pix[s_idx], src_pix[s_idx + 1], src_pix[s_idx + 2], sa, c.state.global_composite_op);
+            }
         }
     }
 }
@@ -2872,6 +3376,16 @@ fn blitRgbaToCanvas(
 
     if (isImageTaintingCanvas(ctx, image)) {
         c.origin_clean = false;
+        return jsUndefined();
+    }
+
+    // Try ImageBitmap source
+    if (ib_ptr := JS_GetOpaque(image, g_image_bitmap_class_id)) {
+        const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ib_ptr)) };
+        if (!ib.closed && ib.width > 0 && ib.height > 0 && ib.rgba.len >= @as(usize, ib.width) * @as(usize, ib.height) * 4) {
+            blitRgbaToCanvas(ctx, c, ib.rgba, ib.width, ib.height, argc, argv);
+        }
+        recordCanvasOp(ctx, c, "drawImage", g_empty_f64[0..0]);
         return jsUndefined();
     }
 
@@ -3268,7 +3782,7 @@ fn blitRgbaToCanvas(
     if (argc < 1) return jsUndefined();
     const v = getArg(argc, argv, 0);
     if (v.tag == JS_TAG_STRING) {
-        if (col := parseJsCssColor(ctx, v)) {
+        if (col := parseJsCssColorForCanvas(ctx, v, c.canvas_val)) {
             if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
                 JS_FreeValue(ctx, c.state.fill_style_val);
                 c.state.fill_style_val = jsNewString(ctx, formatted);
@@ -3293,7 +3807,7 @@ fn blitRgbaToCanvas(
     if (argc < 1) return jsUndefined();
     const v = getArg(argc, argv, 0);
     if (v.tag == JS_TAG_STRING) {
-        if (col := parseJsCssColor(ctx, v)) {
+        if (col := parseJsCssColorForCanvas(ctx, v, c.canvas_val)) {
             if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
                 JS_FreeValue(ctx, c.state.stroke_style_val);
                 c.state.stroke_style_val = jsNewString(ctx, formatted);
@@ -3431,9 +3945,12 @@ fn blitRgbaToCanvas(
 @c fn qjs_ctx2d_set_shadow_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     if (argc >= 1) {
-        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
-            freeOwnedSlice(c.state.shadow_color);
-            c.state.shadow_color = s;
+        const v = getArg(argc, argv, 0);
+        if (col := parseJsCssColorForCanvas(ctx, v, c.canvas_val)) {
+            if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
+                freeOwnedSlice(c.state.shadow_color);
+                c.state.shadow_color = formatted;
+            }
         }
     }
     return jsUndefined();
@@ -3779,6 +4296,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     JS_FreeValue(ctx, ctx_proto);
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_createCanvasRenderingContext2D", qjs_create_ctx2d_factory, 1);
+    registerImageBitmapClass(ctx, rt, global_obj);
     registerOffscreenCanvasClasses(ctx, rt, global_obj, ctx_ctor);
     webidlDefineMethod(ctx, global_obj, "__capsurf_encode_png_base64", qjs_canvas2d_encode_png_data_url, 3);
     webidlDefineMethod(ctx, global_obj, "__capsurf_get_canvas_bitmaps", qjs_get_canvas_bitmaps, 0);
@@ -4038,10 +4556,465 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 }
 
 @c fn qjs_offscreen_transfer_to_image_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
-    return JS_NewObject(ctx);
+    let w: i32 = 0;
+    let h: i32 = 0;
+    const wv = unsafe { JS_GetPropertyStr(ctx, this_val, "_width") };
+    const hv = unsafe { JS_GetPropertyStr(ctx, this_val, "_height") };
+    * = JS_ToInt32(ctx, &w, wv);
+    * = JS_ToInt32(ctx, &h, hv);
+    JS_FreeValue(ctx, wv);
+    JS_FreeValue(ctx, hv);
+    const uw: u32 = if (w > 0) @intCast(w) else 0;
+    const uh: u32 = if (h > 0) @intCast(h) else 0;
+    const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    defer JS_FreeValue(ctx, src_ctx_val);
+    if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+        const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
+        if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
+            let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+            const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
+            if (!jsIsException(sab)) {
+                defer JS_FreeValue(ctx, sab);
+                let s_full: usize = 0;
+                if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                    const pix = unsafe { sp[s_off .. s_off + s_len] };
+                    return createImageBitmapObject(ctx, sc.bitmap_width, sc.bitmap_height, pix);
+                }
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+    }
+    return createImageBitmapObject(ctx, uw, uh, "");
+}
+
+// ---------------------------------------------------------------------------
+// 7. ImageBitmap & createImageBitmap
+// ---------------------------------------------------------------------------
+
+struct ImageBitmapNative {
+    width: u32;
+    height: u32;
+    rgba: []u8;
+    closed: bool;
+}
+
+@c fn qjs_image_bitmap_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_image_bitmap_class_id)) {
+        const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr)) };
+        if (ib.rgba.len > 0) std.heap.c_allocator.free(ib.rgba);
+        std.heap.c_allocator.destroy(ib);
+    }
+}
+
+@c fn qjs_image_bitmap_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_image_bitmap_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_image_bitmap_class_id) orelse return jsException();
+    const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr)) };
+    if (ib.closed) return jsInt(0);
+    return jsInt(@as(i32, @intCast(ib.width)));
+}
+
+@c fn qjs_image_bitmap_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_image_bitmap_class_id) orelse return jsException();
+    const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr)) };
+    if (ib.closed) return jsInt(0);
+    return jsInt(@as(i32, @intCast(ib.height)));
+}
+
+@c fn qjs_image_bitmap_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_image_bitmap_class_id) orelse return jsException();
+    let ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr)) };
+    if (!ib.closed) {
+        if (ib.rgba.len > 0) {
+            std.heap.c_allocator.free(ib.rgba);
+            ib.rgba = [];
+        }
+        ib.width = 0;
+        ib.height = 0;
+        ib.closed = true;
+    }
+    return jsUndefined();
+}
+
+fn createImageBitmapObject(ctx: *JSContext, width: u32, height: u32, src_rgba: []const u8): JSValue {
+    const alloc = std.heap.c_allocator;
+    const need: usize = @as(usize, width) * @as(usize, height) * 4;
+    let buf: []u8 = [];
+    if (need > 0) {
+        buf = alloc.alloc(u8, need) catch return webidlThrowRangeError(ctx, "Out of memory");
+        @memset(buf, 0);
+        const copy_len = @min(need, src_rgba.len);
+        if (copy_len > 0) @memcpy(buf[0..copy_len], src_rgba[0..copy_len]);
+    }
+    let ib = alloc.create(ImageBitmapNative) catch {
+        if (buf.len > 0) alloc.free(buf);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    ib.* = ImageBitmapNative{
+        width: width,
+        height: height,
+        rgba: buf,
+        closed: false,
+    };
+    const obj = JS_NewObjectClass(ctx, g_image_bitmap_class_id);
+    if (jsIsException(obj)) {
+        if (buf.len > 0) alloc.free(buf);
+        alloc.destroy(ib);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, ib);
+    return obj;
+}
+
+fn cropImageBitmap(ctx: *JSContext, src_rgba: []const u8, src_w: u32, src_h: u32, has_crop: bool, sx: i32, sy: i32, sw: i32, sh: i32): JSValue {
+    if (!has_crop) {
+        return createImageBitmapObject(ctx, src_w, src_h, src_rgba);
+    }
+    if (sw == 0 || sh == 0) {
+        return webidlThrowRangeError(ctx, "The crop rect width or height is 0.");
+    }
+    const rx0 = if (sw < 0) sx + sw else sx;
+    const ry0 = if (sh < 0) sy + sh else sy;
+    const out_w: u32 = @intCast(@abs(sw));
+    const out_h: u32 = @intCast(@abs(sh));
+    const alloc = std.heap.c_allocator;
+    const need: usize = @as(usize, out_w) * @as(usize, out_h) * 4;
+    let buf = alloc.alloc(u8, need) catch return webidlThrowRangeError(ctx, "Out of memory");
+    defer alloc.free(buf);
+    @memset(buf, 0);
+    let dy: u32 = 0;
+    while (dy < out_h) : (dy += 1) {
+        const src_y = ry0 + @as(i32, @intCast(dy));
+        if (src_y < 0 || src_y >= @as(i32, @intCast(src_h))) continue;
+        let dx: u32 = 0;
+        while (dx < out_w) : (dx += 1) {
+            const src_x = rx0 + @as(i32, @intCast(dx));
+            if (src_x < 0 || src_x >= @as(i32, @intCast(src_w))) continue;
+            const s_idx: usize = (@as(usize, @intCast(src_y)) * @as(usize, src_w) + @as(usize, @intCast(src_x))) * 4;
+            const d_idx: usize = (@as(usize, dy) * @as(usize, out_w) + @as(usize, dx)) * 4;
+            if (s_idx + 3 < src_rgba.len && d_idx + 3 < buf.len) {
+                buf[d_idx] = src_rgba[s_idx];
+                buf[d_idx + 1] = src_rgba[s_idx + 1];
+                buf[d_idx + 2] = src_rgba[s_idx + 2];
+                buf[d_idx + 3] = src_rgba[s_idx + 3];
+            }
+        }
+    }
+    return createImageBitmapObject(ctx, out_w, out_h, buf);
+}
+
+fn resolvePromiseWith(ctx: *JSContext, resolve_fn: JSValue, val: JSValue) {
+    let args: [1]JSValue = [val];
+    const r = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, r);
+}
+
+@c fn qjs_create_image_bitmap_blob_then(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    const resolve_fn = unsafe { func_data[0] };
+    const reject_fn = unsafe { func_data[1] };
+    const has_crop = jsToBool(ctx, unsafe { func_data[2] });
+    let sx: i32 = 0; let sy: i32 = 0; let sw: i32 = 0; let sh: i32 = 0;
+    * = JS_ToInt32(ctx, &sx, unsafe { func_data[3] });
+    * = JS_ToInt32(ctx, &sy, unsafe { func_data[4] });
+    * = JS_ToInt32(ctx, &sw, unsafe { func_data[5] });
+    * = JS_ToInt32(ctx, &sh, unsafe { func_data[6] });
+
+    const ab_val = getArg(argc, argv, 0);
+    const alloc = std.heap.c_allocator;
+    let raw_bytes: ([]u8)? = null;
+    let ab_len: usize = 0;
+    if (ptr := JS_GetArrayBuffer(ctx, &ab_len, ab_val)) {
+        if (ab_len > 0) {
+            if (copy := alloc.alloc(u8, ab_len) catch null) {
+                @memcpy(copy, unsafe { ptr[0..ab_len] });
+                raw_bytes = copy;
+            }
+        }
+    } else {
+        raw_bytes = webidlExtractBytes(ctx, ab_val, alloc);
+    }
+
+    if (bytes := raw_bytes) {
+        defer alloc.free(bytes);
+        if (decoded := decodePngRgba(bytes)) {
+            defer if (decoded.rgba.len > 0) alloc.free(decoded.rgba);
+            const bm = cropImageBitmap(ctx, decoded.rgba, decoded.width, decoded.height, has_crop, sx, sy, sw, sh);
+            if (jsIsException(bm)) {
+                const exc = JS_GetException(ctx);
+                resolvePromiseWith(ctx, reject_fn, exc);
+                JS_FreeValue(ctx, exc);
+            } else {
+                resolvePromiseWith(ctx, resolve_fn, bm);
+                JS_FreeValue(ctx, bm);
+            }
+            return jsUndefined();
+        }
+    }
+
+    // Fallback: reject with InvalidStateError if decode failed
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const de_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
+    defer JS_FreeValue(ctx, de_ctor);
+    let err_obj = jsUndefined();
+    if (JS_IsFunction(ctx, de_ctor)) {
+        let eargs: [2]JSValue = [
+            jsNewString(ctx, "The source image could not be decoded."),
+            jsNewString(ctx, "InvalidStateError"),
+        ];
+        err_obj = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&eargs[0])) };
+        JS_FreeValue(ctx, eargs[0]);
+        JS_FreeValue(ctx, eargs[1]);
+    } else {
+        err_obj = jsNewString(ctx, "InvalidStateError");
+    }
+    resolvePromiseWith(ctx, reject_fn, err_obj);
+    JS_FreeValue(ctx, err_obj);
+    return jsUndefined();
+}
+
+@c fn qjs_create_image_bitmap_blob_catch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    const reject_fn = unsafe { func_data[0] };
+    resolvePromiseWith(ctx, reject_fn, getArg(argc, argv, 0));
+    return jsUndefined();
+}
+
+@c fn qjs_create_image_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) return p;
+    defer {
+        JS_FreeValue(ctx, rf[0]);
+        JS_FreeValue(ctx, rf[1]);
+    }
+
+    if (argc < 1) {
+        const te = webidlThrowTypeError(ctx, "Failed to execute 'createImageBitmap': 1 argument required.");
+        * = te;
+        const exc = JS_GetException(ctx);
+        resolvePromiseWith(ctx, rf[1], exc);
+        JS_FreeValue(ctx, exc);
+        return p;
+    }
+
+    const source = getArg(argc, argv, 0);
+    let has_crop = false;
+    let sx: i32 = 0; let sy: i32 = 0; let sw: i32 = 0; let sh: i32 = 0;
+    if (argc >= 5) {
+        has_crop = true;
+        * = JS_ToInt32(ctx, &sx, getArg(argc, argv, 1));
+        * = JS_ToInt32(ctx, &sy, getArg(argc, argv, 2));
+        * = JS_ToInt32(ctx, &sw, getArg(argc, argv, 3));
+        * = JS_ToInt32(ctx, &sh, getArg(argc, argv, 4));
+    }
+
+    if (source.tag != JS_TAG_OBJECT) {
+        const te = webidlThrowTypeError(ctx, "Failed to execute 'createImageBitmap': invalid image source.");
+        * = te;
+        const exc = JS_GetException(ctx);
+        resolvePromiseWith(ctx, rf[1], exc);
+        JS_FreeValue(ctx, exc);
+        return p;
+    }
+
+    // 1. ImageBitmap source
+    if (ib_ptr := JS_GetOpaque(source, g_image_bitmap_class_id)) {
+        const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ib_ptr)) };
+        const bm = cropImageBitmap(ctx, ib.rgba, ib.width, ib.height, has_crop, sx, sy, sw, sh);
+        if (jsIsException(bm)) {
+            const exc = JS_GetException(ctx);
+            resolvePromiseWith(ctx, rf[1], exc);
+            JS_FreeValue(ctx, exc);
+        } else {
+            resolvePromiseWith(ctx, rf[0], bm);
+            JS_FreeValue(ctx, bm);
+        }
+        return p;
+    }
+
+    // 2. ImageData source
+    if (id_ptr := JS_GetOpaque(source, g_image_data_class_id)) {
+        const id = unsafe { @as(*ImageDataNative, @ptrCast(id_ptr)) };
+        let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+        const sab = JS_GetTypedArrayBuffer(ctx, id.data_val, &s_off, &s_len, &s_bpe);
+        if (!jsIsException(sab)) {
+            defer JS_FreeValue(ctx, sab);
+            let s_full: usize = 0;
+            if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                const pix = unsafe { sp[s_off .. s_off + s_len] };
+                const bm = cropImageBitmap(ctx, pix, id.width, id.height, has_crop, sx, sy, sw, sh);
+                if (jsIsException(bm)) {
+                    const exc = JS_GetException(ctx);
+                    resolvePromiseWith(ctx, rf[1], exc);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    resolvePromiseWith(ctx, rf[0], bm);
+                    JS_FreeValue(ctx, bm);
+                }
+                return p;
+            }
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+
+    // 3. HTMLCanvasElement / OffscreenCanvas source
+    const src_ctx_val = unsafe { JS_GetPropertyStr(ctx, source, "_ctx2d") };
+    defer JS_FreeValue(ctx, src_ctx_val);
+    if (sc_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+        const sc = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(sc_ptr)) };
+        let pix: []const u8 = "";
+        let src_ab_free: JSValue = jsUndefined();
+        defer if (!jsIsUndefined(src_ab_free)) JS_FreeValue(ctx, src_ab_free);
+        if (sc.bitmap_width > 0 && sc.bitmap_height > 0 && !jsIsUndefined(sc.bitmap_val)) {
+            let s_off: usize = 0; let s_len: usize = 0; let s_bpe: usize = 0;
+            const sab = JS_GetTypedArrayBuffer(ctx, sc.bitmap_val, &s_off, &s_len, &s_bpe);
+            if (!jsIsException(sab)) {
+                src_ab_free = sab;
+                let s_full: usize = 0;
+                if (sp := JS_GetArrayBuffer(ctx, &s_full, sab)) {
+                    pix = unsafe { sp[s_off .. s_off + s_len] };
+                }
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        const cw = if (sc.bitmap_width > 0) sc.bitmap_width else getCanvasDim(ctx, source, "width", 300);
+        const ch = if (sc.bitmap_height > 0) sc.bitmap_height else getCanvasDim(ctx, source, "height", 150);
+        const bm = cropImageBitmap(ctx, pix, cw, ch, has_crop, sx, sy, sw, sh);
+        if (jsIsException(bm)) {
+            const exc = JS_GetException(ctx);
+            resolvePromiseWith(ctx, rf[1], exc);
+            JS_FreeValue(ctx, exc);
+        } else {
+            resolvePromiseWith(ctx, rf[0], bm);
+            JS_FreeValue(ctx, bm);
+        }
+        return p;
+    }
+
+    // 4. Blob source (async via blob.arrayBuffer())
+    const ab_fn = unsafe { JS_GetPropertyStr(ctx, source, "arrayBuffer") };
+    if (JS_IsFunction(ctx, ab_fn)) {
+        defer JS_FreeValue(ctx, ab_fn);
+        let dummy: [1]JSValue = [jsUndefined()];
+        const ab_prom = unsafe { JS_Call(ctx, ab_fn, source, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(ab_prom)) {
+            const exc = JS_GetException(ctx);
+            resolvePromiseWith(ctx, rf[1], exc);
+            JS_FreeValue(ctx, exc);
+            return p;
+        }
+        defer JS_FreeValue(ctx, ab_prom);
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, ab_prom, "then") };
+        if (JS_IsFunction(ctx, then_fn)) {
+            defer JS_FreeValue(ctx, then_fn);
+            let cb_data: [7]JSValue = [rf[0], rf[1], jsBool(has_crop), jsInt(sx), jsInt(sy), jsInt(sw), jsInt(sh)];
+            const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_create_image_bitmap_blob_then, "onBlob", 1, 0, 7, @ptrCast(&cb_data[0])) };
+            let err_data: [1]JSValue = [rf[1]];
+            const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_create_image_bitmap_blob_catch, "onBlobErr", 1, 0, 1, @ptrCast(&err_data[0])) };
+            let targs: [2]JSValue = [on_ok, on_err];
+            const tr = unsafe { JS_Call(ctx, then_fn, ab_prom, 2, @ptrCast(&targs[0])) };
+            if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, tr);
+            JS_FreeValue(ctx, on_ok);
+            JS_FreeValue(ctx, on_err);
+            return p;
+        }
+        JS_FreeValue(ctx, then_fn);
+    } else {
+        JS_FreeValue(ctx, ab_fn);
+    }
+
+    // 5. HTMLImageElement or canvas without _ctx2d
+    const src_v = unsafe { JS_GetPropertyStr(ctx, source, "src") };
+    defer JS_FreeValue(ctx, src_v);
+    if (src_v.tag == JS_TAG_STRING) {
+        let src_len: usize = 0;
+        const src_ptr = JS_ToCStringLen2(ctx, &src_len, src_v, 0);
+        if (src_ptr != null) {
+            defer JS_FreeCString(ctx, src_ptr);
+            const src_s = unsafe { src_ptr.?[0..src_len] };
+            if (b64_pos := std.mem.indexOf(u8, src_s, ";base64,")) {
+                const b64 = std.mem.trim(u8, src_s[b64_pos + 8 ..], " \t\r\n");
+                if (dec_len := std.base64.standard.Decoder.calcSizeForSlice(b64) catch null) {
+                    if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
+                        defer std.heap.c_allocator.free(dec_buf);
+                        let dec_ok = true;
+                        std.base64.standard.Decoder.decode(dec_buf, b64) catch {
+                            dec_ok = false;
+                        };
+                        if (dec_ok) {
+                            if (decoded := decodePngRgba(dec_buf)) {
+                                defer if (decoded.rgba.len > 0) std.heap.c_allocator.free(decoded.rgba);
+                                const bm = cropImageBitmap(ctx, decoded.rgba, decoded.width, decoded.height, has_crop, sx, sy, sw, sh);
+                                if (jsIsException(bm)) {
+                                    const exc = JS_GetException(ctx);
+                                    resolvePromiseWith(ctx, rf[1], exc);
+                                    JS_FreeValue(ctx, exc);
+                                } else {
+                                    resolvePromiseWith(ctx, rf[0], bm);
+                                    JS_FreeValue(ctx, bm);
+                                }
+                                return p;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const nw = getCanvasDim(ctx, source, "naturalWidth", getCanvasDim(ctx, source, "width", 0));
+    const nh = getCanvasDim(ctx, source, "naturalHeight", getCanvasDim(ctx, source, "height", 0));
+    const bm = cropImageBitmap(ctx, "", nw, nh, has_crop, sx, sy, sw, sh);
+    if (jsIsException(bm)) {
+        const exc = JS_GetException(ctx);
+        resolvePromiseWith(ctx, rf[1], exc);
+        JS_FreeValue(ctx, exc);
+    } else {
+        resolvePromiseWith(ctx, rf[0], bm);
+        JS_FreeValue(ctx, bm);
+    }
+    return p;
+}
+
+fn registerImageBitmapClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_image_bitmap_class_id == 0) * = JS_NewClassID(rt, &g_image_bitmap_class_id);
+    let ib_def = JSClassDef{ class_name: "ImageBitmap", finalizer: qjs_image_bitmap_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_image_bitmap_class_id, &ib_def);
+    webidlRegisterDescriptor(g_image_bitmap_class_id, 0, "ImageBitmap");
+
+    const ib_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, ib_proto, "width", qjs_image_bitmap_get_width, null);
+    webidlDefineGetterSetter(ctx, ib_proto, "height", qjs_image_bitmap_get_height, null);
+    webidlDefineMethod(ctx, ib_proto, "close", qjs_image_bitmap_close, 0);
+    webidlDefineToStringTag(ctx, ib_proto, "ImageBitmap");
+    JS_SetClassProto(ctx, g_image_bitmap_class_id, JS_DupValue(ctx, ib_proto));
+
+    const ib_ctor = unsafe { JS_NewCFunction2(ctx, qjs_image_bitmap_ctor, "ImageBitmap", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ib_ctor, ib_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ImageBitmap", ib_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ib_proto);
+
+    webidlDefineMethod(ctx, global_obj, "createImageBitmap", qjs_create_image_bitmap, 1);
 }
 
 @c fn qjs_canvas2d_get_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

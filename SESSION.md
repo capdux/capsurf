@@ -11379,3 +11379,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/css/CSS2/backgrounds/`**：**`154/231` → `186/231 (+32 整文件, 18.1s!)`**（累计 `98 → 186/231 = +88 文件`！`src/css/cascade.cp` `ObjectPos` 全套长度单位/带符号零/2-value/`center left`/`inherit`）。
   - **`/css/css-grid/`**：`src/layout/taffy_driver.cp` + `src/render/painter.cp`（512KB PNG 读缓冲 + definite grid row track 高度 + `!parent_in_grid`），`grid-items/aspect-ratio-*` `3/5 PASS`。
   - SQLite `test/stats.db`: **`PASS = 7,551 / 11,795 (64.0%!)`** | **`FAIL = 2,917`** | `TIMEOUT = 39` | `PENDING = 1,288` | **`Subtests PASS = 446,023 / 580,348 (76.9%!)`**。
+- [2026-12-15 Phase 1664] [Agent] 刷新单轮历史纪录！**+85 PASS 文件、+24,078 PASS 子测试**（今日累计已狂飙 **+382 PASS 文件、+169,924 PASS 子测试**！）:
+  - **`/wasm/`（全部 357 文件 65.4s 零崩溃！）**：**`63/357` → `117/357 (+54 整文件!)`**，子测试 **`158,980` → `183,029 / 189,736 (96.5%!, +24,049!)`**！（`wasm_rt.cp` 保留 `orig_bytecode` 未被 `wasm_runtime_load` 原地篡改的字节码，**24,197/24,197** SIMD wrapper 100% 重写命中！累计从 `12/357 (46k)` 飙升至 **`117/357 (183k = 96.5%!)`**！）。
+  - **`/html/canvas/element/path-objects/`**：**`110/203` → `135/203 (+25 整文件, 移出 Top 12 失败目录!)`**；**`/html/canvas/element/fill-and-stroke-styles/`**：**`162/257` → `168/257 (+6 整文件!)`**（`canvas2d_impl.cp` 补齐 `currentColor`、`ImageBitmap`/`createImageBitmap`、`arc`/`ellipse`/`arcTo`/`quadTo`/`cubicTo`、`clip("evenodd")`）。
+  - SQLite `test/stats.db`: **`PASS = 7,636 / 11,795 (64.7%!)`** | **`FAIL = 2,832`** | `TIMEOUT = 39` | `PENDING = 1,288` | **`Subtests PASS = 470,101 / 604,426 (77.8%!)`**。

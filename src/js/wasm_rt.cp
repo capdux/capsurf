@@ -389,7 +389,11 @@ pub fn wasmValAsF64(v: WasmValT): f64 {
 pub struct WasmModuleHandle {
     raw: (*WASMModuleCommon)?;
     // WAMR requires the bytecode buffer to remain alive until wasm_runtime_unload
+    // (and wasm_runtime_load mutates this buffer in-place for fast-interpreter/string loading).
     bytecode: []u8;
+    // Pristine copy of original bytecode preserved only when the module has v128 function imports
+    // so wasmRewriteV128ImportModule can parse unmodified sections/LEB128 at instantiation time.
+    orig_bytecode: []u8;
 
     fn isValid(): bool {
         return _.raw != null;
@@ -417,6 +421,10 @@ pub struct WasmModuleHandle {
         if (_.bytecode.len > 0) {
             alloc.free(_.bytecode);
             _.bytecode = [];
+        }
+        if (_.orig_bytecode.len > 0) {
+            alloc.free(_.orig_bytecode);
+            _.orig_bytecode = [];
         }
     }
 }
@@ -532,24 +540,55 @@ pub fn wasmValidateBytes(bytes: []const u8): bool {
     return false;
 }
 
+fn wasmModuleHasV128Import(mod_raw: *WASMModuleCommon): bool {
+    const imp_count = unsafe { wasm_runtime_get_import_count(mod_raw) };
+    let vi: i32 = 0;
+    while (vi < imp_count) : (vi += 1) {
+        let v_imp = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
+        unsafe { wasm_runtime_get_import_type(mod_raw, vi, &v_imp); }
+        if (v_imp.kind == WASM_KIND_FUNC && v_imp.type_ptr != null) {
+            const vft = unsafe { @as(*WASMFuncType, @ptrCast(v_imp.type_ptr.?)) };
+            const vpc = unsafe { wasm_func_type_get_param_count(vft) };
+            const vrc = unsafe { wasm_func_type_get_result_count(vft) };
+            let vp: u32 = 0;
+            while (vp < vpc) : (vp += 1) {
+                if (unsafe { wasm_func_type_get_param_valkind(vft, vp) } == WASM_VALKIND_V128) return true;
+            }
+            let vr: u32 = 0;
+            while (vr < vrc) : (vr += 1) {
+                if (unsafe { wasm_func_type_get_result_valkind(vft, vr) } == WASM_VALKIND_V128) return true;
+            }
+        }
+    }
+    return false;
+}
+
 pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8): WasmModuleHandle {
     if (!wasmRtEnsureInit()) {
         const msg = "WAMR runtime initialization failed";
         const n = @min(msg.len, err_out.len);
         if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
-        return WasmModuleHandle{ raw: null, bytecode: [] };
+        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     }
     const owned = alloc.alloc(u8, bytes.len) catch {
-        return WasmModuleHandle{ raw: null, bytecode: [] };
+        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     };
     if (bytes.len > 0) @memcpy(owned, bytes);
     const err_len: u32 = @as(u32, @intCast(err_out.len));
     const mod_opt = unsafe { wasm_runtime_load(owned.ptr, @as(u32, @intCast(owned.len)), err_out.ptr, err_len) };
     if (mod_opt == null) {
         alloc.free(owned);
-        return WasmModuleHandle{ raw: null, bytecode: [] };
+        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     }
-    return WasmModuleHandle{ raw: mod_opt, bytecode: owned };
+    let orig_copy: []u8 = [];
+    if (bytes.len > 0 && wasmModuleHasV128Import(mod_opt.?)) {
+        const copy_opt = alloc.alloc(u8, bytes.len) catch null;
+        if (c := copy_opt) {
+            @memcpy(c, bytes);
+            orig_copy = c;
+        }
+    }
+    return WasmModuleHandle{ raw: mod_opt, bytecode: owned, orig_bytecode: orig_copy };
 }
 
 pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: u32, err_out: []u8): WasmInstanceHandle {

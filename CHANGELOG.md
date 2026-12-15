@@ -8309,3 +8309,8 @@
 - `src/css/cascade.cp`: full CSS length units & signed zero in `ObjectPos`, 2-value `background-position`, `center left`/`center right`, and `inherit` for `background-position`/`background-color`/`border-*-color` (`/css/CSS2/backgrounds/` **`154/231 → 186/231 (+32)`**).
 - `src/layout/taffy_driver.cp`, `src/render/painter.cp`: definite grid row area height, `!parent_in_grid` replaced min-size, and 64KB→512KB image read buffers (`grid-items/aspect-ratio-*` `3/5`).
 - `test/stats.md`: **PASS = 7,551 / 11,795 (64.0%)**, **`FAIL = 2,917`**, **`TIMEOUT = 39`**, **`subtests PASS = 446,023 / 580,348 (76.9%)`**.
+
+### Phase 1664 (2026-12-15) — **+85 PASS Files, +24,078 Subtests (`64.7%`!)**: `/wasm/` **117/357 (96.5%!)**, Canvas **+31 Files**
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: preserved unmutated `orig_bytecode` for modules with `v128` imports (since `wasm_runtime_load` mutates its input buffer in-place), unlocking 100% of 24,197 WPT SIMD wrappers (**`/wasm/` `63/357 → 117/357 (+54!)`, `183,029 / 189,736 = 96.5% (+24,049!)`**).
+- `src/js/impl/canvas2d_impl.cp`: implemented `currentColor` resolution, `ImageBitmap` + `createImageBitmap`, `CanvasPattern` + Porter-Duff clear-outside, full `arc`/`ellipse`/`arcTo`/`quadTo`/`cubicTo`, and `clip("evenodd")` (**`/html/canvas/element/path-objects/` `110 → 135/203 (+25)`**, **`fill-and-stroke-styles/` `162 → 168/257 (+6)`**).
+- `test/stats.md`: **PASS = 7,636 / 11,795 (64.7%)**, **`FAIL = 2,832`**, **`TIMEOUT = 39`**, **`subtests PASS = 470,101 / 604,426 (77.8%)`**.

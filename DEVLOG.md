@@ -5882,3 +5882,8 @@
 - **+47 PASS files (`7,551 / 11,795 = 64.0%`), +13,472 PASS subtests (`446,023 / 580,348 = 76.9%`)**:
   - Saving/restoring WAMR `exec_env_tls` eliminated 100% of 14,134 `invalid exec env` errors, lifting `/wasm/` to **`63/357` (`158,980/189,736 = 83.8%`)**. Next: relax `wasmRewriteV128ImportModule` section whitelist to capture all 50 SIMD files (`23,439` `unsupported param type` + `639` `unsupported result type`).
   - `cascade.cp` `ObjectPos` + `inherit` flipped **`/css/CSS2/backgrounds/` `154/231 → 186/231 (+32 files!)`** (now **+88 files** on `CSS2/backgrounds` since Phase 1659!).
+
+### Phase 1664 (2026-12-15)
+- **All-time single-phase record: +85 PASS files (`7,636 / 11,795 = 64.7%`), +24,078 PASS subtests (`470,101 / 604,426 = 77.8%`)**:
+  - Keeping an unmutated `orig_bytecode` copy for `v128`-importing Wasm modules (avoiding `wasm_runtime_load`'s in-place buffer mutation) flipped **`/wasm/` `63/357 → 117/357 (+54 files!)`** and **`183,029 / 189,736 = 96.5%`**!
+  - `canvas2d_impl.cp` (`currentColor`, `ImageBitmap`/`createImageBitmap`, spec `arc`/`ellipse`/`arcTo`, `clip("evenodd")`) flipped **+31 Canvas files** (`path-objects/` `110 → 135/203`, dropped out of Top 12!).
