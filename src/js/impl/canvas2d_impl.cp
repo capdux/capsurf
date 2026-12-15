@@ -5439,7 +5439,14 @@ fn c2dFlattenPathToUserSubpaths(path: *const GfxPath2D, inv_m: [6]f64, out: *std
                 }
                 const sx = cur_x;
                 const sy = cur_y;
-                const steps: usize = 24;
+                const ddx = sx - 2.0 * cmd.x1 + cmd.x2;
+                const ddy = sy - 2.0 * cmd.y1 + cmd.y2;
+                const err_dev = @sqrt(ddx * ddx + ddy * ddy);
+                const est_f = if (std.math.isFinite(err_dev) && err_dev > 0.0) @ceil(@sqrt(err_dev * 5.0)) else 24.0;
+                let steps: usize = 24;
+                if (est_f > 24.0) {
+                    steps = if (est_f > 512.0) 512 else @as(usize, @intFromFloat(est_f));
+                }
                 let si: usize = 1;
                 while (si <= steps) : (si += 1) {
                     const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
@@ -5462,7 +5469,16 @@ fn c2dFlattenPathToUserSubpaths(path: *const GfxPath2D, inv_m: [6]f64, out: *std
                 }
                 const sx = cur_x;
                 const sy = cur_y;
-                const steps: usize = 32;
+                const d1x = sx - 2.0 * cmd.x1 + cmd.x2;
+                const d1y = sy - 2.0 * cmd.y1 + cmd.y2;
+                const d2x = cmd.x1 - 2.0 * cmd.x2 + cmd.x3;
+                const d2y = cmd.y1 - 2.0 * cmd.y2 + cmd.y3;
+                const err_dev = @max(@sqrt(d1x * d1x + d1y * d1y), @sqrt(d2x * d2x + d2y * d2y));
+                const est_f = if (std.math.isFinite(err_dev) && err_dev > 0.0) @ceil(@sqrt(err_dev * 7.5)) else 32.0;
+                let steps: usize = 32;
+                if (est_f > 32.0) {
+                    steps = if (est_f > 512.0) 512 else @as(usize, @intFromFloat(est_f));
+                }
                 let si: usize = 1;
                 while (si <= steps) : (si += 1) {
                     const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
@@ -5923,7 +5939,14 @@ fn flattenGfxPathToSegments(path: *const GfxPath2D, out: *std.ArrayListUnmanaged
                 }
                 const sx = cur_x;
                 const sy = cur_y;
-                const steps: usize = 24;
+                const ddx = sx - 2.0 * cmd.x1 + cmd.x2;
+                const ddy = sy - 2.0 * cmd.y1 + cmd.y2;
+                const err_dev = @sqrt(ddx * ddx + ddy * ddy);
+                const est_f = if (std.math.isFinite(err_dev) && err_dev > 0.0) @ceil(@sqrt(err_dev * 5.0)) else 24.0;
+                let steps: usize = 24;
+                if (est_f > 24.0) {
+                    steps = if (est_f > 512.0) 512 else @as(usize, @intFromFloat(est_f));
+                }
                 let si: usize = 1;
                 while (si <= steps) : (si += 1) {
                     const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
@@ -5946,7 +5969,16 @@ fn flattenGfxPathToSegments(path: *const GfxPath2D, out: *std.ArrayListUnmanaged
                 }
                 const sx = cur_x;
                 const sy = cur_y;
-                const steps: usize = 32;
+                const d1x = sx - 2.0 * cmd.x1 + cmd.x2;
+                const d1y = sy - 2.0 * cmd.y1 + cmd.y2;
+                const d2x = cmd.x1 - 2.0 * cmd.x2 + cmd.x3;
+                const d2y = cmd.y1 - 2.0 * cmd.y2 + cmd.y3;
+                const err_dev = @max(@sqrt(d1x * d1x + d1y * d1y), @sqrt(d2x * d2x + d2y * d2y));
+                const est_f = if (std.math.isFinite(err_dev) && err_dev > 0.0) @ceil(@sqrt(err_dev * 7.5)) else 32.0;
+                let steps: usize = 32;
+                if (est_f > 32.0) {
+                    steps = if (est_f > 512.0) 512 else @as(usize, @intFromFloat(est_f));
+                }
                 let si: usize = 1;
                 while (si <= steps) : (si += 1) {
                     const t = @as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(steps));
@@ -6001,6 +6033,9 @@ fn isPointInGfxPath(path: *const GfxPath2D, px: f64, py: f64, is_evenodd: bool, 
 
     let winding: i32 = 0;
     for (s of segs.items) {
+        const sdx = s.x1 - s.x0;
+        const sdy = s.y1 - s.y0;
+        if (sdx * sdx + sdy * sdy <= 1.0e-18) continue;
         if (pointToSegmentDistSq(px, py, s.x0, s.y0, s.x1, s.y1) <= 1.0e-12) {
             return true;
         }

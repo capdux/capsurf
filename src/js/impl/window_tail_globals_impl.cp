@@ -143,6 +143,8 @@ import {
     wasmValAsF64,
     wasmValidateBytes,
     wasmLoadModule,
+    wasmReadUleb32,
+    wasmFindExportIndex,
     wasmFindExportFuncIndex,
     wasmRewriteV128ImportModule,
     wasmInstantiateModule,
@@ -215,6 +217,7 @@ import {
     fn JS_NewBigInt64(ctx: *JSContext, v: i64): JSValue;
     fn JS_ToBigInt64(ctx: *JSContext, pres: *i64, val: JSValue): i32;
     fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
+    fn JS_NewArrayBufferCopy(ctx: *JSContext, buf: [*]const u8!, len: usize): JSValue;
     fn JS_NewArrayBuffer(
         ctx: *JSContext,
         buf: [*]u8!,
@@ -297,6 +300,39 @@ fn wtgSetGlobalAll(ctx: *JSContext, global: JSValue, name: [*:0]const u8, val: J
         unsafe { * = JS_SetPropertyStr(ctx, gt, name, JS_DupValue(ctx, val)); }
     }
     JS_FreeValue(ctx, gt);
+}
+
+fn wtgSetGlobalNonEnum(ctx: *JSContext, global: JSValue, name: [*:0]const u8, val: JSValue) {
+    const flags: i32 = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, name, JS_DupValue(ctx, val), flags); }
+    const win = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+    if (wtgIsObj(win) && !wtgSameObj(win, global)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, name, JS_DupValue(ctx, val), flags); }
+    }
+    JS_FreeValue(ctx, win);
+    const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
+    if (wtgIsObj(gt) && !wtgSameObj(gt, global)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt, name, JS_DupValue(ctx, val), flags); }
+    }
+    JS_FreeValue(ctx, gt);
+}
+
+type WtgCFunction = @c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+
+fn wtgWasmDefineAccessor(
+    ctx: *JSContext,
+    proto: JSValue,
+    prop_name: [*:0]const u8,
+    get_name: [*:0]const u8,
+    get_fn: WtgCFunction?,
+    set_name: ([*:0]const u8)?,
+    set_fn: WtgCFunction?,
+) {
+    const getter = if (gf := get_fn) JS_NewCFunction2(ctx, gf, get_name, 0, JS_CFUNC_generic, 0) else jsUndefined();
+    const setter = if (sf := set_fn) JS_NewCFunction2(ctx, sf, set_name ?? "set", 1, JS_CFUNC_generic, 0) else jsUndefined();
+    const atom = JS_NewAtom(ctx, prop_name);
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
 }
 
 fn wtgDefineCWE(ctx: *JSContext, target: JSValue, name: [*:0]const u8, val: JSValue) {
@@ -2897,6 +2933,7 @@ struct WasmInstObjData {
     mod_data: (*WasmModObjData)?;
     rewritten_mod: WasmModuleHandle;
     import_envs: []const (*WasmImportFuncEnv);
+    exports_obj: JSValue;
 }
 
 fn wtgWasmModRelease(data: *WasmModObjData) {
@@ -2949,6 +2986,7 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
         if (data.import_envs.len > 0) {
             std.heap.c_allocator.free(data.import_envs);
         }
+        JS_FreeValueRT(rt, data.exports_obj);
         JS_FreeValueRT(rt, data.mod_val);
         if (md := data.mod_data) {
             wtgWasmModRelease(md);
@@ -2962,11 +3000,32 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
     if (ptr := JS_GetOpaque(val, g_wasm_inst_class_id)) {
         const data = unsafe { @as(*WasmInstObjData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.mod_val, mark_func);
+        JS_MarkValue(rt, data.exports_obj, mark_func);
         for (env of data.import_envs) {
             JS_MarkValue(rt, env.js_fn, mark_func);
             JS_MarkValue(rt, env.target_inst_val, mark_func);
         }
     }
+}
+
+@c fn wtgWasmInstGetExports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_inst_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmInstObjData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.exports_obj);
+}
+
+fn wtgWasmIsExportedFunc(ctx: *JSContext, val: JSValue): bool {
+    if (!JS_IsFunction(ctx, val)) return false;
+    const p1 = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_inst") };
+    const is_exp = !jsIsUndefined(p1);
+    JS_FreeValue(ctx, p1);
+    if (is_exp) return true;
+    const p2 = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_is_func") };
+    const is_wf = !jsIsUndefined(p2);
+    JS_FreeValue(ctx, p2);
+    return is_wf;
 }
 
 fn wtgWasmErrBufSlice(buf: []const u8): []const u8 {
@@ -3521,6 +3580,128 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     return mod_obj;
 }
 
+fn wtgWasmKindToStr(kind: i32): []const u8 {
+    if (kind == WASM_KIND_FUNC) return "function";
+    if (kind == WASM_KIND_TABLE) return "table";
+    if (kind == WASM_KIND_MEMORY) return "memory";
+    if (kind == WASM_KIND_GLOBAL) return "global";
+    return "function";
+}
+
+@c fn wtgWasmModuleExports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Module.exports: 1 argument required");
+    }
+    const mod_ptr = JS_GetOpaque2(ctx, wtgGetArg(argc, argv, 0), g_wasm_mod_class_id);
+    if (mod_ptr == null) return jsException();
+    const mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    const mod_raw = mod_data.handle.raw;
+    if (mod_raw == null) return arr;
+    const exp_count = unsafe { wasm_runtime_get_export_count(mod_raw.?) };
+    let ei: i32 = 0;
+    let out_idx: u32 = 0;
+    while (ei < exp_count) : (ei += 1) {
+        let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
+        unsafe { wasm_runtime_get_export_type(mod_raw.?, ei, &exp_t); }
+        const name_s: []const u8 = if (exp_t.name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(exp_t.name))) } else "";
+        const entry = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, entry, "name", jsNewString(ctx, name_s));
+            * = JS_SetPropertyStr(ctx, entry, "kind", jsNewString(ctx, wtgWasmKindToStr(exp_t.kind)));
+        }
+        * = JS_SetPropertyUint32(ctx, arr, out_idx, entry);
+        out_idx += 1;
+    }
+    return arr;
+}
+
+@c fn wtgWasmModuleImports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Module.imports: 1 argument required");
+    }
+    const mod_ptr = JS_GetOpaque2(ctx, wtgGetArg(argc, argv, 0), g_wasm_mod_class_id);
+    if (mod_ptr == null) return jsException();
+    const mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    const mod_raw = mod_data.handle.raw;
+    if (mod_raw == null) return arr;
+    const imp_count = unsafe { wasm_runtime_get_import_count(mod_raw.?) };
+    let ii: i32 = 0;
+    let out_idx: u32 = 0;
+    while (ii < imp_count) : (ii += 1) {
+        let imp_t = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
+        unsafe { wasm_runtime_get_import_type(mod_raw.?, ii, &imp_t); }
+        const mod_s: []const u8 = if (imp_t.module_name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) } else "";
+        const name_s: []const u8 = if (imp_t.name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.name))) } else "";
+        const entry = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, entry, "module", jsNewString(ctx, mod_s));
+            * = JS_SetPropertyStr(ctx, entry, "name", jsNewString(ctx, name_s));
+            * = JS_SetPropertyStr(ctx, entry, "kind", jsNewString(ctx, wtgWasmKindToStr(imp_t.kind)));
+        }
+        * = JS_SetPropertyUint32(ctx, arr, out_idx, entry);
+        out_idx += 1;
+    }
+    return arr;
+}
+
+@c fn wtgWasmModuleCustomSections(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Module.customSections: 2 arguments required");
+    }
+    const mod_ptr = JS_GetOpaque2(ctx, wtgGetArg(argc, argv, 0), g_wasm_mod_class_id);
+    if (mod_ptr == null) return jsException();
+    const mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
+    const alloc = std.heap.c_allocator;
+    const target_name = wtgToSlice(ctx, alloc, wtgGetArg(argc, argv, 1));
+    defer alloc.free(target_name);
+
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    const bytes = mod_data.handle.orig_bytecode;
+    if (bytes.len < 8) return arr;
+    let pos: usize = 8;
+    let out_idx: u32 = 0;
+    while (pos < bytes.len) {
+        const sec_id = bytes[pos];
+        pos += 1;
+        const slen = wasmReadUleb32(bytes, pos);
+        if (!slen.ok) break;
+        pos = slen.next;
+        const sec_end = pos + @as(usize, slen.val);
+        if (sec_end > bytes.len) break;
+        if (sec_id == 0) {
+            const nlen = wasmReadUleb32(bytes, pos);
+            if (nlen.ok) {
+                const name_start = nlen.next;
+                const name_end = name_start + @as(usize, nlen.val);
+                if (name_end <= sec_end) {
+                    const sec_name = bytes[name_start..name_end];
+                    if (std.mem.eql(u8, sec_name, target_name)) {
+                        const payload = bytes[name_end..sec_end];
+                        const src_ptr: [*]const u8! = if (payload.len > 0) payload.ptr else unsafe { @ptrCast(&g_wasm_empty_byte[0]) };
+                        const ab = unsafe { JS_NewArrayBufferCopy(ctx, src_ptr, payload.len) };
+                        if (!jsIsException(ab)) {
+                            * = JS_SetPropertyUint32(ctx, arr, out_idx, ab);
+                            out_idx += 1;
+                        } else {
+                            wtgClearExc(ctx);
+                        }
+                    }
+                }
+            }
+        }
+        pos = sec_end;
+    }
+    return arr;
+}
+
 let g_wasm_v128_ret_hi: i64 = 0;
 
 @c fn wtgWasmV128GetHiTrampoline(env_ptr: *!?, args_vec: *const WasmValVecT, results_vec: *WasmValVecT): (*WasmTrapT)? {
@@ -3714,16 +3895,90 @@ let g_wasm_v128_ret_hi: i64 = 0;
             } else {
                 wtgClearExc(ctx);
             }
-        } else if (JS_IsArray(js_res)) {
+        } else {
+            // Spec: iterate js_res via @@iterator, collect all values first, then convert each
+            let collected: std.ArrayList(JSValue) = .empty;
+            defer {
+                for (cv of collected.items) JS_FreeValue(ctx, cv);
+                collected.deinit(alloc);
+            }
+            let iter_ok: bool = false;
+            if (wtgIsObj(js_res)) {
+                const global = JS_GetGlobalObject(ctx);
+                const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+                const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+                JS_FreeValue(ctx, sym_ctor);
+                JS_FreeValue(ctx, global);
+                if (!jsIsUndefined(iter_sym) && !jsIsException(iter_sym)) {
+                    const iter_atom = unsafe { JS_ValueToAtom(ctx, iter_sym) };
+                    const iter_method = JS_GetProperty(ctx, js_res, iter_atom);
+                    JS_FreeAtom(ctx, iter_atom);
+                    if (!jsIsException(iter_method) && JS_IsFunction(ctx, iter_method)) {
+                        let no_args: [1]JSValue = [jsUndefined()];
+                        const iter_obj = unsafe { JS_Call(ctx, iter_method, js_res, 0, @ptrCast(&no_args[0])) };
+                        JS_FreeValue(ctx, iter_method);
+                        if (!jsIsException(iter_obj) && wtgIsObj(iter_obj)) {
+                            const next_fn = unsafe { JS_GetPropertyStr(ctx, iter_obj, "next") };
+                            if (!jsIsException(next_fn) && JS_IsFunction(ctx, next_fn)) {
+                                iter_ok = true;
+                                while (true) {
+                                    const step = unsafe { JS_Call(ctx, next_fn, iter_obj, 0, @ptrCast(&no_args[0])) };
+                                    if (jsIsException(step) || !wtgIsObj(step)) {
+                                        if (!jsIsException(step)) JS_FreeValue(ctx, step) else wtgClearExc(ctx);
+                                        iter_ok = false;
+                                        break;
+                                    }
+                                    const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+                                    if (jsIsException(done_v)) {
+                                        wtgClearExc(ctx);
+                                        JS_FreeValue(ctx, step);
+                                        iter_ok = false;
+                                        break;
+                                    }
+                                    const is_done = jsToBool(ctx, done_v);
+                                    JS_FreeValue(ctx, done_v);
+                                    if (is_done) {
+                                        JS_FreeValue(ctx, step);
+                                        break;
+                                    }
+                                    const val_v = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+                                    JS_FreeValue(ctx, step);
+                                    if (jsIsException(val_v)) {
+                                        wtgClearExc(ctx);
+                                        iter_ok = false;
+                                        break;
+                                    }
+                                    collected.append(alloc, val_v) catch {
+                                        JS_FreeValue(ctx, val_v);
+                                        iter_ok = false;
+                                        break;
+                                    };
+                                }
+                            } else {
+                                if (!jsIsException(next_fn)) JS_FreeValue(ctx, next_fn) else wtgClearExc(ctx);
+                            }
+                            JS_FreeValue(ctx, next_fn);
+                            JS_FreeValue(ctx, iter_obj);
+                        } else {
+                            if (!jsIsException(iter_obj)) JS_FreeValue(ctx, iter_obj) else wtgClearExc(ctx);
+                        }
+                    } else {
+                        if (!jsIsException(iter_method)) JS_FreeValue(ctx, iter_method) else wtgClearExc(ctx);
+                    }
+                }
+                JS_FreeValue(ctx, iter_sym);
+            }
+            if (!iter_ok || collected.items.len != @as(usize, r_count)) {
+                return wasmCreateTrap("Multi-value JS return is not iterable or has wrong length");
+            }
             let ri: u32 = 0;
             while (ri < r_count) : (ri += 1) {
-                const elem = JS_GetPropertyUint32(ctx, js_res, ri);
-                const wv_opt = wtgJsToWasmVal(ctx, null, env.r_kinds[ri], elem);
-                JS_FreeValue(ctx, elem);
+                const wv_opt = wtgJsToWasmVal(ctx, null, env.r_kinds[ri], collected.items[ri]);
                 if (wv := wv_opt) {
                     unsafe { dst[ri] = wv; }
                 } else {
                     wtgClearExc(ctx);
+                    return wasmCreateTrap("Failed to convert multi-value JS return element");
                 }
             }
             results_vec.num_elems = r_count;
@@ -3768,6 +4023,20 @@ let g_wasm_v128_ret_hi: i64 = 0;
     let err_buf: [256]u8 = @splat(0);
     let inst_handle = WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
     let env_list: std.ArrayList(*WasmImportFuncEnv) = .empty;
+    let imp_funcs: std.ArrayList(JSValue) = .empty;
+    let imp_globals: std.ArrayList(JSValue) = .empty;
+    let imp_mems: std.ArrayList(JSValue) = .empty;
+    let imp_tables: std.ArrayList(JSValue) = .empty;
+    defer {
+        for (v of imp_funcs.items) JS_FreeValue(ctx, v);
+        imp_funcs.deinit(alloc);
+        for (v of imp_globals.items) JS_FreeValue(ctx, v);
+        imp_globals.deinit(alloc);
+        for (v of imp_mems.items) JS_FreeValue(ctx, v);
+        imp_mems.deinit(alloc);
+        for (v of imp_tables.items) JS_FreeValue(ctx, v);
+        imp_tables.deinit(alloc);
+    }
     let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     let active_mod_handle = mod_data.handle;
     let active_mod_raw = mod_raw;
@@ -4091,6 +4360,7 @@ let g_wasm_v128_ret_hi: i64 = 0;
                 const wf_opt = unsafe { wasm_func_new_with_env(store, c_ft_opt.?, @ptrCast(@constCast(&wtgWasmImportTrampoline)), env, null) };
                 unsafe { wasm_functype_delete(c_ft_opt.?); }
                 if (wf := wf_opt) {
+                    imp_funcs.append(alloc, JS_DupValue(ctx, env.js_fn)) catch {};
                     unsafe { imp_data[imp_added] = wasm_func_as_extern(wf); }
                     imp_added += 1;
                 } else {
@@ -4208,8 +4478,8 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     }
                     const wv_opt = wtgJsToWasmVal(ctx, null, vk, raw_val);
                     if (free_raw) JS_FreeValue(ctx, raw_val);
-                    JS_FreeValue(ctx, imp_val);
                     if (wv_opt == null) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgClearExc(ctx);
                         wtgWasmCopyErr(err_buf[0..256], "Invalid value for imported global");
                         link_err = true;
@@ -4218,6 +4488,7 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     let wv = wv_opt.?;
                     const vt_opt = unsafe { wasm_valtype_new(vk) };
                     if (vt_opt == null) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Unsupported valtype for imported global");
                         link_err = true;
                         break;
@@ -4225,6 +4496,7 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     const mut_u8: u8 = if (is_mut) 1 else 0;
                     const c_gt_opt = unsafe { wasm_globaltype_new(vt_opt.?, mut_u8) };
                     if (c_gt_opt == null) {
+                        JS_FreeValue(ctx, imp_val);
                         unsafe { wasm_valtype_delete(vt_opt.?); }
                         wtgWasmCopyErr(err_buf[0..256], "Failed to allocate wasm_globaltype_t");
                         link_err = true;
@@ -4233,14 +4505,18 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     const wg_opt = unsafe { wasm_global_new(store, c_gt_opt.?, &wv) };
                     unsafe { wasm_globaltype_delete(c_gt_opt.?); }
                     if (wg := wg_opt) {
+                        imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
+                        JS_FreeValue(ctx, imp_val);
                         unsafe { imp_data[imp_added] = wasm_global_as_extern(wg); }
                         imp_added += 1;
                     } else {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "wasm_global_new failed for imported global");
                         link_err = true;
                         break;
                     }
                 } else {
+                    imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                     JS_FreeValue(ctx, imp_val);
                     const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
                     if (empty_g != null) {
@@ -4272,8 +4548,8 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     break;
                 }
                 const mem_opaque = if (wtgIsObj(imp_val)) JS_GetOpaque(imp_val, g_wasm_mem_class_id) else null;
-                JS_FreeValue(ctx, imp_val);
                 if (mem_opaque == null) {
+                    JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Imported memory is not a WebAssembly.Memory");
                     link_err = true;
                     break;
@@ -4285,16 +4561,19 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     const req_max = unsafe { wasm_memory_type_get_max_page_count(mt_raw) };
                     const req_shared = unsafe { wasm_memory_type_get_shared(mt_raw) };
                     if (md.pages < req_min || md.shared != req_shared) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Incompatible imported memory limits or sharedness");
                         link_err = true;
                         break;
                     }
                     if (req_max < WASM_MAX_PAGES && (!md.has_max || md.max_pages > req_max)) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Incompatible imported memory maximum size");
                         link_err = true;
                         break;
                     }
                     if (md.has_max && md.max_pages > req_max) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Imported memory maximum exceeds required maximum");
                         link_err = true;
                         break;
@@ -4304,6 +4583,8 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     min: md.pages,
                     max: if (md.has_max) md.max_pages else @as(u32, 0xFFFFFFFF),
                 };
+                imp_mems.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
+                JS_FreeValue(ctx, imp_val);
                 const c_mt_opt = unsafe { wasm_memorytype_new(&m_limits) };
                 if (c_mt_opt != null) {
                     const wm_opt = unsafe { wasm_memory_new(store, c_mt_opt.?) };
@@ -4343,37 +4624,61 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     break;
                 }
                 const tbl_opaque = if (wtgIsObj(imp_val)) JS_GetOpaque(imp_val, g_wasm_table_class_id) else null;
-                JS_FreeValue(ctx, imp_val);
-                if (tbl_opaque == null) {
+                let tbl_len: usize = 0;
+                let tbl_has_max: bool = false;
+                let tbl_max: u64 = 0;
+                let is_valid_tbl: bool = false;
+                if (tbl_opaque != null) {
+                    const td = unsafe { @as(*WasmTableObjData, @ptrCast(tbl_opaque.?)) };
+                    tbl_len = td.len;
+                    tbl_has_max = td.has_max;
+                    tbl_max = td.max_len;
+                    is_valid_tbl = true;
+                } else if (wtgIsObj(imp_val)) {
+                    const tl_prop = unsafe { JS_GetPropertyStr(ctx, imp_val, "__cap_wasm_table_len") };
+                    if (!jsIsUndefined(tl_prop) && !jsIsException(tl_prop)) {
+                        let tl_i: i32 = 0;
+                        * = JS_ToInt32(ctx, &tl_i, tl_prop);
+                        tbl_len = if (tl_i >= 0) @as(usize, @intCast(tl_i)) else 0;
+                        is_valid_tbl = true;
+                    }
+                    JS_FreeValue(ctx, tl_prop);
+                }
+                if (!is_valid_tbl) {
+                    JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Imported table is not a WebAssembly.Table");
                     link_err = true;
                     break;
                 }
-                const td = unsafe { @as(*WasmTableObjData, @ptrCast(tbl_opaque.?)) };
                 if (imp_t.type_ptr != null) {
                     const tt_raw = unsafe { @as(*WASMTableType, @ptrCast(imp_t.type_ptr.?)) };
                     const req_min = unsafe { wasm_table_type_get_init_size(tt_raw) };
                     const req_max = unsafe { wasm_table_type_get_max_size(tt_raw) };
-                    if (td.len < @as(usize, req_min)) {
+                    if (tbl_len < @as(usize, req_min)) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Imported table is smaller than required minimum");
                         link_err = true;
                         break;
                     }
-                    if (req_max < @as(u32, 0xFFFFFFFF) && (!td.has_max || td.max_len > @as(u64, req_max))) {
+                    if (req_max < @as(u32, 0xFFFFFFFF) && (!tbl_has_max || tbl_max > @as(u64, req_max))) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Incompatible imported table maximum size");
                         link_err = true;
                         break;
                     }
-                    if (td.has_max && td.max_len > @as(u64, req_max)) {
+                    if (tbl_has_max && tbl_max > @as(u64, req_max)) {
+                        JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Imported table maximum exceeds required maximum");
                         link_err = true;
                         break;
                     }
                 }
                 let t_limits = WasmLimitsT{
-                    min: @as(u32, @intCast(td.len)),
-                    max: if (td.has_max && td.max_len <= @as(u64, 0xFFFFFFFF)) @as(u32, @intCast(td.max_len)) else @as(u32, 0xFFFFFFFF),
+                    min: @as(u32, @intCast(tbl_len)),
+                    max: if (tbl_has_max && tbl_max <= @as(u64, 0xFFFFFFFF)) @as(u32, @intCast(tbl_max)) else @as(u32, 0xFFFFFFFF),
                 };
+                imp_tables.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
+                JS_FreeValue(ctx, imp_val);
                 const t_vt_opt = unsafe { wasm_valtype_new(WASM_VALKIND_FUNCREF) };
                 if (t_vt_opt != null) {
                     const c_tt_opt = unsafe { wasm_tabletype_new(t_vt_opt.?, &t_limits) };
@@ -4461,6 +4766,7 @@ let g_wasm_v128_ret_hi: i64 = 0;
         mod_data: mod_data,
         rewritten_mod: rewritten_mod,
         import_envs: import_envs_owned,
+        exports_obj: jsUndefined(),
     };
 
     const inst_obj = JS_NewObjectClass(ctx, g_wasm_inst_class_id);
@@ -4499,6 +4805,16 @@ let g_wasm_v128_ret_hi: i64 = 0;
             defer JS_FreeValue(ctx, name_js);
 
             if (exp_t.kind == WASM_KIND_FUNC && exp_t.type_ptr != null) {
+                let reused_fn: bool = false;
+                if (mod_data.handle.orig_bytecode.len > 0) {
+                    if (fidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 0)) {
+                        if (@as(usize, fidx) < imp_funcs.items.len && wtgWasmIsExportedFunc(ctx, imp_funcs.items[fidx])) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_funcs.items[fidx]), JS_PROP_ENUMERABLE); }
+                            reused_fn = true;
+                        }
+                    }
+                }
+                if (reused_fn) continue;
                 const ft = unsafe { @as(*WASMFuncType, @ptrCast(exp_t.type_ptr.?)) };
                 const p_count = unsafe { wasm_func_type_get_param_count(ft) };
                 const r_count = unsafe { wasm_func_type_get_result_count(ft) };
@@ -4539,6 +4855,16 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, fn_obj, JS_PROP_ENUMERABLE);
                 }
             } else if (exp_t.kind == WASM_KIND_MEMORY) {
+                let reused_mem: bool = false;
+                if (mod_data.handle.orig_bytecode.len > 0) {
+                    if (midx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 2)) {
+                        if (@as(usize, midx) < imp_mems.items.len) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_mems.items[midx]), JS_PROP_ENUMERABLE); }
+                            reused_mem = true;
+                        }
+                    }
+                }
+                if (reused_mem) continue;
                 const wm_opt = unsafe { inst_data.handle.lookupMemory(@as([*:0]const u8, @ptrCast(exp_t.name))) };
                 if (wm := wm_opt) {
                     const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm);
@@ -4549,6 +4875,16 @@ let g_wasm_v128_ret_hi: i64 = 0;
                     }
                 }
             } else if (exp_t.kind == WASM_KIND_GLOBAL) {
+                let reused_g: bool = false;
+                if (mod_data.handle.orig_bytecode.len > 0) {
+                    if (gidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 3)) {
+                        if (@as(usize, gidx) < imp_globals.items.len && wtgIsObj(imp_globals.items[gidx])) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_globals.items[gidx]), JS_PROP_ENUMERABLE); }
+                            reused_g = true;
+                        }
+                    }
+                }
+                if (reused_g) continue;
                 wtgEnsureWasmGlobalClass(ctx);
                 const g_obj = JS_NewObject(ctx);
                 const g_proto = JS_GetClassProto(ctx, g_wasm_global_class_id);
@@ -4573,6 +4909,16 @@ let g_wasm_v128_ret_hi: i64 = 0;
                 }
                 unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, g_obj, JS_PROP_ENUMERABLE); }
             } else if (exp_t.kind == WASM_KIND_TABLE) {
+                let reused_t: bool = false;
+                if (mod_data.handle.orig_bytecode.len > 0) {
+                    if (tidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 1)) {
+                        if (@as(usize, tidx) < imp_tables.items.len) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_tables.items[tidx]), JS_PROP_ENUMERABLE); }
+                            reused_t = true;
+                        }
+                    }
+                }
+                if (reused_t) continue;
                 wtgEnsureWasmTableClass(ctx);
                 const t_obj = JS_NewObject(ctx);
                 const t_proto = JS_GetClassProto(ctx, g_wasm_table_class_id);
@@ -4587,20 +4933,29 @@ let g_wasm_v128_ret_hi: i64 = 0;
                 JS_FreeAtom(ctx, atom);
                 const get_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableGet, "get", 1, 0, 2, @ptrCast(&tdata[0])) };
                 unsafe { * = JS_SetPropertyStr(ctx, t_obj, "get", get_fn); }
+                let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
+                if (unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) }) {
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, t_obj, "__cap_wasm_table_len", jsInt(@as(i32, @intCast(eti.cur_size))), 0); }
+                }
                 unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, t_obj, JS_PROP_ENUMERABLE); }
             }
         }
     }
     unsafe { * = JS_PreventExtensions(ctx, exports); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst_obj, "exports", exports); }
+    inst_data.exports_obj = exports;
     return inst_obj;
 }
 
 @c fn wtgWasmValidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "WebAssembly.validate: 1 argument required");
+    }
     const alloc = std.heap.c_allocator;
     const bytes_opt = wtgWasmExtractBytes(ctx, alloc, wtgGetArg(argc, argv, 0));
-    if (bytes_opt == null) return jsBool(false);
+    if (bytes_opt == null) {
+        return webidlThrowTypeError(ctx, "WebAssembly.validate: Argument 0 must be a buffer source");
+    }
     const u8_bytes = bytes_opt.?;
     defer alloc.free(u8_bytes);
     return jsBool(wasmValidateBytes(u8_bytes));
@@ -4624,6 +4979,29 @@ let g_wasm_v128_ret_hi: i64 = 0;
     }
     defer JS_FreeValue(ctx, mod);
     return wtgPromiseResolve(ctx, global, mod);
+}
+
+@c fn wtgWasmInstantiateBufStep2(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const mod = unsafe { func_data[0] };
+    const imports = unsafe { func_data[1] };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const wasm = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
+    defer JS_FreeValue(ctx, wasm);
+    const inst_ctor = unsafe { JS_GetPropertyStr(ctx, wasm, "Instance") };
+    defer JS_FreeValue(ctx, inst_ctor);
+
+    const i_args: [2]JSValue = [ mod, imports ];
+    const inst = unsafe { JS_CallConstructor(ctx, inst_ctor, 2, @ptrCast(&i_args[0])) };
+    if (jsIsException(inst)) return jsException();
+
+    const pair = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, pair, "module", JS_DupValue(ctx, mod));
+        * = JS_SetPropertyStr(ctx, pair, "instance", inst);
+    }
+    return pair;
 }
 
 @c fn wtgWasmInstantiate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4660,22 +5038,21 @@ let g_wasm_v128_ret_hi: i64 = 0;
     }
     defer JS_FreeValue(ctx, mod);
 
-    const i_args: [2]JSValue = [ mod, imports ];
-    const inst = unsafe { JS_CallConstructor(ctx, inst_ctor, 2, @ptrCast(&i_args[0])) };
-    if (jsIsException(inst)) {
-        const exc = JS_GetException(ctx);
-        defer JS_FreeValue(ctx, exc);
-        return wtgPromiseReject(ctx, global, exc);
+    const base_p = wtgPromiseResolve(ctx, global, mod);
+    if (jsIsException(base_p)) return base_p;
+    const then_fn = unsafe { JS_GetPropertyStr(ctx, base_p, "then") };
+    if (!JS_IsFunction(ctx, then_fn)) {
+        JS_FreeValue(ctx, then_fn);
+        return base_p;
     }
-    defer JS_FreeValue(ctx, inst);
-
-    const pair = JS_NewObject(ctx);
-    defer JS_FreeValue(ctx, pair);
-    unsafe {
-        * = JS_SetPropertyStr(ctx, pair, "module", JS_DupValue(ctx, mod));
-        * = JS_SetPropertyStr(ctx, pair, "instance", JS_DupValue(ctx, inst));
-    }
-    return wtgPromiseResolve(ctx, global, pair);
+    let fdata: [2]JSValue = [ mod, imports ];
+    const step2 = unsafe { JS_NewCFunctionData2(ctx, wtgWasmInstantiateBufStep2, "", 1, 0, 2, @ptrCast(&fdata[0])) };
+    const t_args: [1]JSValue = [ step2 ];
+    const out_p = unsafe { JS_Call(ctx, then_fn, base_p, 1, @ptrCast(&t_args[0])) };
+    JS_FreeValue(ctx, step2);
+    JS_FreeValue(ctx, then_fn);
+    JS_FreeValue(ctx, base_p);
+    return out_p;
 }
 
 fn wtgWasmIsValidMimeType(s: []const u8): bool {
@@ -5058,17 +5435,20 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         JS_FreeValue(ctx, av);
     }
 
-    // 3. initial
+    // 3. initial (optional if minimum is provided)
+    let has_initial = false;
+    let initial_val: u64 = 0;
     const iv = unsafe { JS_GetPropertyStr(ctx, desc, "initial") };
     if (jsIsException(iv)) return iv;
-    if (jsIsUndefined(iv)) {
+    if (!jsIsUndefined(iv)) {
+        has_initial = true;
+        const init_opt = wtgWasmToU64(ctx, iv, is_i64);
         JS_FreeValue(ctx, iv);
-        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Table': 'initial' is required");
+        if (init_opt == null) return jsException();
+        initial_val = init_opt.?;
+    } else {
+        JS_FreeValue(ctx, iv);
     }
-    const init_opt = wtgWasmToU64(ctx, iv, is_i64);
-    JS_FreeValue(ctx, iv);
-    if (init_opt == null) return jsException();
-    const initial = init_opt.?;
 
     // 4. maximum (optional)
     let has_max = false;
@@ -5085,6 +5465,29 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         JS_FreeValue(ctx, mv);
     }
 
+    // 5. minimum (optional alias for initial, mutually exclusive)
+    let has_min = false;
+    let min_val: u64 = 0;
+    const minv = unsafe { JS_GetPropertyStr(ctx, desc, "minimum") };
+    if (jsIsException(minv)) return minv;
+    if (!jsIsUndefined(minv)) {
+        has_min = true;
+        const min_opt = wtgWasmToU64(ctx, minv, is_i64);
+        JS_FreeValue(ctx, minv);
+        if (min_opt == null) return jsException();
+        min_val = min_opt.?;
+    } else {
+        JS_FreeValue(ctx, minv);
+    }
+
+    if (has_initial && has_min) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Table': Cannot specify both 'initial' and 'minimum'");
+    }
+    if (!has_initial && !has_min) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Table': 'initial' or 'minimum' is required");
+    }
+    const initial = if (has_initial) initial_val else min_val;
+
     if (has_max && initial > max_len) {
         return webidlThrowRangeError(ctx, "Failed to construct 'WebAssembly.Table': initial size exceeds maximum");
     }
@@ -5092,13 +5495,13 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         return webidlThrowRangeError(ctx, "Failed to construct 'WebAssembly.Table': initial size exceeds limit");
     }
 
-    // 5. optional initial fill value
+    // 6. optional initial fill value
     let init_val = if (is_externref) jsUndefined() else jsNull();
     if (argc >= 2) {
         const arg1 = wtgGetArg(argc, argv, 1);
         if (!jsIsUndefined(arg1)) {
-            if (!is_externref && !jsIsNull(arg1) && !JS_IsFunction(ctx, arg1)) {
-                return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Table': value must be a function or null");
+            if (!is_externref && !jsIsNull(arg1) && !wtgWasmIsExportedFunc(ctx, arg1)) {
+                return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Table': value must be a WebAssembly function or null");
             }
             init_val = arg1;
         }
@@ -5190,12 +5593,10 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     if (idx >= @as(u64, @intCast(data.len))) {
         return webidlThrowRangeError(ctx, "WebAssembly.Table.set(): invalid index");
     }
-    let val = if (argc >= 2) wtgGetArg(argc, argv, 1) else jsUndefined();
+    let val = if (argc >= 2) wtgGetArg(argc, argv, 1) else (if (data.is_externref) jsUndefined() else jsNull());
     if (!data.is_externref) {
-        if (jsIsUndefined(val)) {
-            val = jsNull();
-        } else if (!jsIsNull(val) && !JS_IsFunction(ctx, val)) {
-            return webidlThrowTypeError(ctx, "WebAssembly.Table.set(): value must be a function or null");
+        if (!jsIsNull(val) && !wtgWasmIsExportedFunc(ctx, val)) {
+            return webidlThrowTypeError(ctx, "WebAssembly.Table.set(): value must be a WebAssembly function or null");
         }
     }
     if (data.elems != null) {
@@ -5230,8 +5631,8 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     if (argc >= 2) {
         const arg1 = wtgGetArg(argc, argv, 1);
         if (!jsIsUndefined(arg1)) {
-            if (!data.is_externref && !jsIsNull(arg1) && !JS_IsFunction(ctx, arg1)) {
-                return webidlThrowTypeError(ctx, "WebAssembly.Table.grow(): value must be a function or null");
+            if (!data.is_externref && !jsIsNull(arg1) && !wtgWasmIsExportedFunc(ctx, arg1)) {
+                return webidlThrowTypeError(ctx, "WebAssembly.Table.grow(): value must be a WebAssembly function or null");
             }
             fill_val = arg1;
         }
@@ -5267,6 +5668,22 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     return wtgWasmU64ToJs(ctx, old_len_u64, data.is_i64);
 }
 
+@c fn wtgWasmTableProtoType(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_table_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmTableObjData, @ptrCast(ptr.?)) };
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "element", jsNewString(ctx, if (data.is_externref) "externref" else "funcref"));
+        * = JS_SetPropertyStr(ctx, obj, "minimum", wtgWasmU64ToJs(ctx, @as(u64, @intCast(data.len)), data.is_i64));
+        if (data.has_max) {
+            * = JS_SetPropertyStr(ctx, obj, "maximum", wtgWasmU64ToJs(ctx, data.max_len, data.is_i64));
+        }
+    }
+    return obj;
+}
+
 fn wtgEnsureWasmTableClass(ctx: *JSContext) {
     const rt = JS_GetRuntime(ctx);
     if (g_wasm_table_class_id == 0) {
@@ -5286,10 +5703,11 @@ fn wtgEnsureWasmTableClass(ctx: *JSContext) {
     JS_FreeValue(ctx, existing);
     if (!has_proto) {
         const table_proto = JS_NewObject(ctx);
-        webidlDefineGetterSetter(ctx, table_proto, "length", wtgWasmTableProtoGetLength, null);
+        wtgWasmDefineAccessor(ctx, table_proto, "length", "get length", wtgWasmTableProtoGetLength, null, null);
         webidlDefineMethod(ctx, table_proto, "get", wtgWasmTableProtoGet, 1);
         webidlDefineMethod(ctx, table_proto, "set", wtgWasmTableProtoSet, 1);
         webidlDefineMethod(ctx, table_proto, "grow", wtgWasmTableProtoGrow, 1);
+        webidlDefineMethod(ctx, table_proto, "type", wtgWasmTableProtoType, 0);
         webidlDefineToStringTag(ctx, table_proto, "WebAssembly.Table");
         JS_SetClassProto(ctx, g_wasm_table_class_id, table_proto);
     }
@@ -5353,6 +5771,12 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     }
 
     const alloc = std.heap.c_allocator;
+    // WebIDL dictionary order: "mutable" before "value"
+    const mv = unsafe { JS_GetPropertyStr(ctx, desc, "mutable") };
+    if (jsIsException(mv)) return mv;
+    const is_mutable = jsToBool(ctx, mv);
+    JS_FreeValue(ctx, mv);
+
     const vv = unsafe { JS_GetPropertyStr(ctx, desc, "value") };
     if (jsIsException(vv)) return vv;
     if (jsIsUndefined(vv)) {
@@ -5376,16 +5800,9 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
         kind = WASM_GLOBAL_KIND_FUNCREF;
     } else if (std.mem.eql(u8, kind_str, "externref")) {
         kind = WASM_GLOBAL_KIND_EXTERNREF;
-    } else if (std.mem.eql(u8, kind_str, "v128")) {
-        kind = WASM_GLOBAL_KIND_V128;
     } else {
         return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Global': invalid value type");
     }
-
-    const mv = unsafe { JS_GetPropertyStr(ctx, desc, "mutable") };
-    if (jsIsException(mv)) return mv;
-    const is_mutable = jsToBool(ctx, mv);
-    JS_FreeValue(ctx, mv);
 
     let init_val = jsUndefined();
     if (argc >= 2 && !jsIsUndefined(wtgGetArg(argc, argv, 1))) {
@@ -5466,6 +5883,41 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     return JS_DupValue(ctx, data.value);
 }
 
+fn wtgWasmValueTypeToStr(kind: u8): []const u8 {
+    if (kind == WASM_VALKIND_I32) return "i32";
+    if (kind == WASM_VALKIND_I64) return "i64";
+    if (kind == WASM_VALKIND_F32) return "f32";
+    if (kind == WASM_VALKIND_F64) return "f64";
+    if (kind == WASM_GLOBAL_KIND_FUNCREF) return "funcref";
+    if (kind == WASM_GLOBAL_KIND_EXTERNREF) return "externref";
+    if (kind == WASM_GLOBAL_KIND_V128) return "v128";
+    return "i32";
+}
+
+fn wtgWasmParseValueType(s: []const u8): u8? {
+    if (std.mem.eql(u8, s, "i32")) return WASM_VALKIND_I32;
+    if (std.mem.eql(u8, s, "i64")) return WASM_VALKIND_I64;
+    if (std.mem.eql(u8, s, "f32")) return WASM_VALKIND_F32;
+    if (std.mem.eql(u8, s, "f64")) return WASM_VALKIND_F64;
+    if (std.mem.eql(u8, s, "v128")) return WASM_GLOBAL_KIND_V128;
+    if (std.mem.eql(u8, s, "anyfunc") || std.mem.eql(u8, s, "funcref")) return WASM_GLOBAL_KIND_FUNCREF;
+    if (std.mem.eql(u8, s, "externref")) return WASM_GLOBAL_KIND_EXTERNREF;
+    return null;
+}
+
+@c fn wtgWasmGlobalProtoType(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_global_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmGlobalObjData, @ptrCast(ptr.?)) };
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "mutable", jsBool(data.is_mutable));
+        * = JS_SetPropertyStr(ctx, obj, "value", jsNewString(ctx, wtgWasmValueTypeToStr(data.kind)));
+    }
+    return obj;
+}
+
 fn wtgEnsureWasmGlobalClass(ctx: *JSContext) {
     const rt = JS_GetRuntime(ctx);
     if (g_wasm_global_class_id == 0) {
@@ -5485,11 +5937,133 @@ fn wtgEnsureWasmGlobalClass(ctx: *JSContext) {
     JS_FreeValue(ctx, existing);
     if (!has_proto) {
         const global_proto = JS_NewObject(ctx);
-        webidlDefineGetterSetter(ctx, global_proto, "value", wtgWasmGlobalProtoGetValue, wtgWasmGlobalProtoSetValue);
+        wtgWasmDefineAccessor(ctx, global_proto, "value", "get value", wtgWasmGlobalProtoGetValue, "set value", wtgWasmGlobalProtoSetValue);
         webidlDefineMethod(ctx, global_proto, "valueOf", wtgWasmGlobalProtoValueOf, 0);
+        webidlDefineMethod(ctx, global_proto, "type", wtgWasmGlobalProtoType, 0);
         webidlDefineToStringTag(ctx, global_proto, "WebAssembly.Global");
         JS_SetClassProto(ctx, g_wasm_global_class_id, global_proto);
     }
+}
+
+pub let g_wasm_tag_class_id: u32 = 0;
+pub let g_wasm_exc_class_id: u32 = 0;
+
+struct WasmTagObjData {
+    params: []u8;
+}
+
+struct WasmExceptionObjData {
+    tag_val: JSValue;
+    args: ([*]JSValue!)?;
+    args_len: usize;
+    has_stack: bool;
+}
+
+@c fn wtgWasmTagFinalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_wasm_tag_class_id)) {
+        let data = unsafe { @as(*WasmTagObjData, @ptrCast(ptr)) };
+        if (data.params.len > 0) std.heap.c_allocator.free(data.params);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn wtgWasmTagProtoType(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_tag_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmTagObjData, @ptrCast(ptr.?)) };
+    const arr = JS_NewArray(ctx);
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(data.params.len))) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, i, jsNewString(ctx, wtgWasmValueTypeToStr(data.params[i])));
+    }
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "parameters", arr); }
+    return obj;
+}
+
+fn wtgEnsureWasmTagClass(ctx: *JSContext) {
+    const rt = JS_GetRuntime(ctx);
+    if (g_wasm_tag_class_id == 0) {
+        * = JS_NewClassID(rt, &g_wasm_tag_class_id);
+    }
+    let tag_def = JSClassDef{
+        class_name: "WebAssembly.Tag",
+        finalizer: wtgWasmTagFinalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_wasm_tag_class_id, &tag_def);
+    const existing = JS_GetClassProto(ctx, g_wasm_tag_class_id);
+    const has_proto = wtgIsObj(existing);
+    JS_FreeValue(ctx, existing);
+    if (!has_proto) {
+        const tag_proto = JS_NewObject(ctx);
+        webidlDefineMethod(ctx, tag_proto, "type", wtgWasmTagProtoType, 0);
+        webidlDefineToStringTag(ctx, tag_proto, "WebAssembly.Tag");
+        JS_SetClassProto(ctx, g_wasm_tag_class_id, tag_proto);
+    }
+}
+
+fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val: JSValue, require_string: bool): ([]u8)? {
+    if (!wtgIsObj(list_val)) {
+        * = webidlThrowTypeError(ctx, "Expected sequence of WebAssembly value types");
+        return null;
+    }
+    const len_v = unsafe { JS_GetPropertyStr(ctx, list_val, "length") };
+    if (jsIsException(len_v)) return null;
+    if (jsIsUndefined(len_v) && !JS_IsArray(list_val)) {
+        JS_FreeValue(ctx, len_v);
+        * = webidlThrowTypeError(ctx, "Expected sequence of WebAssembly value types");
+        return null;
+    }
+    let len_i: i32 = 0;
+    if (JS_ToInt32(ctx, &len_i, len_v) < 0) {
+        JS_FreeValue(ctx, len_v);
+        return null;
+    }
+    JS_FreeValue(ctx, len_v);
+    if (len_i < 0) {
+        * = webidlThrowTypeError(ctx, "Invalid sequence length");
+        return null;
+    }
+    const n: usize = @intCast(len_i);
+    if (n == 0) {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    }
+    let out = alloc.alloc(u8, n) catch {
+        * = webidlThrowRangeError(ctx, "Out of memory");
+        return null;
+    };
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(n))) : (i += 1) {
+        const item = JS_GetPropertyUint32(ctx, list_val, i);
+        if (jsIsException(item)) {
+            alloc.free(out);
+            return null;
+        }
+        if (require_string && item.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, item);
+            alloc.free(out);
+            * = webidlThrowTypeError(ctx, "WebAssembly value type must be a string");
+            return null;
+        }
+        const s = wtgToSlice(ctx, alloc, item);
+        JS_FreeValue(ctx, item);
+        const vt_opt = wtgWasmParseValueType(s);
+        alloc.free(s);
+        if (vt := vt_opt) {
+            out[i] = vt;
+        } else {
+            alloc.free(out);
+            * = webidlThrowTypeError(ctx, "Invalid WebAssembly value type");
+            return null;
+        }
+    }
+    return out;
 }
 
 @c fn wtgWasmTagCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5499,13 +6073,340 @@ fn wtgEnsureWasmGlobalClass(ctx: *JSContext) {
     if (argc < 1 || !wtgIsObj(wtgGetArg(argc, argv, 0))) {
         return webidlThrowTypeError(ctx, "WebAssembly.Tag: descriptor must be an object");
     }
-    const obj = JS_NewObject(ctx);
+    const desc = wtgGetArg(argc, argv, 0);
+    const params_val = unsafe { JS_GetPropertyStr(ctx, desc, "parameters") };
+    if (jsIsException(params_val)) return params_val;
+    if (jsIsUndefined(params_val)) {
+        JS_FreeValue(ctx, params_val);
+        return webidlThrowTypeError(ctx, "WebAssembly.Tag: 'parameters' is required");
+    }
+    const alloc = std.heap.c_allocator;
+    const params_opt = wtgWasmParseValueTypeList(ctx, alloc, params_val, false);
+    JS_FreeValue(ctx, params_val);
+    if (params_opt == null) return jsException();
+    const params = params_opt.?;
+
+    let data = alloc.create(WasmTagObjData) catch {
+        if (params.len > 0) alloc.free(params);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    data.* = WasmTagObjData{ params: params };
+
+    wtgEnsureWasmTagClass(ctx);
+    const obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
+    if (jsIsException(obj)) {
+        if (data.params.len > 0) alloc.free(data.params);
+        alloc.destroy(data);
+        return obj;
+    }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
     if (wtgIsObj(proto)) {
         * = JS_SetPrototype(ctx, obj, proto);
     }
     JS_FreeValue(ctx, proto);
+    * = JS_SetOpaque(obj, data);
     return obj;
+}
+
+@c fn wtgWasmExcFinalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_wasm_exc_class_id)) {
+        let data = unsafe { @as(*WasmExceptionObjData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.tag_val);
+        if (ap := data.args) {
+            let i: usize = 0;
+            while (i < data.args_len) : (i += 1) {
+                unsafe { JS_FreeValueRT(rt, ap[i]); }
+            }
+            if (data.args_len > 0) std.heap.c_allocator.free(unsafe { ap[0..data.args_len] });
+        }
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn wtgWasmExcGcMark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_wasm_exc_class_id)) {
+        const data = unsafe { @as(*WasmExceptionObjData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.tag_val, mark_func);
+        if (ap := data.args) {
+            let i: usize = 0;
+            while (i < data.args_len) : (i += 1) {
+                unsafe { JS_MarkValue(rt, ap[i], mark_func); }
+            }
+        }
+    }
+}
+
+@c fn wtgWasmExcCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception: must be invoked with 'new'");
+    }
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception: 2 arguments required");
+    }
+    const tag_val = wtgGetArg(argc, argv, 0);
+    const tag_ptr = JS_GetOpaque2(ctx, tag_val, g_wasm_tag_class_id);
+    if (tag_ptr == null) return jsException();
+    const tag_data = unsafe { @as(*WasmTagObjData, @ptrCast(tag_ptr.?)) };
+
+    const payload = wtgGetArg(argc, argv, 1);
+    if (!wtgIsObj(payload)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception: payload must be iterable");
+    }
+    const plen_v = unsafe { JS_GetPropertyStr(ctx, payload, "length") };
+    if (jsIsException(plen_v)) return plen_v;
+    if (jsIsUndefined(plen_v) && !JS_IsArray(payload)) {
+        JS_FreeValue(ctx, plen_v);
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception: payload must be iterable");
+    }
+    let plen_i: i32 = 0;
+    if (JS_ToInt32(ctx, &plen_i, plen_v) < 0) {
+        JS_FreeValue(ctx, plen_v);
+        return jsException();
+    }
+    JS_FreeValue(ctx, plen_v);
+    if (plen_i < 0 || @as(usize, @intCast(plen_i)) != tag_data.params.len) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception: payload length mismatch");
+    }
+
+    const alloc = std.heap.c_allocator;
+    const n = tag_data.params.len;
+    let args_ptr: ([*]JSValue!)? = null;
+    if (n > 0) {
+        let buf = alloc.alloc(JSValue, n) catch return webidlThrowRangeError(ctx, "Out of memory");
+        let i: usize = 0;
+        while (i < n) : (i += 1) {
+            const raw = JS_GetPropertyUint32(ctx, payload, @as(u32, @intCast(i)));
+            if (jsIsException(raw)) {
+                let k: usize = 0;
+                while (k < i) : (k += 1) JS_FreeValue(ctx, buf[k]);
+                alloc.free(buf);
+                return jsException();
+            }
+            const coerced = wtgWasmCoerceGlobalValue(ctx, tag_data.params[i], raw);
+            JS_FreeValue(ctx, raw);
+            if (jsIsException(coerced)) {
+                let k: usize = 0;
+                while (k < i) : (k += 1) JS_FreeValue(ctx, buf[k]);
+                alloc.free(buf);
+                return jsException();
+            }
+            buf[i] = coerced;
+        }
+        args_ptr = buf.ptr;
+    }
+
+    let has_stack = false;
+    if (argc >= 3 && wtgIsObj(wtgGetArg(argc, argv, 2))) {
+        const ts = unsafe { JS_GetPropertyStr(ctx, wtgGetArg(argc, argv, 2), "traceStack") };
+        if (!jsIsException(ts)) {
+            has_stack = jsToBool(ctx, ts);
+            JS_FreeValue(ctx, ts);
+        } else {
+            wtgClearExc(ctx);
+        }
+    }
+
+    let data = alloc.create(WasmExceptionObjData) catch {
+        if (ap := args_ptr) {
+            let k: usize = 0;
+            while (k < n) : (k += 1) unsafe { JS_FreeValue(ctx, ap[k]); }
+            if (n > 0) alloc.free(unsafe { ap[0..n] });
+        }
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    data.* = WasmExceptionObjData{
+        tag_val: JS_DupValue(ctx, tag_val),
+        args: args_ptr,
+        args_len: n,
+        has_stack: has_stack,
+    };
+
+    wtgEnsureWasmExcClass(ctx);
+    const obj = JS_NewObjectClass(ctx, g_wasm_exc_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, data.tag_val);
+        if (ap := data.args) {
+            let k: usize = 0;
+            while (k < data.args_len) : (k += 1) unsafe { JS_FreeValue(ctx, ap[k]); }
+            if (data.args_len > 0) alloc.free(unsafe { ap[0..data.args_len] });
+        }
+        alloc.destroy(data);
+        return obj;
+    }
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (wtgIsObj(proto)) {
+        * = JS_SetPrototype(ctx, obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn wtgWasmExcProtoIs(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_exc_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmExceptionObjData, @ptrCast(ptr.?)) };
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception.prototype.is: 1 argument required");
+    }
+    const tag_arg = wtgGetArg(argc, argv, 0);
+    if (JS_GetOpaque2(ctx, tag_arg, g_wasm_tag_class_id) == null) return jsException();
+    return jsBool(wtgSameObj(data.tag_val, tag_arg));
+}
+
+@c fn wtgWasmExcProtoGetArg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_exc_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmExceptionObjData, @ptrCast(ptr.?)) };
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception.prototype.getArg: 2 arguments required");
+    }
+    const tag_arg = wtgGetArg(argc, argv, 0);
+    if (JS_GetOpaque2(ctx, tag_arg, g_wasm_tag_class_id) == null) return jsException();
+    if (!wtgSameObj(data.tag_val, tag_arg)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Exception.prototype.getArg: tag does not match");
+    }
+    let d: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &d, wtgGetArg(argc, argv, 1)) < 0) return jsException();
+    if (std.math.isNan(d) || !std.math.isFinite(d)) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Exception.prototype.getArg: index out of range");
+    }
+    const t = @trunc(d);
+    if (t < 0.0 || t >= @as(f64, @floatFromInt(data.args_len))) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Exception.prototype.getArg: index out of range");
+    }
+    const idx: usize = @intFromFloat(t);
+    if (ap := data.args) {
+        return JS_DupValue(ctx, unsafe { ap[idx] });
+    }
+    return webidlThrowRangeError(ctx, "WebAssembly.Exception.prototype.getArg: index out of range");
+}
+
+@c fn wtgWasmExcProtoGetStack(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_exc_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmExceptionObjData, @ptrCast(ptr.?)) };
+    if (data.has_stack) return jsNewString(ctx, "");
+    return jsUndefined();
+}
+
+fn wtgEnsureWasmExcClass(ctx: *JSContext) {
+    const rt = JS_GetRuntime(ctx);
+    if (g_wasm_exc_class_id == 0) {
+        * = JS_NewClassID(rt, &g_wasm_exc_class_id);
+    }
+    let exc_def = JSClassDef{
+        class_name: "WebAssembly.Exception",
+        finalizer: wtgWasmExcFinalizer,
+        gc_mark: wtgWasmExcGcMark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_wasm_exc_class_id, &exc_def);
+    const existing = JS_GetClassProto(ctx, g_wasm_exc_class_id);
+    const has_proto = wtgIsObj(existing);
+    JS_FreeValue(ctx, existing);
+    if (!has_proto) {
+        const exc_proto = JS_NewObject(ctx);
+        webidlDefineMethod(ctx, exc_proto, "getArg", wtgWasmExcProtoGetArg, 2);
+        webidlDefineMethod(ctx, exc_proto, "is", wtgWasmExcProtoIs, 1);
+        wtgWasmDefineAccessor(ctx, exc_proto, "stack", "get stack", wtgWasmExcProtoGetStack, null, null);
+        webidlDefineToStringTag(ctx, exc_proto, "WebAssembly.Exception");
+        JS_SetClassProto(ctx, g_wasm_exc_class_id, exc_proto);
+    }
+}
+
+@c fn wtgWasmFuncWrapperCall(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const target_fn = unsafe { func_data[0] };
+    return unsafe { JS_Call(ctx, target_fn, jsUndefined(), argc, @constCast(argv)) };
+}
+
+@c fn wtgWasmFuncProtoType(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wtgWasmIsExportedFunc(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Function.prototype.type: receiver is not a WebAssembly.Function");
+    }
+    const p_arr = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_func_params") };
+    const r_arr = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_func_results") };
+    const out = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, out, "parameters", if (JS_IsArray(p_arr)) p_arr else JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, out, "results", if (JS_IsArray(r_arr)) r_arr else JS_NewArray(ctx));
+    }
+    if (!JS_IsArray(p_arr)) JS_FreeValue(ctx, p_arr);
+    if (!JS_IsArray(r_arr)) JS_FreeValue(ctx, r_arr);
+    return out;
+}
+
+@c fn wtgWasmFunctionCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: must be invoked with 'new'");
+    }
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: 2 arguments required");
+    }
+    const desc = wtgGetArg(argc, argv, 0);
+    const fn_arg = wtgGetArg(argc, argv, 1);
+    if (!wtgIsObj(desc)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: descriptor must be an object");
+    }
+    const p_val = unsafe { JS_GetPropertyStr(ctx, desc, "parameters") };
+    if (jsIsException(p_val)) return p_val;
+    if (jsIsUndefined(p_val)) {
+        JS_FreeValue(ctx, p_val);
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: 'parameters' is required");
+    }
+    const alloc = std.heap.c_allocator;
+    const p_kinds_opt = wtgWasmParseValueTypeList(ctx, alloc, p_val, true);
+    JS_FreeValue(ctx, p_val);
+    if (p_kinds_opt == null) return jsException();
+    const p_kinds = p_kinds_opt.?;
+    defer if (p_kinds.len > 0) alloc.free(p_kinds);
+
+    const r_val = unsafe { JS_GetPropertyStr(ctx, desc, "results") };
+    if (jsIsException(r_val)) return r_val;
+    if (jsIsUndefined(r_val)) {
+        JS_FreeValue(ctx, r_val);
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: 'results' is required");
+    }
+    const r_kinds_opt = wtgWasmParseValueTypeList(ctx, alloc, r_val, true);
+    JS_FreeValue(ctx, r_val);
+    if (r_kinds_opt == null) return jsException();
+    const r_kinds = r_kinds_opt.?;
+    defer if (r_kinds.len > 0) alloc.free(r_kinds);
+
+    if (!JS_IsFunction(ctx, fn_arg)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Function: argument 1 must be a function");
+    }
+
+    let fdata: [1]JSValue = [ fn_arg ];
+    const wrapped = unsafe { JS_NewCFunctionData2(ctx, wtgWasmFuncWrapperCall, "", @as(i32, @intCast(p_kinds.len)), 0, 1, @ptrCast(&fdata[0])) };
+    if (jsIsException(wrapped)) return wrapped;
+
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (wtgIsObj(proto)) {
+        * = JS_SetPrototype(ctx, wrapped, proto);
+    }
+    JS_FreeValue(ctx, proto);
+
+    const p_out = JS_NewArray(ctx);
+    let pi: u32 = 0;
+    while (pi < @as(u32, @intCast(p_kinds.len))) : (pi += 1) {
+        * = JS_SetPropertyUint32(ctx, p_out, pi, jsNewString(ctx, wtgWasmValueTypeToStr(p_kinds[pi])));
+    }
+    const r_out = JS_NewArray(ctx);
+    let ri: u32 = 0;
+    while (ri < @as(u32, @intCast(r_kinds.len))) : (ri += 1) {
+        * = JS_SetPropertyUint32(ctx, r_out, ri, jsNewString(ctx, wtgWasmValueTypeToStr(r_kinds[ri])));
+    }
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, wrapped, "__cap_wasm_is_func", jsBool(true), 0);
+        * = JS_DefinePropertyValueStr(ctx, wrapped, "__cap_wasm_func_params", p_out, 0);
+        * = JS_DefinePropertyValueStr(ctx, wrapped, "__cap_wasm_func_results", r_out, 0);
+    }
+    return wrapped;
 }
 
 @c fn wtgWasmGetJSTagData(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -5535,14 +6436,18 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     JS_SetClassProto(ctx, g_wasm_mod_class_id, JS_DupValue(ctx, mod_proto));
     const mod_ctor = JS_NewCFunction2(ctx, wtgWasmModuleCtor, "Module", 1, JS_CFUNC_constructor, 0);
     JS_SetConstructor(ctx, mod_ctor, mod_proto);
+    webidlDefineMethod(ctx, mod_ctor, "exports", wtgWasmModuleExports, 1);
+    webidlDefineMethod(ctx, mod_ctor, "imports", wtgWasmModuleImports, 1);
+    webidlDefineMethod(ctx, mod_ctor, "customSections", wtgWasmModuleCustomSections, 2);
     JS_FreeValue(ctx, mod_proto);
 
     wtgEnsureWasmInstClass(ctx);
 
     const inst_proto = JS_NewObject(ctx);
+    wtgWasmDefineAccessor(ctx, inst_proto, "exports", "get exports", wtgWasmInstGetExports, null, null);
     webidlDefineToStringTag(ctx, inst_proto, "WebAssembly.Instance");
     JS_SetClassProto(ctx, g_wasm_inst_class_id, JS_DupValue(ctx, inst_proto));
-    const inst_ctor = JS_NewCFunction2(ctx, wtgWasmInstanceCtor, "Instance", 2, JS_CFUNC_constructor, 0);
+    const inst_ctor = JS_NewCFunction2(ctx, wtgWasmInstanceCtor, "Instance", 1, JS_CFUNC_constructor, 0);
     JS_SetConstructor(ctx, inst_ctor, inst_proto);
     JS_FreeValue(ctx, inst_proto);
 
@@ -5558,24 +6463,60 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     JS_SetConstructor(ctx, global_ctor, global_proto);
     JS_FreeValue(ctx, global_proto);
 
-    const tag_proto = JS_NewObject(ctx);
-    webidlDefineToStringTag(ctx, tag_proto, "WebAssembly.Tag");
+    wtgEnsureWasmTagClass(ctx);
+    const tag_proto = JS_GetClassProto(ctx, g_wasm_tag_class_id);
     const tag_ctor = JS_NewCFunction2(ctx, wtgWasmTagCtor, "Tag", 1, JS_CFUNC_constructor, 0);
     JS_SetConstructor(ctx, tag_ctor, tag_proto);
-    const jstag_obj = JS_NewObject(ctx);
-    * = JS_SetPrototype(ctx, jstag_obj, tag_proto);
+    const jstag_obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
+    if (!jsIsException(jstag_obj)) {
+        const jst_data_opt = std.heap.c_allocator.create(WasmTagObjData) catch null;
+        if (jd := jst_data_opt) {
+            if (jp_raw := std.heap.c_allocator.alloc(u8, 1) catch null) {
+                let jp = jp_raw;
+                jp[0] = WASM_GLOBAL_KIND_EXTERNREF;
+                jd.* = WasmTagObjData{ params: jp };
+            } else {
+                jd.* = WasmTagObjData{ params: [] };
+            }
+            * = JS_SetOpaque(jstag_obj, jd);
+        }
+    }
     JS_FreeValue(ctx, tag_proto);
 
+    wtgEnsureWasmExcClass(ctx);
+    const exc_proto = JS_GetClassProto(ctx, g_wasm_exc_class_id);
+    const exc_ctor = JS_NewCFunction2(ctx, wtgWasmExcCtor, "Exception", 2, JS_CFUNC_constructor, 0);
+    JS_SetConstructor(ctx, exc_ctor, exc_proto);
+    JS_FreeValue(ctx, exc_proto);
+
+    const fn_global = unsafe { JS_GetPropertyStr(ctx, global, "Function") };
+    const fn_global_proto = unsafe { JS_GetPropertyStr(ctx, fn_global, "prototype") };
+    JS_FreeValue(ctx, fn_global);
+    const wasm_fn_proto = JS_NewObject(ctx);
+    if (wtgIsObj(fn_global_proto)) {
+        * = JS_SetPrototype(ctx, wasm_fn_proto, fn_global_proto);
+    }
+    JS_FreeValue(ctx, fn_global_proto);
+    webidlDefineMethod(ctx, wasm_fn_proto, "type", wtgWasmFuncProtoType, 0);
+    webidlDefineToStringTag(ctx, wasm_fn_proto, "WebAssembly.Function");
+    const wasm_fn_ctor = JS_NewCFunction2(ctx, wtgWasmFunctionCtor, "Function", 2, JS_CFUNC_constructor, 0);
+    JS_SetConstructor(ctx, wasm_fn_ctor, wasm_fn_proto);
+    JS_FreeValue(ctx, wasm_fn_proto);
+
     const wasm_ns = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, wasm_ns, "WebAssembly");
+    const ne_flags: i32 = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
     unsafe {
-        * = JS_SetPropertyStr(ctx, wasm_ns, "CompileError", ce);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "LinkError", le);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "RuntimeError", re);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "Module", mod_ctor);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "Instance", inst_ctor);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "Table", table_ctor);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "Global", global_ctor);
-        * = JS_SetPropertyStr(ctx, wasm_ns, "Tag", tag_ctor);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "CompileError", ce, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "LinkError", le, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "RuntimeError", re, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Module", mod_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Instance", inst_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Table", table_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Global", global_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Tag", tag_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Exception", exc_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Function", wasm_fn_ctor, ne_flags);
     }
     {
         let jt_fd: [1]JSValue = [ jstag_obj ];
@@ -5591,7 +6532,7 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, wasm_ns, "compileStreaming", wtgWasmCompileStreaming, 1);
     webidlDefineMethod(ctx, wasm_ns, "instantiateStreaming", wtgWasmInstantiateStreaming, 1);
 
-    wtgSetGlobalAll(ctx, global, "WebAssembly", wasm_ns);
+    wtgSetGlobalNonEnum(ctx, global, "WebAssembly", wasm_ns);
     JS_FreeValue(ctx, wasm_ns);
 }
 
@@ -7181,7 +8122,7 @@ fn wtgEnsureWasmMemClass(ctx: *JSContext) {
     JS_FreeValue(ctx, existing);
     if (!has_proto) {
         const mem_proto = JS_NewObject(ctx);
-        webidlDefineGetterSetter(ctx, mem_proto, "buffer", wtgWasmMemoryGetBuffer, null);
+        wtgWasmDefineAccessor(ctx, mem_proto, "buffer", "get buffer", wtgWasmMemoryGetBuffer, null, null);
         webidlDefineMethod(ctx, mem_proto, "grow", wtgWasmMemoryGrow, 1);
         webidlDefineMethod(ctx, mem_proto, "type", wtgWasmMemoryType, 0);
         webidlDefineMethod(ctx, mem_proto, "toFixedLengthBuffer", wtgWasmMemoryToFixedLengthBuffer, 0);
@@ -7275,6 +8216,7 @@ fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
     }
     defer JS_FreeValue(ctx, wasm_obj);
 
+    const ne_flags: i32 = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
     const cur_mem = unsafe { JS_GetPropertyStr(ctx, wasm_obj, "Memory") };
     const has_mem = JS_IsFunction(ctx, cur_mem);
     JS_FreeValue(ctx, cur_mem);
@@ -7284,7 +8226,7 @@ fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
         const mem_ctor = JS_NewCFunction2(ctx, wtgWasmMemoryCtor, "Memory", 1, JS_CFUNC_constructor, 0);
         JS_SetConstructor(ctx, mem_ctor, mem_proto);
         JS_FreeValue(ctx, mem_proto);
-        unsafe { * = JS_SetPropertyStr(ctx, wasm_obj, "Memory", mem_ctor); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, wasm_obj, "Memory", mem_ctor, ne_flags); }
     }
 
     const cur_table = unsafe { JS_GetPropertyStr(ctx, wasm_obj, "Table") };
@@ -7296,7 +8238,7 @@ fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
         const table_ctor = JS_NewCFunction2(ctx, wtgWasmTableCtor, "Table", 1, JS_CFUNC_constructor, 0);
         JS_SetConstructor(ctx, table_ctor, table_proto);
         JS_FreeValue(ctx, table_proto);
-        unsafe { * = JS_SetPropertyStr(ctx, wasm_obj, "Table", table_ctor); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, wasm_obj, "Table", table_ctor, ne_flags); }
     }
 
     const cur_global = unsafe { JS_GetPropertyStr(ctx, wasm_obj, "Global") };
@@ -7308,7 +8250,7 @@ fn installSabAndWasmMemoryFallbacks(ctx: *JSContext, global: JSValue) {
         const global_ctor = JS_NewCFunction2(ctx, wtgWasmGlobalCtor, "Global", 1, JS_CFUNC_constructor, 0);
         JS_SetConstructor(ctx, global_ctor, global_proto);
         JS_FreeValue(ctx, global_proto);
-        unsafe { * = JS_SetPropertyStr(ctx, wasm_obj, "Global", global_ctor); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, wasm_obj, "Global", global_ctor, ne_flags); }
     }
 }
 

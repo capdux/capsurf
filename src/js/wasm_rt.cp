@@ -613,7 +613,7 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
         return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     }
     let orig_copy: []u8 = [];
-    if (bytes.len > 0 && wasmModuleHasV128Import(mod_opt.?)) {
+    if (bytes.len > 0) {
         const copy_opt = alloc.alloc(u8, bytes.len) catch null;
         if (c := copy_opt) {
             @memcpy(c, bytes);
@@ -782,7 +782,7 @@ pub fn wasmWriteGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
 // import (v128 param -> (i64, i64), v128 result -> i64 lo + __cap_v128.get_hi)
 // wrapped by an in-module Wasm shim function with the original v128 signature.
 
-struct WasmUlebRes {
+pub struct WasmUlebRes {
     val: u32;
     next: usize;
     ok: bool;
@@ -802,7 +802,7 @@ struct WasmBinFuncImport {
     shim_func_idx: u32;
 }
 
-fn wasmReadUleb32(bytes: []const u8, start: usize): WasmUlebRes {
+pub fn wasmReadUleb32(bytes: []const u8, start: usize): WasmUlebRes {
     let val: u32 = 0;
     let shift: u5 = 0;
     let pos = start;
@@ -1298,7 +1298,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     return result;
 }
 
-pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32? {
+pub fn wasmFindExportIndex(bytes: []const u8, export_name: []const u8, expected_kind: u8): u32? {
     if (bytes.len < 8) return null;
     if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
     let pos: usize = 8;
@@ -1326,7 +1326,7 @@ pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32?
                 const idx = wasmReadUleb32(bytes, nend + 1);
                 if (!idx.ok) return null;
                 p = idx.next;
-                if (kind == 0 && std.mem.eql(u8, name_s, export_name)) {
+                if (kind == expected_kind && std.mem.eql(u8, name_s, export_name)) {
                     return idx.val;
                 }
             }
@@ -1335,4 +1335,8 @@ pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32?
         pos = sec_end;
     }
     return null;
+}
+
+pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32? {
+    return wasmFindExportIndex(bytes, export_name, 0);
 }

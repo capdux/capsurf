@@ -6003,3 +6003,7 @@
 ### Phase 1692 (2026-12-15)
 - **Canvas2D Pattern & Path Stroke/Clip**：`qjs_ctx2d_create_pattern` 改为先按 `tagName` 判定 `IMG`/`image`/`CANVAS` 再回退 `getContext`，一次性解封 11 个 `2d.pattern.*`；统一用户空间正绕向 stroke 展开器 + 通用路径 `clip_mask` 令 `path-objects/` 达 199/203 (98.0%)。
 - **CSS `calc-size()` & Anchor Positioning**：在 `cssom_rules_impl.cp` 实现 `CSSPositionTryRule`（`@position-try` 合法声明过滤），在 `css_values_valid_impl.cp` 支持 `calc()` 内嵌 `anchor()`/`anchor-size()`，令 `anchor-parse-valid` (2359/2359) 与 `anchor-size-parse-valid` (4305/4305) 双双 100% 全绿；实现 `interpolate-size` 与 `calc-size()` 动画插值，令 `interpolate-size-interpolation.html` 84/84 全绿。
+
+### Phase 1693 (2026-12-15) — 🏆 10,010 / 11,795 (84.9%)
+- **WebAssembly JSAPI 翻倍突破 (`26 → 50/80`, +24, 0 reg)**：定位并消除 `wtgWasmInstanceCtor` 提前释放 imported `Memory`/`Table` 触发的 `0xAA` UAF 假报错；常驻保留 `orig_bytecode` 支撑导出函数索引命名与 `Module.customSections`；补齐 `WebAssembly.Tag`/`Exception`/`Function` 原生类与全部 WebIDL descriptor/brand-check 规范。
+- **Canvas2D Path-Objects 99.5% (`202/203`)**：零长退化线段跳过与 Wang 平坦度自适应曲线细分根除 `isPointInPath.basic` 与 `quadraticCurveTo` 弦差。

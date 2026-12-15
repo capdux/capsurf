@@ -1090,6 +1090,42 @@ fn isInContainingBlockChain(ctx: *JSContext, target: JSValue, root: JSValue): bo
     return false;
 }
 
+fn isDisplayTable(ctx: *JSContext, cs: JSValue): bool {
+    if (!isJsObject(cs)) return false;
+    let buf: [64]u8 = undefined;
+    const disp = getCssPropTrimmedLower(ctx, cs, "display", buf[0..]);
+    return std.mem.eql(u8, disp, "table") || std.mem.eql(u8, disp, "inline-table");
+}
+
+fn isOverflowPropagatedToViewport(ctx: *JSContext, el: JSValue, doc_obj: JSValue): bool {
+    if (!isJsObject(el) || !isJsObject(doc_obj)) return false;
+    const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
+    if (jsIsException(de)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, de);
+    if (isJsObject(de) && sameJsObject(el, de)) return true;
+
+    const body = JS_GetPropertyStr(ctx, doc_obj, "body");
+    if (jsIsException(body)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, body);
+    if (isJsObject(body) && sameJsObject(el, body)) {
+        if (!isJsObject(de)) return true;
+        const de_cs = callGetComputedStyle(ctx, de);
+        defer JS_FreeValue(ctx, de_cs);
+        if (!isJsObject(de_cs)) return true;
+        const de_clips = isOverflowClipped(ctx, de_cs, "overflow") ||
+            isOverflowClipped(ctx, de_cs, "overflowX") ||
+            isOverflowClipped(ctx, de_cs, "overflowY");
+        return !de_clips;
+    }
+    return false;
+}
+
 fn getOverflowClipBox(ctx: *JSContext, el: JSValue): IoRect {
     const rr = callGetBoundingClientRect(ctx, el);
     const cl = getPropFloat(ctx, el, "clientLeft", 0.0);
@@ -1396,6 +1432,13 @@ fn ioMat4ProjectPoint(mat: IoMat4, x: f64, y: f64, out_x: *f64, out_y: *f64): bo
     return true;
 }
 
+struct IoVec4 {
+    x: f64;
+    y: f64;
+    z: f64;
+    w: f64;
+}
+
 fn projectRectThroughIframeTransform(
     mat: IoMat4,
     local_rect: IoRect,
@@ -1406,9 +1449,10 @@ fn projectRectThroughIframeTransform(
     const ox = frame_w * 0.5;
     const oy = frame_h * 0.5;
 
-    // Project the 4 corners of the iframe itself to compute its projected center
+    // Project the 4 corners of the iframe itself to check if any corner is behind the camera
     const fx: [4]f64 = [-ox, frame_w - ox, frame_w - ox, -ox];
     const fy: [4]f64 = [-oy, -oy, frame_h - oy, frame_h - oy];
+    let all_frame_in_front = true;
     let fmin_x: f64 = 1.0e30;
     let fmax_x: f64 = -1.0e30;
     let fmin_y: f64 = 1.0e30;
@@ -1417,51 +1461,145 @@ fn projectRectThroughIframeTransform(
     let fpy: [4]f64 = [0.0, 0.0, 0.0, 0.0];
     let fi: usize = 0;
     while (fi < 4) : (fi += 1) {
-        if (!ioMat4ProjectPoint(mat, fx[fi], fy[fi], &fpx[fi], &fpy[fi])) return null;
+        if (!ioMat4ProjectPoint(mat, fx[fi], fy[fi], &fpx[fi], &fpy[fi])) {
+            all_frame_in_front = false;
+            break;
+        }
         if (fpx[fi] < fmin_x) fmin_x = fpx[fi];
         if (fpx[fi] > fmax_x) fmax_x = fpx[fi];
         if (fpy[fi] < fmin_y) fmin_y = fpy[fi];
         if (fpy[fi] > fmax_y) fmax_y = fpy[fi];
     }
-    const f_cross1 = (fpx[1] - fpx[0]) * (fpy[2] - fpy[0]) - (fpy[1] - fpy[0]) * (fpx[2] - fpx[0]);
-    const f_cross2 = (fpx[2] - fpx[0]) * (fpy[3] - fpy[0]) - (fpy[2] - fpy[0]) * (fpx[3] - fpx[0]);
-    const f_area = 0.5 * @abs(f_cross1 + f_cross2);
-    if (f_area < 1.0e-3) return null;
 
-    // Project the 4 corners of local_rect
     const lx: [4]f64 = [local_rect.left - ox, local_rect.right - ox, local_rect.right - ox, local_rect.left - ox];
     const ly: [4]f64 = [local_rect.top - oy, local_rect.top - oy, local_rect.bottom - oy, local_rect.bottom - oy];
-    let min_x: f64 = 1.0e30;
-    let max_x: f64 = -1.0e30;
-    let min_y: f64 = 1.0e30;
-    let max_y: f64 = -1.0e30;
-    let ppx: [4]f64 = [0.0, 0.0, 0.0, 0.0];
-    let ppy: [4]f64 = [0.0, 0.0, 0.0, 0.0];
-    let i: usize = 0;
-    while (i < 4) : (i += 1) {
-        if (!ioMat4ProjectPoint(mat, lx[i], ly[i], &ppx[i], &ppy[i])) return null;
-        if (ppx[i] < min_x) min_x = ppx[i];
-        if (ppx[i] > max_x) max_x = ppx[i];
-        if (ppy[i] < min_y) min_y = ppy[i];
-        if (ppy[i] > max_y) max_y = ppy[i];
+
+    if (all_frame_in_front) {
+        const f_cross1 = (fpx[1] - fpx[0]) * (fpy[2] - fpy[0]) - (fpy[1] - fpy[0]) * (fpx[2] - fpx[0]);
+        const f_cross2 = (fpx[2] - fpx[0]) * (fpy[3] - fpy[0]) - (fpy[2] - fpy[0]) * (fpx[3] - fpx[0]);
+        const f_area = 0.5 * @abs(f_cross1 + f_cross2);
+        if (f_area < 1.0e-3) return null;
+
+        let min_x: f64 = 1.0e30;
+        let max_x: f64 = -1.0e30;
+        let min_y: f64 = 1.0e30;
+        let max_y: f64 = -1.0e30;
+        let ppx: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        let ppy: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+        let i: usize = 0;
+        while (i < 4) : (i += 1) {
+            if (!ioMat4ProjectPoint(mat, lx[i], ly[i], &ppx[i], &ppy[i])) return null;
+            if (ppx[i] < min_x) min_x = ppx[i];
+            if (ppx[i] > max_x) max_x = ppx[i];
+            if (ppy[i] < min_y) min_y = ppy[i];
+            if (ppy[i] > max_y) max_y = ppy[i];
+        }
+
+        const fe_cx = fe_rect.left + fe_rect.width * 0.5;
+        const fe_cy = fe_rect.top + fe_rect.height * 0.5;
+        const proj_cx = (fmin_x + fmax_x) * 0.5;
+        const proj_cy = (fmin_y + fmax_y) * 0.5;
+
+        const out_left = fe_cx + (min_x - proj_cx);
+        const out_right = fe_cx + (max_x - proj_cx);
+        const out_top = fe_cy + (min_y - proj_cy);
+        const out_bottom = fe_cy + (max_y - proj_cy);
+        return IoRect{
+            left: out_left,
+            top: out_top,
+            right: out_right,
+            bottom: out_bottom,
+            width: if (out_right > out_left) out_right - out_left else 0.0,
+            height: if (out_bottom > out_top) out_bottom - out_top else 0.0,
+        };
     }
 
-    const fe_cx = fe_rect.left + fe_rect.width * 0.5;
-    const fe_cy = fe_rect.top + fe_rect.height * 0.5;
-    const proj_cx = (fmin_x + fmax_x) * 0.5;
-    const proj_cy = (fmin_y + fmax_y) * 0.5;
+    // Perspective near-plane clipping (w >= 1e-3) for 3D transforms crossing w = 0
+    const w_eps: f64 = 1.0e-3;
+    let v_in: [4]IoVec4 = undefined;
+    let vi: usize = 0;
+    while (vi < 4) : (vi += 1) {
+        const vx = lx[vi];
+        const vy = ly[vi];
+        v_in[vi] = IoVec4{
+            x: mat.m[0] * vx + mat.m[4] * vy + mat.m[12],
+            y: mat.m[1] * vx + mat.m[5] * vy + mat.m[13],
+            z: mat.m[2] * vx + mat.m[6] * vy + mat.m[14],
+            w: mat.m[3] * vx + mat.m[7] * vy + mat.m[15],
+        };
+    }
+    let v_out: [8]IoVec4 = undefined;
+    let out_len: usize = 0;
+    let ei: usize = 0;
+    while (ei < 4) : (ei += 1) {
+        const a = v_in[ei];
+        const b = v_in[(ei + 1) % 4];
+        const a_in = a.w >= w_eps;
+        const b_in = b.w >= w_eps;
+        if (a_in && b_in) {
+            if (out_len < 8) {
+                v_out[out_len] = b;
+                out_len += 1;
+            }
+        } else if (a_in && !b_in) {
+            const denom = a.w - b.w;
+            const t = if (@abs(denom) > 1.0e-12) (a.w - w_eps) / denom else 0.0;
+            if (out_len < 8) {
+                v_out[out_len] = IoVec4{
+                    x: a.x + t * (b.x - a.x),
+                    y: a.y + t * (b.y - a.y),
+                    z: a.z + t * (b.z - a.z),
+                    w: w_eps,
+                };
+                out_len += 1;
+            }
+        } else if (!a_in && b_in) {
+            const denom = a.w - b.w;
+            const t = if (@abs(denom) > 1.0e-12) (a.w - w_eps) / denom else 0.0;
+            if (out_len < 8) {
+                v_out[out_len] = IoVec4{
+                    x: a.x + t * (b.x - a.x),
+                    y: a.y + t * (b.y - a.y),
+                    z: a.z + t * (b.z - a.z),
+                    w: w_eps,
+                };
+                out_len += 1;
+            }
+            if (out_len < 8) {
+                v_out[out_len] = b;
+                out_len += 1;
+            }
+        }
+    }
+    if (out_len == 0) return null;
 
-    const out_left = fe_cx + (min_x - proj_cx);
-    const out_right = fe_cx + (max_x - proj_cx);
-    const out_top = fe_cy + (min_y - proj_cy);
-    const out_bottom = fe_cy + (max_y - proj_cy);
+    let cmin_x: f64 = 1.0e30;
+    let cmax_x: f64 = -1.0e30;
+    let cmin_y: f64 = 1.0e30;
+    let cmax_y: f64 = -1.0e30;
+    let ci: usize = 0;
+    while (ci < out_len) : (ci += 1) {
+        const px = v_out[ci].x / v_out[ci].w;
+        const py = v_out[ci].y / v_out[ci].w;
+        if (px < cmin_x) cmin_x = px;
+        if (px > cmax_x) cmax_x = px;
+        if (py < cmin_y) cmin_y = py;
+        if (py > cmax_y) cmax_y = py;
+    }
+
+    const orig_x = fe_rect.left + ox;
+    const orig_y = fe_rect.top + oy;
+    const cl_left = orig_x + cmin_x;
+    const cl_right = orig_x + cmax_x;
+    const cl_top = orig_y + cmin_y;
+    const cl_bottom = orig_y + cmax_y;
     return IoRect{
-        left: out_left,
-        top: out_top,
-        right: out_right,
-        bottom: out_bottom,
-        width: if (out_right > out_left) out_right - out_left else 0.0,
-        height: if (out_bottom > out_top) out_bottom - out_top else 0.0,
+        left: cl_left,
+        top: cl_top,
+        right: cl_right,
+        bottom: cl_bottom,
+        width: if (cl_right > cl_left) cl_right - cl_left else 0.0,
+        height: if (cl_bottom > cl_top) cl_bottom - cl_top else 0.0,
     };
 }
 
@@ -1801,6 +1939,51 @@ fn getNearestSvgRect(ctx: *JSContext, el: JSValue): IoRect {
     return IoRect{ left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 };
 }
 
+fn hasPreserve3dParent(ctx: *JSContext, el: JSValue): bool {
+    const parent = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (jsIsException(parent)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, parent);
+    if (!isJsObject(parent)) return false;
+    const pcs = callGetComputedStyle(ctx, parent);
+    defer JS_FreeValue(ctx, pcs);
+    if (!isJsObject(pcs)) return false;
+    let buf: [64]u8 = undefined;
+    const ts = getCssPropTrimmedLower(ctx, pcs, "transformStyle", buf[0..]);
+    return std.mem.eql(u8, ts, "preserve-3d");
+}
+
+fn getEl3dZRange(ctx: *JSContext, cs: JSValue, rect: IoRect): [2]f64 {
+    let out: [2]f64 = [0.0, 0.0];
+    if (!isJsObject(cs)) return out;
+    let tf_buf: [256]u8 = undefined;
+    const tf_s = getCssPropTrimmedLower(ctx, cs, "transform", tf_buf[0..]);
+    let mat = ioMat4Identity();
+    if (!parseCssTransform4x4(tf_s, &mat)) return out;
+
+    const hw = rect.width * 0.5;
+    const hh = rect.height * 0.5;
+    const cx_arr: [4]f64 = [-hw, hw, hw, -hw];
+    const cy_arr: [4]f64 = [-hh, -hh, hh, hh];
+    let min_z: f64 = 1.0e30;
+    let max_z: f64 = -1.0e30;
+    let i: usize = 0;
+    while (i < 4) : (i += 1) {
+        const cx = cx_arr[i];
+        const cy = cy_arr[i];
+        const pz = mat.m[2] * cx + mat.m[6] * cy + mat.m[14];
+        const pw = mat.m[3] * cx + mat.m[7] * cy + mat.m[15];
+        const z = if (@abs(pw) > 1.0e-6) pz / pw else pz;
+        if (z < min_z) min_z = z;
+        if (z > max_z) max_z = z;
+    }
+    out[0] = min_z;
+    out[1] = max_z;
+    return out;
+}
+
 fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target_rect: IoRect): bool {
     if (!isJsObject(target_doc) || target_rect.width <= 0.0 || target_rect.height <= 0.0) return false;
     const body = JS_GetPropertyStr(ctx, target_doc, "body");
@@ -1810,6 +1993,13 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
     }
 
     const target_z = getEffectiveZIndex(ctx, target);
+    const target_preserve_3d = hasPreserve3dParent(ctx, target);
+    let target_z_range: [2]f64 = [0.0, 0.0];
+    if (target_preserve_3d) {
+        const tcs = callGetComputedStyle(ctx, target);
+        target_z_range = getEl3dZRange(ctx, tcs, target_rect);
+        JS_FreeValue(ctx, tcs);
+    }
     let stack = std.ArrayListUnmanaged(JSValue).empty;
     defer {
         for (v of stack.items) {
@@ -1888,9 +2078,23 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
 
         if (!is_anc_of_target && !is_vis_hidden) {
             const el_z = getEffectiveZIndex(ctx, el);
-            const painted_after = (el_z > target_z) || (el_z == target_z && seen_target);
+            let painted_after = (el_z > target_z) || (el_z == target_z && seen_target);
+            let el_rect_loaded = false;
+            let el_rect = IoRect{ left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 };
+            if (target_preserve_3d && isJsObject(cs) && hasPreserve3dParent(ctx, el)) {
+                el_rect = callGetBoundingClientRect(ctx, el);
+                el_rect_loaded = true;
+                const el_z_range = getEl3dZRange(ctx, cs, el_rect);
+                if (el_z_range[1] > target_z_range[0] + 1.0e-4) {
+                    painted_after = true;
+                } else if (el_z_range[1] < target_z_range[0] - 1.0e-4) {
+                    painted_after = false;
+                }
+            }
             if (painted_after) {
-                let el_rect = callGetBoundingClientRect(ctx, el);
+                if (!el_rect_loaded) {
+                    el_rect = callGetBoundingClientRect(ctx, el);
+                }
                 let paint_rect = el_rect;
                 let has_effect = false;
                 if (isJsObject(cs)) {
@@ -1905,6 +2109,29 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
                         }
                     }
                     has_effect = expandRectByShadowAndFilter(ctx, cs, el_rect, &paint_rect);
+                    let has_anim = false;
+                    const anim_name = getCssPropTrimmedLower(ctx, cs, "animationName", buf[0..]);
+                    if (anim_name.len > 0 && !std.mem.eql(u8, anim_name, "none")) {
+                        has_anim = true;
+                    } else {
+                        const anim_sh = getCssPropTrimmedLower(ctx, cs, "animation", buf[0..]);
+                        if (anim_sh.len > 0 && !std.mem.eql(u8, anim_sh, "none") && !std.mem.startsWith(u8, anim_sh, "none ")) {
+                            has_anim = true;
+                        }
+                    }
+                    if (has_anim && paint_rect.width > 0.0 && paint_rect.height > 0.0) {
+                        const acx = (paint_rect.left + paint_rect.right) * 0.5;
+                        const acy = (paint_rect.top + paint_rect.bottom) * 0.5;
+                        const half_diag = 0.5 * @sqrt(paint_rect.width * paint_rect.width + paint_rect.height * paint_rect.height);
+                        paint_rect = IoRect{
+                            left: acx - half_diag,
+                            top: acy - half_diag,
+                            right: acx + half_diag,
+                            bottom: acy + half_diag,
+                            width: half_diag * 2.0,
+                            height: half_diag * 2.0,
+                        };
+                    }
                 }
                 * = has_effect;
                 if (paint_rect.width > 0.0 && paint_rect.height > 0.0) {
@@ -2158,7 +2385,8 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                 JS_FreeValue(ctx, r_od);
             }
             const root_cs = callGetComputedStyle(ctx, data.root);
-            const root_clipped = isJsObject(root_cs) && (isOverflowClipped(ctx, root_cs, "overflow") ||
+            const root_clipped = isJsObject(root_cs) && !isDisplayTable(ctx, root_cs) &&
+                (isOverflowClipped(ctx, root_cs, "overflow") ||
                 isOverflowClipped(ctx, root_cs, "overflowX") ||
                 isOverflowClipped(ctx, root_cs, "overflowY"));
             JS_FreeValue(ctx, root_cs);
@@ -2306,9 +2534,10 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 
                 const anc_cs = callGetComputedStyle(ctx, anc);
                 if (isJsObject(anc_cs)) {
-                    let clip_x = isOverflowClipped(ctx, anc_cs, "overflowX");
-                    let clip_y = isOverflowClipped(ctx, anc_cs, "overflowY");
-                    if (!clip_x && !clip_y && isOverflowClipped(ctx, anc_cs, "overflow")) {
+                    const anc_skip_clip = isDisplayTable(ctx, anc_cs) || isOverflowPropagatedToViewport(ctx, anc, target_doc);
+                    let clip_x = if (anc_skip_clip) false else isOverflowClipped(ctx, anc_cs, "overflowX");
+                    let clip_y = if (anc_skip_clip) false else isOverflowClipped(ctx, anc_cs, "overflowY");
+                    if (!anc_skip_clip && !clip_x && !clip_y && isOverflowClipped(ctx, anc_cs, "overflow")) {
                         clip_x = true;
                         clip_y = true;
                     }
@@ -2460,9 +2689,10 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                     if (pnt != 1.0) break;
                     const panc_cs = callGetComputedStyle(ctx, panc);
                     if (isJsObject(panc_cs)) {
-                        let p_clip_x = isOverflowClipped(ctx, panc_cs, "overflowX");
-                        let p_clip_y = isOverflowClipped(ctx, panc_cs, "overflowY");
-                        if (!p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
+                        const panc_skip_clip = isDisplayTable(ctx, panc_cs);
+                        let p_clip_x = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowX");
+                        let p_clip_y = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowY");
+                        if (!panc_skip_clip && !p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
                             p_clip_x = true;
                             p_clip_y = true;
                         }

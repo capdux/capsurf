@@ -8459,3 +8459,10 @@
 - `src/js/impl/canvas2d_impl.cp`：修复 `createPattern` 将 `<img>`/`<image>` 误判为 `<canvas>` 的根因（`fill-and-stroke-styles/` +11, 0 reg）；统一正绕向 stroke 展开器、arc/ellipse 整圆回绕与细分、`rect()` 尾子路径、`roundRect()` 负宽高绕向、`isPointInPath` 边界判定与通用路径 `clip()` 逐像素掩码（`path-objects/` 190→199/203）。
 - `src/js/impl/cssom_props_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`, `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/animations_css_impl.cp`：实现 `interpolate-size`、`calc-size()` 规范化与插值组合、数学函数内 `anchor()`/`anchor-size()` 校验、`position-area` 计算值、`container-type: anchored`、`CSSPositionTryRule`（`@position-try`）及 `auto` inset/margin 计算（`css-anchor-position/` +7, `calc-size/` +6, 0 reg）。
 - `test/stats.md`：更新至 9,982 PASS / 1,712 FAIL / 18 TIMEOUT / 83 PENDING（1,627,911 subtest PASS）。
+
+### Phase 1693 (2026-12-15) — 🏆 突破 10,000 PASS！WPT 10,010 / 11,795 (84.9% / 85.5% runnable, +29 gained / +28 net)
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`：修复 imported `Memory`/`Table` UAF、常驻保留 `orig_bytecode` 修复导出函数 `.name`、实例导入对象身份缓存、实现 `Module.exports/imports/customSections`、补全 WebIDL 非枚举/`Instance.exports` 原型 getter/`validate`/`instantiate` 微任务化/multi-value 迭代器/`Global.type`/`Table.type`+`minimum`+函数校验/`Tag`/`Exception`/`Function` 全套 JSAPI（`wasm/jsapi/` 26→50/80, +24, 0 reg）。
+- `src/js/impl/canvas2d_impl.cp`：`isPointInGfxPath` 跳过零长退化线段 + Wang 曲率自适应 Bezier 细分，清空 `path-objects/` 3 回归达 **202/203 (99.5%)**。
+- `src/js/impl/observer_impl.cp`：修复 table 非裁剪、viewport overflow 传播、3D 透视近平面裁剪与 V2 `preserve-3d` Z 深度/动画外接圆遮挡（`intersection-observer/v2/` 19→21/25, +2）。
+- `GEMINI.md`：固化 3 小时定时审计 #12（派发前 1s 实核 `.cp` 路径、严格 `WPT_THREADS=1` 且单 scope 并发 `<= 4~5`、`cpc fix` 单文件链式调用）。
+- `test/stats.md`：更新至 **10,010 PASS** / 1,684 FAIL / 18 TIMEOUT / 83 PENDING（1,628,059 subtest PASS）。

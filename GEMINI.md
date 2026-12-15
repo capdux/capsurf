@@ -632,3 +632,8 @@
     - **并发实测强制单路 `timeout 120`**：每路 `WPT_THREADS=1` 进程必须加 `timeout 120 env ...` 守护，杜绝单用例卡死拖垮整批后台任务。
     - **禁止在每元素/每样式表热循环中无条件调用 `JS_Eval`**：按关键字惰性触发或直用 QuickJS C-API，避免 `JS_DupAtom` 崩溃与大量 TIMEOUT。
     - **JSONL 解析脚本统一 `errors='replace'`**：兼容 USVString 孤立代理项测试输出，避免统计脚本中断。
+
+  - **定时审计 #12（2026-12-15，Phase 1684–1692，单 3 小时 `+242` 文件至 `9,982/11,795 = 84.6% / 85.2% runnable`，距 `10,000` 仅 18 文件）**：
+    - **派发前 1 秒 `ls`/`rg -l` 实核目标 `.cp` 路径**：杜绝向子智能体写错/猜测源码路径导致 `BLOCKED ON FILE OWNERSHIP` 往返浪费（如 WASM JSAPI 实际位于 `window_tail_globals_impl.cp` + `wasm_rt.cp`，而非 `wasm_impl.cp`）。
+    - **严格 `WPT_THREADS=1` 且 `systemd-run` 并发进程上限 `<= 4~5`**：`WPT_THREADS>1` 会因 pthread 8MB 栈触发 `SIGSEGV`；单 scope（`TasksMax=128`）内超 8 路并发进程会因资源争用静默 `NO_OUT`；始终按前缀拆为 `<= 5` 路 `timeout 120 env WPT_THREADS=1` 独立进程。
+    - **单文件 `cpc fix` 链式调用**：`cpc fix` 每次仅接受 1 个 `<INPUT>`，多文件必须写 `cpc fix a.cp && cpc fix b.cp` 再统一 `cpc brief -n 8 a.cp b.cp`。
