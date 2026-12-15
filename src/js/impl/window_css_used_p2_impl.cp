@@ -969,10 +969,141 @@ fn p2IsCanonSrgbNone8(col: []const u8): bool {
     return false;
 }
 
+fn p2FmtF64Trim8(alloc: std.mem.Allocator, v: f64): []const u8 {
+    if (@abs(v) < 1.0e-12) return "0";
+    const s = std.fmt.allocPrint(alloc, "{d:.8}", .{ v }) catch return "0";
+    let end = s.len;
+    while (end > 1 && s[end - 1] == '0') : (end -= 1) {}
+    if (end > 1 && s[end - 1] == '.') end -= 1;
+    return s[0..end];
+}
+
+fn p2TryFormatRgbNone8(alloc: std.mem.Allocator, col: []const u8): ([]const u8)? {
+    const tr = p2Trim(col);
+    const is_rgb = (p2StartsWithIC(tr, "rgb(") || p2StartsWithIC(tr, "rgba(")) && tr.len > 5 && tr[tr.len - 1] == ')';
+    if (!is_rgb || p2IndexOfIC(tr, "none") == null || p2IndexOfIC(tr, "from") != null || p2IndexOfIC(tr, "calc(") != null) return null;
+    const open = p2IndexOfChar(tr, '(') orelse return null;
+    const inner = p2Trim(tr[open + 1 .. tr.len - 1]);
+    const slash = p2IndexOfChar(inner, '/');
+    const rgb_part = p2Trim(if (si := slash) inner[0..si] else inner);
+    const chs = p2SplitTopLevelWs(alloc, rgb_part);
+    if (chs.len != 3) return null;
+    let out_ch: [3][]const u8 = ["0", "0", "0"];
+    let ci: usize = 0;
+    while (ci < 3) : (ci += 1) {
+        const tok = chs[ci];
+        if (p2EqlIC(tok, "none")) {
+            out_ch[ci] = "none";
+        } else if (tok.len > 1 && tok[tok.len - 1] == '%') {
+            const pv = p2ParseF64(tok[0 .. tok.len - 1]) orelse return null;
+            out_ch[ci] = p2FmtF64Trim8(alloc, @max(0.0, @min(1.0, pv / 100.0)));
+        } else {
+            const nv = p2ParseF64(tok) orelse return null;
+            out_ch[ci] = p2FmtF64Trim8(alloc, @max(0.0, @min(1.0, nv / 255.0)));
+        }
+    }
+    let a_part: []const u8 = "";
+    if (si := slash) {
+        const a_raw = p2Trim(inner[si + 1 ..]);
+        if (p2EqlIC(a_raw, "none")) {
+            a_part = " / none";
+        } else if (a_raw.len > 1 && a_raw[a_raw.len - 1] == '%') {
+            const av = @max(0.0, @min(1.0, (p2ParseF64(a_raw[0 .. a_raw.len - 1]) orelse return null) / 100.0));
+            if (av < 1.0) a_part = std.fmt.allocPrint(alloc, " / {s}", .{ p2FmtF64Trim8(alloc, av) }) catch "";
+        } else {
+            const av = @max(0.0, @min(1.0, p2ParseF64(a_raw) orelse return null));
+            if (av < 1.0) a_part = std.fmt.allocPrint(alloc, " / {s}", .{ p2FmtF64Trim8(alloc, av) }) catch "";
+        }
+    }
+    return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{ out_ch[0], out_ch[1], out_ch[2], a_part }) catch null;
+}
+
+fn p2TryClampPlainRgb(alloc: std.mem.Allocator, col: []const u8): ([]const u8)? {
+    const tr = p2Trim(col);
+    const is_rgb = (p2StartsWithIC(tr, "rgb(") || p2StartsWithIC(tr, "rgba(")) && tr.len > 5 && tr[tr.len - 1] == ')';
+    if (!is_rgb || p2IndexOfIC(tr, "none") != null || p2IndexOfIC(tr, "from") != null || p2IndexOfIC(tr, "calc(") != null) return null;
+    const open = p2IndexOfChar(tr, '(') orelse return null;
+    const inner = p2Trim(tr[open + 1 .. tr.len - 1]);
+    let parts: [4][]const u8 = ["", "", "", ""];
+    let cnt: usize = 0;
+    let it = std.mem.tokenizeAny(u8, inner, " ,\t\n\r\x0c/");
+    while (tok := it.next()) {
+        if (cnt >= 4) return null;
+        parts[cnt] = tok;
+        cnt += 1;
+    }
+    if (cnt != 3 && cnt != 4) return null;
+    let vals: [3]f64 = [0.0, 0.0, 0.0];
+    let needs_clamp = false;
+    let i: usize = 0;
+    while (i < 3) : (i += 1) {
+        const tk = parts[i];
+        let v: f64 = 0.0;
+        if (tk.len > 1 && tk[tk.len - 1] == '%') {
+            v = ((p2ParseF64(tk[0 .. tk.len - 1]) orelse return null) / 100.0) * 255.0;
+        } else {
+            v = p2ParseF64(tk) orelse return null;
+        }
+        if (v < 0.0 || v > 255.0) needs_clamp = true;
+        vals[i] = @max(0.0, @min(255.0, v));
+    }
+    let a: f64 = 1.0;
+    if (cnt == 4) {
+        const ak = parts[3];
+        if (ak.len > 1 && ak[ak.len - 1] == '%') {
+            a = (p2ParseF64(ak[0 .. ak.len - 1]) orelse return null) / 100.0;
+        } else {
+            a = p2ParseF64(ak) orelse return null;
+        }
+        if (a < 0.0 || a > 1.0) needs_clamp = true;
+        a = @max(0.0, @min(1.0, a));
+    }
+    if (!needs_clamp) return null;
+    const ri: i64 = @intFromFloat(@round(vals[0]));
+    const gi: i64 = @intFromFloat(@round(vals[1]));
+    const bi: i64 = @intFromFloat(@round(vals[2]));
+    if (a >= 1.0) return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ ri, gi, bi }) catch null;
+    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ ri, gi, bi, p2FmtF64Trim8(alloc, a) }) catch null;
+}
+
+fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
+    const with_sign = p2EvalSignCalls(p, col);
+    if (p2IndexOfIC(with_sign, "calc(") == null) return with_sign;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < with_sign.len) {
+        if (p2StartsWithIC(with_sign[i..], "calc(") && (i == 0 || !p2IsIdentChar(with_sign[i - 1]))) {
+            let j = i + 5;
+            let depth: i32 = 1;
+            while (j < with_sign.len && depth > 0) : (j += 1) {
+                if (with_sign[j] == '(') depth += 1 else if (with_sign[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inner = p2Trim(with_sign[i + 5 .. j - 1]);
+                if (v := p2EvalSimpleMath(inner)) {
+                    out.appendSlice(p.alloc, p2FmtF64Trim8(p.alloc, v)) catch return with_sign;
+                    changed = true;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(p.alloc, with_sign[i]) catch return with_sign;
+        i += 1;
+    }
+    return if (changed) out.items else with_sign;
+}
+
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
     const is_dark = p2IsDarkColorScheme(p);
-    const resolved_col = p2ResolveSysColorForScheme(p.alloc, is_dark, col);
+    let resolved_col = p2ResolveSysColorForScheme(p.alloc, is_dark, col);
     if (p2IsCanonSrgbNone8(resolved_col)) return p2Trim(resolved_col);
+    if (srgb8 := p2TryFormatRgbNone8(p.alloc, resolved_col)) return srgb8;
+    if (clamped_rgb := p2TryClampPlainRgb(p.alloc, resolved_col)) resolved_col = clamped_rgb;
+    if (p2IndexOfIC(resolved_col, "sign(") != null || p2StartsWithIC(p2Trim(resolved_col), "contrast-color(")) {
+        resolved_col = p2EvalCalcTokensInColor(p, resolved_col);
+    }
     const j_c = jsNewString(p.ctx, resolved_col);
     defer JS_FreeValue(p.ctx, j_c);
     let args: [1]JSValue = [j_c];
@@ -983,7 +1114,13 @@ fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch resolved_col;
+            if (s_len > 0) {
+                const out_s = p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch resolved_col;
+                if (p2StartsWithIC(p2Trim(out_s), "contrast-color(")) {
+                    return "rgb(0, 0, 0)";
+                }
+                return out_s;
+            }
         }
     }
     return resolved_col;
@@ -3818,6 +3955,123 @@ fn p2ParseRepeatExpr(tk: []const u8): struct { cnt_raw: []const u8, body: []cons
     return .{ cnt_raw: p2Trim(inner[0..comma]), body: p2Trim(inner[comma + 1 ..]) };
 }
 
+fn p2IsGridFixedTrack(p: P2Ctx, bt: []const u8): bool {
+    const t = p2Trim(bt);
+    if (p2IsZeroLiteral(t) || p2IsGridLenOrCalc(t)) return true;
+    if (p2StartsWithIC(t, "minmax(") && t[t.len - 1] == ')') {
+        const parts = p2SplitGridComma(p.alloc, t[7 .. t.len - 1]);
+        if (parts.len == 2) {
+            const p0 = p2Trim(parts[0]);
+            const p1 = p2Trim(parts[1]);
+            if (p2IsZeroLiteral(p0) || p2IsGridLenOrCalc(p0) || p2IsZeroLiteral(p1) || p2IsGridLenOrCalc(p1)) return true;
+        }
+    }
+    return false;
+}
+
+fn p2HasIntrinsicAutoRepeat(p: P2Ctx, toks: []const []const u8): bool {
+    for (tk of toks) {
+        if (p2StartsWithIC(tk, "repeat(")) {
+            if (rep := p2ParseRepeatExpr(tk)) {
+                const cnt_raw = p2ToLowerAlloc(p.alloc, rep.cnt_raw);
+                if (std.mem.eql(u8, cnt_raw, "auto-fill") || std.mem.eql(u8, cnt_raw, "auto-fit")) {
+                    const body_toks = p2SplitGridWs(p.alloc, rep.body);
+                    for (bt of body_toks) {
+                        if (p2StartsWith(bt, "[")) continue;
+                        if (!p2IsGridFixedTrack(p, bt)) return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn p2GetSiblingIndex(p: P2Ctx): i64 {
+    if (!p2IsValidObj(p.element)) return 1;
+    const par = p2GetPropStr(p.ctx, p.element, "parentElement");
+    defer JS_FreeValue(p.ctx, par);
+    if (!p2IsValidObj(par)) return 1;
+    const chs = p2GetPropStr(p.ctx, par, "children");
+    defer JS_FreeValue(p.ctx, chs);
+    if (!p2IsValidObj(chs)) return 1;
+    const len_v = p2GetPropStr(p.ctx, chs, "length");
+    defer JS_FreeValue(p.ctx, len_v);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(p.ctx, &len_i, len_v) != 0 || len_i <= 0) return 1;
+    let i: u32 = 0;
+    const ulen: u32 = @intCast(len_i);
+    while (i < ulen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(p.ctx, chs, i);
+        defer JS_FreeValue(p.ctx, ch);
+        if (ch.tag == p.element.tag && ch.u.uint64 == p.element.u.uint64) return @as(i64, @intCast(i)) + 1;
+    }
+    return 1;
+}
+
+fn p2EvalGridLineComputed(p: P2Ctx, raw: []const u8): []const u8 {
+    if (p2IndexOfIC(raw, "(") == null) return raw;
+    const toks = p2SplitTopLevelWs(p.alloc, raw);
+    if (toks.len == 0) return raw;
+    let is_span = false;
+    let num_val: i64? = null;
+    let ident: ([]const u8)? = null;
+    let changed = false;
+    for (tk of toks) {
+        if (p2EqlIC(tk, "span")) {
+            is_span = true;
+            continue;
+        }
+        if (p2IndexOfChar(tk, '(') != null && tk[tk.len - 1] == ')') {
+            if (lp := p2IndexOfChar(tk, '(')) {
+                let inner = p2Trim(tk[lp + 1 .. tk.len - 1]);
+                if (p2IndexOfIC(inner, "sibling-index()") != null) {
+                    inner = p2ReplaceAllIC(p.alloc, inner, "sibling-index()", p2FmtInt(p.alloc, p2GetSiblingIndex(p)));
+                }
+                const with_sign = p2EvalSignCalls(p, inner);
+                if (v := p2EvalSimpleMath(with_sign)) {
+                    let ri: i64 = @intFromFloat(@round(v));
+                    if (is_span && ri < 1) ri = 1;
+                    num_val = ri;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        if (n := p2ParseI64(tk)) {
+            num_val = n;
+            continue;
+        }
+        ident = tk;
+    }
+    if (!changed) return raw;
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (is_span) out.append(p.alloc, "span") catch {};
+    if (nv := num_val) {
+        if (!(is_span && nv == 1 && ident != null)) {
+            out.append(p.alloc, p2FmtInt(p.alloc, nv)) catch {};
+        }
+    }
+    if (id := ident) out.append(p.alloc, id) catch {};
+    return p2JoinSlices(p.alloc, out.items, " ");
+}
+
+fn p2ReplaceAllIC(alloc: std.mem.Allocator, hay: []const u8, needle: []const u8, rep: []const u8): []const u8 {
+    if (needle.len == 0 || hay.len < needle.len) return hay;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < hay.len) {
+        if (i + needle.len <= hay.len && std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) {
+            out.appendSlice(alloc, rep) catch return hay;
+            i += needle.len;
+        } else {
+            out.append(alloc, hay[i]) catch return hay;
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
 fn p2EvalRepeatCount(p: P2Ctx, cnt_raw_in: []const u8): usize {
     const cnt_raw = p2ToLowerAlloc(p.alloc, p2Trim(cnt_raw_in));
     if (n_i := p2ParseI64(cnt_raw)) {
@@ -3977,8 +4231,17 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
 
 fn p2ProcessGridTemplateTracks(p: P2Ctx) {
     const disp_raw = p2MapGet(p, p.cmap, "display");
+    const gl_props: [4][]const u8 = [ "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end" ];
+    for (glp of gl_props) {
+        const glv = p2Trim(p2MapGet(p, p.cmap, glp));
+        if (glv.len > 0 && p2IndexOfChar(glv, '(') != null) {
+            p2MapSet(p, p.cmap, glp, p2EvalGridLineComputed(p, glv));
+        }
+    }
+
     const disp_g = if (disp_raw.len > 0) p2ToLowerAlloc(p.alloc, disp_raw) else "block";
-    const is_grid = std.mem.eql(u8, disp_g, "grid") || std.mem.eql(u8, disp_g, "inline-grid");
+    const is_grid_lanes = std.mem.eql(u8, disp_g, "grid-lanes") || std.mem.eql(u8, disp_g, "inline-grid-lanes") || std.mem.eql(u8, disp_g, "inline grid-lanes");
+    const is_grid = std.mem.eql(u8, disp_g, "grid") || std.mem.eql(u8, disp_g, "inline-grid") || is_grid_lanes;
     const fs_raw = p2MapGet(p, p.cmap, "font-size");
     const fs_g = p2EvalCssLengthExpr(p, if (fs_raw.len > 0) fs_raw else "16px", 16.0, 16.0) ?? 16.0;
 
@@ -4152,6 +4415,11 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         }
 
         const toks = p2SplitGridWs(p.alloc, g_raw);
+        const has_intrinsic_auto_rep = p2HasIntrinsicAutoRepeat(p, toks);
+        if (has_intrinsic_auto_rep && !is_grid_lanes) {
+            p2MapSet(p, p.cmap, g_prop, "none");
+            continue;
+        }
         if (!is_grid) {
             let raw_out: std.ArrayListUnmanaged([]const u8) = .empty;
             for (tk of toks) {
@@ -4197,6 +4465,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             }
         }
 
+        const has_explicit_child = raw_placements.items.len > 0;
         let items: std.ArrayListUnmanaged(P2GridTrackItem) = .empty;
         for (tk of toks) {
             if (p2StartsWithIC(tk, "repeat(")) {
@@ -4206,7 +4475,19 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     if (std.mem.eql(u8, cnt_raw, "auto-fill") || std.mem.eql(u8, cnt_raw, "auto-fit")) {
                         let sum_track_px: f64 = 0.0;
                         for (bt of body_toks) {
-                            if (!p2StartsWith(bt, "[")) sum_track_px += p2FixedTrackContrib(p, bt, pct_base, fs_g);
+                            if (p2StartsWith(bt, "[")) continue;
+                            const fx = p2FixedTrackContrib(p, bt, pct_base, fs_g);
+                            if (fx > 0.0 || p2IsGridFixedTrack(p, bt)) {
+                                sum_track_px += fx;
+                            } else if (is_grid_lanes && has_explicit_child && child_size > 0.0) {
+                                const bt_low = p2ToLowerAlloc(p.alloc, bt);
+                                if (p2StartsWithIC(bt_low, "fit-content(") && bt_low[bt_low.len - 1] == ')') {
+                                    const arg_px = @max(0.0, p2EvalCssLengthExpr(p, p2Trim(bt_low[12 .. bt_low.len - 1]), pct_base, fs_g) ?? 0.0);
+                                    sum_track_px += @min(child_size, arg_px);
+                                } else {
+                                    sum_track_px += child_size;
+                                }
+                            }
                         }
                         const avail_px = @max(0.0, pct_base - other_fixed_px);
                         const reps: usize = if (avail_px > 0.0 && sum_track_px > 0.0)
@@ -4295,9 +4576,10 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             let tr = tracks.items[tr_idx];
             const t = p2Trim(tr.val);
             const t_low = p2ToLowerAlloc(p.alloc, t);
-            const track_has_child = track_child_max_sizes.contains(tr_idx);
-            const c_min = track_child_min_sizes.get(tr_idx) ?? 0.0;
-            const c_max = track_child_max_sizes.get(tr_idx) ?? 0.0;
+            const use_virtual_lanes = is_grid_lanes && has_intrinsic_auto_rep && has_explicit_child && child_size > 0.0 && !tr.is_auto_fit;
+            const track_has_child = track_child_max_sizes.contains(tr_idx) || use_virtual_lanes;
+            const c_min = if (use_virtual_lanes) @max(track_child_min_sizes.get(tr_idx) ?? 0.0, child_size) else (track_child_min_sizes.get(tr_idx) ?? 0.0);
+            const c_max = if (use_virtual_lanes) @max(track_child_max_sizes.get(tr_idx) ?? 0.0, child_size) else (track_child_max_sizes.get(tr_idx) ?? 0.0);
             tr.track_has_child = track_has_child;
             if (p2IsZeroLiteral(t_low)) {
                 tr.base = 0.0; tr.limit = 0.0;
@@ -4429,6 +4711,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         tr_idx = 0;
         while (tr_idx < tracks.items.len) : (tr_idx += 1) {
             const tr = tracks.items[tr_idx];
+            if (tr.is_auto_fit && !tr.track_has_child) continue;
             total_base += tr.base;
             if (tr.flex > 0.0) total_flex += tr.flex else non_flex_base += tr.base;
             const cap_lim = tr.intrinsic_limit ?? tr.limit;

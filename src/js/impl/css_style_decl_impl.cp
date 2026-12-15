@@ -348,6 +348,177 @@ fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValu
     out.* = alloc.dupe(u8, v) catch "";
 }
 
+fn parseLegacyNoneNum(s: []const u8): f64? {
+    if (std.ascii.eqlIgnoreCase(s, "none")) return 0.0;
+    let t = s;
+    if (t.len > 0 && t[t.len - 1] == '%') t = t[0 .. t.len - 1];
+    return std.fmt.parseFloat(f64, t) catch null;
+}
+
+fn parseLegacyNoneHue(s: []const u8): f64? {
+    if (std.ascii.eqlIgnoreCase(s, "none")) return 0.0;
+    let t = s;
+    let mult: f64 = 1.0;
+    if (t.len > 4 && std.ascii.eqlIgnoreCase(t[t.len - 4 ..], "turn")) {
+        t = t[0 .. t.len - 4];
+        mult = 360.0;
+    } else if (t.len > 4 && std.ascii.eqlIgnoreCase(t[t.len - 4 ..], "grad")) {
+        t = t[0 .. t.len - 4];
+        mult = 0.9;
+    } else if (t.len > 3 && std.ascii.eqlIgnoreCase(t[t.len - 3 ..], "deg")) {
+        t = t[0 .. t.len - 3];
+    } else if (t.len > 3 && std.ascii.eqlIgnoreCase(t[t.len - 3 ..], "rad")) {
+        t = t[0 .. t.len - 3];
+        mult = 180.0 / std.math.pi;
+    }
+    const v = std.fmt.parseFloat(f64, t) catch return null;
+    return @mod(@mod(v * mult, 360.0) + 360.0, 360.0);
+}
+
+fn parseLegacyNoneAlpha(s: []const u8): f64? {
+    if (s.len == 0) return 1.0;
+    if (std.ascii.eqlIgnoreCase(s, "none")) return 0.0;
+    if (s[s.len - 1] == '%') {
+        const v = std.fmt.parseFloat(f64, s[0 .. s.len - 1]) catch return null;
+        return @max(0.0, @min(1.0, v / 100.0));
+    }
+    const v = std.fmt.parseFloat(f64, s) catch return null;
+    return @max(0.0, @min(1.0, v));
+}
+
+fn fmtLegacyAlpha(alloc: std.mem.Allocator, a: f64): []const u8 {
+    if (a <= 0.0) return "0";
+    if (a >= 1.0) return "1";
+    const s = std.fmt.allocPrint(alloc, "{d:.6}", .{ a }) catch return "0";
+    let end = s.len;
+    while (end > 1 && s[end - 1] == '0') : (end -= 1) {}
+    if (end > 1 && s[end - 1] == '.') end -= 1;
+    return s[0..end];
+}
+
+fn fmtLegacyRgb255(alloc: std.mem.Allocator, r_in: f64, g_in: f64, b_in: f64, a: f64): []const u8 {
+    const r: i64 = @intFromFloat(@round(@max(0.0, @min(255.0, r_in))));
+    const g: i64 = @intFromFloat(@round(@max(0.0, @min(255.0, g_in))));
+    const b: i64 = @intFromFloat(@round(@max(0.0, @min(255.0, b_in))));
+    if (a >= 1.0) {
+        return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ r, g, b }) catch "";
+    }
+    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ r, g, b, fmtLegacyAlpha(alloc, a) }) catch "";
+}
+
+fn convertSingleLegacyNoneColor(alloc: std.mem.Allocator, fn_name: []const u8, inner: []const u8): ([]const u8)? {
+    if (!containsIgnoreCase(inner, "none") || containsIgnoreCase(inner, "from") || containsIgnoreCase(inner, "calc(")) return null;
+    const is_rgb = std.ascii.eqlIgnoreCase(fn_name, "rgb") || std.ascii.eqlIgnoreCase(fn_name, "rgba");
+    const is_hsl = std.ascii.eqlIgnoreCase(fn_name, "hsl") || std.ascii.eqlIgnoreCase(fn_name, "hsla");
+    const is_hwb = std.ascii.eqlIgnoreCase(fn_name, "hwb");
+    if (!is_rgb && !is_hsl && !is_hwb) return null;
+
+    const slash_idx = std.mem.indexOfScalar(u8, inner, '/');
+    const rgb_raw = if (si := slash_idx) inner[0..si] else inner;
+    const rgb_part = std.mem.trim(u8, rgb_raw, " \t\n\r\x0c");
+    let parts: [3][]const u8 = ["0", "0", "0"];
+    let count: usize = 0;
+    let it = std.mem.tokenizeAny(u8, rgb_part, " \t\n\r\x0c");
+    while (tok := it.next()) {
+        if (count >= 3) return null;
+        parts[count] = tok;
+        count += 1;
+    }
+    if (count != 3) return null;
+    const a_raw = if (si := slash_idx) std.mem.trim(u8, inner[si + 1 ..], " \t\n\r\x0c") else "";
+    const a = parseLegacyNoneAlpha(a_raw) ?? return null;
+
+    if (is_rgb) {
+        const r_raw = parseLegacyNoneNum(parts[0]) ?? return null;
+        const g_raw = parseLegacyNoneNum(parts[1]) ?? return null;
+        const b_raw = parseLegacyNoneNum(parts[2]) ?? return null;
+        const r = if (parts[0].len > 0 && parts[0][parts[0].len - 1] == '%') (r_raw / 100.0) * 255.0 else r_raw;
+        const g = if (parts[1].len > 0 && parts[1][parts[1].len - 1] == '%') (g_raw / 100.0) * 255.0 else g_raw;
+        const b = if (parts[2].len > 0 && parts[2][parts[2].len - 1] == '%') (b_raw / 100.0) * 255.0 else b_raw;
+        return fmtLegacyRgb255(alloc, r, g, b, a);
+    }
+    if (is_hsl) {
+        const h = parseLegacyNoneHue(parts[0]) ?? return null;
+        const s_p = parseLegacyNoneNum(parts[1]) ?? return null;
+        const l_p = parseLegacyNoneNum(parts[2]) ?? return null;
+        const s = @max(0.0, @min(1.0, s_p / 100.0));
+        const l = @max(0.0, @min(1.0, l_p / 100.0));
+        const c = (1.0 - @abs(2.0 * l - 1.0)) * s;
+        const hp = h / 60.0;
+        const x = c * (1.0 - @abs(@mod(hp, 2.0) - 1.0));
+        let r1: f64 = 0.0;
+        let g1: f64 = 0.0;
+        let b1: f64 = 0.0;
+        if (hp < 1.0) { r1 = c; g1 = x; }
+        else if (hp < 2.0) { r1 = x; g1 = c; }
+        else if (hp < 3.0) { g1 = c; b1 = x; }
+        else if (hp < 4.0) { g1 = x; b1 = c; }
+        else if (hp < 5.0) { r1 = x; b1 = c; }
+        else { r1 = c; b1 = x; }
+        const m = l - c / 2.0;
+        return fmtLegacyRgb255(alloc, (r1 + m) * 255.0, (g1 + m) * 255.0, (b1 + m) * 255.0, a);
+    }
+    // hwb
+    const h = parseLegacyNoneHue(parts[0]) ?? return null;
+    const w_p = parseLegacyNoneNum(parts[1]) ?? return null;
+    const bk_p = parseLegacyNoneNum(parts[2]) ?? return null;
+    const w = @max(0.0, w_p / 100.0);
+    const bk = @max(0.0, bk_p / 100.0);
+    if (w + bk >= 1.0) {
+        const gv = (w / (w + bk)) * 255.0;
+        return fmtLegacyRgb255(alloc, gv, gv, gv, a);
+    }
+    const x = 1.0 - @abs(@mod(h / 60.0, 2.0) - 1.0);
+    let r1: f64 = 0.0;
+    let g1: f64 = 0.0;
+    let b1: f64 = 0.0;
+    if (h < 60.0) { r1 = 1.0; g1 = x; }
+    else if (h < 120.0) { r1 = x; g1 = 1.0; }
+    else if (h < 180.0) { g1 = 1.0; b1 = x; }
+    else if (h < 240.0) { g1 = x; b1 = 1.0; }
+    else if (h < 300.0) { r1 = x; b1 = 1.0; }
+    else { r1 = 1.0; b1 = x; }
+    const f = 1.0 - w - bk;
+    return fmtLegacyRgb255(alloc, (r1 * f + w) * 255.0, (g1 * f + w) * 255.0, (b1 * f + w) * 255.0, a);
+}
+
+fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 {
+    if (!containsIgnoreCase(v, "none")) return v;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < v.len) {
+        const at_boundary = (i == 0) || !((v[i - 1] >= 'a' && v[i - 1] <= 'z') || (v[i - 1] >= 'A' && v[i - 1] <= 'Z') || v[i - 1] == '-' || v[i - 1] == '_');
+        if (at_boundary) {
+            let fn_len: usize = 0;
+            if (i + 5 <= v.len && (std.ascii.eqlIgnoreCase(v[i .. i + 5], "rgba(") || std.ascii.eqlIgnoreCase(v[i .. i + 5], "hsla("))) {
+                fn_len = 4;
+            } else if (i + 4 <= v.len && (std.ascii.eqlIgnoreCase(v[i .. i + 4], "rgb(") || std.ascii.eqlIgnoreCase(v[i .. i + 4], "hsl(") || std.ascii.eqlIgnoreCase(v[i .. i + 4], "hwb("))) {
+                fn_len = 3;
+            }
+            if (fn_len > 0) {
+                let j = i + fn_len + 1;
+                let depth: i32 = 1;
+                while (j < v.len && depth > 0) : (j += 1) {
+                    if (v[j] == '(') depth += 1 else if (v[j] == ')') depth -= 1;
+                }
+                if (depth == 0) {
+                    const inner = v[i + fn_len + 1 .. j - 1];
+                    if (rep := convertSingleLegacyNoneColor(alloc, v[i .. i + fn_len], inner)) {
+                        out.appendSlice(alloc, rep) catch return v;
+                        changed = true;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, v[i]) catch return v;
+        i += 1;
+    }
+    return if (changed) out.items else v;
+}
+
 fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8): []const u8 {
     if (val.len == 0) return "";
     if (std.mem.startsWith(u8, key, "--")) return val;
@@ -363,40 +534,10 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
         normalizeCssVal(ctx, alloc, global_obj, key, std.mem.trim(u8, val, " \t\n\r\x0c"), &norm);
         return alloc.dupe(u8, norm) catch "";
     }
-    if ((v.len > 5 && (std.ascii.eqlIgnoreCase(v[0..4], "rgb(") || std.ascii.eqlIgnoreCase(v[0..5], "rgba("))) &&
-        v[v.len - 1] == ')' &&
-        std.mem.indexOf(u8, v, "none") != null &&
-        std.mem.indexOf(u8, v, "from") == null)
+    if (containsIgnoreCase(v, "none") &&
+        (containsIgnoreCase(v, "rgb(") || containsIgnoreCase(v, "rgba(") || containsIgnoreCase(v, "hsl(") || containsIgnoreCase(v, "hsla(") || containsIgnoreCase(v, "hwb(")))
     {
-        const open_p = std.mem.indexOfScalar(u8, v, '(') orelse return v;
-        const inner = std.mem.trim(u8, v[open_p + 1 .. v.len - 1], " \t\n\r\x0c");
-        let parts: [4][]const u8 = ["0", "0", "0", ""];
-        let count: usize = 0;
-        const slash_idx = std.mem.indexOfScalar(u8, inner, '/');
-        let rgb_raw = inner;
-        if (si := slash_idx) {
-            rgb_raw = inner[0..si];
-        }
-        const rgb_part = std.mem.trim(u8, rgb_raw, " \t\n\r\x0c");
-        let it = std.mem.tokenizeAny(u8, rgb_part, " ,\t\n\r\x0c");
-        while (tok := it.next()) {
-            if (count < 4) {
-                parts[count] = if (std.ascii.eqlIgnoreCase(tok, "none")) "0" else tok;
-                count += 1;
-            }
-        }
-        if (si := slash_idx) {
-            const a_raw = std.mem.trim(u8, inner[si + 1 ..], " \t\n\r\x0c");
-            parts[3] = if (std.ascii.eqlIgnoreCase(a_raw, "none")) "0" else a_raw;
-            count = 4;
-        }
-        if (count == 3) {
-            return std.fmt.allocPrint(alloc, "rgb({s}, {s}, {s})", .{ parts[0], parts[1], parts[2] }) catch v;
-        } else if (count == 4 && parts[3].len > 0 && !std.mem.eql(u8, parts[3], "1")) {
-            return std.fmt.allocPrint(alloc, "rgba({s}, {s}, {s}, {s})", .{ parts[0], parts[1], parts[2], parts[3] }) catch v;
-        } else if (count == 4) {
-            return std.fmt.allocPrint(alloc, "rgb({s}, {s}, {s})", .{ parts[0], parts[1], parts[2] }) catch v;
-        }
+        return alloc.dupe(u8, rewriteLegacyNoneColors(alloc, v)) catch v;
     }
     return std.mem.trim(u8, val, " \t\n\r\x0c");
 }

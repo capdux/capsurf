@@ -724,18 +724,23 @@ fn installNotification(ctx: *JSContext, global: JSValue) {
 // 3. Complete console.* API methods
 // ============================================================================
 
-fn wtgConsoleLabelAtom(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): u32 {
-    if (argc < 1 || jsIsUndefined(unsafe { argv[0] })) {
-        return JS_NewAtom(ctx, "default");
-    }
-    return JS_ValueToAtom(ctx, unsafe { argv[0] });
-}
-
-fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, argv: [*]const JSValue!): []u8 {
+fn wtgConsoleLabelToSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, argv: [*]const JSValue!): ([]u8)? {
     if (argc < 1 || jsIsUndefined(unsafe { argv[0] })) {
         return alloc.dupe(u8, "default") catch unreachable;
     }
-    return wtgToSlice(ctx, alloc, unsafe { argv[0] });
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
+    return out;
+}
+
+fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
+    const js_s = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, js_s);
+    return JS_ValueToAtom(ctx, js_s);
 }
 
 @c fn wtgConsoleTime(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -744,7 +749,10 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     const state = unsafe { func_data[0] };
     const timers = unsafe { JS_GetPropertyStr(ctx, state, "timers") };
     defer JS_FreeValue(ctx, timers);
-    const atom = wtgConsoleLabelAtom(ctx, argc, argv);
+    const alloc = std.heap.c_allocator;
+    const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
+    defer alloc.free(k);
+    const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -762,9 +770,9 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     defer JS_FreeValue(ctx, timers);
 
     const alloc = std.heap.c_allocator;
-    const k = wtgConsoleLabelSlice(ctx, alloc, argc, argv);
+    const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
     defer alloc.free(k);
-    const atom = wtgConsoleLabelAtom(ctx, argc, argv);
+    const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
     const start_v = JS_GetProperty(ctx, timers, atom);
@@ -822,9 +830,9 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     defer JS_FreeValue(ctx, timers);
 
     const alloc = std.heap.c_allocator;
-    const k = wtgConsoleLabelSlice(ctx, alloc, argc, argv);
+    const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
     defer alloc.free(k);
-    const atom = wtgConsoleLabelAtom(ctx, argc, argv);
+    const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
     const start_v = JS_GetProperty(ctx, timers, atom);
@@ -857,7 +865,7 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     defer JS_FreeValue(ctx, mv);
     const args: [1]JSValue = [ mv ];
 
-    const te_fn = unsafe { JS_GetPropertyStr(ctx, c_obj, "__capsurf_timeEnd") };
+    const te_fn = unsafe { JS_GetPropertyStr(ctx, state, "native_timeEnd") };
     defer JS_FreeValue(ctx, te_fn);
     if (JS_IsFunction(ctx, te_fn)) {
         const r = unsafe { JS_Call(ctx, te_fn, c_obj, 1, @ptrCast(&args[0])) };
@@ -885,9 +893,9 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     defer JS_FreeValue(ctx, counters);
 
     const alloc = std.heap.c_allocator;
-    const k = wtgConsoleLabelSlice(ctx, alloc, argc, argv);
+    const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
     defer alloc.free(k);
-    const atom = wtgConsoleLabelAtom(ctx, argc, argv);
+    const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
     const cur_v = JS_GetProperty(ctx, counters, atom);
@@ -924,9 +932,9 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     defer JS_FreeValue(ctx, counters);
 
     const alloc = std.heap.c_allocator;
-    const k = wtgConsoleLabelSlice(ctx, alloc, argc, argv);
+    const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
     defer alloc.free(k);
-    const atom = wtgConsoleLabelAtom(ctx, argc, argv);
+    const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
     const cur_v = JS_GetProperty(ctx, counters, atom);
@@ -950,12 +958,67 @@ fn wtgConsoleLabelSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
     return jsUndefined();
 }
 
+fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const is_arr = JS_IsArray(val);
+    const is_ta = JS_GetTypedArrayType(val) >= 0;
+    if (!is_arr && !is_ta) return false;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, val, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    if (jsIsException(len_v)) {
+        wtgClearExc(ctx);
+        return false;
+    }
+    let len_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &len_f, len_v) < 0) {
+        wtgClearExc(ctx);
+        return false;
+    }
+    return len_f > 1024.0;
+}
+
 @c fn wtgConsoleLogWrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
     const c_obj = unsafe { func_data[0] };
     const orig_log = unsafe { func_data[1] };
-    return unsafe { JS_Call(ctx, orig_log, c_obj, argc, argv) };
+    if (argc <= 0) {
+        return unsafe { JS_Call(ctx, orig_log, c_obj, 0, argv) };
+    }
+    let has_large = false;
+    let i: usize = 0;
+    const n: usize = @intCast(argc);
+    while (i < n) : (i += 1) {
+        if (wtgConsoleIsLargeArrayOrTypedArray(ctx, unsafe { argv[i] })) {
+            has_large = true;
+            break;
+        }
+    }
+    if (!has_large) {
+        return unsafe { JS_Call(ctx, orig_log, c_obj, argc, argv) };
+    }
+    const alloc = std.heap.c_allocator;
+    let safe_args = alloc.alloc(JSValue, n) catch return jsUndefined();
+    defer alloc.free(safe_args);
+    let owned = alloc.alloc(bool, n) catch return jsUndefined();
+    defer alloc.free(owned);
+    i = 0;
+    while (i < n) : (i += 1) {
+        const a = unsafe { argv[i] };
+        if (wtgConsoleIsLargeArrayOrTypedArray(ctx, a)) {
+            safe_args[i] = jsNewString(ctx, "[Array]");
+            owned[i] = true;
+        } else {
+            safe_args[i] = a;
+            owned[i] = false;
+        }
+    }
+    const res = unsafe { JS_Call(ctx, orig_log, c_obj, argc, @ptrCast(&safe_args[0])) };
+    i = 0;
+    while (i < n) : (i += 1) {
+        if (owned[i]) JS_FreeValue(ctx, safe_args[i]);
+    }
+    return res;
 }
 
 @c fn wtgConsoleAssert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -1080,125 +1143,158 @@ fn wtgFuncLenIsZero(ctx: *JSContext, fn_val: JSValue): bool {
     return n == 0;
 }
 
+fn wtgWrapConsoleZeroLen(ctx: *JSContext, c_obj: JSValue, name: [*:0]const u8!) {
+    const cur_fn = unsafe { JS_GetPropertyStr(ctx, c_obj, name) };
+    if (JS_IsFunction(ctx, cur_fn)) {
+        let log_data: [2]JSValue = [ c_obj, cur_fn ];
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleLogWrap, name, 0, 0, 2, @ptrCast(&log_data[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, name, f, JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, cur_fn);
+}
+
 fn installConsoleMethods(ctx: *JSContext, global: JSValue) {
     const c_obj = unsafe { JS_GetPropertyStr(ctx, global, "console") };
     defer JS_FreeValue(ctx, c_obj);
     if (!wtgIsObj(c_obj)) return;
+
+    // Per Console Standard / WebIDL namespace: global.console is { writable: true, enumerable: false, configurable: true }
+    unsafe {
+        * = JS_DefinePropertyValueStr(
+            ctx,
+            global,
+            "console",
+            JS_DupValue(ctx, c_obj),
+            JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE,
+        );
+    }
+
+    // Per Console Standard: console's [[Prototype]] is an empty ordinary object whose [[Prototype]] is %Object.prototype%
+    const empty_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, c_obj, empty_proto);
+    JS_FreeValue(ctx, empty_proto);
 
     webidlDefineToStringTag(ctx, c_obj, "console");
 
     const state = JS_NewObject(ctx);
     const timers = JS_NewObject(ctx);
     const counters = JS_NewObject(ctx);
+    const native_te = unsafe { JS_GetPropertyStr(ctx, c_obj, "__capsurf_timeEnd") };
     unsafe {
         * = JS_SetPropertyStr(ctx, state, "console", JS_DupValue(ctx, c_obj));
         * = JS_SetPropertyStr(ctx, state, "timers", timers);
         * = JS_SetPropertyStr(ctx, state, "counters", counters);
+        if (JS_IsFunction(ctx, native_te)) {
+            * = JS_SetPropertyStr(ctx, state, "native_timeEnd", native_te);
+            const te_atom = JS_NewAtom(ctx, "__capsurf_timeEnd");
+            * = JS_DeleteProperty(ctx, c_obj, te_atom, 0);
+            JS_FreeAtom(ctx, te_atom);
+        } else {
+            JS_FreeValue(ctx, native_te);
+        }
     }
     defer JS_FreeValue(ctx, state);
     let state_arr: [1]JSValue = [ state ];
     let c_arr: [1]JSValue = [ c_obj ];
 
     const cur_time = unsafe { JS_GetPropertyStr(ctx, c_obj, "time") };
-    if (!JS_IsFunction(ctx, cur_time)) {
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTime, "time", 1, 0, 1, @ptrCast(&state_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "time", f); }
+    if (!JS_IsFunction(ctx, cur_time) || !wtgFuncLenIsZero(ctx, cur_time)) {
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTime, "time", 0, 0, 1, @ptrCast(&state_arr[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "time", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_time);
 
     const cur_timelog = unsafe { JS_GetPropertyStr(ctx, c_obj, "timeLog") };
-    if (!JS_IsFunction(ctx, cur_timelog)) {
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTimeLog, "timeLog", 1, 0, 1, @ptrCast(&state_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "timeLog", f); }
+    if (!JS_IsFunction(ctx, cur_timelog) || !wtgFuncLenIsZero(ctx, cur_timelog)) {
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTimeLog, "timeLog", 0, 0, 1, @ptrCast(&state_arr[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "timeLog", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_timelog);
 
     const cur_timeend = unsafe { JS_GetPropertyStr(ctx, c_obj, "timeEnd") };
-    if (!JS_IsFunction(ctx, cur_timeend)) {
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTimeEnd, "timeEnd", 1, 0, 1, @ptrCast(&state_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "timeEnd", f); }
+    if (!JS_IsFunction(ctx, cur_timeend) || !wtgFuncLenIsZero(ctx, cur_timeend)) {
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTimeEnd, "timeEnd", 0, 0, 1, @ptrCast(&state_arr[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "timeEnd", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_timeend);
 
     const cur_count = unsafe { JS_GetPropertyStr(ctx, c_obj, "count") };
-    if (!JS_IsFunction(ctx, cur_count)) {
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleCount, "count", 1, 0, 1, @ptrCast(&state_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "count", f); }
+    if (!JS_IsFunction(ctx, cur_count) || !wtgFuncLenIsZero(ctx, cur_count)) {
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleCount, "count", 0, 0, 1, @ptrCast(&state_arr[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "count", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_count);
 
     const cur_countreset = unsafe { JS_GetPropertyStr(ctx, c_obj, "countReset") };
-    if (!JS_IsFunction(ctx, cur_countreset)) {
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleCountReset, "countReset", 1, 0, 1, @ptrCast(&state_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "countReset", f); }
+    if (!JS_IsFunction(ctx, cur_countreset) || !wtgFuncLenIsZero(ctx, cur_countreset)) {
+        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleCountReset, "countReset", 0, 0, 1, @ptrCast(&state_arr[0])) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "countReset", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_countreset);
 
-    const cur_log = unsafe { JS_GetPropertyStr(ctx, c_obj, "log") };
-    if (JS_IsFunction(ctx, cur_log) && !wtgFuncLenIsZero(ctx, cur_log)) {
-        let log_data: [2]JSValue = [ c_obj, cur_log ];
-        const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleLogWrap, "log", 0, 0, 2, @ptrCast(&log_data[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "log", f); }
-    }
-    JS_FreeValue(ctx, cur_log);
+    wtgWrapConsoleZeroLen(ctx, c_obj, "log");
+    wtgWrapConsoleZeroLen(ctx, c_obj, "info");
+    wtgWrapConsoleZeroLen(ctx, c_obj, "warn");
+    wtgWrapConsoleZeroLen(ctx, c_obj, "error");
+    wtgWrapConsoleZeroLen(ctx, c_obj, "debug");
 
     const cur_assert = unsafe { JS_GetPropertyStr(ctx, c_obj, "assert") };
     if (!JS_IsFunction(ctx, cur_assert) || !wtgFuncLenIsZero(ctx, cur_assert)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleAssert, "assert", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "assert", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "assert", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_assert);
 
     const cur_dir = unsafe { JS_GetPropertyStr(ctx, c_obj, "dir") };
     if (!JS_IsFunction(ctx, cur_dir) || !wtgFuncLenIsZero(ctx, cur_dir)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleFirstArgLog, "dir", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "dir", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "dir", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_dir);
 
     const cur_dirxml = unsafe { JS_GetPropertyStr(ctx, c_obj, "dirxml") };
-    if (!JS_IsFunction(ctx, cur_dirxml)) {
+    if (!JS_IsFunction(ctx, cur_dirxml) || !wtgFuncLenIsZero(ctx, cur_dirxml)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleForwardLog, "dirxml", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "dirxml", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "dirxml", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_dirxml);
 
     const cur_table = unsafe { JS_GetPropertyStr(ctx, c_obj, "table") };
     if (!JS_IsFunction(ctx, cur_table) || !wtgFuncLenIsZero(ctx, cur_table)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleFirstArgLog, "table", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "table", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "table", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_table);
 
     const cur_trace = unsafe { JS_GetPropertyStr(ctx, c_obj, "trace") };
-    if (!JS_IsFunction(ctx, cur_trace)) {
+    if (!JS_IsFunction(ctx, cur_trace) || !wtgFuncLenIsZero(ctx, cur_trace)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleTrace, "trace", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "trace", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "trace", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_trace);
 
     const cur_group = unsafe { JS_GetPropertyStr(ctx, c_obj, "group") };
-    if (!JS_IsFunction(ctx, cur_group)) {
+    if (!JS_IsFunction(ctx, cur_group) || !wtgFuncLenIsZero(ctx, cur_group)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleForwardNonEmptyLog, "group", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "group", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "group", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_group);
 
     const cur_gc = unsafe { JS_GetPropertyStr(ctx, c_obj, "groupCollapsed") };
-    if (!JS_IsFunction(ctx, cur_gc)) {
+    if (!JS_IsFunction(ctx, cur_gc) || !wtgFuncLenIsZero(ctx, cur_gc)) {
         const f = unsafe { JS_NewCFunctionData2(ctx, wtgConsoleForwardNonEmptyLog, "groupCollapsed", 0, 0, 1, @ptrCast(&c_arr[0])) };
-        unsafe { * = JS_SetPropertyStr(ctx, c_obj, "groupCollapsed", f); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, c_obj, "groupCollapsed", f, JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, cur_gc);
 
     const cur_ge = unsafe { JS_GetPropertyStr(ctx, c_obj, "groupEnd") };
-    if (!JS_IsFunction(ctx, cur_ge)) {
+    if (!JS_IsFunction(ctx, cur_ge) || !wtgFuncLenIsZero(ctx, cur_ge)) {
         webidlDefineMethod(ctx, c_obj, "groupEnd", wtgConsoleNoop, 0);
     }
     JS_FreeValue(ctx, cur_ge);
 
     const cur_clear = unsafe { JS_GetPropertyStr(ctx, c_obj, "clear") };
-    if (!JS_IsFunction(ctx, cur_clear)) {
+    if (!JS_IsFunction(ctx, cur_clear) || !wtgFuncLenIsZero(ctx, cur_clear)) {
         webidlDefineMethod(ctx, c_obj, "clear", wtgConsoleNoop, 0);
     }
     JS_FreeValue(ctx, cur_clear);

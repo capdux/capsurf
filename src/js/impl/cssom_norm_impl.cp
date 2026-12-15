@@ -1751,6 +1751,12 @@ fn parseColorAlpha(a_str: []const u8): f64 {
 }
 
 fn parseColorChannel255(t: []const u8): f64 {
+    if (eqlIgnoreCase(t, "infinity") || eqlIgnoreCase(t, "+infinity") || eqlIgnoreCase(t, "infinity%") || eqlIgnoreCase(t, "+infinity%")) {
+        return std.math.inf(f64);
+    }
+    if (eqlIgnoreCase(t, "-infinity") || eqlIgnoreCase(t, "-infinity%")) {
+        return -std.math.inf(f64);
+    }
     if (endsWithIgnoreCase(t, "%")) {
         const nv = parseFullNumber(t[0 .. t.len - 1]) ?? return std.math.nan(f64);
         return (nv / 100.0) * 255.0;
@@ -1856,6 +1862,18 @@ fn stripCssCommentsAndUnescapeNormAlloc(alloc: std.mem.Allocator, raw: []const u
     return out.toOwnedSlice(alloc) catch null;
 }
 
+fn fmtRgbModernCh(alloc: std.mem.Allocator, ev: []const u8): []const u8 {
+    if (eqlIgnoreCase(ev, "none")) return "none";
+    if (startsWithIgnoreCase(ev, "calc(")) return normCanonRelCalc(alloc, ev);
+    const v = parseColorChannel255(ev);
+    if (!std.math.isNan(v)) {
+        const clamped = @max(0.0, @min(255.0, v));
+        const rounded: i64 = @intFromFloat(@round(clamped));
+        return std.fmt.allocPrint(alloc, "{d}", .{ rounded }) catch ev;
+    }
+    return ev;
+}
+
 fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     if (val.len == 0) return val;
     const clean_val = stripCssCommentsAndUnescapeNormAlloc(nctx.alloc, val) ?? trimCss(val);
@@ -1865,7 +1883,8 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     }
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
     const is_rgb_none = (startsWithIgnoreCase(s, "rgb(") || startsWithIgnoreCase(s, "rgba(")) && indexOfStrIgnoreCase(s, "none") != null;
-    if (!is_rgb_none) {
+    const is_color_calc = startsWithIgnoreCase(s, "color(") && indexOfStrIgnoreCase(s, "calc(") != null;
+    if (!is_rgb_none && !is_color_calc) {
         if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     }
     if (s.len > 1 && s[0] == '#') {
@@ -1929,17 +1948,36 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
 
                 if (is_rgb) {
                     const allow_none = !is_comma && ch_parts.len == 3;
-                    if (allow_none && (eqlIgnoreCase(ev0, "none") || eqlIgnoreCase(ev1, "none") || eqlIgnoreCase(ev2, "none") || (ev_a.len > 0 && eqlIgnoreCase(ev_a, "none")))) {
-                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
-                    }
-                    if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(")) {
-                        const r = parseColorChannel255(ev0);
-                        const g = parseColorChannel255(ev1);
-                        const b = parseColorChannel255(ev2);
-                        const a = parseColorAlpha(ev_a);
-                        if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
-                            return fmtRgbAlloc(nctx.alloc, r, g, b, a);
+                    const has_none_ch = allow_none && (eqlIgnoreCase(ev0, "none") || eqlIgnoreCase(ev1, "none") || eqlIgnoreCase(ev2, "none") || (ev_a.len > 0 && eqlIgnoreCase(ev_a, "none")));
+                    const has_calc_ch = startsWithIgnoreCase(ev0, "calc(") || startsWithIgnoreCase(ev1, "calc(") || startsWithIgnoreCase(ev2, "calc(") || startsWithIgnoreCase(ev_a, "calc(");
+                    if (has_none_ch || has_calc_ch) {
+                        const c0 = fmtRgbModernCh(nctx.alloc, ev0);
+                        const c1 = fmtRgbModernCh(nctx.alloc, ev1);
+                        const c2 = fmtRgbModernCh(nctx.alloc, ev2);
+                        let a_out: []const u8 = "";
+                        if (ev_a.len > 0) {
+                            if (eqlIgnoreCase(ev_a, "none")) {
+                                a_out = " / none";
+                            } else if (startsWithIgnoreCase(ev_a, "calc(")) {
+                                a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ normCanonRelCalc(nctx.alloc, ev_a) }) catch "";
+                            } else {
+                                const av = parseEvalColorAlpha(ev_a);
+                                if (!std.math.isNan(av)) {
+                                    const ac = @max(0.0, @min(1.0, av));
+                                    if (ac < 1.0) {
+                                        a_out = std.fmt.allocPrint(nctx.alloc, " / {s}", .{ formatFixedTrim(nctx.alloc, ac, 6) }) catch "";
+                                    }
+                                }
+                            }
                         }
+                        return std.fmt.allocPrint(nctx.alloc, "rgb({s} {s} {s}{s})", .{ c0, c1, c2, a_out }) catch val;
+                    }
+                    const r = parseColorChannel255(ev0);
+                    const g = parseColorChannel255(ev1);
+                    const b = parseColorChannel255(ev2);
+                    const a = parseEvalColorAlpha(ev_a);
+                    if (!std.math.isNan(r) && !std.math.isNan(g) && !std.math.isNan(b) && !std.math.isNan(a)) {
+                        return fmtRgbAlloc(nctx.alloc, r, g, b, a);
                     }
                 } else if (is_hwb) {
                     if (!is_comma && ch_parts.len == 3 && !startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
@@ -4523,7 +4561,7 @@ fn isColorFuncToken(tl: []const u8): bool {
         startsWithIgnoreCase(tl, "hsl(") || startsWithIgnoreCase(tl, "hsla(") || startsWithIgnoreCase(tl, "hwb(") ||
         startsWithIgnoreCase(tl, "lab(") || startsWithIgnoreCase(tl, "lch(") || startsWithIgnoreCase(tl, "oklab(") ||
         startsWithIgnoreCase(tl, "oklch(") || startsWithIgnoreCase(tl, "color(") || startsWithIgnoreCase(tl, "color-mix(") ||
-        startsWithIgnoreCase(tl, "contrast-color(") || startsWithIgnoreCase(tl, "alpha(");
+        startsWithIgnoreCase(tl, "color-layers(") || startsWithIgnoreCase(tl, "contrast-color(") || startsWithIgnoreCase(tl, "alpha(");
 }
 
 fn normIsStrictNum(s: []const u8): bool {
@@ -4701,6 +4739,34 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
     if (isPureAlphaHyphen(cl)) return cl;
     if (startsWithIgnoreCase(c, "contrast-color(") && c[c.len - 1] == ')') {
         return std.fmt.allocPrint(nctx.alloc, "contrast-color({s})", .{ normalizeSpecifiedColor(nctx, c[15 .. c.len - 1]) }) catch c;
+    }
+    if (startsWithIgnoreCase(c, "color-layers(") && c[c.len - 1] == ')') {
+        const parts = splitTopLevelComma(nctx.alloc, c[13 .. c.len - 1]);
+        if (parts.len >= 1) {
+            const blend_modes: [16][]const u8 = [
+                "normal", "multiply", "screen", "overlay", "darken", "lighten",
+                "color-dodge", "color-burn", "hard-light", "soft-light",
+                "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+            ];
+            let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
+            let start_idx: usize = 0;
+            const p0l = toLowerAlloc(nctx.alloc, trimCss(parts[0]));
+            let is_bm = false;
+            for (bm of blend_modes) {
+                if (std.mem.eql(u8, p0l, bm)) { is_bm = true; break; }
+            }
+            if (is_bm && parts.len >= 2) {
+                if (!std.mem.eql(u8, p0l, "normal")) {
+                    out_items.append(nctx.alloc, p0l) catch {};
+                }
+                start_idx = 1;
+            }
+            let idx: usize = start_idx;
+            while (idx < parts.len) : (idx += 1) {
+                out_items.append(nctx.alloc, normalizeSpecifiedColor(nctx, parts[idx])) catch {};
+            }
+            return std.fmt.allocPrint(nctx.alloc, "color-layers({s})", .{ joinSlices(nctx.alloc, out_items.items, ", ") }) catch c;
+        }
     }
     if (startsWithIgnoreCase(c, "color-mix(") && c[c.len - 1] == ')') {
         const parts = splitTopLevelComma(nctx.alloc, c[10 .. c.len - 1]);
@@ -4929,7 +4995,7 @@ fn normColorListProp(nctx: NormCtx, cs: []const u8): []const u8 {
         startsWithIgnoreCase(cs, "hsl(") || startsWithIgnoreCase(cs, "hsla(") || startsWithIgnoreCase(cs, "hwb(") ||
         startsWithIgnoreCase(cs, "lab(") || startsWithIgnoreCase(cs, "lch(") || startsWithIgnoreCase(cs, "oklab(") ||
         startsWithIgnoreCase(cs, "oklch(") || startsWithIgnoreCase(cs, "color(") || startsWithIgnoreCase(cs, "color-mix(") ||
-        startsWithIgnoreCase(cs, "contrast-color(") || startsWithIgnoreCase(cs, "alpha("))) {
+        startsWithIgnoreCase(cs, "color-layers(") || startsWithIgnoreCase(cs, "contrast-color(") || startsWithIgnoreCase(cs, "alpha("))) {
         return normalizeSpecifiedColor(nctx, cs);
     }
     let out: std.ArrayListUnmanaged([]const u8) = .empty;

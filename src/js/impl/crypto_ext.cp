@@ -500,6 +500,13 @@ pub fn rsaInspectDer(der: []const u8, is_private: bool): RsaInfo? {
     return RsaInfo{ mod_bits: @as(i64, n_bits), pub_exp: e_bytes };
 }
 
+pub fn rsaPublicFromPkcs8(pkcs8_der: []const u8): ([]u8)? {
+    const api = getApi() orelse return null;
+    const pkey = pkcs8ToPkey(api, pkcs8_der) orelse return null;
+    defer api.pkey_free(pkey);
+    return pkeyToSpki(api, pkey);
+}
+
 pub fn rsaFromJwkParams(
     n: []const u8,
     e: []const u8,
@@ -1825,6 +1832,68 @@ pub fn mlkemExtractRawFromPkcs8(variant: u8, der: []const u8): ([]const u8)? {
     const oid = mlkemOid(variant) orelse return null;
     const sk_len = mlkemPrivLen(variant);
     return pqExtractRawFromPkcs8(oid, 64, sk_len, der);
+}
+
+pub struct MlKemEncapResult {
+    shared_secret: []u8;
+    ciphertext: []u8;
+}
+
+fn mlkemEncapImpl(comptime M: type, pk_bytes: []const u8): MlKemEncapResult? {
+    if (pk_bytes.len != M.PublicKey.encoded_length) return null;
+    let pk_arr: [M.PublicKey.encoded_length]u8 = [0; M.PublicKey.encoded_length];
+    @memcpy(&pk_arr, pk_bytes);
+    const pk = M.PublicKey.fromBytes(&pk_arr) catch return null;
+    let seed: [M.encaps_seed_length]u8 = [0; M.encaps_seed_length];
+    fillRandom(&seed);
+    const enc = pk.encapsDeterministic(&seed);
+    const alloc = std.heap.c_allocator;
+    const ss_buf = alloc.alloc(u8, enc.shared_secret.len) catch return null;
+    const ct_buf = alloc.alloc(u8, enc.ciphertext.len) catch {
+        alloc.free(ss_buf);
+        return null;
+    };
+    @memcpy(ss_buf, &enc.shared_secret);
+    @memcpy(ct_buf, &enc.ciphertext);
+    return MlKemEncapResult{ shared_secret: ss_buf, ciphertext: ct_buf };
+}
+
+pub fn mlkemEncapsulate(variant: u8, pk_bytes: []const u8): MlKemEncapResult? {
+    if (variant == 1) return mlkemEncapImpl(std.crypto.kem.ml_kem.MLKem512, pk_bytes);
+    if (variant == 2) return mlkemEncapImpl(std.crypto.kem.ml_kem.MLKem768, pk_bytes);
+    if (variant == 3) return mlkemEncapImpl(std.crypto.kem.ml_kem.MLKem1024, pk_bytes);
+    return null;
+}
+
+fn mlkemDecapImpl(comptime M: type, key_bytes: []const u8, ct_bytes: []const u8): ([]u8)? {
+    if (ct_bytes.len != M.ciphertext_length) return null;
+    let ct_arr: [M.ciphertext_length]u8 = [0; M.ciphertext_length];
+    @memcpy(&ct_arr, ct_bytes);
+    let sk: M.SecretKey = undefined;
+    if (key_bytes.len == 64) {
+        let seed: [64]u8 = [0; 64];
+        @memcpy(&seed, key_bytes);
+        const kp = M.KeyPair.generateDeterministic(seed) catch return null;
+        sk = kp.secret_key;
+    } else if (key_bytes.len == M.SecretKey.encoded_length) {
+        let sk_arr: [M.SecretKey.encoded_length]u8 = [0; M.SecretKey.encoded_length];
+        @memcpy(&sk_arr, key_bytes);
+        sk = M.SecretKey.fromBytes(&sk_arr) catch return null;
+    } else {
+        return null;
+    }
+    const ss = sk.decaps(&ct_arr) catch return null;
+    const alloc = std.heap.c_allocator;
+    const out = alloc.alloc(u8, ss.len) catch return null;
+    @memcpy(out, &ss);
+    return out;
+}
+
+pub fn mlkemDecapsulate(variant: u8, key_bytes: []const u8, ct_bytes: []const u8): ([]u8)? {
+    if (variant == 1) return mlkemDecapImpl(std.crypto.kem.ml_kem.MLKem512, key_bytes, ct_bytes);
+    if (variant == 2) return mlkemDecapImpl(std.crypto.kem.ml_kem.MLKem768, key_bytes, ct_bytes);
+    if (variant == 3) return mlkemDecapImpl(std.crypto.kem.ml_kem.MLKem1024, key_bytes, ct_bytes);
+    return null;
 }
 
 // ============================================================================

@@ -24,7 +24,10 @@ import {
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
     JS_CFUNC_constructor,
     JS_NewStringLen,
     JS_NewArrayBufferCopy,
@@ -36,6 +39,7 @@ import {
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_FreeValue,
+    JS_FreeValueRT,
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
@@ -74,6 +78,7 @@ import {
 import {
     rsaGenerateKeyPair,
     rsaInspectDer,
+    rsaPublicFromPkcs8,
     rsaFromJwkParams,
     rsaExportJwkFields,
     rsaOaepEncrypt,
@@ -119,6 +124,8 @@ import {
     mlkemPrivateToPkcs8,
     mlkemExtractRawFromSpki,
     mlkemExtractRawFromPkcs8,
+    mlkemEncapsulate,
+    mlkemDecapsulate,
     kmacSign,
     kmacVerify,
     aes192EncryptBlock,
@@ -275,6 +282,36 @@ struct CryptoKeyData {
     usages_mask: u16;
     raw_bytes: []u8;
     jwk_json: []u8;
+    cached_alg: JSValue;
+    cached_usages: JSValue;
+}
+
+struct CryptoData {
+    subtle: JSValue;
+}
+
+@c fn qjs_crypto_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_crypto_class_id)) {
+        const data = unsafe { @as(*CryptoData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.subtle)) JS_FreeValueRT(rt, data.subtle);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_crypto_get_subtle(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_crypto_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*CryptoData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.subtle);
+}
+
+@c fn qjs_window_get_crypto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
 fn dupeSliceC(s: []const u8): []u8 {
@@ -304,9 +341,10 @@ fn freeCryptoKeyData(data: *CryptoKeyData) {
 }
 
 @c fn qjs_cryptokey_finalizer(rt: *JSRuntime, val: JSValue) {
-    * = rt;
     if (ptr := JS_GetOpaque(val, g_crypto_key_class_id)) {
         const data = unsafe { @as(*CryptoKeyData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.cached_alg)) JS_FreeValueRT(rt, data.cached_alg);
+        if (!jsIsUndefined(data.cached_usages)) JS_FreeValueRT(rt, data.cached_usages);
         freeCryptoKeyData(data);
     }
 }
@@ -458,6 +496,8 @@ fn createCryptoKeyObj(
         usages_mask: usages_mask,
         raw_bytes: dupeSliceC(raw_bytes),
         jwk_json: dupeSliceC(jwk_json),
+        cached_alg: jsUndefined(),
+        cached_usages: jsUndefined(),
     };
     const obj = JS_NewObjectClass(ctx, g_crypto_key_class_id);
     if (jsIsException(obj)) {
@@ -492,6 +532,9 @@ fn createCryptoKeyObj(
     const ptr = webidlCheckBrand(ctx, this_val, g_crypto_key_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*CryptoKeyData, @ptrCast(ptr.?)) };
+    if (!jsIsUndefined(data.cached_alg)) {
+        return JS_DupValue(ctx, data.cached_alg);
+    }
     const obj = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, obj, "name", jsNewString(ctx, data.alg_name)); }
     if (data.hash_name.len > 0) {
@@ -512,6 +555,7 @@ fn createCryptoKeyObj(
         const pe = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(data.public_exponent.ptr), data.public_exponent.len) };
         unsafe { * = JS_SetPropertyStr(ctx, obj, "publicExponent", pe); }
     }
+    data.cached_alg = JS_DupValue(ctx, obj);
     return obj;
 }
 
@@ -520,7 +564,12 @@ fn createCryptoKeyObj(
     const ptr = webidlCheckBrand(ctx, this_val, g_crypto_key_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*CryptoKeyData, @ptrCast(ptr.?)) };
-    return buildUsagesJsArray(ctx, data.usages_mask, true);
+    if (!jsIsUndefined(data.cached_usages)) {
+        return JS_DupValue(ctx, data.cached_usages);
+    }
+    const arr = buildUsagesJsArray(ctx, data.usages_mask, true);
+    data.cached_usages = JS_DupValue(ctx, arr);
+    return arr;
 }
 
 @c fn qjs_cryptokey_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -642,7 +691,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
 
 // Crypto.prototype.getRandomValues(typedArray)
 @c fn qjs_crypto_get_random_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (webidlCheckBrand(ctx, this_val, g_crypto_class_id) == null) return jsException();
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'getRandomValues' on 'Crypto': 1 argument required, but only 0 present.");
     }
@@ -657,6 +706,26 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     if (jsIsException(ab)) {
         const ex = JS_GetException(ctx);
         JS_FreeValue(ctx, ex);
+        // Check if target is a DataView (ArrayBuffer.isView(target) === true) -> TypeMismatchError per WebCrypto spec
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const ab_ctor = unsafe { JS_GetPropertyStr(ctx, global, "ArrayBuffer") };
+        defer JS_FreeValue(ctx, ab_ctor);
+        const is_view_fn = unsafe { JS_GetPropertyStr(ctx, ab_ctor, "isView") };
+        defer JS_FreeValue(ctx, is_view_fn);
+        if (is_view_fn.tag == JS_TAG_OBJECT) {
+            let call_args: [1]JSValue = [ target ];
+            const r = unsafe { JS_Call(ctx, is_view_fn, ab_ctor, 1, @ptrCast(&call_args[0])) };
+            const is_v = !jsIsException(r) && jsToBool(ctx, r);
+            if (jsIsException(r)) {
+                const ex2 = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex2);
+            }
+            JS_FreeValue(ctx, r);
+            if (is_v) {
+                return webidlThrowDOMException(ctx, "The provided ArrayBufferView is not an integer type.", "TypeMismatchError");
+            }
+        }
         return webidlThrowTypeError(ctx, "Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
     }
     defer JS_FreeValue(ctx, ab);
@@ -682,7 +751,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
 
 // Crypto.prototype.randomUUID()
 @c fn qjs_crypto_random_uuid(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (webidlCheckBrand(ctx, this_val, g_crypto_class_id) == null) return jsException();
     * = argc;
     * = argv;
     let buf: [36]u8 = [0; 36];
@@ -4474,6 +4543,882 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     return qjs_subtle_import_key(ctx, this_val, 5, unsafe { @ptrCast(&import_args[0]) });
 }
 
+// ============================================================================
+// SubtleCrypto.prototype.getPublicKey(key, keyUsages)
+// ============================================================================
+
+@c fn qjs_subtle_get_public_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return rejectTypeError(ctx, "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2 arguments required.");
+    }
+    const kptr = webidlCheckBrand(ctx, unsafe { argv[0] }, g_crypto_key_class_id);
+    if (kptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return rejectTypeError(ctx, "Failed to execute 'getPublicKey' on 'SubtleCrypto': parameter 1 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    const entry_idx = lookupAlgEntry(kdata.alg_name) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    if (!entry.asymmetric || kdata.key_type == 2) {
+        return rejectDOMException(ctx, "The key's algorithm does not support getPublicKey.", "NotSupportedError");
+    }
+    if (kdata.key_type != 1) {
+        return rejectDOMException(ctx, "The provided key is not a private key.", "InvalidAccessError");
+    }
+    const usages_mask = parseUsagesMask(ctx, unsafe { argv[1] });
+    if (usages_mask == 0xFFFF) {
+        return rejectFromPendingException(ctx);
+    }
+    if ((usages_mask & ~entry.pub_mask) != 0) {
+        return rejectDOMException(ctx, "Cannot create a key using the specified key usages.", "SyntaxError");
+    }
+
+    let pub_raw: []const u8 = "";
+    let alloc_pub: []u8 = [];
+    defer if (alloc_pub.len > 0) std.heap.c_allocator.free(alloc_pub);
+    let ed_pub_buf: [32]u8 = [0; 32];
+    let ed448_pub_buf: [57]u8 = [0; 57];
+    let x448_pub_buf: [56]u8 = [0; 56];
+    let p256_pub_buf: [65]u8 = [0; 65];
+    let p384_pub_buf: [97]u8 = [0; 97];
+    let p521_pub_buf: [133]u8 = [0; 133];
+
+    if (std.mem.startsWith(u8, entry.upper_name, "RSA")) {
+        if (spki := rsaPublicFromPkcs8(kdata.raw_bytes)) {
+            alloc_pub = spki;
+        } else {
+            return rejectDOMException(ctx, "Failed to derive RSA public key.", "OperationError");
+        }
+        pub_raw = alloc_pub;
+    } else if (std.mem.eql(u8, entry.upper_name, "ED25519") && kdata.raw_bytes.len == 32) {
+        let s32: [32]u8 = [0; 32];
+        @memcpy(&s32, kdata.raw_bytes);
+        const kp = std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch {
+            return rejectDOMException(ctx, "Failed to derive Ed25519 public key.", "OperationError");
+        };
+        ed_pub_buf = kp.public_key.toBytes();
+        pub_raw = ed_pub_buf[0..32];
+    } else if (std.mem.eql(u8, entry.upper_name, "ED448")) {
+        if (pk448 := ed448PubFromPriv(kdata.raw_bytes)) {
+            ed448_pub_buf = pk448;
+        } else {
+            return rejectDOMException(ctx, "Failed to derive Ed448 public key.", "OperationError");
+        }
+        pub_raw = ed448_pub_buf[0..57];
+    } else if (std.mem.eql(u8, entry.upper_name, "X25519") && kdata.raw_bytes.len == 32) {
+        let s32: [32]u8 = [0; 32];
+        @memcpy(&s32, kdata.raw_bytes);
+        ed_pub_buf = std.crypto.dh.X25519.recoverPublicKey(s32);
+        pub_raw = ed_pub_buf[0..32];
+    } else if (std.mem.eql(u8, entry.upper_name, "X448")) {
+        if (pk_x448 := x448PubFromPriv(kdata.raw_bytes)) {
+            x448_pub_buf = pk_x448;
+        } else {
+            return rejectDOMException(ctx, "Failed to derive X448 public key.", "OperationError");
+        }
+        pub_raw = x448_pub_buf[0..56];
+    } else if (std.mem.eql(u8, entry.upper_name, "ECDSA") || std.mem.eql(u8, entry.upper_name, "ECDH")) {
+        if (std.mem.eql(u8, kdata.named_curve, "P-256") && kdata.raw_bytes.len == 32) {
+            let s32: [32]u8 = [0; 32];
+            @memcpy(&s32, kdata.raw_bytes);
+            const pt = std.crypto.ecc.P256.basePoint.mul(s32, .big) catch {
+                return rejectDOMException(ctx, "Failed to derive P-256 public key.", "OperationError");
+            };
+            p256_pub_buf = pt.toUncompressedSec1();
+            pub_raw = p256_pub_buf[0..65];
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-384") && kdata.raw_bytes.len == 48) {
+            let s48: [48]u8 = [0; 48];
+            @memcpy(&s48, kdata.raw_bytes);
+            const pt = std.crypto.ecc.P384.basePoint.mul(s48, .big) catch {
+                return rejectDOMException(ctx, "Failed to derive P-384 public key.", "OperationError");
+            };
+            p384_pub_buf = pt.toUncompressedSec1();
+            pub_raw = p384_pub_buf[0..97];
+        } else if (std.mem.eql(u8, kdata.named_curve, "P-521")) {
+            const info = ecP521PrivateInfo(kdata.raw_bytes) orelse {
+                return rejectDOMException(ctx, "Failed to derive P-521 public key.", "OperationError");
+            };
+            p521_pub_buf = info.pub_sec1;
+            pub_raw = p521_pub_buf[0..133];
+        } else {
+            return rejectDOMException(ctx, "Unsupported EC curve for getPublicKey.", "NotSupportedError");
+        }
+    } else if (mldsaVariantFromName(entry.upper_name) != 0) {
+        const mv = mldsaVariantFromName(entry.upper_name);
+        if (mpk := mldsaPubFromPriv(mv, kdata.raw_bytes)) {
+            alloc_pub = mpk;
+        } else {
+            return rejectDOMException(ctx, "Failed to derive ML-DSA public key.", "OperationError");
+        }
+        pub_raw = alloc_pub;
+    } else if (mlkemVariantFromName(entry.upper_name) != 0) {
+        const kv = mlkemVariantFromName(entry.upper_name);
+        if (kpk := mlkemPubFromPriv(kv, kdata.raw_bytes)) {
+            alloc_pub = kpk;
+        } else {
+            return rejectDOMException(ctx, "Failed to derive ML-KEM public key.", "OperationError");
+        }
+        pub_raw = alloc_pub;
+    } else {
+        return rejectDOMException(ctx, "Algorithm does not support getPublicKey.", "NotSupportedError");
+    }
+
+    const pub_key = createCryptoKeyObj(
+        ctx,
+        0,
+        true,
+        kdata.alg_name,
+        kdata.hash_name,
+        kdata.named_curve,
+        kdata.length,
+        kdata.modulus_length,
+        kdata.public_exponent,
+        usages_mask,
+        pub_raw,
+        "",
+    );
+    return makeResolvedPromise(ctx, pub_key);
+}
+
+// ============================================================================
+// ML-KEM encapsulateBits / decapsulateBits / encapsulateKey / decapsulateKey
+// ============================================================================
+
+fn importSharedSecretKey(
+    ctx: *JSContext,
+    shared_secret: []const u8,
+    alg_val: JSValue,
+    extractable: bool,
+    usages_val: JSValue,
+): JSValue {
+    const alg_name_raw = extractAlgName(ctx, alg_val) orelse return jsException();
+    defer std.heap.c_allocator.free(alg_name_raw);
+    const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
+        * = webidlThrowDOMException(ctx, "Unrecognized or unsupported sharedKeyAlgorithm.", "NotSupportedError");
+        return jsException();
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    if (entry.asymmetric) {
+        * = webidlThrowDOMException(ctx, "sharedKeyAlgorithm must be a symmetric algorithm.", "NotSupportedError");
+        return jsException();
+    }
+    const usages_mask = parseUsagesMask(ctx, usages_val);
+    if (usages_mask == 0xFFFF) return jsException();
+    if (usages_mask == 0 || (usages_mask & ~entry.allowed_mask) != 0) {
+        * = webidlThrowDOMException(ctx, "Cannot create a key using the specified key usages.", "SyntaxError");
+        return jsException();
+    }
+
+    let norm_hash: []const u8 = "";
+    let key_length: i64 = -1;
+    const ss_bits: i64 = @as(i64, @intCast(shared_secret.len * 8));
+
+    if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
+        norm_hash = extractHashName(ctx, alg_val) orelse return jsException();
+        key_length = ss_bits;
+        if (alg_val.tag == JS_TAG_OBJECT) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, alg_val, "length") };
+            defer JS_FreeValue(ctx, lv);
+            if (!jsIsUndefined(lv)) {
+                let lf: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &lf, lv) != 0 || !std.math.isFinite(lf) || lf <= 0.0 || @as(i64, @intFromFloat(lf)) != ss_bits) {
+                    * = webidlThrowDOMException(ctx, "HMAC length does not match shared secret length.", "DataError");
+                    return jsException();
+                }
+            }
+        }
+    } else if (std.mem.startsWith(u8, entry.upper_name, "AES-")) {
+        key_length = ss_bits;
+        if (alg_val.tag == JS_TAG_OBJECT) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, alg_val, "length") };
+            defer JS_FreeValue(ctx, lv);
+            if (!jsIsUndefined(lv)) {
+                let lf: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &lf, lv) != 0 || !std.math.isFinite(lf) || @as(i64, @intFromFloat(lf)) != ss_bits) {
+                    * = webidlThrowDOMException(ctx, "AES key length does not match shared secret length.", "DataError");
+                    return jsException();
+                }
+            }
+        }
+    } else if (std.mem.eql(u8, entry.upper_name, "CHACHA20-POLY1305")) {
+        if (shared_secret.len != 32) {
+            * = webidlThrowDOMException(ctx, "ChaCha20-Poly1305 requires a 256-bit key.", "DataError");
+            return jsException();
+        }
+    } else if (std.mem.eql(u8, entry.upper_name, "HKDF") || std.mem.eql(u8, entry.upper_name, "PBKDF2") ||
+        std.mem.eql(u8, entry.upper_name, "KMAC128") || std.mem.eql(u8, entry.upper_name, "KMAC256")) {
+        // Variable length secret accepted
+    } else {
+        * = webidlThrowDOMException(ctx, "Unsupported sharedKeyAlgorithm for encapsulation.", "NotSupportedError");
+        return jsException();
+    }
+
+    return createCryptoKeyObj(ctx, 2, extractable, entry.norm_name, norm_hash, "", key_length, -1, "", usages_mask, shared_secret, "");
+}
+
+@c fn qjs_subtle_encapsulate_bits(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return rejectTypeError(ctx, "Failed to execute 'encapsulateBits' on 'SubtleCrypto': 2 arguments required.");
+    }
+    const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(alg_name_raw);
+    const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported encapsulation algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    const kv = mlkemVariantFromName(entry.upper_name);
+    if (kv == 0) {
+        return rejectDOMException(ctx, "Algorithm does not support encapsulateBits.", "NotSupportedError");
+    }
+    const kptr = webidlCheckBrand(ctx, unsafe { argv[1] }, g_crypto_key_class_id);
+    if (kptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return rejectTypeError(ctx, "Failed to execute 'encapsulateBits' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if (kdata.key_type != 0 || !std.mem.eql(u8, kdata.alg_name, entry.norm_name) || (kdata.usages_mask & USAGE_ENCAPSULATE_BITS) == 0) {
+        return rejectDOMException(ctx, "Key does not support encapsulateBits for this algorithm.", "InvalidAccessError");
+    }
+    const enc = mlkemEncapsulate(kv, kdata.raw_bytes) orelse {
+        return rejectDOMException(ctx, "ML-KEM encapsulation failed.", "OperationError");
+    };
+    defer std.heap.c_allocator.free(enc.shared_secret);
+    defer std.heap.c_allocator.free(enc.ciphertext);
+
+    const out = JS_NewObject(ctx);
+    const ss_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(enc.shared_secret.ptr), enc.shared_secret.len) };
+    const ct_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(enc.ciphertext.ptr), enc.ciphertext.len) };
+    unsafe {
+        * = JS_SetPropertyStr(ctx, out, "sharedKey", ss_ab);
+        * = JS_SetPropertyStr(ctx, out, "ciphertext", ct_ab);
+    }
+    return makeResolvedPromise(ctx, out);
+}
+
+@c fn qjs_subtle_decapsulate_bits(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) {
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateBits' on 'SubtleCrypto': 3 arguments required.");
+    }
+    const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(alg_name_raw);
+    const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported decapsulation algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    const kv = mlkemVariantFromName(entry.upper_name);
+    if (kv == 0) {
+        return rejectDOMException(ctx, "Algorithm does not support decapsulateBits.", "NotSupportedError");
+    }
+    const kptr = webidlCheckBrand(ctx, unsafe { argv[1] }, g_crypto_key_class_id);
+    if (kptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateBits' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if (kdata.key_type != 1 || !std.mem.eql(u8, kdata.alg_name, entry.norm_name) || (kdata.usages_mask & USAGE_DECAPSULATE_BITS) == 0) {
+        return rejectDOMException(ctx, "Key does not support decapsulateBits for this algorithm.", "InvalidAccessError");
+    }
+    const ct = webidlExtractBytes(ctx, unsafe { argv[2] }, std.heap.c_allocator) orelse {
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateBits' on 'SubtleCrypto': parameter 3 is not a BufferSource.");
+    };
+    defer std.heap.c_allocator.free(ct);
+    const ss = mlkemDecapsulate(kv, kdata.raw_bytes, ct) orelse {
+        return rejectDOMException(ctx, "ML-KEM decapsulation failed.", "OperationError");
+    };
+    defer std.heap.c_allocator.free(ss);
+    const ss_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(ss.ptr), ss.len) };
+    return makeResolvedPromise(ctx, ss_ab);
+}
+
+@c fn qjs_subtle_encapsulate_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 5) {
+        return rejectTypeError(ctx, "Failed to execute 'encapsulateKey' on 'SubtleCrypto': 5 arguments required.");
+    }
+    const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(alg_name_raw);
+    const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported encapsulation algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    const kv = mlkemVariantFromName(entry.upper_name);
+    if (kv == 0) {
+        return rejectDOMException(ctx, "Algorithm does not support encapsulateKey.", "NotSupportedError");
+    }
+    const kptr = webidlCheckBrand(ctx, unsafe { argv[1] }, g_crypto_key_class_id);
+    if (kptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return rejectTypeError(ctx, "Failed to execute 'encapsulateKey' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if (kdata.key_type != 0 || !std.mem.eql(u8, kdata.alg_name, entry.norm_name) || (kdata.usages_mask & USAGE_ENCAPSULATE_KEY) == 0) {
+        return rejectDOMException(ctx, "Key does not support encapsulateKey for this algorithm.", "InvalidAccessError");
+    }
+    const enc = mlkemEncapsulate(kv, kdata.raw_bytes) orelse {
+        return rejectDOMException(ctx, "ML-KEM encapsulation failed.", "OperationError");
+    };
+    defer std.heap.c_allocator.free(enc.shared_secret);
+    defer std.heap.c_allocator.free(enc.ciphertext);
+
+    const extractable = jsToBool(ctx, unsafe { argv[3] });
+    const sk_obj = importSharedSecretKey(ctx, enc.shared_secret, unsafe { argv[2] }, extractable, unsafe { argv[4] });
+    if (jsIsException(sk_obj)) return rejectFromPendingException(ctx);
+
+    const out = JS_NewObject(ctx);
+    const ct_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(enc.ciphertext.ptr), enc.ciphertext.len) };
+    unsafe {
+        * = JS_SetPropertyStr(ctx, out, "sharedKey", sk_obj);
+        * = JS_SetPropertyStr(ctx, out, "ciphertext", ct_ab);
+    }
+    return makeResolvedPromise(ctx, out);
+}
+
+@c fn qjs_subtle_decapsulate_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 6) {
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateKey' on 'SubtleCrypto': 6 arguments required.");
+    }
+    const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
+    defer std.heap.c_allocator.free(alg_name_raw);
+    const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
+        return rejectDOMException(ctx, "Unrecognized or unsupported decapsulation algorithm.", "NotSupportedError");
+    };
+    const entry = CRYPTO_GEN_SUPPORTED[entry_idx];
+    const kv = mlkemVariantFromName(entry.upper_name);
+    if (kv == 0) {
+        return rejectDOMException(ctx, "Algorithm does not support decapsulateKey.", "NotSupportedError");
+    }
+    const kptr = webidlCheckBrand(ctx, unsafe { argv[1] }, g_crypto_key_class_id);
+    if (kptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateKey' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+    }
+    const kdata = unsafe { @as(*CryptoKeyData, @ptrCast(kptr.?)) };
+    if (kdata.key_type != 1 || !std.mem.eql(u8, kdata.alg_name, entry.norm_name) || (kdata.usages_mask & USAGE_DECAPSULATE_KEY) == 0) {
+        return rejectDOMException(ctx, "Key does not support decapsulateKey for this algorithm.", "InvalidAccessError");
+    }
+    const ct = webidlExtractBytes(ctx, unsafe { argv[2] }, std.heap.c_allocator) orelse {
+        return rejectTypeError(ctx, "Failed to execute 'decapsulateKey' on 'SubtleCrypto': parameter 3 is not a BufferSource.");
+    };
+    defer std.heap.c_allocator.free(ct);
+    const ss = mlkemDecapsulate(kv, kdata.raw_bytes, ct) orelse {
+        return rejectDOMException(ctx, "ML-KEM decapsulation failed.", "OperationError");
+    };
+    defer std.heap.c_allocator.free(ss);
+
+    const extractable = jsToBool(ctx, unsafe { argv[4] });
+    const sk_obj = importSharedSecretKey(ctx, ss, unsafe { argv[3] }, extractable, unsafe { argv[5] });
+    if (jsIsException(sk_obj)) return rejectFromPendingException(ctx);
+    return makeResolvedPromise(ctx, sk_obj);
+}
+
+// ============================================================================
+// SubtleCrypto.supports(operation, algorithm, lengthOrAdditionalAlgorithm)
+// ============================================================================
+
+fn supportsAlgUpper(ctx: *JSContext, alg: JSValue, buf: []u8): ([]const u8)? {
+    let name_val = jsUndefined();
+    if (alg.tag == JS_TAG_STRING) {
+        name_val = JS_DupValue(ctx, alg);
+    } else if (alg.tag == JS_TAG_OBJECT) {
+        name_val = unsafe { JS_GetPropertyStr(ctx, alg, "name") };
+        if (jsIsException(name_val)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+            return null;
+        }
+    } else {
+        return null;
+    }
+    defer JS_FreeValue(ctx, name_val);
+    if (jsIsUndefined(name_val) || jsIsNull(name_val)) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, name_val, 0);
+    if (ptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0 || len > buf.len) return null;
+    const src = unsafe { ptr.?[0..len] };
+    let i: usize = 0;
+    while (i < len) : (i += 1) {
+        buf[i] = std.ascii.toUpper(src[i]);
+    }
+    return buf[0..len];
+}
+
+fn supportsHashBits(ctx: *JSContext, alg_obj: JSValue): i64 {
+    const hv = unsafe { JS_GetPropertyStr(ctx, alg_obj, "hash") };
+    defer JS_FreeValue(ctx, hv);
+    if (jsIsException(hv)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    if (jsIsUndefined(hv)) return 0; // omitted
+    let hbuf: [64]u8 = [0; 64];
+    const hup = supportsAlgUpper(ctx, hv, &hbuf) orelse return -1;
+    if (std.mem.eql(u8, hup, "SHA-1")) return 160;
+    if (std.mem.eql(u8, hup, "SHA-256")) return 256;
+    if (std.mem.eql(u8, hup, "SHA-384")) return 384;
+    if (std.mem.eql(u8, hup, "SHA-512")) return 512;
+    return -1;
+}
+
+fn supportsIsValidCurve(ctx: *JSContext, alg_obj: JSValue): i64 {
+    const cv = unsafe { JS_GetPropertyStr(ctx, alg_obj, "namedCurve") };
+    defer JS_FreeValue(ctx, cv);
+    if (jsIsException(cv)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    if (jsIsUndefined(cv)) return 0; // omitted
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, cv, 0);
+    if (ptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (std.mem.eql(u8, s, "P-256")) return 256;
+    if (std.mem.eql(u8, s, "P-384")) return 384;
+    if (std.mem.eql(u8, s, "P-521")) return 528;
+    return -1;
+}
+
+fn supportsReadOptU32(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8!): i64 {
+    // Returns -2 if omitted/undefined, -1 if invalid, >=0 if valid integer
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsException(v)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    if (jsIsUndefined(v)) return -2;
+    let f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &f, v) != 0) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    if (!std.math.isFinite(f) || f < 0.0 || f > 4294967295.0 || @floor(f) != f) return -1;
+    return @as(i64, @intFromFloat(f));
+}
+
+fn supportsPropByteLen(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8!): i64 {
+    // Returns -2 if omitted/undefined, -1 if not BufferSource, >=0 byte length
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsException(v)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    if (jsIsUndefined(v)) return -2;
+    const bytes = webidlExtractBytes(ctx, v, std.heap.c_allocator) orelse {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    };
+    const blen: i64 = @as(i64, @intCast(bytes.len));
+    std.heap.c_allocator.free(bytes);
+    return blen;
+}
+
+fn supportsCheckRsaGenParams(ctx: *JSContext, alg_obj: JSValue): bool {
+    const hb = supportsHashBits(ctx, alg_obj);
+    if (hb < 0) return false;
+    const ml = supportsReadOptU32(ctx, alg_obj, "modulusLength");
+    if (ml == -1) return false;
+    if (ml >= 0 && ml < 4) return false;
+
+    const pe_v = unsafe { JS_GetPropertyStr(ctx, alg_obj, "publicExponent") };
+    defer JS_FreeValue(ctx, pe_v);
+    if (jsIsException(pe_v)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return false;
+    }
+    if (!jsIsUndefined(pe_v)) {
+        if (JS_GetTypedArrayType(pe_v) != 2) return false;
+        let pe_len: usize = 0;
+        const pe_ptr = JS_GetUint8Array(ctx, &pe_len, pe_v);
+        if (pe_ptr == null || pe_len == 0) return false;
+        const raw = unsafe { pe_ptr.?[0..pe_len] };
+        // Strip leading zeros
+        let start: usize = 0;
+        while (start < raw.len && raw[start] == 0) : (start += 1) {}
+        if (start == raw.len) return false; // 0
+        const trimmed = raw[start..];
+        // Must be odd and >= 3
+        if ((trimmed[trimmed.len - 1] & 1) == 0) return false;
+        if (trimmed.len == 1 && trimmed[0] < 3) return false;
+        // Must be < 2^modulusLength - 1 if modulusLength is specified
+        if (ml > 0) {
+            const first_byte = trimmed[0];
+            let top_bits: i64 = 0;
+            let b: u8 = first_byte;
+            while (b > 0) : (b >>= 1) {
+                top_bits += 1;
+            }
+            const bit_len: i64 = @as(i64, @intCast(trimmed.len - 1)) * 8 + top_bits;
+            if (bit_len > ml) return false;
+            if (bit_len == ml) {
+                // Check if equal to 2^ml - 1 (all ml bits are 1)
+                const expected_top: u8 = @as(u8, @intCast((@as(u16, 1) << @as(u4, @intCast(top_bits))) - 1));
+                let all_ones = (first_byte == expected_top);
+                if (all_ones) {
+                    let j: usize = 1;
+                    while (j < trimmed.len) : (j += 1) {
+                        if (trimmed[j] != 0xff) {
+                            all_ones = false;
+                            break;
+                        }
+                    }
+                }
+                if (all_ones) return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn supportsDerivedKeyReqBits(ctx: *JSContext, alg_val: JSValue): i64 {
+    // Returns -1 if unsupported/invalid, 0 if variable length, >0 if fixed/required bits
+    let buf: [64]u8 = [0; 64];
+    const up = supportsAlgUpper(ctx, alg_val, &buf) orelse return -1;
+    if (std.mem.eql(u8, up, "AES-CBC") || std.mem.eql(u8, up, "AES-CTR") ||
+        std.mem.eql(u8, up, "AES-GCM") || std.mem.eql(u8, up, "AES-KW") ||
+        std.mem.eql(u8, up, "AES-OCB")) {
+        if (alg_val.tag != JS_TAG_OBJECT) return 256;
+        const lv = supportsReadOptU32(ctx, alg_val, "length");
+        if (lv == -2) return 256;
+        if (lv == 128 || lv == 192 || lv == 256) return lv;
+        return -1;
+    }
+    if (std.mem.eql(u8, up, "CHACHA20-POLY1305")) return 256;
+    if (std.mem.eql(u8, up, "HMAC")) {
+        let hb: i64 = 256;
+        if (alg_val.tag == JS_TAG_OBJECT) {
+            hb = supportsHashBits(ctx, alg_val);
+            if (hb <= 0) return -1;
+            const lv = supportsReadOptU32(ctx, alg_val, "length");
+            if (lv == -1 || lv == 0) return -1;
+            if (lv > 0) return lv;
+        }
+        // Default HMAC key length is the hash block size: 512 for SHA-1/SHA-256, 1024 for SHA-384/SHA-512
+        if (hb == 160 || hb == 256) return 512;
+        return 1024;
+    }
+    if (std.mem.eql(u8, up, "HKDF") || std.mem.eql(u8, up, "PBKDF2") ||
+        std.mem.eql(u8, up, "KMAC128") || std.mem.eql(u8, up, "KMAC256")) {
+        return 0;
+    }
+    return -1;
+}
+
+@c fn qjs_subtle_supports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'supports' on 'SubtleCrypto': 2 arguments required.");
+    }
+    let op_len: usize = 0;
+    const op_ptr = JS_ToCStringLen2(ctx, &op_len, unsafe { argv[0] }, 0);
+    if (op_ptr == null) return jsException();
+    defer JS_FreeCString(ctx, op_ptr);
+    const op = unsafe { op_ptr.?[0..op_len] };
+
+    const alg_val = unsafe { argv[1] };
+    let alg_buf: [64]u8 = [0; 64];
+    const up = supportsAlgUpper(ctx, alg_val, &alg_buf) orelse return jsBool(false);
+    const is_obj = (alg_val.tag == JS_TAG_OBJECT);
+
+    const is_rsa = std.mem.eql(u8, up, "RSASSA-PKCS1-V1_5") || std.mem.eql(u8, up, "RSA-PSS") || std.mem.eql(u8, up, "RSA-OAEP");
+    const is_ec = std.mem.eql(u8, up, "ECDSA") || std.mem.eql(u8, up, "ECDH");
+    const is_okp_sign = std.mem.eql(u8, up, "ED25519") || std.mem.eql(u8, up, "ED448");
+    const is_okp_dh = std.mem.eql(u8, up, "X25519") || std.mem.eql(u8, up, "X448");
+    const is_mldsa = std.mem.eql(u8, up, "ML-DSA-44") || std.mem.eql(u8, up, "ML-DSA-65") || std.mem.eql(u8, up, "ML-DSA-87");
+    const is_mlkem = std.mem.eql(u8, up, "ML-KEM-512") || std.mem.eql(u8, up, "ML-KEM-768") || std.mem.eql(u8, up, "ML-KEM-1024");
+    const is_aes = std.mem.eql(u8, up, "AES-CBC") || std.mem.eql(u8, up, "AES-CTR") || std.mem.eql(u8, up, "AES-GCM") || std.mem.eql(u8, up, "AES-KW") || std.mem.eql(u8, up, "AES-OCB");
+    const is_chacha = std.mem.eql(u8, up, "CHACHA20-POLY1305");
+    const is_hmac = std.mem.eql(u8, up, "HMAC");
+    const is_kmac = std.mem.eql(u8, up, "KMAC128") || std.mem.eql(u8, up, "KMAC256");
+    const is_hash = std.mem.eql(u8, up, "SHA-1") || std.mem.eql(u8, up, "SHA-256") || std.mem.eql(u8, up, "SHA-384") || std.mem.eql(u8, up, "SHA-512") ||
+        std.mem.eql(u8, up, "SHA3-256") || std.mem.eql(u8, up, "SHA3-384") || std.mem.eql(u8, up, "SHA3-512") ||
+        std.mem.eql(u8, up, "CSHAKE128") || std.mem.eql(u8, up, "CSHAKE256");
+    const is_kdf = std.mem.eql(u8, up, "HKDF") || std.mem.eql(u8, up, "PBKDF2");
+
+    if (std.mem.eql(u8, op, "digest")) {
+        return jsBool(is_hash);
+    }
+
+    if (std.mem.eql(u8, op, "getPublicKey")) {
+        return jsBool(is_rsa || is_ec || is_okp_sign || is_okp_dh || is_mldsa || is_mlkem);
+    }
+
+    if (std.mem.eql(u8, op, "generateKey")) {
+        if (is_rsa) {
+            if (is_obj) return jsBool(supportsCheckRsaGenParams(ctx, alg_val));
+            return jsBool(true);
+        }
+        if (is_ec) {
+            if (is_obj) return jsBool(supportsIsValidCurve(ctx, alg_val) >= 0);
+            return jsBool(true);
+        }
+        if (is_okp_sign || is_okp_dh || is_mldsa || is_mlkem || is_chacha) {
+            return jsBool(true);
+        }
+        if (is_aes) {
+            if (is_obj) {
+                const lv = supportsReadOptU32(ctx, alg_val, "length");
+                if (lv == -2) return jsBool(true);
+                return jsBool(lv == 128 || lv == 192 || lv == 256);
+            }
+            return jsBool(true);
+        }
+        if (is_hmac) {
+            if (is_obj) {
+                if (supportsHashBits(ctx, alg_val) < 0) return jsBool(false);
+                const lv = supportsReadOptU32(ctx, alg_val, "length");
+                if (lv == -1 || lv == 0) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (is_kmac) {
+            if (is_obj) {
+                const lv = supportsReadOptU32(ctx, alg_val, "length");
+                if (lv == -1 || lv == 0) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, op, "importKey")) {
+        if (is_rsa) {
+            if (is_obj && supportsHashBits(ctx, alg_val) < 0) return jsBool(false);
+            return jsBool(true);
+        }
+        if (is_ec) {
+            if (is_obj && supportsIsValidCurve(ctx, alg_val) < 0) return jsBool(false);
+            return jsBool(true);
+        }
+        if (is_hmac) {
+            if (is_obj) {
+                if (supportsHashBits(ctx, alg_val) < 0) return jsBool(false);
+                const lv = supportsReadOptU32(ctx, alg_val, "length");
+                if (lv == -1 || lv == 0) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (is_okp_sign || is_okp_dh || is_mldsa || is_mlkem || is_aes || is_chacha || is_kmac || is_kdf) {
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, op, "exportKey")) {
+        return jsBool(is_rsa || is_ec || is_okp_sign || is_okp_dh || is_mldsa || is_mlkem || is_aes || is_chacha || is_hmac || is_kmac);
+    }
+
+    if (std.mem.eql(u8, op, "encrypt") || std.mem.eql(u8, op, "decrypt")) {
+        if (std.mem.eql(u8, up, "RSA-OAEP")) return jsBool(true);
+        if (std.mem.eql(u8, up, "AES-CBC")) {
+            if (is_obj) {
+                const iv_len = supportsPropByteLen(ctx, alg_val, "iv");
+                if (iv_len == -1 || (iv_len >= 0 && iv_len != 16)) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, up, "AES-CTR")) {
+            if (is_obj) {
+                const ctr_len = supportsPropByteLen(ctx, alg_val, "counter");
+                if (ctr_len == -1 || (ctr_len >= 0 && ctr_len != 16)) return jsBool(false);
+                const lv = supportsReadOptU32(ctx, alg_val, "length");
+                if (lv == -1 || (lv >= 0 && (lv == 0 || lv > 128))) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, up, "AES-GCM")) {
+            if (is_obj) {
+                const iv_len = supportsPropByteLen(ctx, alg_val, "iv");
+                if (iv_len == -1 || iv_len == 0) return jsBool(false);
+                const tl = supportsReadOptU32(ctx, alg_val, "tagLength");
+                if (tl == -1) return jsBool(false);
+                if (tl >= 0 && tl != 32 && tl != 64 && tl != 96 && tl != 104 && tl != 112 && tl != 120 && tl != 128) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, up, "AES-OCB")) return jsBool(true);
+        if (is_chacha) {
+            if (is_obj) {
+                const iv_len = supportsPropByteLen(ctx, alg_val, "iv");
+                if (iv_len == -1 || (iv_len >= 0 && iv_len != 12)) return jsBool(false);
+                const tl = supportsReadOptU32(ctx, alg_val, "tagLength");
+                if (tl == -1 || (tl >= 0 && tl != 128)) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, op, "sign") || std.mem.eql(u8, op, "verify")) {
+        if (std.mem.eql(u8, up, "RSASSA-PKCS1-V1_5") || std.mem.eql(u8, up, "RSA-PSS") || is_hmac || is_okp_sign || is_kmac) {
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, up, "ECDSA")) {
+            if (is_obj && supportsHashBits(ctx, alg_val) < 0) return jsBool(false);
+            return jsBool(true);
+        }
+        if (is_mldsa) {
+            if (is_obj) {
+                const clen = supportsPropByteLen(ctx, alg_val, "context");
+                if (clen == -1 || clen > 255) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, op, "wrapKey") || std.mem.eql(u8, op, "unwrapKey")) {
+        return jsBool(is_aes || is_chacha || std.mem.eql(u8, up, "RSA-OAEP"));
+    }
+
+    if (std.mem.eql(u8, op, "deriveBits") || std.mem.eql(u8, op, "deriveKey")) {
+        let max_bits: i64 = 0; // 0 = unbounded
+        let require_mult8 = false;
+        let allow_null_len = true;
+
+        if (std.mem.eql(u8, up, "HKDF")) {
+            require_mult8 = true;
+            allow_null_len = false;
+            if (is_obj) {
+                const hb = supportsHashBits(ctx, alg_val);
+                if (hb < 0) return jsBool(false);
+                if (hb > 0) max_bits = 255 * hb;
+            }
+        } else if (std.mem.eql(u8, up, "PBKDF2")) {
+            require_mult8 = true;
+            allow_null_len = false;
+            if (is_obj) {
+                if (supportsHashBits(ctx, alg_val) < 0) return jsBool(false);
+                const iters = supportsReadOptU32(ctx, alg_val, "iterations");
+                if (iters == -1 || iters == 0) return jsBool(false);
+            }
+        } else if (std.mem.eql(u8, up, "ECDH") || std.mem.eql(u8, up, "X25519") || std.mem.eql(u8, up, "X448")) {
+            if (std.mem.eql(u8, up, "X25519")) max_bits = 256
+            else if (std.mem.eql(u8, up, "X448")) max_bits = 448;
+            if (is_obj) {
+                const pub_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "public") };
+                defer JS_FreeValue(ctx, pub_v);
+                if (jsIsException(pub_v)) {
+                    const ex = JS_GetException(ctx);
+                    JS_FreeValue(ctx, ex);
+                    return jsBool(false);
+                }
+                if (!jsIsUndefined(pub_v)) {
+                    const pptr = JS_GetOpaque(pub_v, g_crypto_key_class_id);
+                    if (pptr == null) return jsBool(false);
+                    const pdata = unsafe { @as(*CryptoKeyData, @ptrCast(pptr.?)) };
+                    if (pdata.key_type != 0) return jsBool(false);
+                    if (std.mem.eql(u8, up, "ECDH")) {
+                        if (!std.mem.eql(u8, pdata.alg_name, "ECDH")) return jsBool(false);
+                        if (std.mem.eql(u8, pdata.named_curve, "P-256")) max_bits = 256
+                        else if (std.mem.eql(u8, pdata.named_curve, "P-384")) max_bits = 384
+                        else if (std.mem.eql(u8, pdata.named_curve, "P-521")) max_bits = 528
+                        else return jsBool(false);
+                    } else if (std.mem.eql(u8, up, "X25519")) {
+                        if (!std.mem.eql(u8, pdata.alg_name, "X25519")) return jsBool(false);
+                    } else if (std.mem.eql(u8, up, "X448")) {
+                        if (!std.mem.eql(u8, pdata.alg_name, "X448")) return jsBool(false);
+                    }
+                }
+            }
+        } else {
+            return jsBool(false);
+        }
+
+        if (std.mem.eql(u8, op, "deriveBits")) {
+            if (argc < 3 || jsIsUndefined(unsafe { argv[2] }) || jsIsNull(unsafe { argv[2] })) {
+                return jsBool(allow_null_len);
+            }
+            let lf: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &lf, unsafe { argv[2] }) != 0) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+                return jsBool(false);
+            }
+            if (!std.math.isFinite(lf) || lf < 0.0 || lf > 4294967295.0 || @floor(lf) != lf) return jsBool(false);
+            const lbits: i64 = @as(i64, @intFromFloat(lf));
+            if (require_mult8 && @mod(lbits, 8) != 0) return jsBool(false);
+            if (max_bits > 0 && lbits > max_bits) return jsBool(false);
+            return jsBool(true);
+        } else {
+            // deriveKey
+            if (argc < 3 || jsIsUndefined(unsafe { argv[2] }) || jsIsNull(unsafe { argv[2] })) return jsBool(false);
+            const req_bits = supportsDerivedKeyReqBits(ctx, unsafe { argv[2] });
+            if (req_bits < 0) return jsBool(false);
+            if (req_bits > 0) {
+                if (require_mult8 && @mod(req_bits, 8) != 0) return jsBool(false);
+                if (max_bits > 0 && req_bits > max_bits) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+    }
+
+    if (std.mem.eql(u8, op, "encapsulateBits") || std.mem.eql(u8, op, "decapsulateBits")) {
+        return jsBool(is_mlkem);
+    }
+
+    if (std.mem.eql(u8, op, "encapsulateKey") || std.mem.eql(u8, op, "decapsulateKey")) {
+        if (!is_mlkem) return jsBool(false);
+        if (argc < 3 || jsIsUndefined(unsafe { argv[2] }) || jsIsNull(unsafe { argv[2] })) return jsBool(false);
+        const add_alg = unsafe { argv[2] };
+        let abuf: [64]u8 = [0; 64];
+        const aup = supportsAlgUpper(ctx, add_alg, &abuf) orelse return jsBool(false);
+        if (std.mem.eql(u8, aup, "AES-CBC") || std.mem.eql(u8, aup, "AES-CTR") ||
+            std.mem.eql(u8, aup, "AES-GCM") || std.mem.eql(u8, aup, "AES-KW") ||
+            std.mem.eql(u8, aup, "AES-OCB")) {
+            if (add_alg.tag == JS_TAG_OBJECT) {
+                const lv = supportsReadOptU32(ctx, add_alg, "length");
+                if (lv != -2 && lv != 256) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, aup, "CHACHA20-POLY1305") || std.mem.eql(u8, aup, "HKDF") ||
+            std.mem.eql(u8, aup, "PBKDF2") || std.mem.eql(u8, aup, "KMAC128") || std.mem.eql(u8, aup, "KMAC256")) {
+            return jsBool(true);
+        }
+        if (std.mem.eql(u8, aup, "HMAC")) {
+            if (add_alg.tag == JS_TAG_OBJECT) {
+                if (supportsHashBits(ctx, add_alg) <= 0) return jsBool(false);
+                const lv = supportsReadOptU32(ctx, add_alg, "length");
+                if (lv != -2 && lv != 256) return jsBool(false);
+            }
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    return jsBool(false);
+}
+
 pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_crypto_key_class_id == 0) * = JS_NewClassID(rt, &g_crypto_key_class_id);
     if (g_crypto_key_pair_class_id == 0) * = JS_NewClassID(rt, &g_crypto_key_pair_class_id);
@@ -4492,7 +5437,7 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     * = JS_NewClass(rt, g_subtle_crypto_class_id, &subtle_def);
     webidlRegisterDescriptor(g_subtle_crypto_class_id, 0, "SubtleCrypto");
 
-    let crypto_def = JSClassDef { class_name: "Crypto", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    let crypto_def = JSClassDef { class_name: "Crypto", finalizer: qjs_crypto_finalizer, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_crypto_class_id, &crypto_def);
     webidlRegisterDescriptor(g_crypto_class_id, 0, "Crypto");
 
@@ -4524,7 +5469,7 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, subtle_proto, "generateKey", qjs_subtle_generate_key, 3);
     webidlDefineMethod(ctx, subtle_proto, "importKey", qjs_subtle_import_key, 5);
     webidlDefineMethod(ctx, subtle_proto, "exportKey", qjs_subtle_export_key, 2);
-    webidlDefineMethod(ctx, subtle_proto, "deriveBits", qjs_subtle_derive_bits, 3);
+    webidlDefineMethod(ctx, subtle_proto, "deriveBits", qjs_subtle_derive_bits, 2);
     webidlDefineMethod(ctx, subtle_proto, "deriveKey", qjs_subtle_derive_key, 5);
     webidlDefineMethod(ctx, subtle_proto, "encrypt", qjs_subtle_encrypt, 3);
     webidlDefineMethod(ctx, subtle_proto, "decrypt", qjs_subtle_decrypt, 3);
@@ -4532,15 +5477,22 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, subtle_proto, "verify", qjs_subtle_verify, 4);
     webidlDefineMethod(ctx, subtle_proto, "wrapKey", qjs_subtle_wrap_key, 4);
     webidlDefineMethod(ctx, subtle_proto, "unwrapKey", qjs_subtle_unwrap_key, 7);
+    webidlDefineMethod(ctx, subtle_proto, "getPublicKey", qjs_subtle_get_public_key, 2);
+    webidlDefineMethod(ctx, subtle_proto, "encapsulateBits", qjs_subtle_encapsulate_bits, 2);
+    webidlDefineMethod(ctx, subtle_proto, "decapsulateBits", qjs_subtle_decapsulate_bits, 3);
+    webidlDefineMethod(ctx, subtle_proto, "encapsulateKey", qjs_subtle_encapsulate_key, 5);
+    webidlDefineMethod(ctx, subtle_proto, "decapsulateKey", qjs_subtle_decapsulate_key, 6);
     webidlDefineToStringTag(ctx, subtle_proto, "SubtleCrypto");
     JS_SetClassProto(ctx, g_subtle_crypto_class_id, JS_DupValue(ctx, subtle_proto));
     const subtle_ctor = unsafe { JS_NewCFunction2(ctx, qjs_subtle_ctor, "SubtleCrypto", 0, JS_CFUNC_constructor, 0) };
+    webidlDefineMethod(ctx, subtle_ctor, "supports", qjs_subtle_supports, 2);
     * = JS_SetConstructor(ctx, subtle_ctor, subtle_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "SubtleCrypto", subtle_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, subtle_proto);
 
     // Crypto prototype & ctor
     const crypto_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, crypto_proto, "subtle", qjs_crypto_get_subtle, null);
     webidlDefineMethod(ctx, crypto_proto, "getRandomValues", qjs_crypto_get_random_values, 1);
     webidlDefineMethod(ctx, crypto_proto, "randomUUID", qjs_crypto_random_uuid, 0);
     webidlDefineToStringTag(ctx, crypto_proto, "Crypto");
@@ -4550,9 +5502,19 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Crypto", crypto_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, crypto_proto);
 
-    // Instantiate global crypto + subtle
+    // Instantiate global crypto + subtle (crypto exposed as readonly getter on global)
     const subtle_inst = JS_NewObjectClass(ctx, g_subtle_crypto_class_id);
     const crypto_inst = JS_NewObjectClass(ctx, g_crypto_class_id);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, crypto_inst, "subtle", subtle_inst, JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE); }
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "crypto", crypto_inst, JS_PROP_C_W_E); }
+    if (cdata := std.heap.c_allocator.create(CryptoData) catch null) {
+        cdata.* = CryptoData { subtle: subtle_inst };
+        * = JS_SetOpaque(crypto_inst, cdata);
+    } else {
+        JS_FreeValue(ctx, subtle_inst);
+    }
+    let crypto_data_arr: [1]JSValue = [ crypto_inst ];
+    const crypto_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_window_get_crypto, "get crypto", 0, 0, 1, @ptrCast(&crypto_data_arr[0])) };
+    JS_FreeValue(ctx, crypto_inst);
+    const crypto_atom = JS_NewAtom(ctx, "crypto");
+    * = JS_DefinePropertyGetSet(ctx, global_obj, crypto_atom, crypto_getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, crypto_atom);
 }

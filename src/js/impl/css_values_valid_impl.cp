@@ -194,9 +194,43 @@ fn callGlobalBool1Int(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1
     return jsToBool(vctx.ctx, res);
 }
 
+fn isValidColorBlendMode(t: []const u8): bool {
+    const BLEND_MODES: [16][]const u8 = [
+        "normal", "multiply", "screen", "overlay", "darken", "lighten",
+        "color-dodge", "color-burn", "hard-light", "soft-light",
+        "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+    ];
+    return inStringListIgnoreCase(t, BLEND_MODES[0..]);
+}
+
+fn isValidColorLayers(vctx: CssValCtx, t: []const u8): bool {
+    if (!startsWithIgnoreCase(t, "color-layers(") || !endsWith(t, ")")) return false;
+    const inner = trimCss(t[13 .. t.len - 1]);
+    if (inner.len == 0) return false;
+    const parts = splitTopLevelComma(vctx.alloc, inner);
+    if (parts.len == 0) return false;
+    let start_idx: usize = 0;
+    const p0 = trimCss(parts[0]);
+    if (p0.len == 0) return false;
+    if (isValidColorBlendMode(p0)) {
+        if (parts.len < 2) return false;
+        start_idx = 1;
+    }
+    let idx: usize = start_idx;
+    while (idx < parts.len) : (idx += 1) {
+        const pi = trimCss(parts[idx]);
+        if (pi.len == 0) return false;
+        if (!isValidColor(vctx, pi)) return false;
+    }
+    return true;
+}
+
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
+    if (startsWithIgnoreCase(t, "color-layers(") && endsWith(t, ")")) {
+        return isValidColorLayers(vctx, t);
+    }
     const is_comma_invalid = (startsWithIgnoreCase(t, "rgb(") || startsWithIgnoreCase(t, "rgba(") ||
         startsWithIgnoreCase(t, "hsl(") || startsWithIgnoreCase(t, "hsla(") ||
         startsWithIgnoreCase(t, "color(") || startsWithIgnoreCase(t, "hwb(") ||
@@ -2805,8 +2839,8 @@ fn isValidGridTemplateTracks(vctx: CssValCtx, v_lower: []const u8): bool {
                     continue;
                 }
                 rep_prev_line = false;
-                if (if (is_auto) !isGridFixedSize(vctx, rt) else !isGridTrackSize(vctx, rt)) return false;
-                if (!isGridFixedSize(vctx, rt)) has_non_fixed = true;
+                if (!isGridTrackSize(vctx, rt)) return false;
+                if (!is_auto && !isGridFixedSize(vctx, rt)) has_non_fixed = true;
                 rep_tracks += 1;
             }
             if (rep_tracks == 0) return false;

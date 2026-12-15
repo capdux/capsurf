@@ -5992,3 +5992,6 @@
 
 ### Phase 1689 (2026-12-15): +12 Files (0 Regressions) Past 9,910 (84.0% / 84.6% Runnable) — Calc-Size +5, WebIDL +4, CORS +3
 - **`calc-size()` Layout Evaluator & CORS/WebIDL Clean Sweep**: Adding `td_evalCalcSize` in `taffy_driver.cp` and fixing 3 CORS JS bugs + 6 WebIDL binding rules pushed total PASS past `9,910/11,795 (84.0%)` with 0 regressions across all 4 suites, leaving only 90 files to 10,000.
+
+### Phase 1690 (2026-12-15): +26 Files / +1,083 Subtests (0 Regressions) to 9,936 (84.2% / 84.8% Runnable) — 64 Files to 10,000!
+- **Grid Parsing 59/61 (99.87% Subtests) + ML-KEM & `SubtleCrypto.supports()`**: Zero-regression sweep across all 4 suites (`+13` grid parsing, `+6` WebCryptoAPI, `+4` color parsing, `+3` console) lifted CapSurf to `9,936/11,795` (`+598` files since Phase 1674).
