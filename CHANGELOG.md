@@ -8320,3 +8320,8 @@
 - `element_scroll_geom_impl.cp`, `timers_raf_impl.cp`, `observer_impl.cp`: fixed Zig `u4` overflow panic (eliminating 9 CRASHes), flushed active `IntersectionObserver`s at rAF frame end, and fixed `last_key`/Element `rootBounds`/containing-block chain/disconnected nodes/`rootMargin` rounding/`observe()` WebIDL (**`/intersection-observer/` `56/149 → 77/149 (+21)`**).
 - `css_values_valid_impl.cp`, `cssom_norm_impl.cp`: full `anchor()`/`anchor-size()`/`position-area` validation & canonical serialization (**`/css/css-anchor-position/` `63/82, 9,771/10,674 = 91.5%`**).
 - `test/stats.md`: **PASS = 7,691 / 11,795 (65.2%)**, **`FAIL = 2,779`**, **`TIMEOUT = 37`**, **`subtests PASS = 477,793 / 605,145 (79.0%)`**.
+
+### Phase 1666 (2026-12-15) — **+54 PASS Files (`65.7%`, +491 today!)**: `/cors/` **11/21 (+11)**, `/xhr/` **67/102 (+19)**, `/css/css-position/` **144/269 (+26)**
+- `src/net/cors.cp`, `src/js/impl/xhr_sse_impl.cp`, `src/eval/wpt_native_runner.cp`: exact-case `Access-Control-Allow-Origin`, MIME subtype `trimEnd`, XHR `open()`/`send()` WebIDL guards, `\u00XX` JSON escape, generic `.asis`/`pipe=header/status(...)`, and 18 native CORS/XHR resource handlers (**`/cors/` `0 → 11/21 (+11)`**, **`/xhr/` `48 → 67/102 (+19)`**).
+- `src/render/painter.cp`, `src/layout/taffy_driver.cp`: real CSS 2.1 Appendix E cross-tree stacking context deferred painting (`DeferredPaintItem`) and `TableCaption` relative offset (**`/css/css-position/` `144/269 (+26)`**).
+- `test/stats.md`: **PASS = 7,745 / 11,795 (65.7%)**, **`FAIL = 2,728`**, **`TIMEOUT = 37`**, **`subtests PASS = 478,212 / 605,414 (79.0%)`**.

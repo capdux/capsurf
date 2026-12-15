@@ -4756,7 +4756,7 @@ fn td_projectSubtree(
             }
         }
     } else if (node.style.position == .Relative
-        && (node.style.display.isInternalTableContainmentIneligible() || node.style.display == .TableCell))
+        && (node.style.display.isInternalTableContainmentIneligible() || node.style.display == .TableCell || node.style.display == .TableCaption))
     {
         // Taffy's table layout ignores `inset` on table-internal boxes (`tr`, `td`, `th`, `tbody`, etc.),
         // so apply CSS Position 3 relative offsets during projection.

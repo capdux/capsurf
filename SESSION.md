@@ -11388,3 +11388,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/intersection-observer/`**：**`56/149` → `77/149 (+21 整文件, 9 个 CRASH 全部清零!)`**（`element_scroll_geom_impl.cp` 修复 `u4` 溢出、`timers_raf_impl.cp` 每帧 rAF 末尾 `flushIntersectionObserversForCtx`、`observer_impl.cp` `last_key`/Element `rootBounds`/containing block 链/断开 DOM/舍入/`observe()` 校验）。
   - **`/css/css-anchor-position/`**：**`50/68` → `63/82 (9,771/10,674 = 91.5%!)`**（`css_values_valid_impl.cp` + `cssom_norm_impl.cp` 补齐 `anchor()`/`anchor-size()`/`position-area` 全套解析校验与序列化）。
   - SQLite `test/stats.db`: **`PASS = 7,691 / 11,795 (65.2%!)`** | **`FAIL = 2,779`** | **`TIMEOUT = 37 (-2!)`** | `PENDING = 1,288` | **`Subtests PASS = 477,793 / 605,145 (79.0%!)`**（可运行通过率 **`73.2%`**！）。
+- [2026-12-15 Phase 1666] [Agent] 三线再捷！单轮 **+54 PASS 文件**，冲破 **7,745 PASS**（今日累计已狂飙 **+491 PASS 文件、+178,035 PASS 子测试，接近旧节奏 10 倍！**）:
+  - **`/cors/`**：**`0/21` → `11/21 (+11 整文件, 229/395)`**；**`/xhr/`**：**`48/102` → `67/102 (+19 整文件, 183/220)`**（`src/net/cors.cp` 精确匹配 + MIME `trimEnd`、`src/js/impl/xhr_sse_impl.cp` `open()`/`send()` 校验、`src/eval/wpt_native_runner.cp` `\u00XX` 转义 + `.asis`/`pipe=` + 18 个 CORS/XHR 原生处理器）。
+  - **`/css/css-position/`**：**`144/269 (+26 整文件!)`**（`src/render/painter.cp` 实现 CSS 2.1 Appendix E 真正跨层级层叠上下文延迟绘制 + `src/layout/taffy_driver.cp` `TableCaption` 相对定位偏移）。
+  - SQLite `test/stats.db`: **`PASS = 7,745 / 11,795 (65.7%!)`**（可运行通过率 **`73.7%`**！） | **`FAIL = 2,728`** | `TIMEOUT = 37` | `PENDING = 1,285` | **`Subtests PASS = 478,212 / 605,414 (79.0%)`**。

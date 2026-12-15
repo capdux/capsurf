@@ -876,13 +876,28 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     if (m_opt == null) return jsException();
     const raw_method = m_opt.?;
     defer freeSlice(raw_method);
-    let upper_method = std.heap.c_allocator.alloc(u8, raw_method.len) catch return jsException();
+    if (!isValidHeaderName(raw_method)) {
+        return throwDOMException(ctx, "Failed to execute 'open' on 'XMLHttpRequest': Invalid HTTP method.", "SyntaxError");
+    }
+    if (std.ascii.eqlIgnoreCase(raw_method, "CONNECT") ||
+        std.ascii.eqlIgnoreCase(raw_method, "TRACE") ||
+        std.ascii.eqlIgnoreCase(raw_method, "TRACK"))
+    {
+        return throwDOMException(ctx, "Failed to execute 'open' on 'XMLHttpRequest': Forbidden HTTP method.", "SecurityError");
+    }
+    const is_std_method = std.ascii.eqlIgnoreCase(raw_method, "DELETE") ||
+        std.ascii.eqlIgnoreCase(raw_method, "GET") ||
+        std.ascii.eqlIgnoreCase(raw_method, "HEAD") ||
+        std.ascii.eqlIgnoreCase(raw_method, "OPTIONS") ||
+        std.ascii.eqlIgnoreCase(raw_method, "POST") ||
+        std.ascii.eqlIgnoreCase(raw_method, "PUT");
+    let norm_method = std.heap.c_allocator.alloc(u8, raw_method.len) catch return jsException();
     let mi: usize = 0;
     while (mi < raw_method.len) : (mi += 1) {
-        upper_method[mi] = std.ascii.toUpper(raw_method[mi]);
+        norm_method[mi] = if (is_std_method) std.ascii.toUpper(raw_method[mi]) else raw_method[mi];
     }
     freeSlice(d.method);
-    d.method = upper_method;
+    d.method = norm_method;
 
     let resolved = UrlPartsOut{ href: "", origin: "" };
     if (resolveUrlParts(ctx, unsafe { argv[1] }, &resolved)) {
@@ -1759,7 +1774,7 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     const ptr = webidlCheckBrand(ctx, this_val, g_xhr_class_id);
     if (ptr == null) return jsException();
     const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
-    if (d.ready_state != 1) {
+    if (d.ready_state != 1 || d.sent_flag) {
         return throwDOMException(ctx, "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
     }
     d.sent_flag = true;

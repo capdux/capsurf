@@ -95,7 +95,7 @@ fn isSafelistContentType(value: []const u8): bool {
     if (semi_idx := std.mem.indexOfScalar(u8, rest, ';')) {
         subtype_raw = rest[0..semi_idx];
     }
-    const subtype_part = std.mem.trim(u8, subtype_raw, " \t\r\n");
+    const subtype_part = std.mem.trimEnd(u8, subtype_raw, " \t\r\n");
     if (!isHttpToken(subtype_part)) return false;
 
     if (std.ascii.eqlIgnoreCase(type_part, "application") && std.ascii.eqlIgnoreCase(subtype_part, "x-www-form-urlencoded")) {
@@ -217,7 +217,7 @@ pub fn checkCorsResponse(
         return true;
     }
 
-    return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
+    return std.mem.eql(u8, trimmed_origin, origin);
 }
 
 pub fn checkCorsResponseStrict(
@@ -233,11 +233,11 @@ pub fn checkCorsResponseStrict(
     if (credentials_include) {
         if (std.mem.eql(u8, trimmed_origin, "*")) return false;
         if (!std.mem.eql(u8, stripHttpWhitespace(allow_credentials_hdr), "true")) return false;
-        return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
+        return std.mem.eql(u8, trimmed_origin, origin);
     }
 
     if (std.mem.eql(u8, trimmed_origin, "*")) return true;
-    return std.ascii.eqlIgnoreCase(trimmed_origin, origin) || std.mem.eql(u8, trimmed_origin, origin);
+    return std.mem.eql(u8, trimmed_origin, origin);
 }
 
 pub fn checkCorsPreflight(

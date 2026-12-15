@@ -5893,3 +5893,8 @@
   - **20th full 100.0% directory**: `/css/css-text/i18n/` **`31/31 (417/417)`** via CJK/Emoji width preservation, CSS Text 3 §5.3 `line-break`, and post-wrap inline sibling alignment.
   - `/intersection-observer/` **`56 → 77/149 (+21)`** with 0 crashes after fixing `sgGetBorderWidthPx` `u4` overflow and rAF-end `flushIntersectionObserversForCtx`.
   - `/css/css-anchor-position/` **`63/82 (9,771/10,674 = 91.5%)`** via full `anchor()`/`anchor-size()`/`position-area` validation and normalization.
+
+### Phase 1666 (2026-12-15)
+- **+54 PASS files (`7,745 / 11,795 = 65.7%`, runnable `73.7%`, +491 PASS files today!)**:
+  - Real CSS 2.1 Appendix E cross-tree stacking context deferred painting in `painter.cp` + `TableCaption` relative offset flipped **+26** files in `/css/css-position/` (`144/269`).
+  - CORS exact-case origin matching, XHR `open`/`send` guards, generic `.asis`/`pipe=`, and 18 native CORS/XHR resource handlers flipped **`/cors/` `0 → 11/21 (+11)`** and **`/xhr/` `48 → 67/102 (+19)`**.
