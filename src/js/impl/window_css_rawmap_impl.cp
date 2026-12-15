@@ -362,6 +362,7 @@ fn rwHasRelToken(rel_raw: []const u8, token: []const u8): bool {
 fn rwStripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (rwIndexOf(s, "/*") == null) return s;
     let out: std.ArrayListUnmanaged(u8) = .empty;
+    let had_cycle = false;
     let i: usize = 0;
     while (i < s.len) {
         if (i + 1 < s.len && s[i] == '/' && s[i + 1] == '*') {
@@ -1343,6 +1344,7 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
 
 fn rwReplaceCurrentColor(alloc: std.mem.Allocator, col_val: []const u8, resolved_col: []const u8): []const u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
+    let had_cycle = false;
     let i: usize = 0;
     const target = "currentcolor";
     while (i < col_val.len) {
@@ -2502,6 +2504,7 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
     if (!rwHasVarOrEnvCall(val)) return val;
 
     let out: std.ArrayListUnmanaged(u8) = .empty;
+    let had_cycle = false;
     let i: usize = 0;
     while (i < val.len) {
         const idx_opt = rwFindNextVarOrEnv(val, i);
@@ -2629,10 +2632,22 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
 
         if (rep == null) {
             const cur_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
-            if (cur_cycled) return null;
+            if (cur_cycled) {
+                had_cycle = true;
+                i = j;
+                continue;
+            }
             if (has_fallback) {
                 rep = if (rwHasVarOrEnvCall(fallback)) rwSubstituteStr(st, fallback, depth + 1) else fallback;
-                if (rep == null) return null;
+                if (rep == null) {
+                    const post_cycled = st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]);
+                    if (post_cycled) {
+                        had_cycle = true;
+                        i = j;
+                        continue;
+                    }
+                    return null;
+                }
             } else {
                 return null;
             }
@@ -2643,7 +2658,50 @@ fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const
         i = j;
     }
 
+    if (had_cycle) return null;
     return out.items;
+}
+
+fn rwMarkCycleReachable(st: *VarResolverState, start_name: []const u8) {
+    let queue: std.ArrayListUnmanaged([]const u8) = .empty;
+    let seen: std.StringHashMapUnmanaged(u8) = .empty;
+    queue.append(st.alloc, start_name) catch return;
+    seen.put(st.alloc, start_name, 1) catch return;
+    let qi: usize = 0;
+    while (qi < queue.items.len && qi < 128) : (qi += 1) {
+        const cur_name = queue.items[qi];
+        const raw_v = st.custom_raw.get(cur_name) ?? continue;
+        let pos: usize = 0;
+        while (pos + 4 <= raw_v.len) {
+            const found_opt = rwFindNextVarOrEnv(raw_v, pos);
+            if (found_opt == null) break;
+            const fidx = found_opt.?;
+            pos = fidx + 4;
+            if (!rwEqlIgnoreCase(raw_v[fidx .. fidx + 4], "var(")) continue;
+            let k = fidx + 4;
+            while (k < raw_v.len && rwIsWs(raw_v[k])) : (k += 1) {}
+            const n_start = k;
+            while (k < raw_v.len && !rwIsWs(raw_v[k]) && raw_v[k] != ',' && raw_v[k] != ')') : (k += 1) {}
+            const target = raw_v[n_start..k];
+            if (!rwStartsWith(target, "--") || target.len <= 2) continue;
+            const tk = std.fmt.allocPrint(st.alloc, "prop:{s}", .{target}) catch continue;
+            if (st.visiting_set.contains(tk)) {
+                let si: usize = 0;
+                while (si < st.visiting_stack.items.len) : (si += 1) {
+                    if (std.mem.eql(u8, st.visiting_stack.items[si], tk)) {
+                        let ci = si;
+                        while (ci < st.visiting_stack.items.len) : (ci += 1) {
+                            st.cycled_custom.put(st.alloc, st.visiting_stack.items[ci], 1) catch {};
+                        }
+                        break;
+                    }
+                }
+            } else if (st.cycled_custom.contains(tk) && !seen.contains(target)) {
+                seen.put(st.alloc, target, 1) catch {};
+                queue.append(st.alloc, target) catch {};
+            }
+        }
+    }
 }
 
 fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
@@ -2665,7 +2723,12 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         }
         return null;
     }
-    if (st.cycled_custom.contains(visit_key)) return null;
+    if (st.cycled_custom.contains(visit_key)) {
+        if (st.visiting_stack.items.len > 0) {
+            rwMarkCycleReachable(st, name);
+        }
+        return null;
+    }
     if (!st.track_visited) {
         if (res_cached := st.resolved_custom.get(name)) return res_cached;
     }
@@ -2696,7 +2759,6 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
     * = st.visiting_set.remove(visit_key);
 
     if (st.cycled_custom.contains(visit_key) || res == null) {
-        st.cycled_custom.put(st.alloc, visit_key, 1) catch {};
         return null;
     }
     const resolved_val = res.?;
@@ -2752,6 +2814,10 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                     }
                 }
             }
+            if (init_v := rwResolveRegisteredInitialValue(st, name)) {
+                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                return init_v;
+            }
             return null;
         }
         if (is_inh) {
@@ -2765,9 +2831,19 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                     }
                 }
             }
+            if (init_v := rwResolveRegisteredInitialValue(st, name)) {
+                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                return init_v;
+            }
             return null;
         }
-        if (is_init) return null;
+        if (is_init) {
+            if (init_v := rwResolveRegisteredInitialValue(st, name)) {
+                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                return init_v;
+            }
+            return null;
+        }
         return null;
     }
     st.resolved_custom.put(st.alloc, name, resolved_val) catch {};
@@ -2965,6 +3041,10 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     const exp_fn = rwGetPropStr(ctx, global_obj, "__capsurf_expandShorthand");
     defer JS_FreeValue(ctx, exp_fn);
     const has_exp_fn = JS_IsFunction(ctx, exp_fn);
+
+    const var_seq_map = rwGetPropStr(ctx, computed_map, "_varDeclSeq");
+    defer JS_FreeValue(ctx, var_seq_map);
+    const has_var_seq = rwIsValidObj(var_seq_map);
 
     let restored_from_shorthand: std.StringHashMapUnmanaged(u8) = .empty;
 
@@ -3172,6 +3252,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     } else {
                         defer JS_FreeValue(ctx, exp);
                         if (JS_IsArray(exp)) {
+                            const sh_seq = if (has_var_seq) rwGetIntProp(ctx, var_seq_map, rwDupeZ(alloc, item.key).ptr, 0) else 0;
                             const elen = rwGetArrayLen(ctx, exp);
                             let ei: u32 = 0;
                             while (ei < elen) : (ei += 1) {
@@ -3184,9 +3265,14 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 defer JS_FreeValue(ctx, p1);
                                 if (JS_ToBool(ctx, p0) > 0 && p1.tag != JS_TAG_UNDEFINED) {
                                     const pk = rwToStringOrEmpty(ctx, alloc, p0);
-                                    if (!rwMapHas(ctx, computed_map, pk)) {
+                                    const pk_kz = if (has_var_seq) rwDupeZ(alloc, pk) else rwDupeZ(alloc, "");
+                                    const pk_seq = if (has_var_seq) rwGetIntProp(ctx, var_seq_map, pk_kz.ptr, 0) else 0;
+                                    if (!rwMapHas(ctx, computed_map, pk) || (sh_seq > 0 && sh_seq > pk_seq)) {
                                         const pv = rwToStringOrEmpty(ctx, alloc, p1);
                                         rwMapSetStr(ctx, computed_map, pk, pv);
+                                        if (has_var_seq && sh_seq > 0) {
+                                            * = JS_SetPropertyStr(ctx, var_seq_map, pk_kz.ptr, jsInt(sh_seq));
+                                        }
                                     }
                                 }
                             }
@@ -5455,6 +5541,8 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     rwDeletePropStr(ctx, computed_map, "_inheritedSnap");
     rwDeletePropStr(ctx, computed_map, "_prevLayerSnap");
     rwDeletePropStr(ctx, computed_map, "_prevRuleSnap");
+    rwDeletePropStr(ctx, computed_map, "_varDeclSeq");
+    rwDeletePropStr(ctx, computed_map, "_varDeclSeqCounter");
 
     // Canonicalize & validate registered custom properties at computed-value time
     {

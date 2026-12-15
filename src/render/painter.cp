@@ -3753,6 +3753,7 @@ fn paintImgSvgBg(
     src: []const u8,
     doc_url: []const u8,
     box_rect: Rect,
+    pos_rect: Rect,
     parent_clip: ClipRect?,
     fit: ObjectFit,
     pos: ObjectPos,
@@ -3788,7 +3789,7 @@ fn paintImgSvgBg(
     const tile = if (is_img_elem)
         ObjectViewBoxRect{ width: box_rect.width, height: box_rect.height }
     else
-        computeBgSvgTileSize(box_rect.width, box_rect.height, svg_node, fit, w_kind, w_val, h_kind, h_val);
+        computeBgSvgTileSize(pos_rect.width, pos_rect.height, svg_node, fit, w_kind, w_val, h_kind, h_val);
     if (!std.math.isFinite(tile.width) || !std.math.isFinite(tile.height) || tile.width <= 0.0 || tile.height <= 0.0) return;
 
     let img_clip = ClipRect.fromRect(box_rect);
@@ -3825,8 +3826,8 @@ fn paintImgSvgBg(
         return;
     }
 
-    const tx_info = computeBgAxisTiling(box_rect.x, box_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
-    const ty_info = computeBgAxisTiling(box_rect.y, box_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
+    const tx_info = computeBgAxisTiling(pos_rect.x, pos_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
+    const ty_info = computeBgAxisTiling(pos_rect.y, pos_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
     let yi: usize = 0;
     while (yi < ty_info.count) : (yi += 1) {
         const ty = ty_info.start + @as(f32, @floatFromInt(yi)) * ty_info.step;
@@ -3845,7 +3846,7 @@ fn paintImgSvg(
     img_rect: Rect,
     parent_clip: ClipRect?,
 ) {
-    paintImgSvgBg(canvas, allocator, src, "", img_rect, parent_clip, ObjectFit.Fill, ObjectPos{}, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+    paintImgSvgBg(canvas, allocator, src, "", img_rect, img_rect, parent_clip, ObjectFit.Fill, ObjectPos{}, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
 }
 
 pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
@@ -4049,6 +4050,7 @@ fn paintPngBg(
     src: []const u8,
     doc_url: []const u8,
     box_rect: Rect,
+    pos_rect: Rect,
     parent_clip: ClipRect?,
     fit: ObjectFit,
     pos: ObjectPos,
@@ -4076,11 +4078,11 @@ fn paintPngBg(
     }
     const nw: f32 = @floatFromInt(img_w);
     const nh: f32 = @floatFromInt(img_h);
-    const tile = computeBgTileSize(box_rect.width, box_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, h_kind, h_val);
+    const tile = computeBgTileSize(pos_rect.width, pos_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, h_kind, h_val);
     if (!std.math.isFinite(tile.width) || !std.math.isFinite(tile.height) || tile.width <= 0.0 || tile.height <= 0.0) return;
     const clip_box = intersectBoxClip(box_rect, parent_clip);
-    const tx_info = computeBgAxisTiling(box_rect.x, box_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
-    const ty_info = computeBgAxisTiling(box_rect.y, box_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
+    const tx_info = computeBgAxisTiling(pos_rect.x, pos_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
+    const ty_info = computeBgAxisTiling(pos_rect.y, pos_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
     const dst_w = @as(u32, @intFromFloat(@max(1.0, @round(tx_info.tile_len))));
     const dst_h = @as(u32, @intFromFloat(@max(1.0, @round(ty_info.tile_len))));
     let yi: usize = 0;
@@ -4107,7 +4109,7 @@ fn paintBackgroundImage(
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
     if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-        paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, parent_clip, fit, pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+        paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, box_rect, parent_clip, fit, pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
         return;
     }
     const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
@@ -4785,6 +4787,38 @@ struct BidiCharItem {
     color: CssColor = CssColor.rgb(0, 0, 0),
     font_size: f32 = 16.0,
     visible: bool = true,
+    is_ahem: bool = false,
+    spacer_w: f32 = 0.0,
+}
+
+fn isSimpleLtrAsciiText(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        const is_alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+        const is_ws = (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n');
+        if (!is_alpha && !is_ws) return false;
+    }
+    return true;
+}
+
+fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return false;
+    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Text) {
+            if (!isSimpleLtrAsciiText(cn.text_content)) return true;
+        } else if (cn.node_type == NodeType.Element) {
+            const cst = &styles[@as(usize, ch)];
+            if (!isBlockOrOutOfFlowForBidi(cn, cst)) {
+                if (cst.unicode_bidi != UnicodeBidi.Normal || cst.is_dir_auto) return true;
+                if (subtreeNeedsBidiReorder(doc, styles, ch, depth + 1)) return true;
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return false;
 }
 
 fn isBlockOrOutOfFlowForBidi(node: *const NodeData, st: *const ComputedStyle): bool {
@@ -4843,10 +4877,16 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     if (st.display.isNone() || st.display.isInline()) return false;
     if (node.hasTag("svg") || node.hasTag("input") || node.hasTag("textarea") || node.hasTag("script") || node.hasTag("style")) return false;
     if (!hasDirectInlineText(doc, styles, block_id, 0)) return false;
-    if (st.direction == Direction.Rtl || st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride || st.unicode_bidi == UnicodeBidi.Plaintext) {
+    if (st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride || st.unicode_bidi == UnicodeBidi.Plaintext) {
         return true;
     }
-    return subtreeHasInlineBidiSignal(doc, styles, block_id, 0);
+    if (st.direction == Direction.Rtl) {
+        return subtreeNeedsBidiReorder(doc, styles, block_id, 0);
+    }
+    if (subtreeHasInlineBidiSignal(doc, styles, block_id, 0)) {
+        return subtreeNeedsBidiReorder(doc, styles, block_id, 0);
+    }
+    return false;
 }
 
 fn findFirstVisibleTextRect(doc: *const Document, styles: []const ComputedStyle, rects: []const Rect, node_id: NodeId, depth: usize): Rect? {
@@ -4894,6 +4934,9 @@ fn collectInlineBidiItems(
     node_id: NodeId,
     parent_style_id: NodeId,
     group_opacity: f32,
+    block_w: f32,
+    vw: f32,
+    vh: f32,
     buf: []BidiCharItem,
     count: *usize,
     depth: usize,
@@ -4908,6 +4951,7 @@ fn collectInlineBidiItems(
             const col = if (group_opacity < 1.0) scaleColorAlpha(raw_fill, group_opacity) else raw_fill;
             const vis = (ps.visibility == Visibility.Visible);
             const fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
+            const is_ahem = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
             let ti: usize = 0;
             while (ti < cn.text_content.len) {
                 const cp = decodeUtf8Next(cn.text_content, &ti);
@@ -4916,6 +4960,7 @@ fn collectInlineBidiItems(
                     color: col,
                     font_size: fsz,
                     visible: vis,
+                    is_ahem: is_ahem,
                 });
             }
         } else if (cn.node_type == NodeType.Element) {
@@ -4923,6 +4968,16 @@ fn collectInlineBidiItems(
             if (isBlockOrOutOfFlowForBidi(cn, cst)) {
                 ch = cn.next_sibling;
                 continue;
+            }
+            const cf = if (cst.font_size_px > 0.0) cst.font_size_px else 16.0;
+            const left_inset = cst.margin_left.resolvePx(block_w, cf, 16.0, vw, vh)
+                + cst.border_left_width
+                + cst.padding_left.resolvePx(block_w, cf, 16.0, vw, vh);
+            const right_inset = cst.padding_right.resolvePx(block_w, cf, 16.0, vw, vh)
+                + cst.border_right_width
+                + cst.margin_right.resolvePx(block_w, cf, 16.0, vw, vh);
+            if (left_inset > 0.0) {
+                pushBidiItem(buf, count, BidiCharItem { cp: 0xE001, visible: false, spacer_w: left_inset });
             }
             const ub = cst.unicode_bidi;
             const is_rtl = cst.direction.isRtl();
@@ -4943,7 +4998,7 @@ fn collectInlineBidiItems(
                 pushBidiItem(buf, count, BidiCharItem { cp: emb_cp, visible: false });
             }
 
-            collectInlineBidiItems(doc, styles, ch, ch, group_opacity, buf, count, depth + 1);
+            collectInlineBidiItems(doc, styles, ch, ch, group_opacity, block_w, vw, vh, buf, count, depth + 1);
 
             if (ub == UnicodeBidi.Isolate) {
                 pushBidiItem(buf, count, BidiCharItem { cp: CP_PDI, visible: false });
@@ -4952,6 +5007,9 @@ fn collectInlineBidiItems(
                 pushBidiItem(buf, count, BidiCharItem { cp: CP_PDI, visible: false });
             } else if (ub == UnicodeBidi.BidiOverride || ub == UnicodeBidi.Embed) {
                 pushBidiItem(buf, count, BidiCharItem { cp: CP_PDF, visible: false });
+            }
+            if (right_inset > 0.0) {
+                pushBidiItem(buf, count, BidiCharItem { cp: 0xE001, visible: false, spacer_w: right_inset });
             }
         }
         ch = cn.next_sibling;
@@ -4986,8 +5044,20 @@ fn drawBidiParagraphLine(
     let k: usize = 0;
     while (k < vis_n) : (k += 1) {
         const it = items[order[k]];
+        if (it.spacer_w > 0.0) {
+            cursor_x += it.spacer_w;
+            continue;
+        }
         const cp = it.cp;
         if (cp == '\n' || cp == '\r' || cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) {
+            continue;
+        }
+        if (it.is_ahem) {
+            const ahem_adv = it.font_size;
+            if (it.visible && it.color.a > 0 && cp > 32) {
+                canvas.fillRectClipped(cursor_x, draw_y, ahem_adv, ahem_adv, it.color, clip);
+            }
+            cursor_x += ahem_adv;
             continue;
         }
         if (cp < 128) {
@@ -5068,11 +5138,20 @@ fn paintBlockBidiParagraphs(
     const st = &styles[@as(usize, block_id)];
     let items: [1024]BidiCharItem = [BidiCharItem{}; 1024];
     let count: usize = 0;
-    collectInlineBidiItems(doc, styles, block_id, block_id, group_opacity, items[0..], &count, 0);
+    const block_has_override = (st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride);
+    if (block_has_override) {
+        const ov_cp = if (st.direction.isRtl()) CP_RLO else CP_LRO;
+        pushBidiItem(items[0..], &count, BidiCharItem { cp: ov_cp, visible: false });
+    }
+    collectInlineBidiItems(doc, styles, block_id, block_id, group_opacity, block_rect.width, vw, vh, items[0..], &count, 0);
+    if (block_has_override) {
+        pushBidiItem(items[0..], &count, BidiCharItem { cp: CP_PDF, visible: false });
+    }
     if (count == 0) return;
 
     const fsz = if (st.font_size_px > 0.0) st.font_size_px else 16.0;
-    const scaled_h = if (fsz >= 14.0) (fsz * 0.75) else 8.0;
+    const block_is_ahem = (st.hasFontFamily("ahem") || st.webfont.is_ahem);
+    const scaled_h = if (block_is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
     const pad_l = st.padding_left.resolvePx(block_rect.width, fsz, 16.0, vw, vh);
     const pad_t = st.padding_top.resolvePx(block_rect.height, fsz, 16.0, vw, vh);
     const content_x = block_rect.x + st.border_left_width + pad_l;
@@ -5149,6 +5228,7 @@ fn paintBlockBidiParagraphs(
                         color: it.color,
                         font_size: it.font_size,
                         visible: it.visible,
+                        is_ahem: it.is_ahem,
                     });
                     in_ws = true;
                 }
@@ -5186,8 +5266,8 @@ fn paintBlockBidiParagraphs(
         start_y = tr.y - eff_scroll_dy;
         text_h = tr.height;
     }
-    const draw_y = if (fsz >= 14.0) (start_y + @max(0.0, (text_h - scaled_h) * 0.5)) else (start_y + 2.0);
-    const draw_x = if (fsz >= 14.0) start_x else (start_x + 1.0);
+    const draw_y = if (block_is_ahem || fsz >= 14.0) (start_y + @max(0.0, (text_h - scaled_h) * 0.5)) else (start_y + 2.0);
+    const draw_x = if (block_is_ahem || fsz >= 14.0) start_x else (start_x + 1.0);
     drawBidiParagraphLine(canvas, seg, base_rtl, draw_x, draw_y, fsz, clip);
 }
 
@@ -6192,10 +6272,14 @@ fn paintNodeRecursive(
                     else
                         computeNodePaddingRect(paint_box_r, effective_paint_style);
                     const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
+                    const bg_pos_rect = if (style.bg_attachment_fixed)
+                        Rect{ x: 0.0, y: 0.0, width: vw, height: vh, visible: true }
+                    else
+                        bg_rect;
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                        paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
+                        paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
+                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
                     }
                 }
             }
@@ -6208,7 +6292,7 @@ fn paintNodeRecursive(
         if (src := replaced_src) {
             const content_rect = computeNodeContentRect(r, style, effective_paint_style, vw, vh);
             if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-                paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+                paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
             } else {
                 paintBackgroundImage(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, style.object_view_box);
             }
@@ -7680,9 +7764,9 @@ fn renderDocumentToCanvas(
                     };
                     const bg_src = src_style.bg_image_url_buf[0..src_style.bg_image_url_len];
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                        paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
+                        paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y);
+                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y);
                     }
                 }
             }

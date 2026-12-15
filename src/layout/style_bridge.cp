@@ -894,7 +894,8 @@ pub fn toTaffyStyle(cv: *const stylo.ComputedValues): taffy.Style {
     s.grid_auto_flow = sb_mapGridAutoFlow(cv);
 
     // Table
-    s.table_layout = sb_mapTableLayout(cv.box.table_layout);
+    // CSS 2.1 §17.5.2.1: `table-layout: fixed` with `width: auto` uses automatic table layout.
+    s.table_layout = if (cv.box.table_layout == .Fixed && s.size.width.isAuto()) .Auto else sb_mapTableLayout(cv.box.table_layout);
     s.border_collapse = sb_mapBorderCollapse(cv.inherited_table.border_collapse);
     s.caption_side = if (cv.inherited_table.caption_side == .Bottom) .Bottom else .Top;
     s.border_spacing_h = if (cv.inherited_table.border_spacing_h_px > 0.0) cv.inherited_table.border_spacing_h_px else 0.0;

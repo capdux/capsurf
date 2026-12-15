@@ -5285,6 +5285,40 @@ fn td_buildTaffySubtree(
                 child_orders.items[sj] = key_ord;
             }
         }
+        // CSS 2.1 §17.2.1: `direction: rtl` on `table` / `inline-table` orders table columns right-to-left.
+        if ((node.kind == .TableRow || node.style.display == .TableRow) && child_taffy_ids.items.len > 1) {
+            let tbl_rtl = false;
+            let anc_bid = node.parent;
+            let anc_guard: usize = 0;
+            while (anc_bid != NULL_BOX_ID && @as(usize, anc_bid) < ctx.box_tree.nodes.items.len && anc_guard < 8) : (anc_guard += 1) {
+                const anc = &ctx.box_tree.nodes.items[@as(usize, anc_bid)];
+                if (anc.style.display == .Table || anc.style.display == .InlineTable) {
+                    if (tcv := td_getComputedValues(ctx.styles, anc.dom_node)) {
+                        tbl_rtl = (tcv.inherited_box.direction == .Rtl);
+                    } else {
+                        tbl_rtl = (anc.style.taffy_style.direction == .Rtl);
+                    }
+                    break;
+                }
+                anc_bid = anc.parent;
+            }
+            if (tbl_rtl) {
+                let lo: usize = 0;
+                let hi: usize = child_taffy_ids.items.len - 1;
+                while (lo < hi) {
+                    const tmp_tid = child_taffy_ids.items[lo];
+                    child_taffy_ids.items[lo] = child_taffy_ids.items[hi];
+                    child_taffy_ids.items[hi] = tmp_tid;
+                    if (lo < child_box_ids.items.len && hi < child_box_ids.items.len) {
+                        const tmp_bid = child_box_ids.items[lo];
+                        child_box_ids.items[lo] = child_box_ids.items[hi];
+                        child_box_ids.items[hi] = tmp_bid;
+                    }
+                    lo += 1;
+                    hi -= 1;
+                }
+            }
+        }
     }
 
     let is_ifc_wrap_block: bool = false;

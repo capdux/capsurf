@@ -1013,6 +1013,16 @@ fn wcrHasInvalidVarCall(hay: []const u8): bool {
             if (valid_prev) {
                 let j = i + 4;
                 while (j < hay.len && wcrIsWs(hay[j])) : (j += 1) {}
+                if (j + 6 <= hay.len && std.ascii.eqlIgnoreCase(hay[j .. j + 6], "ident(")) {
+                    let pd: i32 = 1;
+                    j += 6;
+                    while (j < hay.len && pd > 0) : (j += 1) {
+                        if (hay[j] == '(') pd += 1 else if (hay[j] == ')') pd -= 1;
+                    }
+                    while (j < hay.len && wcrIsWs(hay[j])) : (j += 1) {}
+                    if (j < hay.len && hay[j] != ',' && hay[j] != ')') return true;
+                    continue;
+                }
                 if (j + 2 >= hay.len || hay[j] != '-' || hay[j + 1] != '-') return true;
                 j += 2;
                 let name_len: usize = 0;
@@ -1152,6 +1162,9 @@ fn wcrSetDecl(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, k: []const 
     if (!is_imp && wcrSetHas(wctx.ctx, imp_set, k)) return;
     wcrMapSetStr(wctx.ctx, computed_map, k, v);
     if (is_imp) wcrSetAdd(wctx.ctx, imp_set, k);
+    if (!wcrStartsWith(k, "--")) {
+        wcrBumpVarDeclSeq(wctx, computed_map, k, false);
+    }
     if (wcrEql(k, "overflow-x") || wcrEql(k, "overflow-y") || wcrEql(k, "overflow-block") || wcrEql(k, "overflow-inline")) {
         let seq_map = JS_GetPropertyStr(wctx.ctx, computed_map, "_ovSeq");
         if (!wcrIsValidObj(seq_map)) {
@@ -1165,6 +1178,21 @@ fn wcrSetDecl(wctx: WcrCtx, computed_map: JSValue, imp_set: JSValue, k: []const 
         const kz = wcrDupeZ(wctx.alloc, k);
         * = JS_SetPropertyStr(wctx.ctx, seq_map, kz.ptr, jsInt(cnt));
     }
+}
+
+fn wcrBumpVarDeclSeq(wctx: WcrCtx, computed_map: JSValue, k: []const u8, create_if_missing: bool) {
+    let seq_map = JS_GetPropertyStr(wctx.ctx, computed_map, "_varDeclSeq");
+    if (!wcrIsValidObj(seq_map)) {
+        JS_FreeValue(wctx.ctx, seq_map);
+        if (!create_if_missing) return;
+        seq_map = JS_Eval(wctx.ctx, "Object.create(null)", 18, "<vseq>", 0);
+        * = JS_SetPropertyStr(wctx.ctx, computed_map, "_varDeclSeq", JS_DupValue(wctx.ctx, seq_map));
+    }
+    defer JS_FreeValue(wctx.ctx, seq_map);
+    const cnt = wcrGetIntProp(wctx.ctx, computed_map, "_varDeclSeqCounter", 0) + 1;
+    * = JS_SetPropertyStr(wctx.ctx, computed_map, "_varDeclSeqCounter", jsInt(cnt));
+    const kz = wcrDupeZ(wctx.alloc, k);
+    * = JS_SetPropertyStr(wctx.ctx, seq_map, kz.ptr, jsInt(cnt));
 }
 
 fn wcrRecordPrevSnapProp(wctx: WcrCtx, computed_map: JSValue, snap_prop: [*:0]const u8, imp_set: JSValue, prev_snap: JSValue, key: []const u8, val: []const u8, is_imp: bool) {
@@ -1730,6 +1758,32 @@ fn wcrParseDeclarationsBlockInto(
         }
 
         wcrSetDeclWithSnaps(wctx, computed_map, imp_set, prev_layer_snap, prev_rule_snap, key, val, is_imp);
+
+        if (!wcrStartsWith(key, "--") && wcrHasVarOrEnvCall(val)) {
+            const sh_map = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "__capsurf_shorthandLonghands");
+            defer JS_FreeValue(wctx.ctx, sh_map);
+            if (wcrIsValidObj(sh_map)) {
+                const kz = wcrDupeZ(wctx.alloc, key);
+                const lhs_js = JS_GetPropertyStr(wctx.ctx, sh_map, kz.ptr);
+                defer JS_FreeValue(wctx.ctx, lhs_js);
+                if (JS_IsArray(lhs_js)) {
+                    wcrBumpVarDeclSeq(wctx, computed_map, key, true);
+                    const llen = wcrGetArrayLen(wctx.ctx, lhs_js);
+                    let li: u32 = 0;
+                    while (li < llen) : (li += 1) {
+                        const l_js = JS_GetPropertyUint32(wctx.ctx, lhs_js, li);
+                        defer JS_FreeValue(wctx.ctx, l_js);
+                        const lh = wcrJsToStr(wctx.ctx, wctx.alloc, l_js);
+                        if (lh.len == 0) continue;
+                        if (is_imp || !wcrSetHas(wctx.ctx, imp_set, lh)) {
+                            wcrMapDelete(wctx.ctx, computed_map, lh);
+                            if (is_imp) wcrSetAdd(wctx.ctx, imp_set, lh);
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
 
         if (has_expand_sh) {
             const jk = jsNewString(wctx.ctx, key);

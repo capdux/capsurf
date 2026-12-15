@@ -5946,3 +5946,7 @@
 ### Phase 1677 (2026-12-15): +40 Files Past 81.0% (Grid Items +18, CSSOM-View +13, CSS Values +5, Self-Baseline +4)
 - **Dynamic Port Image Sniffing**: `td_sniffLocalImageDims` previously hardcoded `:8000`/`:8443`, failing whenever the WPT runner served assets on dynamic ports (`http://127.0.0.1:<port>/...`). Generalizing authority stripping unlocked 9+ grid replaced-element tests.
 - **CSSOM-View `scrollWidth`/`scrollHeight` Precision**: Switching `dom_binding` `@ceil` to `@round` and only adding container `paddingRight`/`paddingBottom` when a direct child crosses the content edge (per CSS Overflow 3 / `csswg-drafts#129`) flipped 13 `/css/cssom-view/` files with 0 regressions.
+
+### Phase 1678 (2026-12-15): +49 Files Past 9,602 (81.4% / 82.0% Runnable) — Bidi +19, Backgrounds +16, CSS Variables +14
+- **Bidi Ahem & MBP**: `drawBidiParagraphLine` previously hardcoded 8x8 ASCII bitmaps ignoring `font-family: Ahem` and dropped inline margin/border/padding; adding `BidiCharItem.is_ahem` + `spacer_w` flipped 19 `/css/CSS2/bidi-text/` files with 0 regressions.
+- **Custom Property Overlapping Cycles & Shorthand Order**: Continuing sibling `var()` scanning on `cur_cycled` + BFS `rwMarkCycleReachable` + `_varDeclSeq` shorthand cascade ordering flipped 14 `/css/css-variables/` files to `90.2%` with 0 regressions.

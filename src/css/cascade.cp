@@ -2513,7 +2513,8 @@ pub const PROP_BORDER_RIGHT_STYLE: usize = 163;
 pub const PROP_BORDER_BOTTOM_STYLE: usize = 164;
 pub const PROP_BORDER_LEFT_STYLE: usize = 165;
 pub const PROP_EMPTY_CELLS: usize = 166;
-pub const TOTAL_PROP_SLOTS: usize = 167;
+pub const PROP_BG_ATTACHMENT: usize = 167;
+pub const TOTAL_PROP_SLOTS: usize = 168;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -4689,6 +4690,7 @@ pub struct ComputedStyle {
     bg_size_h_val: f32 = 0.0;
     bg_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
     bg_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
+    bg_attachment_fixed: bool = false;
     bg_pos: ObjectPos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
     object_fit: ObjectFit = ObjectFit.Fill;
     object_pos: ObjectPos = ObjectPos {};
@@ -4803,6 +4805,17 @@ pub struct ComputedStyle {
     parent_max_height: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_bg_pos: ObjectPos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
     parent_bg_color: CssColor = CssColor.rgba(0, 0, 0, 0);
+    parent_bg_image_url_buf: [256]u8 = [0; 256];
+    parent_bg_image_url_len: usize = 0;
+    parent_bg_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
+    parent_bg_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
+    parent_bg_attachment_fixed: bool = false;
+    parent_bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
+    parent_bg_size_w_kind: u8 = 0;
+    parent_bg_size_w_val: f32 = 0.0;
+    parent_bg_size_h_kind: u8 = 0;
+    parent_bg_size_h_val: f32 = 0.0;
+    parent_bg_clip: BackgroundClip = BackgroundClip.BorderBox;
     parent_border_top_color: CssColor = CssColor.rgba(0, 0, 0, 255);
     parent_border_right_color: CssColor = CssColor.rgba(0, 0, 0, 255);
     parent_border_bottom_color: CssColor = CssColor.rgba(0, 0, 0, 255);
@@ -5664,6 +5677,22 @@ pub struct ComputedStyle {
             _.parent_max_height = p.max_height;
             _.parent_bg_pos = p.bg_pos;
             _.parent_bg_color = p.background_color;
+            if (p.bg_image_url_len > 0) {
+                const pclen = @min(p.bg_image_url_len, _.parent_bg_image_url_buf.len);
+                @memcpy(_.parent_bg_image_url_buf[0..pclen], p.bg_image_url_buf[0..pclen]);
+                _.parent_bg_image_url_len = pclen;
+            } else {
+                _.parent_bg_image_url_len = 0;
+            }
+            _.parent_bg_repeat_x = p.bg_repeat_x;
+            _.parent_bg_repeat_y = p.bg_repeat_y;
+            _.parent_bg_attachment_fixed = p.bg_attachment_fixed;
+            _.parent_bg_size_kw = p.bg_size_kw;
+            _.parent_bg_size_w_kind = p.bg_size_w_kind;
+            _.parent_bg_size_w_val = p.bg_size_w_val;
+            _.parent_bg_size_h_kind = p.bg_size_h_kind;
+            _.parent_bg_size_h_val = p.bg_size_h_val;
+            _.parent_bg_clip = p.background_clip;
             _.parent_border_top_color = if (p.has_border_top_color) p.border_top_color else p.color;
             _.parent_border_right_color = if (p.has_border_right_color) p.border_right_color else p.color;
             _.parent_border_bottom_color = if (p.has_border_bottom_color) p.border_bottom_color else p.color;
@@ -10487,10 +10516,50 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "background-attachment")) {
+            const ta = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(ta, "inherit")) {
+                if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                    _.bg_attachment_fixed = _.parent_bg_attachment_fixed;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(ta, "initial") ||
+                std.ascii.eqlIgnoreCase(ta, "unset") ||
+                std.ascii.eqlIgnoreCase(ta, "revert") ||
+                std.ascii.eqlIgnoreCase(ta, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                    _.bg_attachment_fixed = false;
+                }
+                return;
+            }
+            if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                let ait = std.mem.tokenizeAny(u8, ta, " \t\r\n,");
+                if (a0 := ait.next()) {
+                    if (std.ascii.eqlIgnoreCase(a0, "fixed")) {
+                        _.bg_attachment_fixed = true;
+                    } else if (std.ascii.eqlIgnoreCase(a0, "scroll") || std.ascii.eqlIgnoreCase(a0, "local")) {
+                        _.bg_attachment_fixed = false;
+                    }
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "background-repeat")) {
             if (_.tryClaimSlot(PROP_BG_REPEAT, weight)) {
                 const tr = std.mem.trim(u8, val, " \t\r\n");
-                if (std.ascii.eqlIgnoreCase(tr, "repeat-x")) {
+                if (std.ascii.eqlIgnoreCase(tr, "inherit")) {
+                    _.bg_repeat_x = _.parent_bg_repeat_x;
+                    _.bg_repeat_y = _.parent_bg_repeat_y;
+                } else if (std.ascii.eqlIgnoreCase(tr, "initial") ||
+                    std.ascii.eqlIgnoreCase(tr, "unset") ||
+                    std.ascii.eqlIgnoreCase(tr, "revert") ||
+                    std.ascii.eqlIgnoreCase(tr, "revert-layer"))
+                {
+                    _.bg_repeat_x = BgRepeatMode.Repeat;
+                    _.bg_repeat_y = BgRepeatMode.Repeat;
+                } else if (std.ascii.eqlIgnoreCase(tr, "repeat-x")) {
                     _.bg_repeat_x = BgRepeatMode.Repeat;
                     _.bg_repeat_y = BgRepeatMode.NoRepeat;
                 } else if (std.ascii.eqlIgnoreCase(tr, "repeat-y")) {
@@ -10928,7 +10997,44 @@ pub struct ComputedStyle {
             const trimmed_bg = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(name, "background")) {
                 if (isCssWideKeyword(trimmed_bg)) {
-                    if (!std.ascii.eqlIgnoreCase(trimmed_bg, "inherit")) {
+                    if (std.ascii.eqlIgnoreCase(trimmed_bg, "inherit")) {
+                        if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                            _.has_bg_light_dark = false;
+                            _.background_color = _.parent_bg_color;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                            if (_.parent_bg_image_url_len > 0) {
+                                const iclen = @min(_.parent_bg_image_url_len, _.bg_image_url_buf.len);
+                                @memcpy(_.bg_image_url_buf[0..iclen], _.parent_bg_image_url_buf[0..iclen]);
+                                _.bg_image_url_len = iclen;
+                            } else {
+                                _.bg_image_url_len = 0;
+                            }
+                            _.conic_gradient = ConicGradient{};
+                            _.bg_gradient = BgGradient{};
+                            _.bg_gradient_layer_idx = 0;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_REPEAT, weight)) {
+                            _.bg_repeat_x = _.parent_bg_repeat_x;
+                            _.bg_repeat_y = _.parent_bg_repeat_y;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_POS, weight)) {
+                            _.bg_pos = _.parent_bg_pos;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                            _.bg_attachment_fixed = _.parent_bg_attachment_fixed;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_SIZE, weight)) {
+                            _.bg_size_kw = _.parent_bg_size_kw;
+                            _.bg_size_w_kind = _.parent_bg_size_w_kind;
+                            _.bg_size_w_val = _.parent_bg_size_w_val;
+                            _.bg_size_h_kind = _.parent_bg_size_h_kind;
+                            _.bg_size_h_val = _.parent_bg_size_h_val;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
+                            _.background_clip = _.parent_bg_clip;
+                        }
+                    } else {
                         if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
                             _.has_bg_light_dark = false;
                             _.background_color = CssColor.rgba(0, 0, 0, 0);
@@ -10939,12 +11045,25 @@ pub struct ComputedStyle {
                             _.bg_gradient = BgGradient{};
                             _.bg_gradient_layer_idx = 0;
                         }
+                        if (_.tryClaimSlot(PROP_BG_REPEAT, weight)) {
+                            _.bg_repeat_x = BgRepeatMode.Repeat;
+                            _.bg_repeat_y = BgRepeatMode.Repeat;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_POS, weight)) {
+                            _.bg_pos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
+                        }
+                        if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                            _.bg_attachment_fixed = false;
+                        }
                         if (_.tryClaimSlot(PROP_BG_SIZE, weight)) {
                             _.bg_size_kw = BgSizeKeyword.Auto;
                             _.bg_size_w_kind = 0;
                             _.bg_size_w_val = 0.0;
                             _.bg_size_h_kind = 0;
                             _.bg_size_h_val = 0.0;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
+                            _.background_clip = BackgroundClip.BorderBox;
                         }
                     }
                     return;
@@ -11000,6 +11119,103 @@ pub struct ComputedStyle {
                     }
                 }
 
+                // Scan top-level shorthand tokens for url(...), repeat, attachment, clip, and position.
+                let found_url: []const u8 = "";
+                let has_repeat = false;
+                let parsed_rep_x = BgRepeatMode.Repeat;
+                let parsed_rep_y = BgRepeatMode.Repeat;
+                let rep_tok_count: u8 = 0;
+                let has_attach = false;
+                let parsed_attach_fixed = false;
+                let has_clip = false;
+                let parsed_clip = BackgroundClip.BorderBox;
+                let has_pos = false;
+                let pos_buf: [128]u8 = [0; 128];
+                let pos_len: usize = 0;
+
+                const scan_slice = if (sp := slash_pos) trimmed_bg[0..sp] else trimmed_bg;
+                let tok_pos: usize = 0;
+                while (tok := nextCssValueToken(scan_slice, &tok_pos)) {
+                    if (tok.len == 0) continue;
+                    if (found_url.len == 0 && tok.len >= 5 && std.ascii.startsWithIgnoreCase(tok, "url(") && tok[tok.len - 1] == ')') {
+                        const inner_u = std.mem.trim(u8, tok[4 .. tok.len - 1], " \t\r\n\"'");
+                        if (inner_u.len > 0) {
+                            found_url = inner_u;
+                        }
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "repeat-x")) {
+                        parsed_rep_x = BgRepeatMode.Repeat;
+                        parsed_rep_y = BgRepeatMode.NoRepeat;
+                        has_repeat = true;
+                        rep_tok_count = 2;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "repeat-y")) {
+                        parsed_rep_x = BgRepeatMode.NoRepeat;
+                        parsed_rep_y = BgRepeatMode.Repeat;
+                        has_repeat = true;
+                        rep_tok_count = 2;
+                        continue;
+                    }
+                    if (rm := BgRepeatMode.parseSingle(tok)) {
+                        if (rep_tok_count == 0) {
+                            parsed_rep_x = rm;
+                            parsed_rep_y = rm;
+                            rep_tok_count = 1;
+                        } else if (rep_tok_count == 1) {
+                            parsed_rep_y = rm;
+                            rep_tok_count = 2;
+                        }
+                        has_repeat = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "fixed")) {
+                        parsed_attach_fixed = true;
+                        has_attach = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "scroll") || std.ascii.eqlIgnoreCase(tok, "local")) {
+                        parsed_attach_fixed = false;
+                        has_attach = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "border-box")) {
+                        parsed_clip = BackgroundClip.BorderBox;
+                        has_clip = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "padding-box")) {
+                        parsed_clip = BackgroundClip.PaddingBox;
+                        has_clip = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "content-box")) {
+                        parsed_clip = BackgroundClip.ContentBox;
+                        has_clip = true;
+                        continue;
+                    }
+                    const is_pos_kw = std.ascii.eqlIgnoreCase(tok, "left")
+                        || std.ascii.eqlIgnoreCase(tok, "right")
+                        || std.ascii.eqlIgnoreCase(tok, "top")
+                        || std.ascii.eqlIgnoreCase(tok, "bottom")
+                        || std.ascii.eqlIgnoreCase(tok, "center");
+                    const is_pos_num = (tok[0] >= '0' && tok[0] <= '9')
+                        || tok[0] == '+' || tok[0] == '-' || tok[0] == '.';
+                    if (is_pos_kw || is_pos_num) {
+                        if (pos_len > 0 && pos_len + 1 < pos_buf.len) {
+                            pos_buf[pos_len] = ' ';
+                            pos_len += 1;
+                        }
+                        const copy_n = @min(tok.len, pos_buf.len - pos_len);
+                        if (copy_n > 0) {
+                            @memcpy(pos_buf[pos_len .. pos_len + copy_n], tok[0..copy_n]);
+                            pos_len += copy_n;
+                            has_pos = true;
+                        }
+                    }
+                }
+
                 let has_img = false;
                 if (has_zero_bg_size) {
                     if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
@@ -11024,6 +11240,16 @@ pub struct ComputedStyle {
                         _.bg_image_url_len = 0;
                     }
                     has_img = true;
+                } else if (found_url.len > 0) {
+                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                        const clen = @min(found_url.len, _.bg_image_url_buf.len);
+                        @memcpy(_.bg_image_url_buf[0..clen], found_url[0..clen]);
+                        _.bg_image_url_len = clen;
+                        _.conic_gradient = ConicGradient{};
+                        _.bg_gradient = BgGradient{};
+                        _.bg_gradient_layer_idx = 0;
+                    }
+                    has_img = true;
                 }
 
                 let has_color = false;
@@ -11043,19 +11269,18 @@ pub struct ComputedStyle {
                     has_color = true;
                 }
 
-                if (has_color && !has_img) {
-                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
-                        _.bg_image_url_len = 0;
-                        _.conic_gradient = ConicGradient{};
-                        _.bg_gradient = BgGradient{};
-                        _.bg_gradient_layer_idx = 0;
+                const has_any_bg = has_color || has_img || has_repeat || has_attach || has_pos || has_clip
+                    || slash_pos != null
+                    || std.ascii.eqlIgnoreCase(trimmed_bg, "none")
+                    || ComputedStyle.hasVarCallIgnoreCase(prop.value);
+                if (has_any_bg) {
+                    if (!has_color) {
+                        if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                            _.has_bg_light_dark = false;
+                            _.background_color = CssColor.rgba(0, 0, 0, 0);
+                        }
                     }
-                } else if (!has_color && (has_img || std.ascii.eqlIgnoreCase(trimmed_bg, "none"))) {
-                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
-                        _.has_bg_light_dark = false;
-                        _.background_color = CssColor.rgba(0, 0, 0, 0);
-                    }
-                    if (!has_img && std.ascii.eqlIgnoreCase(trimmed_bg, "none")) {
+                    if (!has_img) {
                         if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
                             _.bg_image_url_len = 0;
                             _.conic_gradient = ConicGradient{};
@@ -11063,16 +11288,58 @@ pub struct ComputedStyle {
                             _.bg_gradient_layer_idx = 0;
                         }
                     }
-                } else if (!has_color && !has_img && ComputedStyle.hasVarCallIgnoreCase(prop.value)) {
-                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
-                        _.has_bg_light_dark = false;
-                        _.background_color = CssColor.rgba(0, 0, 0, 0);
+                    if (_.tryClaimSlot(PROP_BG_REPEAT, weight)) {
+                        _.bg_repeat_x = if (has_repeat) parsed_rep_x else BgRepeatMode.Repeat;
+                        _.bg_repeat_y = if (has_repeat) parsed_rep_y else BgRepeatMode.Repeat;
                     }
-                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
-                        _.bg_image_url_len = 0;
-                        _.conic_gradient = ConicGradient{};
-                        _.bg_gradient = BgGradient{};
-                        _.bg_gradient_layer_idx = 0;
+                    if (_.tryClaimSlot(PROP_BG_POS, weight)) {
+                        _.bg_pos = if (has_pos)
+                            ObjectPos.parseWithFont(pos_buf[0..pos_len], 0.0, _.font_size_px)
+                        else
+                            ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
+                    }
+                    if (_.tryClaimSlot(PROP_BG_ATTACHMENT, weight)) {
+                        _.bg_attachment_fixed = if (has_attach) parsed_attach_fixed else false;
+                    }
+                    if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
+                        _.background_clip = if (has_clip) parsed_clip else BackgroundClip.BorderBox;
+                    }
+                    if (_.tryClaimSlot(PROP_BG_SIZE, weight)) {
+                        _.bg_size_kw = BgSizeKeyword.Auto;
+                        _.bg_size_w_kind = 0;
+                        _.bg_size_w_val = 0.0;
+                        _.bg_size_h_kind = 0;
+                        _.bg_size_h_val = 0.0;
+                        if (sp := slash_pos) {
+                            const after_s = std.mem.trim(u8, trimmed_bg[sp + 1 ..], " \t\r\n");
+                            let bsit = std.mem.tokenizeAny(u8, after_s, " \t\r\n,");
+                            if (b0 := bsit.next()) {
+                                if (std.ascii.eqlIgnoreCase(b0, "contain")) {
+                                    _.bg_size_kw = BgSizeKeyword.Contain;
+                                } else if (std.ascii.eqlIgnoreCase(b0, "cover")) {
+                                    _.bg_size_kw = BgSizeKeyword.Cover;
+                                } else if (!std.ascii.eqlIgnoreCase(b0, "auto")) {
+                                    if (b0.len > 0 && b0[b0.len - 1] == '%') {
+                                        if (p0 := std.fmt.parseFloat(f32, b0[0 .. b0.len - 1]) catch null) {
+                                            if (p0 >= 0.0) { _.bg_size_w_kind = 2; _.bg_size_w_val = p0; }
+                                        }
+                                    } else if (v0 := parseGradPxToken(b0)) {
+                                        if (v0 >= 0.0) { _.bg_size_w_kind = 1; _.bg_size_w_val = v0; }
+                                    }
+                                    if (b1 := bsit.next()) {
+                                        if (!std.ascii.eqlIgnoreCase(b1, "auto")) {
+                                            if (b1.len > 0 && b1[b1.len - 1] == '%') {
+                                                if (p1 := std.fmt.parseFloat(f32, b1[0 .. b1.len - 1]) catch null) {
+                                                    if (p1 >= 0.0) { _.bg_size_h_kind = 2; _.bg_size_h_val = p1; }
+                                                }
+                                            } else if (v1 := parseGradPxToken(b1)) {
+                                                if (v1 >= 0.0) { _.bg_size_h_kind = 1; _.bg_size_h_val = v1; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 return;
@@ -15482,6 +15749,30 @@ pub struct Cascade {
                         anc = an.parent;
                     }
                     * = found_tbl;
+                }
+            }
+
+            // 0c. HTML percentage `width`/`height` presentational hints at weight 0 (HTML §15.3.2)
+            if (node.node_type == NodeType.Element && (node.hasTag("img") || node.hasTag("iframe") || node.hasTag("object") || node.hasTag("embed") || node.hasTag("video") || node.hasTag("table") || node.hasTag("td") || node.hasTag("th"))) {
+                if (w_attr := node.getAttribute("width")) {
+                    const ws = std.mem.trim(u8, w_attr, " \t\r\n");
+                    if (ws.len >= 2 && ws[ws.len - 1] == '%') {
+                        if (wp := std.fmt.parseFloat(f32, ws[0 .. ws.len - 1]) catch null) {
+                            if (std.math.isFinite(wp) && wp >= 0.0) {
+                                style.width = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: wp, unit: CssUnit.Percent } };
+                            }
+                        }
+                    }
+                }
+                if (h_attr := node.getAttribute("height")) {
+                    const hs = std.mem.trim(u8, h_attr, " \t\r\n");
+                    if (hs.len >= 2 && hs[hs.len - 1] == '%') {
+                        if (hp := std.fmt.parseFloat(f32, hs[0 .. hs.len - 1]) catch null) {
+                            if (std.math.isFinite(hp) && hp >= 0.0) {
+                                style.height = LengthPercentageOrAuto{ is_auto: false, length: CssLength{ value: hp, unit: CssUnit.Percent } };
+                            }
+                        }
+                    }
                 }
             }
 

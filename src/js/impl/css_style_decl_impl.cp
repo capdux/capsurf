@@ -337,7 +337,7 @@ fn isValidInlinePropValue(ctx: *JSContext, global_obj: JSValue, key: []const u8,
 }
 
 fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
-    if (std.mem.startsWith(u8, key, "--")) {
+    if (std.mem.startsWith(u8, key, "--") || hasVarCall(v)) {
         out.* = alloc.dupe(u8, v) catch "";
         return;
     }
