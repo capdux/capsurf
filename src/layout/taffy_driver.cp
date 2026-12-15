@@ -5912,18 +5912,27 @@ fn td_applyCollapsedTableBorders(
                 let br: f32 = 0.0;
                 let bb: f32 = 0.0;
                 let bl: f32 = 0.0;
+                let cell_hidden: bool = false;
                 if (c_tid != NULL_TAFFY_NODE) {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                        if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
-                        if (c_style_val.rowspan > 1) rs = @as(usize, c_style_val.rowspan);
-                        bt = c_style_val.border.top.resolveOrZero(0.0);
-                        br = c_style_val.border.right.resolveOrZero(0.0);
-                        bb = c_style_val.border.bottom.resolveOrZero(0.0);
-                        bl = c_style_val.border.left.resolveOrZero(0.0);
-                        if (bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0) {
-                            has_any_border = true;
+                        if (c_style_val.display == .None) {
+                            cell_hidden = true;
+                        } else {
+                            if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
+                            if (c_style_val.rowspan > 1) rs = @as(usize, c_style_val.rowspan);
+                            bt = c_style_val.border.top.resolveOrZero(0.0);
+                            br = c_style_val.border.right.resolveOrZero(0.0);
+                            bb = c_style_val.border.bottom.resolveOrZero(0.0);
+                            bl = c_style_val.border.left.resolveOrZero(0.0);
+                            if (bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0) {
+                                has_any_border = true;
+                            }
                         }
                     }
+                }
+                if (cell_hidden) {
+                    cbid = cnode.next_sibling;
+                    continue;
                 }
                 if (r_idx + rs > num_rows) rs = num_rows - r_idx;
                 if (cur_col + cs > max_grid_cols) cs = max_grid_cols - cur_col;
@@ -5956,6 +5965,8 @@ fn td_applyCollapsedTableBorders(
 
     if (!has_any_border || num_cols == 0 || slots.items.len == 0) return;
 
+    let max_outer_top: f32 = 0.0;
+    let max_outer_bot: f32 = 0.0;
     let si: usize = 0;
     while (si < slots.items.len) : (si += 1) {
         const s = slots.items[si];
@@ -5993,6 +6004,7 @@ fn td_applyCollapsedTableBorders(
         let eff_bt: f32 = 0.0;
         if (s.row == 0) {
             eff_bt = @max(s.raw_bt, tbl_bt);
+            if (eff_bt > max_outer_top) max_outer_top = eff_bt;
         } else {
             let max_w: f32 = s.raw_bt;
             let dc: usize = 0;
@@ -6008,6 +6020,7 @@ fn td_applyCollapsedTableBorders(
         let eff_bb: f32 = 0.0;
         if (s.row + s.rowspan >= num_rows) {
             eff_bb = @max(s.raw_bb, tbl_bb);
+            if (eff_bb > max_outer_bot) max_outer_bot = eff_bb;
         } else {
             let max_w: f32 = s.raw_bb;
             let dc: usize = 0;
@@ -6029,6 +6042,29 @@ fn td_applyCollapsedTableBorders(
             td_setStylePreservingTracks(ctx, s.tid, new_s)?;
         }
     }
+
+    // CSS 2.1 §17.6.2: Under the collapsing borders model, an explicit `tr { height }`
+    // specifies the distance between top and bottom border grid lines; the outer half
+    // of the table's top/bottom collapsed border sits outside the row height.
+    if (max_outer_top > 0.0 || max_outer_bot > 0.0) {
+        let edge_i: usize = 0;
+        while (edge_i < num_rows) : (edge_i += 1) {
+            const add_top: f32 = if (edge_i == 0) (max_outer_top * 0.5) else 0.0;
+            const add_bot: f32 = if (edge_i + 1 == num_rows) (max_outer_bot * 0.5) else 0.0;
+            if (add_top <= 0.0 && add_bot <= 0.0) continue;
+            const rbid = rows.items[edge_i];
+            if (@as(usize, rbid) >= ctx.box_to_taffy.items.len) continue;
+            const r_tid = ctx.box_to_taffy.items[@as(usize, rbid)];
+            if (r_tid == NULL_TAFFY_NODE) continue;
+            if (r_style_val := ctx.taffy_tree.style(r_tid) catch null) {
+                if (r_style_val.size.height.kind == .Length && std.math.isFinite(r_style_val.size.height.value) && r_style_val.size.height.value > 0.0) {
+                    let new_rs = r_style_val;
+                    new_rs.size.height = taffy.Dimension.length(r_style_val.size.height.value + add_top + add_bot);
+                    td_setStylePreservingTracks(ctx, r_tid, new_rs)?;
+                }
+            }
+        }
+    }
 }
 
 /// CSS 2.1 §17.5.2.1: In `table-layout: fixed`, when explicit column/cell widths in the
@@ -6037,7 +6073,7 @@ fn td_applyCollapsedTableBorders(
 /// those 0-width columns past 0px.
 fn td_clampZeroWidthFixedTableCells(
     ctx: *TaffyDriverCtx,
-    table_style: *const taffy.Style,
+    table_style: *taffy.Style,
     child_box_ids: []const u32,
 )! {
     if (table_style.table_layout != .Fixed) return;
@@ -6133,6 +6169,16 @@ fn td_clampZeroWidthFixedTableCells(
     let ci: usize = 0;
     while (ci < max_cols) : (ci += 1) {
         if (!col_fixed[ci]) auto_cols += 1;
+    }
+    // CSS 2.1 §17.5.2.1: In `table-layout: fixed`, the width of the table is the
+    // greater of the specified `width` and the sum of column widths plus border-spacing.
+    if (!is_collapse && auto_cols == 0 && fixed_sum > 0.0) {
+        const min_table_content_w = fixed_sum + total_h_spacing;
+        if (min_table_content_w > final_table_w - inset_w) {
+            table_style.size.width = taffy.Dimension.length(
+                if (table_style.box_sizing == .BorderBox) (min_table_content_w + inset_w) else min_table_content_w,
+            );
+        }
     }
     if (auto_cols == 0 || (fixed_sum + auto_bdr_sum) < target_cols_sum - 0.01) return;
 

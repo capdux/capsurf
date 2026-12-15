@@ -4934,6 +4934,7 @@ pub struct ComputedStyle {
     break_inside: BreakInsideValue = BreakInsideValue.Auto;
 
     // Parent values & native computed property serialization fields
+    parent_display: Display = Display.inlineFlow();
     parent_font_size_px: f32 = 16.0;
     parent_font_weight: f32 = 400.0;
     parent_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
@@ -5812,6 +5813,7 @@ pub struct ComputedStyle {
             if (std.mem.startsWith(u8, p_ji, "legacy ")) {
                 copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_ji);
             }
+            _.parent_display = p.display;
             _.parent_font_size_px = p.font_size_px;
             _.parent_font_weight = p.font_weight;
             _.parent_zoom = p.parent_zoom * p.zoom;
@@ -6925,6 +6927,12 @@ pub struct ComputedStyle {
 
         if (std.ascii.eqlIgnoreCase(name, "display")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_DISPLAY, weight)) {
+                    _.display = _.parent_display;
+                }
+                return;
+            }
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_DISPLAY, weight)) {
                     _.display = Display.inlineFlow();

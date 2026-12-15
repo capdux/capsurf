@@ -8501,3 +8501,8 @@
 - `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`：实现 typed arithmetic `<length>` 校验与 `width` 求值、`%` 无上下文校验、`sibling-index()`/`sibling-count()` 参数校验、`initial-letter` 数学函数、`random-item()` 文法与原样保留、`rlh` 解析与 `scale: calc(NaN)` 序列化（`css/css-values/` **+7, 0 reg**）。
 - `src/js/impl/idb_impl.cp`：`Object.prototype.toString` 识别 `WebAssembly.Module`。
 - `test/stats.md`：更新至 **10,154 PASS (86.1%)** / 1,540 FAIL / 18 TIMEOUT / 83 PENDING（1,630,457 subtest PASS）。
+
+### Phase 1700 (2026-12-16) — 🏆 里程碑单轮 +40 PASS / 0 回归！WPT 10,194 / 11,795 (86.4% / 87.0% runnable, FAIL=1,500)
+- `src/css/cascade.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：支持 `display: inherit`、行内缩放位图前导空格与匿名 `inline-table` 单元格步进（`pt_isInlineTablePartInInline`）、`visibility: collapse` 列折叠边框、显式 `tr { height }` 外半宽展开及 separated border 固定表宽下限（`css/CSS2/tables/` **262→298/370 = 80.5%, +36, 0 reg**）。
+- `src/js/impl/editing_modelcontext_impl.cp`：修复 `styleWithCSS` 活跃选区门禁、`formatblock` 选区端点恢复、`delete` 空 `<li>` 合并、`createlink` 全套 W3C 规范及 `bold`/`italic`/`underline`/`strikethrough` 开关拆边界与非可编辑孤岛解包（`editing/run/` **1→5/120, +4 整文件全绿, 0 reg**）。
+- `test/stats.md`：更新至 **10,194 PASS (86.4%)** / 1,500 FAIL / 18 TIMEOUT / 83 PENDING（1,630,546 subtest PASS）。

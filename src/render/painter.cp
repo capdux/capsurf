@@ -5621,6 +5621,30 @@ fn advanceInlineScaledX(
     return advanceInlineScaledXImpl(doc, styles, rects, cur_node, target_node, target_y, fsz, scaled_h, eff_scroll_dx, cur_x, have_item, &prev_ends_ws, depth);
 }
 
+fn pt_isInlineTablePartInInline(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    node_id: NodeId,
+): bool {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= styles.len) return false;
+    const st = &styles[@as(usize, node_id)];
+    if (!st.display.isTableCell() && !st.display.isTableRow() && !st.display.isTableRowGroup()) return false;
+    let cur = doc.nodes.items[@as(usize, node_id)].parent;
+    let steps: usize = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && @as(usize, cur) < styles.len && steps < 4) : (steps += 1) {
+        const pst = &styles[@as(usize, cur)];
+        if (!pst.display.is_keyword && pst.display.pair.outside == .Inline && pst.display.pair.inside == .Flow) {
+            return true;
+        }
+        if (pst.display.isContents() || pst.display.isTableRow() || pst.display.isTableRowGroup()) {
+            cur = doc.nodes.items[@as(usize, cur)].parent;
+            continue;
+        }
+        return false;
+    }
+    return false;
+}
+
 fn advanceInlineScaledXImpl(
     doc: *const Document,
     styles: []const ComputedStyle,
@@ -5639,7 +5663,21 @@ fn advanceInlineScaledXImpl(
     if (cur_node == NULL_NODE || @as(usize, cur_node) >= doc.nodes.items.len || depth > 48) return false;
     let cid = doc.nodes.items[@as(usize, cur_node)].first_child;
     while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
-        if (cid == target_node) return true;
+        if (cid == target_node) {
+            if (have_item.* && !prev_ends_ws.*) {
+                const tn = &doc.nodes.items[@as(usize, target_node)];
+                if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                    const fb = tn.text_content[0];
+                    if (fb == ' ' || fb == '\t' || fb == '\n' || fb == '\r') {
+                        const ttrim = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                        if (ttrim.len > 0) {
+                            cur_x.* += scaled_h;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
         const cn = &doc.nodes.items[@as(usize, cid)];
         if (cn.node_type == NodeType.Text) {
             if (@as(usize, cid) < rects.len) {
@@ -5666,7 +5704,7 @@ fn advanceInlineScaledXImpl(
             const cst = &styles[@as(usize, cid)];
             if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed && cst.float_mode == FloatMode.None) {
                 const is_inline_flow = !cst.display.is_keyword && cst.display.pair.outside == .Inline && cst.display.pair.inside == .Flow;
-                if (cst.display.isContents() || is_inline_flow) {
+                if (cst.display.isContents() || is_inline_flow || pt_isInlineTablePartInInline(doc, styles, cid)) {
                     if (cst.has_before_content && cst.before_content_len > 0 && @as(usize, cid) < rects.len) {
                         let b_not_none = true;
                         if (bd := cst.before_display) {
@@ -6266,8 +6304,81 @@ fn applyCollapsedBorderPaintToCell(
     const c_cb = pt_resolvedSideBorderColor(cst, 2);
     const c_cl = pt_resolvedSideBorderColor(cst, 3);
 
+    // Collect `visibility: collapse` columns so outer-edge border resolution skips collapsed tracks.
+    let col_collapsed: [64]bool = [false; 64];
+    {
+        let col_idx_c: usize = 0;
+        let t_ch = doc.nodes.items[@as(usize, table_id)].first_child;
+        while (t_ch != NULL_NODE && @as(usize, t_ch) < doc.nodes.items.len && col_idx_c < MAX_C) {
+            const dn = &doc.nodes.items[@as(usize, t_ch)];
+            if (dn.node_type == NodeType.Element && @as(usize, t_ch) < styles.len) {
+                const dst = &styles[@as(usize, t_ch)];
+                const self_col = (dst.visibility == Visibility.Collapse);
+                if (dn.hasTag("col")) {
+                    const sp = pt_parseTableAttrSpan(doc, t_ch, "span");
+                    let si_c: usize = 0;
+                    while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
+                        col_collapsed[col_idx_c] = self_col;
+                        col_idx_c += 1;
+                    }
+                } else if (dn.hasTag("colgroup")) {
+                    let had_col = false;
+                    let gc = dn.first_child;
+                    while (gc != NULL_NODE && @as(usize, gc) < doc.nodes.items.len && col_idx_c < MAX_C) {
+                        const gn = &doc.nodes.items[@as(usize, gc)];
+                        if (gn.node_type == NodeType.Element && gn.hasTag("col") && @as(usize, gc) < styles.len) {
+                            had_col = true;
+                            const gcol = self_col || (styles[@as(usize, gc)].visibility == Visibility.Collapse);
+                            const sp = pt_parseTableAttrSpan(doc, gc, "span");
+                            let si_c: usize = 0;
+                            while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
+                                col_collapsed[col_idx_c] = gcol;
+                                col_idx_c += 1;
+                            }
+                        }
+                        gc = gn.next_sibling;
+                    }
+                    if (!had_col) {
+                        const sp = pt_parseTableAttrSpan(doc, t_ch, "span");
+                        let si_c: usize = 0;
+                        while (si_c < sp && col_idx_c < MAX_C) : (si_c += 1) {
+                            col_collapsed[col_idx_c] = self_col;
+                            col_idx_c += 1;
+                        }
+                    }
+                }
+            }
+            t_ch = dn.next_sibling;
+        }
+    }
+
+    let left_is_outer = (target_c == 0);
+    if (!left_is_outer) {
+        let all_prev_collapsed = true;
+        let pc: usize = 0;
+        while (pc < target_c) : (pc += 1) {
+            if (!col_collapsed[pc]) {
+                all_prev_collapsed = false;
+                break;
+            }
+        }
+        left_is_outer = all_prev_collapsed;
+    }
+    let right_is_outer = (target_c + target_cs >= max_cols);
+    if (!right_is_outer) {
+        let all_next_collapsed = true;
+        let nc: usize = target_c + target_cs;
+        while (nc < max_cols) : (nc += 1) {
+            if (!col_collapsed[nc]) {
+                all_next_collapsed = false;
+                break;
+            }
+        }
+        right_is_outer = all_next_collapsed;
+    }
+
     // Left edge
-    if (target_c == 0) {
+    if (left_is_outer) {
         const tw = tbl_st.border_left_width;
         if (tw > c_bl) {
             paint_style.border_left_width = tw;
@@ -6294,7 +6405,7 @@ fn applyCollapsedBorderPaintToCell(
     }
 
     // Right edge
-    if (target_c + target_cs >= max_cols) {
+    if (right_is_outer) {
         const tw = tbl_st.border_right_width;
         if (tw > c_br) {
             paint_style.border_right_width = tw;
@@ -7740,6 +7851,8 @@ fn paintNodeRecursive(
                                             text_x = @max(text_x, cur_ix);
                                         }
                                     }
+                                } else if (ps.display.isTableCell() && pt_isInlineTablePartInInline(doc, styles, parent_id)) {
+                                    need_inline_advance = true;
                                 }
                             }
                             if (need_inline_advance) {
@@ -7749,7 +7862,7 @@ fn paintNodeRecursive(
                                 let guard: usize = 0;
                                 while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
                                     const ist = &styles[@as(usize, ifc_root)];
-                                    const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow);
+                                    const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow) || pt_isInlineTablePartInInline(doc, styles, ifc_root);
                                     if (!is_ifc_transparent) break;
                                     const ip = doc.nodes.items[@as(usize, ifc_root)].parent;
                                     if (ip == NULL_NODE) break;
