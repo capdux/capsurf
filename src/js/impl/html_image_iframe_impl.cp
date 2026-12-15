@@ -5687,6 +5687,25 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
     * = argv;
     * = func_data;
     if (magic < 0 || magic >= 6) return jsNewString(ctx, "");
+    if (magic == 5) {
+        // HTMLFrameElement.longDesc reflects as a URL
+        if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+        const raw = iiGetAttribute(ctx, this_val, "longdesc");
+        if (jsIsException(raw)) return raw;
+        if (jsIsNull(raw) || jsIsUndefined(raw)) {
+            JS_FreeValue(ctx, raw);
+            return jsNewString(ctx, "");
+        }
+        const base_v = iiResolveBaseHref(ctx, "http://localhost/");
+        defer JS_FreeValue(ctx, base_v);
+        const resolved = iiResolveUrlWithBase(ctx, raw, base_v);
+        if (jsIsException(resolved)) {
+            JS_FreeValue(ctx, resolved);
+            return raw;
+        }
+        JS_FreeValue(ctx, raw);
+        return resolved;
+    }
     return htmlReflectGetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))]);
 }
 
@@ -5701,7 +5720,8 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
     * = func_data;
     if (magic < 0 || magic >= 6) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    if (jsIsNull(val) || jsIsUndefined(val)) {
+    // Only marginHeight (3) and marginWidth (4) have [LegacyNullToEmptyString]
+    if ((magic == 3 || magic == 4) && jsIsNull(val)) {
         const empty = jsNewString(ctx, "");
         defer JS_FreeValue(ctx, empty);
         return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))], empty);

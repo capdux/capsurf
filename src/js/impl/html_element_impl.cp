@@ -3690,6 +3690,23 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     return heSetAttrStringified(ctx, this_val, "accesskey", argc, argv);
 }
 
+@c fn qjs_he_get_access_key_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_he_get_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return heGetAttrOrEmpty(ctx, this_val, "nonce");
+}
+
+@c fn qjs_he_set_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return heSetAttrStringified(ctx, this_val, "nonce", argc, argv);
+}
+
 @c fn qjs_he_get_input_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -4795,6 +4812,8 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineGetterSetterFlags(ctx, proto, "dir", qjs_he_get_dir, qjs_he_set_dir, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "autofocus", qjs_he_get_autofocus, qjs_he_set_autofocus, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "accessKey", qjs_he_get_access_key, qjs_he_set_access_key, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "accessKeyLabel", qjs_he_get_access_key_label, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "nonce", qjs_he_get_nonce, qjs_he_set_nonce, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "inputMode", qjs_he_get_input_mode, qjs_he_set_input_mode, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "enterKeyHint", qjs_he_get_enter_key_hint, qjs_he_set_enter_key_hint, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "contentEditable", qjs_he_get_content_editable, qjs_he_set_content_editable, JS_PROP_CONFIGURABLE);

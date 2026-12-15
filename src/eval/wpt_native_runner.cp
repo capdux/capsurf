@@ -20,25 +20,47 @@ import {
     JS_FreeValue,
     JS_GetException,
     JS_GetImportMeta,
+    JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetModuleLoaderFunc,
     JS_ToInt32,
+    JS_ToFloat64,
+    JS_IsArray,
+    JS_ParseJSON,
+    JS_JSONStringify,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
     JS_NewStringLen,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    jsBool,
     jsIsException,
     jsIsUndefined,
+    jsIsNull,
     jsToBool,
     jsNull,
+    jsUndefined,
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
 import { CookieJar } from "../net/cookies.cp";
 import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
+import { RichHttpCache, RichLookupKind, isSafeHttpMethod } from "../net/http_cache.cp";
+import {
+    isCorsUnsafeRequestHeader,
+    isSafelistMethod,
+    checkCorsResponseStrict,
+    checkCorsPreflight,
+    preflightCacheLookup,
+    preflightCacheStore,
+    clearPreflightCache,
+} from "../net/cors.cp";
 import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
 
 @c {
@@ -77,6 +99,8 @@ struct WptHttpStashEntry {
 }
 
 @tls let g_wpt_http_stash: std.ArrayListUnmanaged(WptHttpStashEntry) = .empty;
+@tls let g_wpt_http_cache: RichHttpCache = RichHttpCache{};
+@tls let g_wpt_http_cache_inited: bool = false;
 
 fn wptResetHttpStash() {
     const alloc = std.heap.c_allocator;
@@ -89,6 +113,10 @@ fn wptResetHttpStash() {
     }
     g_wpt_http_stash.deinit(alloc);
     g_wpt_http_stash = .empty;
+    if (g_wpt_http_cache_inited) {
+        g_wpt_http_cache.clear();
+    }
+    clearPreflightCache();
 }
 
 fn wptResetImportMapAndCsp() {
@@ -4456,36 +4484,443 @@ fn wptParseAsisResponse(
     defer hdr_buf.deinit(alloc);
     let hi2: usize = 0;
     while (hi2 < names.items.len) : (hi2 += 1) {
-        wptAppendJsonHdr(alloc, &hdr_buf, names.items[hi2], vals.items[hi2].items);
+        wptAppendJsonHdrBytes(alloc, &hdr_buf, names.items[hi2], vals.items[hi2].items);
     }
     const body = if (pos <= content.len) content[pos..] else "";
     return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_buf.items, body);
 }
 
-@c fn wptNativeHttpRequest(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 1) return jsNull();
-    let u_len: usize = 0;
-    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
-    if (u_ptr == null) return jsNull();
-    defer JS_FreeCString(raw_ctx, u_ptr);
-    const raw_url = unsafe { u_ptr.?[0..u_len] };
-
-    let h_len: usize = 0;
-    let h_ptr: ([*]const u8)? = null;
-    let headers_json: []const u8 = "{}";
-    if (argc >= 5) {
-        h_ptr = JS_ToCStringLen2(raw_ctx, &h_len, unsafe { argv[4] }, 0);
-        if (h_ptr != null) headers_json = unsafe { h_ptr.?[0..h_len] };
+fn wptAppendJsonHdrBytes(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), key: []const u8, val: []const u8) {
+    const hex = "0123456789abcdef";
+    if (out.items.len > 0) out.append(alloc, ',') catch return;
+    out.append(alloc, '"') catch return;
+    for (c of key) {
+        const lc = std.ascii.toLower(c);
+        if (lc == '"' || lc == '\\') {
+            out.append(alloc, '\\') catch return;
+            out.append(alloc, lc) catch return;
+        } else {
+            out.append(alloc, lc) catch return;
+        }
     }
-    defer if (h_ptr != null) JS_FreeCString(raw_ctx, h_ptr);
+    out.appendSlice(alloc, "\":\"") catch return;
+    for (c of val) {
+        if (c == '"' || c == '\\') {
+            out.append(alloc, '\\') catch return;
+            out.append(alloc, c) catch return;
+        } else if (c == '\n') {
+            out.appendSlice(alloc, "\\n") catch return;
+        } else if (c == '\r') {
+            out.appendSlice(alloc, "\\r") catch return;
+        } else if (c == '\t') {
+            out.appendSlice(alloc, "\\t") catch return;
+        } else if (c < 0x20 || c >= 0x80) {
+            out.appendSlice(alloc, "\\u00") catch return;
+            out.append(alloc, hex[(c >> 4) & 0x0f]) catch return;
+            out.append(alloc, hex[c & 0x0f]) catch return;
+        } else {
+            out.append(alloc, c) catch return;
+        }
+    }
+    out.append(alloc, '"') catch return;
+}
 
-    const alloc = std.heap.c_allocator;
+fn wptFormatHttpDate(epoch_sec: i64, out_buf: *[64]u8): []const u8 {
+    const z = @divFloor(epoch_sec, 86400) + 719468;
+    const rem_sec = @mod(epoch_sec, 86400);
+    const hh: u32 = @as(u32, @intCast(@divFloor(rem_sec, 3600)));
+    const mm: u32 = @as(u32, @intCast(@divFloor(@mod(rem_sec, 3600), 60)));
+    const ss: u32 = @as(u32, @intCast(@mod(rem_sec, 60)));
+    const era = @divFloor(if (z >= 0) z else z - 146096, 146097);
+    const doe = @as(u64, @intCast(z - era * 146097));
+    const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const y0 = @as(i64, @intCast(yoe)) + era * 400;
+    const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const mp = (5 * doy + 2) / 153;
+    const day: u32 = @as(u32, @intCast(doy - (153 * mp + 2) / 5 + 1));
+    const month: usize = @as(usize, @intCast(if (mp < 10) mp + 3 else mp - 9));
+    const year: u32 = @as(u32, @intCast(if (month <= 2) y0 + 1 else y0));
+    const wd_idx: usize = @as(usize, @intCast(@mod(@divFloor(epoch_sec, 86400) + 4, 7)));
+    const weekdays: [7][]const u8 = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const months: [12][]const u8 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return std.fmt.bufPrint(out_buf, "{s}, {d:0>2} {s} {d:0>4} {d:0>2}:{d:0>2}:{d:0>2} GMT", .{
+        weekdays[wd_idx],
+        day,
+        months[month - 1],
+        year,
+        hh,
+        mm,
+        ss,
+    }) catch "Thu, 01 Jan 1970 00:00:00 GMT";
+}
+
+fn wptJsValToAllocStr(raw_ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]u8)? {
+    if (jsIsUndefined(val) || jsIsNull(val) || jsIsException(val)) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(raw_ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(raw_ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return alloc.dupe(u8, s) catch null;
+}
+
+fn wptHandleHttpCachePy(
+    raw_ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw_url: []const u8,
+    query: []const u8,
+    req_method_s: []const u8,
+    headers_json: []const u8,
+): JSValue {
+    const dispatch_opt = wptQueryParamAlloc(alloc, query, "dispatch");
+    defer if (d := dispatch_opt) alloc.free(d);
+    const uuid_opt = wptQueryParamAlloc(alloc, query, "uuid");
+    defer if (u := uuid_opt) alloc.free(u);
+
+    if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+        let pf_hdrs = std.ArrayListUnmanaged(u8).empty;
+        defer pf_hdrs.deinit(alloc);
+        const orig = wptExtractJsonHeaderField(headers_json, "origin") ?? "*";
+        const acrh = wptExtractJsonHeaderField(headers_json, "access-control-request-headers") ?? "*";
+        wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-allow-credentials", "true");
+        wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-allow-origin", orig);
+        wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-allow-methods", "GET");
+        wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-allow-headers", acrh);
+        wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-max-age", "86400");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, pf_hdrs.items, "Preflight request");
+    }
+
+    if (uuid_opt == null || uuid_opt.?.len == 0) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 404, "Not Found", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "UUID not found");
+    }
+    const uuid = uuid_opt.?;
+
+    let state_key_buf = std.ArrayListUnmanaged(u8).empty;
+    defer state_key_buf.deinit(alloc);
+    state_key_buf.appendSlice(alloc, "hc_state:") catch return jsNull();
+    state_key_buf.appendSlice(alloc, uuid) catch return jsNull();
+
+    if (dispatch_opt != null && std.mem.eql(u8, dispatch_opt.?, "state")) {
+        let json_arr = std.ArrayListUnmanaged(u8).empty;
+        defer json_arr.deinit(alloc);
+        let found_idx: usize? = null;
+        let si: usize = 0;
+        while (si < g_wpt_http_stash.items.len) : (si += 1) {
+            if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, state_key_buf.items)) {
+                found_idx = si;
+                break;
+            }
+        }
+        if (fi := found_idx) {
+            let entry = g_wpt_http_stash.orderedRemove(fi);
+            json_arr.append(alloc, '[') catch {};
+            let oi: usize = 0;
+            while (oi < entry.origins.items.len) : (oi += 1) {
+                if (oi > 0) json_arr.append(alloc, ',') catch {};
+                json_arr.appendSlice(alloc, entry.origins.items[oi]) catch {};
+                alloc.free(entry.origins.items[oi]);
+            }
+            json_arr.append(alloc, ']') catch {};
+            entry.origins.deinit(alloc);
+            alloc.free(entry.key);
+        } else {
+            json_arr.appendSlice(alloc, "null") catch {};
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\",\"access-control-allow-origin\":\"*\"", json_arr.items);
+    }
+
+    if (dispatch_opt == null || !std.mem.eql(u8, dispatch_opt.?, "test")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 404, "Not Found", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "Fallthrough");
+    }
+
+    // Decode Base64 Test-Requests header
+    const tr_b64 = wptExtractJsonHeaderField(headers_json, "test-requests") ?? "";
+    if (tr_b64.len == 0) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
+    }
+    const dec_len = std.base64.standard.Decoder.calcSizeForSlice(tr_b64) catch {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
+    };
+    let dec_buf = alloc.alloc(u8, dec_len + 1) catch return jsNull();
+    defer alloc.free(dec_buf);
+    * = std.base64.standard.Decoder.decode(dec_buf[0..dec_len], tr_b64) catch {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
+    };
+    dec_buf[dec_len] = 0;
+
+    const reqs_val = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(dec_buf.ptr), dec_len, "<http-cache>") };
+    if (jsIsException(reqs_val) || !JS_IsArray(reqs_val)) {
+        if (!jsIsException(reqs_val)) JS_FreeValue(raw_ctx, reqs_val);
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
+    }
+    defer JS_FreeValue(raw_ctx, reqs_val);
+
+    // Count existing server_state entries for this uuid
+    let existing_len: u32 = 0;
+    let stash_idx: usize? = null;
+    let si2: usize = 0;
+    while (si2 < g_wpt_http_stash.items.len) : (si2 += 1) {
+        if (std.mem.eql(u8, g_wpt_http_stash.items[si2].key, state_key_buf.items)) {
+            stash_idx = si2;
+            existing_len = @as(u32, @intCast(g_wpt_http_stash.items[si2].origins.items.len));
+            break;
+        }
+    }
+
+    const cfg_val = JS_GetPropertyUint32(raw_ctx, reqs_val, existing_len);
+    defer JS_FreeValue(raw_ctx, cfg_val);
+    if (jsIsUndefined(cfg_val) || jsIsNull(cfg_val) || cfg_val.tag != JS_TAG_OBJECT) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 404, "Not Found", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "Config not found");
+    }
+
+    const now_sec: i64 = @divFloor(getHostMilliTimestamp(), 1000);
+    let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+    defer hdr_buf.deinit(alloc);
+    wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+
+    let has_acao = false;
+    let has_ct = false;
+    let noted_etag: []u8 = "";
+    defer if (noted_etag.len > 0) alloc.free(noted_etag);
+    let noted_lm: []u8 = "";
+    defer if (noted_lm.len > 0) alloc.free(noted_lm);
+
+    let noted_buf = std.ArrayListUnmanaged(u8).empty;
+    defer noted_buf.deinit(alloc);
+
+    const rh_arr = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_headers") };
+    defer JS_FreeValue(raw_ctx, rh_arr);
+    if (JS_IsArray(rh_arr)) {
+        const rh_len_v = unsafe { JS_GetPropertyStr(raw_ctx, rh_arr, "length") };
+        let rh_len: i32 = 0;
+        * = JS_ToInt32(raw_ctx, &rh_len, rh_len_v);
+        JS_FreeValue(raw_ctx, rh_len_v);
+        let hi: u32 = 0;
+        while (@as(i32, @intCast(hi)) < rh_len) : (hi += 1) {
+            const pair = JS_GetPropertyUint32(raw_ctx, rh_arr, hi);
+            defer JS_FreeValue(raw_ctx, pair);
+            if (!JS_IsArray(pair)) continue;
+            const k_v = JS_GetPropertyUint32(raw_ctx, pair, 0);
+            const v_v = JS_GetPropertyUint32(raw_ctx, pair, 1);
+            defer JS_FreeValue(raw_ctx, k_v);
+            defer JS_FreeValue(raw_ctx, v_v);
+            const k_opt = wptJsValToAllocStr(raw_ctx, alloc, k_v);
+            if (k_opt == null) continue;
+            const k_str = k_opt.?;
+            defer alloc.free(k_str);
+
+            let v_owned: []const u8 = "";
+            defer if (v_owned.len > 0) alloc.free(v_owned);
+
+            const is_date_hdr = std.ascii.eqlIgnoreCase(k_str, "date") ||
+                std.ascii.eqlIgnoreCase(k_str, "expires") ||
+                std.ascii.eqlIgnoreCase(k_str, "last-modified");
+            const is_loc_hdr = std.ascii.eqlIgnoreCase(k_str, "location") ||
+                std.ascii.eqlIgnoreCase(k_str, "content-location");
+
+            if (is_date_hdr && (v_v.tag == JS_TAG_INT || v_v.tag == JS_TAG_FLOAT64)) {
+                let delta_f: f64 = 0;
+                * = JS_ToFloat64(raw_ctx, &delta_f, v_v);
+                const delta_i: i64 = @as(i64, @intFromFloat(delta_f));
+                let dbuf: [64]u8 = undefined;
+                const ds = wptFormatHttpDate(now_sec + delta_i, &dbuf);
+                v_owned = alloc.dupe(u8, ds) catch "";
+            } else {
+                const raw_v = wptJsValToAllocStr(raw_ctx, alloc, v_v) ?? "";
+                if (is_loc_hdr) {
+                    if (raw_v.len > 0) {
+                        let lb = std.ArrayListUnmanaged(u8).empty;
+                        lb.appendSlice(alloc, raw_url) catch {};
+                        lb.appendSlice(alloc, "&target=") catch {};
+                        lb.appendSlice(alloc, raw_v) catch {};
+                        v_owned = lb.toOwnedSlice(alloc) catch "";
+                        alloc.free(raw_v);
+                    } else {
+                        v_owned = alloc.dupe(u8, raw_url) catch "";
+                    }
+                } else {
+                    v_owned = raw_v;
+                }
+            }
+
+            wptAppendJsonHdr(alloc, &hdr_buf, k_str, v_owned);
+            if (std.ascii.eqlIgnoreCase(k_str, "access-control-allow-origin")) {
+                has_acao = true;
+                wptAppendJsonHdr(alloc, &noted_buf, "access-control-allow-origin", v_owned);
+            } else if (std.ascii.eqlIgnoreCase(k_str, "content-type")) {
+                has_ct = true;
+                wptAppendJsonHdr(alloc, &noted_buf, "content-type", v_owned);
+            } else if (std.ascii.eqlIgnoreCase(k_str, "etag")) {
+                if (noted_etag.len > 0) alloc.free(noted_etag);
+                noted_etag = alloc.dupe(u8, v_owned) catch "";
+                wptAppendJsonHdr(alloc, &noted_buf, "etag", v_owned);
+            } else if (std.ascii.eqlIgnoreCase(k_str, "last-modified")) {
+                if (noted_lm.len > 0) alloc.free(noted_lm);
+                noted_lm = alloc.dupe(u8, v_owned) catch "";
+                wptAppendJsonHdr(alloc, &noted_buf, "last-modified", v_owned);
+            }
+        }
+    }
+
+    // Store first request's etag and last-modified for validation checks
+    if (existing_len == 0) {
+        if (noted_etag.len > 0) {
+            let ek = std.ArrayListUnmanaged(u8).empty;
+            defer ek.deinit(alloc);
+            ek.appendSlice(alloc, "hc_ref_etag:") catch {};
+            ek.appendSlice(alloc, uuid) catch {};
+            wptStashSetStr(alloc, ek.items, noted_etag);
+        }
+        if (noted_lm.len > 0) {
+            let lk = std.ArrayListUnmanaged(u8).empty;
+            defer lk.deinit(alloc);
+            lk.appendSlice(alloc, "hc_ref_lm:") catch {};
+            lk.appendSlice(alloc, uuid) catch {};
+            wptStashSetStr(alloc, lk.items, noted_lm);
+        }
+    }
+
+    // Record server state entry JSON
+    let st_json = std.ArrayListUnmanaged(u8).empty;
+    defer st_json.deinit(alloc);
+    let now_nbuf: [32]u8 = undefined;
+    const now_s = std.fmt.bufPrint(&now_nbuf, "{d}", .{now_sec}) catch "0";
+    st_json.appendSlice(alloc, "{\"now\":") catch {};
+    st_json.appendSlice(alloc, now_s) catch {};
+    st_json.appendSlice(alloc, ",\"request_method\":\"") catch {};
+    wptAppendJsonEscaped(alloc, &st_json, req_method_s);
+    st_json.appendSlice(alloc, "\",\"request_headers\":") catch {};
+    const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
+    if (trimmed_hj.len >= 2 && trimmed_hj[0] == '{') {
+        st_json.appendSlice(alloc, trimmed_hj) catch {};
+    } else {
+        st_json.appendSlice(alloc, "{}") catch {};
+    }
+    st_json.appendSlice(alloc, ",\"response_headers\":{") catch {};
+    st_json.appendSlice(alloc, noted_buf.items) catch {};
+    st_json.appendSlice(alloc, "}}") catch {};
+
+    const st_dup = alloc.dupe(u8, st_json.items) catch return jsNull();
+    if (fi := stash_idx) {
+        g_wpt_http_stash.items[fi].origins.append(alloc, st_dup) catch alloc.free(st_dup);
+    } else {
+        const k_dup = alloc.dupe(u8, state_key_buf.items) catch {
+            alloc.free(st_dup);
+            return jsNull();
+        };
+        let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
+        new_e.origins.append(alloc, st_dup) catch alloc.free(st_dup);
+        g_wpt_http_stash.append(alloc, new_e) catch {};
+    }
+
+    if (!has_acao) wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+    if (!has_ct) wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+    let cnt_buf: [16]u8 = undefined;
+    const cnt_s = std.fmt.bufPrint(&cnt_buf, "{d}", .{existing_len + 1}) catch "1";
+    wptAppendJsonHdr(alloc, &hdr_buf, "server-request-count", cnt_s);
+
+    // Status code and phrase
+    let code: u16 = 200;
+    let phrase_owned: []u8 = alloc.dupe(u8, "OK") catch "";
+    defer if (phrase_owned.len > 0) alloc.free(phrase_owned);
+    const rs_arr = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_status") };
+    defer JS_FreeValue(raw_ctx, rs_arr);
+    if (JS_IsArray(rs_arr)) {
+        const c_v = JS_GetPropertyUint32(raw_ctx, rs_arr, 0);
+        let c_i: i32 = 200;
+        * = JS_ToInt32(raw_ctx, &c_i, c_v);
+        JS_FreeValue(raw_ctx, c_v);
+        if (c_i > 0 && c_i < 1000) code = @as(u16, @intCast(c_i));
+        const p_v = JS_GetPropertyUint32(raw_ctx, rs_arr, 1);
+        defer JS_FreeValue(raw_ctx, p_v);
+        if (p_s := wptJsValToAllocStr(raw_ctx, alloc, p_v)) {
+            if (phrase_owned.len > 0) alloc.free(phrase_owned);
+            phrase_owned = p_s;
+        }
+    }
+
+    // Check expected_type ending with "validated"
+    const et_v = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "expected_type") };
+    defer JS_FreeValue(raw_ctx, et_v);
+    if (et_s := wptJsValToAllocStr(raw_ctx, alloc, et_v)) {
+        defer alloc.free(et_s);
+        if (std.mem.endsWith(u8, et_s, "validated")) {
+            let lk = std.ArrayListUnmanaged(u8).empty;
+            defer lk.deinit(alloc);
+            lk.appendSlice(alloc, "hc_ref_lm:") catch {};
+            lk.appendSlice(alloc, uuid) catch {};
+            if (ref_lm := wptStashPeekStr(lk.items)) {
+                if (ims := wptExtractJsonHeaderField(headers_json, "if-modified-since")) {
+                    if (std.mem.eql(u8, ims, ref_lm)) {
+                        code = 304;
+                        if (phrase_owned.len > 0) alloc.free(phrase_owned);
+                        phrase_owned = alloc.dupe(u8, "Not Modified") catch "";
+                    }
+                }
+            }
+            let ek = std.ArrayListUnmanaged(u8).empty;
+            defer ek.deinit(alloc);
+            ek.appendSlice(alloc, "hc_ref_etag:") catch {};
+            ek.appendSlice(alloc, uuid) catch {};
+            if (ref_etag := wptStashPeekStr(ek.items)) {
+                if (inm := wptExtractJsonHeaderField(headers_json, "if-none-match")) {
+                    if (std.mem.eql(u8, inm, ref_etag)) {
+                        code = 304;
+                        if (phrase_owned.len > 0) alloc.free(phrase_owned);
+                        phrase_owned = alloc.dupe(u8, "Not Modified") catch "";
+                    }
+                }
+            }
+            if (code != 304) {
+                code = 999;
+                if (phrase_owned.len > 0) alloc.free(phrase_owned);
+                phrase_owned = alloc.dupe(u8, "304 Not Generated") catch "";
+            }
+        }
+    }
+
+    if (code == 204 || code == 304) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, code, phrase_owned, raw_url, hdr_buf.items, "");
+    }
+    const rb_v = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_body") };
+    defer JS_FreeValue(raw_ctx, rb_v);
+    if (rb_s := wptJsValToAllocStr(raw_ctx, alloc, rb_v)) {
+        defer alloc.free(rb_s);
+        return wptMakeHttpMetaJson(raw_ctx, alloc, code, phrase_owned, raw_url, hdr_buf.items, rb_s);
+    }
+    return wptMakeHttpMetaJson(raw_ctx, alloc, code, phrase_owned, raw_url, hdr_buf.items, uuid);
+}
+
+fn wptStashPeekStr(key: []const u8): ([]const u8)? {
+    for (entry of g_wpt_http_stash.items) {
+        if (std.mem.eql(u8, entry.key, key) && entry.origins.items.len > 0) {
+            return entry.origins.items[0];
+        }
+    }
+    return null;
+}
+
+fn wptDispatchRawHttpRequest(
+    raw_ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw_url: []const u8,
+    req_method_s: []const u8,
+    req_body_s: []const u8,
+    req_ct_s: []const u8,
+    headers_json: []const u8,
+): JSValue {
     const path_no_q = wptStripQueryAndHash(raw_url);
     let query: []const u8 = "";
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
         const after = raw_url[q_idx + 1 ..];
         query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+    }
+
+    // /fetch/http-cache/resources/http-cache.py
+    if (std.mem.endsWith(u8, path_no_q, "/fetch/http-cache/resources/http-cache.py") ||
+        std.mem.endsWith(u8, path_no_q, "/http-cache/resources/http-cache.py"))
+    {
+        return wptHandleHttpCachePy(raw_ctx, alloc, raw_url, query, req_method_s, headers_json);
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/fetch/origin/resources/redirect-and-stash.py")) {
@@ -4649,32 +5084,9 @@ fn wptParseAsisResponse(
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/echo-content.py") || std.mem.endsWith(u8, path_no_q, "/echo-content.h2.py")) {
-        let m_len: usize = 0;
-        let m_ptr: ([*]const u8)? = null;
-        let req_method: []const u8 = "GET";
-        if (argc >= 2) {
-            m_ptr = JS_ToCStringLen2(raw_ctx, &m_len, unsafe { argv[1] }, 0);
-            if (m_ptr != null && m_len > 0) req_method = unsafe { m_ptr.?[0..m_len] };
-        }
-        defer if (m_ptr != null) JS_FreeCString(raw_ctx, m_ptr);
-
-        let b_len: usize = 0;
-        let b_ptr: ([*]const u8)? = null;
-        let req_body: []const u8 = "";
-        if (argc >= 3) {
-            b_ptr = JS_ToCStringLen2(raw_ctx, &b_len, unsafe { argv[2] }, 0);
-            if (b_ptr != null) req_body = unsafe { b_ptr.?[0..b_len] };
-        }
-        defer if (b_ptr != null) JS_FreeCString(raw_ctx, b_ptr);
-
-        let ct_len: usize = 0;
-        let ct_ptr: ([*]const u8)? = null;
-        let req_ct: []const u8 = "NO";
-        if (argc >= 4) {
-            ct_ptr = JS_ToCStringLen2(raw_ctx, &ct_len, unsafe { argv[3] }, 0);
-            if (ct_ptr != null && ct_len > 0) req_ct = unsafe { ct_ptr.?[0..ct_len] };
-        }
-        defer if (ct_ptr != null) JS_FreeCString(raw_ctx, ct_ptr);
+        const req_method: []const u8 = req_method_s;
+        const req_body: []const u8 = req_body_s;
+        const req_ct: []const u8 = if (req_ct_s.len > 0) req_ct_s else "NO";
 
         let hdr_buf = std.ArrayListUnmanaged(u8).empty;
         defer hdr_buf.deinit(alloc);
@@ -4750,34 +5162,6 @@ fn wptParseAsisResponse(
             }
         }
     }
-
-    // Extract common request arguments: method, body, content-type
-    let req_m_len: usize = 0;
-    let req_m_ptr: ([*]const u8)? = null;
-    let req_method_s: []const u8 = "GET";
-    if (argc >= 2) {
-        req_m_ptr = JS_ToCStringLen2(raw_ctx, &req_m_len, unsafe { argv[1] }, 0);
-        if (req_m_ptr != null && req_m_len > 0) req_method_s = unsafe { req_m_ptr.?[0..req_m_len] };
-    }
-    defer if (req_m_ptr != null) JS_FreeCString(raw_ctx, req_m_ptr);
-
-    let req_b_len: usize = 0;
-    let req_b_ptr: ([*]const u8)? = null;
-    let req_body_s: []const u8 = "";
-    if (argc >= 3) {
-        req_b_ptr = JS_ToCStringLen2(raw_ctx, &req_b_len, unsafe { argv[2] }, 0);
-        if (req_b_ptr != null) req_body_s = unsafe { req_b_ptr.?[0..req_b_len] };
-    }
-    defer if (req_b_ptr != null) JS_FreeCString(raw_ctx, req_b_ptr);
-
-    let req_ct_len: usize = 0;
-    let req_ct_ptr: ([*]const u8)? = null;
-    let req_ct_s: []const u8 = "";
-    if (argc >= 4) {
-        req_ct_ptr = JS_ToCStringLen2(raw_ctx, &req_ct_len, unsafe { argv[3] }, 0);
-        if (req_ct_ptr != null) req_ct_s = unsafe { req_ct_ptr.?[0..req_ct_len] };
-    }
-    defer if (req_ct_ptr != null) JS_FreeCString(raw_ctx, req_ct_ptr);
 
     // /cors/resources/cors-makeheader.py
     if (std.mem.endsWith(u8, path_no_q, "/cors/resources/cors-makeheader.py") ||
@@ -5972,6 +6356,476 @@ fn wptParseAsisResponse(
     return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, "OK", raw_url, static_hdr_buf.items, body);
 }
 
+fn wptInjectHeaderIntoJsonAlloc(
+    alloc: std.mem.Allocator,
+    headers_json: []const u8,
+    key: []const u8,
+    val: []const u8,
+): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    const trimmed = std.mem.trim(u8, headers_json, " \t\r\n");
+    out.append(alloc, '{') catch {};
+    if (trimmed.len >= 2 && trimmed[0] == '{' && trimmed[trimmed.len - 1] == '}') {
+        const inner = std.mem.trim(u8, trimmed[1 .. trimmed.len - 1], " \t\r\n");
+        if (inner.len > 0) {
+            out.appendSlice(alloc, inner) catch {};
+            out.append(alloc, ',') catch {};
+        }
+    }
+    out.append(alloc, '"') catch {};
+    for (c of key) out.append(alloc, std.ascii.toLower(c)) catch {};
+    out.appendSlice(alloc, "\":\"") catch {};
+    wptAppendJsonEscaped(alloc, &out, val);
+    out.appendSlice(alloc, "\"}") catch {};
+    return out.toOwnedSlice(alloc) catch "";
+}
+
+fn wptExecuteHttpWithCache(
+    raw_ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw_url: []const u8,
+    req_method_s: []const u8,
+    req_body_s: []const u8,
+    req_ct_s: []const u8,
+    headers_json: []const u8,
+): JSValue {
+    const path_no_q = wptStripQueryAndHash(raw_url);
+    const is_control_ep = std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS") ||
+        (std.mem.indexOf(u8, raw_url, "dispatch=state") != null);
+
+    if (is_control_ep) {
+        return wptDispatchRawHttpRequest(raw_ctx, alloc, raw_url, req_method_s, req_body_s, req_ct_s, headers_json);
+    }
+
+    if (!g_wpt_http_cache_inited) {
+        g_wpt_http_cache = RichHttpCache.init(std.heap.c_allocator);
+        g_wpt_http_cache_inited = true;
+    }
+    const now_ms: u64 = @as(u64, @intCast(@max(getHostMilliTimestamp(), 0)));
+
+    let eff_hdrs_owned: []u8 = "";
+    defer if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+    let eff_hdrs: []const u8 = headers_json;
+
+    let has_validate_idx = false;
+    let validate_idx: usize = 0;
+
+    if (std.ascii.eqlIgnoreCase(req_method_s, "GET") || std.ascii.eqlIgnoreCase(req_method_s, "HEAD")) {
+        let lookup = g_wpt_http_cache.lookup(req_method_s, raw_url, headers_json, now_ms);
+        defer lookup.deinit(alloc);
+        if (lookup.kind == RichLookupKind.fresh) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, lookup.status, lookup.status_text, raw_url, lookup.headers_inner_json, lookup.body);
+        } else if (lookup.kind == RichLookupKind.only_if_cached_504) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 504, "Gateway Timeout", raw_url, "\"content-type\":\"text/plain\"", "");
+        } else if (lookup.kind == RichLookupKind.stale_validate) {
+            has_validate_idx = true;
+            validate_idx = lookup.entry_idx;
+            if (lookup.if_none_match.len > 0 && wptExtractJsonHeaderField(eff_hdrs, "if-none-match") == null) {
+                const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "if-none-match", lookup.if_none_match);
+                if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                eff_hdrs_owned = next_h;
+                eff_hdrs = eff_hdrs_owned;
+            }
+            if (lookup.if_modified_since.len > 0 && wptExtractJsonHeaderField(eff_hdrs, "if-modified-since") == null) {
+                const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "if-modified-since", lookup.if_modified_since);
+                if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                eff_hdrs_owned = next_h;
+                eff_hdrs = eff_hdrs_owned;
+            }
+        } else if (lookup.kind == RichLookupKind.partial_complete) {
+            if (wptExtractJsonHeaderField(eff_hdrs, "range") == null) {
+                let rbuf: [48]u8 = undefined;
+                const rval = std.fmt.bufPrint(&rbuf, "bytes={d}-", .{lookup.next_range_start}) catch "";
+                if (rval.len > 0) {
+                    const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "range", rval);
+                    if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                    eff_hdrs_owned = next_h;
+                    eff_hdrs = eff_hdrs_owned;
+                }
+            }
+        }
+    }
+
+    const raw_resp = wptDispatchRawHttpRequest(raw_ctx, alloc, raw_url, req_method_s, req_body_s, req_ct_s, eff_hdrs);
+    if (jsIsNull(raw_resp) || jsIsUndefined(raw_resp) || jsIsException(raw_resp) || raw_resp.tag != JS_TAG_STRING) {
+        return raw_resp;
+    }
+
+    // Parse response meta JSON to update cache or handle 304
+    let r_len: usize = 0;
+    const r_ptr = JS_ToCStringLen2(raw_ctx, &r_len, raw_resp, 0);
+    if (r_ptr == null) return raw_resp;
+    defer JS_FreeCString(raw_ctx, r_ptr);
+    const resp_json_s = unsafe { r_ptr.?[0..r_len] };
+
+    const meta_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_json_s.ptr), resp_json_s.len, "<cache-meta>") };
+    if (jsIsException(meta_obj) || meta_obj.tag != JS_TAG_OBJECT) {
+        if (!jsIsException(meta_obj)) JS_FreeValue(raw_ctx, meta_obj);
+        return raw_resp;
+    }
+    defer JS_FreeValue(raw_ctx, meta_obj);
+
+    const st_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "status") };
+    let st_i: i32 = 200;
+    * = JS_ToInt32(raw_ctx, &st_i, st_v);
+    JS_FreeValue(raw_ctx, st_v);
+    const status_u16: u16 = if (st_i > 0 && st_i < 1000) @as(u16, @intCast(st_i)) else 0;
+
+    const stt_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "statusText") };
+    const stt_owned = wptJsValToAllocStr(raw_ctx, alloc, stt_v) ?? "";
+    JS_FreeValue(raw_ctx, stt_v);
+    defer if (stt_owned.len > 0) alloc.free(stt_owned);
+
+    const hdrs_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "headers") };
+    const hdrs_str_v = JS_JSONStringify(raw_ctx, hdrs_v, jsUndefined(), jsUndefined());
+    JS_FreeValue(raw_ctx, hdrs_v);
+    const resp_hdrs_json = wptJsValToAllocStr(raw_ctx, alloc, hdrs_str_v) ?? "";
+    JS_FreeValue(raw_ctx, hdrs_str_v);
+    defer if (resp_hdrs_json.len > 0) alloc.free(resp_hdrs_json);
+
+    // Handle 304 Not Modified revalidation merge
+    if (status_u16 == 304 && has_validate_idx) {
+        if (m := g_wpt_http_cache.apply304(validate_idx, resp_hdrs_json, now_ms)) {
+            defer {
+                if (m.status_text.len > 0) alloc.free(m.status_text);
+                if (m.headers_inner_json.len > 0) alloc.free(m.headers_inner_json);
+                if (m.body.len > 0) alloc.free(m.body);
+            }
+            JS_FreeValue(raw_ctx, raw_resp);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, m.status, m.status_text, raw_url, m.headers_inner_json, m.body);
+        }
+    }
+
+    // Decode bodyBase64 for cache storage
+    const b64_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "bodyBase64") };
+    const b64_owned = wptJsValToAllocStr(raw_ctx, alloc, b64_v) ?? "";
+    JS_FreeValue(raw_ctx, b64_v);
+    defer if (b64_owned.len > 0) alloc.free(b64_owned);
+
+    let body_bytes: []u8 = "";
+    defer if (body_bytes.len > 0) alloc.free(body_bytes);
+    if (b64_owned.len > 0) {
+        const dlen = std.base64.standard.Decoder.calcSizeForSlice(b64_owned) catch 0;
+        if (dlen > 0) {
+            if (db := alloc.alloc(u8, dlen) catch null) {
+                * = std.base64.standard.Decoder.decode(db, b64_owned) catch {};
+                body_bytes = db;
+            }
+        }
+    }
+
+    if (!isSafeHttpMethod(req_method_s)) {
+        g_wpt_http_cache.invalidateUnsafeResponse(raw_url, status_u16, resp_hdrs_json);
+        if ((std.ascii.eqlIgnoreCase(req_method_s, "POST") || std.ascii.eqlIgnoreCase(req_method_s, "PATCH")) && status_u16 == 200) {
+            g_wpt_http_cache.store(req_method_s, raw_url, headers_json, status_u16, stt_owned, resp_hdrs_json, body_bytes, now_ms);
+        }
+    } else if (std.ascii.eqlIgnoreCase(req_method_s, "GET") && status_u16 != 304) {
+        * = path_no_q;
+        g_wpt_http_cache.store(req_method_s, raw_url, headers_json, status_u16, stt_owned, resp_hdrs_json, body_bytes, now_ms);
+    }
+
+    return raw_resp;
+}
+
+@c fn wptNativeHttpRequest(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsNull();
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = unsafe { u_ptr.?[0..u_len] };
+
+    let req_m_len: usize = 0;
+    let req_m_ptr: ([*]const u8)? = null;
+    let req_method_s: []const u8 = "GET";
+    if (argc >= 2) {
+        req_m_ptr = JS_ToCStringLen2(raw_ctx, &req_m_len, unsafe { argv[1] }, 0);
+        if (req_m_ptr != null && req_m_len > 0) req_method_s = unsafe { req_m_ptr.?[0..req_m_len] };
+    }
+    defer if (req_m_ptr != null) JS_FreeCString(raw_ctx, req_m_ptr);
+
+    let req_b_len: usize = 0;
+    let req_b_ptr: ([*]const u8)? = null;
+    let req_body_s: []const u8 = "";
+    if (argc >= 3) {
+        req_b_ptr = JS_ToCStringLen2(raw_ctx, &req_b_len, unsafe { argv[2] }, 0);
+        if (req_b_ptr != null) req_body_s = unsafe { req_b_ptr.?[0..req_b_len] };
+    }
+    defer if (req_b_ptr != null) JS_FreeCString(raw_ctx, req_b_ptr);
+
+    let req_ct_len: usize = 0;
+    let req_ct_ptr: ([*]const u8)? = null;
+    let req_ct_s: []const u8 = "";
+    if (argc >= 4) {
+        req_ct_ptr = JS_ToCStringLen2(raw_ctx, &req_ct_len, unsafe { argv[3] }, 0);
+        if (req_ct_ptr != null) req_ct_s = unsafe { req_ct_ptr.?[0..req_ct_len] };
+    }
+    defer if (req_ct_ptr != null) JS_FreeCString(raw_ctx, req_ct_ptr);
+
+    let h_len: usize = 0;
+    let h_ptr: ([*]const u8)? = null;
+    let headers_json: []const u8 = "{}";
+    if (argc >= 5) {
+        h_ptr = JS_ToCStringLen2(raw_ctx, &h_len, unsafe { argv[4] }, 0);
+        if (h_ptr != null) headers_json = unsafe { h_ptr.?[0..h_len] };
+    }
+    defer if (h_ptr != null) JS_FreeCString(raw_ctx, h_ptr);
+
+    return wptExecuteHttpWithCache(raw_ctx, std.heap.c_allocator, raw_url, req_method_s, req_body_s, req_ct_s, headers_json);
+}
+
+fn wptMarkSyncXhrFailed(raw_ctx: *JSContext) {
+    const g = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, g);
+    * = JS_SetPropertyStr(raw_ctx, g, "__capsurf_last_sync_xhr_failed", jsBool(true));
+}
+
+fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
+    if (doc_origin.len == 0) return false;
+    if (!std.mem.startsWith(u8, url, "http://") && !std.mem.startsWith(u8, url, "https://")) return false;
+    if (!std.mem.startsWith(u8, url, doc_origin)) return true;
+    if (url.len == doc_origin.len) return false;
+    const next_c = url[doc_origin.len];
+    return next_c != '/' && next_c != '?' && next_c != '#';
+}
+
+@c fn wptNativeSyncXhr(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        wptMarkSyncXhrFailed(raw_ctx);
+        return jsNull();
+    }
+    const alloc = std.heap.c_allocator;
+
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) {
+        wptMarkSyncXhrFailed(raw_ctx);
+        return jsNull();
+    }
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url_in = unsafe { u_ptr.?[0..u_len] };
+
+    let resolved_buf: [2048]u8 = undefined;
+    const base = wptDocBaseUrl();
+    let raw_url: []const u8 = raw_url_in;
+    if (!std.mem.startsWith(u8, raw_url_in, "http://") && !std.mem.startsWith(u8, raw_url_in, "https://")) {
+        if (base.len > 0) {
+            raw_url = wptResolveUrlWithDots(base, raw_url_in, &resolved_buf);
+        }
+    }
+
+    let req_m_len: usize = 0;
+    let req_m_ptr: ([*]const u8)? = null;
+    let req_method_s: []const u8 = "GET";
+    if (argc >= 2) {
+        req_m_ptr = JS_ToCStringLen2(raw_ctx, &req_m_len, unsafe { argv[1] }, 0);
+        if (req_m_ptr != null && req_m_len > 0) req_method_s = unsafe { req_m_ptr.?[0..req_m_len] };
+    }
+    defer if (req_m_ptr != null) JS_FreeCString(raw_ctx, req_m_ptr);
+
+    let req_b_len: usize = 0;
+    let req_b_ptr: ([*]const u8)? = null;
+    let req_body_s: []const u8 = "";
+    if (argc >= 3) {
+        req_b_ptr = JS_ToCStringLen2(raw_ctx, &req_b_len, unsafe { argv[2] }, 0);
+        if (req_b_ptr != null) req_body_s = unsafe { req_b_ptr.?[0..req_b_len] };
+    }
+    defer if (req_b_ptr != null) JS_FreeCString(raw_ctx, req_b_ptr);
+
+    let req_ct_len: usize = 0;
+    let req_ct_ptr: ([*]const u8)? = null;
+    let req_ct_s: []const u8 = "";
+    if (argc >= 4) {
+        req_ct_ptr = JS_ToCStringLen2(raw_ctx, &req_ct_len, unsafe { argv[3] }, 0);
+        if (req_ct_ptr != null) req_ct_s = unsafe { req_ct_ptr.?[0..req_ct_len] };
+    }
+    defer if (req_ct_ptr != null) JS_FreeCString(raw_ctx, req_ct_ptr);
+
+    let h_len: usize = 0;
+    let h_ptr: ([*]const u8)? = null;
+    let headers_json: []const u8 = "{}";
+    if (argc >= 5) {
+        h_ptr = JS_ToCStringLen2(raw_ctx, &h_len, unsafe { argv[4] }, 0);
+        if (h_ptr != null) headers_json = unsafe { h_ptr.?[0..h_len] };
+    }
+    defer if (h_ptr != null) JS_FreeCString(raw_ctx, h_ptr);
+
+    const doc_origin = wptDocOrigin();
+    const is_cross = wptUrlIsCrossOrigin(doc_origin, raw_url);
+
+    let eff_hdrs_owned: []u8 = "";
+    defer if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+    let eff_hdrs: []const u8 = headers_json;
+
+    if (is_cross) {
+        // Collect unsafe CORS request headers for preflight check
+        let acrh_buf = std.ArrayListUnmanaged(u8).empty;
+        defer acrh_buf.deinit(alloc);
+        let pos: usize = 0;
+        while (pos < headers_json.len) {
+            while (pos < headers_json.len && headers_json[pos] != '"') : (pos += 1) {}
+            if (pos >= headers_json.len) break;
+            pos += 1;
+            const ks = pos;
+            while (pos < headers_json.len && headers_json[pos] != '"') : (pos += 1) {}
+            const hkey = headers_json[ks..pos];
+            if (pos < headers_json.len) pos += 1;
+            while (pos < headers_json.len && (headers_json[pos] == ':' || headers_json[pos] == ' ' || headers_json[pos] == '\t')) : (pos += 1) {}
+            if (pos >= headers_json.len || headers_json[pos] != '"') break;
+            pos += 1;
+            const vs = pos;
+            while (pos < headers_json.len && headers_json[pos] != '"') {
+                if (headers_json[pos] == '\\' && pos + 1 < headers_json.len) pos += 2 else pos += 1;
+            }
+            const hval = headers_json[vs..pos];
+            if (pos < headers_json.len) pos += 1;
+
+            if (std.ascii.eqlIgnoreCase(hkey, "origin") ||
+                std.ascii.eqlIgnoreCase(hkey, "referer") ||
+                std.ascii.eqlIgnoreCase(hkey, "user-agent") ||
+                std.ascii.eqlIgnoreCase(hkey, "cookie") ||
+                std.ascii.eqlIgnoreCase(hkey, "host"))
+            {
+                continue;
+            }
+            if (isCorsUnsafeRequestHeader(hkey, hval)) {
+                if (acrh_buf.items.len > 0) acrh_buf.append(alloc, ',') catch {};
+                for (c of hkey) acrh_buf.append(alloc, std.ascii.toLower(c)) catch {};
+            }
+        }
+
+        const need_pf = !isSafelistMethod(req_method_s) || acrh_buf.items.len > 0;
+        if (need_pf) {
+            const now_ms = getHostMilliTimestamp();
+            if (!preflightCacheLookup("wpt", doc_origin, raw_url, req_method_s, acrh_buf.items, false, now_ms)) {
+                let pf_req_hdrs = std.ArrayListUnmanaged(u8).empty;
+                defer pf_req_hdrs.deinit(alloc);
+                pf_req_hdrs.appendSlice(alloc, "{\"origin\":\"") catch {};
+                wptAppendJsonEscaped(alloc, &pf_req_hdrs, doc_origin);
+                pf_req_hdrs.appendSlice(alloc, "\",\"access-control-request-method\":\"") catch {};
+                wptAppendJsonEscaped(alloc, &pf_req_hdrs, req_method_s);
+                if (acrh_buf.items.len > 0) {
+                    pf_req_hdrs.appendSlice(alloc, "\",\"access-control-request-headers\":\"") catch {};
+                    wptAppendJsonEscaped(alloc, &pf_req_hdrs, acrh_buf.items);
+                }
+                pf_req_hdrs.appendSlice(alloc, "\"}") catch {};
+
+                const pf_resp = wptDispatchRawHttpRequest(raw_ctx, alloc, raw_url, "OPTIONS", "", "", pf_req_hdrs.items);
+                defer JS_FreeValue(raw_ctx, pf_resp);
+                if (jsIsNull(pf_resp) || jsIsUndefined(pf_resp) || pf_resp.tag != JS_TAG_STRING) {
+                    wptMarkSyncXhrFailed(raw_ctx);
+                    return jsNull();
+                }
+                const pf_s = wptJsValToAllocStr(raw_ctx, alloc, pf_resp) ?? "";
+                defer if (pf_s.len > 0) alloc.free(pf_s);
+                const pf_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(pf_s.ptr), pf_s.len, "<sync-pf>") };
+                if (jsIsException(pf_obj) || pf_obj.tag != JS_TAG_OBJECT) {
+                    if (!jsIsException(pf_obj)) JS_FreeValue(raw_ctx, pf_obj);
+                    wptMarkSyncXhrFailed(raw_ctx);
+                    return jsNull();
+                }
+                defer JS_FreeValue(raw_ctx, pf_obj);
+
+                const pf_st_v = unsafe { JS_GetPropertyStr(raw_ctx, pf_obj, "status") };
+                let pf_st: i32 = 0;
+                * = JS_ToInt32(raw_ctx, &pf_st, pf_st_v);
+                JS_FreeValue(raw_ctx, pf_st_v);
+                if (pf_st < 200 || pf_st >= 300) {
+                    wptMarkSyncXhrFailed(raw_ctx);
+                    return jsNull();
+                }
+
+                const pf_h_obj = unsafe { JS_GetPropertyStr(raw_ctx, pf_obj, "headers") };
+                defer JS_FreeValue(raw_ctx, pf_h_obj);
+                const pf_acao_v = unsafe { JS_GetPropertyStr(raw_ctx, pf_h_obj, "access-control-allow-origin") };
+                const pf_acam_v = unsafe { JS_GetPropertyStr(raw_ctx, pf_h_obj, "access-control-allow-methods") };
+                const pf_acah_v = unsafe { JS_GetPropertyStr(raw_ctx, pf_h_obj, "access-control-allow-headers") };
+                const pf_ma_v = unsafe { JS_GetPropertyStr(raw_ctx, pf_h_obj, "access-control-max-age") };
+                defer JS_FreeValue(raw_ctx, pf_acao_v);
+                defer JS_FreeValue(raw_ctx, pf_acam_v);
+                defer JS_FreeValue(raw_ctx, pf_acah_v);
+                defer JS_FreeValue(raw_ctx, pf_ma_v);
+
+                const pf_acao = wptJsValToAllocStr(raw_ctx, alloc, pf_acao_v) ?? "";
+                const pf_acam = wptJsValToAllocStr(raw_ctx, alloc, pf_acam_v) ?? "";
+                const pf_acah = wptJsValToAllocStr(raw_ctx, alloc, pf_acah_v) ?? "";
+                const pf_ma = wptJsValToAllocStr(raw_ctx, alloc, pf_ma_v);
+                defer if (pf_acao.len > 0) alloc.free(pf_acao);
+                defer if (pf_acam.len > 0) alloc.free(pf_acam);
+                defer if (pf_acah.len > 0) alloc.free(pf_acah);
+                defer if (ma := pf_ma) alloc.free(ma);
+
+                if (!checkCorsPreflight(doc_origin, req_method_s, acrh_buf.items, pf_acao, pf_acam, pf_acah, false)) {
+                    wptMarkSyncXhrFailed(raw_ctx);
+                    return jsNull();
+                }
+
+                // Fetch spec: missing or blank Access-Control-Max-Age defaults to 5s; negative or 0 disables cache
+                let max_age_u32: u32 = 5;
+                if (ma_s := pf_ma) {
+                    const tr_ma = std.mem.trim(u8, ma_s, " \t");
+                    if (tr_ma.len > 0) {
+                        if (tr_ma[0] == '-') {
+                            max_age_u32 = 0;
+                        } else if (parsed_ma := std.fmt.parseInt(u32, tr_ma, 10) catch null) {
+                            max_age_u32 = parsed_ma;
+                        }
+                    }
+                }
+                if (max_age_u32 > 0) {
+                    preflightCacheStore("wpt", doc_origin, raw_url, false, pf_acam, pf_acah, max_age_u32, now_ms);
+                }
+            }
+        }
+
+        // Inject Origin header for cross-origin request
+        if (wptExtractJsonHeaderField(eff_hdrs, "origin") == null) {
+            eff_hdrs_owned = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "origin", doc_origin);
+            eff_hdrs = eff_hdrs_owned;
+        }
+    }
+
+    const resp_val = wptExecuteHttpWithCache(raw_ctx, alloc, raw_url, req_method_s, req_body_s, req_ct_s, eff_hdrs);
+    if (jsIsNull(resp_val) || jsIsUndefined(resp_val) || jsIsException(resp_val) || resp_val.tag != JS_TAG_STRING) {
+        wptMarkSyncXhrFailed(raw_ctx);
+        return resp_val;
+    }
+
+    if (is_cross) {
+        const resp_s = wptJsValToAllocStr(raw_ctx, alloc, resp_val) ?? "";
+        defer if (resp_s.len > 0) alloc.free(resp_s);
+        const resp_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_s.ptr), resp_s.len, "<sync-cors>") };
+        if (jsIsException(resp_obj) || resp_obj.tag != JS_TAG_OBJECT) {
+            if (!jsIsException(resp_obj)) JS_FreeValue(raw_ctx, resp_obj);
+            JS_FreeValue(raw_ctx, resp_val);
+            wptMarkSyncXhrFailed(raw_ctx);
+            return jsNull();
+        }
+        defer JS_FreeValue(raw_ctx, resp_obj);
+
+        const h_obj = unsafe { JS_GetPropertyStr(raw_ctx, resp_obj, "headers") };
+        defer JS_FreeValue(raw_ctx, h_obj);
+        const acao_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-origin") };
+        const acac_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-credentials") };
+        defer JS_FreeValue(raw_ctx, acao_v);
+        defer JS_FreeValue(raw_ctx, acac_v);
+        const acao_s = wptJsValToAllocStr(raw_ctx, alloc, acao_v) ?? "";
+        const acac_s = wptJsValToAllocStr(raw_ctx, alloc, acac_v) ?? "";
+        defer if (acao_s.len > 0) alloc.free(acao_s);
+        defer if (acac_s.len > 0) alloc.free(acac_s);
+
+        if (!checkCorsResponseStrict(doc_origin, acao_s, acac_s, false)) {
+            JS_FreeValue(raw_ctx, resp_val);
+            wptMarkSyncXhrFailed(raw_ctx);
+            return jsNull();
+        }
+    }
+
+    return resp_val;
+}
+
 fn wptIsExecutableScriptType(script_type: []const u8): bool {
     if (script_type.len == 0) return true;
     const trimmed = std.mem.trim(u8, script_type, " \t\r\n");
@@ -6593,7 +7447,22 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
             const http_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeHttpRequest, "__capsurf_http_request", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
+            const sync_xhr_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeSyncXhr, "__capsurf_sync_xhr", 5, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_sync_xhr", sync_xhr_fn);
             const async_http_js =
+                "if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && !XMLHttpRequest.prototype.__capsurf_sync_wrapped) {\n" ++
+                "  XMLHttpRequest.prototype.__capsurf_sync_wrapped = true;\n" ++
+                "  var _origXhrSend = XMLHttpRequest.prototype.send;\n" ++
+                "  XMLHttpRequest.prototype.send = function() {\n" ++
+                "    globalThis.__capsurf_last_sync_xhr_failed = false;\n" ++
+                "    var _res = _origXhrSend.apply(this, arguments);\n" ++
+                "    if (globalThis.__capsurf_last_sync_xhr_failed) {\n" ++
+                "      globalThis.__capsurf_last_sync_xhr_failed = false;\n" ++
+                "      throw new DOMException(\"Failed to execute 'send' on 'XMLHttpRequest': Failed to load.\", 'NetworkError');\n" ++
+                "    }\n" ++
+                "    return _res;\n" ++
+                "  };\n" ++
+                "}\n" ++
                 "globalThis.__capsurf_http_request_async = function(url, method, headersJson, bodyStr) {\n" ++
                 "  var u = String(url || '');\n" ++
                 "  var delayMs = 0;\n" ++

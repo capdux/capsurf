@@ -3587,6 +3587,7 @@ fn hasScopePseudo(s: []const u8): bool {
     if (std.mem.eql(u8, t, "param")) return jsNewString(ctx, "HTMLParamElement");
     if (std.mem.eql(u8, t, "frameset")) return jsNewString(ctx, "HTMLFrameSetElement");
     if (std.mem.eql(u8, t, "frame")) return jsNewString(ctx, "HTMLFrameElement");
+    if (std.mem.eql(u8, t, "menu")) return jsNewString(ctx, "HTMLMenuElement");
     if (t.len == 2 && t[0] == 'h' && t[1] >= '1' && t[1] <= '6') return jsNewString(ctx, "HTMLHeadingElement");
     return jsNewString(ctx, "HTMLElement");
 }

@@ -2258,6 +2258,36 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
     return htmlReflectSetStr(ctx, this_val, "fetchpriority", v);
 }
 
+const LINK_AS_DESTS: [23][]const u8 = [
+    "audio", "audioworklet", "document", "embed", "fetch", "font", "frame",
+    "iframe", "image", "json", "manifest", "object", "paintworklet", "report",
+    "script", "serviceworker", "sharedworker", "style", "track", "video",
+    "webidentity", "worker", "xslt",
+];
+
+@c fn qjs_link_as_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "as");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "");
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, v, 0);
+    if (p == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p.?[0..l] };
+    for (dest of LINK_AS_DESTS) {
+        if (asciiLowerEq(s, dest)) return jsNewString(ctx, dest);
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_link_as_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "as", v);
+}
+
 // ============================================================================
 // Class Constructor & Registration Helper
 // ============================================================================
@@ -2819,7 +2849,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStr(ctx, link_proto, "media", 10);
     defineReflectStr(ctx, link_proto, "hreflang", 4);
     defineReflectStr(ctx, link_proto, "type", 5);
-    defineReflectStr(ctx, link_proto, "as", 12);
+    webidlDefineGetterSetter(ctx, link_proto, "as", qjs_link_as_get, qjs_link_as_set);
     defineReflectStr(ctx, link_proto, "integrity", 11);
     defineReflectStr(ctx, link_proto, "charset", 15);
     defineReflectStr(ctx, link_proto, "rev", 16);

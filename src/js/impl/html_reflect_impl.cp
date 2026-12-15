@@ -132,10 +132,20 @@ pub fn htmlReflectGetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, 
     if (ptr == null) return jsInt(def_val);
     defer JS_FreeCString(ctx, ptr);
     const s = std.mem.trimStart(u8, unsafe { ptr.?[0..len] }, " \t\n\r\x0c");
-    let end: usize = 0;
+    if (s.len == 0) return jsInt(def_val);
+    let i: usize = 0;
+    let is_neg = false;
+    if (s[0] == '+') {
+        i = 1;
+    } else if (s[0] == '-') {
+        is_neg = true;
+        i = 1;
+    }
+    let end = i;
     while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) {}
-    if (end == 0) return jsInt(def_val);
-    const parsed = std.fmt.parseInt(i64, s[0..end], 10) catch return jsInt(def_val);
+    if (end == i) return jsInt(def_val);
+    const parsed = std.fmt.parseInt(i64, s[i..end], 10) catch return jsInt(def_val);
+    if (is_neg && parsed != 0) return jsInt(def_val);
     if (parsed < 0 || parsed > 2147483647) return jsInt(def_val);
     return jsInt(@as(i32, @intCast(parsed)));
 }

@@ -2412,6 +2412,7 @@ fn ibLookupHtmlCtor(tag: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, tag, "blockquote") || std.mem.eql(u8, tag, "q")) return "HTMLQuoteElement";
     if (std.mem.eql(u8, tag, "param")) return "HTMLParamElement";
     if (std.mem.eql(u8, tag, "font")) return "HTMLFontElement";
+    if (std.mem.eql(u8, tag, "menu")) return "HTMLMenuElement";
 
     const plain_html_tags: [50][]const u8 = [
         "abbr", "acronym", "address", "article", "aside", "b", "basefont", "bdi", "bdo", "big",

@@ -2723,7 +2723,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     const sa = unsafe { JS_GetPropertyStr(ctx, body, "setAttribute") };
     defer JS_FreeValue(ctx, sa);
     if (!JS_IsFunction(ctx, sa)) return;
-    const s_val = if (jsIsNull(val) || jsIsUndefined(val)) jsNewString(ctx, "") else JS_DupValue(ctx, val);
+    const s_val = if (jsIsNull(val)) jsNewString(ctx, "") else JS_DupValue(ctx, val);
     let args: [2]JSValue = [jsNewString(ctx, std.mem.span(attr)), s_val];
     const r = unsafe { JS_Call(ctx, sa, body, 2, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, args[0]);
@@ -2778,7 +2778,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     defer JS_FreeValue(ctx, sa);
     if (!JS_IsFunction(ctx, sa)) return jsUndefined();
     const val = unsafe { argv[0] };
-    const s_val = if (jsIsNull(val) || jsIsUndefined(val)) jsNewString(ctx, "") else JS_DupValue(ctx, val);
+    const s_val = if (jsIsNull(val)) jsNewString(ctx, "") else JS_DupValue(ctx, val);
     let args: [2]JSValue = [jsNewString(ctx, "dir"), s_val];
     const r = unsafe { JS_Call(ctx, sa, de, 2, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, args[0]);

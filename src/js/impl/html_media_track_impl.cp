@@ -1700,6 +1700,77 @@ fn hmtDefineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, 
     JS_FreeValue(ctx, aname);
 }
 
+@c fn qjs_hmt_reflect_int_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    const def_val: i32 = magic;
+    const attr_js = unsafe { func_data[0] };
+    let alen: usize = 0;
+    const aptr = JS_ToCStringLen2(ctx, &alen, attr_js, 0);
+    if (aptr == null) return jsInt(def_val);
+    defer JS_FreeCString(ctx, aptr);
+    const raw = hmtCallAttrGet(ctx, this_val, unsafe { aptr.?[0..alen] });
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(def_val);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, raw, 0);
+    if (ptr == null) return jsInt(def_val);
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trimStart(u8, unsafe { ptr.?[0..len] }, " \t\n\r\x0c");
+    if (s.len == 0) return jsInt(def_val);
+    let i: usize = 0;
+    if (s[0] == '+' || s[0] == '-') i = 1;
+    let end = i;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) {}
+    if (end == i) return jsInt(def_val);
+    const parsed = std.fmt.parseInt(i32, s[0..end], 10) catch return jsInt(def_val);
+    return jsInt(parsed);
+}
+
+@c fn qjs_hmt_reflect_int_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const attr_js = unsafe { func_data[0] };
+    let alen: usize = 0;
+    const aptr = JS_ToCStringLen2(ctx, &alen, attr_js, 0);
+    if (aptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, aptr);
+    let n: i32 = 0;
+    * = JS_ToInt32(ctx, &n, v);
+    let buf: [32]u8 = undefined;
+    const formatted = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch return jsUndefined();
+    const js_s = jsNewString(ctx, formatted);
+    const res = hmtCallAttrSet(ctx, this_val, unsafe { aptr.?[0..alen] }, js_s);
+    JS_FreeValue(ctx, js_s);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+fn hmtDefineReflectInt(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, def_val: i32) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_reflect_int_get, "", 0, def_val, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_reflect_int_set, "", 1, def_val, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
 fn hmtDefineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8) {
     const aname = jsNewString(ctx, attr_name);
     let adata: [1]JSValue = [aname];
@@ -2450,6 +2521,30 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         hmtRegisterGlobal(ctx, global_obj, "HTMLUnknownElement", unk_ctor);
     }
 
+    // 7c. HTMLMenuElement (inherits from HTMLElement)
+    {
+        const existing_menu = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLMenuElement") };
+        const has_menu = JS_IsFunction(ctx, existing_menu);
+        JS_FreeValue(ctx, existing_menu);
+        if (!has_menu) {
+            const menu_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "HTMLMenuElement", 0, JS_CFUNC_constructor, 0) };
+            const menu_proto = JS_NewObject(ctx);
+            if (hmtIsObj(html_el_proto)) {
+                * = JS_SetPrototype(ctx, menu_proto, html_el_proto);
+            }
+            webidlDefineToStringTag(ctx, menu_proto, "HTMLMenuElement");
+            unsafe { * = JS_DefinePropertyValueStr(ctx, menu_proto, "constructor", JS_DupValue(ctx, menu_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, menu_ctor, "prototype", JS_DupValue(ctx, menu_proto), 0); }
+            hmtDefineReflectBool(ctx, menu_proto, "compact", "compact");
+            JS_FreeValue(ctx, menu_proto);
+            if (JS_IsFunction(ctx, html_el_ctor)) {
+                * = JS_SetPrototype(ctx, menu_ctor, html_el_ctor);
+            }
+            hmtMarkNative(ctx, global_obj, menu_ctor, "HTMLMenuElement");
+            hmtRegisterGlobal(ctx, global_obj, "HTMLMenuElement", menu_ctor);
+        }
+    }
+
     // 8. HTMLTitleElement.prototype.text
     const title_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLTitleElement") };
     if (JS_IsFunction(ctx, title_ctor)) {
@@ -2539,6 +2634,28 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLDListElement");
         if (hmtIsObj(p)) hmtDefineReflectBool(ctx, p, "compact", "compact");
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLPreElement");
+        if (hmtIsObj(p)) hmtDefineReflectInt(ctx, p, "width", "width", 0);
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLMetaElement");
+        if (hmtIsObj(p)) {
+            hmtDefineReflectStr(ctx, p, "httpEquiv", "http-equiv", false);
+            hmtDefineReflectStr(ctx, p, "content", "content", false);
+            hmtDefineReflectStr(ctx, p, "media", "media", false);
+            hmtDefineReflectStr(ctx, p, "scheme", "scheme", false);
+        }
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLFontElement");
+        if (hmtIsObj(p)) {
+            hmtDefineReflectStr(ctx, p, "color", "color", true);
+        }
         JS_FreeValue(ctx, p);
     }
 

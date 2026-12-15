@@ -76,6 +76,7 @@ import {
     htmlReflectSetBool,
     htmlReflectGetInt,
     htmlReflectSetInt,
+    htmlReflectSetUInt,
 } from "./html_reflect_impl.cp";
 
 pub let g_batch1_realm_state_class_id: u32 = 0;
@@ -431,6 +432,18 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     * = func_data;
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
+    if (idx == 13) {
+        const raw = htmlReflectGetStr(ctx, this_val, "scope");
+        if (jsIsException(raw)) return raw;
+        let buf: [32]u8 = undefined;
+        const s = buf[0..jsValToSlice(ctx, raw, buf[0..])];
+        JS_FreeValue(ctx, raw);
+        if (std.ascii.eqlIgnoreCase(s, "row")) return jsNewString(ctx, "row");
+        if (std.ascii.eqlIgnoreCase(s, "col")) return jsNewString(ctx, "col");
+        if (std.ascii.eqlIgnoreCase(s, "rowgroup")) return jsNewString(ctx, "rowgroup");
+        if (std.ascii.eqlIgnoreCase(s, "colgroup")) return jsNewString(ctx, "colgroup");
+        return jsNewString(ctx, "");
+    }
     return htmlReflectGetStr(ctx, this_val, REFLECT_STR_ATTRS[idx]);
 }
 
@@ -446,6 +459,11 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if ((idx == 6 || idx == 7 || idx == 8) && jsIsNull(v)) {
+        const empty = jsNewString(ctx, "");
+        defer JS_FreeValue(ctx, empty);
+        return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], empty);
+    }
     return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], v);
 }
 
@@ -1219,13 +1237,10 @@ fn parseClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: 
 }
 
 fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValue, underflow_val: i32, min_val: i32, max_val: i32) {
-    let n: i32 = 0;
-    * = JS_ToInt32(ctx, &n, val);
-    if (n < min_val) n = underflow_val;
-    if (n > max_val) n = max_val;
-    let buf: [32]u8 = undefined;
-    const formatted = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch return;
-    setElAttrStr(ctx, el, attr, formatted);
+    * = min_val;
+    * = max_val;
+    const r = htmlReflectSetUInt(ctx, el, attr, val, underflow_val);
+    JS_FreeValue(ctx, r);
 }
 
 @c fn qjs_cell_get_cell_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

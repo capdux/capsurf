@@ -5982,3 +5982,6 @@
 ### Phase 1686 (2026-12-15): +26 Files (0 Regressions) to 9,859 (83.6% / 84.2% Runnable) — WebMCP Decl +9, Observable +8, Ruby +5, Grid Def +4
 - **Declarative WebMCP & Observable Multicast**: Implementing `<form toolname=...>` MutationObserver sync + `SubmitEvent.agentInvoked`/`respondWith()` and shared `Subscriber` multicast + upstream→downstream abort order delivered +17 files with 0 regressions.
 - **CSS Ruby UA Defaults & `td_layoutRubyBoxes`**: Setting `<ruby>`/`<rb>`/`<rt>`/`<rtc>` to `inline` and `<rp>` to `none` with inherited `ruby-position` lifted `/css/css-ruby/` to `15/20` (`90.8%` subtests) with 0 regressions.
+
+### Phase 1687 (2026-12-15): +18 Files / +1,807 Subtests (0 Regressions) to 9,877 (83.7% / 84.3% Runnable)
+- **RFC 9111 `RichHttpCache` & Native `test_driver_internal.action_sequence`**: Adding full RFC 9111 HTTP caching (`304`, `Vary`, `No-Vary-Search`, Range/206) and native WebDriver `action_sequence` pointer/key tick dispatch unlocked `fetch/http-cache/` (`7/12`), `uievents/mouse/` (`5/17`), `cors/` (`14/21`), and `html/dom/reflection-*` (`+4` files / `+1,700+` subtests) with 0 regressions across all 4 suites.

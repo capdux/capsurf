@@ -45,6 +45,7 @@ import {
     JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     jsInt,
     jsFloat,
     jsBool,
@@ -69,6 +70,8 @@ import {
     htmlReflectSetStr,
     htmlReflectGetBool,
     htmlReflectSetBool,
+    htmlReflectGetUInt,
+    htmlReflectSetUInt,
 } from "./html_reflect_impl.cp";
 
 @c {
@@ -2089,11 +2092,25 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     const av = getAttrVal(ctx, el, attr);
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return def_val;
-    const s = jsValToAlloc(ctx, av) ?? return def_val;
-    defer std.heap.c_allocator.free(s);
-    const trimmed = trimAsciiWs(s);
-    const parsed = std.fmt.parseInt(i32, trimmed, 10) catch return def_val;
-    return if (parsed < min_ok) def_val else parsed;
+    const s_raw = jsValToAlloc(ctx, av) ?? return def_val;
+    defer std.heap.c_allocator.free(s_raw);
+    const s = std.mem.trimStart(u8, s_raw, " \t\n\r\x0c");
+    if (s.len == 0) return def_val;
+    let i: usize = 0;
+    let is_neg = false;
+    if (s[0] == '+') {
+        i = 1;
+    } else if (s[0] == '-') {
+        is_neg = true;
+        i = 1;
+    }
+    let end = i;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) {}
+    if (end == i) return def_val;
+    const parsed = std.fmt.parseInt(i64, s[i..end], 10) catch return def_val;
+    if (is_neg && parsed != 0) return def_val;
+    if (parsed < @as(i64, min_ok) || parsed > 2147483647) return def_val;
+    return @as(i32, @intCast(parsed));
 }
 
 @c fn qjs_input_get_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2148,6 +2165,168 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 @c fn qjs_input_set_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "alpha", v);
+}
+
+@c fn qjs_input_get_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const av = getAttrVal(ctx, this_val, "formenctype");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
+    const s = jsValToAlloc(ctx, av) ?? return jsNewString(ctx, "");
+    defer std.heap.c_allocator.free(s);
+    if (std.ascii.eqlIgnoreCase(s, "multipart/form-data")) return jsNewString(ctx, "multipart/form-data");
+    if (std.ascii.eqlIgnoreCase(s, "text/plain")) return jsNewString(ctx, "text/plain");
+    return jsNewString(ctx, "application/x-www-form-urlencoded");
+}
+@c fn qjs_input_set_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "formenctype", v);
+}
+
+@c fn qjs_input_get_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const av = getAttrVal(ctx, this_val, "formmethod");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
+    const s = jsValToAlloc(ctx, av) ?? return jsNewString(ctx, "");
+    defer std.heap.c_allocator.free(s);
+    if (std.ascii.eqlIgnoreCase(s, "post")) return jsNewString(ctx, "post");
+    if (std.ascii.eqlIgnoreCase(s, "dialog")) return jsNewString(ctx, "dialog");
+    return jsNewString(ctx, "get");
+}
+@c fn qjs_input_set_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "formmethod", v);
+}
+
+@c fn qjs_input_get_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "formnovalidate");
+}
+@c fn qjs_input_set_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetBool(ctx, this_val, "formnovalidate", v);
+}
+
+@c fn qjs_input_get_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "formtarget");
+}
+@c fn qjs_input_set_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "formtarget", v);
+}
+
+@c fn qjs_input_get_accept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "accept");
+}
+@c fn qjs_input_set_accept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "accept", v);
+}
+
+@c fn qjs_input_get_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "alt");
+}
+@c fn qjs_input_set_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "alt", v);
+}
+
+@c fn qjs_input_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "align");
+}
+@c fn qjs_input_set_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "align", v);
+}
+
+@c fn qjs_input_get_use_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "usemap");
+}
+@c fn qjs_input_set_use_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "usemap", v);
+}
+
+@c fn qjs_input_get_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const raw = getAttrVal(ctx, this_val, "src");
+    if (jsIsException(raw)) return raw;
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let base_v = jsUndefined();
+    const doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    if (doc.tag == JS_TAG_OBJECT) {
+        const bu = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+        if (bu.tag == JS_TAG_STRING) base_v = bu else JS_FreeValue(ctx, bu);
+    }
+    JS_FreeValue(ctx, doc);
+    if (jsIsUndefined(base_v)) {
+        const gdoc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        if (gdoc.tag == JS_TAG_OBJECT) {
+            const bu = unsafe { JS_GetPropertyStr(ctx, gdoc, "baseURI") };
+            if (bu.tag == JS_TAG_STRING) base_v = bu else JS_FreeValue(ctx, bu);
+        }
+        JS_FreeValue(ctx, gdoc);
+    }
+    if (jsIsUndefined(base_v)) base_v = jsNewString(ctx, "http://localhost/");
+    defer JS_FreeValue(ctx, base_v);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (JS_IsFunction(ctx, url_ctor)) {
+        let uargs: [2]JSValue = [raw, base_v];
+        const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+        if (!jsIsException(uobj)) {
+            const href = unsafe { JS_GetPropertyStr(ctx, uobj, "href") };
+            JS_FreeValue(ctx, uobj);
+            if (!jsIsException(href) && href.tag == JS_TAG_STRING) {
+                JS_FreeValue(ctx, raw);
+                return href;
+            }
+            JS_FreeValue(ctx, href);
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+    }
+    return raw;
+}
+@c fn qjs_input_set_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetStr(ctx, this_val, "src", v);
+}
+
+@c fn qjs_input_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let tbuf: [32]u8 = [0; 32];
+    const t = getInputTypeStr(ctx, this_val, tbuf[0..]);
+    if (!std.mem.eql(u8, t, "image")) return jsInt(0);
+    return htmlReflectGetUInt(ctx, this_val, "width", 0);
+}
+@c fn qjs_input_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetUInt(ctx, this_val, "width", v, 0);
+}
+
+@c fn qjs_input_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let tbuf: [32]u8 = [0; 32];
+    const t = getInputTypeStr(ctx, this_val, tbuf[0..]);
+    if (!std.mem.eql(u8, t, "image")) return jsInt(0);
+    return htmlReflectGetUInt(ctx, this_val, "height", 0);
+}
+@c fn qjs_input_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetUInt(ctx, this_val, "height", v, 0);
 }
 
 @c fn qjs_input_get_color_space(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3361,6 +3540,17 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, proto, "size", qjs_input_get_size, qjs_input_set_size);
     webidlDefineGetterSetter(ctx, proto, "alpha", qjs_input_get_alpha, qjs_input_set_alpha);
     webidlDefineGetterSetter(ctx, proto, "colorSpace", qjs_input_get_color_space, qjs_input_set_color_space);
+    webidlDefineGetterSetter(ctx, proto, "formEnctype", qjs_input_get_form_enctype, qjs_input_set_form_enctype);
+    webidlDefineGetterSetter(ctx, proto, "formMethod", qjs_input_get_form_method, qjs_input_set_form_method);
+    webidlDefineGetterSetter(ctx, proto, "formNoValidate", qjs_input_get_form_novalidate, qjs_input_set_form_novalidate);
+    webidlDefineGetterSetter(ctx, proto, "formTarget", qjs_input_get_form_target, qjs_input_set_form_target);
+    webidlDefineGetterSetter(ctx, proto, "accept", qjs_input_get_accept, qjs_input_set_accept);
+    webidlDefineGetterSetter(ctx, proto, "alt", qjs_input_get_alt, qjs_input_set_alt);
+    webidlDefineGetterSetter(ctx, proto, "align", qjs_input_get_align, qjs_input_set_align);
+    webidlDefineGetterSetter(ctx, proto, "useMap", qjs_input_get_use_map, qjs_input_set_use_map);
+    webidlDefineGetterSetter(ctx, proto, "src", qjs_input_get_src, qjs_input_set_src);
+    webidlDefineGetterSetter(ctx, proto, "width", qjs_input_get_width, qjs_input_set_width);
+    webidlDefineGetterSetter(ctx, proto, "height", qjs_input_get_height, qjs_input_set_height);
 
     // Attribute overrides
     webidlDefineMethod(ctx, proto, "setAttribute", qjs_input_set_attribute, 2);
