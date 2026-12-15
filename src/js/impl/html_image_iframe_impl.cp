@@ -2964,6 +2964,17 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      }
             \\    }
             \\  }
+            \\  if (typeof pageGlobal.XMLHttpRequest === "function") {
+            \\    var BaseXHR = pageGlobal.XMLHttpRequest;
+            \\    var FrameXHR = function XMLHttpRequest() {
+            \\      var x = new BaseXHR();
+            \\      try { Object.defineProperty(x, "_ownerWindow", { value: win, configurable: true, writable: true }); } catch (e) {}
+            \\      return x;
+            \\    };
+            \\    FrameXHR.prototype = BaseXHR.prototype;
+            \\    FrameXHR.UNSENT = 0; FrameXHR.OPENED = 1; FrameXHR.HEADERS_RECEIVED = 2; FrameXHR.LOADING = 3; FrameXHR.DONE = 4;
+            \\    win.XMLHttpRequest = FrameXHR;
+            \\  }
             \\  if (typeof pageGlobal.Uint8Array === "function" && (!win.Uint8Array || win.Uint8Array === pageGlobal.Uint8Array)) {
             \\    var BaseU8 = pageGlobal.Uint8Array;
             \\    var TypedArrayProto = Object.getPrototypeOf(BaseU8.prototype);

@@ -1548,9 +1548,13 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                 let resp_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
                 fcExtractHeadersFromJS(ctx, resp_hdrs_obj, alloc, &resp_hdrs);
 
-                // Record Set-Cookie if present
-                if (sc_val := fcFindHeader(resp_hdrs.items, "set-cookie")) {
-                    fcSetCookieFromResponse(ctx, final_url, sc_val);
+                // Record Set-Cookie if present (only when credentials are included)
+                const allow_set_cookie = std.mem.eql(u8, st.credentials, "include") ||
+                    (std.mem.eql(u8, st.credentials, "same-origin") && !final_is_cross);
+                if (allow_set_cookie) {
+                    if (sc_val := fcFindHeader(resp_hdrs.items, "set-cookie")) {
+                        fcSetCookieFromResponse(ctx, final_url, sc_val);
+                    }
                 }
 
                 // Redirect handling

@@ -1715,7 +1715,6 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_image_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -1737,6 +1736,17 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
         } else {
             return img;
         }
+    }
+    if (!jsIsUndefined(new_target) && !jsIsNull(new_target)) {
+        const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+        if (jsIsException(nt_proto)) {
+            JS_FreeValue(ctx, img);
+            return jsException();
+        }
+        if (isObjectOrFunction(nt_proto)) {
+            * = JS_SetPrototype(ctx, img, nt_proto);
+        }
+        JS_FreeValue(ctx, nt_proto);
     }
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
         unsafe { * = JS_SetPropertyStr(ctx, img, "width", JS_DupValue(ctx, argv[0])); }

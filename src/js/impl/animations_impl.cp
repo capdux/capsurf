@@ -2000,7 +2000,8 @@ fn scheduleAnimationFinishTimer(ctx: *JSContext, anim_obj: JSValue, d: *Animatio
     const d = unsafe { @as(*AnimationData, @ptrCast(ptr.?)) };
     const alloc = std.heap.c_allocator;
     let ok = true;
-    const s = if (argc >= 1) dupeJsValueToString(ctx, unsafe { argv[0] }, alloc, &ok) else g_empty_u8[0..0];
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const s = dupeJsValueToString(ctx, arg0, alloc, &ok);
     if (!ok) return jsException();
     freeSlice(alloc, d.id);
     d.id = s;

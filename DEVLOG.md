@@ -5989,3 +5989,6 @@
 ### Phase 1688 (2026-12-15): +21 Files to 9,898 (83.9% / 84.5% Runnable), FAIL < 1,800 — DOMParsing +8, Bidi +5, StaticPos +4, Encoding +4
 - **`ParsedDocument._isJsDocument` & `XMLSerializer`**: Defining own `contentType`/`readyState` and `_isJsDocument = true` on `ParsedDocument` unblocked 8 `/domparsing/` files (`29/33`, `97.0%` subtests) with 0 regressions.
 - **2-Second Regression Gate Rescue**: Caught a 12-file RTL regression in `bidi-text/` caused by `td_ifcSliceHasPureLtrText`/`td_ifcRowJustifyContent`, removed those two hunks while preserving post-`<br>` inline alignment & Ahem trailing space, flipping `bidi-text/` from `-3` to `+5` net.
+
+### Phase 1689 (2026-12-15): +12 Files (0 Regressions) Past 9,910 (84.0% / 84.6% Runnable) — Calc-Size +5, WebIDL +4, CORS +3
+- **`calc-size()` Layout Evaluator & CORS/WebIDL Clean Sweep**: Adding `td_evalCalcSize` in `taffy_driver.cp` and fixing 3 CORS JS bugs + 6 WebIDL binding rules pushed total PASS past `9,910/11,795 (84.0%)` with 0 regressions across all 4 suites, leaving only 90 files to 10,000.

@@ -1708,8 +1708,8 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     let cargs: [2]JSValue = [get_fn, set_fn];
     const list_obj = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&cargs[0])) };
     if (jsIsException(list_obj)) return list_obj;
-    * = JS_SetPropertyStr(ctx, list_obj, "_el", JS_DupValue(ctx, this_val));
-    * = JS_SetPropertyStr(ctx, list_obj, "_attr", jsNewString(ctx, "class"));
+    * = JS_DefinePropertyValueStr(ctx, list_obj, "_el", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, list_obj, "_attr", jsNewString(ctx, "class"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, this_val, "_classList", JS_DupValue(ctx, list_obj));
     return list_obj;
 }
@@ -2015,15 +2015,30 @@ fn extIsRelListElement(ctx: *JSContext, el: JSValue, is_link_out: *bool): bool {
 }
 
 @c fn qjs_element_set_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
-    const s = if (jsIsNull(val) || jsIsUndefined(val)) jsNewString(ctx, "") else extToStringVal(ctx, val);
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const st_obj = JS_GetPropertyStr(ctx, this_val, "style");
+    if (jsIsException(st_obj)) return jsException();
     defer JS_FreeValue(ctx, st_obj);
-    if (st_obj.tag == JS_TAG_OBJECT) {
-        * = JS_SetPropertyStr(ctx, st_obj, "cssText", s);
-    } else {
-        JS_FreeValue(ctx, s);
+    if (st_obj.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'style' property on 'HTMLElement': target is not an object.");
     }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const reflect_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
+    defer JS_FreeValue(ctx, reflect_obj);
+    const reflect_set = unsafe { JS_GetPropertyStr(ctx, reflect_obj, "set") };
+    defer JS_FreeValue(ctx, reflect_set);
+    if (JS_IsFunction(ctx, reflect_set)) {
+        const k_str = jsNewString(ctx, "cssText");
+        let rargs: [3]JSValue = [st_obj, k_str, val];
+        const r = unsafe { JS_Call(ctx, reflect_set, reflect_obj, 3, @ptrCast(&rargs[0])) };
+        JS_FreeValue(ctx, k_str);
+        if (jsIsException(r)) return jsException();
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    const rc = JS_SetPropertyStr(ctx, st_obj, "cssText", JS_DupValue(ctx, val));
+    if (rc < 0) return jsException();
     return jsUndefined();
 }
 

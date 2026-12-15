@@ -414,13 +414,23 @@ fn ma_parseContentAlignKind(raw: []const u8): MoliContentAlignKind {
     return .Normal;
 }
 
+fn ma_isCalcSizeExpr(l: LengthPercentageOrAuto): bool {
+    return l.is_calc && l.calc_expr.len >= 12 && std.ascii.startsWithIgnoreCase(l.calc_expr, "calc-size(");
+}
+
+fn ma_extractCalcSizeExpr(l: LengthPercentageOrAuto): []const u8 {
+    if (ma_isCalcSizeExpr(l)) return l.calc_expr;
+    return "";
+}
+
 fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
     switch (l.intrinsic) {
         .MinContent => return MoliIntrinsicKind.MinContent,
         .MaxContent => return MoliIntrinsicKind.MaxContent,
         .FitContent => return MoliIntrinsicKind.FitContent,
         .Stretch => return MoliIntrinsicKind.Stretch,
-        .None, .Content => return MoliIntrinsicKind.None,
+        .Content => return MoliIntrinsicKind.Content,
+        .None => return MoliIntrinsicKind.None,
     }
 }
 
@@ -432,7 +442,7 @@ fn ma_extractCalcDim(
     viewport_h: f32,
     is_vertical: bool,
 ): MoliCalcDim {
-    if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc) {
+    if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc || ma_isCalcSizeExpr(l)) {
         return MoliCalcDim{};
     }
     const px0 = l.resolvePxWithWritingMode(0.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
@@ -606,7 +616,7 @@ fn ma_mapDimValue(
     viewport_h: f32,
     is_vertical: bool,
 ): stylo.DimValue {
-    if (l.is_auto || l.is_none || l.isIntrinsic()) {
+    if (l.is_auto || l.is_none || l.isIntrinsic() || ma_isCalcSizeExpr(l)) {
         return stylo.DimValue.autoVal();
     }
     if (!l.is_calc && l.vp_unit == .None && l.length.unit == CssUnit.Percent) {
@@ -1091,6 +1101,16 @@ pub fn computeMoliProjectedBoxesWithSticky(
             min_height_intrinsic: ma_mapIntrinsicKind(cs.min_height),
             max_width_intrinsic: ma_mapIntrinsicKind(cs.max_width),
             max_height_intrinsic: ma_mapIntrinsicKind(cs.max_height),
+            flex_basis_intrinsic: ma_mapIntrinsicKind(cs.flex_basis),
+            width_calc_size: ma_extractCalcSizeExpr(cs.width),
+            height_calc_size: ma_extractCalcSizeExpr(cs.height),
+            min_width_calc_size: ma_extractCalcSizeExpr(cs.min_width),
+            max_width_calc_size: ma_extractCalcSizeExpr(cs.max_width),
+            min_height_calc_size: ma_extractCalcSizeExpr(cs.min_height),
+            max_height_calc_size: ma_extractCalcSizeExpr(cs.max_height),
+            flex_basis_calc_size: ma_extractCalcSizeExpr(cs.flex_basis),
+            calc_size_font_px: font_px,
+            calc_size_root_font_px: root_font_px,
             min_width_is_auto: cs.min_width.is_auto || cs.weights[6] == 0,
             min_height_is_auto: cs.min_height.is_auto || cs.weights[7] == 0,
             width_reverted_to_ua: cs.width_reverted_to_ua,

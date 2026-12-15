@@ -5514,14 +5514,38 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     return global;
 }
 
+fn wtgCreateDataPropOrThrow(ctx: *JSContext, global: JSValue, key_name: []const u8, val: JSValue): JSValue {
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const def_prop = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "defineProperty") };
+    defer JS_FreeValue(ctx, def_prop);
+    if (!JS_IsFunction(ctx, def_prop)) {
+        return webidlThrowTypeError(ctx, "Cannot redefine property");
+    }
+    const desc = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, desc, "value", JS_DupValue(ctx, val));
+        * = JS_SetPropertyStr(ctx, desc, "writable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, desc, "enumerable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, desc, "configurable", jsBool(true));
+    }
+    const key = jsNewString(ctx, key_name);
+    const args: [3]JSValue = [ global, key, desc ];
+    const r = unsafe { JS_Call(ctx, def_prop, obj_ctor, 3, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, key);
+    JS_FreeValue(ctx, desc);
+    if (jsIsException(r)) return jsException();
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
 @c fn wtgSelfSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (!wtgCheckGlobalThis(ctx, global, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    wtgDefineCWE(ctx, global, "self", wtgGetArg(argc, argv, 0));
-    return jsUndefined();
+    return wtgCreateDataPropOrThrow(ctx, global, "self", wtgGetArg(argc, argv, 0));
 }
 
 @c fn wtgOriginGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5554,8 +5578,7 @@ fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     if (!wtgCheckGlobalThis(ctx, global, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    wtgDefineCWE(ctx, global, "origin", wtgGetArg(argc, argv, 0));
-    return jsUndefined();
+    return wtgCreateDataPropOrThrow(ctx, global, "origin", wtgGetArg(argc, argv, 0));
 }
 
 @c fn wtgNameGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -5662,6 +5685,131 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
     wtgSetGlobalAll(ctx, global, "focus", wrapped_focus);
     JS_FreeValue(ctx, wrapped_focus);
     JS_FreeValue(ctx, orig_focus);
+
+    // Install [Replaceable] accessors, global receiver checks for accessors/ops,
+    // and immutable global prototype chain enforcement.
+    const webidl_global_js =
+        \\(function(g) {
+        \\  function isGlobalThis(t) {
+        \\    return t === undefined || t === null || t === g || t === g.window || t === g.globalThis;
+        \\  }
+        \\  function wrapReplaceable(name) {
+        \\    var desc = Object.getOwnPropertyDescriptor(g, name);
+        \\    if (desc && desc.configurable === false) return;
+        \\    var origGet = desc && typeof desc.get === "function" ? desc.get : null;
+        \\    var initVal = desc && "value" in desc ? desc.value : (origGet ? undefined : g[name]);
+        \\    var getter = function() {
+        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      return origGet ? origGet.call(g) : initVal;
+        \\    };
+        \\    var setter = function(v) {
+        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      Object.defineProperty(g, name, { value: v, writable: true, enumerable: true, configurable: true });
+        \\    };
+        \\    try {
+        \\      Object.defineProperty(g, name, { get: getter, set: setter, enumerable: true, configurable: true });
+        \\    } catch (e) {}
+        \\  }
+        \\  var replaceables = [
+        \\    "parent", "innerWidth", "innerHeight", "outerWidth", "outerHeight",
+        \\    "screen", "length", "event", "scrollX", "scrollY",
+        \\    "pageXOffset", "pageYOffset", "screenLeft", "screenTop", "screenX", "screenY"
+        \\  ];
+        \\  for (var i = 0; i < replaceables.length; i++) wrapReplaceable(replaceables[i]);
+        \\
+        \\  function wrapCheckedAccessor(name) {
+        \\    var holder = g;
+        \\    var desc = null;
+        \\    while (holder) {
+        \\      desc = Object.getOwnPropertyDescriptor(holder, name);
+        \\      if (desc) break;
+        \\      holder = Object.getPrototypeOf(holder);
+        \\    }
+        \\    if (!desc || desc.configurable === false) return;
+        \\    var origGet = typeof desc.get === "function" ? desc.get : null;
+        \\    var origSet = typeof desc.set === "function" ? desc.set : null;
+        \\    var hasVal = "value" in desc;
+        \\    var stored = hasVal ? desc.value : undefined;
+        \\    var getter = function() {
+        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      return origGet ? origGet.call(g) : stored;
+        \\    };
+        \\    var setter = (origSet || (hasVal && desc.writable)) ? function(v) {
+        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      if (origSet) origSet.call(g, v);
+        \\      else stored = v;
+        \\    } : undefined;
+        \\    try {
+        \\      Object.defineProperty(holder, name, { get: getter, set: setter, enumerable: desc.enumerable, configurable: true });
+        \\    } catch (e) {}
+        \\  }
+        \\  var checkedAccessors = ["location", "navigator", "onerror", "onoffline", "ononline"];
+        \\  for (var j = 0; j < checkedAccessors.length; j++) wrapCheckedAccessor(checkedAccessors[j]);
+        \\
+        \\  var checkedOps = ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "addEventListener", "removeEventListener", "dispatchEvent"];
+        \\  for (var k = 0; k < checkedOps.length; k++) {
+        \\    (function(opName) {
+        \\      var origFn = g[opName];
+        \\      if (typeof origFn !== "function") return;
+        \\      var wrapped = function() {
+        \\        if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\        return origFn.apply(g, arguments);
+        \\      };
+        \\      try { Object.defineProperty(wrapped, "name", { value: opName, configurable: true }); } catch (e) {}
+        \\      try { Object.defineProperty(wrapped, "length", { value: origFn.length, configurable: true }); } catch (e) {}
+        \\      try {
+        \\        Object.defineProperty(g, opName, { value: wrapped, writable: true, enumerable: true, configurable: true });
+        \\      } catch (e) {}
+        \\    })(checkedOps[k]);
+        \\  }
+        \\
+        \\  // Immutable prototype exotic objects on global prototype chain
+        \\  var immSet = new WeakSet();
+        \\  for (var cur = g; cur; cur = Object.getPrototypeOf(cur)) {
+        \\    immSet.add(cur);
+        \\  }
+        \\  var origObjSetProto = Object.setPrototypeOf;
+        \\  Object.setPrototypeOf = function setPrototypeOf(O, proto) {
+        \\    if (O && (typeof O === "object" || typeof O === "function") && immSet.has(O)) {
+        \\      if (Object.getPrototypeOf(O) === proto) return O;
+        \\      throw new TypeError("Immutable prototype object cannot have their prototype set");
+        \\    }
+        \\    return origObjSetProto.call(Object, O, proto);
+        \\  };
+        \\  var origRefSetProto = Reflect.setPrototypeOf;
+        \\  Reflect.setPrototypeOf = function setPrototypeOf(O, proto) {
+        \\    if (O && (typeof O === "object" || typeof O === "function") && immSet.has(O)) {
+        \\      return Object.getPrototypeOf(O) === proto;
+        \\    }
+        \\    return origRefSetProto.call(Reflect, O, proto);
+        \\  };
+        \\  var protoDesc = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
+        \\  if (protoDesc && protoDesc.configurable && typeof protoDesc.set === "function") {
+        \\    var origProtoSet = protoDesc.set;
+        \\    Object.defineProperty(Object.prototype, "__proto__", {
+        \\      get: protoDesc.get,
+        \\      set: function(proto) {
+        \\        if (this && (typeof this === "object" || typeof this === "function") && immSet.has(this)) {
+        \\          if (Object.getPrototypeOf(this) === proto) return;
+        \\          throw new TypeError("Immutable prototype object cannot have their prototype set");
+        \\        }
+        \\        return origProtoSet.call(this, proto);
+        \\      },
+        \\      enumerable: false,
+        \\      configurable: true
+        \\    });
+        \\  }
+        \\})
+    ;
+    const wg_fn = unsafe { JS_Eval(ctx, webidl_global_js.ptr, webidl_global_js.len, "<webidl-global>", 0) };
+    if (!jsIsException(wg_fn) && JS_IsFunction(ctx, wg_fn)) {
+        const wargs: [1]JSValue = [ global ];
+        const wr = unsafe { JS_Call(ctx, wg_fn, jsUndefined(), 1, @ptrCast(&wargs[0])) };
+        if (jsIsException(wr)) wtgClearExc(ctx) else JS_FreeValue(ctx, wr);
+    } else if (jsIsException(wg_fn)) {
+        wtgClearExc(ctx);
+    }
+    JS_FreeValue(ctx, wg_fn);
 }
 
 // ============================================================================

@@ -7603,27 +7603,87 @@ fn c2dDecodeImageElementRgba(ctx: *JSContext, image: JSValue, out_w: *u32, out_h
 
 @c fn qjs_ctx2d_set_line_dash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    c.state.line_dash.items.len = 0;
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': 1 argument required, but only 0 present.");
+    }
     const segs = getArg(argc, argv, 0);
-    if (!JS_IsArray(segs)) return jsUndefined();
-    const len_v = unsafe { JS_GetPropertyStr(ctx, segs, "length") };
-    defer JS_FreeValue(ctx, len_v);
-    let len_i: i32 = 0;
-    * = JS_ToInt32(ctx, &len_i, len_v);
-    if (len_i <= 0) return jsUndefined();
+    if (segs.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence.");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+    defer JS_FreeValue(ctx, sym_ctor);
+    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+    defer JS_FreeValue(ctx, iter_sym);
+    const reflect_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
+    defer JS_FreeValue(ctx, reflect_obj);
+    const reflect_get = unsafe { JS_GetPropertyStr(ctx, reflect_obj, "get") };
+    defer JS_FreeValue(ctx, reflect_get);
+
+    let r_args: [2]JSValue = [segs, iter_sym];
+    const iter_fn = unsafe { JS_Call(ctx, reflect_get, reflect_obj, 2, @ptrCast(&r_args[0])) };
+    if (jsIsException(iter_fn)) return jsException();
+    defer JS_FreeValue(ctx, iter_fn);
+    if (!JS_IsFunction(ctx, iter_fn)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence.");
+    }
+
+    let empty_a: [1]JSValue = [jsUndefined()];
+    const iter = unsafe { JS_Call(ctx, iter_fn, segs, 0, @ptrCast(&empty_a[0])) };
+    if (jsIsException(iter)) return jsException();
+    defer JS_FreeValue(ctx, iter);
+    if (iter.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': Iterator result is not an object.");
+    }
+
+    const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
+    if (jsIsException(next_fn)) return jsException();
+    defer JS_FreeValue(ctx, next_fn);
+    if (!JS_IsFunction(ctx, next_fn)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': Iterator next is not a function.");
+    }
+
     const alloc = std.heap.c_allocator;
-    let i: u32 = 0;
-    const count: u32 = @intCast(len_i);
-    while (i < count) : (i += 1) {
-        const v = JS_GetPropertyUint32(ctx, segs, i);
-        const f = toNumberF64(ctx, v, 0.0);
-        JS_FreeValue(ctx, v);
-        if (!std.math.isFinite(f) || f < 0.0) {
-            c.state.line_dash.items.len = 0;
-            return jsUndefined();
+    let tmp = std.ArrayListUnmanaged(f64).empty;
+    defer tmp.deinit(alloc);
+    let invalid_val = false;
+    while (true) {
+        const step = unsafe { JS_Call(ctx, next_fn, iter, 0, @ptrCast(&empty_a[0])) };
+        if (jsIsException(step)) return jsException();
+        if (step.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, step);
+            return webidlThrowTypeError(ctx, "Iterator result is not an object.");
         }
-        c.state.line_dash.append(alloc, f) catch {};
+        const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+        if (jsIsException(done_v)) {
+            JS_FreeValue(ctx, step);
+            return jsException();
+        }
+        const is_done = jsToBool(ctx, done_v);
+        JS_FreeValue(ctx, done_v);
+        if (is_done) {
+            JS_FreeValue(ctx, step);
+            break;
+        }
+        const val = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+        JS_FreeValue(ctx, step);
+        if (jsIsException(val)) return jsException();
+        let f: f64 = 0.0;
+        const rc = JS_ToFloat64(ctx, &f, val);
+        JS_FreeValue(ctx, val);
+        if (rc != 0) return jsException();
+        if (!std.math.isFinite(f) || f < 0.0) {
+            invalid_val = true;
+        } else {
+            tmp.append(alloc, f) catch {};
+        }
+    }
+
+    c.state.line_dash.items.len = 0;
+    if (invalid_val) return jsUndefined();
+    for (v of tmp.items) {
+        c.state.line_dash.append(alloc, v) catch {};
     }
     return jsUndefined();
 }

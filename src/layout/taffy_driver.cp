@@ -155,6 +155,7 @@ pub enum MoliIntrinsicKind: u8 {
     MaxContent,
     FitContent,
     Stretch,
+    Content,
 }
 
 /// Alignment keyword bridge for CSS Grid/Flexbox (`align-items`, `justify-items`, `align-self`, `justify-self`).
@@ -248,6 +249,16 @@ pub struct MoliGridItemPlacement {
     min_height_intrinsic: MoliIntrinsicKind = .None,
     max_width_intrinsic: MoliIntrinsicKind = .None,
     max_height_intrinsic: MoliIntrinsicKind = .None,
+    flex_basis_intrinsic: MoliIntrinsicKind = .None,
+    width_calc_size: []const u8 = "",
+    height_calc_size: []const u8 = "",
+    min_width_calc_size: []const u8 = "",
+    max_width_calc_size: []const u8 = "",
+    min_height_calc_size: []const u8 = "",
+    max_height_calc_size: []const u8 = "",
+    flex_basis_calc_size: []const u8 = "",
+    calc_size_font_px: f32 = 16.0,
+    calc_size_root_font_px: f32 = 16.0,
     min_width_is_auto: bool = false,
     min_height_is_auto: bool = false,
     width_reverted_to_ua: bool = false,
@@ -378,6 +389,12 @@ struct SubgridRecord {
 }
 
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
+struct CalcSizeContribEntry {
+    tid: taffy.NodeId,
+    min_w: f32,
+    max_w: f32,
+}
+
 struct TaffyDriverCtx {
     allocator: std.mem.Allocator,
     doc: *const Document,
@@ -397,6 +414,7 @@ struct TaffyDriverCtx {
     grid_pct_items: std.ArrayListUnmanaged(GridPctItemRecord) = std.ArrayListUnmanaged(GridPctItemRecord).empty,
     grid_baseline_items: std.ArrayListUnmanaged(GridBaselineItemRecord) = std.ArrayListUnmanaged(GridBaselineItemRecord).empty,
     subgrids: std.ArrayListUnmanaged(SubgridRecord) = std.ArrayListUnmanaged(SubgridRecord).empty,
+    calc_size_contribs: std.ArrayListUnmanaged(CalcSizeContribEntry) = std.ArrayListUnmanaged(CalcSizeContribEntry).empty,
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
@@ -422,6 +440,7 @@ struct TaffyDriverCtx {
             sg.child_cells.deinit(_.allocator);
         }
         _.subgrids.deinit(_.allocator);
+        _.calc_size_contribs.deinit(_.allocator);
         _.owned_grid.deinit(_.allocator);
     }
 }
@@ -2962,6 +2981,324 @@ fn td_setStyleWithNewTracks(ctx: *TaffyDriverCtx, tid: taffy.NodeId, new_style: 
     ctx.taffy_tree.setStyle(tid, new_style)?;
 }
 
+struct TdCalcSizeBasis {
+    auto_px: f32 = 0.0,
+    min_px: f32 = 0.0,
+    max_px: f32 = 0.0,
+    fit_px: f32 = 0.0,
+    stretch_px: f32 = 0.0,
+    content_px: f32 = 0.0,
+    pct_base: f32 = 0.0,
+    pct_definite: bool = false,
+    font_px: f32 = 16.0,
+    root_font_px: f32 = 16.0,
+}
+
+struct TdCalcSizeArgs {
+    basis: []const u8,
+    expr: []const u8,
+}
+
+struct TdCsMathParser {
+    s: []const u8,
+    pos: usize = 0,
+    size_px: f64 = 0.0,
+    pct_base: f64 = 0.0,
+    font_px: f64 = 16.0,
+    root_font_px: f64 = 16.0,
+}
+
+fn td_csSkipWs(p: *TdCsMathParser) {
+    while (p.pos < p.s.len) : (p.pos += 1) {
+        const c = p.s[p.pos];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+    }
+}
+
+fn td_csParseExpr(p: *TdCsMathParser): f64? {
+    let acc = td_csParseTerm(p) ?? return null;
+    while (true) {
+        td_csSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op == '+' || op == '-') {
+            p.pos += 1;
+            const rhs = td_csParseTerm(p) ?? return null;
+            if (op == '+') { acc += rhs; } else { acc -= rhs; }
+        } else {
+            break;
+        }
+    }
+    return acc;
+}
+
+fn td_csParseTerm(p: *TdCsMathParser): f64? {
+    let acc = td_csParseUnary(p) ?? return null;
+    while (true) {
+        td_csSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op == '*' || op == '/') {
+            p.pos += 1;
+            const rhs = td_csParseUnary(p) ?? return null;
+            if (op == '*') {
+                acc *= rhs;
+            } else {
+                if (rhs == 0.0) return null;
+                acc /= rhs;
+            }
+        } else {
+            break;
+        }
+    }
+    return acc;
+}
+
+fn td_csParseUnary(p: *TdCsMathParser): f64? {
+    td_csSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+    if (p.s[p.pos] == '+') {
+        p.pos += 1;
+        return td_csParseUnary(p);
+    }
+    if (p.s[p.pos] == '-') {
+        p.pos += 1;
+        const v = td_csParseUnary(p) ?? return null;
+        return -v;
+    }
+    return td_csParsePrimary(p);
+}
+
+fn td_csParsePrimary(p: *TdCsMathParser): f64? {
+    td_csSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+    if (p.s[p.pos] == '(') {
+        p.pos += 1;
+        const v = td_csParseExpr(p) ?? return null;
+        td_csSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+        return v;
+    }
+    const c = p.s[p.pos];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+        const id_start = p.pos;
+        while (p.pos < p.s.len) : (p.pos += 1) {
+            const ic = p.s[p.pos];
+            if (!((ic >= 'a' && ic <= 'z') || (ic >= 'A' && ic <= 'Z') || (ic >= '0' && ic <= '9') || ic == '_' || ic == '-')) break;
+        }
+        const ident = p.s[id_start..p.pos];
+        if (std.ascii.eqlIgnoreCase(ident, "size")) {
+            return p.size_px;
+        }
+        td_csSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == '(') {
+            p.pos += 1;
+            let args: [8]f64 = [0.0; 8];
+            let argc: usize = 0;
+            while (p.pos < p.s.len) {
+                td_csSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ')') {
+                    p.pos += 1;
+                    break;
+                }
+                const av = td_csParseExpr(p) ?? return null;
+                if (argc < 8) {
+                    args[argc] = av;
+                    argc += 1;
+                }
+                td_csSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ',') {
+                    p.pos += 1;
+                    continue;
+                }
+                if (p.pos < p.s.len && p.s[p.pos] == ')') {
+                    p.pos += 1;
+                    break;
+                }
+                break;
+            }
+            if (argc == 0) return null;
+            if (std.ascii.eqlIgnoreCase(ident, "calc")) return args[0];
+            if (std.ascii.eqlIgnoreCase(ident, "abs")) return @abs(args[0]);
+            if (std.ascii.eqlIgnoreCase(ident, "sign")) {
+                if (args[0] > 0.0) return 1.0;
+                if (args[0] < 0.0) return -1.0;
+                return 0.0;
+            }
+            if (std.ascii.eqlIgnoreCase(ident, "min")) {
+                let m = args[0];
+                let k: usize = 1;
+                while (k < argc) : (k += 1) {
+                    if (args[k] < m) m = args[k];
+                }
+                return m;
+            }
+            if (std.ascii.eqlIgnoreCase(ident, "max")) {
+                let m = args[0];
+                let k: usize = 1;
+                while (k < argc) : (k += 1) {
+                    if (args[k] > m) m = args[k];
+                }
+                return m;
+            }
+            if (std.ascii.eqlIgnoreCase(ident, "clamp") && argc >= 3) {
+                return @max(args[0], @min(args[1], args[2]));
+            }
+            return args[0];
+        }
+        return null;
+    }
+    const num_start = p.pos;
+    let has_digit = false;
+    while (p.pos < p.s.len && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') : (p.pos += 1) {
+        has_digit = true;
+    }
+    if (p.pos < p.s.len && p.s[p.pos] == '.') {
+        p.pos += 1;
+        while (p.pos < p.s.len && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') : (p.pos += 1) {
+            has_digit = true;
+        }
+    }
+    if (!has_digit) return null;
+    if (p.pos < p.s.len && (p.s[p.pos] == 'e' || p.s[p.pos] == 'E')) {
+        const exp_save = p.pos;
+        p.pos += 1;
+        if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) p.pos += 1;
+        let exp_d = false;
+        while (p.pos < p.s.len && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') : (p.pos += 1) {
+            exp_d = true;
+        }
+        if (!exp_d) p.pos = exp_save;
+    }
+    const num_val = std.fmt.parseFloat(f64, p.s[num_start..p.pos]) catch return null;
+    const u_start = p.pos;
+    while (p.pos < p.s.len) : (p.pos += 1) {
+        const uc = p.s[p.pos];
+        if (!((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') || uc == '%')) break;
+    }
+    const unit = p.s[u_start..p.pos];
+    if (unit.len == 0 || std.ascii.eqlIgnoreCase(unit, "px")) return num_val;
+    if (std.mem.eql(u8, unit, "%")) return (num_val / 100.0) * p.pct_base;
+    if (std.ascii.eqlIgnoreCase(unit, "em")) return num_val * p.font_px;
+    if (std.ascii.eqlIgnoreCase(unit, "rem")) return num_val * p.root_font_px;
+    if (std.ascii.eqlIgnoreCase(unit, "in")) return num_val * 96.0;
+    if (std.ascii.eqlIgnoreCase(unit, "cm")) return num_val * (96.0 / 2.54);
+    if (std.ascii.eqlIgnoreCase(unit, "mm")) return num_val * (96.0 / 25.4);
+    if (std.ascii.eqlIgnoreCase(unit, "pt")) return num_val * (96.0 / 72.0);
+    if (std.ascii.eqlIgnoreCase(unit, "pc")) return num_val * 16.0;
+    if (std.ascii.eqlIgnoreCase(unit, "q")) return num_val * (96.0 / 101.6);
+    if (std.ascii.eqlIgnoreCase(unit, "ch") || std.ascii.eqlIgnoreCase(unit, "ex")) return num_val * p.font_px * 0.5;
+    return num_val;
+}
+
+fn td_splitCalcSizeArgs(raw: []const u8): TdCalcSizeArgs? {
+    const s = td_trimAscii(raw);
+    if (s.len < 12 || !std.ascii.startsWithIgnoreCase(s, "calc-size(") || s[s.len - 1] != ')') return null;
+    const inner = td_trimAscii(s[10 .. s.len - 1]);
+    let depth: i32 = 0;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') {
+            depth += 1;
+        } else if (inner[i] == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (inner[i] == ',' && depth == 0) {
+            return TdCalcSizeArgs{
+                basis: td_trimAscii(inner[0..i]),
+                expr: td_trimAscii(inner[i + 1 ..]),
+            };
+        }
+    }
+    return null;
+}
+
+fn td_calcSizeHasIntrinsicBasis(raw: []const u8, depth: u8): bool {
+    if (depth > 6) return false;
+    const args = td_splitCalcSizeArgs(raw) ?? return false;
+    const b = args.basis;
+    if (std.ascii.eqlIgnoreCase(b, "auto") ||
+        std.ascii.eqlIgnoreCase(b, "min-content") ||
+        std.ascii.eqlIgnoreCase(b, "-webkit-min-content") ||
+        std.ascii.eqlIgnoreCase(b, "max-content") ||
+        std.ascii.eqlIgnoreCase(b, "-webkit-max-content") ||
+        std.ascii.eqlIgnoreCase(b, "fit-content") ||
+        std.ascii.eqlIgnoreCase(b, "-webkit-fit-content") ||
+        std.ascii.eqlIgnoreCase(b, "content"))
+    {
+        return true;
+    }
+    if (std.ascii.startsWithIgnoreCase(b, "calc-size(")) {
+        return td_calcSizeHasIntrinsicBasis(b, depth + 1);
+    }
+    return false;
+}
+
+fn td_calcSizeNeedsAutoFitContrib(raw: []const u8, depth: u8): bool {
+    if (depth > 6) return false;
+    const args = td_splitCalcSizeArgs(raw) ?? return false;
+    const b = args.basis;
+    if (std.ascii.eqlIgnoreCase(b, "auto") ||
+        std.ascii.eqlIgnoreCase(b, "fit-content") ||
+        std.ascii.eqlIgnoreCase(b, "-webkit-fit-content"))
+    {
+        return true;
+    }
+    if (std.ascii.startsWithIgnoreCase(b, "calc-size(")) {
+        return td_calcSizeNeedsAutoFitContrib(b, depth + 1);
+    }
+    return false;
+}
+
+fn td_evalCalcSize(raw: []const u8, b: TdCalcSizeBasis, depth: u8): f32? {
+    if (depth > 6) return null;
+    const args = td_splitCalcSizeArgs(raw) ?? return null;
+    const eff_pct_base: f64 = if (b.pct_definite) @as(f64, b.pct_base) else 0.0;
+    let basis_px: f64 = 0.0;
+    if (std.ascii.eqlIgnoreCase(args.basis, "any")) {
+        basis_px = 0.0;
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "auto")) {
+        basis_px = @as(f64, b.auto_px);
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "min-content") || std.ascii.eqlIgnoreCase(args.basis, "-webkit-min-content")) {
+        basis_px = @as(f64, b.min_px);
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "max-content") || std.ascii.eqlIgnoreCase(args.basis, "-webkit-max-content")) {
+        basis_px = @as(f64, b.max_px);
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "fit-content") || std.ascii.eqlIgnoreCase(args.basis, "-webkit-fit-content")) {
+        basis_px = @as(f64, b.fit_px);
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "stretch") || std.ascii.eqlIgnoreCase(args.basis, "-webkit-fill-available")) {
+        basis_px = @as(f64, b.stretch_px);
+    } else if (std.ascii.eqlIgnoreCase(args.basis, "content")) {
+        basis_px = @as(f64, b.content_px);
+    } else if (std.ascii.startsWithIgnoreCase(args.basis, "calc-size(")) {
+        const inner_v = td_evalCalcSize(args.basis, b, depth + 1) ?? return null;
+        basis_px = @as(f64, inner_v);
+    } else {
+        const has_pct = (std.mem.indexOfScalar(u8, args.basis, '%') != null);
+        if (has_pct && !b.pct_definite) {
+            basis_px = @as(f64, b.auto_px);
+        } else {
+            let bp = TdCsMathParser{
+                s: args.basis,
+                size_px: 0.0,
+                pct_base: eff_pct_base,
+                font_px: @as(f64, b.font_px),
+                root_font_px: @as(f64, b.root_font_px),
+            };
+            basis_px = td_csParseExpr(&bp) ?? return null;
+        }
+    }
+    let ep = TdCsMathParser{
+        s: args.expr,
+        size_px: basis_px,
+        pct_base: eff_pct_base,
+        font_px: @as(f64, b.font_px),
+        root_font_px: @as(f64, b.root_font_px),
+    };
+    const res = td_csParseExpr(&ep) ?? return null;
+    if (!std.math.isFinite(res)) return null;
+    const clamped: f64 = if (res < 0.0) 0.0 else res;
+    return @floatCast(clamped);
+}
+
 fn td_isContentIntrinsic(k: MoliIntrinsicKind): bool {
     return k == .MinContent || k == .MaxContent || k == .FitContent;
 }
@@ -2972,7 +3309,15 @@ fn td_hasIntrinsicSizing(gp: MoliGridItemPlacement): bool {
         || td_isContentIntrinsic(gp.min_width_intrinsic)
         || td_isContentIntrinsic(gp.min_height_intrinsic)
         || td_isContentIntrinsic(gp.max_width_intrinsic)
-        || td_isContentIntrinsic(gp.max_height_intrinsic);
+        || td_isContentIntrinsic(gp.max_height_intrinsic)
+        || gp.flex_basis_intrinsic != .None
+        || gp.width_calc_size.len > 0
+        || gp.height_calc_size.len > 0
+        || gp.min_width_calc_size.len > 0
+        || gp.max_width_calc_size.len > 0
+        || gp.min_height_calc_size.len > 0
+        || gp.max_height_calc_size.len > 0
+        || gp.flex_basis_calc_size.len > 0;
 }
 
 fn td_measureContentSize(
@@ -3004,11 +3349,39 @@ fn td_measureContentSize(
         meas_style.inset.bottom = taffy.LengthPercentageAuto.auto();
     }
     td_setStylePreservingTracks(ctx, tid, meas_style)?;
+    // Temporarily substitute min/max contributions of direct children using calc-size(auto|fit-content, ...)
+    let saved_cs_count: usize = 0;
+    let saved_cs_tids: [8]taffy.NodeId = std.mem.zeroes([8]taffy.NodeId);
+    let saved_cs_styles: [8]taffy.Style = [taffy.Style{}; 8];
+    if (clear_w_constraints && (w_avail.isMinContent() || w_avail.isMaxContent()) && ctx.calc_size_contribs.items.len > 0) {
+        const n_ch_cs = ctx.taffy_tree.childCount(tid);
+        let ci_cs: usize = 0;
+        while (ci_cs < n_ch_cs && saved_cs_count < 8) : (ci_cs += 1) {
+            const c_tid = ctx.taffy_tree.children(tid)[ci_cs];
+            for (ent of ctx.calc_size_contribs.items) {
+                if (ent.tid == c_tid) {
+                    if (orig_cs := ctx.taffy_tree.style(c_tid) catch null) {
+                        saved_cs_tids[saved_cs_count] = c_tid;
+                        saved_cs_styles[saved_cs_count] = orig_cs;
+                        saved_cs_count += 1;
+                        let tmp_cs = orig_cs;
+                        tmp_cs.size.width = taffy.Dimension.length(if (w_avail.isMinContent()) ent.min_w else ent.max_w);
+                        td_setStylePreservingTracks(ctx, c_tid, tmp_cs)?;
+                    }
+                    break;
+                }
+            }
+        }
+    }
     const TSize = taffy.Size;
     const TAvail = taffy.AvailableSpace;
     const avail = TSize<TAvail>{ width: w_avail, height: h_avail };
     ctx.taffy_tree.computeLayoutWithMeasure(tid, avail, td_measureTaffyNode, null)?;
     const lay = ctx.taffy_tree.layout(tid)?;
+    let ri_cs: usize = 0;
+    while (ri_cs < saved_cs_count) : (ri_cs += 1) {
+        td_setStylePreservingTracks(ctx, saved_cs_tids[ri_cs], saved_cs_styles[ri_cs])?;
+    }
     if (w_avail.isMinContent()
         && meas_style.display == .Flex
         && (meas_style.flex_direction == .Row || meas_style.flex_direction == .RowReverse)
@@ -3050,6 +3423,10 @@ fn td_applyIntrinsicSizing(
     style: *taffy.Style,
     gp: MoliGridItemPlacement,
     avail_w: f32,
+    parent_avail_h: f32?,
+    parent_is_flex: bool,
+    parent_flex_is_row: bool,
+    is_shrink_w: bool,
 )! {
     if (!td_hasIntrinsicSizing(gp)) {
         return;
@@ -3057,25 +3434,35 @@ fn td_applyIntrinsicSizing(
     const TAvail = taffy.AvailableSpace;
     let changed = false;
 
-    const has_w_intr = td_isContentIntrinsic(gp.width_intrinsic) || td_isContentIntrinsic(gp.min_width_intrinsic) || td_isContentIntrinsic(gp.max_width_intrinsic);
+    const has_w_calc_size = gp.width_calc_size.len > 0 || gp.min_width_calc_size.len > 0 || gp.max_width_calc_size.len > 0;
+    const has_row_fb_intr = parent_is_flex && parent_flex_is_row && (gp.flex_basis_calc_size.len > 0 || gp.flex_basis_intrinsic != .None);
+    const has_w_intr = td_isContentIntrinsic(gp.width_intrinsic)
+        || td_isContentIntrinsic(gp.min_width_intrinsic)
+        || td_isContentIntrinsic(gp.max_width_intrinsic)
+        || has_w_calc_size
+        || has_row_fb_intr;
     if (has_w_intr) {
         let min_w: f32 = 0.0;
         let max_w: f32 = 0.0;
         let fit_w: f32 = 0.0;
+        const inset_w: f32 = if (style.box_sizing == .ContentBox)
+            (style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
+                + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w))
+        else
+            0.0;
+        const ml = style.margin.left.resolveOrZero(avail_w);
+        const mr = style.margin.right.resolveOrZero(avail_w);
+        const eff_avail_w = if (std.math.isFinite(avail_w) && avail_w > 0.0)
+            @max(0.0, avail_w - ml - mr - inset_w)
+        else
+            0.0;
         if (!(gp.contain_width && style.aspect_ratio == null)) {
             const min_sz = td_measureContentSize(ctx, tid, style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
             const max_sz = td_measureContentSize(ctx, tid, style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
-            const inset_w: f32 = if (style.box_sizing == .ContentBox)
-                (style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
-                    + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w))
-            else
-                0.0;
             min_w = @max(0.0, min_sz[0] - inset_w);
             max_w = @max(0.0, max_sz[0] - inset_w);
-            const ml = style.margin.left.resolveOrZero(avail_w);
-            const mr = style.margin.right.resolveOrZero(avail_w);
             const eff_avail = if (std.math.isFinite(avail_w) && avail_w > 0.0)
-                @max(0.0, avail_w - ml - mr - inset_w)
+                eff_avail_w
             else
                 max_w;
             fit_w = @min(max_w, @max(min_w, eff_avail));
@@ -3092,11 +3479,101 @@ fn td_applyIntrinsicSizing(
         if (gp.max_width_intrinsic == .MinContent) { style.max_size.width = taffy.Dimension.length(min_w); changed = true; }
         else if (gp.max_width_intrinsic == .MaxContent) { style.max_size.width = taffy.Dimension.length(max_w); changed = true; }
         else if (gp.max_width_intrinsic == .FitContent) { style.max_size.width = taffy.Dimension.length(fit_w); changed = true; }
+
+        const w_pct_def = std.math.isFinite(avail_w) && avail_w > 0.0;
+        const w_auto_px: f32 = if (parent_is_flex && parent_flex_is_row)
+            max_w
+        else if (is_shrink_w)
+            fit_w
+        else if (w_pct_def)
+            eff_avail_w
+        else
+            fit_w;
+        const w_basis = TdCalcSizeBasis{
+            auto_px: w_auto_px,
+            min_px: min_w,
+            max_px: max_w,
+            fit_px: fit_w,
+            stretch_px: if (w_pct_def) eff_avail_w else max_w,
+            content_px: max_w,
+            pct_base: if (w_pct_def) avail_w else 0.0,
+            pct_definite: w_pct_def,
+            font_px: gp.calc_size_font_px,
+            root_font_px: gp.calc_size_root_font_px,
+        };
+        if (gp.width_calc_size.len > 0) {
+            if (wv := td_evalCalcSize(gp.width_calc_size, w_basis, 0)) {
+                style.size.width = taffy.Dimension.length(wv);
+                changed = true;
+                if (td_calcSizeNeedsAutoFitContrib(gp.width_calc_size, 0)) {
+                    let min_b = w_basis;
+                    min_b.auto_px = min_w;
+                    min_b.fit_px = min_w;
+                    let max_b = w_basis;
+                    max_b.auto_px = max_w;
+                    max_b.fit_px = max_w;
+                    const mc = td_evalCalcSize(gp.width_calc_size, min_b, 0) ?? wv;
+                    const xc = td_evalCalcSize(gp.width_calc_size, max_b, 0) ?? wv;
+                    ctx.calc_size_contribs.append(ctx.allocator, CalcSizeContribEntry{ tid: tid, min_w: mc, max_w: xc }) catch {};
+                }
+            }
+        }
+        if (gp.min_width_calc_size.len > 0) {
+            if (mwv := td_evalCalcSize(gp.min_width_calc_size, w_basis, 0)) {
+                style.min_size.width = taffy.Dimension.length(mwv);
+                changed = true;
+            }
+        }
+        if (gp.max_width_calc_size.len > 0) {
+            if (xwv := td_evalCalcSize(gp.max_width_calc_size, w_basis, 0)) {
+                style.max_size.width = taffy.Dimension.length(xwv);
+                changed = true;
+            }
+        }
+        if (has_row_fb_intr) {
+            if (gp.flex_basis_calc_size.len > 0) {
+                let fb_basis = w_basis;
+                if (style.size.width.kind == .Length) {
+                    fb_basis.auto_px = style.size.width.value;
+                } else if (style.size.width.kind == .Percent && w_pct_def) {
+                    fb_basis.auto_px = style.size.width.value * avail_w;
+                } else {
+                    fb_basis.auto_px = max_w;
+                }
+                if (fbv := td_evalCalcSize(gp.flex_basis_calc_size, fb_basis, 0)) {
+                    style.flex_basis = taffy.Dimension.length(fbv);
+                    changed = true;
+                }
+            } else if (gp.flex_basis_intrinsic == .MinContent) {
+                style.flex_basis = taffy.Dimension.length(min_w);
+                changed = true;
+            } else if (gp.flex_basis_intrinsic == .MaxContent || gp.flex_basis_intrinsic == .Content) {
+                style.flex_basis = taffy.Dimension.length(max_w);
+                changed = true;
+            } else if (gp.flex_basis_intrinsic == .FitContent) {
+                style.flex_basis = taffy.Dimension.length(fit_w);
+                changed = true;
+            } else if (gp.flex_basis_intrinsic == .Stretch) {
+                style.flex_basis = taffy.Dimension.length(if (w_pct_def) eff_avail_w else max_w);
+                changed = true;
+            }
+        }
     }
 
-    const has_h_intr = td_isContentIntrinsic(gp.height_intrinsic) || td_isContentIntrinsic(gp.min_height_intrinsic) || td_isContentIntrinsic(gp.max_height_intrinsic);
+    const has_h_calc_size = gp.height_calc_size.len > 0 || gp.min_height_calc_size.len > 0 || gp.max_height_calc_size.len > 0;
+    const has_col_fb_intr = parent_is_flex && !parent_flex_is_row && (gp.flex_basis_calc_size.len > 0 || gp.flex_basis_intrinsic != .None);
+    const has_h_intr = td_isContentIntrinsic(gp.height_intrinsic)
+        || td_isContentIntrinsic(gp.min_height_intrinsic)
+        || td_isContentIntrinsic(gp.max_height_intrinsic)
+        || has_h_calc_size
+        || has_col_fb_intr;
     if (has_h_intr) {
         let content_h: f32 = 0.0;
+        const inset_h: f32 = if (style.box_sizing == .ContentBox)
+            (style.padding.top.resolveOrZero(avail_w) + style.padding.bottom.resolveOrZero(avail_w)
+                + style.border.top.resolveOrZero(avail_w) + style.border.bottom.resolveOrZero(avail_w))
+        else
+            0.0;
         if (!(gp.contain_height && style.aspect_ratio == null)) {
             const w_avail = if (style.size.width.kind == .Length)
                 TAvail.definite(style.size.width.value)
@@ -3105,17 +3582,91 @@ fn td_applyIntrinsicSizing(
             else
                 TAvail.maxContent();
             const h_sz = td_measureContentSize(ctx, tid, style, w_avail, TAvail.maxContent(), false, true)?;
-            const inset_h: f32 = if (style.box_sizing == .ContentBox)
-                (style.padding.top.resolveOrZero(avail_w) + style.padding.bottom.resolveOrZero(avail_w)
-                    + style.border.top.resolveOrZero(avail_w) + style.border.bottom.resolveOrZero(avail_w))
-            else
-                0.0;
             content_h = @max(0.0, h_sz[1] - inset_h);
         }
 
         if (td_isContentIntrinsic(gp.height_intrinsic)) { style.size.height = taffy.Dimension.length(content_h); changed = true; }
         if (td_isContentIntrinsic(gp.min_height_intrinsic)) { style.min_size.height = taffy.Dimension.length(content_h); changed = true; }
         if (td_isContentIntrinsic(gp.max_height_intrinsic)) { style.max_size.height = taffy.Dimension.length(content_h); changed = true; }
+
+        let h_pct_def = false;
+        let h_pct_base: f32 = 0.0;
+        if (ph := parent_avail_h) {
+            if (std.math.isFinite(ph)) {
+                h_pct_def = true;
+                h_pct_base = ph;
+            }
+        }
+        const mt = style.margin.top.resolveOrZero(avail_w);
+        const mb = style.margin.bottom.resolveOrZero(avail_w);
+        const h_stretch = if (h_pct_def) @max(0.0, h_pct_base - mt - mb - inset_h) else content_h;
+        const h_basis = TdCalcSizeBasis{
+            auto_px: content_h,
+            min_px: content_h,
+            max_px: content_h,
+            fit_px: content_h,
+            stretch_px: h_stretch,
+            content_px: content_h,
+            pct_base: h_pct_base,
+            pct_definite: h_pct_def,
+            font_px: gp.calc_size_font_px,
+            root_font_px: gp.calc_size_root_font_px,
+        };
+        if (gp.height_calc_size.len > 0) {
+            if (hv := td_evalCalcSize(gp.height_calc_size, h_basis, 0)) {
+                style.size.height = taffy.Dimension.length(hv);
+                changed = true;
+                // CSS Values 5: calc-size() with an intrinsic basis is indefinite for percentage children.
+                if (td_calcSizeHasIntrinsicBasis(gp.height_calc_size, 0)) {
+                    const n_ch_h = ctx.taffy_tree.childCount(tid);
+                    let ci_h: usize = 0;
+                    while (ci_h < n_ch_h) : (ci_h += 1) {
+                        const c_tid = ctx.taffy_tree.children(tid)[ci_h];
+                        if (cst := ctx.taffy_tree.style(c_tid) catch null) {
+                            if (cst.size.height.kind == .Percent && cst.position != .Absolute && cst.position != .Fixed) {
+                                let mut_cst = cst;
+                                mut_cst.size.height = taffy.Dimension.auto();
+                                td_setStylePreservingTracks(ctx, c_tid, mut_cst)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (gp.min_height_calc_size.len > 0) {
+            if (mhv := td_evalCalcSize(gp.min_height_calc_size, h_basis, 0)) {
+                style.min_size.height = taffy.Dimension.length(mhv);
+                changed = true;
+            }
+        }
+        if (gp.max_height_calc_size.len > 0) {
+            if (xhv := td_evalCalcSize(gp.max_height_calc_size, h_basis, 0)) {
+                style.max_size.height = taffy.Dimension.length(xhv);
+                changed = true;
+            }
+        }
+        if (has_col_fb_intr) {
+            if (gp.flex_basis_calc_size.len > 0) {
+                let fb_basis = h_basis;
+                if (style.size.height.kind == .Length) {
+                    fb_basis.auto_px = style.size.height.value;
+                } else if (style.size.height.kind == .Percent && h_pct_def) {
+                    fb_basis.auto_px = style.size.height.value * h_pct_base;
+                } else {
+                    fb_basis.auto_px = content_h;
+                }
+                if (fbv := td_evalCalcSize(gp.flex_basis_calc_size, fb_basis, 0)) {
+                    style.flex_basis = taffy.Dimension.length(fbv);
+                    changed = true;
+                }
+            } else if (gp.flex_basis_intrinsic == .MinContent || gp.flex_basis_intrinsic == .MaxContent || gp.flex_basis_intrinsic == .FitContent || gp.flex_basis_intrinsic == .Content) {
+                style.flex_basis = taffy.Dimension.length(content_h);
+                changed = true;
+            } else if (gp.flex_basis_intrinsic == .Stretch) {
+                style.flex_basis = taffy.Dimension.length(h_stretch);
+                changed = true;
+            }
+        }
     }
 
     if (changed) {
@@ -6281,7 +6832,8 @@ fn td_buildTaffySubtree(
         if (pct_grid_resolved_h) {
             intr_gp.height_intrinsic = .None;
         }
-        td_applyIntrinsicSizing(ctx, tid, &style, intr_gp, cur_avail_w)?;
+        const is_shrink_w_cs = (node.style.display == .InlineBlock || node.style.display == .InlineFlex || node.style.display == .InlineGrid || node.style.display == .InlineTable || style.float != .None || style.position == .Absolute || style.position == .Fixed);
+        td_applyIntrinsicSizing(ctx, tid, &style, intr_gp, cur_avail_w, parent_avail_h, parent_is_flex, parent_flex_is_row, is_shrink_w_cs)?;
         if (is_subgrid_cols || is_subgrid_rows) {
             if (is_subgrid_cols) {
                 style.size.width = taffy.Dimension.auto();

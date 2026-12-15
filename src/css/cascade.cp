@@ -1963,6 +1963,12 @@ pub struct LengthPercentageOrAuto {
         if (std.ascii.eqlIgnoreCase(s, "stretch") || std.ascii.eqlIgnoreCase(s, "-webkit-fill-available") || std.ascii.eqlIgnoreCase(s, "-moz-available") || std.ascii.eqlIgnoreCase(s, "fill-available")) {
             return LengthPercentageOrAuto.stretchVal();
         }
+        if (std.ascii.startsWithIgnoreCase(s, "calc-size(") && s.len >= 12 && s[s.len - 1] == ')') {
+            return LengthPercentageOrAuto {
+                is_calc: true,
+                calc_expr: s,
+            };
+        }
         if (std.ascii.startsWithIgnoreCase(s, "calc(") ||
             std.ascii.startsWithIgnoreCase(s, "min(") ||
             std.ascii.startsWithIgnoreCase(s, "max(") ||
@@ -2340,6 +2346,9 @@ pub struct LengthPercentageOrAuto {
         }
         if (_.is_calc) {
             let expr = _.calc_expr;
+            if (expr.len >= 12 && std.ascii.startsWithIgnoreCase(expr, "calc-size(")) {
+                return 0.0;
+            }
             let buf: [512]u8 = std.mem.zeroes([512]u8);
             if (std.mem.indexOf(u8, expr, "anchor") != null) {
                 expr = LengthPercentageOrAuto.substituteAnchorFallbacks(expr, &buf);
@@ -15457,6 +15466,91 @@ pub struct Cascade {
         }
     }
 
+    static fn hasSiblingFnIgnoreCase(s: []const u8): bool {
+        if (s.len < 15) return false;
+        let i: usize = 0;
+        while (i + 13 <= s.len) : (i += 1) {
+            if (std.ascii.startsWithIgnoreCase(s[i..], "sibling-index") ||
+                std.ascii.startsWithIgnoreCase(s[i..], "sibling-count"))
+            {
+                let j = i + 13;
+                while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n')) : (j += 1) {}
+                if (j < s.len && s[j] == '(') return true;
+            }
+        }
+        return false;
+    }
+
+    static fn computeSiblingIndexAndCount(doc: *const Document, node_id: NodeId): [2]i32 {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) {
+            const def_r: [2]i32 = [1, 1];
+            return def_r;
+        }
+        const parent = doc.nodes.items[@as(usize, node_id)].parent;
+        if (parent == NULL_NODE || @as(usize, parent) >= doc.nodes.items.len) {
+            const def_r: [2]i32 = [1, 1];
+            return def_r;
+        }
+        let idx: i32 = 1;
+        let cnt: i32 = 0;
+        let cur = doc.nodes.items[@as(usize, parent)].first_child;
+        while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, cur)];
+            if (cn.node_type == NodeType.Element) {
+                cnt += 1;
+                if (cur == node_id) idx = cnt;
+            }
+            cur = cn.next_sibling;
+        }
+        if (cnt == 0) cnt = 1;
+        const res: [2]i32 = [idx, cnt];
+        return res;
+    }
+
+    static fn resolveSiblingFnsInValue(raw_val: []const u8, doc: *const Document, node_id: NodeId, out_buf: []u8): []const u8 {
+        if (!Cascade.hasSiblingFnIgnoreCase(raw_val)) return raw_val;
+        const sib = Cascade.computeSiblingIndexAndCount(doc, node_id);
+        const si = sib[0];
+        const sc = sib[1];
+        let out_len: usize = 0;
+        let i: usize = 0;
+        let changed = false;
+        while (i < raw_val.len) {
+            let is_idx = false;
+            let is_cnt = false;
+            if (i + 13 <= raw_val.len) {
+                if (std.ascii.startsWithIgnoreCase(raw_val[i..], "sibling-index")) is_idx = true
+                else if (std.ascii.startsWithIgnoreCase(raw_val[i..], "sibling-count")) is_cnt = true;
+            }
+            if (is_idx || is_cnt) {
+                let j = i + 13;
+                while (j < raw_val.len && (raw_val[j] == ' ' || raw_val[j] == '\t' || raw_val[j] == '\r' || raw_val[j] == '\n')) : (j += 1) {}
+                if (j < raw_val.len && raw_val[j] == '(') {
+                    j += 1;
+                    while (j < raw_val.len && (raw_val[j] == ' ' || raw_val[j] == '\t' || raw_val[j] == '\r' || raw_val[j] == '\n')) : (j += 1) {}
+                    if (j < raw_val.len && raw_val[j] == ')') {
+                        let num_buf: [24]u8 = [0; 24];
+                        const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{if (is_idx) si else sc}) catch "1";
+                        if (out_len + num_s.len <= out_buf.len) {
+                            @memcpy(out_buf[out_len .. out_len + num_s.len], num_s);
+                            out_len += num_s.len;
+                        }
+                        i = j + 1;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            if (out_len < out_buf.len) {
+                out_buf[out_len] = raw_val[i];
+                out_len += 1;
+            }
+            i += 1;
+        }
+        if (!changed) return raw_val;
+        return out_buf[0..out_len];
+    }
+
     static fn applyPropertyWithCq(
         style: *ComputedStyle,
         prop: *const CssProperty,
@@ -15468,13 +15562,24 @@ pub struct Cascade {
         box_heights: []const f32,
         root_font_px: f32,
     ) {
-        if (!Cascade.hasCqUnit(prop.value)) {
-            style.applyProperty(prop, weight, root_font_px);
+        let sib_buf: [256]u8 = [0; 256];
+        const val_after_sib = if (Cascade.hasSiblingFnIgnoreCase(prop.value))
+            Cascade.resolveSiblingFnsInValue(prop.value, doc, node_id, sib_buf[0..])
+        else
+            prop.value;
+        if (!Cascade.hasCqUnit(val_after_sib)) {
+            if (std.mem.eql(u8, val_after_sib, prop.value)) {
+                style.applyProperty(prop, weight, root_font_px);
+            } else {
+                let p_sib = prop.*;
+                p_sib.value = val_after_sib;
+                style.applyProperty(&p_sib, weight, root_font_px);
+            }
             return;
         }
         let cq_buf: [256]u8 = [0; 256];
         const resolved_val = Cascade.resolveContainerUnitsInValue(
-            prop.value,
+            val_after_sib,
             doc,
             node_id,
             out_styles,
@@ -18905,7 +19010,12 @@ pub struct Cascade {
                     const ch = if (anc_idx < box_heights.len) box_heights[anc_idx] else 0.0;
                     const has_block = (out_styles[anc_idx].container_type == ContainerType.Size);
                     const container_font_px = out_styles[anc_idx].font_size_px;
-                    normal_cond_ok = Cascade.evalContainerCondition(cr.condition, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px);
+                    let cq_sib_buf: [256]u8 = [0; 256];
+                    const cond_eff = if (Cascade.hasSiblingFnIgnoreCase(cr.condition))
+                        Cascade.resolveSiblingFnsInValue(cr.condition, doc, found_anc, cq_sib_buf[0..])
+                    else
+                        cr.condition;
+                    normal_cond_ok = Cascade.evalContainerCondition(cond_eff, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px);
                 }
 
                 // Pseudo-elements can query their originating element as a container.
@@ -18927,7 +19037,12 @@ pub struct Cascade {
                     const pch = if (p_anc_idx < box_heights.len) box_heights[p_anc_idx] else 0.0;
                     const p_has_block = (out_styles[p_anc_idx].container_type == ContainerType.Size);
                     const p_container_font_px = out_styles[p_anc_idx].font_size_px;
-                    pseudo_cond_ok = Cascade.evalContainerCondition(cr.condition, &out_styles[p_anc_idx], pcw, pch, p_has_block, p_container_font_px, effective_root_font_px, effective_root_lh_px);
+                    let pq_sib_buf: [256]u8 = [0; 256];
+                    const p_cond_eff = if (Cascade.hasSiblingFnIgnoreCase(cr.condition))
+                        Cascade.resolveSiblingFnsInValue(cr.condition, doc, pseudo_anc, pq_sib_buf[0..])
+                    else
+                        cr.condition;
+                    pseudo_cond_ok = Cascade.evalContainerCondition(p_cond_eff, &out_styles[p_anc_idx], pcw, pch, p_has_block, p_container_font_px, effective_root_font_px, effective_root_lh_px);
                 }
 
                 if (!normal_cond_ok && !pseudo_cond_ok) continue;

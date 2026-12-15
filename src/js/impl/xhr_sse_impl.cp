@@ -350,10 +350,10 @@ fn dispatchTargetEvent(ctx: *JSContext, target: JSValue, evt: JSValue, inline_ha
     }
 }
 
-fn getBaseLocationHref(ctx: *JSContext): JSValue {
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+fn getBaseLocationHrefFor(ctx: *JSContext, target_win: JSValue): JSValue {
+    const win_obj = if (target_win.tag == JS_TAG_OBJECT) JS_DupValue(ctx, target_win) else JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, win_obj);
+    const loc = unsafe { JS_GetPropertyStr(ctx, win_obj, "location") };
     defer JS_FreeValue(ctx, loc);
     if (!jsIsUndefined(loc) && !jsIsNull(loc) && !jsIsException(loc)) {
         const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
@@ -367,12 +367,16 @@ fn getBaseLocationHref(ctx: *JSContext): JSValue {
     return jsNewString(ctx, "http://localhost/");
 }
 
+fn getBaseLocationHref(ctx: *JSContext): JSValue {
+    return getBaseLocationHrefFor(ctx, jsUndefined());
+}
+
 struct UrlPartsOut {
     href: []u8;
     origin: []u8;
 }
 
-fn resolveUrlParts(ctx: *JSContext, raw_url_val: JSValue, out: *UrlPartsOut): bool {
+fn resolveUrlPartsWithOwner(ctx: *JSContext, owner_win: JSValue, raw_url_val: JSValue, out: *UrlPartsOut): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const url_ctor = unsafe { JS_GetPropertyStr(ctx, global, "URL") };
@@ -387,7 +391,7 @@ fn resolveUrlParts(ctx: *JSContext, raw_url_val: JSValue, out: *UrlPartsOut): bo
         return false;
     }
 
-    const base_val = getBaseLocationHref(ctx);
+    const base_val = getBaseLocationHrefFor(ctx, owner_win);
     defer JS_FreeValue(ctx, base_val);
     let args: [2]JSValue = [raw_url_val, base_val];
     const parsed = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&args)) };
@@ -417,6 +421,10 @@ fn resolveUrlParts(ctx: *JSContext, raw_url_val: JSValue, out: *UrlPartsOut): bo
         out.origin = dupSlice("");
     }
     return true;
+}
+
+fn resolveUrlParts(ctx: *JSContext, raw_url_val: JSValue, out: *UrlPartsOut): bool {
+    return resolveUrlPartsWithOwner(ctx, jsUndefined(), raw_url_val, out);
 }
 
 fn freeHeaderList(list: *std.ArrayListUnmanaged(XhrHeaderKV)) {
@@ -908,8 +916,10 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     freeSlice(d.method);
     d.method = norm_method;
 
+    const owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
+    defer JS_FreeValue(ctx, owner_win);
     let resolved = UrlPartsOut{ href: "", origin: "" };
-    if (resolveUrlParts(ctx, unsafe { argv[1] }, &resolved)) {
+    if (resolveUrlPartsWithOwner(ctx, owner_win, unsafe { argv[1] }, &resolved)) {
         freeSlice(resolved.origin);
         freeSlice(d.url);
         d.url = resolved.href;
@@ -1298,6 +1308,27 @@ fn parseJsonResponseBytes(ctx: *JSContext, bytes: []const u8): JSValue {
     return parsed;
 }
 
+fn xhrIsXmlMimeResponse(d: *const XhrData): bool {
+    let raw_ct: []const u8 = "";
+    if (d.override_mime.len > 0) {
+        raw_ct = d.override_mime;
+    } else if (ct_val := findHeaderValue(&d.resp_headers, "content-type")) {
+        raw_ct = ct_val;
+    }
+    if (raw_ct.len > 0) {
+        const semi_opt = std.mem.indexOfScalar(u8, raw_ct, ';');
+        const base_ct = if (semi_opt != null) raw_ct[0..semi_opt.?] else raw_ct;
+        const trimmed = std.mem.trim(u8, base_ct, " \t\r\n");
+        const mime_lower = asciiLowerSlice(trimmed);
+        defer freeSlice(mime_lower);
+        return std.mem.eql(u8, mime_lower, "text/xml") ||
+            std.mem.eql(u8, mime_lower, "application/xml") ||
+            std.mem.endsWith(u8, mime_lower, "+xml");
+    }
+    const target_url = if (d.response_url.len > 0) d.response_url else d.url;
+    return std.mem.endsWith(u8, target_url, ".xml") || std.mem.indexOf(u8, target_url, ".xml?") != null;
+}
+
 fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text: []const u8) {
     xhrClearTimeoutTimer(ctx, d);
     d.ready_state = 3;
@@ -1326,6 +1357,9 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
         d.response_xml = doc;
     } else {
         d.response_val = newJsStr(ctx, text);
+        if (d.response_type.len == 0 && xhrIsXmlMimeResponse(d)) {
+            d.response_xml = parseDocumentResponse(ctx, d, text);
+        }
     }
 
     d.sent_flag = false;
@@ -1842,7 +1876,9 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     if (!jsIsUndefined(sync_hdrs_obj) && !jsIsNull(sync_hdrs_obj) && !jsIsException(sync_hdrs_obj) && sync_hdrs_obj.tag == JS_TAG_OBJECT) {
         let doc_href_s: []u8 = "";
         let doc_origin_s: []u8 = "";
-        const g_obj = JS_GetGlobalObject(ctx);
+        const sync_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
+        const g_obj = if (sync_owner.tag == JS_TAG_OBJECT) sync_owner else JS_GetGlobalObject(ctx);
+        if (sync_owner.tag != JS_TAG_OBJECT) JS_FreeValue(ctx, sync_owner);
         const loc_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "location") };
         if (loc_obj.tag == JS_TAG_OBJECT) {
             const href_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "href") };
@@ -2016,9 +2052,13 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         unsafe { * = JS_SetPropertyStr(ctx, init_obj, "body", JS_DupValue(ctx, body_arg)); }
     }
 
+    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
+    defer JS_FreeValue(ctx, send_owner_win);
+    const fetch_this = if (send_owner_win.tag == JS_TAG_OBJECT) send_owner_win else global;
+
     const url_js = newJsStr(ctx, d.url);
     let f_args: [2]JSValue = [url_js, init_obj];
-    const promise = unsafe { JS_Call(ctx, fetch_fn, global, 2, @ptrCast(&f_args)) };
+    const promise = unsafe { JS_Call(ctx, fetch_fn, fetch_this, 2, @ptrCast(&f_args)) };
     JS_FreeValue(ctx, url_js);
     if (jsIsException(promise)) {
         clearPendingException(ctx);
@@ -2217,9 +2257,13 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
         * = JS_SetPropertyStr(ctx, init_obj, "credentials", jsNewString(ctx, if (d.with_credentials) "include" else "same-origin"));
     }
 
+    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
+    defer JS_FreeValue(ctx, send_owner_win);
+    const fetch_this = if (send_owner_win.tag == JS_TAG_OBJECT) send_owner_win else global;
+
     const url_js = newJsStr(ctx, d.url);
     let f_args: [2]JSValue = [url_js, init_obj];
-    const promise = unsafe { JS_Call(ctx, fetch_fn, global, 2, @ptrCast(&f_args)) };
+    const promise = unsafe { JS_Call(ctx, fetch_fn, fetch_this, 2, @ptrCast(&f_args)) };
     JS_FreeValue(ctx, url_js);
     if (jsIsException(promise)) {
         clearPendingException(ctx);

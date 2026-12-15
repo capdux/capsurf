@@ -36,6 +36,7 @@ import {
     JS_NewStringLen,
     JS_ToCStringLen2,
     JS_ToFloat64,
+    JS_ToBool,
     JS_FreeCString,
     JS_FreeValue,
     JS_FreeValueRT,
@@ -2422,83 +2423,111 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
                     data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
                 }
             } else if (!jsIsNull(init_val) && init_val.tag == JS_TAG_OBJECT) {
-                const iter_atom = getSymbolIteratorAtom(ctx);
-                let has_iter = false;
-                if (iter_atom != 0) {
-                    const global = JS_GetGlobalObject(ctx);
-                    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
-                    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
-                    // Check if init_val[Symbol.iterator] is a function via Reflect.get or JS_GetProperty
-                    const reflect_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
-                    const reflect_get = unsafe { JS_GetPropertyStr(ctx, reflect_obj, "get") };
-                    let r_args: [2]JSValue = [init_val, iter_sym];
-                    const iter_prop = unsafe { JS_Call(ctx, reflect_get, reflect_obj, 2, @ptrCast(&r_args)) };
-                    has_iter = !jsIsException(iter_prop) && JS_IsFunction(ctx, iter_prop);
-                    JS_FreeValue(ctx, iter_prop);
-                    JS_FreeValue(ctx, reflect_get);
-                    JS_FreeValue(ctx, reflect_obj);
-                    JS_FreeValue(ctx, iter_sym);
-                    JS_FreeValue(ctx, sym_ctor);
-                    JS_FreeValue(ctx, global);
-                    JS_FreeAtom(ctx, iter_atom);
-                }
+                const global = JS_GetGlobalObject(ctx);
+                const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+                const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+                const reflect_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
+                const reflect_get = unsafe { JS_GetPropertyStr(ctx, reflect_obj, "get") };
+                let r_args: [2]JSValue = [init_val, iter_sym];
+                const iter_prop = unsafe { JS_Call(ctx, reflect_get, reflect_obj, 2, @ptrCast(&r_args)) };
+                JS_FreeValue(ctx, reflect_get);
+                JS_FreeValue(ctx, reflect_obj);
+                JS_FreeValue(ctx, iter_sym);
+                JS_FreeValue(ctx, sym_ctor);
 
-                if (has_iter) {
-                    const global = JS_GetGlobalObject(ctx);
+                if (jsIsException(iter_prop)) {
+                    init_ok = false;
+                    JS_FreeValue(ctx, global);
+                } else if (JS_IsFunction(ctx, iter_prop)) {
                     const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
                     const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
-                    let f_args: [1]JSValue = [init_val];
-                    const seq_arr = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&f_args)) };
-                    if (jsIsException(seq_arr)) {
+                    let empty_a: [1]JSValue = [jsUndefined()];
+                    const iter = unsafe { JS_Call(ctx, iter_prop, init_val, 0, @ptrCast(&empty_a[0])) };
+                    JS_FreeValue(ctx, iter_prop);
+                    if (jsIsException(iter) || iter.tag != JS_TAG_OBJECT) {
+                        if (!jsIsException(iter)) {
+                            * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Iterator result is not an object");
+                        }
+                        JS_FreeValue(ctx, iter);
                         init_ok = false;
                     } else {
-                        const len_v = unsafe { JS_GetPropertyStr(ctx, seq_arr, "length") };
-                        let len_f: f64 = 0.0;
-                        * = JS_ToFloat64(ctx, &len_f, len_v);
-                        JS_FreeValue(ctx, len_v);
-                        const arr_len: u32 = if (len_f > 0.0) @as(u32, @intFromFloat(len_f)) else 0;
-                        let idx: u32 = 0;
-                        while (idx < arr_len) : (idx += 1) {
-                            const raw_pair = JS_GetPropertyUint32(ctx, seq_arr, idx);
-                            let p_args: [1]JSValue = [raw_pair];
-                            const pair = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&p_args)) };
-                            JS_FreeValue(ctx, raw_pair);
-                            if (jsIsException(pair)) {
-                                init_ok = false;
-                                break;
+                        const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
+                        if (jsIsException(next_fn) || !JS_IsFunction(ctx, next_fn)) {
+                            if (!jsIsException(next_fn)) {
+                                * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Iterator next is not a function");
                             }
-                            const plen_v = unsafe { JS_GetPropertyStr(ctx, pair, "length") };
-                            let plen_f: f64 = -1.0;
-                            * = JS_ToFloat64(ctx, &plen_f, plen_v);
-                            JS_FreeValue(ctx, plen_v);
-                            if (plen_f != 2.0) {
+                            JS_FreeValue(ctx, next_fn);
+                            init_ok = false;
+                        } else {
+                            while (true) {
+                                const step = unsafe { JS_Call(ctx, next_fn, iter, 0, @ptrCast(&empty_a[0])) };
+                                if (jsIsException(step) || step.tag != JS_TAG_OBJECT) {
+                                    if (!jsIsException(step)) {
+                                        * = webidlThrowTypeError(ctx, "Iterator result is not an object");
+                                    }
+                                    JS_FreeValue(ctx, step);
+                                    init_ok = false;
+                                    break;
+                                }
+                                const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+                                if (jsIsException(done_v)) {
+                                    JS_FreeValue(ctx, step);
+                                    init_ok = false;
+                                    break;
+                                }
+                                const is_done = JS_ToBool(ctx, done_v) > 0;
+                                JS_FreeValue(ctx, done_v);
+                                if (is_done) {
+                                    JS_FreeValue(ctx, step);
+                                    break;
+                                }
+                                const raw_pair = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+                                JS_FreeValue(ctx, step);
+                                if (jsIsException(raw_pair)) {
+                                    init_ok = false;
+                                    break;
+                                }
+                                let p_args: [1]JSValue = [raw_pair];
+                                const pair = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&p_args)) };
+                                JS_FreeValue(ctx, raw_pair);
+                                if (jsIsException(pair)) {
+                                    init_ok = false;
+                                    break;
+                                }
+                                const plen_v = unsafe { JS_GetPropertyStr(ctx, pair, "length") };
+                                let plen_f: f64 = -1.0;
+                                * = JS_ToFloat64(ctx, &plen_f, plen_v);
+                                JS_FreeValue(ctx, plen_v);
+                                if (plen_f != 2.0) {
+                                    JS_FreeValue(ctx, pair);
+                                    * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+                                    init_ok = false;
+                                    break;
+                                }
+                                const k_v = JS_GetPropertyUint32(ctx, pair, 0);
+                                const v_v = JS_GetPropertyUint32(ctx, pair, 1);
                                 JS_FreeValue(ctx, pair);
-                                * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
-                                init_ok = false;
-                                break;
+                                const ks = jsValToUsvSlice(ctx, alloc, k_v);
+                                const vs = jsValToUsvSlice(ctx, alloc, v_v);
+                                JS_FreeValue(ctx, k_v);
+                                JS_FreeValue(ctx, v_v);
+                                if (ks == null || vs == null) {
+                                    if (ks != null) alloc.free(ks.?);
+                                    if (vs != null) alloc.free(vs.?);
+                                    init_ok = false;
+                                    break;
+                                }
+                                data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
                             }
-                            const k_v = JS_GetPropertyUint32(ctx, pair, 0);
-                            const v_v = JS_GetPropertyUint32(ctx, pair, 1);
-                            JS_FreeValue(ctx, pair);
-                            const ks = jsValToUsvSlice(ctx, alloc, k_v);
-                            const vs = jsValToUsvSlice(ctx, alloc, v_v);
-                            JS_FreeValue(ctx, k_v);
-                            JS_FreeValue(ctx, v_v);
-                            if (ks == null || vs == null) {
-                                if (ks != null) alloc.free(ks.?);
-                                if (vs != null) alloc.free(vs.?);
-                                init_ok = false;
-                                break;
-                            }
-                            data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                            JS_FreeValue(ctx, next_fn);
                         }
+                        JS_FreeValue(ctx, iter);
                     }
-                    JS_FreeValue(ctx, seq_arr);
                     JS_FreeValue(ctx, from_fn);
                     JS_FreeValue(ctx, arr_ctor);
                     JS_FreeValue(ctx, global);
                 } else {
-                    const global = JS_GetGlobalObject(ctx);
+                    JS_FreeValue(ctx, iter_prop);
                     const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
                     const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
                     let k_args: [1]JSValue = [init_val];

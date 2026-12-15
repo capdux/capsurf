@@ -629,6 +629,33 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
     const p = unsafe { pptr.?[0..plen] };
 
     if (std.mem.eql(u8, p, "cssText")) {
+        const g_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_obj);
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g_obj, "Object") };
+        defer JS_FreeValue(ctx, obj_ctor);
+        const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+        defer JS_FreeValue(ctx, gopd);
+        if (JS_IsFunction(ctx, gopd)) {
+            let ga: [2]JSValue = [target, prop];
+            const own_desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&ga[0])) };
+            if (!jsIsException(own_desc) && own_desc.tag == JS_TAG_OBJECT) {
+                defer JS_FreeValue(ctx, own_desc);
+                const own_get = unsafe { JS_GetPropertyStr(ctx, own_desc, "get") };
+                if (JS_IsFunction(ctx, own_get)) {
+                    defer JS_FreeValue(ctx, own_get);
+                    const recv = if (argc >= 3) unsafe { argv[2] } else target;
+                    let empty_a: [1]JSValue = [jsUndefined()];
+                    return unsafe { JS_Call(ctx, own_get, recv, 0, @ptrCast(&empty_a[0])) };
+                }
+                JS_FreeValue(ctx, own_get);
+                const own_set = unsafe { JS_GetPropertyStr(ctx, own_desc, "set") };
+                const is_acc = JS_IsFunction(ctx, own_set);
+                JS_FreeValue(ctx, own_set);
+                if (is_acc) return jsUndefined();
+                return unsafe { JS_GetPropertyStr(ctx, own_desc, "value") };
+            }
+            if (jsIsException(own_desc)) sdClearExc(ctx) else JS_FreeValue(ctx, own_desc);
+        }
         const raw = elStyleRaw(ctx, element);
         defer JS_FreeValue(ctx, raw);
         let args: [1]JSValue = [raw];
@@ -691,6 +718,41 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
     const p = unsafe { pptr.?[0..plen] };
 
     if (std.mem.eql(u8, p, "cssText")) {
+        const g_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_obj);
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g_obj, "Object") };
+        defer JS_FreeValue(ctx, obj_ctor);
+        const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+        defer JS_FreeValue(ctx, gopd);
+        if (JS_IsFunction(ctx, gopd)) {
+            let ga: [2]JSValue = [target, prop];
+            const own_desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&ga[0])) };
+            if (!jsIsException(own_desc) && own_desc.tag == JS_TAG_OBJECT) {
+                defer JS_FreeValue(ctx, own_desc);
+                const own_set = unsafe { JS_GetPropertyStr(ctx, own_desc, "set") };
+                if (JS_IsFunction(ctx, own_set)) {
+                    defer JS_FreeValue(ctx, own_set);
+                    const recv = if (argc >= 4) unsafe { argv[3] } else target;
+                    let sa: [1]JSValue = [value];
+                    const sr = unsafe { JS_Call(ctx, own_set, recv, 1, @ptrCast(&sa[0])) };
+                    if (jsIsException(sr)) return sr;
+                    JS_FreeValue(ctx, sr);
+                    return jsBool(true);
+                }
+                JS_FreeValue(ctx, own_set);
+                const own_get = unsafe { JS_GetPropertyStr(ctx, own_desc, "get") };
+                const is_acc = JS_IsFunction(ctx, own_get);
+                JS_FreeValue(ctx, own_get);
+                if (is_acc) return jsBool(false);
+                const wr = unsafe { JS_GetPropertyStr(ctx, own_desc, "writable") };
+                const is_wr = JS_ToBool(ctx, wr) > 0;
+                JS_FreeValue(ctx, wr);
+                if (!is_wr) return jsBool(false);
+                * = JS_SetPropertyStr(ctx, target, "cssText", JS_DupValue(ctx, value));
+                return jsBool(true);
+            }
+            if (jsIsException(own_desc)) sdClearExc(ctx) else JS_FreeValue(ctx, own_desc);
+        }
         const val_str = toJsStringVal(ctx, value);
         defer JS_FreeValue(ctx, val_str);
         if (isTruthyObj(element)) {

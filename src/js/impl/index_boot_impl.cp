@@ -2988,7 +2988,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
 
 @c fn qjs_ib_doc_body_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const val = ibGetArg(argc, argv, 0);
-    if (jsIsNull(val)) {
+    if (jsIsNull(val) || jsIsUndefined(val)) {
         return ibThrowDomEx(ctx, "Failed to set the 'body' property on 'Document': The new body element is of an invalid type.", "HierarchyRequestError");
     }
     if (!ibIsObj(val)) {

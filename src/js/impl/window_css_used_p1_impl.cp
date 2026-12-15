@@ -2840,46 +2840,13 @@ fn wpApplySiblingFunctions(wctx: WpCtx) {
     let sc: i32 = 1;
     let sib_list = jsNull();
     let has_sib_list = false;
-    const slot = wpGetPropStr(wctx.ctx, wctx.element, "assignedSlot");
-    defer JS_FreeValue(wctx.ctx, slot);
-    if (wpIsObj(slot)) {
-        const an_fn = wpGetPropStr(wctx.ctx, slot, "assignedNodes");
-        defer JS_FreeValue(wctx.ctx, an_fn);
-        if (JS_IsFunction(wctx.ctx, an_fn)) {
-            const opts = JS_NewObject(wctx.ctx);
-            defer JS_FreeValue(wctx.ctx, opts);
-            * = JS_SetPropertyStr(wctx.ctx, opts, "flatten", jsBool(true));
-            let args: [1]JSValue = [opts];
-            const nodes = JS_Call(wctx.ctx, an_fn, slot, 1, unsafe { @ptrCast(&args[0]) });
-            if (!jsIsException(nodes)) {
-                defer JS_FreeValue(wctx.ctx, nodes);
-                const arr = JS_NewArray(wctx.ctx);
-                let out_idx: u32 = 0;
-                const n_len = wpGetIntProp(wctx.ctx, nodes, "length", 0);
-                let k: i32 = 0;
-                while (k < n_len) : (k += 1) {
-                    const nd = JS_GetPropertyUint32(wctx.ctx, nodes, @as(u32, @intCast(k)));
-                    if (wpIsObj(nd) && wpGetIntProp(wctx.ctx, nd, "nodeType", 0) == 1) {
-                        * = JS_SetPropertyUint32(wctx.ctx, arr, out_idx, nd);
-                        out_idx += 1;
-                    } else {
-                        JS_FreeValue(wctx.ctx, nd);
-                    }
-                }
-                sib_list = arr;
-                has_sib_list = true;
-            } else {
-                wpClearEx(wctx.ctx);
-            }
-        }
-    }
-    if (!has_sib_list) {
-        const pn = wpGetParentEl(wctx.ctx, wctx.element);
-        defer JS_FreeValue(wctx.ctx, pn);
-        if (wpIsObj(pn)) {
-            sib_list = wpGetPropStr(wctx.ctx, pn, "children");
-            has_sib_list = wpIsObj(sib_list);
-        }
+    // CSS Values 5: sibling-index() and sibling-count() count element siblings in the DOM tree
+    // (parentNode.children, including direct children of a ShadowRoot), not flat-tree / slotted order.
+    const pn = wpGetPropStr(wctx.ctx, wctx.element, "parentNode");
+    defer JS_FreeValue(wctx.ctx, pn);
+    if (wpIsObj(pn)) {
+        sib_list = wpGetPropStr(wctx.ctx, pn, "children");
+        has_sib_list = wpIsObj(sib_list);
     }
     defer JS_FreeValue(wctx.ctx, sib_list);
     if (has_sib_list) {
@@ -4566,13 +4533,19 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpContainsIgnoreCase(rot_sign_raw, "asin(") ||
             wpContainsIgnoreCase(rot_sign_raw, "acos(") ||
             wpContainsIgnoreCase(rot_sign_raw, "atan(") ||
-            wpContainsIgnoreCase(rot_sign_raw, "atan2(")))
+            wpContainsIgnoreCase(rot_sign_raw, "atan2(") ||
+            wpContainsIgnoreCase(rot_sign_raw, "sin(") ||
+            wpContainsIgnoreCase(rot_sign_raw, "cos(") ||
+            wpContainsIgnoreCase(rot_sign_raw, "tan(")))
         {
-            const inp = if (wpContainsIgnoreCase(rot_sign_raw, "sign(")) wpEvalSignCalls(wctx, rot_sign_raw, wctx.element) else rot_sign_raw;
+            const inp0 = if (wpContainsIgnoreCase(rot_sign_raw, "sign(")) wpEvalSignCalls(wctx, rot_sign_raw, wctx.element) else rot_sign_raw;
+            const inp = wpSimplifySibCalc(wctx.alloc, inp0);
             if (deg := wpEvalCssAngleDeg(wctx, inp)) {
                 if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
                     wpMapSet(wctx.ctx, wctx.computed_map, "rotate", std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, deg)}) catch rot_sign_raw);
                 }
+            } else if (!std.mem.eql(u8, inp, rot_sign_raw)) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "rotate", wpEvalCssMathInValue(wctx, font_size, inp));
             }
         } else if (wpHasMathFnPrefix(rot_sign_raw) || wpContainsCssMathFn(rot_sign_raw)) {
             wpMapSet(wctx.ctx, wctx.computed_map, "rotate", wpEvalCssMathInValue(wctx, font_size, rot_sign_raw));

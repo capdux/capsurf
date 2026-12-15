@@ -3278,6 +3278,12 @@ fn setNodeConst(ctx: *JSContext, ctor: JSValue, proto: JSValue, name: [*:0]const
     * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_ENUMERABLE);
 }
 
+@c fn qjs_ndc_accessor_forward(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    return unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+}
+
 pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     const rt = JS_GetRuntime(ctx);
     if (g_node_dom_core_state_class_id == 0) {
@@ -3490,9 +3496,37 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
                         let ga: [2]JSValue = [el_proto, k_str];
                         const edesc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&ga[0])) };
                         if (!jsIsException(edesc) && edesc.tag == JS_TAG_OBJECT) {
-                            let da: [3]JSValue = [node_proto, k_str, edesc];
+                            const cloned = JS_NewObject(ctx);
+                            const orig_get = JS_GetPropertyStr(ctx, edesc, "get");
+                            if (JS_IsFunction(ctx, orig_get)) {
+                                let gfd: [1]JSValue = [orig_get];
+                                const wrapped_get = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_accessor_forward, "get", 0, 0, 1, @ptrCast(&gfd[0])) };
+                                * = JS_SetPropertyStr(ctx, cloned, "get", wrapped_get);
+                            }
+                            JS_FreeValue(ctx, orig_get);
+                            const orig_set = JS_GetPropertyStr(ctx, edesc, "set");
+                            if (JS_IsFunction(ctx, orig_set)) {
+                                let sfd: [1]JSValue = [orig_set];
+                                const wrapped_set = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_accessor_forward, "set", 1, 0, 1, @ptrCast(&sfd[0])) };
+                                * = JS_SetPropertyStr(ctx, cloned, "set", wrapped_set);
+                            }
+                            JS_FreeValue(ctx, orig_set);
+                            const orig_en = JS_GetPropertyStr(ctx, edesc, "enumerable");
+                            * = JS_SetPropertyStr(ctx, cloned, "enumerable", orig_en);
+                            const orig_cf = JS_GetPropertyStr(ctx, edesc, "configurable");
+                            * = JS_SetPropertyStr(ctx, cloned, "configurable", orig_cf);
+                            const orig_val = JS_GetPropertyStr(ctx, edesc, "value");
+                            if (!jsIsUndefined(orig_val)) {
+                                * = JS_SetPropertyStr(ctx, cloned, "value", orig_val);
+                                const orig_wr = JS_GetPropertyStr(ctx, edesc, "writable");
+                                * = JS_SetPropertyStr(ctx, cloned, "writable", orig_wr);
+                            } else {
+                                JS_FreeValue(ctx, orig_val);
+                            }
+                            let da: [3]JSValue = [node_proto, k_str, cloned];
                             const dr = unsafe { JS_Call(ctx, def_prop_nt, obj_ctor, 3, @ptrCast(&da[0])) };
                             if (jsIsException(dr)) clearExc(ctx) else JS_FreeValue(ctx, dr);
+                            JS_FreeValue(ctx, cloned);
                         } else if (jsIsException(edesc)) clearExc(ctx);
                         JS_FreeValue(ctx, edesc);
                     }
