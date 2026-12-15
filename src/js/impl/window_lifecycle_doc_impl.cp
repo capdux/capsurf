@@ -2575,6 +2575,16 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     return jsBool(false);
 }
 
+@c fn qjs_wld_doc_fullscreen_enabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (wldIsObj(this_val)) {
+        const flag = unsafe { JS_GetPropertyStr(ctx, this_val, "_fullscreenEnabled") };
+        defer JS_FreeValue(ctx, flag);
+        if (!jsIsUndefined(flag) && !jsIsNull(flag)) return jsBool(jsToBool(ctx, flag));
+    }
+    return jsBool(true);
+}
+
 @c fn qjs_wld_return_null(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = ctx; * = this_val; * = argc; * = argv;
     return jsNull();
@@ -2996,7 +3006,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         if (!wldHasOwnDesc(ctx, g, doc_proto, "contentType")) wldDefinePropGetSet(ctx, doc_proto, "contentType", qjs_wld_doc_contenttype_get, null, JS_PROP_CONFIGURABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_noop, JS_PROP_CONFIGURABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "lastModified")) wldDefinePropGetSet(ctx, doc_proto, "lastModified", qjs_wld_doc_lastmodified_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_doc_fullscreen_enabled_get, null, JS_PROP_CONFIGURABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenElement")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenElement", qjs_wld_return_null, null, JS_PROP_CONFIGURABLE);
 

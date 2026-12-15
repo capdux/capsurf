@@ -4294,6 +4294,100 @@ fn wptStashCheckAndTake(alloc: std.mem.Allocator, key: []const u8, keep: bool): 
     return false;
 }
 
+fn wptStashSetStr(alloc: std.mem.Allocator, key: []const u8, val: []const u8) {
+    let si: usize = 0;
+    while (si < g_wpt_http_stash.items.len) : (si += 1) {
+        if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
+            for (ov of g_wpt_http_stash.items[si].origins.items) alloc.free(ov);
+            g_wpt_http_stash.items[si].origins.clearRetainingCapacity();
+            if (val.len > 0) {
+                const v_dup = alloc.dupe(u8, val) catch return;
+                g_wpt_http_stash.items[si].origins.append(alloc, v_dup) catch alloc.free(v_dup);
+            }
+            return;
+        }
+    }
+    if (val.len == 0) return;
+    const k_dup = alloc.dupe(u8, key) catch return;
+    const v_dup = alloc.dupe(u8, val) catch {
+        alloc.free(k_dup);
+        return;
+    };
+    let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
+    new_e.origins.append(alloc, v_dup) catch alloc.free(v_dup);
+    g_wpt_http_stash.append(alloc, new_e) catch {};
+}
+
+fn wptStashTakeStr(alloc: std.mem.Allocator, key: []const u8): ([]u8)? {
+    let si: usize = 0;
+    while (si < g_wpt_http_stash.items.len) : (si += 1) {
+        if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
+            if (g_wpt_http_stash.items[si].origins.items.len == 0) return null;
+            const res = alloc.dupe(u8, g_wpt_http_stash.items[si].origins.items[0]) catch null;
+            for (ov of g_wpt_http_stash.items[si].origins.items) alloc.free(ov);
+            g_wpt_http_stash.items[si].origins.clearRetainingCapacity();
+            return res;
+        }
+    }
+    return null;
+}
+
+fn wptFindCookieValue(cookie_hdr: []const u8, name: []const u8): ([]const u8)? {
+    let it = std.mem.splitScalar(u8, cookie_hdr, ';');
+    while (part_raw := it.next()) {
+        const part = std.mem.trim(u8, part_raw, " \t");
+        if (eq := std.mem.indexOfScalar(u8, part, '=')) {
+            const k = std.mem.trim(u8, part[0..eq], " \t");
+            if (std.mem.eql(u8, k, name)) {
+                return std.mem.trim(u8, part[eq + 1 ..], " \t");
+            }
+        }
+    }
+    return null;
+}
+
+fn wptContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn wptExtractFormFieldAlloc(alloc: std.mem.Allocator, body: []const u8, name: []const u8): ([]u8)? {
+    // Multipart form-data: look for name="<name>"
+    let pat_buf: [128]u8 = undefined;
+    const pat = std.fmt.bufPrint(&pat_buf, "name=\"{s}\"", .{name}) catch "";
+    if (pat.len > 0) {
+        if (pos := std.mem.indexOf(u8, body, pat)) {
+            const after_pat = body[pos + pat.len ..];
+            let val_start: usize = 0;
+            let found_sep = false;
+            if (sep := std.mem.indexOf(u8, after_pat, "\r\n\r\n")) {
+                val_start = sep + 4;
+                found_sep = true;
+            } else if (sep2 := std.mem.indexOf(u8, after_pat, "\n\n")) {
+                val_start = sep2 + 2;
+                found_sep = true;
+            }
+            if (found_sep && val_start <= after_pat.len) {
+                const rest = after_pat[val_start..];
+                let val_end = rest.len;
+                if (end1 := std.mem.indexOf(u8, rest, "\r\n--")) {
+                    val_end = end1;
+                } else if (end2 := std.mem.indexOf(u8, rest, "\n--")) {
+                    val_end = end2;
+                }
+                return alloc.dupe(u8, rest[0..val_end]) catch null;
+            }
+        }
+    }
+    // Fallback to application/x-www-form-urlencoded
+    return wptQueryParamAlloc(alloc, body, name);
+}
+
 fn wptParseAsisResponse(
     raw_ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -4889,6 +4983,100 @@ fn wptParseAsisResponse(
         return wptParseAsisResponse(raw_ctx, alloc, raw_url, raw_asis.items);
     }
 
+    // /cors/resources/304.py
+    if (std.mem.endsWith(u8, path_no_q, "/cors/resources/304.py")) {
+        const inm = wptExtractJsonHeaderField(headers_json, "if-none-match");
+        const raw_req_num = wptExtractJsonHeaderField(headers_json, "content-language");
+        if (raw_req_num == null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 299, "Client Error", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"access-control-expose-headers\":\"content-language\",\"cache-control\":\"no-store\"", "no req_num header in request");
+        }
+        const req_num = std.fmt.parseInt(i32, std.mem.trim(u8, raw_req_num.?, " \t"), 10) catch 99;
+        if (req_num > 8) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 299, "Client Error", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"access-control-expose-headers\":\"content-language\",\"cache-control\":\"no-store\"", "req_num out of range");
+        }
+        let num_buf: [16]u8 = undefined;
+        const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{req_num}) catch "0";
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-language", num_s);
+        wptAppendJsonHdr(alloc, &hdr_buf, "a", num_s);
+        wptAppendJsonHdr(alloc, &hdr_buf, "b", num_s);
+        if (@rem(req_num, 2) != 0) {
+            if (inm != null && inm.?.len > 0) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 299, "Client Error", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"access-control-expose-headers\":\"content-language\",\"cache-control\":\"no-store\"", "If-None-Match on first request");
+            }
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", "content-language");
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+            wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+            wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "private, max-age=3, must-revalidate");
+            wptAppendJsonHdr(alloc, &hdr_buf, "etag", "abcdef");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "Success");
+        } else {
+            if (inm == null || !std.mem.eql(u8, inm.?, "abcdef")) {
+                const msg: []const u8 = if (inm == null) "If-None-Match missing" else "If-None-Match mismatches";
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 299, "Client Error", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"access-control-expose-headers\":\"content-language\",\"cache-control\":\"no-store\"", msg);
+            }
+            if (req_num == 4) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", "content-language, a, b");
+            } else if (req_num == 6) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", "content-language, a");
+            } else {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", "content-language");
+            }
+            if (req_num == 8) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "other.origin.example:80");
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 304, "Not Modified", raw_url, hdr_buf.items, "");
+        }
+    }
+
+    // /cors/resources/cache-304.py
+    if (std.mem.endsWith(u8, path_no_q, "/cors/resources/cache-304.py")) {
+        if (inm := wptExtractJsonHeaderField(headers_json, "if-none-match")) {
+            if (std.mem.eql(u8, inm, "mybestscript-v1")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 304, "YEP", raw_url, "", "");
+            }
+        }
+        const h_json = "\"access-control-allow-origin\":\"*\",\"cache-control\":\"must-revalidate\",\"etag\":\"mybestscript-v1\",\"content-type\":\"text/javascript\"";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "function hep() { }");
+    }
+
+    // /cors/resources/cors-cookie.py
+    if (std.mem.endsWith(u8, path_no_q, "/cors/resources/cors-cookie.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        const orig_param = wptQueryParamAlloc(alloc, query, "origin");
+        defer if (op := orig_param) alloc.free(op);
+        const eff_origin: []const u8 = if (orig_param != null) orig_param.? else (wptExtractJsonHeaderField(headers_json, "origin") ?? "none");
+        if (!std.mem.eql(u8, eff_origin, "none")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", eff_origin);
+        }
+        const cred_param = wptQueryParamAlloc(alloc, query, "credentials");
+        defer if (cp := cred_param) alloc.free(cp);
+        const eff_cred: []const u8 = if (cred_param != null) cred_param.? else "true";
+        if (!std.mem.eql(u8, eff_cred, "none")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", eff_cred);
+        }
+        const ident_param = wptQueryParamAlloc(alloc, query, "ident");
+        defer if (ip := ident_param) alloc.free(ip);
+        const ident: []const u8 = if (ident_param != null && ident_param.?.len > 0) ident_param.? else "test";
+        const ck_hdr = wptExtractJsonHeaderField(headers_json, "cookie") ?? "";
+        let sc_buf = std.ArrayListUnmanaged(u8).empty;
+        defer sc_buf.deinit(alloc);
+        if (ck_val := wptFindCookieValue(ck_hdr, ident)) {
+            sc_buf.appendSlice(alloc, ident) catch {};
+            sc_buf.appendSlice(alloc, "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/") catch {};
+            wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, ck_val);
+        } else {
+            sc_buf.appendSlice(alloc, ident) catch {};
+            sc_buf.appendSlice(alloc, "=COOKIE; Path=/") catch {};
+            wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "NO_COOKIE");
+        }
+    }
+
     // /xhr/resources/content.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/content.py")) {
         let hdr_buf = std.ArrayListUnmanaged(u8).empty;
@@ -4918,7 +5106,7 @@ fn wptParseAsisResponse(
 
     // /xhr/resources/headers.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/headers.py")) {
-        const h_json = "\"content-type\":\"text/plain\",\"x-custom-header\":\"test\",\"set-cookie\":\"test\",\"set-cookie2\":\"test\",\"x-custom-header-empty\":\"\",\"x-custom-header-comma\":\"1, 2\",\"x-custom-header-bytes\":\"\xe2\x80\xa6\"";
+        const h_json = "\"content-type\":\"text/plain\",\"server\":\"BaseHTTP/0.6 Python/3.11\",\"date\":\"Thu, 01 Jan 1970 00:00:00 GMT\",\"x-custom-header\":\"test\",\"set-cookie\":\"test\",\"set-cookie2\":\"test\",\"x-custom-header-empty\":\"\",\"x-custom-header-comma\":\"1, 2\",\"x-custom-header-bytes\":\"\\u00e2\\u0080\\u00a6\"";
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "TEST");
     }
 
@@ -5130,7 +5318,8 @@ fn wptParseAsisResponse(
         if (fn_v := fn_opt) {
             if (fn_v.len > 0) {
                 if (hv := wptExtractJsonHeaderField(headers_json, fn_v)) {
-                    res_buf.appendSlice(alloc, fn_v) catch {};
+                    const out_name: []const u8 = if (std.ascii.eqlIgnoreCase(fn_v, "cookie")) "Cookie" else fn_v;
+                    res_buf.appendSlice(alloc, out_name) catch {};
                     res_buf.appendSlice(alloc, ": ") catch {};
                     res_buf.appendSlice(alloc, hv) catch {};
                     res_buf.append(alloc, '\n') catch {};
@@ -5174,6 +5363,542 @@ fn wptParseAsisResponse(
             }
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, res_buf.items);
+    }
+
+    // /xhr/resources/delay.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/delay.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"access-control-allow-methods\":\"YO\",\"content-type\":\"text/plain\"", "TEST_DELAY");
+    }
+
+    // /xhr/resources/chunked.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/chunked.py")) {
+        const h_json = "\"transfer-encoding\":\"chunked\",\"trailer\":\"X-Test-Me\",\"content-type\":\"text/plain\"";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "First chunk\r\nSecond chunk\r\nYet another (third) chunk\r\nYet another (fourth) chunk\r\n");
+    }
+
+    // /xhr/resources/form.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/form.py")) {
+        const id_opt = wptExtractFormFieldAlloc(alloc, req_body_s, "id");
+        defer if (iv := id_opt) alloc.free(iv);
+        const val_opt = wptExtractFormFieldAlloc(alloc, req_body_s, "value");
+        defer if (vv := val_opt) alloc.free(vv);
+        let body_buf = std.ArrayListUnmanaged(u8).empty;
+        defer body_buf.deinit(alloc);
+        body_buf.appendSlice(alloc, "id:") catch {};
+        if (iv := id_opt) body_buf.appendSlice(alloc, iv) catch {};
+        body_buf.appendSlice(alloc, ";value:") catch {};
+        if (vv := val_opt) body_buf.appendSlice(alloc, vv) catch {};
+        body_buf.append(alloc, ';') catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", body_buf.items);
+    }
+
+    // /xhr/resources/reset-token.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/reset-token.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        } else {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        }
+        if (tok := wptQueryParamAlloc(alloc, query, "token")) {
+            defer alloc.free(tok);
+            wptStashSetStr(alloc, tok, "");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS");
+    }
+
+    // /xhr/resources/no-custom-header-on-preflight.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/no-custom-header-on-preflight.py")) {
+        const h_json = "\"access-control-allow-origin\":\"*\",\"access-control-allow-headers\":\"x-test\",\"access-control-max-age\":\"0\",\"content-type\":\"text/plain\"";
+        const tok_opt = wptQueryParamAlloc(alloc, query, "token");
+        defer if (tv := tok_opt) alloc.free(tv);
+        const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
+        const has_xtest = wptExtractJsonHeaderField(headers_json, "x-test") != null;
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            if (has_xtest) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, h_json, "FAIL: Invalid header in preflight request.");
+            }
+            wptStashSetStr(alloc, tok, "PASS");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "");
+        } else {
+            if (has_xtest) {
+                const st_opt = wptStashTakeStr(alloc, tok);
+                defer if (sv := st_opt) alloc.free(sv);
+                const body_s: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, body_s);
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, h_json, "FAIL: X-Test header missing in request");
+        }
+    }
+
+    // /xhr/resources/access-control-basic-preflight-cache.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        const tok_opt = wptQueryParamAlloc(alloc, query, "token");
+        defer if (tv := tok_opt) alloc.free(tv);
+        const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
+        const st_opt = wptStashTakeStr(alloc, tok);
+        defer if (sv := st_opt) alloc.free(sv);
+        const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
+        if (std.mem.eql(u8, state, "Uninitialized")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "10");
+                wptStashSetStr(alloc, tok, "OPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            }
+        } else if (std.mem.eql(u8, state, "OPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                wptStashSetStr(alloc, tok, "FirstPUTSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: First PUT request.");
+            }
+        } else if (std.mem.eql(u8, state, "FirstPUTSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Second PUT request. Preflight worked.");
+            } else if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+                wptStashSetStr(alloc, tok, "FAILSecondOPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            }
+        } else if (std.mem.eql(u8, state, "FAILSecondOPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "FAIL PUT: Second OPTIONS request was sent. Preflight failed.");
+            }
+        }
+        let fbuf = std.ArrayListUnmanaged(u8).empty;
+        defer fbuf.deinit(alloc);
+        fbuf.appendSlice(alloc, "FAIL ") catch {};
+        fbuf.appendSlice(alloc, req_method_s) catch {};
+        fbuf.appendSlice(alloc, ": ") catch {};
+        fbuf.appendSlice(alloc, state) catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, fbuf.items);
+    }
+
+    // /xhr/resources/access-control-basic-preflight-cache-invalidation.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache-invalidation.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        const tok_opt = wptQueryParamAlloc(alloc, query, "token");
+        defer if (tv := tok_opt) alloc.free(tv);
+        const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
+        const st_opt = wptStashTakeStr(alloc, tok);
+        defer if (sv := st_opt) alloc.free(sv);
+        const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
+        if (std.mem.eql(u8, state, "Uninitialized")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "10");
+                wptStashSetStr(alloc, tok, "OPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            }
+        } else if (std.mem.eql(u8, state, "OPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                wptStashSetStr(alloc, tok, "FirstPUTSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: First PUT request.");
+            }
+        } else if (std.mem.eql(u8, state, "FirstPUTSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT, XMETHOD");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-test");
+                wptStashSetStr(alloc, tok, "SecondOPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            } else if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "FAIL PUT: Second PUT request sent without preflight");
+            }
+        } else if (std.mem.eql(u8, state, "SecondOPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT") || std.ascii.eqlIgnoreCase(req_method_s, "XMETHOD")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Second OPTIONS request was sent.");
+            }
+        }
+        let fbuf = std.ArrayListUnmanaged(u8).empty;
+        defer fbuf.deinit(alloc);
+        fbuf.appendSlice(alloc, "FAIL ") catch {};
+        fbuf.appendSlice(alloc, req_method_s) catch {};
+        fbuf.appendSlice(alloc, ": ") catch {};
+        fbuf.appendSlice(alloc, state) catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, fbuf.items);
+    }
+
+    // /xhr/resources/access-control-basic-preflight-cache-timeout.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache-timeout.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        const tok_opt = wptQueryParamAlloc(alloc, query, "token");
+        defer if (tv := tok_opt) alloc.free(tv);
+        const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
+        const st_opt = wptStashTakeStr(alloc, tok);
+        defer if (sv := st_opt) alloc.free(sv);
+        const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
+        if (std.mem.eql(u8, state, "Uninitialized")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-test");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "1");
+                wptStashSetStr(alloc, tok, "OPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            }
+        } else if (std.mem.eql(u8, state, "OPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                wptStashSetStr(alloc, tok, "FirstPUTSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: First PUT request.");
+            }
+        } else if (std.mem.eql(u8, state, "FirstPUTSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-test");
+                wptStashSetStr(alloc, tok, "SecondOPTIONSSent");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            } else if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "FAIL PUT: Second PUT request sent without preflight");
+            }
+        } else if (std.mem.eql(u8, state, "SecondOPTIONSSent")) {
+            if (std.ascii.eqlIgnoreCase(req_method_s, "PUT")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Second OPTIONS request was sent.");
+            }
+        }
+        let fbuf = std.ArrayListUnmanaged(u8).empty;
+        defer fbuf.deinit(alloc);
+        fbuf.appendSlice(alloc, "FAIL ") catch {};
+        fbuf.appendSlice(alloc, req_method_s) catch {};
+        fbuf.appendSlice(alloc, ": ") catch {};
+        fbuf.appendSlice(alloc, state) catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, fbuf.items);
+    }
+
+    // /xhr/resources/access-control-auth-basic.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-auth-basic.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "PUT");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+        }
+        const uid_opt = wptQueryParamAlloc(alloc, query, "uid");
+        defer if (uv := uid_opt) alloc.free(uv);
+        if (auth_hdr := wptExtractJsonHeaderField(headers_json, "authorization")) {
+            if (auth_hdr.len > 6 && std.ascii.eqlIgnoreCase(auth_hdr[0..6], "Basic ")) {
+                const b64_s = std.mem.trim(u8, auth_hdr[6..], " \t");
+                const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                if (dec_len > 0) {
+                    if (dec_buf := alloc.alloc(u8, dec_len) catch null) {
+                        defer alloc.free(dec_buf);
+                        let dec_ok = true;
+                        std.base64.standard.Decoder.decode(dec_buf, b64_s) catch {
+                            dec_ok = false;
+                        };
+                        if (dec_ok) {
+                            if (col := std.mem.indexOfScalar(u8, dec_buf, ':')) {
+                                const uname = dec_buf[0..col];
+                                const upass = dec_buf[col + 1 ..];
+                                if (uv := uid_opt) {
+                                    if (uname.len > 0 && std.mem.eql(u8, uname, uv)) {
+                                        let obuf = std.ArrayListUnmanaged(u8).empty;
+                                        defer obuf.deinit(alloc);
+                                        obuf.appendSlice(alloc, "User: ") catch {};
+                                        obuf.appendSlice(alloc, uname) catch {};
+                                        obuf.appendSlice(alloc, ", Password: ") catch {};
+                                        obuf.appendSlice(alloc, upass) catch {};
+                                        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, obuf.items);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "www-authenticate", "Basic realm='Test Realm/Cross Origin'");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 401, "Unauthorized", raw_url, hdr_buf.items, "Authentication cancelled");
+    }
+
+    // /xhr/resources/access-control-cookie.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-cookie.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (cn := wptQueryParamAlloc(alloc, query, "cookie_name")) {
+            defer alloc.free(cn);
+            if (cn.len > 0) {
+                let sc_buf = std.ArrayListUnmanaged(u8).empty;
+                defer sc_buf.deinit(alloc);
+                sc_buf.appendSlice(alloc, cn) catch {};
+                sc_buf.appendSlice(alloc, "=COOKIE; Path=/") catch {};
+                wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
+            }
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+    }
+
+    // /xhr/resources/access-control-preflight-request-allow-headers-returns-star.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-allow-headers-returns-star.py")) {
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"access-control-allow-headers\":\"*\"", "");
+        }
+        if (wptExtractJsonHeaderField(headers_json, "x-test") != null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"content-type\":\"text/plain\"", "PASS");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"access-control-allow-origin\":\"*\"", "");
+    }
+
+    // /xhr/resources/access-control-preflight-request-header-lowercase.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-lowercase.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "0");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            let ok = false;
+            if (acrh := wptExtractJsonHeaderField(headers_json, "access-control-request-headers")) {
+                let it = std.mem.splitScalar(u8, acrh, ',');
+                while (part := it.next()) {
+                    if (std.mem.eql(u8, std.mem.trim(u8, part, " "), "x-test")) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "X-Test");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "");
+        }
+        if (wptExtractJsonHeaderField(headers_json, "x-test") != null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "");
+    }
+
+    // /xhr/resources/access-control-preflight-request-header-returns-origin.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-returns-origin.py")) {
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+            defer hdr_buf.deinit(alloc);
+            if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+            }
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "X-Test");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+        }
+        if (wptExtractJsonHeaderField(headers_json, "x-test") != null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"content-type\":\"text/plain\"", "PASS");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"access-control-allow-origin\":\"*\"", "");
+    }
+
+    // /xhr/resources/access-control-preflight-request-header-sorted.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-sorted.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        const expected = "x-custom-s,x-custom-test,x-custom-u,x-custom-ua,x-custom-v";
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "0");
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", expected);
+            const acrh = wptExtractJsonHeaderField(headers_json, "access-control-request-headers") ?? "";
+            if (!std.mem.eql(u8, acrh, expected)) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "");
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+        }
+        if (wptExtractJsonHeaderField(headers_json, "x-custom-s") != null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "FAIL");
+    }
+
+    // /xhr/resources/access-control-preflight-request-headers-origin.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-headers-origin.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            const acrh = wptExtractJsonHeaderField(headers_json, "access-control-request-headers") ?? "";
+            if (wptContainsIgnoreCase(acrh, "origin")) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "Error: 'origin' included in Access-Control-Request-Headers");
+            }
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-pass");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
+        }
+        const xp = wptExtractJsonHeaderField(headers_json, "x-pass") ?? "";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, xp);
+    }
+
+    // /xhr/resources/access-control-preflight-request-must-not-contain-cookie.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-must-not-contain-cookie.py")) {
+        const ck_hdr = wptExtractJsonHeaderField(headers_json, "cookie") ?? "";
+        const foo_val = wptFindCookieValue(ck_hdr, "foo");
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS") && foo_val != null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "");
+        }
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "X-Proprietary-Header");
+        wptAppendJsonHdr(alloc, &hdr_buf, "connection", "close");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, foo_val ?? "");
+    }
+
+    // /xhr/resources/header-user-agent.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/header-user-agent.py")) {
+        const h_json = "\"access-control-allow-origin\":\"*\",\"access-control-max-age\":\"0\",\"access-control-allow-headers\":\"x-test\",\"content-type\":\"text/plain\"";
+        const has_ua = wptExtractJsonHeaderField(headers_json, "user-agent") != null;
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            if (!has_ua) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, h_json, "FAIL: User-Agent header missing in preflight request.");
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "");
+        }
+        if (has_ua) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, "PASS");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, h_json, "FAIL: User-Agent header missing in request");
+    }
+
+    // /xhr/resources/conditional.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/conditional.py")) {
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"access-control-allow-headers\":\"IF-NONE-MATCH\"", "");
+        }
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        const tag_opt = wptQueryParamAlloc(alloc, query, "tag");
+        defer if (tv := tag_opt) alloc.free(tv);
+        const date_opt = wptQueryParamAlloc(alloc, query, "date");
+        defer if (dv := date_opt) alloc.free(dv);
+        const cors_opt = wptQueryParamAlloc(alloc, query, "cors");
+        defer if (cv := cors_opt) alloc.free(cv);
+        const match_hdr = wptExtractJsonHeaderField(headers_json, "if-none-match");
+        const mod_hdr = wptExtractJsonHeaderField(headers_json, "if-modified-since");
+        if (tv := tag_opt) {
+            if (tv.len > 0) {
+                let et_buf = std.ArrayListUnmanaged(u8).empty;
+                defer et_buf.deinit(alloc);
+                et_buf.append(alloc, '"') catch {};
+                et_buf.appendSlice(alloc, tv) catch {};
+                et_buf.append(alloc, '"') catch {};
+                wptAppendJsonHdr(alloc, &hdr_buf, "etag", et_buf.items);
+            }
+        } else if (dv := date_opt) {
+            if (dv.len > 0) wptAppendJsonHdr(alloc, &hdr_buf, "last-modified", dv);
+        }
+        const has_cors = if (cv := cors_opt) cv.len > 0 else false;
+        if (has_cors) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        }
+        let is_304 = false;
+        if (mh := match_hdr) {
+            if (tv := tag_opt) {
+                if (std.mem.eql(u8, mh, tv)) is_304 = true;
+            }
+        }
+        if (!is_304) {
+            if (imh := mod_hdr) {
+                if (dv := date_opt) {
+                    if (std.mem.eql(u8, imh, dv)) is_304 = true;
+                }
+            }
+        }
+        if (is_304) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 304, "SUPERCOOL", raw_url, hdr_buf.items, "");
+        }
+        if (!has_cors) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "MAYBE NOT");
+    }
+
+    // /xhr/resources/corsenabled.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/corsenabled.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "GET, POST, PUT, FOO");
+        if (wptHasQueryFlag(query, "safelist_content_type")) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-test, x-foo, content-type");
+        } else {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-test, x-foo");
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", "x-request-method, x-request-content-type, x-request-query, x-request-content-length, x-request-data");
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-request-method", req_method_s);
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-request-query", if (query.len > 0) query else "NO");
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-request-content-length", wptExtractJsonHeaderField(headers_json, "content-length") ?? "NO");
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-request-content-type", wptExtractJsonHeaderField(headers_json, "content-type") ?? (if (req_ct_s.len > 0) req_ct_s else "NO"));
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-request-data", req_body_s);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "Test");
+    }
+
+    // /xhr/resources/get-set-cookie.py
+    if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/get-set-cookie.py")) {
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        const clear_opt = wptQueryParamAlloc(alloc, query, "clear");
+        defer if (cv := clear_opt) alloc.free(cv);
+        const do_clear = if (cv := clear_opt) cv.len > 0 else false;
+        if (do_clear) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", "WK-test=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
+        } else {
+            wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", "WK-test=1; Path=/");
+        }
+        let body_buf = std.ArrayListUnmanaged(u8).empty;
+        defer body_buf.deinit(alloc);
+        if (ck_hdr := wptExtractJsonHeaderField(headers_json, "cookie")) {
+            let it = std.mem.splitScalar(u8, ck_hdr, ';');
+            while (part_raw := it.next()) {
+                const part = std.mem.trim(u8, part_raw, " \t");
+                if (part.len > 0 && std.mem.indexOfScalar(u8, part, '=') != null) {
+                    body_buf.append(alloc, ' ') catch {};
+                    body_buf.appendSlice(alloc, part) catch {};
+                }
+            }
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
     }
 
     // Fallback to static WPT fixture file (including .asis and pipe=header(...))
@@ -5868,6 +6593,42 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
             const http_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeHttpRequest, "__capsurf_http_request", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
+            const async_http_js =
+                "globalThis.__capsurf_http_request_async = function(url, method, headersJson, bodyStr) {\n" ++
+                "  var u = String(url || '');\n" ++
+                "  var delayMs = 0;\n" ++
+                "  var qIdx = u.indexOf('?');\n" ++
+                "  var pathOnly = qIdx >= 0 ? u.slice(0, qIdx) : u;\n" ++
+                "  var qStr = qIdx >= 0 ? u.slice(qIdx + 1) : '';\n" ++
+                "  var hIdx = qStr.indexOf('#');\n" ++
+                "  if (hIdx >= 0) qStr = qStr.slice(0, hIdx);\n" ++
+                "  if (/\\/xhr\\/resources\\/delay\\.py$/i.test(pathOnly)) {\n" ++
+                "    var m = /(?:^|&)ms=([^&]*)/.exec(qStr);\n" ++
+                "    delayMs = m ? parseFloat(decodeURIComponent(m[1])) : 500;\n" ++
+                "    if (!(delayMs >= 0)) delayMs = 500;\n" ++
+                "  } else if (/\\/xhr\\/resources\\/corsenabled\\.py$/i.test(pathOnly)) {\n" ++
+                "    var m2 = /(?:^|&)delay=([^&]*)/.exec(qStr);\n" ++
+                "    if (m2) {\n" ++
+                "      delayMs = parseFloat(decodeURIComponent(m2[1])) * 1000;\n" ++
+                "      if (!(delayMs >= 0)) delayMs = 0;\n" ++
+                "    }\n" ++
+                "  } else if (qStr.indexOf('trickle(') >= 0) {\n" ++
+                "    var mt = /trickle\\([^)]*d([0-9.]+)/.exec(qStr);\n" ++
+                "    if (mt) {\n" ++
+                "      delayMs = parseFloat(mt[1]) * 1000;\n" ++
+                "      if (!(delayMs >= 0)) delayMs = 0;\n" ++
+                "    }\n" ++
+                "  }\n" ++
+                "  if (!(delayMs > 0)) return null;\n" ++
+                "  if (delayMs > 5000) delayMs = 5000;\n" ++
+                "  return new Promise(function(resolve) {\n" ++
+                "    setTimeout(function() {\n" ++
+                "      resolve(globalThis.__capsurf_http_request(u, String(method || 'GET'), String(bodyStr || ''), '', String(headersJson || '{}')));\n" ++
+                "    }, delayMs);\n" ++
+                "  });\n" ++
+                "};\n";
+            const async_http_val = ctx.evalWithFilename(async_http_js, "<wpt-async-http>");
+            ctx.freeValue(async_http_val);
             const ws_echo_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeWsEchoQuery, "__capsurf_ws_echo_query", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_ws_echo_query", ws_echo_fn);
             let base_buf = std.ArrayListUnmanaged(u8).empty;

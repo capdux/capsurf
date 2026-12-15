@@ -5958,3 +5958,7 @@
 ### Phase 1680 (2026-12-15): +16 Files (0 Regressions) to 9,648 (81.8% / 82.4% Runnable) — CSSOM +11, XHR +5
 - **CSSOM `@namespace` & Constructable StyleSheet**: Supporting `@namespace` in `parseAndConstructRule` + `HierarchyRequestError` ordering + `SecurityError` on cross-origin `cssRules` flipped 11 `/css/cssom/` files cleanly to `102/122` (`95.4%` subtests).
 - **XHR Runner Follow-up Identified**: `1680B` noted `src/eval/wpt_native_runner.cp:4921` returns UTF-8 `"\xe2\x80\xa6"` for `x-custom-header-bytes` (breaking ByteString in `new Headers()` across 6 `headers.py` XHR tests) and missing `.py` endpoints (`delay.py`/`chunked.py`/`form.py`/preflight) for ~12 more XHR tests.
+
+### Phase 1681 (2026-12-15): +36 Files to 9,684 (82.1% / 82.7% Runnable) — XHR 97/102 (+25), Iframe +10, CORS +1
+- **WPT Native Runner XHR `.py` Endpoints & Async Delay**: Fixing `headers.py` ByteString escaping (`\u00e2\u0080\u00a6`) + adding 20 `xhr/resources/*.py` endpoints + non-blocking `setTimeout` delay hook (`__capsurf_http_request_async`) propelled `/xhr/` from `72/102` to `97/102` (`95.1%`, 0 regressions).
+- **Iframe `isTrusted` Load & Deferred Maturation**: Dispatching iframe `load` via `__capsurf_dispatchTrustedEvent` and moving fixture HTML application into `Promise.resolve().then(...)` flipped 10 net files in `the-iframe-element/`.
