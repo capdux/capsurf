@@ -3895,17 +3895,41 @@ fn td_resolveOutOfFlowBox(
             }
         }
 
+        const is_table_box = (node.style.display == .Table || node.style.display == .InlineTable);
         if (!has_def_w) {
             if (l := left_px) {
                 if (r := right_px) {
-                    const span_w = cb_w - l - r - t_layout.margin.left - t_layout.margin.right;
-                    box_w = if (span_w > 0.0) span_w else 0.0;
+                    if (!is_table_box) {
+                        const span_w = cb_w - l - r - t_layout.margin.left - t_layout.margin.right;
+                        box_w = if (span_w > 0.0) span_w else 0.0;
+                    }
                 }
             } else if (!is_fixed && right_px == null && !node.style.display.isGridContainer() && !node.style.display.isFlexContainer()) {
-                // Static-position abspos without horizontal insets: avoid wrapping inside a narrower static parent.
+                // Static-position abspos without horizontal insets: avoid wrapping inside a narrower static parent,
+                // while still clamping shrink-to-fit width to the containing block's available space (CSS 2.1 §10.3.7).
                 const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.maxContent() };
                 ctx.taffy_tree.computeLayoutWithMeasure(tid, max_avail, td_measureTaffyNode, null)?;
                 t_layout.* = ctx.taffy_tree.layout(tid)?;
+                const max_w = t_layout.size.width;
+                const is_rtl = (cv.inherited_box.direction == .Rtl);
+                const raw_avail_w = if (is_rtl)
+                    (static_x - cb_x - t_layout.margin.left - t_layout.margin.right)
+                else
+                    ((cb_x + cb_w) - static_x - t_layout.margin.left - t_layout.margin.right);
+                const cb_avail_w = if (raw_avail_w > 0.0) raw_avail_w else cb_w;
+                if (cb_avail_w > 0.0 && std.math.isFinite(cb_avail_w) && max_w > cb_avail_w) {
+                    const min_avail = TSize<TAvail>{ width: TAvail.minContent(), height: TAvail.maxContent() };
+                    ctx.taffy_tree.computeLayoutWithMeasure(tid, min_avail, td_measureTaffyNode, null)?;
+                    const min_lay = ctx.taffy_tree.layout(tid)?;
+                    const min_w = min_lay.size.width;
+                    const fit_w = @min(max_w, @max(min_w, cb_avail_w));
+                    const fit_avail = if (fit_w < max_w)
+                        TSize<TAvail>{ width: TAvail.definite(fit_w), height: TAvail.maxContent() }
+                    else
+                        max_avail;
+                    ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
+                    t_layout.* = ctx.taffy_tree.layout(tid)?;
+                }
                 box_w = t_layout.size.width;
                 box_h = t_layout.size.height;
             }
@@ -3913,8 +3937,10 @@ fn td_resolveOutOfFlowBox(
         if (!has_def_h) {
             if (t := top_px) {
                 if (b := bottom_px) {
-                    const span_h = cb_h - t - b - t_layout.margin.top - t_layout.margin.bottom;
-                    box_h = if (span_h > 0.0) span_h else 0.0;
+                    if (!is_table_box) {
+                        const span_h = cb_h - t - b - t_layout.margin.top - t_layout.margin.bottom;
+                        box_h = if (span_h > 0.0) span_h else 0.0;
+                    }
                 }
             }
         }

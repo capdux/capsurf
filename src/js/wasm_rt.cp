@@ -1,7 +1,7 @@
 // src/js/wasm_rt.cp
 // CapSurf WAMR (wasm-micro-runtime 2.4.3) Native C-FFI Binding & Minimal Runtime Wrapper
 // Static library: vendor/wasm-micro-runtime/build-capsurf/libiwasm.a (-liwasm)
-// Build flags: FAST_INTERP=1, SIMD=1, BULK_MEMORY=1, MULTI_MODULE=1, REF_TYPES=1,
+// Build flags: FAST_INTERP=1, SIMD=1, BULK_MEMORY=1, MULTI_MODULE=0, REF_TYPES=1,
 //              AOT=0, JIT=0, LIBC_BUILTIN=0, LIBC_WASI=0
 
 pub const WASM_KIND_FUNC: i32 = 0;
@@ -35,9 +35,19 @@ pub @c {
     @opaque struct WasmStoreT {}
     @opaque struct WasmValtypeT {}
     @opaque struct WasmFunctypeT {}
+    @opaque struct WasmGlobaltypeT {}
     @opaque struct WasmFuncT {}
+    @opaque struct WasmGlobalT {}
     @opaque struct WasmExternT {}
     @opaque struct WasmTrapT {}
+
+    struct WasmByteVecT {
+        size: usize;
+        data: *!?;
+        num_elems: usize;
+        size_of_elem: usize;
+        lock: *!?;
+    }
 
     struct WasmValtypeVecT {
         size: usize;
@@ -194,10 +204,19 @@ pub @c {
     fn wasm_store_delete(store: *WasmStoreT);
 
     fn wasm_valtype_new(kind: u8): (*WasmValtypeT)?;
+    fn wasm_valtype_delete(vt: *WasmValtypeT);
     fn wasm_valtype_vec_new_uninitialized(out: *WasmValtypeVecT, size: usize);
     fn wasm_valtype_vec_delete(vec: *WasmValtypeVecT);
     fn wasm_functype_new(params: *WasmValtypeVecT, results: *WasmValtypeVecT): (*WasmFunctypeT)?;
     fn wasm_functype_delete(ft: *WasmFunctypeT);
+
+    fn wasm_globaltype_new(vt: *WasmValtypeT, mutability: u8): (*WasmGlobaltypeT)?;
+    fn wasm_globaltype_delete(gt: *WasmGlobaltypeT);
+    fn wasm_global_new(store: *WasmStoreT, gt: *const WasmGlobaltypeT, init: *const WasmValT): (*WasmGlobalT)?;
+    fn wasm_global_as_extern(g: *WasmGlobalT): (*WasmExternT)?;
+
+    fn wasm_byte_vec_new(out: *WasmByteVecT, size: usize, data: [*]const u8!);
+    fn wasm_byte_vec_delete(vec: *WasmByteVecT);
 
     fn wasm_func_new_with_env(
         store: *WasmStoreT,
@@ -220,6 +239,8 @@ pub @c {
         heap_size: u32,
     ): (*WasmInstanceT)?;
     fn wasm_instance_delete(inst: *WasmInstanceT);
+    fn wasm_trap_new(store: *WasmStoreT, msg: *const WasmByteVecT): (*WasmTrapT)?;
+    fn wasm_trap_message(trap: *const WasmTrapT, out: *WasmByteVecT);
     fn wasm_trap_delete(trap: *WasmTrapT);
 }
 
@@ -508,7 +529,20 @@ pub fn wasmInstantiateModuleWithImports(
     const mod_raw: (*WASMModuleCommon)? = mod.raw;
     let trap: (*WasmTrapT)? = null;
     const ci_opt = unsafe { wasm_instance_new_with_args(store_opt.?, &mod_raw, imports, &trap, stack_size, heap_size) };
+    let copied_err: bool = false;
     if (t := trap) {
+        let msg_vec = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+        unsafe { wasm_trap_message(t, &msg_vec); }
+        if (msg_vec.data != null && msg_vec.num_elems > 0 && err_out.len > 0) {
+            const src = unsafe { @as([*]const u8!, @ptrCast(msg_vec.data.?)) };
+            const n = @min(msg_vec.num_elems, err_out.len - 1);
+            if (n > 0) {
+                unsafe { @memcpy(err_out[0..n], src[0..n]); }
+                err_out[n] = 0;
+                copied_err = true;
+            }
+        }
+        unsafe { wasm_byte_vec_delete(&msg_vec); }
         unsafe { wasm_trap_delete(t); }
     }
     if (ci := ci_opt) {
@@ -523,10 +557,27 @@ pub fn wasmInstantiateModuleWithImports(
         }
         unsafe { wasm_instance_delete(ci); }
     }
-    const msg = "Failed to instantiate WebAssembly module with imports";
-    const n = @min(msg.len, err_out.len);
-    if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
+    if (!copied_err) {
+        const msg = "Failed to instantiate WebAssembly module with imports";
+        const n = @min(msg.len, err_out.len);
+        if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
+    }
     return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+}
+
+pub fn wasmCreateTrap(msg: []const u8): (*WasmTrapT)? {
+    const store_opt = wasmRtStore();
+    if (store_opt == null) return null;
+    let bv = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    if (msg.len > 0) {
+        unsafe { wasm_byte_vec_new(&bv, msg.len, msg.ptr); }
+    } else {
+        const fallback = "Wasm trap";
+        unsafe { wasm_byte_vec_new(&bv, fallback.len, fallback.ptr); }
+    }
+    const t = unsafe { wasm_trap_new(store_opt.?, &bv) };
+    unsafe { wasm_byte_vec_delete(&bv); }
+    return t;
 }
 
 pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {

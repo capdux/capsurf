@@ -103,6 +103,7 @@ import {
     WASM_VALKIND_F64,
     WASMMemoryInstance,
     WASMFuncType,
+    WASMGlobalType,
     WasmValT,
     WasmExportT,
     WasmImportT,
@@ -133,6 +134,7 @@ import {
     wasmLoadModule,
     wasmInstantiateModule,
     wasmInstantiateModuleWithImports,
+    wasmCreateTrap,
     wasmReadGlobalValue,
     wasmWriteGlobalValue,
     wasm_runtime_get_import_count,
@@ -143,6 +145,8 @@ import {
     wasm_func_type_get_param_valkind,
     wasm_func_type_get_result_count,
     wasm_func_type_get_result_valkind,
+    wasm_global_type_get_valkind,
+    wasm_global_type_get_mutable,
     wasm_memory_get_cur_page_count,
     wasm_memory_get_max_page_count,
     wasm_memory_get_shared,
@@ -151,10 +155,14 @@ import {
     wasm_runtime_get_export_global_inst,
     wasm_runtime_get_export_table_inst,
     wasm_valtype_new,
+    wasm_valtype_delete,
     wasm_valtype_vec_new_uninitialized,
-    wasm_valtype_vec_delete,
     wasm_functype_new,
     wasm_functype_delete,
+    wasm_globaltype_new,
+    wasm_globaltype_delete,
+    wasm_global_new,
+    wasm_global_as_extern,
     wasm_func_new_with_env,
     wasm_func_as_extern,
     wasm_extern_new_empty,
@@ -3256,12 +3264,23 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 const a_ptr: [*]WasmValT! = if (p_count > 0) arg_vals.ptr else unsafe { @ptrCast(&dummy_a[0]) };
                 const r_ptr: [*]WasmValT! = if (r_count > 0) res_vals.ptr else unsafe { @ptrCast(&dummy_r[0]) };
                 const ok = tdata.handle.call(f_inst, r_count, r_ptr, p_count, a_ptr);
-                if (ok && r_count > 0 && results_vec.data != null) {
+                if (!ok) {
+                    const exc_opt = tdata.handle.getException();
+                    let trap_msg: []const u8 = "Wasm trap in imported function";
+                    if (exc_p := exc_opt) {
+                        trap_msg = unsafe { std.mem.span(exc_p) };
+                    }
+                    const trap = wasmCreateTrap(trap_msg);
+                    tdata.handle.clearException();
+                    return trap;
+                }
+                if (r_count > 0 && results_vec.data != null) {
                     let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
                     let ri: u32 = 0;
                     while (ri < r_count) : (ri += 1) {
                         unsafe { dst[ri] = res_vals[ri]; }
                     }
+                    results_vec.num_elems = r_count;
                 }
                 return null;
             }
@@ -3287,7 +3306,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
     const js_res = unsafe { JS_Call(ctx, env.js_fn, jsUndefined(), @as(i32, @intCast(p_count)), js_argv) };
     if (jsIsException(js_res)) {
         wtgClearExc(ctx);
-        return null;
+        return wasmCreateTrap("JS exception in imported function");
     }
     defer JS_FreeValue(ctx, js_res);
 
@@ -3296,6 +3315,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         if (wv := wv_opt) {
             let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
             unsafe { dst[0] = wv; }
+            results_vec.num_elems = r_count;
         } else {
             wtgClearExc(ctx);
         }
@@ -3349,6 +3369,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
         }
 
         let ii: i32 = 0;
+        let imp_added: usize = 0;
         let link_err: bool = false;
         while (ii < imp_count) : (ii += 1) {
             let imp_t = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
@@ -3400,6 +3421,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     let pv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(params_vec.data.?)) };
                     unsafe { pv_data[pi] = wasm_valtype_new(vk); }
                 }
+                params_vec.num_elems = p_count;
                 let ri: u32 = 0;
                 while (ri < r_count) : (ri += 1) {
                     const vk = unsafe { wasm_func_type_get_result_valkind(ft_raw, ri) };
@@ -3407,10 +3429,10 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                     let rv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(results_vec.data.?)) };
                     unsafe { rv_data[ri] = wasm_valtype_new(vk); }
                 }
+                results_vec.num_elems = r_count;
 
+                // wasm_functype_new takes ownership of params_vec and results_vec; do NOT delete them here
                 const c_ft_opt = unsafe { wasm_functype_new(&params_vec, &results_vec) };
-                unsafe { wasm_valtype_vec_delete(&params_vec); }
-                unsafe { wasm_valtype_vec_delete(&results_vec); }
                 if (c_ft_opt == null) {
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
@@ -3463,18 +3485,84 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT): JSValue {
                 const wf_opt = unsafe { wasm_func_new_with_env(store, c_ft_opt.?, @ptrCast(@constCast(&wtgWasmImportTrampoline)), env, null) };
                 unsafe { wasm_functype_delete(c_ft_opt.?); }
                 if (wf := wf_opt) {
-                    unsafe { imp_data[ii] = wasm_func_as_extern(wf); }
+                    unsafe { imp_data[imp_added] = wasm_func_as_extern(wf); }
+                    imp_added += 1;
                 } else {
                     link_err = true;
                     break;
                 }
-            } else if (imp_t.kind == WASM_KIND_GLOBAL) {
-                unsafe { imp_data[ii] = wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL); }
-            } else {
-                unsafe { imp_data[ii] = wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL); }
+            } else if (imp_t.kind == WASM_KIND_GLOBAL && imp_t.type_ptr != null) {
+                if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
+                    link_err = true;
+                    break;
+                }
+                const mod_ns = unsafe { JS_GetPropertyStr(ctx, import_obj, imp_t.module_name) };
+                if (!wtgIsObj(mod_ns)) {
+                    JS_FreeValue(ctx, mod_ns);
+                    link_err = true;
+                    break;
+                }
+                const imp_val = unsafe { JS_GetPropertyStr(ctx, mod_ns, imp_t.name) };
+                JS_FreeValue(ctx, mod_ns);
+                if (jsIsUndefined(imp_val)) {
+                    JS_FreeValue(ctx, imp_val);
+                    link_err = true;
+                    break;
+                }
+
+                const gt_raw = unsafe { @as(*WASMGlobalType, @ptrCast(imp_t.type_ptr.?)) };
+                const vk = unsafe { wasm_global_type_get_valkind(gt_raw) };
+                const is_mut = unsafe { wasm_global_type_get_mutable(gt_raw) };
+
+                if (vk == WASM_VALKIND_I32 || vk == WASM_VALKIND_I64 || vk == WASM_VALKIND_F32 || vk == WASM_VALKIND_F64) {
+                    let raw_val = imp_val;
+                    let free_raw: bool = false;
+                    if (wtgIsObj(imp_val)) {
+                        raw_val = unsafe { JS_GetPropertyStr(ctx, imp_val, "value") };
+                        free_raw = true;
+                    }
+                    const wv_opt = wtgJsToWasmVal(ctx, vk, raw_val);
+                    if (free_raw) JS_FreeValue(ctx, raw_val);
+                    JS_FreeValue(ctx, imp_val);
+                    if (wv_opt == null) {
+                        wtgClearExc(ctx);
+                        link_err = true;
+                        break;
+                    }
+                    let wv = wv_opt.?;
+                    const vt_opt = unsafe { wasm_valtype_new(vk) };
+                    if (vt_opt == null) {
+                        link_err = true;
+                        break;
+                    }
+                    const mut_u8: u8 = if (is_mut) 1 else 0;
+                    const c_gt_opt = unsafe { wasm_globaltype_new(vt_opt.?, mut_u8) };
+                    if (c_gt_opt == null) {
+                        unsafe { wasm_valtype_delete(vt_opt.?); }
+                        link_err = true;
+                        break;
+                    }
+                    const wg_opt = unsafe { wasm_global_new(store, c_gt_opt.?, &wv) };
+                    unsafe { wasm_globaltype_delete(c_gt_opt.?); }
+                    if (wg := wg_opt) {
+                        unsafe { imp_data[imp_added] = wasm_global_as_extern(wg); }
+                        imp_added += 1;
+                    } else {
+                        link_err = true;
+                        break;
+                    }
+                } else {
+                    JS_FreeValue(ctx, imp_val);
+                    const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
+                    if (empty_g != null) {
+                        unsafe { imp_data[imp_added] = empty_g; }
+                        imp_added += 1;
+                    }
+                }
             }
         }
 
+        imports.num_elems = imp_added;
         if (!link_err) {
             inst_handle = wasmInstantiateModuleWithImports(mod_data.handle, &imports, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
         }

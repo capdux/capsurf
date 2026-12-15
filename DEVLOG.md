@@ -5866,3 +5866,8 @@
   - Rebuilding WAMR with `-DWAMR_BUILD_GC=1` + adding `WebAssembly.Table`/`Global` + ES6 `CompileError`/`LinkError`/`RuntimeError` classes achieved **`/wasm/core/i32.wast.js.html` `549/549 = 100.0% PASS`** (first full Wasm core spec test green!) and lifted `f32`/`simd` by `+19,492` subtests. Remaining Wasm blocker: disable `WAMR_BUILD_MULTI_MODULE` and fix `wasm_instance_new_with_args` heap corruption (`malloc_consolidate`) in `wasm_rt.cp`.
   - Adding `<table>` `cellspacing`/`cellpadding` hints and restoring `table-row-group` boxes lifted `/css/CSS2/tables/` to `116/370` and collapsed **84** `table-anonymous-objects-*` failures into ONE single identical `diff_pixels=20505` cluster.
   - Verified & acked `cp_agy` ticket `task-capsurf-20261214-urlpattern-3bugs` (`urlpattern-empty-regexp-group.html` `2/2 PASS`).
+
+### Phase 1661 (2026-12-15)
+- **Broke below 3,000 failing WPT files (`FAIL = 2,994`, `PASS = 7,473 / 11,795 = 63.4%`)**:
+  - A 30-line CSS 2.1 §10.3.7 shrink-to-fit fix in `taffy_driver.cp` (`td_resolveOutOfFlowBox`) flipped **`/css/CSS2/tables/` `116/370 → 196/370 (+80 FULL PASS FILES!)`** in one shot (combined with Phase 1659's `+56`, **+136 PASS files** from just 2 clustered root-cause fixes!).
+  - Fixed WAMR `wasm_functype_new` double-free, `*_vec.num_elems`, `wasm_global_new` linking, and rebuilt `libiwasm.a` with `-DWAMR_BUILD_MULTI_MODULE=0` (eliminating `malloc_consolidate` crashes).

@@ -8292,3 +8292,8 @@
 - `src/css/cascade.cp`, `src/layout/box_builder.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: added HTML `<table>` `cellspacing`/`cellpadding` presentational hints and preserved `table-row-group`/`header-group`/`footer-group` (`/css/CSS2/tables/` **`108 → 116/370`**, converging **84** `table-anonymous-objects-*` tests to a single identical `diff_pixels=20505`).
 - Verified & acked `cp_agy` ticket `task-capsurf-20261214-urlpattern-3bugs` (`urlpattern-empty-regexp-group.html` **2/2 PASS**, `/urlpattern/` **3/5**).
 - `test/stats.md`: **PASS = 7,393 / 11,795 (62.7%)**, **`FAIL = 3,074`**, **`TIMEOUT = 40`**, **`subtests PASS = 328,888 / 533,525`**.
+
+### Phase 1661 (2026-12-15) — **+80 PASS in 1 Fix (`FAIL < 3,000`!)**: `/css/CSS2/tables/` **116 → 196/370** + WAMR Heap Fix
+- `src/layout/taffy_driver.cp`: implemented CSS 2.1 §10.3.7 shrink-to-fit (`min(max_w, max(min_w, cb_avail_w))`) for `left:auto; right:auto; width:auto` abspos boxes and skipped forced stretch on `table`/`inline-table` boxes (**`/css/CSS2/tables/` `116/370 → 196/370 (+80 FULL PASS FILES!)`**).
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: eliminated `wasm_functype_new` double-free (`malloc_consolidate`), populated `*_vec.num_elems`, added `wasm_global_new` & `wasmCreateTrap`, and rebuilt `libiwasm.a` (974 KB) with `-DWAMR_BUILD_MULTI_MODULE=0`.
+- `test/stats.md`: **PASS = 7,473 / 11,795 (63.4%)**, **`FAIL = 2,994`**, **`TIMEOUT = 40`**, **`subtests PASS = 328,968 / 533,525`**.
