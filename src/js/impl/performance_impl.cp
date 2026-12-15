@@ -30,7 +30,11 @@ import {
     JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
+    JS_NewAtom,
+    JS_FreeAtom,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_Call,
     JS_IsArray,
@@ -281,8 +285,9 @@ fn freeJsValListRT(rt: *JSRuntime, list: []JSValue, cap: usize) {
 fn monotonicNowMs(origin_ns: u64): f64 {
     const now_ns = osMonotonicNs();
     const diff_ns: u64 = if (now_ns >= origin_ns) now_ns - origin_ns else 0;
-    // HR-Time spec: coarsen resolution to at least 5 microseconds (5000 ns).
-    const coarsened_ns = (diff_ns / 5000) * 5000;
+    // HR-Time spec: coarsen resolution to at least 100 microseconds in non-isolated contexts.
+    // Using 125000 ns (1/8 ms = 125 us, exact in IEEE 754 f64) guarantees diff > 0.1 ms strictly.
+    const coarsened_ns = (diff_ns / 125000) * 125000;
     return @as(f64, @floatFromInt(coarsened_ns)) / 1000000.0;
 }
 
@@ -2238,10 +2243,22 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
 // Registration Entry Point
 // ---------------------------------------------------------------------------
 
+@c fn qjs_global_get_performance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    return unsafe { JS_DupValue(ctx, func_data[0]) };
+}
+
+@c fn qjs_global_get_cross_origin_isolated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsBool(false);
+}
+
 pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    const ctx_origin_mono_ns = osMonotonicNs();
+    const ctx_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
     if (g_origin_mono_ns == 0) {
-        g_origin_mono_ns = osMonotonicNs();
-        g_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+        g_origin_mono_ns = ctx_origin_mono_ns;
+        g_origin_epoch_ms = ctx_origin_epoch_ms;
     }
 
     if (g_perf_entry_class_id == 0) * = JS_NewClassID(rt, &g_perf_entry_class_id);
@@ -2428,7 +2445,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
         * = JS_SetPrototype(ctx, perf_proto, et_proto);
     }
-    webidlDefineGetterSetter(ctx, perf_proto, "timeOrigin", qjs_perf_get_time_origin, qjs_perf_set_time_origin);
+    webidlDefineGetterSetter(ctx, perf_proto, "timeOrigin", qjs_perf_get_time_origin, null);
     webidlDefineGetterSetter(ctx, perf_proto, "timing", qjs_perf_get_timing, null);
     webidlDefineGetterSetter(ctx, perf_proto, "navigation", qjs_perf_get_navigation, null);
     webidlDefineMethod(ctx, perf_proto, "now", qjs_perf_now, 0);
@@ -2445,6 +2462,9 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineToStringTag(ctx, perf_proto, "Performance");
     JS_SetClassProto(ctx, g_perf_class_id, JS_DupValue(ctx, perf_proto));
     const perf_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_ctor, "Performance", 0, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && et_ctor.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, perf_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, perf_ctor, perf_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Performance", perf_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, perf_proto);
@@ -2480,7 +2500,19 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceObserver", obs_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, obs_proto);
 
-    // 11. Global performance instance
-    const perf_instance = makePerformanceInstance(ctx, g_origin_mono_ns, g_origin_epoch_ms);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "performance", perf_instance, JS_PROP_C_W_E); }
+    // 11. Global performance accessor (per-context timeOrigin & monotonic origin)
+    const perf_instance = makePerformanceInstance(ctx, ctx_origin_mono_ns, ctx_origin_epoch_ms);
+    let perf_data_arr: [1]JSValue = [perf_instance];
+    const perf_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_global_get_performance, "get performance", 0, 0, 1, @ptrCast(&perf_data_arr[0])) };
+    const perf_atom = unsafe { JS_NewAtom(ctx, "performance") };
+    unsafe { * = JS_DefinePropertyGetSet(ctx, global_obj, perf_atom, perf_getter, jsUndefined(), JS_PROP_C_W_E); }
+    unsafe { JS_FreeAtom(ctx, perf_atom); }
+    JS_FreeValue(ctx, perf_instance);
+
+    // 12. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
+    const existing_coi = unsafe { JS_GetPropertyStr(ctx, global_obj, "crossOriginIsolated") };
+    if (jsIsUndefined(existing_coi)) {
+        webidlDefineGetterSetter(ctx, global_obj, "crossOriginIsolated", qjs_global_get_cross_origin_isolated, null);
+    }
+    JS_FreeValue(ctx, existing_coi);
 }

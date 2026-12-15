@@ -5842,3 +5842,8 @@
 - Closed the **19th full 100.0% WPT directory**: `/css/selectors/invalidation/` **15/15 (850/850)** by expanding CSS Nesting child style rules in `src/css/cascade.cp` (rewriting `&` to `:is(<parent_sel>)` in a TLS buffer pool).
 - `/user-timing/` jumped **`23/36 → 34/36 (94.4%, +11 files)`** via strict WebIDL/User Timing validation and `structuredClone` `detail` cloning in `src/js/impl/performance_impl.cp`.
 - Codified Audit #7 in `GEMINI.md`: always re-verify high-pass directories with the current binary before editing code (+15 free PASS files harvested across Phases 1654–1655).
+
+### Phase 1656 (2026-12-15)
+- Crossed **7,300 exact passing WPT files** (`7,304 / 11,795 = 61.9%`, `302,195` passing subtests).
+- `/webmessaging/` jumped **`112/138 → 119/138 (+7)`** by wiring `MessagePort` event handler slots, enforcing `Symbol.iterator` on `transfer_list`, and cloning `ImageData` in `structuredCloneInternal`.
+- `/hr-time/` improved **`5/14 → 6/14`** with zero regression on `/performance-timeline/` (`19/21`).

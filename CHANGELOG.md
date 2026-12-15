@@ -8265,3 +8265,8 @@
 - `src/js/impl/performance_impl.cp`: reserved Navigation Timing name checks, `PerformanceMarkOptions`/`PerformanceMeasureOptions` validation, `structuredClone` `detail` cloning, `resolveMarkOrTiming` error semantics, and `PerformanceMark`/`PerformanceMeasure` constructor inheritance (`/user-timing/` **`23/36 → 34/36, 622/629`**).
 - `GEMINI.md`: codified 3h Audit #7 (re-verify high-pass dirs before editing).
 - `test/stats.md`: **PASS = 7,299 / 11,795 (61.9%)**, **`FAIL = 3,161`**, **`subtests PASS = 302,115 / 515,492`**.
+
+### Phase 1656 (2026-12-15) — Crossed **7,300 PASS**: `/webmessaging/` **119/138 (+7)**, `/hr-time/` **6/14 (+1)**
+- `src/js/impl/messaging_impl.cp`: synced `MessagePort` `onmessage`/`onclose` handler slots, validated `transfer_list[Symbol.iterator]`, and added `ImageData` structured cloning (`/webmessaging/` **`112/138 → 119/138, 186/228`**).
+- `src/js/impl/performance_impl.cp`: `Performance` constructor inherits `EventTarget`, readonly `timeOrigin`, `window.performance` getter, per-context time origin, `crossOriginIsolated: false`, and `125µs` coarsening (`/hr-time/` **`5/14 → 6/14, 43/53`**; `/performance-timeline/` **19/21 zero regression**).
+- `test/stats.md`: **PASS = 7,304 / 11,795 (61.9%)**, **`FAIL = 3,156`**, **`subtests PASS = 302,195 / 515,566`**.

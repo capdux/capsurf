@@ -11342,3 +11342,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`/user-timing/`**: **`23/36` → `34/36 (94.4%, +11!, 622/629)`**（复测先收 +3，`src/js/impl/performance_impl.cp` 补齐 21 个保留名校验、`PerformanceMarkOptions`/`PerformanceMeasureOptions` 校验、`structuredClone` 克隆 `detail`、`resolveMarkOrTiming` 规范与构造器继承）。
   - 第 7 轮 3h 定时审计固化至 `GEMINI.md`（高通过率目录先零重编复测收割收益）。
   - SQLite `test/stats.db`: **`PASS = 7,299 / 11,795 (61.9%!)`** | **`FAIL = 3,161`** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 302,115 / 515,492`**。
+- [2026-12-15 Phase 1656] [Agent] 合批编译 2 文件（`temp/fast_build.sh`, 20s, `transpiled=2, cached=632`）并突破 **7,300 PASS 大关**:
+  - **`/webmessaging/`**: **`112/138` → `119/138 (+7!, 186/228)`**（`src/js/impl/messaging_impl.cp` 同步 `MessagePort` `onmessage`/`onclose` 槽位、校验 `transfer_list[Symbol.iterator]`、支持 `ImageData` 深拷贝）。
+  - **`/hr-time/`**: **`5/14` → `6/14 (+1!, 43/53)`**（`src/js/impl/performance_impl.cp` 修复 `Performance` 继承 `EventTarget`、`timeOrigin` 只读、`window.performance` getter、每上下文独立时间原点、`crossOriginIsolated: false` 与 `125µs` 粗化；`/performance-timeline/` **`19/21` 零回归**）。
+  - SQLite `test/stats.db`: **`PASS = 7,304 / 11,795 (61.9%)`** | **`FAIL = 3,156`** | `TIMEOUT = 47` | `PENDING = 1,288` | **`Subtests PASS = 302,195 / 515,566`**。

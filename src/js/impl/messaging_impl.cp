@@ -502,6 +502,20 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     return JS_DupValue(ctx, data.onmessage);
 }
 
+fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, handler: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
+    defer JS_FreeValue(ctx, set_slot);
+    if (JS_IsFunction(ctx, set_slot)) {
+        const msg_str = newJsStr(ctx, evt_name);
+        let args: [3]JSValue = [target, msg_str, handler];
+        const r = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&args)) };
+        JS_FreeValue(ctx, msg_str);
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
 @c fn qjs_messageport_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
     if (ptr == null) return jsException();
@@ -512,6 +526,7 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     } else {
         data.onmessage = jsNull();
     }
+    syncEventHandlerSlot(ctx, this_val, "message", data.onmessage);
     if (!data.started) {
         data.started = true;
         schedulePortFlush(ctx, this_val, data);
@@ -538,6 +553,7 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     } else {
         data.onclose = jsNull();
     }
+    syncEventHandlerSlot(ctx, this_val, "close", data.onclose);
     return jsUndefined();
 }
 
@@ -1105,6 +1121,32 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         return cloned_blob;
     }
 
+    // ImageData
+    if (isInstanceOfGlobal(ctx, v, "ImageData")) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const ctor = unsafe { JS_GetPropertyStr(ctx, global, "ImageData") };
+        defer JS_FreeValue(ctx, ctor);
+        if (JS_IsFunction(ctx, ctor)) {
+            const raw_data = unsafe { JS_GetPropertyStr(ctx, v, "data") };
+            if (jsIsException(raw_data)) return jsException();
+            const cloned_data = cloneValueRec(state, raw_data, depth + 1);
+            JS_FreeValue(ctx, raw_data);
+            if (jsIsException(cloned_data)) return jsException();
+            defer JS_FreeValue(ctx, cloned_data);
+
+            const w_val = unsafe { JS_GetPropertyStr(ctx, v, "width") };
+            const h_val = unsafe { JS_GetPropertyStr(ctx, v, "height") };
+            let args: [3]JSValue = [cloned_data, w_val, h_val];
+            const img = unsafe { JS_CallConstructor(ctx, ctor, 3, @ptrCast(&args)) };
+            JS_FreeValue(ctx, w_val);
+            JS_FreeValue(ctx, h_val);
+            if (jsIsException(img)) return jsException();
+            state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, img) }) catch {};
+            return img;
+        }
+    }
+
     // DOMException
     if (isInstanceOfGlobal(ctx, v, "DOMException")) {
         const global = JS_GetGlobalObject(ctx);
@@ -1207,6 +1249,30 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
             return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
         }
         const global = JS_GetGlobalObject(ctx);
+        const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+        const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+        let is_iterable = false;
+        if (!jsIsUndefined(iter_sym) && !jsIsException(iter_sym)) {
+            const iter_atom = JS_ValueToAtom(ctx, iter_sym);
+            const iter_fn = JS_GetProperty(ctx, transfer_list, iter_atom);
+            if (jsIsException(iter_fn)) {
+                JS_FreeAtom(ctx, iter_atom);
+                JS_FreeValue(ctx, iter_sym);
+                JS_FreeValue(ctx, sym_ctor);
+                JS_FreeValue(ctx, global);
+                return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+            }
+            is_iterable = JS_IsFunction(ctx, iter_fn);
+            JS_FreeValue(ctx, iter_fn);
+            JS_FreeAtom(ctx, iter_atom);
+        }
+        JS_FreeValue(ctx, iter_sym);
+        JS_FreeValue(ctx, sym_ctor);
+        if (!is_iterable) {
+            JS_FreeValue(ctx, global);
+            * = webidlThrowTypeError(ctx, "The provided value cannot be converted to a sequence.");
+            return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+        }
         const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
         const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
         let from_args: [1]JSValue = [transfer_list];
