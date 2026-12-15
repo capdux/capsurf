@@ -725,21 +725,27 @@ pub fn wasmCreateTrap(msg: []const u8): (*WasmTrapT)? {
 pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {
     const ptr = gi.global_data;
     if (ptr == null) return wasmValI32(0);
+    const bytes = unsafe { @as([*]const u8!, @ptrCast(ptr.?)) };
     if (gi.kind == WASM_VALKIND_I32) {
-        const p = unsafe { @as(*const i32, @ptrCast(ptr.?)) };
-        return wasmValI32(p.*);
+        let b: [4]u8 = [0; 4];
+        unsafe { @memcpy(b[0..4], bytes[0..4]); }
+        return wasmValI32(std.mem.readInt(i32, &b, .little));
     } else if (gi.kind == WASM_VALKIND_I64) {
-        const p = unsafe { @as(*const i64, @ptrCast(ptr.?)) };
-        return wasmValI64(p.*);
+        let b: [8]u8 = [0; 8];
+        unsafe { @memcpy(b[0..8], bytes[0..8]); }
+        return wasmValI64(std.mem.readInt(i64, &b, .little));
     } else if (gi.kind == WASM_VALKIND_F32) {
-        const p = unsafe { @as(*const f32, @ptrCast(ptr.?)) };
-        return wasmValF32(p.*);
+        let b: [4]u8 = [0; 4];
+        unsafe { @memcpy(b[0..4], bytes[0..4]); }
+        return wasmValF32(@as(f32, @bitCast(std.mem.readInt(u32, &b, .little))));
     } else if (gi.kind == WASM_VALKIND_F64) {
-        const p = unsafe { @as(*const f64, @ptrCast(ptr.?)) };
-        return wasmValF64(p.*);
+        let b: [8]u8 = [0; 8];
+        unsafe { @memcpy(b[0..8], bytes[0..8]); }
+        return wasmValF64(@as(f64, @bitCast(std.mem.readInt(u64, &b, .little))));
     } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
-        const p = unsafe { @as(*const usize, @ptrCast(ptr.?)) };
-        return wasmValRef(gi.kind, p.*);
+        let b: [8]u8 = [0; 8];
+        unsafe { @memcpy(b[0..8], bytes[0..8]); }
+        return wasmValRef(gi.kind, @as(usize, @intCast(std.mem.readInt(u64, &b, .little))));
     }
     return wasmValI32(0);
 }
@@ -748,25 +754,31 @@ pub fn wasmWriteGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
     if (!gi.is_mutable) return false;
     const ptr = gi.global_data;
     if (ptr == null) return false;
+    const bytes = unsafe { @as([*]u8!, @ptrCast(ptr.?)) };
     if (gi.kind == WASM_VALKIND_I32) {
-        let p = unsafe { @as(*i32, @ptrCast(ptr.?)) };
-        p.* = wasmValAsI32(val);
+        let b: [4]u8 = [0; 4];
+        std.mem.writeInt(i32, &b, wasmValAsI32(val), .little);
+        unsafe { @memcpy(bytes[0..4], b[0..4]); }
         return true;
     } else if (gi.kind == WASM_VALKIND_I64) {
-        let p = unsafe { @as(*i64, @ptrCast(ptr.?)) };
-        p.* = wasmValAsI64(val);
+        let b: [8]u8 = [0; 8];
+        std.mem.writeInt(i64, &b, wasmValAsI64(val), .little);
+        unsafe { @memcpy(bytes[0..8], b[0..8]); }
         return true;
     } else if (gi.kind == WASM_VALKIND_F32) {
-        let p = unsafe { @as(*f32, @ptrCast(ptr.?)) };
-        p.* = wasmValAsF32(val);
+        let b: [4]u8 = [0; 4];
+        std.mem.writeInt(u32, &b, @as(u32, @bitCast(wasmValAsF32(val))), .little);
+        unsafe { @memcpy(bytes[0..4], b[0..4]); }
         return true;
     } else if (gi.kind == WASM_VALKIND_F64) {
-        let p = unsafe { @as(*f64, @ptrCast(ptr.?)) };
-        p.* = wasmValAsF64(val);
+        let b: [8]u8 = [0; 8];
+        std.mem.writeInt(u64, &b, @as(u64, @bitCast(wasmValAsF64(val))), .little);
+        unsafe { @memcpy(bytes[0..8], b[0..8]); }
         return true;
     } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
-        let p = unsafe { @as(*usize, @ptrCast(ptr.?)) };
-        p.* = @as(usize, @intCast(@as(u64, @bitCast(val.of.i64_val))));
+        let b: [8]u8 = [0; 8];
+        std.mem.writeInt(u64, &b, @as(u64, @bitCast(val.of.i64_val)), .little);
+        unsafe { @memcpy(bytes[0..8], b[0..8]); }
         return true;
     }
     return false;
@@ -798,6 +810,7 @@ struct WasmBinFuncImport {
     field_name: []const u8;
     type_idx: u32;
     is_v128: bool;
+    is_multi_ret: bool;
     flat_type_idx: u32;
     shim_func_idx: u32;
 }
@@ -882,7 +895,7 @@ fn wasmRewriteCodeBody(
             pos = idx_res.next;
             let new_idx = idx_res.val;
             if (idx_res.val < num_func_imports) {
-                if (imports[idx_res.val].is_v128) {
+                if (imports[idx_res.val].is_v128 || imports[idx_res.val].is_multi_ret) {
                     new_idx = imports[idx_res.val].shim_func_idx;
                 }
             } else {
@@ -1020,6 +1033,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     let ip = ic_res.next;
     let ii: u32 = 0;
     let v128_import_count: u32 = 0;
+    let mv_import_count: u32 = 0;
     let need_get_hi: bool = false;
     while (ii < num_func_imports) : (ii += 1) {
         const ml_res = wasmReadUleb32(sec_import, ip);
@@ -1046,24 +1060,38 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         for (rt of ft.results) {
             if (rt == 0x7b) has_v = true;
         }
+        let is_mv: bool = false;
         if (has_v) {
             if (ft.results.len > 1) return null;
             if (ft.results.len == 1 && ft.results[0] == 0x7b) {
                 need_get_hi = true;
             }
             v128_import_count += 1;
+        } else if (ft.results.len > 1 && ft.results.len <= 32) {
+            let all_scalar: bool = true;
+            for (rt of ft.results) {
+                if (rt != 0x7f && rt != 0x7e && rt != 0x7d && rt != 0x7c) {
+                    all_scalar = false;
+                }
+            }
+            if (all_scalar) {
+                is_mv = true;
+                mv_import_count += 1;
+            }
         }
         imports[ii] = WasmBinFuncImport{
             mod_name: sec_import[m_start..m_end],
             field_name: sec_import[f_start..f_end],
             type_idx: tidx_res.val,
             is_v128: has_v,
+            is_multi_ret: is_mv,
             flat_type_idx: 0,
             shim_func_idx: 0,
         };
     }
 
-    if (v128_import_count == 0) return null;
+    const total_rewritten_imports: u32 = v128_import_count + mv_import_count;
+    if (total_rewritten_imports == 0) return null;
 
     // Parse Section 3 (Function) count
     let orig_defined_count: u32 = 0;
@@ -1075,8 +1103,12 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         func_body_pos = fc_res.next;
     }
 
-    const extra_imports: u32 = if (need_get_hi) 1 else 0;
+    const need_mv_helpers: bool = mv_import_count > 0;
+    const extra_v128: u32 = if (need_get_hi) @as(u32, 1) else @as(u32, 0);
+    const extra_mv: u32 = if (need_mv_helpers) @as(u32, 4) else @as(u32, 0);
+    const extra_imports: u32 = extra_v128 + extra_mv;
     const get_hi_func_idx: u32 = num_func_imports;
+    const mv_base_func_idx: u32 = num_func_imports + extra_v128;
     const new_defined_base: u32 = num_func_imports + extra_imports;
 
     // Assign new type indices and shim function indices
@@ -1084,7 +1116,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     let next_shim_idx: u32 = new_defined_base + orig_defined_count;
     let ki: u32 = 0;
     while (ki < num_func_imports) : (ki += 1) {
-        if (imports[ki].is_v128) {
+        if (imports[ki].is_v128 || imports[ki].is_multi_ret) {
             imports[ki].flat_type_idx = next_type_idx;
             next_type_idx += 1;
             imports[ki].shim_func_idx = next_shim_idx;
@@ -1092,6 +1124,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         }
     }
     const get_hi_type_idx: u32 = next_type_idx;
+    const mv_base_type_idx: u32 = next_type_idx + extra_v128;
     const total_types: u32 = next_type_idx + extra_imports;
 
     let out: std.ArrayList(u8) = .empty;
@@ -1106,30 +1139,37 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     p_type.appendSlice(alloc, sec_type[tc_res.next..]) catch return null;
     ki = 0;
     while (ki < num_func_imports) : (ki += 1) {
-        if (!imports[ki].is_v128) continue;
-        const ft = types[imports[ki].type_idx];
-        let flat_pc: u32 = 0;
-        for (pt of ft.params) {
-            flat_pc += if (pt == 0x7b) @as(u32, 2) else @as(u32, 1);
-        }
-        p_type.append(alloc, 0x60) catch return null;
-        if (!wasmWriteUleb32(alloc, &p_type, flat_pc)) return null;
-        for (pt of ft.params) {
-            if (pt == 0x7b) {
-                p_type.append(alloc, 0x7e) catch return null;
+        if (imports[ki].is_v128) {
+            const ft = types[imports[ki].type_idx];
+            let flat_pc: u32 = 0;
+            for (pt of ft.params) {
+                flat_pc += if (pt == 0x7b) @as(u32, 2) else @as(u32, 1);
+            }
+            p_type.append(alloc, 0x60) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_type, flat_pc)) return null;
+            for (pt of ft.params) {
+                if (pt == 0x7b) {
+                    p_type.append(alloc, 0x7e) catch return null;
+                    p_type.append(alloc, 0x7e) catch return null;
+                } else {
+                    p_type.append(alloc, pt) catch return null;
+                }
+            }
+            if (ft.results.len == 0) {
+                p_type.append(alloc, 0x00) catch return null;
+            } else if (ft.results[0] == 0x7b) {
+                p_type.append(alloc, 0x01) catch return null;
                 p_type.append(alloc, 0x7e) catch return null;
             } else {
-                p_type.append(alloc, pt) catch return null;
+                p_type.append(alloc, 0x01) catch return null;
+                p_type.append(alloc, ft.results[0]) catch return null;
             }
-        }
-        if (ft.results.len == 0) {
-            p_type.append(alloc, 0x00) catch return null;
-        } else if (ft.results[0] == 0x7b) {
-            p_type.append(alloc, 0x01) catch return null;
-            p_type.append(alloc, 0x7e) catch return null;
-        } else {
-            p_type.append(alloc, 0x01) catch return null;
-            p_type.append(alloc, ft.results[0]) catch return null;
+        } else if (imports[ki].is_multi_ret) {
+            const ft = types[imports[ki].type_idx];
+            p_type.append(alloc, 0x60) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_type, @as(u32, @intCast(ft.params.len)))) return null;
+            p_type.appendSlice(alloc, ft.params) catch return null;
+            p_type.append(alloc, 0x00) catch return null; // 0 results
         }
     }
     if (need_get_hi) {
@@ -1137,6 +1177,15 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         p_type.append(alloc, 0x00) catch return null;
         p_type.append(alloc, 0x01) catch return null;
         p_type.append(alloc, 0x7e) catch return null;
+    }
+    if (need_mv_helpers) {
+        const mv_types: [4]u8 = [ 0x7f, 0x7e, 0x7d, 0x7c ];
+        for (mvt of mv_types) {
+            p_type.append(alloc, 0x60) catch return null;
+            p_type.append(alloc, 0x00) catch return null;
+            p_type.append(alloc, 0x01) catch return null;
+            p_type.append(alloc, mvt) catch return null;
+        }
     }
     if (!wasmAppendSection(alloc, &out, 1, p_type.items)) return null;
 
@@ -1152,7 +1201,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         if (!wasmWriteUleb32(alloc, &p_imp, @as(u32, @intCast(imp.field_name.len)))) return null;
         p_imp.appendSlice(alloc, imp.field_name) catch return null;
         p_imp.append(alloc, 0x00) catch return null;
-        const tid = if (imp.is_v128) imp.flat_type_idx else imp.type_idx;
+        const tid = if (imp.is_v128 || imp.is_multi_ret) imp.flat_type_idx else imp.type_idx;
         if (!wasmWriteUleb32(alloc, &p_imp, tid)) return null;
     }
     if (need_get_hi) {
@@ -1165,18 +1214,31 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         p_imp.append(alloc, 0x00) catch return null;
         if (!wasmWriteUleb32(alloc, &p_imp, get_hi_type_idx)) return null;
     }
+    if (need_mv_helpers) {
+        const mv_mod = "__cap_mv";
+        const mv_names: [4][]const u8 = [ "get_i32", "get_i64", "get_f32", "get_f64" ];
+        let mi: u32 = 0;
+        while (mi < 4) : (mi += 1) {
+            if (!wasmWriteUleb32(alloc, &p_imp, @as(u32, @intCast(mv_mod.len)))) return null;
+            p_imp.appendSlice(alloc, mv_mod) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_imp, @as(u32, @intCast(mv_names[mi].len)))) return null;
+            p_imp.appendSlice(alloc, mv_names[mi]) catch return null;
+            p_imp.append(alloc, 0x00) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_imp, mv_base_type_idx + mi)) return null;
+        }
+    }
     if (!wasmAppendSection(alloc, &out, 2, p_imp.items)) return null;
 
     // 3. Emit Section 3 (Function)
     let p_func: std.ArrayList(u8) = .empty;
     defer p_func.deinit(alloc);
-    if (!wasmWriteUleb32(alloc, &p_func, orig_defined_count + v128_import_count)) return null;
+    if (!wasmWriteUleb32(alloc, &p_func, orig_defined_count + total_rewritten_imports)) return null;
     if (sec_func.len > func_body_pos) {
         p_func.appendSlice(alloc, sec_func[func_body_pos..]) catch return null;
     }
     ki = 0;
     while (ki < num_func_imports) : (ki += 1) {
-        if (imports[ki].is_v128) {
+        if (imports[ki].is_v128 || imports[ki].is_multi_ret) {
             if (!wasmWriteUleb32(alloc, &p_func, imports[ki].type_idx)) return null;
         }
     }
@@ -1209,7 +1271,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
             if (ekind == 0x00) {
                 if (eidx_res.val >= num_func_imports) {
                     new_eidx = eidx_res.val + extra_imports;
-                } else if (imports[eidx_res.val].is_v128) {
+                } else if (imports[eidx_res.val].is_v128 || imports[eidx_res.val].is_multi_ret) {
                     new_eidx = imports[eidx_res.val].shim_func_idx;
                 }
             }
@@ -1221,7 +1283,7 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
     // 5. Emit Section 10 (Code)
     let p_code: std.ArrayList(u8) = .empty;
     defer p_code.deinit(alloc);
-    if (!wasmWriteUleb32(alloc, &p_code, orig_defined_count + v128_import_count)) return null;
+    if (!wasmWriteUleb32(alloc, &p_code, orig_defined_count + total_rewritten_imports)) return null;
     if (sec_code.len > 0) {
         const cc_res = wasmReadUleb32(sec_code, 0);
         if (!cc_res.ok || cc_res.val != orig_defined_count) return null;
@@ -1245,17 +1307,17 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
         }
     }
 
-    // Append shim function bodies for each v128 import
+    // Append shim function bodies for each v128 or multi-value import
     ki = 0;
     while (ki < num_func_imports) : (ki += 1) {
-        if (!imports[ki].is_v128) continue;
+        if (!imports[ki].is_v128 && !imports[ki].is_multi_ret) continue;
         const ft = types[imports[ki].type_idx];
         let shim: std.ArrayList(u8) = .empty;
         defer shim.deinit(alloc);
         shim.append(alloc, 0x00) catch return null; // 0 locals
         let pi: u32 = 0;
         while (pi < @as(u32, @intCast(ft.params.len))) : (pi += 1) {
-            if (ft.params[pi] == 0x7b) {
+            if (imports[ki].is_v128 && ft.params[pi] == 0x7b) {
                 // local.get pi; i64x2.extract_lane 0
                 shim.append(alloc, 0x20) catch return null;
                 if (!wasmWriteUleb32(alloc, &shim, pi)) return null;
@@ -1273,18 +1335,29 @@ pub fn wasmRewriteV128ImportModule(alloc: std.mem.Allocator, bytes: []const u8):
                 if (!wasmWriteUleb32(alloc, &shim, pi)) return null;
             }
         }
-        // call ki (scalarized host import)
+        // call ki (rewritten host import)
         shim.append(alloc, 0x10) catch return null;
         if (!wasmWriteUleb32(alloc, &shim, ki)) return null;
-        if (ft.results.len == 1 && ft.results[0] == 0x7b) {
-            // i64x2.splat; call get_hi_func_idx; i64x2.replace_lane 1
-            shim.append(alloc, 0xfd) catch return null;
-            shim.append(alloc, 0x12) catch return null;
-            shim.append(alloc, 0x10) catch return null;
-            if (!wasmWriteUleb32(alloc, &shim, get_hi_func_idx)) return null;
-            shim.append(alloc, 0xfd) catch return null;
-            shim.append(alloc, 0x1e) catch return null;
-            shim.append(alloc, 0x01) catch return null;
+        if (imports[ki].is_v128) {
+            if (ft.results.len == 1 && ft.results[0] == 0x7b) {
+                // i64x2.splat; call get_hi_func_idx; i64x2.replace_lane 1
+                shim.append(alloc, 0xfd) catch return null;
+                shim.append(alloc, 0x12) catch return null;
+                shim.append(alloc, 0x10) catch return null;
+                if (!wasmWriteUleb32(alloc, &shim, get_hi_func_idx)) return null;
+                shim.append(alloc, 0xfd) catch return null;
+                shim.append(alloc, 0x1e) catch return null;
+                shim.append(alloc, 0x01) catch return null;
+            }
+        } else if (imports[ki].is_multi_ret) {
+            for (rt of ft.results) {
+                const helper_off: u32 = if (rt == 0x7f) @as(u32, 0)
+                    else if (rt == 0x7e) @as(u32, 1)
+                    else if (rt == 0x7d) @as(u32, 2)
+                    else @as(u32, 3);
+                shim.append(alloc, 0x10) catch return null;
+                if (!wasmWriteUleb32(alloc, &shim, mv_base_func_idx + helper_off)) return null;
+            }
         }
         shim.append(alloc, 0x0b) catch return null; // end
 
@@ -1339,4 +1412,181 @@ pub fn wasmFindExportIndex(bytes: []const u8, export_name: []const u8, expected_
 
 pub fn wasmFindExportFuncIndex(bytes: []const u8, export_name: []const u8): u32? {
     return wasmFindExportIndex(bytes, export_name, 0);
+}
+
+pub struct WasmBinaryImport {
+    module_name: []const u8;
+    name: []const u8;
+    kind: u8;
+    wamr_index: usize;
+    has_max: bool;
+    shared: bool;
+    min: u32;
+    max: u32;
+}
+
+pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []WasmBinaryImport {
+    if (bytes.len < 8) return [];
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return [];
+
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_res = wasmReadUleb32(bytes, pos);
+        if (!slen_res.ok) return [];
+        pos = slen_res.next;
+        const slen: usize = @as(usize, slen_res.val);
+        if (pos + slen > bytes.len) return [];
+        const payload = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (sid != 2) continue;
+
+        const ic_res = wasmReadUleb32(payload, 0);
+        if (!ic_res.ok) return [];
+        const count: usize = @as(usize, ic_res.val);
+        if (count == 0) return [];
+        let list = alloc.alloc(WasmBinaryImport, count) catch return [];
+        let ip: usize = ic_res.next;
+        let n_func: usize = 0;
+        let n_table: usize = 0;
+        let n_mem: usize = 0;
+        let n_tag: usize = 0;
+        let i: usize = 0;
+        while (i < count) : (i += 1) {
+            const ml_res = wasmReadUleb32(payload, ip);
+            if (!ml_res.ok) { alloc.free(list); return []; }
+            const m_start = ml_res.next;
+            const m_end = m_start + @as(usize, ml_res.val);
+            if (m_end > payload.len) { alloc.free(list); return []; }
+
+            const nl_res = wasmReadUleb32(payload, m_end);
+            if (!nl_res.ok) { alloc.free(list); return []; }
+            const n_start = nl_res.next;
+            const n_end = n_start + @as(usize, nl_res.val);
+            if (n_end >= payload.len) { alloc.free(list); return []; }
+
+            const kind = payload[n_end];
+            ip = n_end + 1;
+
+            let has_max: bool = false;
+            let shared: bool = false;
+            let lim_min: u32 = 0;
+            let lim_max: u32 = 0;
+
+            if (kind == 0) {
+                // func: type_idx
+                const t_res = wasmReadUleb32(payload, ip);
+                if (!t_res.ok) { alloc.free(list); return []; }
+                ip = t_res.next;
+                n_func += 1;
+            } else if (kind == 1) {
+                // table: elem_type, limits
+                if (ip >= payload.len) { alloc.free(list); return []; }
+                const et = payload[ip];
+                ip += 1;
+                if (et == 0x63 || et == 0x64) {
+                    const nxt = wasmSkipSleb(payload, ip);
+                    if (nxt == null) { alloc.free(list); return []; }
+                    ip = nxt.?;
+                }
+                const fl_res = wasmReadUleb32(payload, ip);
+                if (!fl_res.ok) { alloc.free(list); return []; }
+                ip = fl_res.next;
+                has_max = (fl_res.val & 1) != 0;
+                const min_res = wasmReadUleb32(payload, ip);
+                if (!min_res.ok) { alloc.free(list); return []; }
+                lim_min = min_res.val;
+                ip = min_res.next;
+                if (has_max) {
+                    const max_res = wasmReadUleb32(payload, ip);
+                    if (!max_res.ok) { alloc.free(list); return []; }
+                    lim_max = max_res.val;
+                    ip = max_res.next;
+                }
+                n_table += 1;
+            } else if (kind == 2) {
+                // memory: limits
+                const fl_res = wasmReadUleb32(payload, ip);
+                if (!fl_res.ok) { alloc.free(list); return []; }
+                ip = fl_res.next;
+                has_max = (fl_res.val & 1) != 0;
+                shared = (fl_res.val & 2) != 0;
+                const min_res = wasmReadUleb32(payload, ip);
+                if (!min_res.ok) { alloc.free(list); return []; }
+                lim_min = min_res.val;
+                ip = min_res.next;
+                if (has_max) {
+                    const max_res = wasmReadUleb32(payload, ip);
+                    if (!max_res.ok) { alloc.free(list); return []; }
+                    lim_max = max_res.val;
+                    ip = max_res.next;
+                }
+                n_mem += 1;
+            } else if (kind == 3) {
+                // global: val_type, mutability
+                if (ip >= payload.len) { alloc.free(list); return []; }
+                const vt = payload[ip];
+                ip += 1;
+                if (vt == 0x63 || vt == 0x64) {
+                    const nxt = wasmSkipSleb(payload, ip);
+                    if (nxt == null) { alloc.free(list); return []; }
+                    ip = nxt.?;
+                }
+                if (ip >= payload.len) { alloc.free(list); return []; }
+                ip += 1; // mutability
+            } else if (kind == 4) {
+                // tag: attr, type_idx
+                if (ip >= payload.len) { alloc.free(list); return []; }
+                ip += 1;
+                const t_res = wasmReadUleb32(payload, ip);
+                if (!t_res.ok) { alloc.free(list); return []; }
+                ip = t_res.next;
+                n_tag += 1;
+            } else {
+                alloc.free(list);
+                return [];
+            }
+
+            list[i] = WasmBinaryImport{
+                module_name: payload[m_start..m_end],
+                name: payload[n_start..n_end],
+                kind: kind,
+                wamr_index: 0,
+                has_max: has_max,
+                shared: shared,
+                min: lim_min,
+                max: lim_max,
+            };
+        }
+
+        // Compute WAMR reordered index: [funcs, tables, memories, tags, globals]
+        let cur_func: usize = 0;
+        let cur_table: usize = n_func;
+        let cur_mem: usize = n_func + n_table;
+        let cur_tag: usize = n_func + n_table + n_mem;
+        let cur_global: usize = n_func + n_table + n_mem + n_tag;
+        let j: usize = 0;
+        while (j < count) : (j += 1) {
+            if (list[j].kind == 0) {
+                list[j].wamr_index = cur_func;
+                cur_func += 1;
+            } else if (list[j].kind == 1) {
+                list[j].wamr_index = cur_table;
+                cur_table += 1;
+            } else if (list[j].kind == 2) {
+                list[j].wamr_index = cur_mem;
+                cur_mem += 1;
+            } else if (list[j].kind == 4) {
+                list[j].wamr_index = cur_tag;
+                cur_tag += 1;
+            } else {
+                list[j].wamr_index = cur_global;
+                cur_global += 1;
+            }
+        }
+        return list;
+    }
+    return [];
 }

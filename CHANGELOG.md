@@ -8466,3 +8466,8 @@
 - `src/js/impl/observer_impl.cp`：修复 table 非裁剪、viewport overflow 传播、3D 透视近平面裁剪与 V2 `preserve-3d` Z 深度/动画外接圆遮挡（`intersection-observer/v2/` 19→21/25, +2）。
 - `GEMINI.md`：固化 3 小时定时审计 #12（派发前 1s 实核 `.cp` 路径、严格 `WPT_THREADS=1` 且单 scope 并发 `<= 4~5`、`cpc fix` 单文件链式调用）。
 - `test/stats.md`：更新至 **10,010 PASS** / 1,684 FAIL / 18 TIMEOUT / 83 PENDING（1,628,059 subtest PASS）。
+
+### Phase 1694 (2026-12-15) — WPT 10,015 / 11,795 (84.9% / 85.5% runnable, +6 gained / +5 net)
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`：新增 Section 2 二进制导入解析 `wasmParseBinaryImports`（精确顺序与 memory/table limits）、多返回值标量导入重写（`multi-value`）、`AbstractModuleSource`、`js-string` builtins、以及 `wasmReadGlobalValue`/`wasmWriteGlobalValue` 未对齐安全字节读写（消除 WAMR 4 字节对齐 `f64`/`i64` global 的 Debug panic）。
+- `src/eval/wpt_native_runner.cp`：静态文件服务补齐 `.wasm -> application/wasm` MIME 类型（`wasm/webapi/` 10→12/16, 0 reg）。
+- `test/stats.md`：更新至 10,015 PASS / 1,679 FAIL / 18 TIMEOUT / 83 PENDING（1,628,116 subtest PASS）。

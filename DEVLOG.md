@@ -6007,3 +6007,7 @@
 ### Phase 1693 (2026-12-15) — 🏆 10,010 / 11,795 (84.9%)
 - **WebAssembly JSAPI 翻倍突破 (`26 → 50/80`, +24, 0 reg)**：定位并消除 `wtgWasmInstanceCtor` 提前释放 imported `Memory`/`Table` 触发的 `0xAA` UAF 假报错；常驻保留 `orig_bytecode` 支撑导出函数索引命名与 `Module.customSections`；补齐 `WebAssembly.Tag`/`Exception`/`Function` 原生类与全部 WebIDL descriptor/brand-check 规范。
 - **Canvas2D Path-Objects 99.5% (`202/203`)**：零长退化线段跳过与 Wang 平坦度自适应曲线细分根除 `isPointInPath.basic` 与 `quadraticCurveTo` 弦差。
+
+### Phase 1694 (2026-12-15)
+- **WASM Binary Import Order & Alignment-Safe Globals**：`wasmParseBinaryImports` 直接从 `orig_bytecode` Section 2 解析真实声明顺序与精确 `has_max`/`min`/`max`/`shared`，解决 WAMR 重排 imports 与伪 `max_page_count=0` 问题；`wasmReadGlobalValue`/`wasmWriteGlobalValue` 改用 `[*]u8` + `@memcpy` + `std.mem.readInt/writeInt`，根除 Debug 模式 `f64`/`i64` global 对齐 panic。
+- **回归门禁保护**：1694B `backdrop-filter` 改动经 2 秒回归门禁检出 -17 回归后立即干净回滚，守住正向合入铁律。

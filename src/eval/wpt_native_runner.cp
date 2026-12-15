@@ -6314,6 +6314,8 @@ fn wptDispatchRawHttpRequest(
             mime = "text/css";
         } else if (wptEndsWithIgnoreCase(rel, ".json")) {
             mime = "application/json";
+        } else if (wptEndsWithIgnoreCase(rel, ".wasm")) {
+            mime = "application/wasm";
         } else if (wptEndsWithIgnoreCase(rel, ".txt")) {
             mime = "text/plain";
         } else {
