@@ -3281,13 +3281,24 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         }
         JS_FreeValue(ctx, dt_norm);
         if (!has_dt_in_arr && dt_attached) {
-            const us_fn = JS_GetPropertyStr(ctx, arr, "unshift");
-            if (JS_IsFunction(ctx, us_fn)) {
-                let u_args: [1]JSValue = [dt];
-                const ur = JS_Call(ctx, us_fn, arr, 1, &u_args);
-                JS_FreeValue(ctx, ur);
+            let insert_idx: u32 = 0;
+            const cur_len = ibGetArrayLen(ctx, arr);
+            while (insert_idx < cur_len) : (insert_idx += 1) {
+                const it = JS_GetPropertyUint32(ctx, arr, insert_idx);
+                const nt_v = JS_GetPropertyStr(ctx, it, "nodeType");
+                let nt_i: i32 = 0;
+                * = JS_ToInt32(ctx, &nt_i, nt_v);
+                JS_FreeValue(ctx, nt_v);
+                JS_FreeValue(ctx, it);
+                if (nt_i == 1) break;
             }
-            JS_FreeValue(ctx, us_fn);
+            const sp_fn = JS_GetPropertyStr(ctx, arr, "splice");
+            if (JS_IsFunction(ctx, sp_fn)) {
+                let s_args: [3]JSValue = [jsInt(@as(i32, @intCast(insert_idx))), jsInt(0), dt];
+                const sr = JS_Call(ctx, sp_fn, arr, 3, &s_args);
+                JS_FreeValue(ctx, sr);
+            }
+            JS_FreeValue(ctx, sp_fn);
         }
     }
     JS_FreeValue(ctx, dt);

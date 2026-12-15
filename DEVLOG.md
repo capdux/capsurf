@@ -5847,3 +5847,8 @@
 - Crossed **7,300 exact passing WPT files** (`7,304 / 11,795 = 61.9%`, `302,195` passing subtests).
 - `/webmessaging/` jumped **`112/138 → 119/138 (+7)`** by wiring `MessagePort` event handler slots, enforcing `Symbol.iterator` on `transfer_list`, and cloning `ImageData` in `structuredCloneInternal`.
 - `/hr-time/` improved **`5/14 → 6/14`** with zero regression on `/performance-timeline/` (`19/21`).
+
+### Phase 1657 (2026-12-15)
+- **+17 PASS files, -4 TIMEOUTs, +8,999 passing subtests** in one batch (`24s` rebuild, 6/6 targeted tests green in 1.5s):
+  - `/css/css-color/parsing/`: `22/42 → 30/43` via zero-rebuild re-verification, then **`34/43`** via `cssom_norm_impl.cp` (`hsl`/`hwb` `none`, `lab` `calc()` alpha, `color()` `calc(NaN)`).
+  - `/dom/nodes/`: **`244/251 (97.2%)`** via exact-case `getAttribute` and `leading_comments`/`doctype` ordering.

@@ -8270,3 +8270,8 @@
 - `src/js/impl/messaging_impl.cp`: synced `MessagePort` `onmessage`/`onclose` handler slots, validated `transfer_list[Symbol.iterator]`, and added `ImageData` structured cloning (`/webmessaging/` **`112/138 → 119/138, 186/228`**).
 - `src/js/impl/performance_impl.cp`: `Performance` constructor inherits `EventTarget`, readonly `timeOrigin`, `window.performance` getter, per-context time origin, `crossOriginIsolated: false`, and `125µs` coarsening (`/hr-time/` **`5/14 → 6/14, 43/53`**; `/performance-timeline/` **19/21 zero regression**).
 - `test/stats.md`: **PASS = 7,304 / 11,795 (61.9%)**, **`FAIL = 3,156`**, **`subtests PASS = 302,195 / 515,566`**.
+
+### Phase 1657 (2026-12-15) — **+17 PASS, -4 TIMEOUT, +8,999 Subtests**: `/css/css-color/parsing/` **34/43**, `/dom/nodes/` **244/251 (97.2%)**
+- `src/js/impl/cssom_norm_impl.cp`: stripped `%` for `hsl`/`hwb` with `none`, preserved `/ calc(...)` alpha for `lab`, and kept `calc(NaN)` + normalized non-calc `%` for `color(...)`. Verified **`color-valid-hsl` 59/59**, **`color-valid-hwb` 38/38**, **`color-valid-lab` 150/150**, **`color-valid-color-function` 340/340** (`/css/css-color/parsing/` **`22/42 → 34/43`**).
+- `src/js/impl/element_core_impl.cp`, `src/js/dom_binding.cp`, `src/js/impl/index_boot_impl.cp`: exact-case `getAttribute` lookup (`attributes.html` **67/67**) and leading comments + doctype insertion order (`Document-doctype.html` **2/2**) (`/dom/nodes/` **`242/251 → 244/251 = 97.2%`**).
+- `test/stats.md`: **PASS = 7,321 / 11,795 (62.1%)**, **`FAIL = 3,143`**, **`TIMEOUT = 43`**, **`subtests PASS = 311,194 / 524,574`**.

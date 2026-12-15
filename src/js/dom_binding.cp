@@ -6734,6 +6734,25 @@ pub fn mountDom(
     } else {
         * = JS_SetPropertyStr(raw_ctx, doc_val, "_doctypeInfo", jsNull());
     }
+    if (doc.leading_comments.items.len > 0) {
+        const kids = JS_NewArray(raw_ctx);
+        let idx: u32 = 0;
+        for (cid of doc.leading_comments.items) {
+            const c_val = createJsElement(raw_ctx, dom_ctx, cid);
+            * = JS_SetPropertyStr(raw_ctx, c_val, "ownerDocument", JS_DupValue(raw_ctx, doc_val));
+            * = JS_SetPropertyStr(raw_ctx, c_val, "parentNode", JS_DupValue(raw_ctx, doc_val));
+            * = JS_SetPropertyUint32(raw_ctx, kids, idx, c_val);
+            idx += 1;
+        }
+        if (doc.root_element != NULL_NODE) {
+            const r_val = createJsElement(raw_ctx, dom_ctx, doc.root_element);
+            * = JS_SetPropertyStr(raw_ctx, r_val, "ownerDocument", JS_DupValue(raw_ctx, doc_val));
+            * = JS_SetPropertyStr(raw_ctx, r_val, "parentNode", JS_DupValue(raw_ctx, doc_val));
+            * = JS_SetPropertyUint32(raw_ctx, kids, idx, r_val);
+            idx += 1;
+        }
+        * = JS_DefinePropertyValueStr(raw_ctx, doc_val, "_children", kids, 3);
+    }
 
     // Register globals
     const global_obj = ctx.getGlobal();

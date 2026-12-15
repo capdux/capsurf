@@ -1896,7 +1896,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                             }
                         }
                     } else if (hasWordPrefixCI(body, "none") || startsWithIgnoreCase(ev0, "calc(") || startsWithIgnoreCase(ev1, "calc(") || startsWithIgnoreCase(ev2, "calc(") || startsWithIgnoreCase(ev_a, "calc(")) {
-                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
+                        if (nc := callNormHslHwb(nctx, s, hasWordPrefixCI(body, "none"))) return nc;
                     }
                 } else {
                     if (!startsWithIgnoreCase(ev0, "calc(") && !startsWithIgnoreCase(ev1, "calc(") && !startsWithIgnoreCase(ev2, "calc(") && !startsWithIgnoreCase(ev_a, "calc(") && !hasWordPrefixCI(body, "none")) {
@@ -1920,7 +1920,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                             }
                         }
                     } else if (hasWordPrefixCI(body, "none") || startsWithIgnoreCase(ev0, "calc(") || startsWithIgnoreCase(ev1, "calc(") || startsWithIgnoreCase(ev2, "calc(") || startsWithIgnoreCase(ev_a, "calc(")) {
-                        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s)) return nc;
+                        if (nc := callNormHslHwb(nctx, s, hasWordPrefixCI(body, "none"))) return nc;
                         if (!is_comma && ch_parts.len == 3 && hasWordPrefixCI(body, "none") && startsWithIgnoreCase(s, "hsla(")) {
                             return std.fmt.allocPrint(nctx.alloc, "hsl({s}", .{ s[5..] }) catch val;
                         }
@@ -1934,7 +1934,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
         startsWithIgnoreCase(s, "lch(") ||
         startsWithIgnoreCase(s, "oklch(")) && s[s.len - 1] == ')';
     if (is_lab_family && !hasWordPrefixCI(s, "from ")) {
-        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
+        if (nc := callNormLabColor(nctx, s)) return nc;
         const open = indexOfChar(s, '(').?;
         const fn_name = toLowerAlloc(nctx.alloc, s[0..open]);
         const body = trimCss(s[open + 1 .. s.len - 1]);
@@ -1975,7 +1975,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                 }
             }
         }
-        if (nc := callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s)) return nc;
+        if (nc := callNormColorNoCalc(nctx, s)) return nc;
         const body = trimCss(s[6 .. s.len - 1]);
         const slash = splitTopLevelSlash(nctx.alloc, body);
         if (slash.len <= 2) {
@@ -1983,9 +1983,9 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
             if (ch_parts.len == 4) {
                 let sp = toLowerAlloc(nctx.alloc, ch_parts[0]);
                 if (std.mem.eql(u8, sp, "xyz")) sp = "xyz-d65";
-                const c0 = normLabChannelTok(nctx.alloc, ch_parts[1]);
-                const c1 = normLabChannelTok(nctx.alloc, ch_parts[2]);
-                const c2 = normLabChannelTok(nctx.alloc, ch_parts[3]);
+                const c0 = normColorChannelTok(nctx.alloc, ch_parts[1]);
+                const c1 = normColorChannelTok(nctx.alloc, ch_parts[2]);
+                const c2 = normColorChannelTok(nctx.alloc, ch_parts[3]);
                 let a_out: []const u8 = "";
                 if (slash.len == 2) {
                     const a_raw = trimCss(slash[1]);
@@ -2012,6 +2012,95 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     }
 
     return val;
+}
+
+fn evalColorExprPreserveNan(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
+    const t = toLowerAlloc(alloc, trimCss(tok));
+    if (!startsWithIgnoreCase(t, "calc(") || t.len < 6 || t[t.len - 1] != ')') return t;
+    const body = t[4..];
+    let p = ColorExprParser{ body: body, pos: 0 };
+    const res = p.parseExpr() ?? return t;
+    p.skipWs();
+    if (p.pos != body.len) return t;
+    if (std.math.isNan(res.val)) return std.fmt.allocPrint(alloc, "NaN{s}", .{ res.unit }) catch t;
+    return std.fmt.allocPrint(alloc, "{s}{s}", .{ formatJsNumber(alloc, res.val), res.unit }) catch t;
+}
+
+fn normColorChannelTok(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
+    if (startsWithIgnoreCase(tok, "calc(")) {
+        const ev = evalColorExprPreserveNan(alloc, tok);
+        if (!startsWithIgnoreCase(ev, "calc(")) {
+            if (std.mem.eql(u8, ev, "Infinity")) return "calc(infinity)";
+            if (std.mem.eql(u8, ev, "-Infinity")) return "calc(-infinity)";
+            return std.fmt.allocPrint(alloc, "calc({s})", .{ ev }) catch tok;
+        }
+        return canonicalizeCalcToken(alloc, ev);
+    }
+    if (tok.len >= 2 && tok[tok.len - 1] == '%') {
+        if (nv := parseFullNumber(tok[0 .. tok.len - 1])) {
+            return formatFixedTrim(alloc, nv / 100.0, 6);
+        }
+    }
+    return toLowerAlloc(alloc, tok);
+}
+
+fn callNormHslHwb(nctx: NormCtx, s: []const u8, has_none: bool): ([]const u8)? {
+    const raw_res = callGlobalStr1(nctx, "__capsurf_normalizeSingleColor", s) ?? return null;
+    if (has_none && indexOfStrIgnoreCase(raw_res, "calc(") == null) {
+        const stripped = stripHslHwbPctForNone(nctx.alloc, raw_res);
+        const out = std.fmt.allocPrint(nctx.alloc, "{s}", .{ stripped }) catch return null;
+        return out;
+    }
+    const out2 = std.fmt.allocPrint(nctx.alloc, "{s}", .{ raw_res }) catch return null;
+    return out2;
+}
+
+fn callNormLabColor(nctx: NormCtx, s: []const u8): ([]const u8)? {
+    const raw_res = callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s) ?? return null;
+    if (indexOfStrIgnoreCase(s, "calc(") != null) {
+        const open_s = indexOfChar(s, '(') ?? return (std.fmt.allocPrint(nctx.alloc, "{s}", .{ raw_res }) catch null);
+        const slash_s = splitTopLevelSlash(nctx.alloc, trimCss(s[open_s + 1 .. s.len - 1]));
+        if (slash_s.len == 2) {
+            const orig_a = trimCss(slash_s[1]);
+            if (startsWithIgnoreCase(orig_a, "calc(") && raw_res.len > 2 && raw_res[raw_res.len - 1] == ')') {
+                if (open_n := indexOfChar(raw_res, '(')) {
+                    const slash_n = splitTopLevelSlash(nctx.alloc, trimCss(raw_res[open_n + 1 .. raw_res.len - 1]));
+                    if (slash_n.len == 2 && !startsWithIgnoreCase(trimCss(slash_n[1]), "calc(")) {
+                        const fn_n = raw_res[0..open_n];
+                        const a_tok = normLabChannelTok(nctx.alloc, orig_a);
+                        const out = std.fmt.allocPrint(nctx.alloc, "{s}({s} / {s})", .{ fn_n, trimCss(slash_n[0]), a_tok }) catch return null;
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    const out2 = std.fmt.allocPrint(nctx.alloc, "{s}", .{ raw_res }) catch return null;
+    return out2;
+}
+
+fn callNormColorNoCalc(nctx: NormCtx, s: []const u8): ([]const u8)? {
+    if (indexOfStrIgnoreCase(s, "calc(") != null) return null;
+    return callGlobalStr1(nctx, "__capsurf_normalizeCssColor", s);
+}
+
+fn stripHslHwbPctForNone(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const s = trimCss(raw);
+    if (s.len < 6 || s[s.len - 1] != ')') return raw;
+    if (!startsWithIgnoreCase(s, "hsl(") && !startsWithIgnoreCase(s, "hwb(")) return raw;
+    const open = indexOfChar(s, '(') ?? return raw;
+    const body = trimCss(s[open + 1 .. s.len - 1]);
+    const slash = splitTopLevelSlash(alloc, body);
+    if (slash.len > 2 || indexOfChar(slash[0], ',') != null) return raw;
+    const ch = splitCssTokens(alloc, slash[0]);
+    if (ch.len != 3) return raw;
+    const c1 = if (ch[1].len >= 2 && ch[1][ch[1].len - 1] == '%') ch[1][0 .. ch[1].len - 1] else ch[1];
+    const c2 = if (ch[2].len >= 2 && ch[2][ch[2].len - 1] == '%') ch[2][0 .. ch[2].len - 1] else ch[2];
+    const fn_name = toLowerAlloc(alloc, s[0..open]);
+    if (slash.len == 2) {
+        return std.fmt.allocPrint(alloc, "{s}({s} {s} {s} / {s})", .{ fn_name, ch[0], c1, c2, trimCss(slash[1]) }) catch raw;
+    }
+    return std.fmt.allocPrint(alloc, "{s}({s} {s} {s})", .{ fn_name, ch[0], c1, c2 }) catch raw;
 }
 
 fn normLabChannelTok(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
