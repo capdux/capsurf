@@ -2883,6 +2883,16 @@ fn isEventImmediateStopped(ctx: *JSContext, ev_state: (*EventState)?, event: JSV
     return b;
 }
 
+fn setRetargetedRelated(ctx: *JSContext, event: JSValue, ev_state: (*EventState)?, val: JSValue) {
+    if (s := ev_state) {
+        JS_FreeValue(ctx, s.related_target);
+        s.related_target = JS_DupValue(ctx, val);
+        s.has_retargeted_related = true;
+    }
+    * = unsafe { JS_DefinePropertyValueStr(ctx, event, "__capsurf_hasRetargetedRelated", jsTrue(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, event, "__capsurf_retargetedRelatedTarget", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+}
+
 fn invokePhaseEntry(
     ctx: *JSContext,
     core: *EventsCoreState,
@@ -2909,9 +2919,7 @@ fn invokePhaseEntry(
         s.current_target = JS_DupValue(ctx, entry);
         s.event_phase = eff_phase;
         if (jsToBool(ctx, orig_related)) {
-            JS_FreeValue(ctx, s.related_target);
-            s.related_target = JS_DupValue(ctx, retargeted_related);
-            s.has_retargeted_related = true;
+            setRetargetedRelated(ctx, event, ev_state, retargeted_related);
         }
     } else {
         unsafe {
@@ -3366,14 +3374,12 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 s.target = rt_tgt;
             }
             if (jsToBool(ctx, post_orig_related)) {
-                s.has_retargeted_related = true;
                 if (clear_target || (post_related_in_shadow && jsSameObj(out_root, post_related_root))) {
-                    JS_FreeValue(ctx, s.related_target);
-                    s.related_target = jsNull();
+                    setRetargetedRelated(ctx, event, ev_state, jsNull());
                 } else {
                     const rt_rel = retargetEventTarget(ctx, post_orig_related, outermost);
-                    JS_FreeValue(ctx, s.related_target);
-                    s.related_target = rt_rel;
+                    setRetargetedRelated(ctx, event, ev_state, rt_rel);
+                    JS_FreeValue(ctx, rt_rel);
                 }
             }
         } else {
@@ -3505,8 +3511,15 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         * = unsafe { JS_SetPropertyStr(ctx, event, "_isTrusted", jsBool(trusted)) };
     }
 
-    const orig_related = getPropStr(ctx, event, "relatedTarget");
-    if (jsIsException(orig_related)) return jsException();
+    let orig_related = getPropStr(ctx, event, "__capsurf_origRelatedTarget");
+    if (jsIsUndefined(orig_related)) {
+        JS_FreeValue(ctx, orig_related);
+        orig_related = getPropStr(ctx, event, "relatedTarget");
+        if (jsIsException(orig_related)) return jsException();
+        if (jsToBool(ctx, orig_related)) {
+            * = unsafe { JS_DefinePropertyValueStr(ctx, event, "__capsurf_origRelatedTarget", JS_DupValue(ctx, orig_related), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+        }
+    }
     post_orig_related = orig_related;
 
     const ov_tgt = getPropStr(ctx, event, "_overrideTarget");
@@ -3674,9 +3687,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             if (s := ev_state) {
                 JS_FreeValue(ctx, s.target);
                 s.target = jsNull();
-                JS_FreeValue(ctx, s.related_target);
-                s.related_target = jsNull();
-                s.has_retargeted_related = true;
+                setRetargetedRelated(ctx, event, ev_state, jsNull());
                 return jsBool(!s.canceled);
             }
             const cv = getPropStr(ctx, event, "_canceled");
@@ -3859,9 +3870,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             if (jsToBool(ctx, post_orig_related)) {
                 const pre_r_root = getNodeRoot(ctx, post_orig_related);
                 if (pre_clear || (isShadowRootNode(ctx, pre_r_root) && jsSameObj(pre_out_root, pre_r_root))) {
-                    JS_FreeValue(ctx, s.related_target);
-                    s.related_target = jsNull();
-                    s.has_retargeted_related = true;
+                    setRetargetedRelated(ctx, event, ev_state, jsNull());
                 }
                 JS_FreeValue(ctx, pre_r_root);
             }

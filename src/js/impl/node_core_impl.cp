@@ -3275,7 +3275,106 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             JS_FreeValue(ctx, at);
         }
 
+        // Clone clonable ShadowRoot (even on shallow clone, per DOM spec)
+        const src_sr = JS_GetPropertyStr(ctx, node, "_shadowRoot");
+        if (src_sr.tag == JS_TAG_OBJECT && !jsIsNull(src_sr)) {
+            const clo_v = JS_GetPropertyStr(ctx, src_sr, "clonable");
+            const is_clonable = jsToBool(ctx, clo_v);
+            JS_FreeValue(ctx, clo_v);
+            if (is_clonable) {
+                const dst_sr = JS_GetPropertyStr(ctx, clone, "_shadowRoot");
+                const has_dst_sr = dst_sr.tag == JS_TAG_OBJECT && !jsIsNull(dst_sr);
+                JS_FreeValue(ctx, dst_sr);
+                const attach_fn = JS_GetPropertyStr(ctx, clone, "attachShadow");
+                if (!has_dst_sr && JS_IsFunction(ctx, attach_fn)) {
+                    const init_obj = JS_NewObject(ctx);
+                    let sr_mode = JS_GetPropertyStr(ctx, src_sr, "mode");
+                    if (sr_mode.tag != JS_TAG_STRING) {
+                        JS_FreeValue(ctx, sr_mode);
+                        sr_mode = jsNewString(ctx, "open");
+                    }
+                    const sr_df = JS_GetPropertyStr(ctx, src_sr, "delegatesFocus");
+                    const sr_ser = JS_GetPropertyStr(ctx, src_sr, "serializable");
+                    let sr_sa = JS_GetPropertyStr(ctx, src_sr, "slotAssignment");
+                    if (sr_sa.tag != JS_TAG_STRING) {
+                        JS_FreeValue(ctx, sr_sa);
+                        sr_sa = jsNewString(ctx, "named");
+                    }
+                    * = JS_SetPropertyStr(ctx, init_obj, "mode", sr_mode);
+                    * = JS_SetPropertyStr(ctx, init_obj, "clonable", jsBool(true));
+                    * = JS_SetPropertyStr(ctx, init_obj, "delegatesFocus", jsBool(jsToBool(ctx, sr_df)));
+                    * = JS_SetPropertyStr(ctx, init_obj, "serializable", jsBool(jsToBool(ctx, sr_ser)));
+                    * = JS_SetPropertyStr(ctx, init_obj, "slotAssignment", sr_sa);
+                    JS_FreeValue(ctx, sr_df);
+                    JS_FreeValue(ctx, sr_ser);
+                    let a_args: [1]JSValue = [init_obj];
+                    const cloned_sr = unsafe { JS_Call(ctx, attach_fn, clone, 1, @ptrCast(&a_args[0])) };
+                    JS_FreeValue(ctx, init_obj);
+                    if (!jsIsException(cloned_sr) && cloned_sr.tag == JS_TAG_OBJECT && !jsIsNull(cloned_sr)) {
+                        const sr_kids = ensureChildren(ctx, src_sr);
+                        const sr_klen = getArrayLength(ctx, sr_kids);
+                        let ski: i32 = 0;
+                        while (ski < sr_klen) : (ski += 1) {
+                            const sk = JS_GetPropertyUint32(ctx, sr_kids, @as(u32, @intCast(ski)));
+                            const csk = cloneNodeImpl(ctx, sk, true);
+                            JS_FreeValue(ctx, sk);
+                            if (!jsIsException(csk)) {
+                                let ca: [1]JSValue = [csk];
+                                const cr = qjs_node_append_child(ctx, cloned_sr, 1, unsafe { @ptrCast(&ca[0]) });
+                                if (jsIsException(cr)) clearPendingException(ctx) else JS_FreeValue(ctx, cr);
+                                JS_FreeValue(ctx, csk);
+                            } else {
+                                clearPendingException(ctx);
+                            }
+                        }
+                        JS_FreeValue(ctx, sr_kids);
+                    } else if (jsIsException(cloned_sr)) {
+                        clearPendingException(ctx);
+                    }
+                    JS_FreeValue(ctx, cloned_sr);
+                }
+                JS_FreeValue(ctx, attach_fn);
+            }
+        }
+        JS_FreeValue(ctx, src_sr);
+
         if (deep) {
+            if (isTemplateElement(ctx, node)) {
+                const src_content = JS_GetPropertyStr(ctx, node, "content");
+                const dst_content = JS_GetPropertyStr(ctx, clone, "content");
+                if (src_content.tag == JS_TAG_OBJECT && !jsIsNull(src_content) &&
+                    dst_content.tag == JS_TAG_OBJECT && !jsIsNull(dst_content)) {
+                    const tc_kids = ensureChildren(ctx, src_content);
+                    const tc_len = getArrayLength(ctx, tc_kids);
+                    let tci: i32 = 0;
+                    while (tci < tc_len) : (tci += 1) {
+                        const tk = JS_GetPropertyUint32(ctx, tc_kids, @as(u32, @intCast(tci)));
+                        const ctk = cloneNodeImpl(ctx, tk, true);
+                        JS_FreeValue(ctx, tk);
+                        if (jsIsException(ctk)) {
+                            JS_FreeValue(ctx, tc_kids);
+                            JS_FreeValue(ctx, src_content);
+                            JS_FreeValue(ctx, dst_content);
+                            JS_FreeValue(ctx, clone);
+                            return ctk;
+                        }
+                        let ta: [1]JSValue = [ctk];
+                        const tr = qjs_node_append_child(ctx, dst_content, 1, unsafe { @ptrCast(&ta[0]) });
+                        JS_FreeValue(ctx, ctk);
+                        if (jsIsException(tr)) {
+                            JS_FreeValue(ctx, tc_kids);
+                            JS_FreeValue(ctx, src_content);
+                            JS_FreeValue(ctx, dst_content);
+                            JS_FreeValue(ctx, clone);
+                            return tr;
+                        }
+                        JS_FreeValue(ctx, tr);
+                    }
+                    JS_FreeValue(ctx, tc_kids);
+                }
+                JS_FreeValue(ctx, src_content);
+                JS_FreeValue(ctx, dst_content);
+            }
             const kids = ensureChildren(ctx, node);
             defer JS_FreeValue(ctx, kids);
             const klen = getArrayLength(ctx, kids);

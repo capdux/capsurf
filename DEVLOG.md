@@ -5929,3 +5929,8 @@
 - **+22 PASS files (`9,338 / 11,795 = 79.2%`, runnable `79.7%`), -3 TIMEOUT (`31`), +10,121 subtests (`1,616,074 = 92.8%`)**:
   - `td_setStylePreservingTracks` eliminated a `TaffyStore.cloneStyleTracks` UAF across 18 call sites (0 CRASHes on `/css/css-grid/alignment/`, `86 → 97/180`).
   - `/selection/` reached **`33,849 / 34,092 = 99.3%`** subtests (`87/127`, dropped out of Top 12!).
+
+### Phase 1674 (2026-12-15): Subgrid Two-Pass Track Injection + Shadow DOM Retargeting/Cloning + Editing Commands
+- **Taffy `setStyle` UAF & Track Preservation Trap**: In `taffy_driver.cp`, calling `taffy_tree.setStyle(tid, st)` with a `Style` obtained from `taffy_tree.style(tid)` triggers `cloneStyleTracks` UAF; conversely `td_setStylePreservingTracks` restores old `grid_template_columns/rows` and discards newly computed tracks. Added `td_setStyleWithNewTracks` to update `store.nodes[idx].style` directly + `markDirty` when track slices live in `ctx.owned_grid`.
+- **Subgrid `grid-template-areas` OOB**: Cleared `style.grid_template_areas = []` on subgrid nodes (per CSS Grid 2 spec) and reported upstream `packages/taffy/src/grid.cp` OOB (`task-capsurf-20261215-taffy-grid-areas-oob`), which `cp_agy` fixed and pushed in ~70s.
+- **Shadow DOM Nested `<template>` Cloning**: `cloneNodeImpl` previously called `ensureChildren` on `<template>`, moving children into `_templateContent` and returning `[]`, breaking all WPT shadow-dom tests using nested `<template>` fixtures.

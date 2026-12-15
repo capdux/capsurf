@@ -777,6 +777,12 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_mouseevent_class_id);
     if (ptr == null) return jsException();
+    const has_rt = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_hasRetargetedRelated") };
+    if (jsToBool(ctx, has_rt)) {
+        JS_FreeValue(ctx, has_rt);
+        return unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_retargetedRelatedTarget") };
+    }
+    JS_FreeValue(ctx, has_rt);
     const d = unsafe { @as(*MouseEventData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, d.related_target);
 }
@@ -1153,6 +1159,12 @@ struct FocusEventData {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_focusevent_class_id);
     if (ptr == null) return jsException();
+    const has_rt = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_hasRetargetedRelated") };
+    if (jsToBool(ctx, has_rt)) {
+        JS_FreeValue(ctx, has_rt);
+        return unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_retargetedRelatedTarget") };
+    }
+    JS_FreeValue(ctx, has_rt);
     const d = unsafe { @as(*FocusEventData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, d.related_target);
 }

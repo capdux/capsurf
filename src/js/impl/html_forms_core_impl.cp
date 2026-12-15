@@ -562,6 +562,10 @@ fn walkFindFormById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSVa
 fn fcFindAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
     if (!fcIsObj(element)) return jsNull();
     if (fcHasAttr(ctx, element, "form")) {
+        const ic = unsafe { JS_GetPropertyStr(ctx, element, "isConnected") };
+        const is_conn = JS_ToBool(ctx, ic) > 0;
+        JS_FreeValue(ctx, ic);
+        if (!is_conn) return jsNull();
         const form_attr_v = fcGetAttrVal(ctx, element, "form");
         defer JS_FreeValue(ctx, form_attr_v);
         if (jsIsNull(form_attr_v) || jsIsUndefined(form_attr_v)) return jsNull();

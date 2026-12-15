@@ -1043,6 +1043,27 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     }
     if (!flatten) return assigned;
 
+    // Per DOM spec ("find flattened slotables" Step 2):
+    // If slot's root is not a shadow root, return empty list.
+    const self_grn = unsafe { JS_GetPropertyStr(ctx, this_val, "getRootNode") };
+    const self_rn = if (JS_IsFunction(ctx, self_grn)) jsCall0(ctx, self_grn, this_val) else jsNull();
+    JS_FreeValue(ctx, self_grn);
+    let self_in_shadow = false;
+    if (isObjectOrFunction(self_rn)) {
+        const sr_nt_v = unsafe { JS_GetPropertyStr(ctx, self_rn, "nodeType") };
+        let sr_nt: i32 = 0;
+        * = JS_ToInt32(ctx, &sr_nt, sr_nt_v);
+        JS_FreeValue(ctx, sr_nt_v);
+        const sr_host = unsafe { JS_GetPropertyStr(ctx, self_rn, "host") };
+        self_in_shadow = (sr_nt == 11) && isObjectOrFunction(sr_host);
+        JS_FreeValue(ctx, sr_host);
+    }
+    JS_FreeValue(ctx, self_rn);
+    if (!self_in_shadow) {
+        JS_FreeValue(ctx, assigned);
+        return JS_NewArray(ctx);
+    }
+
     const alen = getJsArrayLen(ctx, assigned);
     let base = jsUndefined();
     if (alen > 0) {

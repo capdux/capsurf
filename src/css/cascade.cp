@@ -4471,9 +4471,11 @@ pub struct ComputedStyle {
     row_gap_calc_px: f32 = 0.0;
     row_gap_calc_pct: f32 = 0.0;
     row_gap_has_calc: bool = false;
+    row_gap_is_normal: bool = true;
     column_gap_calc_px: f32 = 0.0;
     column_gap_calc_pct: f32 = 0.0;
     column_gap_has_calc: bool = false;
+    column_gap_is_normal: bool = true;
     order: i32 = 0;
     parent_order: i32 = 0;
     grid_cols: u32 = 1;
@@ -4483,9 +4485,9 @@ pub struct ComputedStyle {
     grid_col_track_count: u32 = 0;
     grid_row_tracks: [16]LengthPercentageOrAuto = [LengthPercentageOrAuto.autoVal(); 16];
     grid_row_track_count: u32 = 0;
-    grid_template_columns_buf: [256]u8 = [0; 256];
+    grid_template_columns_buf: [1024]u8 = [0; 1024];
     grid_template_columns_len: u16 = 0;
-    grid_template_rows_buf: [256]u8 = [0; 256];
+    grid_template_rows_buf: [1024]u8 = [0; 1024];
     grid_template_rows_len: u16 = 0;
     grid_template_areas_buf: [256]u8 = [0; 256];
     grid_template_areas_len: u16 = 0;
@@ -9077,8 +9079,16 @@ pub struct ComputedStyle {
                 const eff_t2 = if (t2.len > 0) t2 else t1;
                 const c1 = cascadeParseGapCalc(t1, _.font_size_px, root_font_px);
                 const c2 = cascadeParseGapCalc(eff_t2, _.font_size_px, root_font_px);
-                if (c1.has_calc) {
+                if (std.ascii.eqlIgnoreCase(t1, "normal")) {
                     if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                        _.row_gap_is_normal = true;
+                        _.row_gap_has_calc = false;
+                        _.row_gap_pct = -1.0;
+                        _.row_gap = 0.0;
+                    }
+                } else if (c1.has_calc) {
+                    if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                        _.row_gap_is_normal = false;
                         _.row_gap_pct = -1.0;
                         _.row_gap = 0.0;
                         _.row_gap_calc_px = c1.px;
@@ -9088,6 +9098,7 @@ pub struct ComputedStyle {
                 } else if (l1 := CssLength.parse(t1)) {
                     const g1: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                     if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                        _.row_gap_is_normal = false;
                         _.row_gap_has_calc = false;
                         if (l1.unit == CssUnit.Percent) {
                             _.row_gap_pct = @floatCast(l1.value);
@@ -9099,13 +9110,22 @@ pub struct ComputedStyle {
                     }
                 } else if (vp1 := parseViewportLength(t1)) {
                     if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                        _.row_gap_is_normal = false;
                         _.row_gap_has_calc = false;
                         _.row_gap_pct = -1.0;
                         _.row_gap = @floatCast(resolveViewportUnitPx(vp1.value, vp1.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                     }
                 }
-                if (c2.has_calc) {
+                if (std.ascii.eqlIgnoreCase(eff_t2, "normal")) {
                     if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                        _.column_gap_is_normal = true;
+                        _.column_gap_has_calc = false;
+                        _.column_gap_pct = -1.0;
+                        _.column_gap = 0.0;
+                    }
+                } else if (c2.has_calc) {
+                    if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                        _.column_gap_is_normal = false;
                         _.column_gap_pct = -1.0;
                         _.column_gap = 0.0;
                         _.column_gap_calc_px = c2.px;
@@ -9115,6 +9135,7 @@ pub struct ComputedStyle {
                 } else if (l2 := CssLength.parse(eff_t2)) {
                     const g2: f32 = @floatCast(l2.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                     if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                        _.column_gap_is_normal = false;
                         _.column_gap_has_calc = false;
                         if (l2.unit == CssUnit.Percent) {
                             _.column_gap_pct = @floatCast(l2.value);
@@ -9126,6 +9147,7 @@ pub struct ComputedStyle {
                     }
                 } else if (vp2 := parseViewportLength(eff_t2)) {
                     if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                        _.column_gap_is_normal = false;
                         _.column_gap_has_calc = false;
                         _.column_gap_pct = -1.0;
                         _.column_gap = @floatCast(resolveViewportUnitPx(vp2.value, vp2.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
@@ -9135,9 +9157,20 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "row-gap") || std.ascii.eqlIgnoreCase(name, "grid-row-gap")) {
+            const trimmed_rg = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_rg, "normal")) {
+                if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    _.row_gap_is_normal = true;
+                    _.row_gap_has_calc = false;
+                    _.row_gap_pct = -1.0;
+                    _.row_gap = 0.0;
+                }
+                return;
+            }
             const rc = cascadeParseGapCalc(val, _.font_size_px, root_font_px);
             if (rc.has_calc) {
                 if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    _.row_gap_is_normal = false;
                     _.row_gap_pct = -1.0;
                     _.row_gap = 0.0;
                     _.row_gap_calc_px = rc.px;
@@ -9146,6 +9179,7 @@ pub struct ComputedStyle {
                 }
             } else if (l := CssLength.parse(val)) {
                 if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    _.row_gap_is_normal = false;
                     _.row_gap_has_calc = false;
                     if (l.unit == CssUnit.Percent) {
                         _.row_gap_pct = @floatCast(l.value);
@@ -9158,6 +9192,7 @@ pub struct ComputedStyle {
                 }
             } else if (vp := parseViewportLength(val)) {
                 if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    _.row_gap_is_normal = false;
                     _.row_gap_has_calc = false;
                     _.row_gap_pct = -1.0;
                     _.row_gap = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
@@ -9166,9 +9201,20 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "column-gap") || std.ascii.eqlIgnoreCase(name, "grid-column-gap")) {
+            const trimmed_cg = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_cg, "normal")) {
+                if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    _.column_gap_is_normal = true;
+                    _.column_gap_has_calc = false;
+                    _.column_gap_pct = -1.0;
+                    _.column_gap = 0.0;
+                }
+                return;
+            }
             const cc = cascadeParseGapCalc(val, _.font_size_px, root_font_px);
             if (cc.has_calc) {
                 if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    _.column_gap_is_normal = false;
                     _.column_gap_pct = -1.0;
                     _.column_gap = 0.0;
                     _.column_gap_calc_px = cc.px;
@@ -9177,6 +9223,7 @@ pub struct ComputedStyle {
                 }
             } else if (l := CssLength.parse(val)) {
                 if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    _.column_gap_is_normal = false;
                     _.column_gap_has_calc = false;
                     if (l.unit == CssUnit.Percent) {
                         _.column_gap_pct = @floatCast(l.value);
@@ -9189,6 +9236,7 @@ pub struct ComputedStyle {
                 }
             } else if (vp := parseViewportLength(val)) {
                 if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    _.column_gap_is_normal = false;
                     _.column_gap_has_calc = false;
                     _.column_gap_pct = -1.0;
                     _.column_gap = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));

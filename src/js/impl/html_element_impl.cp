@@ -2074,6 +2074,32 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
         }
         JS_FreeValue(ctx, tag_v);
     }
+    if (!isObjectOrFunction(def)) {
+        let is_v = unsafe { JS_GetPropertyStr(ctx, el, "_isValue") };
+        if (jsIsUndefined(is_v) || jsIsNull(is_v)) {
+            JS_FreeValue(ctx, is_v);
+            const ga = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+            if (JS_IsFunction(ctx, ga)) {
+                const k = jsNewString(ctx, "is");
+                let a: [1]JSValue = [k];
+                is_v = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&a[0])) };
+                JS_FreeValue(ctx, k);
+                if (jsIsException(is_v)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                    is_v = jsNull();
+                }
+            } else {
+                is_v = jsNull();
+            }
+            JS_FreeValue(ctx, ga);
+        }
+        if (is_v.tag == JS_TAG_STRING && JS_ToBool(ctx, is_v) > 0) {
+            JS_FreeValue(ctx, def);
+            def = jsCollGet(ctx, state.registry_map, is_v);
+        }
+        JS_FreeValue(ctx, is_v);
+    }
     defer JS_FreeValue(ctx, def);
     if (!isObjectOrFunction(def)) return jsBool(false);
     const df = unsafe { JS_GetPropertyStr(ctx, def, "disabledFeatures") };

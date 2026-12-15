@@ -1091,6 +1091,10 @@ pub fn computeMoliProjectedBoxesWithSticky(
             contain_width: if (is_vert_ct) has_block_contain else has_inline_contain,
             contain_height: if (is_vert_ct) has_inline_contain else has_block_contain,
             has_explicit_scrollbar_style: (cs.scrollbar_width != 0 || cs.scrollbar_gutter_stable || cs.scrollbar_color_non_auto),
+            row_gap_is_normal: cs.row_gap_is_normal,
+            column_gap_is_normal: cs.column_gap_is_normal,
+            prohibits_subgrid: (cs.contain_layout || cs.contain_paint || (cs.container_type == ContainerType.Size) || (cs.container_type == ContainerType.InlineSize)),
+            is_vertical_wm: is_vert_ct,
         };
     }
 

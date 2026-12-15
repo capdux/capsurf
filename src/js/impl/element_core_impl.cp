@@ -2636,6 +2636,30 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         return webidlThrowDOMException(ctx, "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");
     }
 
+    // Per DOM spec: if custom element definition has disabledFeatures containing "shadow", throw NotSupportedError.
+    const ce_global = JS_GetGlobalObject(ctx);
+    const has_df_fn = JS_GetPropertyStr(ctx, ce_global, "__capsurf_hasDisabledFeature");
+    if (JS_IsFunction(ctx, has_df_fn)) {
+        const feat_s = jsNewString(ctx, "shadow");
+        let df_args: [2]JSValue = [this_val, feat_s];
+        const df_res = unsafe { JS_Call(ctx, has_df_fn, ce_global, 2, @ptrCast(&df_args[0])) };
+        JS_FreeValue(ctx, feat_s);
+        const shadow_disabled = !jsIsException(df_res) && JS_ToBool(ctx, df_res) > 0;
+        if (jsIsException(df_res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, df_res);
+        }
+        if (shadow_disabled) {
+            JS_FreeValue(ctx, has_df_fn);
+            JS_FreeValue(ctx, ce_global);
+            return webidlThrowDOMException(ctx, "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a custom element with disabled shadow.", "NotSupportedError");
+        }
+    }
+    JS_FreeValue(ctx, has_df_fn);
+    JS_FreeValue(ctx, ce_global);
+
     const core = getCoreState(ctx) orelse return jsNull();
     let wm_get_args: [1]JSValue = [this_val];
     const existing_sr = unsafe { JS_Call(ctx, core.wm_get, core.shadow_root_wm, 1, @ptrCast(&wm_get_args[0])) };

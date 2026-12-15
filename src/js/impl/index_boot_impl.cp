@@ -915,7 +915,7 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
     const sr = JS_GetPropertyStr(ctx, src, "_shadowRoot");
     const dst_sr = JS_GetPropertyStr(ctx, dst, "_shadowRoot");
     const dst_attach = JS_GetPropertyStr(ctx, dst, "attachShadow");
-    if (ibIsObj(sr) && jsIsUndefined(dst_sr) && JS_IsFunction(ctx, dst_attach)) {
+    if (ibIsObj(sr) && !ibIsObj(dst_sr) && JS_IsFunction(ctx, dst_attach)) {
         const clonable = JS_GetPropertyStr(ctx, sr, "clonable");
         const is_clonable = jsToBool(ctx, clonable);
         JS_FreeValue(ctx, clonable);
