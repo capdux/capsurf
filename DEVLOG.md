@@ -6157,3 +6157,7 @@
 - 推进至 **`10,540 / 11,795 = 89.4%`**（距 `90.0%` 仅差 **76** 个文件）。
 - 交叉对比确认 `grid-items/` 3 个 FAIL 与 `grid-model/` 2 个 `scrollbar-vertical-*` FAIL 均停留在 `phase 1691/1707` 历史快照，并非 `1746B`/`1747B` 引入。
 - `gdb` 采样定位 `calc-size-height-interpolation.html` 超时源于 `resolveAllowSizeKeywords` 无条件嵌套 `getComputedStyle(parent)` 触发 `ensureLayoutUpToDate`（8.2MB/次）与 `computeStylesInternal` 反复重算。
+
+### Phase 1749B–1750 (2026-12-16)
+- `taffy_driver.cp` 仅改 `+3/-3` 行彻底清除 `grid-items/` 全部 3 个 `phase 1707` 历史回退（`160/173 PASS`, `0` 回退），`grid-definition/` 稳守 `25/41 PASS`。
+- 确认 `editing/run/` 的 `fontname?2001-last`、`italic?2001-last`、`bold?3001-last`、`forecolor?2001-last` 受 WPT 上游 `common/subset-tests.js` 分片边界跳过 `execCommand` 影响。

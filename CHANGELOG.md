@@ -8668,3 +8668,6 @@
 - `src/js/impl/animations_css_impl.cp`: Added `@tls` re-entrancy guards to `getParentComputedProp` / `resolveAllowSizeKeywords` and gated the 3 call sites behind `matching.items.len > 0` / `isAnimSizingProp`.
 - `src/js/impl/html_shim_parser_impl.cp`: Passed all 3 arguments (`node, null, true`) to `__capsurf_serializeXmlNode` in `qjs_parsed_element_get_{inner,outer}_html`.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,540/11,795 = 89.4%`, `FAIL=1,239`, `TIMEOUT=16`, `subtests PASS=1,635,429`).
+
+### Phase 1749B–1750 (2026-12-16)
+- `src/layout/taffy_driver.cp`: (+3/-3) Mirrored subgrid guard onto deferred-percent `min_size.width = 0.0` and added `!is_vert_wm` guards to `flex_wrap == .Wrap` and strut insertion (restored all 3 `phase 1707` `grid-items/` regressions: `grid-item-percentage-sizes-001/002.html`, `grid-size-with-orthogonal-child-002.html`; `grid-items/` `160/173 PASS`, `0 reg`).

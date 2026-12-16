@@ -1,6 +1,6 @@
 # CapSurf 测试统计汇总（由 `test/stats.db` 自动生成，请勿手改）
 
-> 更新时间：`2026-12-16T04:28:49Z` | 数据源：`test/stats.db` (SQLite) | 管理脚本：`python3 scripts/stats_db.py`
+> 更新时间：`2026-12-16T04:33:58Z` | 数据源：`test/stats.db` (SQLite) | 管理脚本：`python3 scripts/stats_db.py`
 
 ## 1. WPT 全局精确去重汇总（按文件唯一主键 `suite, path`，零父子重叠）
 

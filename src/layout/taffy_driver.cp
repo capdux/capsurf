@@ -7822,7 +7822,7 @@ fn td_buildTaffySubtree(
             if (style.size.width.kind == .Percent) {
                 grid_pct_rec.pct_w = style.size.width.value;
                 style.size.width = taffy.Dimension.auto();
-                if (style.min_size.width.isAuto() && style.overflow.x == .Visible) {
+                if ((is_subgrid_cols || is_subgrid_rows) && style.min_size.width.isAuto() && style.overflow.x == .Visible) {
                     style.min_size.width = taffy.Dimension.length(0.0);
                 }
                 has_grid_pct_rec = true;
@@ -8774,7 +8774,7 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
-            if (orig_was_block && style.flex_wrap == .Wrap) {
+            if (orig_was_block && !is_vert_wm && style.flex_wrap == .Wrap) {
                 is_ifc_wrap_block = true;
                 const parent_is_grid = node.parent != NULL_BOX_ID
                     && ctx.box_tree.nodes.items[@as(usize, node.parent)].style.display.isGridContainer();
@@ -8798,7 +8798,7 @@ fn td_buildTaffySubtree(
                 if (child_is_text.items[ak]) any_text = true;
                 if (child_is_box_only.items[ak]) any_box_only = true;
             }
-            if (!ctx.doc.in_quirks_mode && !any_text && any_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
+            if (!is_vert_wm && !ctx.doc.in_quirks_mode && !any_text && any_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
                 let strut_s = taffy.Style{};
                 strut_s.size.width = taffy.Dimension.length(0.0);
                 strut_s.size.height = taffy.Dimension.length(parent_strut_bl);
