@@ -9721,6 +9721,39 @@ fn createImageBitmapObject(ctx: *JSContext, width: u32, height: u32, src_rgba: [
     return obj;
 }
 
+pub fn getImageBitmapClassId(): u32 {
+    return g_image_bitmap_class_id;
+}
+
+pub fn cloneImageBitmapJS(ctx: *JSContext, val: JSValue): JSValue {
+    const ptr = JS_GetOpaque(val, g_image_bitmap_class_id);
+    if (ptr == null) return jsUndefined();
+    const ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr.?)) };
+    if (ib.closed) {
+        return webidlThrowDOMException(ctx, "ImageBitmap is detached.", "DataCloneError");
+    }
+    return createImageBitmapObject(ctx, ib.width, ib.height, ib.rgba);
+}
+
+pub fn transferImageBitmapJS(ctx: *JSContext, val: JSValue): JSValue {
+    const ptr = JS_GetOpaque(val, g_image_bitmap_class_id);
+    if (ptr == null) return jsUndefined();
+    let ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr.?)) };
+    if (ib.closed) {
+        return webidlThrowDOMException(ctx, "ImageBitmap is already detached.", "DataCloneError");
+    }
+    const cloned = createImageBitmapObject(ctx, ib.width, ib.height, ib.rgba);
+    if (jsIsException(cloned)) return cloned;
+    if (ib.rgba.len > 0) {
+        std.heap.c_allocator.free(ib.rgba);
+        ib.rgba = [];
+    }
+    ib.width = 0;
+    ib.height = 0;
+    ib.closed = true;
+    return cloned;
+}
+
 fn cropImageBitmap(ctx: *JSContext, src_rgba: []const u8, src_w: u32, src_h: u32, has_crop: bool, sx: i32, sy: i32, sw: i32, sh: i32): JSValue {
     if (!has_crop) {
         return createImageBitmapObject(ctx, src_w, src_h, src_rgba);

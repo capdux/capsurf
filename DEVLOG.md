@@ -6192,3 +6192,6 @@
 ### Phase 1761 (2026-12-16)
 - 突破 **`10,563 / 11,795 = 89.6%`**（本会话累计 **`+32 PASS / +601 子测试 / 0 新增回退`**，距 `90.0%` 仅差 **53** 个文件）。
 - **`cors/` 达成 `21/21 (100% SLAM)`**（本会话第 **5** 个满贯目录）；`intersection-observer/v2/` 推进至 `37/38`（修复 `iframe` `win.onload` 双重触发）。
+
+### Phase 1762–1763 (2026-12-16)
+- 2 秒回归门禁拦截并回退 `window_kbd_focus_impl.cp` 引发的 `postMessage` `-19` 回退；保留 `ImageBitmap` transfer/clone、`wptApplySubVarsAlloc` 与 iframe `eval` 间接调用修复（`postMessage_cross_domain_image_transfer_2d.sub.htm` 转绿，`io-v2/cross-origin*` `2/2` 零回退）。

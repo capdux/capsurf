@@ -85,6 +85,7 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 import { cloneBlobOrFileJS, encodeBlobToPayloadJS } from "./blob_file_impl.cp";
+import { getImageBitmapClassId, transferImageBitmapJS, cloneImageBitmapJS } from "./canvas2d_impl.cp";
 
 @c {
     fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
@@ -1124,6 +1125,15 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         return cloned_blob;
     }
 
+    // ImageBitmap
+    const ib_cid = getImageBitmapClassId();
+    if (ib_cid != 0 && JS_GetOpaque(v, ib_cid) != null) {
+        const ib_clone = cloneImageBitmapJS(ctx, v);
+        if (jsIsException(ib_clone)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ib_clone) }) catch {};
+        return ib_clone;
+    }
+
     // ImageData
     if (isInstanceOfGlobal(ctx, v, "ImageData")) {
         const global = JS_GetGlobalObject(ctx);
@@ -1344,6 +1354,15 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: jsNull() }) catch {};
                 ab_transfers.append(alloc, item) catch {
                     JS_FreeValue(ctx, item);
+                };
+            } else if (getImageBitmapClassId() != 0 && JS_GetOpaque(item, getImageBitmapClassId()) != null) {
+                const cloned_ib = transferImageBitmapJS(ctx, item);
+                JS_FreeValue(ctx, item);
+                if (jsIsException(cloned_ib)) {
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_ib }) catch {
+                    JS_FreeValue(ctx, cloned_ib);
                 };
             } else {
                 JS_FreeValue(ctx, item);

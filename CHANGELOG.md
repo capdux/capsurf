@@ -8714,3 +8714,9 @@
 - `src/js/impl/html_image_iframe_impl.cp`: Eliminated duplicate `win.onload` invocation in `iiFireIframeLoadEvent`.
 - `src/js/impl/observer_impl.cp`: Added `skew`/`skewX`/`skewY` parsing and non-translation `transform` check in `hasAncestorVisualEffect` (`intersection-observer/v2/` 34→37/38, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,563/11,795 = 89.6%`, `FAIL=1,216`, `TIMEOUT=16`, `subtests PASS=1,635,923`).
+
+### Phase 1762–1763 (2026-12-16)
+- `src/js/impl/canvas2d_impl.cp`, `src/js/impl/messaging_impl.cp`: Added `getImageBitmapClassId`/`cloneImageBitmapJS`/`transferImageBitmapJS` and wired `ImageBitmap` into `structuredCloneInternal` (`postMessage_cross_domain_image_transfer_2d.sub.htm` PASS).
+- `src/eval/wpt_native_runner.cp`: Called `wptApplySubVarsAlloc` inside `wptNativeLoadFixture` for `.sub.html` iframe templates.
+- `src/js/impl/html_image_iframe_impl.cp`: Returned `false` for `prop === "eval"` in `with (__capsurf_scope)` Proxy `has` trap.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,563/11,795 = 89.6%`, `FAIL=1,216`, `TIMEOUT=16`, `subtests PASS=1,635,925`).

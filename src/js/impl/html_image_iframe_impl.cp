@@ -3596,7 +3596,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          var scopeWin = (typeof Proxy === "function" && doc && typeof doc.getElementById === "function")
             \\            ? new Proxy(win, {
             \\                has: function (t, prop) {
-            \\                  if (prop === Symbol.unscopables) return false;
+            \\                  if (prop === Symbol.unscopables || prop === "eval") return false;
             \\                  if (prop in t) return true;
             \\                  if (typeof prop === "string" && prop !== "undefined" && prop !== "constructor" && prop !== "prototype" && prop !== "__proto__") {
             \\                    try {

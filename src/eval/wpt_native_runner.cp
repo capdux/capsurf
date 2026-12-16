@@ -275,7 +275,13 @@ fn wptIsBinaryResource(path: []const u8): bool {
     defer alloc.free(full_path);
     const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
     defer alloc.free(content);
-    return JS_NewStringLen(raw_ctx, content.ptr, content.len);
+    let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
+    defer if (sb := sub_buf) alloc.free(sb);
+    let out_body: []const u8 = content;
+    if (sb := sub_buf) {
+        out_body = sb;
+    }
+    return JS_NewStringLen(raw_ctx, out_body.ptr, out_body.len);
 }
 
 @c fn wptNativeLoadBinaryFixture(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
