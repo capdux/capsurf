@@ -2892,6 +2892,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, obj_proto);
     webidlDefineGetterSetter(ctx, obj_proto, "contentWindow", qjs_object_content_window_get, null);
+    webidlDefineGetterSetter(ctx, obj_proto, "contentDocument", qjs_object_content_document_get, null);
+    webidlDefineMethod(ctx, obj_proto, "getSVGDocument", qjs_object_get_svg_document, 0);
 }
 
 fn isNestedBCDocMime(raw: []const u8): bool {
@@ -2958,6 +2960,30 @@ fn isNestedBCDocMime(raw: []const u8): bool {
         return jsNull();
     }
     return cw;
+}
+
+@c fn qjs_object_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
+    if (cached_doc.tag == JS_TAG_OBJECT) return cached_doc;
+    JS_FreeValue(ctx, cached_doc);
+    const cw = qjs_object_content_window_get(ctx, this_val, argc, argv);
+    defer JS_FreeValue(ctx, cw);
+    if (cw.tag != JS_TAG_OBJECT) return jsNull();
+    const doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
+    if (jsIsException(doc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    if (doc.tag == JS_TAG_OBJECT) return doc;
+    JS_FreeValue(ctx, doc);
+    return jsNull();
+}
+
+@c fn qjs_object_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return qjs_object_content_document_get(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_reflect_bool_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

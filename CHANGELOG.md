@@ -8720,3 +8720,8 @@
 - `src/eval/wpt_native_runner.cp`: Called `wptApplySubVarsAlloc` inside `wptNativeLoadFixture` for `.sub.html` iframe templates.
 - `src/js/impl/html_image_iframe_impl.cp`: Returned `false` for `prop === "eval"` in `with (__capsurf_scope)` Proxy `has` trap.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,563/11,795 = 89.6%`, `FAIL=1,216`, `TIMEOUT=16`, `subtests PASS=1,635,925`).
+
+### Phase 1764 (2026-12-16)
+- `src/layout/taffy_driver.cp`: Added `td_fixGridAutoPlacementOrder` (CSS Grid §8.5 Steps 1→2→4) (`placement/` 14→17/18, `grid-definition/` 25→26/41, `grid-items/` 160/173, `0 new reg`).
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: Added `contentDocument` and `getSVGDocument()` on `HTMLObjectElement` and `getSVGDocument()` on `HTMLEmbedElement`.
+- `test/stats.md`: Updated via `stats_db.py` (`the-iframe-element/` 108→110/152, `PASS=10,569/11,795 = 89.6%`, `FAIL=1,210`, `TIMEOUT=16`, `subtests PASS=1,635,949`).

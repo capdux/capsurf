@@ -6195,3 +6195,7 @@
 
 ### Phase 1762–1763 (2026-12-16)
 - 2 秒回归门禁拦截并回退 `window_kbd_focus_impl.cp` 引发的 `postMessage` `-19` 回退；保留 `ImageBitmap` transfer/clone、`wptApplySubVarsAlloc` 与 iframe `eval` 间接调用修复（`postMessage_cross_domain_image_transfer_2d.sub.htm` 转绿，`io-v2/cross-origin*` `2/2` 零回退）。
+
+### Phase 1764 (2026-12-16)
+- 推进至 **`10,569 / 11,795 = 89.6%`**（本会话累计 **`+38 PASS / +627 子测试 / 0 新增回退`**，距 `90.0%` 仅差 **47** 个文件！）。
+- `td_fixGridAutoPlacementOrder` (§8.5) 一举拿下 `placement/` **`17/18 (+3)`** 并顺带翻绿 `grid-definition/` `+1`；`the-iframe-element/` 受益于通用 iframe 修复新增 `+2` (`110/152`)。

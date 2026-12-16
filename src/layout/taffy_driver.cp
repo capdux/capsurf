@@ -1588,6 +1588,340 @@ fn td_isPureAreaIdent(raw: []const u8): bool {
     return true;
 }
 
+struct TdAutoPlaceItem {
+    tid: taffy.NodeId,
+    col_start: usize = 0,
+    col_end: usize = 1,
+    col_span: usize = 1,
+    row_start: usize = 0,
+    row_end: usize = 1,
+    row_span: usize = 1,
+    has_col: bool = false,
+    has_row: bool = false,
+}
+
+fn td_autoPlaceIsFree(
+    occ: []const bool,
+    stride: usize,
+    max_rows: usize,
+    c0: usize,
+    r0: usize,
+    cs: usize,
+    rs: usize,
+): bool {
+    if (c0 + cs > stride || r0 + rs > max_rows) return false;
+    let r = r0;
+    while (r < r0 + rs) : (r += 1) {
+        let c = c0;
+        while (c < c0 + cs) : (c += 1) {
+            if (occ[r * stride + c]) return false;
+        }
+    }
+    return true;
+}
+
+fn td_autoPlaceMark(
+    occ: []bool,
+    stride: usize,
+    max_rows: usize,
+    c0: usize,
+    r0: usize,
+    cs: usize,
+    rs: usize,
+) {
+    let r = r0;
+    while (r < r0 + rs && r < max_rows) : (r += 1) {
+        let c = c0;
+        while (c < c0 + cs && c < stride) : (c += 1) {
+            occ[r * stride + c] = true;
+        }
+    }
+}
+
+/// Implements CSS Grid §8.5 auto-placement ordering when a grid mixes items locked
+/// on the secondary axis only (e.g. `has_col && !has_row` in row flow) with fully-auto
+/// items (`!has_col && !has_row`). Taffy's built-in Pass 2b places both definite-row and
+/// definite-column items before auto items, violating §8.5 step 4 DOM-order placement.
+fn td_fixGridAutoPlacementOrder(
+    ctx: *TaffyDriverCtx,
+    grid_style: *const taffy.Style,
+    child_tids: []const taffy.NodeId,
+): ! {
+    if (child_tids.len < 2) return;
+    const is_col_flow = (grid_style.grid_auto_flow == .Column || grid_style.grid_auto_flow == .ColumnDense);
+    const is_dense = (grid_style.grid_auto_flow == .RowDense || grid_style.grid_auto_flow == .ColumnDense);
+    const exp_cols: u32 = @intCast(grid_style.grid_template_columns.len);
+    const exp_rows: u32 = @intCast(grid_style.grid_template_rows.len);
+
+    let items = std.ArrayListUnmanaged(TdAutoPlaceItem).empty;
+    defer items.deinit(ctx.allocator);
+
+    let has_secondary_only = false;
+    let has_both_auto = false;
+    let num_cols: usize = if (exp_cols > 0) @intCast(exp_cols) else 1;
+    let num_rows: usize = if (exp_rows > 0) @intCast(exp_rows) else 1;
+    let sum_col_spans: usize = 0;
+    let sum_row_spans: usize = 0;
+    let max_def_col_end: usize = num_cols;
+    let max_def_row_end: usize = num_rows;
+
+    for (tid of child_tids) {
+        const c_style_opt = ctx.taffy_tree.style(tid) catch null;
+        if (c_style := c_style_opt) {
+            if (c_style.position == .Absolute || c_style.position == .Fixed) continue;
+            // Let taffy handle grid-area shorthand or unresolved negative lines on implicit grids.
+            if (c_style.grid_area.len > 0) return;
+            if (exp_cols == 0) {
+                if ((c_style.grid_column.start.kind == .Line && c_style.grid_column.start.value < 0)
+                    || (c_style.grid_column.end.kind == .Line && c_style.grid_column.end.value < 0))
+                {
+                    return;
+                }
+            }
+            if (exp_rows == 0) {
+                if ((c_style.grid_row.start.kind == .Line && c_style.grid_row.start.value < 0)
+                    || (c_style.grid_row.end.kind == .Line && c_style.grid_row.end.value < 0))
+                {
+                    return;
+                }
+            }
+
+            const cr = td_resolveSubgridSpanInParent(
+                c_style.grid_column.start,
+                c_style.grid_column.end,
+                exp_cols,
+                grid_style.grid_template_column_names,
+            );
+            const rr = td_resolveSubgridSpanInParent(
+                c_style.grid_row.start,
+                c_style.grid_row.end,
+                exp_rows,
+                grid_style.grid_template_row_names,
+            );
+
+            const cs: usize = if (cr.span > 0) @intCast(cr.span) else 1;
+            const rs: usize = if (rr.span > 0) @intCast(rr.span) else 1;
+            const c0: usize = @intCast(cr.start_0);
+            const r0: usize = @intCast(rr.start_0);
+
+            const item = TdAutoPlaceItem{
+                tid: tid,
+                col_start: c0,
+                col_end: c0 + cs,
+                col_span: cs,
+                row_start: r0,
+                row_end: r0 + rs,
+                row_span: rs,
+                has_col: cr.is_definite_start,
+                has_row: rr.is_definite_start,
+            };
+
+            if (!is_col_flow && item.has_col && !item.has_row) has_secondary_only = true;
+            if (is_col_flow && item.has_row && !item.has_col) has_secondary_only = true;
+            if (!item.has_col && !item.has_row) has_both_auto = true;
+
+            if (item.has_col && item.col_end > num_cols) num_cols = item.col_end;
+            if (item.has_row && item.row_end > num_rows) num_rows = item.row_end;
+            if (cs > num_cols) num_cols = cs;
+            if (rs > num_rows) num_rows = rs;
+            if (item.has_col && item.col_end > max_def_col_end) max_def_col_end = item.col_end;
+            if (item.has_row && item.row_end > max_def_row_end) max_def_row_end = item.row_end;
+            sum_col_spans += cs;
+            sum_row_spans += rs;
+
+            items.append(ctx.allocator, item)?;
+        }
+    }
+
+    if (!has_secondary_only || !has_both_auto || items.items.len < 2) return;
+
+    const max_cols: usize = if (!is_col_flow) num_cols else (max_def_col_end + sum_col_spans + 4);
+    const max_rows: usize = if (is_col_flow) num_rows else (max_def_row_end + sum_row_spans + 4);
+    if (max_cols == 0 || max_rows == 0 || max_cols > 512 || max_rows > 512 || max_cols * max_rows > 65536) return;
+
+    let occ = ctx.allocator.alloc(bool, max_cols * max_rows)?;
+    defer ctx.allocator.free(occ);
+    @memset(occ, false);
+
+    // Step 1: Place items definite on both axes.
+    for (it of items.items) {
+        if (it.has_col && it.has_row) {
+            td_autoPlaceMark(occ, max_cols, max_rows, it.col_start, it.row_start, it.col_span, it.row_span);
+        }
+    }
+
+    // Step 2: Place items definite on the primary axis only.
+    if (!is_col_flow) {
+        for (*it of items.items) {
+            if (it.has_row && !it.has_col) {
+                let c: usize = 0;
+                while (c + it.col_span <= max_cols) : (c += 1) {
+                    if (td_autoPlaceIsFree(occ, max_cols, max_rows, c, it.row_start, it.col_span, it.row_span)) {
+                        it.col_start = c;
+                        it.col_end = c + it.col_span;
+                        it.has_col = true;
+                        td_autoPlaceMark(occ, max_cols, max_rows, c, it.row_start, it.col_span, it.row_span);
+                        if (it.col_end > num_cols) num_cols = it.col_end;
+                        break;
+                    }
+                }
+            }
+        }
+    } else {
+        for (*it of items.items) {
+            if (it.has_col && !it.has_row) {
+                let r: usize = 0;
+                while (r + it.row_span <= max_rows) : (r += 1) {
+                    if (td_autoPlaceIsFree(occ, max_cols, max_rows, it.col_start, r, it.col_span, it.row_span)) {
+                        it.row_start = r;
+                        it.row_end = r + it.row_span;
+                        it.has_row = true;
+                        td_autoPlaceMark(occ, max_cols, max_rows, it.col_start, r, it.col_span, it.row_span);
+                        if (it.row_end > num_rows) num_rows = it.row_end;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 4: Place remaining items in DOM order with sparse/dense cursor.
+    let cur_c: usize = 0;
+    let cur_r: usize = 0;
+    if (!is_col_flow) {
+        for (*it of items.items) {
+            if (it.has_col && it.has_row) continue;
+            if (is_dense) {
+                cur_c = 0;
+                cur_r = 0;
+            }
+            if (it.has_col && !it.has_row) {
+                // Locked column, auto row.
+                let search_r: usize = cur_r;
+                if (!is_dense && it.col_start < cur_c) {
+                    search_r += 1;
+                }
+                let r: usize = search_r;
+                while (r + it.row_span <= max_rows) : (r += 1) {
+                    if (td_autoPlaceIsFree(occ, max_cols, max_rows, it.col_start, r, it.col_span, it.row_span)) {
+                        it.row_start = r;
+                        it.row_end = r + it.row_span;
+                        it.has_row = true;
+                        td_autoPlaceMark(occ, max_cols, max_rows, it.col_start, r, it.col_span, it.row_span);
+                        if (it.row_end > num_rows) num_rows = it.row_end;
+                        cur_r = r;
+                        cur_c = it.col_end;
+                        if (cur_c >= num_cols) {
+                            cur_c = 0;
+                            cur_r += 1;
+                        }
+                        break;
+                    }
+                }
+            } else {
+                // Both auto.
+                let placed = false;
+                let r: usize = cur_r;
+                while (r + it.row_span <= max_rows && !placed) : (r += 1) {
+                    let c: usize = if (r == cur_r) cur_c else 0;
+                    while (c + it.col_span <= num_cols) : (c += 1) {
+                        if (td_autoPlaceIsFree(occ, max_cols, max_rows, c, r, it.col_span, it.row_span)) {
+                            it.col_start = c;
+                            it.col_end = c + it.col_span;
+                            it.row_start = r;
+                            it.row_end = r + it.row_span;
+                            it.has_col = true;
+                            it.has_row = true;
+                            td_autoPlaceMark(occ, max_cols, max_rows, c, r, it.col_span, it.row_span);
+                            if (it.row_end > num_rows) num_rows = it.row_end;
+                            cur_r = r;
+                            cur_c = it.col_end;
+                            if (cur_c >= num_cols) {
+                                cur_c = 0;
+                                cur_r += 1;
+                            }
+                            placed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for (*it of items.items) {
+            if (it.has_col && it.has_row) continue;
+            if (is_dense) {
+                cur_c = 0;
+                cur_r = 0;
+            }
+            if (it.has_row && !it.has_col) {
+                // Locked row, auto column.
+                let search_c: usize = cur_c;
+                if (!is_dense && it.row_start < cur_r) {
+                    search_c += 1;
+                }
+                let c: usize = search_c;
+                while (c + it.col_span <= max_cols) : (c += 1) {
+                    if (td_autoPlaceIsFree(occ, max_cols, max_rows, c, it.row_start, it.col_span, it.row_span)) {
+                        it.col_start = c;
+                        it.col_end = c + it.col_span;
+                        it.has_col = true;
+                        td_autoPlaceMark(occ, max_cols, max_rows, c, it.row_start, it.col_span, it.row_span);
+                        if (it.col_end > num_cols) num_cols = it.col_end;
+                        cur_c = c;
+                        cur_r = it.row_end;
+                        if (cur_r >= num_rows) {
+                            cur_r = 0;
+                            cur_c += 1;
+                        }
+                        break;
+                    }
+                }
+            } else {
+                // Both auto.
+                let placed = false;
+                let c: usize = cur_c;
+                while (c + it.col_span <= max_cols && !placed) : (c += 1) {
+                    let r: usize = if (c == cur_c) cur_r else 0;
+                    while (r + it.row_span <= num_rows) : (r += 1) {
+                        if (td_autoPlaceIsFree(occ, max_cols, max_rows, c, r, it.col_span, it.row_span)) {
+                            it.col_start = c;
+                            it.col_end = c + it.col_span;
+                            it.row_start = r;
+                            it.row_end = r + it.row_span;
+                            it.has_col = true;
+                            it.has_row = true;
+                            td_autoPlaceMark(occ, max_cols, max_rows, c, r, it.col_span, it.row_span);
+                            if (it.col_end > num_cols) num_cols = it.col_end;
+                            cur_c = c;
+                            cur_r = it.row_end;
+                            if (cur_r >= num_rows) {
+                                cur_r = 0;
+                                cur_c += 1;
+                            }
+                            placed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Write back concrete 1-based line placements for all placed items.
+    for (it of items.items) {
+        if (!it.has_col || !it.has_row) continue;
+        if (c_style_val := ctx.taffy_tree.style(it.tid) catch null) {
+            let cs = c_style_val;
+            cs.grid_column.start = taffy.GridPlacement.line(@intCast(it.col_start + 1));
+            cs.grid_column.end = taffy.GridPlacement.line(@intCast(it.col_end + 1));
+            cs.grid_row.start = taffy.GridPlacement.line(@intCast(it.row_start + 1));
+            cs.grid_row.end = taffy.GridPlacement.line(@intCast(it.row_end + 1));
+            td_setStylePreservingTracks(ctx, it.tid, cs)?;
+        }
+    }
+}
+
 struct TdGridExplicitLines {
     cols: u32 = 0,
     rows: u32 = 0,
@@ -9102,6 +9436,10 @@ fn td_buildTaffySubtree(
         td_applyTableColWidths(ctx, node, &style, child_box_ids.items)?;
         td_applyCollapsedTableBorders(ctx, &style, child_box_ids.items)?;
         td_clampZeroWidthFixedTableCells(ctx, &style, child_box_ids.items)?;
+    }
+
+    if (node.style.display.isGridContainer() && child_taffy_ids.items.len > 1) {
+        td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items)?;
     }
 
     const tid = if (child_taffy_ids.items.len == 0)

@@ -3492,6 +3492,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defer JS_FreeValue(ctx, embed_proto);
     webidlDefineGetterSetter(ctx, embed_proto, "src", qjs_source_src_get, qjs_source_src_set);
     webidlDefineGetterSetter(ctx, embed_proto, "contentWindow", qjs_embed_content_window_get, null);
+    webidlDefineMethod(ctx, embed_proto, "getSVGDocument", qjs_embed_get_svg_document, 0);
     defineB3ReflectStr(ctx, embed_proto, "type", 2);
     defineB3ReflectStr(ctx, embed_proto, "width", 5);
     defineB3ReflectStr(ctx, embed_proto, "height", 6);
@@ -3649,6 +3650,26 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         return jsNull();
     }
     return cw;
+}
+
+@c fn qjs_embed_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
+    if (cached_doc.tag == JS_TAG_OBJECT) return cached_doc;
+    JS_FreeValue(ctx, cached_doc);
+    const cw = qjs_embed_content_window_get(ctx, this_val, argc, argv);
+    defer JS_FreeValue(ctx, cw);
+    if (cw.tag != JS_TAG_OBJECT) return jsNull();
+    const doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
+    if (jsIsException(doc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    if (doc.tag == JS_TAG_OBJECT) return doc;
+    JS_FreeValue(ctx, doc);
+    return jsNull();
 }
 
 @c fn qjs_register_html_classes_batch3(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
