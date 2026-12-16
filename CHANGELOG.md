@@ -8745,3 +8745,9 @@
 - `src/layout/projection.cp`: Removed spurious orthogonal scrollbar reservation in `computeScrollbarReservation` and subtracted padding from `scroll_w`/`scroll_h` in `child_cb_rect` (`sticky/` 88/99, `overlay/` 3/6, `0 new reg`).
 - `GEMINI.md`: Added Cron Audit #16.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,593/11,795 = 89.8%`, `FAIL=1,187`, `TIMEOUT=15`, `subtests PASS=1,636,202`).
+
+### Phase 1770 (2026-12-16)
+- `src/render/painter.cp`: Inset ancestor scrollport bounds by padding in `painterApplyStickyWalk` (`position-sticky-large-top-2.tentative.html` PASS; `sticky/` 88→89/99, `0 reg`).
+- `src/eval/wpt_native_runner.cp`: Handled `href="about:blank"` in reftest `<link rel="match"/"mismatch">` (`ink-overflow-001-print.html` PASS; `css/css-break/` 101→102/111, `0 reg`).
+- `src/layout/taffy_driver.cp`: Used explicit multicol `inline-size` and kept `break-inside: avoid` monolithic at column start (`grid-definition/` 32/41, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,595/11,795 = 89.8%`, `FAIL=1,185`, `TIMEOUT=15`, `subtests PASS=1,636,204`).

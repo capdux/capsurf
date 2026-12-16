@@ -9328,14 +9328,19 @@ fn painterApplyStickyWalk(
                 const oy = anc_st_ref.resolvedOverflowY();
                 const x_scrolls = (ox == OverflowMode.Auto || ox == OverflowMode.Scroll || ox == OverflowMode.Hidden);
                 const y_scrolls = (oy == OverflowMode.Auto || oy == OverflowMode.Scroll || oy == OverflowMode.Hidden);
+                const a_font = if (std.math.isFinite(anc_st_ref.font_size_px) && anc_st_ref.font_size_px > 0.0) anc_st_ref.font_size_px else 16.0;
                 if (!found_sp_x && x_scrolls) {
-                    sp_left = anc_vp_x[k] + anc_st_ref.border_left_width;
-                    sp_right = anc_vp_x[k] + anc_r.width - anc_st_ref.border_right_width;
+                    const a_pad_l = anc_st_ref.padding_left.resolvePx(anc_r.width, a_font, 16.0, vw, vh);
+                    const a_pad_r = anc_st_ref.padding_right.resolvePx(anc_r.width, a_font, 16.0, vw, vh);
+                    sp_left = anc_vp_x[k] + anc_st_ref.border_left_width + a_pad_l;
+                    sp_right = anc_vp_x[k] + anc_r.width - anc_st_ref.border_right_width - a_pad_r;
                     found_sp_x = true;
                 }
                 if (!found_sp_y && y_scrolls) {
-                    sp_top = anc_vp_y[k] + anc_st_ref.border_top_width;
-                    sp_bottom = anc_vp_y[k] + anc_r.height - anc_st_ref.border_bottom_width;
+                    const a_pad_t = anc_st_ref.padding_top.resolvePx(anc_r.width, a_font, 16.0, vw, vh);
+                    const a_pad_b = anc_st_ref.padding_bottom.resolvePx(anc_r.width, a_font, 16.0, vw, vh);
+                    sp_top = anc_vp_y[k] + anc_st_ref.border_top_width + a_pad_t;
+                    sp_bottom = anc_vp_y[k] + anc_r.height - anc_st_ref.border_bottom_width - a_pad_b;
                     found_sp_y = true;
                 }
                 if (found_sp_x && found_sp_y) break;

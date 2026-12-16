@@ -8213,15 +8213,26 @@ pub struct WptNativeRunner {
             let ri: usize = 0;
             while (ri < eff_count) : (ri += 1) {
                 if (eff_kinds[ri] != .match) continue;
-                const rel_ref = wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
+                const is_about_blank = std.ascii.eqlIgnoreCase(std.mem.trim(u8, eff_hrefs[ri], " \t\r\n"), "about:blank");
+                const rel_ref = if (is_about_blank) wptDupeString(allocator, "")? else wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
                 defer allocator.free(rel_ref);
-                const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
-                defer allocator.free(full_ref_path);
-
-                const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
-                if (ref_html_opt == null) continue;
-                const ref_html = ref_html_opt.?;
-                defer allocator.free(ref_html);
+                let ref_html_owned: ([]u8)? = null;
+                let ref_html: []const u8 = "";
+                if (!is_about_blank) {
+                    const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
+                    defer allocator.free(full_ref_path);
+                    ref_html_owned = wptReadFileAlloc(allocator, full_ref_path) catch null;
+                    if (rf := ref_html_owned) {
+                        ref_html = rf;
+                    } else {
+                        continue;
+                    }
+                }
+                defer {
+                    if (rf := ref_html_owned) {
+                        allocator.free(rf);
+                    }
+                }
                 any_ref_loaded = true;
 
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
@@ -8243,15 +8254,26 @@ pub struct WptNativeRunner {
             let ri: usize = 0;
             while (ri < eff_count) : (ri += 1) {
                 if (eff_kinds[ri] != .mismatch) continue;
-                const rel_ref = wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
+                const is_about_blank = std.ascii.eqlIgnoreCase(std.mem.trim(u8, eff_hrefs[ri], " \t\r\n"), "about:blank");
+                const rel_ref = if (is_about_blank) wptDupeString(allocator, "")? else wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
                 defer allocator.free(rel_ref);
-                const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
-                defer allocator.free(full_ref_path);
-
-                const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
-                if (ref_html_opt == null) continue;
-                const ref_html = ref_html_opt.?;
-                defer allocator.free(ref_html);
+                let ref_html_owned: ([]u8)? = null;
+                let ref_html: []const u8 = "";
+                if (!is_about_blank) {
+                    const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
+                    defer allocator.free(full_ref_path);
+                    ref_html_owned = wptReadFileAlloc(allocator, full_ref_path) catch null;
+                    if (rf := ref_html_owned) {
+                        ref_html = rf;
+                    } else {
+                        continue;
+                    }
+                }
+                defer {
+                    if (rf := ref_html_owned) {
+                        allocator.free(rf);
+                    }
+                }
                 any_ref_loaded = true;
 
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;

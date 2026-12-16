@@ -8536,8 +8536,25 @@ fn td_buildTaffySubtree(
                     mcol_container_inline = ah;
                 }
             }
+            let mcol_ah_opt: f32? = null;
+            if (ah2 := cur_avail_h) {
+                if (std.math.isFinite(ah2)) {
+                    mcol_ah_opt = ah2;
+                }
+            }
+            if (def_h := style.size.height.resolve(mcol_ah_opt)) {
+                if (std.math.isFinite(def_h) && def_h >= 0.0) {
+                    mcol_container_inline = def_h;
+                }
+            }
         } else {
             mcol_container_inline = if (std.math.isFinite(cur_cb_w)) cur_cb_w else if (std.math.isFinite(cur_avail_w)) cur_avail_w else ctx.viewport_w;
+            const mcol_aw_opt: f32? = if (std.math.isFinite(cur_cb_w)) cur_cb_w else null;
+            if (def_w := style.size.width.resolve(mcol_aw_opt)) {
+                if (std.math.isFinite(def_w) && def_w >= 0.0) {
+                    mcol_container_inline = def_w;
+                }
+            }
         }
         mcol_col_inline = @max(0.0, (mcol_container_inline - (mcol_n_f - 1.0) * mcol_gap) / mcol_n_f);
     }
@@ -12551,6 +12568,11 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     const first_cap = @max(0.0, col_block - cur_pos);
                     if (c_block <= first_cap + 0.001) {
                         cur_pos += c_block;
+                    } else if (avoid_inside) {
+                        // Monolithic break-inside:avoid box overflowing a column stays
+                        // in this column; the next sibling begins at the next column.
+                        col_idx += 1;
+                        cur_pos = 0.0;
                     } else {
                         let rem = c_block - first_cap;
                         col_idx += 1;
@@ -12563,7 +12585,7 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     }
                 }
 
-                if (c_m_end > 0.0) {
+                if (c_m_end > 0.0 && cur_pos > 0.001) {
                     if (cur_pos + c_m_end >= col_block - 0.001) {
                         col_idx += 1;
                         cur_pos = 0.0;
