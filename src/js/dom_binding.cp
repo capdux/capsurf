@@ -5017,6 +5017,25 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     }
     JS_FreeValue(ctx, ns_prop);
     if (is_html_ns) {
+        const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        if (owner_doc.tag == JS_TAG_OBJECT) {
+            const ct = JS_GetPropertyStr(ctx, owner_doc, "contentType");
+            if (ct.tag == -7) {
+                let ct_len: usize = 0;
+                const ct_cstr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
+                if (ct_cstr != null) {
+                    const ct_slice = unsafe { ct_cstr.?[0..ct_len] };
+                    if (ct_slice.len > 0 && !std.mem.eql(u8, ct_slice, "text/html")) {
+                        is_html_ns = false;
+                    }
+                    JS_FreeCString(ctx, ct_cstr.?);
+                }
+            }
+            JS_FreeValue(ctx, ct);
+        }
+        JS_FreeValue(ctx, owner_doc);
+    }
+    if (is_html_ns) {
         let cur_id = el.node_id;
         let depth: usize = 0;
         while (cur_id != NULL_NODE && @as(usize, cur_id) < doc.nodes.items.len && depth < 64) : (depth += 1) {

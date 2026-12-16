@@ -7283,11 +7283,20 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
                     wptMarkSyncXhrFailed(raw_ctx);
                     return jsNull();
                 }
-                const pf_s = wptJsValToAllocStr(raw_ctx, alloc, pf_resp) ?? "";
-                defer if (pf_s.len > 0) alloc.free(pf_s);
-                const pf_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(pf_s.ptr), pf_s.len, "<sync-pf>") };
+                let pf_len: usize = 0;
+                const pf_ptr = JS_ToCStringLen2(raw_ctx, &pf_len, pf_resp, 0);
+                if (pf_ptr == null) {
+                    wptMarkSyncXhrFailed(raw_ctx);
+                    return jsNull();
+                }
+                defer JS_FreeCString(raw_ctx, pf_ptr);
+                const pf_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(pf_ptr.?), pf_len, "<sync-pf>") };
                 if (jsIsException(pf_obj) || pf_obj.tag != JS_TAG_OBJECT) {
-                    if (!jsIsException(pf_obj)) JS_FreeValue(raw_ctx, pf_obj);
+                    if (jsIsException(pf_obj)) {
+                        JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+                    } else {
+                        JS_FreeValue(raw_ctx, pf_obj);
+                    }
                     wptMarkSyncXhrFailed(raw_ctx);
                     return jsNull();
                 }
@@ -7359,11 +7368,21 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
     }
 
     if (is_cross) {
-        const resp_s = wptJsValToAllocStr(raw_ctx, alloc, resp_val) ?? "";
-        defer if (resp_s.len > 0) alloc.free(resp_s);
-        const resp_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_s.ptr), resp_s.len, "<sync-cors>") };
+        let resp_len: usize = 0;
+        const resp_ptr = JS_ToCStringLen2(raw_ctx, &resp_len, resp_val, 0);
+        if (resp_ptr == null) {
+            JS_FreeValue(raw_ctx, resp_val);
+            wptMarkSyncXhrFailed(raw_ctx);
+            return jsNull();
+        }
+        defer JS_FreeCString(raw_ctx, resp_ptr);
+        const resp_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_ptr.?), resp_len, "<sync-cors>") };
         if (jsIsException(resp_obj) || resp_obj.tag != JS_TAG_OBJECT) {
-            if (!jsIsException(resp_obj)) JS_FreeValue(raw_ctx, resp_obj);
+            if (jsIsException(resp_obj)) {
+                JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+            } else {
+                JS_FreeValue(raw_ctx, resp_obj);
+            }
             JS_FreeValue(raw_ctx, resp_val);
             wptMarkSyncXhrFailed(raw_ctx);
             return jsNull();

@@ -8703,3 +8703,8 @@
 - `src/layout/taffy_driver.cp`: Passed `word_spacing_px` into `td_measureAhemText` / `td_measureLeafText` with `+0.01` wrap tolerance (`border-001.xht`, `border-003.xht` PASS; `css/CSS2/borders/` **135/135 100% SLAM**, `0 reg`).
 - `src/js/impl/cssom_computed_impl.cp`: Added `cmClampPlainRgbBytes` and unresolved `contrast-color(...)` fallback (`color-computed-rgb.html`, `contrast-color-function-calc-container.html` PASS, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,555/11,795 = 89.5%`, `FAIL=1,224`, `TIMEOUT=16`, `subtests PASS=1,635,885`).
+
+### Phase 1760 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`: Switched `wptNativeSyncXhr` `<sync-pf>`/`<sync-cors>` `JS_ParseJSON` inputs to NUL-terminated `JS_ToCStringLen2` and drained pending exceptions (`cors/` 17→20/21, `0 reg`).
+- `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: Scoped `tagName` ASCII uppercasing to `text/html` documents and set `_namespaceURI`/`_viaNS` in `qjs_parsed_element_ctor` (`Element-firstElementChild-namespace-xhtml.xhtml` PASS, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,559/11,795 = 89.5%`, `FAIL=1,220`, `TIMEOUT=16`, `subtests PASS=1,635,913`).

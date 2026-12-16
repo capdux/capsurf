@@ -1506,6 +1506,10 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         * = JS_SetPropertyStr(ctx, obj, "_qname", jsNewString(ctx, loc));
         const ns_js = if (has_ns_arg) JS_DupValue(ctx, unsafe { argv[2] }) else jsNewString(ctx, "http://www.w3.org/1999/xhtml");
         * = JS_SetPropertyStr(ctx, obj, "namespaceURI", ns_js);
+        if (has_ns_arg) {
+            * = JS_SetPropertyStr(ctx, obj, "_namespaceURI", JS_DupValue(ctx, unsafe { argv[2] }));
+            * = JS_SetPropertyStr(ctx, obj, "_viaNS", jsBool(true));
+        }
     } else {
         if (colon_idx := std.mem.indexOfScalar(u8, raw_name, ':')) {
             * = JS_SetPropertyStr(ctx, obj, "prefix", jsNewString(ctx, raw_name[0..colon_idx]));
