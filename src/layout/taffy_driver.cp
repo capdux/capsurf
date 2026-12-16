@@ -14360,7 +14360,24 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         const seed = ctx.grid_baseline_items.items[i];
         const seed_lay = ctx.taffy_tree.layout(seed.item_tid) catch continue;
         const seed_owner = td_liftBaselineItemToOwnerGrid(ctx, seed.grid_box_id, seed.is_row_axis);
-        const seed_track_pos: f32 = if (seed.is_row_axis) (
+        let grid_is_vert = false;
+        const grid_box_idx = @as(usize, seed_owner.owner_grid_box_id);
+        if (grid_box_idx < ctx.box_tree.nodes.items.len) {
+            const g_node = &ctx.box_tree.nodes.items[grid_box_idx];
+            const g_dom = if (g_node.dom_node != NULL_NODE) g_node.dom_node else g_node.owner_dom_node;
+            const g_wm = td_getNodeWritingMode(ctx, g_dom);
+            grid_is_vert = (g_wm == .VerticalLr || g_wm == .VerticalRl);
+        }
+        const seed_eff_x_axis = (seed.is_row_axis != grid_is_vert);
+        const seed_node = &ctx.box_tree.nodes.items[@as(usize, seed.item_box_id)];
+        const seed_eff_dom = if (seed_node.dom_node != NULL_NODE) seed_node.dom_node else seed_node.owner_dom_node;
+        const seed_wm = td_getNodeWritingMode(ctx, seed_eff_dom);
+        const seed_is_vert = (seed_wm == .VerticalLr || seed_wm == .VerticalRl);
+        // CSS Align 3 §9.3: Orthogonal items do not participate in baseline alignment
+        // along the perpendicular axis.
+        if (seed_eff_x_axis != seed_is_vert) continue;
+
+        const seed_track_pos: f32 = if (seed_eff_x_axis) (
             seed_owner.offset_x + (if (seed.is_last_baseline)
                 (seed_lay.location.x + seed_lay.size.width + seed_lay.margin.right)
             else
@@ -14371,10 +14388,6 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
             else
                 (seed_lay.location.y - seed_lay.margin.top))
         );
-
-        const seed_node = &ctx.box_tree.nodes.items[@as(usize, seed.item_box_id)];
-        const seed_eff_dom = if (seed_node.dom_node != NULL_NODE) seed_node.dom_node else seed_node.owner_dom_node;
-        const seed_wm = td_getNodeWritingMode(ctx, seed_eff_dom);
 
         let grp_idx: [64]usize = [0; 64];
         let grp_metric: [64]f32 = [0.0; 64];
@@ -14390,7 +14403,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
             const rec_owner = td_liftBaselineItemToOwnerGrid(ctx, rec.grid_box_id, rec.is_row_axis);
             if (rec_owner.owner_grid_box_id != seed_owner.owner_grid_box_id) continue;
             const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
-            const track_pos: f32 = if (rec.is_row_axis) (
+            const track_pos: f32 = if (seed_eff_x_axis) (
                 rec_owner.offset_x + (if (rec.is_last_baseline)
                     (lay.location.x + lay.size.width + lay.margin.right)
                 else
@@ -14406,16 +14419,17 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
             const item_node = &ctx.box_tree.nodes.items[@as(usize, rec.item_box_id)];
             const eff_dom = if (item_node.dom_node != NULL_NODE) item_node.dom_node else item_node.owner_dom_node;
             const item_wm = td_getNodeWritingMode(ctx, eff_dom);
-            if (rec.is_row_axis && ((seed_wm == .VerticalLr && item_wm == .VerticalRl) || (seed_wm == .VerticalRl && item_wm == .VerticalLr))) {
+            const is_vrl = (item_wm == .VerticalRl);
+            const is_vert = (item_wm == .VerticalLr || is_vrl);
+            if (seed_eff_x_axis != is_vert) continue;
+            if (seed_eff_x_axis && ((seed_wm == .VerticalLr && item_wm == .VerticalRl) || (seed_wm == .VerticalRl && item_wm == .VerticalLr))) {
                 continue;
             }
             visited[j] = true;
 
             const ov_suppress = item_node.style.overflow_x != .Visible || item_node.style.overflow_y != .Visible;
-            const is_vrl = (item_wm == .VerticalRl);
-            const is_vert = (item_wm == .VerticalLr || is_vrl);
             let metric: f32 = 0.0;
-            if (rec.is_row_axis) {
+            if (seed_eff_x_axis) {
                 // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box edge.
                 const synth_bl_x: f32 = if (is_vrl) lay.size.width else (if (rec.is_last_baseline) lay.size.width else 0.0);
                 let bl_x: f32 = synth_bl_x;
@@ -14427,8 +14441,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 else
                     (lay.margin.left + bl_x);
             } else {
-                // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box bottom edge;
-                // orthogonal vertical items do not have a horizontal baseline and must synthesize one.
+                // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box bottom edge.
                 const synth_bl = lay.size.height;
                 let bl: f32 = synth_bl;
                 if (!ov_suppress && item_node.kind != .Replaced && !is_vert) {
@@ -14458,7 +14471,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
                 const st = ctx.taffy_tree.style(rec.item_tid) catch continue;
                 let mut_st = st;
-                if (rec.is_row_axis) {
+                if (seed_eff_x_axis) {
                     if (rec.is_last_baseline) {
                         mut_st.margin.right = taffy.LengthPercentageAuto.length(lay.margin.right + shim);
                     } else {

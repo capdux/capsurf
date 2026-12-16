@@ -6219,3 +6219,7 @@
 ### Phase 1770 (2026-12-16)
 - 推进至 **`10,595 / 11,795 = 89.8%`**（本会话累计 **`+64 PASS / +882 子测试 / TIMEOUT 16→15 / 0 新增回退`**，距 **`10,600` 仅 5 个**，距 **`90.0%` (`10,616`) 仅 21 个**！）。
 - `sticky/` 推进至 `89/99`（`painterApplyStickyWalk` 补齐 padding 内缩）；`css/css-break/` 推进至 `102/111`（清零全站唯一 `reference file not found`）。
+
+### Phase 1771 (2026-12-16)
+- 推进至 **`10,597 / 11,795 = 89.8%`**（本会话累计 **`+66 PASS / +884 子测试 / TIMEOUT 16→15 / 0 新增回退`**，距 **`10,600` 仅 3 个**、距 **`90.0%` (`10,616`) 仅 19 个**！）。
+- `computeScrollMetricsWithScrollbars` 修复单轴 `overflow: auto` 误加正交滚动条，一举翻绿 `position-sticky-top-002/003.html`（`sticky/` 91/99）。

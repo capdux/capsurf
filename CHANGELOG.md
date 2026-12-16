@@ -8751,3 +8751,8 @@
 - `src/eval/wpt_native_runner.cp`: Handled `href="about:blank"` in reftest `<link rel="match"/"mismatch">` (`ink-overflow-001-print.html` PASS; `css/css-break/` 101→102/111, `0 reg`).
 - `src/layout/taffy_driver.cp`: Used explicit multicol `inline-size` and kept `break-inside: avoid` monolithic at column start (`grid-definition/` 32/41, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,595/11,795 = 89.8%`, `FAIL=1,185`, `TIMEOUT=15`, `subtests PASS=1,636,204`).
+
+### Phase 1771 (2026-12-16)
+- `src/layout/layout_model.cp`: Clamped `max_inflow_right`/`max_inflow_bottom` to `eff_cb_edge` in `computeScrollMetricsWithScrollbars` to eliminate spurious orthogonal 15px scrollbars (`position-sticky-top-002/003.html` PASS; `sticky/` 89→91/99, `0 reg`).
+- `src/layout/taffy_driver.cp`: Swapped physical axis on `grid_is_vert` and excluded orthogonal items in `td_applyGridBaselineAlignment` (`self-baseline/` 13/42, `grid-definition/` 32/41, `0 new reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,597/11,795 = 89.8%`, `FAIL=1,183`, `TIMEOUT=15`, `subtests PASS=1,636,206`).

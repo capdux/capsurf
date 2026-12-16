@@ -954,16 +954,20 @@ pub struct MoliLayoutTree {
         const origin_x = if (is_rtl) (pb.x + sb_w) else pb.x;
         let max_right = origin_x + client_w;
         let max_bottom = pb.y + client_h;
-        let max_inflow_right = node.content_box.x + node.content_box.width;
-        let max_inflow_bottom = node.content_box.y + node.content_box.height;
+        const cb_edge_r = node.content_box.x + node.content_box.width;
+        const cb_edge_b = node.content_box.y + node.content_box.height;
+        const eff_cb_edge_r = if (cb_edge_r > max_right) max_right else cb_edge_r;
+        const eff_cb_edge_b = if (cb_edge_b > max_bottom) max_bottom else cb_edge_b;
+        let max_inflow_right = eff_cb_edge_r;
+        let max_inflow_bottom = eff_cb_edge_b;
         _.accumulateSubtreeOverflow(box_id, &max_right, &max_bottom, &max_inflow_right, &max_inflow_bottom, 0);
 
         // CSS Overflow 3 §2.2: Add trailing padding when in-flow content extends past the content edge
         // (out-of-flow abspos children do not add block/inline-end padding to scrollable overflow).
-        const pad_r = @max(0.0, (pb.x + pb.width) - (node.content_box.x + node.content_box.width));
-        const pad_b = @max(0.0, (pb.y + pb.height) - (node.content_box.y + node.content_box.height));
-        const inflow_with_pad_r = if (max_inflow_right > node.content_box.x + node.content_box.width + 0.5) (max_inflow_right + pad_r) else max_inflow_right;
-        const inflow_with_pad_b = if (max_inflow_bottom > node.content_box.y + node.content_box.height + 0.5) (max_inflow_bottom + pad_b) else max_inflow_bottom;
+        const pad_r = @max(0.0, (pb.x + pb.width) - cb_edge_r);
+        const pad_b = @max(0.0, (pb.y + pb.height) - cb_edge_b);
+        const inflow_with_pad_r = if (max_inflow_right > eff_cb_edge_r + 0.5) (max_inflow_right + pad_r) else max_inflow_right;
+        const inflow_with_pad_b = if (max_inflow_bottom > eff_cb_edge_b + 0.5) (max_inflow_bottom + pad_b) else max_inflow_bottom;
         const eff_right = if (inflow_with_pad_r > max_right) inflow_with_pad_r else max_right;
         const eff_bottom = if (inflow_with_pad_b > max_bottom) inflow_with_pad_b else max_bottom;
         const raw_scroll_w = eff_right - origin_x;
