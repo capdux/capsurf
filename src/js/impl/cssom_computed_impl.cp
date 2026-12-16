@@ -2256,6 +2256,12 @@ fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val
         resolved_val = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", resolved_val, eff_cc) ?? resolved_val;
     }
     const norm_out = cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", resolved_val) ?? resolved_val;
+    if (cmStartsWithIgnoreCase(cmTrim(norm_out), "contrast-color(")) {
+        return "rgb(0, 0, 0)";
+    }
+    if (clamped_rgb := cmClampPlainRgbBytes(alloc, norm_out)) {
+        return clamped_rgb;
+    }
     if (std.mem.startsWith(u8, norm_out, "hwb(")) {
         const hwb_s = cmNormalizeHslOrHwbPercent(alloc, norm_out, "hwb(");
         return alloc.dupe(u8, hwb_s) catch norm_out;
@@ -3030,24 +3036,87 @@ fn cmNeedsCurColorNorm(val: []const u8): bool {
         cmIndexOfIgnoreCase(val, "contrast-color(") != null;
 }
 
+fn cmClampPlainRgbBytes(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
+    const tr = cmTrim(s);
+    const is_rgba = std.mem.startsWith(u8, tr, "rgba(") && tr.len > 6 && tr[tr.len - 1] == ')';
+    const is_rgb = std.mem.startsWith(u8, tr, "rgb(") && tr.len > 5 && tr[tr.len - 1] == ')';
+    if (!is_rgb && !is_rgba) return null;
+    const prefix_len: usize = if (is_rgba) 5 else 4;
+    const inner = tr[prefix_len .. tr.len - 1];
+    let parts: [4][]const u8 = ["", "", "", ""];
+    let cnt: usize = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= inner.len) : (i += 1) {
+        if (i == inner.len || inner[i] == ',') {
+            if (cnt >= 4) return null;
+            parts[cnt] = cmTrim(inner[start..i]);
+            cnt += 1;
+            start = i + 1;
+        }
+    }
+    if ((is_rgb && cnt != 3) || (is_rgba && cnt != 4)) return null;
+    let vals: [3]u64 = [0, 0, 0];
+    let needs_clamp = false;
+    let ci: usize = 0;
+    while (ci < 3) : (ci += 1) {
+        const tk = parts[ci];
+        if (tk.len == 0) return null;
+        let k: usize = 0;
+        while (k < tk.len) : (k += 1) {
+            if (!cmIsDigit(tk[k])) return null;
+        }
+        const v = std.fmt.parseInt(u64, tk, 10) catch return null;
+        if (v > 255) {
+            needs_clamp = true;
+            vals[ci] = 255;
+        } else {
+            vals[ci] = v;
+        }
+    }
+    if (!needs_clamp) return null;
+    if (is_rgba) {
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ vals[0], vals[1], vals[2], parts[3] }) catch null;
+    }
+    return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ vals[0], vals[1], vals[2] }) catch null;
+}
+
 fn cmIsValidRgbColorFast(s: []const u8): bool {
     if (std.mem.startsWith(u8, s, "rgb(") && s[s.len - 1] == ')') {
         const inner = s[4 .. s.len - 1];
         let commas: usize = 0;
+        let cur: u64 = 0;
         let i: usize = 0;
         while (i < inner.len) : (i += 1) {
             const c = inner[i];
-            if (c == ',') commas += 1 else if (!cmIsDigit(c) && c != ' ') return false;
+            if (c == ',') {
+                if (cur > 255) return false;
+                cur = 0;
+                commas += 1;
+            } else if (cmIsDigit(c)) {
+                cur = if (cur > 255) 256 else cur * 10 + @as(u64, c - '0');
+            } else if (c != ' ') {
+                return false;
+            }
         }
-        return commas == 2;
+        return commas == 2 && cur <= 255;
     }
     if (std.mem.startsWith(u8, s, "rgba(") && s[s.len - 1] == ')') {
         const inner = s[5 .. s.len - 1];
         let commas: usize = 0;
+        let cur: u64 = 0;
         let i: usize = 0;
         while (i < inner.len) : (i += 1) {
             const c = inner[i];
-            if (c == ',') commas += 1 else if (!cmIsDigit(c) && c != ' ' && c != '.') return false;
+            if (c == ',') {
+                if (commas < 3 && cur > 255) return false;
+                cur = 0;
+                commas += 1;
+            } else if (cmIsDigit(c)) {
+                if (commas < 3) cur = if (cur > 255) 256 else cur * 10 + @as(u64, c - '0');
+            } else if (c != ' ' && c != '.') {
+                return false;
+            }
         }
         return commas == 3;
     }

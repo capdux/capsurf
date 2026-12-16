@@ -1863,8 +1863,9 @@ fn td_isZeroWidthBidiControl(cp: u32): bool {
         cp == 0xFE0E || cp == 0xFE0F;
 }
 
-fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?, preserve_trailing_sp: bool): TextMeasureResult {
+fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?, preserve_trailing_sp: bool, word_spacing_px: f32): TextMeasureResult {
     const fsz = if (font_size_px > 0.0) font_size_px else 16.0;
+    const sp_w = @max(0.0, fsz + word_spacing_px);
     const eff_lh = if (line_h > 0.0) line_h else fsz;
     let has_max_w = false;
     let max_w: f32 = 0.0;
@@ -1906,7 +1907,7 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
         if (b0 == '\n') {
             if (word_w > 0.0) {
                 if (word_w > min_content_w) min_content_w = word_w;
-                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w + 0.01) {
                     if (cur_line_w > max_line_w) max_line_w = cur_line_w;
                     line_count += 1;
                     cur_line_w = word_w;
@@ -1931,7 +1932,7 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
         if (b0 == ' ' || b0 == '\t') {
             if (word_w > 0.0) {
                 if (word_w > min_content_w) min_content_w = word_w;
-                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+                if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w + 0.01) {
                     if (cur_line_w > max_line_w) max_line_w = cur_line_w;
                     line_count += 1;
                     cur_line_w = word_w;
@@ -1940,11 +1941,11 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
                 }
                 uncon_line_w += uncon_sp_w + word_w;
                 word_w = 0.0;
-                pending_sp_w = fsz;
-                uncon_sp_w = fsz;
+                pending_sp_w = sp_w;
+                uncon_sp_w = sp_w;
             } else {
-                pending_sp_w += fsz;
-                uncon_sp_w += fsz;
+                pending_sp_w += sp_w;
+                uncon_sp_w += sp_w;
             }
             continue;
         }
@@ -1952,7 +1953,7 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
     }
     if (word_w > 0.0) {
         if (word_w > min_content_w) min_content_w = word_w;
-        if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w) {
+        if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w + 0.01) {
             if (cur_line_w > max_line_w) max_line_w = cur_line_w;
             line_count += 1;
             cur_line_w = word_w;
@@ -1994,7 +1995,7 @@ fn td_measureLeafText(
         const fsz = if (node.style.parley_style.font_size >= 0.0 && std.math.isFinite(node.style.parley_style.font_size)) node.style.parley_style.font_size else 16.0;
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const preserve_sp = (node.style.parley_style.white_space == .Pre || node.style.parley_style.white_space == .PreWrap);
-        return td_measureAhemText(text, fsz, lh, max_w_opt, preserve_sp);
+        return td_measureAhemText(text, fsz, lh, max_w_opt, preserve_sp, node.style.parley_style.word_spacing);
     }
     let ps = node.style.parley_style;
     if (owner_dom != NULL_NODE) {
