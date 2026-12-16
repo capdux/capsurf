@@ -929,6 +929,14 @@ fn getFocusOffsetInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionDat
     return jsToUint32(ctx, prop_v);
 }
 
+fn clearLastSelControl(ctx: *JSContext, doc_opt: JSValue) {
+    const doc = resolveDoc(ctx, doc_opt);
+    defer JS_FreeValue(ctx, doc);
+    if (jsIsObj(doc)) {
+        * = unsafe { JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", jsNull()) };
+    }
+}
+
 fn removeAllRangesInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData) {
     const had_range = jsIsObj(data.range) || data.has_composed;
     if (jsIsObj(data.range)) {
@@ -937,6 +945,7 @@ fn removeAllRangesInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionDa
         data.range = jsNull();
     }
     clearComposedRange(ctx, data);
+    clearLastSelControl(ctx, data.doc);
     data.direction = DIR_NONE;
     if (had_range) {
         selScheduleChange(ctx, data);
@@ -1028,6 +1037,7 @@ fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, nod
     data.range = r;
     attachRangeSelection(ctx, sel_obj, r);
     setComposedRange(ctx, data, node, o, node, o);
+    clearLastSelControl(ctx, data.doc);
     data.direction = DIR_NONE;
     selFocusEditingHostIfNeeded(ctx, data, node);
     selScheduleChange(ctx, data);
@@ -1099,6 +1109,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     }
     data.range = new_range;
     attachRangeSelection(ctx, sel_obj, new_range);
+    clearLastSelControl(ctx, data.doc);
 
     if (jsSameObj(start_node, end_node) && start_offset == end_offset) {
         data.direction = DIR_NONE;
@@ -1281,6 +1292,7 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     const col_v = jsGetProp(ctx, range_obj, "collapsed");
     const is_col = jsToBool(ctx, col_v);
     JS_FreeValue(ctx, col_v);
+    clearLastSelControl(ctx, data.doc);
     data.direction = if (is_col) DIR_NONE else DIR_FORWARD;
     selScheduleChange(ctx, data);
     return jsUndefined();
@@ -2733,42 +2745,56 @@ fn walkNonInert(
     if (jsIsObj(doc)) {
         const ae = jsGetProp(ctx, doc, "activeElement");
         defer JS_FreeValue(ctx, ae);
+        let ctrl_el = jsNull();
+        defer JS_FreeValue(ctx, ctrl_el);
+        let ae_is_text_ctrl = false;
         if (jsIsObj(ae) && getNodeType(ctx, ae) == 1) {
             let tag_v = jsGetProp(ctx, ae, "tagName");
             if (tag_v.tag != JS_TAG_STRING) {
                 JS_FreeValue(ctx, tag_v);
                 tag_v = jsGetProp(ctx, ae, "localName");
             }
-            const is_input = jsStrEqIgnoreCase(ctx, tag_v, "input") || jsStrEqIgnoreCase(ctx, tag_v, "textarea");
+            ae_is_text_ctrl = jsStrEqIgnoreCase(ctx, tag_v, "input") || jsStrEqIgnoreCase(ctx, tag_v, "textarea");
             JS_FreeValue(ctx, tag_v);
-            if (is_input) {
-                const sv = jsGetProp(ctx, ae, "_selectionStart");
-                const s = jsToUint32(ctx, sv);
-                JS_FreeValue(ctx, sv);
-                const ev = jsGetProp(ctx, ae, "_selectionEnd");
-                const e = jsToUint32(ctx, ev);
-                JS_FreeValue(ctx, ev);
-                if (e > s) {
-                    const global = JS_GetGlobalObject(ctx);
-                    defer JS_FreeValue(ctx, global);
-                    const gvr = jsGetProp(ctx, global, "getValueRaw");
-                    let raw_val = jsUndefined();
-                    if (JS_IsFunction(ctx, gvr)) {
-                        let args: [1]JSValue = [ae];
-                        raw_val = jsClearException(ctx, JS_Call(ctx, gvr, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
-                    } else {
-                        raw_val = jsGetProp(ctx, ae, "_value");
-                        if (jsIsUndefined(raw_val)) {
-                            JS_FreeValue(ctx, raw_val);
-                            raw_val = jsGetProp(ctx, ae, "value");
-                        }
+            if (ae_is_text_ctrl) {
+                ctrl_el = JS_DupValue(ctx, ae);
+            }
+        }
+        if (!ae_is_text_ctrl) {
+            const last_ctrl = jsGetProp(ctx, doc, "_capsurfLastSelControl");
+            if (jsIsObj(last_ctrl) && isNodeInDocument(ctx, last_ctrl, doc)) {
+                ctrl_el = last_ctrl;
+            } else {
+                JS_FreeValue(ctx, last_ctrl);
+            }
+        }
+        if (jsIsObj(ctrl_el)) {
+            const sv = jsGetProp(ctx, ctrl_el, "_selectionStart");
+            const s = jsToUint32(ctx, sv);
+            JS_FreeValue(ctx, sv);
+            const ev = jsGetProp(ctx, ctrl_el, "_selectionEnd");
+            const e = jsToUint32(ctx, ev);
+            JS_FreeValue(ctx, ev);
+            if (e > s) {
+                const global = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, global);
+                const gvr = jsGetProp(ctx, global, "getValueRaw");
+                let raw_val = jsUndefined();
+                if (JS_IsFunction(ctx, gvr)) {
+                    let args: [1]JSValue = [ctrl_el];
+                    raw_val = jsClearException(ctx, JS_Call(ctx, gvr, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
+                } else {
+                    raw_val = jsGetProp(ctx, ctrl_el, "_value");
+                    if (jsIsUndefined(raw_val)) {
+                        JS_FreeValue(ctx, raw_val);
+                        raw_val = jsGetProp(ctx, ctrl_el, "value");
                     }
-                    JS_FreeValue(ctx, gvr);
-                    defer JS_FreeValue(ctx, raw_val);
-                    const s_val = if (jsIsNull(raw_val) || jsIsUndefined(raw_val)) jsNewString(ctx, "") else jsToStringVal(ctx, raw_val);
-                    defer JS_FreeValue(ctx, s_val);
-                    return jsStringSlice(ctx, s_val, s, e);
                 }
+                JS_FreeValue(ctx, gvr);
+                defer JS_FreeValue(ctx, raw_val);
+                const s_val = if (jsIsNull(raw_val) || jsIsUndefined(raw_val)) jsNewString(ctx, "") else jsToStringVal(ctx, raw_val);
+                defer JS_FreeValue(ctx, s_val);
+                return jsStringSlice(ctx, s_val, s, e);
             }
         }
     }
@@ -3006,6 +3032,18 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
     return jsUndefined();
 }
 
+@c fn qjs_capsurf_sel_set_directionless(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc >= 1 && jsIsObj(unsafe { argv[0] })) {
+        const ptr = JS_GetOpaque(unsafe { argv[0] }, g_selection_class_id);
+        if (p := ptr) {
+            const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
+            data.direction = DIR_NONE;
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_capsurf_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     let target_doc = if (argc >= 1 && jsIsObj(unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
@@ -3088,6 +3126,7 @@ pub fn registerSelectionClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, sel_proto);
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_getSelection", qjs_capsurf_get_selection, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_sel_set_directionless", qjs_capsurf_sel_set_directionless, 1);
     webidlDefineMethod(ctx, global_obj, "selOnRangeMutated", qjs_sel_on_range_mutated, 2);
     webidlDefineMethod(ctx, global_obj, "selOnNodeRemoved", qjs_sel_on_node_removed, 3);
 }

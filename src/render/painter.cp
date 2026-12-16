@@ -5037,11 +5037,57 @@ fn isSimpleLtrAsciiText(s: []const u8): bool {
     return true;
 }
 
+fn findEnclosingShadowHostForBidi(doc: *const Document, node_id: NodeId): NodeId {
+    let cur = doc.nodes.items[@as(usize, node_id)].parent;
+    let hops: usize = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && hops < 64) : (hops += 1) {
+        const cn = &doc.nodes.items[@as(usize, cur)];
+        if (cn.node_type == NodeType.Document && std.mem.eql(u8, cn.tag_name, "#shadow-root")) {
+            return cn.parent;
+        }
+        cur = cn.parent;
+    }
+    return NULL_NODE;
+}
+
+fn hasSlotAssignedNodesForBidi(doc: *const Document, slot_id: NodeId): NodeId {
+    if (slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return NULL_NODE;
+    const node = &doc.nodes.items[@as(usize, slot_id)];
+    if (node.node_type != NodeType.Element || !node.hasTag("slot")) return NULL_NODE;
+    const host_id = findEnclosingShadowHostForBidi(doc, slot_id);
+    if (host_id == NULL_NODE || @as(usize, host_id) >= doc.nodes.items.len) return NULL_NODE;
+    let lch = doc.nodes.items[@as(usize, host_id)].first_child;
+    while (lch != NULL_NODE && @as(usize, lch) < doc.nodes.items.len) {
+        const lcn = &doc.nodes.items[@as(usize, lch)];
+        if ((lcn.node_type == NodeType.Element || lcn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(lch) == slot_id) {
+            return host_id;
+        }
+        lch = lcn.next_sibling;
+    }
+    return NULL_NODE;
+}
+
+fn firstFlatChildContainerForBidi(doc: *const Document, node_id: NodeId): NodeId {
+    const node = &doc.nodes.items[@as(usize, node_id)];
+    if (node.node_type == NodeType.Element && node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
+        return node.shadow_root;
+    }
+    return node_id;
+}
+
 fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, block_is_rtl: bool, depth: usize): bool {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return false;
-    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, node_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, node_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == node_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Text) {
             if (!isSimpleLtrAsciiText(cn.text_content)) return true;
         } else if (cn.node_type == NodeType.Element) {
@@ -5059,6 +5105,7 @@ fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, 
 
 fn isBlockOrOutOfFlowForBidi(node: *const NodeData, st: *const ComputedStyle): bool {
     if (st.display.isNone()) return true;
+    if (st.display.isContents()) return false;
     if (st.position == CssPosition.Absolute || st.position == CssPosition.Fixed) return true;
     if (st.float_mode != FloatMode.None) return true;
     if (!st.display.isInline()) return true;
@@ -5069,9 +5116,17 @@ fn isBlockOrOutOfFlowForBidi(node: *const NodeData, st: *const ComputedStyle): b
 
 fn subtreeHasInlineBidiSignal(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return false;
-    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, node_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, node_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == node_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Text) {
             if (textHasBidiSignal(cn.text_content)) return true;
         } else if (cn.node_type == NodeType.Element) {
@@ -5090,9 +5145,17 @@ fn subtreeHasInlineBidiSignal(doc: *const Document, styles: []const ComputedStyl
 
 fn hasDirectInlineText(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: usize): bool {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return false;
-    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, node_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, node_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == node_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
             return true;
         } else if (cn.node_type == NodeType.Element) {
@@ -5110,7 +5173,7 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     const node = &doc.nodes.items[@as(usize, block_id)];
     if (node.node_type != NodeType.Element) return false;
     const st = &styles[@as(usize, block_id)];
-    if (st.display.isNone() || st.display.isInline()) return false;
+    if (st.display.isNone() || st.display.isInline() || st.display.isContents()) return false;
     if (st.writing_mode.isVertical()) return false;
     if (node.hasTag("svg") || node.hasTag("input") || node.hasTag("textarea") || node.hasTag("script") || node.hasTag("style")) return false;
     if (!hasDirectInlineText(doc, styles, block_id, 0)) return false;
@@ -5131,12 +5194,44 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     return false;
 }
 
+fn isSlottedUnderBidiBlock(doc: *const Document, styles: []const ComputedStyle, text_id: NodeId): bool {
+    let cur = text_id;
+    let crossed_slot = false;
+    let hops: usize = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && hops < 48) : (hops += 1) {
+        const dom_p = doc.nodes.items[@as(usize, cur)].parent;
+        const flat_p = doc.resolveFlatTreeParent(cur);
+        if (flat_p == NULL_NODE || @as(usize, flat_p) >= doc.nodes.items.len) return false;
+        if (flat_p != dom_p) {
+            crossed_slot = true;
+        }
+        const fp_node = &doc.nodes.items[@as(usize, flat_p)];
+        if (fp_node.node_type == NodeType.Element && @as(usize, flat_p) < styles.len) {
+            const fp_st = &styles[@as(usize, flat_p)];
+            if (isBlockOrOutOfFlowForBidi(fp_node, fp_st)) {
+                if (!crossed_slot) return false;
+                return needsBidiParagraphPaint(doc, styles, flat_p);
+            }
+        }
+        cur = flat_p;
+    }
+    return false;
+}
+
 fn findFirstVisibleTextRect(doc: *const Document, styles: []const ComputedStyle, rects: []const Rect, node_id: NodeId, depth: usize): Rect? {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return null;
     let best: Rect? = null;
-    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, node_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, node_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == node_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Text) {
             if (@as(usize, ch) < rects.len && rects[@as(usize, ch)].visible && rects[@as(usize, ch)].width > 0.0) {
                 const rc = rects[@as(usize, ch)];
@@ -5184,9 +5279,17 @@ fn collectInlineBidiItems(
     depth: usize,
 ) {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return;
-    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, node_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, node_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == node_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Text) {
             const ps = &styles[@as(usize, parent_style_id)];
             const raw_fill = if (ps.has_text_fill_color) ps.text_fill_color else ps.color;
@@ -5225,7 +5328,7 @@ fn collectInlineBidiItems(
             const is_rtl = cst.direction.isRtl();
             // Open directional formatting codes per CSS Writing Modes / HTML rendering spec
             if (ub == UnicodeBidi.Isolate) {
-                const open_cp = if (cst.is_dir_auto) CP_FSI else if (is_rtl) CP_RLI else CP_LRI;
+                const open_cp = if (is_rtl) CP_RLI else CP_LRI;
                 pushBidiItem(buf, count, BidiCharItem { cp: open_cp, visible: false });
             } else if (ub == UnicodeBidi.IsolateOverride) {
                 const iso_cp = if (is_rtl) CP_RLI else CP_LRI;
@@ -8085,21 +8188,25 @@ fn paintNodeRecursive(
             } else if (node.hasTag("textarea") && (textHasBidiSignal(display_text) || style.direction == Direction.Rtl || style.unicode_bidi != UnicodeBidi.Normal)) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const line_h = style.resolvedLineHeight();
-                const base_rtl = (style.direction == Direction.Rtl);
+                const is_plaintext = (style.unicode_bidi == UnicodeBidi.Plaintext);
+                const default_rtl = (style.direction == Direction.Rtl);
                 let line_it = std.mem.splitScalar(u8, display_text, '\n');
                 let cur_y = r.y + pad_t + 2.0;
                 while (line_part := line_it.next()) {
                     const lp = std.mem.trimEnd(u8, line_part, "\r");
                     if (lp.len > 0) {
                         let line_items: [1024]BidiCharItem = undefined;
+                        let line_cps: [1024]u32 = undefined;
                         let line_cnt: usize = 0;
                         let bi: usize = 0;
                         while (bi < lp.len && line_cnt < 1024) {
                             const cp = decodeUtf8Next(lp, &bi);
                             line_items[line_cnt] = BidiCharItem{ cp: cp, color: draw_color, font_size: fsz, visible: true };
+                            line_cps[line_cnt] = cp;
                             line_cnt += 1;
                         }
                         if (line_cnt > 0) {
+                            const base_rtl = if (is_plaintext) resolveParagraphFirstStrong(line_cps[0..line_cnt]).isRtl() else default_rtl;
                             drawBidiParagraphLine(canvas, line_items[0..line_cnt], base_rtl, r.x + pad_l + 2.0, cur_y, fsz, active_clip);
                         }
                     }
@@ -8297,7 +8404,7 @@ fn paintNodeRecursive(
         if (is_textarea) {
             return;
         }
-    } else if (!skip_inline_text && node.node_type == NodeType.Text && node.text_content.len > 0) {
+    } else if (!skip_inline_text && node.node_type == NodeType.Text && node.text_content.len > 0 && !isSlottedUnderBidiBlock(doc, styles, node_id)) {
         const parent_id = node.parent;
         const parent_vis = if (parent_id != NULL_NODE && @as(usize, parent_id) < styles.len) (styles[@as(usize, parent_id)].visibility == Visibility.Visible) else true;
         if (parent_vis && r.visible) {

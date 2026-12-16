@@ -6097,3 +6097,7 @@
 - **三路合批单次构建创单阶段 `+62 PASS / 0 REG` 新高**：将总通过数一口气从 `10,403 (88.2%)` 拉升至 **`10,465 / 11,795 (88.7% 总计 / 88.9% 可跑)`**，距 `10,500` / `89.0%` 仅剩 **35** 个文件！
 - **多列片段化与 Quirks 布局双线告捷**：`css/css-break/` 与 `css/css-break/flexbox/` 双双踢出 Top 12，拿下 `css/css-break/grid/` 6/6 满贯；`quirks/` 7 项布局目标 7/7 全部一次通过且标准模式零回退。
 - **编译踩坑补充**：`Display` 无 `.isBlock()` 方法，判断常规块级盒使用 `(!cs.display.is_keyword && cs.display.pair.outside == .Block && cs.display.pair.inside == .Flow)`。
+
+### Phase 1720 (2026-12-16)
+- **双历史里程碑同日达成：`PASS = 10,500 / 11,795 (89.0%)` & `PENDING = 0`**：全库 11,795 个 WPT 文件全部完成实测落库，无任何悬空 PENDING 项；`html/dom/elements/global-attributes/` 净增 +16 直接踢出 Top 12，距 **`90.0%` (`10,616 PASS`)** 仅剩 **116** 个文件！
+- **下轮待查**：`shadow-dom/` 中 11 个旧 PASS 用例在独立重测中出现 `not a function`（与 Phase 1716 复现一致，说明前序某次 `runtime.js`/DOM 改动引入的共性缺失方法），下轮安排 1 路子智能体一举定位并连同 `shadow-dom/` 剩余 27 项一并收口。

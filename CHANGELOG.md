@@ -8590,3 +8590,8 @@
 - `src/js/impl/url_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/node_core_impl.cp`: 18 WHATWG URL / UTS46 / Hyperlink fixes + non-main document `baseURI` fallback (`url/` 20→26/34, +6).
 - `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: ISO-2022-JP encoder state machine, `iso-8859-2`/`gb18030` query encoding, BOM priority sniffing, `/text-plain-charset.py` 168 single-byte labels (`encoding/` 35→40/49, +5).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,465/11,795 = 88.7%`, `FAIL=1,287`, `PENDING=25`, `subtests PASS=1,631,941`).
+
+## Phase 1720 (2026-12-16) — `10,500 PASS (89.0%)` & `PENDING = 0` Milestone (`+21/-2 = +19 NET`, `global-attributes` +16 net, `selection` +3)!
+- `src/css/bidi.cp`, `src/render/painter.cp`: Shadow DOM / `<slot>` flat-tree BiDi paragraph painting & direction resolution, `<input>` value first-strong char, `<textarea dir="auto">` per-line `plaintext` direction (`html/dom/elements/global-attributes/` 111→127/146, +16 net).
+- `src/js/impl/selection_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Click/dblclick/triple-click/drag selection & `user-select`, `<input>`/`<textarea>` Backspace/Delete & word-motion, contenteditable cross-inline editing, Shadow Tree `selectionchange` (`selection/` 65→68/84, +3, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,500/11,795 = 89.0%`, `FAIL=1,277`, `PENDING=0`, `subtests PASS=1,632,405`).

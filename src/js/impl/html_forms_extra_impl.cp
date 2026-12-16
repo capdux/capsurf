@@ -2214,6 +2214,34 @@ fn feSetValueRaw(ctx: *JSContext, el: JSValue, new_val: JSValue) {
     return jsUndefined();
 }
 
+fn feIsInShadowTree(ctx: *JSContext, el: JSValue): bool {
+    if (!feIsObj(el)) return false;
+    let cur = JS_DupValue(ctx, el);
+    let guard: usize = 0;
+    while (feIsObj(cur) && guard < 1024) : (guard += 1) {
+        const p = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        if (!feIsObj(p)) {
+            JS_FreeValue(ctx, p);
+            const nt_v = unsafe { JS_GetPropertyStr(ctx, cur, "nodeType") };
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, nt_v);
+            JS_FreeValue(ctx, nt_v);
+            let is_shadow = false;
+            if (nt == 11) {
+                const h = unsafe { JS_GetPropertyStr(ctx, cur, "host") };
+                is_shadow = feIsObj(h);
+                JS_FreeValue(ctx, h);
+            }
+            JS_FreeValue(ctx, cur);
+            return is_shadow;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 @c fn qjs_sel_fire_selectionchange(
     ctx: *JSContext,
     this_val: JSValue,
@@ -2226,18 +2254,37 @@ fn feSetValueRaw(ctx: *JSContext, el: JSValue, new_val: JSValue) {
     const el = unsafe { func_data[0] };
     if (!feIsObj(el)) return jsUndefined();
     unsafe { * = JS_SetPropertyStr(ctx, el, "_selectionChangeScheduled", jsBool(false)); }
+    const in_shadow = feIsInShadowTree(ctx, el);
+    let dispatch_target = JS_DupValue(ctx, el);
+    if (in_shadow) {
+        let doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (!feIsObj(doc)) {
+            JS_FreeValue(ctx, doc);
+            const g = JS_GetGlobalObject(ctx);
+            doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            JS_FreeValue(ctx, g);
+        }
+        if (feIsObj(doc)) {
+            JS_FreeValue(ctx, dispatch_target);
+            dispatch_target = doc;
+        } else {
+            JS_FreeValue(ctx, doc);
+        }
+    }
+    defer JS_FreeValue(ctx, dispatch_target);
+
     const init_obj = JS_NewObject(ctx);
     unsafe {
-        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(!in_shadow));
         * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
-        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(!in_shadow));
     }
     const type_js = jsNewString(ctx, "selectionchange");
     const ev = feNewGlobal2(ctx, "Event", type_js, init_obj);
     JS_FreeValue(ctx, type_js);
     JS_FreeValue(ctx, init_obj);
     if (!jsIsException(ev) && feIsObj(ev)) {
-        feDispatchTrustedOrNormal(ctx, el, ev);
+        feDispatchTrustedOrNormal(ctx, dispatch_target, ev);
     } else if (jsIsException(ev)) {
         feClearExc(ctx);
     }
@@ -2423,6 +2470,23 @@ fn feCallMethod3Or2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSVa
         * = JS_SetPropertyStr(ctx, this_val, "_selectionStart", jsInt(@as(i32, @intCast(a))));
         * = JS_SetPropertyStr(ctx, this_val, "_selectionEnd", jsInt(@as(i32, @intCast(b))));
         * = JS_SetPropertyStr(ctx, this_val, "_selectionDirection", jsNewString(ctx, dir_out));
+    }
+    {
+        const g = JS_GetGlobalObject(ctx);
+        const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        JS_FreeValue(ctx, g);
+        if (feIsObj(doc)) {
+            if (b > a) {
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", JS_DupValue(ctx, this_val)); }
+            } else {
+                const cur_last = unsafe { JS_GetPropertyStr(ctx, doc, "_capsurfLastSelControl") };
+                if (feSameObj(cur_last, this_val)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", jsNull()); }
+                }
+                JS_FreeValue(ctx, cur_last);
+            }
+        }
+        JS_FreeValue(ctx, doc);
     }
     feScheduleSelectEvents(ctx, this_val, range_changed);
     return jsUndefined();

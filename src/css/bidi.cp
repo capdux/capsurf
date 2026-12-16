@@ -262,7 +262,7 @@ fn scanFirstStrongDescendant(doc: *const Document, node_id: NodeId, depth: usize
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 64) {
         return null;
     }
-    if (doc.nodes.items[@as(usize, node_id)].node_type == NodeType.Element && doc.nodes.items[@as(usize, node_id)].hasTag("slot")) {
+    if (depth == 0 && doc.nodes.items[@as(usize, node_id)].node_type == NodeType.Element && doc.nodes.items[@as(usize, node_id)].hasTag("slot")) {
         let any_assigned = false;
         const found_slot = scanSlotAssignedForFirstStrong(doc, node_id, depth, &any_assigned);
         if (any_assigned) return found_slot;
@@ -295,6 +295,21 @@ fn scanFirstStrongDescendant(doc: *const Document, node_id: NodeId, depth: usize
 /// HTML Standard "The directionality" for `dir="auto"`:
 /// Finds the first strong character in descendants (excluding dir-attributed descendants, <bdi>, <script>, <style>, <textarea>).
 pub fn resolveFirstStrongDirection(doc: *const Document, root_id: NodeId): Direction {
+    if (root_id != NULL_NODE && @as(usize, root_id) < doc.nodes.items.len) {
+        const rn = &doc.nodes.items[@as(usize, root_id)];
+        if (rn.node_type == NodeType.Element && rn.hasTag("input")) {
+            if (val := rn.getAttribute("value")) {
+                let i: usize = 0;
+                while (i < val.len) {
+                    const cp = decodeUtf8Next(val, &i);
+                    const cls = bidiClassOf(cp);
+                    if (cls == BidiClass.L) return Direction.Ltr;
+                    if (cls == BidiClass.R || cls == BidiClass.AL) return Direction.Rtl;
+                }
+            }
+            return Direction.Ltr;
+        }
+    }
     if (found := scanFirstStrongDescendant(doc, root_id, 0)) {
         return found;
     }
