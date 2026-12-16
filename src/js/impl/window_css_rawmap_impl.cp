@@ -3051,6 +3051,9 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     const var_seq_map = rwGetPropStr(ctx, computed_map, "_varDeclSeq");
     defer JS_FreeValue(ctx, var_seq_map);
     const has_var_seq = rwIsValidObj(var_seq_map);
+    const imp_keys_set = rwGetPropStr(ctx, computed_map, "_importantKeys");
+    defer JS_FreeValue(ctx, imp_keys_set);
+    const has_imp_keys = rwIsValidObj(imp_keys_set);
 
     let restored_from_shorthand: std.StringHashMapUnmanaged(u8) = .empty;
 
@@ -3285,6 +3288,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         defer JS_FreeValue(ctx, exp);
                         if (JS_IsArray(exp)) {
                             const sh_seq = if (has_var_seq) rwGetIntProp(ctx, var_seq_map, rwDupeZ(alloc, item.key).ptr, 0) else 0;
+                            const sh_imp = has_imp_keys && rwSetHasStr(ctx, imp_keys_set, item.key);
                             const elen = rwGetArrayLen(ctx, exp);
                             let ei: u32 = 0;
                             while (ei < elen) : (ei += 1) {
@@ -3297,11 +3301,16 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 defer JS_FreeValue(ctx, p1);
                                 if (JS_ToBool(ctx, p0) > 0 && p1.tag != JS_TAG_UNDEFINED) {
                                     const pk = rwToStringOrEmpty(ctx, alloc, p0);
+                                    const pk_imp = has_imp_keys && rwSetHasStr(ctx, imp_keys_set, pk);
+                                    if (pk_imp && !sh_imp) continue;
                                     const pk_kz = if (has_var_seq) rwDupeZ(alloc, pk) else rwDupeZ(alloc, "");
                                     const pk_seq = if (has_var_seq) rwGetIntProp(ctx, var_seq_map, pk_kz.ptr, 0) else 0;
-                                    if (!rwMapHas(ctx, computed_map, pk) || (sh_seq > 0 && sh_seq > pk_seq)) {
+                                    if (!rwMapHas(ctx, computed_map, pk) || (sh_imp && !pk_imp) || (sh_seq > 0 && sh_seq > pk_seq)) {
                                         const pv = rwToStringOrEmpty(ctx, alloc, p1);
                                         rwMapSetStr(ctx, computed_map, pk, pv);
+                                        if (sh_imp && has_imp_keys) {
+                                            rwSetAddStr(ctx, imp_keys_set, pk);
+                                        }
                                         if (has_var_seq && sh_seq > 0) {
                                             * = JS_SetPropertyStr(ctx, var_seq_map, pk_kz.ptr, jsInt(sh_seq));
                                         }

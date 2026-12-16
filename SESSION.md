@@ -11633,3 +11633,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **2026-12-16 Phase 1730–1731** (`+0 PASS / 0 REG`, 基础底座 243 文件零回退):
   - 合入 `test_driver.bless()` / `click()` / `send_keys()` / `action_sequence()` 瞬态用户激活态桥接（`__capsurf_grant_user_activation`，500ms 自动复位）与 iframe 异步回调/定时器/`win.open`/`onload`/内联事件处理器全链路压栈 `__capsurf_active_window_stack`（[wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)、[window_tail_globals_impl.cp](file:///data/dev/capsurf/src/js/impl/window_tail_globals_impl.cp)、[html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)）。
   - **回归门禁精准止损**：`1730B`（`cascade.cp`/`painter.cp` `backdrop-filter`）虽新增 +5 但触发 `filter-effects` 15 项回退，已干净 `git checkout --` 回滚，保障 **0 回退**合入。
+
+- **2026-12-16 Phase 1732–1733** (`+4 PASS / 0 REG` → **`10,523 / 11,795 = 89.2%`** | `FAIL=1,256` | `TIMEOUT=16` | `PENDING=0` | `subtests PASS=1,635,096`, **距 `90.0%` 仅差 93 个文件！**):
+  - **`css/css-variables/` `219→221/224 (98.7%, +2, 0 reg!)`**: 自定义属性定界符配平校验与 `var()` shorthand `_importantKeys` 保护，翻盘 `test_variable_legal_values.html`、`variable-substitution-shorthands.html`（[cssom_rules_impl.cp](file:///data/dev/capsurf/src/js/impl/cssom_rules_impl.cp)、[window_css_rawmap_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_rawmap_impl.cp)）。
+  - **`css/cssom/` `111→113/122 (92.6%, +2, 0 reg!)`**: `__capsurf_detachStyleSheet` 同步清空底层 `owner_node`，翻盘 `HTMLLinkElement-disabled-001.html`、`HTMLLinkElement-disabled-002.html`。
+  - **回归门禁精准回滚**: `1732A`（`taffy_driver.cp`）触发 `grid-items`/`grid-model` 11 项回退，已干净单文件回滚，保障 **0 回退**合入。

@@ -5681,6 +5681,18 @@ fn sheetGetDocOriginUrl(ctx: *JSContext, owner: JSValue): ([]u8)? {
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const gdoc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, gdoc);
+    if (gdoc.tag == JS_TAG_OBJECT && !jsIsNull(gdoc)) {
+        const bu_val = unsafe { JS_GetPropertyStr(ctx, gdoc, "baseURI") };
+        defer JS_FreeValue(ctx, bu_val);
+        if (bu_val.tag == JS_TAG_STRING) {
+            if (bu := jsValToSliceAlloc(ctx, bu_val)) {
+                if (bu.len > 0 && !std.mem.eql(u8, bu, "about:blank")) return bu;
+                freeSliceAlloc(bu);
+            }
+        }
+    }
     const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
     defer JS_FreeValue(ctx, loc);
     if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
@@ -5903,6 +5915,9 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
                 JS_FreeValue(ctx, bu_val);
             }
         }
+    }
+    if (is_constructed && init_base_url == null) {
+        init_base_url = sheetGetDocOriginUrl(ctx, jsNull());
     }
 
     let init_href: ([]u8)? = null;
@@ -7046,6 +7061,125 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
     return out;
 }
 
+fn crIsValidCustomPropValue(alloc: std.mem.Allocator, val: []const u8): bool {
+    let stack: std.ArrayListUnmanaged(u8) = .empty;
+    defer stack.deinit(alloc);
+    let in_str: u8 = 0;
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const ch = val[i];
+        if (in_str != 0) {
+            if (ch == '\\' && i + 1 < val.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == in_str) in_str = 0;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < val.len) {
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_str = ch;
+            continue;
+        }
+        if (ch == '(' || ch == '[' || ch == '{') {
+            stack.append(alloc, ch) catch return false;
+            continue;
+        }
+        if (ch == ')' || ch == ']' || ch == '}') {
+            if (stack.items.len == 0) return false;
+            const expected: u8 = if (ch == ')') '(' else if (ch == ']') '[' else '{';
+            const top = stack.items[stack.items.len - 1];
+            if (top != expected) return false;
+            stack.items.len -= 1;
+        }
+    }
+    return true;
+}
+
+fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): ([]u8)? {
+    if (std.mem.indexOf(u8, decl, "--") == null) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+    let dropped_any = false;
+    let start: usize = 0;
+    let i: usize = 0;
+    let in_str: u8 = 0;
+    let paren_d: i32 = 0;
+    let bracket_d: i32 = 0;
+    let brace_d: i32 = 0;
+
+    while (i <= decl.len) : (i += 1) {
+        const at_end = (i == decl.len);
+        const ch: u8 = if (at_end) ';' else decl[i];
+        if (!at_end) {
+            if (in_str != 0) {
+                if (ch == '\\' && i + 1 < decl.len) {
+                    i += 1;
+                    continue;
+                }
+                if (ch == in_str) in_str = 0;
+                continue;
+            }
+            if (ch == '\\' && i + 1 < decl.len) {
+                i += 1;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                in_str = ch;
+                continue;
+            }
+            if (ch == '(') {
+                paren_d += 1;
+                continue;
+            } else if (ch == ')') {
+                if (paren_d > 0) paren_d -= 1;
+                continue;
+            } else if (ch == '[') {
+                bracket_d += 1;
+                continue;
+            } else if (ch == ']') {
+                if (bracket_d > 0) bracket_d -= 1;
+                continue;
+            } else if (ch == '{') {
+                brace_d += 1;
+                continue;
+            } else if (ch == '}') {
+                if (brace_d > 0) brace_d -= 1;
+                continue;
+            }
+        }
+        if (at_end || (ch == ';' && paren_d == 0 && bracket_d == 0 && brace_d == 0)) {
+            const raw_seg = crTrim(decl[start..i]);
+            let keep = true;
+            if (raw_seg.len > 2 && raw_seg[0] == '-' && raw_seg[1] == '-') {
+                if (colon := std.mem.indexOfScalar(u8, raw_seg, ':')) {
+                    const val = raw_seg[colon + 1 ..];
+                    if (!crIsValidCustomPropValue(alloc, val)) {
+                        keep = false;
+                        dropped_any = true;
+                    }
+                }
+            }
+            if (keep && raw_seg.len > 0) {
+                if (out.items.len > 0) out.appendSlice(alloc, "; ") catch {};
+                out.appendSlice(alloc, raw_seg) catch {};
+            }
+            start = i + 1;
+        }
+    }
+    if (!dropped_any) {
+        out.deinit(alloc);
+        return null;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
 @c fn qjs_cr_split_stylesheet_rules(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
@@ -7092,7 +7226,10 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
             if (depth == 0 && brace_open_at >= 0) {
                 const bo = @as(usize, @intCast(brace_open_at));
                 const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
-                const decl = crTrim(text[bo + 1 .. i]);
+                const raw_decl = crTrim(text[bo + 1 .. i]);
+                const san_opt = if (sel.len > 0 && sel[0] != '@') crSanitizeCustomPropDeclsAlloc(alloc, raw_decl) else null;
+                defer if (sd := san_opt) alloc.free(sd);
+                const decl = san_opt ?? raw_decl;
                 const css_t = if (sel.len > 0)
                     (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
                 else
@@ -7128,7 +7265,20 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
     if (depth > 0 && brace_open_at >= 0) {
         const bo = @as(usize, @intCast(brace_open_at));
         const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
-        const decl = crTrim(text[bo + 1 ..]);
+        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer decl_buf.deinit(alloc);
+        decl_buf.appendSlice(alloc, crTrim(text[bo + 1 ..])) catch {};
+        if (in_str != 0) {
+            decl_buf.append(alloc, in_str) catch {};
+        }
+        let pd: i32 = 0;
+        while (pd < paren_depth) : (pd += 1) {
+            decl_buf.append(alloc, ')') catch {};
+        }
+        const raw_decl = crTrim(decl_buf.items);
+        const san_opt = if (sel.len > 0 && sel[0] != '@') crSanitizeCustomPropDeclsAlloc(alloc, raw_decl) else null;
+        defer if (sd := san_opt) alloc.free(sd);
+        const decl = san_opt ?? raw_decl;
         const css_t = if (sel.len > 0)
             (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
         else
@@ -7287,6 +7437,11 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
     if (argc < 1) return jsUndefined();
     const sh = unsafe { argv[0] };
     if (sh.tag == JS_TAG_OBJECT && !jsIsNull(sh)) {
+        if (p := JS_GetOpaque(sh, g_css_style_sheet_class_id)) {
+            let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(p)) };
+            JS_FreeValue(ctx, data.owner_node);
+            data.owner_node = jsNull();
+        }
         * = unsafe { JS_SetPropertyStr(ctx, sh, "_ownerNode", jsNull()) };
         * = unsafe { JS_SetPropertyStr(ctx, sh, "ownerNode", jsNull()) };
     }

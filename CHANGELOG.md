@@ -8625,3 +8625,8 @@
 ## Phase 1730–1731 (2026-12-16) — `test_driver.bless()` User Activation & Iframe Active-Window-Stack (0 REG)
 - `src/eval/wpt_native_runner.cp`, `src/js/impl/window_tail_globals_impl.cp`: Transient user activation bridge (`__capsurf_grant_user_activation`, 500ms reset) across `bless()`/`click()`/`send_keys()`/`action_sequence()`.
 - `src/js/impl/html_image_iframe_impl.cp`: Push iframe `win` onto `__capsurf_active_window_stack` across async timers, `rAF`, `queueMicrotask`, `win.open`, `onload`, and inline event handlers (0 reg across 243 verified files).
+
+## Phase 1732–1733 (2026-12-16) — CSS-Variables 221/224 (98.7%) & CSSOM 113/122 (92.6%) (`+4 PASS / 0 REG`, `10,523 PASS = 89.2%`, **93 to 90%!**)
+- `src/js/impl/window_css_rawmap_impl.cp`: Respect `_importantKeys` when expanding `var()` shorthands (`variable-substitution-shorthands.html` 51/51).
+- `src/js/impl/cssom_rules_impl.cp`: CSS Syntax 3 delimiter balancing for custom properties (`test_variable_legal_values.html` 23/23), EOF quote/paren closure, `detachStyleSheet` clears opaque `owner_node` (`HTMLLinkElement-disabled-001/002`), constructable `CSSStyleSheet` default `base_url` (0 reg across 346 files).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,523/11,795 = 89.2%`, `FAIL=1,256`, `TIMEOUT=16`, `PENDING=0`).

@@ -6124,3 +6124,7 @@
 
 ### Phase 1730–1731 (2026-12-16)
 - **回归门禁止损**：`1730B` `backdrop-filter`（`cascade.cp`/`painter.cp`）触发 15 项 `filter-effects` 回退（主要因 `backdrop-root` 与 `animation` 用例不期望提前混合模糊），立即干净回滚；保留 `1730A + 1731A` 零回退底座（243 文件 0 回退）。
+
+### Phase 1732–1733 (2026-12-16)
+- **双目录逼近满贯（`+4 PASS / 0 REG`）**：`css/css-variables/` 达 **`221/224 (98.7%)`**，`css/cssom/` 达 **`113/122 (92.6%)`**；总通过数推至 **`10,523 / 11,795 (89.2%)`**，距 `90.0%` 仅剩 **93** 个文件。
+- **单文件精准回滚**：`1732A`（`taffy_driver.cp`）触发 11 项网格回退，直接 `git checkout -- src/layout/taffy_driver.cp` 零污染保留 1732B + 1733B 全部正向战果。
