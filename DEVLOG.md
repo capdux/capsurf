@@ -6242,3 +6242,7 @@
 ### Phase 1777 — **`90.0%` 历史性里程碑达成！** (2026-12-16)
 - SQL 精准锁定「1-Subtest-From-PASS」黄金榜，一发六杀 **`+6 PASS / +100 子测试 / 0 回退`**，正式突破 **`10,612 / 11,795 = 90.0%`**（`TIMEOUT = 0`、`PENDING = 0`、`subtests PASS = 1,646,476`）！
 - 本会话总计（Phase 1744 → 1777）：**`10,531 → 10,612 (+81 PASS / +11,154 子测试 / TIMEOUT 16→0 / 0 新增回退)`**，斩获 **6 个 `100% SLAM` 目录**（`focus-events` 4/4、`textfieldselection` 14/14、`selection/contenteditable` 8/8、`CSS2/borders` 135/135、`cors` 21/21、`encoding` 49/49）。
+
+### Phase 1778 (2026-12-16)
+- 再斩 **`+3 PASS / 0 回退`** → **`10,615 / 11,795 = 90.0%`**（`subtests PASS=1,646,479`，距精确 `10,616` 仅差最后 `1` 个文件！）。
+- 本会话总计（Phase 1744 → 1778）：**`10,531 → 10,615 (+84 PASS / +11,157 子测试 / TIMEOUT 16→0 / 0 新增回退)`**；已定位 3 个上游 WAMR C 源码 Bug（`array_new_data`、`array_fill`、`table_init`）。

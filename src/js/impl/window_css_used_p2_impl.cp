@@ -4038,7 +4038,7 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
 
     const cif_val = p2MapGet(p, p.cmap, "color-interpolation-filters");
     if (cif_val.len == 0 || std.mem.eql(u8, cif_val, "initial") || std.mem.eql(u8, cif_val, "revert") || std.mem.eql(u8, cif_val, "revert-layer")) {
-        p2MapSet(p, p.cmap, "color-interpolation-filters", "");
+        p2MapSet(p, p.cmap, "color-interpolation-filters", "linearrgb");
     } else {
         p2MapSet(p, p.cmap, "color-interpolation-filters", p2ToLowerAlloc(p.alloc, cif_val));
     }

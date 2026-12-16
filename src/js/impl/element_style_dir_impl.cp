@@ -753,27 +753,7 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
             }
             if (jsIsException(own_desc)) sdClearExc(ctx) else JS_FreeValue(ctx, own_desc);
         }
-        const val_str = toJsStringVal(ctx, value);
-        defer JS_FreeValue(ctx, val_str);
-        if (isTruthyObj(element)) {
-            const base_url = getStyleBaseURL(ctx, element);
-            sdSetStyleAttrBaseURL(ctx, element, base_url);
-            JS_FreeValue(ctx, base_url);
-        }
-        let fargs: [1]JSValue = [val_str];
-        const formatted = callGlobalHelper(ctx, "__capsurf_style_format", 1, &fargs);
-        if (jsIsException(formatted)) return formatted;
-        defer JS_FreeValue(ctx, formatted);
-
-        let vlen: usize = 0;
-        const vptr = JS_ToCStringLen2(ctx, &vlen, val_str, 0);
-        let is_none: i32 = 0;
-        if (vptr != null) {
-            if (hasDisplayNoneDecl(unsafe { vptr.?[0..vlen] })) is_none = 1;
-            JS_FreeCString(ctx, vptr);
-        }
-        commitStyleUpdate(ctx, element, formatted, is_none, jsUndefined());
-        return jsBool(true);
+        return sdSetCssTextOnElement(ctx, element, value);
     }
 
     const raw = elStyleRaw(ctx, element);
@@ -1016,6 +996,41 @@ fn appendCamelToKebab(buf: []u8, pos_in: usize, s: []const u8, strip_leading_das
 
 @c fn qjs_style_proxy_prevent_extensions(_ctx: *JSContext, _this: JSValue, _argc: i32, _argv: [*]const JSValue!): JSValue {
     return jsBool(false);
+}
+
+fn sdSetCssTextOnElement(ctx: *JSContext, element: JSValue, value: JSValue): JSValue {
+    const val_str = toJsStringVal(ctx, value);
+    defer JS_FreeValue(ctx, val_str);
+    if (isTruthyObj(element)) {
+        const base_url = getStyleBaseURL(ctx, element);
+        sdSetStyleAttrBaseURL(ctx, element, base_url);
+        JS_FreeValue(ctx, base_url);
+    }
+    let fargs: [1]JSValue = [val_str];
+    const formatted = callGlobalHelper(ctx, "__capsurf_style_format", 1, &fargs);
+    if (jsIsException(formatted)) return formatted;
+    defer JS_FreeValue(ctx, formatted);
+
+    let vlen: usize = 0;
+    const vptr = JS_ToCStringLen2(ctx, &vlen, val_str, 0);
+    let is_none: i32 = 0;
+    if (vptr != null) {
+        if (hasDisplayNoneDecl(unsafe { vptr.?[0..vlen] })) is_none = 1;
+        JS_FreeCString(ctx, vptr);
+    }
+    commitStyleUpdate(ctx, element, formatted, is_none, jsUndefined());
+    return jsBool(true);
+}
+
+@c fn qjs_style_proxy_set_css_text(ctx: *JSContext, _this: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return jsBool(false);
+    const target = unsafe { argv[0] };
+    const value = unsafe { argv[1] };
+    const state = getStyleDirState(ctx) ?? return jsBool(false);
+    const element = wmGet(ctx, state, target);
+    defer JS_FreeValue(ctx, element);
+    if (!isTruthyObj(element)) return jsBool(false);
+    return sdSetCssTextOnElement(ctx, element, value);
 }
 
 @c fn qjs_create_style_proxy(ctx: *JSContext, _this: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2291,6 +2306,7 @@ pub fn registerElementStyleDirHelpers(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, wm_ctor);
 
     webidlDefineMethod(ctx, global, "__capsurf_createStyleProxy", qjs_create_style_proxy, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_style_proxy_set_css_text", qjs_style_proxy_set_css_text, 2);
     webidlDefineMethod(ctx, global, "__capsurf_isElementActuallyDisabled", qjs_is_element_actually_disabled, 1);
     webidlDefineMethod(ctx, global, "__capsurf_isElementDisabled", qjs_is_element_actually_disabled, 1);
     webidlDefineMethod(ctx, global, "__capsurf_getComputedDirection", qjs_get_computed_direction, 1);

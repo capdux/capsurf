@@ -1489,9 +1489,19 @@ pub struct RichHttpCache {
                         return out;
                     }
                     if (req_s >= entry.range_start && req_e <= entry.range_end && req_s <= req_e) {
+                        if (rspec.is_suffix && entry.has_range_total && entry.range_end + 1 == entry.range_total && rspec.suffix_len <= entry.body.len && rspec.suffix_len > 0) {
+                            const start_idx = entry.body.len - rspec.suffix_len;
+                            out.kind = RichLookupKind.fresh;
+                            out.entry_idx = ei;
+                            out.status = 206;
+                            out.status_text = _.allocator.dupe(u8, "Partial Content") catch "";
+                            out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
+                            out.body = _.allocator.dupe(u8, entry.body[start_idx..entry.body.len]) catch "";
+                            return out;
+                        }
                         const off_s = req_s - entry.range_start;
                         const slice_len = req_e - req_s + 1;
-                        if (off_s <= entry.body.len) {
+                        if (off_s < entry.body.len) {
                             const actual_end = @min(off_s + slice_len, entry.body.len);
                             out.kind = RichLookupKind.fresh;
                             out.entry_idx = ei;

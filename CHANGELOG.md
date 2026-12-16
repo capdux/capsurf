@@ -8782,3 +8782,10 @@
 - `src/js/impl/window_css_rules_impl.cp`: Looped trailing pseudo-element stripping in `wcrSplitMatchedPseudoEl` (`calc-sibling-function.html` 7/7 PASS).
 - `src/js/impl/window_css_gcs_impl.cp`, `src/css/cascade.cp`: Added `color-interpolation-filters` initial value and Kleene 3-valued `CqEval` for `anchored(fallback: ...)` (`0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,612/11,795 = 90.0%`, `FAIL=1,183`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,476`).
+
+### Phase 1778 (2026-12-16)
+- `src/js/impl/element_style_dir_impl.cp`, `src/js/impl/cssom_style_decl_impl.cp`: Added `__capsurf_style_proxy_set_css_text` forwarding (`put-forwards.html` 11/11 PASS; `webidl/ecmascript-binding/` 28→29/41, `0 reg`).
+- `src/js/impl/window_css_used_p2_impl.cp`: Fixed `color-interpolation-filters` initial value to `"linearrgb"` (`css/filter-effects/inheritance.html` 12/12 PASS, `0 reg`).
+- `src/net/http_cache.cp`: Fixed suffix-byte-range slicing on cached partial responses (`fetch/http-cache/partial.any.html` 9/9 PASS, `0 reg`).
+- `src/js/dom_binding.cp`, `src/layout/inline_ifc.cp`: Collapsed table border scroll-size adjustment & UAX #14 CL/OP no-break-before/after (`css-ruby/` 15/20, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,615/11,795 = 90.0%`, `FAIL=1,180`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,479`).

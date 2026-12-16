@@ -3729,6 +3729,15 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
             if (box.no_box) return jsFloat(0.0);
             if (node.hasTag("table") && box.overflow_visible) {
                 let tw: f32 = box.rect.width;
+                if (styles_tbl := ensureComputedStylesCached(el.dom_ctx)) {
+                    if (nid_u < styles_tbl.len) {
+                        const tst = &styles_tbl[nid_u];
+                        if (tst.border_collapse == BorderCollapse.Collapse && tst.box_sizing == BoxSizing.ContentBox) {
+                            const eff_bw = box.content_width + box.padding_left + box.padding_right + (tst.border_left_width + tst.border_right_width) * 0.5;
+                            if (eff_bw > tw) tw = eff_bw;
+                        }
+                    }
+                }
                 let ch_nid = node.first_child;
                 while (ch_nid != NULL_NODE && @as(usize, ch_nid) < el.dom_ctx.doc.nodes.items.len) {
                     const ch_u = @as(usize, ch_nid);
@@ -3776,6 +3785,15 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
             if (box.no_box) return jsFloat(0.0);
             if (node.hasTag("table") && box.overflow_visible) {
                 let th: f32 = box.rect.height;
+                if (styles_tbl := ensureComputedStylesCached(el.dom_ctx)) {
+                    if (nid_u < styles_tbl.len) {
+                        const tst = &styles_tbl[nid_u];
+                        if (tst.border_collapse == BorderCollapse.Collapse && tst.box_sizing == BoxSizing.ContentBox) {
+                            const eff_bh = box.content_height + box.padding_top + box.padding_bottom + (tst.border_top_width + tst.border_bottom_width) * 0.5;
+                            if (eff_bh > th) th = eff_bh;
+                        }
+                    }
+                }
                 let ch_nid = node.first_child;
                 while (ch_nid != NULL_NODE && @as(usize, ch_nid) < el.dom_ctx.doc.nodes.items.len) {
                     const ch_u = @as(usize, ch_nid);

@@ -1084,13 +1084,26 @@ fn freeCssStyleDeclData(rt: *JSRuntime, ptr: *!?) {
         return qjs_rule_decl_set_css_text(ctx, this_val, argc, argv);
     }
     const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const s = if (jsIsNull(arg0) || jsIsUndefined(arg0)) dupSliceAlloc("") else (jsValToSliceHeap(ctx, arg0) ?? dupSliceAlloc(""));
     if (p := JS_GetOpaque(this_val, g_css_style_decl_class_id)) {
+        const s = if (jsIsNull(arg0) || jsIsUndefined(arg0)) dupSliceAlloc("") else (jsValToSliceHeap(ctx, arg0) ?? dupSliceAlloc(""));
         let data = unsafe { @as(*CssStyleDeclData, @ptrCast(p)) };
         freeSliceAlloc(data.css_text);
         data.css_text = s;
         return jsUndefined();
     }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sp_fn = JS_GetPropertyStr(ctx, global, "__capsurf_style_proxy_set_css_text");
+    defer JS_FreeValue(ctx, sp_fn);
+    if (JS_IsFunction(ctx, sp_fn)) {
+        let sargs: [2]JSValue = [this_val, arg0];
+        const sr = unsafe { JS_Call(ctx, sp_fn, global, 2, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) return sr;
+        const handled = jsToBool(ctx, sr);
+        JS_FreeValue(ctx, sr);
+        if (handled) return jsUndefined();
+    }
+    const s = if (jsIsNull(arg0) || jsIsUndefined(arg0)) dupSliceAlloc("") else (jsValToSliceHeap(ctx, arg0) ?? dupSliceAlloc(""));
     * = JS_SetPropertyStr(ctx, this_val, "_cssText", jsNewString(ctx, s));
     freeSliceAlloc(s);
     return jsUndefined();

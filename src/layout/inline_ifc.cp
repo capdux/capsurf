@@ -229,6 +229,44 @@ fn ifc_isZeroWidth(cp: u32): bool {
 }
 
 /// Classifies a Unicode scalar value for multi-font advance and line-breaking.
+fn ifc_isClosingPunctNoBreakBefore(cp: u32): bool {
+    return cp == 0x3001 // 、
+        || cp == 0x3002 // 。
+        || cp == 0x3009 // 〉
+        || cp == 0x300B // 》
+        || cp == 0x300D // 」
+        || cp == 0x300F // 』
+        || cp == 0x3011 // 】
+        || cp == 0x3015 // 〕
+        || cp == 0x3017 // 〗
+        || cp == 0x3019 // 〙
+        || cp == 0x301B // 〛
+        || cp == 0xFF01 // ！
+        || cp == 0xFF09 // ）
+        || cp == 0xFF0C // ，
+        || cp == 0xFF0E // ．
+        || cp == 0xFF1A // ：
+        || cp == 0xFF1B // ；
+        || cp == 0xFF1F // ？
+        || cp == 0xFF3D // ］
+        || cp == 0xFF5D; // ｝
+}
+
+fn ifc_isOpeningPunctNoBreakAfter(cp: u32): bool {
+    return cp == 0x3008 // 〈
+        || cp == 0x300A // 《
+        || cp == 0x300C // 「
+        || cp == 0x300E // 『
+        || cp == 0x3010 // 【
+        || cp == 0x3014 // 〔
+        || cp == 0x3016 // 〖
+        || cp == 0x3018 // 〘
+        || cp == 0x301A // 〚
+        || cp == 0xFF08 // （
+        || cp == 0xFF3B // ［
+        || cp == 0xFF5B; // ｛
+}
+
 pub fn classifyCodepoint(cp: u32): IfcCodepointClass {
     if (cp == '\n' || cp == '\r') return .Newline;
     if (cp == '\t') return .Tab;
@@ -1531,6 +1569,7 @@ fn ifc_tokenizeItems(
     tokens: *std.ArrayListUnmanaged(IfcToken),
 )! {
     let prev_was_collapsible_space: bool = false;
+    let prev_was_open_punct: bool = false;
     let item_i: usize = 0;
     while (item_i < items.len) : (item_i += 1) {
         const item = items[item_i];
@@ -1835,7 +1874,9 @@ fn ifc_tokenizeItems(
                     const run_start: usize = pos;
                     let run_w: f32 = 0.0;
                     let run_metrics: ResolvedFontMetrics = metrics;
-                    let can_break_before_this: bool = (cls == .Cjk && !keep_all) || cls == .Emoji || break_all;
+                    const no_break_cl = ifc_isClosingPunctNoBreakBefore(cp);
+                    let can_break_before_this: bool = (cls == .Cjk && !keep_all && !no_break_cl && !prev_was_open_punct) || cls == .Emoji || break_all;
+                    prev_was_open_punct = ifc_isOpeningPunctNoBreakAfter(cp);
 
                     // Single-character breakable token for CJK (unless `keep-all`), Emoji, or `break-all`.
                     if ((cls == .Cjk && !keep_all) || cls == .Emoji || break_all) {
