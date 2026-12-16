@@ -1852,6 +1852,22 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (b === 4) return 16;\n" ++
     "        return 0;\n" ++
     "      }\n" ++
+    "      function _findFocusable(el) {\n" ++
+    "        var n = el;\n" ++
+    "        var guard = 0;\n" ++
+    "        while (n && n.nodeType === 1 && guard++ < 128) {\n" ++
+    "          var isDis = !!n.disabled || (typeof n.hasAttribute === 'function' && n.hasAttribute('disabled'));\n" ++
+    "          if (!isDis) {\n" ++
+    "            var tn = String(n.tagName || '').toLowerCase();\n" ++
+    "            if (tn === 'button' || tn === 'input' || tn === 'textarea' || tn === 'select' || tn === 'summary') return n;\n" ++
+    "            if ((tn === 'a' || tn === 'area') && typeof n.hasAttribute === 'function' && n.hasAttribute('href')) return n;\n" ++
+    "            if (typeof n.hasAttribute === 'function' && n.hasAttribute('tabindex')) return n;\n" ++
+    "            if (n.isContentEditable) return n;\n" ++
+    "          }\n" ++
+    "          n = n.parentElement || n.parentNode;\n" ++
+    "        }\n" ++
+    "        return null;\n" ++
+    "      }\n" ++
     "      for (var ai = 0; ai < actions.length; ai++) {\n" ++
     "        var seq = actions[ai];\n" ++
     "        if (!seq || !Array.isArray(seq.actions)) continue;\n" ++
@@ -1956,6 +1972,19 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              disp(downTarget, md);\n" ++
     "              mdPrev = !!md.defaultPrevented;\n" ++
     "              _syncRemovedTarget(curX, curY);\n" ++
+    "            }\n" ++
+    "            if (!mdPrev && downTarget && btnD === 0 && doc) {\n" ++
+    "              var focTarget = _findFocusable(downTarget);\n" ++
+    "              if (focTarget) {\n" ++
+    "                if (doc.activeElement !== focTarget && typeof focTarget.focus === 'function') {\n" ++
+    "                  try { focTarget.focus(); } catch (_eFoc) {}\n" ++
+    "                }\n" ++
+    "              } else {\n" ++
+    "                var curAe = doc._activeElement;\n" ++
+    "                if (curAe && curAe !== doc.body && curAe !== doc.documentElement && typeof curAe.blur === 'function') {\n" ++
+    "                  try { curAe.blur(); } catch (_eBlur) {}\n" ++
+    "                }\n" ++
+    "              }\n" ++
     "            }\n" ++
     "            if (!mdPrev && ptrOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++

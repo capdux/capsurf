@@ -3280,7 +3280,10 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
         JS_FreeValue(ctx, ae);
     }
     if (need_focus) {
-        const res = callMethod0(ctx, this_val, "focus");
+        const focus_opts = JS_NewObject(ctx);
+        setPropStrVal(ctx, focus_opts, "preventScroll", jsBool(true));
+        const res = callMethod1(ctx, this_val, "focus", focus_opts);
+        JS_FreeValue(ctx, focus_opts);
         JS_FreeValue(ctx, res);
     }
     const cur_val = getInputValueJs(ctx, this_val);

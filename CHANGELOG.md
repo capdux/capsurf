@@ -8682,3 +8682,8 @@
 - `src/js/impl/fragment_shadow_impl.cp`: Invoked `__capsurf_rangeOnNodeRemoved` in `qjs_df_remove_child` (`Selection-getComposedRanges-dom-mutations-removal.html` PASS; `selection/shadow-dom/tentative/` 7→8/10, 0 reg).
 - `src/js/impl/html_forms_extra_impl.cp`: Passed `{ preventScroll: true }` in `qjs_sel_select`.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,544/11,795 = 89.4%`, `FAIL=1,235`, `TIMEOUT=16`, `subtests PASS=1,635,709`).
+
+### Phase 1755 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`: Added `_findFocusable` + `focus()`/`blur()` on `pointerDown` inside `__capsurf_test_driver_action_sequence` (`uievents/order-of-events/focus-events/` **4/4 100% SLAM**, `0 reg`).
+- `src/js/impl/html_input_impl.cp`: Passed `{ preventScroll: true }` in `qjs_input_select` (`selection.html` 18/18 PASS; `html/semantics/forms/textfieldselection/` **14/14 100% SLAM**, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,547/11,795 = 89.4%`, `FAIL=1,232`, `TIMEOUT=16`, `subtests PASS=1,635,712`).
