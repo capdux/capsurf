@@ -8834,3 +8834,9 @@
 - `src/layout/box_retained.cp`: Set `owner_dom_node` on block-in-inline promoted children when `owner_dom_node == dom_node` (`position-relative-{001,002}.html` `diff_pixels=10432 → 0, PASS`).
 - `src/css/cascade.cp`, `src/layout/taffy_driver.cp`: Swap `inline-size`/`block-size` physical slots in vertical writing modes; compute `fit-content(avail)` for flex-centered abspos sizing (`position-absolute-center-002.html` `3600 → 2200px`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,643/11,795 = 90.23%`, `FAIL=1,152`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,511`).
+
+### Phase 1786 — 3-File Slam (`90.26%`) (2026-12-16)
+- `src/layout/taffy_driver.cp`: Vertically center in-flow child subtrees inside non-flex/grid/table `<button>` (`containing-block-change-button.html` `diff_pixels=20000 → 0, PASS`).
+- `src/js/impl/index_boot_impl.cp`: Make internal element metadata properties non-enumerable `IB_PROP_C_W` (`GetOwnProperty.html` `3/3 PASS`).
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/window_hit_pointer_impl.cp`: Connect preceding `<iframe>` elements before executing each `<script>` (`iframe_javascript_url_xhr.html` `2/2 PASS`); expose `__capsurf_worker_state` for worker pump checks.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,646/11,795 = 90.26%`, `FAIL=1,149`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,514`).

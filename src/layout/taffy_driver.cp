@@ -12523,6 +12523,57 @@ fn td_projectSubtree(
         if (node.style.display.isGridContainer() && lbox_id != NULL_BOX) {
             td_applyGridSafeContentAlignment(ctx, layout_tree, node, tid, lbox_id);
         }
+        if (!node.is_anonymous
+            && td_eqlIgnoreCaseAscii(node.tag_name, "button")
+            && !node.style.display.isFlexContainer()
+            && !node.style.display.isGridContainer()
+            && node.style.display != .Table
+            && node.style.display != .InlineTable
+            && lbox_id != NULL_BOX
+            && @as(usize, lbox_id) < layout_tree.boxes.items.len)
+        {
+            const btn_lb = layout_tree.boxes.items[@as(usize, lbox_id)];
+            let has_inflow = false;
+            let min_top: f32 = 0.0;
+            let max_bot: f32 = 0.0;
+            let cid_b = btn_lb.first_child;
+            let guard_b: u32 = 0;
+            while (cid_b != NULL_BOX && @as(usize, cid_b) < layout_tree.boxes.items.len && guard_b < 4096) : (guard_b += 1) {
+                const cbox = &layout_tree.boxes.items[@as(usize, cid_b)];
+                if (!cbox.is_out_of_flow) {
+                    const ct = cbox.border_box.y;
+                    const cb_b = cbox.border_box.y + cbox.border_box.height;
+                    if (!has_inflow) {
+                        min_top = ct;
+                        max_bot = cb_b;
+                        has_inflow = true;
+                    } else {
+                        if (ct < min_top) min_top = ct;
+                        if (cb_b > max_bot) max_bot = cb_b;
+                    }
+                }
+                cid_b = cbox.next_sibling;
+            }
+            if (has_inflow && max_bot > min_top) {
+                const content_h = max_bot - min_top;
+                const avail_h = btn_lb.content_box.height;
+                if (content_h < avail_h) {
+                    const dy = (avail_h - content_h) * 0.5 - (min_top - btn_lb.content_box.y);
+                    if (@abs(dy) > 0.01) {
+                        let cid_s = btn_lb.first_child;
+                        let guard_s: u32 = 0;
+                        while (cid_s != NULL_BOX && @as(usize, cid_s) < layout_tree.boxes.items.len && guard_s < 4096) : (guard_s += 1) {
+                            const cbox_s = &layout_tree.boxes.items[@as(usize, cid_s)];
+                            const next_s = cbox_s.next_sibling;
+                            if (!cbox_s.is_out_of_flow) {
+                                td_shiftLayoutSubtree(layout_tree, cid_s, 0.0, dy, 0);
+                            }
+                            cid_s = next_s;
+                        }
+                    }
+                }
+            }
+        }
     }
     if (!is_root
         && node.style.taffy_style.size.height.isAuto()

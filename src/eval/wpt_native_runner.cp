@@ -8797,8 +8797,8 @@ pub struct WptNativeRunner {
 
             let eval_val = jsNull();
             {
-                let cs_buf: [512]u8 = undefined;
-                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; }}", .{idx}) catch "";
+                let cs_buf: [1024]u8 = undefined;
+                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && !_f._contentWindow && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
                 if (cs_js.len > 0) {
                     const sv = ctx.eval(cs_js);
                     ctx.freeValue(sv);
@@ -8955,6 +8955,20 @@ pub struct WptNativeRunner {
                 } else {
                     const exc2 = ctx.getException();
                     ctx.freeValue(exc2);
+                }
+            }
+            if (rem_ms < 0) {
+                const lw_val = ctx.eval("(function(){ try { var s = globalThis.__capsurf_worker_state; return !!(s && s.live_workers && Object.keys(s.live_workers).length > 0); } catch(_e) { return false; } })()");
+                let has_live_workers = false;
+                if (!jsIsException(lw_val)) {
+                    has_live_workers = jsToBool(ctx.raw_ctx, lw_val);
+                    ctx.freeValue(lw_val);
+                } else {
+                    const exc_lw = ctx.getException();
+                    ctx.freeValue(exc_lw);
+                }
+                if (has_live_workers) {
+                    rem_ms = 0;
                 }
             }
             if (rem_ms > 0 && rem_ms <= @as(i32, @intCast(max_sleep_ms)) && total_slept_ms < max_sleep_ms) {

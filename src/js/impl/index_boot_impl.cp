@@ -3417,23 +3417,23 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
 
         if (is_html_doc) {
             unsafe {
-                * = JS_SetPropertyStr(ctx, el, "_namespaceURI", jsNewString(ctx, IB_HTML_NS));
-                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), JS_PROP_C_W_E);
+                * = JS_DefinePropertyValueStr(ctx, el, "_namespaceURI", jsNewString(ctx, IB_HTML_NS), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), IB_PROP_C_W);
             }
             const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch "";
             defer if (lower_tag.len > 0) alloc.free(lower_tag);
             unsafe {
-                * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, lower_tag));
-                * = JS_SetPropertyStr(ctx, el, "_localNameOverride", jsNewString(ctx, lower_tag));
-                * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
+                * = JS_DefinePropertyValueStr(ctx, el, "_qname", jsNewString(ctx, lower_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_localNameOverride", jsNewString(ctx, lower_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_prefix", jsNull(), IB_PROP_C_W);
             }
         } else {
             unsafe {
-                * = JS_SetPropertyStr(ctx, el, "_namespaceURI", jsNull());
-                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNull(), JS_PROP_C_W_E);
-                * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, raw_tag));
-                * = JS_SetPropertyStr(ctx, el, "_localNameOverride", jsNewString(ctx, raw_tag));
-                * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
+                * = JS_DefinePropertyValueStr(ctx, el, "_namespaceURI", jsNull(), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNull(), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_qname", jsNewString(ctx, raw_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_localNameOverride", jsNewString(ctx, raw_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_prefix", jsNull(), IB_PROP_C_W);
             }
         }
         const up_fn = JS_GetPropertyStr(ctx, gt, "upgradeElement");
@@ -3634,11 +3634,11 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     if (ibIsObj(el)) {
         if (is_html_doc) {
             unsafe {
-                * = JS_SetPropertyStr(ctx, el, "_namespaceURI", jsNewString(ctx, IB_HTML_NS));
-                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), JS_PROP_C_W_E);
-                * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, lower_tag));
-                * = JS_SetPropertyStr(ctx, el, "_localNameOverride", jsNewString(ctx, lower_tag));
-                * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
+                * = JS_DefinePropertyValueStr(ctx, el, "_namespaceURI", jsNewString(ctx, IB_HTML_NS), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_qname", jsNewString(ctx, lower_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_localNameOverride", jsNewString(ctx, lower_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_prefix", jsNull(), IB_PROP_C_W);
             }
         } else {
             const cens = JS_GetPropertyStr(ctx, this_val, "_createElementNs");
@@ -3653,13 +3653,13 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             const xml_ns = if (use_html_ns) jsNewString(ctx, IB_HTML_NS) else jsNull();
             is_xml_non_html_ns = !use_html_ns;
             unsafe {
-                * = JS_SetPropertyStr(ctx, el, "_namespaceURI", JS_DupValue(ctx, xml_ns));
-                * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
-                * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, raw_tag));
-                * = JS_SetPropertyStr(ctx, el, "_viaNS", jsBool(false));
-                * = JS_SetPropertyStr(ctx, el, "_xmlOwned", jsBool(true));
-                * = JS_SetPropertyStr(ctx, el, "_localNameOverride", jsNewString(ctx, raw_tag));
-                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", xml_ns, JS_PROP_C_W_E);
+                * = JS_DefinePropertyValueStr(ctx, el, "_namespaceURI", JS_DupValue(ctx, xml_ns), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_prefix", jsNull(), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_qname", jsNewString(ctx, raw_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_viaNS", jsBool(false), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_xmlOwned", jsBool(true), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_localNameOverride", jsNewString(ctx, raw_tag), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", xml_ns, IB_PROP_C_W);
             }
         }
 
@@ -3675,7 +3675,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             }
             JS_FreeValue(ctx, ov);
         }
-        unsafe { * = JS_SetPropertyStr(ctx, el, "_isValue", JS_DupValue(ctx, is_opt)); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, is_opt), IB_PROP_C_W); }
         if (!jsIsNull(is_opt)) {
             const sa = JS_GetPropertyStr(ctx, el, "setAttribute");
             if (JS_IsFunction(ctx, sa)) {

@@ -3219,6 +3219,7 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     unsafe {
         * = JS_SetPropertyStr(ctx, wstate, "live_workers", JS_NewObject(ctx));
         * = JS_SetPropertyStr(ctx, wstate, "next_wid", jsInt(1));
+        * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_worker_state", JS_DupValue(ctx, wstate), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
 
     let wdata: [1]JSValue = [ wstate ];
