@@ -1114,6 +1114,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_rtl: cs.direction == Direction.Rtl,
             writing_mode: ma_writingModeCode(cs.writing_mode),
             ruby_position: cs.ruby_position,
+            text_orientation: cs.text_orientation,
             align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
             align_items_safe: ma_hasSafePrefix(cs.alignItemsStr()),
             align_self_kind: ma_parseAlignKind(cs.alignSelfStr()),

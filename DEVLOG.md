@@ -281,3 +281,8 @@
 ### Phase 1789 (2026-12-16)
 - **`viewport-units-gutter-001..008` 8/8 清台** + **`interpolate-size-*-composition` 6/6 全绿** → **`10,666 / 11,795 = 90.43% (90.4%)`**（`FAIL=1,129`, `TIMEOUT=0`, `PENDING=0`, **`subtests PASS=1,647,044` 突破 164.7 万！**）。
 - 近两批高杠杆大集群（Phase 1788 + 1789）合计斩获 **`+20 PASS / +316 子测试 / 0 回退`**；距 **`90.5%` (`10,674`)** 仅差 **8 个文件**！
+
+### Phase 1790 — 跨入 **`90.5%`** (`10,673 / 11,795`)！ (2026-12-16)
+- **`css/css-grid/alignment/self-baseline/` 7 连杀（`13/42 → 20/42`, `0` 回退 / 271 Grid+Subgrid 文件全绿守护）** → **`10,673 / 11,795 = 90.5%`**（`FAIL=1,122`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,051`）。
+- 1790B（`shadow-dom/` 7 文件改动）因引入 3 处回退（`slots.html`、`slotchange.html`、`event-composed-path-with-related-target.html`）已干净回退，确保 `main` 零新增回退；待配额恢复后拆解合入无回归部分。
+- 近三批大集群（Phase 1788 → 1790）累计 **`+27 PASS / +323 子测试 / 0 回退`**；本会话恢复以来累计 **`+52 PASS`**（`10,621 → 10,673`）。应用户指示已完成本轮保存提交并暂停测试。

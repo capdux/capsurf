@@ -2918,7 +2918,8 @@ pub const PROP_EMPTY_CELLS: usize = 166;
 pub const PROP_BG_ATTACHMENT: usize = 167;
 pub const PROP_RUBY_POSITION: usize = 168;
 pub const PROP_WORD_SPACING: usize = 169;
-pub const TOTAL_PROP_SLOTS: usize = 170;
+pub const PROP_TEXT_ORIENTATION: usize = 170;
+pub const TOTAL_PROP_SLOTS: usize = 171;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5224,6 +5225,8 @@ pub struct ComputedStyle {
     parent_writing_mode: WritingMode = WritingMode.HorizontalTb;
     ruby_position: u8 = 0; // 0=alternate/alternate over, 1=over, 2=under, 3=alternate under
     parent_ruby_position: u8 = 0;
+    text_orientation: u8 = 0; // 0=mixed, 1=upright, 2=sideways
+    parent_text_orientation: u8 = 0;
     column_count: u32 = 0;
 
     // Table & float properties
@@ -6199,6 +6202,8 @@ pub struct ComputedStyle {
             _.parent_writing_mode = p.writing_mode;
             _.ruby_position = p.ruby_position;
             _.parent_ruby_position = p.ruby_position;
+            _.text_orientation = p.text_orientation;
+            _.parent_text_orientation = p.text_orientation;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
             _.has_list_style_image = p.has_list_style_image;
@@ -9656,6 +9661,25 @@ pub struct ComputedStyle {
             }
             if (wm := wm_val) {
                 if (_.tryClaimSlot(PROP_WRITING_MODE, weight)) _.writing_mode = wm;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "text-orientation")) {
+            const tr_to = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tr_to, "initial")) {
+                if (_.tryClaimSlot(PROP_TEXT_ORIENTATION, weight)) _.text_orientation = 0;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tr_to, "inherit") || std.ascii.eqlIgnoreCase(tr_to, "unset")) {
+                if (_.tryClaimSlot(PROP_TEXT_ORIENTATION, weight)) _.text_orientation = _.parent_text_orientation;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tr_to, "mixed")) {
+                if (_.tryClaimSlot(PROP_TEXT_ORIENTATION, weight)) _.text_orientation = 0;
+            } else if (std.ascii.eqlIgnoreCase(tr_to, "upright")) {
+                if (_.tryClaimSlot(PROP_TEXT_ORIENTATION, weight)) _.text_orientation = 1;
+            } else if (std.ascii.eqlIgnoreCase(tr_to, "sideways") || std.ascii.eqlIgnoreCase(tr_to, "sideways-right")) {
+                if (_.tryClaimSlot(PROP_TEXT_ORIENTATION, weight)) _.text_orientation = 2;
             }
             return;
         }
@@ -14220,7 +14244,7 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "stroke", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-fill-color",
-        "text-indent", "text-overflow", "text-shadow", "text-transform",
+        "text-indent", "text-orientation", "text-overflow", "text-shadow", "text-transform",
         "text-underline-offset", "top", "transform", "transform-origin",
         "transform-style", "transition", "transition-delay",
         "transition-duration", "transition-property",

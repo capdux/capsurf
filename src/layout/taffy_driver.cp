@@ -253,6 +253,7 @@ pub struct MoliGridItemPlacement {
     is_rtl: bool = false,
     writing_mode: u8 = 0,
     ruby_position: u8 = 0,
+    text_orientation: u8 = 0,
     align_items_kind: MoliAlignKind = .Normal,
     align_items_safe: bool = false,
     align_self_kind: MoliAlignKind = .Auto,
@@ -4965,8 +4966,14 @@ fn td_applyIfcChildVerticalAlign(
                         if ((c_style_val.display == .Block || is_inline_table) && ib_ok) {
                             const p_strut = td_measureLeafText(ctx, c_dom, c_node, " ", null);
                             if (p_strut.line_count > 0 && p_strut.height > p_strut.first_baseline && p_strut.first_baseline >= 0.0) {
-                                const pb_bottom = c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
-                                    + c_style_val.border.bottom.resolveOrZero(parent_avail_w);
+                                // Taffy's `compute_block_layout` already computes `first_baseline` from the
+                                // first in-flow text leaf (excluding bottom padding/border), so only add
+                                // `pb_bottom` for non-Block inline-tables whose baseline falls back to border-box height.
+                                const pb_bottom: f32 = if (is_inline_table && c_style_val.display != .Block)
+                                    (c_style_val.padding.bottom.resolveOrZero(parent_avail_w)
+                                        + c_style_val.border.bottom.resolveOrZero(parent_avail_w))
+                                else
+                                    0.0;
                                 const descent = (p_strut.height - p_strut.first_baseline) + pb_bottom;
                                 if (descent > 0.0 && std.math.isFinite(descent)) {
                                     let c_style = c_style_val;
@@ -7948,6 +7955,66 @@ fn td_buildTaffySubtree(
         }
     }
 
+    // CSS Grid §2.1 / Writing Modes §7: Transpose vertical writing-mode grid containers
+    // (`vertical-lr` / `vertical-rl`) onto Taffy's physical X/Y axes (logical rows -> Taffy
+    // columns/X, logical columns -> Taffy rows/Y; `vertical-rl` reverses Taffy X via `.Rtl`).
+    const orig_css_align_items = style.align_items;
+    const cur_grid_is_vert = node.style.display.isGridContainer() && has_gp && gp_val.is_vertical_wm;
+    if (cur_grid_is_vert) {
+        const tmp_tracks = style.grid_template_columns;
+        style.grid_template_columns = style.grid_template_rows;
+        style.grid_template_rows = tmp_tracks;
+
+        const tmp_names = style.grid_template_column_names;
+        style.grid_template_column_names = style.grid_template_row_names;
+        style.grid_template_row_names = tmp_names;
+
+        const tmp_auto = style.grid_auto_columns;
+        style.grid_auto_columns = style.grid_auto_rows;
+        style.grid_auto_rows = tmp_auto;
+
+        const tmp_cnt = child_grid_cols;
+        child_grid_cols = child_grid_rows;
+        child_grid_rows = tmp_cnt;
+
+        const tmp_exp = child_exp_col_lines;
+        child_exp_col_lines = child_exp_row_lines;
+        child_exp_row_lines = tmp_exp;
+
+        const tmp_cn = child_col_names;
+        child_col_names = child_row_names;
+        child_row_names = tmp_cn;
+
+        style.grid_auto_flow = switch (style.grid_auto_flow) {
+            .Row => .Column,
+            .Column => .Row,
+            .RowDense => .ColumnDense,
+            .ColumnDense => .RowDense,
+        };
+
+        const tmp_gap = style.gap.width;
+        style.gap.width = style.gap.height;
+        style.gap.height = tmp_gap;
+
+        const tmp_ai = style.align_items;
+        style.align_items = style.justify_items;
+        style.justify_items = tmp_ai;
+
+        if (gp_val.align_content_kind != .Normal) {
+            style.justify_content = td_resolveJustifyContent(gp_val.align_content_kind, false);
+        } else {
+            style.justify_content = .Stretch;
+        }
+        if (gp_val.justify_content_kind != .Normal) {
+            style.align_content = td_resolveContentAlign(gp_val.justify_content_kind, false);
+        } else {
+            style.align_content = .Stretch;
+        }
+        if (gp_val.writing_mode == 1) {
+            style.direction = .Rtl;
+        }
+    }
+
     // Clamp placements of in-flow items inside a subgridded axis so no implicit tracks are created.
     if (parent_in_grid && !node.style.position.isOutOfFlow()) {
         if (parent_is_subgrid_cols && parent_grid_cols > 0) {
@@ -8486,6 +8553,13 @@ fn td_buildTaffySubtree(
 
         // CSS Align 3 / CSS Grid §10.6: Intercept grid item baseline alignment so Pass 2 applies
         // true first/last text baseline shims instead of Taffy's synthesized bottom-edge fallback.
+        let parent_grid_is_vert = false;
+        if (node.parent != NULL_BOX_ID && @as(usize, node.parent) < ctx.box_tree.nodes.items.len) {
+            const pg_node = &ctx.box_tree.nodes.items[@as(usize, node.parent)];
+            const pg_dom = if (pg_node.dom_node != NULL_NODE) pg_node.dom_node else pg_node.owner_dom_node;
+            const pg_wm = td_getNodeWritingMode(ctx, pg_dom);
+            parent_grid_is_vert = (pg_wm == .VerticalLr || pg_wm == .VerticalRl);
+        }
         let eff_is_first_bl = false;
         let eff_is_last_bl = false;
         if (style.align_self != .Auto) {
@@ -8495,14 +8569,19 @@ fn td_buildTaffySubtree(
             eff_is_first_bl = (pai == .Baseline);
             eff_is_last_bl = (pai == .LastBaseline);
         }
-        if ((eff_is_first_bl || eff_is_last_bl)
-            && !style.margin.top.isAuto() && !style.margin.bottom.isAuto())
-        {
+        const align_no_auto_m = if (parent_grid_is_vert)
+            (!style.margin.left.isAuto() && !style.margin.right.isAuto())
+        else
+            (!style.margin.top.isAuto() && !style.margin.bottom.isAuto());
+        if ((eff_is_first_bl || eff_is_last_bl) && align_no_auto_m) {
             // CSS Align 3 §9.3: Grid items whose block size depends on an intrinsically-sized
             // row track (e.g. percentage height in an `auto` row) do not participate in baseline
             // alignment and fall back to start/end alignment.
-            const has_cyclic_pct_h = !def_row && (style.size.height.kind == .Percent || grid_pct_rec.pct_h != null);
-            if (!has_cyclic_pct_h) {
+            const has_cyclic_pct_align = if (parent_grid_is_vert)
+                (!def_col && (style.size.width.kind == .Percent || grid_pct_rec.pct_w != null))
+            else
+                (!def_row && (style.size.height.kind == .Percent || grid_pct_rec.pct_h != null));
+            if (!has_cyclic_pct_align) {
                 is_grid_baseline_item = true;
                 is_grid_last_baseline = eff_is_last_bl;
             }
@@ -8517,15 +8596,28 @@ fn td_buildTaffySubtree(
             eff_j_first_bl = (parent_justify_items == .Baseline);
             eff_j_last_bl = (parent_justify_items == .LastBaseline);
         }
-        if ((eff_j_first_bl || eff_j_last_bl)
-            && !style.margin.left.isAuto() && !style.margin.right.isAuto())
-        {
-            const has_cyclic_pct_w = !def_col && (style.size.width.kind == .Percent || grid_pct_rec.pct_w != null);
-            if (!has_cyclic_pct_w) {
+        const justify_no_auto_m = if (parent_grid_is_vert)
+            (!style.margin.top.isAuto() && !style.margin.bottom.isAuto())
+        else
+            (!style.margin.left.isAuto() && !style.margin.right.isAuto());
+        if ((eff_j_first_bl || eff_j_last_bl) && justify_no_auto_m) {
+            const has_cyclic_pct_justify = if (parent_grid_is_vert)
+                (!def_row && (style.size.height.kind == .Percent || grid_pct_rec.pct_h != null))
+            else
+                (!def_col && (style.size.width.kind == .Percent || grid_pct_rec.pct_w != null));
+            if (!has_cyclic_pct_justify) {
                 is_grid_justify_baseline_item = true;
                 is_grid_justify_last_baseline = eff_j_last_bl;
             }
             style.justify_self = if (eff_j_last_bl) .End else .Start;
+        }
+        if (parent_grid_is_vert) {
+            const tmp_gcol = style.grid_column;
+            style.grid_column = style.grid_row;
+            style.grid_row = tmp_gcol;
+            const tmp_as = style.align_self;
+            style.align_self = style.justify_self;
+            style.justify_self = tmp_as;
         }
     }
 
@@ -8864,7 +8956,7 @@ fn td_buildTaffySubtree(
                 is_subgrid_cols,
                 is_subgrid_rows,
                 cur_flex_is_row,
-                style.align_items,
+                if (cur_grid_is_vert) orig_css_align_items else style.align_items,
                 if (has_gp) gp_val.align_items_kind else .Normal,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
                 if (has_gp) gp_val.justify_items_kind else .Normal,
@@ -11536,8 +11628,8 @@ fn td_projectSubtree(
                 const row_rev = (p_gp_abs.writing_mode == 1);
                 const col_rev = p_gp_abs.is_rtl;
                 const row_r = td_resolveGridAxisForDescendant(
-                    g_style.grid_template_rows,
-                    g_style.gap.height,
+                    g_style.grid_template_columns,
+                    g_style.gap.width,
                     p_lbox.padding_box.x,
                     p_lbox.padding_box.width,
                     p_lbox.content_box.x,
@@ -11550,8 +11642,8 @@ fn td_projectSubtree(
                     row_rev,
                 );
                 const col_r = td_resolveGridAxisForDescendant(
-                    g_style.grid_template_columns,
-                    g_style.gap.width,
+                    g_style.grid_template_rows,
+                    g_style.gap.height,
                     p_lbox.padding_box.y,
                     p_lbox.padding_box.height,
                     p_lbox.content_box.y,
@@ -13267,6 +13359,14 @@ fn td_probeAllGridTracks(
         }
         used.row_count = @intCast(row_n);
 
+        if (dom_idx < ctx.grid_placements.len && ctx.grid_placements[dom_idx].is_vertical_wm) {
+            const tmp_cols = used.cols;
+            const tmp_cc = used.col_count;
+            used.cols = used.rows;
+            used.col_count = used.row_count;
+            used.rows = tmp_cols;
+            used.row_count = tmp_cc;
+        }
         ctx.grid_tracks_out[dom_idx] = used;
     }
 }
@@ -14643,6 +14743,22 @@ fn td_findVerticalBaselineOffset(
         const fsz = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
+        let is_sideways = false;
+        const eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+        if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.grid_placements.len) {
+            is_sideways = (ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation == 2);
+        }
+        if (is_sideways) {
+            const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
+            const descent: f32 = if (bl_m >= 0.0 && std.math.isFinite(bl_m) && bl_m <= col_w)
+                (col_w - bl_m)
+            else
+                (col_w * 0.2);
+            if (is_vrl != is_last) {
+                return @max(0.0, lay.size.width - col_w + descent);
+            }
+            return descent;
+        }
         if (is_vrl != is_last) {
             return @max(0.0, lay.size.width - col_w * 0.5);
         }
@@ -14749,14 +14865,17 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         const seed_lay = ctx.taffy_tree.layout(seed.item_tid) catch continue;
         const seed_owner = td_liftBaselineItemToOwnerGrid(ctx, seed.grid_box_id, seed.is_row_axis);
         let grid_is_vert = false;
+        let grid_is_vrl = false;
         const grid_box_idx = @as(usize, seed_owner.owner_grid_box_id);
         if (grid_box_idx < ctx.box_tree.nodes.items.len) {
             const g_node = &ctx.box_tree.nodes.items[grid_box_idx];
             const g_dom = if (g_node.dom_node != NULL_NODE) g_node.dom_node else g_node.owner_dom_node;
             const g_wm = td_getNodeWritingMode(ctx, g_dom);
-            grid_is_vert = (g_wm == .VerticalLr || g_wm == .VerticalRl);
+            grid_is_vrl = (g_wm == .VerticalRl);
+            grid_is_vert = (g_wm == .VerticalLr || grid_is_vrl);
         }
         const seed_eff_x_axis = (seed.is_row_axis != grid_is_vert);
+        const seed_align_to_right = if (seed_eff_x_axis && grid_is_vrl) !seed.is_last_baseline else seed.is_last_baseline;
         const seed_node = &ctx.box_tree.nodes.items[@as(usize, seed.item_box_id)];
         const seed_eff_dom = if (seed_node.dom_node != NULL_NODE) seed_node.dom_node else seed_node.owner_dom_node;
         const seed_wm = td_getNodeWritingMode(ctx, seed_eff_dom);
@@ -14766,7 +14885,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         if (seed_eff_x_axis != seed_is_vert) continue;
 
         const seed_track_pos: f32 = if (seed_eff_x_axis) (
-            seed_owner.offset_x + (if (seed.is_last_baseline)
+            seed_owner.offset_x + (if (seed_align_to_right)
                 (seed_lay.location.x + seed_lay.size.width + seed_lay.margin.right)
             else
                 (seed_lay.location.x - seed_lay.margin.left))
@@ -14792,7 +14911,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
             if (rec_owner.owner_grid_box_id != seed_owner.owner_grid_box_id) continue;
             const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
             const track_pos: f32 = if (seed_eff_x_axis) (
-                rec_owner.offset_x + (if (rec.is_last_baseline)
+                rec_owner.offset_x + (if (seed_align_to_right)
                     (lay.location.x + lay.size.width + lay.margin.right)
                 else
                     (lay.location.x - lay.margin.left))
@@ -14824,7 +14943,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 if (!ov_suppress && item_node.kind != .Replaced && is_vert) {
                     bl_x = td_findVerticalBaselineOffset(ctx, rec.item_box_id, is_vrl, rec.is_last_baseline, 0) ?? synth_bl_x;
                 }
-                metric = if (rec.is_last_baseline)
+                metric = if (seed_align_to_right)
                     (@max(0.0, lay.size.width - bl_x) + lay.margin.right)
                 else
                     (lay.margin.left + bl_x);
@@ -14860,7 +14979,7 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 const st = ctx.taffy_tree.style(rec.item_tid) catch continue;
                 let mut_st = st;
                 if (seed_eff_x_axis) {
-                    if (rec.is_last_baseline) {
+                    if (seed_align_to_right) {
                         mut_st.margin.right = taffy.LengthPercentageAuto.length(lay.margin.right + shim);
                     } else {
                         mut_st.margin.left = taffy.LengthPercentageAuto.length(lay.margin.left + shim);
@@ -14873,6 +14992,95 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                     }
                 }
                 td_setStylePreservingTracks(ctx, rec.item_tid, mut_st)?;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+/// Applies horizontal baseline alignment for vertical writing-mode IFC containers (`vertical-lr`
+/// / `vertical-rl`) whose inline-level children are laid out in a Taffy `.Column` flex box.
+fn td_applyVerticalIfcBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
+    let changed = false;
+    let bi: usize = 0;
+    while (bi < ctx.box_tree.nodes.items.len) : (bi += 1) {
+        const p_node = &ctx.box_tree.nodes.items[bi];
+        if (!p_node.establishes_ifc || p_node.style.display.isFlexContainer() || p_node.style.display.isGridContainer()) continue;
+        const p_dom = if (p_node.dom_node != NULL_NODE) p_node.dom_node else p_node.owner_dom_node;
+        const p_wm = td_getNodeWritingMode(ctx, p_dom);
+        if (p_wm != .VerticalLr && p_wm != .VerticalRl) continue;
+        const p_is_vrl = (p_wm == .VerticalRl);
+        const p_tid = ctx.box_to_taffy.items[bi];
+        if (p_tid == NULL_TAFFY_NODE) continue;
+        const p_st = ctx.taffy_tree.style(p_tid) catch continue;
+        if (p_st.display != .Flex || (p_st.flex_direction != .Column && p_st.flex_direction != .ColumnReverse)) continue;
+
+        let c_tids: [64]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 64];
+        let c_metrics: [64]f32 = [0.0; 64];
+        let c_cnt: usize = 0;
+        let max_m: f32 = -1.0e9;
+
+        let cid = p_node.first_child;
+        while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && c_cnt < 64) {
+            const c_node = &ctx.box_tree.nodes.items[@as(usize, cid)];
+            if (!c_node.style.out_of_flow && c_node.style.taffy_style.float == .None && c_node.style.display != .None) {
+                let va_is_bl = true;
+                if (c_node.dom_node != NULL_NODE) {
+                    if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
+                        va_is_bl = (cv.text_extra.vertical_align == .Baseline);
+                    }
+                }
+                if (va_is_bl) {
+                    const c_tid = ctx.box_to_taffy.items[@as(usize, cid)];
+                    if (c_tid != NULL_TAFFY_NODE) {
+                        const c_st = ctx.taffy_tree.style(c_tid) catch {
+                            cid = c_node.next_sibling;
+                            continue;
+                        };
+                        if (!c_st.margin.left.isAuto() && !c_st.margin.right.isAuto()) {
+                            const c_lay = ctx.taffy_tree.layout(c_tid) catch {
+                                cid = c_node.next_sibling;
+                                continue;
+                            };
+                            const c_dom = if (c_node.dom_node != NULL_NODE) c_node.dom_node else c_node.owner_dom_node;
+                            const c_wm = td_getNodeWritingMode(ctx, c_dom);
+                            const c_is_vert = (c_wm == .VerticalLr || c_wm == .VerticalRl);
+                            const ov_sup = c_node.style.overflow_x != .Visible || c_node.style.overflow_y != .Visible;
+                            const synth_x: f32 = if (p_is_vrl) c_lay.size.width else 0.0;
+                            let bl_x: f32 = synth_x;
+                            if (!ov_sup && c_node.kind != .Replaced && c_is_vert) {
+                                bl_x = td_findVerticalBaselineOffset(ctx, cid, c_wm == .VerticalRl, false, 0) ?? synth_x;
+                            }
+                            const metric: f32 = if (p_is_vrl)
+                                (@max(0.0, c_lay.size.width - bl_x) + c_lay.margin.right)
+                            else
+                                (c_lay.margin.left + bl_x);
+                            c_tids[c_cnt] = c_tid;
+                            c_metrics[c_cnt] = metric;
+                            if (metric > max_m) max_m = metric;
+                            c_cnt += 1;
+                        }
+                    }
+                }
+            }
+            cid = c_node.next_sibling;
+        }
+
+        if (c_cnt < 2) continue;
+        let k: usize = 0;
+        while (k < c_cnt) : (k += 1) {
+            const shim = max_m - c_metrics[k];
+            if (shim > 0.01 && std.math.isFinite(shim)) {
+                const c_lay = ctx.taffy_tree.layout(c_tids[k]) catch continue;
+                const c_st = ctx.taffy_tree.style(c_tids[k]) catch continue;
+                let mut_st = c_st;
+                if (p_is_vrl) {
+                    mut_st.margin.right = taffy.LengthPercentageAuto.length(c_lay.margin.right + shim);
+                } else {
+                    mut_st.margin.left = taffy.LengthPercentageAuto.length(c_lay.margin.left + shim);
+                }
+                td_setStylePreservingTracks(ctx, c_tids[k], mut_st)?;
                 changed = true;
             }
         }
@@ -15784,6 +15992,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         needs_relayout = true;
     }
     if (td_applyGridBaselineAlignment(&ctx)?) {
+        needs_relayout = true;
+    }
+    if (td_applyVerticalIfcBaselineAlignment(&ctx)?) {
         needs_relayout = true;
     }
     if (ctx.multicol_boxes.items.len > 0) {
