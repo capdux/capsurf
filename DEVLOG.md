@@ -6255,3 +6255,8 @@
 - **`src/css/cascade.cp`**：`eff_zoom` 同步缩放 `margin_*` 像素值，`intersection-observer/bounding-box.html` `4/5 → 5/5 PASS`（`10,622 / 11,795 = 90.06%`）。
 - 顺带排查 `intersection-observer/` 全目录：发现 `multiple-targets.html`、`multiple-thresholds.html`、`root-margin.html` 3 个不含 `zoom` 的历史 `phase 1714→1780` 回退，未引入新回退。
 - 已向 `cp_agy` 投递 `task-capsurf-20261216-wamr-gc-3bugs` 上游 WAMR 解释器 3 缺陷工单。
+
+### Phase 1781 (2026-12-16)
+- 再斩 **`+3 PASS / +6 子测试 / 0 回退`** → **`10,625 / 11,795 = 90.08%`**（`FAIL=1,170`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,492`）：`reflection-forms-weekmonth.html` (`1579/1579`)、`selection/idlharness.window.html` (`112/112`)、`historical.sub.xhtml` (`20/20`)。
+- `hr-time/idlharness.any.html` 已推进至 `28/29`（仅剩 `[Replaceable]` setter 接收者校验，已就绪待 Phase 1782 验收）。
+- 回退了 `editing_modelcontext_impl.cp`（`italic.html?2001-last` 恢复 `72/73`），保持 0 新增回退。

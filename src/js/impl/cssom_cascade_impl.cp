@@ -2503,10 +2503,14 @@ fn ccResolveInheritCalls(
                     let p_cyclic: std.StringHashMapUnmanaged(u8) = .empty;
                     let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
                     if (pv := resolvePropCascade(cctx, parent, prop_name, cascade, 2.0e9, 2000000000, &p_visited, true, &p_cyclic, &empty_skip)) {
-                        const pvt = ccTrim(pv);
-                        if (pvt.len > 0) {
-                            out.appendSlice(cctx.alloc, pvt) catch return raw;
-                            found_parent = true;
+                        const p_reg_opt = if (ccStartsWith(prop_name, "--")) getRegisteredPropertyInfo(cctx, prop_name, cascade) else null;
+                        const pv_canon = if (p_reg_opt != null) canonicalizeRegisteredPropVal(cctx, parent, prop_name, p_reg_opt, pv, cascade, &p_visited, &p_cyclic) else pv;
+                        if (pv_c := pv_canon) {
+                            const pvt = ccTrim(pv_c);
+                            if (pvt.len > 0) {
+                                out.appendSlice(cctx.alloc, pvt) catch return raw;
+                                found_parent = true;
+                            }
                         }
                     }
                 }
@@ -2986,18 +2990,22 @@ fn resolvePropCascadeFiltered(
         } else {
             const sub = sub_opt.?;
             if (is_custom && reg_opt != null) {
+                const sub_r = if (ccHasInheritCall(sub)) ccResolveInheritCalls(cctx, el, sub, cascade, 0) else sub;
                 const syn_t = ccTrim(reg_opt.?.syntax);
-                const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub));
-                if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub, false)) {
+                const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub_r));
+                if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub_r, false)) {
                     val = "unset";
                 } else {
-                    val = sub;
+                    val = sub_r;
                 }
             } else {
                 val = sub;
             }
         }
     } else if (is_custom && reg_opt != null) {
+        if (ccHasInheritCall(val)) {
+            val = ccResolveInheritCalls(cctx, el, val, cascade, 0);
+        }
         const syn_t = ccTrim(reg_opt.?.syntax);
         const val_low = ccToLowerAlloc(cctx.alloc, ccTrim(val));
         if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(val_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, val, false)) {

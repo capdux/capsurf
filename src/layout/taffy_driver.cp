@@ -12126,14 +12126,36 @@ fn td_projectSubtree(
             const first_lbox_id = layout_tree.boxForDomNode(node.owner_dom_node);
             if (first_lbox_id != NULL_BOX && @as(usize, first_lbox_id) < layout_tree.boxes.items.len) {
                 const fpb = layout_tree.boxes.items[@as(usize, first_lbox_id)].padding_box;
-                const u_min_x = @min(fpb.x, next_cb.abs_origin_x);
-                const u_min_y = @min(fpb.y, next_cb.abs_origin_y);
-                const u_max_r = @max(fpb.x + fpb.width, next_cb.abs_origin_x + next_cb.abs_width);
-                const u_max_b = @max(fpb.y + fpb.height, next_cb.abs_origin_y + next_cb.abs_height);
-                next_cb.abs_origin_x = u_min_x;
-                next_cb.abs_origin_y = u_min_y;
-                next_cb.abs_width = @max(0.0, u_max_r - u_min_x);
-                next_cb.abs_height = @max(0.0, u_max_b - u_min_y);
+                const lpb = LayoutRect{
+                    x: next_cb.abs_origin_x,
+                    y: next_cb.abs_origin_y,
+                    width: next_cb.abs_width,
+                    height: next_cb.abs_height,
+                };
+                // Resolve writing mode & direction from enclosing non-inline block container.
+                let split_is_rtl = false;
+                let split_is_vert = false;
+                let split_blk_id: u32 = parent_lbox_id;
+                let split_guard: u32 = 0;
+                while (layout_tree.isValidBox(split_blk_id) && split_guard < 64) : (split_guard += 1) {
+                    const sb = &layout_tree.boxes.items[@as(usize, split_blk_id)];
+                    if (sb.kind != .Inline) break;
+                    split_blk_id = sb.parent;
+                }
+                if (layout_tree.isValidBox(split_blk_id)) {
+                    const sb_dom = layout_tree.boxes.items[@as(usize, split_blk_id)].dom_node;
+                    if (sb_dom != NULL_DOM_NODE) {
+                        if (sbcv := td_getComputedValues(ctx.styles, sb_dom)) {
+                            split_is_rtl = (sbcv.inherited_box.direction == .Rtl);
+                            split_is_vert = (sbcv.inherited_box.writing_mode == .VerticalLr || sbcv.inherited_box.writing_mode == .VerticalRl);
+                        }
+                    }
+                }
+                const cb_rect = td_computeInlineCbRect(fpb, lpb, 0.0, 0.0, 0.0, 0.0, split_is_rtl, split_is_vert);
+                next_cb.abs_origin_x = cb_rect.x;
+                next_cb.abs_origin_y = cb_rect.y;
+                next_cb.abs_width = cb_rect.width;
+                next_cb.abs_height = cb_rect.height;
             }
         }
         if (node.style.display.isGridContainer()) {
@@ -13236,6 +13258,64 @@ fn td_alignInlinePostBrRows(
     }
 }
 
+/// Computes the CSS Position 3 §2.1 padding-edge containing block rectangle formed by the
+/// first and last fragments of a fragmented inline box, honoring writing mode and direction.
+fn td_computeInlineCbRect(
+    first_rect: LayoutRect,
+    last_rect: LayoutRect,
+    pad_left: f32,
+    pad_right: f32,
+    pad_top: f32,
+    pad_bottom: f32,
+    is_rtl: bool,
+    is_vert: bool,
+): LayoutRect {
+    if (is_vert) {
+        const min_x = @min(first_rect.x, last_rect.x) - pad_left;
+        const max_r = @max(first_rect.right(), last_rect.right()) + pad_right;
+        let cb_y: f32 = 0.0;
+        let cb_h: f32 = 0.0;
+        if (!is_rtl) {
+            const start_y = first_rect.y - pad_top;
+            const end_y = last_rect.bottom() + pad_bottom;
+            cb_y = @min(start_y, end_y);
+            cb_h = @max(0.0, @abs(end_y - start_y));
+        } else {
+            const start_y = first_rect.bottom() + pad_bottom;
+            const end_y = last_rect.y - pad_top;
+            cb_y = @min(start_y, end_y);
+            cb_h = @max(0.0, @abs(start_y - end_y));
+        }
+        return LayoutRect{
+            x: min_x,
+            y: cb_y,
+            width: @max(0.0, max_r - min_x),
+            height: cb_h,
+        };
+    }
+    const min_y = @min(first_rect.y, last_rect.y) - pad_top;
+    const max_b = @max(first_rect.bottom(), last_rect.bottom()) + pad_bottom;
+    let cb_x: f32 = 0.0;
+    let cb_w: f32 = 0.0;
+    if (!is_rtl) {
+        const start_x = first_rect.x - pad_left;
+        const end_x = last_rect.right() + pad_right;
+        cb_x = @min(start_x, end_x);
+        cb_w = @max(0.0, @abs(end_x - start_x));
+    } else {
+        const start_x = first_rect.right() + pad_right;
+        const end_x = last_rect.x - pad_left;
+        cb_x = @min(start_x, end_x);
+        cb_w = @max(0.0, @abs(start_x - end_x));
+    }
+    return LayoutRect{
+        x: cb_x,
+        y: min_y,
+        width: cb_w,
+        height: @max(0.0, max_b - min_y),
+    };
+}
+
 /// Recomputes `position: absolute` direct children of a fragmented `display: inline`
 /// containing block (with `<br>` line breaks) after `td_alignInlinePostBrRows` shifts
 /// post-`<br>` fragments to the enclosing block's start edge (CSS Position 3 §2.1).
@@ -13265,6 +13345,15 @@ fn td_resolveFragmentedInlineAbspos(
     let has_abs_child = false;
     let first_rect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
     let last_rect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    // For IB-split inline continuations, seed `first_rect` from the leading inline fragment.
+    if (pnode.anonymous_reason == .InlineSplitContinuation && pnode.owner_dom_node != NULL_NODE) {
+        const lead_lbox_id = layout_tree.boxForDomNode(pnode.owner_dom_node);
+        if (lead_lbox_id != NULL_BOX && @as(usize, lead_lbox_id) < layout_tree.boxes.items.len) {
+            first_rect = layout_tree.boxes.items[@as(usize, lead_lbox_id)].padding_box;
+            last_rect = first_rect;
+            found_inflow = true;
+        }
+    }
     let cid = layout_tree.boxes.items[@as(usize, inline_lbox_id)].first_child;
     let cguard: u32 = 0;
     while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
@@ -13313,43 +13402,20 @@ fn td_resolveFragmentedInlineAbspos(
     }
 
     const inl_pad = layout_tree.boxes.items[@as(usize, inline_lbox_id)].padding;
-    let cb_x: f32 = 0.0;
-    let cb_y: f32 = 0.0;
-    let cb_w: f32 = 0.0;
-    let cb_h: f32 = 0.0;
-    if (block_is_vert) {
-        const min_x = @min(first_rect.x, last_rect.x) - inl_pad.left;
-        const max_r = @max(first_rect.right(), last_rect.right()) + inl_pad.right;
-        cb_x = min_x;
-        cb_w = @max(0.0, max_r - min_x);
-        if (!block_is_rtl) {
-            const start_y = first_rect.y - inl_pad.top;
-            const end_y = last_rect.bottom() + inl_pad.bottom;
-            cb_y = @min(start_y, end_y);
-            cb_h = @max(0.0, @abs(end_y - start_y));
-        } else {
-            const start_y = first_rect.bottom() + inl_pad.bottom;
-            const end_y = last_rect.y - inl_pad.top;
-            cb_y = @min(start_y, end_y);
-            cb_h = @max(0.0, @abs(start_y - end_y));
-        }
-    } else {
-        const min_y = @min(first_rect.y, last_rect.y) - inl_pad.top;
-        const max_b = @max(first_rect.bottom(), last_rect.bottom()) + inl_pad.bottom;
-        cb_y = min_y;
-        cb_h = @max(0.0, max_b - min_y);
-        if (!block_is_rtl) {
-            const start_x = first_rect.x - inl_pad.left;
-            const end_x = last_rect.right() + inl_pad.right;
-            cb_x = @min(start_x, end_x);
-            cb_w = @max(0.0, @abs(end_x - start_x));
-        } else {
-            const start_x = first_rect.right() + inl_pad.right;
-            const end_x = last_rect.x - inl_pad.left;
-            cb_x = @min(start_x, end_x);
-            cb_w = @max(0.0, @abs(start_x - end_x));
-        }
-    }
+    const cb_rect = td_computeInlineCbRect(
+        first_rect,
+        last_rect,
+        inl_pad.left,
+        inl_pad.right,
+        inl_pad.top,
+        inl_pad.bottom,
+        block_is_rtl,
+        block_is_vert,
+    );
+    const cb_x: f32 = cb_rect.x;
+    const cb_y: f32 = cb_rect.y;
+    const cb_w: f32 = cb_rect.width;
+    const cb_h: f32 = cb_rect.height;
 
     cid = layout_tree.boxes.items[@as(usize, inline_lbox_id)].first_child;
     cguard = 0;

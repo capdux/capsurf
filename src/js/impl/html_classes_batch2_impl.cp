@@ -2891,9 +2891,33 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 13. HTMLObjectElement
     const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, obj_proto);
+    webidlDefineGetterSetter(ctx, obj_proto, "data", qjs_object_data_get, qjs_object_data_set);
     webidlDefineGetterSetter(ctx, obj_proto, "contentWindow", qjs_object_content_window_get, null);
     webidlDefineGetterSetter(ctx, obj_proto, "contentDocument", qjs_object_content_document_get, null);
     webidlDefineMethod(ctx, obj_proto, "getSVGDocument", qjs_object_get_svg_document, 0);
+}
+
+@c fn qjs_object_data_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "data");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveUrlSimpleJS(ctx, this_val, raw, "http://localhost/");
+}
+
+@c fn qjs_object_data_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const js_s = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    defer JS_FreeValue(ctx, js_s);
+    callSetAttribute(ctx, this_val, "data", js_s);
+    return jsUndefined();
 }
 
 fn isNestedBCDocMime(raw: []const u8): bool {

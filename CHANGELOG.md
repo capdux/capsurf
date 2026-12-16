@@ -8799,3 +8799,10 @@
 ### Phase 1780 — CSS Zoom Margin Scaling (2026-12-16)
 - `src/css/cascade.cp`: Scale `margin_{top,right,bottom,left}` px values by `eff_zoom` (`intersection-observer/bounding-box.html` `4/5 → 5/5 PASS`, `0` new regressions).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,622/11,795 = 90.06%`, `FAIL=1,173`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,486`).
+
+### Phase 1781 — 3-File Goldmine Slam (2026-12-16)
+- `src/js/impl/html_input_impl.cp`: Parse `input.size` as WebIDL `unsigned long` (`u32`) and clamp `> 2147483647` to default `20` (`reflection-forms-weekmonth.html` `1579/1579 PASS`).
+- `src/js/impl/html_innertext_slot_impl.cp`: Add `itsIsValidDocumentReceiver` check to `qjs_its_doc_ev_set` (`selection/idlharness.window.html` `112/112 PASS`).
+- `src/js/impl/html_classes_batch2_impl.cp`: Define `HTMLObjectElement.prototype.data` URL-reflecting getter/setter (`historical.sub.xhtml` `20/20 PASS`).
+- `src/layout/taffy_driver.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`, `src/js/impl/node_dom_core_impl.cp`: Extract `td_computeInlineCbRect`, add `position-area` default computed value, canonicalize parent `inherit()` registered custom prop value, and schedule `slotchange` on removed `<slot>` subtrees.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,625/11,795 = 90.08%`, `FAIL=1,170`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,492`).

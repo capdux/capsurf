@@ -76,7 +76,7 @@ const JS_TAG_SYMBOL_VAL: i64 = -8;
 // 1. Static Property Tables
 // =========================================================================
 
-const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -121,7 +121,7 @@ const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
     "overflow-anchor", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap", "overflow-x", "overflow-y",
     "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end", "padding-inline-start",
     "padding-left", "padding-right", "padding-top", "page", "perspective", "perspective-origin", "pointer-events",
-    "position", "position-anchor", "position-try-fallbacks", "position-try-order", "position-visibility", "quotes", "reading-flow", "reading-order", "resize", "right", "rotate", "row-gap",
+    "position", "position-anchor", "position-area", "position-try-fallbacks", "position-try-order", "position-visibility", "quotes", "reading-flow", "reading-order", "resize", "right", "rotate", "row-gap",
     "ruby-align", "ruby-merge", "ruby-overhang", "ruby-position", "row-rule-color", "row-rule-style", "row-rule-width", "rule-color", "rule-style", "rule-width", "scale", "scroll-axis-lock", "scroll-behavior", "scroll-marker-group", "scroll-target-group", "scrollbar-color", "scrollbar-gutter", "scrollbar-width",
     "-webkit-transform", "-moz-transform",
     "scroll-margin-block-end", "scroll-margin-block-start", "scroll-margin-bottom",
@@ -3288,7 +3288,7 @@ fn gcsGetComputedDefaultValue(
 ): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     if (std.mem.eql(u8, lower, "filter") || std.mem.eql(u8, lower, "backdrop-filter") ||
-        std.mem.eql(u8, lower, "contain") || std.mem.eql(u8, lower, "anchor-name") ||
+        std.mem.eql(u8, lower, "contain") || std.mem.eql(u8, lower, "anchor-name") || std.mem.eql(u8, lower, "position-area") ||
         std.mem.eql(u8, lower, "text-combine-upright") || std.mem.eql(u8, lower, "bookmark-level") ||
         std.mem.eql(u8, lower, "scroll-snap-type") || std.mem.eql(u8, lower, "scroll-snap-align") ||
         std.mem.eql(u8, lower, "counter-set") || std.mem.eql(u8, lower, "offset-path") ||

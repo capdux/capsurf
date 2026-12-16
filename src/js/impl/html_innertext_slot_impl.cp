@@ -895,8 +895,12 @@ fn itsIsValidDocumentReceiver(ctx: *JSContext, obj: JSValue): bool {
     * = func_data;
     const prop = itsGetEventHandlerName(magic);
     const prop_slice = std.mem.span(prop);
+    const is_lenient = std.mem.eql(u8, prop_slice, "onmouseenter") || std.mem.eql(u8, prop_slice, "onmouseleave");
+    if (!itsIsValidDocumentReceiver(ctx, this_val)) {
+        if (is_lenient) return jsUndefined();
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const state = itsGetRealmState(ctx) orelse return jsUndefined();
-    if (!itsIsObject(this_val)) return jsUndefined();
     let map_obj = itsCallMethod1(ctx, state.doc_event_handlers, "get", this_val);
     if (!itsIsObject(map_obj)) {
         JS_FreeValue(ctx, map_obj);

@@ -55,6 +55,7 @@ import {
     jsIsNull,
     jsIsUndefined,
     jsIsException,
+    jsException,
 } from "../qjs_engine.cp";
 import {
     webidlRegisterDescriptor,
@@ -2153,11 +2154,13 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 }
 @c fn qjs_input_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = argAt(argc, argv, 0);
-    let n: i32 = 0;
-    * = JS_ToInt32(ctx, &n, v);
-    if (n <= 0) return webidlThrowDOMException(ctx, "size: value must be > 0", "IndexSizeError");
+    let raw: i32 = 0;
+    if (JS_ToInt32(ctx, &raw, v) != 0) return jsException();
+    const n = @as(u32, @bitCast(raw));
+    if (n == 0) return webidlThrowDOMException(ctx, "size: value must be > 0", "IndexSizeError");
+    const refl_n: u32 = if (n > 2147483647) 20 else n;
     let buf: [32]u8 = [0; 32];
-    const s = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch "20";
+    const s = std.fmt.bufPrint(buf[0..], "{d}", .{refl_n}) catch "20";
     setAttrStr(ctx, this_val, "size", s);
     return jsUndefined();
 }
