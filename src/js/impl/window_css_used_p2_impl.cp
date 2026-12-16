@@ -4661,6 +4661,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
 
         const has_explicit_child = raw_placements.items.len > 0;
         let items: std.ArrayListUnmanaged(P2GridTrackItem) = .empty;
+        let auto_fit_reps: usize = 0;
         for (tk of toks) {
             if (p2StartsWithIC(tk, "repeat(")) {
                 if (rep := p2ParseRepeatExpr(tk)) {
@@ -4686,6 +4687,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                         const avail_px = @max(0.0, pct_base - other_fixed_px);
                         const reps: usize = if (avail_px > 0.0 && sum_track_px > 0.0)
                             @max(@as(usize, 1), @as(usize, @intFromFloat(@floor(avail_px / sum_track_px)))) else 1;
+                        if (std.mem.eql(u8, cnt_raw, "auto-fit")) auto_fit_reps = reps;
                         let r_i: usize = 0;
                         while (r_i < reps) : (r_i += 1) {
                             for (bt of body_toks) {
@@ -4765,12 +4767,22 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             tracks.append(p.alloc, items.items[item_idx]) catch {};
         }
 
+        let any_auto_fit_has_child = false;
+        let check_ti: usize = 0;
+        while (check_ti < tracks.items.len) : (check_ti += 1) {
+            if (tracks.items[check_ti].is_auto_fit && track_child_max_sizes.contains(check_ti)) {
+                any_auto_fit_has_child = true;
+                break;
+            }
+        }
+
         let tr_idx: usize = 0;
         while (tr_idx < tracks.items.len) : (tr_idx += 1) {
             let tr = tracks.items[tr_idx];
             const t = p2Trim(tr.val);
             const t_low = p2ToLowerAlloc(p.alloc, t);
-            const use_virtual_lanes = is_grid_lanes && has_intrinsic_auto_rep && has_explicit_child && child_size > 0.0 && !tr.is_auto_fit;
+            const virtual_auto_fit = tr.is_auto_fit && !any_auto_fit_has_child && auto_fit_reps > 0 && tr_idx + auto_fit_reps >= tracks.items.len;
+            const use_virtual_lanes = is_grid_lanes && has_intrinsic_auto_rep && has_explicit_child && child_size > 0.0 && (!tr.is_auto_fit || virtual_auto_fit);
             const track_has_child = track_child_max_sizes.contains(tr_idx) || use_virtual_lanes;
             const c_min = if (use_virtual_lanes) @max(track_child_min_sizes.get(tr_idx) ?? 0.0, child_size) else (track_child_min_sizes.get(tr_idx) ?? 0.0);
             const c_max = if (use_virtual_lanes) @max(track_child_max_sizes.get(tr_idx) ?? 0.0, child_size) else (track_child_max_sizes.get(tr_idx) ?? 0.0);

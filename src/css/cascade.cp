@@ -7482,7 +7482,23 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "width") || std.ascii.eqlIgnoreCase(name, "inline-size")) {
+        let size_name = name;
+        if (_.writing_mode.isVertical()) {
+            if (std.ascii.eqlIgnoreCase(name, "inline-size")) {
+                size_name = "height";
+            } else if (std.ascii.eqlIgnoreCase(name, "block-size")) {
+                size_name = "width";
+            } else if (std.ascii.eqlIgnoreCase(name, "min-inline-size")) {
+                size_name = "min-height";
+            } else if (std.ascii.eqlIgnoreCase(name, "min-block-size")) {
+                size_name = "min-width";
+            } else if (std.ascii.eqlIgnoreCase(name, "max-inline-size")) {
+                size_name = "max-height";
+            } else if (std.ascii.eqlIgnoreCase(name, "max-block-size")) {
+                size_name = "max-width";
+            }
+        }
+        if (std.ascii.eqlIgnoreCase(size_name, "width") || std.ascii.eqlIgnoreCase(size_name, "inline-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
@@ -7530,7 +7546,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "height") || std.ascii.eqlIgnoreCase(name, "block-size")) {
+        if (std.ascii.eqlIgnoreCase(size_name, "height") || std.ascii.eqlIgnoreCase(size_name, "block-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
@@ -7578,7 +7594,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "min-width") || std.ascii.eqlIgnoreCase(name, "min-inline-size")) {
+        if (std.ascii.eqlIgnoreCase(size_name, "min-width") || std.ascii.eqlIgnoreCase(size_name, "min-inline-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_MIN_WIDTH, weight)) {
@@ -7599,7 +7615,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "min-height") || std.ascii.eqlIgnoreCase(name, "min-block-size")) {
+        if (std.ascii.eqlIgnoreCase(size_name, "min-height") || std.ascii.eqlIgnoreCase(size_name, "min-block-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_MIN_HEIGHT, weight)) {
@@ -7620,7 +7636,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "max-width") || std.ascii.eqlIgnoreCase(name, "max-inline-size")) {
+        if (std.ascii.eqlIgnoreCase(size_name, "max-width") || std.ascii.eqlIgnoreCase(size_name, "max-inline-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_MAX_WIDTH, weight)) {
@@ -7641,7 +7657,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "max-height") || std.ascii.eqlIgnoreCase(name, "max-block-size")) {
+        if (std.ascii.eqlIgnoreCase(size_name, "max-height") || std.ascii.eqlIgnoreCase(size_name, "max-block-size")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_MAX_HEIGHT, weight)) {

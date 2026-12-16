@@ -6273,3 +6273,8 @@
 ### Phase 1784 (2026-12-16)
 - 再斩 **`+2 PASS / +2 子测试 / 0 新增回退`** → **`10,638 / 11,795 = 90.19% (90.2%)`**（`FAIL=1,157`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,506`）：`line-break-around-ruby-001.html` (`6/6`)、`CSSStyleSheet-constructable-disallow-import.tentative.html` (`4/4`)。
 - 恢复后累计（Phase 1780 → 1784）：**`10,621 → 10,638 (+17 PASS / +21 子测试)`**。
+
+### Phase 1785 (2026-12-16)
+- 再斩 **`+5 PASS / +5 子测试 / 0 新增回退`** → **`10,643 / 11,795 = 90.23% (90.2%)`**（`FAIL=1,152`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,511`），**`css/css-position/` 跌出 Top 12 未通过目录！**
+- 恢复后累计（Phase 1780 → 1785）：**`10,621 → 10,643 (+22 PASS / +26 子测试)`**。
+- 经验固化：避免在上一轮 `fast_build.sh` 报 `CompileFailed` 后未等后台 `zig build-exe` 退出就启动第二轮构建（会损坏 `.cap/ws/.../zig-cache`）。

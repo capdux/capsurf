@@ -8827,3 +8827,10 @@
 - `src/js/impl/performance_impl.cp`, `src/js/impl/node_dom_core_impl.cp`: Export `recordResourceTiming` and call it from `qjs_ndc_link_load_cb` (`CSSStyleSheet-constructable-disallow-import.tentative.html` `4/4 PASS`).
 - `src/js/impl/observer_impl.cp`, `src/js/impl/node_core_impl.cp`: Flush all IO observers together in `qjs_io_poll_timer_cb`; sync own indexed properties on `<select>` via `syncSelectIndexedProps`.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,638/11,795 = 90.19%`, `FAIL=1,157`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,506`).
+
+### Phase 1785 — 5-File Slam (`css-position/` Exits Top 12!) (2026-12-16)
+- `src/cdp/session_hooks.cp`: Call `registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg)` in `js_capsurf_worker_spawn` (`crypto-subtle-secure-context-available.https.sub.html` `2/2 PASS`).
+- `src/js/impl/window_css_used_p2_impl.cp`: Enable `virtual_auto_fit` for trailing `auto_fit_reps` tracks when no explicit child hits an `auto-fit` track (`grid-template-{columns,rows}-intrinsic-auto-repeat-computed-withcontent.tentative.html` `8/8 PASS` each).
+- `src/layout/box_retained.cp`: Set `owner_dom_node` on block-in-inline promoted children when `owner_dom_node == dom_node` (`position-relative-{001,002}.html` `diff_pixels=10432 → 0, PASS`).
+- `src/css/cascade.cp`, `src/layout/taffy_driver.cp`: Swap `inline-size`/`block-size` physical slots in vertical writing modes; compute `fit-content(avail)` for flex-centered abspos sizing (`position-absolute-center-002.html` `3600 → 2200px`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,643/11,795 = 90.23%`, `FAIL=1,152`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,511`).

@@ -11790,18 +11790,28 @@ fn td_projectSubtree(
                         const static_cx = p_cb.x + p_cb.width * 0.5;
                         const min_dist_x = @min(static_cx - cb.abs_origin_x, (cb.abs_origin_x + cb.abs_width) - static_cx);
                         const avail_w = min_dist_x * 2.0 - t_layout.margin.left - t_layout.margin.right;
-                        if (avail_w > 0.0 && avail_w < box_w) {
+                        if (avail_w > 0.0) {
                             const TSize = taffy.Size;
                             const TAvail = taffy.AvailableSpace;
-                            const fit_avail = TSize<TAvail>{
-                                width: TAvail.definite(avail_w),
-                                height: if (cv.box.height.kind != .Auto) TAvail.definite(box_h) else TAvail.maxContent(),
-                            };
-                            ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
-                            const fit_lay = ctx.taffy_tree.layout(tid)?;
-                            box_w = fit_lay.size.width;
-                            if (cv.box.height.kind == .Auto) {
-                                box_h = fit_lay.size.height;
+                            const h_avail_c = if (cv.box.height.kind != .Auto) TAvail.definite(box_h) else TAvail.maxContent();
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, TSize<TAvail>{ width: TAvail.maxContent(), height: h_avail_c }, td_measureTaffyNode, null)?;
+                            const max_lay_c = ctx.taffy_tree.layout(tid)?;
+                            const max_w_c = max_lay_c.size.width;
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, TSize<TAvail>{ width: TAvail.minContent(), height: h_avail_c }, td_measureTaffyNode, null)?;
+                            const min_lay_c = ctx.taffy_tree.layout(tid)?;
+                            const min_w_c = min_lay_c.size.width;
+                            const fit_w_c = @min(max_w_c, @max(min_w_c, avail_w));
+                            if (fit_w_c != box_w) {
+                                const fit_avail = TSize<TAvail>{
+                                    width: TAvail.definite(fit_w_c),
+                                    height: h_avail_c,
+                                };
+                                ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
+                                const fit_lay = ctx.taffy_tree.layout(tid)?;
+                                box_w = fit_w_c;
+                                if (cv.box.height.kind == .Auto) {
+                                    box_h = fit_lay.size.height;
+                                }
                             }
                             abs_x = static_cx - box_w * 0.5;
                         }
@@ -11810,18 +11820,28 @@ fn td_projectSubtree(
                         const static_cy = p_cb.y + p_cb.height * 0.5;
                         const min_dist_y = @min(static_cy - cb.abs_origin_y, (cb.abs_origin_y + cb.abs_height) - static_cy);
                         const avail_h = min_dist_y * 2.0 - t_layout.margin.top - t_layout.margin.bottom;
-                        if (avail_h > 0.0 && avail_h < box_h) {
+                        if (avail_h > 0.0) {
                             const TSize = taffy.Size;
                             const TAvail = taffy.AvailableSpace;
-                            const fit_avail = TSize<TAvail>{
-                                width: if (cv.box.width.kind != .Auto) TAvail.definite(box_w) else TAvail.maxContent(),
-                                height: TAvail.definite(avail_h),
-                            };
-                            ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
-                            const fit_lay = ctx.taffy_tree.layout(tid)?;
-                            box_h = fit_lay.size.height;
-                            if (cv.box.width.kind == .Auto) {
-                                box_w = fit_lay.size.width;
+                            const w_avail_c = if (cv.box.width.kind != .Auto) TAvail.definite(box_w) else TAvail.maxContent();
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, TSize<TAvail>{ width: w_avail_c, height: TAvail.maxContent() }, td_measureTaffyNode, null)?;
+                            const max_lay_hc = ctx.taffy_tree.layout(tid)?;
+                            const max_h_c = max_lay_hc.size.height;
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, TSize<TAvail>{ width: w_avail_c, height: TAvail.minContent() }, td_measureTaffyNode, null)?;
+                            const min_lay_hc = ctx.taffy_tree.layout(tid)?;
+                            const min_h_c = min_lay_hc.size.height;
+                            const fit_h_c = @min(max_h_c, @max(min_h_c, avail_h));
+                            if (fit_h_c != box_h) {
+                                const fit_avail = TSize<TAvail>{
+                                    width: w_avail_c,
+                                    height: TAvail.definite(fit_h_c),
+                                };
+                                ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
+                                const fit_lay = ctx.taffy_tree.layout(tid)?;
+                                box_h = fit_h_c;
+                                if (cv.box.width.kind == .Auto) {
+                                    box_w = fit_lay.size.width;
+                                }
                             }
                             abs_y = static_cy - box_h * 0.5;
                         }

@@ -2079,7 +2079,7 @@ pub fn splitBlockInInlineDetailed(
                 const blk_id = plan.child_ids.items[@as(usize, bi)];
                 if (box_tree.isValid(blk_id)) {
                     let p_blk = *box_tree.nodes.items[@as(usize, blk_id)];
-                    if (p_blk.owner_dom_node == NULL_NODE) {
+                    if (p_blk.owner_dom_node == NULL_NODE || p_blk.owner_dom_node == p_blk.dom_node) {
                         p_blk.owner_dom_node = owner_dom;
                     }
                     new_parent_children.append(allocator, blk_id)?;
