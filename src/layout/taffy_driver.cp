@@ -14457,6 +14457,739 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+// ============================================================================
+// CSS Anchor Positioning & @position-try Resolution (Step 4a3)
+// ============================================================================
+
+struct TdApStyleSheet {
+    scope_host: NodeId = NULL_NODE,
+    css: []const u8 = "",
+}
+
+struct TdApTryRule {
+    scope_host: NodeId = NULL_NODE,
+    name: []const u8 = "",
+    has_left: bool = false,
+    left_px: f32 = 0.0,
+    has_top: bool = false,
+    top_px: f32 = 0.0,
+    has_right: bool = false,
+    right_px: f32 = 0.0,
+    has_bottom: bool = false,
+    bottom_px: f32 = 0.0,
+}
+
+struct TdApFnRef {
+    name: []const u8 = "",
+    axis: []const u8 = "",
+}
+
+struct TdApNodeInfo {
+    has_anchor_name: bool = false,
+    anchor_name: []const u8 = "",
+    has_width_size: bool = false,
+    width_size: TdApFnRef = TdApFnRef{},
+    has_height_size: bool = false,
+    height_size: TdApFnRef = TdApFnRef{},
+    has_top_anchor: bool = false,
+    top_anchor: TdApFnRef = TdApFnRef{},
+    has_left_anchor: bool = false,
+    left_anchor: TdApFnRef = TdApFnRef{},
+    has_right_anchor: bool = false,
+    right_anchor: TdApFnRef = TdApFnRef{},
+    has_bottom_anchor: bool = false,
+    bottom_anchor: TdApFnRef = TdApFnRef{},
+    has_pos_override: bool = false,
+    pos_is_oof: bool = false,
+    pos_is_cb: bool = false,
+    has_left_px: bool = false,
+    left_px: f32 = 0.0,
+    has_top_px: bool = false,
+    top_px: f32 = 0.0,
+    has_try_fallback: bool = false,
+    try_fallback: []const u8 = "",
+}
+
+fn td_ap_trim(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\r\n");
+}
+
+fn td_ap_containsAnyAnchorSyntax(s: []const u8): bool {
+    if (std.mem.indexOf(u8, s, "anchor-name") != null) return true;
+    if (std.mem.indexOf(u8, s, "anchor-size(") != null) return true;
+    if (std.mem.indexOf(u8, s, "anchor(") != null) return true;
+    if (std.mem.indexOf(u8, s, "position-try") != null) return true;
+    return false;
+}
+
+fn td_ap_parsePx(raw: []const u8): f32? {
+    const t = td_ap_trim(raw);
+    if (t.len == 0) return null;
+    if (std.mem.eql(u8, t, "0")) return 0.0;
+    if (t.len > 2 && std.ascii.eqlIgnoreCase(t[t.len - 2 ..], "px")) {
+        const num_s = td_ap_trim(t[0 .. t.len - 2]);
+        const v = std.fmt.parseFloat(f32, num_s) catch return null;
+        if (!std.math.isFinite(v)) return null;
+        return v;
+    }
+    return null;
+}
+
+fn td_ap_parseFnRef(raw: []const u8, prefix: []const u8): TdApFnRef? {
+    const t = td_ap_trim(raw);
+    if (t.len <= prefix.len + 1) return null;
+    if (!std.ascii.startsWithIgnoreCase(t, prefix)) return null;
+    if (t[t.len - 1] != ')') return null;
+    let inner = td_ap_trim(t[prefix.len .. t.len - 1]);
+    // Strip optional fallback after top-level comma.
+    let i: usize = 0;
+    let depth: i32 = 0;
+    while (i < inner.len) : (i += 1) {
+        const c = inner[i];
+        if (c == '(') depth += 1;
+        else if (c == ')') depth -= 1;
+        else if (c == ',' && depth == 0) {
+            inner = td_ap_trim(inner[0..i]);
+            break;
+        }
+    }
+    if (inner.len == 0) return null;
+    let name: []const u8 = "";
+    let axis: []const u8 = "";
+    let tok_start: usize = 0;
+    let p: usize = 0;
+    while (p <= inner.len) : (p += 1) {
+        const is_ws = p == inner.len || inner[p] == ' ' || inner[p] == '\t' || inner[p] == '\r' || inner[p] == '\n';
+        if (is_ws) {
+            if (p > tok_start) {
+                const tok = inner[tok_start..p];
+                if (tok.len >= 2 && tok[0] == '-' && tok[1] == '-') {
+                    name = tok;
+                } else {
+                    axis = tok;
+                }
+            }
+            tok_start = p + 1;
+        }
+    }
+    if (name.len == 0) return null;
+    return TdApFnRef{ name: name, axis: axis };
+}
+
+fn td_ap_stripComments(allocator: std.mem.Allocator, css: []const u8): ([]u8)! {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let i: usize = 0;
+    while (i < css.len) {
+        if (i + 1 < css.len && css[i] == '/' && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < css.len) i += 2;
+            continue;
+        }
+        out.append(allocator, css[i])?;
+        i += 1;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn td_ap_applyDeclToInfo(info: *TdApNodeInfo, prop_raw: []const u8, val_raw: []const u8) {
+    const prop = td_ap_trim(prop_raw);
+    const val = td_ap_trim(val_raw);
+    if (prop.len == 0 || val.len == 0) return;
+    if (std.ascii.eqlIgnoreCase(prop, "anchor-name")) {
+        if (std.ascii.eqlIgnoreCase(val, "none")) {
+            info.has_anchor_name = false;
+            info.anchor_name = "";
+        } else {
+            // Take first dashed ident token.
+            let end_i: usize = 0;
+            while (end_i < val.len && val[end_i] != ' ' && val[end_i] != '\t' && val[end_i] != ',') : (end_i += 1) {}
+            if (end_i >= 2 && val[0] == '-' && val[1] == '-') {
+                info.has_anchor_name = true;
+                info.anchor_name = val[0..end_i];
+            }
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "width")) {
+        if (r := td_ap_parseFnRef(val, "anchor-size(")) {
+            info.has_width_size = true;
+            info.width_size = r;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "height")) {
+        if (r := td_ap_parseFnRef(val, "anchor-size(")) {
+            info.has_height_size = true;
+            info.height_size = r;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "top")) {
+        if (r := td_ap_parseFnRef(val, "anchor(")) {
+            info.has_top_anchor = true;
+            info.top_anchor = r;
+        } else if (px := td_ap_parsePx(val)) {
+            info.has_top_px = true;
+            info.top_px = px;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "left")) {
+        if (r := td_ap_parseFnRef(val, "anchor(")) {
+            info.has_left_anchor = true;
+            info.left_anchor = r;
+        } else if (px := td_ap_parsePx(val)) {
+            info.has_left_px = true;
+            info.left_px = px;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "right")) {
+        if (r := td_ap_parseFnRef(val, "anchor(")) {
+            info.has_right_anchor = true;
+            info.right_anchor = r;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "bottom")) {
+        if (r := td_ap_parseFnRef(val, "anchor(")) {
+            info.has_bottom_anchor = true;
+            info.bottom_anchor = r;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "position")) {
+        if (std.ascii.eqlIgnoreCase(val, "absolute") || std.ascii.eqlIgnoreCase(val, "fixed")) {
+            info.has_pos_override = true;
+            info.pos_is_oof = true;
+            info.pos_is_cb = true;
+        } else if (std.ascii.eqlIgnoreCase(val, "relative") || std.ascii.eqlIgnoreCase(val, "sticky")) {
+            info.has_pos_override = true;
+            info.pos_is_oof = false;
+            info.pos_is_cb = true;
+        } else if (std.ascii.eqlIgnoreCase(val, "static")) {
+            info.has_pos_override = true;
+            info.pos_is_oof = false;
+            info.pos_is_cb = false;
+        }
+    } else if (std.ascii.eqlIgnoreCase(prop, "position-try-fallbacks")) {
+        if (std.ascii.eqlIgnoreCase(val, "none")) {
+            info.has_try_fallback = false;
+            info.try_fallback = "";
+        } else {
+            let end_i: usize = 0;
+            while (end_i < val.len && val[end_i] != ' ' && val[end_i] != '\t' && val[end_i] != ',') : (end_i += 1) {}
+            if (end_i >= 2 && val[0] == '-' && val[1] == '-') {
+                info.has_try_fallback = true;
+                info.try_fallback = val[0..end_i];
+            }
+        }
+    }
+}
+
+fn td_ap_applyDeclBlock(info: *TdApNodeInfo, decls: []const u8) {
+    let start: usize = 0;
+    let i: usize = 0;
+    let depth: i32 = 0;
+    while (i <= decls.len) : (i += 1) {
+        const at_end = i == decls.len;
+        const c: u8 = if (at_end) ';' else decls[i];
+        if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            depth -= 1;
+        } else if (c == ';' && depth == 0) {
+            const stmt = td_ap_trim(decls[start..i]);
+            if (stmt.len > 0) {
+                if (colon := std.mem.indexOfScalar(u8, stmt, ':')) {
+                    td_ap_applyDeclToInfo(info, stmt[0..colon], stmt[colon + 1 ..]);
+                }
+            }
+            start = i + 1;
+        }
+    }
+}
+
+fn td_ap_nodeHasClass(node: *const Document, nid: NodeId, cls: []const u8): bool {
+    const nd = &node.nodes.items[@as(usize, nid)];
+    let ci: usize = 0;
+    while (ci < nd.class_count) : (ci += 1) {
+        if (std.mem.eql(u8, nd.classes[ci], cls)) return true;
+    }
+    if (nd.class_attr.len > 0) {
+        let s: usize = 0;
+        let i: usize = 0;
+        while (i <= nd.class_attr.len) : (i += 1) {
+            const is_ws = i == nd.class_attr.len || nd.class_attr[i] == ' ' || nd.class_attr[i] == '\t' || nd.class_attr[i] == '\r' || nd.class_attr[i] == '\n';
+            if (is_ws) {
+                if (i > s && std.mem.eql(u8, nd.class_attr[s..i], cls)) return true;
+                s = i + 1;
+            }
+        }
+    }
+    return false;
+}
+
+fn td_ap_matchCompound(doc: *const Document, nid: NodeId, sel_raw: []const u8): bool {
+    const sel = td_ap_trim(sel_raw);
+    if (sel.len == 0) return false;
+    const nd = &doc.nodes.items[@as(usize, nid)];
+    if (nd.node_type != NodeType.Element) return false;
+    if (std.mem.eql(u8, sel, "*")) return true;
+    let i: usize = 0;
+    let matched_any = false;
+    while (i < sel.len) {
+        const c = sel[i];
+        if (c == '#') {
+            i += 1;
+            const start = i;
+            while (i < sel.len && sel[i] != '.' && sel[i] != '#' && sel[i] != ':' && sel[i] != '[') : (i += 1) {}
+            const want_id = sel[start..i];
+            if (!std.mem.eql(u8, nd.id_attr, want_id)) return false;
+            matched_any = true;
+        } else if (c == '.') {
+            i += 1;
+            const start = i;
+            while (i < sel.len && sel[i] != '.' && sel[i] != '#' && sel[i] != ':' && sel[i] != '[') : (i += 1) {}
+            const want_cls = sel[start..i];
+            if (!td_ap_nodeHasClass(doc, nid, want_cls)) return false;
+            matched_any = true;
+        } else if (c == ':') {
+            // Skip unsupported pseudo-classes/elements at compound level.
+            return false;
+        } else {
+            const start = i;
+            while (i < sel.len && sel[i] != '.' && sel[i] != '#' && sel[i] != ':' && sel[i] != '[') : (i += 1) {}
+            const want_tag = sel[start..i];
+            if (!std.ascii.eqlIgnoreCase(nd.tag_name, want_tag)) return false;
+            matched_any = true;
+        }
+    }
+    return matched_any;
+}
+
+fn td_ap_matchSelector(doc: *const Document, nid: NodeId, sel_raw: []const u8, scope_host: NodeId): bool {
+    const sel = td_ap_trim(sel_raw);
+    if (sel.len == 0) return false;
+    if (scope_host != NULL_NODE) {
+        if (std.ascii.eqlIgnoreCase(sel, ":host")) {
+            return nid == scope_host;
+        }
+        if (std.ascii.startsWithIgnoreCase(sel, "::slotted(") && sel[sel.len - 1] == ')') {
+            if (doc.nodes.items[@as(usize, nid)].parent != scope_host) return false;
+            const inner = sel[10 .. sel.len - 1];
+            return td_ap_matchCompound(doc, nid, inner);
+        }
+        return false;
+    }
+    return td_ap_matchCompound(doc, nid, sel);
+}
+
+fn td_ap_collectStyleSheets(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    nid: NodeId,
+    scope_host: NodeId,
+    sheets: *std.ArrayListUnmanaged(TdApStyleSheet),
+    found_any: *bool,
+)! {
+    if (nid == NULL_NODE || @as(usize, nid) >= doc.nodes.items.len) return;
+    const nd = &doc.nodes.items[@as(usize, nid)];
+    if (nd.node_type == NodeType.Element) {
+        if (nd.inline_style.len > 0 && td_ap_containsAnyAnchorSyntax(nd.inline_style)) {
+            found_any.* = true;
+        } else if (st_attr := nd.getAttribute("style")) {
+            if (td_ap_containsAnyAnchorSyntax(st_attr)) {
+                found_any.* = true;
+            }
+        }
+        if (std.ascii.eqlIgnoreCase(nd.tag_name, "style")) {
+            let child = nd.first_child;
+            while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+                const cnd = &doc.nodes.items[@as(usize, child)];
+                if (cnd.node_type == NodeType.Text && cnd.text_content.len > 0) {
+                    if (td_ap_containsAnyAnchorSyntax(cnd.text_content)) {
+                        found_any.* = true;
+                    }
+                    sheets.append(allocator, TdApStyleSheet{
+                        scope_host: scope_host,
+                        css: cnd.text_content,
+                    })?;
+                }
+                child = cnd.next_sibling;
+            }
+        }
+        if (nd.shadow_root != NULL_NODE && @as(usize, nd.shadow_root) < doc.nodes.items.len) {
+            td_ap_collectStyleSheets(allocator, doc, nd.shadow_root, nid, sheets, found_any)?;
+        }
+    }
+    let child = nd.first_child;
+    while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+        td_ap_collectStyleSheets(allocator, doc, child, scope_host, sheets, found_any)?;
+        child = doc.nodes.items[@as(usize, child)].next_sibling;
+    }
+}
+
+fn td_ap_assignTreeOrder(
+    doc: *const Document,
+    nid: NodeId,
+    tree_order: []u32,
+    seq: *u32,
+) {
+    if (nid == NULL_NODE || @as(usize, nid) >= doc.nodes.items.len) return;
+    seq.* += 1;
+    tree_order[@as(usize, nid)] = seq.*;
+    let child = doc.nodes.items[@as(usize, nid)].first_child;
+    while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+        td_ap_assignTreeOrder(doc, child, tree_order, seq);
+        child = doc.nodes.items[@as(usize, child)].next_sibling;
+    }
+}
+
+fn td_ap_isAncestor(doc: *const Document, anc: NodeId, nid: NodeId): bool {
+    let p = doc.nodes.items[@as(usize, nid)].parent;
+    while (p != NULL_NODE && @as(usize, p) < doc.nodes.items.len) {
+        if (p == anc) return true;
+        p = doc.nodes.items[@as(usize, p)].parent;
+    }
+    return false;
+}
+
+fn td_ap_findTargetAnchor(
+    doc: *const Document,
+    layout_tree: *const MoliLayoutTree,
+    infos: []const TdApNodeInfo,
+    tree_order: []const u32,
+    is_oof: []const bool,
+    cb_of: []const NodeId,
+    el: NodeId,
+    want_name: []const u8,
+): NodeId {
+    const el_cb = cb_of[@as(usize, el)];
+    const el_order = tree_order[@as(usize, el)];
+    let best_nid: NodeId = NULL_NODE;
+    let best_order: u32 = 0;
+    let cand: usize = 1;
+    while (cand < infos.len) : (cand += 1) {
+        if (!infos[cand].has_anchor_name) continue;
+        if (!std.mem.eql(u8, infos[cand].anchor_name, want_name)) continue;
+        const cand_nid: NodeId = @intCast(cand);
+        if (cand_nid == el) continue;
+        // Must generate a principal box (excludes display: none and display: contents).
+        if (layout_tree.boxForDomNode(cand_nid) == NULL_BOX) continue;
+        // Must be inside el's containing block (or anywhere for initial CB).
+        if (el_cb != NULL_NODE && !td_ap_isAncestor(doc, el_cb, cand_nid)) continue;
+        // Must not be a descendant of el itself.
+        if (td_ap_isAncestor(doc, el, cand_nid)) continue;
+        // CSS Anchor Positioning §4.1 acceptable-anchor rule:
+        // If any ancestor of cand (including cand) up to el_cb is out-of-flow
+        // whose containing block is el_cb, that OOF box must precede el in tree order.
+        let last_oof_under_cb: NodeId = NULL_NODE;
+        let p: NodeId = cand_nid;
+        while (p != NULL_NODE && p != el_cb && @as(usize, p) < doc.nodes.items.len) {
+            if (is_oof[@as(usize, p)] && cb_of[@as(usize, p)] == el_cb) {
+                last_oof_under_cb = p;
+            }
+            p = doc.nodes.items[@as(usize, p)].parent;
+        }
+        if (last_oof_under_cb != NULL_NODE && tree_order[@as(usize, last_oof_under_cb)] >= el_order) {
+            continue;
+        }
+        const cand_order = tree_order[cand];
+        if (best_nid == NULL_NODE || cand_order > best_order) {
+            best_nid = cand_nid;
+            best_order = cand_order;
+        }
+    }
+    return best_nid;
+}
+
+fn td_ap_evalAnchorEdge(rect: LayoutRect, axis: []const u8, is_vertical: bool): f32 {
+    if (std.ascii.eqlIgnoreCase(axis, "top")) return rect.y;
+    if (std.ascii.eqlIgnoreCase(axis, "bottom")) return rect.y + rect.height;
+    if (std.ascii.eqlIgnoreCase(axis, "left")) return rect.x;
+    if (std.ascii.eqlIgnoreCase(axis, "right")) return rect.x + rect.width;
+    if (std.ascii.eqlIgnoreCase(axis, "center")) {
+        return if (is_vertical) rect.y + rect.height * 0.5 else rect.x + rect.width * 0.5;
+    }
+    if (std.ascii.eqlIgnoreCase(axis, "start") || std.ascii.eqlIgnoreCase(axis, "self-start")) {
+        return if (is_vertical) rect.y else rect.x;
+    }
+    if (std.ascii.eqlIgnoreCase(axis, "end") || std.ascii.eqlIgnoreCase(axis, "self-end")) {
+        return if (is_vertical) rect.y + rect.height else rect.x + rect.width;
+    }
+    return if (is_vertical) rect.y else rect.x;
+}
+
+fn td_ap_evalAnchorSize(rect: LayoutRect, axis: []const u8, default_vertical: bool): f32 {
+    if (std.ascii.eqlIgnoreCase(axis, "width") || std.ascii.eqlIgnoreCase(axis, "inline") || std.ascii.eqlIgnoreCase(axis, "self-inline")) {
+        return rect.width;
+    }
+    if (std.ascii.eqlIgnoreCase(axis, "height") || std.ascii.eqlIgnoreCase(axis, "block") || std.ascii.eqlIgnoreCase(axis, "self-block")) {
+        return rect.height;
+    }
+    return if (default_vertical) rect.height else rect.width;
+}
+
+fn td_applyAnchorPositioning(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree)! {
+    const allocator = ctx.allocator;
+    const doc = ctx.doc;
+    const node_count = doc.nodes.items.len;
+    if (node_count <= 1) return;
+
+    const root_nid: NodeId = if (doc.root_element != NULL_NODE) doc.root_element else 1;
+    let sheets = std.ArrayListUnmanaged(TdApStyleSheet).empty;
+    defer sheets.deinit(allocator);
+    let found_any = false;
+    td_ap_collectStyleSheets(allocator, doc, root_nid, NULL_NODE, &sheets, &found_any)?;
+    if (!found_any) return;
+
+    let stripped_bufs = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (buf of stripped_bufs.items) {
+            allocator.free(buf);
+        }
+        stripped_bufs.deinit(allocator);
+    }
+
+    let infos = allocator.alloc(TdApNodeInfo, node_count)?;
+    defer allocator.free(infos);
+    let ii: usize = 0;
+    while (ii < node_count) : (ii += 1) {
+        infos[ii] = TdApNodeInfo{};
+    }
+
+    let try_rules = std.ArrayListUnmanaged(TdApTryRule).empty;
+    defer try_rules.deinit(allocator);
+
+    // Parse all stylesheets in document & shadow scopes.
+    for (sheet of sheets.items) {
+        const clean = td_ap_stripComments(allocator, sheet.css)?;
+        stripped_bufs.append(allocator, clean)?;
+        let pos: usize = 0;
+        while (pos < clean.len) {
+            const open_opt = std.mem.indexOfScalarPos(u8, clean, pos, '{');
+            if (open_opt == null) break;
+            const open = open_opt.?;
+            const header = td_ap_trim(clean[pos..open]);
+            // Find matching closing brace.
+            let depth: i32 = 1;
+            let close = open + 1;
+            while (close < clean.len && depth > 0) : (close += 1) {
+                if (clean[close] == '{') depth += 1;
+                else if (clean[close] == '}') depth -= 1;
+            }
+            const body = if (close > open + 1) clean[open + 1 .. close - 1] else "";
+            pos = close;
+
+            if (header.len == 0) continue;
+            if (std.ascii.startsWithIgnoreCase(header, "@position-try")) {
+                const name = td_ap_trim(header[13..]);
+                if (name.len >= 2 && name[0] == '-' && name[1] == '-') {
+                    let tr_info = TdApNodeInfo{};
+                    td_ap_applyDeclBlock(&tr_info, body);
+                    try_rules.append(allocator, TdApTryRule{
+                        scope_host: sheet.scope_host,
+                        name: name,
+                        has_left: tr_info.has_left_px,
+                        left_px: tr_info.left_px,
+                        has_top: tr_info.has_top_px,
+                        top_px: tr_info.top_px,
+                    })?;
+                }
+                continue;
+            }
+            if (header[0] == '@') continue;
+            if (!td_ap_containsAnyAnchorSyntax(body)) continue;
+
+            // Split comma-separated selector list and apply matching rules.
+            let s_start: usize = 0;
+            let si: usize = 0;
+            let s_depth: i32 = 0;
+            while (si <= header.len) : (si += 1) {
+                const at_end = si == header.len;
+                const sc: u8 = if (at_end) ',' else header[si];
+                if (sc == '(') s_depth += 1;
+                else if (sc == ')') s_depth -= 1;
+                else if (sc == ',' && s_depth == 0) {
+                    const sel = td_ap_trim(header[s_start..si]);
+                    if (sel.len > 0) {
+                        let nid: usize = 1;
+                        while (nid < node_count) : (nid += 1) {
+                            if (doc.nodes.items[nid].node_type != NodeType.Element) continue;
+                            if (td_ap_matchSelector(doc, @intCast(nid), sel, sheet.scope_host)) {
+                                td_ap_applyDeclBlock(&infos[nid], body);
+                            }
+                        }
+                    }
+                    s_start = si + 1;
+                }
+            }
+        }
+    }
+
+    // Inline style attributes override stylesheet rules.
+    let ni: usize = 1;
+    while (ni < node_count) : (ni += 1) {
+        const nd = &doc.nodes.items[ni];
+        if (nd.node_type != NodeType.Element) continue;
+        if (nd.inline_style.len > 0) {
+            td_ap_applyDeclBlock(&infos[ni], nd.inline_style);
+        } else if (st_attr := nd.getAttribute("style")) {
+            td_ap_applyDeclBlock(&infos[ni], st_attr);
+        }
+    }
+
+    // Build pre-order tree order index.
+    let tree_order = allocator.alloc(u32, node_count)?;
+    defer allocator.free(tree_order);
+    let toi: usize = 0;
+    while (toi < node_count) : (toi += 1) {
+        tree_order[toi] = 0;
+    }
+    let seq: u32 = 0;
+    td_ap_assignTreeOrder(doc, root_nid, tree_order, &seq);
+
+    // Derive positioned/OOF flags from BoxTree + shadow/inline overrides.
+    let is_oof = allocator.alloc(bool, node_count)?;
+    defer allocator.free(is_oof);
+    let is_cb = allocator.alloc(bool, node_count)?;
+    defer allocator.free(is_cb);
+    let cb_of = allocator.alloc(NodeId, node_count)?;
+    defer allocator.free(cb_of);
+    let fi: usize = 0;
+    while (fi < node_count) : (fi += 1) {
+        is_oof[fi] = false;
+        is_cb[fi] = false;
+        cb_of[fi] = NULL_NODE;
+    }
+    for (bnode of ctx.box_tree.nodes.items) {
+        if (bnode.dom_node == NULL_NODE || @as(usize, bnode.dom_node) >= node_count) continue;
+        const idx = @as(usize, bnode.dom_node);
+        if (bnode.style.position == .Absolute || bnode.style.position == .Fixed) {
+            is_oof[idx] = true;
+            is_cb[idx] = true;
+        } else if (bnode.style.position == .Relative || bnode.style.position == .Sticky) {
+            is_cb[idx] = true;
+        }
+    }
+    let oi: usize = 1;
+    while (oi < node_count) : (oi += 1) {
+        if (infos[oi].has_pos_override) {
+            is_oof[oi] = infos[oi].pos_is_oof;
+            is_cb[oi] = infos[oi].pos_is_cb;
+        }
+    }
+    let ci: usize = 1;
+    while (ci < node_count) : (ci += 1) {
+        let p = doc.nodes.items[ci].parent;
+        while (p != NULL_NODE && @as(usize, p) < node_count) {
+            if (is_cb[@as(usize, p)]) {
+                cb_of[ci] = p;
+                break;
+            }
+            p = doc.nodes.items[@as(usize, p)].parent;
+        }
+    }
+
+    // Apply anchor-size(), anchor(), and @position-try fallbacks.
+    let qi: usize = 1;
+    while (qi < node_count) : (qi += 1) {
+        const info = &infos[qi];
+        const q_nid: NodeId = @intCast(qi);
+        const box_id = layout_tree.boxForDomNode(q_nid);
+        if (box_id == NULL_BOX) continue;
+        let modified = false;
+
+        if (info.has_width_size) {
+            const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.width_size.name);
+            let new_w: f32 = 0.0;
+            if (target != NULL_NODE) {
+                const t_box_id = layout_tree.boxForDomNode(target);
+                if (t_box_id != NULL_BOX) {
+                    new_w = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.width_size.axis, false);
+                }
+            }
+            layout_tree.boxes.items[@as(usize, box_id)].border_box.width = new_w;
+            modified = true;
+        }
+        if (info.has_height_size) {
+            const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.height_size.name);
+            let new_h: f32 = 0.0;
+            if (target != NULL_NODE) {
+                const t_box_id = layout_tree.boxForDomNode(target);
+                if (t_box_id != NULL_BOX) {
+                    new_h = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.height_size.axis, true);
+                }
+            }
+            layout_tree.boxes.items[@as(usize, box_id)].border_box.height = new_h;
+            modified = true;
+        }
+        if (info.has_top_anchor) {
+            const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.top_anchor.name);
+            if (target != NULL_NODE) {
+                const t_box_id = layout_tree.boxForDomNode(target);
+                if (t_box_id != NULL_BOX) {
+                    layout_tree.boxes.items[@as(usize, box_id)].border_box.y = td_ap_evalAnchorEdge(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.top_anchor.axis, true);
+                    modified = true;
+                }
+            }
+        }
+        if (info.has_left_anchor) {
+            const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.left_anchor.name);
+            if (target != NULL_NODE) {
+                const t_box_id = layout_tree.boxForDomNode(target);
+                if (t_box_id != NULL_BOX) {
+                    layout_tree.boxes.items[@as(usize, box_id)].border_box.x = td_ap_evalAnchorEdge(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.left_anchor.axis, false);
+                    modified = true;
+                }
+            }
+        }
+        if (info.has_try_fallback && is_oof[qi]) {
+            let eff_left_set = info.has_left_px;
+            let eff_left = info.left_px;
+            let eff_top_set = info.has_top_px;
+            let eff_top = info.top_px;
+            const cur_box = layout_tree.boxes.items[@as(usize, box_id)].border_box;
+            const check_x = if (eff_left_set) eff_left else cur_box.x;
+            const check_y = if (eff_top_set) eff_top else cur_box.y;
+            let cb_w: f32 = ctx.viewport_w;
+            let cb_h: f32 = ctx.viewport_h;
+            const el_cb = cb_of[qi];
+            if (el_cb != NULL_NODE) {
+                const cb_bid = layout_tree.boxForDomNode(el_cb);
+                if (cb_bid != NULL_BOX) {
+                    const cbr = layout_tree.boxes.items[@as(usize, cb_bid)].padding_box;
+                    if (cbr.width > 0.0) cb_w = cbr.width;
+                    if (cbr.height > 0.0) cb_h = cbr.height;
+                }
+            }
+            const overflows = (check_x + cur_box.width > cb_w) || (check_x < 0.0) || (check_y + cur_box.height > cb_h) || (check_y < 0.0);
+            if (overflows) {
+                // Find matching @position-try rule (prefer element's own shadow scope or parent shadow scope).
+                const el_nd = &doc.nodes.items[qi];
+                const el_parent = el_nd.parent;
+                let tr_i: usize = try_rules.items.len;
+                while (tr_i > 0) {
+                    tr_i -= 1;
+                    const tr = try_rules.items[tr_i];
+                    if (!std.mem.eql(u8, tr.name, info.try_fallback)) continue;
+                    const scope_ok = (tr.scope_host == NULL_NODE) || (tr.scope_host == q_nid) || (tr.scope_host == el_parent);
+                    if (!scope_ok) continue;
+                    if (tr.has_left) {
+                        eff_left_set = true;
+                        eff_left = tr.left_px;
+                    }
+                    if (tr.has_top) {
+                        eff_top_set = true;
+                        eff_top = tr.top_px;
+                    }
+                    break;
+                }
+            }
+            if (eff_left_set) {
+                layout_tree.boxes.items[@as(usize, box_id)].border_box.x = eff_left;
+                modified = true;
+            }
+            if (eff_top_set) {
+                layout_tree.boxes.items[@as(usize, box_id)].border_box.y = eff_top;
+                modified = true;
+            }
+        }
+        if (modified) {
+            layout_tree.boxes.items[@as(usize, box_id)].syncBoxesFromBorderBox();
+        }
+    }
+}
+
 /// Executes the full 5-stage Moli browser layout pipeline:
 /// 1. Builds the normalized Arena `BoxTree` from DOM + `stylo.ComputedValues`.
 /// 2. Mirrors `BoxTree` into `taffy.TaffyTree` with intrinsic leaf sizing and Grid track injection.
@@ -14735,6 +15468,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     if (ctx.multicol_boxes.items.len > 0) {
         td_layoutMulticolBoxes(&ctx, &layout_tree);
     }
+
+    // Step 4a3: Resolve CSS Anchor Positioning (anchor-name, anchor(), anchor-size(), @position-try).
+    td_applyAnchorPositioning(&ctx, &layout_tree) catch {};
 
     // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
     td_probeAllGridTracks(&ctx, &layout_tree)?;

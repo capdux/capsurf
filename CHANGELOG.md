@@ -8735,3 +8735,7 @@
 - `src/layout/taffy_driver.cp`: Used `td_expandedTrackCount` for `auto-fill`/`auto-fit` in `td_injectGridTemplateTracks` (`grid-definition/` 29→32/41, `placement/` 17/18, `grid-items/` 160/173, `0 reg`).
 - `src/js/impl/animations_css_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/css/cascade.cp`, `src/js/impl/window_css_gcs_impl.cp`: Normalized `position-area` keyframes, accepted `align-self: anchor-center`, and bypassed `is_box_geom` fast path for `absolute`/`fixed` inset/margin (`css-anchor-position/` 61→63/69, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,586/11,795 = 89.7%`, `FAIL=1,193`, `TIMEOUT=16`, `subtests PASS=1,636,150`).
+
+### Phase 1767A (2026-12-16)
+- `src/layout/taffy_driver.cp`: Added Step 4a3 `td_applyAnchorPositioning` (fast-exit, §4.1 containing-block/OOF tree-order scoping, `display: contents`/`none` skip, `anchor-size()`/`anchor()`, `@position-try`, `:host`/`::slotted()`) (`anchor-name-002/003.html`, `anchor-position-principal-box.html`, `at-position-try-invalidation-shadow-dom.html` PASS; `css-anchor-position/` 63→67/69, `grid-definition/` 32/41, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,590/11,795 = 89.8%`, `FAIL=1,189`, `TIMEOUT=16`, `subtests PASS=1,636,194`).
