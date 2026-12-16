@@ -6264,3 +6264,8 @@
 ### Phase 1782 (2026-12-16)
 - 再斩 **`+4 PASS / +5 子测试 / 0 新增回退`** → **`10,629 / 11,795 = 90.11%`**（`FAIL=1,166`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,497`）：`hr-time/idlharness.any.html` (`29/29`)、`dom/events/Event-dispatch-redispatch.html` (`4/4`)、`import-meta-resolve-importmap.html` (`4/4`)、`offsetTopLeft-empty-inline.html` (`3/3`)。
 - 恢复后累计（Phase 1780 → 1782）：**`10,621 → 10,629 (+8 PASS / +12 子测试 / 0 新增回退)`**。
+
+### Phase 1783 (2026-12-16)
+- 再斩 **`+7 PASS / +7 子测试`**（含 `cp_agy` WAMR 3 缺陷补丁 `05cea95d9` 全绿验收并 `ack`）→ **`10,636 / 11,795 = 90.17% (90.2%)`**（`FAIL=1,159`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,504`）。
+- 恢复后累计（Phase 1780 → 1783）：**`10,621 → 10,636 (+15 PASS / +19 子测试)`**。
+- 待跟进：`line-break-around-ruby-001.html` `NoWrap` 包装框多出 `0.3125em` 行高（Phase 1784 修正）。

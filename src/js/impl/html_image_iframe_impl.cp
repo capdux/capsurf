@@ -4082,17 +4082,18 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var rawContentWindow = {
             \\    document: initialDoc,
             \\    get parent() {
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
             \\      if (iframeEl.ownerDocument && iframeEl.ownerDocument === contentWindow.document) return null;
-            \\      if (parentWin && parentWin.parent === null) return null;
+            \\      if (parentWin && (parentWin._detached || parentWin.parent === null)) return null;
             \\      if (!parentWin) return null;
             \\      if (shouldWrapParentForCaller()) return wrapCrossOriginWin(parentWin);
             \\      return parentWin;
             \\    },
             \\    get top() {
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
-            \\      if (!parentWin) return null;
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
+            \\      if (!parentWin || parentWin._detached) return null;
             \\      var topWin = parentWin.top;
+            \\      if (topWin === null || topWin === undefined) return null;
             \\      if (topWin && shouldWrapParentForCaller()) return wrapCrossOriginWin(topWin);
             \\      return topWin;
             \\    },
@@ -5816,6 +5817,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         JS_FreeValue(ctx, ul_ev);
     }
     // Synchronously discard nested child iframes/frames inside this browsing context
+    unsafe {
+        * = JS_SetPropertyStr(ctx, cw, "_detached", jsBool(true));
+    }
     {
         const cw_doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
         if (iiIsObjectOrFunction(cw_doc)) {

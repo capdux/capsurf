@@ -1677,12 +1677,6 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         if (jsIsException(r)) return r;
         JS_FreeValue(ctx, r);
     }
-    const h = unsafe { JS_GetPropertyStr(ctx, this_val, "head") };
-    if (wldIsObj(h)) {
-        if (wldGetPropBool(ctx, h, "_children")) unsafe { * = JS_SetPropertyStr(ctx, h, "_children", jsNull()); }
-        if (wldGetPropBool(ctx, h, "_childNodes")) unsafe { * = JS_SetPropertyStr(ctx, h, "_childNodes", jsNull()); }
-    }
-    JS_FreeValue(ctx, h);
     return jsUndefined();
 }
 

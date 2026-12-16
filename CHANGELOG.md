@@ -8814,3 +8814,10 @@
 - `src/layout/taffy_driver.cp`: Set `align_self = .FlexStart` on empty inline elements in horizontal `has_br_child` flex rows (`offsetTopLeft-empty-inline.html` `3/3 PASS`) and pre-resolve `column-gap` in percentage-gap probe.
 - `src/js/impl/events_core_impl.cp`, `src/layout/inline_ifc.cp`: Skip ordinary listeners on detached realm windows; check `can_break_before` after `CloseSpan` in `ifc_measureUnbreakableCluster`.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,629/11,795 = 90.11%`, `FAIL=1,166`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,497`).
+
+### Phase 1783 — 6-File Slam + WAMR 3-Bug Patch Verified (`90.17%`) (2026-12-16)
+- `vendor/wasm-micro-runtime/`: Applied `cp_agy` `wamr_gc_3bugs.patch` (`05cea95d9`) & rebuilt `libiwasm.a` (`array_new_data` `40/40 PASS`, `array_fill` `37/37 PASS`, `table_init` `942/942 PASS`; ticket ACKed).
+- `src/eval/wpt_native_runner.cp`: Strip UTF-8 BOM & wrap `.json` modules as `export default (...);` (`charset-bom.any.html` `3/3 PASS`).
+- `src/layout/taffy_driver.cp`: Treat collapsed-whitespace-only inline spans as empty (`offsetTopLeft-{leading,trailing}-space-inline.html` `3/3 PASS` each), restore percentage `gap`/`grid_template_columns` in phase-2 probe (`grid-gutters-as-percentage-001.html` `12/16 → 15/16`), and wrap CL punct with preceding inline/replaced in `NoWrap`.
+- `src/css/cascade.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Back up `"anchored"` in `appendContainerRule`, remove stale `head._children` clear in `qjs_wld_doc_title_set_wrap`, and set `cw._detached = true` early on iframe disconnect.
+- `test/stats.md`: Updated via `stats_db.py` (`event-handler-onresize.html` `3/3 PASS`; `PASS=10,636/11,795 = 90.17%`, `FAIL=1,159`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,504`).

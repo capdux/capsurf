@@ -15658,6 +15658,10 @@ pub struct StyleSheet {
                 (cond_start == 5 || prel[cond_start - 6] == ' ' || prel[cond_start - 6] == '\t'))
             {
                 cond_start -= 5;
+            } else if (cond_start >= 8 && std.ascii.eqlIgnoreCase(prel[cond_start - 8 .. cond_start], "anchored") &&
+                (cond_start == 8 || prel[cond_start - 9] == ' ' || prel[cond_start - 9] == '\t'))
+            {
+                cond_start -= 8;
             }
             const before = std.mem.trim(u8, prel[0..cond_start], " \t\r\n");
             if (before.len == 0) {

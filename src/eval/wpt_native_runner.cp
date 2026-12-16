@@ -4692,6 +4692,27 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
     if (sc := sub_code) code = sc;
     defer if (sc := sub_code) allocator.free(sc);
 
+    if (std.mem.endsWith(u8, rel, ".json")) {
+        if (code.len >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF) {
+            code = code[3..];
+        }
+        const prefix = "export default (";
+        const suffix = ");";
+        let jbuf = allocator.alloc(u8, prefix.len + code.len + suffix.len + 1) catch return null;
+        defer allocator.free(jbuf);
+        @memcpy(jbuf[0..prefix.len], prefix);
+        @memcpy(jbuf[prefix.len .. prefix.len + code.len], code);
+        @memcpy(jbuf[prefix.len + code.len .. prefix.len + code.len + suffix.len], suffix);
+        jbuf[prefix.len + code.len + suffix.len] = 0;
+        const jval = JS_Eval(raw_ctx, jbuf[0 .. prefix.len + code.len + suffix.len].ptr, prefix.len + code.len + suffix.len, module_name, 33);
+        if (jsIsException(jval)) return null;
+        const jptr = @as(usize, @intCast(jval.u.uint64));
+        const jm: *JSModuleDef = unsafe { @ptrFromInt(jptr) };
+        wptSetModuleImportMeta(raw_ctx, jm, raw_name);
+        JS_FreeValue(raw_ctx, jval);
+        return jm;
+    }
+
     let zbuf = allocator.alloc(u8, code.len + 1) catch return null;
     defer allocator.free(zbuf);
     @memcpy(zbuf[0..code.len], code);

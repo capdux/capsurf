@@ -2425,6 +2425,81 @@ fn td_nodeIsCollapsibleWs(ctx: *const TaffyDriverCtx, node: *const BoxNode): boo
     return true;
 }
 
+/// Returns true if an inline box has no children or only collapsed-whitespace text descendants.
+fn td_isInlineCollapsedEmpty(ctx: *const TaffyDriverCtx, node: *const BoxNode, depth: u32): bool {
+    if (node.first_child == NULL_BOX_ID) return true;
+    if (depth > 8) return false;
+    let cid = node.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 64) : (guard += 1) {
+        const cn = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cn.style.out_of_flow && cn.style.display != .None) {
+            if (cn.kind == .Text) {
+                if (cn.text_slice.len > 0 && !(td_isWhitespaceOnly(cn.text_slice) && td_nodeIsCollapsibleWs(ctx, cn))) {
+                    return false;
+                }
+            } else if (cn.kind == .Inline) {
+                if (!td_isInlineCollapsedEmpty(ctx, cn, depth + 1)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        cid = cn.next_sibling;
+    }
+    return true;
+}
+
+fn td_isClosingPunctNoBreakBefore(cp: u32): bool {
+    return cp == 0x3001 // 、
+        || cp == 0x3002 // 。
+        || cp == 0x3009 // 〉
+        || cp == 0x300B // 》
+        || cp == 0x300D // 」
+        || cp == 0x300F // 』
+        || cp == 0x3011 // 】
+        || cp == 0x3015 // 〕
+        || cp == 0x3017 // 〗
+        || cp == 0x3019 // 〙
+        || cp == 0x301B // 〛
+        || cp == 0xFF01 // ！
+        || cp == 0xFF09 // ）
+        || cp == 0xFF0C // ，
+        || cp == 0xFF0E // ．
+        || cp == 0xFF1A // ：
+        || cp == 0xFF1B // ；
+        || cp == 0xFF1F // ？
+        || cp == 0xFF3D // ］
+        || cp == 0xFF5D; // ｝
+}
+
+fn td_firstUtf8Len(s: []const u8): usize {
+    if (s.len == 0) return 0;
+    const b0 = s[0];
+    if (b0 < 0x80) return 1;
+    if ((b0 & 0xE0) == 0xC0 && s.len >= 2) return 2;
+    if ((b0 & 0xF0) == 0xE0 && s.len >= 3) return 3;
+    if ((b0 & 0xF8) == 0xF0 && s.len >= 4) return 4;
+    return 1;
+}
+
+fn td_decodeFirstUtf8Codepoint(s: []const u8): u32 {
+    if (s.len == 0) return 0;
+    const b0: u32 = @as(u32, s[0]);
+    if (b0 < 0x80) return b0;
+    if ((b0 & 0xE0) == 0xC0 && s.len >= 2) {
+        return ((b0 & 0x1F) << 6) | (@as(u32, s[1]) & 0x3F);
+    }
+    if ((b0 & 0xF0) == 0xE0 && s.len >= 3) {
+        return ((b0 & 0x0F) << 12) | ((@as(u32, s[1]) & 0x3F) << 6) | (@as(u32, s[2]) & 0x3F);
+    }
+    if ((b0 & 0xF8) == 0xF0 && s.len >= 4) {
+        return ((b0 & 0x07) << 18) | ((@as(u32, s[1]) & 0x3F) << 12) | ((@as(u32, s[2]) & 0x3F) << 6) | (@as(u32, s[3]) & 0x3F);
+    }
+    return b0;
+}
+
 fn td_isLeafInlineContent(node: *const BoxNode): bool {
     if (node.kind == .Text || node.kind == .GeneratedContent || node.kind == .Replaced || node.kind == .ListMarker) {
         return true;
@@ -9061,7 +9136,7 @@ fn td_buildTaffySubtree(
                                 const cb_id_br = child_box_ids.items[sk];
                                 if (cb_id_br != NULL_BOX_ID && @as(usize, cb_id_br) < ctx.box_tree.nodes.items.len) {
                                     const cb_br = &ctx.box_tree.nodes.items[@as(usize, cb_id_br)];
-                                    if (cb_br.kind == .Inline && cb_br.first_child == NULL_BOX_ID) {
+                                    if (cb_br.kind == .Inline && td_isInlineCollapsedEmpty(ctx, cb_br, 0)) {
                                         if (es := ctx.taffy_tree.style(c_tid_br) catch null) {
                                             if (es.border.top.resolveOrZero(0.0) == 0.0 && es.border.bottom.resolveOrZero(0.0) == 0.0
                                                 && es.padding.top.resolveOrZero(0.0) == 0.0 && es.padding.bottom.resolveOrZero(0.0) == 0.0
@@ -9206,6 +9281,55 @@ fn td_buildTaffySubtree(
                 if (multi_inline && ta != .Start && ta != .Justify) {
                     if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
                         style.justify_content = jc;
+                    }
+                }
+                // CSS Text 3 §5 / UAX #14: Prevent soft line breaks before closing punctuation (CL)
+                // across inline element boundaries (e.g. `あ<span>す</span>）か`).
+                if (style.flex_wrap == .Wrap && child_taffy_ids.items.len >= 2 && child_box_ids.items.len == child_taffy_ids.items.len) {
+                    let ki: usize = 0;
+                    while (ki + 1 < child_taffy_ids.items.len) : (ki += 1) {
+                        const prev_bid = child_box_ids.items[ki];
+                        const next_bid = child_box_ids.items[ki + 1];
+                        if (prev_bid == NULL_BOX_ID || next_bid == NULL_BOX_ID) continue;
+                        if (@as(usize, prev_bid) >= ctx.box_tree.nodes.items.len || @as(usize, next_bid) >= ctx.box_tree.nodes.items.len) continue;
+                        const prev_node = &ctx.box_tree.nodes.items[@as(usize, prev_bid)];
+                        const next_node = &ctx.box_tree.nodes.items[@as(usize, next_bid)];
+                        if (prev_node.style.out_of_flow || next_node.style.out_of_flow) continue;
+                        if (prev_node.kind != .Inline && prev_node.kind != .Replaced) continue;
+                        if (next_node.kind != .Text || next_node.text_slice.len == 0) continue;
+                        const first_cp = td_decodeFirstUtf8Codepoint(next_node.text_slice);
+                        if (!td_isClosingPunctNoBreakBefore(first_cp)) continue;
+                        const first_len = td_firstUtf8Len(next_node.text_slice);
+                        if (first_len == 0 || first_len >= next_node.text_slice.len) continue;
+                        const punct_slice = next_node.text_slice[0..first_len];
+                        const rest_slice = next_node.text_slice[first_len..];
+                        const p_meas = td_measureLeafText(ctx, next_node.dom_node, next_node, punct_slice, null);
+                        const r_meas = td_measureLeafText(ctx, next_node.dom_node, next_node, rest_slice, null);
+                        if (p_meas.width > 0.0 && p_meas.height > 0.0 && r_meas.width > 0.0 && r_meas.height > 0.0) {
+                            let punct_s = taffy.Style{};
+                            punct_s.size.width = taffy.Dimension.length(p_meas.width);
+                            punct_s.size.height = taffy.Dimension.length(p_meas.height);
+                            punct_s.flex_shrink = 0.0;
+                            const punct_tid = ctx.taffy_tree.newLeaf(punct_s)?;
+                            let rest_s = taffy.Style{};
+                            rest_s.size.width = taffy.Dimension.length(r_meas.width);
+                            rest_s.size.height = taffy.Dimension.length(r_meas.height);
+                            rest_s.flex_shrink = 0.0;
+                            const rest_tid = ctx.taffy_tree.newLeaf(rest_s)?;
+                            let pair_s = taffy.Style{};
+                            pair_s.display = .Flex;
+                            pair_s.flex_direction = .Row;
+                            pair_s.flex_wrap = .NoWrap;
+                            pair_s.align_items = .Baseline;
+                            pair_s.flex_shrink = 0.0;
+                            let pair_children: [2]taffy.NodeId = [ child_taffy_ids.items[ki], punct_tid ];
+                            const pair_tid = ctx.taffy_tree.newWithChildren(pair_s, pair_children[0..2])?;
+                            if (@as(usize, prev_bid) < ctx.box_row_wrapper.items.len) {
+                                ctx.box_row_wrapper.items[@as(usize, prev_bid)] = pair_tid;
+                            }
+                            child_taffy_ids.items[ki] = pair_tid;
+                            child_taffy_ids.items[ki + 1] = rest_tid;
+                        }
                     }
                 }
             }
@@ -9659,6 +9783,12 @@ fn td_buildTaffySubtree(
                 }
                 if (need_pct_rows) {
                     if (pct_grid_resolved_w) {
+                        if (has_pct_col_gap) {
+                            probe_s.gap.width = style.gap.width;
+                        }
+                        if (has_pct_cols) {
+                            probe_s.grid_template_columns = style.grid_template_columns;
+                        }
                         td_setStyleWithNewTracks(ctx, tid, probe_s)?;
                     }
                     const w_av = if (style.size.width.kind == .Length)
