@@ -1008,24 +1008,41 @@ pub fn computeMoliProjectedBoxesWithSticky(
     }
 
     let root_font_px: f32 = 16.0;
+    let vp_vw: f32 = eff_vw;
+    let vp_vh: f32 = eff_vh;
     if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len) {
-        const rfs = styles[@as(usize, doc.root_element)].font_size_px;
+        const root_cs = &styles[@as(usize, doc.root_element)];
+        const rfs = root_cs.font_size_px;
         if (std.math.isFinite(rfs) && rfs > 0.0) {
             root_font_px = rfs;
+        }
+        const eff_sb_w: u8 = if (root_cs.scrollbar_width == 0 && root_cs.webkit_scrollbar_hidden && !root_cs.scrollbar_color_non_auto) 2 else root_cs.scrollbar_width;
+        const sb_thickness: f32 = if (eff_sb_w == 2) 0.0 else if (eff_sb_w == 1) 8.0 else 15.0;
+        if (sb_thickness > 0.0) {
+            const gutter_mult: f32 = if (root_cs.scrollbar_gutter_stable && root_cs.scrollbar_gutter_both_edges) 2.0 else 1.0;
+            const has_root_y_sb = (root_cs.overflow_y == OverflowMode.Scroll) || (root_cs.overflow_y == OverflowMode.Auto && root_cs.scrollbar_gutter_stable);
+            const has_root_x_sb = (root_cs.overflow_x == OverflowMode.Scroll) || (root_cs.overflow_x == OverflowMode.Auto && root_cs.scrollbar_gutter_stable);
+            if (root_cs.writing_mode.isVertical()) {
+                if (has_root_x_sb) vp_vh = @max(0.0, vp_vh - sb_thickness * gutter_mult);
+                if (root_cs.overflow_y == OverflowMode.Scroll) vp_vw = @max(0.0, vp_vw - sb_thickness);
+            } else {
+                if (has_root_y_sb) vp_vw = @max(0.0, vp_vw - sb_thickness * gutter_mult);
+                if (root_cs.overflow_x == OverflowMode.Scroll) vp_vh = @max(0.0, vp_vh - sb_thickness);
+            }
         }
     }
 
     let si: usize = 0;
     while (si < styles.len) : (si += 1) {
         const cs = &styles[si];
-        let cv = ma_computedStyleToStyloValuesWithViewportAndRoot(cs, eff_vw, eff_vh, root_font_px);
+        let cv = ma_computedStyleToStyloValuesWithViewportAndRoot(cs, vp_vw, vp_vh, root_font_px);
         const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
 
         if (cs.grid_template_columns_len > 0) {
             cv.grid_extra.grid_template_columns_raw = cs.gridTemplateColumnsStr();
         } else if (cs.grid_col_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_col_track_count), 16);
-            const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, root_font_px, eff_vw, eff_vh)?;
+            const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, root_font_px, vp_vw, vp_vh)?;
             errdefer allocator.free(col_s);
             owned_grid_strs.append(allocator, col_s)?;
             cv.grid_extra.grid_template_columns_raw = col_s;
@@ -1034,7 +1051,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             cv.grid_extra.grid_template_rows_raw = cs.gridTemplateRowsStr();
         } else if (cs.grid_row_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_row_track_count), 16);
-            const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, root_font_px, eff_vw, eff_vh)?;
+            const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, root_font_px, vp_vw, vp_vh)?;
             errdefer allocator.free(row_s);
             owned_grid_strs.append(allocator, row_s)?;
             cv.grid_extra.grid_template_rows_raw = row_s;
@@ -1144,28 +1161,28 @@ pub fn computeMoliProjectedBoxesWithSticky(
             table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else @as(u8, 0),
             tab_size: cs.tab_size,
             tab_size_is_length: cs.tab_size_is_length,
-            width_calc: ma_extractCalcDim(cs.width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            height_calc: ma_extractCalcDim(cs.height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            min_width_calc: ma_extractCalcDim(cs.min_width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            max_width_calc: ma_extractCalcDim(cs.max_width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            min_height_calc: ma_extractCalcDim(cs.min_height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            max_height_calc: ma_extractCalcDim(cs.max_height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            width_calc: ma_extractCalcDim(cs.width, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            height_calc: ma_extractCalcDim(cs.height, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            min_width_calc: ma_extractCalcDim(cs.min_width, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            max_width_calc: ma_extractCalcDim(cs.max_width, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            min_height_calc: ma_extractCalcDim(cs.min_height, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            max_height_calc: ma_extractCalcDim(cs.max_height, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
             row_gap_pct: cs.row_gap_pct,
             column_gap_pct: cs.column_gap_pct,
             row_gap_calc: gap_calcs.row_calc,
             column_gap_calc: gap_calcs.col_calc,
-            margin_left_calc: ma_extractCalcDim(cs.margin_left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            margin_right_calc: ma_extractCalcDim(cs.margin_right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            padding_left_calc: ma_extractCalcDim(cs.padding_left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            padding_right_calc: ma_extractCalcDim(cs.padding_right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            padding_top_calc: ma_extractCalcDim(cs.padding_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            padding_bottom_calc: ma_extractCalcDim(cs.padding_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            top_calc: ma_extractCalcDim(cs.top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            bottom_calc: ma_extractCalcDim(cs.bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            left_calc: ma_extractCalcDim(cs.left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            right_calc: ma_extractCalcDim(cs.right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            margin_left_calc: ma_extractCalcDim(cs.margin_left, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            margin_right_calc: ma_extractCalcDim(cs.margin_right, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            padding_left_calc: ma_extractCalcDim(cs.padding_left, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            padding_right_calc: ma_extractCalcDim(cs.padding_right, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            padding_top_calc: ma_extractCalcDim(cs.padding_top, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            padding_bottom_calc: ma_extractCalcDim(cs.padding_bottom, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            top_calc: ma_extractCalcDim(cs.top, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            bottom_calc: ma_extractCalcDim(cs.bottom, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            left_calc: ma_extractCalcDim(cs.left, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
+            right_calc: ma_extractCalcDim(cs.right, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
             webfont: cs.webfont,
             line_break: cs.line_break,
             is_cjk_lang: ma_isCjkLang(doc, @intCast(si)),
@@ -1279,7 +1296,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             let has_local_tx: bool = false;
             let has_local_ty: bool = false;
             if (!cs.transform_tx.is_auto && !cs.transform_tx.is_none) {
-                const ltx = cs.transform_tx.resolvePx(rect.width, font_px, root_font_px, eff_vw, eff_vh);
+                const ltx = cs.transform_tx.resolvePx(rect.width, font_px, root_font_px, vp_vw, vp_vh);
                 if (std.math.isFinite(ltx)) {
                     local_tx = ltx;
                     has_local_tx = true;
@@ -1287,7 +1304,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
                 }
             }
             if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
-                const lty = cs.transform_ty.resolvePx(rect.height, font_px, root_font_px, eff_vw, eff_vh);
+                const lty = cs.transform_ty.resolvePx(rect.height, font_px, root_font_px, vp_vw, vp_vh);
                 if (std.math.isFinite(lty)) {
                     local_ty = lty;
                     has_local_ty = true;

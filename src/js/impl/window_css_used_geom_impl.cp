@@ -1747,7 +1747,9 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     else
         vp_w;
 
-    let w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "width")));
+    const w_phys = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "width")));
+    const w_log = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "inline-size")));
+    let w_raw = if (w_phys.len > 0) w_phys else w_log;
     if (w_raw.len == 0 ||
         std.mem.eql(u8, w_raw, "initial") ||
         std.mem.eql(u8, w_raw, "unset") ||
@@ -1774,8 +1776,8 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
         const ml = ugEvalCssLengthExpr(uctx, ml_raw, cb_w, font_size, null) ?? 0.0;
         const mr = ugEvalCssLengthExpr(uctx, mr_raw, cb_w, font_size, null) ?? 0.0;
         w = @max(0.0, cb_w - ml - mr);
-    } else if (std.mem.eql(u8, w_raw, "auto") || std.mem.eql(u8, w_raw, "min-content") || std.mem.eql(u8, w_raw, "max-content")) {
-        let max_child_w: f64 = 0.0;
+    } else if (std.mem.eql(u8, w_raw, "auto") || std.mem.eql(u8, w_raw, "min-content") || std.mem.eql(u8, w_raw, "max-content") || std.mem.eql(u8, w_raw, "fit-content")) {
+        let max_child_w: f64 = ugMeasurePseudoAxisPx(uctx, element, true, font_size);
         let ch = ugGetPropStr(uctx.ctx, element, "firstChild");
         while (ugIsValidObj(ch)) {
             if (ugGetIntProp(uctx.ctx, ch, "nodeType", 0) == 1) {
@@ -1807,6 +1809,30 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     return w;
 }
 
+fn ugMeasurePseudoAxisPx(uctx: UgCtx, element: JSValue, is_horiz: bool, font_size: f64): f64 {
+    let total: f64 = 0.0;
+    const pseudos: [2][]const u8 = [ "::before", "::after" ];
+    for (ps of pseudos) {
+        const pmap = ugCollectRawComputedMapReadonly(uctx, element, ps);
+        defer JS_FreeValue(uctx.ctx, pmap);
+        const cont = ugTrim(ugMapGetStr(uctx, pmap, "content"));
+        if (cont.len > 0 && !ugEqlIgnoreCase(cont, "none") && !ugEqlIgnoreCase(cont, "normal")) {
+            const prop_k = if (is_horiz) "width" else "height";
+            const pv = ugTrim(ugMapGetStr(uctx, pmap, prop_k));
+            if (pv.len > 0) {
+                if (px := ugEvalCssLengthExpr(uctx, pv, null, font_size, null)) {
+                    if (is_horiz) {
+                        if (px > total) total = px;
+                    } else {
+                        total += px;
+                    }
+                }
+            }
+        }
+    }
+    return total;
+}
+
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
     const vh = ugGetViewportMetrics(uctx, element).vh;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
@@ -1835,10 +1861,20 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         h_raw = "auto";
     }
 
+    if (std.mem.eql(u8, h_raw, "stretch")) {
+        const parent_el = ugGetParentElOrNode(uctx.ctx, element);
+        defer JS_FreeValue(uctx.ctx, parent_el);
+        return if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
+            ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true)
+        else
+            vh;
+    }
+
     if (h_raw.len > 0 &&
         !std.mem.eql(u8, h_raw, "auto") &&
         !std.mem.eql(u8, h_raw, "min-content") &&
-        !std.mem.eql(u8, h_raw, "max-content")) {
+        !std.mem.eql(u8, h_raw, "max-content") &&
+        !std.mem.eql(u8, h_raw, "fit-content")) {
         let cb_h: f64 = 0.0;
         if (std.mem.indexOfScalar(u8, h_raw, '%') != null) {
             const parent_el = ugGetParentElOrNode(uctx.ctx, element);
@@ -1864,7 +1900,7 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
 
     const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
     defer JS_FreeValue(uctx.ctx, ch_arr);
-    let sum: f64 = 0.0;
+    let sum: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
     let elem_len: i32 = 0;
     if (ugIsValidObj(ch_arr)) {
         elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);

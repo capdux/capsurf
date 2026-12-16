@@ -2463,6 +2463,9 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         defer std.heap.c_allocator.destroy(sheet_ptr);
         sheet_ptr.dpr = dom_ctx.device_scale_factor;
         StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
+        if (lt.viewport_height > 0.0) {
+            sheet_ptr.viewport_h = lt.viewport_height;
+        }
 
         let anim_nids: [64]u32 = [0; 64];
         let anim_orig_styles: [64][]const u8 = [""; 64];
@@ -7318,6 +7321,12 @@ pub fn mountDom(
     }
     ctx.freeValue(shim_val);
 
+    registerShimBootBridges(raw_ctx, global_obj);
+    registerDomBindingTail(raw_ctx, global_obj);
+
+    mountNativeWebApis(ctx) catch {};
+    alignWebIdlCtorPrototypes(raw_ctx, global_obj);
+
     if (lt := layout) {
         if (lt.viewport_width > 0.0 && lt.viewport_height > 0.0) {
             const global_sync = ctx.getGlobal();
@@ -7326,12 +7335,6 @@ pub fn mountDom(
             * = JS_SetPropertyStr(raw_ctx, global_sync, "innerHeight", jsFloat(@floatCast(lt.viewport_height)));
         }
     }
-
-    registerShimBootBridges(raw_ctx, global_obj);
-    registerDomBindingTail(raw_ctx, global_obj);
-
-    mountNativeWebApis(ctx) catch {};
-    alignWebIdlCtorPrototypes(raw_ctx, global_obj);
 
     return dom_ctx;
 }

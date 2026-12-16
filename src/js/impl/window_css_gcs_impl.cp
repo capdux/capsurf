@@ -2356,6 +2356,15 @@ fn gcsBuildLiveComputedMap(
             if (uv := gcsMapGetOpt(ctx, alloc, anim_re_map, ks)) {
                 if (!was_wrapped || !gcsContainsAsciiCI(uv, "calc-size(")) {
                     gcsMapSetStr(ctx, map, ks, uv);
+                    if (std.mem.eql(u8, ks, "width")) {
+                        * = JS_SetPropertyStr(ctx, map, "_lazyWidth", jsFalse());
+                    } else if (std.mem.eql(u8, ks, "height")) {
+                        * = JS_SetPropertyStr(ctx, map, "_lazyHeight", jsFalse());
+                    } else if (std.mem.eql(u8, ks, "block-size")) {
+                        * = JS_SetPropertyStr(ctx, map, "_lazyBlockSize", jsFalse());
+                    } else if (std.mem.eql(u8, ks, "inline-size")) {
+                        * = JS_SetPropertyStr(ctx, map, "_lazyInlineSize", jsFalse());
+                    }
                 }
             }
         }
@@ -3378,7 +3387,7 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "font-family")) return "sans-serif";
     if (std.mem.eql(u8, lower, "block-size") || std.mem.eql(u8, lower, "inline-size") ||
         std.mem.startsWith(u8, lower, "scroll-padding") || std.mem.startsWith(u8, lower, "inset-")) return "auto";
-    if (std.mem.eql(u8, lower, "min-block-size") || std.mem.eql(u8, lower, "min-inline-size")) return "0px";
+    if (std.mem.eql(u8, lower, "min-block-size") || std.mem.eql(u8, lower, "min-inline-size")) return "auto";
     if (std.mem.eql(u8, lower, "max-block-size") || std.mem.eql(u8, lower, "max-inline-size")) return "none";
     if (std.mem.eql(u8, lower, "fill-rule")) return "nonzero";
     if (std.mem.eql(u8, lower, "vertical-align") || std.mem.eql(u8, lower, "alignment-baseline") ||

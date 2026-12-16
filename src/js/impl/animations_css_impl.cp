@@ -1668,6 +1668,29 @@ fn isAnimSizingProp(k: []const u8): bool {
         std.mem.eql(u8, k, "flex-basis");
 }
 
+fn getSizingUnderlyingFallback(ctx: *JSContext, alloc: std.mem.Allocator, style_map: JSValue, prop: []const u8): ([]u8)? {
+    if (!isAnimSizingProp(prop)) return null;
+    let is_vert = false;
+    if (wm := mapGetStr(ctx, alloc, style_map, "writing-mode")) {
+        defer freeSlice(alloc, wm);
+        const wmt = trimAscii(wm);
+        is_vert = startsWithIgnoreCase(wmt, "vertical-") || startsWithIgnoreCase(wmt, "sideways-");
+    }
+    let phys: ([]const u8)? = null;
+    if (std.mem.eql(u8, prop, "block-size")) phys = if (is_vert) "width" else "height"
+    else if (std.mem.eql(u8, prop, "inline-size")) phys = if (is_vert) "height" else "width"
+    else if (std.mem.eql(u8, prop, "min-block-size")) phys = if (is_vert) "min-width" else "min-height"
+    else if (std.mem.eql(u8, prop, "max-block-size")) phys = if (is_vert) "max-width" else "max-height"
+    else if (std.mem.eql(u8, prop, "min-inline-size")) phys = if (is_vert) "min-height" else "min-width"
+    else if (std.mem.eql(u8, prop, "max-inline-size")) phys = if (is_vert) "max-height" else "max-width";
+    if (pk := phys) {
+        if (pv := mapGetStr(ctx, alloc, style_map, pk)) {
+            return pv;
+        }
+    }
+    return dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto");
+}
+
 fn isAnimIntrinsicKw(s: []const u8): bool {
     return eqlIgnoreCase(s, "auto") || eqlIgnoreCase(s, "min-content") ||
         eqlIgnoreCase(s, "max-content") || eqlIgnoreCase(s, "fit-content") ||
@@ -4903,6 +4926,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                                 defer freeRegisteredPropInfo(alloc, &info);
                                 if (info.has_initial) u_opt = dupeStr(alloc, info.initial_value);
                             }
+                        } else if (u_opt == null) {
+                            u_opt = getSizingUnderlyingFallback(ctx, alloc, underlying_map, kebab);
                         }
                         defer if (u_s := u_opt) freeSlice(alloc, u_s);
 
@@ -5062,6 +5087,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                         defer freeRegisteredPropInfo(alloc, &info);
                         if (info.has_initial) u_opt = dupeStr(alloc, info.initial_value);
                     }
+                } else if (u_opt == null) {
+                    u_opt = getSizingUnderlyingFallback(ctx, alloc, underlying_map, kebab);
                 }
                 defer if (u_s := u_opt) freeSlice(alloc, u_s);
 
@@ -6320,6 +6347,8 @@ fn evalCssAnimationStyles(
                 defer freeRegisteredPropInfo(alloc, &info);
                 if (info.has_initial) base_val = dupeStr(alloc, info.initial_value);
             }
+        } else if (base_val == null) {
+            base_val = getSizingUnderlyingFallback(ctx, alloc, base_styles, prop);
         }
         if (base_val == null && std.mem.eql(u8, prop, "background-color")) {
             if (bg := mapGetStr(ctx, alloc, base_styles, "background")) {

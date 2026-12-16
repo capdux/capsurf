@@ -4945,48 +4945,95 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
         }
 
+        const wm_sz = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "writing-mode") ?? "horizontal-tb"));
+        const is_vert_wm = wpStartsWithIgnoreCase(wm_sz, "vertical-") || wpStartsWithIgnoreCase(wm_sz, "sideways-");
+        const phys_block = if (is_vert_wm) "width" else "height";
+        const phys_inline = if (is_vert_wm) "height" else "width";
+        const phys_min_block = if (is_vert_wm) "min-width" else "min-height";
+        const phys_max_block = if (is_vert_wm) "max-width" else "max-height";
+        const phys_min_inline = if (is_vert_wm) "min-height" else "min-width";
+        const phys_max_inline = if (is_vert_wm) "max-height" else "max-width";
+
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "block-size")).len == 0) {
+            const pb = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_block));
+            if (pb.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "block-size", pb);
+        }
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "inline-size")).len == 0) {
+            const pi = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_inline));
+            if (pi.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", pi);
+        }
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "min-block-size")).len == 0) {
+            const pv = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_min_block));
+            if (pv.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "min-block-size", pv);
+        }
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "max-block-size")).len == 0) {
+            const pv = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_max_block));
+            if (pv.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "max-block-size", pv);
+        }
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "min-inline-size")).len == 0) {
+            const pv = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_min_inline));
+            if (pv.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "min-inline-size", pv);
+        }
+        if (wpTrim(wpMapGet(wctx, wctx.computed_map, "max-inline-size")).len == 0) {
+            const pv = wpTrim(wpMapGet(wctx, wctx.computed_map, phys_max_inline));
+            if (pv.len > 0) wpMapSet(wctx.ctx, wctx.computed_map, "max-inline-size", pv);
+        }
+
         const bs_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "block-size")));
         if (bs_raw.len >= 12 && wpStartsWithIgnoreCase(bs_raw, "calc-size(")) {
-            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, bs_raw, false, font_size)) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, bs_raw, is_vert_wm, font_size)) {
                 wpMapSet(wctx.ctx, wctx.computed_map, "block-size", wpFormatCssPx(wctx, cs_px));
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(true));
             }
-        } else if (bs_raw.len == 0 || std.mem.eql(u8, bs_raw, "auto") || std.mem.eql(u8, bs_raw, "min-content") || std.mem.eql(u8, bs_raw, "max-content")) {
+        } else if (std.mem.eql(u8, bs_raw, "stretch")) {
+            const cbh = if (is_vert_wm) wpGetCbW(wctx, &st) else wpGetCbH(wctx, &st, parent_el);
+            wpMapSet(wctx.ctx, wctx.computed_map, "block-size", wpFormatCssPx(wctx, cbh));
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
+        } else if (std.mem.eql(u8, bs_raw, "min-content") || std.mem.eql(u8, bs_raw, "max-content") || std.mem.eql(u8, bs_raw, "fit-content")) {
+            const intr_bs = wpMeasureIntrinsicAxisPx(wctx, is_vert_wm, font_size);
+            if (intr_bs > 0.0) {
+                wpMapSet(wctx.ctx, wctx.computed_map, "block-size", wpFormatCssPx(wctx, intr_bs));
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(true));
+            }
+        } else if (bs_raw.len == 0 || std.mem.eql(u8, bs_raw, "auto")) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(true));
         } else {
-            const cbh = wpGetCbH(wctx, &st, parent_el);
+            const cbh = if (is_vert_wm) wpGetCbW(wctx, &st) else wpGetCbH(wctx, &st, parent_el);
             if (px := wpEvalCssLengthExpr(wctx, bs_raw, cbh, font_size, null)) {
                 if (!std.math.isNan(px) && !std.math.isInf(px)) {
                     wpMapSet(wctx.ctx, wctx.computed_map, "block-size", wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px));
+                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
                 }
             }
         }
         const is_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "inline-size")));
         if (is_raw.len >= 12 && wpStartsWithIgnoreCase(is_raw, "calc-size(")) {
-            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, is_raw, true, font_size)) {
+            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, is_raw, !is_vert_wm, font_size)) {
                 wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", wpFormatCssPx(wctx, cs_px));
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
+            } else {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(true));
             }
+        } else if (std.mem.eql(u8, is_raw, "stretch")) {
+            const cbw = if (is_vert_wm) wpGetCbH(wctx, &st, parent_el) else wpGetCbW(wctx, &st);
+            wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", wpFormatCssPx(wctx, cbw));
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
         } else if (is_raw.len == 0 || std.mem.eql(u8, is_raw, "auto")) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(true));
-        } else if (std.mem.eql(u8, is_raw, "min-content") || std.mem.eql(u8, is_raw, "max-content")) {
-            const ch = wpGetPropStr(wctx.ctx, wctx.element, "children");
-            defer JS_FreeValue(wctx.ctx, ch);
-            let max_w: f64 = 0.0;
-            if (wpIsObj(ch)) {
-                const c_len = wpGetIntProp(wctx.ctx, ch, "length", 0);
-                let ci: i32 = 0;
-                while (ci < c_len) : (ci += 1) {
-                    const c_el = JS_GetPropertyUint32(wctx.ctx, ch, @as(u32, @intCast(ci)));
-                    defer JS_FreeValue(wctx.ctx, c_el);
-                    const cw = wpComputeElementUsedWidthPx(wctx, c_el, 0);
-                    if (cw > max_w) max_w = cw;
-                }
-            }
+        } else if (std.mem.eql(u8, is_raw, "min-content") || std.mem.eql(u8, is_raw, "max-content") || std.mem.eql(u8, is_raw, "fit-content")) {
+            const max_w = wpMeasureIntrinsicAxisPx(wctx, !is_vert_wm, font_size);
             wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", wpFormatCssPx(wctx, max_w));
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
         } else {
-            const cbw = wpGetCbW(wctx, &st);
+            const cbw = if (is_vert_wm) wpGetCbH(wctx, &st, parent_el) else wpGetCbW(wctx, &st);
             if (px := wpEvalCssLengthExpr(wctx, is_raw, cbw, font_size, null)) {
                 if (!std.math.isNan(px) && !std.math.isInf(px)) {
                     wpMapSet(wctx.ctx, wctx.computed_map, "inline-size", wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px));
+                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
                 }
             }
         }
