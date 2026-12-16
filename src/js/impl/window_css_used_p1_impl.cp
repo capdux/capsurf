@@ -4899,6 +4899,36 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             std.mem.eql(u8, disp, "table-column-group") ||
             std.mem.eql(u8, disp, "table-cell");
         if (!is_table_internal) {
+            if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
+                const pa_anc = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "normal");
+                const has_valid_anc = pa_anc.len > 2 && pa_anc[0] == '-' && pa_anc[1] == '-';
+                if (has_valid_anc) {
+                    const pa_area = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-area") ?? "none"));
+                    const pa_js = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "justify-self") ?? "auto"));
+                    const pa_as = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "align-self") ?? "auto"));
+                    const has_pa = pa_area.len > 0 && !std.mem.eql(u8, pa_area, "none");
+                    const zero_horiz = has_pa || std.mem.eql(u8, pa_js, "anchor-center");
+                    const zero_vert = has_pa || std.mem.eql(u8, pa_as, "anchor-center");
+                    if (zero_horiz) {
+                        const h_props: [4][]const u8 = [ "left", "right", "margin-left", "margin-right" ];
+                        for (hk of h_props) {
+                            const hv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, hk) ?? "auto"));
+                            if (hv.len == 0 || std.mem.eql(u8, hv, "auto")) {
+                                wpMapSet(wctx.ctx, wctx.computed_map, hk, "0px");
+                            }
+                        }
+                    }
+                    if (zero_vert) {
+                        const v_props: [4][]const u8 = [ "top", "bottom", "margin-top", "margin-bottom" ];
+                        for (vk of v_props) {
+                            const vv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, vk) ?? "auto"));
+                            if (vv.len == 0 || std.mem.eql(u8, vv, "auto")) {
+                                wpMapSet(wctx.ctx, wctx.computed_map, vk, "0px");
+                            }
+                        }
+                    }
+                }
+            }
             const mar_props: [8][]const u8 = [
                 "margin-top", "margin-right", "margin-bottom", "margin-left",
                 "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
@@ -4982,34 +5012,6 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
 
             if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
-                const pa_anc = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "auto");
-                const has_valid_anc = pa_anc.len > 2 && pa_anc[0] == '-' && pa_anc[1] == '-';
-                if (has_valid_anc) {
-                    const pa_area = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-area") ?? "none"));
-                    const pa_js = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "justify-self") ?? "auto"));
-                    const pa_as = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "align-self") ?? "auto"));
-                    const has_pa = pa_area.len > 0 && !std.mem.eql(u8, pa_area, "none");
-                    const zero_horiz = has_pa || std.mem.eql(u8, pa_js, "anchor-center");
-                    const zero_vert = has_pa || std.mem.eql(u8, pa_as, "anchor-center");
-                    if (zero_horiz) {
-                        const h_props: [4][]const u8 = [ "left", "right", "margin-left", "margin-right" ];
-                        for (hk of h_props) {
-                            const hv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, hk) ?? "auto"));
-                            if (hv.len == 0 || std.mem.eql(u8, hv, "auto")) {
-                                wpMapSet(wctx.ctx, wctx.computed_map, hk, "0px");
-                            }
-                        }
-                    }
-                    if (zero_vert) {
-                        const v_props: [4][]const u8 = [ "top", "bottom", "margin-top", "margin-bottom" ];
-                        for (vk of v_props) {
-                            const vv = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, vk) ?? "auto"));
-                            if (vv.len == 0 || std.mem.eql(u8, vv, "auto")) {
-                                wpMapSet(wctx.ctx, wctx.computed_map, vk, "0px");
-                            }
-                        }
-                    }
-                }
                 const m_top = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-top") ?? "0px"));
                 const m_bot = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-bottom") ?? "0px"));
                 const m_left = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "margin-left") ?? "0px"));

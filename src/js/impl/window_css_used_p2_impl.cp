@@ -2645,7 +2645,7 @@ const P2_TEXT_DECOR_DEFS: [265]P2DefaultEntry = [
     P2DefaultEntry{ k: "font-variant-position", v: "normal" },
     P2DefaultEntry{ k: "anchor-name", v: "none" },
     P2DefaultEntry{ k: "anchor-scope", v: "none" },
-    P2DefaultEntry{ k: "position-anchor", v: "auto" },
+    P2DefaultEntry{ k: "position-anchor", v: "normal" },
     P2DefaultEntry{ k: "position-area", v: "none" },
     P2DefaultEntry{ k: "position-try-order", v: "normal" },
     P2DefaultEntry{ k: "position-try-fallbacks", v: "none" },
@@ -5262,6 +5262,11 @@ fn p2ProcessFinalProps(p: P2Ctx) {
                 }
             }
         }
+        const pa_cv = p2Trim(p2MapGet(p, p.cmap, "position-area"));
+        if (pa_cv.len > 0 && !std.mem.eql(u8, pa_cv, "none")) {
+            const pa_norm = p2ComputePositionArea(p.alloc, pa_cv);
+            if (!std.mem.eql(u8, pa_norm, pa_cv)) p2MapSet(p, p.cmap, "position-area", pa_norm);
+        }
         const cs_props: [8][]const u8 = [
             "min-width", "min-height", "max-width", "max-height",
             "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
@@ -5507,6 +5512,123 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     JS_FreeValue(ctx, state_obj);
     * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl", prev_active);
     return jsUndefined();
+}
+
+fn p2PosAreaShortBlock(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "block-start")) return "start";
+    if (std.mem.eql(u8, k, "block-end")) return "end";
+    if (std.mem.eql(u8, k, "span-block-start")) return "span-start";
+    if (std.mem.eql(u8, k, "span-block-end")) return "span-end";
+    return "";
+}
+
+fn p2PosAreaShortInline(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "inline-start")) return "start";
+    if (std.mem.eql(u8, k, "inline-end")) return "end";
+    if (std.mem.eql(u8, k, "span-inline-start")) return "span-start";
+    if (std.mem.eql(u8, k, "span-inline-end")) return "span-end";
+    return "";
+}
+
+fn p2PosAreaShortSelfBlock(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "self-block-start")) return "self-start";
+    if (std.mem.eql(u8, k, "self-block-end")) return "self-end";
+    if (std.mem.eql(u8, k, "span-self-block-start")) return "span-self-start";
+    if (std.mem.eql(u8, k, "span-self-block-end")) return "span-self-end";
+    return "";
+}
+
+fn p2PosAreaShortSelfInline(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "self-inline-start")) return "self-start";
+    if (std.mem.eql(u8, k, "self-inline-end")) return "self-end";
+    if (std.mem.eql(u8, k, "span-self-inline-start")) return "span-self-start";
+    if (std.mem.eql(u8, k, "span-self-inline-end")) return "span-self-end";
+    return "";
+}
+
+fn p2PosAreaAmbToBlock(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "start")) return "block-start";
+    if (std.mem.eql(u8, k, "end")) return "block-end";
+    if (std.mem.eql(u8, k, "span-start")) return "span-block-start";
+    if (std.mem.eql(u8, k, "span-end")) return "span-block-end";
+    if (std.mem.eql(u8, k, "self-start")) return "self-block-start";
+    if (std.mem.eql(u8, k, "self-end")) return "self-block-end";
+    if (std.mem.eql(u8, k, "span-self-start")) return "span-self-block-start";
+    if (std.mem.eql(u8, k, "span-self-end")) return "span-self-block-end";
+    return "";
+}
+
+fn p2PosAreaAmbToInline(k: []const u8): []const u8 {
+    if (std.mem.eql(u8, k, "start")) return "inline-start";
+    if (std.mem.eql(u8, k, "end")) return "inline-end";
+    if (std.mem.eql(u8, k, "span-start")) return "span-inline-start";
+    if (std.mem.eql(u8, k, "span-end")) return "span-inline-end";
+    if (std.mem.eql(u8, k, "self-start")) return "self-inline-start";
+    if (std.mem.eql(u8, k, "self-end")) return "self-inline-end";
+    if (std.mem.eql(u8, k, "span-self-start")) return "span-self-inline-start";
+    if (std.mem.eql(u8, k, "span-self-end")) return "span-self-inline-end";
+    return "";
+}
+
+fn p2ComputePositionArea(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    const low = p2ToLowerAlloc(alloc, raw);
+    const toks = p2SplitTopLevelWs(alloc, low);
+    if (toks.len != 2) return low;
+    // Ambiguous logical keyword paired with span-all
+    if (std.mem.eql(u8, toks[1], "span-all")) {
+        const blk = p2PosAreaAmbToBlock(toks[0]);
+        if (blk.len > 0) return blk;
+    }
+    if (std.mem.eql(u8, toks[0], "span-all")) {
+        const inl = p2PosAreaAmbToInline(toks[1]);
+        if (inl.len > 0) return inl;
+    }
+    // Unambiguous block + inline (normalized order: block first)
+    const blk1 = p2PosAreaShortBlock(toks[0]);
+    const inl2 = p2PosAreaShortInline(toks[1]);
+    if (blk1.len > 0 && inl2.len > 0) {
+        if (std.mem.eql(u8, blk1, inl2)) return blk1;
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ blk1, inl2 }) catch low;
+    }
+    // Unambiguous self-block + self-inline (normalized order: self-block first)
+    const sb1 = p2PosAreaShortSelfBlock(toks[0]);
+    const si2 = p2PosAreaShortSelfInline(toks[1]);
+    if (sb1.len > 0 && si2.len > 0) {
+        if (std.mem.eql(u8, sb1, si2)) return sb1;
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ sb1, si2 }) catch low;
+    }
+    // Unambiguous block/self-block + center
+    if (std.mem.eql(u8, toks[1], "center")) {
+        if (blk1.len > 0) return std.fmt.allocPrint(alloc, "{s} center", .{ blk1 }) catch low;
+        if (sb1.len > 0) return std.fmt.allocPrint(alloc, "{s} center", .{ sb1 }) catch low;
+    }
+    // center + unambiguous inline/self-inline
+    if (std.mem.eql(u8, toks[0], "center")) {
+        if (inl2.len > 0) return std.fmt.allocPrint(alloc, "center {s}", .{ inl2 }) catch low;
+        if (si2.len > 0) return std.fmt.allocPrint(alloc, "center {s}", .{ si2 }) catch low;
+    }
+    // Also handle reversed inputs in case norm_fn wasn't invoked
+    const inl1 = p2PosAreaShortInline(toks[0]);
+    const blk2 = p2PosAreaShortBlock(toks[1]);
+    if (inl1.len > 0 && blk2.len > 0) {
+        if (std.mem.eql(u8, blk2, inl1)) return blk2;
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ blk2, inl1 }) catch low;
+    }
+    const si1 = p2PosAreaShortSelfInline(toks[0]);
+    const sb2 = p2PosAreaShortSelfBlock(toks[1]);
+    if (si1.len > 0 && sb2.len > 0) {
+        if (std.mem.eql(u8, sb2, si1)) return sb2;
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ sb2, si1 }) catch low;
+    }
+    if (std.mem.eql(u8, toks[0], "center")) {
+        if (blk2.len > 0) return std.fmt.allocPrint(alloc, "{s} center", .{ blk2 }) catch low;
+        if (sb2.len > 0) return std.fmt.allocPrint(alloc, "{s} center", .{ sb2 }) catch low;
+    }
+    if (std.mem.eql(u8, toks[1], "center")) {
+        if (inl1.len > 0) return std.fmt.allocPrint(alloc, "center {s}", .{ inl1 }) catch low;
+        if (si1.len > 0) return std.fmt.allocPrint(alloc, "center {s}", .{ si1 }) catch low;
+    }
+    return low;
 }
 
 pub fn registerWindowCssUsedP2(ctx: *JSContext, global: JSValue) {

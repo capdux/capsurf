@@ -8738,6 +8738,106 @@ fn td_buildTaffySubtree(
         }
     } else if (style.display == .TableCell
         && !is_vert_wm
+        && has_br_child
+        && child_taffy_ids.items.len > 0)
+    {
+        // CSS 2.1 §17.5 / HTML: handle `<br>` line breaks inside a `table-cell`
+        // without overwriting `style.display = .TableCell` (which Taffy requires
+        // for row-height expansion, column sizing, and vertical-align).
+        const cell_zero_lh = !node.style.parley_style.line_height_is_normal && node.style.parley_style.line_height_px == 0.0;
+        let cell_strut_h: f32 = 0.0;
+        let cell_strut_bl: f32 = 0.0;
+        if (!cell_zero_lh) {
+            const p_strut = td_measureLeafText(ctx, node.dom_node, node, " ", null);
+            if (p_strut.line_count > 0 && p_strut.height > 0.0 && p_strut.first_baseline > 0.0) {
+                cell_strut_h = p_strut.height;
+                cell_strut_bl = p_strut.first_baseline;
+            }
+        }
+        let cell_ifc_nowrap: bool = false;
+        let cell_dir_rtl: bool = false;
+        if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
+            const ws = cv.inherited_text.white_space;
+            cell_ifc_nowrap = ws == .NoWrap || ws == .Pre;
+            cell_dir_rtl = (cv.inherited_box.direction == .Rtl);
+        }
+        let line_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
+        defer line_ids.deinit(ctx.allocator);
+        let seg_start: usize = 0;
+        let ci: usize = 0;
+        while (ci <= child_taffy_ids.items.len) : (ci += 1) {
+            const at_end = ci == child_taffy_ids.items.len;
+            const is_break = !at_end && ci < child_is_br.items.len && child_is_br.items[ci];
+            if (at_end || is_break) {
+                const seg_len = ci - seg_start;
+                let seg_has_text: bool = false;
+                let seg_has_box_only: bool = false;
+                let sk: usize = seg_start;
+                while (sk < ci) : (sk += 1) {
+                    if (sk < child_is_text.items.len && child_is_text.items[sk]) seg_has_text = true;
+                    if (sk < child_is_box_only.items.len && child_is_box_only.items[sk]) seg_has_box_only = true;
+                }
+                const needs_strut = !ctx.doc.in_quirks_mode && !seg_has_text && seg_has_box_only && cell_strut_h > 0.0 && cell_strut_bl > 0.0;
+                if (seg_len == 1 && !needs_strut) {
+                    line_ids.append(ctx.allocator, child_taffy_ids.items[seg_start])?;
+                } else if (seg_len > 1 || (seg_len == 1 && needs_strut)) {
+                    let row_children = std.ArrayListUnmanaged(taffy.NodeId).empty;
+                    defer row_children.deinit(ctx.allocator);
+                    if (needs_strut) {
+                        let strut_s = taffy.Style{};
+                        strut_s.size.width = taffy.Dimension.length(0.0);
+                        strut_s.size.height = taffy.Dimension.length(cell_strut_bl);
+                        strut_s.margin.bottom = taffy.LengthPercentageAuto.length(
+                            if (cell_strut_h > cell_strut_bl) cell_strut_h - cell_strut_bl else 0.0,
+                        );
+                        strut_s.flex_shrink = 0.0;
+                        const strut_tid = ctx.taffy_tree.newLeaf(strut_s)?;
+                        row_children.append(ctx.allocator, strut_tid)?;
+                    }
+                    sk = seg_start;
+                    while (sk < ci) : (sk += 1) {
+                        row_children.append(ctx.allocator, child_taffy_ids.items[sk])?;
+                    }
+                    let row_style = taffy.Style{};
+                    row_style.display = .Flex;
+                    row_style.flex_direction = .Row;
+                    row_style.flex_wrap = if (cell_ifc_nowrap || seg_len <= 1) .NoWrap else .Wrap;
+                    row_style.align_items = .Baseline;
+                    if (cell_dir_rtl) {
+                        row_style.direction = .Rtl;
+                    }
+                    const row_tid = ctx.taffy_tree.newWithChildren(row_style, row_children.items)?;
+                    sk = seg_start;
+                    while (sk < ci) : (sk += 1) {
+                        const cb_id = child_box_ids.items[sk];
+                        if (cb_id != NULL_BOX_ID && @as(usize, cb_id) < ctx.box_row_wrapper.items.len) {
+                            ctx.box_row_wrapper.items[@as(usize, cb_id)] = row_tid;
+                        }
+                    }
+                    line_ids.append(ctx.allocator, row_tid)?;
+                }
+                if (is_break) {
+                    let br_s = taffy.Style{};
+                    br_s.size.width = taffy.Dimension.length(0.0);
+                    br_s.size.height = taffy.Dimension.length(
+                        if (seg_len == 0 && cell_strut_h > 0.0) cell_strut_h else 0.0,
+                    );
+                    td_setStylePreservingTracks(ctx, child_taffy_ids.items[ci], br_s)?;
+                    line_ids.append(ctx.allocator, child_taffy_ids.items[ci])?;
+                }
+                seg_start = ci + 1;
+            }
+        }
+        let cell_col_style = taffy.Style{};
+        cell_col_style.display = .Flex;
+        cell_col_style.flex_direction = .Column;
+        cell_col_style.flex_wrap = .NoWrap;
+        cell_col_style.align_items = .FlexStart;
+        const cell_col_tid = ctx.taffy_tree.newWithChildren(cell_col_style, line_ids.items)?;
+        child_taffy_ids.clearRetainingCapacity();
+        child_taffy_ids.append(ctx.allocator, cell_col_tid)?;
+    } else if (style.display == .TableCell
+        && !is_vert_wm
         && !has_br_child
         && node.establishes_ifc
         && child_taffy_ids.items.len > 0

@@ -8630,3 +8630,8 @@
 - `src/js/impl/window_css_rawmap_impl.cp`: Respect `_importantKeys` when expanding `var()` shorthands (`variable-substitution-shorthands.html` 51/51).
 - `src/js/impl/cssom_rules_impl.cp`: CSS Syntax 3 delimiter balancing for custom properties (`test_variable_legal_values.html` 23/23), EOF quote/paren closure, `detachStyleSheet` clears opaque `owner_node` (`HTMLLinkElement-disabled-001/002`), constructable `CSSStyleSheet` default `base_url` (0 reg across 346 files).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,523/11,795 = 89.2%`, `FAIL=1,256`, `TIMEOUT=16`, `PENDING=0`).
+
+## Phase 1734–1735 (2026-12-16) — Break-Table `<br>` Cells (+2) & Anchor-Position (+2) (`+4 PASS / 0 REG`, `10,527 PASS = 89.2%`, **89 to 90%!**)
+- `src/layout/taffy_driver.cp`: Wrapped `.TableCell` `<br>`-separated lines in a column Flex container with cell strut height (`css/css-break/table/` 19→21/25, +2, 0 reg across 201 `CSS2/tables/table-*`).
+- `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`: `position-anchor` initial `"normal"`, moved `position-area`/`anchor-center` zeroing before auto-margin fill, added `p2ComputePositionArea` computed-value simplification (`css/css-anchor-position/` 59→61/69, +2, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,527/11,795 = 89.2%`, `FAIL=1,252`, `TIMEOUT=16`, `subtests PASS=1,635,212`).

@@ -11638,3 +11638,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/css-variables/` `219→221/224 (98.7%, +2, 0 reg!)`**: 自定义属性定界符配平校验与 `var()` shorthand `_importantKeys` 保护，翻盘 `test_variable_legal_values.html`、`variable-substitution-shorthands.html`（[cssom_rules_impl.cp](file:///data/dev/capsurf/src/js/impl/cssom_rules_impl.cp)、[window_css_rawmap_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_rawmap_impl.cp)）。
   - **`css/cssom/` `111→113/122 (92.6%, +2, 0 reg!)`**: `__capsurf_detachStyleSheet` 同步清空底层 `owner_node`，翻盘 `HTMLLinkElement-disabled-001.html`、`HTMLLinkElement-disabled-002.html`。
   - **回归门禁精准回滚**: `1732A`（`taffy_driver.cp`）触发 `grid-items`/`grid-model` 11 项回退，已干净单文件回滚，保障 **0 回退**合入。
+
+- **2026-12-16 Phase 1734–1735** (`+4 PASS / +116 子测试 / 0 REG` → **`10,527 / 11,795 = 89.2%`** | `FAIL=1,252` | `TIMEOUT=16` | `PENDING=0` | `subtests PASS=1,635,212`, **距 `90.0%` 仅差 89 个文件！**):
+  - **`css/css-break/table/` `19→21/25 (+2, 0 reg!)`**: 修复 `.TableCell` 含 `<br>` 子节点时高度塌陷为 `0px`，翻盘 `break-inside-cell-000.html`、`break-inside-cell-001.html`（`CSS2/tables/table-*` 201 文件零回退）（[taffy_driver.cp](file:///data/dev/capsurf/src/layout/taffy_driver.cp)）。
+  - **`css/css-anchor-position/` `59→61/69 (+2, 0 reg!)`**: `position-anchor` 初始值改为 `"normal"`、`position-area`/`anchor-center` 零化前移、新增 `p2ComputePositionArea` 逻辑关键字消歧，翻盘 `position-anchor-basics.html`、`position-area-computed.html`（[window_css_used_p1_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p1_impl.cp)、[window_css_used_p2_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p2_impl.cp)）。
+  - **回归门禁精准回滚**: `1734B`（`messaging_impl.cp`/`window_kbd_focus_impl.cp`）触发 `webmessaging/` 20 项回退且 0 新增，已干净回滚保障 **0 回退**合入。

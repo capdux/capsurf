@@ -6128,3 +6128,7 @@
 ### Phase 1732–1733 (2026-12-16)
 - **双目录逼近满贯（`+4 PASS / 0 REG`）**：`css/css-variables/` 达 **`221/224 (98.7%)`**，`css/cssom/` 达 **`113/122 (92.6%)`**；总通过数推至 **`10,523 / 11,795 (89.2%)`**，距 `90.0%` 仅剩 **93** 个文件。
 - **单文件精准回滚**：`1732A`（`taffy_driver.cp`）触发 11 项网格回退，直接 `git checkout -- src/layout/taffy_driver.cp` 零污染保留 1732B + 1733B 全部正向战果。
+
+### Phase 1734–1735 (2026-12-16)
+- **距 `90.0%`（`10,616 PASS`）跌破 `90` 个文件（仅剩 `89`）！** `css/css-break/table/` 仅剩 4 个 `@page` 打印分页项，`css/css-anchor-position/` 稳步推进至 `61/69`（`0` 回退）。
+- **回归门禁精准止损**：`1734B`（`messaging_impl.cp`/`window_kbd_focus_impl.cp`）触发 20 项 `webmessaging/` 回退且 0 新增，已干净回滚保留 `1734A + 1735A` 全部正向战果。
