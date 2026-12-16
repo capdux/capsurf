@@ -6283,3 +6283,7 @@
 - 再斩 **`+3 PASS / +3 子测试 / 0 新增回退`** → **`10,646 / 11,795 = 90.26% (90.3%)`**（`FAIL=1,149`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,514`）：`containing-block-change-button.html`、`GetOwnProperty.html` (`3/3`)、`iframe_javascript_url_xhr.html` (`2/2`)。
 - 恢复后累计（Phase 1780 → 1786）：**`10,621 → 10,646 (+25 PASS / +29 子测试)`**。
 - **战略调整**：针对单点 1-subtest 杠杆率较低的问题，已从 SQL 错误聚类直接切换至 `10–105` 文件级别的大型共性集群（`wasm/core/` `105` 文件、`editing/run/` `31` 文件等）。
+
+### Phase 1787 (2026-12-16)
+- `editing_modelcontext_impl.cp` 三项共性根因修复一次净增 **`+214` 子测试（`0` 回退）** → `subtests PASS=1,646,728`（`underline` `+82`、`strikethrough` `+78`、`bold` `+18`、`superscript` `+14`、`italic` `+11`、`subscript` `+10`）。
+- 实测 `WAMR_BUILD_TAIL_CALL=1` 在 fast interp 导入函数尾调用触发 SIGSEGV，已回退为 `WAMR_BUILD_TAIL_CALL=0` + `WAMR_BUILD_EXTENDED_CONST_EXPR=1`。

@@ -2442,24 +2442,39 @@ fn isStyleCommand(cmd: []const u8): bool {
         std.mem.eql(u8, cmd, "superscript");
 }
 
-fn getEditingStateObj(ctx: *JSContext, doc: JSValue): JSValue {
-    if (!jsIsObj(doc)) {
-        const st = JS_NewObject(ctx);
-        unsafe {
-            * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(false));
-            * = JS_SetPropertyStr(ctx, st, "defaultParagraphSeparator", jsNewString(ctx, "div"));
-        }
-        return st;
+fn getEditingStateObj(ctx: *JSContext, doc_in: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = getDocForEditing(ctx, doc_in);
+    defer JS_FreeValue(ctx, doc);
+
+    if (jsIsObj(doc)) {
+        const existing = getPropCStr(ctx, doc, "__capsurf_editing_state");
+        if (jsIsObj(existing)) return existing;
+        JS_FreeValue(ctx, existing);
     }
-    const existing = getPropCStr(ctx, doc, "__capsurf_editing_state");
-    if (jsIsObj(existing)) return existing;
-    JS_FreeValue(ctx, existing);
+    const existing_g = getPropCStr(ctx, g, "__capsurf_editing_state");
+    if (jsIsObj(existing_g)) return existing_g;
+    JS_FreeValue(ctx, existing_g);
 
     const st = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(false));
         * = JS_SetPropertyStr(ctx, st, "defaultParagraphSeparator", jsNewString(ctx, "div"));
-        * = JS_DefinePropertyValueStr(ctx, doc, "__capsurf_editing_state", JS_DupValue(ctx, st), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    if (jsIsObj(doc)) {
+        const def_res = unsafe { JS_DefinePropertyValueStr(ctx, doc, "__capsurf_editing_state", JS_DupValue(ctx, st), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+        if (def_res > 0) {
+            const verify = getPropCStr(ctx, doc, "__capsurf_editing_state");
+            const ok = jsIsObj(verify);
+            JS_FreeValue(ctx, verify);
+            if (ok) return st;
+        } else if (def_res < 0) {
+            JS_FreeValue(ctx, unsafe { JS_GetException(ctx) });
+        }
+    }
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, g, "__capsurf_editing_state", JS_DupValue(ctx, st), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
     return st;
 }
@@ -4246,6 +4261,41 @@ fn normalizeColorForCommand(raw: []const u8, alloc: std.mem.Allocator): []u8 {
         if (formatted.len > 0) return formatted;
     }
     return alloc.dupe(u8, std.mem.trim(u8, raw, " \t\r\n")) catch [];
+}
+
+fn styleOverridePropName(cmd: []const u8): ([*:0]const u8)? {
+    if (std.mem.eql(u8, cmd, "bold")) return "override_bold";
+    if (std.mem.eql(u8, cmd, "italic")) return "override_italic";
+    if (std.mem.eql(u8, cmd, "underline")) return "override_underline";
+    if (std.mem.eql(u8, cmd, "strikethrough")) return "override_strikethrough";
+    if (std.mem.eql(u8, cmd, "subscript")) return "override_subscript";
+    if (std.mem.eql(u8, cmd, "superscript")) return "override_superscript";
+    return null;
+}
+
+fn setStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8, val: bool) {
+    if (!jsIsObj(st)) return;
+    if (prop := styleOverridePropName(cmd)) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsBool(val)); }
+    }
+}
+
+fn clearStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8) {
+    if (!jsIsObj(st)) return;
+    if (prop := styleOverridePropName(cmd)) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsNull()); }
+    }
+}
+
+fn getStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8): bool? {
+    if (!jsIsObj(st)) return null;
+    const prop = styleOverridePropName(cmd) orelse return null;
+    const v = getPropCStr(ctx, st, prop);
+    defer JS_FreeValue(ctx, v);
+    if (v.tag == JS_TAG_BOOL) {
+        return jsToBool(ctx, v);
+    }
+    return null;
 }
 
 fn valueOverridePropName(cmd: []const u8): ([*:0]const u8)? {
@@ -6581,18 +6631,37 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
 
+        const r_sc = getPropCStr(ctx, range, "startContainer");
+        const r_ec = getPropCStr(ctx, range, "endContainer");
+        defer JS_FreeValue(ctx, r_sc);
+        defer JS_FreeValue(ctx, r_ec);
+        const r_so = getPropInt(ctx, range, "startOffset", 0);
+        const r_eo = getPropInt(ctx, range, "endOffset", 0);
+        if (jsStrictEq(r_sc, r_ec) && r_so == r_eo) {
+            if (ov := getStyleOverride(ctx, st, cmd)) {
+                return jsBool(ov);
+            }
+            return jsBool(isNodeStyledForCommand(ctx, r_sc, cmd));
+        }
+
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
 
-        if (texts.items.len == 0) {
-            const sc = getPropCStr(ctx, range, "startContainer");
-            defer JS_FreeValue(ctx, sc);
-            return jsBool(isNodeStyledForCommand(ctx, sc, cmd));
-        }
+        let any_editable = false;
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
-            if (!isNodeStyledForCommand(ctx, texts.items[i], cmd)) return jsBool(false);
+            const t = texts.items[i];
+            if (!isNodeEditable(ctx, t)) continue;
+            if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+            any_editable = true;
+            if (!isNodeStyledForCommand(ctx, t, cmd)) return jsBool(false);
+        }
+        if (!any_editable) {
+            if (ov := getStyleOverride(ctx, st, cmd)) {
+                return jsBool(ov);
+            }
+            return jsBool(isNodeStyledForCommand(ctx, r_sc, cmd));
         }
         return jsBool(true);
     }
@@ -6656,7 +6725,10 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         let has_false = false;
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
-            if (isNodeStyledForCommand(ctx, texts.items[i], cmd)) has_true = true else has_false = true;
+            const t = texts.items[i];
+            if (!isNodeEditable(ctx, t)) continue;
+            if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+            if (isNodeStyledForCommand(ctx, t, cmd)) has_true = true else has_false = true;
             if (has_true && has_false) return jsBool(true);
         }
     }
@@ -7272,6 +7344,19 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const style_with_css_s = jsToBool(ctx, swc_v_s);
         JS_FreeValue(ctx, swc_v_s);
 
+        const sc_so = getPropInt(ctx, range, "startOffset", 0);
+        const ec_eo = getPropInt(ctx, range, "endOffset", 0);
+        if (jsStrictEq(sc, ec) && sc_so == ec_eo) {
+            if (!isNodeEditable(ctx, sc)) return jsBool(false);
+            let cur_state = isNodeStyledForCommand(ctx, sc, cmd);
+            if (ov := getStyleOverride(ctx, st, cmd)) {
+                cur_state = ov;
+            }
+            setStyleOverride(ctx, st, cmd, !cur_state);
+            return jsBool(true);
+        }
+        clearStyleOverride(ctx, st, cmd);
+
         // Check if all editable text nodes in range are ALREADY styled -> toggle OFF
         let pre_texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &pre_texts);
@@ -7281,6 +7366,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         let pi: usize = 0;
         while (pi < pre_texts.items.len) : (pi += 1) {
             if (!isNodeEditable(ctx, pre_texts.items[pi])) continue;
+            if (isInvisibleWhitespaceTextNode(ctx, pre_texts.items[pi])) continue;
             any_editable_t = true;
             if (!isNodeStyledForCommand(ctx, pre_texts.items[pi], cmd)) {
                 all_styled_t = false;

@@ -8840,3 +8840,7 @@
 - `src/js/impl/index_boot_impl.cp`: Make internal element metadata properties non-enumerable `IB_PROP_C_W` (`GetOwnProperty.html` `3/3 PASS`).
 - `src/eval/wpt_native_runner.cp`, `src/js/impl/window_hit_pointer_impl.cp`: Connect preceding `<iframe>` elements before executing each `<script>` (`iframe_javascript_url_xhr.html` `2/2 PASS`); expose `__capsurf_worker_state` for worker pump checks.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,646/11,795 = 90.26%`, `FAIL=1,149`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,514`).
+
+### Phase 1787 — Editing State Persistence & Collapsed Overrides (`+214` Subtests, `0` Regressions) (2026-12-16)
+- `src/js/impl/editing_modelcontext_impl.cp`: Persist `__capsurf_editing_state` with read-back fallback, add collapsed-selection `override_*` for `bold`/`italic`/`underline`/`strikethrough`/`subscript`/`superscript`, and skip `!isNodeEditable` & `isInvisibleWhitespaceTextNode` in `queryCommandState`/`queryCommandIndeterm`/toggle-OFF (`+214` subtests across 9 `editing/run/` shards, `0` regressions).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,646/11,795 = 90.26%`, `FAIL=1,149`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,728`).
