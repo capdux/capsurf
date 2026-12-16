@@ -6144,3 +6144,7 @@
 
 ### Phase 1740–1741 (2026-12-16)
 - `ParentNode-querySelector-All.html` 升至 `1966/1975`（6 个非 ASCII 类选择器全通），全库子测试通过数升至 **`1,635,310`**（`+88` 净增，217 文件零回退）。
+
+### Phase 1742–1743 (2026-12-16)
+- `dom/events/Body-FrameSet-Event-Handlers.html` 一次翻盘 **`48/48` 满贯**（284 文件 **0 回退**），距 `90.0%` 仅剩 **85** 个文件。
+- **编译踩坑补充**：`JS_SetProperty` 未从 `qjs_engine.cp` 导出，需在模块 `@c { ... }` 块中直接声明。

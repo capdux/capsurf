@@ -1751,23 +1751,41 @@ fn canonicalizeRegisteredPropValImpl(
             col_val = rwReplaceCurrentColor(alloc, col_val, resolved_col);
         }
         if (std.mem.startsWith(u8, col_val, "color(srgb ") &&
-            col_val.len >= 18 && col_val[col_val.len - 1] == ')' &&
-            std.mem.indexOf(u8, col_val, "none") != null &&
+            col_val.len >= 13 && col_val[col_val.len - 1] == ')' &&
             std.mem.indexOfScalar(u8, col_val, '%') == null &&
             std.mem.indexOf(u8, col_val, "calc(") == null &&
             std.mem.indexOf(u8, col_val, "from ") == null &&
             std.mem.indexOf(u8, col_val, "var(") == null &&
             std.mem.indexOf(u8, col_val, "currentcolor") == null)
         {
-            let ri: usize = 11;
-            while (ri < col_val.len - 1) : (ri += 1) {
-                if (col_val[ri] == '.') {
-                    let rj = ri + 1;
-                    while (rj < col_val.len - 1 && col_val[rj] >= '0' && col_val[rj] <= '9') : (rj += 1) {}
-                    const frac_len = rj - (ri + 1);
-                    if ((frac_len == 7 || frac_len == 8) && col_val[rj - 1] != '0') return col_val;
-                    ri = rj;
+            if (std.mem.indexOf(u8, col_val, "none") != null) {
+                let ri: usize = 11;
+                while (ri < col_val.len - 1) : (ri += 1) {
+                    if (col_val[ri] == '.') {
+                        let rj = ri + 1;
+                        while (rj < col_val.len - 1 && col_val[rj] >= '0' && col_val[rj] <= '9') : (rj += 1) {}
+                        const frac_len = rj - (ri + 1);
+                        if ((frac_len == 7 || frac_len == 8) && col_val[rj - 1] != '0') return col_val;
+                        ri = rj;
+                    }
                 }
+            } else if (std.mem.indexOfScalar(u8, col_val, '/') == null) {
+                const body = std.mem.trim(u8, col_val[11 .. col_val.len - 1], " \t\r\n");
+                let it = std.mem.tokenizeAny(u8, body, " \t\r\n");
+                let n_parts: usize = 0;
+                let all_unit_num = true;
+                while (tok := it.next()) {
+                    n_parts += 1;
+                    const v = std.fmt.parseFloat(f64, tok) catch {
+                        all_unit_num = false;
+                        break;
+                    };
+                    if (!(v >= 0.0 && v <= 1.0)) {
+                        all_unit_num = false;
+                        break;
+                    }
+                }
+                if (all_unit_num && n_parts == 3) return col_val;
             }
         }
         const nsc_fn = rwGetPropStr(ctx, global_obj, "__capsurf_normalizeSingleColor");

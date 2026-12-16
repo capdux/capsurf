@@ -3322,8 +3322,9 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const xml_owned_v = JS_GetPropertyStr(ctx, node, "_xmlOwned");
         const is_xml_owned = jsToBool(ctx, xml_owned_v);
         JS_FreeValue(ctx, xml_owned_v);
+        const is_empty_ns = jsIsNull(ns) || (ns.tag == JS_TAG_STRING && ns_str.len == 0);
         let is_non_html_doc = false;
-        if (jsIsNull(ns) && !is_via_ns && !is_xml_owned) {
+        if (is_empty_ns && !is_via_ns && !is_xml_owned) {
             const inert_tpl_v = JS_GetPropertyStr(ctx, doc, "_isInertTemplateDocument");
             const tpl_doc_v = JS_GetPropertyStr(ctx, doc, "_isTemplateDoc");
             const is_inert_tpl = jsToBool(ctx, inert_tpl_v) || jsToBool(ctx, tpl_doc_v);
@@ -3343,7 +3344,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         }
 
         let clone = jsNull();
-        if (jsIsNull(ns) && (is_via_ns || is_xml_owned || is_non_html_doc)) {
+        if (is_empty_ns && (is_via_ns || is_xml_owned || is_non_html_doc)) {
             clone = callMethod2(ctx, doc, "createElementNS", jsNull(), qname);
         } else if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);

@@ -8651,3 +8651,8 @@
 - `src/js/impl/selector_impl.cp`: Lifted `|` and non-ASCII/escape checks to top level in `needsNativeFallbackOverride` (`ParentNode-querySelector-All.html` 1960→1966/1975).
 - `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/events_core_impl.cp`: Preserved `color(srgb ...)` on registered `<color>` calc, added `sibling-` bailout, protected outer `window.event` on `window.onerror`, aligned `relatedTarget` shadow reset & trusted `_nid` check (0 reg across 217 files).
 - `test/stats.md`: Updated via `stats_db.py` (`subtests PASS=1,635,310`, `+88` net).
+
+## Phase 1742–1743 (2026-12-16) — `Body-FrameSet-Event-Handlers` 48/48 SLAM (+1 PASS / 0 REG, `10,531 PASS = 89.3%`!)
+- `src/js/impl/html_media_track_impl.cp`: Used `JS_SetProperty` (with `@c` declaration) and `null` normalization for non-callable values in `qjs_win_reflect_set`/`set_attr`/`remove_attr` (`dom/events/Body-FrameSet-Event-Handlers.html` 36/48→48/48 PASS, 0 reg).
+- `src/js/impl/node_core_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/animations_css_impl.cp`: Empty-string namespace clone preservation & `color(srgb ...)` endpoint preservation (0 reg across 284 files).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,531/11,795 = 89.3%`, `FAIL=1,248`, `subtests PASS=1,635,322`).

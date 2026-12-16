@@ -58,6 +58,10 @@ import {
     jsIsUndefined,
     jsIsException,
 } from "../qjs_engine.cp";
+
+@c {
+    fn JS_SetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue): i32;
+}
 import {
     webidlThrowTypeError,
     webidlThrowDOMException,
@@ -1852,13 +1856,16 @@ fn hmtResolveWinForElement(ctx: *JSContext, el: JSValue): JSValue {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const val = if (v.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();
     const prop_js = unsafe { func_data[0] };
     const win = hmtResolveWinForElement(ctx, this_val);
     defer JS_FreeValue(ctx, win);
     if (hmtIsObj(win)) {
         const atom = JS_ValueToAtom(ctx, prop_js);
-        * = JS_DefinePropertyValue(ctx, win, atom, JS_DupValue(ctx, v), JS_PROP_C_W_E);
+        * = JS_SetProperty(ctx, win, atom, val);
         JS_FreeAtom(ctx, atom);
+    } else {
+        JS_FreeValue(ctx, val);
     }
     return jsUndefined();
 }
@@ -1957,7 +1964,7 @@ fn hmtInvalidateWinHandlerIfBody(ctx: *JSContext, el: JSValue, lower_js: JSValue
                     JS_FreeValue(ctx, code_js);
 
                     const latom = JS_NewAtom(ctx, lower.ptr);
-                    * = JS_DefinePropertyValue(ctx, win, latom, compiled, JS_PROP_C_W_E);
+                    * = JS_SetProperty(ctx, win, latom, compiled);
                     JS_FreeAtom(ctx, latom);
                 }
                 JS_FreeValue(ctx, win);
@@ -1997,7 +2004,7 @@ fn hmtInvalidateWinHandlerIfBody(ctx: *JSContext, el: JSValue, lower_js: JSValue
                 const win = hmtResolveWinForElement(ctx, this_val);
                 if (hmtIsObj(win)) {
                     const latom = JS_NewAtom(ctx, lower.ptr);
-                    * = JS_DefinePropertyValue(ctx, win, latom, jsNull(), JS_PROP_C_W_E);
+                    * = JS_SetProperty(ctx, win, latom, jsNull());
                     JS_FreeAtom(ctx, latom);
                 }
                 JS_FreeValue(ctx, win);
