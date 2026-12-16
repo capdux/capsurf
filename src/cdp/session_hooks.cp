@@ -1675,7 +1675,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_eval_module_script", js_capsurf_eval_module_script, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_script_gate", js_capsurf_script_gate, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
-    defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
@@ -1692,7 +1692,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     const global_obj = JS_GetGlobalObject(raw_ctx);
     defer JS_FreeValue(raw_ctx, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
-    defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
@@ -2522,6 +2522,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.origin = init && init.origin !== undefined ? String(init.origin) : '';\n" ++
     "    this.lastEventId = init && init.lastEventId !== undefined ? String(init.lastEventId) : '';\n" ++
     "    this.source = null; this.ports = Object.freeze([]);\n" ++
+    "    this.userActivation = (init && init.userActivation !== undefined) ? init.userActivation : null;\n" ++
     "  }\n" ++
     "  MessageEvent.prototype = Object.create(Event.prototype);\n" ++
     "  MessageEvent.prototype.constructor = MessageEvent;\n" ++
@@ -2955,10 +2956,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  g.__capsurf_worker_report_exception = reportException;\n" ++
-    "  g.__capsurf_worker_deliver = function(jsonStr) {\n" ++
+    "  g.__capsurf_worker_deliver = function(jsonStr, includeUserActivation) {\n" ++
     "    if (_closing) return;\n" ++
     "    var data = _decodePayload(jsonStr);\n" ++
-    "    dispatchOnScope('message', new MessageEvent('message', { data: data, _trusted: true }));\n" ++
+    "    var ua = includeUserActivation ? { hasBeenActive: false, isActive: false } : null;\n" ++
+    "    dispatchOnScope('message', new MessageEvent('message', { data: data, _trusted: true, userActivation: ua }));\n" ++
     "  };\n" ++
     "  var _workerBcMap = new Map();\n" ++
     "  g.__capsurf_bc_deliver = function(channelId, origin, jsonStr) {\n" ++
@@ -3532,6 +3534,11 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     if (pay_ptr == null) return jsUndefined();
     defer JS_FreeCString(ctx, pay_ptr);
     const pay_s = unsafe { pay_ptr.?[0..pay_len] };
+    let include_ua_i: i32 = 0;
+    if (argc >= 3) {
+        * = JS_ToInt32(ctx, &include_ua_i, unsafe { argv[2] });
+    }
+    const include_ua = (include_ua_i != 0);
 
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -3539,12 +3546,15 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
             if (w_ctx := g_worker_slots[i].ctx) {
                 const deliv_fn = getGlobalProp(w_ctx, "__capsurf_worker_deliver");
                 if (JS_IsFunction(w_ctx, deliv_fn)) {
-                    let dargs: [1]JSValue = [jsNewString(w_ctx, pay_s)];
+                    let ua_arg = jsFalse();
+                    if (include_ua) ua_arg = jsTrue();
+                    let dargs: [2]JSValue = [jsNewString(w_ctx, pay_s), ua_arg];
                     const wg = JS_GetGlobalObject(w_ctx);
-                    const dr = JS_Call(w_ctx, deliv_fn, wg, 1, &dargs);
+                    const dr = JS_Call(w_ctx, deliv_fn, wg, 2, &dargs);
                     JS_FreeValue(w_ctx, dr);
                     JS_FreeValue(w_ctx, wg);
                     JS_FreeValue(w_ctx, dargs[0]);
+                    JS_FreeValue(w_ctx, dargs[1]);
                 }
                 JS_FreeValue(w_ctx, deliv_fn);
             }

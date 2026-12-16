@@ -3038,7 +3038,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
             \\    "CountQueuingStrategy", "ByteLengthQueuingStrategy",
             \\    "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
-            \\    "XPathResult", "NodeFilter"
+            \\    "XPathResult", "NodeFilter", "Window"
             \\  ];
             \\  var pageGlobal = typeof window !== "undefined" ? window : globalThis;
             \\  var markNativeFn = globalThis.__capsurf_markNative || function (fn, name) { return fn; };

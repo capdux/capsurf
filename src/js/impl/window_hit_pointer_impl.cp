@@ -2217,6 +2217,7 @@ fn whpFinishWorker(ctx: *JSContext, wstate: JSValue, ws: JSValue) {
     unsafe {
         * = JS_SetPropertyStr(ctx, ws, "done", jsBool(true));
         * = JS_SetPropertyStr(ctx, ws, "queue", JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, ws, "ua_queue", JS_NewArray(ctx));
     }
     const id_v = unsafe { JS_GetPropertyStr(ctx, ws, "id") };
     const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
@@ -2477,6 +2478,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
     unsafe { * = JS_SetPropertyStr(ctx, ws, "created", jsBool(true)); }
     const queue = unsafe { JS_GetPropertyStr(ctx, ws, "queue") };
+    const ua_queue = unsafe { JS_GetPropertyStr(ctx, ws, "ua_queue") };
     const post_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_worker_post") };
     const wid = unsafe { JS_GetPropertyStr(ctx, ws, "id") };
     if (JS_IsArray(queue) && JS_IsFunction(ctx, post_fn)) {
@@ -2484,16 +2486,23 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         let i: u32 = 0;
         while (i < qlen) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, queue, i);
-            const pargs: [2]JSValue = [ wid, item ];
-            const pr = unsafe { JS_Call(ctx, post_fn, global, 2, @ptrCast(&pargs[0])) };
+            let inc_ua_v = jsBool(false);
+            if (JS_IsArray(ua_queue)) {
+                inc_ua_v = JS_GetPropertyUint32(ctx, ua_queue, i);
+            }
+            const pargs: [3]JSValue = [ wid, item, inc_ua_v ];
+            const pr = unsafe { JS_Call(ctx, post_fn, global, 3, @ptrCast(&pargs[0])) };
             if (jsIsException(pr)) whpClearExc(ctx) else JS_FreeValue(ctx, pr);
+            JS_FreeValue(ctx, inc_ua_v);
             JS_FreeValue(ctx, item);
         }
     }
     JS_FreeValue(ctx, wid);
     JS_FreeValue(ctx, post_fn);
+    JS_FreeValue(ctx, ua_queue);
     JS_FreeValue(ctx, queue);
     unsafe { * = JS_SetPropertyStr(ctx, ws, "queue", JS_NewArray(ctx)); }
+    unsafe { * = JS_SetPropertyStr(ctx, ws, "ua_queue", JS_NewArray(ctx)); }
 
     const pump_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_worker_pump") };
     if (JS_IsFunction(ctx, pump_fn)) {
@@ -3019,6 +3028,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         * = JS_SetPropertyStr(ctx, ws, "ua", ua_v);
         * = JS_SetPropertyStr(ctx, ws, "doc_csp", doc_csp_v);
         * = JS_SetPropertyStr(ctx, ws, "queue", JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, ws, "ua_queue", JS_NewArray(ctx));
         * = JS_SetPropertyStr(ctx, ws, "created", jsBool(false));
         * = JS_SetPropertyStr(ctx, ws, "done", jsBool(false));
         * = JS_SetPropertyStr(ctx, worker_obj, "_ws", JS_DupValue(ctx, ws));
@@ -3067,8 +3077,20 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const encoded = whpEncodeForWorker(ctx, global, unsafe { argv[0] }, whpGetArg(argc, argv, 1));
+    const opts_v = whpGetArg(argc, argv, 1);
+    const encoded = whpEncodeForWorker(ctx, global, unsafe { argv[0] }, opts_v);
     if (jsIsException(encoded)) return encoded;
+
+    let include_ua = false;
+    if (whpIsObj(opts_v) && !JS_IsArray(opts_v)) {
+        const iua_v = unsafe { JS_GetPropertyStr(ctx, opts_v, "includeUserActivation") };
+        if (jsIsException(iua_v)) {
+            JS_FreeValue(ctx, encoded);
+            return iua_v;
+        }
+        include_ua = jsToBool(ctx, iua_v);
+        JS_FreeValue(ctx, iua_v);
+    }
 
     const done_v = unsafe { JS_GetPropertyStr(ctx, ws, "done") };
     const is_done = jsToBool(ctx, done_v);
@@ -3093,6 +3115,17 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
             JS_FreeValue(ctx, push_fn);
         }
         JS_FreeValue(ctx, queue);
+        const ua_queue = unsafe { JS_GetPropertyStr(ctx, ws, "ua_queue") };
+        if (JS_IsArray(ua_queue)) {
+            const upush_fn = unsafe { JS_GetPropertyStr(ctx, ua_queue, "push") };
+            if (JS_IsFunction(ctx, upush_fn)) {
+                const uargs: [1]JSValue = [ jsBool(include_ua) ];
+                const ur = unsafe { JS_Call(ctx, upush_fn, ua_queue, 1, @ptrCast(&uargs[0])) };
+                if (jsIsException(ur)) whpClearExc(ctx) else JS_FreeValue(ctx, ur);
+            }
+            JS_FreeValue(ctx, upush_fn);
+        }
+        JS_FreeValue(ctx, ua_queue);
         JS_FreeValue(ctx, encoded);
         return jsUndefined();
     }
@@ -3100,8 +3133,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     const post_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_worker_post") };
     if (JS_IsFunction(ctx, post_fn)) {
         const wid = unsafe { JS_GetPropertyStr(ctx, ws, "id") };
-        const pargs: [2]JSValue = [ wid, encoded ];
-        const r = unsafe { JS_Call(ctx, post_fn, global, 2, @ptrCast(&pargs[0])) };
+        const pargs: [3]JSValue = [ wid, encoded, jsBool(include_ua) ];
+        const r = unsafe { JS_Call(ctx, post_fn, global, 3, @ptrCast(&pargs[0])) };
         if (jsIsException(r)) whpClearExc(ctx) else JS_FreeValue(ctx, r);
         JS_FreeValue(ctx, wid);
     }

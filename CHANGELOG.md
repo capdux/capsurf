@@ -8635,3 +8635,7 @@
 - `src/layout/taffy_driver.cp`: Wrapped `.TableCell` `<br>`-separated lines in a column Flex container with cell strut height (`css/css-break/table/` 19→21/25, +2, 0 reg across 201 `CSS2/tables/table-*`).
 - `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`: `position-anchor` initial `"normal"`, moved `position-area`/`anchor-center` zeroing before auto-margin fill, added `p2ComputePositionArea` computed-value simplification (`css/css-anchor-position/` 59→61/69, +2, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,527/11,795 = 89.2%`, `FAIL=1,252`, `TIMEOUT=16`, `subtests PASS=1,635,212`).
+
+## Phase 1736–1737 (2026-12-16) — Worker `postMessage` `userActivation` (+1 PASS / 0 REG, `10,528 PASS = 89.3%`!)
+- `src/cdp/session_hooks.cp`, `src/js/impl/window_hit_pointer_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: End-to-end `includeUserActivation` forwarding to Worker `MessageEvent.userActivation` (`webmessaging/worker_postMessage_user_activation.tentative.html` PASS -> 40/46, 0 reg); exposed `"Window"` in `FRAME_WINDOW_GLOBALS`.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,528/11,795 = 89.3%`, `FAIL=1,251`, `TIMEOUT=16`, `subtests PASS=1,635,218`).
