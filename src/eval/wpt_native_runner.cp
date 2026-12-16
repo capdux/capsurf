@@ -3371,7 +3371,7 @@ fn wptExecuteReftestScripts(
         "    }\n" ++
         "  }\n" ++
         "  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
-        "    try { document.documentElement.dispatchEvent(new Event('TestRendered')); } catch (_e) {}\n" ++
+        "    try { document.documentElement.dispatchEvent(new Event('TestRendered', { bubbles: true })); } catch (_e) {}\n" ++
         "  }\n" ++
         "})();"
     );
@@ -7435,6 +7435,145 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
     return out.toOwnedSlice(allocator);
 }
 
+fn wptContainsVariant(items: []const []const u8, candidate: []const u8): bool {
+    for (existing of items) {
+        if (std.mem.eql(u8, existing, candidate)) return true;
+    }
+    return false;
+}
+
+fn wptExtractHtmlVariants(allocator: std.mem.Allocator, html: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+    let i: usize = 0;
+    while (i < html.len && out.items.len < 64) {
+        const lt_rel = std.mem.indexOfScalar(u8, html[i..], '<') ?? break;
+        const lt = i + lt_rel;
+        if (lt + 4 <= html.len && std.mem.eql(u8, html[lt .. lt + 4], "<!--")) {
+            const end_rel = std.mem.indexOf(u8, html[lt + 4 ..], "-->") ?? break;
+            i = lt + 4 + end_rel + 3;
+            continue;
+        }
+        if (lt + 7 <= html.len && std.ascii.eqlIgnoreCase(html[lt .. lt + 7], "<script")) {
+            const next_ch = if (lt + 7 < html.len) html[lt + 7] else @as(u8, '>');
+            if (next_ch == ' ' || next_ch == '\t' || next_ch == '\r' || next_ch == '\n' || next_ch == '>' || next_ch == '/') {
+                let s_pos = lt + 7;
+                while (s_pos < html.len) {
+                    const close_rel = std.mem.indexOf(u8, html[s_pos..], "</") ?? break;
+                    const close_at = s_pos + close_rel;
+                    if (close_at + 8 <= html.len && std.ascii.eqlIgnoreCase(html[close_at + 2 .. close_at + 8], "script")) {
+                        const after_s = if (close_at + 8 < html.len) html[close_at + 8] else @as(u8, '>');
+                        if (after_s == '>' || after_s == ' ' || after_s == '\t' || after_s == '\r' || after_s == '\n') {
+                            const gt_rel = std.mem.indexOfScalar(u8, html[close_at + 8 ..], '>') ?? break;
+                            i = close_at + 8 + gt_rel + 1;
+                            break;
+                        }
+                    }
+                    s_pos = close_at + 2;
+                }
+                if (s_pos >= html.len) break;
+                if (i <= lt) {
+                    i = lt + 7;
+                }
+                continue;
+            }
+        }
+        if (lt + 6 <= html.len && std.ascii.eqlIgnoreCase(html[lt .. lt + 5], "<meta")) {
+            const sep = html[lt + 5];
+            if (sep == ' ' || sep == '\t' || sep == '\r' || sep == '\n') {
+                let pos = lt + 6;
+                let quote: u8 = 0;
+                while (pos < html.len) : (pos += 1) {
+                    const ch = html[pos];
+                    if (quote != 0) {
+                        if (ch == quote) quote = 0;
+                    } else if (ch == '"' || ch == '\'') {
+                        quote = ch;
+                    } else if (ch == '>') {
+                        break;
+                    }
+                }
+                const tag_end = pos;
+                let ap = lt + 6;
+                let is_variant_meta = false;
+                let has_content = false;
+                let content_val: []const u8 = "";
+                while (ap < tag_end) {
+                    while (ap < tag_end && (html[ap] == ' ' || html[ap] == '\t' || html[ap] == '\r' || html[ap] == '\n' || html[ap] == '/')) : (ap += 1) {}
+                    if (ap >= tag_end) break;
+                    const name_start = ap;
+                    while (ap < tag_end && html[ap] != '=' && html[ap] != ' ' && html[ap] != '\t' && html[ap] != '\r' && html[ap] != '\n' && html[ap] != '/') : (ap += 1) {}
+                    const attr_name = html[name_start..ap];
+                    while (ap < tag_end && (html[ap] == ' ' || html[ap] == '\t' || html[ap] == '\r' || html[ap] == '\n')) : (ap += 1) {}
+                    let attr_val: []const u8 = "";
+                    if (ap < tag_end && html[ap] == '=') {
+                        ap += 1;
+                        while (ap < tag_end && (html[ap] == ' ' || html[ap] == '\t' || html[ap] == '\r' || html[ap] == '\n')) : (ap += 1) {}
+                        if (ap < tag_end && (html[ap] == '"' || html[ap] == '\'')) {
+                            const q = html[ap];
+                            ap += 1;
+                            const val_start = ap;
+                            while (ap < tag_end && html[ap] != q) : (ap += 1) {}
+                            attr_val = html[val_start..ap];
+                            if (ap < tag_end) ap += 1;
+                        } else {
+                            const val_start = ap;
+                            while (ap < tag_end && html[ap] != ' ' && html[ap] != '\t' && html[ap] != '\r' && html[ap] != '\n' && html[ap] != '/') : (ap += 1) {}
+                            attr_val = html[val_start..ap];
+                        }
+                    }
+                    if (std.ascii.eqlIgnoreCase(attr_name, "name")) {
+                        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, attr_val, " \t\r\n"), "variant")) {
+                            is_variant_meta = true;
+                        }
+                    } else if (std.ascii.eqlIgnoreCase(attr_name, "content")) {
+                        has_content = true;
+                        content_val = attr_val;
+                    }
+                }
+                if (is_variant_meta && has_content) {
+                    const trimmed = std.mem.trim(u8, content_val, " \t\r\n");
+                    if (trimmed.len == 0 || trimmed[0] == '?' || trimmed[0] == '#') {
+                        if (!wptContainsVariant(out.items, trimmed)) {
+                            const duped = wptDupeString(allocator, trimmed)?;
+                            out.append(allocator, duped)?;
+                        }
+                    }
+                }
+                i = if (tag_end < html.len) tag_end + 1 else html.len;
+                continue;
+            }
+        }
+        i = lt + 1;
+    }
+}
+
+fn wptExtractJsVariants(allocator: std.mem.Allocator, js_code: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+    let pos: usize = 0;
+    while (pos < js_code.len && out.items.len < 64) {
+        let line_end = pos;
+        while (line_end < js_code.len && js_code[line_end] != '\n') : (line_end += 1) {}
+        const trimmed_line = std.mem.trim(u8, js_code[pos..line_end], " \t\r");
+        if (trimmed_line.len == 0) {
+            pos = if (line_end < js_code.len) line_end + 1 else js_code.len;
+            continue;
+        }
+        if (!std.mem.startsWith(u8, trimmed_line, "//")) break;
+        const after_slashes = std.mem.trim(u8, trimmed_line[2..], " \t");
+        if (std.mem.startsWith(u8, after_slashes, "META:")) {
+            const meta_body = std.mem.trim(u8, after_slashes[5..], " \t");
+            if (std.mem.startsWith(u8, meta_body, "variant=")) {
+                const v_val = std.mem.trim(u8, meta_body[8..], " \t");
+                if (v_val.len == 0 || v_val[0] == '?' || v_val[0] == '#') {
+                    if (!wptContainsVariant(out.items, v_val)) {
+                        const duped = wptDupeString(allocator, v_val)?;
+                        out.append(allocator, duped)?;
+                    }
+                }
+            }
+        }
+        pos = if (line_end < js_code.len) line_end + 1 else js_code.len;
+    }
+}
+
 pub struct WptNativeRunner {
     mem_limit_bytes: usize = 128 * 1024 * 1024;
     reduction_limit: u32 = 500000;
@@ -7486,6 +7625,19 @@ pub struct WptNativeRunner {
             if (meta.kind != .none && meta.ref_href.len > 0) {
                 return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
             }
+            if (clean_rel_path.len == rel_path.len) {
+                let variants = std.ArrayListUnmanaged([]const u8).empty;
+                defer {
+                    for (v of variants.items) {
+                        if (v.len > 0) allocator.free(v);
+                    }
+                    variants.deinit(allocator);
+                }
+                wptExtractHtmlVariants(allocator, html, &variants) catch {};
+                if (variants.items.len > 0) {
+                    return _.runHtmlVariantsWithRoot(allocator, wpt_root, rel_path, html, variants.items);
+                }
+            }
             return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
         }
 
@@ -7512,7 +7664,100 @@ pub struct WptNativeRunner {
 
         const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code)?;
         defer allocator.free(synth_html);
+        if (clean_rel_path.len == rel_path.len) {
+            let variants = std.ArrayListUnmanaged([]const u8).empty;
+            defer {
+                for (v of variants.items) {
+                    if (v.len > 0) allocator.free(v);
+                }
+                variants.deinit(allocator);
+            }
+            wptExtractJsVariants(allocator, js_code, &variants) catch {};
+            if (variants.items.len > 0) {
+                return _.runHtmlVariantsWithRoot(allocator, wpt_root, rel_path, synth_html, variants.items);
+            }
+        }
         return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, synth_html);
+    }
+
+    fn runHtmlVariantsWithRoot(
+        allocator: std.mem.Allocator,
+        wpt_root: []const u8,
+        rel_path: []const u8,
+        html: []const u8,
+        variants: []const []const u8,
+    ): WptFileReport! {
+        const start_ms = getHostMilliTimestamp();
+        let report = WptFileReport{
+            file_path: wptDupeString(allocator, rel_path)?,
+            passed: false,
+            subtests_passed: 0,
+            subtests_failed: 0,
+            elapsed_ms: 0,
+        };
+        errdefer report.deinit(allocator);
+
+        let all_passed = true;
+        let vi: usize = 0;
+        while (vi < variants.len) : (vi += 1) {
+            const v = variants[vi];
+            const variant_name = if (v.len > 0)
+                std.fmt.allocPrint(allocator, "{s}{s}", .{ rel_path, v })?
+            else
+                wptDupeString(allocator, rel_path)?;
+            defer if (variant_name.len > 0) allocator.free(variant_name);
+
+            let sub_rep = _.runHtmlTestWithRoot(allocator, wpt_root, variant_name, html) catch {
+                all_passed = false;
+                report.subtests_failed += 1;
+                const fail_name = if (v.len > 0)
+                    std.fmt.allocPrint(allocator, "{s} <variant-error>", .{v})?
+                else
+                    wptDupeString(allocator, "<variant-error>")?;
+                report.subtests.append(allocator, WptSubtestResult{
+                    name: fail_name,
+                    passed: false,
+                    message: wptDupeString(allocator, "variant execution error")?,
+                })?;
+                continue;
+            };
+            defer sub_rep.deinit(allocator);
+
+            if (!sub_rep.passed) all_passed = false;
+            report.subtests_passed += sub_rep.subtests_passed;
+            report.subtests_failed += sub_rep.subtests_failed;
+            for (st of sub_rep.subtests.items) {
+                const sub_name = if (v.len > 0)
+                    std.fmt.allocPrint(allocator, "{s} {s}", .{ v, st.name })?
+                else
+                    wptDupeString(allocator, st.name)?;
+                const sub_msg = wptDupeString(allocator, st.message)?;
+                report.subtests.append(allocator, WptSubtestResult{
+                    name: sub_name,
+                    passed: st.passed,
+                    message: sub_msg,
+                })?;
+            }
+
+            const now_ms = getHostMilliTimestamp();
+            if (now_ms > start_ms && @as(u64, @intCast(now_ms - start_ms)) >= 25000 && vi + 1 < variants.len) {
+                all_passed = false;
+                report.subtests_failed += 1;
+                report.subtests.append(allocator, WptSubtestResult{
+                    name: wptDupeString(allocator, "<variant-timeout>")?,
+                    passed: false,
+                    message: wptDupeString(allocator, "exceeded multi-variant time budget")?,
+                })?;
+                break;
+            }
+        }
+
+        report.passed = all_passed && report.subtests_failed == 0 && (report.subtests_passed > 0 || variants.len == 0);
+        const end_ms = getHostMilliTimestamp();
+        if (end_ms > start_ms) {
+            report.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+        }
+        return report;
     }
 
     fn runReftestHtml(
@@ -8248,7 +8493,7 @@ pub struct WptNativeRunner {
         const load_val = ctx.eval(
             "if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();\n" ++
             "if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
-            "  try { document.documentElement.dispatchEvent(new Event('TestRendered')); } catch (_e) {}\n" ++
+            "  try { document.documentElement.dispatchEvent(new Event('TestRendered', { bubbles: true })); } catch (_e) {}\n" ++
             "}"
         );
         if (jsIsException(load_val)) {

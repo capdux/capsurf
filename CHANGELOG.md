@@ -8595,3 +8595,8 @@
 - `src/css/bidi.cp`, `src/render/painter.cp`: Shadow DOM / `<slot>` flat-tree BiDi paragraph painting & direction resolution, `<input>` value first-strong char, `<textarea dir="auto">` per-line `plaintext` direction (`html/dom/elements/global-attributes/` 111→127/146, +16 net).
 - `src/js/impl/selection_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Click/dblclick/triple-click/drag selection & `user-select`, `<input>`/`<textarea>` Backspace/Delete & word-motion, contenteditable cross-inline editing, Shadow Tree `selectionchange` (`selection/` 65→68/84, +3, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,500/11,795 = 89.0%`, `FAIL=1,277`, `PENDING=0`, `subtests PASS=1,632,405`).
+
+## Phase 1721 (2026-12-16) — `TestRendered` Bubbling & Multi-Variant Sandbox Isolation (`+9 PASS / 0 REG`, `10,509 PASS = 89.1%`!)
+- `src/eval/wpt_native_runner.cp`: Added `{ bubbles: true }` to `TestRendered` dispatches (`dir-auto-dynamic-simple-*` 3/3); implemented isolated per-variant execution for `<meta name="variant">` and `// META: variant=` (`dom/events/scrolling/` 21→27/34, +6).
+- `src/css/attr_evaluator.cp`, `src/css/cascade.cp`: Quote-aware `attr()` parsing, `<number>`/`<integer>` type validation & 8-round chained expansion, root scrollbar/`scrollbar-gutter: stable [both-edges]` viewport reduction, `CalcEvalParser` IEEE-754 `Inf`/`NaN` & `s`/`ms` units (0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,509/11,795 = 89.1%`, `FAIL=1,268`, `PENDING=0`, `subtests PASS=1,632,436`).

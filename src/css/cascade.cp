@@ -2335,8 +2335,17 @@ struct CalcEvalParser {
             if (c == '*') {
                 acc *= rhs;
             } else {
-                if (rhs == 0.0) return null;
-                acc /= rhs;
+                if (rhs == 0.0) {
+                    if (acc == 0.0 || std.math.isNan(acc)) {
+                        acc = std.math.nan(f64);
+                    } else {
+                        const acc_neg = std.math.signbit(acc);
+                        const rhs_neg = std.math.signbit(rhs);
+                        acc = if (acc_neg != rhs_neg) (0.0 - std.math.inf(f64)) else std.math.inf(f64);
+                    }
+                } else {
+                    acc /= rhs;
+                }
             }
         }
         return acc;
@@ -2472,22 +2481,29 @@ struct CalcEvalParser {
         if (argc == 0) return null;
         if (std.ascii.eqlIgnoreCase(name, "min")) {
             let best = args[0];
+            if (std.math.isNan(best)) return std.math.nan(f64);
             let idx: usize = 1;
             while (idx < argc) : (idx += 1) {
+                if (std.math.isNan(args[idx])) return std.math.nan(f64);
                 if (args[idx] < best) best = args[idx];
             }
             return best;
         }
         if (std.ascii.eqlIgnoreCase(name, "max")) {
             let best = args[0];
+            if (std.math.isNan(best)) return std.math.nan(f64);
             let idx: usize = 1;
             while (idx < argc) : (idx += 1) {
+                if (std.math.isNan(args[idx])) return std.math.nan(f64);
                 if (args[idx] > best) best = args[idx];
             }
             return best;
         }
         if (std.ascii.eqlIgnoreCase(name, "clamp")) {
             if (argc != 3) return null;
+            if (std.math.isNan(args[0]) || std.math.isNan(args[1]) || std.math.isNan(args[2])) {
+                return std.math.nan(f64);
+            }
             let cv = args[1];
             if (cv > args[2]) cv = args[2];
             if (cv < args[0]) cv = args[0];
@@ -2497,12 +2513,14 @@ struct CalcEvalParser {
             let sum_sq: f64 = 0.0;
             let idx: usize = 0;
             while (idx < argc) : (idx += 1) {
+                if (std.math.isNan(args[idx])) return std.math.nan(f64);
                 sum_sq += args[idx] * args[idx];
             }
             return std.math.sqrt(sum_sq);
         }
         if (std.ascii.eqlIgnoreCase(name, "sqrt")) {
-            if (argc != 1 || args[0] < 0.0) return null;
+            if (argc != 1) return null;
+            if (args[0] < 0.0 || std.math.isNan(args[0])) return std.math.nan(f64);
             return std.math.sqrt(args[0]);
         }
         if (std.ascii.eqlIgnoreCase(name, "pow")) {
@@ -2512,20 +2530,24 @@ struct CalcEvalParser {
         if (std.ascii.eqlIgnoreCase(name, "abs")) {
             if (argc != 1) return null;
             const v0 = args[0];
+            if (std.math.isNan(v0)) return std.math.nan(f64);
             return if (v0 < 0.0) (0.0 - v0) else v0;
         }
         if (std.ascii.eqlIgnoreCase(name, "sign")) {
             if (argc != 1) return null;
+            if (std.math.isNan(args[0])) return std.math.nan(f64);
             if (args[0] > 0.0) return 1.0;
             if (args[0] < 0.0) return -1.0;
-            return 0.0;
+            return args[0];
         }
         if (std.ascii.eqlIgnoreCase(name, "mod")) {
-            if (argc != 2 || args[1] == 0.0) return null;
+            if (argc != 2) return null;
+            if (args[1] == 0.0 || std.math.isNan(args[0]) || std.math.isNan(args[1])) return std.math.nan(f64);
             return args[0] - @floor(args[0] / args[1]) * args[1];
         }
         if (std.ascii.eqlIgnoreCase(name, "rem")) {
-            if (argc != 2 || args[1] == 0.0) return null;
+            if (argc != 2) return null;
+            if (args[1] == 0.0 || std.math.isNan(args[0]) || std.math.isNan(args[1])) return std.math.nan(f64);
             return args[0] - @trunc(args[0] / args[1]) * args[1];
         }
         if (std.ascii.eqlIgnoreCase(name, "exp")) {
@@ -2534,11 +2556,14 @@ struct CalcEvalParser {
         }
         if (std.ascii.eqlIgnoreCase(name, "log")) {
             if (argc == 1) {
-                if (args[0] <= 0.0) return null;
+                if (std.math.isNan(args[0]) || args[0] < 0.0) return std.math.nan(f64);
+                if (args[0] == 0.0) return 0.0 - std.math.inf(f64);
                 return @log(args[0]);
             }
             if (argc == 2) {
-                if (args[0] <= 0.0 || args[1] <= 0.0 || args[1] == 1.0) return null;
+                if (std.math.isNan(args[0]) || std.math.isNan(args[1]) || args[0] < 0.0 || args[1] < 0.0 || args[1] == 1.0) return std.math.nan(f64);
+                if (args[0] == 0.0) return 0.0 - std.math.inf(f64);
+                if (args[1] == 0.0) return 0.0;
                 return @log(args[0]) / @log(args[1]);
             }
             return null;
@@ -2629,6 +2654,8 @@ struct CalcEvalParser {
         if (std.ascii.eqlIgnoreCase(unit, "rad")) return num;
         if (std.ascii.eqlIgnoreCase(unit, "grad")) return num * (3.14159265358979323846 / 200.0);
         if (std.ascii.eqlIgnoreCase(unit, "turn")) return num * (2.0 * 3.14159265358979323846);
+        if (std.ascii.eqlIgnoreCase(unit, "s")) return num * 1000.0;
+        if (std.ascii.eqlIgnoreCase(unit, "ms")) return num;
         const full_tok = _.src[start.._.pos];
         if (vp_val := parseViewportLength(full_tok)) {
             return resolveViewportUnitPx(vp_val.value, vp_val.kind, _.viewport_w, _.viewport_h, _.is_vertical);
@@ -5061,6 +5088,7 @@ pub struct ComputedStyle {
     overflow_y: OverflowMode = OverflowMode.Visible;
     scrollbar_width: u8 = 0; // 0 = auto, 1 = thin, 2 = none
     scrollbar_gutter_stable: bool = false;
+    scrollbar_gutter_both_edges: bool = false;
     scrollbar_color_non_auto: bool = false;
     parent_scrollbar_color_non_auto: bool = false;
     webkit_scrollbar_hidden: bool = false;
@@ -9603,9 +9631,16 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "scrollbar-gutter")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "auto") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
-                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) _.scrollbar_gutter_stable = false;
+                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) {
+                    _.scrollbar_gutter_stable = false;
+                    _.scrollbar_gutter_both_edges = false;
+                }
             } else if (std.ascii.eqlIgnoreCase(tv, "stable") || (tv.len >= 6 && (std.ascii.eqlIgnoreCase(tv[0..6], "stable") || std.ascii.eqlIgnoreCase(tv[tv.len - 6 .. tv.len], "stable")))) {
-                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) _.scrollbar_gutter_stable = true;
+                const has_both = (tv.len >= 10 && (std.ascii.eqlIgnoreCase(tv[0..10], "both-edges") || std.ascii.eqlIgnoreCase(tv[tv.len - 10 .. tv.len], "both-edges")));
+                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) {
+                    _.scrollbar_gutter_stable = true;
+                    _.scrollbar_gutter_both_edges = has_both;
+                }
             }
             return;
         }
@@ -16423,60 +16458,87 @@ pub struct Cascade {
     }
 
     static fn expandCssAttrInValue(raw: []const u8, node: *const NodeData, out_buf: []u8): []const u8 {
-        let out_len: usize = 0;
-        let i: usize = 0;
-        let changed = false;
-        while (i < raw.len) {
-            let is_attr_start = false;
-            if (i + 5 <= raw.len && std.ascii.eqlIgnoreCase(raw[i .. i + 5], "attr(")) {
-                if (i == 0) {
-                    is_attr_start = true;
-                } else {
-                    const prev = raw[i - 1];
-                    const is_ident_prev = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == '-';
-                    if (!is_ident_prev) is_attr_start = true;
+        let cur = raw;
+        let scratch: [256]u8 = [0; 256];
+        let pass: usize = 0;
+        let any_changed = false;
+        while (pass < 8) : (pass += 1) {
+            let out_len: usize = 0;
+            let i: usize = 0;
+            let changed = false;
+            while (i < cur.len) {
+                let is_attr_start = false;
+                if (i + 5 <= cur.len && std.ascii.eqlIgnoreCase(cur[i .. i + 5], "attr(")) {
+                    if (i == 0) {
+                        is_attr_start = true;
+                    } else {
+                        const prev = cur[i - 1];
+                        const is_ident_prev = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == '-';
+                        if (!is_ident_prev) is_attr_start = true;
+                    }
                 }
-            }
-            if (is_attr_start) {
-                let depth: usize = 0;
-                let j: usize = i + 4;
-                let close_pos: usize? = null;
-                while (j < raw.len) : (j += 1) {
-                    if (raw[j] == '(') {
-                        depth += 1;
-                    } else if (raw[j] == ')') {
-                        if (depth > 0) depth -= 1;
-                        if (depth == 0) {
-                            close_pos = j;
-                            break;
+                if (is_attr_start) {
+                    let depth: usize = 0;
+                    let in_quote: u8 = 0;
+                    let j: usize = i + 4;
+                    let close_pos: usize? = null;
+                    while (j < cur.len) : (j += 1) {
+                        const ch = cur[j];
+                        if (in_quote != 0) {
+                            if (ch == '\\' && j + 1 < cur.len) {
+                                j += 1;
+                                continue;
+                            }
+                            if (ch == in_quote) in_quote = 0;
+                            continue;
+                        }
+                        if (ch == '"' || ch == '\'') {
+                            in_quote = ch;
+                            continue;
+                        }
+                        if (ch == '(') {
+                            depth += 1;
+                        } else if (ch == ')') {
+                            if (depth > 0) depth -= 1;
+                            if (depth == 0) {
+                                close_pos = j;
+                                break;
+                            }
+                        }
+                    }
+                    if (cp := close_pos) {
+                        const expr = cur[i .. cp + 1];
+                        const parsed = parseAttrExpr(expr);
+                        if (parsed.is_valid) {
+                            const attr_val = node.getAttribute(parsed.attr_name);
+                            const repl = evaluateCssAttr(expr, attr_val);
+                            const copy_len = @min(repl.len, out_buf.len - out_len);
+                            if (copy_len > 0) {
+                                @memcpy(out_buf[out_len .. out_len + copy_len], repl[0..copy_len]);
+                                out_len += copy_len;
+                            }
+                            changed = true;
+                            i = cp + 1;
+                            continue;
                         }
                     }
                 }
-                if (cp := close_pos) {
-                    const expr = raw[i .. cp + 1];
-                    const parsed = parseAttrExpr(expr);
-                    if (parsed.is_valid) {
-                        const attr_val = node.getAttribute(parsed.attr_name);
-                        const repl = evaluateCssAttr(expr, attr_val);
-                        const copy_len = @min(repl.len, out_buf.len - out_len);
-                        if (copy_len > 0) {
-                            @memcpy(out_buf[out_len .. out_len + copy_len], repl[0..copy_len]);
-                            out_len += copy_len;
-                        }
-                        changed = true;
-                        i = cp + 1;
-                        continue;
-                    }
+                if (out_len < out_buf.len) {
+                    out_buf[out_len] = cur[i];
+                    out_len += 1;
                 }
+                i += 1;
             }
-            if (out_len < out_buf.len) {
-                out_buf[out_len] = raw[i];
-                out_len += 1;
-            }
-            i += 1;
+            if (!changed) break;
+            any_changed = true;
+            const s_len = @min(out_len, scratch.len);
+            if (s_len > 0) @memcpy(scratch[0..s_len], out_buf[0..s_len]);
+            cur = scratch[0..s_len];
         }
-        if (!changed) return raw;
-        return out_buf[0..out_len];
+        if (!any_changed) return raw;
+        const final_len = @min(cur.len, out_buf.len);
+        if (final_len > 0) @memcpy(out_buf[0..final_len], cur[0..final_len]);
+        return out_buf[0..final_len];
     }
 
     /// Forwarder to ComputedStyle.applyProperty
@@ -17791,11 +17853,27 @@ pub struct Cascade {
             }
 
             out_styles[nid] = style;
-            if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
-                effective_root_font_px = style.font_size_px;
-                const rlh = style.resolvedLineHeight();
-                if (std.math.isFinite(rlh) && rlh > 0.0) {
-                    g_cascade_root_lh_px = rlh;
+            if (node_id_u32 == doc.root_element) {
+                const eff_sb_w: u8 = if (style.scrollbar_width == 0 && style.webkit_scrollbar_hidden && !style.scrollbar_color_non_auto) 2 else style.scrollbar_width;
+                const sb_thickness: f32 = if (eff_sb_w == 2) 0.0 else if (eff_sb_w == 1) 8.0 else 15.0;
+                if (sb_thickness > 0.0) {
+                    const gutter_mult: f32 = if (style.scrollbar_gutter_stable && style.scrollbar_gutter_both_edges) 2.0 else 1.0;
+                    const has_root_y_sb = (style.overflow_y == OverflowMode.Scroll) || (style.overflow_y == OverflowMode.Auto && style.scrollbar_gutter_stable);
+                    const has_root_x_sb = (style.overflow_x == OverflowMode.Scroll) || (style.overflow_x == OverflowMode.Auto && style.scrollbar_gutter_stable);
+                    if (style.writing_mode.isVertical()) {
+                        if (has_root_x_sb) g_cascade_viewport_h = @max(0.0, g_cascade_viewport_h - sb_thickness * gutter_mult);
+                        if (style.overflow_y == OverflowMode.Scroll) g_cascade_viewport_w = @max(0.0, g_cascade_viewport_w - sb_thickness);
+                    } else {
+                        if (has_root_y_sb) g_cascade_viewport_w = @max(0.0, g_cascade_viewport_w - sb_thickness * gutter_mult);
+                        if (style.overflow_x == OverflowMode.Scroll) g_cascade_viewport_h = @max(0.0, g_cascade_viewport_h - sb_thickness);
+                    }
+                }
+                if (std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
+                    effective_root_font_px = style.font_size_px;
+                    const rlh = style.resolvedLineHeight();
+                    if (std.math.isFinite(rlh) && rlh > 0.0) {
+                        g_cascade_root_lh_px = rlh;
+                    }
                 }
             }
         }

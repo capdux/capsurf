@@ -38,12 +38,25 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
         };
     }
 
-    // Find comma at depth 0 separating `<attr-name> [type(<type-name>)]?` and `[, <fallback>]?`
+    // Find comma at depth 0 (outside quoted strings) separating `<attr-name> [type(<type-name>)]?` and `[, <fallback>]?`
     let comma_pos_opt: usize? = null;
     let depth: usize = 0;
+    let in_quote: u8 = 0;
     let i: usize = 0;
     while (i < inner.len) : (i += 1) {
         const c = inner[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < inner.len) {
+                i += 1;
+                continue;
+            }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+            continue;
+        }
         if (c == '(') {
             depth += 1;
         } else if (c == ')') {
@@ -76,6 +89,15 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
     } else {
         attr_name = head;
         type_name = "";
+    }
+
+    if (attr_name.len == 0) {
+        return ParsedAttr{
+            attr_name: "",
+            type_name: "",
+            fallback: null,
+            is_valid: false,
+        };
     }
 
     return ParsedAttr{
@@ -116,12 +138,71 @@ pub fn isNumberType(type_str: []const u8): bool {
     return false;
 }
 
+pub fn isIntegerType(type_str: []const u8): bool {
+    if (std.ascii.eqlIgnoreCase(type_str, "integer") || std.ascii.eqlIgnoreCase(type_str, "<integer>")) return true;
+    if (type_str.len >= 13) {
+        if (std.ascii.eqlIgnoreCase(type_str[0..5], "type(") && type_str[type_str.len - 1] == ')') {
+            const inner = std.mem.trim(u8, type_str[5 .. type_str.len - 1], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(inner, "integer") || std.ascii.eqlIgnoreCase(inner, "<integer>")) return true;
+        }
+    }
+    return false;
+}
+
+fn isValidCssNumber(raw: []const u8): bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') {
+        i += 1;
+        if (i >= s.len) return false;
+    }
+    let has_digit = false;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        has_digit = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        let has_frac = false;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+            has_frac = true;
+            has_digit = true;
+        }
+        if (!has_frac) return false;
+    }
+    if (!has_digit) return false;
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1;
+        if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+        let has_exp = false;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+            has_exp = true;
+        }
+        if (!has_exp) return false;
+    }
+    return i == s.len;
+}
+
+fn isValidCssInteger(raw: []const u8): bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') {
+        i += 1;
+        if (i >= s.len) return false;
+    }
+    while (i < s.len) : (i += 1) {
+        if (s[i] < '0' || s[i] > '9') return false;
+    }
+    return true;
+}
+
 /// Evaluates a CSS attr() expression against an optional attribute value.
 /// Per W3C CSS Values and Units Module Level 5:
 /// - attr() output with type(<url>) is attr()-tainted and invalid at computed-value time:
 ///   if fallback is provided, returns fallback; otherwise returns "".
-/// - attr() with type(<number>): if attr_val is present, returns attr_val;
-///   else if fallback is provided, returns fallback; otherwise returns "".
+/// - attr() with type(<number>) / type(<integer>): validates attr_val against CSS grammar;
+///   if valid returns attr_val; else returns fallback (if any) or "".
 /// - If no type parameter is specified: if attr_val is present, returns attr_val;
 ///   else returns fallback (if any) or "".
 pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
@@ -134,6 +215,7 @@ pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
     const type_str = parsed.type_name;
     const is_url_type = isUrlType(type_str);
     const is_num_type = isNumberType(type_str);
+    const is_int_type = isIntegerType(type_str);
 
     // W3C CSS Values and Units Level 5:
     // attr() with type(<url>) produces an attr()-tainted URL value.
@@ -149,12 +231,26 @@ pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
     }
 
     // If type is type(<number>):
-    // - If attr_val exists, return attr_val;
-    // - If attr_val is absent and fallback provided, return fallback;
+    // - If attr_val exists and parses as a valid CSS <number>, return attr_val;
+    // - Otherwise if fallback provided, return fallback;
     // - Otherwise return "".
     if (is_num_type) {
         if (v := attr_val) {
-            return v;
+            if (isValidCssNumber(v)) return v;
+        }
+        if (fb := parsed.fallback) {
+            return fb;
+        }
+        return "";
+    }
+
+    // If type is type(<integer>):
+    // - If attr_val exists and parses as a valid CSS <integer>, return attr_val;
+    // - Otherwise if fallback provided, return fallback;
+    // - Otherwise return "".
+    if (is_int_type) {
+        if (v := attr_val) {
+            if (isValidCssInteger(v)) return v;
         }
         if (fb := parsed.fallback) {
             return fb;

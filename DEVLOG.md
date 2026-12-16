@@ -6101,3 +6101,7 @@
 ### Phase 1720 (2026-12-16)
 - **双历史里程碑同日达成：`PASS = 10,500 / 11,795 (89.0%)` & `PENDING = 0`**：全库 11,795 个 WPT 文件全部完成实测落库，无任何悬空 PENDING 项；`html/dom/elements/global-attributes/` 净增 +16 直接踢出 Top 12，距 **`90.0%` (`10,616 PASS`)** 仅剩 **116** 个文件！
 - **下轮待查**：`shadow-dom/` 中 11 个旧 PASS 用例在独立重测中出现 `not a function`（与 Phase 1716 复现一致，说明前序某次 `runtime.js`/DOM 改动引入的共性缺失方法），下轮安排 1 路子智能体一举定位并连同 `shadow-dom/` 剩余 27 项一并收口。
+
+### Phase 1721 (2026-12-16)
+- **WPT Runner 两大倍增器一次 9/9 命中**：`TestRendered` `{ bubbles: true }` 秒杀 3 项 `dir-auto-dynamic-simple-*`；`<meta name="variant">` 独立沙盒执行一口气翻盘 `/dom/events/scrolling/` 全部 6 个多变体测试（该目录从最初 `6/34` 飙升至 **`27/34`**！）。
+- **回归门禁毫秒止损**：`taffy_driver.cp`（`-8` `static-position`）与 `html_classes_batch3_impl.cp`（未击中 `node_core_impl.cp:3311` 根因）单批回滚，下轮直接定点修复 `node_core_impl.cp:3311` 收复全部 11 个 `shadow-dom/` 用例！
