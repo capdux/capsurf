@@ -1676,6 +1676,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      return Promise.resolve().then(function() {\n" ++
     "      var doc = root.document;\n" ++
     "      var ptrDown = false;\n" ++
+    "      var ptrDownBtn = 0;\n" ++
     "      var ptrOrigin = null;\n" ++
     "      var curX = 0, curY = 0;\n" ++
     "      var curTarget = null;\n" ++
@@ -1687,6 +1688,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var startActive = (doc && doc.activeElement) || null;\n" ++
     "      var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
     "      var ME = typeof root.MouseEvent === 'function' ? root.MouseEvent : (typeof MouseEvent === 'function' ? MouseEvent : root.Event);\n" ++
+    "      var PE = typeof root.PointerEvent === 'function' ? root.PointerEvent : (typeof PointerEvent === 'function' ? PointerEvent : ME);\n" ++
     "      var WE = typeof root.WheelEvent === 'function' ? root.WheelEvent : ME;\n" ++
     "      var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
     "      var kMod = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };\n" ++
@@ -1754,6 +1756,37 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          altKey: kMod.altKey,\n" ++
     "          metaKey: kMod.metaKey\n" ++
     "        });\n" ++
+    "      }\n" ++
+    "      function _mkPointer(type, bubbles, cancelable, x, y, btn, detail, relTarget) {\n" ++
+    "        return new PE(type, {\n" ++
+    "          bubbles: bubbles,\n" ++
+    "          cancelable: cancelable,\n" ++
+    "          composed: bubbles,\n" ++
+    "          view: root,\n" ++
+    "          pointerId: 1,\n" ++
+    "          pointerType: 'mouse',\n" ++
+    "          isPrimary: true,\n" ++
+    "          clientX: x,\n" ++
+    "          clientY: y,\n" ++
+    "          button: btn,\n" ++
+    "          buttons: ptrButtons,\n" ++
+    "          detail: detail,\n" ++
+    "          relatedTarget: relTarget || null,\n" ++
+    "          shiftKey: kMod.shiftKey,\n" ++
+    "          ctrlKey: kMod.ctrlKey,\n" ++
+    "          altKey: kMod.altKey,\n" ++
+    "          metaKey: kMod.metaKey\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "      function _isLinkAncestor(el) {\n" ++
+    "        var n = el;\n" ++
+    "        var guard = 0;\n" ++
+    "        while (n && n.nodeType === 1 && guard++ < 128) {\n" ++
+    "          var tn = String(n.tagName || '').toLowerCase();\n" ++
+    "          if ((tn === 'a' || tn === 'area') && typeof n.hasAttribute === 'function' && n.hasAttribute('href')) return true;\n" ++
+    "          n = n.parentElement || n.parentNode;\n" ++
+    "        }\n" ++
+    "        return false;\n" ++
     "      }\n" ++
     "      function _isConn(n) {\n" ++
     "        return !!n && n.isConnected !== false;\n" ++
@@ -1943,11 +1976,15 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                disp(curTarget, _mkMouse('mousemove', true, true, curX, curY, 0, 0, null));\n" ++
     "              }\n" ++
     "            }\n" ++
-    "            if (ptrDown && typeof root.getSelection === 'function') {\n" ++
+    "            if (ptrDown && ptrDownBtn === 0 && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
     "              if (sel && doc && doc.body) {\n" ++
     "                var focusTarget = doc.body;\n" ++
     "                var focusOff = doc.body.childNodes ? doc.body.childNodes.length : 0;\n" ++
+    "                if (act.origin && typeof act.origin === 'object') {\n" ++
+    "                  focusTarget = act.origin.firstChild || act.origin;\n" ++
+    "                  focusOff = 0;\n" ++
+    "                }\n" ++
     "                if (typeof sel.extend === 'function') {\n" ++
     "                  try { sel.extend(focusTarget, focusOff); } catch (_e) {}\n" ++
     "                }\n" ++
@@ -1963,14 +2000,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var btnD = (typeof act.button === 'number') ? act.button : 0;\n" ++
     "            ptrButtons |= _btnMask(btnD);\n" ++
     "            ptrDown = true;\n" ++
+    "            ptrDownBtn = btnD;\n" ++
     "            downTarget = curTarget || ptrOrigin || _hitTarget(curX, curY, null);\n" ++
     "            if (downTarget !== lastClickTarget) { clickCount = 0; }\n" ++
     "            var nextCount = clickCount + 1;\n" ++
     "            var mdPrev = false;\n" ++
     "            if (downTarget) {\n" ++
-    "              var md = _mkMouse('mousedown', true, true, curX, curY, btnD, nextCount, null);\n" ++
-    "              disp(downTarget, md);\n" ++
-    "              mdPrev = !!md.defaultPrevented;\n" ++
+    "              var pd = _mkPointer('pointerdown', true, true, curX, curY, btnD, nextCount, null);\n" ++
+    "              disp(downTarget, pd);\n" ++
+    "              var pdPrev = !!pd.defaultPrevented;\n" ++
+    "              mdPrev = pdPrev;\n" ++
+    "              if (!pdPrev) {\n" ++
+    "                var md = _mkMouse('mousedown', true, true, curX, curY, btnD, nextCount, null);\n" ++
+    "                disp(downTarget, md);\n" ++
+    "                mdPrev = !!md.defaultPrevented;\n" ++
+    "              }\n" ++
     "              _syncRemovedTarget(curX, curY);\n" ++
     "            }\n" ++
     "            if (!mdPrev && downTarget && btnD === 0 && doc) {\n" ++
@@ -1988,8 +2032,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            }\n" ++
     "            if (!mdPrev && ptrOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
-    "              if (sel2 && typeof sel2.collapse === 'function') {\n" ++
-    "                try { sel2.collapse(ptrOrigin.firstChild || ptrOrigin, 0); } catch (_e2) {}\n" ++
+    "              var targetNode = ptrOrigin.firstChild || ptrOrigin;\n" ++
+    "              if (sel2 && kMod.shiftKey && btnD !== 2 && !_isLinkAncestor(downTarget || ptrOrigin) && sel2.rangeCount > 0 && typeof sel2.extend === 'function') {\n" ++
+    "                try { sel2.extend(targetNode, 0); } catch (_e2) {}\n" ++
+    "              } else if (sel2 && typeof sel2.collapse === 'function') {\n" ++
+    "                try { sel2.collapse(targetNode, 0); } catch (_e2) {}\n" ++
     "              }\n" ++
     "              if (doc && typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "                doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
@@ -2006,6 +2053,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var clickTarget = (downTarget && upTarget && downTarget === upTarget) ? upTarget : _findLca(downTarget, upTarget);\n" ++
     "            var upDetail = (clickTarget && clickTarget === lastClickTarget) ? (clickCount + 1) : 1;\n" ++
     "            if (upTarget) {\n" ++
+    "              disp(upTarget, _mkPointer('pointerup', true, true, curX, curY, btnU, upDetail, null));\n" ++
     "              disp(upTarget, _mkMouse('mouseup', true, true, curX, curY, btnU, upDetail, null));\n" ++
     "            }\n" ++
     "            if (btnU === 0 && clickTarget) {\n" ++

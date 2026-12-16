@@ -6172,3 +6172,7 @@
 
 ### Phase 1755 (2026-12-16)
 - 一战双满贯：`uievents/order-of-events/focus-events/` **`4/4 (100% SLAM)`** 与 `html/semantics/forms/textfieldselection/` **`14/14 (100% SLAM)`**，推进至 **`10,547 / 11,795 = 89.4%`**（本会话累计 **`+16 PASS / +390 子测试 / 0 新增回退`**，距 `90.0%` 仅差 **69** 个文件）。
+
+### Phase 1756 (2026-12-16)
+- 推进至 **`10,549 / 11,795 = 89.4%`**（本会话累计 **`+18 PASS / +557 子测试 / 0 新增回退`**，距 `90.0%` 仅差 **67** 个文件）。
+- `css/CSS2/borders/` 仅剩 `border-001/003.xht`（`word-spacing` 已级联桥接，需检查 IFC/文本渲染是否应用 `word_spacing_px`）；`selection/contenteditable/` 仅剩 `13/14`、`6/7` 同源 `Shift+click` `anchorNode` 断言。

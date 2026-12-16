@@ -2917,7 +2917,8 @@ pub const PROP_BORDER_LEFT_STYLE: usize = 165;
 pub const PROP_EMPTY_CELLS: usize = 166;
 pub const PROP_BG_ATTACHMENT: usize = 167;
 pub const PROP_RUBY_POSITION: usize = 168;
-pub const TOTAL_PROP_SLOTS: usize = 169;
+pub const PROP_WORD_SPACING: usize = 169;
+pub const TOTAL_PROP_SLOTS: usize = 170;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5197,6 +5198,10 @@ pub struct ComputedStyle {
     has_own_border_spacing_lpa: bool = false;
     own_border_spacing_h_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     own_border_spacing_v_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    word_spacing_px: f32 = 0.0;
+    parent_word_spacing_px: f32 = 0.0;
+    has_own_word_spacing_lpa: bool = false;
+    own_word_spacing_lpa: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     caption_side: CaptionSide = CaptionSide.Top;
     parent_caption_side: CaptionSide = CaptionSide.Top;
     empty_cells_hide: bool = false;
@@ -6238,6 +6243,8 @@ pub struct ComputedStyle {
                 _.border_spacing_h = p.border_spacing_h;
                 _.border_spacing_v = p.border_spacing_v;
             }
+            _.word_spacing_px = p.word_spacing_px;
+            _.parent_word_spacing_px = p.word_spacing_px;
             _.caption_side = p.caption_side;
             _.parent_caption_side = p.caption_side;
             _.empty_cells_hide = p.empty_cells_hide;
@@ -12676,6 +12683,47 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "word-spacing")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "normal") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "revert") || std.ascii.eqlIgnoreCase(tv, "revert-layer")) {
+                if (_.tryClaimSlot(PROP_WORD_SPACING, weight)) {
+                    _.word_spacing_px = 0.0;
+                    _.has_own_word_spacing_lpa = false;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_WORD_SPACING, weight)) {
+                    _.word_spacing_px = _.parent_word_spacing_px;
+                    _.has_own_word_spacing_lpa = false;
+                }
+                return;
+            }
+            if (l1 := CssLength.parse(tv)) {
+                if (l1.unit == CssUnit.Percent) return;
+                const eff_fs: f64 = if (_.font_size_px > 0.0) @as(f64, _.font_size_px) else @as(f64, root_font_px);
+                let ws_px_f64: f64 = 0.0;
+                if (l1.unit == CssUnit.Em) {
+                    ws_px_f64 = l1.value * eff_fs;
+                } else if (l1.unit == CssUnit.Ex || l1.unit == CssUnit.Ch) {
+                    ws_px_f64 = l1.value * eff_fs * 0.5;
+                } else {
+                    ws_px_f64 = l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h));
+                }
+                const ws_px: f32 = @floatCast(ws_px_f64);
+                if (std.math.isFinite(ws_px) && _.tryClaimSlot(PROP_WORD_SPACING, weight)) {
+                    _.word_spacing_px = ws_px;
+                    const is_font_rel = (l1.unit == CssUnit.Em || l1.unit == CssUnit.Ex || l1.unit == CssUnit.Ch);
+                    if (is_font_rel) {
+                        _.has_own_word_spacing_lpa = true;
+                        _.own_word_spacing_lpa = LengthPercentageOrAuto{ is_auto: false, length: l1 };
+                    } else {
+                        _.has_own_word_spacing_lpa = false;
+                    }
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "border-spacing")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "initial")) {
@@ -17768,6 +17816,13 @@ pub struct Cascade {
                 }
             }
 
+            if (style.has_own_word_spacing_lpa) {
+                const ws_px = style.own_word_spacing_lpa.resolvePx(0.0, style.font_size_px, effective_root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                if (std.math.isFinite(ws_px)) {
+                    style.word_spacing_px = ws_px;
+                }
+            }
+
             if (sheet.font_face_count > 0 && style.font_family_len > 0) {
                 style.webfont = WebfontStyleMetrics.resolveForFamily(
                     style.font_family_buf[0..style.font_family_len],
@@ -19812,6 +19867,9 @@ pub struct Cascade {
                 if (st.weights[PROP_BORDER_SPACING] == 0 && tag != .Table) {
                     st.border_spacing_h = p_st.border_spacing_h;
                     st.border_spacing_v = p_st.border_spacing_v;
+                }
+                if (st.weights[PROP_WORD_SPACING] == 0) {
+                    st.word_spacing_px = p_st.word_spacing_px;
                 }
                 if (st.weights[PROP_CAPTION_SIDE] == 0) {
                     st.caption_side = p_st.caption_side;

@@ -13471,6 +13471,74 @@ fn td_applyTableCellBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+/// CSS 2.1 §10.8.1: The baseline of an `inline-block` with no in-flow line boxes (e.g. only
+/// empty block descendants) is its bottom margin edge. Taffy's flex baseline calculation can
+/// instead report the top of the first empty child block (0.0), shifting the inline-block down
+/// by the parent strut's ascent. Align it with the baseline by placing its bottom margin edge
+/// at the strut baseline (`align_self: FlexEnd` with strut descent as bottom margin adjustment).
+fn td_applyEmptyInlineBlockBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
+    let changed = false;
+    const total_boxes = ctx.box_tree.nodes.items.len;
+    let bi: usize = 0;
+    while (bi < total_boxes) : (bi += 1) {
+        const p_node = &ctx.box_tree.nodes.items[bi];
+        if (!p_node.establishes_ifc) continue;
+        if (bi >= ctx.box_to_taffy.items.len) continue;
+        const p_tid = ctx.box_to_taffy.items[bi];
+        if (p_tid == NULL_TAFFY_NODE) continue;
+        const p_st = ctx.taffy_tree.style(p_tid) catch continue;
+        if (p_st.display != .Flex || p_st.flex_direction != .Row || p_st.align_items != .Baseline) continue;
+
+        let p_strut_descent: f32 = 0.0;
+        let have_strut = false;
+        const p_zero_lh = !p_node.style.parley_style.line_height_is_normal && p_node.style.parley_style.line_height_px == 0.0;
+        if (!p_zero_lh && !ctx.doc.in_quirks_mode) {
+            const p_strut = td_measureLeafText(ctx, p_node.dom_node, p_node, " ", null);
+            if (p_strut.line_count > 0 && p_strut.height > 0.0 && p_strut.first_baseline > 0.0) {
+                have_strut = true;
+                p_strut_descent = if (p_strut.height > p_strut.first_baseline) p_strut.height - p_strut.first_baseline else 0.0;
+            }
+        }
+        if (!have_strut) continue;
+
+        let cid = p_node.first_child;
+        while (cid != NULL_BOX_ID && @as(usize, cid) < total_boxes) {
+            const c_idx: usize = @as(usize, cid);
+            const c_node = &ctx.box_tree.nodes.items[c_idx];
+            if (c_node.style.display == .InlineBlock && c_node.kind != .Replaced && !c_node.style.out_of_flow && c_node.first_child != NULL_BOX_ID) {
+                let va_is_baseline = true;
+                if (c_node.dom_node != NULL_NODE) {
+                    if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
+                        va_is_baseline = (cv.text_extra.vertical_align == .Baseline);
+                    }
+                }
+                if (va_is_baseline && c_idx < ctx.box_to_taffy.items.len) {
+                    const c_tid = ctx.box_to_taffy.items[c_idx];
+                    if (c_tid != NULL_TAFFY_NODE) {
+                        if (c_lay := ctx.taffy_tree.layout(c_tid) catch null) {
+                            if (c_st := ctx.taffy_tree.style(c_tid) catch null) {
+                                const is_auto_align = (c_st.align_self == .Auto);
+                                if (c_st.display == .Block && is_auto_align && c_lay.location.y > 0.01) {
+                                    if (td_findFirstInFlowBaselineOffset(ctx, cid, 0) == null) {
+                                        let mut_st = c_st;
+                                        mut_st.align_self = .FlexEnd;
+                                        const cur_mb = mut_st.margin.bottom.resolveOrZero(0.0);
+                                        mut_st.margin.bottom = taffy.LengthPercentageAuto.length(cur_mb + p_strut_descent);
+                                        td_setStylePreservingTracks(ctx, c_tid, mut_st)?;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cid = c_node.next_sibling;
+        }
+    }
+    return changed;
+}
+
 /// CSS 2.1 §17.5.3: The baseline of an `inline-table` is the baseline of the first row of the table
 /// (or the bottom margin edge if the table has no rows). Adjusts `margin.top`/`margin.bottom` and
 /// `box_va_shift` after Pass 1 once the table's laid-out height and first-row baseline are known.
@@ -14164,6 +14232,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         needs_relayout = true;
     }
     if (td_applyInlineTableBaselineAlignment(&ctx)?) {
+        needs_relayout = true;
+    }
+    if (td_applyEmptyInlineBlockBaselineAlignment(&ctx)?) {
         needs_relayout = true;
     }
     if (td_applyTableCaptionHeight(&ctx)?) {

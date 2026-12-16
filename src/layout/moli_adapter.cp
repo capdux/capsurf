@@ -736,6 +736,8 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.inherited_text.color = ma_mapColor(cs.color);
     cv.inherited_text.white_space = ma_mapWhiteSpace(cs.white_space);
     cv.inherited_text.text_align = ma_mapTextAlign(cs.text_align);
+    cv.inherited_text.word_spacing_px = cs.word_spacing_px;
+    cv.text_extra.word_spacing_px = cs.word_spacing_px;
 
     // Inherited box
     cv.inherited_box.visibility = ma_mapVisibility(cs.visibility);

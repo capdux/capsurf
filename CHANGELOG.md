@@ -8687,3 +8687,9 @@
 - `src/eval/wpt_native_runner.cp`: Added `_findFocusable` + `focus()`/`blur()` on `pointerDown` inside `__capsurf_test_driver_action_sequence` (`uievents/order-of-events/focus-events/` **4/4 100% SLAM**, `0 reg`).
 - `src/js/impl/html_input_impl.cp`: Passed `{ preventScroll: true }` in `qjs_input_select` (`selection.html` 18/18 PASS; `html/semantics/forms/textfieldselection/` **14/14 100% SLAM**, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,547/11,795 = 89.4%`, `FAIL=1,232`, `TIMEOUT=16`, `subtests PASS=1,635,712`).
+
+### Phase 1756 (2026-12-16)
+- `src/css/cascade.cp`, `src/layout/moli_adapter.cp`: Added `PROP_WORD_SPACING` cascade/inheritance/em-ex-ch resolution and bridged `word_spacing_px` to `ComputedValues`.
+- `src/layout/taffy_driver.cp`: Added `td_applyEmptyInlineBlockBaselineAlignment` (`border-bottom-width-applies-to-012.xht` PASS; `css/CSS2/borders/` 132→133/135, `0 reg`).
+- `src/js/impl/html_element_impl.cp`, `src/eval/wpt_native_runner.cp`: Added `HeCaretPos` (`white-space: pre`, collapsible leading ws, `<br>`, `contenteditable="false"`) and `pointerdown`/`pointerup` + `Shift+click` extend (`initial-selection-on-focus.tentative.html` PASS; `selection/contenteditable/` 5→6/8, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,549/11,795 = 89.4%`, `FAIL=1,230`, `TIMEOUT=16`, `subtests PASS=1,635,879`).

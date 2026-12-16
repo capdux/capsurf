@@ -4220,19 +4220,123 @@ fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbl
     }
 }
 
-fn heIsWsOnlyText(s: []const u8): bool {
-    for (ch of s) {
-        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') return false;
-    }
-    return true;
+struct HeCaretPos {
+    node: JSValue,
+    offset: i32,
+    stop: bool,
 }
 
-fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
-    if (depth > 32 || !isObjectOrFunction(node)) return jsNull();
+fn heIsWsByte(ch: u8): bool {
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+
+fn heFindFirstNonWsOffset(s: []const u8): i32 {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (!heIsWsByte(s[i])) return @as(i32, @intCast(i));
+    }
+    return -1;
+}
+
+fn heIsBlockCaretTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "p") ||
+        std.mem.eql(u8, tag, "div") ||
+        std.mem.eql(u8, tag, "li") ||
+        std.mem.eql(u8, tag, "h1") ||
+        std.mem.eql(u8, tag, "h2") ||
+        std.mem.eql(u8, tag, "h3") ||
+        std.mem.eql(u8, tag, "h4") ||
+        std.mem.eql(u8, tag, "h5") ||
+        std.mem.eql(u8, tag, "h6") ||
+        std.mem.eql(u8, tag, "blockquote") ||
+        std.mem.eql(u8, tag, "pre") ||
+        std.mem.eql(u8, tag, "section") ||
+        std.mem.eql(u8, tag, "article") ||
+        std.mem.eql(u8, tag, "header") ||
+        std.mem.eql(u8, tag, "footer") ||
+        std.mem.eql(u8, tag, "main") ||
+        std.mem.eql(u8, tag, "nav") ||
+        std.mem.eql(u8, tag, "aside") ||
+        std.mem.eql(u8, tag, "td") ||
+        std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "dt") ||
+        std.mem.eql(u8, tag, "dd") ||
+        std.mem.eql(u8, tag, "figure") ||
+        std.mem.eql(u8, tag, "figcaption") ||
+        std.mem.eql(u8, tag, "address") ||
+        std.mem.eql(u8, tag, "fieldset") ||
+        std.mem.eql(u8, tag, "form");
+}
+
+fn heIsAtomicCaretStopTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "input") ||
+        std.mem.eql(u8, tag, "textarea") ||
+        std.mem.eql(u8, tag, "hr") ||
+        std.mem.eql(u8, tag, "img") ||
+        std.mem.eql(u8, tag, "select") ||
+        std.mem.eql(u8, tag, "button") ||
+        std.mem.eql(u8, tag, "video") ||
+        std.mem.eql(u8, tag, "audio") ||
+        std.mem.eql(u8, tag, "canvas") ||
+        std.mem.eql(u8, tag, "iframe") ||
+        std.mem.eql(u8, tag, "object") ||
+        std.mem.eql(u8, tag, "embed");
+}
+
+fn heGetPreserveWs(ctx: *JSContext, el: JSValue, inherited: bool): bool {
+    if (!isObjectOrFunction(el)) return inherited;
+    const st = unsafe { JS_GetPropertyStr(ctx, el, "style") };
+    if (!isObjectOrFunction(st)) {
+        JS_FreeValue(ctx, st);
+        return inherited;
+    }
+    defer JS_FreeValue(ctx, st);
+    const ws_v = unsafe { JS_GetPropertyStr(ctx, st, "whiteSpace") };
+    defer JS_FreeValue(ctx, ws_v);
+    let res = inherited;
+    if (!jsIsNull(ws_v) && !jsIsUndefined(ws_v)) {
+        let wlen: usize = 0;
+        const wptr = JS_ToCStringLen2(ctx, &wlen, ws_v, 0);
+        if (wptr != null) {
+            const ws = unsafe { wptr.?[0..wlen] };
+            const wt = heTrimAscii(ws);
+            if (wt.len > 0) {
+                if (std.ascii.eqlIgnoreCase(wt, "pre") ||
+                    std.ascii.eqlIgnoreCase(wt, "pre-wrap") ||
+                    std.ascii.eqlIgnoreCase(wt, "break-spaces")) {
+                    res = true;
+                } else if (std.ascii.eqlIgnoreCase(wt, "normal") ||
+                    std.ascii.eqlIgnoreCase(wt, "nowrap") ||
+                    std.ascii.eqlIgnoreCase(wt, "pre-line")) {
+                    res = false;
+                }
+            }
+            JS_FreeCString(ctx, wptr);
+        }
+    }
+    return res;
+}
+
+fn heIsNonEditableEl(ctx: *JSContext, el: JSValue): bool {
+    if (!heElHasAttr(ctx, el, "contenteditable")) return false;
+    const ce_v = heElGetAttr(ctx, el, "contenteditable");
+    defer JS_FreeValue(ctx, ce_v);
+    if (jsIsNull(ce_v) || jsIsUndefined(ce_v)) return false;
+    let celen: usize = 0;
+    const ceptr = JS_ToCStringLen2(ctx, &celen, ce_v, 0);
+    if (ceptr == null) return false;
+    const ces = unsafe { ceptr.?[0..celen] };
+    const is_false = std.ascii.eqlIgnoreCase(ces, "false");
+    JS_FreeCString(ctx, ceptr);
+    return is_false;
+}
+
+fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, block_root: JSValue, preserve_ws: bool, depth: u32): HeCaretPos {
+    if (depth > 32 || !isObjectOrFunction(node)) return HeCaretPos{ node: jsNull(), offset: 0, stop: false };
     const clist = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
     if (!isObjectOrFunction(clist)) {
         JS_FreeValue(ctx, clist);
-        return jsNull();
+        return HeCaretPos{ node: jsNull(), offset: 0, stop: false };
     }
     defer JS_FreeValue(ctx, clist);
     const clen_v = unsafe { JS_GetPropertyStr(ctx, clist, "length") };
@@ -4254,35 +4358,55 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
             const data_v = unsafe { JS_GetPropertyStr(ctx, child, "data") };
             let dlen: usize = 0;
             const dptr = JS_ToCStringLen2(ctx, &dlen, data_v, 0);
-            let ws_only = true;
+            let found_off: i32 = -1;
             if (dptr != null) {
-                ws_only = heIsWsOnlyText(unsafe { dptr.?[0..dlen] });
+                const ds = unsafe { dptr.?[0..dlen] };
+                if (preserve_ws) {
+                    if (ds.len > 0) found_off = 0;
+                } else {
+                    found_off = heFindFirstNonWsOffset(ds);
+                }
                 JS_FreeCString(ctx, dptr);
             }
             JS_FreeValue(ctx, data_v);
-            if (!ws_only) {
-                return child;
+            if (found_off >= 0) {
+                return HeCaretPos{ node: child, offset: found_off, stop: true };
             }
         } else if (nt == 1) {
-            const alloc = std.heap.c_allocator;
-            if (ctag := heElGetTagNameFirstLower(ctx, child, alloc)) {
-                const is_br = std.mem.eql(u8, ctag, "br");
-                alloc.free(ctag);
-                if (is_br) {
-                    JS_FreeValue(ctx, child);
-                    return JS_DupValue(ctx, node);
-                }
+            if (heIsNonEditableEl(ctx, child)) {
+                JS_FreeValue(ctx, child);
+                return HeCaretPos{ node: JS_DupValue(ctx, block_root), offset: 0, stop: true };
             }
-            const sub = heFindFirstCaretNode(ctx, child, depth + 1);
-            if (isObjectOrFunction(sub)) {
+            const alloc = std.heap.c_allocator;
+            let is_br = false;
+            let is_atomic = false;
+            let is_block = false;
+            if (ctag := heElGetTagNameFirstLower(ctx, child, alloc)) {
+                is_br = std.mem.eql(u8, ctag, "br");
+                is_atomic = heIsAtomicCaretStopTag(ctag);
+                is_block = heIsBlockCaretTag(ctag);
+                alloc.free(ctag);
+            }
+            if (is_br) {
+                JS_FreeValue(ctx, child);
+                return HeCaretPos{ node: JS_DupValue(ctx, node), offset: ci, stop: true };
+            }
+            if (is_atomic) {
+                JS_FreeValue(ctx, child);
+                return HeCaretPos{ node: JS_DupValue(ctx, block_root), offset: 0, stop: true };
+            }
+            const next_block = if (is_block) child else block_root;
+            const child_pre = heGetPreserveWs(ctx, child, preserve_ws);
+            const sub = heFindFirstCaretNode(ctx, child, next_block, child_pre, depth + 1);
+            if (sub.stop) {
                 JS_FreeValue(ctx, child);
                 return sub;
             }
-            JS_FreeValue(ctx, sub);
+            JS_FreeValue(ctx, sub.node);
         }
         JS_FreeValue(ctx, child);
     }
-    return jsNull();
+    return HeCaretPos{ node: jsNull(), offset: 0, stop: false };
 }
 
 fn heSameOwnerDoc(ctx: *JSContext, a: JSValue, b: JSValue): bool {
@@ -4457,14 +4581,18 @@ fn heSameOwnerDoc(ctx: *JSContext, a: JSValue, b: JSValue): bool {
                                 JS_FreeValue(ctx, fn_v);
                             }
                             if (need_collapse) {
-                                let caret_node = heFindFirstCaretNode(ctx, this_val, 0);
-                                if (!isObjectOrFunction(caret_node)) {
+                                const host_pre = heGetPreserveWs(ctx, this_val, false);
+                                const cp = heFindFirstCaretNode(ctx, this_val, this_val, host_pre, 0);
+                                let caret_node = cp.node;
+                                let caret_off: i32 = cp.offset;
+                                if (!cp.stop || !isObjectOrFunction(caret_node)) {
                                     JS_FreeValue(ctx, caret_node);
                                     caret_node = JS_DupValue(ctx, this_val);
+                                    caret_off = 0;
                                 }
                                 const col_fn = unsafe { JS_GetPropertyStr(ctx, doc_sel, "collapse") };
                                 if (JS_IsFunction(ctx, col_fn)) {
-                                    const cres = jsCall2(ctx, col_fn, doc_sel, caret_node, jsInt(0));
+                                    const cres = jsCall2(ctx, col_fn, doc_sel, caret_node, jsInt(caret_off));
                                     if (jsIsException(cres)) heClearExc(ctx);
                                     JS_FreeValue(ctx, cres);
                                 }
