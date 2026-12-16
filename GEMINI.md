@@ -642,3 +642,8 @@
     - **单文件精准回滚保收益**：合批验收若触发集中回归（如 Phase 1702 的 205 回归），先 1 秒打印首条失败报错锁定单点罪魁文件，仅 `git checkout -- <1 file>` + 21s 单文件重编，100% 保留同批其余全部正向收益并归零回归。
     - **循环单测 JSONL 强制清空与去重**：`for f in ...` 复用 `WPT_JSONL_OUT` 临时文件前必须 `rm -f <tmp.jsonl>`，且回归脚本按 `path` 去重，防止重复计数。
     - **高频类型/对齐避坑（消除重编返工）**：WAMR global 仅 4 字节对齐，读写 `i64`/`f64`/`usize` 必须用 `[*]u8` + `@memcpy` + `std.mem.readInt/writeInt`（禁 `@alignCast`）；`ComputedStyle` 用 `background_color`（非 `bg_color`）、`border_*_style` 为 `u8`（`!= 0`）、尺寸类型为 `stylo.DimValue`。
+
+  - **定时审计 #14（2026-12-16，Phase 1703–1713，单 3 小时 `+131` 文件至 `10,351/11,795 = 87.8% / 88.4% runnable`，拿下 `input` 103/103、`path-objects` 203/203、`fill-and-stroke` 257/257、`user-timing` 36/36、`wasm/jsapi/constructor` 6/6、`wasm/jsapi/instance` 5/5 6 个新满贯目录）**：
+    - **交错补位 3~4 路合批单次构建（Build 开销再降 3~4 倍）**：当并行 2 路子智能体中任意 1 路先完成时，立即在空闲槽位补派文件 100% 隔离的第 3/4 路子智能体，待槽位收敛后仅执行 **1 次 24s 增量构建** + **1 次 5 路并行 WPT 验收**（Phase 1710–1711 四路合批单次构建净增 `+30`，Phase 1712–1713 三路合批单次构建净增 `+20`）。
+    - **高频编译期返工清零规则**：同函数后续还使用 `ctx` 时禁止将 `JS_GetRuntime(ctx)` 绑定为局部变量 `rt`（内联调用消除 `E0202` 借用冲突）；`JSValueUnion` 字段为 `.u.uint64`（非 `.u.ptr`）；返回定长数组 `[N]T` 先赋给显式类型局部常量 `const out: [2]f64 = [a, b]; return out;`；`ArrayListUnmanaged(u8)` 写 `.empty`（非 `.{}`）；泛型结构体写 `let x: Type(T) = { ... };`（非 `Type<T>{ ... }`）。
+    - **`fast_build.sh` 编译日志强校验**：构建结束后必须确认日志无 `error[E0202]`/`CompileFailed`（避免 `FAST_BUILD_OK` 掩盖转译失败导致拿旧二进制误测）。

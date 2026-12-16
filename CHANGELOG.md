@@ -8568,3 +8568,10 @@
 - `src/js/impl/window_tail_globals_impl.cp`: WAMR-to-WAMR multi-return direct call (`g_wasm_mv_results`), JS import exception passthrough, mutable `WebAssembly.Global` live bidirectional binding (`wasm_global_copy/get/set`), `bytes_per_page` page-count calculation (`wasm/core/` 80/97 +9, `wasm/jsapi/constructor/` 6/6 FULL SLAM, `wasm/jsapi/instance/` 5/5 FULL SLAM, `wasm/webapi/` 15/16).
 - `src/js/impl/observer_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Fixed inverted `Element.prototype.getBoundingClientRect` wrapper order, SVG default `overflow: hidden` viewport clipping, static `<iframe srcdoc>` navigation, `perspective()` precision (`intersection-observer/` 96/111 +6 net, `sticky/` 88/99 +1).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,351/11,795 = 87.8%`, `FAIL=1,343`, `subtests PASS=1,630,937`).
+
+## Phase 1714–1715 (2026-12-16) — Grid Alignment (+13) & DOM Scrolling/Wheel (+9) (`+22 PASS / 0 REG`, `10,373 PASS = 87.9%`!)
+- `src/layout/taffy_driver.cp`: Replaced grid item `align-items: normal` vs `stretch`, `fit-content()` non-stretching tracks, non-replaced grid `aspect-ratio` automatic min-height, cyclic baseline exemption, percentage `gap` 2-pass evaluation (`css/css-grid/alignment/` 101→114/138, +13, 0 reg).
+- `src/js/impl/window_tail_globals_impl.cp`: WebDriver Wheel Action (`type == "scroll"`), wheel transaction target locking, `WheelEvent` dispatch & scroll chaining, `window.open` popup rAF/timer forwarding.
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/events_core_impl.cp`: `<input>`/`<textarea>` `scrollWidth` fix, native CP CSS Scroll Snap (`scroll-snap-type`/`scroll-snap-align`/`scroll-padding-*`), iframe `contentDocument` bubbling to `contentWindow` (`dom/events/scrolling/` 6→15/34, +9, 0 reg).
+- `GEMINI.md`: Codified 3h Audit #14 (3-4-subagent staggered-refill single-build pipelining & compile-time pitfall rules).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,373/11,795 = 87.9%`, `FAIL=1,321`).

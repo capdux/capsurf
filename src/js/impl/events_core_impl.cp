@@ -3647,6 +3647,24 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 path_idx += 1;
             }
             break;
+        } else {
+            const c_doc_nt = getPropStr(ctx, curr, "nodeType");
+            let doc_nt: i32 = 0;
+            const ok_doc_nt = JS_ToInt32(ctx, &doc_nt, c_doc_nt) == 0;
+            JS_FreeValue(ctx, c_doc_nt);
+            if (!ok_doc_nt) clearPendingException(ctx);
+            if (ok_doc_nt && doc_nt == 9) {
+                const dv = getPropStr(ctx, curr, "defaultView");
+                if (dv.tag == JS_TAG_OBJECT && !arrayContainsObj(ctx, path, dv) && !std.mem.eql(u8, event_type, "load")) {
+                    * = JS_SetPropertyUint32(ctx, path, path_idx, dv);
+                    path_in_shadow.append(alloc, false) catch {};
+                    * = JS_SetPropertyUint32(ctx, closed_snapshot, path_idx, JS_NewArray(ctx));
+                    path_idx += 1;
+                } else {
+                    JS_FreeValue(ctx, dv);
+                }
+                break;
+            }
         }
 
         // Slottable child of shadow host
