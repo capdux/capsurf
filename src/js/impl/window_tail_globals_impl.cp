@@ -2806,7 +2806,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                         * = JS_SetPropertyStr(ctx, nd, "URL", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, nd, "documentURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, nd, "baseURI", JS_DupValue(ctx, full_url));
-                        * = JS_SetPropertyStr(ctx, nd, "defaultView", JS_DupValue(ctx, popup_win));
+                        * = JS_DefinePropertyValueStr(ctx, nd, "defaultView", JS_DupValue(ctx, popup_win), JS_PROP_CONFIGURABLE);
                         * = JS_SetPropertyStr(ctx, popup_win, "document", JS_DupValue(ctx, nd));
                     }
                     const qsa_fn = unsafe { JS_GetPropertyStr(ctx, nd, "querySelectorAll") };
@@ -3150,8 +3150,16 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
     let w_arr: [1]JSValue = [ popup_win ];
     let c_arr: [2]JSValue = [ popup_win, popup_doc ];
 
+    const p_iw = wtgTdGetNumProp(ctx, global, "innerWidth", 800.0);
+    const p_ih = wtgTdGetNumProp(ctx, global, "innerHeight", 600.0);
     unsafe {
         * = JS_SetPropertyStr(ctx, popup_win, "closed", jsBool(false));
+        * = JS_SetPropertyStr(ctx, popup_win, "innerWidth", jsFloat(if (p_iw > 0.0) p_iw else 800.0));
+        * = JS_SetPropertyStr(ctx, popup_win, "innerHeight", jsFloat(if (p_ih > 0.0) p_ih else 600.0));
+        * = JS_SetPropertyStr(ctx, popup_win, "scrollX", jsFloat(0.0));
+        * = JS_SetPropertyStr(ctx, popup_win, "scrollY", jsFloat(0.0));
+        * = JS_SetPropertyStr(ctx, popup_win, "pageXOffset", jsFloat(0.0));
+        * = JS_SetPropertyStr(ctx, popup_win, "pageYOffset", jsFloat(0.0));
         * = JS_SetPropertyStr(ctx, popup_win, "opener", JS_DupValue(ctx, caller_win));
         * = JS_SetPropertyStr(ctx, popup_win, "console", JS_GetPropertyStr(ctx, global, "console"));
         * = JS_SetPropertyStr(ctx, popup_win, "Promise", JS_GetPropertyStr(ctx, global, "Promise"));
@@ -3191,7 +3199,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
     }
     JS_FreeValue(ctx, dec_fn);
 
-    unsafe { * = JS_SetPropertyStr(ctx, popup_doc, "defaultView", JS_DupValue(ctx, popup_win)); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, popup_doc, "defaultView", JS_DupValue(ctx, popup_win), JS_PROP_CONFIGURABLE); }
 
     const alloc = std.heap.c_allocator;
     const fu_s = wtgToSlice(ctx, alloc, full_url);
@@ -8105,6 +8113,9 @@ fn wtgTdPerformWheelScroll(
     target: JSValue,
     delta_x: f64,
     delta_y: f64,
+    frame_els: []const JSValue,
+    frame_wins: []const JSValue,
+    frame_docs: []const JSValue,
 ) {
     if (delta_x == 0.0 && delta_y == 0.0) return;
     let rem_x = delta_x;
@@ -8207,9 +8218,15 @@ fn wtgTdPerformWheelScroll(
             const sb_fn = unsafe { JS_GetPropertyStr(ctx, win, "scrollBy") };
             defer JS_FreeValue(ctx, sb_fn);
             if (JS_IsFunction(ctx, sb_fn)) {
+                const bx = wtgTdGetNumProp(ctx, win, "scrollX", 0.0);
+                const by = wtgTdGetNumProp(ctx, win, "scrollY", 0.0);
                 const s_args: [2]JSValue = [jsFloat(rem_x), jsFloat(rem_y)];
                 const sr = unsafe { JS_Call(ctx, sb_fn, win, 2, @ptrCast(&s_args[0])) };
                 if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+                const ax = wtgTdGetNumProp(ctx, win, "scrollX", bx);
+                const ay = wtgTdGetNumProp(ctx, win, "scrollY", by);
+                rem_x -= (ax - bx);
+                rem_y -= (ay - by);
                 scrolled_root = true;
             }
         }
@@ -8224,14 +8241,446 @@ fn wtgTdPerformWheelScroll(
                 if (rem_x != 0.0) {
                     const cur_x = wtgTdGetNumProp(ctx, se, "scrollLeft", 0.0);
                     unsafe { * = JS_SetPropertyStr(ctx, se, "scrollLeft", jsFloat(@max(0.0, cur_x + rem_x))); }
+                    const after_x = wtgTdGetNumProp(ctx, se, "scrollLeft", cur_x);
+                    rem_x -= (after_x - cur_x);
                 }
                 if (rem_y != 0.0) {
                     const cur_y = wtgTdGetNumProp(ctx, se, "scrollTop", 0.0);
                     unsafe { * = JS_SetPropertyStr(ctx, se, "scrollTop", jsFloat(@max(0.0, cur_y + rem_y))); }
+                    const after_y = wtgTdGetNumProp(ctx, se, "scrollTop", cur_y);
+                    rem_y -= (after_y - cur_y);
+                }
+            }
+        }
+        if ((rem_x != 0.0 || rem_y != 0.0) && frame_els.len > 0) {
+            if (wtgIsObj(doc_el)) {
+                const rcs = wtgTdGetComputedStyle(ctx, win, global, doc_el);
+                defer JS_FreeValue(ctx, rcs);
+                let robx = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehaviorX");
+                if (robx.len == 0) {
+                    alloc.free(robx);
+                    robx = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehavior");
+                }
+                let roby = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehaviorY");
+                if (roby.len == 0) {
+                    alloc.free(roby);
+                    roby = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehavior");
+                }
+                if (std.mem.eql(u8, robx, "contain") || std.mem.eql(u8, robx, "none")) rem_x = 0.0;
+                if (std.mem.eql(u8, roby, "contain") || std.mem.eql(u8, roby, "none")) rem_y = 0.0;
+                alloc.free(robx);
+                alloc.free(roby);
+            }
+            if (rem_x != 0.0 || rem_y != 0.0) {
+                const last_idx = frame_els.len - 1;
+                const p_frame = frame_els[last_idx];
+                const p_win = frame_wins[last_idx];
+                const p_doc = frame_docs[last_idx];
+                const p_target = unsafe { JS_GetPropertyStr(ctx, p_frame, "parentElement") };
+                defer JS_FreeValue(ctx, p_target);
+                if (wtgIsObj(p_target)) {
+                    wtgTdPerformWheelScroll(
+                        ctx,
+                        alloc,
+                        p_win,
+                        p_doc,
+                        global,
+                        p_target,
+                        rem_x,
+                        rem_y,
+                        frame_els[0..last_idx],
+                        frame_wins[0..last_idx],
+                        frame_docs[0..last_idx],
+                    );
                 }
             }
         }
     }
+}
+
+fn wtgTdIsTextEditable(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    if (wtgTdGetBoolProp(ctx, el, "isContentEditable")) return true;
+    const tn_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+    const tn = wtgToSlice(ctx, alloc, tn_v);
+    JS_FreeValue(ctx, tn_v);
+    defer alloc.free(tn);
+    return std.ascii.eqlIgnoreCase(tn, "input") ||
+        std.ascii.eqlIgnoreCase(tn, "textarea") ||
+        std.ascii.eqlIgnoreCase(tn, "select");
+}
+
+fn wtgTdIsScrollableEl(ctx: *JSContext, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    const cw = wtgTdGetNumProp(ctx, el, "clientWidth", 0.0);
+    const sw = wtgTdGetNumProp(ctx, el, "scrollWidth", 0.0);
+    const ch = wtgTdGetNumProp(ctx, el, "clientHeight", 0.0);
+    const sh = wtgTdGetNumProp(ctx, el, "scrollHeight", 0.0);
+    return (ch > 0.0 && sh > ch) || (cw > 0.0 && sw > cw);
+}
+
+fn wtgTdDispatchTouch(
+    ctx: *JSContext,
+    win: JSValue,
+    global: JSValue,
+    target: JSValue,
+    ev_type: []const u8,
+): bool {
+    if (!wtgIsObj(target)) return true;
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return true;
+
+    let ev_ctor = if (wtgIsObj(win)) unsafe { JS_GetPropertyStr(ctx, win, "Event") } else jsUndefined();
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return true;
+
+    const init_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, init_obj);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+    }
+    const type_js = jsNewString(ctx, ev_type);
+    defer JS_FreeValue(ctx, type_js);
+    const e_args: [2]JSValue = [type_js, init_obj];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+    if (jsIsException(ev)) {
+        wtgClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, ev);
+
+    const d_args: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, disp, target, 1, @ptrCast(&d_args[0])) };
+    if (jsIsException(r)) {
+        wtgClearExc(ctx);
+        return true;
+    }
+    const not_canceled = jsToBool(ctx, r);
+    JS_FreeValue(ctx, r);
+    const dp = wtgTdGetBoolProp(ctx, ev, "defaultPrevented");
+    return not_canceled && !dp;
+}
+
+fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSValue {
+    let cur_doc = JS_DupValue(ctx, doc);
+    defer JS_FreeValue(ctx, cur_doc);
+    let cx = x;
+    let cy = y;
+    let hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
+    let depth: u32 = 0;
+    while (wtgIsObj(hit) && depth < 8) : (depth += 1) {
+        const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+        if (!wtgIsObj(cdoc)) {
+            JS_FreeValue(ctx, cdoc);
+            break;
+        }
+        let fl: f64 = 0.0;
+        let ft: f64 = 0.0;
+        const fgbcr = unsafe { JS_GetPropertyStr(ctx, hit, "getBoundingClientRect") };
+        if (JS_IsFunction(ctx, fgbcr)) {
+            let no_args: [1]JSValue = [jsUndefined()];
+            const frect = unsafe { JS_Call(ctx, fgbcr, hit, 0, @ptrCast(&no_args[0])) };
+            if (!jsIsException(frect) && wtgIsObj(frect)) {
+                fl = wtgTdGetNumProp(ctx, frect, "left", 0.0);
+                ft = wtgTdGetNumProp(ctx, frect, "top", 0.0);
+            } else {
+                wtgClearExc(ctx);
+            }
+            JS_FreeValue(ctx, frect);
+        }
+        JS_FreeValue(ctx, fgbcr);
+        cx -= fl;
+        cy -= ft;
+        JS_FreeValue(ctx, cur_doc);
+        cur_doc = cdoc;
+        JS_FreeValue(ctx, hit);
+        hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
+    }
+
+    let cur = hit;
+    let steps: u32 = 0;
+    while (wtgIsObj(cur) && steps < 8) : (steps += 1) {
+        const ow = wtgTdGetNumProp(ctx, cur, "offsetWidth", 0.0);
+        const cw = wtgTdGetNumProp(ctx, cur, "clientWidth", 0.0);
+        const ch = wtgTdGetNumProp(ctx, cur, "clientHeight", 0.0);
+        const sh = wtgTdGetNumProp(ctx, cur, "scrollHeight", 0.0);
+        if (ow > cw && ch > 0.0 && sh > ch) {
+            const gbcr = unsafe { JS_GetPropertyStr(ctx, cur, "getBoundingClientRect") };
+            let on_sb = false;
+            if (JS_IsFunction(ctx, gbcr)) {
+                let no_args: [1]JSValue = [jsUndefined()];
+                const rect = unsafe { JS_Call(ctx, gbcr, cur, 0, @ptrCast(&no_args[0])) };
+                if (!jsIsException(rect) && wtgIsObj(rect)) {
+                    const rl = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+                    const rt = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+                    const rr = wtgTdGetNumProp(ctx, rect, "right", 0.0);
+                    const rb = wtgTdGetNumProp(ctx, rect, "bottom", 0.0);
+                    if (cx >= rl + cw - 1.0 && cx <= rr + 1.0 && cy >= rt - 1.0 && cy <= rb + 1.0) {
+                        on_sb = true;
+                    }
+                } else {
+                    wtgClearExc(ctx);
+                }
+                JS_FreeValue(ctx, rect);
+            }
+            JS_FreeValue(ctx, gbcr);
+            if (on_sb) return cur;
+        }
+        const pe = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = pe;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn wtgTdIsScrollKey(val_s: []const u8): bool {
+    return std.mem.eql(u8, val_s, "\xee\x80\x8f") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x8e") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x95") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x93") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x94") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x92") ||
+        std.mem.eql(u8, val_s, "PageDown") ||
+        std.mem.eql(u8, val_s, "PageUp") ||
+        std.mem.eql(u8, val_s, "ArrowDown") ||
+        std.mem.eql(u8, val_s, "ArrowUp") ||
+        std.mem.eql(u8, val_s, "ArrowRight") ||
+        std.mem.eql(u8, val_s, "ArrowLeft");
+}
+
+fn wtgTdScrollForKey(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    win: JSValue,
+    doc: JSValue,
+    global: JSValue,
+    target: JSValue,
+    key_name: []const u8,
+) {
+    if (!wtgIsObj(target) || wtgTdIsTextEditable(ctx, alloc, target)) return;
+    let dx: f64 = 0.0;
+    let dy: f64 = 0.0;
+    if (std.mem.eql(u8, key_name, "PageDown")) {
+        const ch = wtgTdGetNumProp(ctx, target, "clientHeight", 200.0);
+        dy = if (ch > 0.0) ch else 200.0;
+    } else if (std.mem.eql(u8, key_name, "PageUp")) {
+        const ch = wtgTdGetNumProp(ctx, target, "clientHeight", 200.0);
+        dy = -(if (ch > 0.0) ch else 200.0);
+    } else if (std.mem.eql(u8, key_name, "ArrowDown")) {
+        dy = 40.0;
+    } else if (std.mem.eql(u8, key_name, "ArrowUp")) {
+        dy = -40.0;
+    } else if (std.mem.eql(u8, key_name, "ArrowRight")) {
+        dx = 40.0;
+    } else if (std.mem.eql(u8, key_name, "ArrowLeft")) {
+        dx = -40.0;
+    } else {
+        return;
+    }
+    let empty_f: [0]JSValue = [];
+    wtgTdPerformWheelScroll(ctx, alloc, win, doc, global, target, dx, dy, empty_f[0..0], empty_f[0..0], empty_f[0..0]);
+}
+
+fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, actions_arr: JSValue): bool {
+    if (!wtgIsObj(actions_arr)) return false;
+    const num_sources = wtgTdArrLen(ctx, actions_arr);
+    let si: u32 = 0;
+    while (si < num_sources) : (si += 1) {
+        const src = JS_GetPropertyUint32(ctx, actions_arr, si);
+        defer JS_FreeValue(ctx, src);
+        if (!wtgIsObj(src)) continue;
+        const stype_v = unsafe { JS_GetPropertyStr(ctx, src, "type") };
+        const stype = wtgToSlice(ctx, alloc, stype_v);
+        JS_FreeValue(ctx, stype_v);
+        defer alloc.free(stype);
+
+        if (std.mem.eql(u8, stype, "wheel")) return true;
+        if (std.mem.eql(u8, stype, "pointer")) {
+            const params = unsafe { JS_GetPropertyStr(ctx, src, "parameters") };
+            if (wtgIsObj(params)) {
+                const pt_v = unsafe { JS_GetPropertyStr(ctx, params, "pointerType") };
+                const pt = wtgToSlice(ctx, alloc, pt_v);
+                JS_FreeValue(ctx, pt_v);
+                const is_touch = std.mem.eql(u8, pt, "touch");
+                alloc.free(pt);
+                JS_FreeValue(ctx, params);
+                if (is_touch) return true;
+            } else {
+                JS_FreeValue(ctx, params);
+            }
+            const sub = unsafe { JS_GetPropertyStr(ctx, src, "actions") };
+            defer JS_FreeValue(ctx, sub);
+            const slen = wtgTdArrLen(ctx, sub);
+            let ai: u32 = 0;
+            while (ai < slen) : (ai += 1) {
+                const act = JS_GetPropertyUint32(ctx, sub, ai);
+                defer JS_FreeValue(ctx, act);
+                if (!wtgIsObj(act)) continue;
+                const at_v = unsafe { JS_GetPropertyStr(ctx, act, "type") };
+                const at = wtgToSlice(ctx, alloc, at_v);
+                JS_FreeValue(ctx, at_v);
+                const is_pm = std.mem.eql(u8, at, "pointerMove");
+                alloc.free(at);
+                if (is_pm) {
+                    const orig = unsafe { JS_GetPropertyStr(ctx, act, "origin") };
+                    defer JS_FreeValue(ctx, orig);
+                    if (!wtgIsObj(orig)) {
+                        const mx = wtgTdGetNumProp(ctx, act, "x", 0.0);
+                        const my = wtgTdGetNumProp(ctx, act, "y", 0.0);
+                        const sb = wtgTdFindScrollbarTarget(ctx, doc, mx, my);
+                        const has_sb = wtgIsObj(sb);
+                        JS_FreeValue(ctx, sb);
+                        if (has_sb) return true;
+                    }
+                    break;
+                }
+            }
+        } else if (std.mem.eql(u8, stype, "key")) {
+            const sub = unsafe { JS_GetPropertyStr(ctx, src, "actions") };
+            defer JS_FreeValue(ctx, sub);
+            const slen = wtgTdArrLen(ctx, sub);
+            let has_scroll_key = false;
+            let ai: u32 = 0;
+            while (ai < slen) : (ai += 1) {
+                const act = JS_GetPropertyUint32(ctx, sub, ai);
+                defer JS_FreeValue(ctx, act);
+                if (!wtgIsObj(act)) continue;
+                const at_v = unsafe { JS_GetPropertyStr(ctx, act, "type") };
+                const at = wtgToSlice(ctx, alloc, at_v);
+                JS_FreeValue(ctx, at_v);
+                const is_kd = std.mem.eql(u8, at, "keyDown");
+                alloc.free(at);
+                if (is_kd) {
+                    const kv = unsafe { JS_GetPropertyStr(ctx, act, "value") };
+                    const ks = wtgToSlice(ctx, alloc, kv);
+                    JS_FreeValue(ctx, kv);
+                    if (wtgTdIsScrollKey(ks)) has_scroll_key = true;
+                    alloc.free(ks);
+                    if (has_scroll_key) break;
+                }
+            }
+            if (has_scroll_key) {
+                const ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+                defer JS_FreeValue(ctx, ae);
+                if (wtgIsObj(ae) && !wtgTdIsTextEditable(ctx, alloc, ae) && wtgTdIsScrollableEl(ctx, ae)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+@c fn wtgTdSendKeys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const orig_sk = unsafe { func_data[1] };
+    const el = wtgGetArg(argc, argv, 0);
+    const keys_v = wtgGetArg(argc, argv, 1);
+
+    const alloc = std.heap.c_allocator;
+    const keys_s = wtgToSlice(ctx, alloc, keys_v);
+    defer alloc.free(keys_s);
+
+    if (wtgIsObj(el) && wtgTdIsScrollKey(keys_s) && !wtgTdIsTextEditable(ctx, alloc, el) && wtgTdIsScrollableEl(ctx, el)) {
+        let edoc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (!wtgIsObj(edoc)) {
+            JS_FreeValue(ctx, edoc);
+            edoc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+        }
+        defer JS_FreeValue(ctx, edoc);
+        let ewin = if (wtgIsObj(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") } else jsNull();
+        if (!wtgIsObj(ewin)) {
+            JS_FreeValue(ctx, ewin);
+            ewin = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+        }
+        if (!wtgIsObj(ewin)) {
+            JS_FreeValue(ctx, ewin);
+            ewin = JS_DupValue(ctx, global);
+        }
+        defer JS_FreeValue(ctx, ewin);
+
+        let key_name: []const u8 = keys_s;
+        if (std.mem.eql(u8, keys_s, "\xee\x80\x8f")) key_name = "PageDown"
+        else if (std.mem.eql(u8, keys_s, "\xee\x80\x8e")) key_name = "PageUp"
+        else if (std.mem.eql(u8, keys_s, "\xee\x80\x95")) key_name = "ArrowDown"
+        else if (std.mem.eql(u8, keys_s, "\xee\x80\x93")) key_name = "ArrowUp"
+        else if (std.mem.eql(u8, keys_s, "\xee\x80\x94")) key_name = "ArrowRight"
+        else if (std.mem.eql(u8, keys_s, "\xee\x80\x92")) key_name = "ArrowLeft";
+
+        const kdisp = unsafe { JS_GetPropertyStr(ctx, el, "dispatchEvent") };
+        defer JS_FreeValue(ctx, kdisp);
+        let kctor = unsafe { JS_GetPropertyStr(ctx, ewin, "KeyboardEvent") };
+        if (!JS_IsFunction(ctx, kctor)) {
+            JS_FreeValue(ctx, kctor);
+            kctor = unsafe { JS_GetPropertyStr(ctx, global, "KeyboardEvent") };
+        }
+        defer JS_FreeValue(ctx, kctor);
+
+        let not_canceled = true;
+        if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
+            const kinit = JS_NewObject(ctx);
+            defer JS_FreeValue(ctx, kinit);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, kinit, "key", jsNewString(ctx, key_name));
+                * = JS_SetPropertyStr(ctx, kinit, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, kinit, "cancelable", jsBool(true));
+            }
+            const kd_type = jsNewString(ctx, "keydown");
+            defer JS_FreeValue(ctx, kd_type);
+            const kd_args: [2]JSValue = [kd_type, kinit];
+            const kev = unsafe { JS_CallConstructor(ctx, kctor, 2, @ptrCast(&kd_args[0])) };
+            if (!jsIsException(kev)) {
+                const d_args: [1]JSValue = [kev];
+                const kr = unsafe { JS_Call(ctx, kdisp, el, 1, @ptrCast(&d_args[0])) };
+                if (jsIsException(kr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr);
+                not_canceled = !wtgTdGetBoolProp(ctx, kev, "defaultPrevented");
+                JS_FreeValue(ctx, kev);
+            } else {
+                wtgClearExc(ctx);
+            }
+        }
+        if (not_canceled) {
+            wtgTdScrollForKey(ctx, alloc, ewin, edoc, global, el, key_name);
+        }
+        if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
+            const kinit2 = JS_NewObject(ctx);
+            defer JS_FreeValue(ctx, kinit2);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, kinit2, "key", jsNewString(ctx, key_name));
+                * = JS_SetPropertyStr(ctx, kinit2, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, kinit2, "cancelable", jsBool(true));
+            }
+            const ku_type = jsNewString(ctx, "keyup");
+            defer JS_FreeValue(ctx, ku_type);
+            const ku_args: [2]JSValue = [ku_type, kinit2];
+            const kev2 = unsafe { JS_CallConstructor(ctx, kctor, 2, @ptrCast(&ku_args[0])) };
+            if (!jsIsException(kev2)) {
+                const d_args2: [1]JSValue = [kev2];
+                const kr2 = unsafe { JS_Call(ctx, kdisp, el, 1, @ptrCast(&d_args2[0])) };
+                if (jsIsException(kr2)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr2);
+                JS_FreeValue(ctx, kev2);
+            } else {
+                wtgClearExc(ctx);
+            }
+        }
+        return wtgPromiseResolve(ctx, global, jsUndefined());
+    }
+
+    if (JS_IsFunction(ctx, orig_sk)) {
+        const args: [2]JSValue = [el, keys_v];
+        return unsafe { JS_Call(ctx, orig_sk, this_val, 2, @ptrCast(&args[0])) };
+    }
+    return wtgPromiseResolve(ctx, global, jsUndefined());
 }
 
 @c fn wtgTdActionSequence(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -8242,14 +8691,6 @@ fn wtgTdPerformWheelScroll(
     const orig_as = unsafe { func_data[1] };
     const actions_arr = wtgGetArg(argc, argv, 0);
     const context_win = wtgGetArg(argc, argv, 1);
-
-    const in_auto = unsafe { JS_GetPropertyStr(ctx, v, "in_automation") };
-    const is_auto = jsToBool(ctx, in_auto);
-    JS_FreeValue(ctx, in_auto);
-    if (is_auto && JS_IsFunction(ctx, orig_as)) {
-        const args: [2]JSValue = [actions_arr, context_win];
-        return unsafe { JS_Call(ctx, orig_as, this_val, 2, @ptrCast(&args[0])) };
-    }
 
     let win = if (wtgIsObj(context_win)) JS_DupValue(ctx, context_win) else unsafe { JS_GetPropertyStr(ctx, global, "window") };
     if (!wtgIsObj(win)) {
@@ -8265,6 +8706,15 @@ fn wtgTdPerformWheelScroll(
     }
     defer JS_FreeValue(ctx, doc);
 
+    const alloc = std.heap.c_allocator;
+    const in_auto = unsafe { JS_GetPropertyStr(ctx, v, "in_automation") };
+    const is_auto = jsToBool(ctx, in_auto);
+    JS_FreeValue(ctx, in_auto);
+    if (is_auto && JS_IsFunction(ctx, orig_as) && !wtgTdShouldHandleLocally(ctx, alloc, doc, actions_arr)) {
+        const args: [2]JSValue = [actions_arr, context_win];
+        return unsafe { JS_Call(ctx, orig_as, this_val, 2, @ptrCast(&args[0])) };
+    }
+
     if (!wtgIsObj(actions_arr)) {
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
@@ -8272,7 +8722,6 @@ fn wtgTdPerformWheelScroll(
     const td_state = wtgTdGetOrCreateState(ctx, global);
     defer JS_FreeValue(ctx, td_state);
 
-    const alloc = std.heap.c_allocator;
     const num_sources = wtgTdArrLen(ctx, actions_arr);
     let max_ticks: u32 = 0;
     let si: u32 = 0;
@@ -8292,11 +8741,40 @@ fn wtgTdPerformWheelScroll(
     let wheel_tx_doc = jsNull();
     let wheel_tx_parent = jsNull();
     let wheel_tx_prev = jsNull();
-    defer JS_FreeValue(ctx, wheel_tx_target);
-    defer JS_FreeValue(ctx, wheel_tx_win);
-    defer JS_FreeValue(ctx, wheel_tx_doc);
-    defer JS_FreeValue(ctx, wheel_tx_parent);
-    defer JS_FreeValue(ctx, wheel_tx_prev);
+    let wheel_tx_frames: [8]JSValue = [jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull()];
+    let wheel_tx_frame_wins: [8]JSValue = [jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull()];
+    let wheel_tx_frame_docs: [8]JSValue = [jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull(), jsNull()];
+    let wheel_tx_frame_depth: usize = 0;
+    defer {
+        JS_FreeValue(ctx, wheel_tx_target);
+        JS_FreeValue(ctx, wheel_tx_win);
+        JS_FreeValue(ctx, wheel_tx_doc);
+        JS_FreeValue(ctx, wheel_tx_parent);
+        JS_FreeValue(ctx, wheel_tx_prev);
+        let fi: usize = 0;
+        while (fi < wheel_tx_frame_depth) : (fi += 1) {
+            JS_FreeValue(ctx, wheel_tx_frames[fi]);
+            JS_FreeValue(ctx, wheel_tx_frame_wins[fi]);
+            JS_FreeValue(ctx, wheel_tx_frame_docs[fi]);
+        }
+    }
+
+    let touch_active = false;
+    let touch_target = jsNull();
+    let touch_win = jsNull();
+    let touch_doc = jsNull();
+    let touch_last_x: f64 = 0.0;
+    let touch_last_y: f64 = 0.0;
+    defer {
+        JS_FreeValue(ctx, touch_target);
+        JS_FreeValue(ctx, touch_win);
+        JS_FreeValue(ctx, touch_doc);
+    }
+
+    let sb_target = jsNull();
+    let sb_down_y: f64 = 0.0;
+    let sb_dragged = false;
+    defer JS_FreeValue(ctx, sb_target);
 
     let tick: u32 = 0;
     while (tick < max_ticks) : (tick += 1) {
@@ -8315,6 +8793,19 @@ fn wtgTdPerformWheelScroll(
             defer JS_FreeValue(ctx, act);
             if (!wtgIsObj(act)) continue;
 
+            let is_touch_src = false;
+            {
+                const params = unsafe { JS_GetPropertyStr(ctx, src, "parameters") };
+                if (wtgIsObj(params)) {
+                    const pt_v = unsafe { JS_GetPropertyStr(ctx, params, "pointerType") };
+                    const pt = wtgToSlice(ctx, alloc, pt_v);
+                    JS_FreeValue(ctx, pt_v);
+                    is_touch_src = std.mem.eql(u8, pt, "touch");
+                    alloc.free(pt);
+                }
+                JS_FreeValue(ctx, params);
+            }
+
             const type_v = unsafe { JS_GetPropertyStr(ctx, act, "type") };
             const type_s = wtgToSlice(ctx, alloc, type_v);
             JS_FreeValue(ctx, type_v);
@@ -8329,7 +8820,13 @@ fn wtgTdPerformWheelScroll(
 
                 let target_x = dx;
                 let target_y = dy;
+                let move_win = JS_DupValue(ctx, win);
+                let move_doc = JS_DupValue(ctx, doc);
+                defer JS_FreeValue(ctx, move_win);
+                defer JS_FreeValue(ctx, move_doc);
+
                 const origin = unsafe { JS_GetPropertyStr(ctx, act, "origin") };
+                const origin_is_obj = wtgIsObj(origin);
                 if (origin.tag == JS_TAG_STRING) {
                     const os = wtgToSlice(ctx, alloc, origin);
                     defer alloc.free(os);
@@ -8337,7 +8834,21 @@ fn wtgTdPerformWheelScroll(
                         target_x = start_x + dx;
                         target_y = start_y + dy;
                     }
-                } else if (wtgIsObj(origin)) {
+                } else if (origin_is_obj) {
+                    const od = unsafe { JS_GetPropertyStr(ctx, origin, "ownerDocument") };
+                    if (wtgIsObj(od)) {
+                        JS_FreeValue(ctx, move_doc);
+                        move_doc = od;
+                        const dv = unsafe { JS_GetPropertyStr(ctx, move_doc, "defaultView") };
+                        if (wtgIsObj(dv)) {
+                            JS_FreeValue(ctx, move_win);
+                            move_win = dv;
+                        } else {
+                            JS_FreeValue(ctx, dv);
+                        }
+                    } else {
+                        JS_FreeValue(ctx, od);
+                    }
                     const gbcr = unsafe { JS_GetPropertyStr(ctx, origin, "getBoundingClientRect") };
                     if (JS_IsFunction(ctx, gbcr)) {
                         let no_args: [1]JSValue = [jsUndefined()];
@@ -8356,92 +8867,203 @@ fn wtgTdPerformWheelScroll(
                     }
                     JS_FreeValue(ctx, gbcr);
                 }
-                JS_FreeValue(ctx, origin);
 
-                let steps: u32 = 1;
-                if (duration > 16.0) {
-                    const raw_steps = @as(u32, @intFromFloat(duration / 16.0));
-                    steps = if (raw_steps < 2) 2 else if (raw_steps > 40) 40 else raw_steps;
-                }
-                const cur_buttons = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
-                let st_i: u32 = 1;
-                while (st_i <= steps) : (st_i += 1) {
-                    const frac = @as(f64, @floatFromInt(st_i)) / @as(f64, @floatFromInt(steps));
-                    const cx = start_x + (target_x - start_x) * frac;
-                    const cy = start_y + (target_y - start_y) * frac;
+                if (is_touch_src) {
                     unsafe {
-                        * = JS_SetPropertyStr(ctx, td_state, "curX", jsFloat(cx));
-                        * = JS_SetPropertyStr(ctx, td_state, "curY", jsFloat(cy));
+                        * = JS_SetPropertyStr(ctx, td_state, "curX", jsFloat(target_x));
+                        * = JS_SetPropertyStr(ctx, td_state, "curY", jsFloat(target_y));
                     }
-                    let hit = wtgTdHitTest(ctx, doc, cx, cy);
-                    wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, cur_buttons);
-                    // Re-hit-test if mouseover/mouseenter disconnected the target
-                    if (!wtgTdIsConnected(ctx, hit)) {
-                        JS_FreeValue(ctx, hit);
-                        hit = wtgTdHitTest(ctx, doc, cx, cy);
+                    if (!touch_active) {
+                        JS_FreeValue(ctx, touch_target);
+                        JS_FreeValue(ctx, touch_win);
+                        JS_FreeValue(ctx, touch_doc);
+                        touch_win = JS_DupValue(ctx, move_win);
+                        touch_doc = JS_DupValue(ctx, move_doc);
+                        if (origin_is_obj) {
+                            touch_target = JS_DupValue(ctx, origin);
+                        } else {
+                            touch_target = wtgTdHitTest(ctx, move_doc, target_x, target_y);
+                        }
+                    } else {
+                        const scroll_dx = -(target_x - touch_last_x);
+                        const scroll_dy = -(target_y - touch_last_y);
+                        touch_last_x = target_x;
+                        touch_last_y = target_y;
+                        const not_canceled = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchmove");
+                        if (not_canceled && (scroll_dx != 0.0 || scroll_dy != 0.0) && wtgIsObj(touch_target)) {
+                            let empty_f: [0]JSValue = [];
+                            wtgTdPerformWheelScroll(
+                                ctx,
+                                alloc,
+                                touch_win,
+                                touch_doc,
+                                global,
+                                touch_target,
+                                scroll_dx,
+                                scroll_dy,
+                                empty_f[0..0],
+                                empty_f[0..0],
+                                empty_f[0..0],
+                            );
+                        }
                     }
-                    if (wtgIsObj(hit)) {
-                        * = wtgTdDispatchMouse(ctx, win, hit, "pointermove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
-                        * = wtgTdDispatchMouse(ctx, win, hit, "mousemove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
+                    JS_FreeValue(ctx, origin);
+                } else {
+                    JS_FreeValue(ctx, origin);
+                    if (wtgIsObj(sb_target)) {
+                        const drag_dy = target_y - sb_down_y;
+                        sb_down_y = target_y;
+                        if (drag_dy != 0.0) {
+                            sb_dragged = true;
+                            const ch = wtgTdGetNumProp(ctx, sb_target, "clientHeight", 100.0);
+                            const sh = wtgTdGetNumProp(ctx, sb_target, "scrollHeight", 100.0);
+                            const ratio = if (ch > 0.0 && sh > ch) sh / ch else 1.0;
+                            const cur_st = wtgTdGetNumProp(ctx, sb_target, "scrollTop", 0.0);
+                            const next_st = @max(0.0, @min(sh - ch, cur_st + drag_dy * ratio));
+                            unsafe { * = JS_SetPropertyStr(ctx, sb_target, "scrollTop", jsFloat(next_st)); }
+                        }
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, td_state, "curX", jsFloat(target_x));
+                            * = JS_SetPropertyStr(ctx, td_state, "curY", jsFloat(target_y));
+                        }
+                    } else {
+                        let steps: u32 = 1;
+                        if (duration > 16.0) {
+                            const raw_steps = @as(u32, @intFromFloat(duration / 16.0));
+                            steps = if (raw_steps < 2) 2 else if (raw_steps > 40) 40 else raw_steps;
+                        }
+                        const cur_buttons = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+                        let st_i: u32 = 1;
+                        while (st_i <= steps) : (st_i += 1) {
+                            const frac = @as(f64, @floatFromInt(st_i)) / @as(f64, @floatFromInt(steps));
+                            const cx = start_x + (target_x - start_x) * frac;
+                            const cy = start_y + (target_y - start_y) * frac;
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, td_state, "curX", jsFloat(cx));
+                                * = JS_SetPropertyStr(ctx, td_state, "curY", jsFloat(cy));
+                            }
+                            let hit = wtgTdHitTest(ctx, move_doc, cx, cy);
+                            wtgTdUpdateHover(ctx, alloc, move_win, td_state, hit, cx, cy, cur_buttons);
+                            // Re-hit-test if mouseover/mouseenter disconnected the target
+                            if (!wtgTdIsConnected(ctx, hit)) {
+                                JS_FreeValue(ctx, hit);
+                                hit = wtgTdHitTest(ctx, move_doc, cx, cy);
+                            }
+                            if (wtgIsObj(hit)) {
+                                * = wtgTdDispatchMouse(ctx, move_win, hit, "pointermove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
+                                * = wtgTdDispatchMouse(ctx, move_win, hit, "mousemove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
+                            }
+                            JS_FreeValue(ctx, hit);
+                        }
                     }
-                    JS_FreeValue(ctx, hit);
                 }
             } else if (std.mem.eql(u8, type_s, "pointerDown")) {
-                const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
-                const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
-                const new_btns = old_btns | wtgTdButtonBit(btn);
-                unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
                 const cx = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
                 const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
-                const hit = wtgTdHitTest(ctx, doc, cx, cy);
-                defer JS_FreeValue(ctx, hit);
-                wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
-                if (wtgIsObj(hit)) {
-                    * = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                    * = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                    unsafe {
-                        * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", JS_DupValue(ctx, hit));
-                        * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(btn));
+                if (is_touch_src) {
+                    if (!wtgIsObj(touch_target)) {
+                        JS_FreeValue(ctx, touch_target);
+                        JS_FreeValue(ctx, touch_win);
+                        JS_FreeValue(ctx, touch_doc);
+                        touch_win = JS_DupValue(ctx, win);
+                        touch_doc = JS_DupValue(ctx, doc);
+                        touch_target = wtgTdHitTest(ctx, doc, cx, cy);
                     }
-                }
-            } else if (std.mem.eql(u8, type_s, "pointerUp")) {
-                const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
-                const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
-                const new_btns = old_btns & ~wtgTdButtonBit(btn);
-                unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
-                const cx = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
-                const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
-                const hit = wtgTdHitTest(ctx, doc, cx, cy);
-                defer JS_FreeValue(ctx, hit);
-                wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
-                if (wtgIsObj(hit)) {
-                    * = wtgTdDispatchMouse(ctx, win, hit, "pointerup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                    * = wtgTdDispatchMouse(ctx, win, hit, "mouseup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                    const last_down = unsafe { JS_GetPropertyStr(ctx, td_state, "lastDownTarget") };
-                    const last_btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "lastDownButton", -1.0)));
-                    if (last_btn == btn && wtgIsObj(last_down)) {
-                        const click_type = if (btn == 0) "click" else "auxclick";
-                        if (wtgSameObj(last_down, hit)) {
-                            * = wtgTdDispatchMouse(ctx, win, hit, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                        } else if (wtgTdIsConnected(ctx, last_down)) {
-                            // Find lowest common ancestor
-                            let c1 = wtgTdCollectAncestors(ctx, alloc, last_down);
-                            defer wtgTdFreeChain(ctx, alloc, &c1);
-                            let c2 = wtgTdCollectAncestors(ctx, alloc, hit);
-                            defer wtgTdFreeChain(ctx, alloc, &c2);
-                            for (anc of c1.items) {
-                                if (wtgTdChainContains(c2.items, anc)) {
-                                    * = wtgTdDispatchMouse(ctx, win, anc, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                                    break;
-                                }
+                    touch_active = true;
+                    touch_last_x = cx;
+                    touch_last_y = cy;
+                    if (wtgIsObj(touch_target)) {
+                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchstart");
+                        * = wtgTdDispatchMouse(ctx, touch_win, touch_target, "pointerdown", true, true, cx, cy, 0, 1, 1, jsNull(), td_state);
+                    }
+                } else {
+                    const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
+                    const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+                    const new_btns = old_btns | wtgTdButtonBit(btn);
+                    unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
+                    const sb_hit = wtgTdFindScrollbarTarget(ctx, doc, cx, cy);
+                    if (wtgIsObj(sb_hit)) {
+                        JS_FreeValue(ctx, sb_target);
+                        sb_target = sb_hit;
+                        sb_down_y = cy;
+                        sb_dragged = false;
+                    } else {
+                        JS_FreeValue(ctx, sb_hit);
+                        const hit = wtgTdHitTest(ctx, doc, cx, cy);
+                        defer JS_FreeValue(ctx, hit);
+                        wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
+                        if (wtgIsObj(hit)) {
+                            * = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            * = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", JS_DupValue(ctx, hit));
+                                * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(btn));
                             }
                         }
                     }
-                    JS_FreeValue(ctx, last_down);
                 }
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", jsNull());
-                    * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(-1));
+            } else if (std.mem.eql(u8, type_s, "pointerUp")) {
+                const cx = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
+                const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
+                if (is_touch_src) {
+                    if (wtgIsObj(touch_target)) {
+                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchend");
+                        * = wtgTdDispatchMouse(ctx, touch_win, touch_target, "pointerup", true, true, cx, cy, 0, 0, 1, jsNull(), td_state);
+                    }
+                    touch_active = false;
+                } else if (wtgIsObj(sb_target)) {
+                    if (!sb_dragged) {
+                        const ch = wtgTdGetNumProp(ctx, sb_target, "clientHeight", 100.0);
+                        const sh = wtgTdGetNumProp(ctx, sb_target, "scrollHeight", 100.0);
+                        const cur_st = wtgTdGetNumProp(ctx, sb_target, "scrollTop", 0.0);
+                        const step = @max(40.0, ch * 0.8);
+                        const next_st = @max(0.0, @min(sh - ch, cur_st + step));
+                        unsafe { * = JS_SetPropertyStr(ctx, sb_target, "scrollTop", jsFloat(next_st)); }
+                    }
+                    JS_FreeValue(ctx, sb_target);
+                    sb_target = jsNull();
+                    sb_dragged = false;
+                    const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
+                    const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+                    const new_btns = old_btns & ~wtgTdButtonBit(btn);
+                    unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
+                } else {
+                    const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
+                    const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+                    const new_btns = old_btns & ~wtgTdButtonBit(btn);
+                    unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
+                    const hit = wtgTdHitTest(ctx, doc, cx, cy);
+                    defer JS_FreeValue(ctx, hit);
+                    wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
+                    if (wtgIsObj(hit)) {
+                        * = wtgTdDispatchMouse(ctx, win, hit, "pointerup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                        * = wtgTdDispatchMouse(ctx, win, hit, "mouseup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                        const last_down = unsafe { JS_GetPropertyStr(ctx, td_state, "lastDownTarget") };
+                        const last_btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "lastDownButton", -1.0)));
+                        if (last_btn == btn && wtgIsObj(last_down)) {
+                            const click_type = if (btn == 0) "click" else "auxclick";
+                            if (wtgSameObj(last_down, hit)) {
+                                * = wtgTdDispatchMouse(ctx, win, hit, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            } else if (wtgTdIsConnected(ctx, last_down)) {
+                                // Find lowest common ancestor
+                                let c1 = wtgTdCollectAncestors(ctx, alloc, last_down);
+                                defer wtgTdFreeChain(ctx, alloc, &c1);
+                                let c2 = wtgTdCollectAncestors(ctx, alloc, hit);
+                                defer wtgTdFreeChain(ctx, alloc, &c2);
+                                for (anc of c1.items) {
+                                    if (wtgTdChainContains(c2.items, anc)) {
+                                        * = wtgTdDispatchMouse(ctx, win, anc, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, last_down);
+                    }
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", jsNull());
+                        * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(-1));
+                    }
                 }
             } else if (std.mem.eql(u8, type_s, "keyDown") || std.mem.eql(u8, type_s, "keyUp")) {
                 const is_down = std.mem.eql(u8, type_s, "keyDown");
@@ -8462,6 +9084,18 @@ fn wtgTdPerformWheelScroll(
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\xbd") || std.mem.eql(u8, val_s, "Meta")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "metaKey", jsBool(is_down)); }
                     key_name = "Meta";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8f")) {
+                    key_name = "PageDown";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8e")) {
+                    key_name = "PageUp";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x95")) {
+                    key_name = "ArrowDown";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x93")) {
+                    key_name = "ArrowUp";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x94")) {
+                    key_name = "ArrowRight";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x92")) {
+                    key_name = "ArrowLeft";
                 }
                 let ktarget = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
                 if (!wtgIsObj(ktarget)) {
@@ -8477,6 +9111,7 @@ fn wtgTdPerformWheelScroll(
                 defer JS_FreeValue(ctx, kdisp);
                 const kctor = unsafe { JS_GetPropertyStr(ctx, win, "KeyboardEvent") };
                 defer JS_FreeValue(ctx, kctor);
+                let not_canceled = true;
                 if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
                     const kinit = JS_NewObject(ctx);
                     defer JS_FreeValue(ctx, kinit);
@@ -8497,10 +9132,14 @@ fn wtgTdPerformWheelScroll(
                         const kd_args: [1]JSValue = [kev];
                         const kr = unsafe { JS_Call(ctx, kdisp, ktarget, 1, @ptrCast(&kd_args[0])) };
                         if (jsIsException(kr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr);
+                        not_canceled = !wtgTdGetBoolProp(ctx, kev, "defaultPrevented");
                         JS_FreeValue(ctx, kev);
                     } else {
                         wtgClearExc(ctx);
                     }
+                }
+                if (is_down && not_canceled) {
+                    wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
                 }
             } else if (std.mem.eql(u8, type_s, "scroll")) {
                 const off_x = wtgTdGetNumProp(ctx, act, "x", 0.0);
@@ -8568,6 +9207,16 @@ fn wtgTdPerformWheelScroll(
                     JS_FreeValue(ctx, wheel_tx_doc);
                     JS_FreeValue(ctx, wheel_tx_parent);
                     JS_FreeValue(ctx, wheel_tx_prev);
+                    let rfi: usize = 0;
+                    while (rfi < wheel_tx_frame_depth) : (rfi += 1) {
+                        JS_FreeValue(ctx, wheel_tx_frames[rfi]);
+                        JS_FreeValue(ctx, wheel_tx_frame_wins[rfi]);
+                        JS_FreeValue(ctx, wheel_tx_frame_docs[rfi]);
+                        wheel_tx_frames[rfi] = jsNull();
+                        wheel_tx_frame_wins[rfi] = jsNull();
+                        wheel_tx_frame_docs[rfi] = jsNull();
+                    }
+                    wheel_tx_frame_depth = 0;
                     wheel_tx_target = jsNull();
                     wheel_tx_win = JS_DupValue(ctx, origin_win);
                     wheel_tx_doc = JS_DupValue(ctx, origin_doc);
@@ -8580,8 +9229,7 @@ fn wtgTdPerformWheelScroll(
                         hit = JS_DupValue(ctx, origin);
                     }
                     // Route into nested iframes if hit target is an iframe element
-                    let frame_depth: u32 = 0;
-                    while (wtgIsObj(hit) && frame_depth < 8) : (frame_depth += 1) {
+                    while (wtgIsObj(hit) && wheel_tx_frame_depth < 8) {
                         const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
                         if (!wtgIsObj(cdoc)) {
                             JS_FreeValue(ctx, cdoc);
@@ -8612,13 +9260,15 @@ fn wtgTdPerformWheelScroll(
                         }
                         JS_FreeValue(ctx, fgbcr);
 
+                        wheel_tx_frames[wheel_tx_frame_depth] = hit;
+                        wheel_tx_frame_wins[wheel_tx_frame_depth] = wheel_tx_win;
+                        wheel_tx_frame_docs[wheel_tx_frame_depth] = wheel_tx_doc;
+                        wheel_tx_frame_depth += 1;
+
                         cur_client_x -= fl;
                         cur_client_y -= ft;
-                        JS_FreeValue(ctx, wheel_tx_doc);
-                        JS_FreeValue(ctx, wheel_tx_win);
                         wheel_tx_doc = cdoc;
                         wheel_tx_win = cwin;
-                        JS_FreeValue(ctx, hit);
                         hit = wtgTdHitTest(ctx, wheel_tx_doc, cur_client_x, cur_client_y);
                     }
                     // Wheel event transactions target elements, not text nodes
@@ -8660,6 +9310,9 @@ fn wtgTdPerformWheelScroll(
                             wheel_tx_target,
                             delta_x,
                             delta_y,
+                            wheel_tx_frames[0..wheel_tx_frame_depth],
+                            wheel_tx_frame_wins[0..wheel_tx_frame_depth],
+                            wheel_tx_frame_docs[0..wheel_tx_frame_depth],
                         );
                     }
                 }
@@ -8823,7 +9476,8 @@ fn wtgTdPerformWheelScroll(
 
         const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };
         const orig_as = unsafe { JS_GetPropertyStr(ctx, v, "action_sequence") };
-        if (!already && (JS_IsFunction(ctx, orig_click) || JS_IsFunction(ctx, orig_as))) {
+        const orig_sk = unsafe { JS_GetPropertyStr(ctx, v, "send_keys") };
+        if (!already && (JS_IsFunction(ctx, orig_click) || JS_IsFunction(ctx, orig_as) || JS_IsFunction(ctx, orig_sk))) {
             unsafe { * = JS_SetPropertyStr(ctx, v, "__capsurf_wrapped", jsBool(true)); }
             if (JS_IsFunction(ctx, orig_click)) {
                 let fd: [2]JSValue = [ v, orig_click ];
@@ -8835,9 +9489,15 @@ fn wtgTdPerformWheelScroll(
                 const new_as = unsafe { JS_NewCFunctionData2(ctx, wtgTdActionSequence, "action_sequence", 2, 0, 2, @ptrCast(&fd_as[0])) };
                 unsafe { * = JS_SetPropertyStr(ctx, v, "action_sequence", new_as); }
             }
+            if (JS_IsFunction(ctx, orig_sk)) {
+                let fd_sk: [2]JSValue = [ v, orig_sk ];
+                const new_sk = unsafe { JS_NewCFunctionData2(ctx, wtgTdSendKeys, "send_keys", 2, 0, 2, @ptrCast(&fd_sk[0])) };
+                unsafe { * = JS_SetPropertyStr(ctx, v, "send_keys", new_sk); }
+            }
         }
         JS_FreeValue(ctx, orig_click);
         JS_FreeValue(ctx, orig_as);
+        JS_FreeValue(ctx, orig_sk);
 
         const bidi_obj = unsafe { JS_GetPropertyStr(ctx, v, "bidi") };
         if (wtgIsObj(bidi_obj)) {

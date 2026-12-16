@@ -451,13 +451,21 @@ fn ma_extractCalcDim(
         return MoliCalcDim{};
     }
     const pct_ratio = (px100 - px0) / 100.0;
-    if (pct_ratio == 0.0) {
+    const has_pct = (l.calc_expr.len > 0 && std.mem.indexOfScalar(u8, l.calc_expr, '%') != null);
+    if (!has_pct && pct_ratio == 0.0) {
         return MoliCalcDim{};
     }
     return MoliCalcDim{
         has_calc: true,
+        has_percent: has_pct || pct_ratio != 0.0,
         px: px0,
         pct_ratio: pct_ratio,
+        expr: l.calc_expr,
+        font_px: font_px,
+        root_font_px: root_font_px,
+        viewport_w: viewport_w,
+        viewport_h: viewport_h,
+        is_vertical: is_vertical,
     };
 }
 
@@ -631,11 +639,17 @@ fn ma_mapDimValue(
         return stylo.DimValue.autoVal();
     }
     if (l.is_calc) {
-        const px100 = l.resolvePxWithWritingMode(100.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
-        if (std.math.isFinite(px100)) {
-            const pct_ratio = (px100 - px) / 100.0;
-            if (px == 0.0 && pct_ratio != 0.0) {
-                return stylo.DimValue.percent(pct_ratio * 100.0);
+        const expr_trim = ma_trimAscii(l.calc_expr);
+        const is_plain_calc = expr_trim.len >= 5
+            && std.ascii.startsWithIgnoreCase(expr_trim, "calc(")
+            && std.mem.indexOfScalar(u8, expr_trim, ',') == null;
+        if (is_plain_calc) {
+            const px100 = l.resolvePxWithWritingMode(100.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
+            if (std.math.isFinite(px100)) {
+                const pct_ratio = (px100 - px) / 100.0;
+                if (px == 0.0 && pct_ratio != 0.0) {
+                    return stylo.DimValue.percent(pct_ratio * 100.0);
+                }
             }
         }
     }
@@ -1142,6 +1156,10 @@ pub fn computeMoliProjectedBoxesWithSticky(
             margin_right_calc: ma_extractCalcDim(cs.margin_right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             margin_top_calc: ma_extractCalcDim(cs.margin_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             margin_bottom_calc: ma_extractCalcDim(cs.margin_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            padding_left_calc: ma_extractCalcDim(cs.padding_left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            padding_right_calc: ma_extractCalcDim(cs.padding_right, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            padding_top_calc: ma_extractCalcDim(cs.padding_top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            padding_bottom_calc: ma_extractCalcDim(cs.padding_bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             top_calc: ma_extractCalcDim(cs.top, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             bottom_calc: ma_extractCalcDim(cs.bottom, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             left_calc: ma_extractCalcDim(cs.left, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),

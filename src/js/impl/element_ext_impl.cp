@@ -1664,6 +1664,9 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     * = this_val;
     * = magic;
     const el = unsafe { func_data[0] };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const had_box = extHasLayoutBox(ctx, global, el);
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const sa = JS_GetPropertyStr(ctx, el, "setAttribute");
     if (JS_IsFunction(ctx, sa)) {
@@ -1683,6 +1686,9 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     const res = extCallGlobal1(ctx, "__capsurf_notifyCssStyleChange", el);
     if (jsIsException(res)) extClearExc(ctx);
     JS_FreeValue(ctx, res);
+    if (!had_box && extHasLayoutBox(ctx, global, el)) {
+        extReconcileMandatoryScrollSnap(ctx, global, el);
+    }
     return jsUndefined();
 }
 
@@ -4520,6 +4526,70 @@ fn extApplyScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue, target: f64
     return target;
 }
 
+fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    if (extIsDocElementForOwner(ctx, global, el)) return;
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return;
+
+    let gargs: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return;
+
+    let sst_buf: [64]u8 = [0; 64];
+    let sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scrollSnapType", sst_buf[0..]));
+    if (sst.len == 0) sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scroll-snap-type", sst_buf[0..]));
+    if (sst.len == 0 || std.mem.indexOf(u8, sst, "mandatory") == null) return;
+
+    let changed = false;
+    if (extHasScrollBox(ctx, global, el, "overflowY", "overflow-y")) {
+        const sh_v = JS_GetPropertyStr(ctx, el, "scrollHeight");
+        const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
+        const max_y = @max(0.0, extGetFloat64(ctx, sh_v) - extGetFloat64(ctx, ch_v));
+        JS_FreeValue(ctx, sh_v);
+        JS_FreeValue(ctx, ch_v);
+        if (max_y > 0.0) {
+            const prev_v = JS_GetPropertyStr(ctx, el, "_scrollTop");
+            const cur_y = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+            JS_FreeValue(ctx, prev_v);
+            const is_neg_y = extIsNegativeScrollAxis(ctx, global, el, true);
+            const snapped_y = extApplyScrollSnap(ctx, global, el, cur_y, max_y, true, is_neg_y);
+            if (snapped_y != cur_y) {
+                * = JS_SetPropertyStr(ctx, el, "_scrollTop", jsFloat(snapped_y));
+                changed = true;
+            }
+        }
+    }
+    if (extHasScrollBox(ctx, global, el, "overflowX", "overflow-x")) {
+        const sw_v = JS_GetPropertyStr(ctx, el, "scrollWidth");
+        const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
+        const max_x = @max(0.0, extGetFloat64(ctx, sw_v) - extGetFloat64(ctx, cw_v));
+        JS_FreeValue(ctx, sw_v);
+        JS_FreeValue(ctx, cw_v);
+        if (max_x > 0.0) {
+            const prev_v = JS_GetPropertyStr(ctx, el, "_scrollLeft");
+            const cur_x = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+            JS_FreeValue(ctx, prev_v);
+            const is_neg_x = extIsNegativeScrollAxis(ctx, global, el, false);
+            const snapped_x = extApplyScrollSnap(ctx, global, el, cur_x, max_x, false, is_neg_x);
+            if (snapped_x != cur_x) {
+                * = JS_SetPropertyStr(ctx, el, "_scrollLeft", jsFloat(snapped_x));
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        extTriggerScrollEvents(ctx, el);
+    }
+}
+
 fn extIsDocElementForOwner(ctx: *JSContext, global: JSValue, el: JSValue): bool {
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) {
@@ -6276,7 +6346,25 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 
     if (JS_IsFunction(ctx, st.orig_scroll_height_get)) {
         let dummy: [1]JSValue = [jsUndefined()];
-        return unsafe { JS_Call(ctx, st.orig_scroll_height_get, this_val, 0, @ptrCast(&dummy[0])) };
+        const orig_h = unsafe { JS_Call(ctx, st.orig_scroll_height_get, this_val, 0, @ptrCast(&dummy[0])) };
+        if (!jsIsException(orig_h) && extIsDocElementForOwner(ctx, global, this_val) && JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {
+            const oh = extGetFloat64(ctx, orig_h);
+            const rc = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, this_val, 0, @ptrCast(&dummy[0])) };
+            if (!jsIsException(rc) && rc.tag == JS_TAG_OBJECT) {
+                const rh_v = JS_GetPropertyStr(ctx, rc, "height");
+                const rh = extGetFloat64(ctx, rh_v);
+                JS_FreeValue(ctx, rh_v);
+                JS_FreeValue(ctx, rc);
+                if (rh > oh) {
+                    JS_FreeValue(ctx, orig_h);
+                    return jsFloat(@round(rh));
+                }
+            } else {
+                if (jsIsException(rc)) extClearExc(ctx);
+                JS_FreeValue(ctx, rc);
+            }
+        }
+        return orig_h;
     }
 
     const doc = JS_GetPropertyStr(ctx, global, "document");
@@ -6323,10 +6411,33 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     if (JS_IsFunction(ctx, st.orig_scroll_width_get)) {
         let dummy: [1]JSValue = [jsUndefined()];
         const orig_w = unsafe { JS_Call(ctx, st.orig_scroll_width_get, this_val, 0, @ptrCast(&dummy[0])) };
-        if (min_w > 0.0 && !jsIsException(orig_w)) {
-            const ow = extGetFloat64(ctx, orig_w);
-            JS_FreeValue(ctx, orig_w);
-            return jsFloat(@round(@max(ow, min_w)));
+        if (!jsIsException(orig_w)) {
+            let ow = extGetFloat64(ctx, orig_w);
+            let updated = false;
+            if (min_w > ow) {
+                ow = min_w;
+                updated = true;
+            }
+            if (extIsDocElementForOwner(ctx, global, this_val) && JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {
+                const rc = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, this_val, 0, @ptrCast(&dummy[0])) };
+                if (!jsIsException(rc) && rc.tag == JS_TAG_OBJECT) {
+                    const rw_v = JS_GetPropertyStr(ctx, rc, "width");
+                    const rw = extGetFloat64(ctx, rw_v);
+                    JS_FreeValue(ctx, rw_v);
+                    JS_FreeValue(ctx, rc);
+                    if (rw > ow) {
+                        ow = rw;
+                        updated = true;
+                    }
+                } else {
+                    if (jsIsException(rc)) extClearExc(ctx);
+                    JS_FreeValue(ctx, rc);
+                }
+            }
+            if (updated) {
+                JS_FreeValue(ctx, orig_w);
+                return jsFloat(@round(ow));
+            }
         }
         return orig_w;
     }

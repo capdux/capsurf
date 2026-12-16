@@ -8579,3 +8579,8 @@
 ## Phase 1716 (2026-12-16) — Recursive-Descent `CalcEvalParser`, `var()` Interning & `place-*: inherit` (`+17/-1 = +16 NET`, `10,389 PASS = 88.1%`!)
 - `src/css/cascade.cp`: Full CSS-wide keyword (`inherit`/`initial`/`unset`) support for `place-content`/`place-items`/`place-self` (`grid/alignment` +4); interned `var()` expansion buffers to TLS pool to fix dangling stack slices; paren-aware `margin`/`padding` shorthand expansion; zero-allocation recursive-descent `CalcEvalParser` (`calc`/`min`/`max`/`clamp`/`round`/`mod`/`rem`/trig/log/exp/pow/sqrt/hypot); native `lh`/`rlh` parent line-height units (`css-values` 167→178/270, `css-variables` 219/224).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,389/11,795 = 88.1%`, `FAIL=1,305`, `subtests PASS=1,631,189`).
+
+## Phase 1717 (2026-12-16) — Nonlinear `min/max/clamp`, Scrolling Wheel/Touch/Chain & Popup (`+14 PASS / 0 REG`, `10,403 PASS = 88.2%`, `FAIL < 1,300`!)
+- `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: Exact nonlinear `min()`/`max()`/`clamp()` evaluation against containing-block basis, `padding_*_calc`, relative `left_calc`/`right_calc`, non-definite `% calc` auto fallback, dual-state subgrid proxy measurement (`css-values` 178→185/270, +7, 0 reg).
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Root `documentElement` explicit `scrollWidth`/`scrollHeight`, post-`display:none` mandatory scroll snap, native `wtgTdActionSequence` Wheel/Touch/Scrollbar/Key scrolling + cross-iframe scroll chaining, popup `defaultView` & viewport props (`dom/events/scrolling` 15→21/34 +6, `intersection-observer` 97/111 +1, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,403/11,795 = 88.2%`, `FAIL=1,291`, `subtests PASS=1,631,209`).
