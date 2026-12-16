@@ -1488,6 +1488,60 @@ fn setGlobalCurrentEvent(ctx: *JSContext, core: *EventsCoreState, ev: JSValue) {
     return jsUndefined();
 }
 
+fn isWindowDetachedNative(ctx: *JSContext, global: JSValue, win: JSValue): bool {
+    if (win.tag != JS_TAG_OBJECT) return false;
+    if (jsSameObj(win, global)) return false;
+    const gwin = getPropStr(ctx, global, "window");
+    const same_gwin = gwin.tag == JS_TAG_OBJECT && jsSameObj(win, gwin);
+    JS_FreeValue(ctx, gwin);
+    if (same_gwin) return false;
+
+    const det_v = getPropStr(ctx, win, "_detached");
+    const is_det = jsToBool(ctx, det_v);
+    JS_FreeValue(ctx, det_v);
+    if (is_det) return true;
+
+    const cl_v = getPropStr(ctx, win, "_closed");
+    const is_cl = jsToBool(ctx, cl_v);
+    JS_FreeValue(ctx, cl_v);
+    if (is_cl) return true;
+
+    let fe = getPropStr(ctx, win, "_frameElement");
+    if (fe.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, fe);
+        fe = getPropStr(ctx, win, "frameElement");
+    }
+    if (fe.tag == JS_TAG_OBJECT) {
+        const disc_v = getPropStr(ctx, fe, "_capsurf_disconnected");
+        const is_disc = jsToBool(ctx, disc_v);
+        JS_FreeValue(ctx, disc_v);
+        if (is_disc) {
+            JS_FreeValue(ctx, fe);
+            return true;
+        }
+        const conn_v = getPropStr(ctx, fe, "isConnected");
+        const conn_false = (!jsIsUndefined(conn_v) && !jsIsNull(conn_v) && !jsToBool(ctx, conn_v));
+        JS_FreeValue(ctx, conn_v);
+        JS_FreeValue(ctx, fe);
+        if (conn_false) return true;
+    } else {
+        JS_FreeValue(ctx, fe);
+    }
+
+    const doc_v = getPropStr(ctx, win, "document");
+    if (doc_v.tag == JS_TAG_OBJECT) {
+        const dv_v = getPropStr(ctx, doc_v, "defaultView");
+        const dv_null = jsIsNull(dv_v);
+        JS_FreeValue(ctx, dv_v);
+        JS_FreeValue(ctx, doc_v);
+        if (dv_null) return true;
+    } else {
+        JS_FreeValue(ctx, doc_v);
+    }
+
+    return false;
+}
+
 fn getCallbackRealmNative(ctx: *JSContext, cb: JSValue): JSValue {
     if (isCallableOrObject(ctx, cb)) {
         if (core := getCoreState(ctx)) {
@@ -3062,6 +3116,28 @@ fn invokePhaseEntry(
                         if (s := ev_state) s.in_passive_listener = item.passive;
 
                         const cb_realm = getCallbackRealmNative(ctx, item.callback);
+                        if (!std.mem.eql(u8, lookup_type, "unload") &&
+                            !std.mem.eql(u8, lookup_type, "pagehide") &&
+                            !std.mem.eql(u8, lookup_type, "beforeunload")) {
+                            let skip_detached = isWindowDetachedNative(ctx, global, cb_realm);
+                            if (!skip_detached && isGlobalOrWindow(ctx, cb_realm)) {
+                                const stk = getPropStr(ctx, global, "__capsurf_active_window_stack");
+                                if (stk.tag == JS_TAG_OBJECT) {
+                                    const slen = getArrayLength(ctx, stk);
+                                    if (slen > 0) {
+                                        const top_w = JS_GetPropertyUint32(ctx, stk, slen - 1);
+                                        if (isWindowDetachedNative(ctx, global, top_w)) skip_detached = true;
+                                        JS_FreeValue(ctx, top_w);
+                                    }
+                                }
+                                JS_FreeValue(ctx, stk);
+                            }
+                            if (skip_detached) {
+                                if (s := ev_state) s.in_passive_listener = prev_passive;
+                                JS_FreeValue(ctx, cb_realm);
+                                continue;
+                            }
+                        }
                         const saved_realm_ev = if (isGlobalOrWindow(ctx, cb_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, cb_realm, "event");
                         if (isGlobalOrWindow(ctx, cb_realm)) {
                             setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);

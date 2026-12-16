@@ -8806,3 +8806,11 @@
 - `src/js/impl/html_classes_batch2_impl.cp`: Define `HTMLObjectElement.prototype.data` URL-reflecting getter/setter (`historical.sub.xhtml` `20/20 PASS`).
 - `src/layout/taffy_driver.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`, `src/js/impl/node_dom_core_impl.cp`: Extract `td_computeInlineCbRect`, add `position-area` default computed value, canonicalize parent `inherit()` registered custom prop value, and schedule `slotchange` on removed `<slot>` subtrees.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,625/11,795 = 90.08%`, `FAIL=1,170`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,492`).
+
+### Phase 1782 — 4-File 1-Subtest Slam (2026-12-16)
+- `src/js/impl/performance_impl.cp`: Throw `Illegal constructor` in `qjs_perf_ctor` and add `[Replaceable]` setter + receiver check on `window.performance` (`hr-time/idlharness.any.html` `29/29 PASS`).
+- `src/js/impl/window_tail_globals_impl.cp`: Dispatch trusted `mousedown`/`mouseup` before `orig_click` in `wtgTdClick` (`Event-dispatch-redispatch.html` `4/4 PASS`).
+- `src/eval/wpt_native_runner.cp`: Default missing specifier arg in `wptNativeImportMetaResolve` to `"undefined"` (`import-meta-resolve-importmap.html` `4/4 PASS`).
+- `src/layout/taffy_driver.cp`: Set `align_self = .FlexStart` on empty inline elements in horizontal `has_br_child` flex rows (`offsetTopLeft-empty-inline.html` `3/3 PASS`) and pre-resolve `column-gap` in percentage-gap probe.
+- `src/js/impl/events_core_impl.cp`, `src/layout/inline_ifc.cp`: Skip ordinary listeners on detached realm windows; check `can_break_before` after `CloseSpan` in `ifc_measureUnbreakableCluster`.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,629/11,795 = 90.11%`, `FAIL=1,166`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,497`).

@@ -1788,7 +1788,7 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
 
 @c fn qjs_perf_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
-    return makePerformanceInstance(ctx, g_origin_mono_ns, g_origin_epoch_ms);
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_perf_get_time_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2234,8 +2234,26 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
 // ---------------------------------------------------------------------------
 
 @c fn qjs_global_get_performance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = argc; * = argv; * = magic;
+    * = argc; * = argv; * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const same_global = (this_val.tag == global.tag) && unsafe { this_val.u.uint64 == global.u.uint64 };
+    if (!jsIsUndefined(this_val) && !jsIsNull(this_val) && !same_global) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     return unsafe { JS_DupValue(ctx, func_data[0]) };
+}
+
+@c fn qjs_global_set_performance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const val = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const same_global = (this_val.tag == global.tag) && unsafe { this_val.u.uint64 == global.u.uint64 };
+    if (!jsIsUndefined(this_val) && !jsIsNull(this_val) && !same_global) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, "performance", JS_DupValue(ctx, val), JS_PROP_C_W_E); }
+    return jsUndefined();
 }
 
 @c fn qjs_global_get_cross_origin_isolated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2494,8 +2512,9 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const perf_instance = makePerformanceInstance(ctx, ctx_origin_mono_ns, ctx_origin_epoch_ms);
     let perf_data_arr: [1]JSValue = [perf_instance];
     const perf_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_global_get_performance, "get performance", 0, 0, 1, @ptrCast(&perf_data_arr[0])) };
+    const perf_setter = unsafe { JS_NewCFunction2(ctx, qjs_global_set_performance, "set performance", 1, 0, 0) };
     const perf_atom = unsafe { JS_NewAtom(ctx, "performance") };
-    unsafe { * = JS_DefinePropertyGetSet(ctx, global_obj, perf_atom, perf_getter, jsUndefined(), JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyGetSet(ctx, global_obj, perf_atom, perf_getter, perf_setter, JS_PROP_C_W_E); }
     unsafe { JS_FreeAtom(ctx, perf_atom); }
     JS_FreeValue(ctx, perf_instance);
 

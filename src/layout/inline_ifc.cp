@@ -2035,7 +2035,16 @@ fn ifc_leadingUnbreakableWidth(
         }
         if (tok.kind == .CloseSpan) {
             width += tok.width;
-            if (saw_content) break;
+            if (saw_content) {
+                if (idx + 1 < tokens.len) {
+                    const nxt = tokens[idx + 1];
+                    if (nxt.kind == .Space || nxt.kind == .Tab || nxt.kind == .HardBreak || nxt.can_break_before) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
             continue;
         }
         if (saw_content && tok.can_break_before) {

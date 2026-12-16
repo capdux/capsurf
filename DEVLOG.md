@@ -6260,3 +6260,7 @@
 - 再斩 **`+3 PASS / +6 子测试 / 0 回退`** → **`10,625 / 11,795 = 90.08%`**（`FAIL=1,170`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,492`）：`reflection-forms-weekmonth.html` (`1579/1579`)、`selection/idlharness.window.html` (`112/112`)、`historical.sub.xhtml` (`20/20`)。
 - `hr-time/idlharness.any.html` 已推进至 `28/29`（仅剩 `[Replaceable]` setter 接收者校验，已就绪待 Phase 1782 验收）。
 - 回退了 `editing_modelcontext_impl.cp`（`italic.html?2001-last` 恢复 `72/73`），保持 0 新增回退。
+
+### Phase 1782 (2026-12-16)
+- 再斩 **`+4 PASS / +5 子测试 / 0 新增回退`** → **`10,629 / 11,795 = 90.11%`**（`FAIL=1,166`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,497`）：`hr-time/idlharness.any.html` (`29/29`)、`dom/events/Event-dispatch-redispatch.html` (`4/4`)、`import-meta-resolve-importmap.html` (`4/4`)、`offsetTopLeft-empty-inline.html` (`3/3`)。
+- 恢复后累计（Phase 1780 → 1782）：**`10,621 → 10,629 (+8 PASS / +12 子测试 / 0 新增回退)`**。

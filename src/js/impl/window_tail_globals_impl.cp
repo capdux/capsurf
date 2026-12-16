@@ -7998,27 +7998,6 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
     const in_auto = unsafe { JS_GetPropertyStr(ctx, v, "in_automation") };
     const is_auto = jsToBool(ctx, in_auto);
     JS_FreeValue(ctx, in_auto);
-    if (is_auto) {
-        let ua_win = JS_DupValue(ctx, global);
-        if (wtgIsObj(element)) {
-            const edoc = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
-            if (wtgIsObj(edoc)) {
-                const dv = unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") };
-                if (wtgIsObj(dv)) {
-                    JS_FreeValue(ctx, ua_win);
-                    ua_win = dv;
-                } else {
-                    JS_FreeValue(ctx, dv);
-                }
-            }
-            JS_FreeValue(ctx, edoc);
-        }
-        wtgGrantTransientUserActivation(ctx, global, ua_win);
-        JS_FreeValue(ctx, ua_win);
-        const args: [2]JSValue = [ element, coords ];
-        return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
-    }
-
     let x_val: f64 = 0.0;
     let y_val: f64 = 0.0;
     if (wtgIsObj(coords)) {
@@ -8087,6 +8066,66 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
         hit = JS_DupValue(ctx, element);
     }
     defer JS_FreeValue(ctx, hit);
+
+    if (is_auto) {
+        let ua_win = JS_DupValue(ctx, global);
+        if (wtgIsObj(doc)) {
+            const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+            if (wtgIsObj(dv)) {
+                JS_FreeValue(ctx, ua_win);
+                ua_win = dv;
+            } else {
+                JS_FreeValue(ctx, dv);
+            }
+        }
+        wtgGrantTransientUserActivation(ctx, global, ua_win);
+        if (wtgIsObj(hit)) {
+            let ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MouseEvent") };
+            if (!JS_IsFunction(ctx, ev_ctor)) {
+                JS_FreeValue(ctx, ev_ctor);
+                ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+            }
+            const tdisp = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatchTrustedEvent") };
+            if (JS_IsFunction(ctx, ev_ctor) && JS_IsFunction(ctx, tdisp)) {
+                let phase: usize = 0;
+                while (phase < 2) : (phase += 1) {
+                    const ev_name: []const u8 = if (phase == 0) "mousedown" else "mouseup";
+                    const btns: i32 = if (phase == 0) 1 else 0;
+                    const init_obj = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_obj, "view", JS_DupValue(ctx, ua_win));
+                        * = JS_SetPropertyStr(ctx, init_obj, "detail", jsInt(1));
+                        * = JS_SetPropertyStr(ctx, init_obj, "button", jsInt(0));
+                        * = JS_SetPropertyStr(ctx, init_obj, "buttons", jsInt(btns));
+                        * = JS_SetPropertyStr(ctx, init_obj, "clientX", jsFloat(x_val));
+                        * = JS_SetPropertyStr(ctx, init_obj, "clientY", jsFloat(y_val));
+                    }
+                    const ename = jsNewString(ctx, ev_name);
+                    const e_args: [2]JSValue = [ ename, init_obj ];
+                    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+                    JS_FreeValue(ctx, ename);
+                    JS_FreeValue(ctx, init_obj);
+                    if (!jsIsException(ev)) {
+                        const d_args: [2]JSValue = [ hit, ev ];
+                        const r = unsafe { JS_Call(ctx, tdisp, global, 2, @ptrCast(&d_args[0])) };
+                        if (jsIsException(r)) wtgClearExc(ctx);
+                        JS_FreeValue(ctx, r);
+                    } else {
+                        wtgClearExc(ctx);
+                    }
+                    JS_FreeValue(ctx, ev);
+                }
+            }
+            JS_FreeValue(ctx, tdisp);
+            JS_FreeValue(ctx, ev_ctor);
+        }
+        JS_FreeValue(ctx, ua_win);
+        const args: [2]JSValue = [ element, coords ];
+        return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
+    }
 
     if (wtgIsObj(hit)) {
         const disp = unsafe { JS_GetPropertyStr(ctx, hit, "dispatchEvent") };

@@ -9056,7 +9056,26 @@ fn td_buildTaffySubtree(
                         }
                         sk = seg_start;
                         while (sk < ci) : (sk += 1) {
-                            row_children.append(ctx.allocator, child_taffy_ids.items[sk])?;
+                            const c_tid_br = child_taffy_ids.items[sk];
+                            if (!is_vert_wm) {
+                                const cb_id_br = child_box_ids.items[sk];
+                                if (cb_id_br != NULL_BOX_ID && @as(usize, cb_id_br) < ctx.box_tree.nodes.items.len) {
+                                    const cb_br = &ctx.box_tree.nodes.items[@as(usize, cb_id_br)];
+                                    if (cb_br.kind == .Inline && cb_br.first_child == NULL_BOX_ID) {
+                                        if (es := ctx.taffy_tree.style(c_tid_br) catch null) {
+                                            if (es.border.top.resolveOrZero(0.0) == 0.0 && es.border.bottom.resolveOrZero(0.0) == 0.0
+                                                && es.padding.top.resolveOrZero(0.0) == 0.0 && es.padding.bottom.resolveOrZero(0.0) == 0.0
+                                                && es.size.height.isAuto())
+                                            {
+                                                let es_mut = es;
+                                                es_mut.align_self = .FlexStart;
+                                                td_setStylePreservingTracks(ctx, c_tid_br, es_mut)?;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            row_children.append(ctx.allocator, c_tid_br)?;
                         }
                         let row_style = taffy.Style{};
                         row_style.display = .Flex;
@@ -9845,6 +9864,20 @@ fn td_buildTaffySubtree(
             if (need_probe_cg) {
                 const base_cg = if (gp_val.column_gap_calc.has_calc) @max(0.0, gp_val.column_gap_calc.px) else 0.0;
                 probe_s.gap.width = taffy.LengthPercentage.length(base_cg);
+            } else if (style.size.width.kind == .Length
+                && (gp_val.column_gap_pct >= 0.0 || (gp_val.column_gap_calc.has_calc && gp_val.column_gap_calc.pct_ratio != 0.0)))
+            {
+                const probe_pb_w = if (style.box_sizing == .BorderBox)
+                    (style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+                        + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w))
+                else
+                    0.0;
+                const probe_cw = @max(0.0, style.size.width.value - probe_pb_w);
+                const resolved_cg = if (gp_val.column_gap_calc.has_calc)
+                    gp_val.column_gap_calc.resolve(probe_cw)
+                else
+                    probe_cw * (gp_val.column_gap_pct / 100.0);
+                probe_s.gap.width = taffy.LengthPercentage.length(if (resolved_cg > 0.0) resolved_cg else 0.0);
             }
             if (need_probe_rg) {
                 const base_rg = if (gp_val.row_gap_calc.has_calc) @max(0.0, gp_val.row_gap_calc.px) else 0.0;
@@ -9854,7 +9887,10 @@ fn td_buildTaffySubtree(
             const TSize = taffy.Size;
             const TAvail = taffy.AvailableSpace;
             const probe_avail = TSize<TAvail>{
-                width: if (need_probe_cg) TAvail.maxContent() else if (std.math.isFinite(parent_avail_w)) TAvail.definite(parent_avail_w) else TAvail.maxContent(),
+                width: if (need_probe_cg) TAvail.maxContent()
+                    else if (style.size.width.kind == .Length) TAvail.definite(style.size.width.value)
+                    else if (std.math.isFinite(parent_avail_w)) TAvail.definite(parent_avail_w)
+                    else TAvail.maxContent(),
                 height: TAvail.maxContent(),
             };
             ctx.taffy_tree.computeLayoutWithMeasure(tid, probe_avail, td_measureTaffyNode, null)?;

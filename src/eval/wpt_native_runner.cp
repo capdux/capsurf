@@ -4465,12 +4465,14 @@ fn wptResolveModuleSpecifier(spec: []const u8, base_url: []const u8, out_buf: []
 @c fn wptNativeImportMetaResolve(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
-    if (argc < 1) return JS_ThrowTypeError(ctx, "import.meta.resolve requires 1 argument");
     let slen: usize = 0;
-    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
-    if (sptr == null) return JS_ThrowTypeError(ctx, "Invalid specifier");
-    defer JS_FreeCString(ctx, sptr);
-    const spec = unsafe { sptr.?[0..slen] };
+    let sptr: [*]const u8!? = null;
+    if (argc >= 1) {
+        sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+        if (sptr == null) return JS_ThrowTypeError(ctx, "Invalid specifier");
+    }
+    defer if (sptr != null) JS_FreeCString(ctx, sptr);
+    const spec: []const u8 = if (sptr != null) unsafe { sptr.?[0..slen] } else "undefined";
 
     let blen: usize = 0;
     const bptr = JS_ToCStringLen2(ctx, &blen, unsafe { func_data[0] }, 0);
