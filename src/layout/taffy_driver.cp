@@ -8667,10 +8667,17 @@ fn td_buildTaffySubtree(
                             has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
                         }
                         if (is_vert_wm) {
-                            row_style.flex_direction = if (dir_rtl) .ColumnReverse else .Column;
+                            const multi_inline = seg_len > 1 && has_inline_el_child;
+                            const flex_is_rtl = dir_rtl && !(multi_inline && !has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items[seg_start..ci]));
+                            row_style.flex_direction = if (flex_is_rtl) .ColumnReverse else .Column;
                             row_style.flex_wrap = .NoWrap;
                             row_style.align_items = .FlexStart;
                             row_style.flex_shrink = 0.0;
+                            if (multi_inline && ta != .Start && ta != .Justify) {
+                                if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
+                                    row_style.justify_content = jc;
+                                }
+                            }
                         } else {
                             row_style.flex_direction = .Row;
                             row_style.flex_wrap = if (ifc_wrap == .NoWrap || seg_len <= 1) .NoWrap else .Wrap;
@@ -8747,9 +8754,16 @@ fn td_buildTaffySubtree(
                 has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
             }
             if (is_vert_wm) {
-                style.flex_direction = if (dir_rtl) .ColumnReverse else .Column;
+                const multi_inline = inflow_child_count > 1 && has_inline_el_child;
+                const flex_is_rtl = dir_rtl && !(multi_inline && !has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items));
+                style.flex_direction = if (flex_is_rtl) .ColumnReverse else .Column;
                 style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
                 style.align_items = if (is_vrl_wm) .FlexEnd else .FlexStart;
+                if (multi_inline && ta != .Start && ta != .Justify) {
+                    if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
+                        style.justify_content = jc;
+                    }
+                }
                 for (c_tid of child_taffy_ids.items) {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                         let c_style = c_style_val;

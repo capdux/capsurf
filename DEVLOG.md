@@ -6161,3 +6161,7 @@
 ### Phase 1749B–1750 (2026-12-16)
 - `taffy_driver.cp` 仅改 `+3/-3` 行彻底清除 `grid-items/` 全部 3 个 `phase 1707` 历史回退（`160/173 PASS`, `0` 回退），`grid-definition/` 稳守 `25/41 PASS`。
 - 确认 `editing/run/` 的 `fontname?2001-last`、`italic?2001-last`、`bold?3001-last`、`forecolor?2001-last` 受 WPT 上游 `common/subset-tests.js` 分片边界跳过 `execCommand` 影响。
+
+### Phase 1751 (2026-12-16)
+- `html/semantics/forms/textfieldselection/` 推进至 `13/14 (+2 PASS / +266 子测试 / 0 回退)`，整体 **`10,542 / 11,795 = 89.4%`**（距 `90.0%` 仅差 **74** 个文件）。
+- `css/css-break/table/table-fragmentation-003{a,b,c,d}-print.html` 确认为缺少完整 `@page` 分页与 `thead`/`tfoot` 重复渲染管线。

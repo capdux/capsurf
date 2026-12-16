@@ -8671,3 +8671,8 @@
 
 ### Phase 1749B–1750 (2026-12-16)
 - `src/layout/taffy_driver.cp`: (+3/-3) Mirrored subgrid guard onto deferred-percent `min_size.width = 0.0` and added `!is_vert_wm` guards to `flex_wrap == .Wrap` and strut insertion (restored all 3 `phase 1707` `grid-items/` regressions: `grid-item-percentage-sizes-001/002.html`, `grid-size-with-orthogonal-child-002.html`; `grid-items/` `160/173 PASS`, `0 reg`).
+
+### Phase 1751 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`: Raised `max_zero_pumps` from `512` to `8192` for `content="long"` tests (`selection.html`).
+- `src/layout/taffy_driver.cp`: Aligned vertical-wm IFC branches with `td_ifcSliceHasPureLtrText` guard (`bidi-text/` 38/48, `grid-items/` 160/173, `static-position/` 22/26, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`html/semantics/forms/textfieldselection/` 11→13/14, `PASS=10,542/11,795 = 89.4%`, `FAIL=1,237`, `subtests PASS=1,635,695`).

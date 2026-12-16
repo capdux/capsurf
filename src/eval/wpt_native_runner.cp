@@ -8618,6 +8618,7 @@ pub struct WptNativeRunner {
             std.mem.indexOf(u8, html, "content=long") != null;
         const max_pump_iter: u32 = if (is_long_timeout) @as(u32, 12000) else @as(u32, 2000);
         const max_sleep_ms: u64 = if (is_long_timeout) @as(u64, 20000) else @as(u64, 4500);
+        const max_zero_pumps: u32 = if (is_long_timeout) @as(u32, 8192) else @as(u32, 512);
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;
         let zero_pumps: u32 = 0;
@@ -8667,7 +8668,7 @@ pub struct WptNativeRunner {
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);
                 total_slept_ms += sleep_ms;
-            } else if (rem_ms == 0 && total_slept_ms < max_sleep_ms && zero_pumps < 512) {
+            } else if (rem_ms == 0 && total_slept_ms < max_sleep_ms && zero_pumps < max_zero_pumps) {
                 zero_pumps += 1;
                 if ((zero_pumps % 16) == 0) {
                     * = usleep(1000);
