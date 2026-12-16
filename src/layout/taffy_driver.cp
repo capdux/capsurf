@@ -2131,8 +2131,24 @@ fn td_injectGridTemplateTracks(
             }
         }
     }
-    const final_col_tracks = if (style.grid_template_columns.len > exp_col_tracks) style.grid_template_columns.len else exp_col_tracks;
-    const final_row_tracks = if (style.grid_template_rows.len > exp_row_tracks) style.grid_template_rows.len else exp_row_tracks;
+    let final_col_tracks = if (style.grid_template_columns.len > exp_col_tracks) style.grid_template_columns.len else exp_col_tracks;
+    if (td_hasAutoRepeatTrack(style.grid_template_columns)) {
+        if (aw := avail_inner_w) {
+            if (std.math.isFinite(aw)) {
+                const exp_cnt = td_expandedTrackCount(style.grid_template_columns, aw, col_gap_px);
+                if (exp_cnt > final_col_tracks) final_col_tracks = exp_cnt;
+            }
+        }
+    }
+    let final_row_tracks = if (style.grid_template_rows.len > exp_row_tracks) style.grid_template_rows.len else exp_row_tracks;
+    if (td_hasAutoRepeatTrack(style.grid_template_rows)) {
+        if (ah := avail_inner_h) {
+            if (std.math.isFinite(ah)) {
+                const exp_cnt = td_expandedTrackCount(style.grid_template_rows, ah, row_gap_px);
+                if (exp_cnt > final_row_tracks) final_row_tracks = exp_cnt;
+            }
+        }
+    }
     return TdGridExplicitLines{
         cols: if (final_col_tracks > 0) @intCast(final_col_tracks + 1) else 0,
         rows: if (final_row_tracks > 0) @intCast(final_row_tracks + 1) else 0,

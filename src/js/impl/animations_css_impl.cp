@@ -5631,7 +5631,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
     }
     JS_FreeValue(ctx, exp_fn);
 
-    if (std.mem.eql(u8, prop, "clip-path")) {
+    if (std.mem.eql(u8, prop, "clip-path") || std.mem.eql(u8, prop, "position-area")) {
         const tv = trimAscii(val);
         if (!eqlIgnoreCase(tv, "initial") && !eqlIgnoreCase(tv, "unset") &&
             !eqlIgnoreCase(tv, "inherit") && !eqlIgnoreCase(tv, "revert") &&

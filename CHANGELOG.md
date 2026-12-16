@@ -8730,3 +8730,8 @@
 - `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`: Added `/single-byte-raw.py`, propagated `document._explicitCharset`, decoded non-BOM UTF-8/Shift_JIS/CP1252 streams, and inherited parent `characterSet` in `iiApplyLoadedIframeHtml` (`/encoding/` **49/49 100% SLAM**, `0 reg`).
 - `src/layout/taffy_driver.cp`: Threaded expanded track counts & `secondary_only_count >= 2` into `td_fixGridAutoPlacementOrder` and handled `min_h_raw >= max_h_raw` for `avail_inner_h == null` (`grid-definition/` 26→29/41, `placement/` 17/18, `grid-items/` 160/173, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,581/11,795 = 89.7%`, `FAIL=1,198`, `TIMEOUT=16`, `subtests PASS=1,636,136`).
+
+### Phase 1766 (2026-12-16)
+- `src/layout/taffy_driver.cp`: Used `td_expandedTrackCount` for `auto-fill`/`auto-fit` in `td_injectGridTemplateTracks` (`grid-definition/` 29→32/41, `placement/` 17/18, `grid-items/` 160/173, `0 reg`).
+- `src/js/impl/animations_css_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/css/cascade.cp`, `src/js/impl/window_css_gcs_impl.cp`: Normalized `position-area` keyframes, accepted `align-self: anchor-center`, and bypassed `is_box_geom` fast path for `absolute`/`fixed` inset/margin (`css-anchor-position/` 61→63/69, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,586/11,795 = 89.7%`, `FAIL=1,193`, `TIMEOUT=16`, `subtests PASS=1,636,150`).

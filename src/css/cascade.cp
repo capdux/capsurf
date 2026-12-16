@@ -9260,7 +9260,7 @@ pub struct ComputedStyle {
             }
             let norm_buf: [48]u8 = undefined;
             const norm = normalizeSpaceLower(tv, &norm_buf);
-            if (norm.len > 0 && isValidCssAlignSelfOrItemsValue(norm, true)) {
+            if (norm.len > 0 && (isValidCssAlignSelfOrItemsValue(norm, true) || std.mem.eql(u8, norm, "anchor-center"))) {
                 if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
                     _.align_needs_js_mask &= ~@as(u8, 1 << 2);
                     let c_buf: [48]u8 = undefined;

@@ -6726,6 +6726,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_content_dist", v_lower, std.mem.eql(u8, prop, "justify-content"))) return r;
         }
         if (std.mem.eql(u8, prop, "align-items") || std.mem.eql(u8, prop, "align-self")) {
+            if (std.mem.eql(u8, prop, "align-self") && std.mem.eql(u8, v_lower, "anchor-center")) return true;
             if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_align_self_or_items", v_lower, std.mem.eql(u8, prop, "align-self"))) return r;
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);

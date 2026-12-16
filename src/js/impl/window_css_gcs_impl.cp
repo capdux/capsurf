@@ -1718,6 +1718,15 @@ fn gcsTryNativeComputedProp(
                 }
             }
         }
+        if (std.mem.eql(u8, kebab_prop, "left") || std.mem.eql(u8, kebab_prop, "right") ||
+            std.mem.eql(u8, kebab_prop, "top") || std.mem.eql(u8, kebab_prop, "bottom") ||
+            std.mem.eql(u8, kebab_prop, "margin-left") || std.mem.eql(u8, kebab_prop, "margin-right") ||
+            std.mem.eql(u8, kebab_prop, "margin-top") || std.mem.eql(u8, kebab_prop, "margin-bottom")) {
+            const el_pos_a = gcsToLowerAlloc(alloc, gcsTrim(gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, nid, "position") ?? "static"));
+            if (std.mem.eql(u8, el_pos_a, "absolute") || std.mem.eql(u8, el_pos_a, "fixed")) {
+                return null;
+            }
+        }
     }
 
     if (std.mem.eql(u8, kebab_prop, "display")) {
