@@ -32,3 +32,7 @@ __pycache__/
 test/stats.db
 test/stats.db-shm
 test/stats.db-wal
+
+# Local session logs (kept locally only, not pushed to GitHub)
+SESSION.md
+SESSION_H.md

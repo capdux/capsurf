@@ -191,8 +191,8 @@
      - `DEVLOG.md`：按里程碑追加核心技术方案与排障经验。
    - **冷归档文件**：超过当日的历史记录归档至 `SESSION_H.md`、`CHANGELOG_H.md`、`DEVLOG_H.md`。
 2. **Git 原子提交铁律（仅主智能体执行）**：
-   - 每完成一个 Milestone 子阶段或 3~5 个模块闭环验证后，先更新 `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`。
-   - 精确 `git add` 变更的源码与文档（排除 `temp/` 与 `*.zig.map`），只执行唯一 **1 次** `git commit`（严禁 `--amend` 或事后二次补交）。
+   - 每完成一个 Milestone 子阶段或 3~5 个模块闭环验证后，先更新 `SESSION.md`（仅本地留痕，已加入 `.gitignore`，**严禁推送到 GitHub**）、`CHANGELOG.md`、`DEVLOG.md`。
+   - 精确 `git add` 变更的源码与文档（排除 `SESSION.md`、`SESSION_H.md`、`temp/` 与 `*.zig.map`），只执行唯一 **1 次** `git commit`（严禁 `--amend` 或事后二次补交）。
 
 ---
 
@@ -657,4 +657,9 @@
     - **历史回退交叉校验**：2s 回归门禁报告 `-REGR` 时，先查 `stats.db` 中该文件的 `phase` 字段；若停留在旧 phase 且剔除当前补丁后仍 FAIL，说明属历史快照而非本次引入，避免误回退有效修复（Phase 1746–1750 实证）。
     - **跨模块可变全局导入禁令**：模块化 Zig 编译中禁止 `import { mutable_let }` 作为顶层常量，必须导出 getter 函数 `pub fn getX(): T`（Phase 1762 `getImageBitmapClassId()` 实证）。
     - **多实现同步枚举与 QuickJS C-API NUL 边界**：修 DOM API 前先用 `rg -n` 枚举全部实现（如 `qjs_input_select` / `qjs_sel_select` / `qjs_ta_select`），且传入 `JS_ParseJSON` 的缓冲必须由 `JS_ToCStringLen2` 保证 NUL 结尾（Phase 1755B / 1760A 实证，单次打通 5–9 个文件）。
+
+  - **定时审计 #17（2026-12-16，Phase 1769–1788，`+68 PASS / +11,482 子测试 / TIMEOUT 16→0 / 0 新增回退` → `10,658/11,795 = 90.36% (90.4%)`，`FAIL=1,137`，`subtests PASS=1,646,987`！）**：
+    - **高杠杆多文件集群优先（`>= 5` 文件）**：1:1 零散单文件收割平均仅 `+3.5 PASS/批`，切换回 SQL 错误签名/同 `diff_pixels` 多文件集群后，Phase 1788 单批即斩获 **`+12 PASS / +259 子测试 / 0 回退`**（`subgrid/` `+6` + `interpolate-size-*` `+6`）；后续优先专攻 `>= 5` 文件共性集群。
+    - **子智能体步数上限 `<= 35` 步与只读死循环早熔断**：发现某路子智能体超过 ~60 步仍 0 编辑（如 `1788A` 达 236 步 / 249k 缓存）必须立即 `kill` 止损并换新子智能体；显式约束 `<= 35` 步的 `1788B`/`1788C`/`1789A` 均一次高效交付 6–8 文件级修复。
+    - **禁止重叠触发 `fast_build.sh`**：上一轮构建若 `CompileFailed` 仍在后台跑 `zig build-exe`，必须等其退出或显式终止后再启动下一轮，防止损坏 `.cap/ws/.../zig-cache`（`bad decl abbrev code`）。
 
