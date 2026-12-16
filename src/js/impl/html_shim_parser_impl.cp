@@ -2935,7 +2935,7 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     if (is_html) {
         return callMethod1(ctx, g, "__capsurf_serializeHtmlNode", this_val);
     }
-    return callMethod2(ctx, g, "__capsurf_serializeXmlNode", this_val, jsBool(true));
+    return callMethod3(ctx, g, "__capsurf_serializeXmlNode", this_val, jsNull(), jsBool(true));
 }
 
 @c fn qjs_parsed_element_get_inner_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2953,7 +2953,7 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, i);
-        const part = if (is_html) callMethod1(ctx, g, "__capsurf_serializeHtmlNode", k) else callMethod1(ctx, g, "__capsurf_serializeXmlNode", k);
+        const part = if (is_html) callMethod1(ctx, g, "__capsurf_serializeHtmlNode", k) else callMethod3(ctx, g, "__capsurf_serializeXmlNode", k, jsNull(), jsBool(true));
         JS_FreeValue(ctx, k);
         if (jsIsException(part)) return part;
         const ps = jsValToOwnedSlice(ctx, alloc, part) catch "";

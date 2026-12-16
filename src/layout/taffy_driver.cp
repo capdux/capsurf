@@ -1588,8 +1588,15 @@ fn td_isPureAreaIdent(raw: []const u8): bool {
     return true;
 }
 
+struct TdGridExplicitLines {
+    cols: u32 = 0,
+    rows: u32 = 0,
+}
+
 /// Parses CSS `grid-template-columns`, `grid-template-rows`, `grid-template-areas`,
 /// `grid-auto-columns`, and `grid-auto-rows` and attaches heap-owned slices to `style`.
+/// Returns the true 1-based explicit line counts (including expanded `auto-fit` repeat counts
+/// when named lines `[...]` are present).
 fn td_injectGridTemplateTracks(
     ctx: *TaffyDriverCtx,
     style: *taffy.Style,
@@ -1598,7 +1605,7 @@ fn td_injectGridTemplateTracks(
     parent_avail_w: f32,
     parent_avail_h: f32?,
     is_inline_grid: bool,
-) ! {
+): TdGridExplicitLines! {
     let avail_inner_w: f32? = td_resolveSubtreeAvailWidth(style, parent_avail_w);
     if (style.size.width.isAuto()) {
         if (is_inline_grid) {
@@ -1634,6 +1641,8 @@ fn td_injectGridTemplateTracks(
     const avail_inner_h: f32? = td_resolveSubtreeAvailHeight(style, parent_avail_w, parent_avail_h);
     const col_gap_px: f32 = if (aw := avail_inner_w) style.gap.width.resolveOrZero(aw) else 0.0;
     const row_gap_px: f32 = if (ah := avail_inner_h) style.gap.height.resolveOrZero(ah) else 0.0;
+    let exp_col_tracks: usize = 0;
+    let exp_row_tracks: usize = 0;
 
     const cv_opt = td_getComputedValues(ctx.styles, dom_node);
     if (cv := cv_opt) {
@@ -1644,6 +1653,7 @@ fn td_injectGridTemplateTracks(
             const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_res, avail_inner_w, col_gap_px, &ctx.owned_grid) catch cols_res;
             const parsed_cols = taffy.parseGridTemplateTracks(eff_cols) catch null;
             if (pc := parsed_cols) {
+                exp_col_tracks = pc.track_len;
                 if (pc.line_name_len > 0) {
                     const col_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pc.line_names[0..pc.line_name_len])?;
                     style.grid_template_column_names = col_names;
@@ -1671,6 +1681,7 @@ fn td_injectGridTemplateTracks(
             const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_res, avail_inner_h, row_gap_px, &ctx.owned_grid) catch rows_res;
             const parsed_rows = taffy.parseGridTemplateTracks(eff_rows) catch null;
             if (pr := parsed_rows) {
+                exp_row_tracks = pr.track_len;
                 if (pr.line_name_len > 0) {
                     const row_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pr.line_names[0..pr.line_name_len])?;
                     style.grid_template_row_names = row_names;
@@ -1754,9 +1765,17 @@ fn td_injectGridTemplateTracks(
                     0,
                     &ctx.owned_grid,
                 )?;
+                if (area_cols_cnt > exp_col_tracks) exp_col_tracks = area_cols_cnt;
+                if (area_rows.len > exp_row_tracks) exp_row_tracks = area_rows.len;
             }
         }
     }
+    const final_col_tracks = if (style.grid_template_columns.len > exp_col_tracks) style.grid_template_columns.len else exp_col_tracks;
+    const final_row_tracks = if (style.grid_template_rows.len > exp_row_tracks) style.grid_template_rows.len else exp_row_tracks;
+    return TdGridExplicitLines{
+        cols: if (final_col_tracks > 0) @intCast(final_col_tracks + 1) else 0,
+        rows: if (final_row_tracks > 0) @intCast(final_row_tracks + 1) else 0,
+    };
 }
 
 // ============================================================================
@@ -4833,6 +4852,83 @@ fn td_resolveNamedSpanTarget1Based(
     }
 }
 
+/// CSS Grid §9.2 / §8.3: When a positive named-line placement requests the N-th occurrence
+/// beyond the number of explicit occurrences `m_len`, every implicit line past the explicit
+/// grid is treated as carrying that line name: `exp_lines + (N - m_len)`.
+fn td_resolveOverflowNamedPlacement(
+    p: *taffy.GridPlacement,
+    exp_lines: i32,
+    named_lines: []const taffy.NamedGridLine,
+) {
+    if (exp_lines <= 1 || named_lines.len == 0) return;
+    if (p.kind != .NamedLine || p.value < 0) return;
+    let matches: [64]i32 = [0; 64];
+    let m_len: usize = 0;
+    for (nl of named_lines) {
+        if (std.mem.eql(u8, nl.name, p.name)) {
+            const ln: i32 = @as(i32, nl.line);
+            let dup = false;
+            let k: usize = 0;
+            while (k < m_len) : (k += 1) {
+                if (matches[k] == ln) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup && m_len < 64) {
+                matches[m_len] = ln;
+                m_len += 1;
+            }
+        }
+    }
+    const eff_nth: i32 = if (p.value == 0) 1 else @as(i32, p.value);
+    if (eff_nth > @as(i32, @intCast(m_len))) {
+        const target: i32 = exp_lines + (eff_nth - @as(i32, @intCast(m_len)));
+        p.* = taffy.GridPlacement.line(@intCast(target));
+    }
+}
+
+/// CSS Grid §9.2 / §8.3: When a `span N <name>` end placement starting from a definite
+/// positive line runs past all explicit occurrences of `<name>` strictly after `start_p`,
+/// resolve it into implicit lines past the explicit grid.
+fn td_resolveOverflowNamedSpan(
+    start_p: taffy.GridPlacement,
+    end_p: *taffy.GridPlacement,
+    exp_lines: i32,
+    named_lines: []const taffy.NamedGridLine,
+) {
+    if (exp_lines <= 1 || named_lines.len == 0) return;
+    if (start_p.kind != .Line || start_p.value <= 0) return;
+    if (end_p.kind != .NamedSpan) return;
+    const s_ln: i32 = @as(i32, start_p.value);
+    let matches: [64]i32 = [0; 64];
+    let m_len: usize = 0;
+    for (nl of named_lines) {
+        if (std.mem.eql(u8, nl.name, end_p.name)) {
+            const ln: i32 = @as(i32, nl.line);
+            if (ln <= s_ln) continue;
+            let dup = false;
+            let k: usize = 0;
+            while (k < m_len) : (k += 1) {
+                if (matches[k] == ln) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup && m_len < 64) {
+                matches[m_len] = ln;
+                m_len += 1;
+            }
+        }
+    }
+    const target_cnt: i32 = if (end_p.value <= 0) 1 else @as(i32, end_p.value);
+    if (target_cnt > @as(i32, @intCast(m_len))) {
+        const extra: i32 = target_cnt - @as(i32, @intCast(m_len));
+        const target: i32 = if (s_ln >= exp_lines) (s_ln + extra) else (exp_lines + extra);
+        end_p.* = taffy.GridPlacement.line(@intCast(target));
+    }
+}
+
 fn td_resolveLinePlacement1Based(
     p: taffy.GridPlacement,
     explicit_lines: i32,
@@ -6908,6 +7004,8 @@ fn td_buildTaffySubtree(
     parent_avail_h: f32?,
     parent_grid_cols: u32,
     parent_grid_rows: u32,
+    parent_exp_col_lines: u32,
+    parent_exp_row_lines: u32,
     parent_col_names: []const taffy.NamedGridLine,
     parent_row_names: []const taffy.NamedGridLine,
     parent_is_flex: bool,
@@ -7053,11 +7151,13 @@ fn td_buildTaffySubtree(
     // Inject grid template tracks when container is a CSS Grid.
     let child_grid_cols: u32 = 0;
     let child_grid_rows: u32 = 0;
+    let child_exp_col_lines: u32 = 0;
+    let child_exp_row_lines: u32 = 0;
     let child_col_names: []const taffy.NamedGridLine = [];
     let child_row_names: []const taffy.NamedGridLine = [];
     if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
         const is_inline_grid = node.style.display == .InlineGrid;
-        td_injectGridTemplateTracks(
+        const exp_lines = td_injectGridTemplateTracks(
             ctx,
             &style,
             node.dom_node,
@@ -7068,6 +7168,8 @@ fn td_buildTaffySubtree(
         )?;
         child_grid_cols = @intCast(style.grid_template_columns.len);
         child_grid_rows = @intCast(style.grid_template_rows.len);
+        child_exp_col_lines = exp_lines.cols;
+        child_exp_row_lines = exp_lines.rows;
         child_col_names = style.grid_template_column_names;
         child_row_names = style.grid_template_row_names;
         if (style.size.width.isAuto() && style.min_size.width.isAuto() && td_hasAutoRepeatTrack(style.grid_template_columns)) {
@@ -7236,6 +7338,19 @@ fn td_buildTaffySubtree(
             }
         } else if (gp.row_end != 0) {
             style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+        }
+
+        if (parent_in_grid && !parent_is_subgrid_cols && parent_exp_col_lines > 1) {
+            const p_exp_c: i32 = @intCast(parent_exp_col_lines);
+            td_resolveOverflowNamedPlacement(&style.grid_column.start, p_exp_c, parent_col_names);
+            td_resolveOverflowNamedPlacement(&style.grid_column.end, p_exp_c, parent_col_names);
+            td_resolveOverflowNamedSpan(style.grid_column.start, &style.grid_column.end, p_exp_c, parent_col_names);
+        }
+        if (parent_in_grid && !parent_is_subgrid_rows && parent_exp_row_lines > 1) {
+            const p_exp_r: i32 = @intCast(parent_exp_row_lines);
+            td_resolveOverflowNamedPlacement(&style.grid_row.start, p_exp_r, parent_row_names);
+            td_resolveOverflowNamedPlacement(&style.grid_row.end, p_exp_r, parent_row_names);
+            td_resolveOverflowNamedSpan(style.grid_row.start, &style.grid_row.end, p_exp_r, parent_row_names);
         }
 
         const is_abspos_item = (node.style.position == .Absolute);
@@ -7756,7 +7871,7 @@ fn td_buildTaffySubtree(
             if (style.size.height.kind == .Percent) {
                 grid_pct_rec.pct_h = style.size.height.value;
                 style.size.height = taffy.Dimension.auto();
-                if (style.min_size.height.isAuto() && style.overflow.y == .Visible) {
+                if ((is_subgrid_cols || is_subgrid_rows) && style.min_size.height.isAuto() && style.overflow.y == .Visible) {
                     style.min_size.height = taffy.Dimension.length(0.0);
                 }
                 has_grid_pct_rec = true;
@@ -8189,6 +8304,8 @@ fn td_buildTaffySubtree(
                 child_avail_h,
                 child_grid_cols,
                 child_grid_rows,
+                child_exp_col_lines,
+                child_exp_row_lines,
                 child_col_names,
                 child_row_names,
                 cur_is_flex,
@@ -8749,12 +8866,18 @@ fn td_buildTaffySubtree(
         style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
         style.flex_wrap = .NoWrap;
         style.align_items = .FlexStart;
-        for (c_tid of child_taffy_ids.items) {
-            if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                let c_style = c_style_val;
-                if (c_style.flex_shrink != 0.0) {
-                    c_style.flex_shrink = 0.0;
-                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+        // Keep `flex_shrink = 0.0` for multi-child vertical BFCs so sibling blocks do not compress
+        // below intrinsic width, but allow a single child inside an explicit `min-content` vertical
+        // block to shrink down to the container's min-content width.
+        const keep_no_shrink = !(child_taffy_ids.items.len == 1 && has_gp && gp_val.width_intrinsic == .MinContent);
+        if (keep_no_shrink) {
+            for (c_tid of child_taffy_ids.items) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    let c_style = c_style_val;
+                    if (c_style.flex_shrink != 0.0) {
+                        c_style.flex_shrink = 0.0;
+                        td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+                    }
                 }
             }
         }
@@ -10609,9 +10732,13 @@ fn td_projectSubtree(
     if (node.style.taffy_style.float != .None && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX) {
         if (pnode := parent_node_opt) {
             if (pnode.style.display == .Block || pnode.style.display == .Inline) {
-                if (pt_style := ctx.taffy_tree.style(parent_tid) catch null) {
-                    if (pt_style.display == .Flex) {
-                        is_ifc_float = true;
+                const p_wm = td_getNodeWritingMode(ctx, if (pnode.dom_node != NULL_NODE) pnode.dom_node else pnode.owner_dom_node);
+                const p_is_vert_wm = (p_wm == .VerticalLr || p_wm == .VerticalRl);
+                if (!p_is_vert_wm) {
+                    if (pt_style := ctx.taffy_tree.style(parent_tid) catch null) {
+                        if (pt_style.display == .Flex) {
+                            is_ifc_float = true;
+                        }
                     }
                 }
             }
@@ -13993,7 +14120,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, 0)?;
 
     // Step 2b: Inject CSS Grid Level 2 subgrid track-sizing proxies before Pass 1.
     if (ctx.subgrids.items.len > 0) {

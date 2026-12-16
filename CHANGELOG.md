@@ -8662,3 +8662,9 @@
 - `src/js/impl/dom_parser_impl.cp`, `src/js/impl/css_style_decl_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`: Preserved XLink prefix & `xmlns=""`, rejected leading-colon inline style values, kept `<title>` text child on `document.title = "\f"` (`domparsing/` 30→32/33, 0 reg).
 - `src/eval/wpt_native_runner.cp`: Added `enteredChain` disconnected-target recovery and WebDriver `pointerMove` duration interpolation (`uievents/mouse/` 5→8/17, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,538/11,795 = 89.3%`, `FAIL=1,241`, `TIMEOUT=16`, `subtests PASS=1,635,419`).
+
+### Phase 1746–1748 (2026-12-16)
+- `src/layout/taffy_driver.cp`: Applied pure CSS Grid §9.2/§8.3 overflow named-line & `span N <name>` resolution (`grid-auto-fill-columns-001.html`, `grid-auto-fit-rows-001.html` PASS), scoped Phase 1717 `min_size.height = 0` clamp to subgrid (restored `grid-template-columns-rows-changes-001.html`), and excluded vertical-wm parents from `is_ifc_float` (restored `grid-container-sizing-constraints-001.html`).
+- `src/js/impl/animations_css_impl.cp`: Added `@tls` re-entrancy guards to `getParentComputedProp` / `resolveAllowSizeKeywords` and gated the 3 call sites behind `matching.items.len > 0` / `isAnimSizingProp`.
+- `src/js/impl/html_shim_parser_impl.cp`: Passed all 3 arguments (`node, null, true`) to `__capsurf_serializeXmlNode` in `qjs_parsed_element_get_{inner,outer}_html`.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,540/11,795 = 89.4%`, `FAIL=1,239`, `TIMEOUT=16`, `subtests PASS=1,635,429`).

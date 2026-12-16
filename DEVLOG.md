@@ -6152,3 +6152,8 @@
 ### Phase 1745 (2026-12-16)
 - 合批 3 个高杠杆零回退簇（`css-variables/` 223/224、`domparsing/` 32/33、`uievents/mouse/` 8/17）净增 **`+7 PASS / +97 子测试 / 0 回退`**，推进至 **`10,538 / 11,795 = 89.3%`**（距 `90.0%` 仅差 **78** 个文件）。
 - 2 秒回归门禁精准拦截 `taffy_driver.cp` `min_h > max_h` 钳制引发的 `-4` 回退（`grid-model/` 3 个与 `grid-template-columns-rows-changes-001`），已拆补丁至 `temp/p1745a_taffy.patch` 并单摘纯 §9.2 overflow named-line。
+
+### Phase 1746–1748 (2026-12-16)
+- 推进至 **`10,540 / 11,795 = 89.4%`**（距 `90.0%` 仅差 **76** 个文件）。
+- 交叉对比确认 `grid-items/` 3 个 FAIL 与 `grid-model/` 2 个 `scrollbar-vertical-*` FAIL 均停留在 `phase 1691/1707` 历史快照，并非 `1746B`/`1747B` 引入。
+- `gdb` 采样定位 `calc-size-height-interpolation.html` 超时源于 `resolveAllowSizeKeywords` 无条件嵌套 `getComputedStyle(parent)` 触发 `ensureLayoutUpToDate`（8.2MB/次）与 `computeStylesInternal` 反复重算。

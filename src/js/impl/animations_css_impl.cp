@@ -1031,6 +1031,16 @@ fn isNonNegativeAnimProp(prop: []const u8): bool {
         std.mem.eql(u8, prop, "border-width") ||
         std.mem.eql(u8, prop, "width") ||
         std.mem.eql(u8, prop, "height") ||
+        std.mem.eql(u8, prop, "min-width") ||
+        std.mem.eql(u8, prop, "min-height") ||
+        std.mem.eql(u8, prop, "max-width") ||
+        std.mem.eql(u8, prop, "max-height") ||
+        std.mem.eql(u8, prop, "block-size") ||
+        std.mem.eql(u8, prop, "inline-size") ||
+        std.mem.eql(u8, prop, "min-block-size") ||
+        std.mem.eql(u8, prop, "min-inline-size") ||
+        std.mem.eql(u8, prop, "max-block-size") ||
+        std.mem.eql(u8, prop, "max-inline-size") ||
         std.mem.eql(u8, prop, "text-size-adjust") ||
         isMaskBorderQuadProp(prop) ||
         std.mem.startsWith(u8, prop, "padding-");
@@ -4124,7 +4134,14 @@ fn getElFontSizePx(ctx: *JSContext, result_obj: JSValue, underlying_map: JSValue
     return 16.0;
 }
 
+@tls let g_in_parent_computed_prop: bool = false;
+@tls let g_in_allow_size_kw: bool = false;
+
 fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, prop: []const u8): ([]u8)? {
+    if (g_in_parent_computed_prop) return null;
+    g_in_parent_computed_prop = true;
+    defer g_in_parent_computed_prop = false;
+
     if (el.tag != JS_TAG_OBJECT) return null;
     const p_el = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
     if (jsIsException(p_el)) {
@@ -4170,6 +4187,26 @@ fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue,
     const out = dupeStr(alloc, t);
     freeSlice(alloc, s);
     return out;
+}
+
+fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, style_map: JSValue): bool {
+    if (g_in_allow_size_kw) return false;
+    g_in_allow_size_kw = true;
+    defer g_in_allow_size_kw = false;
+
+    if (isz := mapGetStr(ctx, alloc, style_map, "interpolate-size")) {
+        defer freeSlice(alloc, isz);
+        const t = trimAscii(isz);
+        if (eqlIgnoreCase(t, "allow-keywords")) return true;
+        if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) return false;
+    }
+    if (p_isz := getParentComputedProp(ctx, alloc, el, "interpolate-size")) {
+        defer freeSlice(alloc, p_isz);
+        const t = trimAscii(p_isz);
+        if (eqlIgnoreCase(t, "allow-keywords")) return true;
+        if (eqlIgnoreCase(t, "numeric-only")) return false;
+    }
+    return false;
 }
 
 fn formatPxStr(alloc: std.mem.Allocator, v: f64): ([]u8)? {
@@ -4490,6 +4527,18 @@ fn resolveWideAndVars(
             freeSlice(alloc, r);
             return dupeStr(alloc, "auto");
         }
+        if ((eqlIgnoreCase(tr, "initial") || eqlIgnoreCase(tr, "unset")) && isAnimSizingProp(kebab)) {
+            freeSlice(alloc, r);
+            return dupeStr(alloc, if (std.mem.startsWith(u8, kebab, "max-")) "none" else "auto");
+        }
+        if (eqlIgnoreCase(tr, "inherit") && isAnimSizingProp(kebab)) {
+            if (inh_v := getParentComputedProp(ctx, alloc, el, kebab)) {
+                freeSlice(alloc, r);
+                return inh_v;
+            }
+            freeSlice(alloc, r);
+            return dupeStr(alloc, if (std.mem.startsWith(u8, kebab, "max-")) "none" else "auto");
+        }
         if (eqlIgnoreCase(tr, "revert")) {
             if (ua_v := resolveUaPropValue(ctx, alloc, el, kebab, underlying_map)) {
                 freeSlice(alloc, r);
@@ -4725,11 +4774,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
-    if (isz := mapGetStr(ctx, alloc, underlying_map, "interpolate-size")) {
-        g_anim_allow_size_kw = eqlIgnoreCase(trimAscii(isz), "allow-keywords");
-        freeSlice(alloc, isz);
-    } else {
-        g_anim_allow_size_kw = false;
+    if (matching.items.len > 0) {
+        g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, underlying_map);
     }
 
     const pass_count: usize = if (matching.items.len > 1) 2 else 1;
@@ -6190,11 +6236,15 @@ fn evalCssAnimationStyles(
 
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
-    if (isz := mapGetStr(ctx, alloc, base_styles, "interpolate-size")) {
-        g_anim_allow_size_kw = eqlIgnoreCase(trimAscii(isz), "allow-keywords");
-        freeSlice(alloc, isz);
-    } else {
-        g_anim_allow_size_kw = false;
+    let has_sizing_prop = false;
+    for (p of all_props.items) {
+        if (isAnimSizingProp(p)) {
+            has_sizing_prop = true;
+            break;
+        }
+    }
+    if (has_sizing_prop) {
+        g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, base_styles);
     }
 
     for (prop of all_props.items) {
@@ -6897,11 +6947,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 if (!std.mem.eql(u8, spec.behavior, "allow-discrete")) continue;
                 if (std.mem.eql(u8, prop, "display") && eqlIgnoreCase(trimAscii(prev_opt.?), "none")) continue;
             }
-            let tr_allow_size_kw = false;
-            if (isz_after := mapGetStr(ctx, alloc, static_snapshot, "interpolate-size")) {
-                tr_allow_size_kw = eqlIgnoreCase(trimAscii(isz_after), "allow-keywords");
-                freeSlice(alloc, isz_after);
-            }
+            const tr_allow_size_kw = if (isAnimSizingProp(prop)) resolveAllowSizeKeywords(ctx, alloc, el, static_snapshot) else false;
             if (isAnimSizingProp(prop) && !std.mem.eql(u8, spec.behavior, "allow-discrete")) {
                 if (!animCanInterpolateSizing(prev_opt.?, next_opt.?, tr_allow_size_kw)) continue;
             }
