@@ -9123,6 +9123,91 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
     return false;
 }
 
+fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, global: JSValue, el: JSValue) {
+    if (!wtgIsObj(el)) return;
+    let edoc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    if (!wtgIsObj(edoc)) {
+        JS_FreeValue(ctx, edoc);
+        edoc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
+    defer JS_FreeValue(ctx, edoc);
+    let ewin = if (wtgIsObj(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") } else jsNull();
+    if (!wtgIsObj(ewin)) {
+        JS_FreeValue(ctx, ewin);
+        ewin = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+    }
+    defer JS_FreeValue(ctx, ewin);
+
+    const cs = wtgTdGetComputedStyle(ctx, ewin, global, el);
+    defer JS_FreeValue(ctx, cs);
+    if (!wtgIsObj(cs)) return;
+    const pos = wtgTdGetStyleProp(ctx, alloc, cs, "position");
+    defer alloc.free(pos);
+    if (!std.ascii.eqlIgnoreCase(pos, "sticky")) return;
+
+    const top_s = wtgTdGetStyleProp(ctx, alloc, cs, "top");
+    defer alloc.free(top_s);
+    const left_s = wtgTdGetStyleProp(ctx, alloc, cs, "left");
+    defer alloc.free(left_s);
+    const has_top = (top_s.len > 0 && !std.ascii.eqlIgnoreCase(top_s, "auto"));
+    const has_left = (left_s.len > 0 && !std.ascii.eqlIgnoreCase(left_s, "auto"));
+    if (!has_top && !has_left) return;
+
+    const doc_el = if (wtgIsObj(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "documentElement") } else jsNull();
+    defer JS_FreeValue(ctx, doc_el);
+    const body = if (wtgIsObj(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "body") } else jsNull();
+    defer JS_FreeValue(ctx, body);
+
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+    let depth: usize = 0;
+    while (wtgIsObj(cur) && depth < 128) : (depth += 1) {
+        const is_root = (wtgIsObj(doc_el) && wtgSameObj(cur, doc_el)) || (wtgIsObj(body) && wtgSameObj(cur, body));
+        if (is_root) {
+            const sy = wtgTdGetNumProp(ctx, ewin, "scrollY", 0.0);
+            const sx = wtgTdGetNumProp(ctx, ewin, "scrollX", 0.0);
+            const target_y: f64 = if (has_top && sy > 0.0) 0.0 else sy;
+            const target_x: f64 = if (has_left && sx > 0.0) 0.0 else sx;
+            if (target_y != sy || target_x != sx) {
+                const sto = unsafe { JS_GetPropertyStr(ctx, ewin, "scrollTo") };
+                if (JS_IsFunction(ctx, sto)) {
+                    const sargs: [2]JSValue = [jsFloat(target_x), jsFloat(target_y)];
+                    const sr = unsafe { JS_Call(ctx, sto, ewin, 2, @ptrCast(&sargs[0])) };
+                    if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+                }
+                JS_FreeValue(ctx, sto);
+            }
+            JS_FreeValue(ctx, cur);
+            return;
+        }
+        const pcs = wtgTdGetComputedStyle(ctx, ewin, global, cur);
+        if (wtgIsObj(pcs)) {
+            const oy = wtgTdGetStyleProp(ctx, alloc, pcs, "overflowY");
+            const ox = wtgTdGetStyleProp(ctx, alloc, pcs, "overflowX");
+            JS_FreeValue(ctx, pcs);
+            const scrolls_y = has_top && (std.ascii.eqlIgnoreCase(oy, "auto") || std.ascii.eqlIgnoreCase(oy, "scroll") || std.ascii.eqlIgnoreCase(oy, "hidden"));
+            const scrolls_x = has_left && (std.ascii.eqlIgnoreCase(ox, "auto") || std.ascii.eqlIgnoreCase(ox, "scroll") || std.ascii.eqlIgnoreCase(ox, "hidden"));
+            alloc.free(oy);
+            alloc.free(ox);
+            if (scrolls_y || scrolls_x) {
+                if (scrolls_y && wtgTdGetNumProp(ctx, cur, "scrollTop", 0.0) > 0.0) {
+                    unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsInt(0)); }
+                }
+                if (scrolls_x && wtgTdGetNumProp(ctx, cur, "scrollLeft", 0.0) > 0.0) {
+                    unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsInt(0)); }
+                }
+                JS_FreeValue(ctx, cur);
+                return;
+            }
+        } else {
+            JS_FreeValue(ctx, pcs);
+        }
+        const next_p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
 @c fn wtgTdSendKeys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -9218,6 +9303,10 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
             }
         }
         return wtgPromiseResolve(ctx, global, jsUndefined());
+    }
+
+    if (wtgIsObj(el) && wtgTdIsTextEditable(ctx, alloc, el) && keys_s.len > 0) {
+        wtgResetStickyScrollIfNeeded(ctx, alloc, global, el);
     }
 
     if (JS_IsFunction(ctx, orig_sk)) {

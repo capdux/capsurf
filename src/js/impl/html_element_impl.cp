@@ -4418,6 +4418,135 @@ fn heSameOwnerDoc(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     return isObjectOrFunction(oa) && isObjectOrFunction(ob) && heIsSameObj(oa, ob);
 }
 
+fn hePropEqIgnoreCase(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8, expected: []const u8): bool {
+    if (!isObjectOrFunction(obj)) return false;
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected);
+}
+
+fn hePropIsOverflowScroll(ctx: *JSContext, cs: JSValue, prop: [*:0]const u8): bool {
+    if (!isObjectOrFunction(cs)) return false;
+    const v = unsafe { JS_GetPropertyStr(ctx, cs, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, "auto") || std.ascii.eqlIgnoreCase(s, "scroll") || std.ascii.eqlIgnoreCase(s, "hidden");
+}
+
+fn hePropFloat(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): f64 {
+    if (!isObjectOrFunction(obj)) return 0.0;
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &out, v) != 0) {
+        heClearExc(ctx);
+        return 0.0;
+    }
+    return if (std.math.isFinite(out)) out else 0.0;
+}
+
+fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    if (!isObjectOrFunction(el)) return false;
+    const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return false;
+
+    const cs = jsCall1(ctx, gcs, global, el);
+    if (jsIsException(cs)) {
+        heClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!hePropEqIgnoreCase(ctx, cs, "position", "sticky")) return false;
+
+    const has_top = !hePropEqIgnoreCase(ctx, cs, "top", "auto");
+    const has_left = !hePropEqIgnoreCase(ctx, cs, "left", "auto");
+    if (!has_top && !has_left) return false;
+
+    let edoc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    if (!isObjectOrFunction(edoc)) {
+        JS_FreeValue(ctx, edoc);
+        edoc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
+    defer JS_FreeValue(ctx, edoc);
+
+    const doc_el = if (isObjectOrFunction(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "documentElement") } else jsNull();
+    defer JS_FreeValue(ctx, doc_el);
+    const body = if (isObjectOrFunction(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "body") } else jsNull();
+    defer JS_FreeValue(ctx, body);
+
+    let win = if (isObjectOrFunction(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") } else jsNull();
+    if (!isObjectOrFunction(win)) {
+        JS_FreeValue(ctx, win);
+        win = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+    }
+    defer JS_FreeValue(ctx, win);
+
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+    let depth: usize = 0;
+    while (isObjectOrFunction(cur) && depth < 128) : (depth += 1) {
+        const is_root = (isObjectOrFunction(doc_el) && heIsSameObj(cur, doc_el)) || (isObjectOrFunction(body) && heIsSameObj(cur, body));
+        if (is_root) {
+            const sy = hePropFloat(ctx, win, "scrollY");
+            const sx = hePropFloat(ctx, win, "scrollX");
+            const target_y: f64 = if (has_top && sy > 0.0) 0.0 else sy;
+            const target_x: f64 = if (has_left && sx > 0.0) 0.0 else sx;
+            if (target_y != sy || target_x != sx) {
+                const sto = unsafe { JS_GetPropertyStr(ctx, win, "scrollTo") };
+                if (JS_IsFunction(ctx, sto)) {
+                    const sres = jsCall2(ctx, sto, win, jsFloat(target_x), jsFloat(target_y));
+                    if (jsIsException(sres)) heClearExc(ctx);
+                    JS_FreeValue(ctx, sres);
+                }
+                JS_FreeValue(ctx, sto);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const pcs = jsCall1(ctx, gcs, global, cur);
+        if (!jsIsException(pcs)) {
+            const scrolls_y = has_top && hePropIsOverflowScroll(ctx, pcs, "overflowY");
+            const scrolls_x = has_left && hePropIsOverflowScroll(ctx, pcs, "overflowX");
+            JS_FreeValue(ctx, pcs);
+            if (scrolls_y || scrolls_x) {
+                let did_reset = false;
+                if (scrolls_y && hePropFloat(ctx, cur, "scrollTop") > 0.0) {
+                    unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsInt(0)); }
+                    did_reset = true;
+                }
+                if (scrolls_x && hePropFloat(ctx, cur, "scrollLeft") > 0.0) {
+                    unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsInt(0)); }
+                    did_reset = true;
+                }
+                JS_FreeValue(ctx, cur);
+                return did_reset;
+            }
+        } else {
+            heClearExc(ctx);
+            JS_FreeValue(ctx, pcs);
+        }
+        const next_p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
     const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -4618,27 +4747,29 @@ fn heSameOwnerDoc(ctx: *JSContext, a: JSValue, b: JSValue): bool {
         JS_FreeValue(ctx, ps);
     }
     if (!prevent_scroll) {
-        const siv_if = unsafe { JS_GetPropertyStr(ctx, this_val, "scrollIntoViewIfNeeded") };
-        if (JS_IsFunction(ctx, siv_if)) {
-            const sres = jsCall1(ctx, siv_if, this_val, jsBool(false));
-            if (jsIsException(sres)) heClearExc(ctx);
-            JS_FreeValue(ctx, sres);
-            JS_FreeValue(ctx, siv_if);
-        } else {
-            JS_FreeValue(ctx, siv_if);
-            const siv = unsafe { JS_GetPropertyStr(ctx, this_val, "scrollIntoView") };
-            if (JS_IsFunction(ctx, siv)) {
-                const opt = JS_NewObject(ctx);
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, opt, "block", jsNewString(ctx, "nearest"));
-                    * = JS_SetPropertyStr(ctx, opt, "inline", jsNewString(ctx, "nearest"));
-                }
-                const sres = jsCall1(ctx, siv, this_val, opt);
+        if (!heResetStickyScrollIfNeeded(ctx, global, this_val)) {
+            const siv_if = unsafe { JS_GetPropertyStr(ctx, this_val, "scrollIntoViewIfNeeded") };
+            if (JS_IsFunction(ctx, siv_if)) {
+                const sres = jsCall1(ctx, siv_if, this_val, jsBool(false));
                 if (jsIsException(sres)) heClearExc(ctx);
                 JS_FreeValue(ctx, sres);
-                JS_FreeValue(ctx, opt);
+                JS_FreeValue(ctx, siv_if);
+            } else {
+                JS_FreeValue(ctx, siv_if);
+                const siv = unsafe { JS_GetPropertyStr(ctx, this_val, "scrollIntoView") };
+                if (JS_IsFunction(ctx, siv)) {
+                    const opt = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, opt, "block", jsNewString(ctx, "nearest"));
+                        * = JS_SetPropertyStr(ctx, opt, "inline", jsNewString(ctx, "nearest"));
+                    }
+                    const sres = jsCall1(ctx, siv, this_val, opt);
+                    if (jsIsException(sres)) heClearExc(ctx);
+                    JS_FreeValue(ctx, sres);
+                    JS_FreeValue(ctx, opt);
+                }
+                JS_FreeValue(ctx, siv);
             }
-            JS_FreeValue(ctx, siv);
         }
     }
 
