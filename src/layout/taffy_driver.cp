@@ -10787,6 +10787,74 @@ fn td_projectSubtree(
                 }
             }
         }
+        // CSS Align 3 §abspos-sizing (w3c/csswg-drafts#4659):
+        // For an abspos child of a flex container with explicit `center` alignment and auto insets + auto size,
+        // the available space in that axis is double the distance between the center of the static
+        // position rectangle (parent flex container's content box) and the closest edge of the
+        // containing block.
+        if (parent_display.isFlexContainer()
+            && !parent_is_abs_cb
+            && parent_lbox_id != NULL_BOX
+            && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len)
+        {
+            if (pnode := parent_node_opt) {
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    const p_style = pnode.style.taffy_style;
+                    const p_is_row = (p_style.flex_direction == .Row || p_style.flex_direction == .RowReverse);
+                    const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
+                    const auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto && cv.box.width.kind == .Auto);
+                    const auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto && cv.box.height.kind == .Auto);
+                    const align_x_center = if (p_is_row)
+                        (p_gp_abs.justify_content_kind == .Center)
+                    else
+                        (c_gp_abs.align_self_kind == .Center || (c_gp_abs.align_self_kind == .Auto && p_gp_abs.align_items_kind == .Center));
+                    const align_y_center = if (p_is_row)
+                        (c_gp_abs.align_self_kind == .Center || (c_gp_abs.align_self_kind == .Auto && p_gp_abs.align_items_kind == .Center))
+                    else
+                        (p_gp_abs.justify_content_kind == .Center);
+                    if (auto_x && align_x_center && std.math.isFinite(cb.abs_width) && cb.abs_width > 0.0) {
+                        const static_cx = p_cb.x + p_cb.width * 0.5;
+                        const min_dist_x = @min(static_cx - cb.abs_origin_x, (cb.abs_origin_x + cb.abs_width) - static_cx);
+                        const avail_w = min_dist_x * 2.0 - t_layout.margin.left - t_layout.margin.right;
+                        if (avail_w > 0.0 && avail_w < box_w) {
+                            const TSize = taffy.Size;
+                            const TAvail = taffy.AvailableSpace;
+                            const fit_avail = TSize<TAvail>{
+                                width: TAvail.definite(avail_w),
+                                height: if (cv.box.height.kind != .Auto) TAvail.definite(box_h) else TAvail.maxContent(),
+                            };
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
+                            const fit_lay = ctx.taffy_tree.layout(tid)?;
+                            box_w = fit_lay.size.width;
+                            if (cv.box.height.kind == .Auto) {
+                                box_h = fit_lay.size.height;
+                            }
+                            abs_x = static_cx - box_w * 0.5;
+                        }
+                    }
+                    if (auto_y && align_y_center && std.math.isFinite(cb.abs_height) && cb.abs_height > 0.0) {
+                        const static_cy = p_cb.y + p_cb.height * 0.5;
+                        const min_dist_y = @min(static_cy - cb.abs_origin_y, (cb.abs_origin_y + cb.abs_height) - static_cy);
+                        const avail_h = min_dist_y * 2.0 - t_layout.margin.top - t_layout.margin.bottom;
+                        if (avail_h > 0.0 && avail_h < box_h) {
+                            const TSize = taffy.Size;
+                            const TAvail = taffy.AvailableSpace;
+                            const fit_avail = TSize<TAvail>{
+                                width: if (cv.box.width.kind != .Auto) TAvail.definite(box_w) else TAvail.maxContent(),
+                                height: TAvail.definite(avail_h),
+                            };
+                            ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
+                            const fit_lay = ctx.taffy_tree.layout(tid)?;
+                            box_h = fit_lay.size.height;
+                            if (cv.box.width.kind == .Auto) {
+                                box_w = fit_lay.size.width;
+                            }
+                            abs_y = static_cy - box_h * 0.5;
+                        }
+                    }
+                }
+            }
+        }
         if (node.style.display.isInlineLevel()
             && !parent_display.isGridContainer()
             && !parent_display.isFlexContainer()
@@ -11432,6 +11500,9 @@ fn td_projectSubtree(
         }
         if (node.style.display == .Inline && node.kind != .Replaced && lbox_id != NULL_BOX) {
             td_alignInlinePostBrRows(ctx, layout_tree, node, lbox_id);
+            if (establishes_abs_cb) {
+                td_resolveFragmentedInlineAbspos(ctx, layout_tree, node, lbox_id);
+            }
         }
         if (node.style.display.isGridContainer() && lbox_id != NULL_BOX) {
             td_applyGridSafeContentAlignment(ctx, layout_tree, node, tid, lbox_id);
@@ -12352,6 +12423,222 @@ fn td_alignInlinePostBrRows(
     }
     if (seen_br && seg_len > 0) {
         td_flushInlinePostBrSeg(layout_tree, seg_boxes[0..seg_len], b_cb, block_is_rtl, block_is_vert, anc_rel_dy, block_ta);
+    }
+}
+
+/// Recomputes `position: absolute` direct children of a fragmented `display: inline`
+/// containing block (with `<br>` line breaks) after `td_alignInlinePostBrRows` shifts
+/// post-`<br>` fragments to the enclosing block's start edge (CSS Position 3 §2.1).
+fn td_resolveFragmentedInlineAbspos(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    pnode: *const BoxNode,
+    inline_lbox_id: u32,
+) {
+    if (!layout_tree.isValidBox(inline_lbox_id)) return;
+    let has_br = false;
+    let scan_id = pnode.first_child;
+    let sguard: u32 = 0;
+    while (scan_id != NULL_BOX_ID && @as(usize, scan_id) < ctx.box_tree.nodes.items.len && sguard < 4096) : (sguard += 1) {
+        const sn = &ctx.box_tree.nodes.items[@as(usize, scan_id)];
+        if (sn.dom_node != NULL_NODE && @as(usize, sn.dom_node) < ctx.doc.nodes.items.len) {
+            if (ctx.doc.nodes.items[@as(usize, sn.dom_node)].hasTag("br")) {
+                has_br = true;
+                break;
+            }
+        }
+        scan_id = sn.next_sibling;
+    }
+    if (!has_br) return;
+
+    let found_inflow = false;
+    let has_abs_child = false;
+    let first_rect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    let last_rect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    let cid = layout_tree.boxes.items[@as(usize, inline_lbox_id)].first_child;
+    let cguard: u32 = 0;
+    while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        if (cbox.is_out_of_flow && !cbox.is_fixed) {
+            has_abs_child = true;
+        } else if (!cbox.is_out_of_flow && !cbox.is_fixed) {
+            let is_br_box = false;
+            if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                is_br_box = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].hasTag("br");
+            }
+            if (!is_br_box && (cbox.border_box.width > 0.0 || cbox.border_box.height > 0.0)) {
+                if (!found_inflow) {
+                    first_rect = cbox.border_box;
+                    last_rect = cbox.border_box;
+                    found_inflow = true;
+                } else {
+                    last_rect = cbox.border_box;
+                }
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
+    }
+    if (!has_abs_child || !found_inflow) return;
+
+    // Determine writing mode & direction from enclosing non-inline block container.
+    let block_id: u32 = layout_tree.boxes.items[@as(usize, inline_lbox_id)].parent;
+    let bguard: u32 = 0;
+    while (layout_tree.isValidBox(block_id) && bguard < 64) : (bguard += 1) {
+        const bnode = &layout_tree.boxes.items[@as(usize, block_id)];
+        if (bnode.kind != .Inline) break;
+        block_id = bnode.parent;
+    }
+    let block_is_rtl = false;
+    let block_is_vert = false;
+    if (layout_tree.isValidBox(block_id)) {
+        const b_dom = layout_tree.boxes.items[@as(usize, block_id)].dom_node;
+        if (b_dom != NULL_DOM_NODE) {
+            if (bcv := td_getComputedValues(ctx.styles, b_dom)) {
+                block_is_rtl = (bcv.inherited_box.direction == .Rtl);
+                block_is_vert = (bcv.inherited_box.writing_mode == .VerticalLr || bcv.inherited_box.writing_mode == .VerticalRl);
+            }
+        }
+    }
+
+    const inl_pad = layout_tree.boxes.items[@as(usize, inline_lbox_id)].padding;
+    let cb_x: f32 = 0.0;
+    let cb_y: f32 = 0.0;
+    let cb_w: f32 = 0.0;
+    let cb_h: f32 = 0.0;
+    if (block_is_vert) {
+        const min_x = @min(first_rect.x, last_rect.x) - inl_pad.left;
+        const max_r = @max(first_rect.right(), last_rect.right()) + inl_pad.right;
+        cb_x = min_x;
+        cb_w = @max(0.0, max_r - min_x);
+        if (!block_is_rtl) {
+            const start_y = first_rect.y - inl_pad.top;
+            const end_y = last_rect.bottom() + inl_pad.bottom;
+            cb_y = @min(start_y, end_y);
+            cb_h = @max(0.0, @abs(end_y - start_y));
+        } else {
+            const start_y = first_rect.bottom() + inl_pad.bottom;
+            const end_y = last_rect.y - inl_pad.top;
+            cb_y = @min(start_y, end_y);
+            cb_h = @max(0.0, @abs(start_y - end_y));
+        }
+    } else {
+        const min_y = @min(first_rect.y, last_rect.y) - inl_pad.top;
+        const max_b = @max(first_rect.bottom(), last_rect.bottom()) + inl_pad.bottom;
+        cb_y = min_y;
+        cb_h = @max(0.0, max_b - min_y);
+        if (!block_is_rtl) {
+            const start_x = first_rect.x - inl_pad.left;
+            const end_x = last_rect.right() + inl_pad.right;
+            cb_x = @min(start_x, end_x);
+            cb_w = @max(0.0, @abs(end_x - start_x));
+        } else {
+            const start_x = first_rect.right() + inl_pad.right;
+            const end_x = last_rect.x - inl_pad.left;
+            cb_x = @min(start_x, end_x);
+            cb_w = @max(0.0, @abs(start_x - end_x));
+        }
+    }
+
+    cid = layout_tree.boxes.items[@as(usize, inline_lbox_id)].first_child;
+    cguard = 0;
+    while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        if (cbox.is_out_of_flow && !cbox.is_fixed && cbox.dom_node != NULL_DOM_NODE) {
+            if (cv := td_getComputedValues(ctx.styles, cbox.dom_node)) {
+                const top_px = td_resolveDimValue(cv.position.top, cb_h);
+                const right_px = td_resolveDimValue(cv.position.right, cb_w);
+                const bottom_px = td_resolveDimValue(cv.position.bottom, cb_h);
+                const left_px = td_resolveDimValue(cv.position.left, cb_w);
+                const has_x_inset = (left_px != null || right_px != null);
+                const has_y_inset = (top_px != null || bottom_px != null);
+                if (has_x_inset || has_y_inset) {
+                    const old_bb = cbox.border_box;
+                    let new_w = old_bb.width;
+                    let new_h = old_bb.height;
+                    if (cv.box.width.kind == .Auto) {
+                        if (l := left_px) {
+                            if (r := right_px) {
+                                new_w = @max(0.0, cb_w - l - r - cbox.margin.left - cbox.margin.right);
+                            }
+                        }
+                    } else if (cv.box.width.kind == .Percent) {
+                        if (pw := td_resolveDimValue(cv.box.width, cb_w)) {
+                            const pb_w = if (cv.box.box_sizing == .ContentBox)
+                                (cbox.padding.left + cbox.padding.right + cbox.border.left + cbox.border.right)
+                            else
+                                0.0;
+                            new_w = pw + pb_w;
+                        }
+                    }
+                    if (cv.box.height.kind == .Auto) {
+                        if (t := top_px) {
+                            if (b := bottom_px) {
+                                new_h = @max(0.0, cb_h - t - b - cbox.margin.top - cbox.margin.bottom);
+                            }
+                        }
+                    } else if (cv.box.height.kind == .Percent) {
+                        if (ph := td_resolveDimValue(cv.box.height, cb_h)) {
+                            const pb_h = if (cv.box.box_sizing == .ContentBox)
+                                (cbox.padding.top + cbox.padding.bottom + cbox.border.top + cbox.border.bottom)
+                            else
+                                0.0;
+                            new_h = ph + pb_h;
+                        }
+                    }
+                    const new_x = if (has_x_inset)
+                        td_resolveOofAxisPos(
+                            cb_x,
+                            cb_w,
+                            old_bb.x,
+                            left_px,
+                            right_px,
+                            cv.mpb.margin_left.kind == .Auto,
+                            cv.mpb.margin_right.kind == .Auto,
+                            cbox.margin.left,
+                            cbox.margin.right,
+                            new_w,
+                        )
+                    else
+                        old_bb.x;
+                    const new_y = if (has_y_inset)
+                        td_resolveOofAxisPos(
+                            cb_y,
+                            cb_h,
+                            old_bb.y,
+                            top_px,
+                            bottom_px,
+                            cv.mpb.margin_top.kind == .Auto,
+                            cv.mpb.margin_bottom.kind == .Auto,
+                            cbox.margin.top,
+                            cbox.margin.bottom,
+                            new_h,
+                        )
+                    else
+                        old_bb.y;
+                    const dw = new_w - old_bb.width;
+                    const dh = new_h - old_bb.height;
+                    const dx = new_x - old_bb.x;
+                    const dy = new_y - old_bb.y;
+                    if (@abs(dw) > 0.01 || @abs(dh) > 0.01) {
+                        const mb = &layout_tree.boxes.items[@as(usize, cid)];
+                        mb.border_box.width = @max(0.0, mb.border_box.width + dw);
+                        mb.border_box.height = @max(0.0, mb.border_box.height + dh);
+                        mb.padding_box.width = @max(0.0, mb.padding_box.width + dw);
+                        mb.padding_box.height = @max(0.0, mb.padding_box.height + dh);
+                        mb.content_box.width = @max(0.0, mb.content_box.width + dw);
+                        mb.content_box.height = @max(0.0, mb.content_box.height + dh);
+                    }
+                    if (@abs(dx) > 0.01 || @abs(dy) > 0.01) {
+                        td_shiftSubtreeXY(layout_tree, cid, dx, dy, 0);
+                    }
+                }
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
     }
 }
 

@@ -2782,13 +2782,83 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
     return false;
 }
 
+fn utf16LenOfUtf8(s: []const u8): i32 {
+    let i: usize = 0;
+    let u16_len: i32 = 0;
+    while (i < s.len) {
+        const b = s[i];
+        if (b < 0x80) {
+            i += 1;
+            u16_len += 1;
+        } else if ((b & 0xE0) == 0xC0 && i + 1 < s.len) {
+            i += 2;
+            u16_len += 1;
+        } else if ((b & 0xF0) == 0xE0 && i + 2 < s.len) {
+            i += 3;
+            u16_len += 1;
+        } else if ((b & 0xF8) == 0xF0 && i + 3 < s.len) {
+            i += 4;
+            u16_len += 2;
+        } else {
+            i += 1;
+            u16_len += 1;
+        }
+    }
+    return u16_len;
+}
+
+fn utf16OffsetToUtf8Byte(s: []const u8, utf16_off: i32): usize {
+    if (utf16_off <= 0) return 0;
+    let i: usize = 0;
+    let u16_cur: i32 = 0;
+    while (i < s.len && u16_cur < utf16_off) {
+        const b = s[i];
+        if (b < 0x80) {
+            i += 1;
+            u16_cur += 1;
+        } else if ((b & 0xE0) == 0xC0 && i + 1 < s.len) {
+            i += 2;
+            u16_cur += 1;
+        } else if ((b & 0xF0) == 0xE0 && i + 2 < s.len) {
+            i += 3;
+            u16_cur += 1;
+        } else if ((b & 0xF8) == 0xF0 && i + 3 < s.len) {
+            i += 4;
+            u16_cur += 2;
+        } else {
+            i += 1;
+            u16_cur += 1;
+        }
+    }
+    return i;
+}
+
+fn utf8PrevCodepointStart(s: []const u8, byte_pos: usize): usize {
+    if (byte_pos == 0) return 0;
+    let p = byte_pos - 1;
+    while (p > 0 && (s[p] & 0xC0) == 0x80) : (p -= 1) {}
+    return p;
+}
+
+fn utf8NextCodepointEnd(s: []const u8, byte_pos: usize): usize {
+    if (byte_pos >= s.len) return s.len;
+    const b = s[byte_pos];
+    if (b < 0x80) return byte_pos + 1;
+    if ((b & 0xE0) == 0xC0 && byte_pos + 1 < s.len) return byte_pos + 2;
+    if ((b & 0xF0) == 0xE0 && byte_pos + 2 < s.len) return byte_pos + 3;
+    if ((b & 0xF8) == 0xF0 && byte_pos + 3 < s.len) return byte_pos + 4;
+    return byte_pos + 1;
+}
+
 fn getJsStrLen(ctx: *JSContext, val: JSValue): i32 {
     if (val.tag == JS_TAG_STRING) {
         let len: usize = 0;
         const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
         if (ptr != null) {
+            const slice = unsafe { ptr.?[0..len] };
+            const u16_len = utf16LenOfUtf8(slice);
             JS_FreeCString(ctx, ptr);
-            return @as(i32, @intCast(len));
+            return u16_len;
         }
     }
     return getPropInt(ctx, val, "length", 0);
@@ -4122,7 +4192,7 @@ fn splitTextNodeBoundary(ctx: *JSContext, doc: JSValue, t: JSValue, sc: JSValue,
     }
     JS_FreeValue(ctx, data_v);
     defer if (full_s.len > 0) alloc.free(full_s);
-    const flen = @as(i32, @intCast(full_s.len));
+    const flen = utf16LenOfUtf8(full_s);
     if (flen == 0) return JS_DupValue(ctx, t);
 
     const parent = getPropCStr(ctx, t, "parentNode");
@@ -4134,7 +4204,7 @@ fn splitTextNodeBoundary(ctx: *JSContext, doc: JSValue, t: JSValue, sc: JSValue,
     if (!jsIsObj(parent) || !JS_IsFunction(ctx, ct_fn) || !JS_IsFunction(ctx, ins_fn)) return JS_DupValue(ctx, t);
 
     if (is_start && so < flen) {
-        const u_so = @as(usize, @intCast(so));
+        const u_so = utf16OffsetToUtf8Byte(full_s, so);
         const prefix = full_s[0..u_so];
         const suffix = full_s[u_so..full_s.len];
         unsafe { * = JS_SetPropertyStr(ctx, t, "data", jsNewString(ctx, prefix)); }
@@ -4154,7 +4224,7 @@ fn splitTextNodeBoundary(ctx: *JSContext, doc: JSValue, t: JSValue, sc: JSValue,
         return sel_node;
     }
     if (is_end && eo < flen) {
-        const u_eo = @as(usize, @intCast(eo));
+        const u_eo = utf16OffsetToUtf8Byte(full_s, eo);
         const prefix = full_s[0..u_eo];
         const suffix = full_s[u_eo..full_s.len];
         unsafe { * = JS_SetPropertyStr(ctx, t, "data", jsNewString(ctx, suffix)); }
@@ -5252,6 +5322,191 @@ fn setFontAttrForCmd(ctx: *JSContext, elem: JSValue, cmd: []const u8, val: []con
     }
 }
 
+fn isPureInlineValueElem(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(elem) || elemAttrCount(ctx, elem) != 1) return false;
+    if (std.mem.eql(u8, tag, "font")) {
+        if (std.mem.eql(u8, cmd, "fontname")) {
+            if (v := callGetAttributeExact(ctx, elem, "face", alloc)) {
+                alloc.free(v);
+                return true;
+            }
+        } else if (std.mem.eql(u8, cmd, "forecolor")) {
+            if (v := callGetAttributeExact(ctx, elem, "color", alloc)) {
+                alloc.free(v);
+                return true;
+            }
+        } else if (std.mem.eql(u8, cmd, "fontsize")) {
+            if (v := callGetAttributeExact(ctx, elem, "size", alloc)) {
+                alloc.free(v);
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!std.mem.eql(u8, tag, "span")) return false;
+    const raw_opt = callGetAttributeLower(ctx, elem, "style", alloc);
+    if (raw_opt == null) return false;
+    const raw = raw_opt.?;
+    defer alloc.free(raw);
+    const trimmed_end = std.mem.trimEnd(u8, raw, " \t\r\n;");
+    if (std.mem.indexOf(u8, trimmed_end, ";") != null) return false;
+    const colon = std.mem.indexOf(u8, trimmed_end, ":") orelse return false;
+    const prop = std.mem.trim(u8, trimmed_end[0..colon], " \t\r\n");
+    if (std.mem.eql(u8, cmd, "fontname")) return std.mem.eql(u8, prop, "font-family");
+    if (std.mem.eql(u8, cmd, "forecolor")) return std.mem.eql(u8, prop, "color");
+    if (std.mem.eql(u8, cmd, "fontsize")) return std.mem.eql(u8, prop, "font-size");
+    if (std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor")) {
+        return std.mem.eql(u8, prop, "background-color") || std.mem.eql(u8, prop, "background");
+    }
+    return false;
+}
+
+fn copyPureInlineValueAttr(ctx: *JSContext, dst: JSValue, src: JSValue, tag: []const u8, cmd: []const u8, alloc: std.mem.Allocator) {
+    if (std.mem.eql(u8, tag, "span")) {
+        if (v := callGetAttributeExact(ctx, src, "style", alloc)) {
+            if (v.len > 0) callSetAttribute(ctx, dst, "style", v);
+            alloc.free(v);
+        }
+    } else if (std.mem.eql(u8, tag, "font")) {
+        const attr_name: []const u8 = if (std.mem.eql(u8, cmd, "fontname")) "face" else if (std.mem.eql(u8, cmd, "forecolor")) "color" else "size";
+        if (v := callGetAttributeExact(ctx, src, attr_name, alloc)) {
+            if (v.len > 0) callSetAttribute(ctx, dst, attr_name, v);
+            alloc.free(v);
+        }
+    }
+}
+
+fn splitOutOfPureInlineValueParent(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, alloc: std.mem.Allocator) {
+    if (!jsIsObj(node)) return;
+    const host = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host);
+    const parent = getPropCStr(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent) || getPropInt(ctx, parent, "nodeType", 0) != 1) return;
+    if (jsIsObj(host) && jsStrictEq(parent, host)) return;
+    const ptag = getNodeTagLower(ctx, parent, alloc);
+    defer if (ptag.len > 0) alloc.free(ptag);
+    if (!isPureInlineValueElem(ctx, parent, ptag, cmd, alloc)) return;
+    const grand = getPropCStr(ctx, parent, "parentNode");
+    defer JS_FreeValue(ctx, grand);
+    if (!jsIsObj(grand)) return;
+
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    const ins_g = getPropCStr(ctx, grand, "insertBefore");
+    const rem_g = getPropCStr(ctx, grand, "removeChild");
+    defer JS_FreeValue(ctx, ce_fn);
+    defer JS_FreeValue(ctx, ins_g);
+    defer JS_FreeValue(ctx, rem_g);
+    if (!JS_IsFunction(ctx, ce_fn) || !JS_IsFunction(ctx, ins_g) || !JS_IsFunction(ctx, rem_g)) return;
+
+    let before_kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &before_kids);
+    let k = getPropCStr(ctx, parent, "firstChild");
+    while (jsIsObj(k) && !jsStrictEq(k, node)) {
+        before_kids.append(alloc, JS_DupValue(ctx, k)) catch {};
+        const nk = getPropCStr(ctx, k, "nextSibling");
+        JS_FreeValue(ctx, k);
+        k = nk;
+    }
+    JS_FreeValue(ctx, k);
+
+    if (before_kids.items.len > 0) {
+        const tj = jsNewString(ctx, ptag);
+        let ca: [1]JSValue = [tj];
+        const left_clone = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
+        JS_FreeValue(ctx, tj);
+        if (!jsIsException(left_clone)) {
+            copyPureInlineValueAttr(ctx, left_clone, parent, ptag, cmd, alloc);
+            const app_l = getPropCStr(ctx, left_clone, "appendChild");
+            if (JS_IsFunction(ctx, app_l)) {
+                let bi: usize = 0;
+                while (bi < before_kids.items.len) : (bi += 1) {
+                    let aa: [1]JSValue = [before_kids.items[bi]];
+                    const ar = unsafe { JS_Call(ctx, app_l, left_clone, 1, @ptrCast(&aa[0])) };
+                    if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                }
+            }
+            JS_FreeValue(ctx, app_l);
+            let ia: [2]JSValue = [left_clone, parent];
+            const ir = unsafe { JS_Call(ctx, ins_g, grand, 2, @ptrCast(&ia[0])) };
+            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+            JS_FreeValue(ctx, left_clone);
+        } else {
+            * = JS_GetException(ctx);
+        }
+    }
+
+    let ia2: [2]JSValue = [node, parent];
+    const ir2 = unsafe { JS_Call(ctx, ins_g, grand, 2, @ptrCast(&ia2[0])) };
+    if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+
+    const rem_fc = getPropCStr(ctx, parent, "firstChild");
+    const is_empty = !jsIsObj(rem_fc);
+    JS_FreeValue(ctx, rem_fc);
+    if (is_empty) {
+        let ra: [1]JSValue = [parent];
+        const rr = unsafe { JS_Call(ctx, rem_g, grand, 1, @ptrCast(&ra[0])) };
+        if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+    }
+}
+
+fn mergeWithPrevInlineValueWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8, alloc: std.mem.Allocator) {
+    if (!jsIsObj(wrapper)) return;
+    const prev = getPropCStr(ctx, wrapper, "previousSibling");
+    defer JS_FreeValue(ctx, prev);
+    if (!jsIsObj(prev) || getPropInt(ctx, prev, "nodeType", 0) != 1) return;
+    const wtag = getNodeTagLower(ctx, wrapper, alloc);
+    defer if (wtag.len > 0) alloc.free(wtag);
+    const ptag = getNodeTagLower(ctx, prev, alloc);
+    defer if (ptag.len > 0) alloc.free(ptag);
+    if (wtag.len == 0 || !std.mem.eql(u8, wtag, ptag)) return;
+    if (!isPureInlineValueElem(ctx, prev, ptag, cmd, alloc)) return;
+
+    let same_attr = false;
+    if (std.mem.eql(u8, wtag, "span")) {
+        const ws = callGetAttributeLower(ctx, wrapper, "style", alloc);
+        const ps = callGetAttributeLower(ctx, prev, "style", alloc);
+        if (ws != null && ps != null) {
+            same_attr = std.mem.eql(u8, std.mem.trim(u8, ws.?, " \t\r\n;"), std.mem.trim(u8, ps.?, " \t\r\n;"));
+        }
+        if (ws != null) alloc.free(ws.?);
+        if (ps != null) alloc.free(ps.?);
+    } else if (std.mem.eql(u8, wtag, "font")) {
+        const attr_name: []const u8 = if (std.mem.eql(u8, cmd, "fontname")) "face" else if (std.mem.eql(u8, cmd, "forecolor")) "color" else "size";
+        const wa = callGetAttributeLower(ctx, wrapper, attr_name, alloc);
+        const pa = callGetAttributeLower(ctx, prev, attr_name, alloc);
+        if (wa != null && pa != null) {
+            same_attr = std.mem.eql(u8, wa.?, pa.?);
+        }
+        if (wa != null) alloc.free(wa.?);
+        if (pa != null) alloc.free(pa.?);
+    }
+    if (!same_attr) return;
+
+    const parent = getPropCStr(ctx, wrapper, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const app_prev = getPropCStr(ctx, prev, "appendChild");
+    const rem_p = getPropCStr(ctx, parent, "removeChild");
+    defer JS_FreeValue(ctx, app_prev);
+    defer JS_FreeValue(ctx, rem_p);
+    if (!JS_IsFunction(ctx, app_prev) || !JS_IsFunction(ctx, rem_p)) return;
+
+    let ch = getPropCStr(ctx, wrapper, "firstChild");
+    while (jsIsObj(ch)) {
+        const nch = getPropCStr(ctx, ch, "nextSibling");
+        let aa: [1]JSValue = [ch];
+        const ar = unsafe { JS_Call(ctx, app_prev, prev, 1, @ptrCast(&aa[0])) };
+        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+        JS_FreeValue(ctx, ch);
+        ch = nch;
+    }
+    JS_FreeValue(ctx, ch);
+    let ra: [1]JSValue = [wrapper];
+    const rr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra[0])) };
+    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+}
+
 fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []const u8, val: []const u8, style_with_css: bool): bool {
     if (val.len == 0) return false;
     const alloc = std.heap.c_allocator;
@@ -5285,7 +5540,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         JS_FreeValue(ctx, data_v);
         defer if (full_s.len > 0) alloc.free(full_s);
 
-        const flen = @as(i32, @intCast(full_s.len));
+        const flen = utf16LenOfUtf8(full_s);
         const c_so = if (so < 0) @as(i32, 0) else if (so > flen) flen else so;
         const c_eo = if (eo < c_so) c_so else if (eo > flen) flen else eo;
         if (c_eo > c_so && jsIsObj(parent)) {
@@ -5306,8 +5561,8 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     }
                 }
             }
-            const u_so = @as(usize, @intCast(c_so));
-            const u_eo = @as(usize, @intCast(c_eo));
+            const u_so = utf16OffsetToUtf8Byte(full_s, c_so);
+            const u_eo = utf16OffsetToUtf8Byte(full_s, c_eo);
             const before = full_s[0..u_so];
             const selected = full_s[u_so..u_eo];
             const after = full_s[u_eo..full_s.len];
@@ -5381,6 +5636,8 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
             }
             const fc = getPropCStr(ctx, wrapper, "firstChild");
             defer JS_FreeValue(ctx, fc);
+            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+            mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
             if (jsIsObj(fc)) {
                 const ss_fn = getPropCStr(ctx, range, "setStart");
                 const se_fn = getPropCStr(ctx, range, "setEnd");
@@ -5392,7 +5649,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
                 }
                 if (JS_IsFunction(ctx, se_fn)) {
-                    let ea: [2]JSValue = [fc, jsInt(@as(i32, @intCast(selected.len)))];
+                    let ea: [2]JSValue = [fc, jsInt(utf16LenOfUtf8(selected))];
                     const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&ea[0])) };
                     if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
                 }
@@ -5419,6 +5676,8 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         if (!jsIsObj(first_sel_t)) first_sel_t = JS_DupValue(ctx, sel_t);
         JS_FreeValue(ctx, last_sel_t);
         last_sel_t = JS_DupValue(ctx, sel_t);
+
+        splitOutOfPureInlineValueParent(ctx, doc, sel_t, cmd, alloc);
 
         const t_parent = getPropCStr(ctx, sel_t, "parentNode");
         if (jsIsObj(t_parent)) {
@@ -5474,6 +5733,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     }
                     JS_FreeValue(ctx, ins_fn);
                     JS_FreeValue(ctx, app_fn);
+                    mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
                     JS_FreeValue(ctx, wrapper);
                 } else {
                     * = JS_GetException(ctx);
@@ -5621,34 +5881,38 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
         }
         JS_FreeValue(ctx, data_v);
         defer if (full_s.len > 0) alloc.free(full_s);
-        const flen = @as(i32, @intCast(full_s.len));
+        const flen = utf16LenOfUtf8(full_s);
         if (!is_forward && so > 0 && so <= flen) {
-            const u_so = @as(usize, @intCast(so));
+            const cur_b = utf16OffsetToUtf8Byte(full_s, so);
+            const prev_b = utf8PrevCodepointStart(full_s, cur_b);
+            const del_u16: i32 = if (cur_b - prev_b == 4) @as(i32, 2) else @as(i32, 1);
+            const new_so: i32 = if (so >= del_u16) so - del_u16 else @as(i32, 0);
             let buf = std.ArrayListUnmanaged(u8).empty;
             defer buf.deinit(alloc);
-            buf.appendSlice(alloc, full_s[0 .. u_so - 1]) catch return true;
-            buf.appendSlice(alloc, full_s[u_so..full_s.len]) catch return true;
+            buf.appendSlice(alloc, full_s[0..prev_b]) catch return true;
+            buf.appendSlice(alloc, full_s[cur_b..full_s.len]) catch return true;
             unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
             const ss_fn = getPropCStr(ctx, range, "setStart");
             const se_fn = getPropCStr(ctx, range, "setEnd");
             defer JS_FreeValue(ctx, ss_fn);
             defer JS_FreeValue(ctx, se_fn);
             if (JS_IsFunction(ctx, ss_fn)) {
-                let sa: [2]JSValue = [sc, jsInt(so - 1)];
+                let sa: [2]JSValue = [sc, jsInt(new_so)];
                 const sr = unsafe { JS_Call(ctx, ss_fn, range, 2, @ptrCast(&sa[0])) };
                 if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
             }
             if (JS_IsFunction(ctx, se_fn)) {
-                let ea: [2]JSValue = [sc, jsInt(so - 1)];
+                let ea: [2]JSValue = [sc, jsInt(new_so)];
                 const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&ea[0])) };
                 if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
             }
         } else if (is_forward && so >= 0 && so < flen) {
-            const u_so = @as(usize, @intCast(so));
+            const cur_b = utf16OffsetToUtf8Byte(full_s, so);
+            const next_b = utf8NextCodepointEnd(full_s, cur_b);
             let buf = std.ArrayListUnmanaged(u8).empty;
             defer buf.deinit(alloc);
-            buf.appendSlice(alloc, full_s[0..u_so]) catch return true;
-            buf.appendSlice(alloc, full_s[u_so + 1 .. full_s.len]) catch return true;
+            buf.appendSlice(alloc, full_s[0..cur_b]) catch return true;
+            buf.appendSlice(alloc, full_s[next_b..full_s.len]) catch return true;
             unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
         }
     }
@@ -6527,7 +6791,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                     }
                     JS_FreeValue(ctx, data_v);
                     defer if (full_s.len > 0) alloc.free(full_s);
-                    const flen = @as(i32, @intCast(full_s.len));
+                    const flen = utf16LenOfUtf8(full_s);
                     const c_so = if (r_so_off < 0) @as(i32, 0) else if (r_so_off > flen) flen else r_so_off;
                     const c_eo = if (r_eo_off < c_so) c_so else if (r_eo_off > flen) flen else r_eo_off;
                     if (c_eo > c_so && (c_so > 0 || c_eo < flen)) {
@@ -6538,8 +6802,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         defer JS_FreeValue(ctx, ins_fn);
                         defer JS_FreeValue(ctx, rem_fn);
                         if (jsIsObj(t_parent) && JS_IsFunction(ctx, ct_fn) && JS_IsFunction(ctx, ins_fn)) {
-                            const u_so = @as(usize, @intCast(c_so));
-                            const u_eo = @as(usize, @intCast(c_eo));
+                            const u_so = utf16OffsetToUtf8Byte(full_s, c_so);
+                            const u_eo = utf16OffsetToUtf8Byte(full_s, c_eo);
                             const before = full_s[0..u_so];
                             const selected = full_s[u_so..u_eo];
                             const after = full_s[u_eo..full_s.len];
@@ -6627,13 +6891,13 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
 
             const r_so = getPropInt(ctx, range, "startOffset", 0);
             const r_eo = getPropInt(ctx, range, "endOffset", 0);
-            const flen = @as(i32, @intCast(full_s.len));
+            const flen = utf16LenOfUtf8(full_s);
             const so = if (r_so < 0) @as(i32, 0) else if (r_so > flen) flen else r_so;
             const eo = if (r_eo < so) so else if (r_eo > flen) flen else r_eo;
 
             if (eo > so && jsIsObj(parent) && JS_IsFunction(ctx, ce_fn)) {
-                const u_so = @as(usize, @intCast(so));
-                const u_eo = @as(usize, @intCast(eo));
+                const u_so = utf16OffsetToUtf8Byte(full_s, so);
+                const u_eo = utf16OffsetToUtf8Byte(full_s, eo);
                 const before = full_s[0..u_so];
                 const selected = full_s[u_so..u_eo];
                 const after = full_s[u_eo..full_s.len];
@@ -6708,7 +6972,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 if (JS_IsFunction(ctx, se_fn)) {
                     let end_off: i32 = 1;
                     if (getPropInt(ctx, inner_node, "nodeType", 0) == 3) {
-                        end_off = @as(i32, @intCast(selected.len));
+                        end_off = utf16LenOfUtf8(selected);
                     } else {
                         const cn = getPropCStr(ctx, wrapper, "childNodes");
                         if (jsIsObj(cn)) {

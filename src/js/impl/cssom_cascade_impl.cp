@@ -2621,6 +2621,14 @@ fn ccEvalIdentFn(
         if (out.items.len > 65536) return null;
     }
     if (count == 0 || out.items.len == 0) return null;
+    if (out.items[0] >= '0' && out.items[0] <= '9') {
+        const d_ch = out.items[0];
+        return std.fmt.allocPrint(cctx.alloc, "\\3{c} {s}", .{ d_ch, out.items[1..] }) catch out.items;
+    }
+    if (out.items.len >= 2 && out.items[0] == '-' && out.items[1] >= '0' && out.items[1] <= '9') {
+        const d_ch = out.items[1];
+        return std.fmt.allocPrint(cctx.alloc, "-\\3{c} {s}", .{ d_ch, out.items[2..] }) catch out.items;
+    }
     return out.items;
 }
 
@@ -2736,7 +2744,8 @@ fn substituteVarsWithCascade(
     return res;
 }
 
-fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []const u8 {
+fn ccResolveAttrExpressionsDepth(cctx: CascadeCtx, el: JSValue, val: []const u8, depth: i32): []const u8 {
+    if (depth > 8) return val;
     let has_attr = false;
     let scan: usize = 0;
     while (scan + 5 <= val.len) : (scan += 1) {
@@ -2764,23 +2773,23 @@ fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []c
         }
         const idx = found.?;
         out.appendSlice(cctx.alloc, val[i..idx]) catch {};
-        let depth: i32 = 1;
+        let depth_p: i32 = 1;
         let j: usize = idx + 5;
         let in_quote: u8 = 0;
-        while (j < val.len && depth > 0) {
+        while (j < val.len && depth_p > 0) {
             const c = val[j];
             if (in_quote != 0) {
                 if (c == in_quote && j > 0 && val[j - 1] != '\\') in_quote = 0;
             } else if (c == '"' || c == '\'') {
                 in_quote = c;
             } else if (c == '(') {
-                depth += 1;
+                depth_p += 1;
             } else if (c == ')') {
-                depth -= 1;
+                depth_p -= 1;
             }
             j += 1;
         }
-        if (depth == 0 && j > idx + 5) {
+        if (depth_p == 0 && j > idx + 5) {
             const expr = val[idx..j];
             const parsed = parseAttrExpr(expr);
             if (parsed.is_valid) {
@@ -2794,7 +2803,11 @@ fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []c
                         attr_val = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js);
                     }
                 }
-                const repl = evaluateCssAttr(expr, attr_val);
+                const repl_raw = evaluateCssAttr(expr, attr_val);
+                const repl = if (repl_raw.len >= 5 && !std.mem.eql(u8, repl_raw, expr))
+                    ccResolveAttrExpressionsDepth(cctx, el, repl_raw, depth + 1)
+                else
+                    repl_raw;
                 out.appendSlice(cctx.alloc, repl) catch {};
             } else {
                 out.appendSlice(cctx.alloc, expr) catch {};
@@ -2806,6 +2819,10 @@ fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []c
         }
     }
     return out.items;
+}
+
+fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []const u8 {
+    return ccResolveAttrExpressionsDepth(cctx, el, val, 0);
 }
 
 fn resolvePropCascade(

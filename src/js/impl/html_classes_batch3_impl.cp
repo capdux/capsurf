@@ -2994,6 +2994,14 @@ fn getInertTemplateDocJS(ctx: *JSContext, doc: JSValue): JSValue {
         inert = JS_NewObject(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, inert, "nodeType", jsInt(9)); }
     }
+    const inert_ct_v = unsafe { JS_GetPropertyStr(ctx, inert, "contentType") };
+    if (jsIsUndefined(inert_ct_v)) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, inert, "_contentType", jsNewString(ctx, "text/html"));
+            * = JS_DefinePropertyValueStr(ctx, inert, "contentType", jsNewString(ctx, "text/html"), JS_PROP_C_W_E);
+        }
+    }
+    JS_FreeValue(ctx, inert_ct_v);
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, inert, "_isTemplateDoc", jsBool(true), JS_PROP_CONFIGURABLE);
         * = JS_DefinePropertyValueStr(ctx, inert, "_isInertTemplateDocument", jsBool(true), JS_PROP_CONFIGURABLE);

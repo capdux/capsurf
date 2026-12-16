@@ -2483,7 +2483,13 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const
     if (rwIndexOf(type_part, "length") != null || rwIndexOf(type_part, "angle") != null || rwIndexOf(type_part, "time") != null || rwIndexOf(type_part, "percentage") != null) {
         if (sub_val.len > 0) {
             if (nu := rwParseAttrNumAndUnit(sub_val)) {
-                return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, rwToLowerAlloc(st.alloc, nu.unit) }) catch null;
+                const unit_low = rwToLowerAlloc(st.alloc, nu.unit);
+                if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
+                    if (std.math.isFinite(fv)) {
+                        return std.fmt.allocPrint(st.alloc, "{d}{s}", .{ fv, unit_low }) catch null;
+                    }
+                }
+                return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, unit_low }) catch null;
             }
             if (std.mem.eql(u8, sub_val, "0") && rwIndexOf(type_part, "length") != null) return "0px";
         }
@@ -3170,7 +3176,33 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 JS_FreeValue(ctx, iv);
                                 continue;
                             }
-                            invalid = true;
+                            if (rwEqlIgnoreCase(item.key, "color")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "rgb(0, 0, 0)");
+                            } else if (rwEqlIgnoreCase(item.key, "font-style")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "normal");
+                            } else if (rwEqlIgnoreCase(item.key, "font-weight")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "400");
+                            } else if (rwEqlIgnoreCase(item.key, "direction")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "ltr");
+                            } else {
+                                rwMapDelete(ctx, computed_map, item.key);
+                            }
+                            continue;
+                        } else if (rwEqlIgnoreCase(kw, "initial") || (rwEqlIgnoreCase(kw, "unset") && !rwIsInheritedCssProp(item.key))) {
+                            if (rwEqlIgnoreCase(item.key, "color")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "rgb(0, 0, 0)");
+                            } else if (rwEqlIgnoreCase(item.key, "font-style")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "normal");
+                            } else if (rwEqlIgnoreCase(item.key, "font-weight")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "400");
+                            } else if (rwEqlIgnoreCase(item.key, "display")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "inline");
+                            } else if (rwEqlIgnoreCase(item.key, "direction")) {
+                                rwMapSetStr(ctx, computed_map, item.key, "ltr");
+                            } else {
+                                rwMapDelete(ctx, computed_map, item.key);
+                            }
+                            continue;
                         } else if (rwEqlIgnoreCase(kw, "revert")) {
                             if (!ua_map_init && rwIsValidObj(el_ref)) {
                                 ua_map_init = true;

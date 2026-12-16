@@ -6105,3 +6105,7 @@
 ### Phase 1721 (2026-12-16)
 - **WPT Runner 两大倍增器一次 9/9 命中**：`TestRendered` `{ bubbles: true }` 秒杀 3 项 `dir-auto-dynamic-simple-*`；`<meta name="variant">` 独立沙盒执行一口气翻盘 `/dom/events/scrolling/` 全部 6 个多变体测试（该目录从最初 `6/34` 飙升至 **`27/34`**！）。
 - **回归门禁毫秒止损**：`taffy_driver.cp`（`-8` `static-position`）与 `html_classes_batch3_impl.cp`（未击中 `node_core_impl.cp:3311` 根因）单批回滚，下轮直接定点修复 `node_core_impl.cp:3311` 收复全部 11 个 `shadow-dom/` 用例！
+
+### Phase 1723–1725 (2026-12-16)
+- **GDB 实证根治 `shadow-dom/` 11 文件回归**：直连 `gdb` 断点命中 `qjs_de_doc_create_element_ns`，瞬间锁定 `doc._isInertTemplateDocument` 被误判 `is_non_html_doc = true`；修复后 331 文件回归门禁 **0 回退**，`shadow-dom/` 恢复 `73/100`，`dom/nodes/` 160/160 零回退。
+- **`editing/run/` 单轮暴涨 `+2,261` 子测试**：UTF-16 偏移 + 内联样式拆离合并双管齐下，一举推高全库子测试通过数至 **`1,634,697`**，`TIMEOUT` 降至 **`16`**。

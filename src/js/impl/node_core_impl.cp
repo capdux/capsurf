@@ -1151,6 +1151,16 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
             }
         }
     }
+    const g_flush = JS_GetGlobalObject(ctx);
+    const flush_fn = JS_GetPropertyStr(ctx, g_flush, "__capsurf_flushSlotChanges");
+    if (JS_IsFunction(ctx, flush_fn)) {
+        let fdummy: [1]JSValue = [jsUndefined()];
+        const fr = unsafe { JS_Call(ctx, flush_fn, g_flush, 0, @ptrCast(&fdummy[0])) };
+        if (jsIsException(fr)) clearPendingException(ctx);
+        JS_FreeValue(ctx, fr);
+    }
+    JS_FreeValue(ctx, flush_fn);
+    JS_FreeValue(ctx, g_flush);
     return jsUndefined();
 }
 
@@ -3306,9 +3316,34 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const qname_str = jsStringOrEmpty(ctx, qname, alloc);
         defer alloc.free(qname_str);
         const has_prefix = std.mem.indexOfScalar(u8, qname_str, ':') != null;
+        const via_ns_v = JS_GetPropertyStr(ctx, node, "_viaNS");
+        const is_via_ns = jsToBool(ctx, via_ns_v);
+        JS_FreeValue(ctx, via_ns_v);
+        const xml_owned_v = JS_GetPropertyStr(ctx, node, "_xmlOwned");
+        const is_xml_owned = jsToBool(ctx, xml_owned_v);
+        JS_FreeValue(ctx, xml_owned_v);
+        let is_non_html_doc = false;
+        if (jsIsNull(ns) && !is_via_ns && !is_xml_owned) {
+            const inert_tpl_v = JS_GetPropertyStr(ctx, doc, "_isInertTemplateDocument");
+            const tpl_doc_v = JS_GetPropertyStr(ctx, doc, "_isTemplateDoc");
+            const is_inert_tpl = jsToBool(ctx, inert_tpl_v) || jsToBool(ctx, tpl_doc_v);
+            JS_FreeValue(ctx, inert_tpl_v);
+            JS_FreeValue(ctx, tpl_doc_v);
+            if (!is_inert_tpl) {
+                const doc_ct_v = JS_GetPropertyStr(ctx, doc, "contentType");
+                if (doc_ct_v.tag == JS_TAG_STRING) {
+                    const doc_ct_s = jsStringOrEmpty(ctx, doc_ct_v, alloc);
+                    if (doc_ct_s.len > 0 && !std.mem.eql(u8, doc_ct_s, "text/html")) {
+                        is_non_html_doc = true;
+                    }
+                    alloc.free(doc_ct_s);
+                }
+                JS_FreeValue(ctx, doc_ct_v);
+            }
+        }
 
         let clone = jsNull();
-        if (jsIsNull(ns)) {
+        if (jsIsNull(ns) && (is_via_ns || is_xml_owned || is_non_html_doc)) {
             clone = callMethod2(ctx, doc, "createElementNS", jsNull(), qname);
         } else if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);

@@ -8600,3 +8600,9 @@
 - `src/eval/wpt_native_runner.cp`: Added `{ bubbles: true }` to `TestRendered` dispatches (`dir-auto-dynamic-simple-*` 3/3); implemented isolated per-variant execution for `<meta name="variant">` and `// META: variant=` (`dom/events/scrolling/` 21→27/34, +6).
 - `src/css/attr_evaluator.cp`, `src/css/cascade.cp`: Quote-aware `attr()` parsing, `<number>`/`<integer>` type validation & 8-round chained expansion, root scrollbar/`scrollbar-gutter: stable [both-edges]` viewport reduction, `CalcEvalParser` IEEE-754 `Inf`/`NaN` & `s`/`ms` units (0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,509/11,795 = 89.1%`, `FAIL=1,268`, `PENDING=0`, `subtests PASS=1,632,436`).
+
+## Phase 1723–1725 (2026-12-16) — Shadow-DOM 11-File Full Recovery & Editing UTF-16/Inline-Merge (`+2 PASS / +2,261 subtests / 0 REG`, `10,511 PASS = 89.1%`!)
+- `src/js/impl/node_core_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_innertext_slot_impl.cp`: Fixed inert `<template>` doc misclassified as non-HTML in `cloneNodeImpl` (restoring all 11 `shadow-dom/` `not a function` regressions -> 73/100, 0 reg); flushed signal slots at end of `qjs_deliver_mutations`.
+- `src/js/impl/editing_modelcontext_impl.cp`: UTF-16 code-unit offset handling & pure inline value style ancestor-splitting/sibling-merging (`editing/run/` 6→8/120, `+2,261` passing subtests!).
+- `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`, `src/layout/taffy_driver.cp`: `ident()` escaping, `attr()` CSS-wide fallback & normalization, zero-reg fragmented inline abspos & flex-center constraints (`static-position/` 22/26 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,511/11,795 = 89.1%`, `FAIL=1,268`, `TIMEOUT=16`, `PENDING=0`, `subtests PASS=1,634,697`).

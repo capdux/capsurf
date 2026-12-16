@@ -3439,6 +3439,41 @@ fn itsArraysDiffer(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     return jsUndefined();
 }
 
+@c fn qjs_its_collect_set_foreach(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsUndefined();
+    const out = unsafe { func_data[0] };
+    JS_FreeValue(ctx, itsCallMethod1(ctx, out, "push", unsafe { argv[0] }));
+    return jsUndefined();
+}
+
+@c fn qjs_its_flush_slot_changes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const state = itsGetRealmState(ctx) orelse return jsUndefined();
+    const hosts = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, hosts);
+    let fdata: [1]JSValue = [hosts];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_its_collect_set_foreach, "", 1, 0, 1, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, cb);
+    JS_FreeValue(ctx, itsCallMethod1(ctx, state.pending_slot_change_hosts, "forEach", cb));
+    const hlen = itsGetArrayLength(ctx, hosts);
+    if (hlen == 0) return jsUndefined();
+    JS_FreeValue(ctx, itsCallMethod0(ctx, state.pending_slot_change_hosts, "clear"));
+    let i: u32 = 0;
+    while (i < hlen) : (i += 1) {
+        const host = JS_GetPropertyUint32(ctx, hosts, i);
+        if (itsIsObject(host)) {
+            let job_args: [1]JSValue = [host];
+            JS_FreeValue(ctx, unsafe { qjs_its_slotchange_job(ctx, 1, @ptrCast(&job_args[0])) });
+        }
+        JS_FreeValue(ctx, host);
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_its_slotchange_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsUndefined();
     const host = unsafe { argv[0] };
@@ -4283,6 +4318,7 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     webidlDefineMethod(ctx, global_obj, "__capsurf_findAssignedSlotForNode", qjs_its_find_assigned_slot_for_node, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeAssignedNodesForSlot", qjs_its_compute_assigned_nodes_for_slot, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_scheduleSlotChange", qjs_its_schedule_slot_change, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_flushSlotChanges", qjs_its_flush_slot_changes, 0);
 
     webidlDefineGetterSetter(ctx, el_proto, "assignedSlot", qjs_its_assigned_slot_get, null);
     const text_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Text") };
