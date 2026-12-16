@@ -333,6 +333,9 @@ pub struct MoliGridItemPlacement {
     column_gap_is_normal: bool = true,
     prohibits_subgrid: bool = false,
     is_vertical_wm: bool = false,
+    multicol_count: u32 = 0,
+    multicol_gap_px: f32 = 0.0,
+    break_inside_avoid: bool = false,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -467,6 +470,7 @@ struct TaffyDriverCtx {
     grid_pct_items: std.ArrayListUnmanaged(GridPctItemRecord) = std.ArrayListUnmanaged(GridPctItemRecord).empty,
     grid_baseline_items: std.ArrayListUnmanaged(GridBaselineItemRecord) = std.ArrayListUnmanaged(GridBaselineItemRecord).empty,
     subgrids: std.ArrayListUnmanaged(SubgridRecord) = std.ArrayListUnmanaged(SubgridRecord).empty,
+    multicol_boxes: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
     calc_size_contribs: std.ArrayListUnmanaged(CalcSizeContribEntry) = std.ArrayListUnmanaged(CalcSizeContribEntry).empty,
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
@@ -494,6 +498,7 @@ struct TaffyDriverCtx {
             sg.child_cells.deinit(_.allocator);
         }
         _.subgrids.deinit(_.allocator);
+        _.multicol_boxes.deinit(_.allocator);
         _.calc_size_contribs.deinit(_.allocator);
         _.owned_grid.deinit(_.allocator);
     }
@@ -6813,9 +6818,73 @@ fn td_buildTaffySubtree(
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
     let style: taffy.Style = node.style.taffy_style;
 
-    // Root block box defaults to viewport width when width is `auto` (initial containing block).
+    // Root block box defaults to viewport width minus margins (and padding/border for content-box)
+    // when width is `auto` (CSS 2.1 §10.3.3 initial containing block).
     if (box_id == ctx.box_tree.root && style.size.width.isAuto()) {
-        style.size.width = taffy.Dimension.length(ctx.viewport_w);
+        const r_ml = style.margin.left.resolveOrZero(ctx.viewport_w);
+        const r_mr = style.margin.right.resolveOrZero(ctx.viewport_w);
+        const r_pb_w: f32 = if (style.box_sizing == .ContentBox)
+            (style.padding.left.resolveOrZero(ctx.viewport_w) + style.padding.right.resolveOrZero(ctx.viewport_w)
+                + style.border.left.resolveOrZero(ctx.viewport_w) + style.border.right.resolveOrZero(ctx.viewport_w))
+        else
+            0.0;
+        style.size.width = taffy.Dimension.length(@max(0.0, ctx.viewport_w - r_ml - r_mr - r_pb_w));
+    }
+
+    // WHATWG Quirks Mode §3.10: The `html` element fills the viewport quirk.
+    if (ctx.doc.in_quirks_mode
+        && box_id == ctx.box_tree.root
+        && style.display != .None
+        && !node.style.position.isOutOfFlow()
+        && node.style.taffy_style.float == .None)
+    {
+        if (style.size.height.isAuto()) {
+            const r_mt = style.margin.top.resolveOrZero(ctx.viewport_w);
+            const r_mb = style.margin.bottom.resolveOrZero(ctx.viewport_w);
+            const r_pb_h: f32 = if (style.box_sizing == .ContentBox)
+                (style.padding.top.resolveOrZero(ctx.viewport_w) + style.padding.bottom.resolveOrZero(ctx.viewport_w)
+                    + style.border.top.resolveOrZero(ctx.viewport_w) + style.border.bottom.resolveOrZero(ctx.viewport_w))
+            else
+                0.0;
+            style.size.height = taffy.Dimension.length(@max(0.0, ctx.viewport_h - r_mt - r_mb - r_pb_h));
+        }
+    }
+
+    // WHATWG Quirks Mode §3.11: The `body` element fills the `html` element quirk.
+    if (ctx.doc.in_quirks_mode
+        && node.parent == ctx.box_tree.root
+        && node.dom_node != NULL_NODE
+        && @as(usize, node.dom_node) < ctx.doc.nodes.items.len
+        && ctx.doc.nodes.items[@as(usize, node.dom_node)].hasTag("body")
+        && (node.style.display == .Block || node.style.display == .FlowRoot || node.style.display == .ListItem)
+        && !node.style.position.isOutOfFlow()
+        && node.style.taffy_style.float == .None)
+    {
+        const b_m_basis = if (std.math.isFinite(parent_avail_w)) parent_avail_w else ctx.viewport_w;
+        if (style.size.width.isAuto() && std.math.isFinite(parent_avail_w)) {
+            const b_ml = style.margin.left.resolveOrZero(b_m_basis);
+            const b_mr = style.margin.right.resolveOrZero(b_m_basis);
+            const b_pb_w: f32 = if (style.box_sizing == .ContentBox)
+                (style.padding.left.resolveOrZero(b_m_basis) + style.padding.right.resolveOrZero(b_m_basis)
+                    + style.border.left.resolveOrZero(b_m_basis) + style.border.right.resolveOrZero(b_m_basis))
+            else
+                0.0;
+            style.size.width = taffy.Dimension.length(@max(0.0, parent_avail_w - b_ml - b_mr - b_pb_w));
+        }
+        if (style.size.height.isAuto()) {
+            if (bh_avail := parent_avail_h) {
+                if (std.math.isFinite(bh_avail)) {
+                    const b_mt = style.margin.top.resolveOrZero(b_m_basis);
+                    const b_mb = style.margin.bottom.resolveOrZero(b_m_basis);
+                    const b_pb_h: f32 = if (style.box_sizing == .ContentBox)
+                        (style.padding.top.resolveOrZero(b_m_basis) + style.padding.bottom.resolveOrZero(b_m_basis)
+                            + style.border.top.resolveOrZero(b_m_basis) + style.border.bottom.resolveOrZero(b_m_basis))
+                    else
+                        0.0;
+                    style.size.height = taffy.Dimension.length(@max(0.0, bh_avail - b_mt - b_mb - b_pb_h));
+                }
+            }
+        }
     }
 
     let before_text: []const u8 = "";
@@ -7844,6 +7913,29 @@ fn td_buildTaffySubtree(
     let has_block_el_child: bool = false;
     let inflow_child_count: usize = 0;
     const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
+    const is_multicol_container = has_gp
+        && gp_val.multicol_count >= 2
+        && (node.style.display == .Block || node.style.display == .FlowRoot || node.style.display == .InlineBlock);
+    let mcol_col_inline: f32 = 0.0;
+    let mcol_is_vert: bool = false;
+    if (is_multicol_container) {
+        ctx.multicol_boxes.append(ctx.allocator, box_id)?;
+        mcol_is_vert = gp_val.is_vertical_wm;
+        const mcol_n_f: f32 = @as(f32, @floatFromInt(gp_val.multicol_count));
+        const mcol_gap: f32 = @max(0.0, gp_val.multicol_gap_px);
+        let mcol_container_inline: f32 = ctx.viewport_w;
+        if (mcol_is_vert) {
+            mcol_container_inline = ctx.viewport_h;
+            if (ah := cur_avail_h) {
+                if (std.math.isFinite(ah)) {
+                    mcol_container_inline = ah;
+                }
+            }
+        } else {
+            mcol_container_inline = if (std.math.isFinite(cur_cb_w)) cur_cb_w else if (std.math.isFinite(cur_avail_w)) cur_avail_w else ctx.viewport_w;
+        }
+        mcol_col_inline = @max(0.0, (mcol_container_inline - (mcol_n_f - 1.0) * mcol_gap) / mcol_n_f);
+    }
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
         if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) {
@@ -7865,6 +7957,14 @@ fn td_buildTaffySubtree(
             let child_cb_w: f32 = cur_cb_w;
             let child_avail_h: f32? = cur_avail_h;
             let child_grid_flags: u8 = 0;
+            if (is_multicol_container && !c_node.style.position.isOutOfFlow()) {
+                if (mcol_is_vert) {
+                    child_avail_h = mcol_col_inline;
+                } else {
+                    child_avail_w = mcol_col_inline;
+                    child_cb_w = mcol_col_inline;
+                }
+            }
             if (node.style.display.isGridContainer() && !c_node.style.position.isOutOfFlow()) {
                 let c_gp_opt: MoliGridItemPlacement? = null;
                 if (c_node.dom_node != NULL_NODE) {
@@ -7994,6 +8094,36 @@ fn td_buildTaffySubtree(
                 child_grid_flags,
                 depth + 1,
             )?;
+            if (is_multicol_container && !c_node.style.position.isOutOfFlow() && c_node.style.taffy_style.float == .None && c_node.kind != .Text) {
+                if (mc_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    let mc_style = mc_style_val;
+                    let mc_changed = false;
+                    if (!mcol_is_vert && mc_style.size.width.isAuto()) {
+                        const c_ml = mc_style.margin.left.resolveOrZero(mcol_col_inline);
+                        const c_mr = mc_style.margin.right.resolveOrZero(mcol_col_inline);
+                        const c_pb_w: f32 = if (mc_style.box_sizing == .ContentBox)
+                            (mc_style.padding.left.resolveOrZero(mcol_col_inline) + mc_style.padding.right.resolveOrZero(mcol_col_inline)
+                                + mc_style.border.left.resolveOrZero(mcol_col_inline) + mc_style.border.right.resolveOrZero(mcol_col_inline))
+                        else
+                            0.0;
+                        mc_style.size.width = taffy.Dimension.length(@max(0.0, mcol_col_inline - c_ml - c_mr - c_pb_w));
+                        mc_changed = true;
+                    } else if (mcol_is_vert && mc_style.size.height.isAuto()) {
+                        const c_mt = mc_style.margin.top.resolveOrZero(mcol_col_inline);
+                        const c_mb = mc_style.margin.bottom.resolveOrZero(mcol_col_inline);
+                        const c_pb_h: f32 = if (mc_style.box_sizing == .ContentBox)
+                            (mc_style.padding.top.resolveOrZero(mcol_col_inline) + mc_style.padding.bottom.resolveOrZero(mcol_col_inline)
+                                + mc_style.border.top.resolveOrZero(mcol_col_inline) + mc_style.border.bottom.resolveOrZero(mcol_col_inline))
+                        else
+                            0.0;
+                        mc_style.size.height = taffy.Dimension.length(@max(0.0, mcol_col_inline - c_mt - c_mb - c_pb_h));
+                        mc_changed = true;
+                    }
+                    if (mc_changed) {
+                        td_setStylePreservingTracks(ctx, c_tid, mc_style)?;
+                    }
+                }
+            }
             // `position: fixed` boxes are out-of-flow and laid out independently against their
             // fixed containing block during projection, so exclude them from parent flow children.
             const c_is_collapsed_text = (c_node.kind == .Text
@@ -8276,7 +8406,7 @@ fn td_buildTaffySubtree(
                         if (child_is_text.items[sk]) seg_has_text = true;
                         if (child_is_box_only.items[sk]) seg_has_box_only = true;
                     }
-                    const needs_strut = !seg_has_text && seg_has_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0;
+                    const needs_strut = !ctx.doc.in_quirks_mode && !seg_has_text && seg_has_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0;
                     if (seg_len == 1 && !needs_strut) {
                         line_ids.append(ctx.allocator, child_taffy_ids.items[seg_start])?;
                     } else if (seg_len > 1 || (seg_len == 1 && needs_strut)) {
@@ -8417,7 +8547,7 @@ fn td_buildTaffySubtree(
                 if (child_is_text.items[ak]) any_text = true;
                 if (child_is_box_only.items[ak]) any_box_only = true;
             }
-            if (!any_text && any_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
+            if (!ctx.doc.in_quirks_mode && !any_text && any_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
                 let strut_s = taffy.Style{};
                 strut_s.size.width = taffy.Dimension.length(0.0);
                 strut_s.size.height = taffy.Dimension.length(parent_strut_bl);
@@ -10273,6 +10403,10 @@ fn td_projectSubtree(
 
     let abs_x: f32 = parent_x + wrap_x + t_layout.location.x;
     let abs_y: f32 = parent_y + wrap_y + t_layout.location.y;
+    if (is_root && node.style.position != .Absolute && node.style.position != .Fixed && t_layout.location.x == 0.0 && t_layout.location.y == 0.0) {
+        abs_x += node.style.taffy_style.margin.left.resolveOrZero(ctx.viewport_w);
+        abs_y += node.style.taffy_style.margin.top.resolveOrZero(ctx.viewport_w);
+    }
     let box_w: f32 = t_layout.size.width;
     let box_h: f32 = t_layout.size.height;
     const static_x: f32 = parent_x + wrap_x + t_layout.location.x;
@@ -11411,6 +11545,184 @@ fn td_rubyShiftLayoutSubtree(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32,
     while (cid != NULL_BOX) {
         td_rubyShiftLayoutSubtree(layout_tree, cid, dx, dy);
         cid = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+    }
+}
+
+/// Pass 2 helper: balances `block-size: auto` multi-column containers across their column count
+/// (honoring `break-inside: avoid` indivisible child heights) before Pass 2 relayout.
+fn td_balanceAutoMulticolContainers(ctx: *TaffyDriverCtx): bool! {
+    let changed = false;
+    for (box_id of ctx.multicol_boxes.items) {
+        if (@as(usize, box_id) >= ctx.box_tree.nodes.items.len || @as(usize, box_id) >= ctx.box_to_taffy.items.len) continue;
+        const bnode = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+        const tid = ctx.box_to_taffy.items[@as(usize, box_id)];
+        if (tid == NULL_TAFFY_NODE || bnode.dom_node == NULL_NODE) continue;
+        if (@as(usize, bnode.dom_node) >= ctx.grid_placements.len) continue;
+        const gp = ctx.grid_placements[@as(usize, bnode.dom_node)];
+        if (gp.multicol_count < 2) continue;
+
+        const st = ctx.taffy_tree.style(tid) catch continue;
+        const is_vert = gp.is_vertical_wm;
+        const is_auto_block = if (is_vert) st.size.width.isAuto() else st.size.height.isAuto();
+        if (!is_auto_block) continue;
+
+        let total_block: f32 = 0.0;
+        let max_avoid_block: f32 = 0.0;
+        let cid = bnode.first_child;
+        let guard: u32 = 0;
+        while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
+            const cnode = &ctx.box_tree.nodes.items[@as(usize, cid)];
+            if (!cnode.style.position.isOutOfFlow()) {
+                const ctid = ctx.box_to_taffy.items[@as(usize, cid)];
+                if (ctid != NULL_TAFFY_NODE) {
+                    if (clay := ctx.taffy_tree.layout(ctid) catch null) {
+                        const c_block = if (is_vert) clay.size.width else clay.size.height;
+                        const c_ms = if (is_vert) clay.margin.left else clay.margin.top;
+                        const c_me = if (is_vert) clay.margin.right else clay.margin.bottom;
+                        total_block += c_ms + c_block + c_me;
+                        const avoid = (cnode.dom_node != NULL_NODE
+                            && @as(usize, cnode.dom_node) < ctx.grid_placements.len
+                            && ctx.grid_placements[@as(usize, cnode.dom_node)].break_inside_avoid);
+                        if (avoid && c_block > max_avoid_block) {
+                            max_avoid_block = c_block;
+                        }
+                    }
+                }
+            }
+            cid = cnode.next_sibling;
+        }
+        if (total_block <= 0.0) continue;
+
+        const n_cols_f = @as(f32, @floatFromInt(gp.multicol_count));
+        const balanced = @max(@ceil(total_block / n_cols_f), max_avoid_block);
+        const m_lay = ctx.taffy_tree.layout(tid) catch continue;
+        const pb_block: f32 = if (st.box_sizing == .BorderBox) (
+            if (is_vert)
+                m_lay.padding.left + m_lay.padding.right + m_lay.border.left + m_lay.border.right
+            else
+                m_lay.padding.top + m_lay.padding.bottom + m_lay.border.top + m_lay.border.bottom
+        ) else 0.0;
+        let mut_st = st;
+        if (is_vert) {
+            mut_st.size.width = taffy.Dimension.length(balanced + pb_block);
+        } else {
+            mut_st.size.height = taffy.Dimension.length(balanced + pb_block);
+        }
+        td_setStylePreservingTracks(ctx, tid, mut_st)?;
+        changed = true;
+    }
+    return changed;
+}
+
+/// Step 4a2: Positions in-flow children of multi-column containers across column fragmentainers,
+/// honoring `break-inside: avoid` and column-break margin truncation (CSS Break 3).
+fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    const n_boxes = layout_tree.boxes.items.len;
+    let bi: usize = 1;
+    while (bi < n_boxes) : (bi += 1) {
+        const dom_id = layout_tree.boxes.items[bi].dom_node;
+        if (dom_id == NULL_NODE || @as(usize, dom_id) >= ctx.grid_placements.len) continue;
+        const gp = ctx.grid_placements[@as(usize, dom_id)];
+        if (gp.multicol_count < 2) continue;
+
+        const m_box = layout_tree.boxes.items[bi];
+        const cx = m_box.content_box.x;
+        const cy = m_box.content_box.y;
+        const cw = m_box.content_box.width;
+        const ch = m_box.content_box.height;
+
+        const is_vert = gp.is_vertical_wm;
+        let is_vrl = false;
+        if (cv := td_getComputedValues(ctx.styles, dom_id)) {
+            is_vrl = (cv.inherited_box.writing_mode == .VerticalRl);
+        }
+
+        const n_cols_f = @as(f32, @floatFromInt(gp.multicol_count));
+        const col_gap = @max(0.0, gp.multicol_gap_px);
+        const col_inline = if (is_vert)
+            @max(0.0, (ch - (n_cols_f - 1.0) * col_gap) / n_cols_f)
+        else
+            @max(0.0, (cw - (n_cols_f - 1.0) * col_gap) / n_cols_f);
+        const col_block = if (is_vert) cw else ch;
+        if (col_block <= 0.0) continue;
+        const col_stride = col_inline + col_gap;
+
+        let col_idx: u32 = 0;
+        let cur_pos: f32 = 0.0;
+
+        let cid = m_box.first_child;
+        let guard: u32 = 0;
+        while (cid != NULL_BOX && layout_tree.isValidBox(cid) && guard < 4096) : (guard += 1) {
+            const c_next = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+            const c_box = layout_tree.boxes.items[@as(usize, cid)];
+            if (!c_box.is_out_of_flow) {
+                const bx = c_box.border_box.x;
+                const by = c_box.border_box.y;
+                const bw = c_box.border_box.width;
+                const bh = c_box.border_box.height;
+
+                const c_block = if (is_vert) bw else bh;
+                const c_m_start = if (is_vert) (if (is_vrl) c_box.margin.right else c_box.margin.left) else c_box.margin.top;
+                const c_m_end = if (is_vert) (if (is_vrl) c_box.margin.left else c_box.margin.right) else c_box.margin.bottom;
+                const c_m_inline_start = if (is_vert) c_box.margin.top else c_box.margin.left;
+
+                const avoid_inside = (c_box.dom_node != NULL_NODE
+                    && @as(usize, c_box.dom_node) < ctx.grid_placements.len
+                    && ctx.grid_placements[@as(usize, c_box.dom_node)].break_inside_avoid);
+
+                if (c_m_start > 0.0 && (cur_pos > 0.001 || col_idx == 0)) {
+                    cur_pos += c_m_start;
+                    if (cur_pos >= col_block - 0.001) {
+                        col_idx += 1;
+                        cur_pos = 0.0;
+                    }
+                }
+
+                if (avoid_inside && cur_pos > 0.001 && cur_pos + c_block > col_block + 0.001) {
+                    col_idx += 1;
+                    cur_pos = 0.0;
+                }
+
+                const col_off = @as(f32, @floatFromInt(col_idx)) * col_stride;
+                const target_x = if (is_vert) (
+                    if (is_vrl) (cx + cw - cur_pos - c_block) else (cx + cur_pos)
+                ) else (cx + col_off + c_m_inline_start);
+                const target_y = if (is_vert) (cy + col_off + c_m_inline_start) else (cy + cur_pos);
+
+                const dx = target_x - bx;
+                const dy = target_y - by;
+                if (@abs(dx) > 0.001 || @abs(dy) > 0.001) {
+                    td_shiftSubtreeXY(layout_tree, cid, dx, dy, 0);
+                }
+
+                if (c_block > 0.0) {
+                    const first_cap = @max(0.0, col_block - cur_pos);
+                    if (c_block <= first_cap + 0.001) {
+                        cur_pos += c_block;
+                    } else {
+                        let rem = c_block - first_cap;
+                        col_idx += 1;
+                        let s_guard: u32 = 0;
+                        while (rem > col_block + 0.001 && s_guard < 64) : (s_guard += 1) {
+                            rem -= col_block;
+                            col_idx += 1;
+                        }
+                        cur_pos = rem;
+                    }
+                }
+
+                if (c_m_end > 0.0) {
+                    if (cur_pos + c_m_end >= col_block - 0.001) {
+                        col_idx += 1;
+                        cur_pos = 0.0;
+                    } else {
+                        cur_pos += c_m_end;
+                    }
+                }
+            }
+            if (c_next == cid) break;
+            cid = c_next;
+        }
     }
 }
 
@@ -13134,6 +13446,11 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     if (td_applyGridBaselineAlignment(&ctx)?) {
         needs_relayout = true;
     }
+    if (ctx.multicol_boxes.items.len > 0) {
+        if (td_balanceAutoMulticolContainers(&ctx)?) {
+            needs_relayout = true;
+        }
+    }
     for (tid of ctx.box_to_taffy.items) {
         if (tid == NULL_TAFFY_NODE) continue;
         const st = ctx.taffy_tree.style(tid) catch continue;
@@ -13229,6 +13546,11 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
 
     // Step 4a: Position CSS Ruby annotation boxes (`<rt>` / `<rtc>`) and expand enclosing blocks.
     td_layoutRubyBoxes(&ctx, &layout_tree);
+
+    // Step 4a2: Position CSS Multi-column container children across columns (with `break-inside: avoid`).
+    if (ctx.multicol_boxes.items.len > 0) {
+        td_layoutMulticolBoxes(&ctx, &layout_tree);
+    }
 
     // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
     td_probeAllGridTracks(&ctx, &layout_tree)?;

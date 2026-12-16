@@ -4789,9 +4789,16 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
     }
     if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
         JS_FreeValue(ctx, doc_url);
-        const loc = JS_GetPropertyStr(ctx, g, "location");
-        doc_url = if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) JS_GetPropertyStr(ctx, loc, "href") else jsUndefined();
-        JS_FreeValue(ctx, loc);
+        const main_doc = JS_GetPropertyStr(ctx, g, "document");
+        const is_main = (doc.tag == main_doc.tag && doc.u.uint64 == main_doc.u.uint64);
+        JS_FreeValue(ctx, main_doc);
+        if (is_main) {
+            const loc = JS_GetPropertyStr(ctx, g, "location");
+            doc_url = if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) JS_GetPropertyStr(ctx, loc, "href") else jsUndefined();
+            JS_FreeValue(ctx, loc);
+        } else {
+            doc_url = jsNewString(ctx, "about:blank");
+        }
     }
     if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
         JS_FreeValue(ctx, doc_url);

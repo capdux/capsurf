@@ -8584,3 +8584,9 @@
 - `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: Exact nonlinear `min()`/`max()`/`clamp()` evaluation against containing-block basis, `padding_*_calc`, relative `left_calc`/`right_calc`, non-definite `% calc` auto fallback, dual-state subgrid proxy measurement (`css-values` 178→185/270, +7, 0 reg).
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Root `documentElement` explicit `scrollWidth`/`scrollHeight`, post-`display:none` mandatory scroll snap, native `wtgTdActionSequence` Wheel/Touch/Scrollbar/Key scrolling + cross-iframe scroll chaining, popup `defaultView` & viewport props (`dom/events/scrolling` 15→21/34 +6, `intersection-observer` 97/111 +1, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,403/11,795 = 88.2%`, `FAIL=1,291`, `subtests PASS=1,631,209`).
+
+## Phase 1718–1719 (2026-12-16) — Multicol/Break (+44), Quirks (+7), URL (+6) & Encoding (+5) (`+62 PASS / 0 REG`, `10,465 PASS = 88.7%`!)
+- `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`: Native CP multicolumn fragmentation, `break-inside: avoid` & column-slice painting (`css/css-break/` family +44, `css/css-break/grid/` 6/6 FULL SLAM); `in_quirks_mode`-gated WHATWG Quirks Mode §3.6/§3.10/§3.11 (`quirks/` +7, 7/7 hit).
+- `src/js/impl/url_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/node_core_impl.cp`: 18 WHATWG URL / UTS46 / Hyperlink fixes + non-main document `baseURI` fallback (`url/` 20→26/34, +6).
+- `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: ISO-2022-JP encoder state machine, `iso-8859-2`/`gb18030` query encoding, BOM priority sniffing, `/text-plain-charset.py` 168 single-byte labels (`encoding/` 35→40/49, +5).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,465/11,795 = 88.7%`, `FAIL=1,287`, `PENDING=25`, `subtests PASS=1,631,941`).

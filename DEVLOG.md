@@ -6092,3 +6092,8 @@
 ### Phase 1717 (2026-12-16)
 - **双里程碑同批达成（`+14 PASS / 0 REG`）**：总通过数首次突破 **`10,400`**（`10,403 / 11,795 = 88.2% / 88.8% runnable`），总失败数首次跌破 **`1,300`**（`1,291`）！
 - `css/css-values/` 两批连下 `+18`（`167→185/270`），`dom/events/scrolling/` 两批连下 `+15`（`6→21/34`），`intersection-observer/` 逼近百项（`97/111`），全程 **0 回退**。
+
+### Phase 1718–1719 (2026-12-16)
+- **三路合批单次构建创单阶段 `+62 PASS / 0 REG` 新高**：将总通过数一口气从 `10,403 (88.2%)` 拉升至 **`10,465 / 11,795 (88.7% 总计 / 88.9% 可跑)`**，距 `10,500` / `89.0%` 仅剩 **35** 个文件！
+- **多列片段化与 Quirks 布局双线告捷**：`css/css-break/` 与 `css/css-break/flexbox/` 双双踢出 Top 12，拿下 `css/css-break/grid/` 6/6 满贯；`quirks/` 7 项布局目标 7/7 全部一次通过且标准模式零回退。
+- **编译踩坑补充**：`Display` 无 `.isBlock()` 方法，判断常规块级盒使用 `(!cs.display.is_keyword && cs.display.pair.outside == .Block && cs.display.pair.inside == .Flow)`。

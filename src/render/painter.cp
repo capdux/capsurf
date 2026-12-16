@@ -8749,6 +8749,48 @@ fn paintNodeRecursive(
     const active_neg_painted: bool = owns_sc || sc_neg_painted;
     const defer_rc: ResolvedClipShape? = if (!owns_auto_layer) overflow_round_clip else null;
 
+    const is_multicol_parent: bool = node.node_type == NodeType.Element
+        && style.column_count >= 2
+        && ((!style.display.is_keyword && style.display.pair.outside == .Block && style.display.pair.inside == .Flow) || style.display.isFlowRoot() || style.display.isInlineBlock());
+    let mc_cx: f32 = 0.0;
+    let mc_cy: f32 = 0.0;
+    let mc_cw: f32 = 0.0;
+    let mc_ch: f32 = 0.0;
+    let mc_col_inline: f32 = 0.0;
+    let mc_col_block: f32 = 0.0;
+    let mc_col_stride: f32 = 0.0;
+    let mc_is_vert: bool = false;
+    let mc_is_vrl: bool = false;
+    if (is_multicol_parent) {
+        const root_fs_mc: f32 = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len)
+            styles[@as(usize, doc.root_element)].font_size_px
+        else
+            16.0;
+        const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, root_fs_mc, vw, vh);
+        const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, root_fs_mc, vw, vh);
+        const pad_t = style.padding_top.resolvePx(r.width, style.font_size_px, root_fs_mc, vw, vh);
+        const pad_b = style.padding_bottom.resolvePx(r.width, style.font_size_px, root_fs_mc, vw, vh);
+        mc_cx = r.x + style.border_left_width + pad_l;
+        mc_cy = r.y + style.border_top_width + pad_t;
+        mc_cw = @max(0.0, r.width - style.border_left_width - style.border_right_width - pad_l - pad_r);
+        mc_ch = @max(0.0, r.height - style.border_top_width - style.border_bottom_width - pad_t - pad_b);
+        mc_is_vert = style.writing_mode.isVertical();
+        mc_is_vrl = style.writing_mode == .VerticalRl;
+        const mc_n = @as(f32, @floatFromInt(style.column_count));
+        const mc_gap: f32 = if (style.column_gap_is_normal)
+            style.font_size_px
+        else if (std.math.isFinite(style.column_gap) && style.column_gap > 0.0)
+            style.column_gap
+        else
+            0.0;
+        mc_col_inline = if (mc_is_vert)
+            @max(0.0, (mc_ch - (mc_n - 1.0) * mc_gap) / mc_n)
+        else
+            @max(0.0, (mc_cw - (mc_n - 1.0) * mc_gap) / mc_n);
+        mc_col_block = if (mc_is_vert) mc_cw else mc_ch;
+        mc_col_stride = mc_col_inline + mc_gap;
+    }
+
     // Layers 3-5: normal-flow children in DOM/order; defer positioned & z-indexed descendants
     // to the enclosing stacking context per CSS 2.1 Appendix E.
     for (child of ordered_children.items) {
@@ -8802,7 +8844,86 @@ fn paintNodeRecursive(
         } else if (child_is_sc) {
             paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, true, null, null, false);
         } else {
-            paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, active_auto, active_pos, active_neg_painted);
+            let painted_mc_slices = false;
+            if (is_multicol_parent && mc_col_block > 0.0 && mc_col_inline > 0.0 && @as(usize, child) < rects.len) {
+                const cr_raw = rects[@as(usize, child)];
+                const cr_x = cr_raw.x - child_scroll_dx;
+                const cr_y = cr_raw.y - child_scroll_dy;
+                const c_block = if (mc_is_vert) cr_raw.width else cr_raw.height;
+                const start_pos = if (mc_is_vert) (
+                    if (mc_is_vrl) ((mc_cx + mc_cw) - (cr_x + cr_raw.width)) else (cr_x - mc_cx)
+                ) else (cr_y - mc_cy);
+                if (c_block > 0.0 && start_pos >= -0.5 && start_pos + c_block > mc_col_block + 0.5) {
+                    const start_col_f: f32 = if (mc_col_stride > 0.0) (
+                        if (mc_is_vert)
+                            @floor((cr_y - mc_cy + 0.5) / mc_col_stride)
+                        else
+                            @floor((cr_x - mc_cx + 0.5) / mc_col_stride)
+                    ) else 0.0;
+                    const eff_start_pos: f32 = @max(0.0, start_pos);
+                    let consumed: f32 = 0.0;
+                    let s_idx: u32 = 0;
+                    while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
+                        const s_f = @as(f32, @floatFromInt(s_idx));
+                        const cur_col_f = start_col_f + s_f;
+                        const slice_cap = if (s_idx == 0) @max(0.0, mc_col_block - eff_start_pos) else mc_col_block;
+                        const slice_len = @min(c_block - consumed, slice_cap);
+                        if (slice_len <= 0.001) {
+                            if (s_idx == 0) continue else break;
+                        }
+                        const col_rect = if (mc_is_vert) Rect{
+                            x: mc_cx,
+                            y: mc_cy + cur_col_f * mc_col_stride,
+                            width: mc_col_block,
+                            height: mc_col_inline,
+                            visible: true,
+                        } else Rect{
+                            x: mc_cx + cur_col_f * mc_col_stride,
+                            y: mc_cy,
+                            width: mc_col_inline,
+                            height: mc_col_block,
+                            visible: true,
+                        };
+                        const col_clip_raw = ClipRect.fromRect(col_rect);
+                        let slice_clip: ClipRect? = col_clip_raw;
+                        if (cc := child_clip) {
+                            slice_clip = cc.intersect(col_clip_raw);
+                        }
+                        const tx: f32 = if (s_idx == 0) 0.0 else if (mc_is_vert) (
+                            if (mc_is_vrl) (eff_start_pos + consumed) else -(eff_start_pos + consumed)
+                        ) else (s_f * mc_col_stride);
+                        const ty: f32 = if (s_idx == 0) 0.0 else if (mc_is_vert) (s_f * mc_col_stride) else -(eff_start_pos + consumed);
+                        paintNodeRecursive(
+                            canvas,
+                            doc,
+                            styles,
+                            rects,
+                            child,
+                            vw,
+                            vh,
+                            opts,
+                            slice_clip,
+                            child_abs_clip,
+                            child_scroll_dx - tx,
+                            child_scroll_dy - ty,
+                            child_abs_scroll_dx,
+                            child_abs_scroll_dy,
+                            eff_op,
+                            child_skip_inline,
+                            skip_bg_node_id,
+                            false,
+                            active_auto,
+                            active_pos,
+                            active_neg_painted,
+                        );
+                        consumed += slice_len;
+                    }
+                    painted_mc_slices = true;
+                }
+            }
+            if (!painted_mc_slices) {
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, active_auto, active_pos, active_neg_painted);
+            }
         }
     }
     if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {

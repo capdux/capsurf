@@ -397,6 +397,10 @@ fn hasNonAscii(s: []const u8): bool {
 }
 
 fn resolveRelativePath(alloc: std.mem.Allocator, p: []const u8): []u8 {
+    return resolveRelativePathMode(alloc, p, false);
+}
+
+fn resolveRelativePathMode(alloc: std.mem.Allocator, p: []const u8, is_file: bool): []u8 {
     let segs = std.ArrayListUnmanaged([]const u8).empty;
     defer segs.deinit(alloc);
 
@@ -409,7 +413,7 @@ fn resolveRelativePath(alloc: std.mem.Allocator, p: []const u8): []u8 {
             if (isSingleDotSeg(seg)) {
                 if (is_last) segs.append(alloc, "") catch {};
             } else if (isDoubleDotSeg(seg)) {
-                if (segs.items.len > 1) {
+                if (segs.items.len > 1 && !(is_file && segs.items.len == 2 && isWindowsDriveLetter(segs.items[1]))) {
                     * = segs.pop();
                 }
                 if (is_last) segs.append(alloc, "") catch {};
@@ -424,7 +428,12 @@ fn resolveRelativePath(alloc: std.mem.Allocator, p: []const u8): []u8 {
     let seg_idx: usize = 0;
     for (seg of segs.items) {
         if (seg_idx > 0) out.append(alloc, '/') catch {};
-        out.appendSlice(alloc, seg) catch {};
+        if (is_file && seg_idx == 1 && isWindowsDriveLetter(seg) && seg[1] == '|') {
+            out.append(alloc, seg[0]) catch {};
+            out.append(alloc, ':') catch {};
+        } else {
+            out.appendSlice(alloc, seg) catch {};
+        }
         seg_idx += 1;
     }
     if (out.items.len == 0 || out.items[0] != '/') {
@@ -576,14 +585,18 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             i += 1;
             continue;
         }
-        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch 1;
+        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 1;
+            continue;
+        };
         if (i + seq_len > input.len) {
-            out.append(alloc, b) catch {};
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         }
         const cp = std.unicode.utf8Decode(input[i .. i + seq_len]) catch {
-            out.append(alloc, b) catch {};
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         };
@@ -594,6 +607,10 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
         } else if (cp >= 0xFF01 && cp <= 0xFF5E) {
             const ascii_ch = @as(u8, @intCast(cp - 0xFEE0));
             out.append(alloc, std.ascii.toLower(ascii_ch)) catch {};
+        } else if (cp >= 0x1D400 && cp <= 0x1D419) {
+            out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D400)))) catch {};
+        } else if (cp >= 0x1D41A && cp <= 0x1D433) {
+            out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D41A)))) catch {};
         } else {
             out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
         }
@@ -610,8 +627,9 @@ fn punycodeDecodeDigit(ch: u8): i32 {
 }
 
 fn isDisallowedIdnaCp(cp: u32): bool {
-    if (cp <= 0x20 || (cp >= 0x7F && cp <= 0x9F)) return true;
-    if (cp == 0x200C || cp == 0x200D || cp == 0xFFFD) return true;
+    if (cp <= 0x20 || (cp >= 0x7F && cp <= 0xA0)) return true;
+    if (cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200D) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFFFD) return true;
+    if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
     if (cp >= 0xD800 && cp <= 0xDFFF) return true;
     if (cp > 0x10FFFF) return true;
     if (cp >= 0xFDD0 && cp <= 0xFDEF) return true;
@@ -628,7 +646,8 @@ fn isDisallowedIdnaCp(cp: u32): bool {
 }
 
 fn punycodeValidateAsciiLabel(alloc: std.mem.Allocator, label: []const u8): bool {
-    if (label.len <= 4) return false;
+    if (label.len == 4) return true;
+    if (label.len < 4) return false;
     const payload = label[4..];
     let basic_end: usize = 0;
     let has_delim = false;
@@ -719,7 +738,10 @@ fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
                 // Check disallowed code points in non-ASCII label
                 let li: usize = 0;
                 while (li < label.len) {
-                    const sl = std.unicode.utf8ByteSequenceLength(label[li]) catch 1;
+                    const sl = std.unicode.utf8ByteSequenceLength(label[li]) catch {
+                        out.deinit(alloc);
+                        return null;
+                    };
                     if (li + sl <= label.len) {
                         const cp = std.unicode.utf8Decode(label[li .. li + sl]) catch 0xFFFD;
                         if (isDisallowedIdnaCp(cp as u32)) {
@@ -1114,6 +1136,11 @@ fn parseHostPortMode(alloc: std.mem.Allocator, auth_host: []const u8, is_special
     } else {
         let raw_host = auth_host;
         if (colon_idx := std.mem.indexOfScalar(u8, auth_host, ':')) {
+            if (colon_idx == 0) {
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                return null;
+            }
             raw_host = auth_host[0..colon_idx];
             const rest_port = auth_host[colon_idx + 1 ..];
             if (std.mem.indexOfScalar(u8, rest_port, ':') != null) {
@@ -1144,7 +1171,7 @@ fn parseHostPortMode(alloc: std.mem.Allocator, auth_host: []const u8, is_special
                 return null;
             }
             hostname = ascii_opt.?;
-            if (hasForbiddenDomainChar(hostname)) {
+            if (hostname.len == 0 || hasForbiddenDomainChar(hostname)) {
                 freeSlice(alloc, hostname);
                 freeSlice(alloc, port);
                 return null;
@@ -1194,6 +1221,11 @@ fn parseAuthority(alloc: std.mem.Allocator, auth_host_in: []const u8, protocol: 
         if (at_idx := std.mem.lastIndexOfScalar(u8, auth_host_in, '@')) {
             const user_pass = auth_host_in[0..at_idx];
             auth_host = auth_host_in[at_idx + 1 ..];
+            if (auth_host.len == 0) {
+                freeSlice(alloc, username);
+                freeSlice(alloc, password);
+                return null;
+            }
             if (colon_idx := std.mem.indexOfScalar(u8, user_pass, ':')) {
                 freeSlice(alloc, username);
                 freeSlice(alloc, password);
@@ -1296,7 +1328,7 @@ fn encodeComponentBytes(alloc: std.mem.Allocator, input: []const u8, mode: u8): 
     for (ch of input) {
         let should_encode = false;
         if (mode == 0) {
-            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '{' || ch == '}' || ch >= 0x7F);
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '{' || ch == '}' || ch == '^' || ch >= 0x7F);
         } else if (mode == 1) {
             should_encode = (ch <= 0x1F || ch >= 0x7F);
         } else if (mode == 2) {
@@ -1310,7 +1342,7 @@ fn encodeComponentBytes(alloc: std.mem.Allocator, input: []const u8, mode: u8): 
                 ch == '#' || ch == '/' || ch == ':' || ch == ';' || ch == '=' || ch == '@' || ch == '[' || ch == '\\' ||
                 ch == ']' || ch == '^' || ch == '|' || ch >= 0x7F);
         } else {
-            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '#' || ch == '{' || ch == '}' || ch >= 0x7F);
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '#' || ch == '{' || ch == '}' || ch == '^' || ch >= 0x7F);
         }
         if (should_encode) {
             appendPercentEncodedByte(alloc, &out, ch);
@@ -1484,8 +1516,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
         const is_file = std.mem.eql(u8, protocol, "file:");
 
         const same_scheme_rel = has_scheme && !std.mem.startsWith(u8, rslice, "//") &&
-            base_opt != null && std.mem.eql(u8, protocol, base_opt.?.protocol) &&
-            (!is_file || (rslice.len > 0 && rslice[0] != '/' && !(rslice.len >= 2 && isWindowsDriveLetter(rslice[0..2]) && (rslice.len == 2 || rslice[2] == '/'))));
+            base_opt != null && std.mem.eql(u8, protocol, base_opt.?.protocol);
 
         if (has_scheme && (std.mem.startsWith(u8, rslice, "//") || (!same_scheme_rel && !is_file))) {
             let sl_start: usize = 0;
@@ -1510,7 +1541,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 }
                 const tmp_s = listToOwned(alloc, &tmp);
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, tmp_s);
+                pathname = resolveRelativePathMode(alloc, tmp_s, true);
                 alloc.free(tmp_s);
             } else {
                 const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
@@ -1545,7 +1576,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     return null;
                 }
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, if (raw_path.len > 0) raw_path else "/");
+                pathname = resolveRelativePathMode(alloc, if (raw_path.len > 0) raw_path else "/", is_file);
             }
         } else if ((!has_scheme && base_opt != null) || same_scheme_rel) {
             const bp = base_opt.?;
@@ -1556,49 +1587,83 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
             freeSlice(alloc, password); password = dupSlice(alloc, bp.password);
 
             if (std.mem.startsWith(u8, rslice, "//")) {
-                const after_sl = rslice[2..];
+                let sl_start: usize = 2;
+                if (!is_file) {
+                    while (sl_start < rslice.len && rslice[sl_start] == '/') : (sl_start += 1) {}
+                }
+                const after_sl = rslice[sl_start..];
                 let auth_host: []const u8 = after_sl;
                 let raw_path: []const u8 = "/";
                 if (sl_idx := std.mem.indexOfScalar(u8, after_sl, '/')) {
                     auth_host = after_sl[0..sl_idx];
                     raw_path = after_sl[sl_idx..];
                 }
-                const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
-                if (auth_opt == null) {
-                    freeSlice(alloc, protocol);
-                    freeSlice(alloc, username);
-                    freeSlice(alloc, password);
-                    freeSlice(alloc, host);
-                    freeSlice(alloc, hostname);
-                    freeSlice(alloc, port);
+                if (is_file && isWindowsDriveLetter(auth_host)) {
+                    freeSlice(alloc, username); username = dupSlice(alloc, "");
+                    freeSlice(alloc, password); password = dupSlice(alloc, "");
+                    freeSlice(alloc, hostname); hostname = dupSlice(alloc, "");
+                    freeSlice(alloc, port); port = dupSlice(alloc, "");
+                    freeSlice(alloc, host); host = dupSlice(alloc, "");
+                    let tmp = std.ArrayListUnmanaged(u8).empty;
+                    tmp.append(alloc, '/') catch {};
+                    tmp.appendSlice(alloc, auth_host) catch {};
+                    if (raw_path.len > 1 || (raw_path.len == 1 && after_sl.len > auth_host.len)) {
+                        tmp.appendSlice(alloc, raw_path) catch {};
+                    }
+                    const tmp_s = listToOwned(alloc, &tmp);
                     freeSlice(alloc, pathname);
-                    freeSlice(alloc, search);
-                    freeSlice(alloc, hash);
-                    return null;
-                }
-                const auth = auth_opt.?;
-                freeSlice(alloc, username); username = auth.username;
-                freeSlice(alloc, password); password = auth.password;
-                freeSlice(alloc, hostname); hostname = auth.hostname;
-                freeSlice(alloc, port); port = auth.port;
-                freeSlice(alloc, host); host = auth.host;
-                if ((!std.mem.eql(u8, protocol, "file:") && hostname.len == 0) || hasWhitespaceChar(hostname)) {
-                    freeSlice(alloc, protocol);
-                    freeSlice(alloc, username);
-                    freeSlice(alloc, password);
-                    freeSlice(alloc, host);
-                    freeSlice(alloc, hostname);
-                    freeSlice(alloc, port);
+                    pathname = resolveRelativePathMode(alloc, tmp_s, true);
+                    alloc.free(tmp_s);
+                } else {
+                    const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
+                    if (auth_opt == null) {
+                        freeSlice(alloc, protocol);
+                        freeSlice(alloc, username);
+                        freeSlice(alloc, password);
+                        freeSlice(alloc, host);
+                        freeSlice(alloc, hostname);
+                        freeSlice(alloc, port);
+                        freeSlice(alloc, pathname);
+                        freeSlice(alloc, search);
+                        freeSlice(alloc, hash);
+                        return null;
+                    }
+                    const auth = auth_opt.?;
+                    freeSlice(alloc, username); username = auth.username;
+                    freeSlice(alloc, password); password = auth.password;
+                    freeSlice(alloc, hostname); hostname = auth.hostname;
+                    freeSlice(alloc, port); port = auth.port;
+                    freeSlice(alloc, host); host = auth.host;
+                    if ((!is_file && hostname.len == 0) || hasWhitespaceChar(hostname)) {
+                        freeSlice(alloc, protocol);
+                        freeSlice(alloc, username);
+                        freeSlice(alloc, password);
+                        freeSlice(alloc, host);
+                        freeSlice(alloc, hostname);
+                        freeSlice(alloc, port);
+                        freeSlice(alloc, pathname);
+                        freeSlice(alloc, search);
+                        freeSlice(alloc, hash);
+                        return null;
+                    }
                     freeSlice(alloc, pathname);
-                    freeSlice(alloc, search);
-                    freeSlice(alloc, hash);
-                    return null;
+                    pathname = resolveRelativePathMode(alloc, if (raw_path.len > 0) raw_path else "/", is_file);
                 }
-                freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, if (raw_path.len > 0) raw_path else "/");
             } else if (std.mem.startsWith(u8, rslice, "/")) {
-                freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, rslice);
+                const r_starts_drive = is_file && rslice.len >= 3 && isWindowsDriveLetter(rslice[1..3]) && (rslice.len == 3 || rslice[3] == '/');
+                const bp_starts_drive = is_file && bp.pathname.len >= 3 && bp.pathname[0] == '/' && isWindowsDriveLetter(bp.pathname[1..3]) && (bp.pathname.len == 3 || bp.pathname[3] == '/');
+                if (is_file && !r_starts_drive && bp_starts_drive) {
+                    let combined = std.ArrayListUnmanaged(u8).empty;
+                    combined.appendSlice(alloc, bp.pathname[0..3]) catch {};
+                    combined.appendSlice(alloc, rslice) catch {};
+                    const comb_slice = listToOwned(alloc, &combined);
+                    freeSlice(alloc, pathname);
+                    pathname = resolveRelativePathMode(alloc, comb_slice, true);
+                    alloc.free(comb_slice);
+                } else {
+                    freeSlice(alloc, pathname);
+                    pathname = resolveRelativePathMode(alloc, rslice, is_file);
+                }
             } else if (rslice.len == 0 && search.len == 0) {
                 freeSlice(alloc, pathname);
                 pathname = dupSlice(alloc, bp.pathname);
@@ -1607,6 +1672,14 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
             } else if (rslice.len == 0 && search.len != 0) {
                 freeSlice(alloc, pathname);
                 pathname = dupSlice(alloc, bp.pathname);
+            } else if (is_file && rslice.len >= 2 && isWindowsDriveLetter(rslice[0..2]) && (rslice.len == 2 || rslice[2] == '/')) {
+                let combined = std.ArrayListUnmanaged(u8).empty;
+                combined.append(alloc, '/') catch {};
+                combined.appendSlice(alloc, rslice) catch {};
+                const comb_slice = listToOwned(alloc, &combined);
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePathMode(alloc, comb_slice, true);
+                alloc.free(comb_slice);
             } else {
                 const base_path = if (bp.pathname.len > 0) bp.pathname else "/";
                 let dir: []const u8 = "/";
@@ -1621,16 +1694,16 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     return null;
                 };
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, comb_slice);
+                pathname = resolveRelativePathMode(alloc, comb_slice, is_file);
                 alloc.free(comb_slice);
             }
         } else {
             if (rslice.len == 0) {
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, "/");
+                pathname = resolveRelativePathMode(alloc, "/", is_file);
             } else if (rslice[0] == '/') {
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, rslice);
+                pathname = resolveRelativePathMode(alloc, rslice, is_file);
             } else {
                 let tmp = std.ArrayListUnmanaged(u8).empty;
                 tmp.append(alloc, '/') catch {};
@@ -1640,7 +1713,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     return null;
                 };
                 freeSlice(alloc, pathname);
-                pathname = resolveRelativePath(alloc, tmp_s);
+                pathname = resolveRelativePathMode(alloc, tmp_s, is_file);
                 alloc.free(tmp_s);
             }
         }
@@ -1697,22 +1770,26 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
             freeSlice(alloc, port); port = dupSlice(alloc, base_p.port);
             freeSlice(alloc, username); username = dupSlice(alloc, base_p.username);
             freeSlice(alloc, password); password = dupSlice(alloc, base_p.password);
-            if (rest.len == 0 && search.len == 0) {
+            if (base_p.opaque_path) {
+                if (rest.len != 0 || search.len != 0 || hash.len == 0) {
+                    freeSlice(alloc, protocol);
+                    freeSlice(alloc, username);
+                    freeSlice(alloc, password);
+                    freeSlice(alloc, host);
+                    freeSlice(alloc, hostname);
+                    freeSlice(alloc, port);
+                    freeSlice(alloc, pathname);
+                    freeSlice(alloc, search);
+                    freeSlice(alloc, hash);
+                    return null;
+                }
+                freeSlice(alloc, pathname); pathname = dupSlice(alloc, base_p.pathname);
+                freeSlice(alloc, search); search = dupSlice(alloc, base_p.search);
+            } else if (rest.len == 0 && search.len == 0) {
                 freeSlice(alloc, pathname); pathname = dupSlice(alloc, base_p.pathname);
                 freeSlice(alloc, search); search = dupSlice(alloc, base_p.search);
             } else if (rest.len == 0 && search.len != 0) {
                 freeSlice(alloc, pathname); pathname = dupSlice(alloc, base_p.pathname);
-            } else if (base_p.opaque_path) {
-                freeSlice(alloc, protocol);
-                freeSlice(alloc, username);
-                freeSlice(alloc, password);
-                freeSlice(alloc, host);
-                freeSlice(alloc, hostname);
-                freeSlice(alloc, port);
-                freeSlice(alloc, pathname);
-                freeSlice(alloc, search);
-                freeSlice(alloc, hash);
-                return null;
             } else if (std.mem.startsWith(u8, rest, "/")) {
                 freeSlice(alloc, pathname); pathname = resolveRelativePath(alloc, rest);
             } else if (base_p.pathname.len > 0 && base_p.pathname[0] == '/') {
@@ -1743,8 +1820,13 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     freeSlice(alloc, hash);
                     return null;
                 }
+                let combined = std.ArrayListUnmanaged(u8).empty;
+                combined.append(alloc, '/') catch {};
+                combined.appendSlice(alloc, rest) catch {};
+                const comb_slice = listToOwned(alloc, &combined);
                 freeSlice(alloc, pathname);
-                pathname = dupSlice(alloc, rest);
+                pathname = resolveRelativePath(alloc, comb_slice);
+                alloc.free(comb_slice);
             }
         } else {
             has_host = false;
@@ -1782,6 +1864,13 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
         alloc.free(p_usv);
         freeSlice(alloc, pathname);
         pathname = p_enc;
+        if (opaque_path && (search.len > 0 || hash.len > 0) && pathname.len > 0 && pathname[pathname.len - 1] == ' ') {
+            let p_out = std.ArrayListUnmanaged(u8).empty;
+            p_out.appendSlice(alloc, pathname[0 .. pathname.len - 1]) catch {};
+            p_out.appendSlice(alloc, "%20") catch {};
+            freeSlice(alloc, pathname);
+            pathname = listToOwned(alloc, &p_out);
+        }
         if (search.len > 0) {
             const s_usv = sanitizeUsvBytes(alloc, search[1..]);
             const s_enc = encodeComponentBytes(alloc, s_usv, 3);
@@ -2367,29 +2456,25 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     } else if (has_port_delim && port_part.len > 0) {
         let pd_end: usize = 0;
         while (pd_end < port_part.len && port_part[pd_end] >= '0' && port_part[pd_end] <= '9') : (pd_end += 1) {}
-        if (pd_end == 0) {
-            freeSlice(alloc, next_hostname);
-            freeSlice(alloc, next_port);
-            return;
-        }
-        let num: u32 = 0;
-        for (ch of port_part[0..pd_end]) {
-            num = num * 10 + ((ch - '0') as u32);
-            if (num > 65535) {
-                freeSlice(alloc, next_hostname);
-                freeSlice(alloc, next_port);
-                return;
+        if (pd_end > 0) {
+            let num: u32 = 0;
+            let overflow = false;
+            for (ch of port_part[0..pd_end]) {
+                num = num * 10 + ((ch - '0') as u32);
+                if (num > 65535) {
+                    overflow = true;
+                    break;
+                }
+            }
+            if (!overflow) {
+                let pbuf: [16]u8 = [0; 16];
+                if (ps := std.fmt.bufPrint(&pbuf, "{d}", .{num}) catch null) {
+                    const stripped_p = if (is_special) stripDefaultPort(data.parsed.protocol, ps) else ps;
+                    freeSlice(alloc, next_port);
+                    next_port = dupSlice(alloc, stripped_p);
+                }
             }
         }
-        let pbuf: [16]u8 = [0; 16];
-        const ps = std.fmt.bufPrint(&pbuf, "{d}", .{num}) catch {
-            freeSlice(alloc, next_hostname);
-            freeSlice(alloc, next_port);
-            return;
-        };
-        const stripped_p = if (is_special) stripDefaultPort(data.parsed.protocol, ps) else ps;
-        freeSlice(alloc, next_port);
-        next_port = dupSlice(alloc, stripped_p);
     }
 
     if (!is_special && next_hostname.len == 0 && (data.parsed.username.len > 0 || data.parsed.password.len > 0 || next_port.len > 0)) {
@@ -2603,6 +2688,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.search.len <= 1) return jsNewString(ctx, "");
     return jsNewString(ctx, data.parsed.search);
 }
 
@@ -2617,21 +2703,24 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     freeSlice(alloc, data.parsed.search);
     if (val_s.len == 0) {
         data.parsed.search = dupSlice(alloc, "");
+        if (data.parsed.opaque_path && data.parsed.pathname.len > 0 && data.parsed.pathname[data.parsed.pathname.len - 1] == ' ') {
+            let p_out = std.ArrayListUnmanaged(u8).empty;
+            p_out.appendSlice(alloc, data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
+            p_out.appendSlice(alloc, "%20") catch {};
+            freeSlice(alloc, data.parsed.pathname);
+            data.parsed.pathname = listToOwned(alloc, &p_out);
+        }
     } else {
         const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
         defer alloc.free(stripped);
-        if (stripped.len == 0 || std.mem.eql(u8, stripped, "?")) {
-            data.parsed.search = dupSlice(alloc, "");
-        } else {
-            const body = if (stripped[0] == '?') stripped[1..] else stripped;
-            const mode: u8 = if (isSpecialProtocol(data.parsed.protocol)) 2 else 3;
-            const enc = encodeComponentBytes(alloc, body, mode);
-            defer alloc.free(enc);
-            let s_out = std.ArrayListUnmanaged(u8).empty;
-            s_out.append(alloc, '?') catch {};
-            s_out.appendSlice(alloc, enc) catch {};
-            data.parsed.search = listToOwned(alloc, &s_out);
-        }
+        const body = if (stripped.len > 0 && stripped[0] == '?') stripped[1..] else stripped;
+        const mode: u8 = if (isSpecialProtocol(data.parsed.protocol)) 2 else 3;
+        const enc = encodeComponentBytes(alloc, body, mode);
+        defer alloc.free(enc);
+        let s_out = std.ArrayListUnmanaged(u8).empty;
+        s_out.append(alloc, '?') catch {};
+        s_out.appendSlice(alloc, enc) catch {};
+        data.parsed.search = listToOwned(alloc, &s_out);
     }
     freeSlice(alloc, data.parsed.href);
     data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
@@ -2643,6 +2732,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.hash.len <= 1) return jsNewString(ctx, "");
     return jsNewString(ctx, data.parsed.hash);
 }
 
@@ -2657,20 +2747,23 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     freeSlice(alloc, data.parsed.hash);
     if (val_s.len == 0) {
         data.parsed.hash = dupSlice(alloc, "");
+        if (data.parsed.opaque_path && data.parsed.pathname.len > 0 && data.parsed.pathname[data.parsed.pathname.len - 1] == ' ') {
+            let p_out = std.ArrayListUnmanaged(u8).empty;
+            p_out.appendSlice(alloc, data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
+            p_out.appendSlice(alloc, "%20") catch {};
+            freeSlice(alloc, data.parsed.pathname);
+            data.parsed.pathname = listToOwned(alloc, &p_out);
+        }
     } else {
         const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
         defer alloc.free(stripped);
-        if (stripped.len == 0 || std.mem.eql(u8, stripped, "#")) {
-            data.parsed.hash = dupSlice(alloc, "");
-        } else {
-            const body = if (stripped[0] == '#') stripped[1..] else stripped;
-            const enc = encodeComponentBytes(alloc, body, 4);
-            defer alloc.free(enc);
-            let h_out = std.ArrayListUnmanaged(u8).empty;
-            h_out.append(alloc, '#') catch {};
-            h_out.appendSlice(alloc, enc) catch {};
-            data.parsed.hash = listToOwned(alloc, &h_out);
-        }
+        const body = if (stripped.len > 0 && stripped[0] == '#') stripped[1..] else stripped;
+        const enc = encodeComponentBytes(alloc, body, 4);
+        defer alloc.free(enc);
+        let h_out = std.ArrayListUnmanaged(u8).empty;
+        h_out.append(alloc, '#') catch {};
+        h_out.appendSlice(alloc, enc) catch {};
+        data.parsed.hash = listToOwned(alloc, &h_out);
     }
     freeSlice(alloc, data.parsed.href);
     data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
@@ -3513,11 +3606,15 @@ pub fn urlExtractParts(
     }
     if (os := out_search) {
         os.clearRetainingCapacity();
-        os.appendSlice(alloc, parsed.search) catch return false;
+        if (parsed.search.len > 1) {
+            os.appendSlice(alloc, parsed.search) catch return false;
+        }
     }
     if (oha := out_hash) {
         oha.clearRetainingCapacity();
-        oha.appendSlice(alloc, parsed.hash) catch return false;
+        if (parsed.hash.len > 1) {
+            oha.appendSlice(alloc, parsed.hash) catch return false;
+        }
     }
     return true;
 }

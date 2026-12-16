@@ -2079,6 +2079,15 @@ fn wldMapMetaEncoding(canon: []const u8): ([]const u8)? {
 }
 
 fn wldDetectCharsetFromHtmlSlice(html: []const u8): ([]const u8)? {
+    if (html.len >= 3 && html[0] == 0xEF && html[1] == 0xBB && html[2] == 0xBF) {
+        return "UTF-8";
+    }
+    if (html.len >= 2 && html[0] == 0xFE && html[1] == 0xFF) {
+        return "UTF-16BE";
+    }
+    if (html.len >= 2 && html[0] == 0xFF && html[1] == 0xFE) {
+        return "UTF-16LE";
+    }
     let i: usize = 0;
     while (i + 5 <= html.len) : (i += 1) {
         if (html[i] != '<') continue;
@@ -2109,6 +2118,37 @@ fn wldDetectCharsetFromHtmlSlice(html: []const u8): ([]const u8)? {
     return null;
 }
 
+fn wldTextNodeStartsWithUtf8Bom(ctx: *JSContext, node: JSValue): bool {
+    if (!wldIsObj(node)) return false;
+    const nt = @as(i32, @intFromFloat(wldGetPropF64(ctx, node, "nodeType", 0.0)));
+    if (nt != 3) return false;
+    const nv = unsafe { JS_GetPropertyStr(ctx, node, "nodeValue") };
+    defer JS_FreeValue(ctx, nv);
+    if (nv.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, nv, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return s.len >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF;
+}
+
+fn wldDocStartsWithUtf8Bom(ctx: *JSContext, doc: JSValue): bool {
+    const fc = unsafe { JS_GetPropertyStr(ctx, doc, "firstChild") };
+    const fc_bom = wldTextNodeStartsWithUtf8Bom(ctx, fc);
+    JS_FreeValue(ctx, fc);
+    if (fc_bom) return true;
+    const body = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
+    defer JS_FreeValue(ctx, body);
+    if (wldIsObj(body)) {
+        const bfc = unsafe { JS_GetPropertyStr(ctx, body, "firstChild") };
+        const bfc_bom = wldTextNodeStartsWithUtf8Bom(ctx, bfc);
+        JS_FreeValue(ctx, bfc);
+        if (bfc_bom) return true;
+    }
+    return false;
+}
+
 fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
     if (!wldIsObj(doc)) return "UTF-8";
     const exp = unsafe { JS_GetPropertyStr(ctx, doc, "_explicitCharset") };
@@ -2126,6 +2166,8 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
     } else {
         JS_FreeValue(ctx, exp);
     }
+
+    if (wldDocStartsWithUtf8Bom(ctx, doc)) return "UTF-8";
 
     const meta_arg = jsNewString(ctx, "meta");
     const metas = wldCallMethod1(ctx, doc, "querySelectorAll", meta_arg);
@@ -2253,6 +2295,17 @@ const WLD_TBL_WINDOWS_1252: [128]u16 = [
     0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
 ];
 
+const WLD_TBL_ISO_8859_2: [128]u16 = [
+    0x0080, 0x0081, 0x0082, 0x0083, 0x0084, 0x0085, 0x0086, 0x0087, 0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x008D, 0x008E, 0x008F,
+    0x0090, 0x0091, 0x0092, 0x0093, 0x0094, 0x0095, 0x0096, 0x0097, 0x0098, 0x0099, 0x009A, 0x009B, 0x009C, 0x009D, 0x009E, 0x009F,
+    0x00A0, 0x0104, 0x02D8, 0x0141, 0x00A4, 0x013D, 0x015A, 0x00A7, 0x00A8, 0x0160, 0x015E, 0x0164, 0x0179, 0x00AD, 0x017D, 0x017B,
+    0x00B0, 0x0105, 0x02DB, 0x0142, 0x00B4, 0x013E, 0x015B, 0x02C7, 0x00B8, 0x0161, 0x015F, 0x0165, 0x017A, 0x02DD, 0x017E, 0x017C,
+    0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7, 0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+    0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+    0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+    0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+];
+
 fn wldFindSingleByte(tbl: []const u16, cp: u21): u8? {
     if (cp > 0xFFFF) return null;
     const target = @as(u16, @intCast(cp));
@@ -2307,6 +2360,8 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     const is_euc_jp = std.mem.eql(u8, cs, "EUC-JP");
     const is_iso_2022_jp = std.mem.eql(u8, cs, "ISO-2022-JP");
     const is_big5 = std.mem.eql(u8, cs, "Big5");
+    const is_gb18030 = std.mem.eql(u8, cs, "gb18030") || std.mem.eql(u8, cs, "GBK");
+    const is_iso_8859_2 = std.mem.eql(u8, cs, "ISO-8859-2");
     const is_win1251 = std.mem.eql(u8, cs, "windows-1251");
     const is_win1252 = std.mem.eql(u8, cs, "windows-1252");
     const for_form = if (argc >= 3) jsToBool(ctx, unsafe { argv[2] }) else false;
@@ -2321,7 +2376,7 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     while (i < raw_q.len) {
         // Lone CESU-8 surrogate (0xED 0xA0..0xBF 0x80..0xBF): replace with U+FFFD
         if (raw_q[i] == 0xED && i + 2 < raw_q.len && raw_q[i + 1] >= 0xA0 && raw_q[i + 1] <= 0xBF && raw_q[i + 2] >= 0x80 && raw_q[i + 2] <= 0xBF) {
-            if (is_iso_2022_jp && iso_state != 0) {
+            if (is_iso_2022_jp && iso_state == 2) {
                 wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
                 wldAppendEncodedByte(&out, alloc, 0x28, for_form);
                 wldAppendEncodedByte(&out, alloc, 0x42, for_form);
@@ -2342,13 +2397,13 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
             if (cp < 0x80) {
                 const b = @as(u8, @intCast(cp));
                 if (b == 0x0E || b == 0x0F || b == 0x1B) {
-                    if (iso_state != 0) {
+                    if (iso_state == 2) {
                         wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
                         wldAppendEncodedByte(&out, alloc, 0x28, for_form);
                         wldAppendEncodedByte(&out, alloc, 0x42, for_form);
                         iso_state = 0;
                     }
-                    wldAppendNumericEntity(&out, alloc, cp);
+                    wldAppendNumericEntity(&out, alloc, 0xFFFD);
                 } else if (iso_state == 0) {
                     wldAppendEncodedByte(&out, alloc, b, for_form);
                 } else if (iso_state == 1 && b != 0x5C && b != 0x7E) {
@@ -2389,7 +2444,7 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
                     wldAppendEncodedByte(&out, alloc, lead, for_form);
                     wldAppendEncodedByte(&out, alloc, trail, for_form);
                 } else {
-                    if (iso_state != 0) {
+                    if (iso_state == 2) {
                         wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
                         wldAppendEncodedByte(&out, alloc, 0x28, for_form);
                         wldAppendEncodedByte(&out, alloc, 0x42, for_form);
@@ -2470,6 +2525,20 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
                 const second: u8 = @as(u8, @intCast(trail + (if (trail < 0x3F) @as(usize, 0x40) else @as(usize, 0x62))));
                 wldAppendEncodedByte(&out, alloc, lead, for_form);
                 wldAppendEncodedByte(&out, alloc, second, for_form);
+            } else {
+                wldAppendNumericEntity(&out, alloc, cp);
+            }
+        } else if (is_gb18030) {
+            if (cp == 0xE5E5) {
+                wldAppendNumericEntity(&out, alloc, cp);
+            } else {
+                for (ub of raw_q[i..end]) {
+                    wldAppendHexByte(&out, alloc, ub);
+                }
+            }
+        } else if (is_iso_8859_2) {
+            if (b := wldFindSingleByte(WLD_TBL_ISO_8859_2[0..], cp)) {
+                wldAppendHexByte(&out, alloc, b);
             } else {
                 wldAppendNumericEntity(&out, alloc, cp);
             }

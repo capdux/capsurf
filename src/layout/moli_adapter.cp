@@ -1175,6 +1175,9 @@ pub fn computeMoliProjectedBoxesWithSticky(
             column_gap_is_normal: cs.column_gap_is_normal,
             prohibits_subgrid: (cs.contain_layout || cs.contain_paint || (cs.container_type == ContainerType.Size) || (cs.container_type == ContainerType.InlineSize)),
             is_vertical_wm: is_vert_ct,
+            multicol_count: if (cs.column_count >= 2 && ((!cs.display.is_keyword && cs.display.pair.outside == .Block && cs.display.pair.inside == .Flow) || cs.display.isFlowRoot() || cs.display.isInlineBlock())) cs.column_count else 0,
+            multicol_gap_px: if (cs.column_gap_is_normal) font_px else if (std.math.isFinite(cs.column_gap) && cs.column_gap > 0.0) cs.column_gap else 0.0,
+            break_inside_avoid: cs.break_inside == .Avoid,
         };
     }
 

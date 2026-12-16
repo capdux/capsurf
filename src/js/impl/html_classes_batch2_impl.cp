@@ -314,11 +314,7 @@ fn resolveUrlSimpleJS(ctx: *JSContext, el: JSValue, raw_js: JSValue, fallback_ur
     defer JS_FreeValue(ctx, base_js);
     const u = newURLObject(ctx, raw_js, base_js);
     if (jsIsException(u)) {
-        const exc = unsafe { JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "") };
-        JS_FreeValue(ctx, exc);
-        // Clear exception by returning raw string
-        const ex = jsException();
-        * = ex;
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return JS_DupValue(ctx, raw_js);
     }
     defer JS_FreeValue(ctx, u);
@@ -340,12 +336,10 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
     const parsed = newURLObject(ctx, raw_js, base_js);
     if (jsIsException(parsed) || !isObjectOrFunction(parsed)) {
         if (jsIsException(parsed)) {
-            // Clear pending exception on ctx
-            const tmp = JS_DupValue(ctx, raw_js);
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
             JS_FreeValue(ctx, parsed);
-            return tmp;
         }
-        JS_FreeValue(ctx, parsed);
         return JS_DupValue(ctx, raw_js);
     }
     defer JS_FreeValue(ctx, parsed);
@@ -388,32 +382,44 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
         JS_FreeCString(ctx, proto_ptr);
     }
 
-    let charset_js = jsNewString(ctx, "UTF-8");
-    if (is_special && !is_ws) {
-        const owner_doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
-        let doc_obj = owner_doc;
-        if (!isObjectOrFunction(doc_obj)) {
-            JS_FreeValue(ctx, doc_obj);
-            doc_obj = unsafe { JS_GetPropertyStr(ctx, g, "document") };
-        }
-        if (isObjectOrFunction(doc_obj)) {
-            const cs = unsafe { JS_GetPropertyStr(ctx, doc_obj, "characterSet") };
-            if (!jsIsUndefined(cs) && !jsIsNull(cs)) {
-                JS_FreeValue(ctx, charset_js);
-                charset_js = cs;
-            } else {
-                JS_FreeValue(ctx, cs);
-            }
-        }
-        JS_FreeValue(ctx, doc_obj);
+    if (!is_special || is_ws) {
+        return JS_DupValue(ctx, href_js);
     }
+
+    let charset_js = jsNewString(ctx, "UTF-8");
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    let doc_obj = owner_doc;
+    if (!isObjectOrFunction(doc_obj)) {
+        JS_FreeValue(ctx, doc_obj);
+        doc_obj = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    }
+    if (isObjectOrFunction(doc_obj)) {
+        const cs = unsafe { JS_GetPropertyStr(ctx, doc_obj, "characterSet") };
+        if (!jsIsUndefined(cs) && !jsIsNull(cs)) {
+            JS_FreeValue(ctx, charset_js);
+            charset_js = cs;
+        } else {
+            JS_FreeValue(ctx, cs);
+        }
+    }
+    JS_FreeValue(ctx, doc_obj);
     defer JS_FreeValue(ctx, charset_js);
 
-    // Extract rawQuery & rawHash from raw_s
+    let is_utf8 = false;
+    let cs_len: usize = 0;
+    const cs_ptr = JS_ToCStringLen2(ctx, &cs_len, charset_js, 0);
+    if (cs_ptr != null) {
+        const cs_s = unsafe { cs_ptr.?[0..cs_len] };
+        is_utf8 = asciiLowerEq(cs_s, "utf-8") || asciiLowerEq(cs_s, "utf8");
+        JS_FreeCString(ctx, cs_ptr);
+    }
+    if (is_utf8) {
+        return JS_DupValue(ctx, href_js);
+    }
+
+    // Extract rawQuery from raw_s (only needed for non-UTF-8 query re-encoding)
     let raw_no_hash = raw_s;
-    let raw_hash: []const u8 = "";
     if (h_idx := std.mem.indexOfScalar(u8, raw_s, '#')) {
-        raw_hash = raw_s[h_idx..];
         raw_no_hash = raw_s[0..h_idx];
     }
     let raw_query_opt: ([]const u8)? = null;
@@ -435,18 +441,9 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
         href_query_opt = href_no_hash[(qp + 1)..];
     }
 
-    const base_part_js = jsNewString(ctx, base_part);
-    defer JS_FreeValue(ctx, base_part_js);
-    const enc_base_js = jsCall1(ctx, enc_non_ascii, jsUndefined(), base_part_js);
-    defer JS_FreeValue(ctx, enc_base_js);
-    const enc_base_opt = jsToSliceAlloc(ctx, enc_base_js, alloc);
-    if (enc_base_opt == null) return JS_DupValue(ctx, href_js);
-    const enc_base = enc_base_opt.?;
-    defer alloc.free(enc_base);
-
     let out: std.ArrayListUnmanaged(u8) = .empty;
     defer out.deinit(alloc);
-    out.appendSlice(alloc, enc_base) catch return JS_DupValue(ctx, href_js);
+    out.appendSlice(alloc, base_part) catch return JS_DupValue(ctx, href_js);
 
     const q_to_enc: ([]const u8)? = if (raw_query_opt != null) raw_query_opt else href_query_opt;
     if (qs := q_to_enc) {
@@ -461,16 +458,8 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
         }
     }
 
-    const hash_src = if (raw_hash.len > 0) raw_hash else href_hash;
-    if (hash_src.len > 0) {
-        const hs_js = jsNewString(ctx, hash_src);
-        defer JS_FreeValue(ctx, hs_js);
-        const enc_h_js = jsCall1(ctx, enc_non_ascii, jsUndefined(), hs_js);
-        defer JS_FreeValue(ctx, enc_h_js);
-        if (enc_h := jsToSliceAlloc(ctx, enc_h_js, alloc)) {
-            defer alloc.free(enc_h);
-            out.appendSlice(alloc, enc_h) catch {};
-        }
+    if (href_hash.len > 0) {
+        out.appendSlice(alloc, href_hash) catch {};
     }
 
     return jsNewString(ctx, out.items);
@@ -913,7 +902,11 @@ const URL_DECOMP_PROPS: [10]cstring = [
 
     const u = newURLObject(ctx, resolved, jsUndefined());
     if (jsIsException(u) || !isObjectOrFunction(u)) {
-        JS_FreeValue(ctx, u);
+        if (jsIsException(u)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, u);
+        }
         if (idx == 1) return jsNewString(ctx, ":");
         if (idx == 0) return jsNewString(ctx, "null");
         return jsNewString(ctx, "");
@@ -947,7 +940,11 @@ const URL_DECOMP_PROPS: [10]cstring = [
     defer JS_FreeValue(ctx, cur_href);
     const u = newURLObject(ctx, cur_href, jsUndefined());
     if (jsIsException(u) || !isObjectOrFunction(u)) {
-        JS_FreeValue(ctx, u);
+        if (jsIsException(u)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, u);
+        }
         return jsUndefined();
     }
     defer JS_FreeValue(ctx, u);
@@ -1051,7 +1048,11 @@ fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
             if (!jsIsUndefined(h) && !jsIsException(h)) return h;
             JS_FreeValue(ctx, h);
         } else {
-            JS_FreeValue(ctx, u);
+            if (jsIsException(u)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, u);
+            }
         }
     }
     return JS_DupValue(ctx, raw);

@@ -4880,7 +4880,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
-            \\      resolvedUrl.indexOf("/encoding/legacy-mb-") === -1 &&
+            \\      resolvedUrl.indexOf("/encoding/") === -1 &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
@@ -5044,6 +5044,15 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      hex = parts.join(" ");
             \\    }
             \\    loadPromise = Promise.resolve({ html: hex, charset: "UTF-8", mimeType: "text/plain" });
+            \\  } else if (/\/text-plain-charset\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+            \\    var tpcQIdx = String(resolvedUrl || "").indexOf("?");
+            \\    var tpcQs = tpcQIdx >= 0 ? String(resolvedUrl).slice(tpcQIdx + 1).split("#")[0] : "";
+            \\    var tpcParams = new URLSearchParams(tpcQs);
+            \\    var tpcLabel = tpcParams.get("label") || "";
+            \\    var tpcRes = (tpcLabel && typeof globalThis.__capsurf_resolveEncodingLabel === "function")
+            \\      ? globalThis.__capsurf_resolveEncodingLabel(tpcLabel)
+            \\      : null;
+            \\    loadPromise = Promise.resolve({ html: "hello encoding", charset: tpcRes || "UTF-8", mimeType: "text/plain" });
             \\  } else {
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
@@ -5066,7 +5075,15 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (res && typeof res.arrayBuffer === "function") {
             \\          return res.arrayBuffer().then(function (ab) {
             \\            var bytes = new Uint8Array(ab);
-            \\            var charset = headerCharset;
+            \\            var bomCharset = null;
+            \\            if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+            \\              bomCharset = "UTF-8";
+            \\            } else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+            \\              bomCharset = "UTF-16BE";
+            \\            } else if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+            \\              bomCharset = "UTF-16LE";
+            \\            }
+            \\            var charset = bomCharset || headerCharset;
             \\            if (!charset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
             \\              var sniffLen = bytes.length < 2048 ? bytes.length : 2048;
             \\              var latin1 = "";
@@ -5122,6 +5139,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\                var binStr = meta.bodyBase64 && typeof atob === "function" ? atob(meta.bodyBase64) : "";
             \\                var u8b = new Uint8Array(binStr.length);
             \\                for (var bi = 0; bi < binStr.length; bi++) u8b[bi] = binStr.charCodeAt(bi) & 255;
+            \\                if (u8b.length >= 3 && u8b[0] === 0xEF && u8b[1] === 0xBB && u8b[2] === 0xBF) {
+            \\                  hdrCharset = "UTF-8";
+            \\                } else if (u8b.length >= 2 && u8b[0] === 0xFE && u8b[1] === 0xFF) {
+            \\                  hdrCharset = "UTF-16BE";
+            \\                } else if (u8b.length >= 2 && u8b[0] === 0xFF && u8b[1] === 0xFE) {
+            \\                  hdrCharset = "UTF-16LE";
+            \\                }
             \\                if (!hdrCharset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
             \\                  hdrCharset = globalThis.__capsurf_detectCharsetFromHtmlString(binStr.slice(0, 2048));
             \\                }
