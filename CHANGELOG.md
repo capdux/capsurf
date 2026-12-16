@@ -8725,3 +8725,8 @@
 - `src/layout/taffy_driver.cp`: Added `td_fixGridAutoPlacementOrder` (CSS Grid §8.5 Steps 1→2→4) (`placement/` 14→17/18, `grid-definition/` 25→26/41, `grid-items/` 160/173, `0 new reg`).
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: Added `contentDocument` and `getSVGDocument()` on `HTMLObjectElement` and `getSVGDocument()` on `HTMLEmbedElement`.
 - `test/stats.md`: Updated via `stats_db.py` (`the-iframe-element/` 108→110/152, `PASS=10,569/11,795 = 89.6%`, `FAIL=1,210`, `TIMEOUT=16`, `subtests PASS=1,635,949`).
+
+### Phase 1765 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`: Added `/single-byte-raw.py`, propagated `document._explicitCharset`, decoded non-BOM UTF-8/Shift_JIS/CP1252 streams, and inherited parent `characterSet` in `iiApplyLoadedIframeHtml` (`/encoding/` **49/49 100% SLAM**, `0 reg`).
+- `src/layout/taffy_driver.cp`: Threaded expanded track counts & `secondary_only_count >= 2` into `td_fixGridAutoPlacementOrder` and handled `min_h_raw >= max_h_raw` for `avail_inner_h == null` (`grid-definition/` 26→29/41, `placement/` 17/18, `grid-items/` 160/173, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,581/11,795 = 89.7%`, `FAIL=1,198`, `TIMEOUT=16`, `subtests PASS=1,636,136`).

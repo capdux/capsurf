@@ -1646,17 +1646,20 @@ fn td_fixGridAutoPlacementOrder(
     ctx: *TaffyDriverCtx,
     grid_style: *const taffy.Style,
     child_tids: []const taffy.NodeId,
+    exp_cols_override: u32,
+    exp_rows_override: u32,
 ): ! {
     if (child_tids.len < 2) return;
     const is_col_flow = (grid_style.grid_auto_flow == .Column || grid_style.grid_auto_flow == .ColumnDense);
     const is_dense = (grid_style.grid_auto_flow == .RowDense || grid_style.grid_auto_flow == .ColumnDense);
-    const exp_cols: u32 = @intCast(grid_style.grid_template_columns.len);
-    const exp_rows: u32 = @intCast(grid_style.grid_template_rows.len);
+    const exp_cols: u32 = if (exp_cols_override > 0) exp_cols_override else @intCast(grid_style.grid_template_columns.len);
+    const exp_rows: u32 = if (exp_rows_override > 0) exp_rows_override else @intCast(grid_style.grid_template_rows.len);
 
     let items = std.ArrayListUnmanaged(TdAutoPlaceItem).empty;
     defer items.deinit(ctx.allocator);
 
     let has_secondary_only = false;
+    let secondary_only_count: usize = 0;
     let has_both_auto = false;
     let num_cols: usize = if (exp_cols > 0) @intCast(exp_cols) else 1;
     let num_rows: usize = if (exp_rows > 0) @intCast(exp_rows) else 1;
@@ -1716,8 +1719,14 @@ fn td_fixGridAutoPlacementOrder(
                 has_row: rr.is_definite_start,
             };
 
-            if (!is_col_flow && item.has_col && !item.has_row) has_secondary_only = true;
-            if (is_col_flow && item.has_row && !item.has_col) has_secondary_only = true;
+            if (!is_col_flow && item.has_col && !item.has_row) {
+                has_secondary_only = true;
+                secondary_only_count += 1;
+            }
+            if (is_col_flow && item.has_row && !item.has_col) {
+                has_secondary_only = true;
+                secondary_only_count += 1;
+            }
             if (!item.has_col && !item.has_row) has_both_auto = true;
 
             if (item.has_col && item.col_end > num_cols) num_cols = item.col_end;
@@ -1733,7 +1742,7 @@ fn td_fixGridAutoPlacementOrder(
         }
     }
 
-    if (!has_secondary_only || !has_both_auto || items.items.len < 2) return;
+    if (!has_secondary_only || (!has_both_auto && secondary_only_count < 2) || items.items.len < 2) return;
 
     const max_cols: usize = if (!is_col_flow) num_cols else (max_def_col_end + sum_col_spans + 4);
     const max_rows: usize = if (is_col_flow) num_rows else (max_def_row_end + sum_row_spans + 4);
@@ -1972,7 +1981,25 @@ fn td_injectGridTemplateTracks(
             avail_inner_w = if (inner > 0.0) inner else 0.0;
         }
     }
-    const avail_inner_h: f32? = td_resolveSubtreeAvailHeight(style, parent_avail_w, parent_avail_h);
+    let avail_inner_h: f32? = td_resolveSubtreeAvailHeight(style, parent_avail_w, parent_avail_h);
+    if (avail_inner_h == null) {
+        if (min_h_raw := style.min_size.height.resolve(parent_avail_h)) {
+            if (max_h_raw := style.max_size.height.resolve(parent_avail_h)) {
+                if (std.math.isFinite(min_h_raw) && std.math.isFinite(max_h_raw) && min_h_raw >= max_h_raw) {
+                    let eff_h = min_h_raw;
+                    if (style.box_sizing == .BorderBox) {
+                        const pad_t = style.padding.top.resolveOrZero(parent_avail_w);
+                        const pad_b = style.padding.bottom.resolveOrZero(parent_avail_w);
+                        const bdr_t = style.border.top.resolveOrZero(parent_avail_w);
+                        const bdr_b = style.border.bottom.resolveOrZero(parent_avail_w);
+                        const inner = eff_h - pad_t - pad_b - bdr_t - bdr_b;
+                        eff_h = if (inner > 0.0) inner else 0.0;
+                    }
+                    avail_inner_h = eff_h;
+                }
+            }
+        }
+    }
     const col_gap_px: f32 = if (aw := avail_inner_w) style.gap.width.resolveOrZero(aw) else 0.0;
     const row_gap_px: f32 = if (ah := avail_inner_h) style.gap.height.resolveOrZero(ah) else 0.0;
     let exp_col_tracks: usize = 0;
@@ -9439,7 +9466,9 @@ fn td_buildTaffySubtree(
     }
 
     if (node.style.display.isGridContainer() && child_taffy_ids.items.len > 1) {
-        td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items)?;
+        const eff_exp_cols: u32 = if (child_exp_col_lines > 1) child_exp_col_lines - 1 else 0;
+        const eff_exp_rows: u32 = if (child_exp_row_lines > 1) child_exp_row_lines - 1 else 0;
+        td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items, eff_exp_cols, eff_exp_rows)?;
     }
 
     const tid = if (child_taffy_ids.items.len == 0)

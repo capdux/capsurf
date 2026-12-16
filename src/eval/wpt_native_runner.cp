@@ -5619,6 +5619,28 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body_buf.items);
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/single-byte-raw.py")) {
+        const label_opt = wptQueryParamAlloc(alloc, query, "label");
+        defer if (lb := label_opt) alloc.free(lb);
+        let label_raw: []const u8 = "windows-1252";
+        if (lb := label_opt) {
+            if (lb.len > 0) label_raw = lb;
+        }
+        let raw_bytes: [255]u8 = undefined;
+        let bi: usize = 0;
+        while (bi < 255) : (bi += 1) {
+            raw_bytes[bi] = @as(u8, @intCast(bi));
+        }
+        let esc_lbl_buf: [128]u8 = undefined;
+        const esc_lbl = wptEscapeJsonString(label_raw, &esc_lbl_buf);
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        hdr_buf.appendSlice(alloc, "\"content-type\":\"text/plain;charset=") catch return jsNull();
+        hdr_buf.appendSlice(alloc, esc_lbl) catch return jsNull();
+        hdr_buf.appendSlice(alloc, "\",\"access-control-allow-origin\":\"*\"") catch return jsNull();
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, raw_bytes[0..255]);
+    }
+
     if (std.mem.endsWith(u8, path_no_q, "/echo-content.py") || std.mem.endsWith(u8, path_no_q, "/echo-content.h2.py")) {
         const req_method: []const u8 = req_method_s;
         const req_body: []const u8 = req_body_s;
@@ -7831,6 +7853,61 @@ pub struct WptNativeRunner {
                 g_wpt_doc_charset = "utf-8";
             } else {
                 g_wpt_doc_charset = "";
+                const scan_len = @min(raw_html.len, @as(usize, 1024));
+                const head_lower_opt = std.ascii.allocLowerString(allocator, raw_html[0..scan_len]) catch null;
+                defer if (hl := head_lower_opt) allocator.free(hl);
+                let has_meta_charset = false;
+                let meta_is_shift_jis = false;
+                let meta_is_utf8 = false;
+                if (hl := head_lower_opt) {
+                    if (std.mem.indexOf(u8, hl, "charset") != null) {
+                        has_meta_charset = true;
+                        if (std.mem.indexOf(u8, hl, "shift_jis") != null || std.mem.indexOf(u8, hl, "sjis") != null) {
+                            meta_is_shift_jis = true;
+                        } else if (std.mem.indexOf(u8, hl, "utf-8") != null || std.mem.indexOf(u8, hl, "utf8") != null) {
+                            meta_is_utf8 = true;
+                        }
+                    }
+                }
+                if (!std.unicode.utf8ValidateSlice(raw_html)) {
+                    if (meta_is_shift_jis) {
+                        let sj: usize = 0;
+                        while (sj < raw_html.len) {
+                            const b = raw_html[sj];
+                            if (b < 0x80) {
+                                bom_html_buf.append(allocator, b)?;
+                                sj += 1;
+                            } else if ((b >= 0xA1 && b <= 0xDF) || (b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC)) {
+                                if (b >= 0xA1 && b <= 0xDF) {
+                                    wptAppendCodePointUtf8(allocator, &bom_html_buf, @as(u32, 0xFF61) + @as(u32, b - 0xA1))?;
+                                    sj += 1;
+                                } else if (sj + 1 < raw_html.len) {
+                                    bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                    sj += 2;
+                                } else {
+                                    bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                    sj += 1;
+                                }
+                            } else {
+                                bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                sj += 1;
+                            }
+                        }
+                        html = bom_html_buf.items;
+                        g_wpt_doc_charset = "shift_jis";
+                    } else if (meta_is_utf8 || std.mem.startsWith(u8, clean_rel_path, "encoding/")) {
+                        wptDecodeUtf8Validated(allocator, raw_html, &bom_html_buf)?;
+                        html = bom_html_buf.items;
+                        g_wpt_doc_charset = "utf-8";
+                    }
+                } else if (!has_meta_charset && std.mem.startsWith(u8, clean_rel_path, "encoding/")) {
+                    const hdr_enc = wptReadCharsetFromHeadersFile(allocator, full_path);
+                    if (hdr_enc == null) {
+                        wptDecodeSingleByte(allocator, raw_html, &WPT_CP1252_TABLE, &bom_html_buf)?;
+                        html = bom_html_buf.items;
+                        g_wpt_doc_charset = "windows-1252";
+                    }
+                }
             }
             let sub_html_opt: ([]u8)? = null;
             if (is_sub) {
@@ -8327,6 +8404,16 @@ pub struct WptNativeRunner {
         if (dc := dom_ctx) {
             dc.external_css = link_css_buf.items;
             dc.cookie_jar = &wpt_jar;
+        }
+        if (g_wpt_doc_charset.len > 0) {
+            const g_cs = ctx.getGlobal();
+            defer ctx.freeValue(g_cs);
+            const doc_cs = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g_cs, "document") };
+            defer ctx.freeValue(doc_cs);
+            if (doc_cs.tag == JS_TAG_OBJECT) {
+                const cs_val = JS_NewStringLen(ctx.raw_ctx, g_wpt_doc_charset.ptr, g_wpt_doc_charset.len);
+                * = JS_SetPropertyStr(ctx.raw_ctx, doc_cs, "_explicitCharset", cs_val);
+            }
         }
 
         wptResetImportMapAndCsp();

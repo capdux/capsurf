@@ -4625,7 +4625,13 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        if (!resolvedCharset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
             \\          resolvedCharset = globalThis.__capsurf_detectCharsetFromHtmlString(html);
             \\        }
-            \\        if (!resolvedCharset) resolvedCharset = "UTF-8";
+            \\        if (!resolvedCharset) {
+            \\          if (parseType === "text/html" && typeof document !== "undefined" && document && document.characterSet) {
+            \\            resolvedCharset = document.characterSet;
+            \\          } else {
+            \\            resolvedCharset = "UTF-8";
+            \\          }
+            \\        }
             \\        if (resolvedCharset && typeof globalThis.__capsurf_resolveEncodingLabel === "function") {
             \\          resolvedCharset = globalThis.__capsurf_resolveEncodingLabel(resolvedCharset) || resolvedCharset;
             \\        }
