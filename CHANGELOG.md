@@ -8606,3 +8606,8 @@
 - `src/js/impl/editing_modelcontext_impl.cp`: UTF-16 code-unit offset handling & pure inline value style ancestor-splitting/sibling-merging (`editing/run/` 6→8/120, `+2,261` passing subtests!).
 - `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`, `src/layout/taffy_driver.cp`: `ident()` escaping, `attr()` CSS-wide fallback & normalization, zero-reg fragmented inline abspos & flex-center constraints (`static-position/` 22/26 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,511/11,795 = 89.1%`, `FAIL=1,268`, `TIMEOUT=16`, `PENDING=0`, `subtests PASS=1,634,697`).
+
+## Phase 1726 (2026-12-16) — CSS-Lists Bidi Marker & Editing Inline Value Deduplication (`+1 PASS / +370 subtests / 0 REG`, `10,512 PASS = 89.1%`!)
+- `src/render/painter.cp`: Space separator after Bidi `inside` list markers, `::before` Bidi isolate emission, RTL `outside` marker gap (`css/css-lists/` 122→123/147, +1, 0 reg).
+- `src/js/impl/editing_modelcontext_impl.cp`: CSS color normalization/equivalence matching, redundant inline-value wrapper avoidance & ancestor unwrapping, collapsed-selection pending value overrides (`editing/run/` +370 net subtests; `backcolor` 1001/1026, `hilitecolor` 1185/1218, `forecolor?2001-last` 321/327, `bold?1-1000` 963/1000).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,512/11,795 = 89.1%`, `FAIL=1,267`, `TIMEOUT=16`, `subtests PASS=1,635,067`).

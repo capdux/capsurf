@@ -5191,6 +5191,13 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
         const mstr = formatListMarker(doc, styles, block_id, &mbuf);
         if (mstr.len > 0 && textHasBidiSignal(mstr)) return true;
     }
+    if (st.has_before_content && st.before_content_len > 0) {
+        let b_not_none = true;
+        if (bd := st.before_display) {
+            if (bd.isNone()) b_not_none = false;
+        }
+        if (b_not_none && textHasBidiSignal(st.before_content_buf[0..st.before_content_len])) return true;
+    }
     return false;
 }
 
@@ -5539,6 +5546,42 @@ fn paintBlockBidiParagraphs(
                     color: mcol,
                     font_size: mfsz,
                     visible: mvis,
+                    is_ahem: block_is_ahem,
+                });
+            }
+            const is_explicit_mstr = st.has_list_style_string || st.has_marker_content;
+            if (!is_explicit_mstr && mstr[mstr.len - 1] != ' ') {
+                pushBidiItem(items[0..], &count, BidiCharItem {
+                    cp: ' ',
+                    color: mcol,
+                    font_size: mfsz,
+                    visible: false,
+                    is_ahem: block_is_ahem,
+                });
+            }
+            pushBidiItem(items[0..], &count, BidiCharItem { cp: CP_PDI, visible: false });
+        }
+    }
+    if (st.has_before_content && st.before_content_len > 0) {
+        let b_not_none = true;
+        if (bd := st.before_display) {
+            if (bd.isNone()) b_not_none = false;
+        }
+        if (b_not_none) {
+            const bstr = st.before_content_buf[0..st.before_content_len];
+            const raw_bcol = if (st.has_text_fill_color) st.text_fill_color else st.color;
+            const bcol = if (group_opacity < 1.0) scaleColorAlpha(raw_bcol, group_opacity) else raw_bcol;
+            const bvis = (st.visibility == Visibility.Visible);
+            const b_iso_open = if (st.direction.isRtl()) CP_RLI else CP_LRI;
+            pushBidiItem(items[0..], &count, BidiCharItem { cp: b_iso_open, visible: false });
+            let bi: usize = 0;
+            while (bi < bstr.len) {
+                const bcp = decodeUtf8Next(bstr, &bi);
+                pushBidiItem(items[0..], &count, BidiCharItem {
+                    cp: bcp,
+                    color: bcol,
+                    font_size: fsz,
+                    visible: bvis,
                     is_ahem: block_is_ahem,
                 });
             }
@@ -7647,7 +7690,7 @@ fn paintNodeRecursive(
                 const marker_x = if (is_inside)
                     (if (is_rtl_m) (r.x + r.width - effective_paint_style.border_right_width - pad_r - marker_w_px) else (r.x + effective_paint_style.border_left_width + pad_l))
                 else if (is_rtl_m)
-                    (r.x + r.width)
+                    (if (is_explicit_str || marker_str[marker_str.len - 1] == ' ') (r.x + r.width) else (r.x + r.width + scaled_h_m))
                 else if (is_explicit_str || marker_str[marker_str.len - 1] == ' ')
                     (r.x - marker_w_px)
                 else if (!is_bullet_m)
@@ -8227,7 +8270,9 @@ fn paintNodeRecursive(
         const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
         let has_computed_before_x = false;
         let computed_before_x: f32 = 0.0;
-        if (before_vis && r.visible && style.has_before_content && style.before_content_len > 0 && before_color.a > 0) {
+        const before_handled_by_bidi = isBlockOrOutOfFlowForBidi(node, style)
+            && needsBidiParagraphPaint(doc, styles, node_id);
+        if (before_vis && !before_handled_by_bidi && r.visible && style.has_before_content && style.before_content_len > 0 && before_color.a > 0) {
             const before_pseudo_txt = style.before_content_buf[0..style.before_content_len];
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
