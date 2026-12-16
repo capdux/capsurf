@@ -3235,6 +3235,64 @@ fn wpLookupRegisteredProp(wctx: WpCtx, reg_map: JSValue, prop: []const u8): JSVa
     return rv;
 }
 
+fn wpEvalColorSrgbCalc(wctx: WpCtx, raw_v: []const u8, font_size: f64): ([]const u8)? {
+    const t = wpTrim(raw_v);
+    if (t.len < 13 || !wpStartsWithIgnoreCase(t, "color(srgb ") || t[t.len - 1] != ')') return null;
+    const inner = wpTrim(t[11 .. t.len - 1]);
+    if (inner.len == 0) return null;
+
+    let slash_idx: usize? = null;
+    let d: i32 = 0;
+    let si: usize = 0;
+    while (si < inner.len) : (si += 1) {
+        if (inner[si] == '(') d += 1
+        else if (inner[si] == ')' && d > 0) d -= 1
+        else if (inner[si] == '/' && d == 0) {
+            slash_idx = si;
+            break;
+        }
+    }
+
+    const rgb_part = if (idx := slash_idx) wpTrim(inner[0..idx]) else inner;
+    const alpha_part: ([]const u8)? = if (idx := slash_idx) wpTrim(inner[idx + 1 ..]) else null;
+    const toks = wpSplitTopLevelWs(wctx.alloc, rgb_part);
+    if (toks.len != 3) return null;
+
+    let ch_out: [3][]const u8 = ["0", "0", "0"];
+    let ci: usize = 0;
+    while (ci < 3) : (ci += 1) {
+        const tk = wpTrim(toks[ci]);
+        if (wpEqlIgnoreCase(tk, "none")) {
+            ch_out[ci] = "none";
+            continue;
+        }
+        const v_opt = wpEvalCssLengthExpr(wctx, tk, 1.0, font_size, null);
+        if (v_opt == null) return null;
+        const v = v_opt.?;
+        if (std.math.isNan(v) || std.math.isInf(v)) return null;
+        ch_out[ci] = wpFmtNum6(wctx.alloc, v);
+    }
+
+    if (ap := alpha_part) {
+        if (ap.len > 0) {
+            if (wpEqlIgnoreCase(ap, "none")) {
+                return std.fmt.allocPrint(wctx.alloc, "color(srgb {s} {s} {s} / none)", .{ ch_out[0], ch_out[1], ch_out[2] }) catch null;
+            }
+            const av_opt = wpEvalCssLengthExpr(wctx, ap, 1.0, font_size, null);
+            if (av_opt == null) return null;
+            let av = av_opt.?;
+            if (std.math.isNan(av) || std.math.isInf(av)) return null;
+            if (av < 0.0) av = 0.0;
+            if (av > 1.0) av = 1.0;
+            if (av < 1.0) {
+                return std.fmt.allocPrint(wctx.alloc, "color(srgb {s} {s} {s} / {s})", .{ ch_out[0], ch_out[1], ch_out[2], wpFmtNum6(wctx.alloc, av) }) catch null;
+            }
+        }
+    }
+
+    return std.fmt.allocPrint(wctx.alloc, "color(srgb {s} {s} {s})", .{ ch_out[0], ch_out[1], ch_out[2] }) catch null;
+}
+
 fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
     const reg_props = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_registeredProperties");
     defer JS_FreeValue(wctx.ctx, reg_props);
@@ -3315,6 +3373,13 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
                         updates_k.append(wctx.alloc, key) catch break;
                         updates_v.append(wctx.alloc, nv) catch break;
                     }
+                }
+            }
+        } else if (std.mem.eql(u8, syn, "<color>") && wpStartsWithIgnoreCase(raw_v, "color(srgb ")) {
+            if (nv := wpEvalColorSrgbCalc(wctx, raw_v, font_size)) {
+                if (!std.mem.eql(u8, nv, raw_v)) {
+                    updates_k.append(wctx.alloc, key) catch break;
+                    updates_v.append(wctx.alloc, nv) catch break;
                 }
             }
         } else if (JS_IsFunction(wctx.ctx, canon_fn)) {

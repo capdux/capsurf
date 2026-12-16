@@ -3931,11 +3931,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (doc_for_id.tag == JS_TAG_OBJECT && jsGetPropBool(ctx, doc_for_id, "_capsurfIdDirty") && std.mem.indexOfScalar(u8, eff, '#') != null) {
         return true;
     }
-    if (std.mem.indexOfScalar(u8, eff, '[') != null) {
-        if (std.mem.indexOf(u8, eff, "*|") != null) return true;
-        for (c of eff) {
-            if (c == '\\' || c == 0 || c >= 0x80) return true;
-        }
+    if (std.mem.indexOfScalar(u8, eff, '|') != null) return true;
+    for (c of eff) {
+        if (c == '\\' || c == 0 || c >= 0x80) return true;
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);

@@ -8646,3 +8646,8 @@
 
 ## Phase 1739B (2026-12-16) — `@property <resolution>` & `ShadowRoot` `sibling-index()` (+2 subtests / 0 REG)
 - `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`: Added `<resolution>` normalization (`calc(1dppx * 2)` -> `2dppx`, `sibling-index-keyframe-registered-properties-dynamic.html` 18/20) and unified `wpGetSiblingIndexCount` for `ShadowRoot`/`DocumentFragment` (`nodeType == 11`) (0 reg across 154 files).
+
+## Phase 1740–1741 (2026-12-16) — Selector Non-ASCII/NS, Registered `<color>` & Events Hygiene (`+88 subtests / 0 REG`)
+- `src/js/impl/selector_impl.cp`: Lifted `|` and non-ASCII/escape checks to top level in `needsNativeFallbackOverride` (`ParentNode-querySelector-All.html` 1960→1966/1975).
+- `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/events_core_impl.cp`: Preserved `color(srgb ...)` on registered `<color>` calc, added `sibling-` bailout, protected outer `window.event` on `window.onerror`, aligned `relatedTarget` shadow reset & trusted `_nid` check (0 reg across 217 files).
+- `test/stats.md`: Updated via `stats_db.py` (`subtests PASS=1,635,310`, `+88` net).

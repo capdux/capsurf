@@ -3249,14 +3249,6 @@ fn invokePhaseEntry(
         const fn_val = getPropStr(ctx, entry, prop_cptr);
         defer JS_FreeValue(ctx, fn_val);
         if (JS_IsFunction(ctx, fn_val) && !isEventImmediateStopped(ctx, ev_state, event)) {
-            const fn_realm = getCallbackRealmNative(ctx, fn_val);
-            const saved_fn_ev = if (isGlobalOrWindow(ctx, fn_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, fn_realm, "event");
-            if (isGlobalOrWindow(ctx, fn_realm)) {
-                setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);
-            } else if (fn_realm.tag == JS_TAG_OBJECT) {
-                * = unsafe { JS_SetPropertyStr(ctx, fn_realm, "event", if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event)) };
-            }
-
             const err_ev_ctor = getPropStr(ctx, global, "ErrorEvent");
             let is_win_onerror = false;
             if (std.mem.eql(u8, prop_buf, "onerror") && JS_IsFunction(ctx, err_ev_ctor) && JS_IsInstanceOf(ctx, event, err_ev_ctor) > 0) {
@@ -3269,6 +3261,17 @@ fn invokePhaseEntry(
                 }
             }
             JS_FreeValue(ctx, err_ev_ctor);
+
+            const fn_realm = getCallbackRealmNative(ctx, fn_val);
+            const saved_fn_ev = if (isGlobalOrWindow(ctx, fn_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, fn_realm, "event");
+            const preserve_win_event = is_win_onerror && core.error_reporting_depth > 0;
+            if (!preserve_win_event) {
+                if (isGlobalOrWindow(ctx, fn_realm)) {
+                    setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);
+                } else if (fn_realm.tag == JS_TAG_OBJECT) {
+                    * = unsafe { JS_SetPropertyStr(ctx, fn_realm, "event", if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event)) };
+                }
+            }
 
             if (is_win_onerror) {
                 let oargs: [5]JSValue = [
@@ -3412,7 +3415,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
         }
         const out_root = getNodeRoot(ctx, outermost);
-        const clear_target = post_skip_all || (post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed));
+        const clear_target = post_skip_all || (post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed)) || post_related_in_shadow;
         if (s := ev_state) {
             s.is_dispatching = false;
             s.event_phase = PHASE_NONE;
@@ -3449,6 +3452,9 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
             if (clear_target) {
                 if (unsafe { JS_SetPropertyStr(ctx, event, "target", jsNull()) } < 0) clearPendingException(ctx);
+                if (jsToBool(ctx, post_orig_related)) {
+                    setRetargetedRelated(ctx, event, ev_state, jsNull());
+                }
             }
         }
         JS_FreeValue(ctx, out_root);
@@ -3466,9 +3472,13 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     if (trusted && target.tag == JS_TAG_OBJECT) {
         const canonical = wmGet(ctx, core, core.canonical_ids_wm, target);
         const tid = getPropStr(ctx, target, "_id");
-        const mismatch = !jsIsUndefined(canonical) && !jsIsUndefined(tid) && !jsSameObj(canonical, tid);
+        const tnid = getPropStr(ctx, target, "_nid");
+        const same_id = jsSameObj(canonical, tid);
+        const same_nid = !jsIsUndefined(tnid) && jsSameObj(canonical, tnid);
+        const mismatch = !jsIsUndefined(canonical) && !jsIsUndefined(tid) && !same_id && !same_nid;
         JS_FreeValue(ctx, canonical);
         JS_FreeValue(ctx, tid);
+        JS_FreeValue(ctx, tnid);
         if (mismatch) return webidlThrowTypeError(ctx, "Invalid trusted event target");
     }
 

@@ -1620,7 +1620,7 @@ fn gcsTryNativeComputedProp(
         gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(") ||
         gcsContainsAsciiCI(res, "round(") || gcsContainsAsciiCI(res, "mod(") ||
         gcsContainsAsciiCI(res, "rem(") || gcsContainsAsciiCI(res, "abs(") ||
-        gcsContainsAsciiCI(res, "sign(")) {
+        gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-")) {
         return null;
     }
     if (gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, normalized_pseudo, kebab_prop, res)) {

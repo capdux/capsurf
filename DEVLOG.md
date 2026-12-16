@@ -6141,3 +6141,6 @@
 
 ### Phase 1739B (2026-12-16)
 - `sibling-index-keyframe-registered-properties-dynamic.html` 推进至 `18/20`（`dppx` 已过，仅余 `color(srgb 0 0.6 0)` vs `rgb(0, 153, 0)`），154 文件零回退。
+
+### Phase 1740–1741 (2026-12-16)
+- `ParentNode-querySelector-All.html` 升至 `1966/1975`（6 个非 ASCII 类选择器全通），全库子测试通过数升至 **`1,635,310`**（`+88` 净增，217 文件零回退）。

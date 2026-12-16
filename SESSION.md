@@ -11654,3 +11654,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **2026-12-16 Phase 1739B** (`+2 子测试 / 0 REG` → `10,530 / 11,795 = 89.3%` | `FAIL=1,249` | `subtests PASS=1,635,222`):
   - **`css/css-values/tree-counting/`**: 注册 `@property` `<resolution>` 归一化（`sibling-index-keyframe-registered-properties-dynamic.html` 推至 **18/20**，仅剩 `color(srgb 0 0.6 0)`）+ 统一 `wpGetSiblingIndexCount` 支持 `ShadowRoot`/`DocumentFragment` 元素兄弟统计（[window_css_used_p1_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p1_impl.cp)、[window_css_used_p2_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p2_impl.cp)，154 文件零回退）。
+
+- **2026-12-16 Phase 1740–1741** (`+88 子测试 / 0 REG` → `10,530 / 11,795 = 89.3%` | `FAIL=1,249` | `subtests PASS=1,635,310`):
+  - **`dom/nodes/ParentNode-querySelector-All.html` `1960→1966/1975 (+6, 全部非 ASCII 类选择器全通！)`**: `needsNativeFallbackOverride` 顶层补齐 `|` 与非 ASCII/转义字符路由（[selector_impl.cp](file:///data/dev/capsurf/src/js/impl/selector_impl.cp)）。
+  - **`dom/events/` & `css/css-values/tree-counting/`**: 零回退合入 `wpEvalColorSrgbCalc`、`sibling-` bailout、`is_win_onerror` 外层 `window.event` 保护、`relatedTarget` shadow reset 与 `_nid` trusted target 校验（[window_css_used_p1_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p1_impl.cp)、[window_css_gcs_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_gcs_impl.cp)、[events_core_impl.cp](file:///data/dev/capsurf/src/js/impl/events_core_impl.cp)，217 文件零回退）。
