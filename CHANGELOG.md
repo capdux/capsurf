@@ -8756,3 +8756,7 @@
 - `src/layout/layout_model.cp`: Clamped `max_inflow_right`/`max_inflow_bottom` to `eff_cb_edge` in `computeScrollMetricsWithScrollbars` to eliminate spurious orthogonal 15px scrollbars (`position-sticky-top-002/003.html` PASS; `sticky/` 89→91/99, `0 reg`).
 - `src/layout/taffy_driver.cp`: Swapped physical axis on `grid_is_vert` and excluded orthogonal items in `td_applyGridBaselineAlignment` (`self-baseline/` 13/42, `grid-definition/` 32/41, `0 new reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,597/11,795 = 89.8%`, `FAIL=1,183`, `TIMEOUT=15`, `subtests PASS=1,636,206`).
+
+### Phase 1772 (2026-12-16)
+- `src/render/painter.cp`: Snapped `pt_paintSingleTableLayerBg` edges with `@round` to match `paintBoxClipped` (`position-sticky-table-{thead-top,tfoot-bottom,tr-top,tr-bottom}.html` PASS; `sticky/` 91→95/99, `CSS2/borders/` 135/135, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,601/11,795 = 89.9%`, `FAIL=1,179`, `TIMEOUT=15`, `subtests PASS=1,636,210`).

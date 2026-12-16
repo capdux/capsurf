@@ -6470,9 +6470,18 @@ fn pt_paintSingleTableLayerBg(
     active_clip: ClipRect?,
     group_opacity: f32,
 ) {
-    if (layer_st.background_color.a > 0) {
+    if (layer_st.background_color.a > 0 && cell_rect.width > 0.0 && cell_rect.height > 0.0) {
         const bg_c = if (group_opacity < 1.0) scaleColorAlpha(layer_st.background_color, group_opacity) else layer_st.background_color;
-        canvas.fillRectClipped(cell_rect.x, cell_rect.y, cell_rect.width, cell_rect.height, bg_c, active_clip);
+        // Match `paintBoxClipped`'s edge-snapping (`@round`) so table-layer
+        // backgrounds (`colgroup`/`col`/`rowgroup`/`row`) never bleed 1px past
+        // the cell/element box relative to `paintBoxClipped`.
+        const rx0 = @round(cell_rect.x);
+        const ry0 = @round(cell_rect.y);
+        let rx1 = @round(cell_rect.x + cell_rect.width);
+        let ry1 = @round(cell_rect.y + cell_rect.height);
+        if (rx1 <= rx0) rx1 = rx0 + 1.0;
+        if (ry1 <= ry0) ry1 = ry0 + 1.0;
+        canvas.fillRectClipped(rx0, ry0, rx1 - rx0, ry1 - ry0, bg_c, active_clip);
     }
     if (layer_st.bg_image_url_len > 0) {
         const bg_fit = switch (layer_st.bg_size_kw) {
