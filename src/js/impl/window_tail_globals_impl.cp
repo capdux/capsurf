@@ -7964,6 +7964,28 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
 // 8. test_driver_internal wrapper
 // ============================================================================
 
+fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win: JSValue) {
+    const grant_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_grant_user_activation") };
+    if (JS_IsFunction(ctx, grant_fn)) {
+        const g_args: [1]JSValue = [ target_win ];
+        const gr = unsafe { JS_Call(ctx, grant_fn, global, 1, @ptrCast(&g_args[0])) };
+        if (jsIsException(gr)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, gr);
+        JS_FreeValue(ctx, grant_fn);
+        return;
+    }
+    JS_FreeValue(ctx, grant_fn);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_user_activation_active", jsBool(true)); }
+    if (wtgIsObj(target_win)) {
+        unsafe { * = JS_SetPropertyStr(ctx, target_win, "_userActivationActive", jsBool(true)); }
+        const fe = wtgGetInternalFrameElement(ctx, target_win);
+        if (wtgIsObj(fe)) {
+            unsafe { * = JS_SetPropertyStr(ctx, fe, "_userActivationActive", jsBool(true)); }
+        }
+        JS_FreeValue(ctx, fe);
+    }
+}
+
 @c fn wtgTdClick(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -7977,6 +7999,22 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
     const is_auto = jsToBool(ctx, in_auto);
     JS_FreeValue(ctx, in_auto);
     if (is_auto) {
+        let ua_win = JS_DupValue(ctx, global);
+        if (wtgIsObj(element)) {
+            const edoc = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
+            if (wtgIsObj(edoc)) {
+                const dv = unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") };
+                if (wtgIsObj(dv)) {
+                    JS_FreeValue(ctx, ua_win);
+                    ua_win = dv;
+                } else {
+                    JS_FreeValue(ctx, dv);
+                }
+            }
+            JS_FreeValue(ctx, edoc);
+        }
+        wtgGrantTransientUserActivation(ctx, global, ua_win);
+        JS_FreeValue(ctx, ua_win);
         const args: [2]JSValue = [ element, coords ];
         return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
     }
@@ -9900,7 +9938,8 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
         const td_sk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_send_keys") };
         const td_cl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_click") };
         const td_as = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_action_sequence") };
-        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as)) {
+        const td_bl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_bless") };
+        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as) || JS_IsFunction(ctx, td_bl)) {
             unsafe { * = JS_SetPropertyStr(ctx, v, "in_automation", jsBool(true)); }
         }
         if (JS_IsFunction(ctx, td_sk)) {
@@ -9917,6 +9956,11 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
             unsafe { * = JS_SetPropertyStr(ctx, v, "action_sequence", td_as); }
         } else {
             JS_FreeValue(ctx, td_as);
+        }
+        if (!already && JS_IsFunction(ctx, td_bl)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "bless", td_bl); }
+        } else {
+            JS_FreeValue(ctx, td_bl);
         }
 
         const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };

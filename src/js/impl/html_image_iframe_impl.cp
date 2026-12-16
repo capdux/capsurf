@@ -3048,12 +3048,39 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    queueMicrotask: 1, btoa: 1, atob: 1,
             \\    getComputedStyle: 1, matchMedia: 1, structuredClone: 1, fetch: 1
             \\  };
+            \\  var wrapIframeRealmCb = function (cb) {
+            \\    return function () {
+            \\      var stk = globalThis.__capsurf_active_window_stack;
+            \\      if (Array.isArray(stk)) stk.push(win);
+            \\      try { return cb.apply(win, arguments); } finally {
+            \\        if (Array.isArray(stk)) stk.pop();
+            \\      }
+            \\    };
+            \\  };
             \\  for (var i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
             \\    var key = FRAME_WINDOW_GLOBALS[i];
             \\    if (key === "Element") continue;
             \\    if (win[key] === undefined && pageGlobal[key] !== undefined) {
             \\      if (key === "matchMedia" && typeof pageGlobal[key] === "function") {
             \\        win[key] = markNativeFn(pageGlobal[key].bind(win), key);
+            \\      } else if ((key === "setTimeout" || key === "setInterval") && typeof pageGlobal[key] === "function") {
+            \\        (function (origFn, kName) {
+            \\          win[kName] = markNativeFn(function (cb) {
+            \\            if (typeof cb === "function") {
+            \\              var args = Array.prototype.slice.call(arguments);
+            \\              args[0] = wrapIframeRealmCb(cb);
+            \\              return origFn.apply(pageGlobal, args);
+            \\            }
+            \\            return origFn.apply(pageGlobal, arguments);
+            \\          }, kName);
+            \\        })(pageGlobal[key], key);
+            \\      } else if ((key === "requestAnimationFrame" || key === "queueMicrotask") && typeof pageGlobal[key] === "function") {
+            \\        (function (origFn, kName) {
+            \\          win[kName] = markNativeFn(function (cb) {
+            \\            if (typeof cb === "function") return origFn.call(pageGlobal, wrapIframeRealmCb(cb));
+            \\            return origFn.apply(pageGlobal, arguments);
+            \\          }, kName);
+            \\        })(pageGlobal[key], key);
             \\      } else if (BOUND_WINDOW_METHODS[key] && typeof pageGlobal[key] === "function") {
             \\        win[key] = markNativeFn(pageGlobal[key].bind(pageGlobal), key);
             \\      } else {
@@ -3355,7 +3382,15 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    };
             \\  }
             \\  if (win.open === undefined && typeof pageGlobal.open === "function") {
-            \\    win.open = function (url, target, features) { return pageGlobal.open.call(win, url, target, features); };
+            \\    win.open = function (url, target, features) {
+            \\      var stk = globalThis.__capsurf_active_window_stack;
+            \\      if (Array.isArray(stk)) stk.push(win);
+            \\      try {
+            \\        return pageGlobal.open.call(win, url, target, features);
+            \\      } finally {
+            \\        if (Array.isArray(stk)) stk.pop();
+            \\      }
+            \\    };
             \\  }
             \\  if (pageGlobal.fetch) {
             \\    win.fetch = function (resource, init) { return pageGlobal.fetch.call(win, resource, init); };
@@ -3764,6 +3799,13 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                 unsafe { * = JS_SetPropertyStr(ctx, win_evt, "_isTrusted", jsBool(true)); }
                 const dr = iiCall1(ctx, disp, win, win_evt);
                 JS_FreeValue(ctx, dr);
+                const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+                let pushed_stk = false;
+                if (JS_IsArray(stk)) {
+                    const pr = iiCallMethod1(ctx, stk, "push", win);
+                    JS_FreeValue(ctx, pr);
+                    pushed_stk = true;
+                }
                 const w_onload = unsafe { JS_GetPropertyStr(ctx, win, "onload") };
                 if (JS_IsFunction(ctx, w_onload)) {
                     const lr = iiCall1(ctx, w_onload, win, win_evt);
@@ -3785,6 +3827,11 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                     JS_FreeValue(ctx, wdoc);
                 }
                 JS_FreeValue(ctx, w_onload);
+                if (pushed_stk) {
+                    const pop_r = iiCallMethod0(ctx, stk, "pop");
+                    JS_FreeValue(ctx, pop_r);
+                }
+                JS_FreeValue(ctx, stk);
             }
             JS_FreeValue(ctx, win_evt);
         }
@@ -4763,7 +4810,16 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                try {
             \\                  var hFn = new Function("window", "document", "event", "with(window){\n" + av + "\n}");
             \\                  (function (boundFn) {
-            \\                    var handler = function (ev) { return boundFn.call(this, iWin, newDoc, ev); };
+            \\                    var handler = function (ev) {
+            \\                      var stk = globalThis.__capsurf_active_window_stack;
+            \\                      if (Array.isArray(stk)) stk.push(iWin);
+            \\                      try {
+            \\                        return boundFn.call(this, iWin, newDoc, ev);
+            \\                      } finally {
+            \\                        if (Array.isArray(stk)) stk.pop();
+            \\                      }
+            \\                    };
+            \\                    try { Object.defineProperty(handler, "__capsurf_realm", { value: iWin, configurable: true, writable: true }); } catch (_re) {}
             \\                    el[an] = handler;
             \\                    if (isBodyOrFrameset && (an === "onload" || an === "onunload" || an === "onpageshow" || an === "onpagehide" || an === "onresize" || an === "onerror" || an === "onhashchange" || an === "onmessage")) {
             \\                      iWin[an] = handler;

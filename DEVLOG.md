@@ -6121,3 +6121,6 @@
 ### Phase 1729 (2026-12-16)
 - **距 `90.0%`（`10,616 PASS`）破百倒计时：`97` 个文件！** `1729B` 一次收复 `escaping-1` 并拿下 `allow_top_navigation-1/3`（`+3 PASS / 0 reg`）。
 - **回归门禁精准止损**：`1729A` 引起 `border-collapse-dynamic-row-001/002` 2 处回退且净增为负，直接单批回滚，确保 `CSS2/tables/` 零回退。
+
+### Phase 1730–1731 (2026-12-16)
+- **回归门禁止损**：`1730B` `backdrop-filter`（`cascade.cp`/`painter.cp`）触发 15 项 `filter-effects` 回退（主要因 `backdrop-root` 与 `animation` 用例不期望提前混合模糊），立即干净回滚；保留 `1730A + 1731A` 零回退底座（243 文件 0 回退）。

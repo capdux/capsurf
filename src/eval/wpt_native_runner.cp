@@ -1433,8 +1433,41 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        });\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    root.__capsurf_grant_user_activation = function(targetWin) {\n" ++
+    "      var w = (targetWin && typeof targetWin === 'object') ? targetWin : root;\n" ++
+    "      try { root.__capsurf_user_activation_active = true; } catch (_eUa0) {}\n" ++
+    "      try { w._userActivationActive = true; } catch (_eUa1) {}\n" ++
+    "      try { var fe = w._frameElement || w.frameElement; if (fe && typeof fe === 'object') fe._userActivationActive = true; } catch (_eUa2) {}\n" ++
+    "      try {\n" ++
+    "        if (root.__capsurf_ua_timer && typeof root.clearTimeout === 'function') {\n" ++
+    "          root.clearTimeout(root.__capsurf_ua_timer);\n" ++
+    "        }\n" ++
+    "        if (typeof root.setTimeout === 'function') {\n" ++
+    "          root.__capsurf_ua_timer = root.setTimeout(function() {\n" ++
+    "            try { root.__capsurf_user_activation_active = false; } catch (_eUa3) {}\n" ++
+    "            try { w._userActivationActive = false; } catch (_eUa4) {}\n" ++
+    "            try { var fe2 = w._frameElement || w.frameElement; if (fe2 && typeof fe2 === 'object') fe2._userActivationActive = false; } catch (_eUa5) {}\n" ++
+    "            root.__capsurf_ua_timer = 0;\n" ++
+    "          }, 500);\n" ++
+    "        }\n" ++
+    "      } catch (_eUa6) {}\n" ++
+    "    };\n" ++
+    "    root.__capsurf_test_driver_bless = function(intent, action, context) {\n" ++
+    "      var ctxWin = (context && typeof context === 'object') ? context : root;\n" ++
+    "      root.__capsurf_grant_user_activation(ctxWin);\n" ++
+    "      try {\n" ++
+    "        if (typeof action === 'function') {\n" ++
+    "          return Promise.resolve(action());\n" ++
+    "        }\n" ++
+    "        return Promise.resolve(null);\n" ++
+    "      } catch (errBless) {\n" ++
+    "        return Promise.reject(errBless);\n" ++
+    "      }\n" ++
+    "    };\n" ++
     "    root.__capsurf_test_driver_send_keys = function(element, keys) {\n" ++
     "      try {\n" ++
+    "        var _skWin = (element && element.ownerDocument && element.ownerDocument.defaultView) || root;\n" ++
+    "        root.__capsurf_grant_user_activation(_skWin);\n" ++
     "        if (element && typeof element.focus === 'function' && (!root.document || root.document.activeElement !== element)) element.focus();\n" ++
     "        var s = String(keys == null ? '' : keys);\n" ++
     "        var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
@@ -1618,6 +1651,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        }\n" ++
     "        var doc = (element && element.ownerDocument) || root.document;\n" ++
+    "        var _clWin = (doc && doc.defaultView) || root;\n" ++
+    "        root.__capsurf_grant_user_activation(_clWin);\n" ++
     "        if (hasCoords && doc && typeof doc.elementFromPoint === 'function') {\n" ++
     "          var hit = doc.elementFromPoint(cx, cy);\n" ++
     "          if (hit) target = hit;\n" ++
@@ -1634,8 +1669,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
+    "    _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
+    "      root.__capsurf_grant_user_activation(root);\n" ++
     "      return Promise.resolve().then(function() {\n" ++
     "      var doc = root.document;\n" ++
     "      var ptrDown = false;\n" ++
@@ -1898,6 +1935,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.in_automation = true;\n" ++
     "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
+    "            _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++

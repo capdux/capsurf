@@ -8621,3 +8621,7 @@
 ## Phase 1729 (2026-12-16) — Iframe Sandbox Escaping-1 Recovery & Allow-Top-Navigation (+3 PASS / 0 REG, `10,519 PASS = 89.2%`, **97 to 90%!**)
 - `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Internal `_iframeElement` lookup in `wtgShouldPopupInheritOpaqueSandbox`, `popup_win.location` getter/setter, `wrapCrossOriginWin` `set` trap, `ownerDocument.baseURI` relative URL resolution, auto-connecting static iframes in popups (`the-iframe-element/` 105→108/152, +3, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,519/11,795 = 89.2%`, `FAIL=1,260`, `TIMEOUT=16`, `PENDING=0`).
+
+## Phase 1730–1731 (2026-12-16) — `test_driver.bless()` User Activation & Iframe Active-Window-Stack (0 REG)
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/window_tail_globals_impl.cp`: Transient user activation bridge (`__capsurf_grant_user_activation`, 500ms reset) across `bless()`/`click()`/`send_keys()`/`action_sequence()`.
+- `src/js/impl/html_image_iframe_impl.cp`: Push iframe `win` onto `__capsurf_active_window_stack` across async timers, `rAF`, `queueMicrotask`, `win.open`, `onload`, and inline event handlers (0 reg across 243 verified files).
