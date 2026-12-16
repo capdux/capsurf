@@ -1683,18 +1683,6 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         if (wldGetPropBool(ctx, h, "_childNodes")) unsafe { * = JS_SetPropertyStr(ctx, h, "_childNodes", jsNull()); }
     }
     JS_FreeValue(ctx, h);
-    const t_arg = jsNewString(ctx, "title");
-    const ts = wldCallMethod1(ctx, this_val, "getElementsByTagName", t_arg);
-    JS_FreeValue(ctx, t_arg);
-    if (wldIsObj(ts)) {
-        const t = JS_GetPropertyUint32(ctx, ts, 0);
-        if (wldIsObj(t)) {
-            if (wldGetPropBool(ctx, t, "_childNodes")) unsafe { * = JS_SetPropertyStr(ctx, t, "_childNodes", jsNull()); }
-            if (wldGetPropBool(ctx, t, "_children")) unsafe { * = JS_SetPropertyStr(ctx, t, "_children", jsNull()); }
-        }
-        JS_FreeValue(ctx, t);
-    }
-    JS_FreeValue(ctx, ts);
     return jsUndefined();
 }
 

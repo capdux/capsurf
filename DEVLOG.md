@@ -6148,3 +6148,7 @@
 ### Phase 1742–1743 (2026-12-16)
 - `dom/events/Body-FrameSet-Event-Handlers.html` 一次翻盘 **`48/48` 满贯**（284 文件 **0 回退**），距 `90.0%` 仅剩 **85** 个文件。
 - **编译踩坑补充**：`JS_SetProperty` 未从 `qjs_engine.cp` 导出，需在模块 `@c { ... }` 块中直接声明。
+
+### Phase 1745 (2026-12-16)
+- 合批 3 个高杠杆零回退簇（`css-variables/` 223/224、`domparsing/` 32/33、`uievents/mouse/` 8/17）净增 **`+7 PASS / +97 子测试 / 0 回退`**，推进至 **`10,538 / 11,795 = 89.3%`**（距 `90.0%` 仅差 **78** 个文件）。
+- 2 秒回归门禁精准拦截 `taffy_driver.cp` `min_h > max_h` 钳制引发的 `-4` 回退（`grid-model/` 3 个与 `grid-template-columns-rows-changes-001`），已拆补丁至 `temp/p1745a_taffy.patch` 并单摘纯 §9.2 overflow named-line。

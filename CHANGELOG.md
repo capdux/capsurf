@@ -8656,3 +8656,9 @@
 - `src/js/impl/html_media_track_impl.cp`: Used `JS_SetProperty` (with `@c` declaration) and `null` normalization for non-callable values in `qjs_win_reflect_set`/`set_attr`/`remove_attr` (`dom/events/Body-FrameSet-Event-Handlers.html` 36/48→48/48 PASS, 0 reg).
 - `src/js/impl/node_core_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/animations_css_impl.cp`: Empty-string namespace clone preservation & `color(srgb ...)` endpoint preservation (0 reg across 284 files).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,531/11,795 = 89.3%`, `FAIL=1,248`, `subtests PASS=1,635,322`).
+
+### Phase 1745 (2026-12-16)
+- `src/css/cascade.cp`: Added `cssStripCollectorNewlineOnOpenString` to strip synthetic collector `\n` on EOF-unclosed strings (`css/css-variables/variable-reference-33/35.html` PASS, directory 223/224, 0 reg).
+- `src/js/impl/dom_parser_impl.cp`, `src/js/impl/css_style_decl_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`: Preserved XLink prefix & `xmlns=""`, rejected leading-colon inline style values, kept `<title>` text child on `document.title = "\f"` (`domparsing/` 30→32/33, 0 reg).
+- `src/eval/wpt_native_runner.cp`: Added `enteredChain` disconnected-target recovery and WebDriver `pointerMove` duration interpolation (`uievents/mouse/` 5→8/17, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,538/11,795 = 89.3%`, `FAIL=1,241`, `TIMEOUT=16`, `subtests PASS=1,635,419`).

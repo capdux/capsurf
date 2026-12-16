@@ -1725,6 +1725,44 @@ fn internResolvedCustomProp(src: []const u8): []const u8 {
     return g_resolved_cp_pool[start .. start + src.len];
 }
 
+fn cssStripCollectorNewlineOnOpenString(css_text: []const u8): []const u8 {
+    if (css_text.len == 0 || css_text[css_text.len - 1] != '\n') return css_text;
+    const without_nl = css_text[0 .. css_text.len - 1];
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < without_nl.len) : (i += 1) {
+        const c = without_nl[i];
+        if (in_q != 0) {
+            if (c == '\\' && i + 1 < without_nl.len) {
+                i += 1;
+                continue;
+            }
+            if (c == '\n' || c == '\r') {
+                in_q = 0;
+                continue;
+            }
+            if (c == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < without_nl.len && without_nl[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < without_nl.len && !(without_nl[i] == '*' && without_nl[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < without_nl.len) {
+                i += 1;
+            } else {
+                break;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_q = c;
+        }
+    }
+    return if (in_q != 0) without_nl else css_text;
+}
+
 fn cssEndsWithBadStringAtEof(css_text: []const u8): bool {
     let i: usize = 0;
     let in_q: u8 = 0;
@@ -15338,8 +15376,9 @@ pub struct StyleSheet {
         while (ri_init < MAX_SHEET_RULES) : (ri_init += 1) {
             raw_rules[ri_init] = CssRule{};
         }
-        const parsed_count = CssStylesheetParser.parseStylesheet(css_text, raw_rules);
-        if (parsed_count > 0 && cssEndsWithBadStringAtEof(css_text)) {
+        const eff_css = cssStripCollectorNewlineOnOpenString(css_text);
+        const parsed_count = CssStylesheetParser.parseStylesheet(eff_css, raw_rules);
+        if (parsed_count > 0 && cssEndsWithBadStringAtEof(eff_css)) {
             if (raw_rules[parsed_count - 1].kind == CssRuleKind.Style && raw_rules[parsed_count - 1].prop_count > 0) {
                 raw_rules[parsed_count - 1].prop_count -= 1;
             }

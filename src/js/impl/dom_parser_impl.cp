@@ -778,6 +778,7 @@ fn serializeXmlAttrsEx(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
     node: JSValue,
+    parent_ns: ([]const u8)?,
     scope: *NsScope,
     gen_idx: *u32,
     out: *std.ArrayListUnmanaged(u8),
@@ -788,6 +789,7 @@ fn serializeXmlAttrsEx(
     const len = getArrayLength(ctx, attrs);
 
     // First pass: record any xmlns:prefix declarations on this element into scope
+    let has_empty_prefix_ns = false;
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const a = JS_GetPropertyUint32(ctx, attrs, i);
@@ -803,6 +805,7 @@ fn serializeXmlAttrsEx(
             else
                 try alloc.alloc(u8, 0);
             defer alloc.free(aval);
+            if (aval.len == 0) has_empty_prefix_ns = true;
             try nsScopeAddPrefixMapping(alloc, scope, aname[6..], aval);
         }
     }
@@ -817,8 +820,21 @@ fn serializeXmlAttrsEx(
         defer alloc.free(aname);
 
         // Drop raw xmlns="..." attributes: default namespace is handled authoritatively
-        // from element's own namespaceURI vs inherited default namespace.
+        // from element's own namespaceURI vs inherited default namespace, except when an
+        // element with no inherited default namespace explicitly binds a prefix to "".
         if (std.mem.eql(u8, aname, "xmlns")) {
+            if (has_empty_prefix_ns && parent_ns == null) {
+                const aval_ns_js = JS_GetPropertyStr(ctx, a, "value");
+                defer JS_FreeValue(ctx, aval_ns_js);
+                const aval_ns = if (!jsIsUndefined(aval_ns_js) && !jsIsNull(aval_ns_js))
+                    (jsValToOwnedSlice(ctx, alloc, aval_ns_js) catch try alloc.alloc(u8, 0))
+                else
+                    try alloc.alloc(u8, 0);
+                defer alloc.free(aval_ns);
+                if (aval_ns.len == 0) {
+                    try out.appendSlice(alloc, " xmlns=\"\"");
+                }
+            }
             continue;
         }
 
@@ -870,23 +886,55 @@ fn serializeXmlAttrsEx(
                 try appendEscapedXmlAttr(out, alloc, aval);
                 try out.append(alloc, '"');
             } else {
-                const idx_num = gen_idx.*;
-                gen_idx.* = idx_num + 1;
-                const gen_p = try std.fmt.allocPrint(alloc, "ns{d}", .{ idx_num });
-                defer alloc.free(gen_p);
-                try nsScopeAddPrefixMapping(alloc, scope, gen_p, ans);
-                try out.appendSlice(alloc, " xmlns:");
-                try out.appendSlice(alloc, gen_p);
-                try out.appendSlice(alloc, "=\"");
-                try appendEscapedXmlNs(out, alloc, ans);
-                try out.append(alloc, '"');
-                try out.append(alloc, ' ');
-                try out.appendSlice(alloc, gen_p);
-                try out.append(alloc, ':');
-                try out.appendSlice(alloc, alocal);
-                try out.appendSlice(alloc, "=\"");
-                try appendEscapedXmlAttr(out, alloc, aval);
-                try out.append(alloc, '"');
+                let chosen_p: ([]const u8)? = null;
+                let aprefix_owned: ([]u8)? = null;
+                defer if (ap := aprefix_owned) alloc.free(ap);
+                if (std.mem.eql(u8, ans, "http://www.w3.org/1999/xlink")) {
+                    aprefix_owned = getPropOwnedStr(ctx, alloc, a, "prefix");
+                    if (ap := aprefix_owned) {
+                        if (ap.len > 0 && nsScopeLookup(scope, ap) == null) {
+                            chosen_p = ap;
+                        }
+                    } else if (ci := std.mem.indexOfScalar(u8, aname, ':')) {
+                        const ap = aname[0..ci];
+                        if (ap.len > 0 && nsScopeLookup(scope, ap) == null) {
+                            chosen_p = ap;
+                        }
+                    }
+                }
+                if (cp := chosen_p) {
+                    try nsScopeAddPrefixMapping(alloc, scope, cp, ans);
+                    try out.appendSlice(alloc, " xmlns:");
+                    try out.appendSlice(alloc, cp);
+                    try out.appendSlice(alloc, "=\"");
+                    try appendEscapedXmlNs(out, alloc, ans);
+                    try out.append(alloc, '"');
+                    try out.append(alloc, ' ');
+                    try out.appendSlice(alloc, cp);
+                    try out.append(alloc, ':');
+                    try out.appendSlice(alloc, alocal);
+                    try out.appendSlice(alloc, "=\"");
+                    try appendEscapedXmlAttr(out, alloc, aval);
+                    try out.append(alloc, '"');
+                } else {
+                    const idx_num = gen_idx.*;
+                    gen_idx.* = idx_num + 1;
+                    const gen_p = try std.fmt.allocPrint(alloc, "ns{d}", .{ idx_num });
+                    defer alloc.free(gen_p);
+                    try nsScopeAddPrefixMapping(alloc, scope, gen_p, ans);
+                    try out.appendSlice(alloc, " xmlns:");
+                    try out.appendSlice(alloc, gen_p);
+                    try out.appendSlice(alloc, "=\"");
+                    try appendEscapedXmlNs(out, alloc, ans);
+                    try out.append(alloc, '"');
+                    try out.append(alloc, ' ');
+                    try out.appendSlice(alloc, gen_p);
+                    try out.append(alloc, ':');
+                    try out.appendSlice(alloc, alocal);
+                    try out.appendSlice(alloc, "=\"");
+                    try appendEscapedXmlAttr(out, alloc, aval);
+                    try out.append(alloc, '"');
+                }
             }
             continue;
         }
@@ -1123,7 +1171,7 @@ fn serializeXmlNodeToBufEx(
 
         let attrs_buf: std.ArrayListUnmanaged(u8) = .empty;
         defer attrs_buf.deinit(alloc);
-        try serializeXmlAttrsEx(ctx, alloc, node, &local_scope, gen_idx, &attrs_buf);
+        try serializeXmlAttrsEx(ctx, alloc, node, parent_ns, &local_scope, gen_idx, &attrs_buf);
 
         let tag_buf: std.ArrayListUnmanaged(u8) = .empty;
         defer tag_buf.deinit(alloc);

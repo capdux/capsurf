@@ -946,6 +946,7 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
             continue;
         }
         if (v.len == 0) continue;
+        if (v[0] == ':') continue;
         if (!isCssPropSupported(ctx, global_obj, k) && lookupLegacyAlias(k) == null) continue;
         if (hasVarCall(v) && !isValidInlinePropValue(ctx, global_obj, k, v)) continue;
         if (std.mem.eql(u8, k, "all") || std.mem.eql(u8, k, "place-self") ||

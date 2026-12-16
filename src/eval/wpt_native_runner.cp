@@ -1679,6 +1679,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var ptrOrigin = null;\n" ++
     "      var curX = 0, curY = 0;\n" ++
     "      var curTarget = null;\n" ++
+    "      var enteredChain = [];\n" ++
     "      var downTarget = null;\n" ++
     "      var lastClickTarget = null;\n" ++
     "      var clickCount = 0;\n" ++
@@ -1754,11 +1755,64 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          metaKey: kMod.metaKey\n" ++
     "        });\n" ++
     "      }\n" ++
+    "      function _isConn(n) {\n" ++
+    "        return !!n && n.isConnected !== false;\n" ++
+    "      }\n" ++
+    "      function _trimEnteredChain() {\n" ++
+    "        var out = [];\n" ++
+    "        for (var i = 0; i < enteredChain.length; i++) {\n" ++
+    "          if (!_isConn(enteredChain[i])) break;\n" ++
+    "          out.push(enteredChain[i]);\n" ++
+    "        }\n" ++
+    "        enteredChain = out;\n" ++
+    "      }\n" ++
+    "      function _inEnteredChain(n) {\n" ++
+    "        for (var i = 0; i < enteredChain.length; i++) {\n" ++
+    "          if (enteredChain[i] === n) return true;\n" ++
+    "        }\n" ++
+    "        return false;\n" ++
+    "      }\n" ++
+    "      function _syncRemovedTarget(x, y) {\n" ++
+    "        if (!curTarget || _isConn(curTarget)) return;\n" ++
+    "        _trimEnteredChain();\n" ++
+    "        var prevChain = enteredChain;\n" ++
+    "        var newHit = _hitTarget(x, y, null);\n" ++
+    "        if (!newHit) {\n" ++
+    "          curTarget = prevChain.length > 0 ? prevChain[prevChain.length - 1] : null;\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        var fullAnc = _elAncestors(newHit).reverse();\n" ++
+    "        var toEnter = [];\n" ++
+    "        for (var i = 0; i < fullAnc.length; i++) {\n" ++
+    "          var anc = fullAnc[i];\n" ++
+    "          var seen = false;\n" ++
+    "          for (var j = 0; j < prevChain.length; j++) {\n" ++
+    "            if (prevChain[j] === anc) { seen = true; break; }\n" ++
+    "          }\n" ++
+    "          if (!seen) toEnter.push(anc);\n" ++
+    "        }\n" ++
+    "        curTarget = newHit;\n" ++
+    "        enteredChain = fullAnc;\n" ++
+    "        disp(newHit, _mkMouse('mouseover', true, true, x, y, 0, 0, null));\n" ++
+    "        _trimEnteredChain();\n" ++
+    "        if (!_isConn(newHit)) {\n" ++
+    "          curTarget = enteredChain.length > 0 ? enteredChain[enteredChain.length - 1] : null;\n" ++
+    "        }\n" ++
+    "        for (var ei = 0; ei < toEnter.length; ei++) {\n" ++
+    "          if (_isConn(toEnter[ei]) && _inEnteredChain(toEnter[ei])) {\n" ++
+    "            disp(toEnter[ei], _mkMouse('mouseenter', false, false, x, y, 0, 0, null));\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      function _transitionTarget(nextTarget, x, y) {\n" ++
-    "        if (nextTarget === curTarget) return;\n" ++
+    "        if (nextTarget === curTarget && _isConn(curTarget)) return;\n" ++
+    "        if (curTarget && !_isConn(curTarget)) {\n" ++
+    "          _syncRemovedTarget(x, y);\n" ++
+    "          if (nextTarget === curTarget) return;\n" ++
+    "        }\n" ++
     "        var prev = curTarget;\n" ++
     "        var lca = _findLca(prev, nextTarget);\n" ++
-    "        if (prev) {\n" ++
+    "        if (prev && _isConn(prev)) {\n" ++
     "          disp(prev, _mkMouse('mouseout', true, true, x, y, 0, 0, nextTarget));\n" ++
     "          var pAnc = _elAncestors(prev);\n" ++
     "          for (var pi = 0; pi < pAnc.length; pi++) {\n" ++
@@ -1768,16 +1822,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        curTarget = nextTarget;\n" ++
     "        if (nextTarget) {\n" ++
-    "          disp(nextTarget, _mkMouse('mouseover', true, true, x, y, 0, 0, prev));\n" ++
     "          var nAnc = _elAncestors(nextTarget);\n" ++
+    "          var fullChain = nAnc.slice().reverse();\n" ++
     "          var enterList = [];\n" ++
     "          for (var ni = 0; ni < nAnc.length; ni++) {\n" ++
     "            if (nAnc[ni] === lca) break;\n" ++
     "            enterList.push(nAnc[ni]);\n" ++
     "          }\n" ++
-    "          for (var ei = enterList.length - 1; ei >= 0; ei--) {\n" ++
-    "            disp(enterList[ei], _mkMouse('mouseenter', false, false, x, y, 0, 0, prev));\n" ++
+    "          enteredChain = fullChain;\n" ++
+    "          disp(nextTarget, _mkMouse('mouseover', true, true, x, y, 0, 0, prev));\n" ++
+    "          if (!_isConn(nextTarget)) {\n" ++
+    "            _trimEnteredChain();\n" ++
+    "            curTarget = enteredChain.length > 0 ? enteredChain[enteredChain.length - 1] : null;\n" ++
     "          }\n" ++
+    "          for (var ei = enterList.length - 1; ei >= 0; ei--) {\n" ++
+    "            if (_isConn(enterList[ei]) && _inEnteredChain(enterList[ei])) {\n" ++
+    "              disp(enterList[ei], _mkMouse('mouseenter', false, false, x, y, 0, 0, prev));\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        } else {\n" ++
+    "          enteredChain = [];\n" ++
     "        }\n" ++
     "      }\n" ++
     "      function _btnMask(b) {\n" ++
@@ -1850,13 +1914,18 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (!act || act.type === 'pause') continue;\n" ++
     "          if (act.type === 'pointerMove') {\n" ++
     "            if (act.origin && typeof act.origin === 'object') ptrOrigin = act.origin;\n" ++
+    "            var prevX = curX, prevY = curY;\n" ++
     "            var pt = _resolvePt(act, curX, curY);\n" ++
-    "            curX = pt.x;\n" ++
-    "            curY = pt.y;\n" ++
-    "            var hit = _hitTarget(curX, curY, pt.el);\n" ++
-    "            _transitionTarget(hit, curX, curY);\n" ++
-    "            if (curTarget) {\n" ++
-    "              disp(curTarget, _mkMouse('mousemove', true, true, curX, curY, 0, 0, null));\n" ++
+    "            var dur = Number(act.duration || 0);\n" ++
+    "            var steps = (dur > 16 && (pt.x !== prevX || pt.y !== prevY)) ? Math.min(60, Math.max(2, Math.floor(dur / 16))) : 1;\n" ++
+    "            for (var mst = 1; mst <= steps; mst++) {\n" ++
+    "              curX = (mst === steps) ? pt.x : (prevX + (pt.x - prevX) * (mst / steps));\n" ++
+    "              curY = (mst === steps) ? pt.y : (prevY + (pt.y - prevY) * (mst / steps));\n" ++
+    "              var hit = _hitTarget(curX, curY, mst === steps ? pt.el : null);\n" ++
+    "              _transitionTarget(hit, curX, curY);\n" ++
+    "              if (curTarget) {\n" ++
+    "                disp(curTarget, _mkMouse('mousemove', true, true, curX, curY, 0, 0, null));\n" ++
+    "              }\n" ++
     "            }\n" ++
     "            if (ptrDown && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
@@ -1886,6 +1955,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              var md = _mkMouse('mousedown', true, true, curX, curY, btnD, nextCount, null);\n" ++
     "              disp(downTarget, md);\n" ++
     "              mdPrev = !!md.defaultPrevented;\n" ++
+    "              _syncRemovedTarget(curX, curY);\n" ++
     "            }\n" ++
     "            if (!mdPrev && ptrOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
@@ -1918,6 +1988,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              }\n" ++
     "            }\n" ++
     "            downTarget = null;\n" ++
+    "            _syncRemovedTarget(curX, curY);\n" ++
     "          }\n" ++
     "        }\n" ++
     "      }\n" ++
