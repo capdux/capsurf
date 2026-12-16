@@ -647,3 +647,8 @@
     - **交错补位 3~4 路合批单次构建（Build 开销再降 3~4 倍）**：当并行 2 路子智能体中任意 1 路先完成时，立即在空闲槽位补派文件 100% 隔离的第 3/4 路子智能体，待槽位收敛后仅执行 **1 次 24s 增量构建** + **1 次 5 路并行 WPT 验收**（Phase 1710–1711 四路合批单次构建净增 `+30`，Phase 1712–1713 三路合批单次构建净增 `+20`）。
     - **高频编译期返工清零规则**：同函数后续还使用 `ctx` 时禁止将 `JS_GetRuntime(ctx)` 绑定为局部变量 `rt`（内联调用消除 `E0202` 借用冲突）；`JSValueUnion` 字段为 `.u.uint64`（非 `.u.ptr`）；返回定长数组 `[N]T` 先赋给显式类型局部常量 `const out: [2]f64 = [a, b]; return out;`；`ArrayListUnmanaged(u8)` 写 `.empty`（非 `.{}`）；泛型结构体写 `let x: Type(T) = { ... };`（非 `Type<T>{ ... }`）。
     - **`fast_build.sh` 编译日志强校验**：构建结束后必须确认日志无 `error[E0202]`/`CompileFailed`（避免 `FAST_BUILD_OK` 掩盖转译失败导致拿旧二进制误测）。
+
+  - **定时审计 #15（2026-12-16，Phase 1714–1728，单 3 小时 `+165` 文件至 `10,516/11,795 = 89.2%`，实现 `PENDING = 0`、`TIMEOUT 18→16`、`+4,148` 子测试至 `1,635,085`！）**：
+    - **全库 100% 实测落库达成**：`PENDING` 从 `83` 彻底归零；`css/css-break/`（+44, `grid` 6/6 满贯）、`dom/events/scrolling/`（`6→27/34`, +21）、`css/css-values/`（`167→185/270`, +18）、`global-attributes/`（`111→130/146`, +19）、`css/css-grid/alignment/`（`101→118/138`, +17）、`quirks/`（+7）、`url/`（+6）、`encoding/`（+5）。
+    - **疑难回归 1 步直上 GDB**：Phase 1725A 通过 `gdb` 断点直击 `qjs_de_doc_create_element_ns`，瞬间锁定 inert `<template>` 文档被误判 `is_non_html_doc = true`，一次恢复全部 11 个 `shadow-dom/` `not a function` 回归（零盲猜往返）。
+    - **新增高频编译防返工红线**：① `Display` 无 `.isBlock()`（改用 `!d.is_keyword && d.pair.outside == .Block && d.pair.inside == .Flow`）；② 禁写 `(ctx.taffy_tree.layout(tid)?).size.width` 链式访问（先赋给局部 `const lay = ctx.taffy_tree.layout(tid)?;`）；③ `std.ascii` 无 `indexOfIgnoreCase`（Zig 0.17）；④ `std.fmt.allocPrint` 参数必须用元组 `.{ a, b }`（严禁切片 `[a, b]`）。

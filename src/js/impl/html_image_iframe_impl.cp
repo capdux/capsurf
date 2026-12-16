@@ -299,6 +299,70 @@ fn iiResolveBaseHref(ctx: *JSContext, fallback: []const u8): JSValue {
     return iiJsNewStringSlice(ctx, fallback);
 }
 
+fn iiIsLatin1QueryCharset(cs: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(cs, "windows-1252") ||
+        std.ascii.eqlIgnoreCase(cs, "iso-8859-1") ||
+        std.ascii.eqlIgnoreCase(cs, "latin1") ||
+        std.ascii.eqlIgnoreCase(cs, "latin-1") ||
+        std.ascii.eqlIgnoreCase(cs, "cp1252") ||
+        std.ascii.eqlIgnoreCase(cs, "x-cp1252") ||
+        std.ascii.eqlIgnoreCase(cs, "us-ascii");
+}
+
+fn iiHexUpperNibble(n: u8): u8 {
+    if (n < 10) return '0' + n;
+    return 'A' + (n - 10);
+}
+
+fn iiRewriteQueryUtf8ToLatin1(href: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    const q_pos = std.mem.indexOfScalar(u8, href, '?') orelse return null;
+    const h_pos = std.mem.indexOfScalarPos(u8, href, q_pos, '#') orelse href.len;
+    if (h_pos <= q_pos + 1) return null;
+    const q_slice = href[q_pos + 1..h_pos];
+    if (std.mem.indexOf(u8, q_slice, "%C2%") == null &&
+        std.mem.indexOf(u8, q_slice, "%C3%") == null &&
+        std.mem.indexOf(u8, q_slice, "%c2%") == null &&
+        std.mem.indexOf(u8, q_slice, "%c3%") == null)
+    {
+        return null;
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(alloc);
+    out.appendSlice(alloc, href[0..q_pos + 1]) catch return null;
+    let i: usize = 0;
+    let changed = false;
+    while (i < q_slice.len) {
+        if (i + 6 <= q_slice.len && q_slice[i] == '%' && q_slice[i + 3] == '%') {
+            const h1 = iiHexVal(q_slice[i + 1]);
+            const l1 = iiHexVal(q_slice[i + 2]);
+            const h2 = iiHexVal(q_slice[i + 4]);
+            const l2 = iiHexVal(q_slice[i + 5]);
+            if (h1 >= 0 && l1 >= 0 && h2 >= 0 && l2 >= 0) {
+                const b1 = ((h1 as u8) << 4) | (l1 as u8);
+                const b2 = ((h2 as u8) << 4) | (l2 as u8);
+                if ((b1 == 0xC2 || b1 == 0xC3) && b2 >= 0x80 && b2 <= 0xBF) {
+                    const out_b: u8 = if (b1 == 0xC2) b2 else (b2 + 0x40);
+                    out.append(alloc, '%') catch return null;
+                    out.append(alloc, iiHexUpperNibble(out_b >> 4)) catch return null;
+                    out.append(alloc, iiHexUpperNibble(out_b & 0x0F)) catch return null;
+                    i += 6;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, q_slice[i]) catch return null;
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(alloc);
+        return null;
+    }
+    out.appendSlice(alloc, href[h_pos..]) catch return null;
+    return out.toOwnedSlice(alloc) catch return null;
+}
+
 fn iiResolveUrlWithBase(ctx: *JSContext, raw_url: JSValue, base_val: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -309,7 +373,27 @@ fn iiResolveUrlWithBase(ctx: *JSContext, raw_url: JSValue, base_val: JSValue): J
     const u = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&args[0])) };
     if (jsIsException(u)) return jsException();
     defer JS_FreeValue(ctx, u);
-    return unsafe { JS_GetPropertyStr(ctx, u, "href") };
+    const href_val = unsafe { JS_GetPropertyStr(ctx, u, "href") };
+    if (jsIsException(href_val)) return href_val;
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (iiIsObjectOrFunction(doc)) {
+        const alloc = std.heap.c_allocator;
+        if (cs := iiGetPropStrSlice(ctx, doc, "characterSet", alloc)) {
+            defer alloc.free(cs);
+            if (iiIsLatin1QueryCharset(cs)) {
+                if (href_s := iiToSliceAlloc(ctx, href_val, alloc)) {
+                    defer alloc.free(href_s);
+                    if (rewritten := iiRewriteQueryUtf8ToLatin1(href_s, alloc)) {
+                        defer alloc.free(rewritten);
+                        JS_FreeValue(ctx, href_val);
+                        return iiJsNewStringSlice(ctx, rewritten);
+                    }
+                }
+            }
+        }
+    }
+    return href_val;
 }
 
 fn iiEvalCode(ctx: *JSContext, code: []const u8, filename: [*:0]const u8): JSValue {
@@ -3641,6 +3725,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
 
 fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     if (!iiIsObjectOrFunction(iframe_el)) return;
+    unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_hasLoadedDocument", jsBool(true)); }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
@@ -4332,6 +4417,22 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_contentWindow", JS_DupValue(ctx, content_win)); }
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_contentDocument", JS_DupValue(ctx, initial_doc)); }
 
+    if (iiHasAttribute(ctx, iframe_el, "sandbox")) {
+        let is_opaque_init = true;
+        if (sb_raw := iiGetAttrSlice(ctx, iframe_el, "sandbox", alloc)) {
+            defer alloc.free(sb_raw);
+            let it = std.mem.tokenizeAny(u8, sb_raw, " \t\r\n\x0c");
+            while (tok := it.next()) {
+                if (std.ascii.eqlIgnoreCase(tok, "allow-same-origin")) {
+                    is_opaque_init = false;
+                    break;
+                }
+            }
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_opaqueSandbox", jsBool(is_opaque_init)); }
+        unsafe { * = JS_SetPropertyStr(ctx, content_win, "_opaqueSandbox", jsBool(is_opaque_init)); }
+    }
+
     let skip_init = false;
     if (iiIsObjectOrFunction(opts)) {
         const sk = unsafe { JS_GetPropertyStr(ctx, opts, "skipInitialNavigation") };
@@ -4714,9 +4815,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\    }
             \\  }
+            \\  var isJsUrlEarly = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
-            \\  } else if (iframeEl._hasLoadedDocument && typeof iframeEl._contentWindow.dispatchEvent === "function") {
+            \\  } else if (iframeEl._hasLoadedDocument && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
             \\    try {
             \\      var buEv = (typeof BeforeUnloadEvent === "function")
             \\        ? new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true })
@@ -4805,6 +4907,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var jsBodyRaw = resolvedUrl.trim().slice(11);
             \\    var jsBody = jsBodyRaw;
             \\    try { jsBody = decodeURIComponent(jsBodyRaw); } catch (_eJsDec) {}
+            \\    var wasInitialJsLoad = !iframeEl._hasLoadedDocument;
             \\    Promise.resolve().then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      var iWin = iframeEl._contentWindow;
@@ -4826,6 +4929,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          if (iframeEl._navSeq !== seq) return;
             \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\        });
+            \\      } else if (wasInitialJsLoad) {
+            \\        iframeEl._hasLoadedDocument = true;
+            \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      }
             \\    });
             \\    return;

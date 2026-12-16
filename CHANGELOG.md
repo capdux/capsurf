@@ -8611,3 +8611,9 @@
 - `src/render/painter.cp`: Space separator after Bidi `inside` list markers, `::before` Bidi isolate emission, RTL `outside` marker gap (`css/css-lists/` 122→123/147, +1, 0 reg).
 - `src/js/impl/editing_modelcontext_impl.cp`: CSS color normalization/equivalence matching, redundant inline-value wrapper avoidance & ancestor unwrapping, collapsed-selection pending value overrides (`editing/run/` +370 net subtests; `backcolor` 1001/1026, `hilitecolor` 1185/1218, `forecolor?2001-last` 321/327, `bold?1-1000` 963/1000).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,512/11,795 = 89.1%`, `FAIL=1,267`, `TIMEOUT=16`, `subtests PASS=1,635,067`).
+
+## Phase 1727–1728 (2026-12-16) — Grid Subgrid (+3), Iframe JS/Sandbox (+2/-1) & Audit #15 (`10,516 PASS = 89.2%`, **100 files to 90%!**)
+- `src/layout/taffy_driver.cp`: Subgrid axis `% gap` basis from probed parent tracks, standalone axis `max-size`/`min-content` propagation, `td_liftBaselineItemToOwnerGrid` (`css/css-grid/subgrid/` 45→48/99, +3, 0 reg).
+- `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Initial `javascript:` URL `load` event, Latin-1/Windows-1252 iframe query encoding, popup `_opaqueSandbox` inheritance & active window stack (`the-iframe-element/` 104→105/152, +2/-1).
+- `GEMINI.md`: Codified 3h Audit #15 (`+165` files in 3h, `PENDING=0`, 4 new compile-time pitfall rules).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,516/11,795 = 89.2%`, `FAIL=1,263`, `TIMEOUT=16`, `PENDING=0`, `subtests PASS=1,635,085`).

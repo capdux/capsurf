@@ -5265,13 +5265,25 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                         const is_noop = wkfContains(rel_low, "noopener") || wkfContains(rel_low, "noreferrer");
                         alloc.free(rel_low);
 
+                        let opener_win = JS_DupValue(ctx, global);
+                        const od = wkfGetStrProp(ctx, cur, "ownerDocument");
+                        if (wkfIsObj(od)) {
+                            const dv = wkfGetStrProp(ctx, od, "defaultView");
+                            if (wkfIsObj(dv)) {
+                                JS_FreeValue(ctx, opener_win);
+                                opener_win = dv;
+                            } else {
+                                JS_FreeValue(ctx, dv);
+                            }
+                        }
+                        JS_FreeValue(ctx, od);
                         const open_fn = wkfGetStrProp(ctx, global, "open");
                         if (JS_IsFunction(ctx, open_fn)) {
                             const ujs = jsNewString(ctx, href);
                             const tjs = jsNewString(ctx, "_blank");
                             const fjs = jsNewString(ctx, if (is_noop) "noopener" else "");
                             let oargs: [3]JSValue = [ujs, tjs, fjs];
-                            const open_res = unsafe { JS_Call(ctx, open_fn, global, 3, &oargs) };
+                            const open_res = unsafe { JS_Call(ctx, open_fn, opener_win, 3, &oargs) };
                             if (jsIsException(open_res)) wkfClearExc(ctx);
                             else JS_FreeValue(ctx, open_res);
                             JS_FreeValue(ctx, ujs);
@@ -5279,6 +5291,7 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                             JS_FreeValue(ctx, fjs);
                         }
                         JS_FreeValue(ctx, open_fn);
+                        JS_FreeValue(ctx, opener_win);
                     } else {
                         const loc = wkfGetStrProp(ctx, global, "location");
                         defer JS_FreeValue(ctx, loc);

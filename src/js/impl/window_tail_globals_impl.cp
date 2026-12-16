@@ -2925,9 +2925,35 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                             popup_win, popup_win, nd, popup_loc, caller_win,
                                             pw_fetch, g_st, b_ael, b_rel, b_de, b_pm,
                                         ];
+                                        let stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+                                        if (!JS_IsArray(stk)) {
+                                            JS_FreeValue(ctx, stk);
+                                            stk = JS_NewArray(ctx);
+                                            unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_active_window_stack", JS_DupValue(ctx, stk)); }
+                                        }
+                                        let stk_pushed = false;
+                                        const push_fn = unsafe { JS_GetPropertyStr(ctx, stk, "push") };
+                                        if (JS_IsFunction(ctx, push_fn)) {
+                                            const stk_push_args: [1]JSValue = [ popup_win ];
+                                            const pr = unsafe { JS_Call(ctx, push_fn, stk, 1, @ptrCast(&stk_push_args[0])) };
+                                            if (jsIsException(pr)) wtgClearExc(ctx);
+                                            else stk_pushed = true;
+                                            JS_FreeValue(ctx, pr);
+                                        }
+                                        JS_FreeValue(ctx, push_fn);
                                         const exec_res = unsafe { JS_Call(ctx, compiled, popup_win, 11, @ptrCast(&call_args[0])) };
                                         if (jsIsException(exec_res)) wtgClearExc(ctx);
                                         JS_FreeValue(ctx, exec_res);
+                                        if (stk_pushed) {
+                                            const pop_fn = unsafe { JS_GetPropertyStr(ctx, stk, "pop") };
+                                            if (JS_IsFunction(ctx, pop_fn)) {
+                                                const pop_r = unsafe { JS_Call(ctx, pop_fn, stk, 0, @ptrCast(&pop_fn)) };
+                                                if (jsIsException(pop_r)) wtgClearExc(ctx);
+                                                JS_FreeValue(ctx, pop_r);
+                                            }
+                                            JS_FreeValue(ctx, pop_fn);
+                                        }
+                                        JS_FreeValue(ctx, stk);
                                         JS_FreeValue(ctx, pw_fetch);
                                         JS_FreeValue(ctx, g_st);
                                         JS_FreeValue(ctx, pw_ael);
@@ -2962,6 +2988,65 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "load");
     return jsUndefined();
+}
+
+fn wtgSandboxHasToken(s: []const u8, token: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == 0x0c)) : (i += 1) {}
+        const start = i;
+        while (i < s.len && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == 0x0c)) : (i += 1) {}
+        if (i > start && std.ascii.eqlIgnoreCase(s[start..i], token)) return true;
+    }
+    return false;
+}
+
+fn wtgShouldPopupInheritOpaqueSandbox(ctx: *JSContext, caller_win: JSValue): bool {
+    if (!wtgIsObj(caller_win)) return false;
+    let is_opaque = false;
+    const osb = unsafe { JS_GetPropertyStr(ctx, caller_win, "_opaqueSandbox") };
+    if (jsToBool(ctx, osb)) is_opaque = true;
+    JS_FreeValue(ctx, osb);
+
+    const fe = unsafe { JS_GetPropertyStr(ctx, caller_win, "frameElement") };
+    defer JS_FreeValue(ctx, fe);
+    if (!is_opaque && wtgIsObj(fe)) {
+        const fosb = unsafe { JS_GetPropertyStr(ctx, fe, "_opaqueSandbox") };
+        if (jsToBool(ctx, fosb)) is_opaque = true;
+        JS_FreeValue(ctx, fosb);
+    }
+    if (!is_opaque) return false;
+
+    if (wtgIsObj(fe)) {
+        let sb_val = jsUndefined();
+        const ga_fn = unsafe { JS_GetPropertyStr(ctx, fe, "getAttribute") };
+        if (JS_IsFunction(ctx, ga_fn)) {
+            const sn = jsNewString(ctx, "sandbox");
+            const g_args: [1]JSValue = [ sn ];
+            sb_val = unsafe { JS_Call(ctx, ga_fn, fe, 1, @ptrCast(&g_args[0])) };
+            JS_FreeValue(ctx, sn);
+            if (jsIsException(sb_val)) {
+                wtgClearExc(ctx);
+                sb_val = jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, ga_fn);
+        if (jsIsNull(sb_val) || jsIsUndefined(sb_val)) {
+            JS_FreeValue(ctx, sb_val);
+            sb_val = unsafe { JS_GetPropertyStr(ctx, fe, "sandbox") };
+        }
+        if (!jsIsNull(sb_val) && !jsIsUndefined(sb_val)) {
+            const alloc = std.heap.c_allocator;
+            const sb_s = wtgToSlice(ctx, alloc, sb_val);
+            const escapes = wtgSandboxHasToken(sb_s, "allow-popups-to-escape-sandbox");
+            alloc.free(sb_s);
+            JS_FreeValue(ctx, sb_val);
+            if (escapes) return false;
+        } else {
+            JS_FreeValue(ctx, sb_val);
+        }
+    }
+    return true;
 }
 
 @c fn wtgWindowOpen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3145,7 +3230,22 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
         JS_FreeValue(ctx, pm_prop);
     }
 
+    const popup_opaque_sandbox = wtgShouldPopupInheritOpaqueSandbox(ctx, caller_win);
     const popup_win = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, popup_win, "_opaqueSandbox", jsBool(popup_opaque_sandbox));
+    }
+    if (popup_opaque_sandbox) {
+        unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", jsNewString(ctx, "null")); }
+    } else {
+        const lo = unsafe { JS_GetPropertyStr(ctx, popup_loc, "origin") };
+        if (jsToBool(ctx, lo)) {
+            unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", lo); }
+        } else {
+            JS_FreeValue(ctx, lo);
+            unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", jsNewString(ctx, "null")); }
+        }
+    }
     let ld_arr: [2]JSValue = [ popup_listeners, popup_win ];
     let w_arr: [1]JSValue = [ popup_win ];
     let c_arr: [2]JSValue = [ popup_win, popup_doc ];
