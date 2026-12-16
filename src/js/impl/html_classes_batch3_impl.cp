@@ -3125,6 +3125,16 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
             JS_FreeValue(ctx, c);
         }
     }
+    const pst_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_processSubtreeTemplates") };
+    if (JS_IsFunction(ctx, pst_fn)) {
+        const pr = jsCall1(ctx, pst_fn, g, frag);
+        if (jsIsException(pr)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, pr);
+    }
+    JS_FreeValue(ctx, pst_fn);
     return frag;
 }
 

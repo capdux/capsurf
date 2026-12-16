@@ -2459,6 +2459,73 @@ fn parsePxFloat(s: []const u8): f64 {
     return if (parsed == 0.0) 16.0 else parsed;
 }
 
+fn ccHasInheritCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 8 <= s.len) : (i += 1) {
+        const prev_ok = (i == 0) || (!ccIsAlpha(s[i - 1]) && !ccIsDigit(s[i - 1]) && s[i - 1] != '_' && s[i - 1] != '-');
+        if (prev_ok && ccStartsWithIgnoreCase(s[i..], "inherit(")) return true;
+    }
+    return false;
+}
+
+fn ccResolveInheritCalls(
+    cctx: CascadeCtx,
+    el: JSValue,
+    raw: []const u8,
+    cascade: *const CascadeData,
+    depth: i32,
+): []const u8 {
+    if (depth > 8 || !ccHasInheritCall(raw)) return raw;
+    const parent = getParentEl(cctx.ctx, el);
+    defer JS_FreeValue(cctx.ctx, parent);
+    const has_parent = (qjsGetIntProp(cctx.ctx, parent, "nodeType", 0) == 1);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const prev_ok = (i == 0) || (!ccIsAlpha(raw[i - 1]) && !ccIsDigit(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
+        if (prev_ok && i + 8 <= raw.len && ccStartsWithIgnoreCase(raw[i..], "inherit(")) {
+            let j = i + 8;
+            let d: i32 = 1;
+            let comma_pos: usize? = null;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1
+                else if (raw[j] == ',' && d == 1 && comma_pos == null) comma_pos = j;
+            }
+            if (d == 0) {
+                const inside_end = j - 1;
+                const prop_name = ccTrim(if (cp := comma_pos) raw[i + 8 .. cp] else raw[i + 8 .. inside_end]);
+                const fallback_opt: ([]const u8)? = if (cp := comma_pos) ccTrim(raw[cp + 1 .. inside_end]) else null;
+                let found_parent = false;
+                if (has_parent && prop_name.len > 0) {
+                    let p_visited: std.StringHashMapUnmanaged(u8) = .empty;
+                    let p_cyclic: std.StringHashMapUnmanaged(u8) = .empty;
+                    let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
+                    if (pv := resolvePropCascade(cctx, parent, prop_name, cascade, 2.0e9, 2000000000, &p_visited, true, &p_cyclic, &empty_skip)) {
+                        const pvt = ccTrim(pv);
+                        if (pvt.len > 0) {
+                            out.appendSlice(cctx.alloc, pvt) catch return raw;
+                            found_parent = true;
+                        }
+                    }
+                }
+                if (!found_parent) {
+                    if (fb := fallback_opt) {
+                        const rv = ccResolveInheritCalls(cctx, el, fb, cascade, depth + 1);
+                        out.appendSlice(cctx.alloc, rv) catch return raw;
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.append(cctx.alloc, raw[i]) catch return raw;
+        i += 1;
+    }
+    return out.toOwnedSlice(cctx.alloc) catch raw;
+}
+
 fn canonicalizeRegisteredPropVal(
     cctx: CascadeCtx,
     el: JSValue,
@@ -2470,12 +2537,15 @@ fn canonicalizeRegisteredPropVal(
     cyclic_set: *std.StringHashMapUnmanaged(u8),
 ): ([]const u8)? {
     if (val_opt == null) return null;
-    const v = val_opt.?;
+    let v = val_opt.?;
     if (!ccStartsWith(prop, "--")) return v;
     if (reg_opt == null) return v;
     const reg = reg_opt.?;
     const syn_trimmed = ccTrim(reg.syntax);
     if (syn_trimmed.len == 0 || std.mem.eql(u8, syn_trimmed, "*")) return v;
+    if (ccHasInheritCall(v)) {
+        v = ccResolveInheritCalls(cctx, el, v, cascade, 0);
+    }
 
     const canon_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_canonicalizeRegisteredPropVal");
     defer JS_FreeValue(cctx.ctx, canon_fn);

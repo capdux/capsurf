@@ -306,11 +306,30 @@ struct CryptoData {
     return JS_DupValue(ctx, data.subtle);
 }
 
+fn cryptoCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
+    if (jsIsUndefined(this_val) || jsIsNull(this_val)) return true;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (this_val.u.uint64 == global.u.uint64 && this_val.tag == global.tag) return true;
+    const gt = JS_GetPropertyStr(ctx, global, "globalThis");
+    defer JS_FreeValue(ctx, gt);
+    if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+        if (this_val.u.uint64 == gt.u.uint64 && this_val.tag == gt.tag) return true;
+    }
+    const win = JS_GetPropertyStr(ctx, global, "window");
+    defer JS_FreeValue(ctx, win);
+    if (!jsIsUndefined(win) && !jsIsNull(win) && !jsIsException(win)) {
+        if (this_val.u.uint64 == win.u.uint64 && this_val.tag == win.tag) return true;
+    }
+    * = webidlThrowTypeError(ctx, "Illegal invocation");
+    return false;
+}
+
 @c fn qjs_window_get_crypto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
     * = magic;
+    if (!cryptoCheckGlobalThis(ctx, this_val)) return jsException();
     return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 

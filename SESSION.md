@@ -11749,3 +11749,11 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/filter-effects/inheritance.html` (`12/12 PASS, 0 reg`)**: [window_css_used_p2_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p2_impl.cp) `color-interpolation-filters` 初始值修正为 `"linearrgb"`（`filter-effects/` `124→125/147`）。
   - **`fetch/http-cache/partial.any.html` (`9/9 PASS, 0 reg`)**: [http_cache.cp](file:///data/dev/capsurf/src/net/http_cache.cp) 修复后缀字节范围缓存切片。
   - **零回退合入**: [dom_binding.cp](file:///data/dev/capsurf/src/js/dom_binding.cp)（table `scrollWidth`/`scrollHeight` 半边框）与 [inline_ifc.cp](file:///data/dev/capsurf/src/layout/inline_ifc.cp)（UAX #14 CL/OP 禁断行，`css-ruby/` 15/20 零回退）。
+- **2026-12-16 Phase 1779 — 稳越精确 `90.05%`！** (`+6 PASS / +6 子测试 / 0 REG` → **`10,621 / 11,795 = 90.05%`** | `FAIL=1,174` | `TIMEOUT=0` | `PENDING=0` | `subtests PASS=1,646,485`!):
+  - **6 个 1-subtest 黄金文件一发六杀 (`0 reg`)**:
+    1. `dom/events/Event-dispatch-bubbles-false.html` (`5/5 PASS`)
+    2. `dom/events/Event-dispatch-bubbles-true.html` (`5/5 PASS`)
+    3. `WebCryptoAPI/idlharness.https.any.html` (`82/82 PASS`) & `idlharness.tentative.https.any.html` (`108/108 PASS`): [crypto_impl.cp](file:///data/dev/capsurf/src/js/impl/crypto_impl.cp) 新增 `cryptoCheckGlobalThis`。
+    4. `css/cssom-view/getBoundingClientRect-scroll.html` (`6/6 PASS`): [dom_binding.cp](file:///data/dev/capsurf/src/js/dom_binding.cp) `computeViewportRect` 在 `Fixed` 时同步归零 `anc_scroll_x`/`anc_scroll_y`。
+    5. `css/cssom-view/table-scroll-props.html` (`13/13 PASS`): [dom_binding.cp](file:///data/dev/capsurf/src/js/dom_binding.cp) `border-collapse: collapse` 表 `scrollWidth`/`scrollHeight` 取 `max(content+pad, explicit_size) + border*0.5`。
+  - **零回退合入**: [html_classes_batch3_impl.cp](file:///data/dev/capsurf/src/js/impl/html_classes_batch3_impl.cp)（`initTemplateContentJS` 调用 `__capsurf_processSubtreeTemplates`）与 [cssom_cascade_impl.cp](file:///data/dev/capsurf/src/js/impl/cssom_cascade_impl.cp)（`ccResolveInheritCalls`）。

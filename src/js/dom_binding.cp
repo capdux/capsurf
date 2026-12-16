@@ -3733,7 +3733,13 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
                     if (nid_u < styles_tbl.len) {
                         const tst = &styles_tbl[nid_u];
                         if (tst.border_collapse == BorderCollapse.Collapse && tst.box_sizing == BoxSizing.ContentBox) {
-                            const eff_bw = box.content_width + box.padding_left + box.padding_right + (tst.border_left_width + tst.border_right_width) * 0.5;
+                            const half_bw = (tst.border_left_width + tst.border_right_width) * 0.5;
+                            let base_cw: f32 = box.content_width + box.padding_left + box.padding_right;
+                            if (!tst.width.is_auto && !tst.width.is_none && tst.width.length.unit != CssUnit.Percent) {
+                                const spec_w = tst.width.resolvePx(box.rect.width, tst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                if (spec_w > base_cw) base_cw = spec_w;
+                            }
+                            const eff_bw = base_cw + half_bw;
                             if (eff_bw > tw) tw = eff_bw;
                         }
                     }
@@ -3789,7 +3795,13 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
                     if (nid_u < styles_tbl.len) {
                         const tst = &styles_tbl[nid_u];
                         if (tst.border_collapse == BorderCollapse.Collapse && tst.box_sizing == BoxSizing.ContentBox) {
-                            const eff_bh = box.content_height + box.padding_top + box.padding_bottom + (tst.border_top_width + tst.border_bottom_width) * 0.5;
+                            const half_bh = (tst.border_top_width + tst.border_bottom_width) * 0.5;
+                            let base_ch: f32 = box.content_height + box.padding_top + box.padding_bottom;
+                            if (!tst.height.is_auto && !tst.height.is_none && tst.height.length.unit != CssUnit.Percent) {
+                                const spec_h = tst.height.resolvePx(box.rect.height, tst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                                if (spec_h > base_ch) base_ch = spec_h;
+                            }
+                            const eff_bh = base_ch + half_bh;
                             if (eff_bh > th) th = eff_bh;
                         }
                     }
@@ -4118,6 +4130,10 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
             cum_scroll_y = 0.0;
             cum_sticky_x = 0.0;
             cum_sticky_y = 0.0;
+            if (i + 1 == depth) {
+                anc_scroll_x = 0.0;
+                anc_scroll_y = 0.0;
+            }
         } else {
             // Compute sticky positioning in untransformed flow coordinates, then re-apply accumulated CSS translate
             const untrans_x = box.rect.x - acc_tx[i];
