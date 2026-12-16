@@ -6611,7 +6611,7 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 fn extElementHasName(tag: []const u8): bool {
     return std.mem.eql(u8, tag, "a") || std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "embed") ||
         std.mem.eql(u8, tag, "fieldset") || std.mem.eql(u8, tag, "form") || std.mem.eql(u8, tag, "frame") ||
-        std.mem.eql(u8, tag, "frameset") || std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "img") ||
+        std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "img") ||
         std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "map") || std.mem.eql(u8, tag, "meta") ||
         std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "output") || std.mem.eql(u8, tag, "param") ||
         std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "slot") || std.mem.eql(u8, tag, "textarea");

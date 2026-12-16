@@ -3711,6 +3711,62 @@ fn parseLightDarkPairFromShorthand(raw: []const u8): LightDarkPair? {
     return null;
 }
 
+enum CqEval {
+    False,
+    True,
+    Unknown,
+}
+
+fn isValidPositionAreaKw(kw: []const u8): bool {
+    const kws: [37][]const u8 = [
+        "left", "center", "right", "span-left", "span-right",
+        "x-start", "x-end", "span-x-start", "span-x-end",
+        "x-self-start", "x-self-end", "span-x-self-start", "span-x-self-end",
+        "top", "bottom", "span-top", "span-bottom",
+        "y-start", "y-end", "span-y-start", "span-y-end",
+        "y-self-start", "y-self-end", "span-y-self-start", "span-y-self-end",
+        "block-start", "block-end", "span-block-start", "span-block-end",
+        "inline-start", "inline-end", "span-inline-start", "span-inline-end",
+        "self-block-start", "self-block-end", "self-inline-start", "self-inline-end",
+    ];
+    for (k of kws) {
+        if (std.ascii.eqlIgnoreCase(kw, k)) return true;
+    }
+    return std.ascii.eqlIgnoreCase(kw, "start") ||
+        std.ascii.eqlIgnoreCase(kw, "end") ||
+        std.ascii.eqlIgnoreCase(kw, "span-start") ||
+        std.ascii.eqlIgnoreCase(kw, "span-end") ||
+        std.ascii.eqlIgnoreCase(kw, "self-start") ||
+        std.ascii.eqlIgnoreCase(kw, "self-end") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-start") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-end") ||
+        std.ascii.eqlIgnoreCase(kw, "span-all") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-block-start") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-block-end") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-inline-start") ||
+        std.ascii.eqlIgnoreCase(kw, "span-self-inline-end") ||
+        std.ascii.eqlIgnoreCase(kw, "any");
+}
+
+fn isValidAnchoredFallbackValue(raw: []const u8): bool {
+    let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
+    const t1_opt = it.next();
+    if (t1_opt == null) return false;
+    const t1 = t1_opt.?;
+    const t2_opt = it.next();
+    if (t2_opt == null) {
+        return std.ascii.eqlIgnoreCase(t1, "none") ||
+            std.ascii.eqlIgnoreCase(t1, "flip-block") ||
+            std.ascii.eqlIgnoreCase(t1, "flip-inline") ||
+            std.ascii.eqlIgnoreCase(t1, "flip-start") ||
+            isValidPositionAreaKw(t1);
+    }
+    const t2 = t2_opt.?;
+    if (it.next() != null) return false;
+    if (std.ascii.eqlIgnoreCase(t1, "none") || std.ascii.eqlIgnoreCase(t2, "none")) return false;
+    return isValidPositionAreaKw(t1) && isValidPositionAreaKw(t2);
+}
+
 pub enum ContainerType {
     Normal,
     Size,
@@ -19510,12 +19566,141 @@ pub struct Cascade {
         return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
-    static fn evalContainerCondition(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+    static fn evalSingleContainerClause3(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+        const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
+        const s = Cascade.stripOuterContainerParens(trimmed);
+        if (s.len == 0) return CqEval.False;
+        if (s.len < trimmed.len && Cascade.hasTopLevelContainerCombinator(s)) {
+            return Cascade.evalContainerCondition3(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+        }
+        if (s.len >= 10 && std.ascii.startsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
+            const inner = std.mem.trim(u8, s[9 .. s.len - 1], " \t\r\n");
+            if (colon := std.mem.indexOfScalar(u8, inner, ':')) {
+                const feat = std.mem.trim(u8, inner[0..colon], " \t\r\n");
+                const val = std.mem.trim(u8, inner[colon + 1 ..], " \t\r\n");
+                if (std.ascii.eqlIgnoreCase(feat, "fallback")) {
+                    return if (isValidAnchoredFallbackValue(val)) CqEval.False else CqEval.Unknown;
+                }
+            }
+            return CqEval.False;
+        }
+        return if (Cascade.evalSingleContainerClause(clause_raw, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) CqEval.True else CqEval.False;
+    }
+
+    static fn evalContainerAndClause3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
-        if (s.len == 0) return false;
+        if (s.len == 0) return CqEval.False;
+        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
+            const sub = Cascade.evalContainerAndClause3(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            if (sub == CqEval.True) return CqEval.False;
+            if (sub == CqEval.False) return CqEval.True;
+            return CqEval.Unknown;
+        }
         let pos: usize = 0;
         let seg_start: usize = 0;
         let depth: i32 = 0;
+        let any_clause = false;
+        let saw_unknown = false;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 4 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                    (pos + 4 == s.len || s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0) {
+                        any_clause = true;
+                        const r = Cascade.evalSingleContainerClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                        if (r == CqEval.False) return CqEval.False;
+                        if (r == CqEval.Unknown) saw_unknown = true;
+                    }
+                    seg_start = pos + 4;
+                    pos += 3;
+                }
+            } else if (depth == 0 && pos + 5 <= s.len &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                (s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '(')) {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0) {
+                    any_clause = true;
+                    const r = Cascade.evalSingleContainerClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    if (r == CqEval.False) return CqEval.False;
+                    if (r == CqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 4;
+                pos += 3;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        if (tail.len > 0) {
+            any_clause = true;
+            const r = Cascade.evalSingleContainerClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            if (r == CqEval.False) return CqEval.False;
+            if (r == CqEval.Unknown) saw_unknown = true;
+        }
+        if (!any_clause) return CqEval.False;
+        return if (saw_unknown) CqEval.Unknown else CqEval.True;
+    }
+
+    static fn evalContainerOrClause3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return CqEval.False;
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        let saw_unknown = false;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 3 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                    (pos + 3 == s.len || s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0) {
+                        const r = Cascade.evalContainerAndClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                        if (r == CqEval.True) return CqEval.True;
+                        if (r == CqEval.Unknown) saw_unknown = true;
+                    }
+                    seg_start = pos + 3;
+                    pos += 2;
+                }
+            } else if (depth == 0 && pos + 4 <= s.len &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '(')) {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0) {
+                    const r = Cascade.evalContainerAndClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    if (r == CqEval.True) return CqEval.True;
+                    if (r == CqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        if (tail.len > 0) {
+            const r = Cascade.evalContainerAndClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            if (r == CqEval.True) return CqEval.True;
+            if (r == CqEval.Unknown) saw_unknown = true;
+        }
+        return if (saw_unknown) CqEval.Unknown else CqEval.False;
+    }
+
+    static fn evalContainerCondition3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return CqEval.False;
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        let saw_unknown = false;
         while (pos < s.len) : (pos += 1) {
             if (s[pos] == '(') {
                 depth += 1;
@@ -19523,12 +19708,25 @@ pub struct Cascade {
                 if (depth > 0) depth -= 1;
             } else if (depth == 0 && s[pos] == ',') {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
-                if (seg.len > 0 && Cascade.evalContainerOrClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
+                if (seg.len > 0) {
+                    const r = Cascade.evalContainerOrClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    if (r == CqEval.True) return CqEval.True;
+                    if (r == CqEval.Unknown) saw_unknown = true;
+                }
                 seg_start = pos + 1;
             }
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
-        return tail.len > 0 && Cascade.evalContainerOrClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+        if (tail.len > 0) {
+            const r = Cascade.evalContainerOrClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            if (r == CqEval.True) return CqEval.True;
+            if (r == CqEval.Unknown) saw_unknown = true;
+        }
+        return if (saw_unknown) CqEval.Unknown else CqEval.False;
+    }
+
+    static fn evalContainerCondition(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+        return Cascade.evalContainerCondition3(cond_raw, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px) == CqEval.True;
     }
 
     static fn applyPseudoRuleDecl(

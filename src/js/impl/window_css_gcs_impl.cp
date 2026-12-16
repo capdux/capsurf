@@ -3326,6 +3326,7 @@ fn gcsGetComputedDefaultValue(
     }
     if (std.mem.eql(u8, lower, "bookmark-state")) return "open";
     if (std.mem.eql(u8, lower, "color-interpolation")) return "srgb";
+    if (std.mem.eql(u8, lower, "color-interpolation-filters")) return "linearrgb";
     if (std.mem.eql(u8, lower, "fill")) return "rgb(0, 0, 0)";
     if (std.mem.eql(u8, lower, "shape-image-threshold")) return "0";
     if (std.mem.eql(u8, lower, "shape-margin") || std.mem.eql(u8, lower, "offset-distance") ||

@@ -7284,12 +7284,6 @@ pub fn mountDom(
     }
     ctx.freeValue(shim_val);
 
-    registerShimBootBridges(raw_ctx, global_obj);
-    registerDomBindingTail(raw_ctx, global_obj);
-
-    mountNativeWebApis(ctx) catch {};
-    alignWebIdlCtorPrototypes(raw_ctx, global_obj);
-
     if (lt := layout) {
         if (lt.viewport_width > 0.0 && lt.viewport_height > 0.0) {
             const global_sync = ctx.getGlobal();
@@ -7298,6 +7292,12 @@ pub fn mountDom(
             * = JS_SetPropertyStr(raw_ctx, global_sync, "innerHeight", jsFloat(@floatCast(lt.viewport_height)));
         }
     }
+
+    registerShimBootBridges(raw_ctx, global_obj);
+    registerDomBindingTail(raw_ctx, global_obj);
+
+    mountNativeWebApis(ctx) catch {};
+    alignWebIdlCtorPrototypes(raw_ctx, global_obj);
 
     return dom_ctx;
 }

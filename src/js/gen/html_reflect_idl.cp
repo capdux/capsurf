@@ -24,6 +24,8 @@ import {
     jsNull,
     jsException,
     jsIsUndefined,
+    jsIsNull,
+    jsNewString,
 } from "../qjs_engine.cp";
 import {
     webidlRegisterDescriptor,
@@ -1300,7 +1302,14 @@ pub fn register_htmlparamelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlfontelement_set_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set color")) return jsException();
-    return htmlReflectSetStr(ctx, this_val, "color", unsafe { argv[0] });
+    const raw = unsafe { argv[0] };
+    // [LegacyNullToEmptyString] per HTML spec for HTMLFontElement.color
+    if (jsIsNull(raw)) {
+        const empty = jsNewString(ctx, "");
+        defer JS_FreeValue(ctx, empty);
+        return htmlReflectSetStr(ctx, this_val, "color", empty);
+    }
+    return htmlReflectSetStr(ctx, this_val, "color", raw);
 }
 
 @c fn qjs_htmlfontelement_get_face(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

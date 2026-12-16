@@ -1185,6 +1185,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.fetch_tests_from_worker = fetch_tests_from_worker;\n" ++
+    "  root.fetch_json = async function fetch_json(resource) { const response = await fetch(resource); return await response.json(); };\n" ++
     "  root.add_result_callback = add_result_callback;\n" ++
     "  root.add_completion_callback = add_completion_callback;\n" ++
     "  root.setup = setup;\n" ++

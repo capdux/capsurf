@@ -8772,3 +8772,13 @@
 ### Phase 1776 (2026-12-16)
 - `src/layout/taffy_driver.cp`: Mirrored `.Fixed` to `.Absolute` inside `ctx.taffy_tree` and included fixed boxes in `child_taffy_ids` for CSS static-position calculation (`position-sticky-escape-scroller-001.html`, `position-absolute-dynamic-auto-overflow.html` PASS; `sticky/` 97→98/99, `css-position/` 77→78/100, `grid-definition/` 32/41, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` after clearing all 12 final `editing/run/` TIMEOUTs (`TIMEOUT=0`, `PENDING=0`, `+9,579` subtests, `PASS=10,606/11,795 = 89.9%`, `subtests PASS=1,646,376`).
+
+### Phase 1777 — `90.0%` Milestone! (2026-12-16)
+- `src/js/gen/html_reflect_idl.cp`: `[LegacyNullToEmptyString]` for `HTMLFontElement.color` (`html/dom/reflection-obsolete.html` 2621/2621 PASS).
+- `src/eval/wpt_native_runner.cp`: Added `root.fetch_json` helper (`html/webappapis/atob/base64.any.html` 286/286 PASS).
+- `src/js/impl/element_ext_impl.cp`: Removed `"frameset"` from `extElementHasName()` (`name-content-attribute-and-property.html` 141/141 PASS).
+- `src/js/impl/index_doc_ext_impl.cp`: Scoped `document.all` named-item `name` lookup to spec-exposed tags (`html/dom/historical.html` 13/13 PASS).
+- `src/js/dom_binding.cp`: Synced `innerWidth`/`innerHeight` before `registerDomBindingTail` (`replaceable-setter-throws-if-defineownproperty-fails.html` 8/8 PASS).
+- `src/js/impl/window_css_rules_impl.cp`: Looped trailing pseudo-element stripping in `wcrSplitMatchedPseudoEl` (`calc-sibling-function.html` 7/7 PASS).
+- `src/js/impl/window_css_gcs_impl.cp`, `src/css/cascade.cp`: Added `color-interpolation-filters` initial value and Kleene 3-valued `CqEval` for `anchored(fallback: ...)` (`0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,612/11,795 = 90.0%`, `FAIL=1,183`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,476`).

@@ -3169,14 +3169,30 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
             }
             JS_FreeValue(ctx, v1);
             if (!m) {
-                let a2: [1]JSValue = [name_s];
-                const v2 = deClearException(ctx, JS_Call(ctx, ga, el, 1, &a2));
-                if (deIsStr(v2)) {
-                    const s2 = deToOwnedSlice(ctx, arena, v2) catch "";
-                    if (std.mem.eql(u8, s2, k)) m = true;
-                    arena.free(s2);
+                const name_exposed = deMatchElemTag(ctx, el, "a") ||
+                    deMatchElemTag(ctx, el, "button") ||
+                    deMatchElemTag(ctx, el, "embed") ||
+                    deMatchElemTag(ctx, el, "form") ||
+                    deMatchElemTag(ctx, el, "frame") ||
+                    deMatchElemTag(ctx, el, "frameset") ||
+                    deMatchElemTag(ctx, el, "iframe") ||
+                    deMatchElemTag(ctx, el, "img") ||
+                    deMatchElemTag(ctx, el, "input") ||
+                    deMatchElemTag(ctx, el, "map") ||
+                    deMatchElemTag(ctx, el, "meta") ||
+                    deMatchElemTag(ctx, el, "object") ||
+                    deMatchElemTag(ctx, el, "select") ||
+                    deMatchElemTag(ctx, el, "textarea");
+                if (name_exposed) {
+                    let a2: [1]JSValue = [name_s];
+                    const v2 = deClearException(ctx, JS_Call(ctx, ga, el, 1, &a2));
+                    if (deIsStr(v2)) {
+                        const s2 = deToOwnedSlice(ctx, arena, v2) catch "";
+                        if (std.mem.eql(u8, s2, k)) m = true;
+                        arena.free(s2);
+                    }
+                    JS_FreeValue(ctx, v2);
                 }
-                JS_FreeValue(ctx, v2);
             }
             if (m) {
                 JS_FreeValue(ctx, ga);

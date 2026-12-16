@@ -2977,14 +2977,28 @@ fn wcrRewritePartDecl(wctx: WcrCtx, element: JSValue, sel_str: []const u8, decl_
 }
 
 fn wcrSplitMatchedPseudoEl(alloc: std.mem.Allocator, raw: []const u8): struct { pseudo: []const u8, base: []const u8 } {
-    if (pm := wcrExtractTrailingPseudoEl(raw)) {
+    let cur_base = raw;
+    let pseudo_start: usize = raw.len;
+    let found_any = false;
+    while (pm := wcrExtractTrailingPseudoEl(cur_base)) {
         let p = wcrToLowerAlloc(alloc, pm.raw_pseudo);
         if (wcrStartsWith(p, ":") && !wcrStartsWith(p, "::")) {
             p = wcrJoin2(alloc, ":", p);
         }
         if (wcrIsMatchedPseudoElementName(p)) {
-            return .{ pseudo: p, base: wcrTrim(raw[0..pm.start]) };
+            found_any = true;
+            pseudo_start = pm.start;
+            cur_base = wcrTrim(raw[0..pm.start]);
+        } else {
+            break;
         }
+    }
+    if (found_any) {
+        let p_full = wcrToLowerAlloc(alloc, raw[pseudo_start..]);
+        if (wcrStartsWith(p_full, ":") && !wcrStartsWith(p_full, "::")) {
+            p_full = wcrJoin2(alloc, ":", p_full);
+        }
+        return .{ pseudo: p_full, base: cur_base };
     }
     return .{ pseudo: "", base: raw };
 }
