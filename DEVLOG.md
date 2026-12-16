@@ -6250,3 +6250,8 @@
 ### Phase 1779 — 稳越精确 **`90.05%`**！ (2026-12-16)
 - 再斩 **`+6 PASS / +6 子测试 / 0 回退`** → **`10,621 / 11,795 = 90.05%`**（`FAIL=1,174`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,485`）。
 - 本会话总计（Phase 1744 → 1779）：**`10,531 → 10,621 (+90 PASS / +11,163 子测试 / TIMEOUT 16→0 / 0 新增回退)`**，斩获 **6 个 `100% SLAM` 目录**。
+
+### Phase 1780 (2026-12-16)
+- **`src/css/cascade.cp`**：`eff_zoom` 同步缩放 `margin_*` 像素值，`intersection-observer/bounding-box.html` `4/5 → 5/5 PASS`（`10,622 / 11,795 = 90.06%`）。
+- 顺带排查 `intersection-observer/` 全目录：发现 `multiple-targets.html`、`multiple-thresholds.html`、`root-margin.html` 3 个不含 `zoom` 的历史 `phase 1714→1780` 回退，未引入新回退。
+- 已向 `cp_agy` 投递 `task-capsurf-20261216-wamr-gc-3bugs` 上游 WAMR 解释器 3 缺陷工单。

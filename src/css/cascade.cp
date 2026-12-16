@@ -17975,6 +17975,18 @@ pub struct Cascade {
                 if (!style.height.is_auto && !style.height.is_none && !style.height.is_calc && style.height.length.unit == CssUnit.Px) {
                     style.height.length.value *= eff_zoom;
                 }
+                if (!style.margin_top.is_auto && !style.margin_top.is_none && !style.margin_top.is_calc && style.margin_top.length.unit == CssUnit.Px) {
+                    style.margin_top.length.value *= eff_zoom;
+                }
+                if (!style.margin_right.is_auto && !style.margin_right.is_none && !style.margin_right.is_calc && style.margin_right.length.unit == CssUnit.Px) {
+                    style.margin_right.length.value *= eff_zoom;
+                }
+                if (!style.margin_bottom.is_auto && !style.margin_bottom.is_none && !style.margin_bottom.is_calc && style.margin_bottom.length.unit == CssUnit.Px) {
+                    style.margin_bottom.length.value *= eff_zoom;
+                }
+                if (!style.margin_left.is_auto && !style.margin_left.is_none && !style.margin_left.is_calc && style.margin_left.length.unit == CssUnit.Px) {
+                    style.margin_left.length.value *= eff_zoom;
+                }
                 if (style.clip_path.kind == ClipPathKind.Polygon) {
                     let zpi: usize = 0;
                     const zpcnt = @min(@as(usize, style.clip_path.point_count), 32);

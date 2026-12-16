@@ -8795,3 +8795,7 @@
 - `src/js/dom_binding.cp`: Reset `anc_scroll_x`/`anc_scroll_y` on `CssPosition.Fixed` in `computeViewportRect` (`getBoundingClientRect-scroll.html` PASS) and accounted for explicit content size on collapsed-border tables in `scrollWidth`/`scrollHeight` (`table-scroll-props.html` PASS).
 - `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`: Materialized nested declarative shadow roots inside `initTemplateContentJS` and added `ccResolveInheritCalls` for registered custom properties.
 - `test/stats.md`: Updated via `stats_db.py` (`dom/events/Event-dispatch-bubbles-{false,true}.html` PASS; `PASS=10,621/11,795 = 90.05%`, `FAIL=1,174`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,485`).
+
+### Phase 1780 — CSS Zoom Margin Scaling (2026-12-16)
+- `src/css/cascade.cp`: Scale `margin_{top,right,bottom,left}` px values by `eff_zoom` (`intersection-observer/bounding-box.html` `4/5 → 5/5 PASS`, `0` new regressions).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,622/11,795 = 90.06%`, `FAIL=1,173`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,486`).
