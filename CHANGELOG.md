@@ -8768,3 +8768,7 @@
 ### Phase 1775 (2026-12-16)
 - `src/js/impl/range_impl.cp`: Replaced global O(R) `g_live_ranges` mutation scans with `@tls g_ranges_by_container` O(1) hash index and O(1) `swapRemove` (`Range-mutations-insertData.html` TIMEOUT→PASS 382/382, `Range-insertNode.html` & `Range-surroundContents.html` TIMEOUT→FAIL, `TIMEOUT 15→12`, `+583` subtests, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,604/11,795 = 89.9%`, `FAIL=1,179`, `TIMEOUT=12`, `subtests PASS=1,636,795`).
+
+### Phase 1776 (2026-12-16)
+- `src/layout/taffy_driver.cp`: Mirrored `.Fixed` to `.Absolute` inside `ctx.taffy_tree` and included fixed boxes in `child_taffy_ids` for CSS static-position calculation (`position-sticky-escape-scroller-001.html`, `position-absolute-dynamic-auto-overflow.html` PASS; `sticky/` 97→98/99, `css-position/` 77→78/100, `grid-definition/` 32/41, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` after clearing all 12 final `editing/run/` TIMEOUTs (`TIMEOUT=0`, `PENDING=0`, `+9,579` subtests, `PASS=10,606/11,795 = 89.9%`, `subtests PASS=1,646,376`).

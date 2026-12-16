@@ -7403,6 +7403,12 @@ fn td_buildTaffySubtree(
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
     let style: taffy.Style = node.style.taffy_style;
+    // Taffy's block/grid/table passes check `position == .Absolute` rather than `isOutOfFlow()`.
+    // Mirror `position: fixed` as `.Absolute` inside Taffy so it stays out of normal flow while
+    // receiving its CSS static position; `node.style.position` remains `.Fixed` for projection/paint.
+    if (style.position == .Fixed) {
+        style.position = .Absolute;
+    }
 
     // Root block box defaults to viewport width minus margins (and padding/border for content-box)
     // when width is `auto` (CSS 2.1 §10.3.3 initial containing block).
@@ -8748,14 +8754,15 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
-            // `position: fixed` boxes are out-of-flow and laid out independently against their
-            // fixed containing block during projection, so exclude them from parent flow children.
+            // Include `position: fixed` boxes in `child_taffy_ids` (mirrored as `.Absolute` in
+            // Taffy style) so Taffy excludes them from normal flow while still computing their
+            // static position for `top`/`left`/`right`/`bottom: auto` during projection.
             const c_is_collapsed_text = (c_node.kind == .Text
                 && (c_node.text_slice.len == 0
                     || (td_isWhitespaceOnly(c_node.text_slice)
                         && td_nodeIsCollapsibleWs(ctx, c_node)
                         && (td_isAtIfcStart(ctx, child_id) || td_isAtIfcEnd(ctx, child_id) || td_prevInIfcEndsWithWhitespace(ctx, child_id)))));
-            if (c_node.style.position != .Fixed && !c_is_collapsed_text) {
+            if (!c_is_collapsed_text) {
                 const parent_ws = node.style.parley_style.white_space;
                 const preserves_nl = parent_ws == .Pre || parent_ws == .PreWrap || parent_ws == .PreLine;
                 const is_nl_break = preserves_nl
