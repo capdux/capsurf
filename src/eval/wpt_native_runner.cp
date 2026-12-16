@@ -1613,6 +1613,24 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  element._selectionStart = nextPos;\n" ++
     "                  element._selectionEnd = nextPos;\n" ++
     "                }\n" ++
+    "                try {\n" ++
+    "                  var _charW = 8;\n" ++
+    "                  var _viewW = (typeof element.clientWidth === 'number' && element.clientWidth > 0) ? element.clientWidth : (isTa ? 32 : 50);\n" ++
+    "                  var _scrollW = (typeof element.scrollWidth === 'number' && element.scrollWidth > _viewW) ? element.scrollWidth : Math.max(_viewW, cur.length * _charW);\n" ++
+    "                  var _maxSL = Math.max(0, _scrollW - _viewW);\n" ++
+    "                  if (_maxSL > 0) {\n" ++
+    "                    var _curSL = (typeof element.scrollLeft === 'number' && isFinite(element.scrollLeft)) ? element.scrollLeft : 0;\n" ++
+    "                    var _caretX = nextPos * _charW;\n" ++
+    "                    var _nextSL = _curSL;\n" ++
+    "                    if (_caretX > _curSL + _viewW) _nextSL = Math.min(_maxSL, _caretX - _viewW);\n" ++
+    "                    else if (_caretX < _curSL) _nextSL = Math.max(0, _caretX);\n" ++
+    "                    if (_nextSL !== _curSL) {\n" ++
+    "                      element._scrollLeft = _nextSL;\n" ++
+    "                      try { element.scrollLeft = _nextSL; } catch (_eSlSet) {}\n" ++
+    "                      disp(element, new root.Event('scroll', { bubbles: false, cancelable: false }));\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                } catch (_eInpSc) {}\n" ++
     "              }\n" ++
     "            }\n" ++
     "          }\n" ++
@@ -1968,6 +1986,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            continue;\n" ++
     "          }\n" ++
     "          if (seq.type !== 'pointer') continue;\n" ++
+    "          var ptrType = (seq.parameters && typeof seq.parameters.pointerType === 'string') ? seq.parameters.pointerType : 'mouse';\n" ++
     "          var act = seq.actions[ti];\n" ++
     "          if (!act || act.type === 'pause') continue;\n" ++
     "          if (act.type === 'pointerMove') {\n" ++
@@ -1985,7 +2004,42 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                disp(curTarget, _mkMouse('mousemove', true, true, curX, curY, 0, 0, null));\n" ++
     "              }\n" ++
     "            }\n" ++
-    "            if (ptrDown && ptrDownBtn === 0 && typeof root.getSelection === 'function') {\n" ++
+    "            if (ptrType === 'touch' && ptrDown && (pt.x !== prevX || pt.y !== prevY)) {\n" ++
+    "              var _tdx = prevX - pt.x, _tdy = prevY - pt.y;\n" ++
+    "              var _scStart = downTarget || ptrOrigin || curTarget;\n" ++
+    "              var _scDoc = (_scStart && _scStart.ownerDocument) || doc;\n" ++
+    "              var _scWin = (_scDoc && _scDoc.defaultView) || root;\n" ++
+    "              var _scNode = _scStart;\n" ++
+    "              var _scGuard = 0;\n" ++
+    "              while (_scNode && _scNode.nodeType === 1 && (_tdx !== 0 || _tdy !== 0) && _scGuard++ < 64) {\n" ++
+    "                var _scTag = String(_scNode.tagName || '').toLowerCase();\n" ++
+    "                if (_scTag === 'html' || _scTag === 'body') break;\n" ++
+    "                var _scCs = null;\n" ++
+    "                try { _scCs = (_scWin && typeof _scWin.getComputedStyle === 'function') ? _scWin.getComputedStyle(_scNode) : _scNode.style; } catch (_eScCs) { _scCs = _scNode.style; }\n" ++
+    "                var _scOx = (_scCs && (_scCs.overflowX || _scCs.overflow)) || '';\n" ++
+    "                var _scOy = (_scCs && (_scCs.overflowY || _scCs.overflow)) || '';\n" ++
+    "                if ((_scOx === 'auto' || _scOx === 'scroll') && _tdx !== 0) {\n" ++
+    "                  var _scCw = Number(_scNode.clientWidth || 0), _scSw = Number(_scNode.scrollWidth || 0);\n" ++
+    "                  if (_scSw > _scCw && _scCw > 0) {\n" ++
+    "                    var _scSl0 = Number(_scNode.scrollLeft || 0);\n" ++
+    "                    var _scSl1 = Math.max(0, Math.min(_scSw - _scCw, _scSl0 + _tdx));\n" ++
+    "                    if (_scSl1 !== _scSl0) { _scNode.scrollLeft = _scSl1; _tdx -= (Number(_scNode.scrollLeft || _scSl1) - _scSl0); }\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "                if ((_scOy === 'auto' || _scOy === 'scroll') && _tdy !== 0) {\n" ++
+    "                  var _scCh = Number(_scNode.clientHeight || 0), _scSh = Number(_scNode.scrollHeight || 0);\n" ++
+    "                  if (_scSh > _scCh && _scCh > 0) {\n" ++
+    "                    var _scSt0 = Number(_scNode.scrollTop || 0);\n" ++
+    "                    var _scSt1 = Math.max(0, Math.min(_scSh - _scCh, _scSt0 + _tdy));\n" ++
+    "                    if (_scSt1 !== _scSt0) { _scNode.scrollTop = _scSt1; _tdy -= (Number(_scNode.scrollTop || _scSt1) - _scSt0); }\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "                _scNode = _scNode.parentElement || _scNode.parentNode;\n" ++
+    "              }\n" ++
+    "              if ((_tdx !== 0 || _tdy !== 0) && _scWin && typeof _scWin.scrollBy === 'function') {\n" ++
+    "                try { _scWin.scrollBy(_tdx, _tdy); } catch (_eScW) {}\n" ++
+    "              }\n" ++
+    "            } else if (ptrDown && ptrDownBtn === 0 && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
     "              if (sel && doc && doc.body) {\n" ++
     "                var focusTarget = doc.body;\n" ++

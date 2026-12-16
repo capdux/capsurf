@@ -1323,26 +1323,13 @@ pub fn computeScrollbarReservation(
     const eff_scroll_w = pj_maxF32(pj_nonNegative(scroll_w), pb_w);
     const eff_scroll_h = pj_maxF32(pj_nonNegative(scroll_h), pb_h);
 
-    // Two-pass scrollbar admission check:
-    // adding a vertical bar narrows available width and may trigger a horizontal bar,
-    // and vice versa.
-    let need_v = y_is_scroll || (y_is_auto && (eff_scroll_h - pb_h) > PJ_EPSILON);
-    let need_h = x_is_scroll || (x_is_auto && (eff_scroll_w - pb_w) > PJ_EPSILON);
-
-    if (thickness > 0.0) {
-        if (need_v && !need_h && x_is_auto) {
-            const avail_w = pj_nonNegative(pb_w - thickness);
-            if ((eff_scroll_w - avail_w) > PJ_EPSILON) {
-                need_h = true;
-            }
-        }
-        if (need_h && !need_v && y_is_auto) {
-            const avail_h = pj_nonNegative(pb_h - thickness);
-            if ((eff_scroll_h - avail_h) > PJ_EPSILON) {
-                need_v = true;
-            }
-        }
-    }
+    // Each axis admits an `auto` scrollbar only when its scrollable extent
+    // genuinely exceeds the padding box. Note: callers (`pj_computeOverflowRecursive`
+    // and `taffy_pass.cp`) pass `scroll_w == pb_w` / `scroll_h == pb_h` when an axis
+    // does not overflow, so promoting the orthogonal axis against `pb - thickness`
+    // would always spuriously add a second scrollbar on every single-axis scroller.
+    const need_v = y_is_scroll || (y_is_auto && (eff_scroll_h - pb_h) > PJ_EPSILON);
+    const need_h = x_is_scroll || (x_is_auto && (eff_scroll_w - pb_w) > PJ_EPSILON);
 
     // `scrollbar-width: none` suppresses visual bars and classic gutter space.
     if (thickness <= 0.0) {
@@ -2819,11 +2806,13 @@ fn pj_walkProjectBox(
             child_transform = child_transform.concatenate(scroll_t);
             child_paint = establishPropertySpace(child_paint, scroll_t, SubpixelPropagation.both(), grid);
             if (!is_inline_or_contents) {
+                const pad_h = pj_nonNegative(node.padding.left) + pj_nonNegative(node.padding.right);
+                const pad_v = pj_nonNegative(node.padding.top) + pj_nonNegative(node.padding.bottom);
                 child_cb_rect = LayoutRect{
                     x: vp_content.x - sx,
                     y: vp_content.y - sy,
-                    width: pj_maxF32(vp_content.width, scroll_w),
-                    height: pj_maxF32(vp_content.height, scroll_h),
+                    width: pj_maxF32(vp_content.width, scroll_w - pad_h),
+                    height: pj_maxF32(vp_content.height, scroll_h - pad_v),
                     visible: vp_content.visible,
                 };
             }

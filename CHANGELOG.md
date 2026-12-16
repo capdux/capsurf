@@ -8739,3 +8739,9 @@
 ### Phase 1767A (2026-12-16)
 - `src/layout/taffy_driver.cp`: Added Step 4a3 `td_applyAnchorPositioning` (fast-exit, §4.1 containing-block/OOF tree-order scoping, `display: contents`/`none` skip, `anchor-size()`/`anchor()`, `@position-try`, `:host`/`::slotted()`) (`anchor-name-002/003.html`, `anchor-position-principal-box.html`, `at-position-try-invalidation-shadow-dom.html` PASS; `css-anchor-position/` 63→67/69, `grid-definition/` 32/41, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,590/11,795 = 89.8%`, `FAIL=1,189`, `TIMEOUT=16`, `subtests PASS=1,636,194`).
+
+### Phase 1768–1769 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Scrolled `scrollLeft` on arrow-key caret move (cleared TIMEOUT `input-text-scroll-event-when-using-arrow-keys.html`), added touch-drag scrolling, and descended into `iframe.contentDocument` in `wkfDispatchWheelEventFn` (`dom/events/scrolling/` 27→30/34, `0 reg`).
+- `src/layout/projection.cp`: Removed spurious orthogonal scrollbar reservation in `computeScrollbarReservation` and subtracted padding from `scroll_w`/`scroll_h` in `child_cb_rect` (`sticky/` 88/99, `overlay/` 3/6, `0 new reg`).
+- `GEMINI.md`: Added Cron Audit #16.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,593/11,795 = 89.8%`, `FAIL=1,187`, `TIMEOUT=15`, `subtests PASS=1,636,202`).

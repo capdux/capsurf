@@ -5838,17 +5838,67 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
 
         let rem_x = dx;
         let rem_y = dy;
+        let scroll_win = JS_DupValue(ctx, global);
+        let scroll_doc = JS_DupValue(ctx, doc);
         let cur = JS_DupValue(ctx, target);
-        const doc_el = wkfGetStrProp(ctx, doc, "documentElement");
-        const doc_body = wkfGetStrProp(ctx, doc, "body");
+        defer JS_FreeValue(ctx, scroll_win);
+        defer JS_FreeValue(ctx, scroll_doc);
+
+        let cur_tag = wkfGetPropSlice(ctx, alloc, cur, "tagName");
+        if (std.ascii.eqlIgnoreCase(cur_tag, "iframe")) {
+            const c_doc = wkfGetStrProp(ctx, cur, "contentDocument");
+            const c_win = wkfGetStrProp(ctx, cur, "contentWindow");
+            if (wkfIsObj(c_win) || wkfIsObj(c_doc)) {
+                let lx = x;
+                let ly = y;
+                const fr = wkfCallMethod0(ctx, cur, "getBoundingClientRect");
+                if (wkfIsObj(fr)) {
+                    lx = x - wkfGetPropF64(ctx, fr, "left", 0.0);
+                    ly = y - wkfGetPropF64(ctx, fr, "top", 0.0);
+                }
+                JS_FreeValue(ctx, fr);
+                let inner_t = jsUndefined();
+                if (wkfIsObj(c_doc)) {
+                    inner_t = wkfCallMethod2(ctx, c_doc, "elementFromPoint", jsFloat(lx), jsFloat(ly));
+                    if (!wkfIsObj(inner_t)) {
+                        JS_FreeValue(ctx, inner_t);
+                        inner_t = wkfGetStrProp(ctx, c_doc, "body");
+                    }
+                    if (!wkfIsObj(inner_t)) {
+                        JS_FreeValue(ctx, inner_t);
+                        inner_t = wkfGetStrProp(ctx, c_doc, "documentElement");
+                    }
+                }
+                if (wkfIsObj(c_win)) {
+                    JS_FreeValue(ctx, scroll_win);
+                    scroll_win = JS_DupValue(ctx, c_win);
+                }
+                if (wkfIsObj(c_doc)) {
+                    JS_FreeValue(ctx, scroll_doc);
+                    scroll_doc = JS_DupValue(ctx, c_doc);
+                }
+                JS_FreeValue(ctx, cur);
+                cur = inner_t;
+            }
+            JS_FreeValue(ctx, c_doc);
+            JS_FreeValue(ctx, c_win);
+        }
+        alloc.free(cur_tag);
+
+        const doc_el = wkfGetStrProp(ctx, scroll_doc, "documentElement");
+        const doc_body = wkfGetStrProp(ctx, scroll_doc, "body");
         defer JS_FreeValue(ctx, doc_el);
         defer JS_FreeValue(ctx, doc_body);
 
         let safety: i32 = 0;
         while (wkfIsObj(cur) && safety < 64) : (safety += 1) {
-            if (wkfSameObj(cur, doc) || wkfSameObj(cur, doc_el) || wkfSameObj(cur, doc_body)) break;
+            if (wkfSameObj(cur, scroll_doc) || wkfSameObj(cur, doc_el) || wkfSameObj(cur, doc_body)) break;
             if (wkfGetNodeType(ctx, cur) == 1) {
-                let cs = wkfGetComputedStyle(ctx, global, cur, null);
+                let cs = wkfGetComputedStyle(ctx, scroll_win, cur, null);
+                if (!wkfIsObj(cs)) {
+                    JS_FreeValue(ctx, cs);
+                    cs = wkfGetComputedStyle(ctx, global, cur, null);
+                }
                 if (!wkfIsObj(cs)) {
                     JS_FreeValue(ctx, cs);
                     cs = wkfGetStrProp(ctx, cur, "style");
@@ -5924,7 +5974,7 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
         if (cell_x > 0.0) rem_x = @trunc(rem_x / cell_x) * cell_x;
         if (cell_y > 0.0) rem_y = @trunc(rem_y / cell_y) * cell_y;
         if (rem_x != 0.0 || rem_y != 0.0) {
-            const sr = wkfCallMethod2(ctx, global, "scrollBy", jsFloat(rem_x), jsFloat(rem_y));
+            const sr = wkfCallMethod2(ctx, scroll_win, "scrollBy", jsFloat(rem_x), jsFloat(rem_y));
             JS_FreeValue(ctx, sr);
         }
     }

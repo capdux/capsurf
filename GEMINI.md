@@ -652,3 +652,9 @@
     - **全库 100% 实测落库达成**：`PENDING` 从 `83` 彻底归零；`css/css-break/`（+44, `grid` 6/6 满贯）、`dom/events/scrolling/`（`6→27/34`, +21）、`css/css-values/`（`167→185/270`, +18）、`global-attributes/`（`111→130/146`, +19）、`css/css-grid/alignment/`（`101→118/138`, +17）、`quirks/`（+7）、`url/`（+6）、`encoding/`（+5）。
     - **疑难回归 1 步直上 GDB**：Phase 1725A 通过 `gdb` 断点直击 `qjs_de_doc_create_element_ns`，瞬间锁定 inert `<template>` 文档被误判 `is_non_html_doc = true`，一次恢复全部 11 个 `shadow-dom/` `not a function` 回归（零盲猜往返）。
     - **新增高频编译防返工红线**：① `Display` 无 `.isBlock()`（改用 `!d.is_keyword && d.pair.outside == .Block && d.pair.inside == .Flow`）；② 禁写 `(ctx.taffy_tree.layout(tid)?).size.width` 链式访问（先赋给局部 `const lay = ctx.taffy_tree.layout(tid)?;`）；③ `std.ascii` 无 `indexOfIgnoreCase`（Zig 0.17）；④ `std.fmt.allocPrint` 参数必须用元组 `.{ a, b }`（严禁切片 `[a, b]`）。
+
+  - **定时审计 #16（2026-12-16，Phase 1744–1768，`+59 PASS / +872 子测试 / 0 新增回退` → `10,590/11,795 = 89.8%`，`FAIL=1,189 (<1,200!)`，连斩 6 个 `100% SLAM` 目录：`focus-events` 4/4、`textfieldselection` 14/14、`selection/contenteditable` 8/8、`CSS2/borders` 135/135、`cors` 21/21、`encoding` 49/49！）**：
+    - **历史回退交叉校验**：2s 回归门禁报告 `-REGR` 时，先查 `stats.db` 中该文件的 `phase` 字段；若停留在旧 phase 且剔除当前补丁后仍 FAIL，说明属历史快照而非本次引入，避免误回退有效修复（Phase 1746–1750 实证）。
+    - **跨模块可变全局导入禁令**：模块化 Zig 编译中禁止 `import { mutable_let }` 作为顶层常量，必须导出 getter 函数 `pub fn getX(): T`（Phase 1762 `getImageBitmapClassId()` 实证）。
+    - **多实现同步枚举与 QuickJS C-API NUL 边界**：修 DOM API 前先用 `rg -n` 枚举全部实现（如 `qjs_input_select` / `qjs_sel_select` / `qjs_ta_select`），且传入 `JS_ParseJSON` 的缓冲必须由 `JS_ToCStringLen2` 保证 NUL 结尾（Phase 1755B / 1760A 实证，单次打通 5–9 个文件）。
+
