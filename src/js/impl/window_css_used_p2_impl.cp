@@ -4152,22 +4152,53 @@ fn p2HasIntrinsicAutoRepeat(p: P2Ctx, toks: []const []const u8): bool {
 
 fn p2GetSiblingIndex(p: P2Ctx): i64 {
     if (!p2IsValidObj(p.element)) return 1;
-    const par = p2GetPropStr(p.ctx, p.element, "parentElement");
+    const par = p2GetPropStr(p.ctx, p.element, "parentNode");
     defer JS_FreeValue(p.ctx, par);
     if (!p2IsValidObj(par)) return 1;
-    const chs = p2GetPropStr(p.ctx, par, "children");
-    defer JS_FreeValue(p.ctx, chs);
-    if (!p2IsValidObj(chs)) return 1;
-    const len_v = p2GetPropStr(p.ctx, chs, "length");
-    defer JS_FreeValue(p.ctx, len_v);
-    let len_i: i32 = 0;
-    if (JS_ToInt32(p.ctx, &len_i, len_v) != 0 || len_i <= 0) return 1;
-    let i: u32 = 0;
-    const ulen: u32 = @intCast(len_i);
-    while (i < ulen) : (i += 1) {
-        const ch = JS_GetPropertyUint32(p.ctx, chs, i);
-        defer JS_FreeValue(p.ctx, ch);
-        if (ch.tag == p.element.tag && ch.u.uint64 == p.element.u.uint64) return @as(i64, @intCast(i)) + 1;
+    const par_nt_v = p2GetPropStr(p.ctx, par, "nodeType");
+    defer JS_FreeValue(p.ctx, par_nt_v);
+    let par_nt: i32 = 0;
+    * = JS_ToInt32(p.ctx, &par_nt, par_nt_v);
+    if (par_nt != 11) {
+        const chs = p2GetPropStr(p.ctx, par, "children");
+        defer JS_FreeValue(p.ctx, chs);
+        if (p2IsValidObj(chs)) {
+            const len_v = p2GetPropStr(p.ctx, chs, "length");
+            defer JS_FreeValue(p.ctx, len_v);
+            let len_i: i32 = 0;
+            if (JS_ToInt32(p.ctx, &len_i, len_v) == 0 && len_i > 0) {
+                let i: u32 = 0;
+                const ulen: u32 = @intCast(len_i);
+                while (i < ulen) : (i += 1) {
+                    const ch = JS_GetPropertyUint32(p.ctx, chs, i);
+                    defer JS_FreeValue(p.ctx, ch);
+                    if (ch.tag == p.element.tag && ch.u.uint64 == p.element.u.uint64) return @as(i64, @intCast(i)) + 1;
+                }
+                return 1;
+            }
+        }
+    }
+    const cns = p2GetPropStr(p.ctx, par, "childNodes");
+    defer JS_FreeValue(p.ctx, cns);
+    if (!p2IsValidObj(cns)) return 1;
+    const clen_v = p2GetPropStr(p.ctx, cns, "length");
+    defer JS_FreeValue(p.ctx, clen_v);
+    let clen_i: i32 = 0;
+    if (JS_ToInt32(p.ctx, &clen_i, clen_v) != 0 || clen_i <= 0) return 1;
+    let elem_idx: i64 = 0;
+    let ci: u32 = 0;
+    const uclen: u32 = @intCast(clen_i);
+    while (ci < uclen) : (ci += 1) {
+        const cn = JS_GetPropertyUint32(p.ctx, cns, ci);
+        defer JS_FreeValue(p.ctx, cn);
+        if (!p2IsValidObj(cn)) continue;
+        const nt_v = p2GetPropStr(p.ctx, cn, "nodeType");
+        defer JS_FreeValue(p.ctx, nt_v);
+        let nt: i32 = 0;
+        if (JS_ToInt32(p.ctx, &nt, nt_v) == 0 && nt == 1) {
+            elem_idx += 1;
+            if (cn.tag == p.element.tag && cn.u.uint64 == p.element.u.uint64) return elem_idx;
+        }
     }
     return 1;
 }

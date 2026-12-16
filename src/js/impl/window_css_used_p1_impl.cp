@@ -1651,19 +1651,25 @@ fn wpGetRootFontSize(wctx: WpCtx, el: JSValue, fallback_fs: f64): f64 {
     return fallback_fs;
 }
 
-fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
-    let cur = raw_expr;
-    if (wpHasSiblingCall(cur)) {
-        let si: i32 = 1;
-        let sc: i32 = 1;
-        const p = wpGetPropStr(wctx.ctx, el, "parentNode");
-        defer JS_FreeValue(wctx.ctx, p);
-        if (wpIsObj(p)) {
-            const ch = wpGetPropStr(wctx.ctx, p, "children");
-            defer JS_FreeValue(wctx.ctx, ch);
-            if (wpIsObj(ch)) {
-                const len_i = wpGetIntProp(wctx.ctx, ch, "length", 0);
-                sc = if (len_i > 0) len_i else 1;
+const WpSibInfo = struct {
+    si: i32,
+    sc: i32,
+};
+
+fn wpGetSiblingIndexCount(wctx: WpCtx, el: JSValue): WpSibInfo {
+    let si: i32 = 1;
+    let sc: i32 = 1;
+    const pn = wpGetPropStr(wctx.ctx, el, "parentNode");
+    defer JS_FreeValue(wctx.ctx, pn);
+    if (!wpIsObj(pn)) return WpSibInfo{ si: si, sc: sc };
+    const pn_type = wpGetIntProp(wctx.ctx, pn, "nodeType", 0);
+    if (pn_type != 11) {
+        const ch = wpGetPropStr(wctx.ctx, pn, "children");
+        defer JS_FreeValue(wctx.ctx, ch);
+        if (wpIsObj(ch)) {
+            const len_i = wpGetIntProp(wctx.ctx, ch, "length", 0);
+            if (len_i > 0) {
+                sc = len_i;
                 let k: i32 = 0;
                 while (k < len_i) : (k += 1) {
                     const item = JS_GetPropertyUint32(wctx.ctx, ch, @as(u32, @intCast(k)));
@@ -1673,9 +1679,36 @@ fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
                         break;
                     }
                 }
+                return WpSibInfo{ si: si, sc: sc };
             }
         }
-        cur = wpReplaceSiblingCalls(wctx.alloc, cur, si, sc);
+    }
+    const cns = wpGetPropStr(wctx.ctx, pn, "childNodes");
+    defer JS_FreeValue(wctx.ctx, cns);
+    if (wpIsObj(cns)) {
+        const len_i = wpGetIntProp(wctx.ctx, cns, "length", 0);
+        if (len_i > 0) {
+            let elem_count: i32 = 0;
+            let k: i32 = 0;
+            while (k < len_i) : (k += 1) {
+                const item = JS_GetPropertyUint32(wctx.ctx, cns, @as(u32, @intCast(k)));
+                defer JS_FreeValue(wctx.ctx, item);
+                if (wpIsObj(item) && wpGetIntProp(wctx.ctx, item, "nodeType", 0) == 1) {
+                    elem_count += 1;
+                    if (wpSameJs(item, el)) si = elem_count;
+                }
+            }
+            if (elem_count > 0) sc = elem_count;
+        }
+    }
+    return WpSibInfo{ si: si, sc: sc };
+}
+
+fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
+    let cur = raw_expr;
+    if (wpHasSiblingCall(cur)) {
+        const info = wpGetSiblingIndexCount(wctx, el);
+        cur = wpReplaceSiblingCalls(wctx.alloc, cur, info.si, info.sc);
     }
     if (!wpContainsIgnoreCase(cur, "sign(")) return cur;
     const cw = wpResolveContainerW(wctx, el);
@@ -2029,6 +2062,38 @@ fn wpReplaceTimeUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []con
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "ms")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 1000.0}) catch "0";
+                    out.appendSlice(alloc, s) catch return expr;
+                    i = p.end;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, ch) catch return expr;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn wpReplaceResolutionUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < expr.len) {
+        const ch = expr[i];
+        const prev_ok = (i == 0) || (!wpIsAlpha(expr[i - 1]) && !wpIsDigit(expr[i - 1]) && expr[i - 1] != '.');
+        if (prev_ok && (wpIsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
+            if (p := wpParseNumWithUnitAt(expr, i)) {
+                if (wpEqlIgnoreCase(p.unit, "dppx") || wpEqlIgnoreCase(p.unit, "x")) {
+                    const s = std.fmt.allocPrint(alloc, "{d}", .{p.num}) catch "0";
+                    out.appendSlice(alloc, s) catch return expr;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "dpi")) {
+                    const s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 96.0}) catch "0";
+                    out.appendSlice(alloc, s) catch return expr;
+                    i = p.end;
+                    continue;
+                } else if (wpEqlIgnoreCase(p.unit, "dpcm")) {
+                    const s = std.fmt.allocPrint(alloc, "{d}", .{(p.num * 2.54) / 96.0}) catch "0";
                     out.appendSlice(alloc, s) catch return expr;
                     i = p.end;
                     continue;
@@ -2936,34 +3001,12 @@ fn wpApplySiblingFunctions(wctx: WpCtx) {
     }
     if (!has_sib_fn) return;
 
-    let si: i32 = 1;
-    let sc: i32 = 1;
-    let sib_list = jsNull();
-    let has_sib_list = false;
     // CSS Values 5: sibling-index() and sibling-count() count element siblings in the DOM tree
-    // (parentNode.children, including direct children of a ShadowRoot), not flat-tree / slotted order.
-    const pn = wpGetPropStr(wctx.ctx, wctx.element, "parentNode");
-    defer JS_FreeValue(wctx.ctx, pn);
-    if (wpIsObj(pn)) {
-        sib_list = wpGetPropStr(wctx.ctx, pn, "children");
-        has_sib_list = wpIsObj(sib_list);
-    }
-    defer JS_FreeValue(wctx.ctx, sib_list);
-    if (has_sib_list) {
-        const s_len = wpGetIntProp(wctx.ctx, sib_list, "length", 0);
-        if (s_len > 0) {
-            sc = s_len;
-            let k: i32 = 0;
-            while (k < s_len) : (k += 1) {
-                const item = JS_GetPropertyUint32(wctx.ctx, sib_list, @as(u32, @intCast(k)));
-                defer JS_FreeValue(wctx.ctx, item);
-                if (wpSameJs(item, wctx.element)) {
-                    si = k + 1;
-                    break;
-                }
-            }
-        }
-    }
+    // (parentNode.children, or childNodes element filter for ShadowRoot/DocumentFragment),
+    // not flat-tree / slotted order.
+    const sib_info = wpGetSiblingIndexCount(wctx, wctx.element);
+    const si: i32 = sib_info.si;
+    const sc: i32 = sib_info.sc;
 
     const ent_fn = wpGetPropStr(wctx.ctx, wctx.computed_map, "entries");
     defer JS_FreeValue(wctx.ctx, ent_fn);
@@ -3257,6 +3300,17 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
             if (tv := wpEvalCssLengthExpr(wctx, norm, 0.0, font_size, null)) {
                 if (!std.math.isNan(tv) && !std.math.isInf(tv)) {
                     const nv = std.fmt.allocPrint(wctx.alloc, "{s}s", .{wpFmtNum6(wctx.alloc, tv)}) catch raw_v;
+                    if (!std.mem.eql(u8, nv, raw_v)) {
+                        updates_k.append(wctx.alloc, key) catch break;
+                        updates_v.append(wctx.alloc, nv) catch break;
+                    }
+                }
+            }
+        } else if (std.mem.eql(u8, syn, "<resolution>")) {
+            const norm = wpReplaceResolutionUnitsForArith(wctx.alloc, raw_v);
+            if (rv := wpEvalCssLengthExpr(wctx, norm, 0.0, font_size, null)) {
+                if (!std.math.isNan(rv) && !std.math.isInf(rv)) {
+                    const nv = std.fmt.allocPrint(wctx.alloc, "{s}dppx", .{wpFmtNum6(wctx.alloc, rv)}) catch raw_v;
                     if (!std.mem.eql(u8, nv, raw_v)) {
                         updates_k.append(wctx.alloc, key) catch break;
                         updates_v.append(wctx.alloc, nv) catch break;

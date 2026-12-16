@@ -11651,3 +11651,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **2026-12-16 Phase 1738** (`+2 PASS / 0 REG`, **`FAIL < 1,250`** → **`10,530 / 11,795 = 89.3%`** | `FAIL=1,249` | `TIMEOUT=16` | `PENDING=0` | `subtests PASS=1,635,220`, **距 `90.0%` 仅差 86 个文件！**):
   - **`css/CSS2/bidi-text/` `36→38/48 (+2, 0 reg!)`**: 精确门控 `multi_inline && !has_override` 接入 `td_ifcSliceHasPureLtrText` / `td_ifcRowJustifyContent`，翻盘 `bidi-box-model-041.xht`、`bidi-box-model-042.xht`（全目录 48 文件零回退）（[taffy_driver.cp](file:///data/dev/capsurf/src/layout/taffy_driver.cp)）。
   - **回归门禁精准回滚**: `1738B`（`editing_modelcontext_impl.cp`/`html_image_iframe_impl.cp`）触发 `webmcp/` 9 项回退，已干净回滚保障 **0 回退**合入。
+
+- **2026-12-16 Phase 1739B** (`+2 子测试 / 0 REG` → `10,530 / 11,795 = 89.3%` | `FAIL=1,249` | `subtests PASS=1,635,222`):
+  - **`css/css-values/tree-counting/`**: 注册 `@property` `<resolution>` 归一化（`sibling-index-keyframe-registered-properties-dynamic.html` 推至 **18/20**，仅剩 `color(srgb 0 0.6 0)`）+ 统一 `wpGetSiblingIndexCount` 支持 `ShadowRoot`/`DocumentFragment` 元素兄弟统计（[window_css_used_p1_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p1_impl.cp)、[window_css_used_p2_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_used_p2_impl.cp)，154 文件零回退）。

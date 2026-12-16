@@ -8643,3 +8643,6 @@
 ## Phase 1738 (2026-12-16) — CSS2 Bidi-Text Multi-Inline Alignment (+2 PASS / 0 REG, `10,530 PASS = 89.3%`, **`FAIL < 1,250`!**)
 - `src/layout/taffy_driver.cp`: Gated `td_ifcSliceHasPureLtrText` and `td_ifcRowJustifyContent` with `multi_inline && !has_override` across horizontal IFC-to-Flex conversions (`css/CSS2/bidi-text/` 36→38/48, +2, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,530/11,795 = 89.3%`, `FAIL=1,249`, `TIMEOUT=16`, `subtests PASS=1,635,220`).
+
+## Phase 1739B (2026-12-16) — `@property <resolution>` & `ShadowRoot` `sibling-index()` (+2 subtests / 0 REG)
+- `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`: Added `<resolution>` normalization (`calc(1dppx * 2)` -> `2dppx`, `sibling-index-keyframe-registered-properties-dynamic.html` 18/20) and unified `wpGetSiblingIndexCount` for `ShadowRoot`/`DocumentFragment` (`nodeType == 11`) (0 reg across 154 files).

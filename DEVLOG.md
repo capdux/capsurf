@@ -6138,3 +6138,6 @@
 
 ### Phase 1738 (2026-12-16)
 - **新里程碑：`FAIL` 首次跌破 `1,250`（`1,249`）！** `1738A` 精确门控修复零回退拿下 `bidi-box-model-041/042.xht`；`1738B` 触发 9 项 `webmcp/` 回退已干净回滚，距 `90.0%`（`10,616 PASS`）仅剩 **86** 个文件。
+
+### Phase 1739B (2026-12-16)
+- `sibling-index-keyframe-registered-properties-dynamic.html` 推进至 `18/20`（`dppx` 已过，仅余 `color(srgb 0 0.6 0)` vs `rgb(0, 153, 0)`），154 文件零回退。
