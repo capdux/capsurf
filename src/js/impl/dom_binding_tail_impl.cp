@@ -4063,6 +4063,35 @@ fn dtlIsFixedContainingBlock(ctx: *JSContext, global: JSValue, wrapped_gcs: JSVa
             JS_FreeValue(ctx, pv);
         }
     }
+    const contain_v = JS_GetPropertyStr(ctx, cs, "contain");
+    if (dtlIsStr(contain_v)) {
+        const sl = dtlToOwnedSlice(ctx, alloc, contain_v);
+        JS_FreeValue(ctx, contain_v);
+        const trimmed = dtlTrimAscii(sl);
+        const is_cb = (std.mem.indexOf(u8, trimmed, "paint") != null) ||
+            (std.mem.indexOf(u8, trimmed, "layout") != null) ||
+            (std.mem.indexOf(u8, trimmed, "strict") != null) ||
+            (std.mem.indexOf(u8, trimmed, "content") != null);
+        if (sl.len > 0) alloc.free(sl);
+        if (is_cb) return true;
+    } else {
+        JS_FreeValue(ctx, contain_v);
+    }
+    const wc_v = JS_GetPropertyStr(ctx, cs, "willChange");
+    if (dtlIsStr(wc_v)) {
+        const sl = dtlToOwnedSlice(ctx, alloc, wc_v);
+        JS_FreeValue(ctx, wc_v);
+        const trimmed = dtlTrimAscii(sl);
+        const is_cb = (std.mem.indexOf(u8, trimmed, "transform") != null) ||
+            (std.mem.indexOf(u8, trimmed, "perspective") != null) ||
+            (std.mem.indexOf(u8, trimmed, "filter") != null) ||
+            (std.mem.indexOf(u8, trimmed, "backdrop-filter") != null) ||
+            (std.mem.indexOf(u8, trimmed, "contain") != null);
+        if (sl.len > 0) alloc.free(sl);
+        if (is_cb) return true;
+    } else {
+        JS_FreeValue(ctx, wc_v);
+    }
     return false;
 }
 
@@ -4114,7 +4143,18 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
 
     let tbuf: [64]u8 = undefined;
     const tag = tbuf[0..dtlGetTagLower(ctx, this_val, &tbuf)];
-    if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body")) return jsNull();
+    if (std.mem.eql(u8, tag, "body")) return jsNull();
+    if (std.mem.eql(u8, tag, "html")) {
+        const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        let is_root = false;
+        if (dtlIsObj(od)) {
+            const doc_el = JS_GetPropertyStr(ctx, od, "documentElement");
+            is_root = dtlIsObj(doc_el) && doc_el.u.uint64 == this_val.u.uint64;
+            JS_FreeValue(ctx, doc_el);
+        }
+        JS_FreeValue(ctx, od);
+        if (is_root) return jsNull();
+    }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -4172,10 +4212,6 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
     while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
         let abuf: [64]u8 = undefined;
         const atag = abuf[0..dtlGetTagLower(ctx, anc, &abuf)];
-        if (std.mem.eql(u8, atag, "html")) {
-            JS_FreeValue(ctx, anc);
-            return jsNull();
-        }
         const abox = dtlGetLayoutBox(ctx, global, anc);
         let apbuf: [32]u8 = undefined;
         const apos = apbuf[0..dtlGetPos(ctx, global, wrapped_gcs, anc, abox, &apbuf)];

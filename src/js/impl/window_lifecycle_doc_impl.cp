@@ -1092,7 +1092,7 @@ fn wldValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): b
             return false;
         }
     }
-    if (argc >= 1) {
+    if (argc == 1) {
         const a0 = unsafe { argv[0] };
         if (wldIsObj(a0)) {
             const bv = unsafe { JS_GetPropertyStr(ctx, a0, "behavior") };
@@ -1115,7 +1115,7 @@ fn wldValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): b
 fn wldParseScrollXYWithDefaults(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, def_x: f64, def_y: f64): [2]f64 {
     let tx: f64 = def_x;
     let ty: f64 = def_y;
-    if (argc >= 1) {
+    if (argc == 1) {
         const a0 = unsafe { argv[0] };
         if (wldIsObj(a0)) {
             const lv = unsafe { JS_GetPropertyStr(ctx, a0, "left") };
@@ -1137,10 +1137,10 @@ fn wldParseScrollXYWithDefaults(ctx: *JSContext, argc: i32, argv: [*]const JSVal
                 JS_FreeValue(ctx, yv);
             }
             JS_FreeValue(ctx, tv);
-        } else if (argc >= 2) {
-            tx = wldToF64OrZero(ctx, a0);
-            ty = wldToF64OrZero(ctx, unsafe { argv[1] });
         }
+    } else if (argc >= 2) {
+        tx = wldToF64OrZero(ctx, unsafe { argv[0] });
+        ty = wldToF64OrZero(ctx, unsafe { argv[1] });
     }
     let out: [2]f64 = [tx, ty];
     return out;

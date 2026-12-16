@@ -3727,10 +3727,28 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (node.hasTag("table") && box.overflow_visible) {
+                let tw: f32 = box.rect.width;
+                let ch_nid = node.first_child;
+                while (ch_nid != NULL_NODE && @as(usize, ch_nid) < el.dom_ctx.doc.nodes.items.len) {
+                    const ch_u = @as(usize, ch_nid);
+                    const ch_node = &el.dom_ctx.doc.nodes.items[ch_u];
+                    if (ch_node.node_type == NodeType.Element && ch_node.hasTag("caption") && ch_u < lt.boxes.items.len) {
+                        const cbox = &lt.boxes.items[ch_u];
+                        if (!cbox.no_box) {
+                            const cw_cap = cbox.rect.width + cbox.margin_left + cbox.margin_right;
+                            if (cw_cap > tw) tw = cw_cap;
+                        }
+                    }
+                    ch_nid = ch_node.next_sibling;
+                }
+                if (box.scroll_content_width > tw) tw = box.scroll_content_width;
+                return jsFloat(@floatCast(@round(tw)));
+            }
             const raw_w = if (box.client_width >= 0.0) box.client_width else (box.rect.width - box.border_left - box.border_right);
             const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
             const sw: f32 = if (box.scroll_content_width > cw) box.scroll_content_width else cw;
-            return jsFloat(@floatCast(@ceil(sw)));
+            return jsFloat(@floatCast(@round(sw)));
         }
     }
     return jsFloat(0.0);
@@ -3756,10 +3774,34 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (node.hasTag("table") && box.overflow_visible) {
+                let th: f32 = box.rect.height;
+                let ch_nid = node.first_child;
+                while (ch_nid != NULL_NODE && @as(usize, ch_nid) < el.dom_ctx.doc.nodes.items.len) {
+                    const ch_u = @as(usize, ch_nid);
+                    const ch_node = &el.dom_ctx.doc.nodes.items[ch_u];
+                    if (ch_node.node_type == NodeType.Element && ch_node.hasTag("caption") && ch_u < lt.boxes.items.len) {
+                        const cbox = &lt.boxes.items[ch_u];
+                        if (!cbox.no_box) {
+                            const cap_top = cbox.rect.y - cbox.margin_top;
+                            const cap_bot = cbox.rect.y + cbox.rect.height + cbox.margin_bottom;
+                            const tbl_top = box.rect.y;
+                            const tbl_bot = box.rect.y + box.rect.height;
+                            const min_y = @min(tbl_top, cap_top);
+                            const max_y = @max(tbl_bot, cap_bot);
+                            const union_h = max_y - min_y;
+                            if (union_h > th) th = union_h;
+                        }
+                    }
+                    ch_nid = ch_node.next_sibling;
+                }
+                if (box.scroll_content_height > th) th = box.scroll_content_height;
+                return jsFloat(@floatCast(@round(th)));
+            }
             const raw_h = if (box.client_height >= 0.0) box.client_height else (box.rect.height - box.border_top - box.border_bottom);
             const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
             const sh: f32 = if (box.scroll_content_height > ch) box.scroll_content_height else ch;
-            return jsFloat(@floatCast(@ceil(sh)));
+            return jsFloat(@floatCast(@round(sh)));
         }
     }
     return jsFloat(0.0);
@@ -3772,7 +3814,12 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     if (!doc.isConnectedNode(nid) || doc.isNodeDisplayNone(nid)) return 0.0;
     const node = &doc.nodes.items[nid_u];
     if (node.node_type != NodeType.Element) return 0.0;
-    if (node.hasTag("html") || node.hasTag("body")) return 0.0;
+    if (node.hasTag("body")) return 0.0;
+    if (node.hasTag("html")) {
+        const is_root = (node.parent == NULL_NODE) ||
+            (@as(usize, node.parent) < doc.nodes.items.len && doc.nodes.items[@as(usize, node.parent)].node_type == NodeType.Document);
+        if (is_root) return 0.0;
+    }
 
     ensureLayoutUpToDate(dom_ctx);
     const lt = dom_ctx.layout ?? return 0.0;
@@ -3780,12 +3827,45 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     const box = &lt.boxes.items[nid_u];
     if (box.no_box) return 0.0;
 
+    let target_nid: NodeId = nid;
+    if (node.first_child == NULL_NODE &&
+        box.rect.width == 0.0 && box.rect.height == 0.0 &&
+        box.padding_top == 0.0 && box.padding_bottom == 0.0 &&
+        box.border_top == 0.0 && box.border_bottom == 0.0)
+    {
+        let self_is_inline = false;
+        if (cstyles := dom_ctx.cached_styles) {
+            if (nid_u < cstyles.len) {
+                self_is_inline = cstyles[nid_u].display.isInline();
+            }
+        }
+        if (self_is_inline && node.next_sibling != NULL_NODE && @as(usize, node.next_sibling) < doc.nodes.items.len) {
+            const ns_u = @as(usize, node.next_sibling);
+            const ns_node = &doc.nodes.items[ns_u];
+            if (ns_node.node_type == NodeType.Element && !ns_node.hasTag("br") && ns_u < lt.boxes.items.len) {
+                let ns_is_inline = false;
+                if (cstyles := dom_ctx.cached_styles) {
+                    if (ns_u < cstyles.len) {
+                        ns_is_inline = cstyles[ns_u].display.isInline();
+                    }
+                }
+                const ns_box = &lt.boxes.items[ns_u];
+                if (ns_is_inline && !ns_box.no_box && ns_box.rect.visible &&
+                    ns_box.position != CssPosition.Absolute && ns_box.position != CssPosition.Fixed &&
+                    (ns_box.rect.width > 0.0 || ns_box.rect.height > 0.0))
+                {
+                    target_nid = node.next_sibling;
+                }
+            }
+        }
+    }
+
     const el_coord: f32 = if (is_y) box.rect.y else box.rect.x;
     if (box.position == CssPosition.Fixed) {
         return @round(el_coord);
     }
 
-    const el_info = computeViewportRect(ctx, dom_ctx, lt, nid, false);
+    const el_info = computeViewportRect(ctx, dom_ctx, lt, target_nid, false);
     const el_doc_coord: f32 = if (is_y) (el_info.rect.y + el_info.win_y + el_info.anc_scroll_y) else (el_info.rect.x + el_info.win_x + el_info.anc_scroll_x);
 
     let op_nid: NodeId = NULL_NODE;
@@ -3798,12 +3878,12 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
                 op_nid = anc;
                 break;
             }
-            if (anc_node.hasTag("html")) {
-                op_nid = NULL_NODE;
-                break;
-            }
             if (anc_u < lt.boxes.items.len && lt.boxes.items[anc_u].position != CssPosition.Static) {
                 op_nid = anc;
+                break;
+            }
+            if (anc_node.hasTag("html")) {
+                op_nid = NULL_NODE;
                 break;
             }
             if (box.position == CssPosition.Static && (anc_node.hasTag("td") || anc_node.hasTag("th") || anc_node.hasTag("table"))) {
@@ -3967,12 +4047,34 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     let node_sy: [64]f32 = [0.0; 64];
     let vp_x: [64]f32 = [0.0; 64];
     let vp_y: [64]f32 = [0.0; 64];
+    let acc_tx: [64]f32 = [0.0; 64];
+    let acc_ty: [64]f32 = [0.0; 64];
 
     let ci: usize = 0;
+    let run_tx: f32 = 0.0;
+    let run_ty: f32 = 0.0;
     while (ci < depth) : (ci += 1) {
         const nid = rev_chain[depth - 1 - ci];
         chain[ci] = nid;
         getNodeScrollOffsets(ctx, cache, dom_ctx, nid, &node_sx[ci], &node_sy[ci]);
+        if (cstyles := dom_ctx.cached_styles) {
+            const nu = @as(usize, nid);
+            if (nu < cstyles.len && nu < lt.boxes.items.len) {
+                const cs = &cstyles[nu];
+                const nb = &lt.boxes.items[nu];
+                const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+                if (!cs.transform_tx.is_auto && !cs.transform_tx.is_none) {
+                    const ltx = cs.transform_tx.resolvePx(nb.rect.width, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                    if (std.math.isFinite(ltx)) run_tx += ltx;
+                }
+                if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
+                    const lty = cs.transform_ty.resolvePx(nb.rect.height, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                    if (std.math.isFinite(lty)) run_ty += lty;
+                }
+            }
+        }
+        acc_tx[ci] = run_tx;
+        acc_ty[ci] = run_ty;
     }
 
     let cum_scroll_x: f32 = win_x;
@@ -3999,8 +4101,11 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
             cum_sticky_x = 0.0;
             cum_sticky_y = 0.0;
         } else {
-            const base_x = box.rect.x + cum_sticky_x - cum_scroll_x;
-            const base_y = box.rect.y + cum_sticky_y - cum_scroll_y;
+            // Compute sticky positioning in untransformed flow coordinates, then re-apply accumulated CSS translate
+            const untrans_x = box.rect.x - acc_tx[i];
+            const untrans_y = box.rect.y - acc_ty[i];
+            const base_x = untrans_x + cum_sticky_x - cum_scroll_x;
+            const base_y = untrans_y + cum_sticky_y - cum_scroll_y;
             let sticky_dx: f32 = 0.0;
             let sticky_dy: f32 = 0.0;
 
@@ -4040,14 +4145,16 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                                 y_scrolls = (oy == OverflowMode.Auto || oy == OverflowMode.Scroll || oy == OverflowMode.Hidden);
                             }
                         }
+                        const anc_untrans_vx = vp_x[k] - acc_tx[k];
+                        const anc_untrans_vy = vp_y[k] - acc_ty[k];
                         if (!found_sp_x && x_scrolls) {
-                            sp_left = vp_x[k] + anc_box.border_left;
-                            sp_right = vp_x[k] + anc_box.rect.width - anc_box.border_right;
+                            sp_left = anc_untrans_vx + anc_box.border_left + anc_box.padding_left;
+                            sp_right = anc_untrans_vx + anc_box.rect.width - anc_box.border_right - anc_box.padding_right;
                             found_sp_x = true;
                         }
                         if (!found_sp_y && y_scrolls) {
-                            sp_top = vp_y[k] + anc_box.border_top;
-                            sp_bottom = vp_y[k] + anc_box.rect.height - anc_box.border_bottom;
+                            sp_top = anc_untrans_vy + anc_box.border_top + anc_box.padding_top;
+                            sp_bottom = anc_untrans_vy + anc_box.rect.height - anc_box.border_bottom - anc_box.padding_bottom;
                             found_sp_y = true;
                         }
                         if (found_sp_x && found_sp_y) {
@@ -4102,6 +4209,8 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     const p_u = @as(usize, p_nid);
                     const p_node = &doc.nodes.items[p_u];
                     const p_box = &lt.boxes.items[p_u];
+                    const p_untrans_vx = vp_x[p_idx] - acc_tx[p_idx];
+                    const p_untrans_vy = vp_y[p_idx] - acc_ty[p_idx];
                     let p_is_scroller = !p_box.overflow_visible;
                     if (cstyles := dom_ctx.cached_styles) {
                         if (p_u < cstyles.len) {
@@ -4114,18 +4223,18 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                         }
                     }
                     if (p_node.hasTag("html") || p_node.hasTag("body")) {
-                        cb_left = p_box.rect.x + p_box.border_left + p_box.padding_left - win_x;
-                        cb_top = p_box.rect.y + p_box.border_top + p_box.padding_top - win_y;
+                        cb_left = (p_box.rect.x - acc_tx[p_idx]) + p_box.border_left + p_box.padding_left - win_x;
+                        cb_top = (p_box.rect.y - acc_ty[p_idx]) + p_box.border_top + p_box.padding_top - win_y;
                         cb_right = cb_left + @max(p_box.content_width, p_box.scroll_content_width);
                         cb_bottom = cb_top + @max(p_box.content_height, p_box.scroll_content_height);
                     } else if (p_is_scroller) {
-                        cb_left = vp_x[p_idx] + p_box.border_left + p_box.padding_left - node_sx[p_idx];
-                        cb_top = vp_y[p_idx] + p_box.border_top + p_box.padding_top - node_sy[p_idx];
+                        cb_left = p_untrans_vx + p_box.border_left + p_box.padding_left - node_sx[p_idx];
+                        cb_top = p_untrans_vy + p_box.border_top + p_box.padding_top - node_sy[p_idx];
                         cb_right = cb_left + @max(p_box.content_width, p_box.scroll_content_width);
                         cb_bottom = cb_top + @max(p_box.content_height, p_box.scroll_content_height);
                     } else {
-                        cb_left = vp_x[p_idx] + p_box.border_left + p_box.padding_left;
-                        cb_top = vp_y[p_idx] + p_box.border_top + p_box.padding_top;
+                        cb_left = p_untrans_vx + p_box.border_left + p_box.padding_left;
+                        cb_top = p_untrans_vy + p_box.border_top + p_box.padding_top;
                         cb_right = cb_left + p_box.content_width;
                         cb_bottom = cb_top + p_box.content_height;
                     }
@@ -4182,8 +4291,8 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                 }
             }
 
-            vx = base_x + sticky_dx;
-            vy = base_y + sticky_dy;
+            vx = base_x + sticky_dx + acc_tx[i];
+            vy = base_y + sticky_dy + acc_ty[i];
             cum_sticky_x += sticky_dx;
             cum_sticky_y += sticky_dy;
         }

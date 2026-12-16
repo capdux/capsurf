@@ -252,18 +252,90 @@ fn getNowMs(ctx: *JSContext): f64 {
     return f64(ms);
 }
 
-fn reportObserverError(ctx: *JSContext, err_val: JSValue) {
+fn getNowMsForObserver(ctx: *JSContext, obs_val: JSValue): f64 {
+    if (isJsObject(obs_val)) {
+        const ow = JS_GetPropertyStr(ctx, obs_val, "__capsurf_ownerWindow");
+        if (!jsIsException(ow) && isJsObject(ow)) {
+            const perf = JS_GetPropertyStr(ctx, ow, "performance");
+            JS_FreeValue(ctx, ow);
+            if (!jsIsException(perf) && isJsObject(perf)) {
+                const now_fn = JS_GetPropertyStr(ctx, perf, "now");
+                if (JS_IsFunction(ctx, now_fn)) {
+                    let empty_args: [0]JSValue = [];
+                    const res = unsafe { JS_Call(ctx, now_fn, perf, 0, @ptrCast(&empty_args)) };
+                    JS_FreeValue(ctx, now_fn);
+                    JS_FreeValue(ctx, perf);
+                    if (!jsIsException(res)) {
+                        const v = toFiniteFloat(ctx, res, 0.0);
+                        JS_FreeValue(ctx, res);
+                        return v;
+                    }
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, now_fn);
+                    JS_FreeValue(ctx, perf);
+                }
+            } else {
+                if (jsIsException(perf)) clearPendingException(ctx) else JS_FreeValue(ctx, perf);
+            }
+        } else {
+            if (jsIsException(ow)) clearPendingException(ctx) else JS_FreeValue(ctx, ow);
+        }
+    }
+    return getNowMs(ctx);
+}
+
+fn reportObserverError(ctx: *JSContext, callback: JSValue, err_val: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const rep_fn = JS_GetPropertyStr(ctx, global, "reportError");
+
+    let target_win = jsNull();
+    if (isJsObject(callback)) {
+        const direct_realm = JS_GetPropertyStr(ctx, callback, "__capsurf_realm");
+        if (!jsIsException(direct_realm) && isJsObject(direct_realm)) {
+            target_win = direct_realm;
+        } else {
+            if (jsIsException(direct_realm)) clearPendingException(ctx) else JS_FreeValue(ctx, direct_realm);
+            const getter = JS_GetPropertyStr(ctx, global, "__capsurf_getCallbackRealm");
+            if (!jsIsException(getter) && JS_IsFunction(ctx, getter)) {
+                let gargs: [1]JSValue = [callback];
+                const rwin = unsafe { JS_Call(ctx, getter, global, 1, @ptrCast(&gargs)) };
+                if (!jsIsException(rwin) && isJsObject(rwin)) {
+                    target_win = rwin;
+                } else {
+                    if (jsIsException(rwin)) clearPendingException(ctx) else JS_FreeValue(ctx, rwin);
+                }
+            }
+            if (jsIsException(getter)) clearPendingException(ctx) else JS_FreeValue(ctx, getter);
+        }
+    }
+    defer JS_FreeValue(ctx, target_win);
+
+    const rep_target = if (isJsObject(target_win)) target_win else global;
+    const rep_fn = JS_GetPropertyStr(ctx, rep_target, "reportError");
     defer JS_FreeValue(ctx, rep_fn);
     if (JS_IsFunction(ctx, rep_fn)) {
         let args: [1]JSValue = [err_val];
-        const r = unsafe { JS_Call(ctx, rep_fn, global, 1, @ptrCast(&args)) };
+        const r = unsafe { JS_Call(ctx, rep_fn, rep_target, 1, @ptrCast(&args)) };
         if (jsIsException(r)) {
             clearPendingException(ctx);
         } else {
             JS_FreeValue(ctx, r);
+        }
+        return;
+    }
+    if (isJsObject(target_win)) {
+        const onerr = JS_GetPropertyStr(ctx, target_win, "onerror");
+        defer JS_FreeValue(ctx, onerr);
+        if (JS_IsFunction(ctx, onerr)) {
+            const msg_v = JS_GetPropertyStr(ctx, err_val, "message");
+            const msg = if (!jsIsException(msg_v) && !jsIsUndefined(msg_v)) msg_v else jsNewString(ctx, "Error");
+            if (jsIsException(msg_v)) clearPendingException(ctx);
+            let eargs: [5]JSValue = [msg, jsNewString(ctx, ""), jsInt(0), jsInt(0), err_val];
+            const er = unsafe { JS_Call(ctx, onerr, target_win, 5, @ptrCast(&eargs)) };
+            if (jsIsException(er)) clearPendingException(ctx) else JS_FreeValue(ctx, er);
+            JS_FreeValue(ctx, eargs[0]);
+            JS_FreeValue(ctx, eargs[1]);
         }
     }
 }
@@ -1008,6 +1080,15 @@ fn establishesFixedContainingBlock(ctx: *JSContext, cs: JSValue): bool {
     if (ps.len > 0 && !std.mem.eql(u8, ps, "none")) return true;
     const bf = getCssPropTrimmedLower(ctx, cs, "backdropFilter", b[0..]);
     if (bf.len > 0 && !std.mem.eql(u8, bf, "none")) return true;
+    const wc = getCssPropTrimmedLower(ctx, cs, "willChange", b[0..]);
+    if (std.mem.indexOf(u8, wc, "transform") != null ||
+        std.mem.indexOf(u8, wc, "perspective") != null ||
+        std.mem.indexOf(u8, wc, "filter") != null ||
+        std.mem.indexOf(u8, wc, "backdrop-filter") != null ||
+        std.mem.indexOf(u8, wc, "contain") != null)
+    {
+        return true;
+    }
     const ct = getCssPropTrimmedLower(ctx, cs, "contain", b[0..]);
     if (std.mem.indexOf(u8, ct, "paint") != null ||
         std.mem.indexOf(u8, ct, "layout") != null ||
@@ -1184,16 +1265,46 @@ fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallba
     let w: f64 = 0.0;
     let h: f64 = 0.0;
     if (isJsObject(doc_obj)) {
-        const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
-        if (!jsIsException(de) && isJsObject(de)) {
-            const cw = getPropFloat(ctx, de, "clientWidth", 0.0);
-            const ch = getPropFloat(ctx, de, "clientHeight", 0.0);
-            if (cw > 0.0) w = cw;
-            if (ch > 0.0) h = ch;
-        } else if (jsIsException(de)) {
-            clearPendingException(ctx);
+        const fe_check = getIframeElementForDoc(ctx, doc_obj);
+        const is_iframe_doc = isJsObject(fe_check);
+        if (is_iframe_doc) {
+            const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+            if (!jsIsException(dv) && isJsObject(dv)) {
+                const iw = getPropFloat(ctx, dv, "innerWidth", 0.0);
+                const ih = getPropFloat(ctx, dv, "innerHeight", 0.0);
+                if (iw > 0.0) w = iw;
+                if (ih > 0.0) h = ih;
+            } else if (jsIsException(dv)) {
+                clearPendingException(ctx);
+            }
+            if (!jsIsException(dv)) JS_FreeValue(ctx, dv);
+            if (w <= 0.0) {
+                const fw = getPropFloat(ctx, fe_check, "clientWidth", 0.0);
+                if (fw > 0.0) w = fw;
+            }
+            if (h <= 0.0) {
+                const fh = getPropFloat(ctx, fe_check, "clientHeight", 0.0);
+                if (fh > 0.0) h = fh;
+            }
         }
-        if (!jsIsException(de)) JS_FreeValue(ctx, de);
+        JS_FreeValue(ctx, fe_check);
+
+        if (w <= 0.0 || h <= 0.0) {
+            const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
+            if (!jsIsException(de) && isJsObject(de)) {
+                if (w <= 0.0) {
+                    const cw = getPropFloat(ctx, de, "clientWidth", 0.0);
+                    if (cw > 0.0) w = cw;
+                }
+                if (h <= 0.0) {
+                    const ch = getPropFloat(ctx, de, "clientHeight", 0.0);
+                    if (ch > 0.0) h = ch;
+                }
+            } else if (jsIsException(de)) {
+                clearPendingException(ctx);
+            }
+            if (!jsIsException(de)) JS_FreeValue(ctx, de);
+        }
 
         if (w <= 0.0 || h <= 0.0) {
             const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
@@ -1211,25 +1322,906 @@ fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallba
             }
             if (!jsIsException(dv)) JS_FreeValue(ctx, dv);
         }
-
-        if (w <= 0.0 || h <= 0.0) {
-            const fe = getIframeElementForDoc(ctx, doc_obj);
-            if (isJsObject(fe)) {
-                if (w <= 0.0) {
-                    const fw = getPropFloat(ctx, fe, "clientWidth", 0.0);
-                    if (fw > 0.0) w = fw;
-                }
-                if (h <= 0.0) {
-                    const fh = getPropFloat(ctx, fe, "clientHeight", 0.0);
-                    if (fh > 0.0) h = fh;
-                }
-            }
-            JS_FreeValue(ctx, fe);
-        }
     }
     if (w <= 0.0) w = fallback_w;
     if (h <= 0.0) h = fallback_h;
     return IoRect{ left: 0.0, top: 0.0, right: w, bottom: h, width: w, height: h };
+}
+
+// ---------------------------------------------------------------------------
+// SVG & Sub-document Geometry Helpers (Pure CP)
+// ---------------------------------------------------------------------------
+
+struct IoBBox2D {
+    valid: bool;
+    x1: f64;
+    y1: f64;
+    x2: f64;
+    y2: f64;
+}
+
+struct IoSvgTransform2D {
+    tx: f64;
+    ty: f64;
+    sx: f64;
+    sy: f64;
+}
+
+fn ioGetLowerTagLen(ctx: *JSContext, el: JSValue, buf: []u8): usize {
+    if (!isJsObject(el)) return 0;
+    let v = JS_GetPropertyStr(ctx, el, "localName");
+    if (jsIsException(v) || jsIsUndefined(v) || jsIsNull(v)) {
+        if (jsIsException(v)) clearPendingException(ctx) else JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, el, "tagName");
+    }
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, v);
+    let len: usize = 0;
+    const ptr_opt = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr_opt == null) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    defer JS_FreeCString(ctx, ptr_opt);
+    const slice = unsafe { ptr_opt.?[0..len] };
+    const n = @min(slice.len, buf.len);
+    let i: usize = 0;
+    while (i < n) : (i += 1) {
+        buf[i] = std.ascii.toLower(slice[i]);
+    }
+    return n;
+}
+
+fn ioIsSvgElemTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "svg") ||
+        std.mem.eql(u8, tag, "rect") ||
+        std.mem.eql(u8, tag, "circle") ||
+        std.mem.eql(u8, tag, "ellipse") ||
+        std.mem.eql(u8, tag, "line") ||
+        std.mem.eql(u8, tag, "polyline") ||
+        std.mem.eql(u8, tag, "polygon") ||
+        std.mem.eql(u8, tag, "path") ||
+        std.mem.eql(u8, tag, "image") ||
+        std.mem.eql(u8, tag, "g") ||
+        std.mem.eql(u8, tag, "a") ||
+        std.mem.eql(u8, tag, "use") ||
+        std.mem.eql(u8, tag, "text") ||
+        std.mem.eql(u8, tag, "tspan") ||
+        std.mem.eql(u8, tag, "clippath");
+}
+
+fn ioGetElemAttrLen(ctx: *JSContext, el: JSValue, attr_name: []const u8, buf: []u8): usize? {
+    if (!isJsObject(el)) return null;
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    defer JS_FreeValue(ctx, ga);
+    if (!JS_IsFunction(ctx, ga)) return null;
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    let args: [1]JSValue = [k];
+    const res = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&args)) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, res);
+    if (jsIsNull(res) || jsIsUndefined(res)) return null;
+    let len: usize = 0;
+    const ptr_opt = JS_ToCStringLen2(ctx, &len, res, 0);
+    if (ptr_opt == null) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr_opt);
+    const trimmed = std.mem.trim(u8, unsafe { ptr_opt.?[0..len] }, " \t\n\r");
+    const n = @min(trimmed.len, buf.len);
+    std.mem.copyForwards(u8, buf[0..n], trimmed[0..n]);
+    return n;
+}
+
+fn ioParseCssLenStr(raw: []const u8, ref_pct: f64, vw: f64, vh: f64): f64? {
+    const s = std.mem.trim(u8, raw, " \t\n\r");
+    if (s.len == 0) return null;
+    let num_end: usize = 0;
+    if (num_end < s.len && (s[num_end] == '+' || s[num_end] == '-')) num_end += 1;
+    let has_digit = false;
+    while (num_end < s.len && isAsciiDigit(s[num_end])) : (num_end += 1) { has_digit = true; }
+    if (num_end < s.len && s[num_end] == '.') {
+        num_end += 1;
+        while (num_end < s.len && isAsciiDigit(s[num_end])) : (num_end += 1) { has_digit = true; }
+    }
+    if (has_digit && num_end < s.len && (s[num_end] == 'e' || s[num_end] == 'E')) {
+        let ep = num_end + 1;
+        if (ep < s.len && (s[ep] == '+' || s[ep] == '-')) ep += 1;
+        let ed = false;
+        while (ep < s.len && isAsciiDigit(s[ep])) : (ep += 1) { ed = true; }
+        if (ed) num_end = ep;
+    }
+    if (!has_digit) return null;
+    const v = std.fmt.parseFloat(f64, s[0..num_end]) catch return null;
+    const unit = std.mem.trim(u8, s[num_end..], " \t\n\r");
+    if (unit.len == 0 || eqIgnoreCase(unit, "px")) return v;
+    if (eqIgnoreCase(unit, "vh")) return (v / 100.0) * vh;
+    if (eqIgnoreCase(unit, "vw")) return (v / 100.0) * vw;
+    if (std.mem.eql(u8, unit, "%")) return (v / 100.0) * ref_pct;
+    if (eqIgnoreCase(unit, "em") || eqIgnoreCase(unit, "rem")) return v * 16.0;
+    return v;
+}
+
+fn ioParseSvgLenAttr(ctx: *JSContext, el: JSValue, attr: []const u8, ref_pct: f64, vw: f64, vh: f64): f64? {
+    let buf: [64]u8 = undefined;
+    if (n := ioGetElemAttrLen(ctx, el, attr, buf[0..])) {
+        return ioParseCssLenStr(buf[0..n], ref_pct, vw, vh);
+    }
+    return null;
+}
+
+fn ioParseSvgViewBox(ctx: *JSContext, svg_el: JSValue, out_vb: *[4]f64): bool {
+    let buf: [128]u8 = undefined;
+    const n_opt = ioGetElemAttrLen(ctx, svg_el, "viewBox", buf[0..]);
+    if (n_opt == null) return false;
+    const raw = buf[0..n_opt.?];
+    let pos: usize = 0;
+    let count: usize = 0;
+    while (pos < raw.len && count < 4) {
+        while (pos < raw.len && (isAsciiSpace(raw[pos]) || raw[pos] == ',')) : (pos += 1) {}
+        if (pos >= raw.len) break;
+        const start = pos;
+        while (pos < raw.len && !isAsciiSpace(raw[pos]) && raw[pos] != ',') : (pos += 1) {}
+        const v = std.fmt.parseFloat(f64, raw[start..pos]) catch return false;
+        out_vb.*[count] = v;
+        count += 1;
+    }
+    return count == 4 && out_vb.*[2] > 0.0 && out_vb.*[3] > 0.0;
+}
+
+fn ioParseTransform2DStr(raw: []const u8): IoSvgTransform2D {
+    let out = IoSvgTransform2D{ tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 };
+    const s = std.mem.trim(u8, raw, " \t\n\r");
+    if (s.len == 0 || eqIgnoreCase(s, "none")) return out;
+    let pos: usize = 0;
+    while (pos < s.len) {
+        while (pos < s.len && (isAsciiSpace(s[pos]) || s[pos] == ',')) : (pos += 1) {}
+        if (pos >= s.len) break;
+        const name_start = pos;
+        while (pos < s.len && s[pos] != '(' && !isAsciiSpace(s[pos])) : (pos += 1) {}
+        const name = s[name_start..pos];
+        while (pos < s.len && s[pos] != '(') : (pos += 1) {}
+        if (pos >= s.len) break;
+        pos += 1;
+        const inner_start = pos;
+        let depth: i32 = 1;
+        while (pos < s.len && depth > 0) : (pos += 1) {
+            if (s[pos] == '(') depth += 1 else if (s[pos] == ')') depth -= 1;
+        }
+        const inner_end = if (pos > inner_start && s[pos - 1] == ')') pos - 1 else pos;
+        const inner = s[inner_start..inner_end];
+        let args: [16][]const u8 = undefined;
+        const n = ioSplitArgs(inner, &args);
+        if (eqIgnoreCase(name, "translate") && n >= 1) {
+            const dx = ioParseLenPx(args[0]);
+            const dy = if (n >= 2) ioParseLenPx(args[1]) else 0.0;
+            out.tx += dx * out.sx;
+            out.ty += dy * out.sy;
+        } else if (eqIgnoreCase(name, "translatex") && n >= 1) {
+            out.tx += ioParseLenPx(args[0]) * out.sx;
+        } else if (eqIgnoreCase(name, "translatey") && n >= 1) {
+            out.ty += ioParseLenPx(args[0]) * out.sy;
+        } else if (eqIgnoreCase(name, "scale") && n >= 1) {
+            const sx = std.fmt.parseFloat(f64, args[0]) catch 1.0;
+            const sy = if (n >= 2) (std.fmt.parseFloat(f64, args[1]) catch sx) else sx;
+            out.sx *= sx;
+            out.sy *= sy;
+        } else if (eqIgnoreCase(name, "scalex") && n >= 1) {
+            out.sx *= std.fmt.parseFloat(f64, args[0]) catch 1.0;
+        } else if (eqIgnoreCase(name, "scaley") && n >= 1) {
+            out.sy *= std.fmt.parseFloat(f64, args[0]) catch 1.0;
+        } else if (eqIgnoreCase(name, "matrix") && n >= 6) {
+            const a = std.fmt.parseFloat(f64, args[0]) catch 1.0;
+            const d = std.fmt.parseFloat(f64, args[3]) catch 1.0;
+            const e = std.fmt.parseFloat(f64, args[4]) catch 0.0;
+            const f = std.fmt.parseFloat(f64, args[5]) catch 0.0;
+            out.tx += e * out.sx;
+            out.ty += f * out.sy;
+            out.sx *= a;
+            out.sy *= d;
+        }
+    }
+    return out;
+}
+
+fn ioGetSvgElemTransform2D(ctx: *JSContext, el: JSValue): IoSvgTransform2D {
+    let out = IoSvgTransform2D{ tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 };
+    // Check inline style.transform first (highest priority, instant after style.transform = ...)
+    let got_css = false;
+    const st = JS_GetPropertyStr(ctx, el, "style");
+    if (!jsIsException(st) && isJsObject(st)) {
+        let sbuf: [256]u8 = undefined;
+        const stf = getCssPropTrimmedLower(ctx, st, "transform", sbuf[0..]);
+        if (stf.len > 0 && !std.mem.eql(u8, stf, "none")) {
+            out = ioParseTransform2DStr(stf);
+            got_css = true;
+        }
+    }
+    if (jsIsException(st)) clearPendingException(ctx) else JS_FreeValue(ctx, st);
+
+    if (!got_css) {
+        const cs = callGetComputedStyle(ctx, el);
+        if (isJsObject(cs)) {
+            let cbuf: [256]u8 = undefined;
+            const ctf = getCssPropTrimmedLower(ctx, cs, "transform", cbuf[0..]);
+            if (ctf.len > 0 && !std.mem.eql(u8, ctf, "none")) {
+                out = ioParseTransform2DStr(ctf);
+                got_css = true;
+            }
+        }
+        JS_FreeValue(ctx, cs);
+    }
+
+    if (!got_css) {
+        let abuf: [256]u8 = undefined;
+        if (an := ioGetElemAttrLen(ctx, el, "transform", abuf[0..])) {
+            out = ioParseTransform2DStr(abuf[0..an]);
+        }
+    }
+    return out;
+}
+
+fn ioApplyTransform2DToBBox(bb: IoBBox2D, tf: IoSvgTransform2D): IoBBox2D {
+    if (!bb.valid) return bb;
+    const ax1 = bb.x1 * tf.sx + tf.tx;
+    const ax2 = bb.x2 * tf.sx + tf.tx;
+    const ay1 = bb.y1 * tf.sy + tf.ty;
+    const ay2 = bb.y2 * tf.sy + tf.ty;
+    return IoBBox2D{
+        valid: true,
+        x1: if (ax1 < ax2) ax1 else ax2,
+        y1: if (ay1 < ay2) ay1 else ay2,
+        x2: if (ax1 > ax2) ax1 else ax2,
+        y2: if (ay1 > ay2) ay1 else ay2,
+    };
+}
+
+fn ioUnionBBox2D(a: IoBBox2D, b: IoBBox2D): IoBBox2D {
+    if (!a.valid) return b;
+    if (!b.valid) return a;
+    return IoBBox2D{
+        valid: true,
+        x1: if (a.x1 < b.x1) a.x1 else b.x1,
+        y1: if (a.y1 < b.y1) a.y1 else b.y1,
+        x2: if (a.x2 > b.x2) a.x2 else b.x2,
+        y2: if (a.y2 > b.y2) a.y2 else b.y2,
+    };
+}
+
+fn ioGetSvgStrokeHalfWidth(ctx: *JSContext, el: JSValue, vw: f64, vh: f64): f64 {
+    let sbuf: [64]u8 = undefined;
+    let has_stroke = false;
+    if (sn := ioGetElemAttrLen(ctx, el, "stroke", sbuf[0..])) {
+        const sa = sbuf[0..sn];
+        if (sa.len > 0 && !eqIgnoreCase(sa, "none")) has_stroke = true;
+    }
+    if (!has_stroke) {
+        const cs = callGetComputedStyle(ctx, el);
+        if (isJsObject(cs)) {
+            const sc = getCssPropTrimmedLower(ctx, cs, "stroke", sbuf[0..]);
+            if (sc.len > 0 && !std.mem.eql(u8, sc, "none")) has_stroke = true;
+        }
+        JS_FreeValue(ctx, cs);
+    }
+    if (!has_stroke) return 0.0;
+    if (sw := ioParseSvgLenAttr(ctx, el, "stroke-width", 100.0, vw, vh)) {
+        if (sw > 0.0) return sw * 0.5;
+        return 0.0;
+    }
+    const cs2 = callGetComputedStyle(ctx, el);
+    defer JS_FreeValue(ctx, cs2);
+    if (isJsObject(cs2)) {
+        const sws = getCssPropTrimmedLower(ctx, cs2, "strokeWidth", sbuf[0..]);
+        if (swv := ioParseCssLenStr(sws, 100.0, vw, vh)) {
+            if (swv > 0.0) return swv * 0.5;
+        }
+    }
+    return 0.0;
+}
+
+fn ioComputeSvgLocalBBox(
+    ctx: *JSContext,
+    el: JSValue,
+    vw: f64,
+    vh: f64,
+    ref_w: f64,
+    ref_h: f64,
+    depth: u32,
+    include_stroke: bool,
+): IoBBox2D {
+    const empty = IoBBox2D{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
+    if (depth > 16 || !isJsObject(el)) return empty;
+    let tbuf: [32]u8 = undefined;
+    const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
+    const tag = tbuf[0..tlen];
+
+    let bb = empty;
+    if (std.mem.eql(u8, tag, "rect") || std.mem.eql(u8, tag, "image") || std.mem.eql(u8, tag, "svg")) {
+        const x = ioParseSvgLenAttr(ctx, el, "x", ref_w, vw, vh) ?? 0.0;
+        const y = ioParseSvgLenAttr(ctx, el, "y", ref_h, vw, vh) ?? 0.0;
+        const w_opt = ioParseSvgLenAttr(ctx, el, "width", ref_w, vw, vh);
+        const h_opt = ioParseSvgLenAttr(ctx, el, "height", ref_h, vw, vh);
+        if (w_opt != null || h_opt != null) {
+            const w = w_opt ?? 0.0;
+            const h = h_opt ?? 0.0;
+            bb = IoBBox2D{ valid: true, x1: x, y1: y, x2: x + w, y2: y + h };
+        }
+    } else if (std.mem.eql(u8, tag, "circle")) {
+        const cx = ioParseSvgLenAttr(ctx, el, "cx", ref_w, vw, vh) ?? 0.0;
+        const cy = ioParseSvgLenAttr(ctx, el, "cy", ref_h, vw, vh) ?? 0.0;
+        const r = ioParseSvgLenAttr(ctx, el, "r", ref_w, vw, vh) ?? 0.0;
+        bb = IoBBox2D{ valid: true, x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r };
+    } else if (std.mem.eql(u8, tag, "ellipse")) {
+        const cx = ioParseSvgLenAttr(ctx, el, "cx", ref_w, vw, vh) ?? 0.0;
+        const cy = ioParseSvgLenAttr(ctx, el, "cy", ref_h, vw, vh) ?? 0.0;
+        const rx = ioParseSvgLenAttr(ctx, el, "rx", ref_w, vw, vh) ?? 0.0;
+        const ry = ioParseSvgLenAttr(ctx, el, "ry", ref_h, vw, vh) ?? 0.0;
+        bb = IoBBox2D{ valid: true, x1: cx - rx, y1: cy - ry, x2: cx + rx, y2: cy + ry };
+    } else if (std.mem.eql(u8, tag, "line")) {
+        const x1 = ioParseSvgLenAttr(ctx, el, "x1", ref_w, vw, vh) ?? 0.0;
+        const y1 = ioParseSvgLenAttr(ctx, el, "y1", ref_h, vw, vh) ?? 0.0;
+        const x2 = ioParseSvgLenAttr(ctx, el, "x2", ref_w, vw, vh) ?? 0.0;
+        const y2 = ioParseSvgLenAttr(ctx, el, "y2", ref_h, vw, vh) ?? 0.0;
+        bb = IoBBox2D{
+            valid: true,
+            x1: if (x1 < x2) x1 else x2,
+            y1: if (y1 < y2) y1 else y2,
+            x2: if (x1 > x2) x1 else x2,
+            y2: if (y1 > y2) y1 else y2,
+        };
+    } else if (std.mem.eql(u8, tag, "g") || std.mem.eql(u8, tag, "a") || std.mem.eql(u8, tag, "clippath")) {
+        const kids = JS_GetPropertyStr(ctx, el, "children");
+        if (!jsIsException(kids) && isJsObject(kids)) {
+            const len_f = getPropFloat(ctx, kids, "length", 0.0);
+            const len: u32 = if (len_f > 0.0) u32(len_f) else 0;
+            let ci: u32 = 0;
+            while (ci < len) : (ci += 1) {
+                const ch = JS_GetPropertyUint32(ctx, kids, ci);
+                if (!jsIsException(ch) && isJsObject(ch)) {
+                    let cbb = ioComputeSvgLocalBBox(ctx, ch, vw, vh, ref_w, ref_h, depth + 1, include_stroke);
+                    if (cbb.valid) {
+                        const ctf = ioGetSvgElemTransform2D(ctx, ch);
+                        cbb = ioApplyTransform2DToBBox(cbb, ctf);
+                        bb = ioUnionBBox2D(bb, cbb);
+                    }
+                }
+                if (jsIsException(ch)) clearPendingException(ctx) else JS_FreeValue(ctx, ch);
+            }
+        }
+        if (jsIsException(kids)) clearPendingException(ctx) else JS_FreeValue(ctx, kids);
+    }
+
+    if (bb.valid && include_stroke && !std.mem.eql(u8, tag, "g") && !std.mem.eql(u8, tag, "svg") && !std.mem.eql(u8, tag, "clippath")) {
+        const sw_half = ioGetSvgStrokeHalfWidth(ctx, el, vw, vh);
+        if (sw_half > 0.0) {
+            bb.x1 -= sw_half;
+            bb.y1 -= sw_half;
+            bb.x2 += sw_half;
+            bb.y2 += sw_half;
+        }
+    }
+    return bb;
+}
+
+fn ioCallRawOrigGbr(ctx: *JSContext, el: JSValue, orig_gbr: JSValue): IoRect {
+    let empty_args: [0]JSValue = [];
+    const r = unsafe { JS_Call(ctx, orig_gbr, el, 0, @ptrCast(&empty_args)) };
+    if (jsIsException(r)) {
+        clearPendingException(ctx);
+        return IoRect{ left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 };
+    }
+    defer JS_FreeValue(ctx, r);
+    const left = getPropFloat(ctx, r, "left", 0.0);
+    const top = getPropFloat(ctx, r, "top", 0.0);
+    const width = getPropFloat(ctx, r, "width", 0.0);
+    const height = getPropFloat(ctx, r, "height", 0.0);
+    const right = getPropFloat(ctx, r, "right", left + width);
+    const bottom = getPropFloat(ctx, r, "bottom", top + height);
+    return IoRect{ left: left, top: top, right: right, bottom: bottom, width: width, height: height };
+}
+
+fn ioGetSvgViewportTransform(ctx: *JSContext, svg_el: JSValue, svg_w: f64, svg_h: f64): IoSvgTransform2D {
+    let vb: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    if (!ioParseSvgViewBox(ctx, svg_el, &vb)) {
+        return IoSvgTransform2D{ tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 };
+    }
+    let par_buf: [64]u8 = undefined;
+    const par_opt = ioGetElemAttrLen(ctx, svg_el, "preserveAspectRatio", par_buf[0..]);
+    if (par_opt != null && eqIgnoreCase(par_buf[0..par_opt.?], "none")) {
+        const sx = svg_w / vb[2];
+        const sy = svg_h / vb[3];
+        return IoSvgTransform2D{ tx: -vb[0] * sx, ty: -vb[1] * sy, sx: sx, sy: sy };
+    }
+    const sx_raw = svg_w / vb[2];
+    const sy_raw = svg_h / vb[3];
+    const sc = if (sx_raw < sy_raw) sx_raw else sy_raw;
+    const off_x = (svg_w - vb[2] * sc) * 0.5 - vb[0] * sc;
+    const off_y = (svg_h - vb[3] * sc) * 0.5 - vb[1] * sc;
+    return IoSvgTransform2D{ tx: off_x, ty: off_y, sx: sc, sy: sc };
+}
+
+fn ioComputeOuterSvgRect(ctx: *JSContext, svg_el: JSValue, orig_gbr: JSValue, vw: f64, vh: f64): IoRect {
+    let sr = ioCallRawOrigGbr(ctx, svg_el, orig_gbr);
+    const attr_w = ioParseSvgLenAttr(ctx, svg_el, "width", vw, vw, vh);
+    const attr_h = ioParseSvgLenAttr(ctx, svg_el, "height", vh, vw, vh);
+    let vb: [4]f64 = [0.0, 0.0, 0.0, 0.0];
+    const has_vb = ioParseSvgViewBox(ctx, svg_el, &vb);
+    if (attr_w != null && attr_h == null && has_vb) {
+        sr.width = attr_w.?;
+        sr.height = sr.width * (vb[3] / vb[2]);
+        sr.right = sr.left + sr.width;
+        sr.bottom = sr.top + sr.height;
+    } else if (attr_h != null && attr_w == null && has_vb) {
+        sr.height = attr_h.?;
+        sr.width = sr.height * (vb[2] / vb[3]);
+        sr.right = sr.left + sr.width;
+        sr.bottom = sr.top + sr.height;
+    } else if (attr_w != null && attr_h != null) {
+        sr.width = attr_w.?;
+        sr.height = attr_h.?;
+        sr.right = sr.left + sr.width;
+        sr.bottom = sr.top + sr.height;
+    }
+    return sr;
+}
+
+fn ioComputeSvgElementScreenRect(ctx: *JSContext, el: JSValue, include_stroke: bool, orig_gbr: JSValue): IoRect? {
+    let tbuf: [32]u8 = undefined;
+    const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
+    const tag = tbuf[0..tlen];
+    if (!ioIsSvgElemTag(tag)) return null;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const vw = getPropFloat(ctx, global, "innerWidth", 800.0);
+    const vh = getPropFloat(ctx, global, "innerHeight", 600.0);
+
+    // Find chain of ancestors up to outermost <svg>
+    let chain: [16]JSValue = undefined;
+    let chain_len: usize = 0;
+    let outer_svg_idx: i32 = -1;
+    let cur = JS_DupValue(ctx, el);
+    while (isJsObject(cur) && chain_len < 16) {
+        let cbuf: [32]u8 = undefined;
+        const clen = ioGetLowerTagLen(ctx, cur, cbuf[0..]);
+        const ctag = cbuf[0..clen];
+        if (!ioIsSvgElemTag(ctag)) {
+            JS_FreeValue(ctx, cur);
+            break;
+        }
+        chain[chain_len] = cur;
+        if (std.mem.eql(u8, ctag, "svg")) {
+            outer_svg_idx = i32(chain_len);
+        }
+        chain_len += 1;
+        const p = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(p)) {
+            clearPendingException(ctx);
+            break;
+        }
+        cur = p;
+    }
+    defer {
+        let di: usize = 0;
+        while (di < chain_len) : (di += 1) {
+            JS_FreeValue(ctx, chain[di]);
+        }
+    }
+
+    if (outer_svg_idx < 0) return null;
+    const outer_svg = chain[usize(outer_svg_idx)];
+    const outer_rect = ioComputeOuterSvgRect(ctx, outer_svg, orig_gbr, vw, vh);
+
+    // If target IS the outermost <svg> itself
+    if (outer_svg_idx == 0) {
+        return outer_rect;
+    }
+
+    let bb = ioComputeSvgLocalBBox(ctx, el, vw, vh, outer_rect.width, outer_rect.height, 0, include_stroke);
+    if (!bb.valid) return null;
+
+    // Apply self transform, then walk ancestors up to outer_svg
+    let idx: usize = 0;
+    while (idx <= usize(outer_svg_idx)) : (idx += 1) {
+        const node = chain[idx];
+        let nbuf: [32]u8 = undefined;
+        const nlen = ioGetLowerTagLen(ctx, node, nbuf[0..]);
+        const ntag = nbuf[0..nlen];
+        if (idx == usize(outer_svg_idx)) {
+            // Apply outer <svg> viewBox transform
+            const vb_tf = ioGetSvgViewportTransform(ctx, node, outer_rect.width, outer_rect.height);
+            bb = ioApplyTransform2DToBBox(bb, vb_tf);
+        } else {
+            const tf = ioGetSvgElemTransform2D(ctx, node);
+            bb = ioApplyTransform2DToBBox(bb, tf);
+            if (idx > 0 && std.mem.eql(u8, ntag, "svg")) {
+                // Nested <svg> ancestor: apply its viewBox + (x, y) offset
+                const nw = ioParseSvgLenAttr(ctx, node, "width", outer_rect.width, vw, vh) ?? outer_rect.width;
+                const nh = ioParseSvgLenAttr(ctx, node, "height", outer_rect.height, vw, vh) ?? outer_rect.height;
+                const nvb_tf = ioGetSvgViewportTransform(ctx, node, nw, nh);
+                bb = ioApplyTransform2DToBBox(bb, nvb_tf);
+                const nx = ioParseSvgLenAttr(ctx, node, "x", outer_rect.width, vw, vh) ?? 0.0;
+                const ny = ioParseSvgLenAttr(ctx, node, "y", outer_rect.height, vw, vh) ?? 0.0;
+                bb.x1 += nx;
+                bb.x2 += nx;
+                bb.y1 += ny;
+                bb.y2 += ny;
+            }
+        }
+    }
+
+    const left = outer_rect.left + bb.x1;
+    const top = outer_rect.top + bb.y1;
+    const right = outer_rect.left + bb.x2;
+    const bottom = outer_rect.top + bb.y2;
+    return IoRect{
+        left: left,
+        top: top,
+        right: right,
+        bottom: bottom,
+        width: right - left,
+        height: bottom - top,
+    };
+}
+
+fn ioGetSvgClipPathRect(ctx: *JSContext, el: JSValue, target_doc: JSValue, orig_gbr: JSValue): IoRect? {
+    let raw_buf: [128]u8 = undefined;
+    let raw_len: usize = 0;
+    if (an := ioGetElemAttrLen(ctx, el, "clip-path", raw_buf[0..])) {
+        raw_len = an;
+    } else {
+        const cs = callGetComputedStyle(ctx, el);
+        if (isJsObject(cs)) {
+            const s = getCssPropTrimmedLower(ctx, cs, "clipPath", raw_buf[0..]);
+            raw_len = s.len;
+        }
+        JS_FreeValue(ctx, cs);
+    }
+    const raw_slice = raw_buf[0..raw_len];
+    if (raw_slice.len < 6) return null;
+    const hash_idx_opt = std.mem.indexOf(u8, raw_slice, "#");
+    if (hash_idx_opt == null) return null;
+    const id_start = hash_idx_opt.? + 1;
+    let id_end = id_start;
+    while (id_end < raw_slice.len && raw_slice[id_end] != ')' && raw_slice[id_end] != '"' && raw_slice[id_end] != '\'' && !isAsciiSpace(raw_slice[id_end])) : (id_end += 1) {}
+    if (id_end <= id_start) return null;
+    const clip_id = raw_slice[id_start..id_end];
+
+    const gebi = JS_GetPropertyStr(ctx, target_doc, "getElementById");
+    defer JS_FreeValue(ctx, gebi);
+    if (!JS_IsFunction(ctx, gebi)) return null;
+    const id_v = jsNewString(ctx, clip_id);
+    defer JS_FreeValue(ctx, id_v);
+    let args: [1]JSValue = [id_v];
+    const cp_el = unsafe { JS_Call(ctx, gebi, target_doc, 1, @ptrCast(&args)) };
+    if (jsIsException(cp_el)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, cp_el);
+    if (!isJsObject(cp_el)) return null;
+    return ioComputeSvgElementScreenRect(ctx, cp_el, false, orig_gbr);
+}
+
+fn ioGetOrigGbrFn(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const f = JS_GetPropertyStr(ctx, global, "__capsurf_orig_el_gbr");
+    if (jsIsException(f)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    return f;
+}
+
+fn ioSubdocParseStyleLen(ctx: *JSContext, el: JSValue, prop: [*c]const u8, ref_pct: f64, vw: f64, vh: f64): f64? {
+    const st = JS_GetPropertyStr(ctx, el, "style");
+    if (!jsIsException(st) && isJsObject(st)) {
+        let buf: [64]u8 = undefined;
+        let parsed: f64? = null;
+        let has_val = false;
+        {
+            const sv = getCssPropTrimmedLower(ctx, st, prop, buf[0..]);
+            if (sv.len > 0 && !std.mem.eql(u8, sv, "auto")) {
+                parsed = ioParseCssLenStr(sv, ref_pct, vw, vh);
+                has_val = true;
+            }
+        }
+        JS_FreeValue(ctx, st);
+        if (has_val) return parsed;
+    } else if (jsIsException(st)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, st);
+    }
+
+    const cs = callGetComputedStyle(ctx, el);
+    defer JS_FreeValue(ctx, cs);
+    if (isJsObject(cs)) {
+        let buf: [64]u8 = undefined;
+        const cv = getCssPropTrimmedLower(ctx, cs, prop, buf[0..]);
+        if (cv.len > 0 && !std.mem.eql(u8, cv, "auto")) {
+            return ioParseCssLenStr(cv, ref_pct, vw, vh);
+        }
+    }
+    return null;
+}
+
+fn ioSubdocGetBodyMargins(ctx: *JSContext, body: JSValue, vw: f64, vh: f64): [2]f64 {
+    let ml: f64 = 8.0;
+    let mt: f64 = 8.0;
+    if (!isJsObject(body)) {
+        const z: [2]f64 = [0.0, 0.0];
+        return z;
+    }
+    if (v := ioSubdocParseStyleLen(ctx, body, "marginLeft", vw, vw, vh)) {
+        ml = v;
+    } else if (v2 := ioSubdocParseStyleLen(ctx, body, "margin", vw, vw, vh)) {
+        ml = v2;
+    }
+    if (v := ioSubdocParseStyleLen(ctx, body, "marginTop", vh, vw, vh)) {
+        mt = v;
+    } else if (v2 := ioSubdocParseStyleLen(ctx, body, "margin", vh, vw, vh)) {
+        mt = v2;
+    }
+    const out_m: [2]f64 = [ml, mt];
+    return out_m;
+}
+
+fn ioSubdocGetScroll(ctx: *JSContext, doc_obj: JSValue): [2]f64 {
+    let sx: f64 = 0.0;
+    let sy: f64 = 0.0;
+    const se = JS_GetPropertyStr(ctx, doc_obj, "scrollingElement");
+    if (!jsIsException(se) && isJsObject(se)) {
+        sx = getPropFloat(ctx, se, "_scrollLeft", 0.0);
+        sy = getPropFloat(ctx, se, "_scrollTop", 0.0);
+        if (sx == 0.0) sx = getPropFloat(ctx, se, "scrollLeft", 0.0);
+        if (sy == 0.0) sy = getPropFloat(ctx, se, "scrollTop", 0.0);
+    }
+    if (jsIsException(se)) clearPendingException(ctx) else JS_FreeValue(ctx, se);
+    if (sx == 0.0 && sy == 0.0) {
+        const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
+        if (!jsIsException(de) && isJsObject(de)) {
+            sx = getPropFloat(ctx, de, "_scrollLeft", 0.0);
+            sy = getPropFloat(ctx, de, "_scrollTop", 0.0);
+        }
+        if (jsIsException(de)) clearPendingException(ctx) else JS_FreeValue(ctx, de);
+    }
+    if (sx == 0.0 && sy == 0.0) {
+        const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+        if (!jsIsException(dv) && isJsObject(dv)) {
+            sx = getPropFloat(ctx, dv, "scrollX", 0.0);
+            sy = getPropFloat(ctx, dv, "scrollY", 0.0);
+        }
+        if (jsIsException(dv)) clearPendingException(ctx) else JS_FreeValue(ctx, dv);
+    }
+    const out_s: [2]f64 = [sx, sy];
+    return out_s;
+}
+
+fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent_h: f64, vw: f64, vh: f64, depth: u32): f64 {
+    if (depth > 8 || !isJsObject(el)) return 0.0;
+    const cs = callGetComputedStyle(ctx, el);
+    let skip_flow = false;
+    if (isJsObject(cs)) {
+        let pbuf: [32]u8 = undefined;
+        {
+            const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
+            if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
+                skip_flow = true;
+            }
+        }
+        if (!skip_flow) {
+            const disp = getCssPropTrimmedLower(ctx, cs, "display", pbuf[0..]);
+            if (std.mem.eql(u8, disp, "none")) {
+                skip_flow = true;
+            }
+        }
+    }
+    JS_FreeValue(ctx, cs);
+    if (skip_flow) return 0.0;
+    if (h := ioSubdocParseStyleLen(ctx, el, "height", parent_h, vw, vh)) {
+        return h;
+    }
+    let sum: f64 = 0.0;
+    const kids = JS_GetPropertyStr(ctx, el, "children");
+    if (!jsIsException(kids) && isJsObject(kids)) {
+        const len_f = getPropFloat(ctx, kids, "length", 0.0);
+        const len: u32 = if (len_f > 0.0) u32(len_f) else 0;
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, kids, i);
+            if (!jsIsException(ch) && isJsObject(ch)) {
+                sum += ioSubdocMeasureElemHeight(ctx, ch, parent_w, parent_h, vw, vh, depth + 1);
+            }
+            if (jsIsException(ch)) clearPendingException(ctx) else JS_FreeValue(ctx, ch);
+        }
+    }
+    if (jsIsException(kids)) clearPendingException(ctx) else JS_FreeValue(ctx, kids);
+    return sum;
+}
+
+fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue): IoRect {
+    const vp = getDocViewportRect(ctx, owner_doc, 300.0, 150.0);
+    const fw = vp.width;
+    const fh = vp.height;
+
+    const de = JS_GetPropertyStr(ctx, owner_doc, "documentElement");
+    defer JS_FreeValue(ctx, de);
+    if (isJsObject(de) && sameJsObject(el, de)) {
+        return IoRect{ left: 0.0, top: 0.0, right: fw, bottom: fh, width: fw, height: fh };
+    }
+
+    const body = JS_GetPropertyStr(ctx, owner_doc, "body");
+    defer JS_FreeValue(ctx, body);
+    const bm = ioSubdocGetBodyMargins(ctx, body, fw, fh);
+    const sc = ioSubdocGetScroll(ctx, owner_doc);
+
+    if (isJsObject(body) && sameJsObject(el, body)) {
+        const bw = ioSubdocParseStyleLen(ctx, body, "width", fw, fw, fh) ?? @max(0.0, fw - bm[0] * 2.0);
+        const bh = ioSubdocParseStyleLen(ctx, body, "height", fh, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, body, bw, fh, fw, fh, 0);
+        const l = bm[0] - sc[0];
+        const t = bm[1] - sc[1];
+        return IoRect{ left: l, top: t, right: l + bw, bottom: t + bh, width: bw, height: bh };
+    }
+
+    // Check position of target
+    let is_abs = false;
+    let is_fixed = false;
+    const cs = callGetComputedStyle(ctx, el);
+    if (isJsObject(cs)) {
+        let pbuf: [32]u8 = undefined;
+        const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
+        if (std.mem.eql(u8, pos, "absolute")) is_abs = true
+        else if (std.mem.eql(u8, pos, "fixed")) is_fixed = true;
+    }
+    JS_FreeValue(ctx, cs);
+
+    const body_w = if (isJsObject(body)) (ioSubdocParseStyleLen(ctx, body, "width", fw, fw, fh) ?? @max(0.0, fw - bm[0] * 2.0)) else fw;
+    const body_h = if (isJsObject(body)) (ioSubdocParseStyleLen(ctx, body, "height", fh, fw, fh) ?? fh) else fh;
+
+    const w = ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh) ?? body_w;
+    const h = ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0);
+
+    if (is_fixed || is_abs) {
+        const ax = ioSubdocParseStyleLen(ctx, el, "left", fw, fw, fh) ?? bm[0];
+        const ay = ioSubdocParseStyleLen(ctx, el, "top", fh, fw, fh) ?? bm[1];
+        const l = if (is_fixed) ax else ax - sc[0];
+        const t = if (is_fixed) ay else ay - sc[1];
+        return IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
+    }
+
+    // Walk up from el to body accumulating preceding sibling heights & margins
+    let acc_x: f64 = bm[0];
+    let acc_y: f64 = bm[1];
+    let cur = JS_DupValue(ctx, el);
+    let depth: u32 = 0;
+    while (isJsObject(cur) && depth < 32) : (depth += 1) {
+        if (isJsObject(body) && sameJsObject(cur, body)) break;
+        if (isJsObject(de) && sameJsObject(cur, de)) break;
+        const ml = ioSubdocParseStyleLen(ctx, cur, "marginLeft", body_w, fw, fh) ?? 0.0;
+        const mt = ioSubdocParseStyleLen(ctx, cur, "marginTop", body_h, fw, fh) ?? 0.0;
+        acc_x += ml;
+        acc_y += mt;
+
+        let prev = JS_GetPropertyStr(ctx, cur, "previousElementSibling");
+        let sib_guard: u32 = 0;
+        while (!jsIsException(prev) && isJsObject(prev) && sib_guard < 256) : (sib_guard += 1) {
+            acc_y += ioSubdocMeasureElemHeight(ctx, prev, body_w, body_h, fw, fh, 0);
+            const np = JS_GetPropertyStr(ctx, prev, "previousElementSibling");
+            JS_FreeValue(ctx, prev);
+            prev = np;
+        }
+        if (jsIsException(prev)) clearPendingException(ctx) else JS_FreeValue(ctx, prev);
+
+        const par = JS_GetPropertyStr(ctx, cur, "parentElement");
+        JS_FreeValue(ctx, cur);
+        if (jsIsException(par)) {
+            clearPendingException(ctx);
+            cur = jsNull();
+        } else {
+            cur = par;
+        }
+    }
+    JS_FreeValue(ctx, cur);
+
+    const l = acc_x - sc[0];
+    const t = acc_y - sc[1];
+    return IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
+}
+
+@c fn qjs_obs_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const orig_gbr = ioGetOrigGbrFn(ctx);
+    defer JS_FreeValue(ctx, orig_gbr);
+    if (!JS_IsFunction(ctx, orig_gbr)) {
+        return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    // 1. SVG element fast check
+    let tbuf: [32]u8 = undefined;
+    const tlen = ioGetLowerTagLen(ctx, this_val, tbuf[0..]);
+    const tag = tbuf[0..tlen];
+    if (ioIsSvgElemTag(tag)) {
+        if (sr := ioComputeSvgElementScreenRect(ctx, this_val, false, orig_gbr)) {
+            return makeDOMRectReadOnly(ctx, sr.left, sr.top, sr.width, sr.height);
+        }
+    }
+
+    // 2. Sub-document (iframe / popup) element check
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const main_doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, main_doc);
+    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    const is_subdoc = !jsIsException(od) && isJsObject(od) && isJsObject(main_doc) && !sameJsObject(od, main_doc);
+    if (is_subdoc) {
+        const sr = ioComputeSubdocElementRect(ctx, this_val, od);
+        JS_FreeValue(ctx, od);
+        return makeDOMRectReadOnly(ctx, sr.left, sr.top, sr.width, sr.height);
+    }
+    if (jsIsException(od)) clearPendingException(ctx) else JS_FreeValue(ctx, od);
+
+    // 3. Default main-document path via orig_gbr
+    let empty_args: [0]JSValue = [];
+    const res = unsafe { JS_Call(ctx, orig_gbr, this_val, 0, @ptrCast(&empty_args)) };
+    if (jsIsException(res) || !isJsObject(res)) return res;
+
+    // Compensate dom_binding.cp pre-added win_x/win_y for main-doc native position:fixed elements
+    const win_x = getPropFloat(ctx, global, "scrollX", 0.0);
+    const win_y = getPropFloat(ctx, global, "scrollY", 0.0);
+    if (win_x != 0.0 || win_y != 0.0) {
+        const nid_v = JS_GetPropertyStr(ctx, this_val, "_nid");
+        const has_nid = !jsIsException(nid_v) && toFiniteFloat(ctx, nid_v, 0.0) > 0.0;
+        if (jsIsException(nid_v)) clearPendingException(ctx) else JS_FreeValue(ctx, nid_v);
+        if (has_nid) {
+            const cs = callGetComputedStyle(ctx, this_val);
+            let is_fixed = false;
+            if (isJsObject(cs)) {
+                let pbuf: [24]u8 = undefined;
+                const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
+                is_fixed = std.mem.eql(u8, pos, "fixed");
+            }
+            JS_FreeValue(ctx, cs);
+            if (is_fixed) {
+                const cb = getContainingBlockParent(ctx, this_val);
+                const has_cb = isJsObject(cb);
+                JS_FreeValue(ctx, cb);
+                if (!has_cb) {
+                    const vw = getPropFloat(ctx, global, "innerWidth", 800.0);
+                    const vh = getPropFloat(ctx, global, "innerHeight", 600.0);
+                    let max_sx: f64 = win_x;
+                    let max_sy: f64 = win_y;
+                    if (isJsObject(main_doc)) {
+                        const de = JS_GetPropertyStr(ctx, main_doc, "documentElement");
+                        if (!jsIsException(de) && isJsObject(de)) {
+                            const sw = getPropFloat(ctx, de, "scrollWidth", 0.0);
+                            const sh = getPropFloat(ctx, de, "scrollHeight", 0.0);
+                            if (sw > vw) max_sx = @min(win_x, sw - vw);
+                            if (sh > vh) max_sy = @min(win_y, sh - vh);
+                        }
+                        if (jsIsException(de)) clearPendingException(ctx) else JS_FreeValue(ctx, de);
+                    }
+                    const rx = getPropFloat(ctx, res, "left", 0.0) - max_sx;
+                    const ry = getPropFloat(ctx, res, "top", 0.0) - max_sy;
+                    const rw = getPropFloat(ctx, res, "width", 0.0);
+                    const rh = getPropFloat(ctx, res, "height", 0.0);
+                    JS_FreeValue(ctx, res);
+                    return makeDOMRectReadOnly(ctx, rx, ry, rw, rh);
+                }
+            }
+        }
+    }
+    return res;
 }
 
 // 4x4 column-major matrix for CSS transform projection across iframes
@@ -2348,7 +3340,7 @@ pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
 fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     if (data.targets.items.len == 0) return;
 
-    const now_ms = getNowMs(ctx);
+    const now_ms = getNowMsForObserver(ctx, obs_val);
     if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) <= f64(data.delay)) {
         return;
     }
@@ -2516,7 +3508,19 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
             continue;
         }
 
-        const target_rect = callGetBoundingClientRect(ctx, target);
+        const orig_gbr = ioGetOrigGbrFn(ctx);
+        defer JS_FreeValue(ctx, orig_gbr);
+        let target_rect = callGetBoundingClientRect(ctx, target);
+        {
+            let ttbuf: [32]u8 = undefined;
+            const ttlen = ioGetLowerTagLen(ctx, target, ttbuf[0..]);
+            const ttag = ttbuf[0..ttlen];
+            if (ioIsSvgElemTag(ttag) && JS_IsFunction(ctx, orig_gbr)) {
+                if (sr := ioComputeSvgElementScreenRect(ctx, target, true, orig_gbr)) {
+                    target_rect = sr;
+                }
+            }
+        }
 
         let in_root_tree = true;
         if (root_is_element) {
@@ -2524,6 +3528,11 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         }
 
         let clipped: IoRect? = if (in_root_tree) target_rect else null;
+        if (clipped != null && JS_IsFunction(ctx, orig_gbr)) {
+            if (cp_rect := ioGetSvgClipPathRect(ctx, target, target_doc, orig_gbr)) {
+                clipped = clipIoRect(clipped.?, cp_rect);
+            }
+        }
         if (clipped != null) {
             let anc = getContainingBlockParent(ctx, target);
             while (isJsObject(anc) && !sameJsObject(anc, data.root)) {
@@ -2531,6 +3540,11 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                 const anc_nt = if (jsIsException(anc_nt_v)) 0.0 else toFiniteFloat(ctx, anc_nt_v, 0.0);
                 if (jsIsException(anc_nt_v)) clearPendingException(ctx); else JS_FreeValue(ctx, anc_nt_v);
                 if (anc_nt != 1.0) break;
+
+                let atbuf: [32]u8 = undefined;
+                const atlen = ioGetLowerTagLen(ctx, anc, atbuf[0..]);
+                const atag = atbuf[0..atlen];
+                const anc_is_svg = std.mem.eql(u8, atag, "svg");
 
                 const anc_cs = callGetComputedStyle(ctx, anc);
                 if (isJsObject(anc_cs)) {
@@ -2541,8 +3555,16 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                         clip_x = true;
                         clip_y = true;
                     }
+                    if (anc_is_svg && !clip_x && !clip_y) {
+                        let obuf: [32]u8 = undefined;
+                        const ov = getCssPropTrimmedLower(ctx, anc_cs, "overflow", obuf[0..]);
+                        if (!std.mem.eql(u8, ov, "visible")) {
+                            clip_x = true;
+                            clip_y = true;
+                        }
+                    }
                     if (clip_x || clip_y) {
-                        const ar = getOverflowClipBox(ctx, anc);
+                        const ar = if (anc_is_svg) callGetBoundingClientRect(ctx, anc) else getOverflowClipBox(ctx, anc);
                         const smT = evalIoMarginPx(data.scroll_margin.tokens[0], ar.height);
                         const smR = evalIoMarginPx(data.scroll_margin.tokens[1], ar.width);
                         const smB = evalIoMarginPx(data.scroll_margin.tokens[2], ar.height);
@@ -2589,6 +3611,13 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                     }
                 }
                 JS_FreeValue(ctx, anc_cs);
+
+                if (clipped != null && JS_IsFunction(ctx, orig_gbr)) {
+                    if (cp_rect := ioGetSvgClipPathRect(ctx, anc, target_doc, orig_gbr)) {
+                        clipped = clipIoRect(clipped.?, cp_rect);
+                        if (clipped == null) break;
+                    }
+                }
 
                 const next_anc = getContainingBlockParent(ctx, anc);
                 JS_FreeValue(ctx, anc);
@@ -2680,6 +3709,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                     };
                 }
 
+                const parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "ownerDocument");
                 // Walk overflow-clipped ancestors of iframe in parent document
                 let panc = getContainingBlockParent(ctx, fe);
                 while (clipped != null && isJsObject(panc)) {
@@ -2689,7 +3719,9 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                     if (pnt != 1.0) break;
                     const panc_cs = callGetComputedStyle(ctx, panc);
                     if (isJsObject(panc_cs)) {
-                        const panc_skip_clip = isDisplayTable(ctx, panc_cs);
+                        const panc_skip_clip = isDisplayTable(ctx, panc_cs) ||
+                            (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip) &&
+                            isOverflowPropagatedToViewport(ctx, panc, parent_doc_for_clip));
                         let p_clip_x = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowX");
                         let p_clip_y = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowY");
                         if (!panc_skip_clip && !p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
@@ -2723,6 +3755,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                     panc = next_panc;
                 }
                 JS_FreeValue(ctx, panc);
+                if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
 
                 const parent_doc = JS_GetPropertyStr(ctx, fe, "ownerDocument");
                 JS_FreeValue(ctx, fe);
@@ -2850,7 +3883,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         const res = unsafe { JS_Call(ctx, data.callback, obs_val, 2, @ptrCast(&cb_args)) };
         if (jsIsException(res)) {
             const exc = JS_GetException(ctx);
-            reportObserverError(ctx, exc);
+            reportObserverError(ctx, data.callback, exc);
             JS_FreeValue(ctx, exc);
         } else {
             JS_FreeValue(ctx, res);
@@ -3812,6 +4845,23 @@ pub fn registerObserverClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = JS_SetConstructor(ctx, ro_ctor, ro_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ResizeObserver", ro_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ro_proto);
+
+    // Enhance Element.prototype.getBoundingClientRect for SVG viewBox/transform, sub-doc layout & fixed scroll compensation
+    const el_ctor = JS_GetPropertyStr(ctx, global_obj, "Element");
+    if (!jsIsException(el_ctor) && isJsObject(el_ctor)) {
+        const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+        if (!jsIsException(el_proto) && isJsObject(el_proto)) {
+            const orig_gbr = JS_GetPropertyStr(ctx, el_proto, "getBoundingClientRect");
+            if (!jsIsException(orig_gbr) && JS_IsFunction(ctx, orig_gbr)) {
+                * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_orig_el_gbr", orig_gbr, 0);
+                webidlDefineMethod(ctx, el_proto, "getBoundingClientRect", qjs_obs_get_bounding_client_rect, 0);
+            } else {
+                if (jsIsException(orig_gbr)) clearPendingException(ctx) else JS_FreeValue(ctx, orig_gbr);
+            }
+        }
+        if (jsIsException(el_proto)) clearPendingException(ctx) else JS_FreeValue(ctx, el_proto);
+    }
+    if (jsIsException(el_ctor)) clearPendingException(ctx) else JS_FreeValue(ctx, el_ctor);
 
     registerObservableClasses(ctx, global_obj);
 }

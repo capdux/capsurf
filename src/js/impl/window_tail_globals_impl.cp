@@ -8196,11 +8196,37 @@ fn wtgTdGetOrCreateState(ctx: *JSContext, global: JSValue): JSValue {
     unsafe { * = JS_SetPropertyStr(ctx, state, "val", JS_DupValue(ctx, v)); }
 
     if (wtgIsObj(v)) {
-        const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };
-        const orig_as = unsafe { JS_GetPropertyStr(ctx, v, "action_sequence") };
         const wrapped_flag = unsafe { JS_GetPropertyStr(ctx, v, "__capsurf_wrapped") };
         const already = jsToBool(ctx, wrapped_flag);
         JS_FreeValue(ctx, wrapped_flag);
+
+        // Preserve WPT native runner's automation hooks when testdriver.js replaces window.test_driver_internal.
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const td_sk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_send_keys") };
+        const td_cl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_click") };
+        const td_as = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_action_sequence") };
+        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "in_automation", jsBool(true)); }
+        }
+        if (JS_IsFunction(ctx, td_sk)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "send_keys", td_sk); }
+        } else {
+            JS_FreeValue(ctx, td_sk);
+        }
+        if (!already && JS_IsFunction(ctx, td_cl)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "click", td_cl); }
+        } else {
+            JS_FreeValue(ctx, td_cl);
+        }
+        if (!already && JS_IsFunction(ctx, td_as)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "action_sequence", td_as); }
+        } else {
+            JS_FreeValue(ctx, td_as);
+        }
+
+        const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };
+        const orig_as = unsafe { JS_GetPropertyStr(ctx, v, "action_sequence") };
         if (!already && (JS_IsFunction(ctx, orig_click) || JS_IsFunction(ctx, orig_as))) {
             unsafe { * = JS_SetPropertyStr(ctx, v, "__capsurf_wrapped", jsBool(true)); }
             if (JS_IsFunction(ctx, orig_click)) {
@@ -8256,7 +8282,9 @@ fn installTestDriverInternal(ctx: *JSContext, global: JSValue) {
     const s = unsafe { JS_NewCFunctionData2(ctx, wtgTdInternalSet, "set test_driver_internal", 1, 0, 1, @ptrCast(&s_arr[0])) };
     JS_FreeValue(ctx, state);
     const atom = JS_NewAtom(ctx, "test_driver_internal");
-    const r = JS_DefinePropertyGetSet(ctx, gt, atom, g, s, JS_PROP_CONFIGURABLE);
+    // Non-configurable so wpt_native_runner's Object.defineProperty falls back to assignment,
+    // keeping wtgTdInternalSet active for testdriver.js's bidi.log.entry_added injection.
+    const r = JS_DefinePropertyGetSet(ctx, gt, atom, g, s, JS_PROP_ENUMERABLE);
     if (r < 0) wtgClearExc(ctx);
     JS_FreeAtom(ctx, atom);
 }

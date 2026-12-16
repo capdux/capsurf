@@ -4057,10 +4057,16 @@ fn extWalkScrollDescendants(
     parent: JSValue,
     pad_left_edge: f64,
     pad_top_edge: f64,
+    pad_right_edge: f64,
+    pad_bottom_edge: f64,
     content_right: f64,
     content_bottom: f64,
+    pad_l: f64,
+    pad_t: f64,
     pad_r: f64,
     pad_b: f64,
+    is_neg_x: bool,
+    is_neg_y: bool,
     depth: u32,
     max_w: *f64,
     max_h: *f64,
@@ -4105,20 +4111,42 @@ fn extWalkScrollDescendants(
             let dummy: [1]JSValue = [jsUndefined()];
             const cr = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, child, 0, @ptrCast(&dummy[0])) };
             if (!jsIsException(cr) && cr.tag == JS_TAG_OBJECT) {
+                const cr_lv = JS_GetPropertyStr(ctx, cr, "left");
+                const cr_tv = JS_GetPropertyStr(ctx, cr, "top");
                 const cr_rv = JS_GetPropertyStr(ctx, cr, "right");
                 const cr_bv = JS_GetPropertyStr(ctx, cr, "bottom");
+                const cr_l = extGetFloat64(ctx, cr_lv);
+                const cr_t = extGetFloat64(ctx, cr_tv);
                 const cr_r = extGetFloat64(ctx, cr_rv);
                 const cr_b = extGetFloat64(ctx, cr_bv);
+                JS_FreeValue(ctx, cr_lv);
+                JS_FreeValue(ctx, cr_tv);
                 JS_FreeValue(ctx, cr_rv);
                 JS_FreeValue(ctx, cr_bv);
-                const c_right = extRoundSubpixel4(cr_r - pad_left_edge);
-                const c_bottom = extRoundSubpixel4(cr_b - pad_top_edge);
+                let c_right = extRoundSubpixel4(cr_r - pad_left_edge);
+                let c_bottom = extRoundSubpixel4(cr_b - pad_top_edge);
+                let use_pad_x = pad_r;
+                let use_pad_y = pad_b;
+                if (is_neg_x) {
+                    const neg_x = extRoundSubpixel4(pad_right_edge - cr_l);
+                    if (neg_x > c_right) {
+                        c_right = neg_x;
+                        use_pad_x = pad_l;
+                    }
+                }
+                if (is_neg_y) {
+                    const neg_y = extRoundSubpixel4(pad_bottom_edge - cr_t);
+                    if (neg_y > c_bottom) {
+                        c_bottom = neg_y;
+                        use_pad_y = pad_t;
+                    }
+                }
                 if (depth == 0 && !is_abspos) {
                     if (c_right > content_right + 0.01) {
-                        max_w.* = @max(max_w.*, extRoundSubpixel4(c_right + pad_r));
+                        max_w.* = @max(max_w.*, extRoundSubpixel4(c_right + use_pad_x));
                     }
                     if (c_bottom > content_bottom + 0.01) {
-                        max_h.* = @max(max_h.*, extRoundSubpixel4(c_bottom + pad_b));
+                        max_h.* = @max(max_h.*, extRoundSubpixel4(c_bottom + use_pad_y));
                     }
                 } else {
                     if (c_right > max_w.*) max_w.* = c_right;
@@ -4130,7 +4158,7 @@ fn extWalkScrollDescendants(
             JS_FreeValue(ctx, cr);
 
             if (!clips_x || !clips_y) {
-                extWalkScrollDescendants(ctx, st, global, gcs, child, pad_left_edge, pad_top_edge, content_right, content_bottom, pad_r, pad_b, depth + 1, max_w, max_h);
+                extWalkScrollDescendants(ctx, st, global, gcs, child, pad_left_edge, pad_top_edge, pad_right_edge, pad_bottom_edge, content_right, content_bottom, pad_l, pad_t, pad_r, pad_b, is_neg_x, is_neg_y, depth + 1, max_w, max_h);
             }
         }
 
@@ -4234,6 +4262,16 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
         if (has_any_child) return out;
     }
 
+    // Measure scrollable overflow in un-stuck normal-flow coordinates so sticky descendants
+    // reserve their in-flow space in the scroll container's overflow area.
+    const prev_ign_v = JS_GetPropertyStr(ctx, global, "__capsurf_ignore_sticky");
+    const prev_ign = extIsTruthy(ctx, prev_ign_v);
+    JS_FreeValue(ctx, prev_ign_v);
+    * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(true));
+    defer {
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(prev_ign));
+    }
+
     let dummy: [1]JSValue = [jsUndefined()];
     const r = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, el, 0, @ptrCast(&dummy[0])) };
     if (jsIsException(r)) {
@@ -4261,6 +4299,8 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     const bdr_r = extGetCssPxProp(ctx, cs, "borderRightWidth");
     const bdr_t = extGetCssPxProp(ctx, cs, "borderTopWidth");
     const bdr_b = extGetCssPxProp(ctx, cs, "borderBottomWidth");
+    const pad_l = extGetCssPxProp(ctx, cs, "paddingLeft");
+    const pad_t = extGetCssPxProp(ctx, cs, "paddingTop");
     const pad_r = extGetCssPxProp(ctx, cs, "paddingRight");
     const pad_b = extGetCssPxProp(ctx, cs, "paddingBottom");
 
@@ -4284,9 +4324,13 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     if (has_el_child && !is_svg) {
         const pad_left_edge = r_left + bdr_l;
         const pad_top_edge = r_top + bdr_t;
+        const pad_right_edge = pad_left_edge + eff_pad_w;
+        const pad_bottom_edge = pad_top_edge + eff_pad_h;
         const content_right = @max(0.0, extRoundSubpixel4(eff_pad_w - pad_r));
         const content_bottom = @max(0.0, extRoundSubpixel4(eff_pad_h - pad_b));
-        extWalkScrollDescendants(ctx, st, global, gcs, el, pad_left_edge, pad_top_edge, content_right, content_bottom, pad_r, pad_b, 0, &max_w, &max_h);
+        const is_neg_x = extIsNegativeScrollAxis(ctx, global, el, false);
+        const is_neg_y = extIsNegativeScrollAxis(ctx, global, el, true);
+        extWalkScrollDescendants(ctx, st, global, gcs, el, pad_left_edge, pad_top_edge, pad_right_edge, pad_bottom_edge, content_right, content_bottom, pad_l, pad_t, pad_r, pad_b, is_neg_x, is_neg_y, 0, &max_w, &max_h);
     }
 
     out.use_orig = false;
@@ -4610,10 +4654,35 @@ fn extGetPositiveAttrPx(ctx: *JSContext, el: JSValue, attr: []const u8): f64 {
     return 0.0;
 }
 
-fn extParseTransformScale(s: []const u8, out_sx: *f64, out_sy: *f64, out_tx: *f64, out_ty: *f64) {
+fn extParseAngleRad(s: []const u8): f64 {
+    const t = extAsciiTrim(s);
+    const v = extParseFloatPrefix(t);
+    if (!extIsFinite(v)) return 0.0;
+    if (std.mem.endsWith(u8, t, "turn")) return v * 2.0 * std.math.pi;
+    if (std.mem.endsWith(u8, t, "grad")) return v * std.math.pi / 200.0;
+    if (std.mem.endsWith(u8, t, "rad")) return v;
+    return v * std.math.pi / 180.0;
+}
+
+fn extTransformIsNativeTranslate(s: []const u8): bool {
+    const trimmed = extAsciiTrim(s);
+    if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "none")) return false;
+    const open_idx = std.mem.indexOfScalar(u8, trimmed, '(') orelse return false;
+    const close_idx = std.mem.indexOfScalarPos(u8, trimmed, open_idx + 1, ')') orelse return false;
+    // Only single translate*() function is handled by cascade.cp / moli_adapter.cp
+    if (extAsciiTrim(trimmed[close_idx + 1 ..]).len != 0) return false;
+    const fn_name = extAsciiTrim(trimmed[0..open_idx]);
+    return std.ascii.eqlIgnoreCase(fn_name, "translate") ||
+        std.ascii.eqlIgnoreCase(fn_name, "translateX") ||
+        std.ascii.eqlIgnoreCase(fn_name, "translateY") ||
+        std.ascii.eqlIgnoreCase(fn_name, "translate3d");
+}
+
+fn extParseTransformScale(s: []const u8, skip_translate: bool, out_sx: *f64, out_sy: *f64, out_tx: *f64, out_ty: *f64) {
     const trimmed = extAsciiTrim(s);
     if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "none")) return;
     let pos: usize = 0;
+    let active_persp: f64 = 0.0;
     while (pos < trimmed.len) {
         const paren_opt = std.mem.indexOfScalarPos(u8, trimmed, pos, '(');
         const paren_idx = paren_opt orelse break;
@@ -4644,6 +4713,22 @@ fn extParseTransformScale(s: []const u8, out_sx: *f64, out_sy: *f64, out_tx: *f6
         } else if (std.mem.eql(u8, fn_name, "scaleY")) {
             const v = extParseFloatPrefix(extAsciiTrim(inner));
             if (extIsFinite(v)) out_sy.* *= v;
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "rotateX")) {
+            const rad = extParseAngleRad(inner);
+            out_sy.* *= @abs(@cos(rad));
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "rotateY")) {
+            const rad = extParseAngleRad(inner);
+            out_sx.* *= @abs(@cos(rad));
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "perspective")) {
+            const pv = extParseFloatPrefix(extAsciiTrim(inner));
+            if (extIsFinite(pv) && pv > 0.0) active_persp = pv;
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "translateZ")) {
+            const tz = extParseFloatPrefix(extAsciiTrim(inner));
+            if (active_persp > 0.0 && extIsFinite(tz) && active_persp > tz) {
+                const ps = active_persp / (active_persp - tz);
+                out_sx.* *= ps;
+                out_sy.* *= ps;
+            }
         } else if (std.mem.eql(u8, fn_name, "matrix")) {
             let it = std.mem.tokenizeAny(u8, inner, " ,\t\n\r\x0c");
             let vals: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -4667,11 +4752,115 @@ fn extParseTransformScale(s: []const u8, out_sx: *f64, out_sy: *f64, out_tx: *f6
                     out_sx.* *= @sqrt(a * a + b * b);
                     out_sy.* *= @sqrt(c * c + d * d);
                 }
-                if (extIsFinite(tx)) out_tx.* += tx;
-                if (extIsFinite(ty)) out_ty.* += ty;
+                if (!skip_translate) {
+                    if (extIsFinite(tx)) out_tx.* += tx;
+                    if (extIsFinite(ty)) out_ty.* += ty;
+                }
+            }
+        } else if (std.mem.eql(u8, fn_name, "matrix3d")) {
+            let it = std.mem.tokenizeAny(u8, inner, " ,\t\n\r\x0c");
+            let vals: [16]f64 = [0.0; 16];
+            let count: usize = 0;
+            while (count < 16) {
+                const tok = it.next() orelse break;
+                vals[count] = extParseFloatPrefix(tok);
+                count += 1;
+            }
+            if (count == 16) {
+                const m15 = vals[15];
+                const w_div = if (extIsFinite(m15) && @abs(m15) > 1.0e-6) m15 else 1.0;
+                const sx_v = @sqrt(vals[0] * vals[0] + vals[1] * vals[1]) / @abs(w_div);
+                const sy_v = @sqrt(vals[4] * vals[4] + vals[5] * vals[5]) / @abs(w_div);
+                if (extIsFinite(sx_v)) out_sx.* *= sx_v;
+                if (extIsFinite(sy_v)) out_sy.* *= sy_v;
+                if (!skip_translate) {
+                    const tx = vals[12] / w_div;
+                    const ty = vals[13] / w_div;
+                    if (extIsFinite(tx)) out_tx.* += tx;
+                    if (extIsFinite(ty)) out_ty.* += ty;
+                }
             }
         }
         pos = close_idx + 1;
+    }
+}
+
+fn extGetElementTransformScale(ctx: *JSContext, cur: JSValue, gcs: JSValue, win: JSValue, out_sx: *f64, out_sy: *f64, out_tx: *f64, out_ty: *f64) {
+    let inline_buf: [256]u8 = [0; 256];
+    let inline_str: []const u8 = "";
+    const st_obj = JS_GetPropertyStr(ctx, cur, "style");
+    if (st_obj.tag == JS_TAG_OBJECT) {
+        const ilen = extGetPropStringLen(ctx, st_obj, "transform", inline_buf[0..]);
+        inline_str = extAsciiTrim(inline_buf[0..ilen]);
+    }
+    JS_FreeValue(ctx, st_obj);
+    const skip_translate = extTransformIsNativeTranslate(inline_str);
+
+    let applied = false;
+    if (JS_IsFunction(ctx, gcs)) {
+        let args: [1]JSValue = [cur];
+        const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
+        if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+            let tbuf: [256]u8 = [0; 256];
+            const tlen = extGetPropStringLen(ctx, cs, "transform", tbuf[0..]);
+            const tstr = extAsciiTrim(tbuf[0..tlen]);
+            if (tstr.len > 0 && !std.mem.eql(u8, tstr, "none")) {
+                extParseTransformScale(tstr, skip_translate, out_sx, out_sy, out_tx, out_ty);
+                applied = true;
+            }
+        } else if (jsIsException(cs)) {
+            extClearExc(ctx);
+        }
+        JS_FreeValue(ctx, cs);
+    }
+    if (!applied && inline_str.len > 0 && !std.mem.eql(u8, inline_str, "none")) {
+        extParseTransformScale(inline_str, skip_translate, out_sx, out_sy, out_tx, out_ty);
+    }
+}
+
+fn extGetTransformOriginPx(ctx: *JSContext, el: JSValue, gcs: JSValue, win: JSValue, w: f64, h: f64, out_ox: *f64, out_oy: *f64) {
+    out_ox.* = w * 0.5;
+    out_oy.* = h * 0.5;
+    if (!JS_IsFunction(ctx, gcs)) return;
+    let args: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return;
+    let obuf: [64]u8 = [0; 64];
+    const olen = extGetPropStringLen(ctx, cs, "transformOrigin", obuf[0..]);
+    const ostr = extAsciiTrim(obuf[0..olen]);
+    if (ostr.len == 0) return;
+    let it = std.mem.tokenizeAny(u8, ostr, " \t\n\r\x0c");
+    if (t0 := it.next()) {
+        if (std.mem.endsWith(u8, t0, "px")) {
+            const v0 = extParseFloatPrefix(t0);
+            if (extIsFinite(v0)) out_ox.* = v0;
+        } else if (std.mem.endsWith(u8, t0, "%")) {
+            const v0 = extParseFloatPrefix(t0);
+            if (extIsFinite(v0)) out_ox.* = w * v0 / 100.0;
+        } else if (std.ascii.eqlIgnoreCase(t0, "left")) {
+            out_ox.* = 0.0;
+        } else if (std.ascii.eqlIgnoreCase(t0, "right")) {
+            out_ox.* = w;
+        }
+    }
+    if (t1 := it.next()) {
+        if (std.mem.endsWith(u8, t1, "px")) {
+            const v1 = extParseFloatPrefix(t1);
+            if (extIsFinite(v1)) out_oy.* = v1;
+        } else if (std.mem.endsWith(u8, t1, "%")) {
+            const v1 = extParseFloatPrefix(t1);
+            if (extIsFinite(v1)) out_oy.* = h * v1 / 100.0;
+        } else if (std.ascii.eqlIgnoreCase(t1, "top")) {
+            out_oy.* = 0.0;
+        } else if (std.ascii.eqlIgnoreCase(t1, "bottom")) {
+            out_oy.* = h;
+        }
     }
 }
 
@@ -4688,37 +4877,7 @@ fn extGetAncestorTransformScale(ctx: *JSContext, el: JSValue, gcs: JSValue, win:
         const nt = extGetInt32(ctx, nt_v);
         JS_FreeValue(ctx, nt_v);
         if (nt != 1) break;
-
-        let applied = false;
-        if (JS_IsFunction(ctx, gcs)) {
-            let args: [1]JSValue = [cur];
-            const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
-            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
-                let tbuf: [256]u8 = [0; 256];
-                const tlen = extGetPropStringLen(ctx, cs, "transform", tbuf[0..]);
-                const tstr = extAsciiTrim(tbuf[0..tlen]);
-                if (tstr.len > 0 && !std.mem.eql(u8, tstr, "none")) {
-                    extParseTransformScale(tstr, out_sx, out_sy, out_tx, out_ty);
-                    applied = true;
-                }
-            } else if (jsIsException(cs)) {
-                extClearExc(ctx);
-            }
-            JS_FreeValue(ctx, cs);
-        }
-        if (!applied) {
-            const st_obj = JS_GetPropertyStr(ctx, cur, "style");
-            if (st_obj.tag == JS_TAG_OBJECT) {
-                let tbuf: [256]u8 = [0; 256];
-                const tlen = extGetPropStringLen(ctx, st_obj, "transform", tbuf[0..]);
-                const tstr = extAsciiTrim(tbuf[0..tlen]);
-                if (tstr.len > 0 && !std.mem.eql(u8, tstr, "none")) {
-                    extParseTransformScale(tstr, out_sx, out_sy, out_tx, out_ty);
-                }
-            }
-            JS_FreeValue(ctx, st_obj);
-        }
-
+        extGetElementTransformScale(ctx, cur, gcs, win, out_sx, out_sy, out_tx, out_ty);
         let next = JS_GetPropertyStr(ctx, cur, "parentElement");
         if (next.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, next);
@@ -4731,12 +4890,57 @@ fn extGetAncestorTransformScale(ctx: *JSContext, el: JSValue, gcs: JSValue, win:
 }
 
 fn extMakeScaledDomRect(ctx: *JSContext, el: JSValue, gcs: JSValue, win: JSValue, x: f64, y: f64, w: f64, h: f64): JSValue {
-    let sx: f64 = 1.0;
-    let sy: f64 = 1.0;
-    let tx: f64 = 0.0;
-    let ty: f64 = 0.0;
-    extGetAncestorTransformScale(ctx, el, gcs, win, &sx, &sy, &tx, &ty);
-    return extMakeDomRect(ctx, x * sx + tx, y * sy + ty, w * sx, h * sy);
+    let self_sx: f64 = 1.0;
+    let self_sy: f64 = 1.0;
+    let self_tx: f64 = 0.0;
+    let self_ty: f64 = 0.0;
+    let anc_sx: f64 = 1.0;
+    let anc_sy: f64 = 1.0;
+    let anc_tx: f64 = 0.0;
+    let anc_ty: f64 = 0.0;
+
+    if (el.tag == JS_TAG_OBJECT) {
+        let cur = JS_DupValue(ctx, el);
+        let depth: usize = 0;
+        while (cur.tag == JS_TAG_OBJECT && depth < 256) : (depth += 1) {
+            const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+            const nt = extGetInt32(ctx, nt_v);
+            JS_FreeValue(ctx, nt_v);
+            if (nt != 1) break;
+
+            if (depth == 0) {
+                extGetElementTransformScale(ctx, cur, gcs, win, &self_sx, &self_sy, &self_tx, &self_ty);
+            } else {
+                extGetElementTransformScale(ctx, cur, gcs, win, &anc_sx, &anc_sy, &anc_tx, &anc_ty);
+            }
+
+            let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+            if (next.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, next);
+                next = JS_GetPropertyStr(ctx, cur, "parentNode");
+            }
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+
+    let rx = x;
+    let ry = y;
+    let rw = w;
+    let rh = h;
+    if (self_sx != 1.0 || self_sy != 1.0) {
+        let ox: f64 = w * 0.5;
+        let oy: f64 = h * 0.5;
+        extGetTransformOriginPx(ctx, el, gcs, win, w, h, &ox, &oy);
+        rx = x + ox * (1.0 - self_sx);
+        ry = y + oy * (1.0 - self_sy);
+        rw = w * self_sx;
+        rh = h * self_sy;
+    }
+    rx += self_tx;
+    ry += self_ty;
+    return extMakeDomRect(ctx, rx * anc_sx + anc_tx, ry * anc_sy + anc_ty, rw * anc_sx, rh * anc_sy);
 }
 
 fn extGetShadowEffectiveTextLen(ctx: *JSContext, el: JSValue): usize {

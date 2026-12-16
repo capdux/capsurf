@@ -6072,3 +6072,7 @@
 ### Phase 1709 (2026-12-16)
 - **回归门禁精准止损**：5 路并行 WPT 验收 23s 跑完 389 文件；门禁瞬间定位 1709A 4 个布局/渲染文件 `0` 新增且触发 `outside-marker-covered-by-relpos-block-link.html` 回退，直接单批 `git checkout --` 回滚，完整保留 1709B `+4 PASS / 0 REG`，一举突破 `10,300 PASS` 并拿下 `user-timing/ 36/36` 新满贯目录。
 - **Console BiDi 根因定位**：`console/` 5 项失败均报错 `bidi.log.entry_added.subscribe is not implemented by testdriver-vendor.js`，说明 `testdriver.js` 加载后需由 `test/wpt/wpt_native_cli.cp` 提供的 `testdriver-vendor.js` 挂载 BiDi hook，而非仅靠 window 早期初始化。
+
+### Phase 1710–1711 (2026-12-16)
+- **四路合批单次构建提速范式落地**：1710A/1710B 完成后无缝补位 1711A/1711B（全程保持 2 路并行且 8 个修改文件 100% 物理隔离），最终仅用 **1 次 24s 增量构建** + **1 次 5 路并行 WPT 验收**即一次性净增 **+30 PASS**（`+35/-5`），将 `intersection-observer/` 从 `76/111` 推至 `90/111` 踢出 Top 12，`console/` 拿下 `12/13`（全部 12 项可跑满贯）。
+- **下轮回退清理备注**：`dom_binding.cp` 的 sticky `padding` 改动带来 4 项 `position-sticky-table-*` 回退，`observer_impl.cp` 带来 1 项 `fixed-position-iframe-scroll` 回退，均已记入下轮顺手收口。

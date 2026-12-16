@@ -7444,6 +7444,35 @@ fn td_buildTaffySubtree(
             }
         }
 
+        // CSS Grid §6.1 / Writing Modes: When an orthogonal vertical-writing-mode grid item
+        // has `height: auto` and is stretched into a definite row track (e.g. `grid-auto-rows: 50px`),
+        // materialize its definite stretched height so vertical text wraps at the row track height
+        // during column track sizing.
+        if (def_row && node.kind != .Replaced && style.size.height.isAuto()
+            && !style.margin.top.isAuto() && !style.margin.bottom.isAuto())
+        {
+            const item_wm_g = td_getNodeWritingMode(ctx, if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node);
+            if (item_wm_g == .VerticalLr || item_wm_g == .VerticalRl) {
+                const eff_a_stretch_v = (style.align_self == .Stretch)
+                    || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
+                if (eff_a_stretch_v) {
+                    if (ph := parent_avail_h) {
+                        if (std.math.isFinite(ph) && ph >= 0.0) {
+                            const m_basis_v = if (std.math.isFinite(parent_avail_w)) parent_avail_w else 0.0;
+                            const mt_v = style.margin.top.resolveOrZero(m_basis_v);
+                            const mb_v = style.margin.bottom.resolveOrZero(m_basis_v);
+                            const pb_h_v: f32 = if (style.box_sizing == .ContentBox)
+                                (style.padding.top.resolveOrZero(m_basis_v) + style.padding.bottom.resolveOrZero(m_basis_v)
+                                    + style.border.top.resolveOrZero(m_basis_v) + style.border.bottom.resolveOrZero(m_basis_v))
+                            else
+                                0.0;
+                            style.size.height = taffy.Dimension.length(@max(0.0, ph - mt_v - mb_v - pb_h_v));
+                        }
+                    }
+                }
+            }
+        }
+
         // CSS Align 3 / CSS Grid §10.6: Intercept grid item baseline alignment so Pass 2 applies
         // true first/last text baseline shims instead of Taffy's synthesized bottom-edge fallback.
         let eff_is_first_bl = false;
@@ -7657,6 +7686,19 @@ fn td_buildTaffySubtree(
                     if (td_gridItemSpansMultiWithFlex(style.grid_template_columns, c_gp_opt, true)) {
                         child_grid_flags |= 16;
                     }
+                } else if (auto_col_w := td_resolveDefiniteSingleTrack(style.grid_auto_columns, if (std.math.isFinite(cur_avail_w)) cur_avail_w else null)) {
+                    let col_span: usize = 1;
+                    if (gp := c_gp_opt) {
+                        if (gp.col_start > 0 && gp.col_end > gp.col_start) {
+                            col_span = @intCast(gp.col_end - gp.col_start);
+                        } else if (gp.col_span > 1) {
+                            col_span = @intCast(gp.col_span);
+                        }
+                    }
+                    const c_gap = style.gap.width.resolveOrZero(if (std.math.isFinite(cur_avail_w)) cur_avail_w else 0.0);
+                    child_avail_w = auto_col_w * @as(f32, @floatFromInt(col_span)) + c_gap * @as(f32, @floatFromInt(col_span - 1));
+                    child_cb_w = child_avail_w;
+                    child_grid_flags |= 1;
                 }
                 if (style.grid_template_rows.len > 0) {
                     if (row_h := td_resolveDefiniteGridRowAreaHeight(&style, c_gp_opt, cur_avail_h)) {
@@ -7669,6 +7711,18 @@ fn td_buildTaffySubtree(
                     if (td_gridItemSpansMultiWithFlex(style.grid_template_rows, c_gp_opt, false)) {
                         child_grid_flags |= 32;
                     }
+                } else if (auto_row_h := td_resolveDefiniteSingleTrack(style.grid_auto_rows, cur_avail_h)) {
+                    let row_span: usize = 1;
+                    if (gp := c_gp_opt) {
+                        if (gp.row_start > 0 && gp.row_end > gp.row_start) {
+                            row_span = @intCast(gp.row_end - gp.row_start);
+                        } else if (gp.row_span > 1) {
+                            row_span = @intCast(gp.row_span);
+                        }
+                    }
+                    const r_gap = style.gap.height.resolveOrZero(cur_avail_h ?? 0.0);
+                    child_avail_h = auto_row_h * @as(f32, @floatFromInt(row_span)) + r_gap * @as(f32, @floatFromInt(row_span - 1));
+                    child_grid_flags |= 2;
                 } else if (cur_avail_h != null
                     && (style.align_content == null || style.align_content == .Stretch)
                     && style.grid_auto_rows.kind == .Auto)
@@ -9829,7 +9883,11 @@ fn td_projectSubtree(
             }
         }
     }
+    let pre_fixed_loc: taffy.Point(f32) = { x: 0.0, y: 0.0 };
     if (node.style.position == .Fixed) {
+        if (pre_lay := ctx.taffy_tree.layout(tid) catch null) {
+            pre_fixed_loc = pre_lay.location;
+        }
         const TSize = taffy.Size;
         const TAvail = taffy.AvailableSpace;
         const fixed_avail = TSize<TAvail>{
@@ -9850,6 +9908,9 @@ fn td_projectSubtree(
     }
 
     let t_layout = ctx.taffy_tree.layout(tid)?;
+    if (node.style.position == .Fixed) {
+        t_layout.location = pre_fixed_loc;
+    }
     let wrap_x: f32 = 0.0;
     let wrap_y: f32 = 0.0;
     const wrap_idx: usize = @as(usize, box_id);
@@ -12449,6 +12510,10 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 (seed_lay.location.y - seed_lay.margin.top)
         );
 
+        const seed_node = &ctx.box_tree.nodes.items[@as(usize, seed.item_box_id)];
+        const seed_eff_dom = if (seed_node.dom_node != NULL_NODE) seed_node.dom_node else seed_node.owner_dom_node;
+        const seed_wm = td_getNodeWritingMode(ctx, seed_eff_dom);
+
         let grp_idx: [64]usize = [0; 64];
         let grp_metric: [64]f32 = [0.0; 64];
         let grp_cnt: usize = 0;
@@ -12474,17 +12539,22 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                     (lay.location.y - lay.margin.top)
             );
             if (@abs(track_pos - seed_track_pos) > 0.5) continue;
-            visited[j] = true;
 
             const item_node = &ctx.box_tree.nodes.items[@as(usize, rec.item_box_id)];
+            const eff_dom = if (item_node.dom_node != NULL_NODE) item_node.dom_node else item_node.owner_dom_node;
+            const item_wm = td_getNodeWritingMode(ctx, eff_dom);
+            if (rec.is_row_axis && ((seed_wm == .VerticalLr && item_wm == .VerticalRl) || (seed_wm == .VerticalRl && item_wm == .VerticalLr))) {
+                continue;
+            }
+            visited[j] = true;
+
             const ov_suppress = item_node.style.overflow_x != .Visible || item_node.style.overflow_y != .Visible;
+            const is_vrl = (item_wm == .VerticalRl);
+            const is_vert = (item_wm == .VerticalLr || is_vrl);
             let metric: f32 = 0.0;
             if (rec.is_row_axis) {
-                const eff_dom = if (item_node.dom_node != NULL_NODE) item_node.dom_node else item_node.owner_dom_node;
-                const item_wm = td_getNodeWritingMode(ctx, eff_dom);
-                const is_vrl = (item_wm == .VerticalRl);
-                const is_vert = (item_wm == .VerticalLr || is_vrl);
-                const synth_bl_x: f32 = if (is_vrl) (lay.size.width + lay.margin.right) else (if (rec.is_last_baseline) (lay.size.width + lay.margin.right) else 0.0);
+                // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box edge.
+                const synth_bl_x: f32 = if (is_vrl) lay.size.width else (if (rec.is_last_baseline) lay.size.width else 0.0);
                 let bl_x: f32 = synth_bl_x;
                 if (!ov_suppress && item_node.kind != .Replaced && is_vert) {
                     bl_x = td_findVerticalBaselineOffset(ctx, rec.item_box_id, is_vrl, rec.is_last_baseline, 0) ?? synth_bl_x;
@@ -12494,9 +12564,11 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 else
                     (lay.margin.left + bl_x);
             } else {
-                const synth_bl = lay.size.height + lay.margin.bottom;
+                // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box bottom edge;
+                // orthogonal vertical items do not have a horizontal baseline and must synthesize one.
+                const synth_bl = lay.size.height;
                 let bl: f32 = synth_bl;
-                if (!ov_suppress && item_node.kind != .Replaced) {
+                if (!ov_suppress && item_node.kind != .Replaced && !is_vert) {
                     if (rec.is_last_baseline) {
                         bl = td_findLastInFlowBaselineOffset(ctx, rec.item_box_id, 0) ?? synth_bl;
                     } else {

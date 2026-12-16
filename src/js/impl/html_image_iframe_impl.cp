@@ -3188,6 +3188,62 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    OopifWorker.prototype = pageGlobal.Worker.prototype;
             \\    win.Worker = OopifWorker;
             \\  }
+            \\  if (typeof pageGlobal.Function === "function" && (!win.Function || win.Function === pageGlobal.Function)) {
+            \\    var BaseFn = pageGlobal.Function;
+            \\    var FrameFunction = function Function() {
+            \\      var fn = BaseFn.apply(null, arguments);
+            \\      if (typeof fn === "function") {
+            \\        try { Object.defineProperty(fn, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\        if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
+            \\          try { globalThis.__capsurf_setCallbackRealm(fn, win); } catch (_) {}
+            \\        }
+            \\      }
+            \\      return fn;
+            \\    };
+            \\    FrameFunction.prototype = BaseFn.prototype;
+            \\    Object.setPrototypeOf(FrameFunction, BaseFn);
+            \\    markNativeFn(FrameFunction, "Function");
+            \\    win.Function = FrameFunction;
+            \\  }
+            \\  if (!win.performance || win.performance === pageGlobal.performance) {
+            \\    try {
+            \\      var basePerf = pageGlobal.performance;
+            \\      var startPerfNow = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
+            \\      var baseTimeOrigin = (basePerf && typeof basePerf.timeOrigin === "number") ? basePerf.timeOrigin : Date.now();
+            \\      var framePerf = Object.create(basePerf || Object.prototype);
+            \\      Object.defineProperty(framePerf, "timeOrigin", { value: baseTimeOrigin + startPerfNow, enumerable: true, configurable: true });
+            \\      framePerf.now = function now() {
+            \\        var cur = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
+            \\        var diff = cur - startPerfNow;
+            \\        return diff > 0 ? diff : 0;
+            \\      };
+            \\      win.performance = framePerf;
+            \\    } catch (_) {}
+            \\  }
+            \\  if (typeof pageGlobal.IntersectionObserver === "function" && (!win.IntersectionObserver || win.IntersectionObserver === pageGlobal.IntersectionObserver)) {
+            \\    var BaseIO = pageGlobal.IntersectionObserver;
+            \\    var FrameIO = function IntersectionObserver(cb, opts) {
+            \\      var inst = new BaseIO(cb, opts);
+            \\      try { Object.defineProperty(inst, "__capsurf_ownerWindow", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\      return inst;
+            \\    };
+            \\    FrameIO.prototype = BaseIO.prototype;
+            \\    Object.setPrototypeOf(FrameIO, BaseIO);
+            \\    markNativeFn(FrameIO, "IntersectionObserver");
+            \\    win.IntersectionObserver = FrameIO;
+            \\  }
+            \\  if (win.reportError === undefined) {
+            \\    win.reportError = function reportError(err) {
+            \\      var msg = (err && err.message) ? String(err.message) : String(err);
+            \\      if (typeof win.onerror === "function") {
+            \\        try { win.onerror(msg, "", 0, 0, err); } catch (_) {}
+            \\        return;
+            \\      }
+            \\      if (typeof pageGlobal.ErrorEvent === "function" && typeof win.dispatchEvent === "function") {
+            \\        try { win.dispatchEvent(new pageGlobal.ErrorEvent("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
+            \\      }
+            \\    };
+            \\  }
             \\  if (win.onhashchange === undefined) win.onhashchange = null;
             \\  if (win.onpopstate === undefined) win.onpopstate = null;
             \\  if (win.onmessage === undefined) win.onmessage = null;
@@ -4153,25 +4209,33 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    var sw = vw;
             \\    var sh = vh;
             \\    var doc = contentWindow.document;
-            \\    var de = doc && doc.documentElement;
-            \\    if (de) {
-            \\      try {
-            \\        var dsw = Number(de.scrollWidth);
-            \\        var dsh = Number(de.scrollHeight);
-            \\        if (Number.isFinite(dsw) && dsw > sw) sw = dsw;
-            \\        if (Number.isFinite(dsh) && dsh > sh) sh = dsh;
-            \\      } catch (_) {}
-            \\    }
-            \\    if ((sw <= vw || sh <= vh) && doc && doc.body && doc.body.children) {
-            \\      var ch = doc.body.children;
-            \\      for (var ci = 0; ci < ch.length; ci++) {
-            \\        var c = ch[ci];
-            \\        if (!c || !c.style) continue;
-            \\        var cw = parseFloat(c.style.width);
-            \\        var chh = parseFloat(c.style.height);
-            \\        if (Number.isFinite(cw) && cw > sw) sw = cw;
-            \\        if (Number.isFinite(chh) && chh > sh) sh = chh;
+            \\    var body = doc && doc.body;
+            \\    if (body && body.children && body.children.length > 0) {
+            \\      var sumH = 0;
+            \\      var maxRight = 0;
+            \\      var maxBottom = 0;
+            \\      for (var ci = 0; ci < body.children.length; ci++) {
+            \\        var c = body.children[ci];
+            \\        if (!c) continue;
+            \\        if (typeof c.getBoundingClientRect === "function") {
+            \\          try {
+            \\            var cr = c.getBoundingClientRect();
+            \\            var absR = cr.right + frameScrollX;
+            \\            var absB = cr.bottom + frameScrollY;
+            \\            if (Number.isFinite(absR) && absR > maxRight) maxRight = absR;
+            \\            if (Number.isFinite(absB) && absB > maxBottom) maxBottom = absB;
+            \\          } catch (_) {}
+            \\        }
+            \\        if (c.style) {
+            \\          var cw = parseFloat(c.style.width);
+            \\          var chh = parseFloat(c.style.height);
+            \\          if (Number.isFinite(cw) && cw > sw) sw = cw;
+            \\          if (Number.isFinite(chh) && chh > 0) sumH += chh;
+            \\        }
             \\      }
+            \\      if (maxRight > sw) sw = maxRight;
+            \\      if (maxBottom > sh) sh = maxBottom;
+            \\      if (sumH > sh) sh = sumH;
             \\    }
             \\    return [Math.max(0, sw - vw), Math.max(0, sh - vh)];
             \\  }
@@ -4448,6 +4512,58 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        } catch (e) {}
             \\      }
             \\      try { Object.defineProperty(newDoc, "defaultView", { value: iframeEl._contentWindow, configurable: true }); } catch (e) {}
+            \\      if (newDoc.documentElement) {
+            \\        (function (de, cWin) {
+            \\          try {
+            \\            Object.defineProperty(de, "clientWidth", {
+            \\              get: function () { return Number(cWin.innerWidth) || 300; },
+            \\              configurable: true
+            \\            });
+            \\            Object.defineProperty(de, "clientHeight", {
+            \\              get: function () { return Number(cWin.innerHeight) || 150; },
+            \\              configurable: true
+            \\            });
+            \\            Object.defineProperty(de, "scrollHeight", {
+            \\              get: function () {
+            \\                var vh = Number(cWin.innerHeight) || 150;
+            \\                var sh = vh;
+            \\                var b = newDoc.body;
+            \\                if (b && b.children) {
+            \\                  var sy = Number(cWin.scrollY) || 0;
+            \\                  for (var bi = 0; bi < b.children.length; bi++) {
+            \\                    var ch = b.children[bi];
+            \\                    if (ch && typeof ch.getBoundingClientRect === "function") {
+            \\                      var r = ch.getBoundingClientRect();
+            \\                      if (Number.isFinite(r.bottom + sy) && r.bottom + sy > sh) sh = r.bottom + sy;
+            \\                    }
+            \\                  }
+            \\                }
+            \\                return Math.round(sh);
+            \\              },
+            \\              configurable: true
+            \\            });
+            \\            Object.defineProperty(de, "scrollWidth", {
+            \\              get: function () {
+            \\                var vw = Number(cWin.innerWidth) || 300;
+            \\                var sw = vw;
+            \\                var b = newDoc.body;
+            \\                if (b && b.children) {
+            \\                  var sx = Number(cWin.scrollX) || 0;
+            \\                  for (var bi = 0; bi < b.children.length; bi++) {
+            \\                    var ch = b.children[bi];
+            \\                    if (ch && typeof ch.getBoundingClientRect === "function") {
+            \\                      var r = ch.getBoundingClientRect();
+            \\                      if (Number.isFinite(r.right + sx) && r.right + sx > sw) sw = r.right + sx;
+            \\                    }
+            \\                  }
+            \\                }
+            \\                return Math.round(sw);
+            \\              },
+            \\              configurable: true
+            \\            });
+            \\          } catch (_) {}
+            \\        })(newDoc.documentElement, iframeEl._contentWindow);
+            \\      }
             \\    }
             \\    newDoc._iframeElement = iframeEl;
             \\    iframeEl._contentDocument = newDoc;

@@ -8555,3 +8555,10 @@
 - `src/js/impl/observable_impl.cp`: `inspect()` FIFO `addAbortAlgorithm` ordering and unhandled rejection reporting on `Observable.from` async-iterable abort.
 - `src/js/impl/window_tail_globals_impl.cp`: Native WebDriver BiDi `log.entry_added` subscriber registry + Console §2.2.1 Formatter (fixing Zig 0.17 `ArrayListUnmanaged(u8).empty`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,301/11,795 = 87.3%`, `FAIL=1,393`, `subtests PASS=1,630,743`).
+
+## Phase 1710–1711 (2026-12-16) — 4-Subagent Batch Surge (`+35 PASS / -5 REG = +30 NET`, `10,331 PASS = 87.6%`!)
+- `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`: Non-configurable `test_driver_internal` setter preserving native BiDi `log.entry_added` + runner automation (`console/` 12/13, +5, 100% runnable); 2-arg `Window.scroll/scrollTo/scrollBy` overload validation.
+- `src/js/impl/observer_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Native CP SVG geometry/viewBox/stroke/`<clipPath>` engine, subdocument body 8px margin & frame scroll bounds, `position: fixed` double-scroll fix, `will-change` containing block, cross-realm error/timestamp (`intersection-observer/` 76→90/111, +14 net).
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/dom_binding_tail_impl.cp`, `src/js/dom_binding.cp`: Sticky-ignored scroll metrics (`position-sticky-flex-item-001..004`), sticky transform/padding order, `contain`/`will-change` `offsetParent` & zoom rects (`sticky/` +3 net, `cssom-view/` +4).
+- `src/layout/taffy_driver.cp`: Definite `grid-auto-rows/columns` propagation & vertical stretched grid item sizing, border-box synthetic baseline (`grid/self-baseline/` 9→13/42, +4).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,331/11,795 = 87.6%`, `FAIL=1,363`, `subtests PASS=1,630,791`).
