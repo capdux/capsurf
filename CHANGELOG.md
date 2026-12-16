@@ -8617,3 +8617,7 @@
 - `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Initial `javascript:` URL `load` event, Latin-1/Windows-1252 iframe query encoding, popup `_opaqueSandbox` inheritance & active window stack (`the-iframe-element/` 104→105/152, +2/-1).
 - `GEMINI.md`: Codified 3h Audit #15 (`+165` files in 3h, `PENDING=0`, 4 new compile-time pitfall rules).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,516/11,795 = 89.2%`, `FAIL=1,263`, `TIMEOUT=16`, `PENDING=0`, `subtests PASS=1,635,085`).
+
+## Phase 1729 (2026-12-16) — Iframe Sandbox Escaping-1 Recovery & Allow-Top-Navigation (+3 PASS / 0 REG, `10,519 PASS = 89.2%`, **97 to 90%!**)
+- `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Internal `_iframeElement` lookup in `wtgShouldPopupInheritOpaqueSandbox`, `popup_win.location` getter/setter, `wrapCrossOriginWin` `set` trap, `ownerDocument.baseURI` relative URL resolution, auto-connecting static iframes in popups (`the-iframe-element/` 105→108/152, +3, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,519/11,795 = 89.2%`, `FAIL=1,260`, `TIMEOUT=16`, `PENDING=0`).

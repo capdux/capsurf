@@ -2525,8 +2525,21 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\        sawSandbox = true;
             \\        var rawSb = String(fe.getAttribute("sandbox") || "").trim().toLowerCase();
             \\        var toks = rawSb ? rawSb.split(/\s+/) : [];
-            \\        if (toks.indexOf("allow-top-navigation") === -1 && toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
-            \\          allowTopNav = false;
+            \\        if (toks.indexOf("allow-top-navigation") === -1) {
+            \\          if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
+            \\            allowTopNav = false;
+            \\          } else {
+            \\            var hasUa = false;
+            \\            try {
+            \\              hasUa = Boolean(
+            \\                globalThis.__capsurf_user_activation_active ||
+            \\                callerWin._userActivationActive ||
+            \\                fe._userActivationActive ||
+            \\                (callerWin.navigator && callerWin.navigator.userActivation && callerWin.navigator.userActivation.isActive)
+            \\              );
+            \\            } catch (e) {}
+            \\            if (!hasUa) allowTopNav = false;
+            \\          }
             \\        }
             \\      }
             \\      if (cur === targetWin) {
@@ -3952,6 +3965,55 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\          var v = t[prop];
             \\          if ((prop === "parent" || prop === "top") && v && v !== contentWindow) return wrapCrossOriginWin(v);
             \\          return typeof v === "function" ? v.bind(t) : v;
+            \\        }
+            \\        throw new DOMException("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", "SecurityError");
+            \\      },
+            \\      set: function (t, prop, val) {
+            \\        if (prop === "location") {
+            \\          var stack = g.__capsurf_active_window_stack;
+            \\          var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : contentWindow;
+            \\          var cur = callerWin;
+            \\          var sawSb = false;
+            \\          var allowTop = true;
+            \\          var d = 0;
+            \\          while (cur && d < 32) {
+            \\            d++;
+            \\            var fe = null;
+            \\            try { fe = (cur.document && cur.document._iframeElement) || cur._frameElement || null; } catch (e) {}
+            \\            if (fe && fe.hasAttribute && fe.hasAttribute("sandbox")) {
+            \\              sawSb = true;
+            \\              var rawSb = String(fe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\              var toks = rawSb ? rawSb.split(/\s+/) : [];
+            \\              if (toks.indexOf("allow-top-navigation") === -1) {
+            \\                if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
+            \\                  allowTop = false;
+            \\                } else {
+            \\                  var hasUa = false;
+            \\                  try {
+            \\                    hasUa = Boolean(
+            \\                      g.__capsurf_user_activation_active ||
+            \\                      (callerWin && callerWin._userActivationActive) ||
+            \\                      fe._userActivationActive ||
+            \\                      (callerWin && callerWin.navigator && callerWin.navigator.userActivation && callerWin.navigator.userActivation.isActive)
+            \\                    );
+            \\                  } catch (e) {}
+            \\                  if (!hasUa) allowTop = false;
+            \\                }
+            \\              }
+            \\            }
+            \\            if (cur === t) {
+            \\              if (sawSb && !allowTop) {
+            \\                throw new DOMException("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", "SecurityError");
+            \\              }
+            \\              break;
+            \\            }
+            \\            var np = null;
+            \\            try { np = cur.parent; } catch (e) {}
+            \\            if (!np || np === cur) break;
+            \\            cur = np;
+            \\          }
+            \\          t.location = val;
+            \\          return true;
             \\        }
             \\        throw new DOMException("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", "SecurityError");
             \\      }
@@ -5943,7 +6005,22 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
                 }
             }
         }
-        const base_v = iiResolveBaseHref(ctx, "about:blank");
+        let base_v = jsUndefined();
+        const owner_doc_b = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+        if (iiIsObjectOrFunction(owner_doc_b)) {
+            const dbu_b = unsafe { JS_GetPropertyStr(ctx, owner_doc_b, "baseURI") };
+            if (!jsIsNull(dbu_b) && !jsIsUndefined(dbu_b) && iiIsTruthy(ctx, dbu_b)) {
+                if (dbu_s := iiToSliceAlloc(ctx, dbu_b, alloc)) {
+                    if (dbu_s.len > 0 && !std.mem.eql(u8, dbu_s, "about:blank")) {
+                        base_v = JS_DupValue(ctx, dbu_b);
+                    }
+                    alloc.free(dbu_s);
+                }
+            }
+            JS_FreeValue(ctx, dbu_b);
+        }
+        JS_FreeValue(ctx, owner_doc_b);
+        if (jsIsUndefined(base_v)) base_v = iiResolveBaseHref(ctx, "about:blank");
         defer JS_FreeValue(ctx, base_v);
         let resolved = iiResolveUrlWithBase(ctx, js_s, base_v);
         if (jsIsException(resolved)) {

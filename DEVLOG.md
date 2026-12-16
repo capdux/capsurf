@@ -6117,3 +6117,7 @@
 ### Phase 1727–1728 (2026-12-16)
 - **距 `90.0%`（`10,616 PASS`）整整只剩 `100` 个文件！** `subgrid` 三大共性修复零回退斩获 `+3`，`the-iframe-element` 拿下 `iframe_javascript_url_in_src.htm` 与 `iframe_sandbox_popups_nonescaping-1.html`。
 - **下轮顺手收复**：`iframe_sandbox_popups_escaping-1.html` 报错 `expected "http://web-platform.test:8000" but got "null"`（仅需核对 `allow-popups-to-escape-sandbox` 判定分支）。
+
+### Phase 1729 (2026-12-16)
+- **距 `90.0%`（`10,616 PASS`）破百倒计时：`97` 个文件！** `1729B` 一次收复 `escaping-1` 并拿下 `allow_top_navigation-1/3`（`+3 PASS / 0 reg`）。
+- **回归门禁精准止损**：`1729A` 引起 `border-collapse-dynamic-row-001/002` 2 处回退且净增为负，直接单批回滚，确保 `CSS2/tables/` 零回退。
