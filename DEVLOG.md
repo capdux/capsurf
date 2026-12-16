@@ -6287,3 +6287,7 @@
 ### Phase 1787 (2026-12-16)
 - `editing_modelcontext_impl.cp` 三项共性根因修复一次净增 **`+214` 子测试（`0` 回退）** → `subtests PASS=1,646,728`（`underline` `+82`、`strikethrough` `+78`、`bold` `+18`、`superscript` `+14`、`italic` `+11`、`subscript` `+10`）。
 - 实测 `WAMR_BUILD_TAIL_CALL=1` 在 fast interp 导入函数尾调用触发 SIGSEGV，已回退为 `WAMR_BUILD_TAIL_CALL=0` + `WAMR_BUILD_EXTENDED_CONST_EXPR=1`。
+
+### Phase 1788 (2026-12-16)
+- **Subgrid 集群 6 连杀（`0` 回退）** + `interpolate-size` 继承修复 → **`10,652 / 11,795 = 90.31% (90.3%)`**（`FAIL=1,143`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,752`）。
+- 恢复后累计（Phase 1780 → 1788）：**`10,621 → 10,652 (+31 PASS / +267 子测试 / 0 新增回退)`**。

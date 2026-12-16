@@ -8844,3 +8844,8 @@
 ### Phase 1787 — Editing State Persistence & Collapsed Overrides (`+214` Subtests, `0` Regressions) (2026-12-16)
 - `src/js/impl/editing_modelcontext_impl.cp`: Persist `__capsurf_editing_state` with read-back fallback, add collapsed-selection `override_*` for `bold`/`italic`/`underline`/`strikethrough`/`subscript`/`superscript`, and skip `!isNodeEditable` & `isInvisibleWhitespaceTextNode` in `queryCommandState`/`queryCommandIndeterm`/toggle-OFF (`+214` subtests across 9 `editing/run/` shards, `0` regressions).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,646/11,795 = 90.26%`, `FAIL=1,149`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,728`).
+
+### Phase 1788 — Subgrid 6-File Cluster Slam & `interpolate-size` Inheritance (`90.31%`) (2026-12-16)
+- `src/layout/taffy_driver.cp`: Remove `named_lines.len == 0` guard in overflow named-line placement, expand `.RepeatCount` in `td_resolveStandaloneAxisTrackSize`, preserve `min_size=auto` on percentage-sized subgrids, and measure `Flex(Row, Wrap)` IFC children under Grid `minContent` (`css/css-grid/subgrid/` `48/99 → 54/99`, `+6 PASS / 0 reg`: `line-names-015`, `placement-implicit-001`, `standalone-axis-size-010..013`).
+- `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`, `src/js/impl/cssom_shorthand_tok_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`: Add `"interpolate-size"` inheritance (`"numeric-only"` initial value) and recalculate `calc-size(`/intrinsic keywords in `anim_re_map` (`interpolate-size-height-composition.html` `0/20 → 18/20`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,652/11,795 = 90.31%`, `FAIL=1,143`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,752`).

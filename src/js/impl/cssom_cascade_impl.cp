@@ -341,7 +341,7 @@ fn isWideKw(low: []const u8): bool {
         std.mem.eql(u8, low, "revert-rule");
 }
 
-const INHERITED_STD_PROPS: [42][]const u8 = [
+const INHERITED_STD_PROPS: [43][]const u8 = [
     "color", "direction", "font-family", "font-size", "font-style", "font-variant", "font-weight",
     "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility",
     "white-space", "word-spacing", "border-spacing", "border-collapse", "caption-side", "cursor",
@@ -351,7 +351,7 @@ const INHERITED_STD_PROPS: [42][]const u8 = [
     "font-synthesis-small-caps", "font-synthesis-position",
     "font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
     "font-variant-ligatures", "font-variant-numeric",
-    "math-depth", "math-style",
+    "math-depth", "math-style", "interpolate-size",
 ];
 
 fn isInheritedStdProp(prop: []const u8): bool {
@@ -366,10 +366,11 @@ struct StdInitialPair {
     val: []const u8;
 }
 
-const STD_INITIAL_VALUES: [46]StdInitialPair = [
+const STD_INITIAL_VALUES: [47]StdInitialPair = [
     StdInitialPair{ prop: "display", val: "inline" },
     StdInitialPair{ prop: "text-size-adjust", val: "auto" },
     StdInitialPair{ prop: "dynamic-range-limit", val: "no-limit" },
+    StdInitialPair{ prop: "interpolate-size", val: "numeric-only" },
     StdInitialPair{ prop: "math-depth", val: "0" },
     StdInitialPair{ prop: "math-style", val: "normal" },
     StdInitialPair{ prop: "border-spacing", val: "0px" },

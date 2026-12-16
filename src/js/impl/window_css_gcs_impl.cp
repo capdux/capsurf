@@ -76,7 +76,7 @@ const JS_TAG_SYMBOL_VAL: i64 = -8;
 // 1. Static Property Tables
 // =========================================================================
 
-const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [434][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -147,7 +147,7 @@ const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
     "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
-    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit"
+    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit", "interpolate-size"
 ];
 
 const KNOWN_COMPUTED_SHORTHANDS: [80][]const u8 = [
@@ -1620,7 +1620,8 @@ fn gcsTryNativeComputedProp(
         gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(") ||
         gcsContainsAsciiCI(res, "round(") || gcsContainsAsciiCI(res, "mod(") ||
         gcsContainsAsciiCI(res, "rem(") || gcsContainsAsciiCI(res, "abs(") ||
-        gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-")) {
+        gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-") ||
+        gcsContainsAsciiCI(res, "calc-size(")) {
         return null;
     }
     if (gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, normalized_pseudo, kebab_prop, res)) {
@@ -2284,6 +2285,8 @@ fn gcsBuildLiveComputedMap(
     defer JS_FreeValue(ctx, anim_re_map);
     let anim_re_keys = std.ArrayListUnmanaged([]const u8).empty;
     defer anim_re_keys.deinit(alloc);
+    let anim_re_wrapped = std.ArrayListUnmanaged(bool).empty;
+    defer anim_re_wrapped.deinit(alloc);
     let mki_anim: usize = 0;
     while (mki_anim < mk_len) : (mki_anim += 1) {
         const kv = JS_GetPropertyUint32(ctx, map_keys, u32(mki_anim));
@@ -2293,16 +2296,46 @@ fn gcsBuildLiveComputedMap(
         const mv_opt = gcsMapGetOpt(ctx, alloc, map, ks);
         if (mv_opt == null) continue;
         const mv = mv_opt.?;
-        if (!gcsContainsAsciiCI(mv, "calc(") && !gcsContainsAsciiCI(mv, "sibling-") &&
-            !gcsContainsAsciiCI(mv, "min(") && !gcsContainsAsciiCI(mv, "max(") &&
-            !gcsContainsAsciiCI(mv, "clamp(") &&
-            !((std.mem.eql(u8, ks, "clip-path") || std.mem.eql(u8, ks, "shape-outside")) && gcsContainsAsciiCI(mv, "round "))) continue;
+        const is_sizing_used = std.mem.eql(u8, ks, "width") || std.mem.eql(u8, ks, "height") ||
+            std.mem.eql(u8, ks, "inline-size") || std.mem.eql(u8, ks, "block-size");
+        const mv_trim = gcsTrim(mv);
+        const is_intrinsic_kw = is_sizing_used &&
+            (std.ascii.eqlIgnoreCase(mv_trim, "auto") ||
+             std.ascii.eqlIgnoreCase(mv_trim, "min-content") ||
+             std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
+             std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
+             std.ascii.eqlIgnoreCase(mv_trim, "stretch"));
+        const is_calc_size_used = is_sizing_used && gcsContainsAsciiCI(mv, "calc-size(");
+        const is_math_or_shape = gcsContainsAsciiCI(mv, "calc(") || gcsContainsAsciiCI(mv, "sibling-") ||
+            gcsContainsAsciiCI(mv, "min(") || gcsContainsAsciiCI(mv, "max(") ||
+            gcsContainsAsciiCI(mv, "clamp(") ||
+            ((std.mem.eql(u8, ks, "clip-path") || std.mem.eql(u8, ks, "shape-outside")) && gcsContainsAsciiCI(mv, "round "));
+        if (!is_math_or_shape && !is_calc_size_used && !is_intrinsic_kw) continue;
         const pv_opt = gcsMapGetOpt(ctx, alloc, pre_snapshot, ks);
         const changed_by_anim = (pv_opt == null) || !std.mem.eql(u8, mv, pv_opt.?);
         const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, ks);
-        if (changed_by_anim || in_ak) {
-            gcsMapSetStr(ctx, anim_re_map, ks, mv);
-            * = anim_re_keys.append(alloc, ks) catch {};
+        let non_lazy_sizing = false;
+        if (is_calc_size_used || is_intrinsic_kw) {
+            const lazy_prop = if (std.mem.eql(u8, ks, "width")) "_lazyWidth"
+                else if (std.mem.eql(u8, ks, "height")) "_lazyHeight"
+                else if (std.mem.eql(u8, ks, "block-size")) "_lazyBlockSize"
+                else "_lazyInlineSize";
+            const lf = JS_GetPropertyStr(ctx, map, lazy_prop);
+            const is_explicit_false = (lf.tag == JS_TAG_BOOL && JS_ToBool(ctx, lf) == 0);
+            JS_FreeValue(ctx, lf);
+            if (is_explicit_false) non_lazy_sizing = true;
+        }
+        if (changed_by_anim || in_ak || non_lazy_sizing) {
+            if (is_intrinsic_kw) {
+                const wrapped = std.fmt.allocPrint(alloc, "calc-size({s}, size)", .{mv_trim}) catch mv;
+                gcsMapSetStr(ctx, anim_re_map, ks, wrapped);
+                * = anim_re_keys.append(alloc, ks) catch {};
+                * = anim_re_wrapped.append(alloc, true) catch {};
+            } else {
+                gcsMapSetStr(ctx, anim_re_map, ks, mv);
+                * = anim_re_keys.append(alloc, ks) catch {};
+                * = anim_re_wrapped.append(alloc, false) catch {};
+            }
         }
     }
     if (anim_re_keys.items.len > 0) {
@@ -2316,9 +2349,14 @@ fn gcsBuildLiveComputedMap(
         let ap3_args: [3]JSValue = [element, anim_re_map, jp];
         const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
         JS_FreeValue(ctx, ap3_r);
-        for (ks of anim_re_keys.items) {
+        let ari: usize = 0;
+        while (ari < anim_re_keys.items.len) : (ari += 1) {
+            const ks = anim_re_keys.items[ari];
+            const was_wrapped = anim_re_wrapped.items[ari];
             if (uv := gcsMapGetOpt(ctx, alloc, anim_re_map, ks)) {
-                gcsMapSetStr(ctx, map, ks, uv);
+                if (!was_wrapped || !gcsContainsAsciiCI(uv, "calc-size(")) {
+                    gcsMapSetStr(ctx, map, ks, uv);
+                }
             }
         }
     }
@@ -3355,6 +3393,7 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "text-anchor")) return "start";
     if (std.mem.eql(u8, lower, "pointer-events") && gcsIsSvgElement(ctx, alloc, element)) return "visiblePainted";
     if (std.mem.eql(u8, lower, "dynamic-range-limit")) return "no-limit";
+    if (std.mem.eql(u8, lower, "interpolate-size")) return "numeric-only";
     if (std.mem.eql(u8, lower, "stroke-linecap")) return "butt";
     if (std.mem.eql(u8, lower, "stroke-miterlimit")) return "4";
     if (std.mem.eql(u8, lower, "border-top-color") || std.mem.eql(u8, lower, "border-right-color") ||

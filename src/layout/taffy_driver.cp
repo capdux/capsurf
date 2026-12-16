@@ -4317,6 +4317,55 @@ fn td_measureContentSize(
             }
         }
     }
+    if (clear_w_constraints && w_avail.isMinContent() && meas_style.display == .Grid) {
+        const n_ch_g = ctx.taffy_tree.childCount(tid);
+        let ci_g: usize = 0;
+        while (ci_g < n_ch_g && saved_cs_count < 8) : (ci_g += 1) {
+            const c_tid = ctx.taffy_tree.children(tid)[ci_g];
+            let already_saved = false;
+            let si_g: usize = 0;
+            while (si_g < saved_cs_count) : (si_g += 1) {
+                if (saved_cs_tids[si_g] == c_tid) {
+                    already_saved = true;
+                    break;
+                }
+            }
+            if (already_saved) continue;
+            const c_style = ctx.taffy_tree.style(c_tid) catch continue;
+            if (!c_style.position.isOutOfFlow()
+                && c_style.display == .Flex
+                && (c_style.flex_direction == .Row || c_style.flex_direction == .RowReverse)
+                && c_style.flex_wrap != .NoWrap
+                && c_style.size.width.isAuto())
+            {
+                const n_gc = ctx.taffy_tree.childCount(c_tid);
+                if (n_gc > 0) {
+                    let max_gc_w: f32 = 0.0;
+                    const TSizeG = taffy.Size;
+                    const TAvailG = taffy.AvailableSpace;
+                    const gc_avail = TSizeG<TAvailG>{ width: TAvailG.minContent(), height: h_avail };
+                    let gci: usize = 0;
+                    while (gci < n_gc) : (gci += 1) {
+                        const gcid = ctx.taffy_tree.children(c_tid)[gci];
+                        const gc_style = ctx.taffy_tree.style(gcid) catch continue;
+                        if (gc_style.position.isOutOfFlow() || gc_style.display == .None) continue;
+                        ctx.taffy_tree.computeLayoutWithMeasure(gcid, gc_avail, td_measureTaffyNode, null) catch continue;
+                        const gc_lay = ctx.taffy_tree.layout(gcid) catch continue;
+                        const gc_outer_w = gc_lay.size.width + gc_style.margin.left.resolveOrZero(0.0) + gc_style.margin.right.resolveOrZero(0.0);
+                        if (gc_outer_w > max_gc_w) max_gc_w = gc_outer_w;
+                    }
+                    const c_pb_w = c_style.padding.left.resolveOrZero(0.0) + c_style.padding.right.resolveOrZero(0.0)
+                        + c_style.border.left.resolveOrZero(0.0) + c_style.border.right.resolveOrZero(0.0);
+                    saved_cs_tids[saved_cs_count] = c_tid;
+                    saved_cs_styles[saved_cs_count] = c_style;
+                    saved_cs_count += 1;
+                    let tmp_c = c_style;
+                    tmp_c.size.width = taffy.Dimension.length(if (c_style.box_sizing == .BorderBox) (max_gc_w + c_pb_w) else max_gc_w);
+                    td_setStylePreservingTracks(ctx, c_tid, tmp_c)?;
+                }
+            }
+        }
+    }
     const TSize = taffy.Size;
     const TAvail = taffy.AvailableSpace;
     const avail = TSize<TAvail>{ width: w_avail, height: h_avail };
@@ -5313,7 +5362,7 @@ fn td_resolveOverflowNamedPlacement(
     exp_lines: i32,
     named_lines: []const taffy.NamedGridLine,
 ) {
-    if (exp_lines <= 1 || named_lines.len == 0) return;
+    if (exp_lines <= 1) return;
     if (p.kind != .NamedLine || p.value < 0) return;
     let matches: [64]i32 = [0; 64];
     let m_len: usize = 0;
@@ -5350,7 +5399,7 @@ fn td_resolveOverflowNamedSpan(
     exp_lines: i32,
     named_lines: []const taffy.NamedGridLine,
 ) {
-    if (exp_lines <= 1 || named_lines.len == 0) return;
+    if (exp_lines <= 1) return;
     if (start_p.kind != .Line || start_p.value <= 0) return;
     if (end_p.kind != .NamedSpan) return;
     const s_ln: i32 = @as(i32, start_p.value);
@@ -5803,15 +5852,47 @@ fn td_resolveStandaloneAxisTrackSize(
     end_0: u32,
 ): f32? {
     if (tracks.len == 0) return container_inner;
+    let flat_buf: [64]taffy.TrackSizingFunction = undefined;
+    let flat_len: usize = 0;
+    let fi: usize = 0;
+    while (fi < tracks.len) : (fi += 1) {
+        const tf = tracks[fi];
+        if (tf.kind == .RepeatCount) {
+            const reps: usize = if (tf.repeat_count > 0) @as(usize, tf.repeat_count) else 1;
+            if (tf.repeat_tracks.len > 0) {
+                let r: usize = 0;
+                while (r < reps) : (r += 1) {
+                    for (rt of tf.repeat_tracks) {
+                        if (flat_len >= 64) return null;
+                        flat_buf[flat_len] = rt;
+                        flat_len += 1;
+                    }
+                }
+            } else {
+                const itf = tf.inlineRepeatedTrack();
+                let r: usize = 0;
+                while (r < reps) : (r += 1) {
+                    if (flat_len >= 64) return null;
+                    flat_buf[flat_len] = itf;
+                    flat_len += 1;
+                }
+            }
+        } else {
+            if (flat_len >= 64) return null;
+            flat_buf[flat_len] = tf;
+            flat_len += 1;
+        }
+    }
+    const flat = flat_buf[0..flat_len];
     const s: usize = @intCast(start_0);
     const e: usize = @intCast(end_0);
-    if (e <= s || e > tracks.len) return null;
+    if (e <= s || e > flat.len) return null;
 
     let all_direct = true;
     let direct_sum: f32 = 0.0;
     let di: usize = s;
     while (di < e) : (di += 1) {
-        if (sz := td_resolveDefiniteSingleTrack(tracks[di], container_inner)) {
+        if (sz := td_resolveDefiniteSingleTrack(flat[di], container_inner)) {
             direct_sum += sz;
         } else {
             all_direct = false;
@@ -5828,8 +5909,8 @@ fn td_resolveStandaloneAxisTrackSize(
     let fixed_sum: f32 = 0.0;
     let total_fr: f32 = 0.0;
     let ti: usize = 0;
-    while (ti < tracks.len) : (ti += 1) {
-        const tf = tracks[ti];
+    while (ti < flat.len) : (ti += 1) {
+        const tf = flat[ti];
         if (tf.kind == .Fr) {
             total_fr += tf.value;
         } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
@@ -5840,14 +5921,14 @@ fn td_resolveStandaloneAxisTrackSize(
             return null;
         }
     }
-    const total_gaps = if (tracks.len > 1) gap_px * @as(f32, @floatFromInt(tracks.len - 1)) else 0.0;
+    const total_gaps = if (flat.len > 1) gap_px * @as(f32, @floatFromInt(flat.len - 1)) else 0.0;
     const free_space = @max(0.0, ci - fixed_sum - total_gaps);
     const fr_unit: f32 = if (total_fr > 0.0) (free_space / @max(1.0, total_fr)) else 0.0;
 
     let sum: f32 = 0.0;
     let ri: usize = s;
     while (ri < e) : (ri += 1) {
-        const tf = tracks[ri];
+        const tf = flat[ri];
         if (tf.kind == .Fr) {
             sum += tf.value * fr_unit;
         } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
@@ -8281,9 +8362,6 @@ fn td_buildTaffySubtree(
             if (style.size.width.kind == .Percent) {
                 grid_pct_rec.pct_w = style.size.width.value;
                 style.size.width = taffy.Dimension.auto();
-                if ((is_subgrid_cols || is_subgrid_rows) && style.min_size.width.isAuto() && style.overflow.x == .Visible) {
-                    style.min_size.width = taffy.Dimension.length(0.0);
-                }
                 has_grid_pct_rec = true;
                 deferred_w_pct = true;
             }
@@ -8330,9 +8408,6 @@ fn td_buildTaffySubtree(
             if (style.size.height.kind == .Percent) {
                 grid_pct_rec.pct_h = style.size.height.value;
                 style.size.height = taffy.Dimension.auto();
-                if ((is_subgrid_cols || is_subgrid_rows) && style.min_size.height.isAuto() && style.overflow.y == .Visible) {
-                    style.min_size.height = taffy.Dimension.length(0.0);
-                }
                 has_grid_pct_rec = true;
                 deferred_h_pct = true;
             }

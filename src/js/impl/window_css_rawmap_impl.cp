@@ -61,7 +61,7 @@ import {
 
 const MAX_VAR_LEN: usize = 65536;
 
-const INHERITED_CSS_PROPS: [97][]const u8 = [
+const INHERITED_CSS_PROPS: [98][]const u8 = [
     "color", "font-size", "font-family", "font-weight", "font-style",
     "line-height", "text-align", "visibility", "direction", "white-space",
     "white-space-collapse", "text-wrap-mode", "text-wrap-style", "text-wrap",
@@ -80,7 +80,7 @@ const INHERITED_CSS_PROPS: [97][]const u8 = [
     "font-language-override", "font-optical-sizing", "font-palette", "font-variant-emoji", "font-variant-position", "font-variation-settings",
     "hanging-punctuation", "hyphens", "line-break", "overflow-wrap", "tab-size",
     "text-align-all", "text-align-last", "text-fit", "text-indent", "text-justify",
-    "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events", "text-size-adjust", "dynamic-range-limit",
+    "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events", "text-size-adjust", "dynamic-range-limit", "interpolate-size",
 ];
 
 fn rwIsInheritedCssProp(prop: []const u8): bool {
@@ -91,7 +91,7 @@ fn rwIsInheritedCssProp(prop: []const u8): bool {
     return false;
 }
 
-const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -162,7 +162,7 @@ const STANDARD_COMPUTED_LONGHANDS: [432][]const u8 = [
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
     "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
-    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit",
+    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit", "interpolate-size",
 ];
 
 fn rwIsStandardComputedLonghand(prop: []const u8): bool {
