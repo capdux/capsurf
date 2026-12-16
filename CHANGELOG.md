@@ -8708,3 +8708,9 @@
 - `src/eval/wpt_native_runner.cp`: Switched `wptNativeSyncXhr` `<sync-pf>`/`<sync-cors>` `JS_ParseJSON` inputs to NUL-terminated `JS_ToCStringLen2` and drained pending exceptions (`cors/` 17→20/21, `0 reg`).
 - `src/js/dom_binding.cp`, `src/js/impl/html_shim_parser_impl.cp`: Scoped `tagName` ASCII uppercasing to `text/html` documents and set `_namespaceURI`/`_viaNS` in `qjs_parsed_element_ctor` (`Element-firstElementChild-namespace-xhtml.xhtml` PASS, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,559/11,795 = 89.5%`, `FAIL=1,220`, `TIMEOUT=16`, `subtests PASS=1,635,913`).
+
+### Phase 1761 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`: Returned empty body `""` for `HEAD` in `/cors/resources/preflight.py` and `wptExecuteHttpWithCache` (`cors/` **21/21 100% SLAM**, `0 reg`).
+- `src/js/impl/html_image_iframe_impl.cp`: Eliminated duplicate `win.onload` invocation in `iiFireIframeLoadEvent`.
+- `src/js/impl/observer_impl.cp`: Added `skew`/`skewX`/`skewY` parsing and non-translation `transform` check in `hasAncestorVisualEffect` (`intersection-observer/v2/` 34→37/38, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,563/11,795 = 89.6%`, `FAIL=1,216`, `TIMEOUT=16`, `subtests PASS=1,635,923`).

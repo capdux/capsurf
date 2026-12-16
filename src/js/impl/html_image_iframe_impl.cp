@@ -3799,39 +3799,44 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                 unsafe { * = JS_SetPropertyStr(ctx, win_evt, "_isTrusted", jsBool(true)); }
                 const dr = iiCall1(ctx, disp, win, win_evt);
                 JS_FreeValue(ctx, dr);
-                const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
-                let pushed_stk = false;
-                if (JS_IsArray(stk)) {
-                    const pr = iiCallMethod1(ctx, stk, "push", win);
-                    JS_FreeValue(ctx, pr);
-                    pushed_stk = true;
-                }
-                const w_onload = unsafe { JS_GetPropertyStr(ctx, win, "onload") };
-                if (JS_IsFunction(ctx, w_onload)) {
-                    const lr = iiCall1(ctx, w_onload, win, win_evt);
-                    JS_FreeValue(ctx, lr);
-                } else {
-                    const wdoc = unsafe { JS_GetPropertyStr(ctx, win, "document") };
-                    if (iiIsObjectOrFunction(wdoc)) {
-                        const wbody = unsafe { JS_GetPropertyStr(ctx, wdoc, "body") };
-                        if (iiIsObjectOrFunction(wbody)) {
-                            const b_onload = unsafe { JS_GetPropertyStr(ctx, wbody, "onload") };
-                            if (JS_IsFunction(ctx, b_onload)) {
-                                const br = iiCall1(ctx, b_onload, win, win_evt);
-                                JS_FreeValue(ctx, br);
-                            }
-                            JS_FreeValue(ctx, b_onload);
-                        }
-                        JS_FreeValue(ctx, wbody);
+                const handled_v = unsafe { JS_GetPropertyStr(ctx, win_evt, "_handledByOnProp") };
+                const handled_by_on_prop = iiIsTruthy(ctx, handled_v);
+                JS_FreeValue(ctx, handled_v);
+                if (!handled_by_on_prop) {
+                    const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+                    let pushed_stk = false;
+                    if (JS_IsArray(stk)) {
+                        const pr = iiCallMethod1(ctx, stk, "push", win);
+                        JS_FreeValue(ctx, pr);
+                        pushed_stk = true;
                     }
-                    JS_FreeValue(ctx, wdoc);
+                    const w_onload = unsafe { JS_GetPropertyStr(ctx, win, "onload") };
+                    if (JS_IsFunction(ctx, w_onload)) {
+                        const lr = iiCall1(ctx, w_onload, win, win_evt);
+                        JS_FreeValue(ctx, lr);
+                    } else {
+                        const wdoc = unsafe { JS_GetPropertyStr(ctx, win, "document") };
+                        if (iiIsObjectOrFunction(wdoc)) {
+                            const wbody = unsafe { JS_GetPropertyStr(ctx, wdoc, "body") };
+                            if (iiIsObjectOrFunction(wbody)) {
+                                const b_onload = unsafe { JS_GetPropertyStr(ctx, wbody, "onload") };
+                                if (JS_IsFunction(ctx, b_onload)) {
+                                    const br = iiCall1(ctx, b_onload, win, win_evt);
+                                    JS_FreeValue(ctx, br);
+                                }
+                                JS_FreeValue(ctx, b_onload);
+                            }
+                            JS_FreeValue(ctx, wbody);
+                        }
+                        JS_FreeValue(ctx, wdoc);
+                    }
+                    JS_FreeValue(ctx, w_onload);
+                    if (pushed_stk) {
+                        const pop_r = iiCallMethod0(ctx, stk, "pop");
+                        JS_FreeValue(ctx, pop_r);
+                    }
+                    JS_FreeValue(ctx, stk);
                 }
-                JS_FreeValue(ctx, w_onload);
-                if (pushed_stk) {
-                    const pop_r = iiCallMethod0(ctx, stk, "pop");
-                    JS_FreeValue(ctx, pop_r);
-                }
-                JS_FreeValue(ctx, stk);
             }
             JS_FreeValue(ctx, win_evt);
         }
@@ -4225,6 +4230,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\              }
             \\            }
             \\          } catch (e) { reportFrameErr(e, onFn); } finally { setWinEv(fnRealm, savedFnEv); }
+            \\          try { Object.defineProperty(evt, "_handledByOnProp", { value: true, configurable: true }); } catch (_hp) {}
             \\        }
             \\        for (var i = 0; i < snapshot.length; i++) {
             \\          var item = snapshot[i];

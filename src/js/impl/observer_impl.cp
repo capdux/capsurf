@@ -2424,6 +2424,16 @@ fn parseCssTransform4x4(raw: []const u8, out_mat: *IoMat4): bool {
             cur.m[5] = ioParseLenPx(args[1]);
             cur.m[10] = ioParseLenPx(args[2]);
             parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "skew") && argc >= 1) {
+            cur.m[4] = @tan(ioParseAngleRad(args[0]));
+            if (argc >= 2) cur.m[1] = @tan(ioParseAngleRad(args[1]));
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "skewx") && argc >= 1) {
+            cur.m[4] = @tan(ioParseAngleRad(args[0]));
+            parsed_any = true;
+        } else if (eqIgnoreCase(fn_name, "skewy") && argc >= 1) {
+            cur.m[1] = @tan(ioParseAngleRad(args[0]));
+            parsed_any = true;
         }
         mat = ioMat4Mul(mat, cur);
     }
@@ -2838,6 +2848,32 @@ fn hasAncestorVisualEffect(ctx: *JSContext, el: JSValue): bool {
                 JS_FreeValue(ctx, cs);
                 JS_FreeValue(ctx, cur);
                 return true;
+            }
+            let tf_buf: [256]u8 = undefined;
+            const tf_s = getCssPropTrimmedLower(ctx, cs, "transform", tf_buf[0..]);
+            if (tf_s.len > 0 && !std.mem.eql(u8, tf_s, "none")) {
+                let mat = ioMat4Identity();
+                if (parseCssTransform4x4(tf_s, &mat)) {
+                    const is_pure_translation =
+                        @abs(mat.m[0] - 1.0) <= 1.0e-4 &&
+                        @abs(mat.m[1]) <= 1.0e-4 &&
+                        @abs(mat.m[2]) <= 1.0e-4 &&
+                        @abs(mat.m[3]) <= 1.0e-4 &&
+                        @abs(mat.m[4]) <= 1.0e-4 &&
+                        @abs(mat.m[5] - 1.0) <= 1.0e-4 &&
+                        @abs(mat.m[6]) <= 1.0e-4 &&
+                        @abs(mat.m[7]) <= 1.0e-4 &&
+                        @abs(mat.m[8]) <= 1.0e-4 &&
+                        @abs(mat.m[9]) <= 1.0e-4 &&
+                        @abs(mat.m[10] - 1.0) <= 1.0e-4 &&
+                        @abs(mat.m[11]) <= 1.0e-4 &&
+                        @abs(mat.m[15] - 1.0) <= 1.0e-4;
+                    if (!is_pure_translation) {
+                        JS_FreeValue(ctx, cs);
+                        JS_FreeValue(ctx, cur);
+                        return true;
+                    }
+                }
             }
         }
         JS_FreeValue(ctx, cs);

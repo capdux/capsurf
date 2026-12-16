@@ -5833,7 +5833,8 @@ fn wptDispatchRawHttpRequest(
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", "x-print");
-        const xprint = wptExtractJsonHeaderField(headers_json, "x-print") ?? "NO";
+        let xprint: []const u8 = wptExtractJsonHeaderField(headers_json, "x-print") ?? "NO";
+        if (std.ascii.eqlIgnoreCase(req_method_s, "HEAD")) xprint = "";
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, xprint);
     }
 
@@ -6979,7 +6980,9 @@ fn wptExecuteHttpWithCache(
         let lookup = g_wpt_http_cache.lookup(req_method_s, raw_url, headers_json, now_ms);
         defer lookup.deinit(alloc);
         if (lookup.kind == RichLookupKind.fresh) {
-            return wptMakeHttpMetaJson(raw_ctx, alloc, lookup.status, lookup.status_text, raw_url, lookup.headers_inner_json, lookup.body);
+            let ret_body: []const u8 = lookup.body;
+            if (std.ascii.eqlIgnoreCase(req_method_s, "HEAD")) ret_body = "";
+            return wptMakeHttpMetaJson(raw_ctx, alloc, lookup.status, lookup.status_text, raw_url, lookup.headers_inner_json, ret_body);
         } else if (lookup.kind == RichLookupKind.only_if_cached_504) {
             return wptMakeHttpMetaJson(raw_ctx, alloc, 504, "Gateway Timeout", raw_url, "\"content-type\":\"text/plain\"", "");
         } else if (lookup.kind == RichLookupKind.stale_validate) {
