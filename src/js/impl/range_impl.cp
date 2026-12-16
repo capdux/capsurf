@@ -83,20 +83,97 @@ struct RangeData {
     collapsed: bool,
     is_live: bool,
     ctx_ptr: usize = 0,
+    live_idx: usize = 0,
+    start_key: u64 = 0,
+    end_key: u64 = 0,
 }
 
 @tls let g_live_ranges: std.ArrayListUnmanaged(*RangeData) = .empty;
+@tls let g_ranges_by_container: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(*RangeData)) = .empty;
+
+fn jsObjKey(v: JSValue): u64 {
+    return if (jsIsObj(v)) v.u.uint64 else 0;
+}
+
+fn rangeMapInsert(key: u64, ptr: *RangeData) {
+    if (key == 0) return;
+    if (bucket := g_ranges_by_container.getPtr(key)) {
+        * = bucket.append(std.heap.c_allocator, ptr) catch return;
+        return;
+    }
+    let list: std.ArrayListUnmanaged(*RangeData) = .empty;
+    * = list.append(std.heap.c_allocator, ptr) catch return;
+    * = g_ranges_by_container.put(std.heap.c_allocator, key, list) catch {
+        list.deinit(std.heap.c_allocator);
+        return;
+    };
+}
+
+fn rangeMapRemove(key: u64, ptr: *RangeData) {
+    if (key == 0) return;
+    if (bucket := g_ranges_by_container.getPtr(key)) {
+        let i: usize = 0;
+        while (i < bucket.items.len) : (i += 1) {
+            if (bucket.items[i] == ptr) {
+                * = bucket.swapRemove(i);
+                break;
+            }
+        }
+        if (bucket.items.len == 0) {
+            bucket.deinit(std.heap.c_allocator);
+            * = g_ranges_by_container.remove(key);
+        }
+    }
+}
+
+fn liveRangeSyncKeys(ptr: *RangeData) {
+    if (!ptr.is_live) return;
+    const new_sk = jsObjKey(ptr.start_container);
+    const new_ek = jsObjKey(ptr.end_container);
+    const old_sk = ptr.start_key;
+    const old_ek = ptr.end_key;
+    if (new_sk == old_sk && new_ek == old_ek) return;
+    if (old_sk != 0) rangeMapRemove(old_sk, ptr);
+    if (old_ek != 0 && old_ek != old_sk) rangeMapRemove(old_ek, ptr);
+    ptr.start_key = new_sk;
+    ptr.end_key = new_ek;
+    if (new_sk != 0) rangeMapInsert(new_sk, ptr);
+    if (new_ek != 0 && new_ek != new_sk) rangeMapInsert(new_ek, ptr);
+}
 
 fn liveRangeAdd(ctx: *JSContext, ptr: *RangeData) {
     ptr.ctx_ptr = unsafe { @intFromPtr(ctx) };
+    ptr.live_idx = g_live_ranges.items.len;
     * = g_live_ranges.append(std.heap.c_allocator, ptr) catch return;
+    const sk = jsObjKey(ptr.start_container);
+    const ek = jsObjKey(ptr.end_container);
+    ptr.start_key = sk;
+    ptr.end_key = ek;
+    rangeMapInsert(sk, ptr);
+    if (ek != sk) rangeMapInsert(ek, ptr);
 }
 
 fn liveRangeRemove(ptr: *RangeData) {
+    if (ptr.start_key != 0) rangeMapRemove(ptr.start_key, ptr);
+    if (ptr.end_key != 0 && ptr.end_key != ptr.start_key) rangeMapRemove(ptr.end_key, ptr);
+    ptr.start_key = 0;
+    ptr.end_key = 0;
+
+    const idx = ptr.live_idx;
+    if (idx < g_live_ranges.items.len && g_live_ranges.items[idx] == ptr) {
+        * = g_live_ranges.swapRemove(idx);
+        if (idx < g_live_ranges.items.len) {
+            g_live_ranges.items[idx].live_idx = idx;
+        }
+        return;
+    }
     let i: usize = 0;
     while (i < g_live_ranges.items.len) : (i += 1) {
         if (g_live_ranges.items[i] == ptr) {
             * = g_live_ranges.swapRemove(i);
+            if (i < g_live_ranges.items.len) {
+                g_live_ranges.items[i].live_idx = i;
+            }
             return;
         }
     }
@@ -786,6 +863,7 @@ fn rangeSetStartInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, 
         JS_FreeValue(ctx, data.end_container);
         data.end_container = JS_DupValue(ctx, node);
         data.end_offset = off;
+        liveRangeSyncKeys(data);
         updateRangeCollapsed(data);
         notifySelectionMutatedPoints(ctx, range_obj, node, off, old_ec, old_eo, true);
         JS_FreeValue(ctx, old_ec);
@@ -797,6 +875,7 @@ fn rangeSetStartInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, 
         data.end_container = JS_DupValue(ctx, node);
         data.end_offset = off;
     }
+    liveRangeSyncKeys(data);
     updateRangeCollapsed(data);
     notifySelectionMutated(ctx, range_obj);
     return jsUndefined();
@@ -830,6 +909,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
         JS_FreeValue(ctx, data.start_container);
         data.start_container = JS_DupValue(ctx, node);
         data.start_offset = off;
+        liveRangeSyncKeys(data);
         updateRangeCollapsed(data);
         notifySelectionMutatedPoints(ctx, range_obj, old_sc, old_so, node, off, false);
         JS_FreeValue(ctx, old_sc);
@@ -841,6 +921,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
         data.start_container = JS_DupValue(ctx, node);
         data.start_offset = off;
     }
+    liveRangeSyncKeys(data);
     updateRangeCollapsed(data);
     notifySelectionMutated(ctx, range_obj);
     return jsUndefined();
@@ -954,6 +1035,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
         data.start_container = JS_DupValue(ctx, data.end_container);
         data.start_offset = data.end_offset;
     }
+    liveRangeSyncKeys(data);
     data.collapsed = true;
     notifySelectionMutated(ctx, this_val);
     return jsUndefined();
@@ -998,6 +1080,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
     data.start_offset = 0;
     data.end_container = JS_DupValue(ctx, node);
     data.end_offset = getNodeLength(ctx, node);
+    liveRangeSyncKeys(data);
     updateRangeCollapsed(data);
     notifySelectionMutated(ctx, this_val);
     return jsUndefined();
@@ -1966,6 +2049,7 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
         JS_FreeValue(ctx, data.end_container);
         data.end_container = JS_DupValue(ctx, parent);
         data.end_offset = new_offset;
+        liveRangeSyncKeys(data);
         updateRangeCollapsed(data);
         notifySelectionMutated(ctx, this_val);
     }
@@ -2977,13 +3061,20 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 @c fn qjs_range_on_replace_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 4) return jsUndefined();
+    if (g_live_ranges.items.len == 0) return jsUndefined();
     const node = unsafe { argv[0] };
+    const node_key = jsObjKey(node);
+    if (node_key == 0) return jsUndefined();
+    const bucket = g_ranges_by_container.getPtr(node_key);
+    if (bucket == null) return jsUndefined();
+
     const off = jsToUint32(ctx, unsafe { argv[1] });
     const count = jsToUint32(ctx, unsafe { argv[2] });
     const inserted = jsToUint32(ctx, unsafe { argv[3] });
+    const ctx_addr = unsafe { @intFromPtr(ctx) };
 
-    for (data of g_live_ranges.items) {
-        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
+    for (data of bucket.?.items) {
+        if (data.ctx_ptr != ctx_addr) continue;
         let changed = false;
         if (jsSameObj(data.start_container, node)) {
             if (data.start_offset > off && data.start_offset <= off + count) {
@@ -3011,49 +3102,81 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 @c fn qjs_range_on_split_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 5) return jsUndefined();
+    if (g_live_ranges.items.len == 0) return jsUndefined();
     const old_node = unsafe { argv[0] };
     const new_node = unsafe { argv[1] };
     const off = jsToUint32(ctx, unsafe { argv[2] });
     const parent = unsafe { argv[3] };
     let node_idx: i32 = -1;
     * = JS_ToInt32(ctx, &node_idx, unsafe { argv[4] });
+    const ctx_addr = unsafe { @intFromPtr(ctx) };
+    const has_parent = jsIsObj(parent) && node_idx >= 0;
 
-    for (data of g_live_ranges.items) {
-        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
-        let changed = false;
-        if (jsIsObj(parent) && node_idx >= 0) {
-            if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
-                JS_FreeValue(ctx, data.start_container);
-                data.start_container = JS_DupValue(ctx, new_node);
-                data.start_offset -= off;
-                changed = true;
+    // 1. Update ranges anchored at old_node (copy bucket first since moving to new_node mutates the map).
+    const old_key = jsObjKey(old_node);
+    if (old_key != 0) {
+        if (bucket := g_ranges_by_container.getPtr(old_key)) {
+            let affected: std.ArrayListUnmanaged(*RangeData) = .empty;
+            defer affected.deinit(std.heap.c_allocator);
+            for (data of bucket.items) {
+                if (data.ctx_ptr == ctx_addr) {
+                    * = affected.append(std.heap.c_allocator, data) catch continue;
+                }
             }
-            if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
-                JS_FreeValue(ctx, data.end_container);
-                data.end_container = JS_DupValue(ctx, new_node);
-                data.end_offset -= off;
-                changed = true;
-            }
-            const thresh: u32 = @intCast(node_idx + 1);
-            if (jsSameObj(data.start_container, parent) && data.start_offset >= thresh) {
-                data.start_offset += 1;
-                changed = true;
-            }
-            if (jsSameObj(data.end_container, parent) && data.end_offset >= thresh) {
-                data.end_offset += 1;
-                changed = true;
-            }
-        } else {
-            if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
-                data.start_offset = off;
-                changed = true;
-            }
-            if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
-                data.end_offset = off;
-                changed = true;
+            for (data of affected.items) {
+                let changed = false;
+                if (has_parent) {
+                    if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
+                        JS_FreeValue(ctx, data.start_container);
+                        data.start_container = JS_DupValue(ctx, new_node);
+                        data.start_offset -= off;
+                        changed = true;
+                    }
+                    if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
+                        JS_FreeValue(ctx, data.end_container);
+                        data.end_container = JS_DupValue(ctx, new_node);
+                        data.end_offset -= off;
+                        changed = true;
+                    }
+                } else {
+                    if (jsSameObj(data.start_container, old_node) && data.start_offset > off) {
+                        data.start_offset = off;
+                        changed = true;
+                    }
+                    if (jsSameObj(data.end_container, old_node) && data.end_offset > off) {
+                        data.end_offset = off;
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    liveRangeSyncKeys(data);
+                    updateRangeCollapsed(data);
+                }
             }
         }
-        if (changed) updateRangeCollapsed(data);
+    }
+
+    // 2. Update ranges anchored at parent (offsets only, no map mutation).
+    if (has_parent) {
+        const parent_key = jsObjKey(parent);
+        if (parent_key != 0) {
+            if (pbucket := g_ranges_by_container.getPtr(parent_key)) {
+                const thresh: u32 = @intCast(node_idx + 1);
+                for (data of pbucket.items) {
+                    if (data.ctx_ptr != ctx_addr) continue;
+                    let changed = false;
+                    if (jsSameObj(data.start_container, parent) && data.start_offset >= thresh) {
+                        data.start_offset += 1;
+                        changed = true;
+                    }
+                    if (jsSameObj(data.end_container, parent) && data.end_offset >= thresh) {
+                        data.end_offset += 1;
+                        changed = true;
+                    }
+                    if (changed) updateRangeCollapsed(data);
+                }
+            }
+        }
     }
     return jsUndefined();
 }
@@ -3061,12 +3184,19 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 @c fn qjs_range_on_node_inserted(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
+    if (g_live_ranges.items.len == 0) return jsUndefined();
     const parent = unsafe { argv[0] };
+    const parent_key = jsObjKey(parent);
+    if (parent_key == 0) return jsUndefined();
+    const bucket = g_ranges_by_container.getPtr(parent_key);
+    if (bucket == null) return jsUndefined();
+
     const insert_idx = jsToUint32(ctx, unsafe { argv[1] });
     const delta: u32 = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) jsToUint32(ctx, unsafe { argv[2] }) else 1;
+    const ctx_addr = unsafe { @intFromPtr(ctx) };
 
-    for (data of g_live_ranges.items) {
-        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
+    for (data of bucket.?.items) {
+        if (data.ctx_ptr != ctx_addr) continue;
         let changed = false;
         if (jsSameObj(data.start_container, parent) && data.start_offset > insert_idx) {
             data.start_offset += delta;
@@ -3090,6 +3220,33 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
 
     if (g_live_ranges.items.len > 0) {
         const ctx_addr = unsafe { @intFromPtr(ctx) };
+
+        // 1. Update ranges anchored at parent (offsets only, no map mutation).
+        const parent_key = jsObjKey(parent);
+        if (parent_key != 0) {
+            if (pbucket := g_ranges_by_container.getPtr(parent_key)) {
+                for (data of pbucket.items) {
+                    if (data.ctx_ptr != ctx_addr) continue;
+                    let changed = false;
+                    if (jsSameObj(data.start_container, parent) && data.start_offset > removed_idx) {
+                        data.start_offset -= 1;
+                        changed = true;
+                    }
+                    if (jsSameObj(data.end_container, parent) && data.end_offset > removed_idx) {
+                        data.end_offset -= 1;
+                        changed = true;
+                    }
+                    if (changed) updateRangeCollapsed(data);
+                }
+            }
+        }
+
+        // 2. Reparent ranges whose boundary container is removed or a descendant of removed.
+        let reparent_start: std.ArrayListUnmanaged(*RangeData) = .empty;
+        defer reparent_start.deinit(std.heap.c_allocator);
+        let reparent_end: std.ArrayListUnmanaged(*RangeData) = .empty;
+        defer reparent_end.deinit(std.heap.c_allocator);
+
         const rem_nt = getNodeType(ctx, removed);
         let rem_is_leaf = (rem_nt == 3 || rem_nt == 4 || rem_nt == 7 || rem_nt == 8 || rem_nt == 10);
         if (!rem_is_leaf) {
@@ -3098,54 +3255,95 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
             JS_FreeValue(ctx, fc);
         }
 
-        for (data of g_live_ranges.items) {
-            if (data.ctx_ptr != ctx_addr) continue;
-            let changed = false;
-            const sc = data.start_container;
-            const ec = data.end_container;
-            const same_sc_ec = jsSameObj(sc, ec);
-            let sc_in_removed = false;
-
-            if (jsSameObj(sc, parent)) {
-                if (data.start_offset > removed_idx) {
-                    data.start_offset -= 1;
-                    changed = true;
-                }
-            } else if (jsIsObj(sc)) {
-                sc_in_removed = if (rem_is_leaf) jsSameObj(removed, sc) else isInclusiveAncestorNode(ctx, removed, sc);
-                if (sc_in_removed) {
-                    JS_FreeValue(ctx, data.start_container);
-                    data.start_container = JS_DupValue(ctx, parent);
-                    data.start_offset = removed_idx;
-                    changed = true;
+        if (rem_is_leaf) {
+            const rem_key = jsObjKey(removed);
+            if (rem_key != 0) {
+                if (rbucket := g_ranges_by_container.getPtr(rem_key)) {
+                    for (data of rbucket.items) {
+                        if (data.ctx_ptr != ctx_addr) continue;
+                        if (jsSameObj(data.start_container, removed)) {
+                            * = reparent_start.append(std.heap.c_allocator, data) catch continue;
+                        }
+                        if (jsSameObj(data.end_container, removed)) {
+                            * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                        }
+                    }
                 }
             }
-
-            if (same_sc_ec) {
-                if (sc_in_removed) {
-                    JS_FreeValue(ctx, data.end_container);
-                    data.end_container = JS_DupValue(ctx, parent);
-                    data.end_offset = removed_idx;
-                    changed = true;
-                } else if (jsSameObj(ec, parent) && data.end_offset > removed_idx) {
-                    data.end_offset -= 1;
-                    changed = true;
+        } else if (g_live_ranges.items.len <= 8) {
+            for (data of g_live_ranges.items) {
+                if (data.ctx_ptr != ctx_addr) continue;
+                const sc = data.start_container;
+                const ec = data.end_container;
+                if (jsIsObj(sc) && !jsSameObj(sc, parent) && isInclusiveAncestorNode(ctx, removed, sc)) {
+                    * = reparent_start.append(std.heap.c_allocator, data) catch continue;
                 }
-            } else if (jsSameObj(ec, parent)) {
-                if (data.end_offset > removed_idx) {
-                    data.end_offset -= 1;
-                    changed = true;
-                }
-            } else if (jsIsObj(ec)) {
-                const ec_in_removed = if (rem_is_leaf) jsSameObj(removed, ec) else isInclusiveAncestorNode(ctx, removed, ec);
-                if (ec_in_removed) {
-                    JS_FreeValue(ctx, data.end_container);
-                    data.end_container = JS_DupValue(ctx, parent);
-                    data.end_offset = removed_idx;
-                    changed = true;
+                if (jsIsObj(ec) && !jsSameObj(ec, parent)) {
+                    if (jsSameObj(sc, ec)) {
+                        if (reparent_start.items.len > 0 && reparent_start.items[reparent_start.items.len - 1] == data) {
+                            * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                        }
+                    } else if (isInclusiveAncestorNode(ctx, removed, ec)) {
+                        * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                    }
                 }
             }
-            if (changed) updateRangeCollapsed(data);
+        } else {
+            // Walk removed subtree iteratively and look up each node in g_ranges_by_container in O(1).
+            let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+            defer {
+                for (sv of stack.items) {
+                    JS_FreeValue(ctx, sv);
+                }
+                stack.deinit(std.heap.c_allocator);
+            }
+            * = stack.append(std.heap.c_allocator, JS_DupValue(ctx, removed)) catch {};
+            let visited: usize = 0;
+            while (stack.items.len > 0 && visited < 100000) : (visited += 1) {
+                const cur = stack.pop().?;
+                const cur_key = jsObjKey(cur);
+                if (cur_key != 0) {
+                    if (cbucket := g_ranges_by_container.getPtr(cur_key)) {
+                        for (data of cbucket.items) {
+                            if (data.ctx_ptr != ctx_addr) continue;
+                            if (jsSameObj(data.start_container, cur)) {
+                                * = reparent_start.append(std.heap.c_allocator, data) catch continue;
+                            }
+                            if (jsSameObj(data.end_container, cur)) {
+                                * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                            }
+                        }
+                    }
+                }
+                let child = getFirstChild(ctx, cur);
+                let sib_guard: usize = 0;
+                while (jsIsObj(child) && sib_guard < 100000) : (sib_guard += 1) {
+                    const next = getNextSibling(ctx, child);
+                    * = stack.append(std.heap.c_allocator, child) catch {
+                        JS_FreeValue(ctx, child);
+                        JS_FreeValue(ctx, next);
+                        break;
+                    };
+                    child = next;
+                }
+                JS_FreeValue(ctx, child);
+                JS_FreeValue(ctx, cur);
+            }
+        }
+
+        for (data of reparent_start.items) {
+            JS_FreeValue(ctx, data.start_container);
+            data.start_container = JS_DupValue(ctx, parent);
+            data.start_offset = removed_idx;
+            liveRangeSyncKeys(data);
+            updateRangeCollapsed(data);
+        }
+        for (data of reparent_end.items) {
+            JS_FreeValue(ctx, data.end_container);
+            data.end_container = JS_DupValue(ctx, parent);
+            data.end_offset = removed_idx;
+            liveRangeSyncKeys(data);
+            updateRangeCollapsed(data);
         }
     }
 

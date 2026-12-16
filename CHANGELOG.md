@@ -8764,3 +8764,7 @@
 ### Phase 1773 (2026-12-16)
 - `src/js/impl/html_element_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Added `heResetStickyScrollIfNeeded` / `wtgResetStickyScrollIfNeeded` (`position-sticky-input-box-gets-focused-after-scroll.html`, `sticky-after-input.html` PASS; `sticky/` 95→97/99, `focus-events/` 4/4, `selection/contenteditable/` 8/8, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,603/11,795 = 89.9%`, `FAIL=1,177`, `TIMEOUT=15`, `subtests PASS=1,636,212`).
+
+### Phase 1775 (2026-12-16)
+- `src/js/impl/range_impl.cp`: Replaced global O(R) `g_live_ranges` mutation scans with `@tls g_ranges_by_container` O(1) hash index and O(1) `swapRemove` (`Range-mutations-insertData.html` TIMEOUT→PASS 382/382, `Range-insertNode.html` & `Range-surroundContents.html` TIMEOUT→FAIL, `TIMEOUT 15→12`, `+583` subtests, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,604/11,795 = 89.9%`, `FAIL=1,179`, `TIMEOUT=12`, `subtests PASS=1,636,795`).
