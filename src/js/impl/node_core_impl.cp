@@ -78,6 +78,10 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 
+@c {
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+}
+
 const ELEMENT_NODE: i32 = 1;
 const ATTRIBUTE_NODE: i32 = 2;
 const TEXT_NODE: i32 = 3;
@@ -1613,6 +1617,52 @@ fn markDocumentIdDirty(ctx: *JSContext, node: JSValue) {
     JS_FreeValue(ctx, id_doc);
 }
 
+fn syncSelectIndexedProps(ctx: *JSContext, sel: JSValue) {
+    const prev_len_v = JS_GetPropertyStr(ctx, sel, "_capsurfSelectIdxLen");
+    let prev_len: u32 = 0;
+    if (!jsIsException(prev_len_v) && !jsIsUndefined(prev_len_v) && !jsIsNull(prev_len_v)) {
+        let tmp: i32 = 0;
+        if (JS_ToInt32(ctx, &tmp, prev_len_v) == 0 && tmp > 0) prev_len = @as(u32, @intCast(tmp));
+    }
+    if (jsIsException(prev_len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, prev_len_v);
+
+    const opts = JS_GetPropertyStr(ctx, sel, "options");
+    let new_len: u32 = 0;
+    if (!jsIsException(opts) && opts.tag == JS_TAG_OBJECT) {
+        const len_v = JS_GetPropertyStr(ctx, opts, "length");
+        if (!jsIsException(len_v)) {
+            let tmp: i32 = 0;
+            if (JS_ToInt32(ctx, &tmp, len_v) == 0 && tmp > 0) new_len = @as(u32, @intCast(tmp));
+        }
+        if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+
+        let i: u32 = 0;
+        while (i < new_len) : (i += 1) {
+            const opt = JS_GetPropertyUint32(ctx, opts, i);
+            if (!jsIsException(opt) && !jsIsUndefined(opt)) {
+                let kbuf: [16]u8 = [0; 16];
+                const ks = std.fmt.bufPrint(kbuf[0..15], "{d}", .{i}) catch continue;
+                kbuf[ks.len] = 0;
+                * = JS_DefinePropertyValueStr(ctx, sel, unsafe { @ptrCast(&kbuf[0]) }, opt, JS_PROP_C_W_E);
+            } else {
+                if (jsIsException(opt)) clearPendingException(ctx) else JS_FreeValue(ctx, opt);
+            }
+        }
+    }
+    if (jsIsException(opts)) clearPendingException(ctx) else JS_FreeValue(ctx, opts);
+
+    let j: u32 = new_len;
+    while (j < prev_len) : (j += 1) {
+        let kbuf: [16]u8 = [0; 16];
+        const ks = std.fmt.bufPrint(kbuf[0..15], "{d}", .{j}) catch continue;
+        kbuf[ks.len] = 0;
+        const atom = JS_NewAtom(ctx, unsafe { @ptrCast(&kbuf[0]) });
+        * = JS_DeleteProperty(ctx, sel, atom, 0);
+        JS_FreeAtom(ctx, atom);
+    }
+    * = JS_DefinePropertyValueStr(ctx, sel, "_capsurfSelectIdxLen", jsInt(@as(i32, @intCast(new_len))), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+}
+
 fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connected: bool, will_be_connected: bool, doc_changed: bool) {
     const nt = getNodeType(ctx, child);
     const alloc = std.heap.c_allocator;
@@ -1637,6 +1687,8 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
             if (std.mem.eql(u8, ptag, "style")) {
                 * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+            } else if (std.mem.eql(u8, ptag, "select")) {
+                syncSelectIndexedProps(ctx, parent);
             }
         }
     }
@@ -1909,6 +1961,8 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
             if (std.mem.eql(u8, ptag, "style")) {
                 * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+            } else if (std.mem.eql(u8, ptag, "select")) {
+                syncSelectIndexedProps(ctx, parent);
             }
         }
     }

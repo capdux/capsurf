@@ -8821,3 +8821,9 @@
 - `src/layout/taffy_driver.cp`: Treat collapsed-whitespace-only inline spans as empty (`offsetTopLeft-{leading,trailing}-space-inline.html` `3/3 PASS` each), restore percentage `gap`/`grid_template_columns` in phase-2 probe (`grid-gutters-as-percentage-001.html` `12/16 → 15/16`), and wrap CL punct with preceding inline/replaced in `NoWrap`.
 - `src/css/cascade.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Back up `"anchored"` in `appendContainerRule`, remove stale `head._children` clear in `qjs_wld_doc_title_set_wrap`, and set `cw._detached = true` early on iframe disconnect.
 - `test/stats.md`: Updated via `stats_db.py` (`event-handler-onresize.html` `3/3 PASS`; `PASS=10,636/11,795 = 90.17%`, `FAIL=1,159`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,504`).
+
+### Phase 1784 — Ruby Line-Break & ResourceTiming Slam (2026-12-16)
+- `src/layout/taffy_driver.cp`: Change `CL` `NoWrap` wrapper `pair_s.align_items` from `.Baseline` to `.FlexStart` (`line-break-around-ruby-001.html` `6/6 PASS`).
+- `src/js/impl/performance_impl.cp`, `src/js/impl/node_dom_core_impl.cp`: Export `recordResourceTiming` and call it from `qjs_ndc_link_load_cb` (`CSSStyleSheet-constructable-disallow-import.tentative.html` `4/4 PASS`).
+- `src/js/impl/observer_impl.cp`, `src/js/impl/node_core_impl.cp`: Flush all IO observers together in `qjs_io_poll_timer_cb`; sync own indexed properties on `<select>` via `syncSelectIndexedProps`.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,638/11,795 = 90.19%`, `FAIL=1,157`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,506`).

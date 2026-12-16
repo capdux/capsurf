@@ -3982,7 +3982,7 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
         data.poll_scheduled = false;
         if (data.targets.items.len > 0) {
             data.poll_count += 1;
-            evaluateIntersectionObserver(ctx, obs_val, data);
+            flushIntersectionObserversForCtx(ctx);
             if (data.targets.items.len > 0 && data.poll_count < 30) {
                 scheduleIoPollTimer(ctx, obs_val, data);
             }

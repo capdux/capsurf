@@ -9320,7 +9320,10 @@ fn td_buildTaffySubtree(
                             pair_s.display = .Flex;
                             pair_s.flex_direction = .Row;
                             pair_s.flex_wrap = .NoWrap;
-                            pair_s.align_items = .Baseline;
+                            // Use .FlexStart instead of .Baseline because `punct_tid` is a bare
+                            // sized leaf without a text baseline; .Baseline aligns it by its bottom
+                            // edge against the inline element's text baseline, adding ~0.3125em.
+                            pair_s.align_items = .FlexStart;
                             pair_s.flex_shrink = 0.0;
                             let pair_children: [2]taffy.NodeId = [ child_taffy_ids.items[ki], punct_tid ];
                             const pair_tid = ctx.taffy_tree.newWithChildren(pair_s, pair_children[0..2])?;

@@ -6269,3 +6269,7 @@
 - 再斩 **`+7 PASS / +7 子测试`**（含 `cp_agy` WAMR 3 缺陷补丁 `05cea95d9` 全绿验收并 `ack`）→ **`10,636 / 11,795 = 90.17% (90.2%)`**（`FAIL=1,159`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,504`）。
 - 恢复后累计（Phase 1780 → 1783）：**`10,621 → 10,636 (+15 PASS / +19 子测试)`**。
 - 待跟进：`line-break-around-ruby-001.html` `NoWrap` 包装框多出 `0.3125em` 行高（Phase 1784 修正）。
+
+### Phase 1784 (2026-12-16)
+- 再斩 **`+2 PASS / +2 子测试 / 0 新增回退`** → **`10,638 / 11,795 = 90.19% (90.2%)`**（`FAIL=1,157`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,646,506`）：`line-break-around-ruby-001.html` (`6/6`)、`CSSStyleSheet-constructable-disallow-import.tentative.html` (`4/4`)。
+- 恢复后累计（Phase 1780 → 1784）：**`10,621 → 10,638 (+17 PASS / +21 子测试)`**。

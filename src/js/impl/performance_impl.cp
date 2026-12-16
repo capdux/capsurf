@@ -714,6 +714,32 @@ fn initResourceDataFromOpts(ctx: *JSContext, data: *PerfEntryData, name_val: JSV
     return obj;
 }
 
+pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: []const u8) {
+    if (name.len == 0) return;
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    const data = allocPerfEntryData() ?? return;
+    const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
+    if (jsIsException(obj)) {
+        freeBytesC(data.name);
+        freeBytesC(data.entry_type);
+        freeBytesC(data.initiator_type);
+        std.heap.c_allocator.destroy(data);
+        return;
+    }
+    const now_ms = monotonicNowMs(pdata.origin_mono_ns);
+    data.name = dupeBytesC(name);
+    data.entry_type = dupeBytesC("resource");
+    data.initiator_type = dupeBytesC(initiator_type);
+    data.start_time = now_ms;
+    data.duration = 0.0;
+    data.fetch_start = now_ms;
+    data.response_start = now_ms;
+    data.response_end = now_ms;
+    * = JS_SetOpaque(obj, data);
+    notifyPerfObservers(ctx, pdata, OBS_TYPE_RESOURCE, obj);
+    pdata.entries = pushJsValList(pdata.entries, &pdata.entries_cap, obj);
+}
+
 @c fn qjs_perf_res_get_initiator_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.initiator_type);

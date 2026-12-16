@@ -77,6 +77,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
+import { recordResourceTiming } from "./performance_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -1128,6 +1129,9 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
         const alloc = std.heap.c_allocator;
         if (href_s := jsValToAllocSlice(ctx, href_v, alloc)) {
             defer alloc.free(href_s);
+            if (href_s.len > 0) {
+                recordResourceTiming(ctx, href_s, "link");
+            }
             let path_part = href_s;
             if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];
             if (std.mem.endsWith(u8, path_part, ".asis")) {
