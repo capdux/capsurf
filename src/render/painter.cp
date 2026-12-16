@@ -1716,6 +1716,7 @@ pub struct Canvas {
         line_h: f32,
         text: []const u8,
         font_size_px: f32,
+        word_spacing_px: f32,
         color: CssColor,
         clip: ClipRect?,
     ) {
@@ -1743,7 +1744,7 @@ pub struct Canvas {
             if (b0 == ' ' || b0 == '\t') {
                 ti += 1;
                 if (cur_line_w > 0.0) {
-                    pending_sp_w += font_size_px;
+                    pending_sp_w += @max(0.0, font_size_px + word_spacing_px);
                 }
                 continue;
             }
@@ -8536,8 +8537,9 @@ fn paintNodeRecursive(
                                 canvas.drawAhemTextVerticalClipped(r.x, r.y, trimmed, fsz, txt_color, active_clip);
                             }
                         } else {
+                            const eff_ws_ahem = if (ps := p_style_opt) ps.word_spacing_px else 0.0;
                             if (allows_wrap_ahem && r.height >= eff_lh_ahem * 1.5 && r.width > 0.0) {
-                                canvas.drawAhemTextWrappedClipped(r.x, r.y, r.width, eff_lh_ahem, trimmed, fsz, txt_color, active_clip);
+                                canvas.drawAhemTextWrappedClipped(r.x, r.y, r.width, eff_lh_ahem, trimmed, fsz, eff_ws_ahem, txt_color, active_clip);
                             } else {
                                 canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
                             }

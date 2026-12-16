@@ -1751,11 +1751,21 @@ pub struct LayoutTree {
     static fn spaceWidth(st: *const ComputedStyle): f32 {
         if (st.font_size_px <= 0.0) return 0.0;
         const base_sz = st.font_size_px;
-        if (st.hasFontFamily("ahem") || st.webfont.is_ahem) return base_sz;
-        const wf_ratio = st.webfont.advanceRatioForCodepoint(@as(u32, ' '));
-        if (wf_ratio > 0.0) return base_sz * wf_ratio * LayoutTree.weightWidthScale(st);
-        if (LayoutTree.isMonospaceFont(st)) return base_sz * 0.60;
-        return base_sz * 0.28;
+        let w: f32 = 0.0;
+        if (st.hasFontFamily("ahem") || st.webfont.is_ahem) {
+            w = base_sz;
+        } else {
+            const wf_ratio = st.webfont.advanceRatioForCodepoint(@as(u32, ' '));
+            if (wf_ratio > 0.0) {
+                w = base_sz * wf_ratio * LayoutTree.weightWidthScale(st);
+            } else if (LayoutTree.isMonospaceFont(st)) {
+                w = base_sz * 0.60;
+            } else {
+                w = base_sz * 0.28;
+            }
+        }
+        w += st.word_spacing_px;
+        return if (w > 0.0) w else 0.0;
     }
 
     static fn charWidthForStyle(ch: u8, st: *const ComputedStyle): f32 {
@@ -3112,21 +3122,22 @@ pub struct LayoutTree {
         return w;
     }
 
-    static fn estimateTextWrappedLines(text: []const u8, max_w: f32, font_size_px: f32): usize {
+    static fn estimateTextWrappedLines(text: []const u8, max_w: f32, font_size_px: f32, st: *const ComputedStyle): usize {
         if (max_w <= 0.0 || font_size_px <= 0.0) return 1;
         let lines: usize = 1;
         let line_w: f32 = 0.0;
         let word_w: f32 = 0.0;
         let in_ws = true;
         let has_any = false;
-        const space_w = font_size_px * 0.28;
+        const use_styled = st.hasFontFamily("ahem") || st.webfont.is_ahem || st.word_spacing_px != 0.0;
+        const space_w = if (use_styled) LayoutTree.spaceWidth(st) else (font_size_px * 0.28);
         let ti: usize = 0;
         while (ti < text.len) : (ti += 1) {
             const ch = text[ti];
             const is_ws = (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n');
             if (is_ws) {
                 if (!in_ws) {
-                    if (line_w > 0.0 && line_w + space_w + word_w > max_w) {
+                    if (line_w > 0.0 && line_w + space_w + word_w > max_w + 0.01) {
                         lines += 1;
                         line_w = word_w;
                     } else if (line_w > 0.0) {
@@ -3140,11 +3151,11 @@ pub struct LayoutTree {
             } else {
                 has_any = true;
                 in_ws = false;
-                word_w += LayoutTree.estimateCharWidth(ch, font_size_px);
+                word_w += if (use_styled) LayoutTree.charWidthForStyle(ch, st) else LayoutTree.estimateCharWidth(ch, font_size_px);
             }
         }
         if (!in_ws && word_w > 0.0) {
-            if (line_w > 0.0 && line_w + space_w + word_w > max_w) {
+            if (line_w > 0.0 && line_w + space_w + word_w > max_w + 0.01) {
                 lines += 1;
             }
         }
@@ -3183,7 +3194,7 @@ pub struct LayoutTree {
             const tw = LayoutTree.measureTextSegmentWithTabs(seg, st, 0.0);
             const ends_with_space = (seg.len > 0 && seg[seg.len - 1] == ' ');
             const starts_with_space = (seg.len > 0 && seg[0] == ' ');
-            const wlines = if (allows_wrap && content_w > 0.0 && tw > content_w && !has_tabs) LayoutTree.estimateTextWrappedLines(seg, content_w, base_sz) else @as(usize, 1);
+            const wlines = if (allows_wrap && content_w > 0.0 && tw > content_w && !has_tabs) LayoutTree.estimateTextWrappedLines(seg, content_w, base_sz, st) else @as(usize, 1);
             items.append(_.allocator, InlineItem {
                 kind: InlineItemKind.Text,
                 node_id: node_id,
@@ -3247,7 +3258,7 @@ pub struct LayoutTree {
         if (tw <= 0.0) return;
 
         const trimmed = std.mem.trim(u8, seg, " \t\r\n");
-        const wlines = if (allows_wrap && content_w > 0.0 && has_non_ws) LayoutTree.estimateTextWrappedLines(trimmed, content_w, base_sz) else @as(usize, 1);
+        const wlines = if (allows_wrap && content_w > 0.0 && has_non_ws) LayoutTree.estimateTextWrappedLines(trimmed, content_w, base_sz, st) else @as(usize, 1);
         items.append(_.allocator, InlineItem {
             kind: InlineItemKind.Text,
             node_id: node_id,

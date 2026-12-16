@@ -8693,3 +8693,8 @@
 - `src/layout/taffy_driver.cp`: Added `td_applyEmptyInlineBlockBaselineAlignment` (`border-bottom-width-applies-to-012.xht` PASS; `css/CSS2/borders/` 132→133/135, `0 reg`).
 - `src/js/impl/html_element_impl.cp`, `src/eval/wpt_native_runner.cp`: Added `HeCaretPos` (`white-space: pre`, collapsible leading ws, `<br>`, `contenteditable="false"`) and `pointerdown`/`pointerup` + `Shift+click` extend (`initial-selection-on-focus.tentative.html` PASS; `selection/contenteditable/` 5→6/8, `0 reg`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,549/11,795 = 89.4%`, `FAIL=1,230`, `TIMEOUT=16`, `subtests PASS=1,635,879`).
+
+### Phase 1757 (2026-12-16)
+- `src/eval/wpt_native_runner.cp`: Switched `__capsurf_test_driver_action_sequence` to WebDriver spec tick-by-tick parallel execution (`selection/contenteditable/` **8/8 100% SLAM**, `0 reg`).
+- `src/layout/layout.cp`, `src/render/painter.cp`: Wired `word_spacing_px` into `spaceWidth`, `estimateTextWrappedLines`, and `drawAhemTextWrappedClipped` (`border-001.xht` diff `11250→6250`, `border-003.xht` diff `2800→1050`, `0 reg`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,551/11,795 = 89.5%`, `FAIL=1,228`, `TIMEOUT=16`, `subtests PASS=1,635,881`).

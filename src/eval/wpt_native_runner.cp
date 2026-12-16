@@ -1901,13 +1901,20 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        return null;\n" ++
     "      }\n" ++
-    "      for (var ai = 0; ai < actions.length; ai++) {\n" ++
-    "        var seq = actions[ai];\n" ++
-    "        if (!seq || !Array.isArray(seq.actions)) continue;\n" ++
-    "        if (seq.type === 'key') {\n" ++
-    "          var kTarget = (doc && doc.activeElement) || (doc && doc.body) || doc || root;\n" ++
-    "          for (var ki = 0; ki < seq.actions.length; ki++) {\n" ++
-    "            var kact = seq.actions[ki];\n" ++
+    "      var maxTicks = 0;\n" ++
+    "      for (var mi = 0; mi < actions.length; mi++) {\n" ++
+    "        var mseq = actions[mi];\n" ++
+    "        if (mseq && Array.isArray(mseq.actions) && mseq.actions.length > maxTicks) {\n" ++
+    "          maxTicks = mseq.actions.length;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      for (var ti = 0; ti < maxTicks; ti++) {\n" ++
+    "        for (var ai = 0; ai < actions.length; ai++) {\n" ++
+    "          var seq = actions[ai];\n" ++
+    "          if (!seq || !Array.isArray(seq.actions) || ti >= seq.actions.length) continue;\n" ++
+    "          if (seq.type === 'key') {\n" ++
+    "            var kTarget = (doc && doc.activeElement) || (doc && doc.body) || doc || root;\n" ++
+    "            var kact = seq.actions[ti];\n" ++
     "            if (!kact || kact.type === 'pause') continue;\n" ++
     "            var kval = _wptPuaMap[String(kact.value || '')] || String(kact.value || '');\n" ++
     "            if (kact.type === 'keyDown') {\n" ++
@@ -1934,12 +1941,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              else if (kval === 'Meta') kMod.metaKey = false;\n" ++
     "              disp(kTarget, new KE('keyup', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
     "            }\n" ++
+    "            continue;\n" ++
     "          }\n" ++
-    "          continue;\n" ++
-    "        }\n" ++
-    "        if (seq.type === 'wheel') {\n" ++
-    "          for (var wi = 0; wi < seq.actions.length; wi++) {\n" ++
-    "            var wact = seq.actions[wi];\n" ++
+    "          if (seq.type === 'wheel') {\n" ++
+    "            var wact = seq.actions[ti];\n" ++
     "            if (!wact || wact.type !== 'scroll') continue;\n" ++
     "            var wp = _resolvePt(wact, curX, curY);\n" ++
     "            var wdx = Number(wact.deltaX || 0);\n" ++
@@ -1954,12 +1959,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                disp(wTarget, wev);\n" ++
     "              }\n" ++
     "            }\n" ++
+    "            continue;\n" ++
     "          }\n" ++
-    "          continue;\n" ++
-    "        }\n" ++
-    "        if (seq.type !== 'pointer') continue;\n" ++
-    "        for (var si = 0; si < seq.actions.length; si++) {\n" ++
-    "          var act = seq.actions[si];\n" ++
+    "          if (seq.type !== 'pointer') continue;\n" ++
+    "          var act = seq.actions[ti];\n" ++
     "          if (!act || act.type === 'pause') continue;\n" ++
     "          if (act.type === 'pointerMove') {\n" ++
     "            if (act.origin && typeof act.origin === 'object') ptrOrigin = act.origin;\n" ++
