@@ -11583,3 +11583,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **`css/css-grid/alignment/` `101→114/138 (+13, 0 reg, 踢出 Top 12!)`**: 替换元素 Grid Item `align-items: normal` vs `stretch`、`fit-content()` 轨道不拉伸、非替换 Grid `aspect-ratio` 自动最小高度、基线环依赖豁免、百分比 `gap` 两遍求值（[taffy_driver.cp](file:///data/dev/capsurf/src/layout/taffy_driver.cp)）。
   - **`dom/events/scrolling/` `6→15/34 (+9, 0 reg, 踢出 Top 12!)`**: WebDriver Wheel Action (`type == "scroll"`) + Wheel Transaction 目标锁定 + Scroll Chaining + `overscroll-behavior`、`<input>` `scrollWidth` 溢出修复、纯 CP CSS Scroll Snap、iframe `contentDocument` 事件冒泡至 `contentWindow`（[window_tail_globals_impl.cp](file:///data/dev/capsurf/src/js/impl/window_tail_globals_impl.cp)、[element_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/element_ext_impl.cp)、[events_core_impl.cp](file:///data/dev/capsurf/src/js/impl/events_core_impl.cp)）。
   - **定时审计 #14**：将「交错补位 3~4 路合批单次构建」、4 项编译期防返工规则与 `fast_build.sh` 编译日志强校验固化至 [GEMINI.md](file:///data/dev/capsurf/GEMINI.md)。
+
+- **2026-12-16 Phase 1716** (`+17 PASS / -1 REG = +16 NET`, **突破 `88.1%` 总通过率！** → `10,389 / 11,795 = 88.1%` | `FAIL=1,305` | `subtests PASS=1,631,189`):
+  - **`css/css-values/` `167→178/270 (+12/-1 = +11 net, 首次跌破 100 失败！)`**: 全新零分配递归下降数学求值器 `CalcEvalParser`、`var()` 栈缓冲悬垂根治、括号感知 `margin`/`padding` 展开、`lh`/`rlh` 父行高单位，一次性翻盘 `calc-{width,min-width,max-width}-block-1`、`calc-nesting`、`calc-offsets-absolute-{left,right,top,bottom}-1`、`calc-rounding-001/002`、`lh-unit-001/002`（[cascade.cp](file:///data/dev/capsurf/src/css/cascade.cp)）。
+  - **`css/css-grid/alignment/` `114→118/138 (+4, 0 reg)`**: `place-content/place-items/place-self` 补齐 `inherit`/`initial`/`unset`，一次性翻盘 `grid-self-alignment-baseline-with-grid-001..004`。
+  - **`css/css-variables/` `218→219/224 (+1, 0 reg)`**: `variable-substitution-replaced-size.html` PASS。
+  - 经 2s 回归门禁检测，1716B 触发 `shadow-dom` 11 项回退且无新增，已单批 `git checkout --` 干净回滚，100% 保留 1716A 正向战果。

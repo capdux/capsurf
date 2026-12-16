@@ -8575,3 +8575,7 @@
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/events_core_impl.cp`: `<input>`/`<textarea>` `scrollWidth` fix, native CP CSS Scroll Snap (`scroll-snap-type`/`scroll-snap-align`/`scroll-padding-*`), iframe `contentDocument` bubbling to `contentWindow` (`dom/events/scrolling/` 6→15/34, +9, 0 reg).
 - `GEMINI.md`: Codified 3h Audit #14 (3-4-subagent staggered-refill single-build pipelining & compile-time pitfall rules).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,373/11,795 = 87.9%`, `FAIL=1,321`).
+
+## Phase 1716 (2026-12-16) — Recursive-Descent `CalcEvalParser`, `var()` Interning & `place-*: inherit` (`+17/-1 = +16 NET`, `10,389 PASS = 88.1%`!)
+- `src/css/cascade.cp`: Full CSS-wide keyword (`inherit`/`initial`/`unset`) support for `place-content`/`place-items`/`place-self` (`grid/alignment` +4); interned `var()` expansion buffers to TLS pool to fix dangling stack slices; paren-aware `margin`/`padding` shorthand expansion; zero-allocation recursive-descent `CalcEvalParser` (`calc`/`min`/`max`/`clamp`/`round`/`mod`/`rem`/trig/log/exp/pow/sqrt/hypot); native `lh`/`rlh` parent line-height units (`css-values` 167→178/270, `css-variables` 219/224).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,389/11,795 = 88.1%`, `FAIL=1,305`, `subtests PASS=1,631,189`).

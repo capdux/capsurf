@@ -6084,3 +6084,7 @@
 ### Phase 1714–1715 (2026-12-16)
 - **双目录同批踢出 Top 12（`+22 PASS / 0 REG`）**：仅用 **1 次 24s 一次零错构建**，即一口气斩获 `css/css-grid/alignment/` **+13**（9 个 `grid-item-*aspect-ratio-stretch-*` 全通）与 `dom/events/scrolling/` **+9**（WebDriver Wheel Action + Scroll Snap + `<input>` `scrollWidth`），全库总通过数推至 **`10,373 / 11,795 (87.9%)`**，距 `10,400` / `88.0%` 仅差 **27** 个文件！
 - **滚动测试前置分片经验**：`dom/events/scrolling/` 中前序单用例（`overscroll-*` / `scroll-event-*`）耗时较长，按 `wheel-event` 与 `scrollend-` 前缀拆分后 25s 即跑完 27 个文件。
+
+### Phase 1716 (2026-12-16)
+- **突破 `88.1%` 总通过率（`10,389 / 11,795`，距 `10,400` 仅 11 文件 / 距 `FAIL < 1,300` 仅 6 文件）**：`src/css/cascade.cp` 单文件 5 项引擎级重构（`CalcEvalParser` + `var()` 驻留 + `place-*: inherit` + `lh`/`rlh` + 括号感知盒简写）直接斩获 `+17/-1 = +16 NET`，将 `css/css-values/` 压至 100 失败以内（`178/270`）。
+- **回归门禁毫秒止损**：1716B 的 3 个文件无新增且引起 `shadow-dom/` 11 项回退，直接 `git checkout --` 干净回滚，零污染合入 1716A。

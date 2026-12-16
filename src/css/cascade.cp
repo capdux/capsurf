@@ -2196,182 +2196,24 @@ pub struct LengthPercentageOrAuto {
         viewport_h: f32,
         is_vertical: bool,
     ): f64? {
-        let s = std.mem.trim(u8, expr, " \t\r\n");
-        let math_kind: u8 = 0; // 0 = calc/plain, 1 = min, 2 = max, 3 = clamp, 4 = hypot, 5 = sqrt, 6 = pow, 7 = abs
-        if (std.ascii.startsWithIgnoreCase(s, "calc(") && s.len >= 6 && s[s.len - 1] == ')') {
-            s = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
-            if (s.len == 0) return null;
-        } else if (std.ascii.startsWithIgnoreCase(s, "min(") && s.len >= 5 && s[s.len - 1] == ')') {
-            math_kind = 1;
-            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "max(") && s.len >= 5 && s[s.len - 1] == ')') {
-            math_kind = 2;
-            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "clamp(") && s.len >= 7 && s[s.len - 1] == ')') {
-            math_kind = 3;
-            s = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "hypot(") && s.len >= 7 && s[s.len - 1] == ')') {
-            math_kind = 4;
-            s = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "sqrt(") && s.len >= 6 && s[s.len - 1] == ')') {
-            math_kind = 5;
-            s = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "pow(") && s.len >= 5 && s[s.len - 1] == ')') {
-            math_kind = 6;
-            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
-        } else if (std.ascii.startsWithIgnoreCase(s, "abs(") && s.len >= 5 && s[s.len - 1] == ')') {
-            math_kind = 7;
-            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
-        }
+        const s = std.mem.trim(u8, expr, " \t\r\n");
         if (s.len == 0) return null;
-
-        if (math_kind != 0) {
-            let args: [8]f64 = std.mem.zeroes([8]f64);
-            let argc: usize = 0;
-            let start: usize = 0;
-            let depth: usize = 0;
-            let k: usize = 0;
-            while (k <= s.len) : (k += 1) {
-                const at_end = (k == s.len);
-                const is_comma = !at_end && s[k] == ',' && depth == 0;
-                if (!at_end) {
-                    if (s[k] == '(') depth += 1;
-                    if (s[k] == ')' && depth > 0) depth -= 1;
-                }
-                if (at_end || is_comma) {
-                    if (argc >= 8) return null;
-                    const part = std.mem.trim(u8, s[start..k], " \t\r\n");
-                    const v = LengthPercentageOrAuto.evalCalcPxWithWritingMode(part, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, is_vertical) ?? return null;
-                    args[argc] = v;
-                    argc += 1;
-                    start = k + 1;
-                }
-            }
-            if (argc == 0) return null;
-            if (math_kind == 1) {
-                let best = args[0];
-                let idx: usize = 1;
-                while (idx < argc) : (idx += 1) {
-                    if (args[idx] < best) best = args[idx];
-                }
-                return best;
-            }
-            if (math_kind == 2) {
-                let best = args[0];
-                let idx: usize = 1;
-                while (idx < argc) : (idx += 1) {
-                    if (args[idx] > best) best = args[idx];
-                }
-                return best;
-            }
-            if (math_kind == 4) {
-                let sum_sq: f64 = 0.0;
-                let idx: usize = 0;
-                while (idx < argc) : (idx += 1) {
-                    sum_sq += args[idx] * args[idx];
-                }
-                return std.math.sqrt(sum_sq);
-            }
-            if (math_kind == 5) {
-                if (argc != 1 || args[0] < 0.0) return null;
-                return std.math.sqrt(args[0]);
-            }
-            if (math_kind == 6) {
-                if (argc != 2) return null;
-                return std.math.pow(f64, args[0], args[1]);
-            }
-            if (math_kind == 7) {
-                if (argc != 1) return null;
-                return if (args[0] < 0.0) -args[0] else args[0];
-            }
-            if (argc != 3) return null;
-            let cv = args[1];
-            if (cv > args[2]) cv = args[2];
-            if (cv < args[0]) cv = args[0];
-            return cv;
-        }
-
-        let values: [16]f64 = std.mem.zeroes([16]f64);
-        let ops: [16]u8 = std.mem.zeroes([16]u8);
-        let val_count: usize = 0;
-        let op_count: usize = 0;
-
-        let it = std.mem.tokenizeAny(u8, s, " \t\r\n");
-        while (tok := it.next()) {
-            if (tok.len == 1 && (tok[0] == '+' || tok[0] == '-' || tok[0] == '*' || tok[0] == '/')) {
-                if (op_count >= 16) return null;
-                ops[op_count] = tok[0];
-                op_count += 1;
-            } else {
-                if (val_count >= 16) return null;
-                let term_v: f64 = 0.0;
-                if (len_val := CssLength.parse(tok) ?? LengthPercentageOrAuto.parseSciCssLength(tok)) {
-                    if (len_val.unit == CssUnit.Percent) {
-                        term_v = (len_val.value / 100.0) * @as(f64, parent_px);
-                    } else if (len_val.unit == CssUnit.Em) {
-                        term_v = len_val.value * @as(f64, element_font_px);
-                    } else if (len_val.unit == CssUnit.Ch || len_val.unit == CssUnit.Ex) {
-                        term_v = len_val.value * @as(f64, element_font_px) * 0.5;
-                    } else {
-                        term_v = len_val.toPx(@as(f64, root_font_px), @as(f64, viewport_w), @as(f64, viewport_h));
-                    }
-                } else if (vp_val := parseViewportLength(tok)) {
-                    term_v = resolveViewportUnitPx(vp_val.value, vp_val.kind, viewport_w, viewport_h, is_vertical);
-                } else if (tok.len < s.len && tok.len >= 5 && tok[tok.len - 1] == ')' &&
-                    (std.ascii.startsWithIgnoreCase(tok, "calc(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "min(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "max(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "clamp(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "hypot(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "sqrt(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "pow(") ||
-                     std.ascii.startsWithIgnoreCase(tok, "abs(")))
-                {
-                    term_v = LengthPercentageOrAuto.evalCalcPxWithWritingMode(tok, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, is_vertical) ?? return null;
-                } else {
-                    const num = std.fmt.parseFloat(f64, tok) catch return null;
-                    term_v = num;
-                }
-                values[val_count] = term_v;
-                val_count += 1;
-            }
-        }
-
-        if (val_count == 0 || op_count + 1 != val_count) {
-            return null;
-        }
-
-        let collapsed_vals: [16]f64 = std.mem.zeroes([16]f64);
-        let collapsed_ops: [16]u8 = std.mem.zeroes([16]u8);
-        collapsed_vals[0] = values[0];
-        let c_idx: usize = 0;
-
-        let i: usize = 0;
-        while (i < op_count) : (i += 1) {
-            const op = ops[i];
-            const rhs = values[i + 1];
-            if (op == '*') {
-                collapsed_vals[c_idx] = collapsed_vals[c_idx] * rhs;
-            } else if (op == '/') {
-                if (rhs == 0.0) return null;
-                collapsed_vals[c_idx] = collapsed_vals[c_idx] / rhs;
-            } else {
-                collapsed_ops[c_idx] = op;
-                c_idx += 1;
-                collapsed_vals[c_idx] = rhs;
-            }
-        }
-
-        let acc = collapsed_vals[0];
-        let j: usize = 0;
-        while (j < c_idx) : (j += 1) {
-            if (collapsed_ops[j] == '+') {
-                acc += collapsed_vals[j + 1];
-            } else {
-                acc -= collapsed_vals[j + 1];
-            }
-        }
-        return acc;
+        let parser = CalcEvalParser {
+            src: s,
+            pos: 0,
+            parent_px: parent_px,
+            element_font_px: element_font_px,
+            root_font_px: root_font_px,
+            viewport_w: viewport_w,
+            viewport_h: viewport_h,
+            is_vertical: is_vertical,
+            depth: 0,
+        };
+        const res = parser.parseExpr();
+        if (res == null) return null;
+        parser.skipWs();
+        if (parser.pos != parser.src.len) return null;
+        return res;
     }
 
     fn resolvePx(
@@ -2432,6 +2274,369 @@ pub struct LengthPercentageOrAuto {
         }
         const px_f64 = _.length.toPx(@as(f64, root_font_px), @as(f64, viewport_w), @as(f64, viewport_h));
         return @floatCast(px_f64);
+    }
+}
+
+struct CalcEvalParser {
+    src: []const u8,
+    pos: usize = 0,
+    parent_px: f32 = 0.0,
+    element_font_px: f32 = 16.0,
+    root_font_px: f32 = 16.0,
+    viewport_w: f32 = 800.0,
+    viewport_h: f32 = 600.0,
+    is_vertical: bool = false,
+    depth: u32 = 0,
+
+    fn skipWs(*_) {
+        while (_.pos < _.src.len) : (_.pos += 1) {
+            const c = _.src[_.pos];
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+        }
+    }
+
+    fn parseExpr(*_): f64? {
+        if (_.depth > 16) return null;
+        _.depth += 1;
+        defer _.depth -= 1;
+        const lhs_opt = _.parseMulDiv();
+        if (lhs_opt == null) return null;
+        let acc = lhs_opt.?;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.src.len) break;
+            const c = _.src[_.pos];
+            if (c != '+' && c != '-') break;
+            _.pos += 1;
+            const rhs_opt = _.parseMulDiv();
+            if (rhs_opt == null) return null;
+            if (c == '+') {
+                acc += rhs_opt.?;
+            } else {
+                acc -= rhs_opt.?;
+            }
+        }
+        return acc;
+    }
+
+    fn parseMulDiv(*_): f64? {
+        const lhs_opt = _.parseUnary();
+        if (lhs_opt == null) return null;
+        let acc = lhs_opt.?;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.src.len) break;
+            const c = _.src[_.pos];
+            if (c != '*' && c != '/') break;
+            _.pos += 1;
+            const rhs_opt = _.parseUnary();
+            if (rhs_opt == null) return null;
+            const rhs = rhs_opt.?;
+            if (c == '*') {
+                acc *= rhs;
+            } else {
+                if (rhs == 0.0) return null;
+                acc /= rhs;
+            }
+        }
+        return acc;
+    }
+
+    fn parseUnary(*_): f64? {
+        _.skipWs();
+        if (_.pos >= _.src.len) return null;
+        const c = _.src[_.pos];
+        if (c == '+') {
+            _.pos += 1;
+            return _.parseUnary();
+        }
+        if (c == '-') {
+            _.pos += 1;
+            const v_opt = _.parseUnary();
+            if (v_opt == null) return null;
+            const v = v_opt.?;
+            return 0.0 - v;
+        }
+        return _.parsePrimary();
+    }
+
+    fn parsePrimary(*_): f64? {
+        _.skipWs();
+        if (_.pos >= _.src.len) return null;
+        const c = _.src[_.pos];
+        if (c == '(') {
+            _.pos += 1;
+            const v_opt = _.parseExpr();
+            if (v_opt == null) return null;
+            _.skipWs();
+            if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+            _.pos += 1;
+            return v_opt;
+        }
+        if (std.ascii.isAlphabetic(c)) {
+            const start = _.pos;
+            while (_.pos < _.src.len) : (_.pos += 1) {
+                const ch = _.src[_.pos];
+                if (!std.ascii.isAlphanumeric(ch) && ch != '-' && ch != '_') break;
+            }
+            const ident = _.src[start.._.pos];
+            if (_.pos < _.src.len && _.src[_.pos] == '(') {
+                _.pos += 1;
+                return _.parseMathFunc(ident);
+            }
+            if (std.ascii.eqlIgnoreCase(ident, "pi")) return 3.14159265358979323846;
+            if (std.ascii.eqlIgnoreCase(ident, "e")) return 2.71828182845904523536;
+            if (std.ascii.eqlIgnoreCase(ident, "infinity")) return std.math.inf(f64);
+            if (std.ascii.eqlIgnoreCase(ident, "nan")) return std.math.nan(f64);
+            return null;
+        }
+        return _.parseNumberAndUnit();
+    }
+
+    fn parseMathFunc(*_, name: []const u8): f64? {
+        if (std.ascii.eqlIgnoreCase(name, "calc")) {
+            const v_opt = _.parseExpr();
+            if (v_opt == null) return null;
+            _.skipWs();
+            if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+            _.pos += 1;
+            return v_opt;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "round")) {
+            _.skipWs();
+            let strategy: u8 = 0; // 0=nearest, 1=up, 2=down, 3=to-zero
+            const saved_pos = _.pos;
+            if (_.pos < _.src.len && std.ascii.isAlphabetic(_.src[_.pos])) {
+                let k_end = _.pos;
+                while (k_end < _.src.len) : (k_end += 1) {
+                    const ch = _.src[k_end];
+                    if (!std.ascii.isAlphanumeric(ch) && ch != '-') break;
+                }
+                const kw = _.src[_.pos..k_end];
+                let is_strat = false;
+                if (std.ascii.eqlIgnoreCase(kw, "nearest")) { strategy = 0; is_strat = true; }
+                else if (std.ascii.eqlIgnoreCase(kw, "up")) { strategy = 1; is_strat = true; }
+                else if (std.ascii.eqlIgnoreCase(kw, "down")) { strategy = 2; is_strat = true; }
+                else if (std.ascii.eqlIgnoreCase(kw, "to-zero")) { strategy = 3; is_strat = true; }
+                if (is_strat) {
+                    _.pos = k_end;
+                    _.skipWs();
+                    if (_.pos < _.src.len && _.src[_.pos] == ',') {
+                        _.pos += 1;
+                    } else {
+                        _.pos = saved_pos;
+                    }
+                }
+            }
+            const a_opt = _.parseExpr();
+            if (a_opt == null) return null;
+            const a = a_opt.?;
+            let b: f64 = 1.0;
+            _.skipWs();
+            if (_.pos < _.src.len && _.src[_.pos] == ',') {
+                _.pos += 1;
+                const b_opt = _.parseExpr();
+                if (b_opt == null) return null;
+                b = b_opt.?;
+            }
+            _.skipWs();
+            if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+            _.pos += 1;
+            if (b == 0.0) return null;
+            const q = a / b;
+            if (strategy == 1) return @ceil(q) * b;
+            if (strategy == 2) return @floor(q) * b;
+            if (strategy == 3) return @trunc(q) * b;
+            return @round(q) * b;
+        }
+        let args: [16]f64 = std.mem.zeroes([16]f64);
+        let argc: usize = 0;
+        while (true) {
+            if (argc >= 16) return null;
+            const arg_opt = _.parseExpr();
+            if (arg_opt == null) return null;
+            args[argc] = arg_opt.?;
+            argc += 1;
+            _.skipWs();
+            if (_.pos >= _.src.len) return null;
+            if (_.src[_.pos] == ',') {
+                _.pos += 1;
+                continue;
+            }
+            if (_.src[_.pos] == ')') {
+                _.pos += 1;
+                break;
+            }
+            return null;
+        }
+        if (argc == 0) return null;
+        if (std.ascii.eqlIgnoreCase(name, "min")) {
+            let best = args[0];
+            let idx: usize = 1;
+            while (idx < argc) : (idx += 1) {
+                if (args[idx] < best) best = args[idx];
+            }
+            return best;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "max")) {
+            let best = args[0];
+            let idx: usize = 1;
+            while (idx < argc) : (idx += 1) {
+                if (args[idx] > best) best = args[idx];
+            }
+            return best;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "clamp")) {
+            if (argc != 3) return null;
+            let cv = args[1];
+            if (cv > args[2]) cv = args[2];
+            if (cv < args[0]) cv = args[0];
+            return cv;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "hypot")) {
+            let sum_sq: f64 = 0.0;
+            let idx: usize = 0;
+            while (idx < argc) : (idx += 1) {
+                sum_sq += args[idx] * args[idx];
+            }
+            return std.math.sqrt(sum_sq);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "sqrt")) {
+            if (argc != 1 || args[0] < 0.0) return null;
+            return std.math.sqrt(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "pow")) {
+            if (argc != 2) return null;
+            return std.math.pow(f64, args[0], args[1]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "abs")) {
+            if (argc != 1) return null;
+            const v0 = args[0];
+            return if (v0 < 0.0) (0.0 - v0) else v0;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "sign")) {
+            if (argc != 1) return null;
+            if (args[0] > 0.0) return 1.0;
+            if (args[0] < 0.0) return -1.0;
+            return 0.0;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mod")) {
+            if (argc != 2 || args[1] == 0.0) return null;
+            return args[0] - @floor(args[0] / args[1]) * args[1];
+        }
+        if (std.ascii.eqlIgnoreCase(name, "rem")) {
+            if (argc != 2 || args[1] == 0.0) return null;
+            return args[0] - @trunc(args[0] / args[1]) * args[1];
+        }
+        if (std.ascii.eqlIgnoreCase(name, "exp")) {
+            if (argc != 1) return null;
+            return @exp(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "log")) {
+            if (argc == 1) {
+                if (args[0] <= 0.0) return null;
+                return @log(args[0]);
+            }
+            if (argc == 2) {
+                if (args[0] <= 0.0 || args[1] <= 0.0 || args[1] == 1.0) return null;
+                return @log(args[0]) / @log(args[1]);
+            }
+            return null;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "sin")) {
+            if (argc != 1) return null;
+            return @sin(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "cos")) {
+            if (argc != 1) return null;
+            return @cos(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "tan")) {
+            if (argc != 1) return null;
+            return @tan(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "asin")) {
+            if (argc != 1) return null;
+            return std.math.asin(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "acos")) {
+            if (argc != 1) return null;
+            return std.math.acos(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "atan")) {
+            if (argc != 1) return null;
+            return std.math.atan(args[0]);
+        }
+        if (std.ascii.eqlIgnoreCase(name, "atan2")) {
+            if (argc != 2) return null;
+            return std.math.atan2(args[0], args[1]);
+        }
+        return null;
+    }
+
+    fn parseNumberAndUnit(*_): f64? {
+        const start = _.pos;
+        let has_digit = false;
+        while (_.pos < _.src.len && _.src[_.pos] >= '0' && _.src[_.pos] <= '9') : (_.pos += 1) {
+            has_digit = true;
+        }
+        if (_.pos < _.src.len && _.src[_.pos] == '.') {
+            if (_.pos + 1 < _.src.len && _.src[_.pos + 1] >= '0' && _.src[_.pos + 1] <= '9') {
+                _.pos += 1;
+                while (_.pos < _.src.len && _.src[_.pos] >= '0' && _.src[_.pos] <= '9') : (_.pos += 1) {
+                    has_digit = true;
+                }
+            }
+        }
+        if (!has_digit) return null;
+        if (_.pos < _.src.len && (_.src[_.pos] == 'e' || _.src[_.pos] == 'E')) {
+            let exp_p = _.pos + 1;
+            if (exp_p < _.src.len && (_.src[exp_p] == '+' || _.src[exp_p] == '-')) exp_p += 1;
+            if (exp_p < _.src.len && _.src[exp_p] >= '0' && _.src[exp_p] <= '9') {
+                _.pos = exp_p;
+                while (_.pos < _.src.len && _.src[_.pos] >= '0' && _.src[_.pos] <= '9') : (_.pos += 1) {}
+            }
+        }
+        const num_str = _.src[start.._.pos];
+        const num = std.fmt.parseFloat(f64, num_str) catch return null;
+
+        const unit_start = _.pos;
+        if (_.pos < _.src.len && _.src[_.pos] == '%') {
+            _.pos += 1;
+            return (num / 100.0) * @as(f64, _.parent_px);
+        }
+        while (_.pos < _.src.len && std.ascii.isAlphabetic(_.src[_.pos])) : (_.pos += 1) {}
+        const unit = _.src[unit_start.._.pos];
+        if (unit.len == 0) return num;
+        if (std.ascii.eqlIgnoreCase(unit, "px")) return num;
+        if (std.ascii.eqlIgnoreCase(unit, "em")) return num * @as(f64, _.element_font_px);
+        if (std.ascii.eqlIgnoreCase(unit, "rem")) return num * @as(f64, _.root_font_px);
+        if (std.ascii.eqlIgnoreCase(unit, "ch") || std.ascii.eqlIgnoreCase(unit, "ex")) return num * @as(f64, _.element_font_px) * 0.5;
+        if (std.ascii.eqlIgnoreCase(unit, "rch") || std.ascii.eqlIgnoreCase(unit, "rex")) return num * @as(f64, _.root_font_px) * 0.5;
+        if (std.ascii.eqlIgnoreCase(unit, "cap")) return num * @as(f64, _.element_font_px) * 0.8;
+        if (std.ascii.eqlIgnoreCase(unit, "rcap")) return num * @as(f64, _.root_font_px) * 0.8;
+        if (std.ascii.eqlIgnoreCase(unit, "ic")) return num * @as(f64, _.element_font_px);
+        if (std.ascii.eqlIgnoreCase(unit, "ric")) return num * @as(f64, _.root_font_px);
+        if (std.ascii.eqlIgnoreCase(unit, "lh")) return num * @as(f64, _.element_font_px) * 1.2;
+        if (std.ascii.eqlIgnoreCase(unit, "rlh")) return num * @as(f64, g_cascade_root_lh_px);
+        if (std.ascii.eqlIgnoreCase(unit, "in")) return num * 96.0;
+        if (std.ascii.eqlIgnoreCase(unit, "cm")) return num * (96.0 / 2.54);
+        if (std.ascii.eqlIgnoreCase(unit, "mm")) return num * (96.0 / 25.4);
+        if (std.ascii.eqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
+        if (std.ascii.eqlIgnoreCase(unit, "pt")) return num * (96.0 / 72.0);
+        if (std.ascii.eqlIgnoreCase(unit, "pc")) return num * 16.0;
+        if (std.ascii.eqlIgnoreCase(unit, "deg")) return num * (3.14159265358979323846 / 180.0);
+        if (std.ascii.eqlIgnoreCase(unit, "rad")) return num;
+        if (std.ascii.eqlIgnoreCase(unit, "grad")) return num * (3.14159265358979323846 / 200.0);
+        if (std.ascii.eqlIgnoreCase(unit, "turn")) return num * (2.0 * 3.14159265358979323846);
+        const full_tok = _.src[start.._.pos];
+        if (vp_val := parseViewportLength(full_tok)) {
+            return resolveViewportUnitPx(vp_val.value, vp_val.kind, _.viewport_w, _.viewport_h, _.is_vertical);
+        }
+        if (len_val := CssLength.parse(full_tok)) {
+            return len_val.toPx(@as(f64, _.root_font_px), @as(f64, _.viewport_w), @as(f64, _.viewport_h));
+        }
+        return null;
     }
 }
 
@@ -4940,6 +5145,7 @@ pub struct ComputedStyle {
     // Parent values & native computed property serialization fields
     parent_display: Display = Display.inlineFlow();
     parent_font_size_px: f32 = 16.0;
+    parent_line_height_px: f32 = 19.2;
     parent_font_weight: f32 = 400.0;
     parent_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     parent_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
@@ -5819,6 +6025,7 @@ pub struct ComputedStyle {
             }
             _.parent_display = p.display;
             _.parent_font_size_px = p.font_size_px;
+            _.parent_line_height_px = p.resolvedLineHeight();
             _.parent_font_weight = p.font_weight;
             _.parent_zoom = p.parent_zoom * p.zoom;
             _.parent_width = p.width;
@@ -6901,7 +7108,7 @@ pub struct ComputedStyle {
         let var_buf: [1024]u8 = undefined;
         let var_syntax_invalid = false;
         let var_computed_invalid = false;
-        const val = _.resolveVarExprBuf(prop.value, &var_buf, &var_syntax_invalid, &var_computed_invalid);
+        const val_raw = _.resolveVarExprBuf(prop.value, &var_buf, &var_syntax_invalid, &var_computed_invalid);
         if (var_syntax_invalid) return;
         if (var_computed_invalid) {
             if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
@@ -6923,6 +7130,7 @@ pub struct ComputedStyle {
             }
             return;
         }
+        const val = if (val_raw.len > 0 && ComputedStyle.hasVarCallIgnoreCase(prop.value)) internResolvedCustomProp(val_raw) else val_raw;
 
         if (std.ascii.eqlIgnoreCase(name, "all")) {
             _.has_all_shorthand = true;
@@ -9078,10 +9286,83 @@ pub struct ComputedStyle {
                 else _.align_needs_js_mask |= (1 << 2) | (1 << 5);
                 return;
             }
-            if (isCssWideKeyword(tv)) {
-                if (std.ascii.eqlIgnoreCase(name, "place-content")) _.align_needs_js_mask |= (1 << 0) | (1 << 3);
-                else if (std.ascii.eqlIgnoreCase(name, "place-items")) _.align_needs_js_mask |= (1 << 1) | (1 << 4);
-                else _.align_needs_js_mask |= (1 << 2) | (1 << 5);
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (std.ascii.eqlIgnoreCase(name, "place-content")) {
+                    if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                        _.align_content_len = 0;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                        _.justify_content = JustifyContent.FlexStart;
+                        _.justify_content_len = 0;
+                    }
+                } else if (std.ascii.eqlIgnoreCase(name, "place-items")) {
+                    if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                        _.align_items = AlignItems.Stretch;
+                        _.align_items_len = 0;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                        const p_str = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                        if (std.mem.startsWith(u8, p_str, "legacy ")) {
+                            copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_str);
+                        } else {
+                            _.justify_items_len = 0;
+                        }
+                    }
+                } else {
+                    if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                        _.align_self = AlignSelf.Auto;
+                        _.align_self_len = 0;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                        _.justify_self_len = 0;
+                    }
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (std.ascii.eqlIgnoreCase(name, "place-content")) {
+                    if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                        const pa = _.parent_align_content_buf[0.._.parent_align_content_len];
+                        copyAlignBuf(&_.align_content_buf, &_.align_content_len, pa);
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                        const pj = _.parent_justify_content_buf[0.._.parent_justify_content_len];
+                        copyAlignBuf(&_.justify_content_buf, &_.justify_content_len, pj);
+                        if (jc := JustifyContent.parse(if (pj.len > 0) pj else "normal")) _.justify_content = jc;
+                    }
+                } else if (std.ascii.eqlIgnoreCase(name, "place-items")) {
+                    if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                        const pa = _.parent_align_items_buf[0.._.parent_align_items_len];
+                        copyAlignBuf(&_.align_items_buf, &_.align_items_len, pa);
+                        if (ai := AlignItems.parse(if (pa.len > 0) pa else "normal")) _.align_items = ai;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                        const pj = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                        copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, pj);
+                    }
+                } else {
+                    if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                        const pa = _.parent_align_self_buf[0.._.parent_align_self_len];
+                        copyAlignBuf(&_.align_self_buf, &_.align_self_len, pa);
+                        if (aself := AlignSelf.parse(if (pa.len > 0) pa else "auto")) _.align_self = aself;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                        const pj = _.parent_justify_self_buf[0.._.parent_justify_self_len];
+                        copyAlignBuf(&_.justify_self_buf, &_.justify_self_len, pj);
+                    }
+                }
                 return;
             }
             let norm_buf: [64]u8 = undefined;
@@ -10252,8 +10533,22 @@ pub struct ComputedStyle {
                     _.font_size_needs_js = false;
                     _.font_size_px = @max(@as(f32, 0.0), fs);
                 }
-            } else if (std.ascii.endsWithIgnoreCase(trimmed_fs, "lh")) {
-                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
+            } else if (trimmed_fs.len > 3 && std.ascii.endsWithIgnoreCase(trimmed_fs, "rlh") && !std.ascii.isAlphabetic(trimmed_fs[trimmed_fs.len - 4])) {
+                const num_s = std.mem.trim(u8, trimmed_fs[0 .. trimmed_fs.len - 3], " \t\r\n");
+                if (rlh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (rlh_v >= 0.0 && _.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                        _.font_size_needs_js = false;
+                        _.font_size_px = rlh_v * g_cascade_root_lh_px;
+                    }
+                }
+            } else if (trimmed_fs.len > 2 && std.ascii.endsWithIgnoreCase(trimmed_fs, "lh") && !std.ascii.isAlphabetic(trimmed_fs[trimmed_fs.len - 3])) {
+                const num_s = std.mem.trim(u8, trimmed_fs[0 .. trimmed_fs.len - 2], " \t\r\n");
+                if (lh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (lh_v >= 0.0 && _.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                        _.font_size_needs_js = false;
+                        _.font_size_px = lh_v * _.parent_line_height_px;
+                    }
+                }
             }
             return;
         }
@@ -10265,6 +10560,26 @@ pub struct ComputedStyle {
                     _.line_height_is_number = false;
                     _.line_height_number = 0.0;
                     _.line_height_px = 0.0;
+                }
+            } else if (trimmed_lh.len > 3 && std.ascii.endsWithIgnoreCase(trimmed_lh, "rlh") && !std.ascii.isAlphabetic(trimmed_lh[trimmed_lh.len - 4])) {
+                const num_s = std.mem.trim(u8, trimmed_lh[0 .. trimmed_lh.len - 3], " \t\r\n");
+                if (rlh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (rlh_v >= 0.0 && _.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
+                        _.has_line_height = true;
+                        _.line_height_is_number = false;
+                        _.line_height_number = 0.0;
+                        _.line_height_px = rlh_v * g_cascade_root_lh_px;
+                    }
+                }
+            } else if (trimmed_lh.len > 2 && std.ascii.endsWithIgnoreCase(trimmed_lh, "lh") && !std.ascii.isAlphabetic(trimmed_lh[trimmed_lh.len - 3])) {
+                const num_s = std.mem.trim(u8, trimmed_lh[0 .. trimmed_lh.len - 2], " \t\r\n");
+                if (lh_v := std.fmt.parseFloat(f32, num_s) catch null) {
+                    if (lh_v >= 0.0 && _.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
+                        _.has_line_height = true;
+                        _.line_height_is_number = false;
+                        _.line_height_number = 0.0;
+                        _.line_height_px = lh_v * _.parent_line_height_px;
+                    }
                 }
             } else if (l := CssLength.parse(trimmed_lh)) {
                 let lh_px: f32 = 0.0;
@@ -15695,18 +16010,36 @@ pub struct Cascade {
         const dname = std.mem.trim(u8, prop.name, " \t\r\n");
         const dval = std.mem.trim(u8, prop.value, " \t\r\n");
         if ((std.ascii.eqlIgnoreCase(dname, "margin") || std.ascii.eqlIgnoreCase(dname, "padding")) &&
-            !isCssWideKeyword(dval) && decl_count.* + 4 <= decls.len)
+            !isCssWideKeyword(dval) && !ComputedStyle.hasVarCallIgnoreCase(dval) && decl_count.* + 4 <= decls.len)
         {
             let tokens: [4][]const u8 = [""; 4];
             let tcnt: usize = 0;
-            let it = std.mem.tokenizeAny(u8, dval, " \t\r\n");
-            while (tok := it.next()) {
+            let ti: usize = 0;
+            let too_many = false;
+            let depth: i32 = 0;
+            while (ti < dval.len) {
+                while (ti < dval.len && (dval[ti] == ' ' || dval[ti] == '\t' || dval[ti] == '\r' || dval[ti] == '\n')) : (ti += 1) {}
+                if (ti >= dval.len) break;
+                const tstart = ti;
+                while (ti < dval.len) : (ti += 1) {
+                    const ch = dval[ti];
+                    if (ch == '(') {
+                        depth += 1;
+                    } else if (ch == ')') {
+                        if (depth > 0) depth -= 1;
+                    } else if (depth == 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
+                        break;
+                    }
+                }
                 if (tcnt < 4) {
-                    tokens[tcnt] = tok;
+                    tokens[tcnt] = dval[tstart..ti];
                     tcnt += 1;
+                } else {
+                    too_many = true;
+                    break;
                 }
             }
-            if (tcnt >= 1 && tcnt <= 4) {
+            if (!too_many && depth == 0 && tcnt >= 1 && tcnt <= 4) {
                 const top_v = tokens[0];
                 const right_v = if (tcnt >= 2) tokens[1] else tokens[0];
                 const bot_v = if (tcnt >= 3) tokens[2] else tokens[0];
