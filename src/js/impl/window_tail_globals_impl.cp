@@ -8218,6 +8218,67 @@ fn wtgTdChainContains(chain: []const JSValue, target: JSValue): bool {
     return false;
 }
 
+fn wtgTdHasAttr(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return false;
+    const name_js = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, name_js);
+    const args: [1]JSValue = [name_js];
+    const r = unsafe { JS_Call(ctx, fn_val, el, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        wtgClearExc(ctx);
+        return false;
+    }
+    const ok = jsToBool(ctx, r);
+    JS_FreeValue(ctx, r);
+    return ok;
+}
+
+fn wtgTdFindFocusableAncestor(ctx: *JSContext, el: JSValue): JSValue {
+    let cur = JS_DupValue(ctx, el);
+    let depth: i32 = 0;
+    while (wtgIsObj(cur) && depth < 128) : (depth += 1) {
+        const nt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, cur, "nodeType", 0.0)));
+        if (nt != 1) break;
+        const disabled = wtgTdGetBoolProp(ctx, cur, "disabled") || wtgTdHasAttr(ctx, cur, "disabled");
+        if (!disabled) {
+            const tag_v = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
+            let is_focusable = false;
+            if (!jsIsUndefined(tag_v) && !jsIsNull(tag_v)) {
+                let tlen: usize = 0;
+                const tptr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+                if (tptr != null) {
+                    const ts = unsafe { tptr.?[0..tlen] };
+                    if (std.ascii.eqlIgnoreCase(ts, "button") ||
+                        std.ascii.eqlIgnoreCase(ts, "input") ||
+                        std.ascii.eqlIgnoreCase(ts, "textarea") ||
+                        std.ascii.eqlIgnoreCase(ts, "select")) {
+                        is_focusable = true;
+                    } else if (std.ascii.eqlIgnoreCase(ts, "a") && wtgTdHasAttr(ctx, cur, "href")) {
+                        is_focusable = true;
+                    }
+                    JS_FreeCString(ctx, tptr);
+                }
+            }
+            JS_FreeValue(ctx, tag_v);
+            if (!is_focusable && (wtgTdHasAttr(ctx, cur, "tabindex") || wtgTdGetBoolProp(ctx, cur, "isContentEditable"))) {
+                is_focusable = true;
+            }
+            if (is_focusable) return cur;
+        }
+        let nxt = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        if (!wtgIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            nxt = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        }
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
 fn wtgTdDispatchMouse(
     ctx: *JSContext,
     win: JSValue,
@@ -9476,8 +9537,46 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                         defer JS_FreeValue(ctx, hit);
                         wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
                         if (wtgIsObj(hit)) {
-                            * = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                            * = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            const pd_ok = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            const md_ok = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            if (pd_ok && md_ok && wtgIsObj(doc)) {
+                                const focusable = wtgTdFindFocusableAncestor(ctx, hit);
+                                defer JS_FreeValue(ctx, focusable);
+                                if (wtgIsObj(focusable)) {
+                                    const ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+                                    const same = wtgSameObj(ae, focusable);
+                                    JS_FreeValue(ctx, ae);
+                                    if (!same) {
+                                        const focus_fn = unsafe { JS_GetPropertyStr(ctx, focusable, "focus") };
+                                        if (JS_IsFunction(ctx, focus_fn)) {
+                                            let empty_f: [0]JSValue = [];
+                                            const fr = unsafe { JS_Call(ctx, focus_fn, focusable, 0, &empty_f) };
+                                            if (jsIsException(fr)) wtgClearExc(ctx);
+                                            JS_FreeValue(ctx, fr);
+                                        }
+                                        JS_FreeValue(ctx, focus_fn);
+                                    }
+                                } else {
+                                    const ae = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
+                                    if (wtgIsObj(ae)) {
+                                        const body = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
+                                        const de = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+                                        if (!wtgSameObj(ae, body) && !wtgSameObj(ae, de)) {
+                                            const blur_fn = unsafe { JS_GetPropertyStr(ctx, ae, "blur") };
+                                            if (JS_IsFunction(ctx, blur_fn)) {
+                                                let empty_b: [0]JSValue = [];
+                                                const br = unsafe { JS_Call(ctx, blur_fn, ae, 0, &empty_b) };
+                                                if (jsIsException(br)) wtgClearExc(ctx);
+                                                JS_FreeValue(ctx, br);
+                                            }
+                                            JS_FreeValue(ctx, blur_fn);
+                                        }
+                                        JS_FreeValue(ctx, body);
+                                        JS_FreeValue(ctx, de);
+                                    }
+                                    JS_FreeValue(ctx, ae);
+                                }
+                            }
                             unsafe {
                                 * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", JS_DupValue(ctx, hit));
                                 * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(btn));

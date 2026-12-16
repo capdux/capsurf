@@ -2509,7 +2509,10 @@ fn feCallMethod3Or2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSVa
     if (feIsObj(doc)) {
         const active = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
         if (!feSameObj(active, this_val)) {
-            const r = feCallMethod0(ctx, this_val, "focus");
+            const focus_opts = JS_NewObject(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, focus_opts, "preventScroll", jsBool(true)); }
+            const r = feCallMethod1(ctx, this_val, "focus", focus_opts);
+            JS_FreeValue(ctx, focus_opts);
             if (jsIsException(r)) feClearExc(ctx);
             JS_FreeValue(ctx, r);
         }

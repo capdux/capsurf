@@ -8676,3 +8676,9 @@
 - `src/eval/wpt_native_runner.cp`: Raised `max_zero_pumps` from `512` to `8192` for `content="long"` tests (`selection.html`).
 - `src/layout/taffy_driver.cp`: Aligned vertical-wm IFC branches with `td_ifcSliceHasPureLtrText` guard (`bidi-text/` 38/48, `grid-items/` 160/173, `static-position/` 22/26, 0 reg).
 - `test/stats.md`: Updated via `stats_db.py` (`html/semantics/forms/textfieldselection/` 11→13/14, `PASS=10,542/11,795 = 89.4%`, `FAIL=1,237`, `subtests PASS=1,635,695`).
+
+### Phase 1753–1754 (2026-12-16)
+- `src/js/impl/html_element_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Fixed `qjs_he_focus` (`_activeElement` + `heSameOwnerDoc`), `qjs_he_blur` (clear before dispatch), and `pointerDown` focus transfer (`focus-automated-blink-webkit.html` PASS; `focus-events/` 1→2/4, 0 reg).
+- `src/js/impl/fragment_shadow_impl.cp`: Invoked `__capsurf_rangeOnNodeRemoved` in `qjs_df_remove_child` (`Selection-getComposedRanges-dom-mutations-removal.html` PASS; `selection/shadow-dom/tentative/` 7→8/10, 0 reg).
+- `src/js/impl/html_forms_extra_impl.cp`: Passed `{ preventScroll: true }` in `qjs_sel_select`.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,544/11,795 = 89.4%`, `FAIL=1,235`, `TIMEOUT=16`, `subtests PASS=1,635,709`).

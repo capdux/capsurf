@@ -4285,6 +4285,15 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
     return jsNull();
 }
 
+fn heSameOwnerDoc(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (!isObjectOrFunction(a) || !isObjectOrFunction(b)) return false;
+    const oa = unsafe { JS_GetPropertyStr(ctx, a, "ownerDocument") };
+    defer JS_FreeValue(ctx, oa);
+    const ob = unsafe { JS_GetPropertyStr(ctx, b, "ownerDocument") };
+    defer JS_FreeValue(ctx, ob);
+    return isObjectOrFunction(oa) && isObjectOrFunction(ob) && heIsSameObj(oa, ob);
+}
+
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
     const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -4295,14 +4304,16 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
     defer JS_FreeValue(ctx, doc);
 
     let prev_active = jsNull();
+    let same_owner_doc = false;
     if (isObjectOrFunction(doc)) {
-        const cur_active = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+        const cur_active = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
         if (heIsSameObj(cur_active, this_val)) {
             JS_FreeValue(ctx, cur_active);
             return jsUndefined();
         }
-        if (JS_ToBool(ctx, cur_active) > 0) {
+        if (isObjectOrFunction(cur_active)) {
             prev_active = cur_active;
+            same_owner_doc = heSameOwnerDoc(ctx, prev_active, this_val);
         } else {
             JS_FreeValue(ctx, cur_active);
         }
@@ -4310,13 +4321,17 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
         if (isObjectOrFunction(prev_active) && !heIsSameObj(prev_active, this_val)) {
             const blur_fn = unsafe { JS_GetPropertyStr(ctx, prev_active, "blur") };
             if (JS_IsFunction(ctx, blur_fn)) {
-                unsafe { * = JS_SetPropertyStr(ctx, prev_active, "_focusNextTarget", JS_DupValue(ctx, this_val)); }
+                if (same_owner_doc) {
+                    unsafe { * = JS_SetPropertyStr(ctx, prev_active, "_focusNextTarget", JS_DupValue(ctx, this_val)); }
+                }
                 const bres = jsCall0(ctx, blur_fn, prev_active);
                 if (jsIsException(bres)) heClearExc(ctx);
                 JS_FreeValue(ctx, bres);
-                const atom = unsafe { JS_NewAtom(ctx, "_focusNextTarget") };
-                * = JS_DeleteProperty(ctx, prev_active, atom, 0);
-                JS_FreeAtom(ctx, atom);
+                if (same_owner_doc) {
+                    const atom = unsafe { JS_NewAtom(ctx, "_focusNextTarget") };
+                    * = JS_DeleteProperty(ctx, prev_active, atom, 0);
+                    JS_FreeAtom(ctx, atom);
+                }
             }
             JS_FreeValue(ctx, blur_fn);
         }
@@ -4499,8 +4514,9 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
         }
     }
 
-    heDispatchFocusEvent(ctx, this_val, "focus", false, prev_active);
-    heDispatchFocusEvent(ctx, this_val, "focusin", true, prev_active);
+    const related = if (same_owner_doc) prev_active else jsNull();
+    heDispatchFocusEvent(ctx, this_val, "focus", false, related);
+    heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
     return jsUndefined();
 }
 
@@ -4525,19 +4541,8 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, depth: u32): JSValue {
         const is_ae = heIsSameObj(ae, this_val);
         JS_FreeValue(ctx, ae);
         if (is_ae) {
-            if (!jsIsNull(next_target)) {
-                unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, next_target)); }
-                heSyncFocusedNode(ctx, global, next_target);
-            } else {
-                let body = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
-                if (JS_ToBool(ctx, body) <= 0) {
-                    JS_FreeValue(ctx, body);
-                    body = jsNull();
-                }
-                unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, body)); }
-                heSyncFocusedNode(ctx, global, body);
-                JS_FreeValue(ctx, body);
-            }
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", jsNull()); }
+            heSyncFocusedNode(ctx, global, jsNull());
         }
     }
 

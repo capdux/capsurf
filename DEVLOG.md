@@ -6165,3 +6165,7 @@
 ### Phase 1751 (2026-12-16)
 - `html/semantics/forms/textfieldselection/` 推进至 `13/14 (+2 PASS / +266 子测试 / 0 回退)`，整体 **`10,542 / 11,795 = 89.4%`**（距 `90.0%` 仅差 **74** 个文件）。
 - `css/css-break/table/table-fragmentation-003{a,b,c,d}-print.html` 确认为缺少完整 `@page` 分页与 `thead`/`tfoot` 重复渲染管线。
+
+### Phase 1753–1754 (2026-12-16)
+- 推进至 **`10,544 / 11,795 = 89.4%`**（本会话累计 **`+13 PASS / +387 子测试 / 0 新增回退`**，距 `90.0%` 仅差 **72** 个文件）。
+- `selection/shadow-dom/tentative/` 剩余 2 个 `tentative` 文件（`Range-isPointInRange.html` 与 `Selection-getComposedRanges-range-update.html`）为跨引擎互相矛盾草案断言。

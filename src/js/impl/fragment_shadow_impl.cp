@@ -622,9 +622,21 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
         return webidlThrowDOMException(ctx, "NotFoundError: Node was not found", "NotFoundError");
     }
 
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
     let prev_sib = jsNull();
     let next_sib = jsNull();
     if (idx >= 0) {
+        const range_cb = JS_GetPropertyStr(ctx, global, "__capsurf_rangeOnNodeRemoved");
+        if (JS_IsFunction(ctx, range_cb)) {
+            let rargs: [3]JSValue = [this_val, child, jsInt(idx)];
+            const rr = unsafe { JS_Call(ctx, range_cb, jsUndefined(), 3, @ptrCast(&rargs[0])) };
+            if (jsIsException(rr)) fsClearException(ctx);
+            JS_FreeValue(ctx, rr);
+        }
+        JS_FreeValue(ctx, range_cb);
+
         const klen = fsGetArrayLen(ctx, kids);
         if (idx > 0) prev_sib = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(idx - 1)));
         if (@as(u32, @intCast(idx)) + 1 < klen) next_sib = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(idx)) + 1);
@@ -639,9 +651,6 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     }
     JS_FreeValue(ctx, cur_owner);
     * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
-
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
 
     if (was_connected && fsGetIntProp(ctx, child, "nodeType", 0) == ELEMENT_NODE) {
         let tag_v = JS_GetPropertyStr(ctx, child, "localName");
