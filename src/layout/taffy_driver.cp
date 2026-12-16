@@ -8542,8 +8542,12 @@ fn td_buildTaffySubtree(
                         let row_style = taffy.Style{};
                         row_style.display = .Flex;
                         let dir_rtl = false;
+                        let ta: stylo.TextAlignKind = .Start;
+                        let has_override = false;
                         if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
                             dir_rtl = (cv.inherited_box.direction == .Rtl);
+                            ta = cv.inherited_text.text_align;
+                            has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
                         }
                         if (is_vert_wm) {
                             row_style.flex_direction = if (dir_rtl) .ColumnReverse else .Column;
@@ -8554,8 +8558,15 @@ fn td_buildTaffySubtree(
                             row_style.flex_direction = .Row;
                             row_style.flex_wrap = if (ifc_wrap == .NoWrap || seg_len <= 1) .NoWrap else .Wrap;
                             row_style.align_items = .Baseline;
-                            if (dir_rtl) {
+                            const multi_inline = seg_len > 1 && has_inline_el_child;
+                            const flex_is_rtl = dir_rtl && !(multi_inline && !has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items[seg_start..ci]));
+                            if (flex_is_rtl) {
                                 row_style.direction = .Rtl;
+                            }
+                            if (multi_inline && ta != .Start && ta != .Justify) {
+                                if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
+                                    row_style.justify_content = jc;
+                                }
                             }
                         }
                         const row_tid = ctx.taffy_tree.newWithChildren(row_style, row_children.items)?;
@@ -8611,8 +8622,12 @@ fn td_buildTaffySubtree(
             const orig_was_block = style.display == .Block;
             style.display = .Flex;
             let dir_rtl = false;
+            let ta: stylo.TextAlignKind = .Start;
+            let has_override = false;
             if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
                 dir_rtl = (cv.inherited_box.direction == .Rtl);
+                ta = cv.inherited_text.text_align;
+                has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
             }
             if (is_vert_wm) {
                 style.flex_direction = if (dir_rtl) .ColumnReverse else .Column;
@@ -8631,8 +8646,15 @@ fn td_buildTaffySubtree(
                 style.flex_direction = .Row;
                 style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
                 style.align_items = .Baseline;
-                if (dir_rtl) {
+                const multi_inline = inflow_child_count > 1 && has_inline_el_child;
+                const flex_is_rtl = dir_rtl && !(multi_inline && !has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items));
+                if (flex_is_rtl) {
                     style.direction = .Rtl;
+                }
+                if (multi_inline && ta != .Start && ta != .Justify) {
+                    if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
+                        style.justify_content = jc;
+                    }
                 }
             }
             if (orig_was_block && style.flex_wrap == .Wrap) {
@@ -8756,10 +8778,14 @@ fn td_buildTaffySubtree(
         }
         let cell_ifc_nowrap: bool = false;
         let cell_dir_rtl: bool = false;
+        let cell_ta: stylo.TextAlignKind = .Start;
+        let cell_has_override: bool = false;
         if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
             const ws = cv.inherited_text.white_space;
             cell_ifc_nowrap = ws == .NoWrap || ws == .Pre;
             cell_dir_rtl = (cv.inherited_box.direction == .Rtl);
+            cell_ta = cv.inherited_text.text_align;
+            cell_has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
         }
         let line_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
         defer line_ids.deinit(ctx.allocator);
@@ -8803,8 +8829,15 @@ fn td_buildTaffySubtree(
                     row_style.flex_direction = .Row;
                     row_style.flex_wrap = if (cell_ifc_nowrap || seg_len <= 1) .NoWrap else .Wrap;
                     row_style.align_items = .Baseline;
-                    if (cell_dir_rtl) {
+                    const cell_multi_inline = seg_len > 1 && has_inline_el_child;
+                    const cell_flex_is_rtl = cell_dir_rtl && !(cell_multi_inline && !cell_has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items[seg_start..ci]));
+                    if (cell_flex_is_rtl) {
                         row_style.direction = .Rtl;
+                    }
+                    if (cell_multi_inline && cell_ta != .Start && cell_ta != .Justify) {
+                        if (jc := td_ifcRowJustifyContent(cell_ta, cell_dir_rtl, cell_flex_is_rtl)) {
+                            row_style.justify_content = jc;
+                        }
                     }
                     const row_tid = ctx.taffy_tree.newWithChildren(row_style, row_children.items)?;
                     sk = seg_start;
@@ -8846,18 +8879,29 @@ fn td_buildTaffySubtree(
         td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
         let cell_ifc_nowrap: bool = false;
         let cell_dir_rtl: bool = false;
+        let cell_ta: stylo.TextAlignKind = .Start;
+        let cell_has_override: bool = false;
         if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
             const ws = cv.inherited_text.white_space;
             cell_ifc_nowrap = ws == .NoWrap || ws == .Pre;
             cell_dir_rtl = (cv.inherited_box.direction == .Rtl);
+            cell_ta = cv.inherited_text.text_align;
+            cell_has_override = (cv.text_extra.unicode_bidi == .BidiOverride || cv.text_extra.unicode_bidi == .IsolateOverride);
         }
         let cell_row_style = taffy.Style{};
         cell_row_style.display = .Flex;
         cell_row_style.flex_direction = .Row;
         cell_row_style.flex_wrap = if (cell_ifc_nowrap || child_taffy_ids.items.len <= 1) .NoWrap else .Wrap;
         cell_row_style.align_items = .Baseline;
-        if (cell_dir_rtl) {
+        const cell_multi_inline = inflow_child_count > 1 && has_inline_el_child;
+        const cell_flex_is_rtl = cell_dir_rtl && !(cell_multi_inline && !cell_has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items));
+        if (cell_flex_is_rtl) {
             cell_row_style.direction = .Rtl;
+        }
+        if (cell_multi_inline && cell_ta != .Start && cell_ta != .Justify) {
+            if (jc := td_ifcRowJustifyContent(cell_ta, cell_dir_rtl, cell_flex_is_rtl)) {
+                cell_row_style.justify_content = jc;
+            }
         }
         if (cell_ifc_nowrap) {
             for (c_tid of child_taffy_ids.items) {

@@ -11647,3 +11647,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **2026-12-16 Phase 1736–1737** (`+1 PASS / 0 REG` → **`10,528 / 11,795 = 89.3%`** | `FAIL=1,251` | `TIMEOUT=16` | `PENDING=0` | `subtests PASS=1,635,218`, **距 `90.0%` 仅差 88 个文件！**):
   - **`webmessaging/` `39→40/46 (+1, 0 reg!)`**: 完整打通 `worker.postMessage(data, { includeUserActivation })` 端到端链路（`ua_queue` -> `__capsurf_worker_post(wid, pay, ua)` -> Worker `MessageEvent.userActivation`），翻盘 `worker_postMessage_user_activation.tentative.html`，并在 `FRAME_WINDOW_GLOBALS` 补齐 `"Window"`（[session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)、[window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp)、[html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)）。
   - **回归门禁精准回滚**: `1736A`（`taffy_driver.cp`）触发 `CSS2/bidi-text/` 13 项回退，已干净单文件回滚保障 **0 回退**合入。
+
+- **2026-12-16 Phase 1738** (`+2 PASS / 0 REG`, **`FAIL < 1,250`** → **`10,530 / 11,795 = 89.3%`** | `FAIL=1,249` | `TIMEOUT=16` | `PENDING=0` | `subtests PASS=1,635,220`, **距 `90.0%` 仅差 86 个文件！**):
+  - **`css/CSS2/bidi-text/` `36→38/48 (+2, 0 reg!)`**: 精确门控 `multi_inline && !has_override` 接入 `td_ifcSliceHasPureLtrText` / `td_ifcRowJustifyContent`，翻盘 `bidi-box-model-041.xht`、`bidi-box-model-042.xht`（全目录 48 文件零回退）（[taffy_driver.cp](file:///data/dev/capsurf/src/layout/taffy_driver.cp)）。
+  - **回归门禁精准回滚**: `1738B`（`editing_modelcontext_impl.cp`/`html_image_iframe_impl.cp`）触发 `webmcp/` 9 项回退，已干净回滚保障 **0 回退**合入。

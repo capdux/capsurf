@@ -8639,3 +8639,7 @@
 ## Phase 1736–1737 (2026-12-16) — Worker `postMessage` `userActivation` (+1 PASS / 0 REG, `10,528 PASS = 89.3%`!)
 - `src/cdp/session_hooks.cp`, `src/js/impl/window_hit_pointer_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: End-to-end `includeUserActivation` forwarding to Worker `MessageEvent.userActivation` (`webmessaging/worker_postMessage_user_activation.tentative.html` PASS -> 40/46, 0 reg); exposed `"Window"` in `FRAME_WINDOW_GLOBALS`.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,528/11,795 = 89.3%`, `FAIL=1,251`, `TIMEOUT=16`, `subtests PASS=1,635,218`).
+
+## Phase 1738 (2026-12-16) — CSS2 Bidi-Text Multi-Inline Alignment (+2 PASS / 0 REG, `10,530 PASS = 89.3%`, **`FAIL < 1,250`!**)
+- `src/layout/taffy_driver.cp`: Gated `td_ifcSliceHasPureLtrText` and `td_ifcRowJustifyContent` with `multi_inline && !has_override` across horizontal IFC-to-Flex conversions (`css/CSS2/bidi-text/` 36→38/48, +2, 0 reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,530/11,795 = 89.3%`, `FAIL=1,249`, `TIMEOUT=16`, `subtests PASS=1,635,220`).
