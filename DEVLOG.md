@@ -6076,3 +6076,7 @@
 ### Phase 1710–1711 (2026-12-16)
 - **四路合批单次构建提速范式落地**：1710A/1710B 完成后无缝补位 1711A/1711B（全程保持 2 路并行且 8 个修改文件 100% 物理隔离），最终仅用 **1 次 24s 增量构建** + **1 次 5 路并行 WPT 验收**即一次性净增 **+30 PASS**（`+35/-5`），将 `intersection-observer/` 从 `76/111` 推至 `90/111` 踢出 Top 12，`console/` 拿下 `12/13`（全部 12 项可跑满贯）。
 - **下轮回退清理备注**：`dom_binding.cp` 的 sticky `padding` 改动带来 4 项 `position-sticky-table-*` 回退，`observer_impl.cp` 带来 1 项 `fixed-position-iframe-scroll` 回退，均已记入下轮顺手收口。
+
+### Phase 1712–1713 (2026-12-16)
+- **WASM 底层 + 绑定层联合爆发（0 回退）**：`wasm_rt.cp` 二进制改写（custom section `\x00`、table/memory 导入重写、`start` 延迟、防折叠 `memory.size 0; drop`）与 `window_tail_globals_impl.cp`（WAMR-to-WAMR multi-ret + 可变 Global 双向同步）联手一次性拿下 `/wasm/core/` **+9**、`/wasm/jsapi/constructor/` **6/6 满贯**、`/wasm/jsapi/instance/` **5/5 满贯**、`/wasm/webapi/` **15/16**，全程零回退；编译期 `wtgWasmInstanceCtor` 借用冲突通过内联 `JS_GetRuntime(ctx)` 秒修。
+- **`getBoundingClientRect` 包装层序倒置根治**：恢复 `observer_impl` (Layer 3) → `element_ext_impl` (Layer 2) → `dom_binding` (Layer 1) 正确链序后，一举收复 `fixed-position-iframe-scroll` 并横扫 6 项 SVG IO 测试，推动 `/intersection-observer/` 逼近百项（`96/111`）。

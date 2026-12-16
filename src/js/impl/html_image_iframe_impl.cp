@@ -3749,7 +3749,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             JS_FreeValue(ctx, hld);
         }
     }
-    if (!is_lazy_unloaded) {
+    if (!is_lazy_unloaded && iiHasAttribute(ctx, iframe_el, "srcdoc")) {
+        alloc.free(initial_url);
+        initial_url = alloc.dupe(u8, "about:srcdoc") catch return jsNull();
+    } else if (!is_lazy_unloaded) {
         if (raw_src := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
             defer alloc.free(raw_src);
             const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");

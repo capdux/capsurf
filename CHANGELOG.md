@@ -8562,3 +8562,9 @@
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/dom_binding_tail_impl.cp`, `src/js/dom_binding.cp`: Sticky-ignored scroll metrics (`position-sticky-flex-item-001..004`), sticky transform/padding order, `contain`/`will-change` `offsetParent` & zoom rects (`sticky/` +3 net, `cssom-view/` +4).
 - `src/layout/taffy_driver.cp`: Definite `grid-auto-rows/columns` propagation & vertical stretched grid item sizing, border-box synthetic baseline (`grid/self-baseline/` 9→13/42, +4).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,331/11,795 = 87.6%`, `FAIL=1,363`, `subtests PASS=1,630,791`).
+
+## Phase 1712–1713 (2026-12-16) — WASM Surge (`wasm/core` +9, 2x JSAPI 100% SLAM!) & IO 96/111 (`+21/-1 = +20 NET`, `10,351 PASS = 87.8%`!)
+- `src/js/wasm_rt.cp`: RFC 3629 `\x00` custom section sanitization, non-builtin table/memory import module rewrite, deferred `start` execution after `c_api_func_imports`, 5-byte `memory.size 0; drop` guard against WAMR page folding/shrinking.
+- `src/js/impl/window_tail_globals_impl.cp`: WAMR-to-WAMR multi-return direct call (`g_wasm_mv_results`), JS import exception passthrough, mutable `WebAssembly.Global` live bidirectional binding (`wasm_global_copy/get/set`), `bytes_per_page` page-count calculation (`wasm/core/` 80/97 +9, `wasm/jsapi/constructor/` 6/6 FULL SLAM, `wasm/jsapi/instance/` 5/5 FULL SLAM, `wasm/webapi/` 15/16).
+- `src/js/impl/observer_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: Fixed inverted `Element.prototype.getBoundingClientRect` wrapper order, SVG default `overflow: hidden` viewport clipping, static `<iframe srcdoc>` navigation, `perspective()` precision (`intersection-observer/` 96/111 +6 net, `sticky/` 88/99 +1).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,351/11,795 = 87.8%`, `FAIL=1,343`, `subtests PASS=1,630,937`).

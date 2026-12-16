@@ -1764,7 +1764,7 @@ fn ioComputeOuterSvgRect(ctx: *JSContext, svg_el: JSValue, orig_gbr: JSValue, vw
         sr.width = sr.height * (vb[2] / vb[3]);
         sr.right = sr.left + sr.width;
         sr.bottom = sr.top + sr.height;
-    } else if (attr_w != null && attr_h != null) {
+    } else if (attr_w != null && attr_h != null && (sr.width <= 0.0 || sr.height <= 0.0)) {
         sr.width = attr_w.?;
         sr.height = attr_h.?;
         sr.right = sr.left + sr.width;
@@ -2147,13 +2147,21 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
     }
 
-    // 1. SVG element fast check
+    // 1. Inner SVG graphics element fast check (preserve outer <svg> CSS/transform via orig_gbr)
     let tbuf: [32]u8 = undefined;
     const tlen = ioGetLowerTagLen(ctx, this_val, tbuf[0..]);
     const tag = tbuf[0..tlen];
-    if (ioIsSvgElemTag(tag)) {
-        if (sr := ioComputeSvgElementScreenRect(ctx, this_val, false, orig_gbr)) {
-            return makeDOMRectReadOnly(ctx, sr.left, sr.top, sr.width, sr.height);
+    if (ioIsSvgElemTag(tag) && !std.mem.eql(u8, tag, "svg")) {
+        const conn_v = JS_GetPropertyStr(ctx, this_val, "isConnected");
+        const is_conn = !jsIsException(conn_v) && jsToBool(ctx, conn_v);
+        if (jsIsException(conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, conn_v);
+        if (is_conn) {
+            if (isIoNodeBoxless(ctx, this_val)) {
+                return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+            }
+            if (sr := ioComputeSvgElementScreenRect(ctx, this_val, false, orig_gbr)) {
+                return makeDOMRectReadOnly(ctx, sr.left, sr.top, sr.width, sr.height);
+            }
         }
     }
 
@@ -2165,6 +2173,16 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     const is_subdoc = !jsIsException(od) && isJsObject(od) && isJsObject(main_doc) && !sameJsObject(od, main_doc);
     if (is_subdoc) {
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        const has_view = !jsIsException(dv) && isJsObject(dv);
+        if (jsIsException(dv)) clearPendingException(ctx) else JS_FreeValue(ctx, dv);
+        const conn_v = JS_GetPropertyStr(ctx, this_val, "isConnected");
+        const is_conn = !jsIsException(conn_v) && jsToBool(ctx, conn_v);
+        if (jsIsException(conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, conn_v);
+        if (!has_view || !is_conn || isIoNodeBoxless(ctx, this_val)) {
+            JS_FreeValue(ctx, od);
+            return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
+        }
         const sr = ioComputeSubdocElementRect(ctx, this_val, od);
         JS_FreeValue(ctx, od);
         return makeDOMRectReadOnly(ctx, sr.left, sr.top, sr.width, sr.height);
@@ -3556,15 +3574,25 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
                         clip_y = true;
                     }
                     if (anc_is_svg && !clip_x && !clip_y) {
-                        let obuf: [32]u8 = undefined;
-                        const ov = getCssPropTrimmedLower(ctx, anc_cs, "overflow", obuf[0..]);
-                        if (!std.mem.eql(u8, ov, "visible")) {
+                        // Per SVG 2 / HTML UA stylesheet, <svg> defaults to overflow: hidden
+                        // unless explicitly overridden to visible via inline style.
+                        let explicit_visible = false;
+                        const st_obj = JS_GetPropertyStr(ctx, anc, "style");
+                        if (!jsIsException(st_obj) && isJsObject(st_obj)) {
+                            let obuf: [32]u8 = undefined;
+                            const ov_i = getCssPropTrimmedLower(ctx, st_obj, "overflow", obuf[0..]);
+                            if (std.mem.eql(u8, ov_i, "visible")) {
+                                explicit_visible = true;
+                            }
+                        }
+                        if (jsIsException(st_obj)) clearPendingException(ctx) else JS_FreeValue(ctx, st_obj);
+                        if (!explicit_visible) {
                             clip_x = true;
                             clip_y = true;
                         }
                     }
                     if (clip_x || clip_y) {
-                        const ar = if (anc_is_svg) callGetBoundingClientRect(ctx, anc) else getOverflowClipBox(ctx, anc);
+                        const ar = if (anc_is_svg && JS_IsFunction(ctx, orig_gbr)) ioComputeOuterSvgRect(ctx, anc, orig_gbr, vw, vh) else if (anc_is_svg) callGetBoundingClientRect(ctx, anc) else getOverflowClipBox(ctx, anc);
                         const smT = evalIoMarginPx(data.scroll_margin.tokens[0], ar.height);
                         const smR = evalIoMarginPx(data.scroll_margin.tokens[1], ar.width);
                         const smB = evalIoMarginPx(data.scroll_margin.tokens[2], ar.height);
@@ -4846,22 +4874,9 @@ pub fn registerObserverClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ResizeObserver", ro_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ro_proto);
 
-    // Enhance Element.prototype.getBoundingClientRect for SVG viewBox/transform, sub-doc layout & fixed scroll compensation
-    const el_ctor = JS_GetPropertyStr(ctx, global_obj, "Element");
-    if (!jsIsException(el_ctor) && isJsObject(el_ctor)) {
-        const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
-        if (!jsIsException(el_proto) && isJsObject(el_proto)) {
-            const orig_gbr = JS_GetPropertyStr(ctx, el_proto, "getBoundingClientRect");
-            if (!jsIsException(orig_gbr) && JS_IsFunction(ctx, orig_gbr)) {
-                * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_orig_el_gbr", orig_gbr, 0);
-                webidlDefineMethod(ctx, el_proto, "getBoundingClientRect", qjs_obs_get_bounding_client_rect, 0);
-            } else {
-                if (jsIsException(orig_gbr)) clearPendingException(ctx) else JS_FreeValue(ctx, orig_gbr);
-            }
-        }
-        if (jsIsException(el_proto)) clearPendingException(ctx) else JS_FreeValue(ctx, el_proto);
-    }
-    if (jsIsException(el_ctor)) clearPendingException(ctx) else JS_FreeValue(ctx, el_ctor);
+    // Export qjs_obs_get_bounding_client_rect so qjs_install_element_extensions installs it as
+    // the outermost wrapper (Layer 3 -> element_ext_impl Layer 2 -> dom_binding Layer 1).
+    webidlDefineMethod(ctx, global_obj, "__capsurf_obs_gbr_fn", qjs_obs_get_bounding_client_rect, 0);
 
     registerObservableClasses(ctx, global_obj);
 }

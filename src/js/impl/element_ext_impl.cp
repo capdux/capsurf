@@ -4386,13 +4386,13 @@ fn extGetOwnerView(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
         const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sy = JS_GetPropertyStr(ctx, win, "scrollY");
-            if (extIsTruthy(ctx, sy)) {
+            if (sy.tag == JS_TAG_INT || sy.tag == JS_TAG_FLOAT64) {
                 JS_FreeValue(ctx, win);
                 return sy;
             }
             JS_FreeValue(ctx, sy);
             const py = JS_GetPropertyStr(ctx, win, "pageYOffset");
-            if (extIsTruthy(ctx, py)) {
+            if (py.tag == JS_TAG_INT || py.tag == JS_TAG_FLOAT64) {
                 JS_FreeValue(ctx, win);
                 return py;
             }
@@ -4496,13 +4496,13 @@ fn extGetOwnerView(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
         const win = extGetOwnerView(ctx, global, this_val);
         if (win.tag == JS_TAG_OBJECT) {
             const sx = JS_GetPropertyStr(ctx, win, "scrollX");
-            if (extIsTruthy(ctx, sx)) {
+            if (sx.tag == JS_TAG_INT || sx.tag == JS_TAG_FLOAT64) {
                 JS_FreeValue(ctx, win);
                 return sx;
             }
             JS_FreeValue(ctx, sx);
             const px = JS_GetPropertyStr(ctx, win, "pageXOffset");
-            if (extIsTruthy(ctx, px)) {
+            if (px.tag == JS_TAG_INT || px.tag == JS_TAG_FLOAT64) {
                 JS_FreeValue(ctx, win);
                 return px;
             }
@@ -4797,7 +4797,14 @@ fn extGetElementTransformScale(ctx: *JSContext, cur: JSValue, gcs: JSValue, win:
     const skip_translate = extTransformIsNativeTranslate(inline_str);
 
     let applied = false;
-    if (JS_IsFunction(ctx, gcs)) {
+    // Prefer exact inline perspective() transform over 6-decimal rounded computed matrix3d()
+    if (inline_str.len > 0 && !std.ascii.eqlIgnoreCase(inline_str, "none") &&
+        std.mem.indexOf(u8, inline_str, "perspective(") != null)
+    {
+        extParseTransformScale(inline_str, skip_translate, out_sx, out_sy, out_tx, out_ty);
+        applied = true;
+    }
+    if (!applied && JS_IsFunction(ctx, gcs)) {
         let args: [1]JSValue = [cur];
         const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
         if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
@@ -7703,6 +7710,21 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     JS_FreeValue(ctx, st.orig_get_bounding_client_rect);
     st.orig_get_bounding_client_rect = JS_GetPropertyStr(ctx, proto, "getBoundingClientRect");
     webidlDefineMethod(ctx, proto, "getBoundingClientRect", qjs_element_get_bounding_client_rect, 0);
+    // If observer_impl exported __capsurf_obs_gbr_fn, wrap qjs_element_get_bounding_client_rect
+    // as the outermost Layer 3 (SVG viewBox/transform, sub-doc layout & fixed scroll compensation).
+    const obs_gbr_fn = JS_GetPropertyStr(ctx, global, "__capsurf_obs_gbr_fn");
+    if (!jsIsException(obs_gbr_fn) && JS_IsFunction(ctx, obs_gbr_fn)) {
+        const ext_gbr_fn = JS_GetPropertyStr(ctx, proto, "getBoundingClientRect");
+        if (!jsIsException(ext_gbr_fn) && JS_IsFunction(ctx, ext_gbr_fn)) {
+            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_orig_el_gbr", ext_gbr_fn, 0);
+            * = JS_DefinePropertyValueStr(ctx, proto, "getBoundingClientRect", obs_gbr_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE);
+        } else {
+            if (jsIsException(ext_gbr_fn)) extClearExc(ctx) else JS_FreeValue(ctx, ext_gbr_fn);
+            JS_FreeValue(ctx, obs_gbr_fn);
+        }
+    } else {
+        if (jsIsException(obs_gbr_fn)) extClearExc(ctx) else JS_FreeValue(ctx, obs_gbr_fn);
+    }
 
     JS_FreeValue(ctx, st.orig_scroll_height_get);
     st.orig_scroll_height_get = extGetDescAccessor(ctx, st, proto, "scrollHeight", "get");
